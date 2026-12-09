@@ -85,7 +85,7 @@ describe('Sui Vault custom RPC (gRPC)', () => {
     });
   });
 
-  it('surfaces failed transaction execution errors from custom RPC', async () => {
+  it('returns digest when custom RPC reports a finalized on-chain FailedTransaction', async () => {
     const vault = createVault();
     jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValue({
       executeTransaction: jest.fn().mockResolvedValue({
@@ -96,12 +96,46 @@ describe('Sui Vault custom RPC (gRPC)', () => {
             success: false,
             error: {
               $kind: 'Unknown',
-              message: 'Insufficient gas: balance too low',
+              message: 'MoveAbort',
               Unknown: null,
             },
           },
         },
       }),
+    } as unknown as SuiGrpcClient);
+
+    const result = await vault.broadcastTransactionFromCustomRpc({
+      accountId: 'acc-1',
+      networkId: 'sui--mainnet',
+      accountAddress: `0x${'1'.repeat(64)}`,
+      signedTx: {
+        txid: '',
+        rawTx: toBase64(new Uint8Array([1])),
+        signature: 'mock-signature',
+        publicKey: '0x1234',
+        encodedTx: {
+          rawTx: '{}',
+          sender: `0x${'1'.repeat(64)}`,
+        },
+      },
+      customRpcInfo: {
+        rpc: 'https://fullnode.mainnet.sui.io:443',
+        enabled: true,
+        networkId: 'sui--mainnet',
+        updatedAt: 0,
+        isCustomNetwork: false,
+      },
+    });
+
+    expect(result.txid).toBe('failed-digest');
+  });
+
+  it('surfaces insufficient gas errors when custom RPC rejects execution without a digest', async () => {
+    const vault = createVault();
+    jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValue({
+      executeTransaction: jest
+        .fn()
+        .mockRejectedValue(new Error('Insufficient gas: balance too low')),
     } as unknown as SuiGrpcClient);
 
     await expect(

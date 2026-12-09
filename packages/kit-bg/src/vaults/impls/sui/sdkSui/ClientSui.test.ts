@@ -121,6 +121,48 @@ describe('createGrpcWebCompatibleFetch & custom RPC client', () => {
     expect(typeof client.ledgerService.getServiceInfo).toBe('function');
     expect(typeof client.executeTransaction).toBe('function');
   });
+
+  it('preserves query auth parameters after appending the gRPC service/method path', async () => {
+    const capturedUrls: string[] = [];
+    const trailer = Buffer.from('grpc-status:0\r\n');
+    const bodyBytes = Uint8Array.from([
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x80,
+      0x00,
+      0x00,
+      0x00,
+      trailer.length,
+      ...trailer,
+    ]);
+    const fakeFetch = jest.fn(async (input: RequestInfo | URL) => {
+      capturedUrls.push(typeof input === 'string' ? input : input.toString());
+      return {
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers({
+          'content-type': 'application/grpc-web+proto',
+        }),
+        type: 'default',
+        body: null,
+        arrayBuffer: async () => bodyBytes.buffer,
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const client = createSuiGrpcCustomRpcClient({
+      network: 'mainnet',
+      rpcUrl: 'https://sui.provider.example/v1?api-key=secret-token',
+      fetchFn: fakeFetch,
+    });
+
+    await client.ledgerService.getServiceInfo({});
+    expect(capturedUrls).toEqual([
+      'https://sui.provider.example/v1/sui.rpc.v2.LedgerService/GetServiceInfo?api-key=secret-token',
+    ]);
+  });
 });
 
 describe('waitPendingTransaction (gRPC)', () => {
@@ -170,6 +212,8 @@ describe('waitPendingTransaction (gRPC)', () => {
     expect(tx).toEqual({
       digest: 'digest-1',
       effects: {
+        messageVersion: 'v1',
+        executedEpoch: '1329',
         status: { status: 'success' },
         gasUsed: {
           computationCost: '100',
@@ -190,5 +234,247 @@ describe('waitPendingTransaction (gRPC)', () => {
       timestampMs: '1700000000000',
       checkpoint: '12345',
     });
+  });
+
+  it('maps legacy transaction input, effects, objectChanges (including unwrapped), and events', async () => {
+    const sender = `0x${'1'.repeat(64)}`;
+    const recipient = `0x${'2'.repeat(64)}`;
+    const createdObjId = `0x${'a'.repeat(64)}`;
+    const transferredObjId = `0x${'b'.repeat(64)}`;
+    const unwrappedObjId = `0x${'c'.repeat(64)}`;
+    const gasObjId = `0x${'d'.repeat(64)}`;
+    const getTransaction = jest.fn().mockResolvedValueOnce({
+      $kind: 'Transaction',
+      Transaction: {
+        digest: 'digest-legacy',
+        sender,
+        signatures: ['sig-1'],
+        epoch: '1335',
+        timestampMs: 1_700_000_000_000,
+        checkpoint: '12346',
+        status: { success: true, error: null },
+        effects: {
+          bcs: null,
+          gasUsed: {
+            computationCost: '100',
+            storageCost: '200',
+            storageRebate: '50',
+            nonRefundableStorageFee: '0',
+          },
+          gasObject: {
+            objectId: gasObjId,
+            inputState: 'Exists',
+            inputVersion: '1',
+            inputDigest: 'dig-gas-in',
+            inputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
+            outputState: 'ObjectWrite',
+            outputVersion: '2',
+            outputDigest: 'dig-gas-out',
+            outputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
+            idOperation: 'None',
+          },
+          dependencies: ['dep-1'],
+          eventsDigest: 'ev-digest-1',
+          changedObjects: [
+            {
+              objectId: createdObjId,
+              inputState: 'DoesNotExist',
+              inputVersion: null,
+              inputDigest: null,
+              inputOwner: null,
+              outputState: 'ObjectWrite',
+              outputVersion: '10',
+              outputDigest: 'dig-created',
+              outputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
+              idOperation: 'Created',
+            },
+            {
+              objectId: transferredObjId,
+              inputState: 'Exists',
+              inputVersion: '9',
+              inputDigest: 'dig-prev',
+              inputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
+              outputState: 'ObjectWrite',
+              outputVersion: '10',
+              outputDigest: 'dig-xfr',
+              outputOwner: { $kind: 'AddressOwner', AddressOwner: recipient },
+              idOperation: 'None',
+            },
+            {
+              objectId: unwrappedObjId,
+              inputState: 'DoesNotExist',
+              inputVersion: null,
+              inputDigest: null,
+              inputOwner: null,
+              outputState: 'ObjectWrite',
+              outputVersion: '11',
+              outputDigest: 'dig-unwrapped',
+              outputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
+              idOperation: 'None',
+            },
+          ],
+        },
+        events: [
+          {
+            packageId: '0x2',
+            module: 'coin',
+            sender,
+            eventType: '0x2::coin::MintEvent',
+            bcs: new Uint8Array([1, 2, 3]),
+            json: { amount: '100' },
+          },
+        ],
+        objectTypes: {
+          [createdObjId]: '0x2::coin::Coin<0x2::sui::SUI>',
+          [transferredObjId]: '0x2::nft::Nft',
+          [unwrappedObjId]: '0x2::kiosk::Item',
+        },
+        transaction: {
+          version: 2,
+          sender,
+          gasData: {
+            budget: '1000000',
+            price: '100',
+            owner: sender,
+            payment: [],
+          },
+          expiration: null,
+          inputs: [{ $kind: 'Pure', bytes: 'AA==' }],
+          commands: [{ $kind: 'SplitCoins' }],
+          kind: { $kind: 'ProgrammableTransaction' },
+        },
+      },
+    });
+
+    const client = { getTransaction } as unknown as IOneKeySuiClient;
+    const tx = await waitPendingTransaction(
+      client,
+      'digest-legacy',
+      { showInput: true, showObjectChanges: true, showEvents: true },
+      true,
+      2,
+    );
+
+    expect(getTransaction).toHaveBeenCalledWith({
+      digest: 'digest-legacy',
+      include: {
+        effects: true,
+        events: true,
+        transaction: true,
+        objectTypes: true,
+      },
+    });
+    expect(tx?.effects).toEqual({
+      messageVersion: 'v1',
+      executedEpoch: '1335',
+      status: { status: 'success' },
+      gasUsed: {
+        computationCost: '100',
+        storageCost: '200',
+        storageRebate: '50',
+        nonRefundableStorageFee: '0',
+      },
+      transactionDigest: 'digest-legacy',
+      gasObject: {
+        owner: { AddressOwner: sender },
+        reference: {
+          objectId: gasObjId,
+          version: '2',
+          digest: 'dig-gas-out',
+        },
+      },
+      created: [
+        {
+          owner: { AddressOwner: sender },
+          reference: {
+            objectId: createdObjId,
+            version: '10',
+            digest: 'dig-created',
+          },
+        },
+      ],
+      mutated: [
+        {
+          owner: { AddressOwner: recipient },
+          reference: {
+            objectId: transferredObjId,
+            version: '10',
+            digest: 'dig-xfr',
+          },
+        },
+      ],
+      unwrapped: [
+        {
+          owner: { AddressOwner: sender },
+          reference: {
+            objectId: unwrappedObjId,
+            version: '11',
+            digest: 'dig-unwrapped',
+          },
+        },
+      ],
+      dependencies: ['dep-1'],
+      eventsDigest: 'ev-digest-1',
+    });
+    expect(tx?.events).toEqual([
+      {
+        id: { txDigest: 'digest-legacy', eventSeq: '0' },
+        packageId: '0x2',
+        transactionModule: 'coin',
+        sender,
+        type: '0x2::coin::MintEvent',
+        parsedJson: { amount: '100' },
+        bcs: 'AQID',
+        timestampMs: '1700000000000',
+      },
+    ]);
+    expect(tx?.transaction).toEqual({
+      data: {
+        messageVersion: 'v1',
+        sender,
+        gasData: {
+          budget: '1000000',
+          price: '100',
+          owner: sender,
+          payment: [],
+        },
+        transaction: {
+          kind: 'ProgrammableTransaction',
+          inputs: [{ $kind: 'Pure', bytes: 'AA==' }],
+          transactions: [{ $kind: 'SplitCoins' }],
+        },
+      },
+      txSignatures: ['sig-1'],
+    });
+    expect(tx?.objectChanges).toEqual([
+      {
+        type: 'created',
+        sender,
+        owner: { AddressOwner: sender },
+        objectType: '0x2::coin::Coin<0x2::sui::SUI>',
+        objectId: createdObjId,
+        version: '10',
+        digest: 'dig-created',
+      },
+      {
+        type: 'transferred',
+        sender,
+        recipient: { AddressOwner: recipient },
+        objectType: '0x2::nft::Nft',
+        objectId: transferredObjId,
+        version: '10',
+        digest: 'dig-xfr',
+      },
+      {
+        type: 'mutated',
+        sender,
+        owner: { AddressOwner: sender },
+        objectType: '0x2::kiosk::Item',
+        objectId: unwrappedObjId,
+        version: '11',
+        previousVersion: '',
+        digest: 'dig-unwrapped',
+      },
+    ]);
   });
 });

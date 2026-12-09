@@ -74,8 +74,26 @@ async function createTokenTransaction({
   return tx;
 }
 
-// coinWithBalance injects 0x2::coin / 0x2::balance helper calls (redeem_funds,
-// send_funds, etc.) for address-balance transfers; not contract interactions.
+// coinWithBalance and SIP-58 address-balance transfers inject 0x2::coin /
+// 0x2::balance helper calls (redeem_funds, send_funds, etc.); keep an explicit
+// whitelist so sensitive calls like 0x2::coin::burn remain ContractInteraction.
+const COIN_TRANSFER_SEND_FUNCTIONS = new Set([
+  'balance::send_funds',
+  'coin::send_funds',
+]);
+
+const COIN_TRANSFER_HELPER_FUNCTIONS = new Set([
+  ...COIN_TRANSFER_SEND_FUNCTIONS,
+  'balance::redeem_funds',
+  'coin::redeem_funds',
+  'coin::from_balance',
+  'coin::into_balance',
+  'coin::join',
+  'coin::split',
+  'coin::zero',
+  'coin::destroy_zero',
+]);
+
 function isCoinFrameworkMoveCall(moveCall: {
   package: string;
   module: string;
@@ -83,7 +101,20 @@ function isCoinFrameworkMoveCall(moveCall: {
 }) {
   return (
     normalizeSuiAddress(moveCall.package) === normalizeSuiAddress('0x2') &&
-    (moveCall.module === 'coin' || moveCall.module === 'balance')
+    COIN_TRANSFER_HELPER_FUNCTIONS.has(
+      `${moveCall.module}::${moveCall.function}`,
+    )
+  );
+}
+
+function isCoinSendFundsMoveCall(moveCall: {
+  package: string;
+  module: string;
+  function: string;
+}) {
+  return (
+    normalizeSuiAddress(moveCall.package) === normalizeSuiAddress('0x2') &&
+    COIN_TRANSFER_SEND_FUNCTIONS.has(`${moveCall.module}::${moveCall.function}`)
   );
 }
 
@@ -99,10 +130,14 @@ function analyzeTransactionType(tx: Transaction) {
     return ESuiTransactionType.ContractInteraction;
   }
 
-  const transferCommands = commands.filter(
-    (cmd) => cmd.$kind === 'TransferObjects',
+  const hasTransfer = commands.some(
+    (cmd) =>
+      cmd.$kind === 'TransferObjects' ||
+      (cmd.$kind === 'MoveCall' &&
+        cmd.MoveCall &&
+        isCoinSendFundsMoveCall(cmd.MoveCall)),
   );
-  if (transferCommands.length) {
+  if (hasTransfer) {
     return ESuiTransactionType.TokenTransfer;
   }
   return ESuiTransactionType.Unknown;
@@ -116,12 +151,50 @@ export interface ITransferDetail {
   gasFee?: string;
 }
 
+function selectPrincipalDebit(
+  negativeChanges: SuiClientTypes.BalanceChange[],
+  normalizedTxSender?: string,
+  normalizedGasOwner?: string,
+): SuiClientTypes.BalanceChange | undefined {
+  if (normalizedTxSender) {
+    const senderDebit = negativeChanges.find(
+      (c) => normalizeSuiAddress(c.address) === normalizedTxSender,
+    );
+    if (senderDebit) {
+      return senderDebit;
+    }
+  }
+
+  const eligible =
+    normalizedTxSender &&
+    normalizedGasOwner &&
+    normalizedGasOwner !== normalizedTxSender
+      ? negativeChanges.filter(
+          (c) => normalizeSuiAddress(c.address) !== normalizedGasOwner,
+        )
+      : negativeChanges;
+
+  return eligible.toSorted((a, b) =>
+    new BigNumber(a.amount).minus(b.amount).toNumber(),
+  )[0];
+}
+
 function parseTransferDetails({
   balanceChanges,
+  txSender,
+  gasOwner,
 }: {
   balanceChanges: SuiClientTypes.BalanceChange[];
+  txSender?: string;
+  gasOwner?: string;
 }) {
   const transfers: ITransferDetail[] = [];
+  const normalizedTxSender = txSender
+    ? normalizeSuiAddress(txSender)
+    : undefined;
+  const normalizedGasOwner = gasOwner
+    ? normalizeSuiAddress(gasOwner)
+    : undefined;
 
   const changesByCoinType = new Map<string, SuiClientTypes.BalanceChange[]>();
   balanceChanges.forEach((change) => {
@@ -129,6 +202,13 @@ function parseTransferDetails({
     changes.push(change);
     changesByCoinType.set(change.coinType, changes);
   });
+
+  const hasNonSuiTransfer = Array.from(changesByCoinType.entries()).some(
+    ([tokenType, changes]) =>
+      tokenType !== SUI_TYPE_ARG &&
+      changes.some((c) => new BigNumber(c.amount).isGreaterThan(0)) &&
+      changes.some((c) => new BigNumber(c.amount).isLessThan(0)),
+  );
 
   // Process transfers for each token type
   for (const [tokenType, changes] of changesByCoinType.entries()) {
@@ -140,28 +220,47 @@ function parseTransferDetails({
     );
 
     if (tokenType === SUI_TYPE_ARG) {
-      // If there's only one negative record, it might be a self-transfer
-      if (negativeChanges.length === 1 && positiveChanges.length === 0) {
-        const change = negativeChanges[0];
-        transfers.push({
-          from: change.address,
-          to: change.address,
-          amount: new BigNumber(0).toFixed(), // Actual transfer amount is 0
-          tokenAddress: tokenType,
-          gasFee: new BigNumber(change.amount).abs().toFixed(), // Gas fee is the absolute value of the negative change
-        });
+      // Self-transfer (only debit, no external credit): ignore pure gas debits
+      // when another coin is being transferred or when paid by a gas sponsor.
+      if (positiveChanges.length === 0 && !hasNonSuiTransfer) {
+        const sender = selectPrincipalDebit(
+          negativeChanges,
+          normalizedTxSender,
+          normalizedGasOwner,
+        );
+        if (
+          sender &&
+          (negativeChanges.length === 1 ||
+            (normalizedTxSender &&
+              normalizeSuiAddress(sender.address) === normalizedTxSender))
+        ) {
+          transfers.push({
+            from: sender.address,
+            to: sender.address,
+            amount: new BigNumber(0).toFixed(), // Actual transfer amount is 0
+            tokenAddress: tokenType,
+            gasFee: new BigNumber(sender.amount).abs().toFixed(),
+          });
+        }
       }
       // Regular transfer
       else if (positiveChanges.length > 0) {
         positiveChanges.forEach((posChange) => {
-          const sender = negativeChanges.toSorted((a, b) =>
-            new BigNumber(b.amount).minus(a.amount).toNumber(),
-          )[0];
+          const sender = selectPrincipalDebit(
+            negativeChanges,
+            normalizedTxSender,
+            normalizedGasOwner,
+          );
 
           if (sender) {
             const transferAmount = new BigNumber(posChange.amount);
             const negativeAmount = new BigNumber(sender.amount).abs();
-            const gasFee = negativeAmount.minus(transferAmount);
+            const isSeparateGasSponsor =
+              normalizedGasOwner !== undefined &&
+              normalizeSuiAddress(sender.address) !== normalizedGasOwner;
+            const gasFee = isSeparateGasSponsor
+              ? new BigNumber(0)
+              : negativeAmount.minus(transferAmount);
 
             transfers.push({
               from: sender.address,
@@ -176,9 +275,11 @@ function parseTransferDetails({
     } else if (positiveChanges.length > 0) {
       // Transfers for other tokens
       positiveChanges.forEach((posChange) => {
-        const sender = negativeChanges.toSorted((a, b) =>
-          new BigNumber(b.amount).minus(a.amount).toNumber(),
-        )[0];
+        const sender = selectPrincipalDebit(
+          negativeChanges,
+          normalizedTxSender,
+          normalizedGasOwner,
+        );
 
         if (sender) {
           transfers.push({
@@ -200,7 +301,13 @@ function parseMoveCall(transaction: Transaction) {
   if (!tx.commands || !tx.commands.length) {
     return null;
   }
-  const firstMoveCallCommand = tx.commands.find((i) => i.$kind === 'MoveCall');
+  const firstMoveCallCommand =
+    tx.commands.find(
+      (i) =>
+        i.$kind === 'MoveCall' &&
+        i.MoveCall &&
+        !isCoinFrameworkMoveCall(i.MoveCall),
+    ) ?? tx.commands.find((i) => i.$kind === 'MoveCall');
 
   if (!firstMoveCallCommand?.MoveCall) {
     return null;

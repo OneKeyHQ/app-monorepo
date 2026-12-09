@@ -8339,16 +8339,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@mysten/sui@npm:3.1.1":
-  version: 3.1.1
-  resolution: "@mysten/sui@npm:3.1.1"
+"@mysten/sui@npm:3.0.1":
+  version: 3.0.1
+  resolution: "@mysten/sui@npm:3.0.1"
   dependencies:
     "@graphql-typed-document-node/core": "npm:^3.2.0"
     "@mysten/bcs": "npm:^2.1.4"
     "@mysten/utils": "npm:^0.4.2"
     "@noble/curves": "npm:^2.3.0"
     "@noble/hashes": "npm:^2.3.0"
-    "@noble/post-quantum": "npm:0.7.1"
+    "@noble/post-quantum": "npm:^0.7.1"
     "@protobuf-ts/grpcweb-transport": "npm:~2.11.1"
     "@protobuf-ts/runtime": "npm:^2.11.1"
     "@protobuf-ts/runtime-rpc": "npm:^2.11.1"
@@ -8359,7 +8359,7 @@ __metadata:
     graphql: "npm:^17.0.2"
     poseidon-lite: "npm:0.3.0"
     valibot: "npm:^1.4.2"
-  checksum: 10/900f2f1079fbb7c576a8d80ec7e0cf55930cdabf72fb592496b200af369a32766e7e10b2c63877eb7e5fc500270e044a43106d0a9bdea148f99e9b7a232cfe4e
+  checksum: 10/9e45ee6dc88d8265f038c083ec35717756ae465eb33fc50b0a3a8bc0a7649d7075a362cd649270dd71d144ed21e6e8357c09ac405a05b3d30d29cb1b1d7c5b6a
   languageName: node
   linkType: hard
 
@@ -9029,17 +9029,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@noble/post-quantum@npm:0.7.1":
-  version: 0.7.1
-  resolution: "@noble/post-quantum@npm:0.7.1"
-  dependencies:
-    "@noble/ciphers": "npm:2.4.0"
-    "@noble/curves": "npm:2.4.0"
-    "@noble/hashes": "npm:2.4.0"
-  checksum: 10/fa438b7353828ba1485bd6e169c3fb23c596494527903d5ef54c43a5195137ec3dff57e304497e1b2a68e5f315dfe3eb278982f46afbe05f1755507e253810e7
-  languageName: node
-  linkType: hard
-
 "@noble/post-quantum@npm:^0.5.4":
   version: 0.5.4
   resolution: "@noble/post-quantum@npm:0.5.4"
@@ -9058,6 +9047,17 @@ __metadata:
     "@noble/curves": "npm:~2.2.0"
     "@noble/hashes": "npm:~2.2.0"
   checksum: 10/befe191f3a648082938e45b837fbec42f55b3f57e3bfb9efcbcf1227f633013abaa57d0a1c449e0c0fe0d5bd066bed8d433e462d3c5f019cbb3b31bfa0770fbc
+  languageName: node
+  linkType: hard
+
+"@noble/post-quantum@npm:^0.7.1":
+  version: 0.7.1
+  resolution: "@noble/post-quantum@npm:0.7.1"
+  dependencies:
+    "@noble/ciphers": "npm:2.4.0"
+    "@noble/curves": "npm:2.4.0"
+    "@noble/hashes": "npm:2.4.0"
+  checksum: 10/fa438b7353828ba1485bd6e169c3fb23c596494527903d5ef54c43a5195137ec3dff57e304497e1b2a68e5f315dfe3eb278982f46afbe05f1755507e253810e7
   languageName: node
   linkType: hard
 
@@ -10660,7 +10660,7 @@ __metadata:
     "@formatjs/icu-messageformat-parser": "npm:2.7.8"
     "@glif/filecoin-rpc-client": "npm:3.0.2"
     "@metamask/eth-sig-util": "npm:5.1.0"
-    "@mysten/sui": "npm:3.1.1"
+    "@mysten/sui": "npm:3.0.1"
     "@ngraveio/bc-ur": "npm:^1.1.13"
     "@nktkas/hyperliquid": "npm:0.33.3"
     "@onekeyfe/cross-inpage-provider-core": "npm:2.2.79"

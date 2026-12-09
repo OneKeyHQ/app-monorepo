@@ -228,6 +228,7 @@ it.each(['json', 'bcs'])(
       expect.objectContaining({
         from: sender,
         to: recipient,
+        directionAccountAddress: sender,
         transfers: [
           expect.objectContaining({ amount: '0.123', to: recipient }),
         ],
@@ -431,5 +432,61 @@ it('rejects trailing BCS data and leaves missing gas payment unresolved', async 
   ).resolves.toEqual({
     rawTx: JSON.stringify(json),
     sender: member,
+  });
+});
+
+it('preserves fixed multisig JSON proposals when gasData.owner is implicitly null', async () => {
+  const h = harness({ balance: '0', nativeTransfer: '0' });
+  const tx = new Transaction();
+  tx.setSender(sender);
+  tx.setGasPrice(1000);
+  tx.setGasBudget(12_345_678);
+  tx.setGasPayment([{ objectId: '0x4', version: '1', digest: '1'.repeat(32) }]);
+  tx.transferObjects([tx.gas], recipient);
+  const rawJson = await tx.toJSON();
+  const parsedData = Transaction.from(rawJson).getData();
+  expect(parsedData.gasData.owner).toBeNull();
+  const bytes = await tx.build();
+
+  const encoded = await prepareSuiSignOnly(rawJson, member);
+  expect(encoded.fixedProposal).toBe(true);
+
+  const signed = await h.provider.signTransaction(request, h.params(rawJson));
+  expect(h.estimateFeeByApi).not.toHaveBeenCalled();
+  expect(h.dryRun).toHaveBeenCalledWith({
+    transaction: bytes,
+    doGasSelection: false,
+  });
+  expect(signed.bytes).toBe(toBase64(bytes));
+  expect(h.device).toHaveBeenCalledWith('mock', 'fixture', {
+    path,
+    rawTx: `0x000000${Buffer.from(bytes).toString('hex')}`,
+  });
+});
+
+it('attributes fixedProposal ContractInteraction action.from to the proposal sender', async () => {
+  const h = harness();
+  const tx = new Transaction();
+  tx.setSender(sender);
+  tx.setGasPrice(1000);
+  tx.setGasBudget(12_345_678);
+  tx.setGasPayment([{ objectId: '0x4', version: '1', digest: '1'.repeat(32) }]);
+  tx.moveCall({
+    target: '0x999::dex::swap',
+    arguments: [],
+  });
+  const encodedTx = await prepareSuiSignOnly(await tx.toJSON(), member);
+  expect(encodedTx.fixedProposal).toBe(true);
+
+  const decoded = await h.vault.buildDecodedTx({
+    unsignedTx: { encodedTx },
+  });
+  expect(decoded.actions[0]).toMatchObject({
+    type: 'FUNCTION_CALL',
+    functionCall: {
+      from: sender,
+      to: 'dex::swap',
+      functionName: 'swap',
+    },
   });
 });

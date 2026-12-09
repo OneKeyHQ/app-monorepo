@@ -1,6 +1,7 @@
+import { Transaction } from '@mysten/sui/transactions';
 import { SUI_TYPE_ARG } from '@mysten/sui/utils';
 
-import transactionUtils from './transactions';
+import transactionUtils, { ESuiTransactionType } from './transactions';
 
 import type { IOneKeySuiClient } from './ClientSui';
 
@@ -110,5 +111,150 @@ describe('sui parseTransferDetails', () => {
         gasFee: '1000',
       },
     ]);
+  });
+
+  it('attributes sponsored SUI transfers to txSender rather than gas sponsor', () => {
+    const SPONSOR = `0x${'3'.repeat(64)}`;
+    const transfers = transactionUtils.parseTransferDetails({
+      txSender: SENDER,
+      gasOwner: SPONSOR,
+      balanceChanges: [
+        {
+          coinType: SUI_TYPE_ARG,
+          address: SPONSOR,
+          amount: '-1000000', // smaller debit (gas)
+        },
+        {
+          coinType: SUI_TYPE_ARG,
+          address: SENDER,
+          amount: '-50000000', // larger debit (principal)
+        },
+        {
+          coinType: SUI_TYPE_ARG,
+          address: RECIPIENT,
+          amount: '50000000',
+        },
+      ],
+    });
+
+    expect(transfers).toEqual([
+      {
+        from: SENDER,
+        to: RECIPIENT,
+        amount: '50000000',
+        tokenAddress: SUI_TYPE_ARG,
+        gasFee: '0',
+      },
+    ]);
+  });
+
+  it('ignores pure gas-sponsor debits when a sponsored tx has no SUI transfer', () => {
+    const SPONSOR = `0x${'3'.repeat(64)}`;
+    const transfers = transactionUtils.parseTransferDetails({
+      txSender: SENDER,
+      gasOwner: SPONSOR,
+      balanceChanges: [
+        {
+          coinType: SUI_TYPE_ARG,
+          address: SPONSOR,
+          amount: '-1000000',
+        },
+      ],
+    });
+
+    expect(transfers).toEqual([]);
+  });
+
+  it('does not fabricate a 0 SUI self-transfer for non-SUI token transfers paid by txSender', () => {
+    const USDC_TYPE = `0x${'a'.repeat(64)}::usdc::USDC`;
+    const transfers = transactionUtils.parseTransferDetails({
+      txSender: SENDER,
+      gasOwner: SENDER,
+      balanceChanges: [
+        {
+          coinType: SUI_TYPE_ARG,
+          address: SENDER,
+          amount: '-1500000',
+        },
+        {
+          coinType: USDC_TYPE,
+          address: SENDER,
+          amount: '-100000000',
+        },
+        {
+          coinType: USDC_TYPE,
+          address: RECIPIENT,
+          amount: '100000000',
+        },
+      ],
+    });
+
+    expect(transfers).toEqual([
+      {
+        from: SENDER,
+        to: RECIPIENT,
+        amount: '100000000',
+        tokenAddress: USDC_TYPE,
+      },
+    ]);
+  });
+});
+
+describe('sui analyzeTransactionType and parseMoveCall', () => {
+  it('classifies SIP-58 address-balance redeem_funds + send_funds as TokenTransfer', () => {
+    const tx = new Transaction();
+    tx.setSender(SENDER);
+    const withdrawal = tx.withdrawal({ amount: 1_000_000, type: SUI_TYPE_ARG });
+    const bal = tx.moveCall({
+      target: '0x2::balance::redeem_funds',
+      typeArguments: [SUI_TYPE_ARG],
+      arguments: [withdrawal],
+    });
+    tx.moveCall({
+      target: '0x2::balance::send_funds',
+      typeArguments: [SUI_TYPE_ARG],
+      arguments: [bal, tx.pure.address(RECIPIENT)],
+    });
+
+    expect(transactionUtils.analyzeTransactionType(tx)).toBe(
+      ESuiTransactionType.TokenTransfer,
+    );
+  });
+
+  it('keeps sensitive 0x2::coin calls like burn classified as ContractInteraction', () => {
+    const tx = new Transaction();
+    tx.setSender(SENDER);
+    tx.moveCall({
+      target: '0x2::coin::burn',
+      typeArguments: [SUI_TYPE_ARG],
+      arguments: [],
+    });
+
+    expect(transactionUtils.analyzeTransactionType(tx)).toBe(
+      ESuiTransactionType.ContractInteraction,
+    );
+  });
+
+  it('skips coin helper MoveCalls in parseMoveCall so contract interaction shows the target call', () => {
+    const tx = new Transaction();
+    tx.setSender(SENDER);
+    const withdrawal = tx.withdrawal({ amount: 1_000_000, type: SUI_TYPE_ARG });
+    const bal = tx.moveCall({
+      target: '0x2::balance::redeem_funds',
+      typeArguments: [SUI_TYPE_ARG],
+      arguments: [withdrawal],
+    });
+    tx.moveCall({
+      target: '0x999::dex::swap',
+      arguments: [bal],
+    });
+
+    expect(transactionUtils.analyzeTransactionType(tx)).toBe(
+      ESuiTransactionType.ContractInteraction,
+    );
+    expect(transactionUtils.parseMoveCall(tx)).toEqual({
+      contractName: 'swap',
+      contractTo: 'dex::swap',
+    });
   });
 });

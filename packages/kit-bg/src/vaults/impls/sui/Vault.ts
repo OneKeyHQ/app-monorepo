@@ -251,6 +251,9 @@ export default class Vault extends VaultBase {
 
     const network = await this.getNetwork();
     const account = await this.getAccount();
+    const actionFromAddress = encodedTx.fixedProposal
+      ? (tx.getData().sender ?? account.address)
+      : account.address;
     let actions: IDecodedTxAction[] = [];
 
     if (transactionType === ESuiTransactionType.TokenTransfer) {
@@ -281,13 +284,22 @@ export default class Vault extends VaultBase {
         actions.push(action);
       } else {
         let transfers: ITransferDetail[];
+        let proposalSender: string | undefined;
+        let proposalGasOwner: string | undefined;
         try {
           // use dry-run result to create action
           const client = await this.getClient();
+          const transactionBytes = encodedTx.fixedProposal
+            ? await getProposalBytes(encodedTx.rawTx)
+            : await tx.build({ client });
+          if (encodedTx.fixedProposal) {
+            const signedData = Transaction.from(transactionBytes).getData();
+            proposalSender = signedData.sender ?? undefined;
+            proposalGasOwner =
+              signedData.gasData.owner ?? signedData.sender ?? undefined;
+          }
           const dryRunResult = await client.simulateTransaction({
-            transaction: encodedTx.fixedProposal
-              ? await getProposalBytes(encodedTx.rawTx)
-              : await tx.build({ client }),
+            transaction: transactionBytes,
             ...(encodedTx.fixedProposal && { doGasSelection: false }),
             include: { balanceChanges: true },
           });
@@ -297,6 +309,8 @@ export default class Vault extends VaultBase {
               : [];
           transfers = transactionUtils.parseTransferDetails({
             balanceChanges,
+            txSender: proposalSender,
+            gasOwner: proposalGasOwner,
           });
         } catch (error) {
           transfers = [];
@@ -350,6 +364,9 @@ export default class Vault extends VaultBase {
                 parsedTransfers.map((transfer) => transfer.to),
               ),
               transfers: parsedTransfers,
+              ...(proposalSender
+                ? { directionAccountAddress: proposalSender }
+                : {}),
             });
             actions.push(action);
           }
@@ -361,7 +378,7 @@ export default class Vault extends VaultBase {
         actions.push({
           type: EDecodedTxActionType.FUNCTION_CALL,
           functionCall: {
-            from: account.address,
+            from: actionFromAddress,
             to: contractInfo.contractTo,
             functionName: contractInfo.contractName,
             icon: network.logoURI ?? '',
@@ -386,7 +403,7 @@ export default class Vault extends VaultBase {
       actions.push({
         type: EDecodedTxActionType.UNKNOWN,
         unknownAction: {
-          from: account.address,
+          from: actionFromAddress,
           to: '',
           icon: network.logoURI ?? '',
         },
@@ -523,7 +540,8 @@ export default class Vault extends VaultBase {
       );
     }
     const { sender, gasData } = Transaction.from(encodedTx.rawTx).getData();
-    const { price, budget, owner } = gasData;
+    const { price, budget } = gasData;
+    const owner = gasData.owner ?? sender;
     if (!sender || !price || !budget || !owner) {
       throw new OneKeyInternalError('Missing Sui proposal gas data');
     }
@@ -689,13 +707,18 @@ export default class Vault extends VaultBase {
         signatures: [signature],
         include: { effects: true },
       });
-      if (response.$kind === 'FailedTransaction') {
-        throw new OneKeyInternalError(
-          response.FailedTransaction.status.error?.message ||
-            'Transaction execution failed',
-        );
+      const txid =
+        response.$kind === 'Transaction'
+          ? response.Transaction.digest
+          : response.FailedTransaction.digest;
+      if (!txid) {
+        const message =
+          response.$kind === 'FailedTransaction'
+            ? response.FailedTransaction.status.error?.message ||
+              'Transaction execution failed'
+            : 'Transaction digest is missing';
+        throw new OneKeyInternalError(message);
       }
-      const txid = response.Transaction.digest;
 
       console.log('broadcastTransaction Done:', {
         txid,

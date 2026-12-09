@@ -174,6 +174,19 @@ export function createGrpcWebCompatibleFetch(
   }) as typeof fetch;
 }
 
+function appendQueryString(
+  input: RequestInfo | URL,
+  queryString: string,
+): string {
+  if (typeof input === 'string') {
+    return `${input}${queryString}`;
+  }
+  if (input instanceof URL) {
+    return `${input.href}${queryString}`;
+  }
+  return `${input.url}${queryString}`;
+}
+
 export function createSuiGrpcCustomRpcClient({
   network,
   rpcUrl,
@@ -183,11 +196,34 @@ export function createSuiGrpcCustomRpcClient({
   rpcUrl: string;
   fetchFn?: typeof fetch;
 }): SuiGrpcClient {
+  let baseUrl = rpcUrl;
+  let queryString = '';
+  try {
+    const parsed = new URL(rpcUrl);
+    if (parsed.search || parsed.hash) {
+      queryString = parsed.search;
+      parsed.search = '';
+      parsed.hash = '';
+      baseUrl = parsed.toString();
+    }
+  } catch {
+    // Keep original rpcUrl so GrpcWebFetchTransport surfaces invalid URLs.
+  }
+
+  const compatibleFetch = createGrpcWebCompatibleFetch(fetchFn);
+  const resolvedFetch: typeof fetch = queryString
+    ? (((input: RequestInfo | URL, init?: RequestInit) =>
+        compatibleFetch(
+          appendQueryString(input, queryString),
+          init,
+        )) as typeof fetch)
+    : compatibleFetch;
+
   return new SuiGrpcClient({
     network,
     transport: new GrpcWebFetchTransport({
-      baseUrl: rpcUrl,
-      fetch: createGrpcWebCompatibleFetch(fetchFn),
+      baseUrl,
+      fetch: resolvedFetch,
     }),
   });
 }
