@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -11,9 +11,14 @@ import { TokenDetailsPaginationObserver } from '@onekeyhq/kit/src/views/AssetDet
 import { TokenPrivacyPanel } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/TokenPrivacyPanel';
 import { withBrowserProvider } from '@onekeyhq/kit/src/views/Discovery/pages/Browser/WithBrowserProvider';
 import { NativeHistoryList } from '@onekeyhq/kit/src/views/Home/components/HomeHistoryListView/NativeHistoryList';
+import {
+  useCurrencyPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetails';
+import { convertHistoryTxsFiatCurrency } from '@onekeyhq/shared/src/utils/historyUtils';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EStrk20ErrorCode } from '@onekeyhq/shared/types/starknetPrivacy';
 
@@ -39,23 +44,37 @@ function PrivateHistoryContent(
   } = props;
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  const [{ currencyMap }] = useCurrencyPersistAtom();
   const history = useStarknetPrivateHistory({
     networkId,
     accountId,
     tokenAddress: tokenInfo.address,
     focused,
   });
+  const displayTxs = useMemo(
+    () =>
+      convertHistoryTxsFiatCurrency({
+        txs: history.txs,
+        targetCurrency: currencyInfo.id,
+        currencyMap,
+        hideUnconvertible: true,
+      }),
+    [currencyInfo.id, currencyMap, history.txs],
+  );
   const onPress = useCallback(
     (tx: IAccountHistoryTx) => {
       if (!focused) return;
+      const historyTx = history.txs.find((row) => row.id === tx.id);
+      if (!historyTx) return;
       navigation.push(EModalAssetDetailRoutes.HistoryDetails, {
         networkId,
         accountId,
         accountAddress: tx.decodedTx.owner,
-        historyTx: tx,
+        historyTx,
       });
     },
-    [accountId, focused, navigation, networkId],
+    [accountId, focused, history.txs, navigation, networkId],
   );
   const blocked = Boolean(history.errorKey);
   const header = (
@@ -113,7 +132,7 @@ function PrivateHistoryContent(
       indexedAccountId={props.indexedAccountId}
       inTabList={props.inTabList}
       initialized={history.initialized}
-      data={history.txs}
+      data={displayTxs}
       onPressHistory={onPress}
       ListHeaderComponent={header}
       ListEmptyComponent={

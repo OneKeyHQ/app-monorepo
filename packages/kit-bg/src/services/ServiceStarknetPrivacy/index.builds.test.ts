@@ -219,6 +219,8 @@ function build(options?: {
     },
     serviceToken: {
       fetchTokenInfoOnly: jest.fn(async () => ({
+        price: 0,
+        currency: 'usd',
         info: {
           address: STRK,
           name: 'Starknet',
@@ -1364,10 +1366,21 @@ describe('private history display', () => {
     expect(vault.keyring.deriveStrk20ViewingKey).not.toHaveBeenCalled();
   });
 
-  it.each([1_780_000_000, undefined])(
-    'keeps token history and pagination with block timestamp %s',
-    async (seconds) => {
+  it.each([
+    { seconds: 1_780_000_000, price: 0.25, expectedPrice: '0.25' },
+    { seconds: undefined, price: 0, expectedPrice: undefined },
+    { seconds: undefined, price: undefined, expectedPrice: undefined },
+  ])(
+    'keeps token history and pagination with public price $price',
+    async ({ seconds, price, expectedPrice }) => {
       const { service, backgroundApi, vault, client } = build();
+      const tokenInfo = backgroundApi.serviceToken.fetchTokenInfoOnly;
+      if (price === undefined) {
+        tokenInfo.mockRejectedValueOnce(new Error('quote unavailable'));
+      } else {
+        tokenInfo.mockResolvedValueOnce({ ...(await tokenInfo()), price });
+      }
+      tokenInfo.mockClear();
       client.getBlockTimestamp.mockResolvedValue(seconds);
       await service.buildRegisterTx(key);
       const cursor = { subchannels: [], historyComplete: false };
@@ -1410,8 +1423,23 @@ describe('private history display', () => {
       expect(JSON.stringify(result.cursor)).not.toContain('channelKey');
       expect(result.txs).toHaveLength(2);
       expect(
-        backgroundApi.serviceToken.fetchTokenInfoOnly,
-      ).toHaveBeenCalledTimes(1);
+        result.txs[0].decodedTx.actions[0].assetTransfer?.sends[0]?.price,
+      ).toBe(expectedPrice);
+      expect(result.txs[0].fiatCurrency).toBe(
+        expectedPrice ? 'usd' : undefined,
+      );
+      expect(tokenInfo).toHaveBeenCalledTimes(price === undefined ? 2 : 1);
+      if (price === undefined) {
+        expect(tokenInfo).toHaveBeenLastCalledWith({
+          networkId: key.networkId,
+          tokenAddress: STRK,
+        });
+      }
+      expect(tokenInfo).toHaveBeenCalledWith({
+        networkId: key.networkId,
+        tokenAddress: STRK,
+        requestCurrency: 'usd',
+      });
       expect(
         backgroundApi.serviceToken.fetchTokensDetails,
       ).not.toHaveBeenCalled();
@@ -1797,76 +1825,84 @@ it('does not build a transaction from a proof that completed after a lock', asyn
   expect(buildPrivacyEncodedTx).not.toHaveBeenCalled();
 });
 
-it('keeps paid fees and the local privacy intent when Discovery replaces the same transaction', async () => {
-  const { service, backgroundApi } = build();
-  await service.buildRegisterTx(key);
-  jest.mocked(fetchStrk20HistoryPage).mockResolvedValue({
-    transactions: [
+it.each([undefined, 'cny'])(
+  'keeps native fees and the known local fee currency (%s) when Discovery replaces the transaction',
+  async (feeCurrency) => {
+    const { service, backgroundApi } = build();
+    const fetchToken = backgroundApi.serviceToken.fetchTokenInfoOnly;
+    fetchToken.mockResolvedValueOnce({ ...(await fetchToken()), price: 2 });
+    await service.buildRegisterTx(key);
+    jest.mocked(fetchStrk20HistoryPage).mockResolvedValue({
+      transactions: [
+        {
+          transactionHash: 1n,
+          blockNumber: 100,
+          notes: [],
+          deposits: [],
+          withdrawals: [],
+          openNoteDeposits: [],
+        },
+      ],
+      cursor: { subchannels: [], historyComplete: true },
+    });
+    jest.mocked(getStrk20HistoryTransfers).mockResolvedValue([
       {
-        transactionHash: 1n,
-        blockNumber: 100,
-        notes: [],
-        deposits: [],
-        withdrawals: [],
-        openNoteDeposits: [],
+        kind: 'transfer',
+        from: BigInt(ACCOUNT_ADDRESS),
+        to: 123n,
+        token: BigInt(STRK),
+        amount: 1_000_000_000_000_000_000n,
       },
-    ],
-    cursor: { subchannels: [], historyComplete: true },
-  });
-  jest.mocked(getStrk20HistoryTransfers).mockResolvedValue([
-    {
-      kind: 'transfer',
-      from: BigInt(ACCOUNT_ADDRESS),
-      to: 123n,
-      token: BigInt(STRK),
-      amount: 1_000_000_000_000_000_000n,
-    },
-  ]);
-  backgroundApi.serviceHistory.getAccountLocalHistoryConfirmedTxs.mockResolvedValue(
-    [
-      {
-        id: 'local',
-        isLocalCreated: true,
-        decodedTx: {
-          txid: '0x01',
-          owner: ACCOUNT_ADDRESS,
-          signer: ACCOUNT_ADDRESS,
-          networkId: NETWORK_ID,
-          accountId: ACCOUNT_ID,
-          nonce: 7,
-          actions: [],
-          status: EDecodedTxStatus.Confirmed,
-          totalFeeInNative: '2.2',
-          totalFeeFiatValue: '0.1',
-          createdAt: 100,
-          extraInfo: {
-            privacy: {
-              kind: 'transfer',
-              poolAddress: MAINNET_POOL,
-              tokenAddress: STRK,
-              amount: '1000000000000000000',
-              recipient: '0x7b',
-              protocolFee: PROTOCOL_FEE,
+    ]);
+    backgroundApi.serviceHistory.getAccountLocalHistoryConfirmedTxs.mockResolvedValue(
+      [
+        {
+          id: 'local',
+          isLocalCreated: true,
+          fiatCurrency: feeCurrency,
+          decodedTx: {
+            txid: '0x01',
+            owner: ACCOUNT_ADDRESS,
+            signer: ACCOUNT_ADDRESS,
+            networkId: NETWORK_ID,
+            accountId: ACCOUNT_ID,
+            nonce: 7,
+            actions: [],
+            status: EDecodedTxStatus.Confirmed,
+            totalFeeInNative: '2.2',
+            totalFeeFiatValue: '7',
+            createdAt: 100,
+            extraInfo: {
+              privacy: {
+                kind: 'transfer',
+                poolAddress: MAINNET_POOL,
+                tokenAddress: STRK,
+                amount: '1000000000000000000',
+                recipient: '0x7b',
+                protocolFee: PROTOCOL_FEE,
+              },
             },
           },
         },
-      },
-    ],
-  );
-  const result = await service.fetchPrivateHistory({
-    ...key,
-    tokenAddress: STRK,
-  });
-  expect(result.txs).toHaveLength(1);
-  expect(result.txs[0].decodedTx).toMatchObject({
-    totalFeeInNative: '2.2',
-    totalFeeFiatValue: '0.1',
-    nonce: 7,
-    createdAt: 100,
-    extraInfo: { privacy: { protocolFee: PROTOCOL_FEE, tokenAddress: STRK } },
-  });
-  expect(result.txs[0].isLocalCreated).toBe(true);
-});
+      ],
+    );
+    const result = await service.fetchPrivateHistory({
+      ...key,
+      tokenAddress: STRK,
+    });
+    expect(result.txs).toHaveLength(1);
+    expect(result.txs[0].decodedTx).toMatchObject({
+      totalFeeInNative: '2.2',
+      totalFeeFiatValue: feeCurrency ? '7' : undefined,
+      nonce: 7,
+      createdAt: 100,
+      extraInfo: { privacy: { protocolFee: PROTOCOL_FEE, tokenAddress: STRK } },
+    });
+    expect(result.txs[0].fiatCurrency).toBe('usd');
+    expect(result.txs[0].feeFiatCurrency).toBe(feeCurrency);
+    expect(result.txs[0].isLocalCreated).toBe(true);
+  },
+);
 
 it('uses the receipt fee instead of the estimate when private-history polling confirms a local transfer', async () => {
   const { service, client } = build();
@@ -1917,7 +1953,7 @@ it('uses the receipt fee instead of the estimate when private-history polling co
   expect(result.txs[0].decodedTx).toMatchObject({
     status: EDecodedTxStatus.Confirmed,
     totalFeeInNative: '1',
-    totalFeeFiatValue: '0.05',
+    totalFeeFiatValue: undefined,
   });
 });
 

@@ -502,41 +502,51 @@ export function convertHistoryTxFiatCurrency({
   hideUnconvertible?: boolean;
 }): IAccountHistoryTx {
   const sourceCurrency = tx.fiatCurrency;
-  if (sourceCurrency === targetCurrency) {
+  const feeCurrency = tx.feeFiatCurrency ?? sourceCurrency;
+  if (sourceCurrency === targetCurrency && feeCurrency === targetCurrency) {
     return tx;
   }
-  const sourceRate = new BigNumber(
-    (sourceCurrency && currencyMap?.[sourceCurrency]?.value) || NaN,
-  );
   const targetRate = new BigNumber(currencyMap?.[targetCurrency]?.value ?? NaN);
-  const rate =
-    sourceRate.gt(0) && targetRate.gt(0)
+  const rateFor = (currency: string | undefined) => {
+    if (currency === targetCurrency) return new BigNumber(1);
+    const sourceRate = new BigNumber(
+      (currency && currencyMap?.[currency]?.value) || NaN,
+    );
+    return sourceRate.gt(0) && targetRate.gt(0)
       ? targetRate.div(sourceRate)
       : undefined;
+  };
+  const rate = rateFor(sourceCurrency);
+  const feeRate = feeCurrency === sourceCurrency ? rate : rateFor(feeCurrency);
   // Without both rates the snapshot cannot be converted. The row is returned
   // as stored, so its values and currency are still there to convert once the
   // rates are back. Only a copy made for display drops them, because showing
   // no fiat value is better than showing one in the wrong currency.
-  if (!rate && !hideUnconvertible) {
+  if ((!rate || !feeRate) && !hideUnconvertible) {
     return tx;
   }
-  const convert = (value: string | undefined) => {
-    if (isNil(value) || !rate) {
+  const convert = (
+    value: string | undefined,
+    multiplier: BigNumber | undefined,
+  ) => {
+    if (isNil(value) || !multiplier) {
       return undefined;
     }
-    const converted = new BigNumber(value).times(rate);
+    const converted = new BigNumber(value).times(multiplier);
     return converted.isNaN() ? undefined : converted.toFixed();
   };
   const converted = mapHistoryTransfers(tx, (asset) => ({
     ...asset,
-    price: convert(asset.price),
+    price: convert(asset.price, rate),
   }));
   return {
     ...converted,
-    fiatCurrency: rate ? targetCurrency : undefined,
+    fiatCurrency:
+      rate || (tx.feeFiatCurrency && feeRate) ? targetCurrency : undefined,
+    ...(tx.feeFiatCurrency ? { feeFiatCurrency: undefined } : {}),
     decodedTx: {
       ...converted.decodedTx,
-      totalFeeFiatValue: convert(tx.decodedTx.totalFeeFiatValue),
+      totalFeeFiatValue: convert(tx.decodedTx.totalFeeFiatValue, feeRate),
     },
   };
 }
@@ -560,7 +570,11 @@ export function convertHistoryTxsFiatCurrency({
 }): IAccountHistoryTx[] {
   if (
     !targetCurrency ||
-    txs.every((tx) => !tx.fiatCurrency || tx.fiatCurrency === targetCurrency)
+    txs.every(
+      (tx) =>
+        (!tx.fiatCurrency || tx.fiatCurrency === targetCurrency) &&
+        (!tx.feeFiatCurrency || tx.feeFiatCurrency === targetCurrency),
+    )
   ) {
     return txs;
   }

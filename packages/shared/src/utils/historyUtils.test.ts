@@ -383,6 +383,23 @@ describe('convertHistoryTxsFiatCurrency', () => {
     ).toBeCloseTo(2 / 6.5, 10);
   });
 
+  it('keeps a CNY local fee when converting a USD private transfer quote', () => {
+    const tx = historyTx({ fiatCurrency: 'usd', feeFiatCurrency: 'cny' });
+    tx.decodedTx.totalFeeFiatValue = '7';
+    const [row] = convertHistoryTxsFiatCurrency({
+      txs: [tx],
+      targetCurrency: 'cny',
+      currencyMap,
+    });
+    expect(fiatOf(row)).toMatchObject({ fee: '7', send: '13' });
+    const [usd] = convertHistoryTxsFiatCurrency({
+      txs: [tx],
+      targetCurrency: 'usd',
+      currencyMap,
+    });
+    expect(Number(usd.decodedTx.totalFeeFiatValue)).toBeCloseTo(7 / 6.5);
+  });
+
   it('returns rows already in the display currency untouched', () => {
     const tx = historyTx({ fiatCurrency: 'cny' });
     const txs = [tx];
