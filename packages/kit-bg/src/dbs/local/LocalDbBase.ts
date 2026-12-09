@@ -12860,15 +12860,34 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     });
     const existsAccounts = existsAccountsRecords.filter(Boolean);
 
-    // fix account name
+    // fix account name and preserve claimed UTXO findAddresses across re-add
     accounts.forEach((account) => {
-      if (!account.name) {
+      const existsAccount = existsAccounts.find(
+        (item) => item.id === account.id,
+      );
+      if (!account.name && existsAccount) {
         // keep exists account name
-        const existsAccount = existsAccounts.find(
-          (item) => item.id === account.id,
-        );
-        if (existsAccount) {
-          account.name = existsAccount?.name || account.name;
+        account.name = existsAccount?.name || account.name;
+      }
+      if (
+        existsAccount &&
+        existsAccount.type === EDBAccountType.UTXO &&
+        account.type === EDBAccountType.UTXO
+      ) {
+        const existingUtxo = existsAccount as IDBUtxoAccount;
+        const incomingUtxo = account as IDBUtxoAccount;
+        if (
+          existingUtxo.impl === incomingUtxo.impl &&
+          existingUtxo.path === incomingUtxo.path &&
+          existingUtxo.xpub &&
+          existingUtxo.xpub === incomingUtxo.xpub &&
+          existingUtxo.findAddresses &&
+          Object.keys(existingUtxo.findAddresses).length > 0
+        ) {
+          incomingUtxo.findAddresses = {
+            ...existingUtxo.findAddresses,
+            ...incomingUtxo.findAddresses,
+          };
         }
       }
       if (!account.name && accountNameBuilder) {

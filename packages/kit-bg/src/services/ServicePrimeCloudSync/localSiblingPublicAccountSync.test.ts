@@ -776,6 +776,9 @@ describe('syncCreatedPublicAccountsToLocalSiblings', () => {
         '0/0': 'bc1qclaimed000000000000000000000000000000000',
         '0/1': 'bc1qclaimed111111111111111111111111111111111',
       },
+      findAddresses: {
+        '0/100': 'bc1qclaimed100000000000000000000000000000000',
+      },
       xpub: 'zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs',
       relPath: '0/0',
     };
@@ -805,8 +808,25 @@ describe('syncCreatedPublicAccountsToLocalSiblings', () => {
     ).toHaveLength(0);
     const preservedBtc = (await getAllAccounts()).find(
       (item) => item.id === siblingBtcAccount.id,
-    );
+    ) as (IDBAccount & { findAddresses?: Record<string, string> }) | undefined;
     expect(preservedBtc?.addresses).toEqual(siblingBtcAccount.addresses);
+    expect(preservedBtc?.findAddresses).toEqual(
+      siblingBtcAccount.findAddresses,
+    );
+
+    // Re-adding the same Bitcoin account on wallet B must carry forward findAddresses.
+    const { findAddresses: _omitted, ...reAddedBtcAccount } = siblingBtcAccount;
+    await db.addAccountsToWallet({
+      walletId: walletB.id,
+      allAccountsBelongToNetworkId: 'btc--0',
+      accounts: [reAddedBtcAccount],
+    });
+    const reAddedStoredBtc = (await getAllAccounts()).find(
+      (item) => item.id === siblingBtcAccount.id,
+    ) as (IDBAccount & { findAddresses?: Record<string, string> }) | undefined;
+    expect(reAddedStoredBtc?.findAddresses).toEqual(
+      siblingBtcAccount.findAddresses,
+    );
   });
 
   it('syncs single-account removal while preserving sibling IndexedAccount when other child accounts remain', async () => {
