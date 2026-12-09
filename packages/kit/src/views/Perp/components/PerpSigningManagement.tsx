@@ -21,7 +21,6 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   useHyperLiquidAgentPasswordStatusAtom,
   usePerpsActiveAccountAtom,
-  usePerpsActiveAccountStatusAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -97,10 +96,11 @@ function PerpSigningManagementAccountContent({
   const listScrollMaxHeight = Math.min(420, Math.round(windowHeight * 0.52));
   const mainScrollMaxHeight = Math.min(420, Math.round(windowHeight * 0.55));
   const [passwordStatus] = useHyperLiquidAgentPasswordStatusAtom();
-  const [{ canTrade }] = usePerpsActiveAccountStatusAtom();
   const locked = passwordStatus.requiresPasswordSetupOrVerify;
   const isMounted = useIsMounted();
   const [selected, setSelected] = useState<ISigningMode>('agent');
+  // Preview only: this selection never changes the trading signer.
+  const [previewMode, setPreviewMode] = useState<ISigningMode | null>(null);
   const [view, setView] = useState<ISigningView>('main');
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
@@ -184,11 +184,12 @@ function PerpSigningManagementAccountContent({
   };
 
   const expired = validUntil !== null && validUntil <= Date.now();
-  const tradingEnabled = Boolean(canTrade && agent && !expired);
-  const primaryDisabled =
-    !hasAccount ||
-    pending ||
-    (!locked && (tradingEnabled || isLoading || !result));
+  let enableDisabled = Boolean(
+    !hasAccount || pending || (!locked && (agent || isLoading || !result)),
+  );
+  if (selected !== 'agent' || previewMode !== null) {
+    enableDisabled = pending || !hasAccount || selected === previewMode;
+  }
   const buttonStyles = getTradingButtonStyleValues('long');
 
   const handleUnlock = async () => {
@@ -299,7 +300,13 @@ function PerpSigningManagementAccountContent({
       // Stop on cancellation or error.
     } finally {
       if (isMounted.current) {
-        if (revokedCount > 0) {
+        if (revokedCount === items.length) {
+          Toast.success({
+            title: intl.formatMessage({
+              id: ETranslations.perp_agents_revoked__msg,
+            }),
+          });
+        } else if (revokedCount > 0) {
           Toast.success({
             title: intl.formatMessage(
               { id: ETranslations.perp_agents_revoked_count__msg },
@@ -732,19 +739,32 @@ function PerpSigningManagementAccountContent({
     );
   }
 
-  let enableLabelId = ETranslations.perp_trade_button_enable_trading;
-  if (tradingEnabled) enableLabelId = ETranslations.global_enabled;
-  if (expired) enableLabelId = ETranslations.perp_agent_expired__msg;
-  if (!hasAccount) {
-    enableLabelId = isAccountResolving
-      ? ETranslations.tray_loading_title
-      : ETranslations.global_select_wallet;
+  let enableLabelId: ETranslations =
+    ETranslations.perp_switch_main_signing__action;
+  if (selected === 'agent' && previewMode === null) {
+    enableLabelId = ETranslations.perp_trade_button_enable_trading;
+    if (agent && !expired) enableLabelId = ETranslations.global_enabled;
+    if (expired) enableLabelId = ETranslations.perp_agent_expired__msg;
+    if (!hasAccount) {
+      enableLabelId = isAccountResolving
+        ? ETranslations.tray_loading_title
+        : ETranslations.global_select_wallet;
+    }
+    if (hasAccount && (isLoading || !result))
+      enableLabelId = ETranslations.tray_loading_title;
+    if (result?.error) enableLabelId = ETranslations.explore_reload;
+    if (locked && hasAccount)
+      enableLabelId = ETranslations.perp_unlock_to_view__action;
+  } else {
+    if (selected === 'agent')
+      enableLabelId = ETranslations.perp_switch_agent_signing__action;
+    if (selected === previewMode) enableLabelId = ETranslations.global_enabled;
+    if (!hasAccount) {
+      enableLabelId = isAccountResolving
+        ? ETranslations.tray_loading_title
+        : ETranslations.global_select_wallet;
+    }
   }
-  if (hasAccount && (isLoading || !result))
-    enableLabelId = ETranslations.tray_loading_title;
-  if (result?.error) enableLabelId = ETranslations.explore_reload;
-  if (locked && hasAccount)
-    enableLabelId = ETranslations.perp_unlock_to_view__action;
 
   return (
     <>
@@ -973,13 +993,38 @@ function PerpSigningManagementAccountContent({
                       {formatShortAddress(accountAddress)}
                     </SizableText>
                   </XStack>
+                  <XStack
+                    alignItems="flex-start"
+                    justifyContent="space-between"
+                    gap="$3"
+                  >
+                    <SizableText
+                      size={cardLabelSize}
+                      color="$textSubdued"
+                      flexShrink={0}
+                    >
+                      {intl.formatMessage({
+                        id: ETranslations.perp_signing_method__title,
+                      })}
+                    </SizableText>
+                    <SizableText
+                      size={cardValueSize}
+                      flex={1}
+                      minWidth={0}
+                      textAlign="right"
+                    >
+                      {intl.formatMessage({
+                        id: ETranslations.perp_main_signing__desc,
+                      })}
+                    </SizableText>
+                  </XStack>
                 </YStack>
               )}
             </YStack>
           </YStack>
         </Dialog.ScrollView>
 
-        {selected === 'agent' ? (
+        <YStack gap="$3">
           <Button
             testID="perp-signing-enable"
             size={dialogButtonSize}
@@ -987,12 +1032,12 @@ function PerpSigningManagementAccountContent({
             color={buttonStyles.textColor}
             bg={buttonStyles.bg}
             hoverStyle={
-              !primaryDisabled ? { bg: buttonStyles.hoverBg } : undefined
+              !enableDisabled ? { bg: buttonStyles.hoverBg } : undefined
             }
             pressStyle={
-              !primaryDisabled ? { bg: buttonStyles.pressBg } : undefined
+              !enableDisabled ? { bg: buttonStyles.pressBg } : undefined
             }
-            disabled={primaryDisabled}
+            disabled={enableDisabled}
             disabledStyle={
               pending ? { opacity: 1, bg: buttonStyles.bg } : undefined
             }
@@ -1000,13 +1045,17 @@ function PerpSigningManagementAccountContent({
             loading={pending}
             onPress={async () => {
               if (!hasAccount || pendingRef.current) return;
+              if (selected !== 'agent' || previewMode !== null) {
+                setPreviewMode(selected);
+                return;
+              }
               if (locked) {
                 await handleUnlock();
                 return;
               }
               if (result?.error) {
-                await refreshExtraAgents();
-                await run();
+                // Start the forced list read before reusing its cache for the active agent.
+                await Promise.all([refreshExtraAgents(), run()]);
                 return;
               }
               pendingRef.current = true;
@@ -1017,15 +1066,14 @@ function PerpSigningManagementAccountContent({
                 pendingRef.current = false;
                 if (isMounted.current) {
                   setPending(false);
-                  await refreshExtraAgents();
-                  await run();
+                  await Promise.all([refreshExtraAgents(), run()]);
                 }
               }
             }}
           >
             {intl.formatMessage({ id: enableLabelId })}
           </Button>
-        ) : null}
+        </YStack>
       </YStack>
     </>
   );

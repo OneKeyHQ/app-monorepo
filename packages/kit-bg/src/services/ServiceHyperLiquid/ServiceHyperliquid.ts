@@ -34,6 +34,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   markPerpsColdStartPerf,
@@ -4280,7 +4281,14 @@ export default class ServiceHyperliquid extends ServiceBase {
     const key = { user: params.accountAddress.toLowerCase() as IHex };
     if (params.forceRefresh) void this.fetchExtraAgentsWithCache.delete(key);
     const rows = await this.fetchExtraAgentsWithCache(key);
-    return rows.toSorted((a, b) => (b.validUntil ?? 0) - (a.validUntil ?? 0));
+    return (rows ?? [])
+      .filter((item) => Boolean(item.address))
+      .map((item) => ({
+        name: item.name ?? '',
+        address: item.address,
+        validUntil: item.validUntil ?? null,
+      }))
+      .toSorted((a, b) => (b.validUntil ?? 0) - (a.validUntil ?? 0));
   }
 
   @backgroundMethod()
@@ -4326,9 +4334,11 @@ export default class ServiceHyperliquid extends ServiceBase {
         reply.response.type !== 'default' ||
         !(await this.waitForAgentConfirmation(params, (present) => !present))
       ) {
-        throw new OneKeyLocalError({
-          key: ETranslations.perp_agent_revoke_unconfirmed__msg,
-        });
+        throw new OneKeyLocalError(
+          appLocale.intl.formatMessage({
+            id: ETranslations.perp_agent_revoke_unconfirmed__msg,
+          }),
+        );
       }
     });
   }
@@ -4375,9 +4385,11 @@ export default class ServiceHyperliquid extends ServiceBase {
       row?.agentName !== target.agentName ||
       row.agentAddress.toLowerCase() !== target.agentAddress.toLowerCase()
     ) {
-      throw new OneKeyLocalError({
-        key: ETranslations.perp_active_agent_changed__msg,
-      });
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.perp_active_agent_changed__msg,
+        }),
+      );
     }
   }
 
@@ -4389,9 +4401,11 @@ export default class ServiceHyperliquid extends ServiceBase {
     this.assertAgentManagementAccount(params, checkSeq);
     const user = params.accountAddress.toLowerCase() as IHex;
     if (this.pendingAgentApprovals.has(user)) {
-      throw new OneKeyLocalError({
-        key: ETranslations.perp_agent_operation_pending__msg,
-      });
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.perp_agent_operation_pending__msg,
+        }),
+      );
     }
     const pending = Promise.resolve().then(async () => {
       const { default: Exchange } =
@@ -4402,8 +4416,16 @@ export default class ServiceHyperliquid extends ServiceBase {
         userAccountId,
         userAddress: user,
         checkSeq,
-        assertBeforeSign: () =>
-          exchange.assertCurrentAccount(userAccountId, user, checkSeq),
+        assertBeforeSign: (signerAddress) => {
+          exchange.assertCurrentAccount(userAccountId, user, checkSeq);
+          if (signerAddress?.toLowerCase() !== user) {
+            throw new OneKeyLocalError(
+              appLocale.intl.formatMessage({
+                id: ETranslations.perp_agent_signer_mismatch__msg,
+              }),
+            );
+          }
+        },
       });
       this.assertAgentManagementAccount(params, checkSeq);
       void this.fetchExtraAgentsWithCache.delete({ user });
@@ -4440,7 +4462,8 @@ export default class ServiceHyperliquid extends ServiceBase {
       }).catch(() => undefined);
       const present = rows?.some(
         ({ name, address }) =>
-          name === agentName && address.toLowerCase() === addressToMatch,
+          (name ?? '') === agentName &&
+          address.toLowerCase() === addressToMatch,
       );
       if (present !== undefined && isConfirmed(present)) return true;
       await timerUtils.wait(500);
@@ -4460,9 +4483,11 @@ export default class ServiceHyperliquid extends ServiceBase {
       address !== nextAddress?.toLowerCase() ||
       (await this.exchangeService.getAccount())?.toLowerCase() !== address
     ) {
-      throw new OneKeyLocalError({
-        key: ETranslations.perp_agent_replace_unconfirmed__msg,
-      });
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.perp_agent_replace_unconfirmed__msg,
+        }),
+      );
     }
   }
 

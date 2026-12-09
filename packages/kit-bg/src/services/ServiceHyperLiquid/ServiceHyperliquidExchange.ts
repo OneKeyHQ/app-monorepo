@@ -448,7 +448,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     userAccountId?: string;
     agentCredential?: IHyperLiquidAgentCredentialInfo;
     checkSeq?: number;
-    assertBeforeSign?: () => void;
+    assertBeforeSign?: (signerAddress: string) => void;
   }): Promise<void> {
     try {
       const { hyperliquidBuilderAddress, hyperliquidMaxBuilderFee } =

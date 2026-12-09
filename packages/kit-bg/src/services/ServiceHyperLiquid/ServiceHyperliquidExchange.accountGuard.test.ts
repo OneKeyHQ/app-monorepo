@@ -722,6 +722,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
   function prepareSignerLookup(
     nextAddress: string,
     nextAccountId = nextAddress,
+    signerAddress: string = ADDRESS_A,
   ) {
     selectAccount(ADDRESS_A);
     const signMessage = jest.fn().mockResolvedValue(`0x${'11'.repeat(64)}1b`);
@@ -739,7 +740,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
               accountAddress: nextAddress,
               accountId: nextAccountId,
             };
-            return { address: ADDRESS_A };
+            return { address: signerAddress };
           }),
       },
     };
@@ -781,40 +782,60 @@ describe('ServiceHyperliquidExchange account guard', () => {
     expect(result).toMatchObject({ message: accountChangedMessage });
   });
 
-  it('keeps the trading client when revocation switches wallet records during signer address lookup', async () => {
-    const { api, request, signMessage } = prepareSignerLookup(
+  it.each([
+    [
+      'the selected wallet ID changes',
+      ADDRESS_B,
+      ADDRESS_A,
+      accountChangedMessage,
+    ],
+    [
+      'the actual signer address differs',
       ADDRESS_A,
       ADDRESS_B,
-    );
-    const { agentName, agentAddress, validUntil } = credentialFor(ADDRESS_A);
-    mockExtraAgents.mockResolvedValue([
-      { name: agentName, address: agentAddress, validUntil },
-    ]);
-    const getOnekeyWallet = jest.spyOn(
-      api.serviceHyperliquidWallet,
-      'getOnekeyWallet',
-    );
-    const checker = createAccountChecker(api);
-    const exchange = service as unknown as { exchangeClient: ExchangeClient };
-    const tradingClient = exchange.exchangeClient;
-    await expect(
-      checker.revokeExtraAgent({
-        accountId: ADDRESS_A,
-        accountAddress: ADDRESS_A,
-        agentName,
-        agentAddress,
-      }),
-    ).rejects.toThrow(accountChangedMessage);
-    expect(getOnekeyWallet).toHaveBeenCalledWith({
-      userAccountId: ADDRESS_A,
-      expectedUserAddress: ADDRESS_A,
-      assertBeforeSign: expect.any(Function),
-    });
-    expect(api.serviceAccount.getAccount).toHaveBeenCalledTimes(2);
-    expect(signMessage).not.toHaveBeenCalled();
-    expect(request).not.toHaveBeenCalled();
-    expect(exchange.exchangeClient).toBe(tradingClient);
-  });
+      ETranslations.perp_agent_signer_mismatch__msg,
+    ],
+  ] as const)(
+    'keeps the trading client when revocation is blocked because %s',
+    async (_label, accountId, signerAddress, expectedMessage) => {
+      const { api, request, signMessage } = prepareSignerLookup(
+        ADDRESS_A,
+        accountId,
+        signerAddress,
+      );
+      const { agentName, agentAddress, validUntil } = credentialFor(ADDRESS_A);
+      mockExtraAgents.mockResolvedValue([
+        { name: agentName, address: agentAddress, validUntil },
+      ]);
+      const getOnekeyWallet = jest.spyOn(
+        api.serviceHyperliquidWallet,
+        'getOnekeyWallet',
+      );
+      const checker = createAccountChecker(api);
+      jest
+        .spyOn(checker, 'checkPerpsAccountStatus')
+        .mockResolvedValue(undefined);
+      const exchange = service as unknown as { exchangeClient: ExchangeClient };
+      const tradingClient = exchange.exchangeClient;
+      await expect(
+        checker.revokeExtraAgent({
+          accountId: ADDRESS_A,
+          accountAddress: ADDRESS_A,
+          agentName,
+          agentAddress,
+        }),
+      ).rejects.toThrow(expectedMessage);
+      expect(getOnekeyWallet).toHaveBeenCalledWith({
+        userAccountId: ADDRESS_A,
+        expectedUserAddress: ADDRESS_A,
+        assertBeforeSign: expect.any(Function),
+      });
+      expect(api.serviceAccount.getAccount).toHaveBeenCalledTimes(2);
+      expect(signMessage).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+      expect(exchange.exchangeClient).toBe(tradingClient);
+    },
+  );
 
   it('replaces only the current same-name slot when the agent slots are full', async () => {
     selectAccount(ADDRESS_A);
