@@ -3772,6 +3772,8 @@ export default class ServiceHyperliquid extends ServiceBase {
   // of order cannot overwrite newer results with stale ones
   private perpsAccountStatusCheckSeq = 0;
 
+  private agentManagementLockGeneration = 0;
+
   private pendingEnableTrading?: {
     accountAddress: string;
     accountId: string | null;
@@ -4486,6 +4488,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     run: (exchange: ServiceHyperliquidExchange) => Promise<T>,
   ): Promise<T> {
     const { perpsAccountStatusCheckSeq: checkSeq, backgroundApi } = this;
+    const lockGeneration = this.agentManagementLockGeneration;
     this.assertAgentManagementAccount(params);
     const user = params.accountAddress.toLowerCase() as IHex;
     if (this.pendingAgentApprovals.has(user)) {
@@ -4495,6 +4498,15 @@ export default class ServiceHyperliquid extends ServiceBase {
         }),
       );
     }
+    const assertSameLockGeneration = () => {
+      if (lockGeneration !== this.agentManagementLockGeneration) {
+        throw new OneKeyLocalError(
+          appLocale.intl.formatMessage({
+            id: ETranslations.active_trading_account_changed__msg,
+          }),
+        );
+      }
+    };
     const pending = Promise.resolve().then(async () => {
       const { default: Exchange } =
         await import('./ServiceHyperliquidExchange');
@@ -4505,6 +4517,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         userAddress: user,
         assertBeforeSign: (signerAddress) => {
           exchange.assertCurrentAccount(userAccountId, user);
+          assertSameLockGeneration();
           if (signerAddress?.toLowerCase() !== user) {
             throw new OneKeyLocalError(
               appLocale.intl.formatMessage({
@@ -4515,6 +4528,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         },
       });
       this.assertAgentManagementAccount(params);
+      assertSameLockGeneration();
       void this.fetchExtraAgentsWithCache.delete({ user });
       return run(exchange);
     });
@@ -5337,6 +5351,7 @@ export default class ServiceHyperliquid extends ServiceBase {
   @backgroundMethod()
   async disposeExchangeClients() {
     this.perpsAccountStatusCheckSeq += 1;
+    this.agentManagementLockGeneration += 1;
     this.pendingEnableTrading = undefined;
     this.pendingAgentRotations.clear();
     await this.exchangeService.dispose();

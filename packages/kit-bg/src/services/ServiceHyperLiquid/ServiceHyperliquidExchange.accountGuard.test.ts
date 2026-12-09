@@ -837,6 +837,39 @@ describe('ServiceHyperliquidExchange account guard', () => {
     },
   );
 
+  it('rejects pending agent revocation before signing when the app locks', async () => {
+    const { api, request, signMessage } = prepareSignerLookup(ADDRESS_A);
+    const checker = createAccountChecker(api);
+    api.serviceAccount.getAccount
+      .mockReset()
+      .mockResolvedValueOnce({ address: ADDRESS_A })
+      .mockImplementationOnce(async () => {
+        await checker.disposeExchangeClients();
+        return { address: ADDRESS_A };
+      });
+    const { agentName, agentAddress, validUntil } = credentialFor(ADDRESS_A);
+    mockExtraAgents
+      .mockResolvedValueOnce([
+        { name: agentName, address: agentAddress, validUntil },
+      ])
+      .mockResolvedValue([]);
+
+    const result = await checker
+      .revokeExtraAgent({
+        accountId: ADDRESS_A,
+        accountAddress: ADDRESS_A,
+        agentName,
+        agentAddress,
+      })
+      .catch((error: unknown) => error);
+
+    expect(api.serviceAccount.getAccount).toHaveBeenCalledTimes(2);
+    expect([signMessage.mock.calls.length, request.mock.calls.length]).toEqual([
+      0, 0,
+    ]);
+    expect(result).toMatchObject({ message: accountChangedMessage });
+  });
+
   it('reconciles the previewed address in the same slot after a lost receipt and concurrent refresh', async () => {
     selectAccount(ADDRESS_A);
     let saved = credentialFor(ADDRESS_A);
