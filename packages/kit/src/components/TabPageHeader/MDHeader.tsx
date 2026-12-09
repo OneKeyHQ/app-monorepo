@@ -1,13 +1,4 @@
-import {
-  type ReactNode,
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-
-import { useWindowDimensions } from 'react-native';
+import { type ReactNode, useMemo } from 'react';
 
 import {
   GlassButtonCapsule,
@@ -18,15 +9,14 @@ import {
   isLiquidGlassAvailable,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
-import type { IElement } from '@onekeyhq/components';
 import { WALLET_TYPE_HD } from '@onekeyhq/shared/src/consts/dbConsts';
 import type { ETranslations } from '@onekeyhq/shared/src/locale';
-import { useWindowControlsLeadingOffset } from '@onekeyhq/shared/src/modules/WindowControlsInsets';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
+import { useWindowControlsLeadingMargin } from '../../hooks/useWindowControlsLeadingMargin';
 import {
   useActiveAccount,
   useIsAccountSelectorSyncLoading,
@@ -241,29 +231,12 @@ export function MDHeader({
   pageScrollPosition?: SharedValue<number>;
 }) {
   const { top } = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const headerRef = useRef<IElement | null>(null);
-  const measureRequest = useRef(0);
-  const [headerWindowX, setHeaderWindowX] = useState(0);
-  const windowLeadingOffset = useWindowControlsLeadingOffset(20);
-  const measureHeaderPosition = useCallback(() => {
-    if (!windowLeadingOffset) return;
-    const header = headerRef.current;
-    measureRequest.current += 1;
-    const request = measureRequest.current;
-    header?.measureInWindow((x) => {
-      if (request === measureRequest.current && header === headerRef.current) {
-        setHeaderWindowX(x);
-      }
-    });
-  }, [windowLeadingOffset]);
-  useLayoutEffect(measureHeaderPosition, [
-    measureHeaderPosition,
-    width,
-    height,
-  ]);
   // Measure the host before applying the row margin: a detail pane may start beyond the window controls.
-  const windowControlsOffset = Math.max(0, windowLeadingOffset - headerWindowX);
+  const {
+    ref: headerRef,
+    onLayout: measureHeaderPosition,
+    margin: windowControlsOffset,
+  } = useWindowControlsLeadingMargin({ contentPadding: 20 });
   const isHomeTab =
     tabRoute === ETabRoutes.Home &&
     sceneName !== EAccountSelectorSceneName.homeUrlAccount;
