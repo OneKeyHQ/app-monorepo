@@ -123,12 +123,8 @@ function PrizeClaimDetailPage() {
         <YStack gap="$4">
           <DetailHero record={record} />
 
-          {isRejected ? (
-            <Notice
-              type="critical"
-              icon="InfoCircleOutline"
-              title={status.description}
-            />
+          {isRejected && status.description ? (
+            <Notice type="critical" title={status.description} />
           ) : null}
 
           <YStack bg="$bgSubdued" borderRadius="$3" p="$4" gap="$3">

@@ -72,9 +72,11 @@ function PrizeClaimSuccessPage() {
               </SizableText>
             ) : null}
           </YStack>
-          <YStack w="100%">
-            <PrizeCard prize={prize} />
-          </YStack>
+          {prize.kind === 'physical' ? (
+            <YStack w="100%">
+              <PrizeCard prize={prize} />
+            </YStack>
+          ) : null}
         </YStack>
       </Page.Body>
       <Page.Footer

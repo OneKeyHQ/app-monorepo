@@ -5,7 +5,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IStackProps } from '@onekeyhq/components';
+import type { IImageProps, IStackProps } from '@onekeyhq/components';
 import type { IPrizeItem } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
 /** A prize photo on a tile, so transparent and white images read alike. */
@@ -13,10 +13,12 @@ export function PrizeImage({
   uri,
   size,
   ...rest
-}: { uri: string; size: IStackProps['size'] } & IStackProps) {
+}: { uri: string; size: IImageProps['size'] } & IStackProps) {
   return (
     <Stack
-      size={size}
+      w={size}
+      h={size}
+      flexShrink={0}
       bg="$bgStrong"
       borderRadius="$2"
       overflow="hidden"
