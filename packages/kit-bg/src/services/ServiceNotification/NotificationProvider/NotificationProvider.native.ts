@@ -73,9 +73,18 @@ export default class NotificationProvider extends NotificationProviderBase {
     //   console.log('Notifications dropped');
     // });
 
-    // iOS: not working when jpush enabled, use JPush.addLocalNotificationListener instead
-    // Android: working
+    // Android delivers local notification taps through expo-notifications.
+    // On iOS with JPush enabled, @onekeyfe/react-native-jpush no longer swizzles
+    // UNUserNotificationCenter.setDelegate:, so expo-notifications'
+    // NotificationCenterManager chains JPUSHNotificationManager and forwards the
+    // same local-notification tap to both Expo and JPush. Skip Expo here on iOS
+    // when JPush is active so JPush.addLocalNotificationListener remains the
+    // single click source; iOS without JPush (e.g. Mac Catalyst / disabledJPush)
+    // still falls through to Expo.
     addNotificationResponseReceivedListener(async (event) => {
+      if (platformEnv.isNativeIOS && this.jpushProvider) {
+        return;
+      }
       const data = event?.notification?.request?.content?.data as
         | IJPushNotificationLocalEvent
         | undefined;
