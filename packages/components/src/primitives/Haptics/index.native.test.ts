@@ -1,12 +1,23 @@
-import { impactAsync, notificationAsync, selectionAsync } from 'expo-haptics';
+import {
+  impactAsync,
+  notificationAsync,
+  performAndroidHapticsAsync,
+  selectionAsync,
+} from 'expo-haptics';
 
 import {
+  AndroidHaptics,
   Haptics,
   ImpactFeedbackStyle,
   NotificationFeedbackType,
 } from './index.native';
 
+jest.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 jest.mock('expo-haptics', () => ({
+  AndroidHaptics: {
+    Clock_Tick: 'clock-tick',
+    Segment_Tick: 'segment-tick',
+  },
   ImpactFeedbackStyle: {
     Medium: 'medium',
   },
@@ -17,12 +28,14 @@ jest.mock('expo-haptics', () => ({
   },
   impactAsync: jest.fn(),
   notificationAsync: jest.fn(),
+  performAndroidHapticsAsync: jest.fn(),
   selectionAsync: jest.fn(),
 }));
 
 const impactAsyncMock = jest.mocked(impactAsync);
 const notificationAsyncMock = jest.mocked(notificationAsync);
 const selectionAsyncMock = jest.mocked(selectionAsync);
+const performAndroidHapticsAsyncMock = jest.mocked(performAndroidHapticsAsync);
 
 describe('Haptics', () => {
   beforeEach(() => {
@@ -51,9 +64,30 @@ describe('Haptics', () => {
     Haptics.success();
     Haptics.warning();
     Haptics.error();
+    Haptics.android(AndroidHaptics.Segment_Tick);
 
     expect(impactAsyncMock).not.toHaveBeenCalled();
     expect(selectionAsyncMock).not.toHaveBeenCalled();
     expect(notificationAsyncMock).not.toHaveBeenCalled();
+    expect(performAndroidHapticsAsyncMock).not.toHaveBeenCalled();
+  });
+
+  it("plays Android's own constant, and the fallback on a phone too old for it", async () => {
+    performAndroidHapticsAsyncMock
+      .mockRejectedValueOnce(new Error('not supported'))
+      .mockResolvedValueOnce(undefined);
+
+    Haptics.android(AndroidHaptics.Segment_Tick, AndroidHaptics.Clock_Tick);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(performAndroidHapticsAsyncMock).toHaveBeenNthCalledWith(
+      1,
+      AndroidHaptics.Segment_Tick,
+    );
+    expect(performAndroidHapticsAsyncMock).toHaveBeenNthCalledWith(
+      2,
+      AndroidHaptics.Clock_Tick,
+    );
   });
 });

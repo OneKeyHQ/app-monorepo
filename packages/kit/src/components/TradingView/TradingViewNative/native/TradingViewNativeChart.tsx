@@ -201,6 +201,7 @@ export const TradingViewNativeChart = memo(
     candleTimeMode = 'calendar',
     chartComponents,
     onInteractionChange,
+    onCrosshairVisibleChange,
     onSkiaError,
     chartSettings,
     chartType,
@@ -233,6 +234,7 @@ export const TradingViewNativeChart = memo(
     onVisiblePointRangeChange,
     candleLabels,
     points,
+    zeroVolumeIsMissing,
     subIndicatorPanes: inputSubIndicatorPanes = EMPTY_SUB_INDICATOR_PANES,
     testID,
     viewportRequest,
@@ -395,6 +397,18 @@ export const TradingViewNativeChart = memo(
         onInteractionChange?.(false);
       };
     }, [onInteractionChange]);
+    useAnimatedReaction(
+      () => chartRuntime.value.crosshair.visible,
+      (visible, previous) => {
+        if (onCrosshairVisibleChange && visible !== (previous ?? false))
+          scheduleOnRN(onCrosshairVisibleChange, visible);
+      },
+      [chartRuntime, onCrosshairVisibleChange],
+    );
+    useEffect(
+      () => () => onCrosshairVisibleChange?.(false),
+      [onCrosshairVisibleChange],
+    );
     useEffect(() => {
       reportInteraction(
         'drawingTool',
@@ -730,6 +744,7 @@ export const TradingViewNativeChart = memo(
           viewport: runtime.viewport,
           watermarkOpacity: scenePalette.value.watermarkOpacity,
           width: runtime.size.width,
+          zeroVolumeIsMissing,
         });
       },
       [
@@ -760,6 +775,7 @@ export const TradingViewNativeChart = memo(
         showPriceLegend,
         timeAxisFontSize,
         timeAxisHeight,
+        zeroVolumeIsMissing,
       ],
       onSkiaError,
     );

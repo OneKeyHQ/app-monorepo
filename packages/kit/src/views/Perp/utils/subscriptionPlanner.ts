@@ -35,6 +35,7 @@ export interface ITradeSubscriptionPlan {
 export function planTradeSubscriptions(params: {
   activeInstrument: IActiveTradeInstrument;
   hasAccount: boolean;
+  balanceNeedsMarks?: boolean;
   orderBookOptions?: IPerpsActiveOrderBookOptionsAtom;
   viewState: ITradeRouteViewState;
 }): ITradeSubscriptionPlan {
@@ -54,6 +55,7 @@ export function planTradeSubscriptions(params: {
   // (perps + spot) depends on spotTotalUsd from this subscription.
   const spotEnabled = hasAccount;
   const spotAssetCtxsEnabled =
+    Boolean(hasAccount && params.balanceNeedsMarks) ||
     isSpot ||
     isSpotSelectorOpen ||
     isAllSelectorOpen ||

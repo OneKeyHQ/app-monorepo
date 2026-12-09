@@ -29,6 +29,7 @@ import type {
   ILocalDBGetRecordsCountParams,
   ILocalDBGetRecordsCountResult,
   ILocalDBRemoveRecordsParams,
+  ILocalDBResetOptions,
   ILocalDBTxAddRecordsParams,
   ILocalDBTxAddRecordsResult,
   ILocalDBTxGetAllRecordsParams,
@@ -578,7 +579,7 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
     );
   }
 
-  abstract reset(onBlocked?: (bucket: string) => void): Promise<void>;
+  abstract reset(options?: ILocalDBResetOptions): Promise<void>;
 
   async clearRecords(params: { name: ELocalDBStoreNames }) {
     const deviceWrite =

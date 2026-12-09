@@ -260,7 +260,7 @@ function EarnPositionCardCmp({
           ? {
               role: 'button',
               onPress: openDetail,
-              cursor: 'pointer',
+              cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
               pressStyle: { opacity: 0.6 },
               ...buildKeyboardPressProps(openDetail, 2),
             }

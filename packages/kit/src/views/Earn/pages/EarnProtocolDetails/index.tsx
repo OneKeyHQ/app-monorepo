@@ -35,6 +35,7 @@ import {
   useActiveAccount,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { EarnRewardTokensContext } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/useEarnRewardTokens';
 import {
   EJotaiContextStoreNames,
   useDevSettingsPersistAtom,
@@ -1483,6 +1484,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
 
   const {
     detailInfo,
+    rewardTokensSnapshot,
     tokenInfo,
     protocolInfo,
     isLoading,
@@ -2175,27 +2177,29 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
         </Stack>
         {gtMd ? (
           <StickyFormColumn>
-            <ManagePositionPart
-              networkId={networkId}
-              symbol={symbol}
-              provider={provider}
-              vault={vault}
-              tokenImageUri={headerTokenLogoURI}
-              detailsUnavailable={Boolean(
-                platformEnv.isDesktop && (isError || !detailInfo),
-              )}
-              accountId={accountId}
-              indexedAccountId={indexedAccountId}
-              suppressPlatformBonus={Boolean(detailInfo?.platformBonus)}
-              bonusCard={platformEnv.isWeb ? wideCampaignBonusCard : null}
-              onCreateAddress={onCreateAddress}
-              onStakeWithdrawSuccess={handleActionSuccess}
-              utm={utm}
-              tab={formTab}
-              onTabChange={setFormTab}
-              initialAmount={resolvedParams.amount}
-              initialPayKey={resolvedParams.payKey}
-            />
+            <EarnRewardTokensContext.Provider value={rewardTokensSnapshot}>
+              <ManagePositionPart
+                networkId={networkId}
+                symbol={symbol}
+                provider={provider}
+                vault={vault}
+                tokenImageUri={headerTokenLogoURI}
+                detailsUnavailable={Boolean(
+                  platformEnv.isDesktop && (isError || !detailInfo),
+                )}
+                accountId={accountId}
+                indexedAccountId={indexedAccountId}
+                suppressPlatformBonus={Boolean(detailInfo?.platformBonus)}
+                bonusCard={platformEnv.isWeb ? wideCampaignBonusCard : null}
+                onCreateAddress={onCreateAddress}
+                onStakeWithdrawSuccess={handleActionSuccess}
+                utm={utm}
+                tab={formTab}
+                onTabChange={setFormTab}
+                initialAmount={resolvedParams.amount}
+                initialPayKey={resolvedParams.payKey}
+              />
+            </EarnRewardTokensContext.Provider>
           </StickyFormColumn>
         ) : null}
         {/* The narrow web layout (this demo's phone width) only */}
