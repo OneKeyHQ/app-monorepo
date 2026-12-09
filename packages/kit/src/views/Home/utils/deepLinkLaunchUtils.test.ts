@@ -1,4 +1,7 @@
+import { buildPlayInstallReferrer } from '@onekeyhq/shared/src/utils/webOpenInAppUtils';
+
 import {
+  buildAndroidIntentUrl,
   isAppClipBannerMetaContent,
   isIOSSafariUserAgent,
 } from './deepLinkLaunchUtils';
@@ -69,5 +72,34 @@ describe('isAppClipBannerMetaContent', () => {
     expect(isAppClipBannerMetaContent('app-id=1609559473')).toBe(false);
     expect(isAppClipBannerMetaContent('')).toBe(false);
     expect(isAppClipBannerMetaContent(null)).toBe(false);
+  });
+});
+
+describe('buildAndroidIntentUrl', () => {
+  const deepLink = 'onekey-wallet://web_open?url=x&utm_source=tg';
+
+  it('opens the package by scheme', () => {
+    expect(buildAndroidIntentUrl(deepLink)).toBe(
+      'intent://web_open?url=x&utm_source=tg#Intent;scheme=onekey-wallet;package=so.onekey.app.wallet;end',
+    );
+  });
+
+  it('hands the utm params to the Play Store as the install referrer', () => {
+    const intentUrl = buildAndroidIntentUrl(deepLink, {
+      marketReferrer: buildPlayInstallReferrer({
+        utm_source: 'tg',
+        utm_campaign: 'dec perps',
+      }),
+    });
+    expect(intentUrl).toBe(
+      'intent://web_open?url=x&utm_source=tg#Intent;scheme=onekey-wallet;package=so.onekey.app.wallet;S.market_referrer=utm_source%3Dtg%26utm_campaign%3Ddec%2520perps;end',
+    );
+    // Chrome decodes the extra once; Play then serves this referrer.
+    const referrer = decodeURIComponent(
+      /S\.market_referrer=([^;]*);/.exec(intentUrl)?.[1] ?? '',
+    );
+    expect(new URLSearchParams(referrer).get('utm_campaign')).toBe(
+      'dec perps',
+    );
   });
 });

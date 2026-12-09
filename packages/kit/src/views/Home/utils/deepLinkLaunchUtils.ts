@@ -3,9 +3,13 @@ import {
   APP_STORE_DOWNLOAD_LINK,
   APP_STORE_DOWNLOAD_WEB_LINK,
   DOWNLOAD_URL,
-  PLAY_STORE_LINK,
 } from '@onekeyhq/shared/src/config/appConfig';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  buildAppStoreLinkWithUtm,
+  buildPlayInstallReferrer,
+  buildPlayStoreLinkWithUtm,
+} from '@onekeyhq/shared/src/utils/webOpenInAppUtils';
 
 const IOS_STORE_WEB_FALLBACK_DELAY_MS = 300;
 const IOS_STORE_ELAPSED_THRESHOLD_MS = 1500;
@@ -63,40 +67,67 @@ export function hasAppClipBannerMeta(): boolean {
   );
 }
 
-export function buildAndroidIntentUrl(deepLinkUrl: string): string {
+/**
+ * `marketReferrer` becomes the Play install referrer when Chrome falls back
+ * to the Play Store because the App is not installed.
+ */
+export function buildAndroidIntentUrl(
+  deepLinkUrl: string,
+  { marketReferrer }: { marketReferrer?: string } = {},
+): string {
   const schemeEnd = deepLinkUrl.indexOf('://');
   if (schemeEnd === -1) {
     return deepLinkUrl;
   }
   const scheme = deepLinkUrl.slice(0, schemeEnd);
   const rest = deepLinkUrl.slice(schemeEnd + 3);
-  return `intent://${rest}#Intent;scheme=${scheme};package=${ANDROID_PACKAGE_NAME};end`;
+  const referrerExtra = marketReferrer
+    ? `S.market_referrer=${encodeURIComponent(marketReferrer)};`
+    : '';
+  return `intent://${rest}#Intent;scheme=${scheme};package=${ANDROID_PACKAGE_NAME};${referrerExtra}end`;
 }
 
-export function redirectToStore() {
+/**
+ * Opens the platform's store. `utmParams` tags the store link with the
+ * visit's campaign (Play install referrer / App Store campaign token).
+ */
+export function redirectToStore({
+  utmParams = {},
+}: { utmParams?: Record<string, string> } = {}) {
   if (platformEnv.isWebMobileIOS) {
     const storeStartTime = Date.now();
-    globalThis.location.href = APP_STORE_DOWNLOAD_LINK;
+    globalThis.location.href = buildAppStoreLinkWithUtm(
+      APP_STORE_DOWNLOAD_LINK,
+      utmParams,
+    );
     globalThis.setTimeout(() => {
       const elapsed = Date.now() - storeStartTime;
       const isVisible = globalThis.document?.visibilityState !== 'hidden';
       if (isVisible && elapsed <= IOS_STORE_ELAPSED_THRESHOLD_MS) {
-        globalThis.location.href = APP_STORE_DOWNLOAD_WEB_LINK;
+        globalThis.location.href = buildAppStoreLinkWithUtm(
+          APP_STORE_DOWNLOAD_WEB_LINK,
+          utmParams,
+        );
       }
     }, IOS_STORE_WEB_FALLBACK_DELAY_MS);
     return;
   }
   if (platformEnv.isWebMobileAndroid) {
-    globalThis.location.href = PLAY_STORE_LINK;
+    globalThis.location.href = buildPlayStoreLinkWithUtm(utmParams);
     return;
   }
   globalThis.location.href = DOWNLOAD_URL;
 }
 
-export function openAppViaDeepLink(deepLinkUrl: string) {
+export function openAppViaDeepLink(
+  deepLinkUrl: string,
+  { utmParams = {} }: { utmParams?: Record<string, string> } = {},
+) {
   if (!deepLinkUrl) return;
   if (platformEnv.isWebMobileAndroid) {
-    globalThis.location.href = buildAndroidIntentUrl(deepLinkUrl);
+    globalThis.location.href = buildAndroidIntentUrl(deepLinkUrl, {
+      marketReferrer: buildPlayInstallReferrer(utmParams),
+    });
     return;
   }
   globalThis.location.href = deepLinkUrl;

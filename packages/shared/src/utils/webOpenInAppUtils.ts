@@ -1,4 +1,8 @@
 import {
+  APP_STORE_PROVIDER_TOKEN,
+  PLAY_STORE_LINK,
+} from '../config/appConfig';
+import {
   EOneKeyDeepLinkPath,
   ONEKEY_APP_DEEP_LINK,
 } from '../consts/deeplinkConsts';
@@ -58,4 +62,52 @@ export function buildWebOpenInAppDeepLink(
     // Fall through to the bare link.
   }
   return `${ONEKEY_APP_DEEP_LINK}${EOneKeyDeepLinkPath.web_open}`;
+}
+
+// App Store Connect caps campaign tokens (`ct`) at 40 characters.
+const APP_STORE_CAMPAIGN_TOKEN_MAX_LENGTH = 40;
+
+/**
+ * Play Store link whose install referrer carries the visit's utm_* params.
+ * The App reports them on first launch (reportGooglePlayInstallAttribution).
+ */
+export function buildPlayInstallReferrer(
+  utmParams: Record<string, string>,
+): string {
+  return Object.entries(utmParams)
+    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+    .join('&');
+}
+
+export function buildPlayStoreLinkWithUtm(
+  utmParams: Record<string, string>,
+): string {
+  const referrer = buildPlayInstallReferrer(utmParams);
+  if (!referrer) {
+    return PLAY_STORE_LINK;
+  }
+  return `${PLAY_STORE_LINK}&referrer=${encodeURIComponent(referrer)}`;
+}
+
+/**
+ * App Store link tagged as an App Store Connect campaign, named after the
+ * visit's utm_source (and utm_campaign). Apple only reports these as
+ * aggregate counts in App Analytics; the App never sees them.
+ */
+export function buildAppStoreLinkWithUtm(
+  storeLink: string,
+  utmParams: Record<string, string>,
+  providerToken: string = APP_STORE_PROVIDER_TOKEN,
+): string {
+  const campaignToken = [utmParams.utm_source, utmParams.utm_campaign]
+    .filter(Boolean)
+    .join('_')
+    .slice(0, APP_STORE_CAMPAIGN_TOKEN_MAX_LENGTH);
+  if (!providerToken || !utmParams.utm_source || !campaignToken) {
+    return storeLink;
+  }
+  const separator = storeLink.includes('?') ? '&' : '?';
+  return `${storeLink}${separator}pt=${encodeURIComponent(
+    providerToken,
+  )}&ct=${encodeURIComponent(campaignToken)}&mt=8`;
 }

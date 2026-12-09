@@ -62,6 +62,13 @@ function buildCurrentPageDeepLink() {
   });
 }
 
+function getCurrentUtmParams() {
+  const pageUtmParams = getLoggerUtmParamsFromUrl(globalThis.location.href);
+  return Object.keys(pageUtmParams).length > 0
+    ? pageUtmParams
+    : landingUtmParams;
+}
+
 function getCurrentPathname() {
   return globalThis.location?.pathname ?? '';
 }
@@ -110,12 +117,14 @@ function handleOpen() {
       defaultLogger.app.page.webOpenInAppBanner({ action: 'openFailed' });
     },
   });
-  openAppViaDeepLink(buildCurrentPageDeepLink());
+  openAppViaDeepLink(buildCurrentPageDeepLink(), {
+    utmParams: getCurrentUtmParams(),
+  });
 }
 
 function handleDownload() {
   defaultLogger.app.page.webOpenInAppBanner({ action: 'download' });
-  redirectToStore();
+  redirectToStore({ utmParams: getCurrentUtmParams() });
 }
 
 function handleDismiss() {
