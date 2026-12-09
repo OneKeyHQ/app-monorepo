@@ -354,6 +354,47 @@ describe.each(['native main', 'desktop single runtime'])(
       view.unmount();
     });
 
+    it.each(['manual', 'automatic'])(
+      'keeps a restored %s pair through another Home account and records its owner',
+      async (selection) => {
+        const context = {
+          ...automaticContext,
+          defaultTokenSeed:
+            selection === 'manual'
+              ? undefined
+              : automaticContext.defaultTokenSeed,
+        };
+        setSnapshot(context);
+        const view = render(<SwapRootProvider />);
+        const store = jotaiContextStore.getOrCreateStore({
+          storeName: EJotaiContextStoreNames.swap,
+        });
+        await act(async () => {});
+        expect(store.get(swapInitialSelectedTokensSyncedAtom())).toBe(false);
+        await act(async () => {
+          appEventBus.emit(
+            EAppEventBusNames.AccountSelectorSelectedAccountUpdate,
+            {
+              sceneName: EAccountSelectorSceneName.home,
+              num: 0,
+              selectedAccount: {
+                ...mockHomeSelectedAccount,
+                indexedAccountId: 'account-2',
+              },
+              selectedAccountUpdatedAt: Date.now(),
+            },
+          );
+        });
+        expect(store.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+        expect(store.get(swapSelectToTokenAtom())).toEqual(toToken);
+        expect(store.get(swapSelectedTokensColdStartContextAtom())).toEqual({
+          ...context,
+          accountKey: 'wallet-1|account-2|default',
+        });
+        view.unmount();
+      },
+    );
+
     it('keeps automatic ownership when account initialization announces the same selection', async () => {
       setSnapshot(automaticContext);
       const view = render(<SwapRootProvider />);

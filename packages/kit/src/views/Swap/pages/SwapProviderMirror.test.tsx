@@ -20,6 +20,7 @@ import {
   swapInputAmountDraftsAtom,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
+  swapSelectedFromTokenBalanceAtom,
   swapSelectedTokensColdStartContextAtom,
   swapStockExecutionTokensAtom,
   swapToAnotherAccountAddressAtom,
@@ -696,8 +697,38 @@ describe('a draft that belongs to one account', () => {
     view.unmount();
   });
 
-  it('starts the draft over for another account', () => {
+  it('starts the draft over for another account and keeps its pair', () => {
     const store = leaveDraftFor(ownerA);
+    const context = {
+      accountKey: ownerA,
+      networkId: eth.networkId,
+      swapType: ESwapTabSwitchType.SWAP,
+      updatedAt: 1,
+    };
+    act(() => {
+      store.set(swapSelectedTokensColdStartContextAtom(), context);
+      store.set(swapSelectedFromTokenBalanceAtom(), '2');
+    });
+    const view = render(
+      <SwapProviderMirror storeName={storeName} draftOwnerKey={ownerB} />,
+    );
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(eth);
+    expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+    expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('');
+    // The pair is the new account's, and nothing waits on defaults.
+    expect(store.get(swapSelectedTokensColdStartContextAtom())).toEqual({
+      ...context,
+      accountKey: ownerB,
+    });
+    expect(store.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
+    view.unmount();
+  });
+
+  it('loads the default pair for another account when none was selected', () => {
+    const store = leaveDraftFor(ownerA);
+    act(() => {
+      store.set(swapSelectFromTokenAtom(), undefined);
+    });
     const view = render(
       <SwapProviderMirror storeName={storeName} draftOwnerKey={ownerB} />,
     );

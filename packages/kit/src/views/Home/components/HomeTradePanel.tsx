@@ -288,7 +288,8 @@ function HomeTradePanel({
       },
     [handoff, importAccountKey],
   );
-  // A row's hand-off, or another home account, starts the form over.
+  // A row's hand-off, or another home account, starts the form over. Another
+  // account alone keeps the pair it finds in the store.
   const formKey = `${importAccountKey}:${handoff?.at ?? 0}`;
   const { width: windowWidth } = useWindowDimensions();
   return (
@@ -329,7 +330,7 @@ function HomeTradePanel({
                   swapInitParams={swapInitParams}
                   reviewContextKey={`home-trade-panel:${formKey}`}
                   // The store outlives the form, so another home account has to
-                  // clear the draft it left.
+                  // clear the amounts it left. The pair stays.
                   draftOwnerKey={importAccountKey}
                 />
               </ErrorBoundarySimple>

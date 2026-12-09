@@ -55,23 +55,37 @@ type ISwapContextStore = ReturnType<
 // the Home account): the account each store's draft was last made for.
 const draftOwnerByStore = new Map<EJotaiContextStoreNames, string>();
 
-function clearSwapDraft(store: ISwapContextStore) {
-  store.set(swapSelectFromTokenAtom(), undefined);
-  store.set(swapSelectToTokenAtom(), undefined);
+// Another account starts the draft over: what was typed and what was read
+// for the previous account goes. The pair stays, as that is what the user is
+// trading, and from here on it is the new account's.
+function resetSwapDraftForOwner(store: ISwapContextStore, ownerKey: string) {
   store.set(swapSelectedFromTokenBalanceAtom(), '');
   store.set(swapSelectedToTokenBalanceAtom(), '');
   store.set(swapFromTokenAmountAtom(), { value: '', isInput: false });
   store.set(swapToTokenAmountAtom(), { value: '', isInput: false });
-  store.set(swapSelectedTokensColdStartContextAtom(), undefined);
-  store.set(swapStockSelectedTokenAtom(), undefined);
   store.set(swapManualSelectQuoteProvidersAtom(), undefined);
   store.set(swapToAnotherAccountAddressAtom(), {
     networkId: undefined,
     address: undefined,
     accountInfo: undefined,
   });
+  if (
+    store.get(swapSelectFromTokenAtom()) ||
+    store.get(swapSelectToTokenAtom())
+  ) {
+    const context = store.get(swapSelectedTokensColdStartContextAtom());
+    if (context && context.accountKey !== ownerKey) {
+      store.set(swapSelectedTokensColdStartContextAtom(), {
+        ...context,
+        accountKey: ownerKey,
+      });
+    }
+    return;
+  }
+  store.set(swapSelectedTokensColdStartContextAtom(), undefined);
+  store.set(swapStockSelectedTokenAtom(), undefined);
   store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
-  // Lets the default pair load again for the new account.
+  // Nothing was selected, so the default pair loads for the new account.
   store.set(swapInitialSelectedTokensSyncedAtom(), false);
 }
 
@@ -88,7 +102,7 @@ export const SwapProviderMirror = memo(
       pendingSwapDraft?: RefObject<ISwapInputAmountDraft | undefined>;
       homeSelectedAccountOnInit?: IAccountSelectorSelectedAccount | null;
       // The account the form's draft belongs to: another account starts the
-      // draft over before any entry seeding.
+      // draft over, keeping its pair, before any entry seeding.
       draftOwnerKey?: string;
       initialSelectedTokensOnInit?: {
         accountKey?: string;
@@ -119,7 +133,7 @@ export const SwapProviderMirror = memo(
       if (draftOwnerKey !== undefined) {
         const previousOwner = draftOwnerByStore.get(storeName);
         if (previousOwner !== undefined && previousOwner !== draftOwnerKey) {
-          clearSwapDraft(store);
+          resetSwapDraftForOwner(store, draftOwnerKey);
         }
         draftOwnerByStore.set(storeName, draftOwnerKey);
       }

@@ -29,6 +29,7 @@ import {
   SWAP_COLD_START_HOME_SCENE_NAME,
   buildSwapAutomaticDefaultTokenContext,
   buildSwapDefaultSelectedTokensFromHomeAccount,
+  getSwapSelectedTokensContextForAnotherHomeOwner,
   isSwapSelectedTokensColdStartContextMatchedWithSelectedAccount,
   shouldHandleSwapColdStartHomeAccountUpdate,
   shouldPreserveSwapUserInputAmountOnAccountSwitch,
@@ -196,13 +197,14 @@ function SwapColdStartCacheSync() {
         markInitialSelectedTokensSynced();
         return;
       }
+      const hasSelectedTokens = Boolean(
+        swapFromTokenRef.current || swapToTokenRef.current,
+      );
       if (
         shouldHandleSwapColdStartHomeAccountUpdate({
           cachedContext: selectedTokensColdStartContextRef.current,
           eventPayload,
-          hasSelectedTokens: Boolean(
-            swapFromTokenRef.current || swapToTokenRef.current,
-          ),
+          hasSelectedTokens,
           initialSelectedTokensSynced: initialSelectedTokensSyncedRef.current,
           swapType: swapTypeSwitchRef.current,
         })
@@ -225,6 +227,19 @@ function SwapColdStartCacheSync() {
             return;
           }
           clearSelectedTokens();
+        }
+      } else if (hasSelectedTokens && !initialSelectedTokensSyncedRef.current) {
+        // A restored pair stays through another Home account. Until the page
+        // mounts and takes over, record that account as its owner here, or the
+        // next launch reads the pair as another account's and drops it.
+        const nextOwnerContext =
+          getSwapSelectedTokensContextForAnotherHomeOwner({
+            cachedContext: selectedTokensColdStartContextRef.current,
+            selectedAccount: eventPayload.selectedAccount,
+          });
+        if (nextOwnerContext) {
+          selectedTokensColdStartContextRef.current = nextOwnerContext;
+          setSelectedTokensColdStartContext(nextOwnerContext);
         }
       }
     };

@@ -85,6 +85,7 @@ import {
   buildSwapSelectedTokensColdStartContext,
   getSelectedTokensColdStartChannelSupport,
   getSwapSelectedTokensColdStartContextNetworkId,
+  getSwapSelectedTokensContextForAnotherHomeOwner,
   getSwapTokenSupportTypes,
   isSelectedAccountMatched,
   isSwapAccountSelectionSyncAccepted,
@@ -1046,6 +1047,18 @@ export function useSwapInit(
                 : undefined,
             resetSwapType: !shouldPreserveLimitTabWithoutDefaultTokens,
           });
+        } else if (hasSelectedTokens) {
+          // The pair stays through another Home account and is that account's
+          // from here on.
+          const nextOwnerContext =
+            getSwapSelectedTokensContextForAnotherHomeOwner({
+              cachedContext: selectedTokensColdStartContextRef.current,
+              selectedAccount,
+            });
+          if (nextOwnerContext) {
+            selectedTokensColdStartContextRef.current = nextOwnerContext;
+            setSelectedTokensColdStartContext(nextOwnerContext);
+          }
         }
         const syncedSeedContext =
           getSwapDefaultTokenSeedContextForSyncedHomeAccount({
