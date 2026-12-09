@@ -208,6 +208,7 @@ jest.mock('@onekeyhq/components', () => ({
   Toast: { loading: mockPortfolioLoading, error: mockPortfolioError },
   Stack: () => null,
   Skeleton: { HeadingLg: () => null },
+  useNetInfo: () => ({ isRawInternetReachable: true }),
   onVisibilityStateChange: (listener: (visible: boolean) => void) => {
     mockVisibilityListener = listener;
     return () => {

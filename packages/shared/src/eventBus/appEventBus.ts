@@ -703,6 +703,7 @@ export interface IAppEventBusPayload {
   };
   [EAppEventBusNames.ShowHardwareErrorDialog]: IHardwareErrorDialogPayload;
   [EAppEventBusNames.SwapPanelDismissKeyboard]: undefined;
+  [EAppEventBusNames.SwapNetworksCatalogUpdated]: undefined;
   [EAppEventBusNames.HyperliquidDataUpdate]: {
     receivedAt?: number;
     type: string;
