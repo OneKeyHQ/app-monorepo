@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import { StyleSheet, View } from 'react-native';
 import { useThrottledCallback } from 'use-debounce';
@@ -38,11 +38,22 @@ import type {
   BottomTabNavigationOptions,
 } from '@react-navigation/bottom-tabs';
 import type { RouteProp } from '@react-navigation/native';
+import type { LayoutChangeEvent } from 'react-native';
 
 const tabBarRowStyle = {
   flexDirection: 'row' as const,
   justifyContent: 'space-around' as const,
 };
+
+export const WEB_MOBILE_BOTTOM_TAB_BAR_HEIGHT =
+  '--mobile-bottom-tab-bar-height';
+
+function updateWebTabBarHeight({ nativeEvent }: LayoutChangeEvent) {
+  document.documentElement.style.setProperty(
+    WEB_MOBILE_BOTTOM_TAB_BAR_HEIGHT,
+    `${nativeEvent.layout.height}px`,
+  );
+}
 
 export type IMobileBottomTabBarProps = BottomTabBarProps & {
   backgroundColor?: string;
@@ -62,6 +73,17 @@ export default function MobileBottomTabBar({
   const { routes } = state;
   const { bottom } = useSafeAreaInsets();
   const isTablet = isNativeTablet();
+
+  useEffect(() => {
+    if (platformEnv.isWeb) {
+      return () => {
+        document.documentElement.style.removeProperty(
+          WEB_MOBILE_BOTTOM_TAB_BAR_HEIGHT,
+        );
+      };
+    }
+  }, []);
+
   const onTabPress = useCallback(
     (
       route: RouteProp<Record<string, object | undefined>, string>,
@@ -181,6 +203,7 @@ export default function MobileBottomTabBar({
       bg="$bgApp"
       borderTopColor="$borderSubdued"
       pb={bottom}
+      onLayout={platformEnv.isWeb ? updateWebTabBarHeight : undefined}
     >
       <View style={tabBarRowStyle}>{tabs}</View>
     </Stack>

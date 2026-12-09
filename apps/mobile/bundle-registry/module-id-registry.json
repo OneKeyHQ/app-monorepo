@@ -23843,6 +23843,7 @@
     "packages/kit/src/components/WebDapp/OneKeyWalletConnectionOptions.tsx": 23872,
     "packages/kit/src/components/WebDapp/WebDappEmptyView.tsx": 5322,
     "packages/kit/src/components/WebDapp/hooks/useFallbackWallets.ts": 13134,
+    "packages/kit/src/components/WebOpenInAppBanner/index.tsx": 12699,
     "packages/kit/src/components/WebView/ErrorView.tsx": 20511,
     "packages/kit/src/components/WebView/InpageProviderWebView.native.tsx": 9630,
     "packages/kit/src/components/WebView/NativeWebView.tsx": 718,

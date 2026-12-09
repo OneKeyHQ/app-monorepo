@@ -13,6 +13,7 @@ import {
   useOnRouterChange,
 } from '@onekeyhq/components';
 import type { IStackProps } from '@onekeyhq/components';
+import { WEB_MOBILE_BOTTOM_TAB_BAR_HEIGHT } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/MobileBottomTabBar';
 import Logo from '@onekeyhq/kit/assets/logo_round_decorated.png';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -37,7 +38,7 @@ import {
 
 const BANNER_WEB_STYLE = {
   position: 'fixed',
-  top: 0,
+  bottom: `var(${WEB_MOBILE_BOTTOM_TAB_BAR_HEIGHT}, env(safe-area-inset-bottom, 0px))`,
   left: 0,
   right: 0,
 } as IStackProps['$platform-web'];
@@ -136,7 +137,7 @@ export function WebOpenInAppBanner() {
   return (
     <Stack
       px="$3"
-      pt="$2"
+      pb="$2"
       zIndex={100_000}
       pointerEvents="box-none"
       $platform-web={BANNER_WEB_STYLE}
@@ -154,20 +155,35 @@ export function WebOpenInAppBanner() {
         borderWidth="$px"
         borderColor="$borderSubdued"
         elevation={10}
-        role="button"
-        hoverStyle={{ bg: '$bgHover' }}
-        pressStyle={{ bg: '$bgActive' }}
-        onPress={isOpenFailed ? handleDownload : handleOpen}
-        testID="web-open-in-app-banner-open"
       >
-        <Image source={Logo} size="$8" borderRadius="$2" />
-        <SizableText size="$bodyMdMedium" flex={1} numberOfLines={2}>
-          {intl.formatMessage({
-            id: isOpenFailed
-              ? ETranslations.referral_web_landing_app_open_hint
-              : ETranslations.open_in_mobile_app,
-          })}
-        </SizableText>
+        <XStack
+          flex={1}
+          minWidth={0}
+          gap="$3"
+          alignItems="center"
+          role="button"
+          cursor="pointer"
+          hoverStyle={{ bg: '$bgHover' }}
+          pressStyle={{ bg: '$bgActive' }}
+          onPress={isOpenFailed ? handleDownload : handleOpen}
+          testID="web-open-in-app-banner-open"
+        >
+          <Image source={Logo} size="$8" borderRadius="$2" />
+          <SizableText size="$bodyMdMedium" flex={1} numberOfLines={2}>
+            {intl.formatMessage({
+              id: isOpenFailed
+                ? ETranslations.referral_web_landing_app_open_hint
+                : ETranslations.open_in_mobile_app,
+            })}
+          </SizableText>
+          {!isOpenFailed ? (
+            <Icon
+              name="ChevronRightSmallOutline"
+              size="$5"
+              color="$iconSubdued"
+            />
+          ) : null}
+        </XStack>
         {isOpenFailed ? (
           <Button
             size="small"
@@ -177,18 +193,15 @@ export function WebOpenInAppBanner() {
           >
             {intl.formatMessage({ id: ETranslations.global_download_app })}
           </Button>
-        ) : (
-          <Icon
-            name="ChevronRightSmallOutline"
-            size="$5"
-            color="$iconSubdued"
-          />
-        )}
+        ) : null}
         <IconButton
           variant="tertiary"
           size="small"
           icon="CrossedSmallOutline"
-          title={intl.formatMessage({ id: ETranslations.global_close })}
+          accessibilityLabel={intl.formatMessage({
+            id: ETranslations.global_close,
+          })}
+          hotKey
           onPress={handleDismiss}
           testID="web-open-in-app-banner-close"
         />
