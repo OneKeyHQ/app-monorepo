@@ -1,0 +1,267 @@
+import {
+  EMessageTypesAptos,
+  EMessageTypesEth,
+} from '@onekeyhq/shared/types/message';
+
+import {
+  getMessagePageText,
+  getSignatureConfirmMessageContent,
+} from './signatureConfirmMessage';
+
+const OWNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const SPENDER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+
+const toHex = (text: string) =>
+  `0x${Buffer.from(text, 'utf8').toString('hex')}`;
+
+describe('getSignatureConfirmMessageContent', () => {
+  it('reads a personal_sign message sent as hex as its text', () => {
+    const text = 'Sign in to app.example.org\n\nNonce: 8f2c41d9';
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.PERSONAL_SIGN,
+        message: toHex(text),
+      }),
+    ).toEqual({ kind: 'text', text });
+  });
+
+  it('keeps bytes that are not text as sent', () => {
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.PERSONAL_SIGN,
+        message: '0x01',
+      }),
+    ).toEqual({ kind: 'raw', raw: '0x01' });
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.PERSONAL_SIGN,
+        message: '0xff',
+      }),
+    ).toEqual({ kind: 'raw', raw: '0xff' });
+  });
+
+  it('never reads an eth_sign hash as text', () => {
+    const hash = `0x${'9a3f5c1e'.repeat(8)}`;
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.ETH_SIGN,
+        message: hash,
+      }),
+    ).toEqual({ kind: 'raw', raw: hash });
+  });
+
+  it('lists typed data field by field under its type and app', () => {
+    const message = JSON.stringify({
+      types: {
+        EIP712Domain: [
+          { name: 'name', type: 'string' },
+          { name: 'chainId', type: 'uint256' },
+        ],
+      },
+      primaryType: 'Order',
+      domain: { name: 'Example Exchange', chainId: 1 },
+      message: {
+        maker: OWNER,
+        details: { spender: SPENDER, amount: '1000', partial: false },
+        fees: [10, 20],
+      },
+    });
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message,
+      }),
+    ).toEqual({
+      kind: 'typedData',
+      title: 'Order',
+      app: 'Example Exchange',
+      fields: [
+        { label: 'Maker', value: OWNER },
+        {
+          label: 'Details',
+          fields: [
+            { label: 'Spender', value: SPENDER },
+            { label: 'Amount', value: '1000' },
+            { label: 'Partial', value: 'false' },
+          ],
+        },
+        {
+          label: 'Fees',
+          fields: [
+            { label: '#1', value: '10' },
+            { label: '#2', value: '20' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('lists only the fields its types sign, and keeps apart names that would read alike', () => {
+    const message = JSON.stringify({
+      types: {
+        EIP712Domain: [{ name: 'name', type: 'string' }],
+        Mail: [
+          { name: 'recipient', type: 'address' },
+          { name: 'amount', type: 'uint256' },
+          { name: 'items', type: 'Item[]' },
+        ],
+        Item: [
+          { name: 'note', type: 'string' },
+          { name: 'Note', type: 'string' },
+        ],
+      },
+      primaryType: 'Mail',
+      domain: { name: 'Example' },
+      message: {
+        // Not in its type, so not signed: a site can write anything here.
+        Recipient: OWNER,
+        recipient: SPENDER,
+        amount: '5',
+        items: [{ note: 'a', Note: 'b' }],
+        extra: 'unsigned',
+      },
+    });
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message,
+      }),
+    ).toEqual({
+      kind: 'typedData',
+      title: 'Mail',
+      app: 'Example',
+      fields: [
+        { label: 'Recipient', value: SPENDER },
+        { label: 'Amount', value: '5' },
+        {
+          label: 'Items',
+          fields: [
+            {
+              label: '#1',
+              fields: [
+                { label: 'note', value: 'a' },
+                { label: 'Note', value: 'b' },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('lists v1 typed data by name', () => {
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.TYPED_DATA_V1,
+        message: JSON.stringify([
+          { type: 'string', name: 'note', value: 'Hello' },
+          { type: 'uint32', name: 'count', value: '7' },
+        ]),
+      }),
+    ).toEqual({
+      kind: 'typedData',
+      fields: [
+        { label: 'Note', value: 'Hello' },
+        { label: 'Count', value: '7' },
+      ],
+    });
+  });
+
+  it('shows typed data that does not parse as its text', () => {
+    expect(
+      getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message: '{not json',
+      }),
+    ).toEqual({ kind: 'text', text: '{not json' });
+  });
+  it('names no app the domain doesn’t sign', () => {
+    const typedData = (domainTypes: { name: string; type: string }[]) =>
+      JSON.stringify({
+        types: {
+          EIP712Domain: domainTypes,
+          Mail: [{ name: 'note', type: 'string' }],
+        },
+        primaryType: 'Mail',
+        domain: { name: 'Uniswap', chainId: 1 },
+        message: { note: 'hi' },
+      });
+    const appOf = (message: string) => {
+      const content = getSignatureConfirmMessageContent({
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message,
+      });
+      return content.kind === 'typedData' ? content.app : 'not typed data';
+    };
+    // Left out of EIP712Domain, the name isn't hashed: a site could write any app's name there.
+    expect(appOf(typedData([{ name: 'chainId', type: 'uint256' }]))).toBe(
+      undefined,
+    );
+    expect(
+      appOf(
+        typedData([
+          { name: 'name', type: 'string' },
+          { name: 'chainId', type: 'uint256' },
+        ]),
+      ),
+    ).toBe('Uniswap');
+  });
+});
+
+describe('getMessagePageText', () => {
+  it('lays out typed data whole, domain included', () => {
+    const typedData = {
+      types: { Permit: [{ name: 'owner', type: 'address' }] },
+      primaryType: 'Permit',
+      domain: { name: 'USD Coin', chainId: 1 },
+      message: { owner: '0x00000000000000000000000000000000000000aa' },
+    };
+    const text = getMessagePageText({
+      type: EMessageTypesEth.TYPED_DATA_V4,
+      message: JSON.stringify(typedData),
+    });
+    expect(text).toBe(JSON.stringify(typedData, null, 2));
+    expect(text).toContain('"domain"');
+  });
+
+  it('keeps typed data that does not parse as sent', () => {
+    expect(
+      getMessagePageText({
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message: 'not json',
+      }),
+    ).toBe('not json');
+  });
+
+  it('reads a personal_sign message sent as hex as its text', () => {
+    expect(
+      getMessagePageText({
+        type: EMessageTypesEth.PERSONAL_SIGN,
+        message: '0x68656c6c6f',
+      }),
+    ).toBe('hello');
+  });
+
+  it('shows the full text an Aptos signature covers, not only the site’s part', () => {
+    const fullMessage =
+      'APTOS\naddress: 0x1\napplication: app.example.org\nchainId: 1\nmessage: Sign in\nnonce: 42';
+    const unsignedMessage = {
+      type: EMessageTypesAptos.SIGN_MESSAGE,
+      message: fullMessage,
+      payload: {
+        address: '0x1',
+        application: 'app.example.org',
+        chainId: 1,
+        message: 'Sign in',
+        nonce: '42',
+        fullMessage,
+      },
+    };
+    expect(getMessagePageText(unsignedMessage)).toBe(fullMessage);
+    // The page's body keeps the site's words.
+    expect(getSignatureConfirmMessageContent(unsignedMessage)).toEqual({
+      kind: 'text',
+      text: 'Sign in',
+    });
+  });
+});
