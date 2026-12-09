@@ -16,6 +16,7 @@ type ITestParamList = {
   MobilePerpMarket: undefined;
   [ETabMarketRoutes.MarketDetailV2]: { network: string; tokenAddress: string };
   SendConfirm: { amount: string };
+  ExportAddressesModal: { networkId: string };
   NonExistentRoute: undefined;
 };
 
@@ -363,6 +364,73 @@ describe('useAppNavigation push with an active modal route', () => {
 
     expect(mockNavigate).toHaveBeenCalledTimes(1);
     expect(mockNavigate).toHaveBeenCalledWith('SendConfirm', { amount: '1' });
+  });
+
+  it('allows pushing inside a sibling modal stack navigated from Prime when modalRoute.params.screen is stale', () => {
+    mockCurrentNavState = {
+      index: 0,
+      routes: [{ name: 'BulkCopyAddressesModal' }],
+      routeNames: ['BulkCopyAddressesModal', 'ExportAddressesModal'],
+    };
+    mockParentState = {
+      index: 1,
+      routes: [
+        { name: EModalRoutes.PrimeModal },
+        { name: EModalRoutes.BulkCopyAddressesModal },
+      ],
+    };
+    mockRootState = {
+      index: 1,
+      routes: [
+        { key: 'main-1', name: ERootRoutes.Main },
+        {
+          key: 'modal-prime-1',
+          name: ERootRoutes.Modal,
+          params: {
+            screen: EModalRoutes.PrimeModal,
+          },
+          state: {
+            index: 1,
+            routes: [
+              {
+                key: 'prime-modal-1',
+                name: EModalRoutes.PrimeModal,
+              },
+              {
+                key: 'bulk-copy-modal-1',
+                name: EModalRoutes.BulkCopyAddressesModal,
+                state: {
+                  index: 0,
+                  routeNames: [
+                    'BulkCopyAddressesModal',
+                    'ExportAddressesModal',
+                  ],
+                  routes: [
+                    {
+                      key: 'bulk-copy-1',
+                      name: 'BulkCopyAddressesModal',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const { result } = renderHook(() =>
+      useAppNavigation<IPageNavigationProp<ITestParamList>>(),
+    );
+
+    act(() => {
+      result.current.push('ExportAddressesModal', { networkId: 'evm--1' });
+    });
+
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('ExportAddressesModal', {
+      networkId: 'evm--1',
+    });
   });
 
   it('still redirects into the active modal when the caller cannot handle the route and the mounted modal owns it', () => {

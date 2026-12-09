@@ -44,12 +44,16 @@ const getModalRoute = () => {
 };
 
 const getScreenName = (modalRoute: ReturnType<typeof getModalRoute>) => {
+  // Prefer the mounted modal stack's active route over initial route params:
+  // navigating between sibling modal stacks (e.g. Prime -> BulkCopyAddresses)
+  // advances modalRoute.state while modalRoute.params.screen remains stale.
   return (
+    modalRoute?.state?.routes?.[modalRoute.state?.index || 0]?.name ||
     (
       modalRoute?.params as {
-        screen: string;
+        screen?: string;
       }
-    )?.screen || modalRoute?.state?.routes?.[modalRoute.state?.index || 0]?.name
+    )?.screen
   );
 };
 
