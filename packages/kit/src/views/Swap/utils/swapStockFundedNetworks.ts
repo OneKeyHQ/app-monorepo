@@ -62,16 +62,18 @@ export function getTradableStockVariantNetworkIds(
 
 // The funded networks among those asked about, or undefined while any of them
 // has no answer for this account that is recent enough to decide with.
-// `allowAged` also accepts answers past that age, for when the wait for a
-// fresh one is over.
+// `afterWait` is for when the wait for fresh answers is over: answers past
+// that age count too, and a network still without one counts as not funded,
+// so a slow network does not hide what the others already said. Undefined
+// then means no network has an answer at all.
 export function peekStockFundedNetworkIds({
   account,
   networkIds,
-  allowAged = false,
+  afterWait = false,
 }: {
   account: ISwapStockFundingAccount;
   networkIds: string[];
-  allowAged?: boolean;
+  afterWait?: boolean;
 }): ReadonlySet<string> | undefined {
   const ids = normalizeNetworkIds(networkIds);
   // Without an account nothing is funded, and with fewer than two networks
@@ -83,11 +85,14 @@ export function peekStockFundedNetworkIds({
     const entry = entries?.get(id);
     return Boolean(
       entry &&
-      (allowAged || now - entry.updatedAt < STOCK_FUNDED_NETWORKS_REFRESH_MS),
+      (afterWait || now - entry.updatedAt < STOCK_FUNDED_NETWORKS_REFRESH_MS),
     );
   };
-  if (!ids.every(isKnown)) return undefined;
-  return new Set(ids.filter((id) => entries?.get(id)?.funded));
+  const knownIds = ids.filter(isKnown);
+  if (afterWait ? !knownIds.length : knownIds.length < ids.length) {
+    return undefined;
+  }
+  return new Set(knownIds.filter((id) => entries?.get(id)?.funded));
 }
 
 function storeStockFundedNetworks({
@@ -122,8 +127,39 @@ function storeStockFundedNetworks({
   }
 }
 
+// One request per network: each answer is stored as it lands, whatever the
+// other networks take. Concurrent callers for a network share its request.
+function requestStockFundedNetwork(
+  account: ISwapStockFundingAccount,
+  networkId: string,
+): Promise<void> {
+  const requestKey = `${account.accountKey}|${networkId}`;
+  const pending = pendingRequests.get(requestKey);
+  if (pending) return pending;
+  const networkIds = [networkId];
+  const request = backgroundApiProxy.serviceSwap
+    .getStockFundedPayNetworkIds({ stockFunding: account, networkIds })
+    .then(({ fundedNetworkIds, failedNetworkIds }) => {
+      storeStockFundedNetworks({
+        accountKey: account.accountKey,
+        networkIds,
+        fundedNetworkIds,
+        failedNetworkIds,
+      });
+    })
+    // A failed request leaves the question open for the next entry.
+    .catch(() => undefined)
+    .finally(() => {
+      if (pendingRequests.get(requestKey) === request) {
+        pendingRequests.delete(requestKey);
+      }
+    });
+  pendingRequests.set(requestKey, request);
+  return request;
+}
+
 // Asks the background about the networks that have no answer yet or whose
-// answer has aged. Concurrent callers for the same question share a request.
+// answer has aged, and resolves once all of them have answered.
 export function refreshStockFundedNetworkIds({
   account,
   networkIds,
@@ -142,37 +178,14 @@ export function refreshStockFundedNetworkIds({
     const entry = entries?.get(id);
     return !entry || now - entry.updatedAt >= STOCK_FUNDED_NETWORKS_REFRESH_MS;
   });
-  if (!staleIds.length) return Promise.resolve();
-  const requestKey = `${account.accountKey}|${staleIds.join(',')}`;
-  const pending = pendingRequests.get(requestKey);
-  if (pending) return pending;
-  const request = backgroundApiProxy.serviceSwap
-    .getStockFundedPayNetworkIds({
-      stockFunding: account,
-      networkIds: staleIds,
-    })
-    .then(({ fundedNetworkIds, failedNetworkIds }) => {
-      storeStockFundedNetworks({
-        accountKey: account.accountKey,
-        networkIds: staleIds,
-        fundedNetworkIds,
-        failedNetworkIds,
-      });
-    })
-    // A failed request leaves the question open for the next entry.
-    .catch(() => undefined)
-    .finally(() => {
-      if (pendingRequests.get(requestKey) === request) {
-        pendingRequests.delete(requestKey);
-      }
-    });
-  pendingRequests.set(requestKey, request);
-  return request;
+  return Promise.all(
+    staleIds.map((id) => requestStockFundedNetwork(account, id)),
+  ).then(() => undefined);
 }
 
 // What is known now when the answer is recent, otherwise the next answer if
-// it arrives within the wait, otherwise an aged answer when there is one.
-// Undefined means "decide without balances".
+// it arrives within the wait, otherwise what the networks that did answer
+// say, aged answers included. Undefined means "decide without balances".
 export async function resolveStockFundedNetworkIds({
   account,
   networkIds,
@@ -184,7 +197,7 @@ export async function resolveStockFundedNetworkIds({
   const known = peekStockFundedNetworkIds({ account, networkIds });
   if (known) return known;
   await resolveBeforeTimeout(refresh, STOCK_FUNDED_NETWORKS_WAIT_MS);
-  return peekStockFundedNetworkIds({ account, networkIds, allowAged: true });
+  return peekStockFundedNetworkIds({ account, networkIds, afterWait: true });
 }
 
 export function buildSwapStockFundedNetworkLookup(

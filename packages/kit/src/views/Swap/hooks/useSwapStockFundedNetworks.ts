@@ -83,8 +83,8 @@ export function useSwapStockFundedNetworks({
         ? peekStockFundedNetworkIds({
             account,
             networkIds,
-            // Once the wait for this scope is over, an aged answer will do.
-            allowAged: settled.scope === scope,
+            // Once the wait for this scope is over, what is there decides.
+            afterWait: settled.scope === scope,
           })
         : undefined,
     // `settled` re-reads the cache once a request has stored its answer.

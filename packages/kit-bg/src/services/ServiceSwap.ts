@@ -2759,9 +2759,9 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   // Per network, so every stock that trades on it shares one answer. One
-  // balance that covers a buy settles it, whatever the other reads say. Short
-  // of that, a failed read throws and is not cached; a settled answer is kept
-  // as long as the funding source list above.
+  // balance that covers a buy settles it at once, whatever the other reads
+  // say or take. Short of that, a failed read throws and is not cached; a
+  // settled answer is kept as long as the funding source list above.
   private getStockPayNetworkFundedMemo = memoizee(
     async (
       _accountKey: string,
@@ -2787,33 +2787,36 @@ export default class ServiceSwap extends ServiceBase {
       const payTokens = (config.speedConfig?.defaultTokens ?? []).filter(
         (token) => !token.isNative && isStockPayTokenSymbol(token.symbol),
       );
-      const reads = await Promise.allSettled(
-        payTokens.map(async (payToken) => {
-          const details = await this.fetchSwapTokenDetails({
-            protocol: EProtocolOfExchange.STOCK,
-            networkId: payToken.networkId,
-            contractAddress: payToken.contractAddress,
-            accountId: account.id,
-            accountAddress,
-            currency: USD_CURRENCY_ID,
-            throwOnError: true,
-          });
-          const detail = details?.find((item) =>
-            equalTokenNoCaseSensitive({ token1: item, token2: payToken }),
-          );
-          if (detail?.balanceParsed === undefined) {
-            throw new OneKeyLocalError('Stock pay balance is unavailable');
-          }
-          return detail;
-        }),
-      );
-      const balances = reads.flatMap((read) =>
-        read.status === 'fulfilled' ? [read.value] : [],
-      );
-      if (isStockPayNetworkFunded(balances)) return true;
-      if (balances.length < reads.length) {
-        throw new OneKeyLocalError('Stock pay balance is unavailable');
-      }
+      const reads = payTokens.map(async (payToken) => {
+        const details = await this.fetchSwapTokenDetails({
+          protocol: EProtocolOfExchange.STOCK,
+          networkId: payToken.networkId,
+          contractAddress: payToken.contractAddress,
+          accountId: account.id,
+          accountAddress,
+          currency: USD_CURRENCY_ID,
+          throwOnError: true,
+        });
+        const detail = details?.find((item) =>
+          equalTokenNoCaseSensitive({ token1: item, token2: payToken }),
+        );
+        if (detail?.balanceParsed === undefined) {
+          throw new OneKeyLocalError('Stock pay balance is unavailable');
+        }
+        return detail;
+      });
+      // True at the first balance that covers a buy, false once every read
+      // has settled without one.
+      const funded = await new Promise<boolean>((resolve) => {
+        void Promise.allSettled(
+          reads.map(async (read) => {
+            if (isStockPayNetworkFunded([await read])) resolve(true);
+          }),
+        ).then(() => resolve(false));
+      });
+      if (funded) return true;
+      // Every read has settled by now: a failed one throws here.
+      await Promise.all(reads);
       return false;
     },
     { max: 60, maxAge: 60_000, promise: true },

@@ -285,6 +285,7 @@ describe('stock funding discovery', () => {
           const symbol = contractAddress === '0xusdc' ? 'USDC' : 'USDT';
           const balance = balances[`${networkId}:${symbol}`];
           if (balance === 'error') throw new OneKeyLocalError('offline');
+          if (balance === 'pending') return new Promise<never>(() => undefined);
           return [
             {
               ...payToken(networkId, symbol),
@@ -337,20 +338,23 @@ describe('stock funding discovery', () => {
         'evm--1:USDT': '100',
         'evm--56:USDC': '50',
         'evm--56:USDT': undefined,
+        // Does not wait for a read that never returns.
+        'evm--10:USDC': 'pending',
+        'evm--10:USDT': '20',
       });
       const ask = () =>
         service.getStockFundedPayNetworkIds({
           stockFunding: account,
-          networkIds: ['evm--1', 'evm--56'],
+          networkIds: ['evm--1', 'evm--56', 'evm--10'],
         });
       const funded = {
-        fundedNetworkIds: ['evm--1', 'evm--56'],
+        fundedNetworkIds: ['evm--1', 'evm--56', 'evm--10'],
         failedNetworkIds: [],
       };
       await expect(ask()).resolves.toEqual(funded);
       // Settled, so kept like any other answer.
       await expect(ask()).resolves.toEqual(funded);
-      expect(fetchDetails).toHaveBeenCalledTimes(4);
+      expect(fetchDetails).toHaveBeenCalledTimes(6);
     });
 
     it('names a network it could not read as failed and asks again next time', async () => {

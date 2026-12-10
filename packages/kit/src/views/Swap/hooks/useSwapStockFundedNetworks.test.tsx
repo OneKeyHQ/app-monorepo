@@ -109,6 +109,25 @@ it('settles without an answer after three seconds and picks up a late one', asyn
   expect(result.current.fundedNetworkIds).toEqual(new Set(['evm--56']));
 });
 
+it('settles after three seconds with the networks that answered', async () => {
+  mockFetch.mockImplementation((params) =>
+    (params as { networkIds: string[] }).networkIds[0] === 'evm--56'
+      ? new Promise(() => undefined)
+      : Promise.resolve(['evm--1']),
+  );
+  const { result } = renderNetworks();
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(2999);
+  });
+  expect(result.current.isSettled).toBe(false);
+  expect(result.current.fundedNetworkIds).toBeUndefined();
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(1);
+  });
+  expect(result.current.isSettled).toBe(true);
+  expect(result.current.fundedNetworkIds).toEqual(new Set(['evm--1']));
+});
+
 it('is settled at once on a revisit within the same app run', async () => {
   const first = renderNetworks();
   await act(async () => {
@@ -118,7 +137,8 @@ it('is settled at once on a revisit within the same app run', async () => {
   const { result } = renderNetworks();
   expect(result.current.isSettled).toBe(true);
   expect(result.current.fundedNetworkIds).toEqual(new Set(['evm--1']));
-  expect(mockFetch).toHaveBeenCalledTimes(1);
+  // One request per network, none on the revisit.
+  expect(mockFetch).toHaveBeenCalledTimes(2);
 });
 
 it('waits again on a revisit once the answer has aged, then falls back to it', async () => {

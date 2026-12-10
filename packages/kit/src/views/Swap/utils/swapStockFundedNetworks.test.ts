@@ -81,10 +81,11 @@ it('lists each tradable variant network once, in a stable order', () => {
 it('knows nothing until asked, then answers from memory', async () => {
   expect(peekStockFundedNetworkIds({ account, networkIds })).toBeUndefined();
   await refreshStockFundedNetworkIds({ account, networkIds });
-  expect(mockFetch).toHaveBeenCalledWith({
-    stockFunding: account,
-    networkIds: ['evm--1', 'evm--56'],
-  });
+  // One request per network.
+  expect(mockFetch.mock.calls).toEqual([
+    [{ stockFunding: account, networkIds: ['evm--1'] }],
+    [{ stockFunding: account, networkIds: ['evm--56'] }],
+  ]);
   expect(peekStockFundedNetworkIds({ account, networkIds })).toEqual(
     new Set(['evm--1']),
   );
@@ -108,27 +109,50 @@ it('treats a missing account as final: nothing is funded', async () => {
   expect(mockFetch).not.toHaveBeenCalled();
 });
 
-it('shares one request between concurrent callers and asks only what is missing', async () => {
+it('shares a network request between concurrent callers and asks only what is missing', async () => {
   await Promise.all([
     refreshStockFundedNetworkIds({ account, networkIds }),
     refreshStockFundedNetworkIds({ account, networkIds }),
   ]);
-  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(mockFetch).toHaveBeenCalledTimes(2);
   await refreshStockFundedNetworkIds({
     account,
     networkIds: [...networkIds, 'sol--101'],
   });
+  expect(mockFetch).toHaveBeenCalledTimes(3);
   expect(mockFetch).toHaveBeenLastCalledWith({
     stockFunding: account,
     networkIds: ['sol--101'],
   });
 });
 
+it('decides with the networks that answered when another is late', async () => {
+  let finish: (ids: string[]) => void = () => undefined;
+  mockFetch.mockImplementation(({ networkIds: [id] }) =>
+    id === 'evm--56'
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : Promise.resolve(['evm--1']),
+  );
+  const pending = resolveStockFundedNetworkIds({ account, networkIds });
+  await jest.advanceTimersByTimeAsync(3000);
+  // The late network counts as not funded for this choice only.
+  await expect(pending).resolves.toEqual(new Set(['evm--1']));
+  expect(peekStockFundedNetworkIds({ account, networkIds })).toBeUndefined();
+
+  finish(['evm--56']);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(peekStockFundedNetworkIds({ account, networkIds })).toEqual(
+    new Set(['evm--1', 'evm--56']),
+  );
+});
+
 it('waits for a fresh answer once the last one is 60 seconds old', async () => {
   await refreshStockFundedNetworkIds({ account, networkIds });
   jest.advanceTimersByTime(59_000);
   await refreshStockFundedNetworkIds({ account, networkIds });
-  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(mockFetch).toHaveBeenCalledTimes(2);
   expect(peekStockFundedNetworkIds({ account, networkIds })).toEqual(
     new Set(['evm--1']),
   );
@@ -140,7 +164,7 @@ it('waits for a fresh answer once the last one is 60 seconds old', async () => {
   await expect(
     resolveStockFundedNetworkIds({ account, networkIds }),
   ).resolves.toEqual(new Set(['evm--56']));
-  expect(mockFetch).toHaveBeenCalledTimes(2);
+  expect(mockFetch).toHaveBeenCalledTimes(4);
 });
 
 it('falls back to the aged answer when the fresh one is late or fails', async () => {
@@ -246,8 +270,9 @@ it('leaves the question open after a failed request', async () => {
   mockFetch.mockRejectedValueOnce(new Error('offline'));
   await refreshStockFundedNetworkIds({ account, networkIds });
   expect(peekStockFundedNetworkIds({ account, networkIds })).toBeUndefined();
+  // Only the network whose request failed is asked again.
   await refreshStockFundedNetworkIds({ account, networkIds });
-  expect(mockFetch).toHaveBeenCalledTimes(2);
+  expect(mockFetch).toHaveBeenCalledTimes(3);
   expect(peekStockFundedNetworkIds({ account, networkIds })).toEqual(
     new Set(['evm--1']),
   );
