@@ -17,6 +17,7 @@ import type {
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
+import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
   OneKeyError,
   OneKeyInternalError,
@@ -384,11 +385,21 @@ export default class Vault extends VaultBase {
             await Promise.all(
               transfers.map(
                 async (transfer): Promise<IDecodedTxTransferInfo | null> => {
-                  const token = await this.backgroundApi.serviceToken.getToken({
-                    networkId: this.networkId,
-                    accountId: this.accountId,
-                    tokenIdOnNetwork: transfer.tokenAddress,
-                  });
+                  const token =
+                    selfTransferMist === undefined
+                      ? await this.backgroundApi.serviceToken.getToken({
+                          networkId: this.networkId,
+                          accountId: this.accountId,
+                          tokenIdOnNetwork: transfer.tokenAddress,
+                        })
+                      : {
+                          decimals: presetNetworksMap.sui.decimals,
+                          symbol: presetNetworksMap.sui.symbol,
+                          name: presetNetworksMap.sui.name,
+                          logoURI: presetNetworksMap.sui.logoURI,
+                          address: SUI_TYPE_ARG,
+                          isNative: true,
+                        };
                   if (
                     token?.decimals === undefined ||
                     token?.decimals === null ||

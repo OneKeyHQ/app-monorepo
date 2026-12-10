@@ -97,6 +97,7 @@ function harness(balanceCheck?: { balance: string; nativeTransfer: string }) {
       ],
     },
   });
+  const getToken = jest.fn(async () => ({ decimals: 9, symbol: 'SUI' }));
   const estimateFeeByApi = jest.fn();
   const buildAction = jest
     .fn<Promise<object>, Parameters<Vault['buildTxTransferAssetAction']>>()
@@ -110,7 +111,7 @@ function harness(balanceCheck?: { balance: string; nativeTransfer: string }) {
     }),
     backgroundApi: {
       serviceCustomRpc: { getCustomRpcForNetwork: async () => undefined },
-      serviceToken: { getToken: async () => ({ decimals: 9, symbol: 'SUI' }) },
+      serviceToken: { getToken },
     },
     estimateFeeByApi,
     buildTxTransferAssetAction: buildAction,
@@ -209,6 +210,7 @@ function harness(balanceCheck?: { balance: string; nativeTransfer: string }) {
     device,
     estimateFeeByApi,
     buildAction,
+    getToken,
   };
 }
 
@@ -494,15 +496,17 @@ it('attributes fixedProposal ContractInteraction action.from to the proposal sen
 });
 
 it.each([
-  ['simple self-transfer', sender, sender, false, true, '0.0001'],
+  ['indexed split output', sender, sender, false, true, '0.0001'],
+  ['whole split result', sender, sender, false, true, '0.0001'],
   ['other recipient', recipient, sender, false, true, undefined],
   ['sponsored gas', sender, recipient, false, true, undefined],
   ['extra command', sender, sender, true, true, undefined],
   ['failed simulation', sender, sender, false, false, undefined],
 ] as const)(
   'decodes the display amount for %s',
-  async (_, to, gasOwner, extraCommand, success, expected) => {
+  async (scenario, to, gasOwner, extraCommand, success, expected) => {
     const h = harness();
+    h.getToken.mockResolvedValue({ decimals: 6, symbol: 'USDT' });
     const tx = new Transaction();
     tx.setSender(sender);
     tx.setGasOwner(gasOwner);
@@ -511,8 +515,11 @@ it.each([
     tx.setGasPayment([
       { objectId: '0x4', version: '1', digest: '1'.repeat(32) },
     ]);
-    const [coin] = tx.splitCoins(tx.gas, [tx.pure.u64(100_000)]);
-    tx.transferObjects([coin], to);
+    const split = tx.splitCoins(tx.gas, [tx.pure.u64(100_000)]);
+    tx.transferObjects(
+      [scenario === 'whole split result' ? split : split[0]],
+      to,
+    );
     if (extraCommand) {
       tx.transferObjects([tx.gas], to);
     }
@@ -533,5 +540,14 @@ it.each([
     const transfer = h.buildAction.mock.calls[0][0].transfers[0];
     expect(transfer.amount).toBe('0');
     expect(transfer.selfTransferDisplayAmount).toBe(expected);
+    if (expected !== undefined) {
+      expect(transfer).toMatchObject({
+        symbol: 'SUI',
+        name: 'SUI',
+        tokenIdOnNetwork: SUI_TYPE_ARG,
+        isNative: true,
+      });
+      expect(h.getToken).not.toHaveBeenCalled();
+    }
   },
 );

@@ -171,15 +171,19 @@ function getSelfTransferMist({
   const { coin, amounts } = split.SplitCoins;
   const { objects, address } = transfer.TransferObjects;
   const object = objects[0];
+  // For a single output, Result(0) and NestedResult(0, 0) name the same coin.
+  const transfersSplitCoin =
+    (object?.$kind === 'Result' && object.Result === 0) ||
+    (object?.$kind === 'NestedResult' &&
+      object.NestedResult[0] === 0 &&
+      object.NestedResult[1] === 0);
   const amount = amounts[0];
   if (
     coin.$kind !== 'GasCoin' ||
     amounts.length !== 1 ||
     amount?.$kind !== 'Input' ||
     objects.length !== 1 ||
-    object?.$kind !== 'NestedResult' ||
-    object.NestedResult[0] !== 0 ||
-    object.NestedResult[1] !== 0 ||
+    !transfersSplitCoin ||
     address.$kind !== 'Input' ||
     inputs[address.Input]?.Pure?.bytes !==
       bcs.Address.serialize(sender).toBase64()
