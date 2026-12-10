@@ -1,0 +1,120 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  applyEnsureStripeHostedPatch,
+  evaluateResourceChecks,
+  extractStripeIframeHtmlPaths,
+  extractStripeScriptUrls,
+  parseArgs,
+} = require('./stripe-v3');
+
+test('extractStripeIframeHtmlPaths extracts and deduplicates critical iframe HTMLs', () => {
+  const sample = [
+    'a="elements-inner-payment-4a403ccb6ce52db4df181d4fb6cb6f63.html"',
+    'b="controller-e918a9e9c4be729d2967e88959575925.html"',
+    'c="controller-with-preconnect-a6d330085987639a6b5d3db83393fa56.html"',
+    'd="elements-inner-card-7dd106d4fad55709e8a152edd3d4cb09.html"',
+    'dup="elements-inner-payment-4a403ccb6ce52db4df181d4fb6cb6f63.html"',
+    'ignored="elements-inner-habanero.html"',
+  ].join(';');
+
+  assert.deepEqual(extractStripeIframeHtmlPaths(sample), [
+    'controller-e918a9e9c4be729d2967e88959575925.html',
+    'controller-with-preconnect-a6d330085987639a6b5d3db83393fa56.html',
+    'elements-inner-card-7dd106d4fad55709e8a152edd3d4cb09.html',
+    'elements-inner-payment-4a403ccb6ce52db4df181d4fb6cb6f63.html',
+  ]);
+});
+
+test('extractStripeScriptUrls extracts deduplicated fingerprinted Stripe JS URLs', () => {
+  const html = `
+    <script defer src="https://js.stripe.com/v3/fingerprinted/js/shared-111.js"></script>
+    <script defer src="https://js.stripe.com/v3/fingerprinted/js/elements-inner-payment-222.js"></script>
+    <script defer src="https://js.stripe.com/v3/fingerprinted/js/shared-111.js"></script>
+  `;
+
+  assert.deepEqual(extractStripeScriptUrls(html), [
+    'https://js.stripe.com/v3/fingerprinted/js/elements-inner-payment-222.js',
+    'https://js.stripe.com/v3/fingerprinted/js/shared-111.js',
+  ]);
+});
+
+test('applyEnsureStripeHostedPatch disables the self-hosted check and is idempotent', () => {
+  const upstream =
+    'foo(),{key:"_ensureStripeHosted",value:function(e){if(!e)throw this._controller.report("user_error.self_hosted"),new T.N2("err")}}';
+  const patched = applyEnsureStripeHostedPatch(upstream);
+
+  assert.equal(
+    patched,
+    'foo(),{key:"_ensureStripeHosted",value:function(e){if(false)throw this._controller.report("user_error.self_hosted"),new T.N2("err")}}',
+  );
+  assert.equal(applyEnsureStripeHostedPatch(patched), patched);
+});
+
+test('applyEnsureStripeHostedPatch throws when pattern is missing', () => {
+  assert.throws(
+    () => applyEnsureStripeHostedPatch('console.log("no stripe here")'),
+    /Expected exactly 1 _ensureStripeHosted check/,
+  );
+});
+
+test('evaluateResourceChecks flags non-200 status and stale resources', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const fresh = evaluateResourceChecks(
+    [
+      {
+        kind: 'iframe-script',
+        url: 'https://js.stripe.com/v3/fingerprinted/js/a.js',
+        status: 200,
+        lastModified: 'Wed, 09 Dec 2026 22:16:00 GMT',
+      },
+    ],
+    { maxAgeDays: 35, now },
+  );
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.stale, false);
+  assert.equal(fresh.failed.length, 0);
+
+  const forbidden = evaluateResourceChecks(
+    [
+      {
+        kind: 'iframe-script',
+        url: 'https://js.stripe.com/v3/fingerprinted/js/retired.js',
+        status: 403,
+        lastModified: null,
+      },
+    ],
+    { maxAgeDays: 35, now },
+  );
+  assert.equal(forbidden.ok, false);
+  assert.equal(forbidden.failed.length, 1);
+
+  const stale = evaluateResourceChecks(
+    [
+      {
+        kind: 'iframe-script',
+        url: 'https://js.stripe.com/v3/fingerprinted/js/old.js',
+        status: 200,
+        lastModified: 'Tue, 13 Oct 2026 21:53:36 GMT',
+      },
+    ],
+    { maxAgeDays: 35, now },
+  );
+  assert.equal(stale.ok, false);
+  assert.equal(stale.stale, true);
+  assert.ok(stale.ageDays > 50);
+});
+
+test('parseArgs parses mode and max-age-days flags', () => {
+  assert.deepEqual(parseArgs([]), { mode: 'check', maxAgeDays: 35 });
+  assert.deepEqual(parseArgs(['--update', '--max-age-days', '40']), {
+    mode: 'update',
+    maxAgeDays: 40,
+  });
+  assert.deepEqual(parseArgs(['--check', '--no-age-check']), {
+    mode: 'check',
+    maxAgeDays: null,
+  });
+  assert.throws(() => parseArgs(['--unknown']), /Unknown argument/);
+});

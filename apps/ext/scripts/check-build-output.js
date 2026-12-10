@@ -13,7 +13,7 @@ const forbiddenRemoteCode = [
   '/js/telegram-login.js',
 ];
 const stripeV3BaseUrl = 'https://js.stripe.com/v3/';
-const stripeV3SourcePaths = ['index.js', 'faulty-before-13914.js'].map(
+const stripeV3SourcePaths = ['index.js'].map(
   (filename) =>
     path.resolve(
       __dirname,

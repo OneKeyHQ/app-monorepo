@@ -868,8 +868,7 @@ const BaseDevSettingsSection = () => {
           if (
             devSettings.enabled &&
             (devSettings.settings?.enableTestEndpoint ||
-              devSettings.settings?.usePrimeHostedCardCheckout ||
-              devSettings.settings?.useFaultyPrimeStripeJs)
+              devSettings.settings?.usePrimeHostedCardCheckout)
           ) {
             setTimeout(() => {
               void backgroundApiProxy.serviceApp.restartApp();
@@ -892,7 +891,6 @@ const BaseDevSettingsSection = () => {
     devSettings.enabled,
     devSettings.settings?.enableTestEndpoint,
     devSettings.settings?.usePrimeHostedCardCheckout,
-    devSettings.settings?.useFaultyPrimeStripeJs,
     runIdentityExit,
   ]);
 
@@ -3097,22 +3095,6 @@ const BaseDevSettingsSection = () => {
                           testID="dev-settings-prime-hosted-card-checkout-switch"
                         />
                       </SectionFieldItem>
-                      {!platformEnv.isNative ? (
-                        <SectionFieldItem
-                          icon="CreditCardOutline"
-                          name="useFaultyPrimeStripeJs"
-                          title="切换到故障版本的 Stripe.js"
-                          subtitle="使用 #13914 修复前的旧版，真实复现失效 iframe 并验证正常 fallback；切换后自动重启。强制外链开启时仍直接跳过 Stripe.js"
-                          onValueChange={handlePrimeCardCheckoutSettingChange}
-                          searchKeywords="Prime Stripe.js faulty legacy broken fallback iframe 403 故障 旧版 加载失败 外链 回退"
-                          testID="dev-settings-prime-faulty-stripe-js"
-                        >
-                          <Switch
-                            size={ESwitchSize.small}
-                            testID="dev-settings-prime-faulty-stripe-js-switch"
-                          />
-                        </SectionFieldItem>
-                      ) : null}
                       <SectionFieldItem
                         icon="ErrorOutline"
                         name="primeFetchPackagesFault"

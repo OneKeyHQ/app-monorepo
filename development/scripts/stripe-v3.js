@@ -1,0 +1,278 @@
+#!/usr/bin/env node
+
+/* eslint-disable no-restricted-syntax, onekey/no-raw-error, unicorn/numeric-separators-style -- standalone maintenance script */
+
+const fs = require('fs');
+const path = require('path');
+
+const STRIPE_V3_BASE_URL = 'https://js.stripe.com/v3/';
+const STRIPE_V3_PATH = path.resolve(
+  __dirname,
+  '../../packages/shared/src/modules3rdParty/stripe-v3/index.js',
+);
+const DEFAULT_MAX_AGE_DAYS = 35;
+const FETCH_TIMEOUT_MS = 20000;
+const MAX_CONCURRENCY = 8;
+
+const CRITICAL_IFRAME_HTML_PATTERN =
+  /(?:controller(?:-[a-z0-9-]+)?|elements-inner-(?:payment|card)(?:-[a-z0-9-]+)?)-[a-f0-9]{32}\.html/g;
+const STRIPE_SCRIPT_URL_PATTERN =
+  /https:\/\/js\.stripe\.com\/v3\/fingerprinted\/js\/[^"'`\s<>]+\.js/g;
+const ENSURE_STRIPE_HOSTED_PATTERN =
+  /(\{key:"_ensureStripeHosted",value:function\(([A-Za-z_$][\w$]*)\)\{)if\(!\2\)(throw this\._controller\.report\("user_error\.self_hosted"\))/g;
+const PATCHED_ENSURE_STRIPE_HOSTED_PATTERN =
+  /\{key:"_ensureStripeHosted",value:function\([A-Za-z_$][\w$]*\)\{if\(false\)throw this\._controller\.report\("user_error\.self_hosted"\)/;
+
+function extractStripeIframeHtmlPaths(source) {
+  const matches = source.match(CRITICAL_IFRAME_HTML_PATTERN) || [];
+  return [...new Set(matches)].sort();
+}
+
+function extractStripeScriptUrls(html) {
+  const matches = html.match(STRIPE_SCRIPT_URL_PATTERN) || [];
+  return [...new Set(matches)].sort();
+}
+
+function applyEnsureStripeHostedPatch(source) {
+  const matches = [...source.matchAll(ENSURE_STRIPE_HOSTED_PATTERN)];
+  if (matches.length === 1) {
+    return source.replace(
+      ENSURE_STRIPE_HOSTED_PATTERN,
+      '$1if(false)$3',
+    );
+  }
+  if (matches.length === 0 && PATCHED_ENSURE_STRIPE_HOSTED_PATTERN.test(source)) {
+    return source;
+  }
+  throw new Error(
+    `Expected exactly 1 _ensureStripeHosted check in Stripe.js, found ${matches.length}. Inspect upstream Stripe.js before updating.`,
+  );
+}
+
+function evaluateResourceChecks(results, { maxAgeDays = DEFAULT_MAX_AGE_DAYS, now = Date.now() } = {}) {
+  const failed = results.filter((item) => item.status !== 200);
+
+  let oldestTimestamp = Number.POSITIVE_INFINITY;
+  for (const item of results) {
+    if (item.lastModified) {
+      const ts = Date.parse(item.lastModified);
+      if (Number.isFinite(ts) && ts < oldestTimestamp) {
+        oldestTimestamp = ts;
+      }
+    }
+  }
+
+  const hasLastModified = Number.isFinite(oldestTimestamp);
+  const oldestLastModified = hasLastModified
+    ? new Date(oldestTimestamp).toISOString()
+    : null;
+  const ageDays = hasLastModified
+    ? Number(((now - oldestTimestamp) / (1000 * 60 * 60 * 24)).toFixed(1))
+    : null;
+  const stale =
+    maxAgeDays !== null && ageDays !== null && ageDays > maxAgeDays;
+
+  return {
+    ok: failed.length === 0 && !stale,
+    failed,
+    stale,
+    oldestLastModified,
+    ageDays,
+  };
+}
+
+async function runWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  async function runWorker() {
+    while (nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      results[current] = await worker(items[current], current);
+    }
+  }
+
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
+
+async function fetchWithTimeout(url, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function checkStripeSource(source, { maxAgeDays = DEFAULT_MAX_AGE_DAYS } = {}) {
+  const iframeHtmlPaths = extractStripeIframeHtmlPaths(source);
+  if (iframeHtmlPaths.length === 0) {
+    throw new Error('No critical Stripe iframe HTML paths found in vendored Stripe.js.');
+  }
+
+  const htmlResults = await runWithConcurrency(
+    iframeHtmlPaths,
+    MAX_CONCURRENCY,
+    async (relativePath) => {
+      const url = `${STRIPE_V3_BASE_URL}${relativePath}`;
+      const response = await fetchWithTimeout(url);
+      const html = response.status === 200 ? await response.text() : '';
+      return {
+        kind: 'iframe-html',
+        url,
+        status: response.status,
+        lastModified: response.headers.get('last-modified'),
+        scriptUrls: response.status === 200 ? extractStripeScriptUrls(html) : [],
+      };
+    },
+  );
+
+  const scriptUrls = [
+    ...new Set(htmlResults.flatMap((result) => result.scriptUrls)),
+  ].sort();
+
+  const scriptResults = await runWithConcurrency(
+    scriptUrls,
+    MAX_CONCURRENCY,
+    async (url) => {
+      const response = await fetchWithTimeout(url, { method: 'HEAD' });
+      return {
+        kind: 'iframe-script',
+        url,
+        status: response.status,
+        lastModified: response.headers.get('last-modified'),
+      };
+    },
+  );
+
+  const allResults = [
+    ...htmlResults.map(({ kind, url, status, lastModified }) => ({
+      kind,
+      url,
+      status,
+      lastModified,
+    })),
+    ...scriptResults,
+  ];
+  const evaluation = evaluateResourceChecks(allResults, { maxAgeDays });
+
+  return {
+    iframeHtmlCount: htmlResults.length,
+    scriptCount: scriptResults.length,
+    ...evaluation,
+  };
+}
+
+function parseArgs(argv) {
+  let mode = 'check';
+  let maxAgeDays = DEFAULT_MAX_AGE_DAYS;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--update') {
+      mode = 'update';
+    } else if (arg === '--check') {
+      mode = 'check';
+    } else if (arg === '--no-age-check') {
+      maxAgeDays = null;
+    } else if (arg === '--max-age-days') {
+      const next = Number(argv[i + 1]);
+      if (!Number.isFinite(next) || next < 0) {
+        throw new Error(`Invalid --max-age-days value: ${argv[i + 1]}`);
+      }
+      maxAgeDays = next;
+      i += 1;
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+
+  return { mode, maxAgeDays };
+}
+
+function printSummary(label, summary, maxAgeDays) {
+  console.log(
+    `[stripe-v3] ${label}: checked ${summary.iframeHtmlCount} iframe HTMLs and ${summary.scriptCount} fingerprinted JS scripts.`,
+  );
+  if (summary.oldestLastModified) {
+    console.log(
+      `[stripe-v3] Oldest resource Last-Modified: ${summary.oldestLastModified} (${summary.ageDays} days old${maxAgeDays !== null ? `, threshold: ${maxAgeDays} days` : ''}).`,
+    );
+  }
+  if (summary.failed.length > 0) {
+    console.error(`[stripe-v3] ${summary.failed.length} resource(s) failed HTTP 200 check:`);
+    for (const item of summary.failed) {
+      console.error(`  - [${item.status}] (${item.kind}) ${item.url}`);
+    }
+  }
+  if (summary.stale) {
+    console.error(
+      `[stripe-v3] Vendored Stripe.js is ${summary.ageDays} days old (threshold: ${maxAgeDays} days). Run "yarn stripe:update" before Stripe retires its iframe scripts.`,
+    );
+  }
+}
+
+async function runCli(argv = process.argv.slice(2)) {
+  const { mode, maxAgeDays } = parseArgs(argv);
+
+  if (mode === 'update') {
+    console.log(`[stripe-v3] Downloading latest Stripe.js from ${STRIPE_V3_BASE_URL} ...`);
+    const response = await fetchWithTimeout(STRIPE_V3_BASE_URL);
+    if (response.status !== 200) {
+      throw new Error(`Failed to fetch ${STRIPE_V3_BASE_URL}: HTTP ${response.status}`);
+    }
+    const rawSource = await response.text();
+    const patchedSource = applyEnsureStripeHostedPatch(rawSource);
+
+    const summary = await checkStripeSource(patchedSource, { maxAgeDays });
+    printSummary('verify-upstream', summary, maxAgeDays);
+    if (!summary.ok) {
+      throw new Error('Upstream Stripe.js verification failed; aborting write.');
+    }
+
+    fs.writeFileSync(STRIPE_V3_PATH, patchedSource, 'utf8');
+    console.log(
+      `[stripe-v3] Updated ${path.relative(process.cwd(), STRIPE_V3_PATH)} (${Buffer.byteLength(patchedSource, 'utf8')} bytes).`,
+    );
+    return;
+  }
+
+  const source = fs.readFileSync(STRIPE_V3_PATH, 'utf8');
+  if (!PATCHED_ENSURE_STRIPE_HOSTED_PATTERN.test(source)) {
+    throw new Error(
+      'Vendored Stripe.js is missing the _ensureStripeHosted self-hosted adaptation.',
+    );
+  }
+
+  const summary = await checkStripeSource(source, { maxAgeDays });
+  printSummary('check', summary, maxAgeDays);
+  if (!summary.ok) {
+    process.exitCode = 1;
+  }
+}
+
+if (require.main === module) {
+  runCli().catch((error) => {
+    console.error(`[stripe-v3] Error: ${error.message}`);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  DEFAULT_MAX_AGE_DAYS,
+  STRIPE_V3_BASE_URL,
+  STRIPE_V3_PATH,
+  applyEnsureStripeHostedPatch,
+  checkStripeSource,
+  evaluateResourceChecks,
+  extractStripeIframeHtmlPaths,
+  extractStripeScriptUrls,
+  parseArgs,
+};

@@ -156,6 +156,28 @@ const ciFailureConfigs = {
     ],
     runtimeNotes: [RUNTIME_NOTES.ciOnly],
   },
+  'stripe-v3': {
+    label: 'stripe-v3-expiry',
+    titlePrefix: 'Vendored Stripe.js check failed',
+    summary:
+      'The vendored Stripe.js iframe scripts are retired (HTTP 403/non-200) or approaching retirement age.',
+    promptIntro:
+      'Refresh the vendored Stripe.js runtime before Stripe retires its iframe scripts and breaks in-app Prime card checkout.',
+    diagnostics: [
+      'Inspect the failed check-stripe-v3 workflow log to see whether iframe scripts already returned non-200 or crossed the max-age threshold.',
+      'Run yarn stripe:update locally to fetch the latest https://js.stripe.com/v3/, re-apply the _ensureStripeHosted adaptation, and verify all iframe HTML and fingerprinted JS URLs return HTTP 200.',
+    ],
+    commands: [
+      'yarn stripe:update',
+      'yarn jest apps/ext/scripts/__tests__/check-build-output.test.js',
+      'yarn agent:check --profile commit',
+    ],
+    constraints: [
+      'Keep the _ensureStripeHosted adaptation intact so vendored Stripe.js does not throw in self-hosted/MV3 runtimes.',
+      'Do not bypass check-build-output.js extension remote-code assertions.',
+    ],
+    runtimeNotes: [RUNTIME_NOTES.ciOnly],
+  },
   'bundle-architecture': {
     label: 'bundle-architecture',
     titlePrefix: 'Bundle architecture check failed',

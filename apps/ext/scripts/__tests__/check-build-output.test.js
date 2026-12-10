@@ -35,7 +35,6 @@ function createOutput() {
     ['preload-html-head.js', '/* preload */'],
     ['extra.js', '/* extra background code */'.repeat(20)],
     ['stripe.js', vendoredRuntime('index.js')],
-    ['stripe-faulty.js', vendoredRuntime('faulty-before-13914.js')],
     [
       'manifest.json',
       JSON.stringify({
