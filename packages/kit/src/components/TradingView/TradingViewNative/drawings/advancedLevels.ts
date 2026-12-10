@@ -1,4 +1,5 @@
 import { getDefaultDrawingLevels } from './fibonacci';
+import { isDrawingLevelDrawn } from './model';
 import { extendDrawingLine } from './pathUtils';
 
 import type { IDrawingGeometry, IDrawingPath } from './geometry';
@@ -140,7 +141,7 @@ export function appendAdvancedLevels(
       let previous: IScreenPoint[] | undefined;
       const strokes: IDrawingPath[] = [];
       for (const level of levels
-        .filter((item) => item.value > 0)
+        .filter((item) => isDrawingLevelDrawn(drawing.tool, item.value))
         .toSorted((left, right) => left.value - right.value)) {
         const points = arc(a, radius * level.value, offset, sweep);
         if (previous) fill([...points, ...previous.toReversed()], level.color);
