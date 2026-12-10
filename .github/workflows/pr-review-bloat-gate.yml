@@ -36,34 +36,41 @@ jobs:
         with:
           script: |
             const pr = context.payload.pull_request;
-            const labels = pr?.labels ?? [];
+            const { owner, repo } = context.repo;
+            const { data: livePr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pr.number,
+            });
+            const labels = livePr?.labels ?? [];
             const hasLabel = labels.some((l) => l?.name === 'bloat-reviewed');
             let bypassed = false;
             let selfBypassRejected = false;
             if (hasLabel) {
-              const prAuthor = pr?.user?.login || '';
-              const { owner, repo } = context.repo;
+              const prAuthor = livePr?.user?.login || pr?.user?.login || '';
               const events = await github.paginate(github.rest.issues.listEvents, {
                 owner,
                 repo,
                 issue_number: pr.number,
                 per_page: 100,
               });
-              const latestLabelEvent = [...events]
+              const latestTransition = [...events]
                 .reverse()
                 .find(
                   (event) =>
-                    event.event === 'labeled' &&
+                    (event.event === 'labeled' || event.event === 'unlabeled') &&
                     event.label?.name === 'bloat-reviewed',
                 );
-              const labelActor = latestLabelEvent?.actor?.login || '';
-              if (labelActor && labelActor !== prAuthor) {
-                bypassed = true;
-              } else {
-                selfBypassRejected = true;
-                core.warning(
-                  `Ignoring bloat-reviewed label applied by PR author or unknown actor (${labelActor || 'unknown'}). A non-author reviewer must apply the label.`,
-                );
+              if (latestTransition?.event === 'labeled') {
+                const labelActor = latestTransition.actor?.login || '';
+                if (labelActor && labelActor !== prAuthor) {
+                  bypassed = true;
+                } else {
+                  selfBypassRejected = true;
+                  core.warning(
+                    `Ignoring bloat-reviewed label applied by PR author or unknown actor (${labelActor || 'unknown'}). A non-author reviewer must apply the label.`,
+                  );
+                }
               }
             }
             core.setOutput('bypassed', bypassed ? 'true' : 'false');
@@ -130,6 +137,7 @@ jobs:
     needs: analyze
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       pull-requests: write
     steps:
       - name: Download bloat report artifact
@@ -154,6 +162,7 @@ jobs:
             const { owner, repo } = context.repo;
 
             let existing = null;
+            let commentsReadFailed = false;
             try {
               const comments = await github.paginate(github.rest.issues.listComments, {
                 owner,
@@ -167,6 +176,7 @@ jobs:
                   (c.body || '').trimStart().startsWith(marker),
               );
             } catch (err) {
+              commentsReadFailed = true;
               core.warning(`Unable to list PR comments: ${err.message}`);
             }
 
@@ -214,17 +224,76 @@ jobs:
 
             if (report.outcome === 'INCOMPLETE') {
               const existingBody = existing?.body || '';
-              const previouslyFailed =
+              let previouslyFailed =
                 existingBody.includes(failedMarker) ||
                 /^### ⚠️ Review-Fix Bloat Gate: (?:Refactor Recommended|Incomplete After Failure)\s*$/m.test(
                   existingBody,
                 );
+              let priorHistoryUnverified = false;
+              if (!previouslyFailed) {
+                try {
+                  const prCreatedAt = Date.parse(pullRequest.created_at || '');
+                  const headRepoFullName = pullRequest.head?.repo?.full_name || '';
+                  const matchedRuns = [];
+                  for (let page = 1; page <= 3; page += 1) {
+                    const { data } = await github.rest.actions.listWorkflowRuns({
+                      owner,
+                      repo,
+                      workflow_id: 'pr-review-bloat-gate.yml',
+                      branch: pullRequest.head?.ref,
+                      event: 'pull_request',
+                      per_page: 100,
+                      page,
+                    });
+                    const runs = data.workflow_runs || [];
+                    for (const run of runs) {
+                      if (run.id === context.runId || run.status !== 'completed') {
+                        continue;
+                      }
+                      if (run.conclusion !== 'failure' && run.conclusion !== 'success') {
+                        continue;
+                      }
+                      const matchesPr =
+                        (run.pull_requests || []).some((p) => p.number === prNumber) ||
+                        (Boolean(headRepoFullName) &&
+                          run.head_repository?.full_name === headRepoFullName &&
+                          (!Number.isFinite(prCreatedAt) ||
+                            Date.parse(run.created_at || '') >= prCreatedAt));
+                      if (matchesPr) {
+                        matchedRuns.push(run);
+                      }
+                    }
+                    if (matchedRuns.length > 0 || runs.length < 100) {
+                      break;
+                    }
+                  }
+                  matchedRuns.sort(
+                    (a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''),
+                  );
+                  if (matchedRuns[0]?.conclusion === 'failure') {
+                    previouslyFailed = true;
+                  }
+                } catch (err) {
+                  core.warning(`Unable to inspect prior bloat workflow runs: ${err.message}`);
+                  const isForkPr =
+                    pullRequest.head?.repo?.full_name !== `${owner}/${repo}`;
+                  if (commentsReadFailed || isForkPr || !existing) {
+                    priorHistoryUnverified = true;
+                  }
+                }
+              }
               if (previouslyFailed) {
                 await upsertComment(
                   `${marker}\n${failedMarker}\n### ⚠️ Review-Fix Bloat Gate: Incomplete After Failure\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`) after a previous \`REFACTOR_REQUIRED\` verdict. Rebasing does not clear a failed bloat gate; refactor boundaries or have a non-author reviewer apply the \`bloat-reviewed\` label.`,
                 );
                 core.setFailed(
                   'Previous REFACTOR_REQUIRED verdict cannot be cleared by an INCOMPLETE rebase diff. Refactor or have a non-author reviewer add `bloat-reviewed`.',
+                );
+                return;
+              }
+              if (priorHistoryUnverified) {
+                core.setFailed(
+                  'Unable to verify prior bloat gate history during an INCOMPLETE diff. Re-run after transient API issues clear or have a non-author reviewer add `bloat-reviewed`.',
                 );
                 return;
               }
