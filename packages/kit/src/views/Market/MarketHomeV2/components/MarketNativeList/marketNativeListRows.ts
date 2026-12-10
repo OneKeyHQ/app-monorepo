@@ -13,6 +13,7 @@ import {
   resolveLongPressActionKey,
   rowStyleForChange,
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IMarketAssetListItem } from '@onekeyhq/shared/types/market';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
@@ -202,7 +203,10 @@ export function buildStockMarketRow({
   const changeValue = parseMarketStockNumber(item.priceChange24hPercent);
   const price = formatNumber(priceValue, 'price', { currency: '$' });
   const change = buildChange(changeValue, presentation);
-  const companyName = item.name?.trim();
+  const lines = formatMarketStockListingLines({
+    name: item.name,
+    ticker: item.symbol,
+  });
   return {
     key: item.stockId,
     type: 'market',
@@ -232,12 +236,10 @@ export function buildStockMarketRow({
       borderColor: presentation.tokenBorderColor,
     },
     // Stock rows lead with the company name; the ticker moves under it,
-    // before the volume. A nameless stock keeps the ticker as its title.
-    title: companyName || item.symbol,
+    // before the volume.
+    title: lines.title,
     subtitle: formatVolume(item.volume24h),
-    subtitlePrefix: companyName
-      ? buildNameSubtitlePrefix(item.symbol)
-      : undefined,
+    subtitlePrefix: buildNameSubtitlePrefix(lines.subtitle),
     price: price.text,
     priceSegments: price.textSegments,
     change,

@@ -21,6 +21,7 @@ import {
   useMarketWatchListV2Atom,
   useWatchListV2Actions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { MarketStockStar } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockStar';
 import { parseMarketStockNumber } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
 import { applyMarketTokenListLiveOverrides } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketHomeTokenListWebSocket';
@@ -869,18 +870,19 @@ export const MobileSelectorStockRow = memo(
     tableLayout?: boolean;
   }) => {
     const handlePress = useCallback(() => onPress(item), [item, onPress]);
+    const lines = formatMarketStockListingLines({
+      name: item.name,
+      ticker: item.symbol,
+    });
     return (
       <MobileMarketSelectorListItem
         testID={MarketTestIDs.stockRow(item.stockId)}
         tokenImageUri={item.logoUrl}
         symbol={item.symbol}
         // The company name leads; the ticker follows the market tags below.
-        title={item.name.trim() || item.symbol}
+        title={lines.title}
         subtitle={
-          <StockSubtitle
-            tags={item.tags}
-            name={item.name.trim() ? item.symbol : ''}
-          />
+          <StockSubtitle tags={item.tags} name={lines.subtitle ?? ''} />
         }
         star={<MarketStockStar stock={item} from={EWatchlistFrom.Search} />}
         price={parseMarketStockNumber(item.price)}

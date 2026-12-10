@@ -14,6 +14,7 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2/atoms';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { CommunityRecognizedBadge } from '@onekeyhq/kit/src/views/Market/components/CommunityRecognizedBadge';
 import {
   StockSourceLogo,
@@ -209,13 +210,12 @@ export function UniversalSearchV2MarketTokenItem({
   const listingStockId = isStockListing ? stockId?.trim() : undefined;
   // A stock listing leads with the company name and puts the ticker under it,
   // like the Market stock list; tokens keep symbol over name.
-  const stockName = isStockListing ? name?.trim() : undefined;
   const displaySymbol = formatTokenSymbolForDisplay(symbol);
-  const titleText = stockName || displaySymbol;
-  let subtitleText: string | undefined = name;
-  if (isStockListing) {
-    subtitleText = stockName ? displaySymbol : undefined;
-  }
+  const stockLines = isStockListing
+    ? formatMarketStockListingLines({ name, ticker: displaySymbol })
+    : undefined;
+  const titleText = stockLines?.title ?? displaySymbol;
+  const subtitleText = stockLines ? stockLines.subtitle : name;
   const isLegacyNavigation = !isStockListing && !network;
   const isContractAddressVisible = shouldRenderContractAddress({
     address,

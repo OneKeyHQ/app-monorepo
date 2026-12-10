@@ -18,6 +18,7 @@ import type {
   ITableColumn,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EWatchlistFrom } from '@onekeyhq/shared/src/logger/scopes/dex';
 import { getTokenPriceChangeStyle } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -117,7 +118,10 @@ function renderCompanySubtitle({
       ellipsizeMode="tail"
       flexShrink={hasMarketTags ? 1 : undefined}
     >
-      {record.name.trim() ? record.symbol : ''}
+      {formatMarketStockListingLines({
+        name: record.name,
+        ticker: record.symbol,
+      }).subtitle ?? ''}
     </SizableText>
   );
   if (!hasMarketTags) {
@@ -238,7 +242,12 @@ export function useMarketStockColumns({
                   numberOfLines={1}
                   ellipsizeMode="tail"
                 >
-                  {record.name.trim() || record.symbol}
+                  {
+                    formatMarketStockListingLines({
+                      name: record.name,
+                      ticker: record.symbol,
+                    }).title
+                  }
                 </SizableText>
                 <MarketHoverRevealLine
                   lineHeight={

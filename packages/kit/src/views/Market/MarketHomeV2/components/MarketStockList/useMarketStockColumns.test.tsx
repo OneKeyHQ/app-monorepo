@@ -315,5 +315,24 @@ describe('useMarketStockColumns', () => {
         renderCompanyText(result.current, { ...hkStock, tags: [] }),
       ).toEqual(['Xiaomi', 'XIAO']);
     });
+
+    it('renders a banner fallback row without a company name by its ticker', () => {
+      const { result } = renderHook(() =>
+        useMarketStockColumns({ showMarketTags: true }),
+      );
+      // The banner keeps its raw rows when the batch enrichment fails; those
+      // carry no name despite the item type.
+      const nameless = {
+        ...hkStock,
+        name: undefined,
+      } as unknown as IMarketStockPublicItem;
+
+      // Title, badge, then the empty ticker line.
+      expect(renderCompanyText(result.current, nameless)).toEqual([
+        'XIAO',
+        'HK',
+        '',
+      ]);
+    });
   });
 });

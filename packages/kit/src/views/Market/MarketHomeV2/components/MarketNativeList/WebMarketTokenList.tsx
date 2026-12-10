@@ -28,6 +28,7 @@ import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/n
 import { useNativeListSnapshot } from '@onekeyhq/kit/src/hooks/useNativeListSnapshot';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -411,6 +412,12 @@ export function WebMarketTokenList({
       theme: nativeTheme,
       rows: data.map<MarketRow>((item) => {
         const stock = stockRows?.get(item.id);
+        const stockRowLines = stock
+          ? formatMarketStockListingLines({
+              name: stock.name,
+              ticker: stock.symbol,
+            })
+          : undefined;
         const asset = assetRows?.get(item.id);
         const perp = perpRows?.get(item.id);
         const ageLabel = hasTokenAge
@@ -863,7 +870,7 @@ export function WebMarketTokenList({
               ],
             };
           }
-          if (stock && key === 'company')
+          if (stock && stockRowLines && key === 'company')
             return {
               key,
               kind: 'asset',
@@ -883,12 +890,12 @@ export function WebMarketTokenList({
                 ),
               },
               // The company name leads; the ticker sits under it.
-              title: { text: stock.name.trim() || stock.symbol },
+              title: { text: stockRowLines.title },
               lineGap: 0,
-              secondary: stock.name.trim()
+              secondary: stockRowLines.subtitle
                 ? [
                     {
-                      text: stock.symbol,
+                      text: stockRowLines.subtitle,
                       style: { fontSize: 14, lineHeight: 20 },
                     },
                   ]

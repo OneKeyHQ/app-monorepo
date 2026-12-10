@@ -88,6 +88,22 @@ describe('MobileMarketStockListItem', () => {
     },
   );
 
+  it('renders a banner fallback row without a company name by its ticker', () => {
+    // The banner keeps its raw rows when the batch enrichment fails; those
+    // carry no name despite the item type.
+    render(
+      <MobileMarketStockListItem
+        item={
+          { ...stock, name: undefined } as unknown as IMarketStockPublicItem
+        }
+        onPress={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText('NVDA')).toBeTruthy();
+    expect(screen.queryByTestId('stock-ticker')).toBeNull();
+  });
+
   it('keeps missing wide quote values as plain placeholders', () => {
     render(
       <MobileMarketStockListItem
