@@ -378,14 +378,16 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(compat_before, dependencies.fingerprint(self.root, runtime, compatible=True))
         self.assertEqual(exact_before, dependencies.fingerprint(self.root, runtime, compatible=False))
 
-        # Changing an install-time script must still invalidate both hashes.
+        # Changing an install-time script (including Yarn's afterInstall hook
+        # `setup:dependencies`) must still invalidate both hashes.
         package.write_text(json.dumps({
             'name': 'root',
             'description': 'after',
             'scripts': {
                 'lint': 'oxlint --fix',
+                'setup:dependencies': 'node development/scripts/postinstall.js --v2',
                 'postinstall': 'node development/scripts/postinstall.js',
-                'copy:inject': 'node development/scripts/copy-injected.js --v2',
+                'copy:inject': 'node development/scripts/copy-injected.js',
             },
             'dependencies': {'foo': '1.0.0'},
         }))

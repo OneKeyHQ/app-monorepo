@@ -1,0 +1,65 @@
+name: CI Budget Gate
+
+# Design intent (V2 dynamic CI performance & cost budget gate):
+# Complements the static `.github/scripts/check-ci-budget.js` gate in `01-lint`.
+# After `01-lint` finishes on a PR targeting `x`, if the PR touches CI/build/
+# dependency infrastructure, this workflow posts a concise CI cost & duration
+# bill comment comparing actual install time, lint wall-clock time, and weighted
+# runner-minutes against recent P50 baselines and publishes the `ci-budget-gate`
+# commit status. Ordinary business PRs exit in ~5s with zero comment noise.
+#
+# Security: Never checks out or executes PR head code. Always runs trusted
+# `.github/scripts/ci-budget-gate.js` from default branch `x` via sparse checkout.
+
+on:
+  workflow_run:
+    workflows:
+      - '01-lint'
+    types:
+      - completed
+  pull_request_target:
+    branches:
+      - 'x'
+    types:
+      - labeled
+      - unlabeled
+
+concurrency:
+  group: ci-budget-gate-${{ github.event.pull_request.number || github.event.workflow_run.head_sha || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  evaluate:
+    name: Evaluate CI cost & duration budget
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion != 'cancelled') ||
+      (github.event_name == 'pull_request_target' &&
+       github.event.label.name == 'ci-budget-approved')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Checkout trusted budget gate script
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: x
+          fetch-depth: 1
+          lfs: false
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ci-budget-gate.js
+          sparse-checkout-cone-mode: false
+
+      - name: Evaluate PR CI budget and update status
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const { runGate } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/ci-budget-gate`);
+            await runGate({ github, context, core });

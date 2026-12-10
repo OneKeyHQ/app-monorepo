@@ -109,35 +109,9 @@ jobs:
           registry-url: https://npm.pkg.github.com
           scope: '@onekeyhq'
 
-      - name: Locate Yarn cache
-        if: steps.paths.outputs.any_match == 'true'
-        id: yarn-cache
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const os = require('node:os');
-          const path = require('node:path');
-          const base = process.platform === 'win32'
-            ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Yarn', 'Berry')
-            : process.env.XDG_DATA_HOME
-              ? path.join(process.env.XDG_DATA_HOME, 'yarn', 'berry')
-              : path.join(os.homedir(), '.yarn', 'berry');
-          const cache = process.env.YARN_ENABLE_GLOBAL_CACHE === 'true'
-            ? path.join(base, 'cache') : path.join(process.env.GITHUB_WORKSPACE, '.yarn', 'cache');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `path=${cache}\narch=${process.arch}\n`);
-          NODE
-
-      - name: Restore Yarn cache from x
-        if: steps.paths.outputs.any_match == 'true'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ${{ steps.yarn-cache.outputs.path }}
-          key: node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-
-
       # Read-only tag resolution mounts the clean x SquashFS snapshot once (~15s).
+      # install-dependencies locates and restores the Yarn archive cache internally
+      # when needed, so no separate cache restore step is required here.
       # Downstream build jobs still perform full strict installs before publishing.
       - name: Mount shared dependency snapshot for tag resolution
         if: steps.paths.outputs.any_match == 'true'
@@ -302,13 +276,15 @@ jobs:
         if: always() && steps.dependencies.outcome != 'skipped'
         run: python3 .github/scripts/ci-dependencies.py cleanup
 
+  # Design intent (reusable workflow concurrency):
+  # Do NOT declare `concurrency` on these caller jobs; each called reusable
+  # workflow owns its own per-artifact concurrency group so (1) the callee never
+  # self-cancels its own caller, and (2) dispatched builds coordinate with direct
+  # manual `workflow_dispatch` runs of the same artifact.
   web-embed-prebundle:
     name: Web Embed Prebundle
     needs: detect
     if: needs.detect.outputs.run_web_embed == 'true'
-    concurrency:
-      group: web-embed-prebundle-${{ github.ref }}
-      cancel-in-progress: true
     permissions:
       attestations: write
       contents: read
@@ -322,9 +298,6 @@ jobs:
     name: Metro Dev Prebundle
     needs: detect
     if: needs.detect.outputs.run_metro == 'true'
-    concurrency:
-      group: metro-dev-prebundle-${{ github.ref }}
-      cancel-in-progress: true
     permissions:
       actions: read
       attestations: write
@@ -341,9 +314,6 @@ jobs:
       - detect
       - web-embed-prebundle
     if: always() && !cancelled() && needs.detect.result == 'success' && needs.detect.outputs.run_android == 'true'
-    concurrency:
-      group: mobile-dev-shell-android-${{ github.ref }}
-      cancel-in-progress: true
     permissions:
       attestations: write
       contents: read
@@ -360,9 +330,6 @@ jobs:
       - detect
       - web-embed-prebundle
     if: always() && !cancelled() && needs.detect.result == 'success' && needs.detect.outputs.run_ios == 'true'
-    concurrency:
-      group: mobile-dev-shell-ios-simulator-${{ github.ref }}
-      cancel-in-progress: true
     permissions:
       attestations: write
       contents: read

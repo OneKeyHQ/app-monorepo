@@ -41,10 +41,12 @@ env:
 jobs:
   resolve:
     name: Resolve public OCI prebundle
+    # GitHub preserves the caller's `github.event_name` inside reusable workflows,
+    # so gate pre-resolved dispatch runs on `inputs.resolved_tag` directly.
     if: >-
       github.repository == 'OneKeyHQ/app-monorepo' &&
-      ((github.event_name != 'workflow_call' && (github.ref == 'refs/heads/x' || github.event_name == 'workflow_dispatch')) ||
-      (github.event_name == 'workflow_call' && inputs.resolved_tag == ''))
+      inputs.resolved_tag == '' &&
+      (github.ref == 'refs/heads/x' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
       packages: read
@@ -174,7 +176,7 @@ jobs:
     needs: resolve
     if: >-
       always() && !cancelled() &&
-      ((github.event_name == 'workflow_call' && inputs.resolved_tag != '') ||
+      (inputs.resolved_tag != '' ||
       (needs.resolve.result == 'success' && (needs.resolve.outputs.exists != 'true' ||
       (github.event_name == 'workflow_dispatch' && inputs.publish_test))))
     permissions:
@@ -262,7 +264,7 @@ jobs:
     if: >-
       always() && !cancelled() &&
       needs.build.result == 'success' &&
-      ((github.ref == 'refs/heads/x' && ((github.event_name == 'workflow_call' && inputs.resolved_tag != '') ||
+      ((github.ref == 'refs/heads/x' && (inputs.resolved_tag != '' ||
       (needs.resolve.result == 'success' && needs.resolve.outputs.exists != 'true'))) ||
       (github.event_name == 'workflow_dispatch' && inputs.publish_test))
     permissions:

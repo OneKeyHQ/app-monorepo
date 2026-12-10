@@ -292,7 +292,7 @@ SPEC CHECKSUMS:
       expect(source).toContain(
         `group: mobile-dev-shell-${platform}-${'$'}{{ github.ref }}`,
       );
-      expect(dispatchSource).toContain(
+      expect(dispatchSource).not.toContain(
         `group: mobile-dev-shell-${platform}-${'$'}{{ github.ref }}`,
       );
       expect(source).toContain('workflow_call:');

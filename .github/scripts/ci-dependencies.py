@@ -69,7 +69,7 @@ INSTALL_SCRIPT_KEYS = frozenset({
     'preinstall', 'install', 'postinstall', 'prepare',
     'preprepare', 'postprepare', 'prepack', 'postpack',
     'prepublish', 'prepublishOnly', 'dependencies',
-    'setup:env', 'copy:inject', 'fonts:sync',
+    'setup:dependencies', 'setup:env', 'copy:inject', 'fonts:sync',
 })
 
 

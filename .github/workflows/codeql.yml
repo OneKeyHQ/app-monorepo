@@ -147,6 +147,12 @@ jobs:
           lfs: false
           persist-credentials: false
 
+      # Design intent (build-mode parity with Default Setup):
+      # All 4 languages intentionally use `build-mode: none`, matching the
+      # repository's previous GitHub CodeQL Default Setup configuration. The
+      # Android codebase is Java with only a single 10-line no-op `.kt` stub
+      # (`app-update-noop`), so tracing a full 30-minute Android Gradle/NDK
+      # build for `java-kotlin` is deliberately avoided.
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
