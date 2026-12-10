@@ -27,15 +27,17 @@ Verify after a clean `yarn install --immutable` with
 and `yarn lavamoat:supply-chain:test`. The standalone EAS CLI project keeps
 its own policy and does not run the app workspace's post-install setup.
 
-### Optional build-tool platform packages
+### Optional build-tool and checksum-less platform packages
 
 `platform-binaries.json` covers the exact optional npm distributions from the
-locked esbuild, Sentry CLI and SWC wrappers. The tree hashes were generated from
-npm registry tarballs after checking each tarball against its published
-`dist.integrity`, not from an installed dependency snapshot. To review an
-update, get the exact tarball from that version's npm registry metadata, verify
-its published integrity, extract the npm package in an empty directory without
-running lifecycle scripts, and use `platformBinaryDigest` from
+locked esbuild, Sentry CLI, SWC, and Rspack binding wrappers **plus every other
+checksum-less `@npm:` package in `yarn.lock`** (unless already pinned by
+`fileHashes` + `archiveSha512` in `install-scripts.json`). The tree hashes were
+generated from npm registry tarballs after checking each tarball against its
+published `dist.integrity`, not from an installed dependency snapshot. To review
+an update, get the exact tarball from that version's npm registry metadata,
+verify its published integrity, extract the npm package in an empty directory
+without running lifecycle scripts, and use `platformBinaryDigest` from
 `development/lavamoat/supply-chain.cjs` on the extracted package directory.
 The digest covers the sorted relative file paths and SHA-256 content hashes.
 
@@ -53,14 +55,17 @@ The Desktop release app has its own lockfile and its own 2.2.6 approval.
 The check also covers the published JS wrappers and uses Node resolution
 without loading them to confirm that their executable or native binding comes
 from a verified location. Wrapper-local fallback files and custom paths
-(`ESBUILD_BINARY_PATH`, `SENTRY_BINARY_PATH`, `SWC_BINARY_PATH`, and forced SWC
-WASI) are not covered by the npm approvals and are rejected at install time.
-Linux CI restores only the Yarn package archive cache, not the installed
-dependency tree or install state. The shared CI installer uses
-`yarn install --immutable --check-cache` to compare cached archives with fresh
-copies from their sources before linking, including available host-specific
-packages without lockfile checksums. This adds registry traffic even with a warm
-cache but does not change local development or build commands.
+(`ESBUILD_BINARY_PATH`, `SENTRY_BINARY_PATH`, `SWC_BINARY_PATH`,
+`NAPI_RS_NATIVE_LIBRARY_PATH`, and forced WASI) are not covered by the npm
+approvals and are rejected at install time.
+Privileged release, daily-build, and cache-refresh jobs use
+`install-dependencies` in `strict` mode (clean checkout, no restored installed
+tree) backed by offline LavaMoat platform-binary verification. `Cache Refresh`
+on `x` and `validate-lavamoat-supply-chain` additionally run
+`yarn install --immutable --check-cache` against remote registries, and `Cache
+Refresh` publishes a clean, verified Linux SquashFS snapshot that unprivileged
+read-only PR check workflows (`01-lint`, `02-unittest`, and
+`Startup Graph Budget Check`) may opt into via `mode: snapshot`.
 
 ### Reproduce the published hashes
 

@@ -100,7 +100,9 @@ function verifyArchive(archivePath, expectedSha512, resolution) {
   }
 }
 
-const TOOL_WRAPPERS = /^(esbuild|@sentry\/cli|@swc\/core)@npm:/;
+const TOOL_WRAPPERS =
+  /^(esbuild|@sentry\/cli|@swc\/core|@rspack\/binding)@npm:/;
+const NPM_RESOLUTION = /^(@[^/]+\/[^@]+|[^@]+)@npm:/;
 
 function lockedDistributions(locked) {
   return Object.entries(locked.dependenciesMeta || {})
@@ -108,16 +110,26 @@ function lockedDistributions(locked) {
     .map(([name]) => [name, `${name}@${locked.dependencies[name]}`]);
 }
 
-function platformBinaryResolutions(resolutions) {
+function platformBinaryResolutions(resolutions, approvals = new Map()) {
   const selected = new Set();
   resolutions.forEach((locked) => {
-    if (!TOOL_WRAPPERS.test(locked.resolution)) return;
-    selected.add(locked.resolution);
-    for (const [, resolution] of lockedDistributions(locked)) {
-      // The wrappers lock their optional distributions to exact npm versions.
-      if (!resolutions.has(resolution))
-        fail(`Missing locked platform distribution: ${resolution}`);
-      selected.add(resolution);
+    if (TOOL_WRAPPERS.test(locked.resolution)) {
+      selected.add(locked.resolution);
+      for (const [, resolution] of lockedDistributions(locked)) {
+        // The wrappers lock their optional distributions to exact npm versions.
+        if (!resolutions.has(resolution))
+          fail(`Missing locked platform distribution: ${resolution}`);
+        selected.add(resolution);
+      }
+    }
+    // Verify every checksum-less npm package offline via platform-binaries.json
+    // unless install-scripts.json already pins its closed published file hashes
+    // and archive SHA-512 (required for packages that emit build/ outputs).
+    if (!locked.checksum && NPM_RESOLUTION.test(locked.resolution)) {
+      const approval = approvals.get(locked.resolution);
+      if (!(approval?.fileHashes && approval?.archiveSha512)) {
+        selected.add(locked.resolution);
+      }
     }
   });
   return selected;
@@ -190,21 +202,6 @@ function loadContext(root, parseSyml, workspaces = [root]) {
   for (const [key, value] of Object.entries(lock)) {
     if (key !== '__metadata') resolutions.set(value.resolution, value);
   }
-  const binaryResolutions = platformBinaryResolutions(resolutions);
-  const binaryDigests = binaryResolutions.size
-    ? readJson(
-        path.resolve(
-          __dirname,
-          '../../lavamoat/supply-chain/platform-binaries.json',
-        ),
-      )
-    : {};
-  for (const resolution of binaryResolutions) {
-    if (!/^[a-f0-9]{64}$/.test(binaryDigests[resolution] || ''))
-      fail(
-        `Review the published platform distribution before install: ${resolution}`,
-      );
-  }
   const approvals = new Map();
   for (const entry of policy.packages) {
     if (
@@ -260,6 +257,21 @@ function loadContext(root, parseSyml, workspaces = [root]) {
       );
     }
     approvals.set(entry.resolution, entry);
+  }
+  const binaryResolutions = platformBinaryResolutions(resolutions, approvals);
+  const binaryDigests = binaryResolutions.size
+    ? readJson(
+        path.resolve(
+          __dirname,
+          '../../lavamoat/supply-chain/platform-binaries.json',
+        ),
+      )
+    : {};
+  for (const resolution of binaryResolutions) {
+    if (!/^[a-f0-9]{64}$/.test(binaryDigests[resolution] || ''))
+      fail(
+        `Review the published platform distribution before install: ${resolution}`,
+      );
   }
   return {
     root,
@@ -552,10 +564,13 @@ function checkBuildToolPaths(context, installed) {
       esbuild: 'ESBUILD_BINARY_PATH',
       '@sentry/cli': 'SENTRY_BINARY_PATH',
       '@swc/core': 'SWC_BINARY_PATH',
+      '@rspack/binding': 'NAPI_RS_NATIVE_LIBRARY_PATH',
     }[wrapper];
     if (
       process.env[override] ||
-      (wrapper === '@swc/core' && process.env.NAPI_RS_FORCE_WASI)
+      ((wrapper === '@swc/core' || wrapper === '@rspack/binding') &&
+        (process.env.NAPI_RS_FORCE_WASI ||
+          process.env.NAPI_RS_NATIVE_LIBRARY_PATH))
     )
       fail(`Unreviewed build-tool override: ${wrapper}`);
 
