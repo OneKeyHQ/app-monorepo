@@ -56,7 +56,7 @@ const request: IReceiveStockTopUpParams = {
     contractAddress: '0xusdt',
     decimals: 18,
   },
-  fromAmount: '45.33',
+  fromAmount: '45.78',
 };
 const source: ISwapToken = {
   symbol: 'USDT',
@@ -126,7 +126,7 @@ it('opens the swap on the found source with what the buy is short of', async () 
     expect.objectContaining({
       stockFundingFromToken: source,
       importToToken: request.payToken,
-      fromAmount: '45.33',
+      fromAmount: '45.78',
       hideStockAndProTabs: true,
     }),
   );

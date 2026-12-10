@@ -133,6 +133,8 @@ interface ISwapHeaderContainerProps {
   /** Hide right action buttons (settings/history) - used when they're shown elsewhere in desktop layout */
   hideRightActions?: boolean;
   hideStockAndProTabs?: boolean;
+  /** A swap with one job: the Swap & Bridge title alone, no Limit tab either. */
+  swapBridgeOnly?: boolean;
   singleSwapBridgeTab?: boolean;
   singleSwapBridgeTitle?: string;
   marketPresetSettings?: IMarketPresetSettingsState;
@@ -150,6 +152,7 @@ const SwapHeaderContainer = ({
   showSwapPro,
   hideRightActions,
   hideStockAndProTabs,
+  swapBridgeOnly,
   singleSwapBridgeTab,
   singleSwapBridgeTitle,
   marketPresetSettings,
@@ -538,7 +541,7 @@ const SwapHeaderContainer = ({
       })}
     >
       <Stack flex={1} minWidth={0} ml={windowControlsMargin}>
-        {hideStockAndProTabs && showSwapPro ? (
+        {swapBridgeOnly || (hideStockAndProTabs && showSwapPro) ? (
           <SizableText size="$headingMd" color="$text" py="$1">
             {swapBridgeLabel}
           </SizableText>

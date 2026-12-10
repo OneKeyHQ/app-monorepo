@@ -14,10 +14,10 @@ import {
 
 describe('amount a stock buy is short of', () => {
   it.each([
-    ['100', '0', '101'],
-    ['100', '40', '60.6'],
-    ['50', '5.1193', '45.33'],
-    ['33.33', '0', '33.67'],
+    ['100', '0', '102'],
+    ['100', '40', '61.2'],
+    ['50', '5.1193', '45.78'],
+    ['33.33', '0', '34'],
     ['10', '9.999', '0.01'],
   ])('typed %s with %s on hand asks for %s', (amount, balance, expected) => {
     expect(buildSwapStockFundingAmount({ amount, balance })).toBe(expected);
@@ -97,7 +97,7 @@ describe('stock top-up request', () => {
     expect(buildSwapStockTopUpRequest(stockBuy)).toEqual({
       stockFunding: account,
       payToken,
-      fromAmount: '45.33',
+      fromAmount: '45.78',
     });
   });
 
@@ -172,7 +172,7 @@ describe('stock top-up swap route', () => {
     const onSwapBroadcast = jest.fn();
     expect(
       buildSwapStockTopUpRoute({
-        request: { stockFunding: account, payToken, fromAmount: '45.33' },
+        request: { stockFunding: account, payToken, fromAmount: '45.78' },
         fromToken,
         onSwapBroadcast,
       }),
@@ -180,7 +180,7 @@ describe('stock top-up swap route', () => {
       EModalRoutes.SwapModal,
       {
         screen: EModalSwapRoutes.SwapStockFunding,
-        params: { ...base, fromAmount: '45.33', onSwapBroadcast },
+        params: { ...base, fromAmount: '45.78', onSwapBroadcast },
       },
     ]);
   });

@@ -82,7 +82,7 @@ describe('useSwapStockTopUpRequest', () => {
     expect(result.current()).toEqual({
       stockFunding: mockAccount,
       payToken,
-      fromAmount: '45.33',
+      fromAmount: '45.78',
     });
   });
 

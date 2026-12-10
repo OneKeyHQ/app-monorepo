@@ -13,7 +13,7 @@ import type { ISwapStockFundingAccount } from './swapStockFundedNetworks';
 
 // Bridging takes a fee out of what arrives. Asking for exactly the missing
 // amount would land a few cents short of the order the user typed.
-const STOCK_FUNDING_AMOUNT_BUFFER = 1.01;
+const STOCK_FUNDING_AMOUNT_BUFFER = 1.02;
 
 // What a stock buy still needs on top of the pay balance, with room for the
 // bridge fee. Undefined when no amount is typed, the balance has not loaded,
