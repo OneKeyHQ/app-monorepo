@@ -108,6 +108,22 @@ const MESSAGE_EVENT_REPAIR = `
   };
   const isHostWindow = (value, realGlobal) =>
     value === realGlobal || (realGlobal.window && value === realGlobal.window);
+  const isDomObject = (value, realGlobal) => {
+    if (typeof value !== 'object' || value === null) return false;
+    if (typeof realGlobal.Node === 'function' && value instanceof realGlobal.Node) {
+      return true;
+    }
+    return 'ownerDocument' in value || 'defaultView' in value;
+  };
+  const sanitizeEventRef = (value, realGlobal, packageCompartmentGlobal) => {
+    if (isHostWindow(value, realGlobal)) {
+      return packageCompartmentGlobal;
+    }
+    if (!packageCompartmentGlobal.document && isDomObject(value, realGlobal)) {
+      return packageCompartmentGlobal;
+    }
+    return value;
+  };
   const wrapEventForCompartment = (event, realGlobal, packageCompartmentGlobal) => {
     if (typeof event !== 'object' || event === null) {
       return event;
@@ -117,10 +133,12 @@ const MESSAGE_EVENT_REPAIR = `
         if (
           prop === 'target' ||
           prop === 'currentTarget' ||
-          prop === 'srcElement'
+          prop === 'srcElement' ||
+          prop === 'relatedTarget' ||
+          prop === 'view'
         ) {
           const val = Reflect.get(target, prop, target);
-          return isHostWindow(val, realGlobal) ? packageCompartmentGlobal : val;
+          return sanitizeEventRef(val, realGlobal, packageCompartmentGlobal);
         }
         if (prop === 'source') {
           const val = Reflect.get(target, prop, target);
@@ -136,9 +154,7 @@ const MESSAGE_EVENT_REPAIR = `
               fn
                 .call(target)
                 .map((entry) =>
-                  isHostWindow(entry, realGlobal)
-                    ? packageCompartmentGlobal
-                    : entry,
+                  sanitizeEventRef(entry, realGlobal, packageCompartmentGlobal),
                 );
           }
           return fn;
@@ -148,6 +164,9 @@ const MESSAGE_EVENT_REPAIR = `
           return val.bind(target);
         }
         return val;
+      },
+      set(target, prop, value) {
+        return Reflect.set(target, prop, value, target);
       },
     });
   };

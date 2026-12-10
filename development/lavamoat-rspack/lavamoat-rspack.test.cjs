@@ -303,6 +303,63 @@ test('message listener repair supports removeEventListener, deduplication, and c
   resizeSnapshot = undefined;
   fakeWindow.dispatchEvent(new Event('resize'));
   assert.equal(resizeSnapshot, undefined);
+
+  // Verify BeforeUnloadEvent-style native brand-checked returnValue setter works through Proxy
+  const beforeUnloadEv = new Event('beforeunload');
+  let storedReturnValue = '';
+  Object.defineProperty(beforeUnloadEv, 'returnValue', {
+    get() {
+      if (this !== beforeUnloadEv) {
+        throw new TypeError('Illegal invocation');
+      }
+      return storedReturnValue;
+    },
+    set(v) {
+      if (this !== beforeUnloadEv) {
+        throw new TypeError('Illegal invocation');
+      }
+      storedReturnValue = String(v);
+    },
+    configurable: true,
+  });
+  const onBeforeUnload = (ev) => {
+    ev.preventDefault();
+    ev.returnValue = true;
+  };
+  endowments.addEventListener('beforeunload', onBeforeUnload);
+  fakeWindow.dispatchEvent(beforeUnloadEv);
+  assert.equal(storedReturnValue, 'true');
+  endowments.removeEventListener('beforeunload', onBeforeUnload);
+
+  // Verify DOM nodes propagating to window cannot leak ownerDocument.defaultView to compartments without document access
+  const fakeDomNode = { ownerDocument: { defaultView: fakeWindow } };
+  const domEvent = new Event('click');
+  Object.defineProperties(domEvent, {
+    srcElement: { value: fakeDomNode, configurable: true },
+    relatedTarget: { value: fakeDomNode, configurable: true },
+    view: { value: fakeWindow, configurable: true },
+    composedPath: {
+      value: () => [fakeDomNode, fakeWindow],
+      configurable: true,
+    },
+  });
+  let domSnapshot;
+  const onClick = (ev) => {
+    domSnapshot = {
+      srcElement: ev.srcElement,
+      relatedTarget: ev.relatedTarget,
+      view: ev.view,
+      path: ev.composedPath(),
+    };
+  };
+  endowments.addEventListener('click', onClick);
+  fakeWindow.dispatchEvent(domEvent);
+  assert.equal(domSnapshot.srcElement, compGlobal);
+  assert.equal(domSnapshot.relatedTarget, compGlobal);
+  assert.equal(domSnapshot.view, compGlobal);
+  assert.ok(!domSnapshot.path.includes(fakeDomNode));
+  assert.ok(!domSnapshot.path.includes(fakeWindow));
+  endowments.removeEventListener('click', onClick);
 });
 
 test('getSesPreludeSource transpiles optional chaining when swcTarget is es2017 and initializes in classic script', () => {
