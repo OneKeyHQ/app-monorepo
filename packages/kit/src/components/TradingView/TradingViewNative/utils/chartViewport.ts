@@ -669,6 +669,7 @@ export function getTradingViewNativeVisiblePointRange({
   initialRightOffset,
   offset,
   pointCount,
+  rightOverlayWidth = 0,
   zoomScale,
 }: {
   candleGap?: number;
@@ -676,6 +677,7 @@ export function getTradingViewNativeVisiblePointRange({
   initialRightOffset?: ITradingViewNativeInitialRightOffset;
   offset: number;
   pointCount: number;
+  rightOverlayWidth?: number;
   zoomScale: number;
 }): ITradingViewNativeVisiblePointRange {
   'worklet';
@@ -696,7 +698,11 @@ export function getTradingViewNativeVisiblePointRange({
     });
   const newestVisibleDistance = Math.max(
     Math.ceil(
-      (lastCandleCenter - chartWidth - halfCandleBodyWidth) / candleStep,
+      (lastCandleCenter -
+        chartWidth -
+        rightOverlayWidth -
+        halfCandleBodyWidth) /
+        candleStep,
     ),
     0,
   );

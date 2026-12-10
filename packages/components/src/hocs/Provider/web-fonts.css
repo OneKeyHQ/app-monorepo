@@ -47,6 +47,25 @@
   font-display: swap;
 }
 
+/* Canvas font strings select these digit-only faces for tabular figures. */
+@font-face {
+  font-family: 'OneKeyChartDigits';
+  src: url('./fonts/brand/BrandSans-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-feature-settings: 'tnum' 1;
+  unicode-range: U+0030-0039;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'OneKeyChartDigits';
+  src: url('./fonts/brand/BrandSans-SemiBold.ttf') format('truetype');
+  font-weight: 600;
+  font-feature-settings: 'tnum' 1;
+  unicode-range: U+0030-0039;
+  font-display: swap;
+}
+
 /* App-wide tabular (equal-width) figures — see utils/tabularNums.ts. Inherited
    by every text node, covering text that bypasses the SizableText wrapper. */
 body {

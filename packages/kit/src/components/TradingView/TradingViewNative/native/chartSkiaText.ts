@@ -1,5 +1,13 @@
 // cspell:ignore Skia
-import type { SkFont } from '@shopify/react-native-skia';
+
+import type { ITradingViewNativeSkiaResources } from './chartSkiaRenderer';
+import type { ITradingViewNativeChartSceneFont } from '../utils/chartScene';
+import type {
+  SkCanvas,
+  SkFont,
+  SkPaint,
+  SkPoint,
+} from '@shopify/react-native-skia';
 
 type ITradingViewNativeSkiaMeasurementFont = Pick<
   SkFont,
@@ -11,6 +19,66 @@ export interface ITradingViewNativeSkiaDigitMetrics {
   advance: number;
   // Rightmost digit ink, which can only overflow from the last slot.
   inkRight: number;
+}
+
+// SkCanvas.drawText skips OpenType shaping. The bundled Inter-Regular font
+// exposes its tnum digit alternates at U+E071 through U+E07A.
+export function getInterTabularFigures(text: string): string {
+  'worklet';
+
+  return text.replace(/[0-9]/g, (digit) =>
+    String.fromCharCode(0xe0_71 + digit.charCodeAt(0) - 48),
+  );
+}
+
+// Native canvas text bypasses fontVariant. Use the real Inter alternates
+// when available and equal digit advances in the selected system or locale font.
+export function layoutChartTabularText(
+  text: string,
+  font: SkFont,
+  enabled: boolean,
+  inter = false,
+) {
+  'worklet';
+
+  if (!enabled || !/[0-9]/.test(text)) return undefined;
+  const characters = Array.from(text);
+  const glyphs = font.getGlyphIDs(
+    inter ? getInterTabularFigures(text) : text,
+    characters.length,
+  );
+  const advances = font.getGlyphWidths(glyphs);
+  const digitWidth = inter
+    ? 0
+    : Math.max(...font.getGlyphWidths(font.getGlyphIDs('0123456789')));
+  const positions: SkPoint[] = [];
+  let width = 0;
+  for (let i = 0; i < characters.length; i += 1) {
+    const advance = advances[i];
+    const slot =
+      !inter && characters[i] >= '0' && characters[i] <= '9'
+        ? digitWidth
+        : advance;
+    positions.push({ x: width + (slot - advance) / 2, y: 0 });
+    width += slot;
+  }
+  return { glyphs, positions, width };
+}
+
+export function drawChartText(
+  canvas: SkCanvas,
+  text: string,
+  x: number,
+  y: number,
+  paint: SkPaint,
+  font: SkFont,
+  layout?: ReturnType<typeof layoutChartTabularText>,
+) {
+  'worklet';
+
+  if (layout)
+    canvas.drawGlyphs(layout.glyphs, layout.positions, x, y, font, paint);
+  else canvas.drawText(text, x, y, paint, font);
 }
 
 export function getTradingViewNativeSkiaDigitMetrics(
@@ -91,4 +159,41 @@ export function getTradingViewNativeSkiaTextFont(
     return subscriptFont;
   }
   return font;
+}
+
+export function getChartTextLayout(
+  text: string,
+  role: ITradingViewNativeChartSceneFont,
+  resources: ITradingViewNativeSkiaResources,
+) {
+  'worklet';
+
+  const subscriptFont =
+    role === 'legend' ? resources.legendSubscriptFont : null;
+  const font = getTradingViewNativeSkiaTextFont(
+    text,
+    resources.fonts[role],
+    subscriptFont,
+  );
+  const useInterDigits =
+    !!resources.legendSubscriptFont &&
+    (role === 'priceAxis' || font === subscriptFont);
+  const layout = layoutChartTabularText(
+    text,
+    font,
+    resources.tabularFigures,
+    useInterDigits,
+  );
+  return { font, layout };
+}
+
+export function measureChartTextWidth(
+  text: string,
+  role: ITradingViewNativeChartSceneFont,
+  resources: ITradingViewNativeSkiaResources,
+) {
+  'worklet';
+
+  const { font, layout } = getChartTextLayout(text, role, resources);
+  return layout?.width ?? font.measureText(text).width;
 }
