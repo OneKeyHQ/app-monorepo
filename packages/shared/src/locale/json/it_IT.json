@@ -3585,6 +3585,7 @@
   "market_chart_range_months__title": "{count, plural, one {# mese} other {# mesi}}",
   "market_chart_range_weeks__title": "{count, plural, one {# settimana} other {# settimane}}",
   "market_chart_range_years__title": "{count, plural, one {# anno} other {# anni}}",
+  "market_chart_session_prev_day_time__title": "Giorno prec. {time}",
   "market_chart_settings_candle_summary__title": "Riepilogo candela",
   "market_chart_settings_floating_window__title": "Finestra flottante",
   "market_drawing_tool_note__title": "Nota",

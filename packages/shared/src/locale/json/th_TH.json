@@ -3585,6 +3585,7 @@
   "market_chart_range_months__title": "{count, plural, other {# เดือน}}",
   "market_chart_range_weeks__title": "{count, plural, other {# สัปดาห์}}",
   "market_chart_range_years__title": "{count, plural, other {# ปี}}",
+  "market_chart_session_prev_day_time__title": "{time} วันก่อนหน้า",
   "market_chart_settings_candle_summary__title": "สรุปแท่งเทียน",
   "market_chart_settings_floating_window__title": "หน้าต่างลอย",
   "market_drawing_tool_note__title": "หมายเหตุ",

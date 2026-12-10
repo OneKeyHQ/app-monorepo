@@ -3585,6 +3585,7 @@
   "market_chart_range_months__title": "{count, plural, one {# महीना} other {# महीने}}",
   "market_chart_range_weeks__title": "{count, plural, one {# सप्ताह} other {# सप्ताह}}",
   "market_chart_range_years__title": "{count, plural, one {# साल} other {# साल}}",
+  "market_chart_session_prev_day_time__title": "पिछला दिन {time}",
   "market_chart_settings_candle_summary__title": "कैंडल सारांश",
   "market_chart_settings_floating_window__title": "फ़्लोटिंग विंडो",
   "market_drawing_tool_note__title": "नोट",
