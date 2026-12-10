@@ -996,9 +996,10 @@ export type IMarketStockPublicChartInterval =
   | '1week'
   | '1month';
 
-// One slice of the latest trading day. `fullHours` is what the endpoint
-// already serves for `1d` when no session is named.
+// Explicit `fullHours` only covers the daytime sessions. An unfiltered
+// `period=1d` request covers the whole trading day, including overnight.
 export type IMarketStockPublicChartSession =
+  | 'overnight'
   | 'preMarket'
   | 'regular'
   | 'postMarket'
@@ -1015,7 +1016,7 @@ export type IMarketStockPublicChartRequest = { stockId: string } & (
       to?: undefined;
     }
   | {
-      period?: undefined;
+      period?: IMarketStockPublicChartPeriod;
       session?: undefined;
       interval: IMarketStockPublicChartInterval;
       from: number;

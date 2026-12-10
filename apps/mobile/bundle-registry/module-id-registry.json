@@ -22817,6 +22817,7 @@
     "packages/kit-bg/src/vaults/impls/tron/KeyringWatching.ts": 9362,
     "packages/kit-bg/src/vaults/impls/tron/KeytringQr.ts": 5349,
     "packages/kit-bg/src/vaults/impls/tron/Vault.ts": 11538,
+    "packages/kit-bg/src/vaults/impls/tron/bulkSendUtils.ts": 13409,
     "packages/kit-bg/src/vaults/impls/tron/settings.ts": 18772,
     "packages/kit-bg/src/vaults/impls/xmr/KeyringHardware.ts": 17517,
     "packages/kit-bg/src/vaults/impls/xmr/KeyringHd.ts": 8521,

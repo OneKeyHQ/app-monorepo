@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
 
 import { TradingViewDesktopToolbarContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopToolbarContext';
+import { US_MARKET_23X5_CONFIG } from '@onekeyhq/shared/src/utils/tradingHoursUtils.testFixtures';
 import type { IMarketAccountPortfolioDisplayItem } from '@onekeyhq/shared/types/marketV2';
 
 import {
@@ -25,6 +26,10 @@ let mockIsPortfolioIncomplete = false;
 let mockPriceMode: 'share' | 'token' = 'share';
 let mockPriceSourceReady = true;
 let mockSharePriceAvailable = false;
+let mockStockEntry:
+  | { enteredAt: number; quoteRequestedAt?: number; session?: string }
+  | undefined;
+let mockTradingHours: typeof US_MARKET_23X5_CONFIG | undefined;
 const mockStockSimpleChart = jest.fn(
   (_props: { priceMode: 'share' | 'token'; range: string }) => (
     <div data-testid="stock-simple-chart" />
@@ -152,7 +157,8 @@ jest.mock('../components/StockFinancials/StockFinancials', () => ({
 }));
 jest.mock('../components/StockAnalystGauge', () => ({
   StockAnalystGauge: () => null,
-  parseStockAnalystRatingCounts: jest.fn(),
+  hasStockAnalystRatingsData: () => false,
+  parseStockAnalystRatingCounts: () => ({ total: 0 }),
 }));
 jest.mock('./MarketEmbeddedSwap', () => ({
   MarketEmbeddedSwap: () => null,
@@ -165,16 +171,27 @@ jest.mock('../components/TokenSelector/MarketTokenSelector', () => ({
 }));
 jest.mock('../hooks/StockDetailContext', () => ({
   useStockDetail: () => ({
-    stockId: 'AAPL',
+    stockId: mockStockEntry ? 'NVDA' : 'AAPL',
+    stockEnteredAt: mockStockEntry?.enteredAt,
+    stockQuoteFetchedAt: mockStockEntry?.quoteRequestedAt,
     tokenVariants: [],
     stockDetail: mockPriceSourceReady
-      ? { price: '200', tags: ['US'] }
+      ? {
+          price: '200',
+          tags: ['US'],
+          marketStatus: { session: mockStockEntry?.session },
+        }
       : undefined,
     priceSource: {
       priceMode: mockPriceMode,
       sharePriceAvailable: mockSharePriceAvailable,
       isPriceSourceReady: mockPriceSourceReady,
     },
+  }),
+}));
+jest.mock('../../hooks/useMarketBasicConfig', () => ({
+  useMarketBasicConfig: () => ({
+    basicConfig: { stockTradingHours: { US: mockTradingHours } },
   }),
 }));
 const getPortfolio = () => ({
@@ -443,10 +460,33 @@ describe('useStockDetailTab', () => {
 });
 
 describe('StockDesktopLayout price source initialization', () => {
+  const renderLayout = () => (
+    <StockDesktopLayout
+      portfolio={getPortfolio()}
+      marketTradingView={<div />}
+      swapToken={{
+        networkId: 'evm--1',
+        contractAddress: '0xaapl',
+        symbol: 'AAPL',
+        decimals: 18,
+      }}
+      swapInputDraftKey="stock-price-test"
+      chartMode="native"
+      showFavoriteButton={false}
+      isChartFullscreen={false}
+      chartFullscreenZIndex={1}
+      onChartSwitch={jest.fn()}
+      onEnterChartFullscreen={jest.fn()}
+    />
+  );
+
   afterEach(() => {
     mockPriceMode = 'share';
     mockPriceSourceReady = true;
     mockSharePriceAvailable = false;
+    mockStockEntry = undefined;
+    mockTradingHours = undefined;
+    jest.restoreAllMocks();
   });
 
   it.each([
@@ -460,25 +500,6 @@ describe('StockDesktopLayout price source initialization', () => {
       mockPriceMode = 'token';
       mockSharePriceAvailable = true;
       mockStockSimpleChart.mockClear();
-      const renderLayout = () => (
-        <StockDesktopLayout
-          portfolio={getPortfolio()}
-          marketTradingView={<div />}
-          swapToken={{
-            networkId: 'evm--1',
-            contractAddress: '0xaapl',
-            symbol: 'AAPL',
-            decimals: 18,
-          }}
-          swapInputDraftKey="stock-price-test"
-          chartMode="native"
-          showFavoriteButton={false}
-          isChartFullscreen={false}
-          chartFullscreenZIndex={1}
-          onChartSwitch={jest.fn()}
-          onEnterChartFullscreen={jest.fn()}
-        />
-      );
       const view = render(renderLayout());
       expect(view.queryByTestId('stock-price-header')).toBeNull();
       expect(mockStockSimpleChart).not.toHaveBeenCalled();
@@ -501,6 +522,44 @@ describe('StockDesktopLayout price source initialization', () => {
       }
     },
   );
+
+  it('keeps the overnight default from a page quote requested before the chart mounted', () => {
+    const enteredAt = Date.parse('2026-12-07T08:59:55Z');
+    const now = jest.spyOn(Date, 'now').mockReturnValue(enteredAt);
+    mockStockEntry = { enteredAt };
+    mockPriceSourceReady = false;
+    mockStockSimpleChart.mockClear();
+    const view = render(renderLayout());
+    expect(mockStockSimpleChart).not.toHaveBeenCalled();
+
+    mockStockEntry = {
+      enteredAt,
+      quoteRequestedAt: enteredAt + 1000,
+      session: 'OVERNIGHT',
+    };
+    mockPriceSourceReady = true;
+    now.mockReturnValue(enteredAt + 4000);
+    view.rerender(renderLayout());
+    expect(mockStockSimpleChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ priceMode: 'share', session: 'overnight' }),
+    );
+
+    now.mockReturnValue(enteredAt + 16_000);
+    mockStockEntry = {
+      enteredAt,
+      quoteRequestedAt: Date.now(),
+      session: 'PRE_MARKET',
+    };
+    view.rerender(renderLayout());
+    expect(mockStockSimpleChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ session: 'overnight' }),
+    );
+    mockTradingHours = US_MARKET_23X5_CONFIG;
+    view.rerender(renderLayout());
+    expect(mockStockSimpleChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ priceMode: 'share', session: 'overnight' }),
+    );
+  });
 });
 
 describe('StockDesktopLayout positions', () => {
