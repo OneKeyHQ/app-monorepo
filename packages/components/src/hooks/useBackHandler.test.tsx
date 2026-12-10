@@ -247,3 +247,58 @@ it('resets pairing on blur, disable and unmount', () => {
   escape('keyup');
   expect(pop).toHaveBeenCalledTimes(2);
 });
+
+it('falls back to globalThis listener methods when EventTarget.prototype rejects compartment globalThis', () => {
+  const pop = jest.fn();
+  const realAdd = Object.getOwnPropertyDescriptor(
+    EventTarget.prototype,
+    'addEventListener',
+  )?.value as typeof EventTarget.prototype.addEventListener;
+  const realRemove = Object.getOwnPropertyDescriptor(
+    EventTarget.prototype,
+    'removeEventListener',
+  )?.value as typeof EventTarget.prototype.removeEventListener;
+  const addSpy = jest.spyOn(
+    globalThis as unknown as EventTarget,
+    'addEventListener',
+  );
+  const removeSpy = jest.spyOn(
+    globalThis as unknown as EventTarget,
+    'removeEventListener',
+  );
+  const protoAddSpy = jest
+    .spyOn(EventTarget.prototype, 'addEventListener')
+    .mockImplementation(function (this: EventTarget, ...args) {
+      if (this === (globalThis as unknown as EventTarget)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return realAdd.apply(this, args);
+    });
+  const protoRemoveSpy = jest
+    .spyOn(EventTarget.prototype, 'removeEventListener')
+    .mockImplementation(function (this: EventTarget, ...args) {
+      if (this === (globalThis as unknown as EventTarget)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return realRemove.apply(this, args);
+    });
+
+  try {
+    const view = renderHook(() => useBackHandler(pop, true, false));
+    expect(addSpy).toHaveBeenCalledWith('keydown', expect.any(Function), true);
+    escape('keydown');
+    escape('keyup');
+    expect(pop).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(removeSpy).toHaveBeenCalledWith(
+      'keydown',
+      expect.any(Function),
+      true,
+    );
+  } finally {
+    protoAddSpy.mockRestore();
+    protoRemoveSpy.mockRestore();
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
+  }
+});
