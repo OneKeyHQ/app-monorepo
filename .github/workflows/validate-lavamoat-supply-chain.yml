@@ -3,8 +3,6 @@ name: validate-lavamoat-supply-chain
 on:
   pull_request:
     branches: [x, onekey, 'hotfix/*', 'release/*']
-  push:
-    branches: [x]
   schedule:
     # Daily full 4-platform verification at 05:23 UTC+8 (21:23 UTC), staggered off 03:00-04:30 daily-build peak
     - cron: '23 21 * * *'
@@ -15,7 +13,7 @@ permissions:
   packages: read
 
 concurrency:
-  group: lavamoat-supply-chain-${{ github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.run_id) || format('{0}-{1}', github.event_name, github.ref)) }}
+  group: lavamoat-supply-chain-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -23,11 +21,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      run_full: ${{ steps.filter.outputs.run_full }}
-      linux_only: ${{ steps.filter.outputs.linux_only }}
+      run_supply_chain: ${{ steps.filter.outputs.run_supply_chain }}
+      run_electron_matrix: ${{ steps.filter.outputs.run_electron_matrix }}
     steps:
       - name: Checkout repository for diff detection
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 5
@@ -38,14 +36,13 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-          PUSH_AFTER_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
 
           if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "run_full=true" >> "$GITHUB_OUTPUT"
-            echo "Full 4-platform supply-chain check enabled for event: $EVENT_NAME" >> "$GITHUB_STEP_SUMMARY"
+            echo "run_supply_chain=true" >> "$GITHUB_OUTPUT"
+            echo "run_electron_matrix=true" >> "$GITHUB_OUTPUT"
+            echo "Full 4-platform supply-chain & Electron check enabled for event: $EVENT_NAME" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
@@ -54,68 +51,79 @@ jobs:
             # On pull_request, checkout HEAD is the synthetic merge commit (HEAD^1 is base).
             if ! CHANGED_FILES=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null); then
               echo "::warning::Failed to compute PR diff; falling back to full 4-platform check."
-              echo "run_full=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          elif [ "$EVENT_NAME" = "push" ]; then
-            if [ -z "$PUSH_BEFORE_SHA" ] || [ "$PUSH_BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
-              echo "run_full=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            if ! git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=1 origin "$PUSH_BEFORE_SHA" 2>/dev/null || true
-            fi
-            if ! CHANGED_FILES=$(git -c core.quotePath=false diff --no-renames --name-only "$PUSH_BEFORE_SHA" "$PUSH_AFTER_SHA" 2>/dev/null); then
-              echo "::warning::Failed to compute push diff; falling back to full 4-platform check."
-              echo "run_full=true" >> "$GITHUB_OUTPUT"
+              echo "run_supply_chain=true" >> "$GITHUB_OUTPUT"
+              echo "run_electron_matrix=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           else
-            echo "run_full=true" >> "$GITHUB_OUTPUT"
+            echo "run_supply_chain=true" >> "$GITHUB_OUTPUT"
+            echo "run_electron_matrix=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           SUPPLY_CHAIN_REGEX='(^|/)package\.json$|(^|/)yarn\.lock$|(^|/)\.yarnrc\.yml$|^\.yarn/|(^|/)patches/|^\.env\.example$|^development/lavamoat/|(^|/)lavamoat/supply-chain/|^development/scripts/(postinstall|copy-injected|web-embed|build-desktop-webview-preload|fonts-sync|font-file-utils)\.js$|^packages/components/src/hocs/Provider/fonts/brand\.lock\.json$|^apps/desktop/qr-scanner-release\.json$|^apps/desktop/electron-builder[^/]*\.config\.js$|^apps/desktop/scripts/(apply-runtime-patches|ensure-runtime-noble|audit-packaged-runtime-patches|packaged-runtime-patch-utils)\.js$|^apps/desktop/scripts/verify-qr-scanner-runtime\.cjs$|^\.github/scripts/ci-dependencies\.py$|^\.github/actions/install-dependencies/|^\.github/tools/eas-cli/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
           MATCHED=$(printf '%s\n' "$CHANGED_FILES" | grep -E "$SUPPLY_CHAIN_REGEX" || true)
 
-          if [ -n "$MATCHED" ]; then
-            echo "run_full=true" >> "$GITHUB_OUTPUT"
-            # Only known shared asset inputs can use the single Linux check.
-            # Dependency, build-script, and policy changes keep the full matrix.
-            LINUX_ONLY_REGEX='^(\.env\.example|packages/components/src/hocs/Provider/fonts/brand\.lock\.json)$'
-            CHECK_LABEL="full 4-platform run"
-            if printf '%s\n' "$MATCHED" | grep -Ev "$LINUX_ONLY_REGEX" >/dev/null; then
-              :
-            elif [ "$?" = 1 ]; then
-              echo "linux_only=true" >> "$GITHUB_OUTPUT"
-              CHECK_LABEL="Linux-only run"
-            fi
-            {
-              echo "### Supply-chain check: $CHECK_LABEL triggered"
-              echo ""
-              echo "Matched dependency/policy files:"
-              printf '%s\n' "$MATCHED" | awk 'NR <= 20 { printf "- `%s`\n", $0 }'
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "run_full=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$MATCHED" ]; then
+            echo "run_supply_chain=false" >> "$GITHUB_OUTPUT"
+            echo "run_electron_matrix=false" >> "$GITHUB_OUTPUT"
             echo "### Supply-chain check: skipped (no dependency, patch, or install-policy changes)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+
+          echo "run_supply_chain=true" >> "$GITHUB_OUTPUT"
+
+          # Only Electron Node/runtime layer or cross-platform policy/tooling changes
+          # need the multi-OS matrix and `install-app-deps`.
+          ELECTRON_MATRIX_REGEX='^apps/desktop/package\.json$|^apps/desktop/app/|^apps/desktop/qr-scanner-release\.json$|^apps/desktop/electron-builder[^/]*\.config\.js$|^apps/desktop/scripts/(apply-runtime-patches|ensure-runtime-noble|audit-packaged-runtime-patches|packaged-runtime-patch-utils)\.js$|^apps/desktop/scripts/verify-qr-scanner-runtime\.cjs$|^lavamoat/supply-chain/|^development/lavamoat/|^\.yarnrc\.yml$|^\.yarn/|^patches/|^apps/desktop/patches/|^development/scripts/(postinstall|copy-injected|web-embed)\.js$|^\.github/scripts/ci-dependencies\.py$|^\.github/actions/install-dependencies/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
+          RUN_ELECTRON_MATRIX=false
+          if printf '%s\n' "$MATCHED" | grep -Eq "$ELECTRON_MATRIX_REGEX"; then
+            RUN_ELECTRON_MATRIX=true
+          elif printf '%s\n' "$MATCHED" | grep -Eq '^yarn\.lock$'; then
+            # Escalate to multi-OS matrix if root yarn.lock changes cross-platform tool/native binaries.
+            CROSS_PLATFORM_PKG_REGEX='(electron|esbuild|@swc/core|@sentry/cli|@rspack/binding|@stoprocent/bluetooth-hci-socket|@stoprocent/noble|@serialport/bindings-cpp|(^|[^a-zA-Z0-9_-])usb@|@onekeyfe/electron-)'
+            if git -c core.quotePath=false diff --unified=0 HEAD^1 HEAD -- yarn.lock 2>/dev/null | grep -E '^[+-]' | grep -Ev '^[+-]{3} ' | grep -Eq "$CROSS_PLATFORM_PKG_REGEX"; then
+              RUN_ELECTRON_MATRIX=true
+            fi
+          fi
+
+          echo "run_electron_matrix=$RUN_ELECTRON_MATRIX" >> "$GITHUB_OUTPUT"
+          if [ "$RUN_ELECTRON_MATRIX" = "true" ]; then
+            CHECK_LABEL="full 4-platform run (with Electron install-app-deps)"
+          else
+            CHECK_LABEL="Linux-only run (renderer/shared JS changes, skipping Electron matrix)"
+          fi
+          {
+            echo "### Supply-chain check: $CHECK_LABEL"
+            echo ""
+            echo "Matched dependency/policy files:"
+            printf '%s\n' "$MATCHED" | awk 'NR <= 20 { printf "- `%s`\n", $0 }'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   install-policy:
     needs: detect-changes
-    if: needs.detect-changes.outputs.run_full == 'true'
+    if: needs.detect-changes.outputs.run_supply_chain == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.detect-changes.outputs.linux_only == 'true' && '["ubuntu-24.04"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-26","windows-2022"]') }}
+        os: ${{ fromJSON(needs.detect-changes.outputs.run_electron_matrix == 'true' && '["ubuntu-24.04","ubuntu-24.04-arm","macos-26","windows-2022"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       YARN_ENABLE_GLOBAL_CACHE: true
     steps:
+      - name: Exclude workspace and Yarn cache from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:LOCALAPPDATA\Yarn"
+          } catch {
+            Write-Warning "Failed to add Windows Defender exclusions: $_"
+          }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          lfs: true
+          lfs: false
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -131,10 +139,12 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: --max_old_space_size=4096
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            python .github/scripts/ci-dependencies.py install_checked
-          else
+          if [ "$RUNNER_OS" = "Linux" ]; then
             python3 .github/scripts/ci-dependencies.py install_checked
+          else
+            # Shared package checksums are checked with --check-cache on Linux;
+            # host binaries remain verified by platform-binaries.json tree hashes.
+            YARN_ENABLE_HARDENED_MODE=0 yarn install --immutable
           fi
       - name: Check all installed workspace dependencies
         run: yarn supply-chain check
@@ -146,12 +156,12 @@ jobs:
       - name: Test Git checker compatibility and existing binary installations
         run: node --test development/lavamoat/supply-chain-git.test.cjs development/lavamoat/check-install-binaries.test.cjs
       - name: Install Linux Desktop native build prerequisites
-        if: runner.os == 'Linux' && needs.detect-changes.outputs.linux_only != 'true'
+        if: runner.os == 'Linux' && needs.detect-changes.outputs.run_electron_matrix == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y libudev-dev
       - name: Install and verify Desktop release runtime dependencies
-        if: needs.detect-changes.outputs.linux_only != 'true'
+        if: needs.detect-changes.outputs.run_electron_matrix == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: yarn workspace @onekeyhq/desktop install-app-deps
