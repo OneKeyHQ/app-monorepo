@@ -230,12 +230,18 @@ jobs:
                   existingBody,
                 );
               let priorHistoryUnverified = false;
+              let historySource = previouslyFailed ? 'sticky-comment' : 'workflow-runs';
+              let pagesScanned = 0;
+              let historyComplete = true;
+              let latestMatchedRun = null;
               if (!previouslyFailed) {
                 try {
                   const prCreatedAt = Date.parse(pullRequest.created_at || '');
                   const headRepoFullName = pullRequest.head?.repo?.full_name || '';
                   const matchedRuns = [];
-                  for (let page = 1; page <= 3; page += 1) {
+                  const maxPages = 3;
+                  for (let page = 1; page <= maxPages; page += 1) {
+                    pagesScanned = page;
                     const { data } = await github.rest.actions.listWorkflowRuns({
                       owner,
                       repo,
@@ -266,22 +272,41 @@ jobs:
                     if (matchedRuns.length > 0 || runs.length < 100) {
                       break;
                     }
+                    if (page === maxPages && runs.length === 100) {
+                      historyComplete = false;
+                    }
                   }
                   matchedRuns.sort(
                     (a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''),
                   );
-                  if (matchedRuns[0]?.conclusion === 'failure') {
+                  latestMatchedRun = matchedRuns[0] || null;
+                  if (latestMatchedRun?.conclusion === 'failure') {
                     previouslyFailed = true;
-                  }
-                } catch (err) {
-                  core.warning(`Unable to inspect prior bloat workflow runs: ${err.message}`);
-                  const isForkPr =
-                    pullRequest.head?.repo?.full_name !== `${owner}/${repo}`;
-                  if (commentsReadFailed || isForkPr || !existing) {
+                  } else if (!latestMatchedRun && !historyComplete) {
                     priorHistoryUnverified = true;
                   }
+                } catch (err) {
+                  historySource = 'workflow-runs-error';
+                  historyComplete = false;
+                  priorHistoryUnverified = true;
+                  core.warning(`Unable to inspect prior bloat workflow runs: ${err.message}`);
                 }
               }
+              core.info(
+                JSON.stringify({
+                  event: 'bloat-gate-incomplete-history',
+                  prNumber,
+                  runId: context.runId,
+                  historySource,
+                  pagesScanned,
+                  historyComplete,
+                  commentsReadFailed,
+                  latestMatchedRunId: latestMatchedRun?.id ?? null,
+                  latestMatchedConclusion: latestMatchedRun?.conclusion ?? null,
+                  previouslyFailed,
+                  priorHistoryUnverified,
+                }),
+              );
               if (previouslyFailed) {
                 await upsertComment(
                   `${marker}\n${failedMarker}\n### ⚠️ Review-Fix Bloat Gate: Incomplete After Failure\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`) after a previous \`REFACTOR_REQUIRED\` verdict. Rebasing does not clear a failed bloat gate; refactor boundaries or have a non-author reviewer apply the \`bloat-reviewed\` label.`,

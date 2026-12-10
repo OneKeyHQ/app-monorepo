@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
-import { evaluateAmplification } from './check-bloat.mjs';
+import { collectDiffStats, evaluateAmplification } from './check-bloat.mjs';
 
 test('evaluateAmplification avoids false zero-baseline trigger on deletion-heavy refactor PRs', () => {
   // PR #14911-like refactor: pre-review diff deleted more lines than it added (origNet <= 0),
@@ -30,4 +34,39 @@ test('evaluateAmplification avoids false zero-baseline trigger on deletion-heavy
   });
   assert.equal(trueZero.amplificationRatio, null);
   assert.equal(trueZero.triggered, true);
+});
+
+test('collectDiffStats counts target source files even when .gitattributes marks them binary', () => {
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-bloat-attr-'));
+  const prevCwd = process.cwd();
+  const git = (args) =>
+    execFileSync('git', args, { cwd: repoDir, encoding: 'utf8' });
+  try {
+    git(['init', '-q']);
+    git(['config', 'user.email', 'test@example.com']);
+    git(['config', 'user.name', 'Test']);
+    fs.mkdirSync(path.join(repoDir, 'packages/kit/src'), { recursive: true });
+    const targetFile = 'packages/kit/src/sample.ts';
+    fs.writeFileSync(path.join(repoDir, targetFile), 'export const a = 1;\n');
+    git(['add', '.']);
+    git(['commit', '-qm', 'base']);
+
+    fs.writeFileSync(path.join(repoDir, '.gitattributes'), '*.ts binary\n');
+    fs.writeFileSync(
+      path.join(repoDir, targetFile),
+      'export const a = 1;\nexport const b = 2;\nexport const c = 3;\n',
+    );
+    git(['add', '.']);
+    git(['commit', '-qm', 'binary-attr-change']);
+
+    process.chdir(repoDir);
+    const stats = collectDiffStats('HEAD~1', 'HEAD');
+    assert.equal(stats.added, 2);
+    assert.equal(stats.deleted, 0);
+    assert.equal(stats.entries.length, 1);
+    assert.equal(stats.entries[0].file, targetFile);
+  } finally {
+    process.chdir(prevCwd);
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
 });
