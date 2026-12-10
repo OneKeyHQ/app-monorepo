@@ -213,6 +213,7 @@ export const TradingViewNativeChart = memo(
     priceAxisFontSize = AXIS_FONT_SIZE,
     priceAxisTickCount,
     marketDetailLayout = false,
+    holdToInspect = marketDetailLayout,
     compactPriceLabels,
     prioritizePageScroll = false,
     showLegend = true,
@@ -1382,7 +1383,7 @@ export const TradingViewNativeChart = memo(
     }, []);
     useEffect(
       () => cancelPendingHold,
-      [cancelPendingHold, marketDetailLayout, chartSettings.options.crossLine],
+      [cancelPendingHold, holdToInspect, chartSettings.options.crossLine],
     );
 
     const handlePointerDown = useCallback(
@@ -1455,7 +1456,7 @@ export const TradingViewNativeChart = memo(
           zoomScale: nextRuntimeState.viewport.zoomScale,
         };
         if (
-          marketDetailLayout &&
+          holdToInspect &&
           chartSettings.options.crossLine &&
           subIndicatorSettingsTarget === null
         ) {
@@ -1476,7 +1477,7 @@ export const TradingViewNativeChart = memo(
         priceAxisFontSize,
         priceAxisLabels,
         renderChart,
-        marketDetailLayout,
+        holdToInspect,
         chartSettings.options.crossLine,
         moveCrosshair,
         cancelPendingHold,
@@ -1615,14 +1616,14 @@ export const TradingViewNativeChart = memo(
             ? 'crosshair'
             : 'pointer';
 
-        if (marketDetailLayout || !chartSettings.options.crossLine) {
+        if (holdToInspect || !chartSettings.options.crossLine) {
           return;
         }
         moveCrosshair(event.currentTarget, event.clientX, event.clientY);
       },
       [
         chartSettings.options.crossLine,
-        marketDetailLayout,
+        holdToInspect,
         moveCrosshair,
         cancelPendingHold,
         handlePriceRangePan,
@@ -2229,9 +2230,7 @@ export const TradingViewNativeChart = memo(
               display: 'block',
               height: '100%',
               touchAction:
-                marketDetailLayout &&
-                prioritizePageScroll &&
-                !drawingInteraction
+                holdToInspect && prioritizePageScroll && !drawingInteraction
                   ? 'pan-y'
                   : 'none',
               userSelect: 'none',

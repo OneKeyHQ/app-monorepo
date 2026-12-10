@@ -1343,6 +1343,7 @@ export const TradingViewNativeChart = memo(
       resetGesture: priceAxisResetGesture,
       scaleGesture: priceAxisScaleGesture,
     } = useTradingViewNativePriceScale({
+      floatingPriceAxis: compactPriceLabels ?? marketDetailLayout,
       defaultPriceRangeScale,
       chartRuntime,
       chartSize,
