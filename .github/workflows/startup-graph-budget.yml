@@ -91,6 +91,11 @@ jobs:
               .github/workflows/*|.github/scripts/*)
                 continue
                 ;;
+              apps/ext/src/assets/preload-html-head.js)
+                # Shared across Web, Desktop renderer, and Extension HTML templates
+                # via development/rspack/rspack.base.config.ts.
+                RUN_WEB=true; RUN_DESKTOP=true; RUN_EXT=true
+                ;;
               apps/mobile/*)
                 RUN_NATIVE=true
                 ;;

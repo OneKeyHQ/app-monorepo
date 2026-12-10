@@ -106,9 +106,9 @@ jobs:
           match() {
             if printf '%s\n' "$changed" | grep -Eq "$1"; then echo "true"; else echo "false"; fi
           }
-          echo "run_eas_cli=$(match '^(\.github/tools/eas-cli/|\.yarn/releases/|\.github/workflows/lint\.yml$|\.github/scripts/check-release-supply-chain)')" >> "$GITHUB_OUTPUT"
+          echo "run_eas_cli=$(match '^(\.github/tools/eas-cli/|\.yarn/releases/|\.github/workflows/lint\.yml$|\.github/scripts/check-release-supply-chain|\.github/scripts/eas-cli-compat\.node-test\.js$|apps/mobile/eas\.json$)')" >> "$GITHUB_OUTPUT"
           echo "run_ci_deps_test=$(match '^(\.github/scripts/ci-dependencies|\.github/actions/install-dependencies/|lavamoat/supply-chain/|development/lavamoat/|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
-          echo "run_icon_check=$(match '^(development/onekey-icons/|packages/components/src/primitives/Icon/|packages/components/package\.json$|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "run_icon_check=$(match '^(development/onekey-icons/|development/generated/onekey-icons/|packages/components/svg/|packages/components/src/primitives/Icon/|packages/components/package\.json$|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
           echo "run_dev_script_tests=$(match '^(development/|apps/cli/|apps/mobile/scripts/|\.github/|package\.json$|yarn\.lock$)')" >> "$GITHUB_OUTPUT"
           echo "run_cli_build=$(match '^(apps/cli/|packages/shared/|packages/core/|package\.json$|yarn\.lock$|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
           echo "run_app_update_formal=$(match '^(packages/shared/src/appUpdate/|packages/shared/src/modules3rdParty/auto-update/|packages/kit-bg/src/services/ServiceAppUpdate\.ts$|packages/kit-bg/src/services/servicePendingInstallTask\.ts$|packages/kit-bg/src/desktopApis/DesktopApiAppUpdate\.ts$|packages/kit-bg/src/desktopApis/DesktopApiBundleUpdate\.ts$|packages/kit/src/components/AppUpdate/|apps/desktop/app/libs/appQuitHandlers\.ts$)')" >> "$GITHUB_OUTPUT"
@@ -129,17 +129,22 @@ jobs:
             tsc-buildinfo-${{ runner.os }}-${{ hashFiles('yarn.lock') }}-
             tsc-buildinfo-${{ runner.os }}-
 
+      # eas-cli-compat.node-test.js loads @expo/eas-json and node-forge from
+      # .github/tools/eas-cli/node_modules, so keep it paired with this install step.
       - name: Verify locked EAS CLI
         if: steps.lint-scope.outputs.run_eas_cli == 'true'
-        working-directory: .github/tools/eas-cli
         run: |
-          node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
-          node node_modules/eas-cli/bin/run --version
+          (
+            cd .github/tools/eas-cli
+            node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
+            node node_modules/eas-cli/bin/run --version
+          )
+          node --test .github/scripts/eas-cli-compat.node-test.js
 
       - name: Check release supply chain
         run: |
           node .github/scripts/check-release-supply-chain.js
-          node --test .github/scripts/check-release-supply-chain.node-test.js .github/scripts/mobile-release.node-test.js .github/scripts/eas-cli-compat.node-test.js
+          node --test .github/scripts/check-release-supply-chain.node-test.js .github/scripts/mobile-release.node-test.js
           node_modules/.bin/sentry-cli --version
           yarn workspace @onekeyhq/desktop exec electron-builder --version
 

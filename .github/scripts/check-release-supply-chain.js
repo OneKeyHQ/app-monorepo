@@ -21,8 +21,7 @@ const RELEASE_ROOTS =
   /^(?:release.*|daily-build.*|cache-refresh|lint|security-checks)\.ya?ml$/u;
 const STRICT_INSTALL_WORKFLOWS =
   /^\.github\/workflows\/(?:release.*|daily-build.*|cache-refresh)\.ya?ml$/u;
-const INSTALL_DEPENDENCIES_ACTION =
-  '.github/actions/install-dependencies/action.yml';
+const INSTALL_DEPENDENCIES_DIR = '.github/actions/install-dependencies';
 
 function workflowSteps(document) {
   const steps = Object.values(document.jobs || {}).flatMap(
@@ -71,7 +70,11 @@ function checkStrictInstallSteps(root, file, document, errors) {
       } catch {
         resolved = null;
       }
-      if (resolved === INSTALL_DEPENDENCIES_ACTION) {
+      if (
+        resolved &&
+        path.posix.dirname(resolved.split(path.sep).join('/')) ===
+          INSTALL_DEPENDENCIES_DIR
+      ) {
         const mode = step.with?.mode;
         if (mode !== undefined && mode !== 'strict') {
           errors.push(

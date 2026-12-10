@@ -112,13 +112,27 @@ jobs:
                 --no-save --no-package-lock "oxc-parser@$PARSER_VERSION"
             )
           fi
-          node "$CHECKER_DIR/check-bloat.mjs" \
-            --pr "$PR_NUMBER" \
-            --repo "$REPO" \
-            --base "origin/$PR_BASE" \
-            --head "$PR_HEAD" \
-            --json \
-            --warn-only > /tmp/bloat-report.json
+          run_bloat_check() {
+            node "$CHECKER_DIR/check-bloat.mjs" \
+              --pr "$PR_NUMBER" \
+              --repo "$REPO" \
+              --base "origin/$PR_BASE" \
+              --head "$PR_HEAD" \
+              --json \
+              --warn-only > /tmp/bloat-report.json
+          }
+          # If a long-lived PR's pre-review baseline commit falls outside the
+          # 50-commit shallow window, unshallow once and retry so merge-base succeeds.
+          if ! run_bloat_check; then
+            if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+              echo "::notice::Shallow history lacked pre-review baseline ancestry; unshallowing and retrying."
+              git fetch --unshallow --no-tags || true
+              git fetch origin "$PR_BASE" --no-tags
+              run_bloat_check
+            else
+              exit 1
+            fi
+          fi
           cat /tmp/bloat-report.json
           NEEDS_REPORT=$(node -p '
             const r = JSON.parse(require("node:fs").readFileSync("/tmp/bloat-report.json", "utf8"));

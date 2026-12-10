@@ -193,31 +193,33 @@ test('requires exact EAS version, matching integrity and disabled install hooks'
 });
 
 test('forbids snapshot install mode in privileged release, reusable release, and cache-refresh workflows', (t) => {
-  const f = fixture(t);
-  f.write(
-    '.github/actions/install-dependencies/action.yml',
-    'runs:\n  using: composite\n  steps:\n    - run: echo ok\n',
-  );
-  f.write(
-    '.github/workflows/release-test.yml',
-    'jobs:\n  build:\n    uses: ./.github/workflows/build-helper.yml\n  direct:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
-  );
-  f.write(
-    '.github/workflows/build-helper.yml',
-    'jobs:\n  render:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
-  );
-  f.write(
-    '.github/workflows/lint.yml',
-    'jobs:\n  lint:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
-  );
-  const errors = f.check().errors;
-  assert.equal(errors.length, 2);
-  assert.match(
-    errors.join('\n'),
-    /release-test\.yml: privileged release\/cache workflows .* must use strict install mode, not snapshot/u,
-  );
-  assert.match(
-    errors.join('\n'),
-    /build-helper\.yml: privileged release\/cache workflows .* must use strict install mode, not snapshot/u,
-  );
+  for (const manifestName of ['action.yml', 'action.yaml']) {
+    const f = fixture(t);
+    f.write(
+      `.github/actions/install-dependencies/${manifestName}`,
+      'runs:\n  using: composite\n  steps:\n    - run: echo ok\n',
+    );
+    f.write(
+      '.github/workflows/release-test.yml',
+      'jobs:\n  build:\n    uses: ./.github/workflows/build-helper.yml\n  direct:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
+    );
+    f.write(
+      '.github/workflows/build-helper.yml',
+      'jobs:\n  render:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
+    );
+    f.write(
+      '.github/workflows/lint.yml',
+      'jobs:\n  lint:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
+    );
+    const errors = f.check().errors;
+    assert.equal(errors.length, 2);
+    assert.match(
+      errors.join('\n'),
+      /release-test\.yml: privileged release\/cache workflows .* must use strict install mode, not snapshot/u,
+    );
+    assert.match(
+      errors.join('\n'),
+      /build-helper\.yml: privileged release\/cache workflows .* must use strict install mode, not snapshot/u,
+    );
+  }
 });
