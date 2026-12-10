@@ -3976,13 +3976,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@endo/immutable-arraybuffer@npm:^1.1.2":
-  version: 1.1.2
-  resolution: "@endo/immutable-arraybuffer@npm:1.1.2"
-  checksum: 10/99159e4a04aad1dbe633b54b90f4591ff527c301ff2dc6585b65949e9c98b8942d726a23815470e6e4641c447bc94368cc96282f8fb50fb78f326b670c48cd16
-  languageName: node
-  linkType: hard
-
 "@endo/immutable-arraybuffer@npm:^2.0.0":
   version: 2.0.0
   resolution: "@endo/immutable-arraybuffer@npm:2.0.0"
@@ -7621,15 +7614,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@lavamoat/types@npm:^1.0.2":
-  version: 1.0.2
-  resolution: "@lavamoat/types@npm:1.0.2"
-  dependencies:
-    "@babel/types": "npm:7.29.7"
-  checksum: 10/5f52dad4a032c96c98460c587e381dd597929d070f2abca1e62a55780f6b63bc411730d91a4f2b78d16daff159d71c754cad8df1b7e8646a2ec25e0ef841ad87
-  languageName: node
-  linkType: hard
-
 "@lavamoat/types@npm:^2.0.1":
   version: 2.0.1
   resolution: "@lavamoat/types@npm:2.0.1"
@@ -10820,7 +10804,7 @@ __metadata:
     json-stable-stringify: "npm:1.3.0"
     jsonc-parser: "npm:3.2.0"
     juicebox-sdk: "npm:^0.3.4"
-    lavamoat-core: "npm:18.0.5"
+    lavamoat-core: "npm:19.0.2"
     lightweight-charts: "npm:5.2.0"
     long: "npm:^5.2.1"
     lru-cache: "npm:^10.2.0"
@@ -38010,22 +37994,22 @@ __metadata:
   languageName: node
   linkType: hard
 
-"lavamoat-core@npm:18.0.5":
-  version: 18.0.5
-  resolution: "lavamoat-core@npm:18.0.5"
+"lavamoat-core@npm:19.0.2":
+  version: 19.0.2
+  resolution: "lavamoat-core@npm:19.0.2"
   dependencies:
     "@babel/types": "npm:7.29.7"
-    "@lavamoat/types": "npm:^1.0.2"
+    "@lavamoat/types": "npm:^2.0.1"
     json-stable-stringify: "npm:1.3.0"
-    lavamoat-tofu: "npm:^9.0.3"
-    ses: "npm:1.15.0"
+    lavamoat-tofu: "npm:^9.1.1"
+    ses: "npm:2.3.0"
   bin:
     lavamoat-sort-policy: src/policy-sort-cli.js
-  checksum: 10/713b1fb5f1312d074a04f30daa86856a593b6f3a36ecfe94f2d16004a97bc68b6583e8b91303125a4edfced9287b8c01ead3cc0354431c238d0c3b2513fd8f38
+  checksum: 10/3309ac2794b1f929ca174e7bebb12afa621e9049c3ae49eeaf4475dab462b2f09b2e85088fdf88b008ead988bc5595d9ec824d9c8b23f9fd33417ab41108ea88
   languageName: node
   linkType: hard
 
-"lavamoat-tofu@npm:^9.0.3":
+"lavamoat-tofu@npm:^9.1.1":
   version: 9.1.1
   resolution: "lavamoat-tofu@npm:9.1.1"
   dependencies:
@@ -46315,17 +46299,6 @@ __metadata:
   version: 0.0.1
   resolution: "server-only@npm:0.0.1"
   checksum: 10/c432348956641ea3f460af8dc3765f3a1bdbcf7a1e0205b0756d868e6e6fe8934cdee6bff68401a1dd49ba4a831c75916517a877446d54b334f7de36fa273e53
-  languageName: node
-  linkType: hard
-
-"ses@npm:1.15.0":
-  version: 1.15.0
-  resolution: "ses@npm:1.15.0"
-  dependencies:
-    "@endo/cache-map": "npm:^1.1.0"
-    "@endo/env-options": "npm:^1.1.11"
-    "@endo/immutable-arraybuffer": "npm:^1.1.2"
-  checksum: 10/494894d35de847103ca0e4357632d80436c0e3dbc0e0bf98448a962d2257cb9045db9c6e7737b4003846a690318fcf5c06ef5a9a51c8b47cd4ffeaf2fa330155
   languageName: node
   linkType: hard
 
