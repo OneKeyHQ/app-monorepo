@@ -642,12 +642,6 @@ const StakeSectionContent = ({
     // Comparing a kind: the token Pay with stays on. Across networks, where
     // the wallet holds most of it, as a token's own default is (11-05)
     const preferSymbol = payWith?.preferSymbol?.toLowerCase();
-    if (
-      protocolExecutesStake &&
-      (!preferSymbol || preferSymbol === depositSymbol.toLowerCase())
-    ) {
-      return pay.tokens.find((item) => item.isDepositToken);
-    }
     const preferred = preferSymbol
       ? pay.heldTokens.find(
           (item) => item.token.symbol.toLowerCase() === preferSymbol,
@@ -685,7 +679,6 @@ const StakeSectionContent = ({
     depositSymbol,
     heldPayToken,
     isPayAcrossNetworks,
-    protocolExecutesStake,
     pay.defaultToken,
     pay.heldTokens,
     pay.tokens,

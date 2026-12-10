@@ -258,7 +258,8 @@ export function usePayTokens({
   depositToken?: IEarnDepositFunding['depositToken'];
   // The tokens the provider takes in itself (Pendle, native staking)
   zapInputs?: IEarnDepositFunding['zapInputs'];
-  // False where the protocol runs the stake itself: no swap funds it
+  // False where the protocol runs the stake itself: no combined order of a
+  // swap and the deposit; another token pays in two steps through Swap
   supportsSwapFunding?: boolean;
   enabled?: boolean;
   acrossNetworks?: boolean;

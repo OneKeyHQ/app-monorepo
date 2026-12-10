@@ -1022,7 +1022,9 @@ it.each([
 });
 
 it.each([undefined, 'USDT'])(
-  'defaults Unitas to the deposit chain and preserves an explicit cross-chain choice (preferred symbol %s)',
+  // Unitas starts where any offer does (12-10): it runs the deposit itself,
+  // and another token pays in two steps, so it keeps no default of its own
+  'starts Unitas where any offer starts and keeps an explicit pick (preferred symbol %s)',
   async (preferSymbol) => {
     const usdt: IEarnTokenInfo['token'] = {
       address: EthereumUSDT,
@@ -1082,29 +1084,41 @@ it.each([undefined, 'USDT'])(
       />
     );
     const view = render(form('unitas'));
+    // Pay with's own default, the larger holding on another network: the
+    // payment goes across first, as for any offer
     await waitFor(() =>
-      expect(screen.getByTestId('stake-form').textContent).toBe('USDT'),
+      expect(mockSwapRender).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          payNetworkId: otherChain.networkId,
+          supportsSwapFunding: false,
+        }),
+      ),
     );
     expect(onTokenChange).toHaveBeenLastCalledWith({
       symbol: 'USDT',
-      networkId: deposit.networkId,
+      networkId: otherChain.networkId,
       isPicked: false,
     });
-    expect(mockSwapRender).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('stake-form')).toBeNull();
 
-    await act(async () => view.rerender(form('unitas', otherChain.key)));
+    // The token on the deposit's own network, picked: deposited directly
+    await act(async () => view.rerender(form('unitas', deposit.key)));
     expect(onTokenChange).toHaveBeenLastCalledWith({
       symbol: 'USDT',
-      networkId: otherChain.networkId,
+      networkId: deposit.networkId,
       isPicked: true,
     });
+    await waitFor(() =>
+      expect(screen.getByTestId('stake-form').textContent).toBe('USDT'),
+    );
+
+    await act(async () => view.rerender(form('unitas', otherChain.key)));
     expect(mockSwapRender).toHaveBeenLastCalledWith(
       expect.objectContaining({
         payNetworkId: otherChain.networkId,
         supportsSwapFunding: false,
       }),
     );
-    expect(screen.queryByTestId('stake-form')).toBeNull();
 
     await act(async () => view.rerender(form('spark')));
     expect(mockSwapRender).toHaveBeenLastCalledWith(

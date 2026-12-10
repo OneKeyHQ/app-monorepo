@@ -345,7 +345,8 @@ export type IEarnDepositFunding = {
   };
   // The tokens the provider takes in itself (Pendle, native staking)
   zapInputs?: { address?: string; isNative?: boolean }[];
-  // False where the protocol runs the stake itself: no swap funds it
+  // False where the protocol runs the stake itself: no combined order of a
+  // swap and the deposit; another token pays in two steps through Swap
   supportsSwapFunding?: boolean;
 };
 
@@ -366,9 +367,10 @@ export function canFundEarnDepositOnNetwork(
   if (mode === 'direct' || mode === 'zap') {
     return true;
   }
+  // A protocol that runs the deposit itself (Unitas) is paid here too: the
+  // swap is a step of its own, then the deposit (12-10)
   if (
     mode !== 'swapThenDeposit' ||
-    funding.supportsSwapFunding === false ||
     depositToken?.decimals === undefined ||
     tokenRebaseUtils.isScalingBalanceMultiplier(
       payToken.token.balanceMultiplier,

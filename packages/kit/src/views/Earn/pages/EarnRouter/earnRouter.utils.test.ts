@@ -1724,16 +1724,15 @@ describe('Pay with across networks (11-05)', () => {
     );
     // The largest holding there that a swap can turn into the deposit
     expect([start?.token.symbol, start?.networkId]).toEqual(['USDC', 'evm--1']);
-    // Where the protocol runs the deposit itself, no swap here starts it in
-    // one press: the form starts on the largest holding, paid in two steps
-    // through Swap like any other (12-10)
+    // Where the protocol runs the deposit itself the same holding starts
+    // it, the swap there a step of its own (12-10)
     const unswappable = pickDefaultPayTokenAcrossNetworks(tokens, 'WBTC', {
       ...wbtcFunding,
       supportsSwapFunding: false,
     });
     expect([unswappable?.token.symbol, unswappable?.networkId]).toEqual([
-      'ETH',
-      'evm--42161',
+      'USDC',
+      'evm--1',
     ]);
   });
 
@@ -1800,12 +1799,14 @@ describe('Pay with across networks (11-05)', () => {
     expect(canFundEarnDepositOnNetwork(ethUsdc, funding)).toBe(true);
     expect(canFundEarnDepositOnNetwork(ethUsdt, funding)).toBe(true);
     expect(canFundEarnDepositOnNetwork(arbUsdc, funding)).toBe(false);
+    // A protocol that runs the deposit itself is paid here too, the swap a
+    // step of its own (12-10)
     expect(
       canFundEarnDepositOnNetwork(ethUsdt, {
         ...funding,
         supportsSwapFunding: false,
       }),
-    ).toBe(false);
+    ).toBe(true);
     // A swap's output that its receipt can't prove: a native coin, or a
     // token whose decimals aren't known
     expect(
