@@ -10,6 +10,8 @@
  * padding is applied.
  */
 
+export const DIALOG_CARD_MAX_HEIGHT_PERCENT = 90;
+
 export type IDialogKeyboardPaddingBottomParams = {
   keyboardHeight: number;
   safeAreaBottom: number;
