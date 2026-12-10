@@ -5375,6 +5375,8 @@
   "receive_from_another_wallet_desc": "使用您的钱包地址接收",
   "receive_from_exchange": "从交易所接收",
   "receive_other_exchanges": "其他交易所",
+  "receive_swap_to_token__title": "兑换为 {token}",
+  "receive_swap_use_other_tokens__desc": "使用您的其他代币",
   "receive_token__title": "接收 {token}",
   "receive_token_list_footer_text": "找不到代币？试试搜索",
   "receive_token_tab__title": "币种",

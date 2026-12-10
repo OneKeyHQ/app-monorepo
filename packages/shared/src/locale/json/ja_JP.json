@@ -5375,6 +5375,8 @@
   "receive_from_another_wallet_desc": "ウォレットアドレスを使って受け取る",
   "receive_from_exchange": "取引所から受け取る",
   "receive_other_exchanges": "他の取引所",
+  "receive_swap_to_token__title": "{token} にスワップ",
+  "receive_swap_use_other_tokens__desc": "お持ちの他のトークンを使用",
   "receive_token__title": "{token}を受け取る",
   "receive_token_list_footer_text": "トークンが見つかりませんか？検索してください",
   "receive_token_tab__title": "トークン",

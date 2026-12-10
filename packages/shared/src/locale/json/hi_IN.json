@@ -5375,6 +5375,8 @@
   "receive_from_another_wallet_desc": "अपने वॉलेट पते का उपयोग करके प्राप्त करें",
   "receive_from_exchange": "एक्सचेंज से प्राप्त करें",
   "receive_other_exchanges": "अन्य एक्सचेंज",
+  "receive_swap_to_token__title": "{token} में स्वैप करें",
+  "receive_swap_use_other_tokens__desc": "अपने अन्य टोकन का उपयोग करें",
   "receive_token__title": "{token} प्राप्त करें",
   "receive_token_list_footer_text": "टोकन नहीं मिल रहा? खोजने का प्रयास करें",
   "receive_token_tab__title": "टोकन",
