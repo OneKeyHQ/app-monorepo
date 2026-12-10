@@ -41,6 +41,23 @@ describe('stock funding source selection', () => {
     expect(select([dai], verified)).toEqual(dai);
   });
 
+  it('ranks by value alone when asked for the largest holding', () => {
+    const largest = (tokens: ISwapToken[]) =>
+      selectStockFundingToken({
+        tokens,
+        stableTokenKeys: verified,
+        targetNetworkId: 'evm--56',
+        targetSymbol: 'USDC',
+        largestFirst: true,
+      });
+    expect(largest([dai, usdt, usdc])).toEqual(dai);
+    expect(largest([usdt, usdc])).toEqual(usdt);
+    // Still never the target chain, and never change below $5.
+    expect(
+      largest([token('USDT', '900', 'evm--56'), token('USDC', '4', 'evm--10')]),
+    ).toBeUndefined();
+  });
+
   it('takes the largest fiat value within the preferred family', () => {
     const largerUsdc = token('USDbC', '75', 'evm--8453');
     expect(select([usdc, largerUsdc])).toEqual(largerUsdc);

@@ -2459,9 +2459,11 @@ export default class ServiceSwap extends ServiceBase {
   async getStockFundingFromToken({
     stockFunding,
     toToken,
+    largestFirst,
   }: {
     stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
     toToken: ISwapToken;
+    largestFirst?: boolean;
   }): Promise<ISwapToken | undefined> {
     if (
       !stockFunding.indexedAccountId &&
@@ -2480,6 +2482,7 @@ export default class ServiceSwap extends ServiceBase {
       stableTokenKeys,
       targetNetworkId: toToken.networkId,
       targetSymbol: toToken.symbol,
+      largestFirst,
     });
   }
 

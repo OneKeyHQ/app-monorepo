@@ -270,6 +270,8 @@ interface ISwapMainLoadProps {
   clearInputAmounts?: boolean;
   marketStockTrade?: boolean;
   marketNonStockTrade?: boolean;
+  /** A single-purpose swap: the header offers no Stocks or Pro tab. */
+  hideStockAndProTabs?: boolean;
   singleSwapBridgeHeader?: boolean;
   /** Title on the left of the single Swap & Bridge header; none by default. */
   singleSwapBridgeTitle?: string;
@@ -338,6 +340,7 @@ const SwapMainLoad = ({
   pageType,
   marketStockTrade,
   marketNonStockTrade,
+  hideStockAndProTabs,
   singleSwapBridgeHeader,
   singleSwapBridgeTitle,
   embeddedStockTrade,
@@ -2683,7 +2686,7 @@ const SwapMainLoad = ({
         }
         showSwapPro={platformEnv.isNative}
         hideRightActions={showDesktopProviderPanel}
-        hideStockAndProTabs={marketNonStockTrade}
+        hideStockAndProTabs={marketNonStockTrade || hideStockAndProTabs}
         enterFrom={swapInitParams?.swapSource}
         singleSwapBridgeTab={singleSwapBridgeHeader}
         singleSwapBridgeTitle={singleSwapBridgeTitle}

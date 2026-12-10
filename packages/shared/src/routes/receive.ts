@@ -13,6 +13,7 @@ import type {
 } from './fiatCrypto';
 import type { IDeriveTypesAddressParams } from './walletAddress';
 import type { IServerNetwork } from '../../types';
+import type { ISwapInitParams, ISwapToken } from '../../types/swap/types';
 import type { IAccountToken, IToken } from '../../types/token';
 import type { EExchangeId } from '../consts/exchangeConsts';
 import type { IWalletActionSource } from '../logger/scopes/wallet/scenes/walletActions';
@@ -56,6 +57,16 @@ export type IReceiveSelectNetworkParams = {
   onSelect: (selection: IReceiveNetworkSelection) => void | Promise<void>;
 };
 
+// A stock buy that is short of its pay token. With it the selector also
+// offers a swap into that token from the account's stable coins on other
+// networks.
+export type IReceiveStockTopUpParams = {
+  stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
+  payToken: ISwapToken;
+  // What the buy is short of; the swap starts on it when given.
+  fromAmount?: string;
+};
+
 export type IModalReceiveParamList = {
   [EModalReceiveRoutes.ReceiveSelector]:
     | {
@@ -67,6 +78,7 @@ export type IModalReceiveParamList = {
         // Use accountId when an exchange asset is selected on networkId.
         preserveAccountForNetwork?: boolean;
         showSwapEntry?: boolean;
+        stockTopUp?: IReceiveStockTopUpParams;
         onClose?: () => void;
         // Forwarded to the receive QR page so it can close the whole modal.
         showDoneButton?: boolean;

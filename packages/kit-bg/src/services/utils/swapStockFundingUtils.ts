@@ -57,10 +57,13 @@ export function selectStockFundingToken({
   targetNetworkId,
   targetSymbol,
   stableTokenKeys,
+  largestFirst,
 }: {
   tokens: ISwapToken[];
   targetNetworkId: string;
   targetSymbol: string;
+  // Rank by value alone instead of preferring the target's own stable coin.
+  largestFirst?: boolean;
   // Undefined means the classification request failed; an empty set is a
   // successful response with no verified stable coins and must not use symbols.
   stableTokenKeys?: ReadonlySet<string>;
@@ -84,7 +87,9 @@ export function selectStockFundingToken({
       return;
     }
     let priority = 2;
-    if (family) {
+    if (largestFirst) {
+      priority = 0;
+    } else if (family) {
       priority = family === targetFamily ? 0 : 1;
     }
     if (

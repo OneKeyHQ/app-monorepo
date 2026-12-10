@@ -220,6 +220,9 @@ export interface ISwapInitParams {
     indexedAccountId?: string;
     otherWalletTypeAccountId?: string;
   };
+  // The funding source the opener already found: the funding flow starts on
+  // it instead of looking one up again.
+  stockFundingFromToken?: ISwapToken;
   // The current Market token side; resolved using Swap's loaded capabilities.
   marketSwapDirection?: 'from' | 'to';
   importFromAccount?: {

@@ -114,6 +114,10 @@ import {
   useSwapQuoteProgressState,
   useSwapSlippagePercentageModeInfo,
 } from '../../hooks/useSwapState';
+import {
+  useSwapStockTopUpRequest,
+  useSwapStockTopUpSourcePrewarm,
+} from '../../hooks/useSwapStockTopUp';
 import { SwapTestIDs } from '../../testIDs';
 import { buildSwapIncognitoSettingsUpdate } from '../../utils/incognitoSettings';
 import {
@@ -826,7 +830,17 @@ const SwapActionsState = ({
   // Withhold accountInfo while the cross-network account lookup is pending or
   // has no target result, so a tap resolves the right account from
   // activeAccount instead of opening Receive for the wrong network.
+  const getStockTopUp = useSwapStockTopUpRequest();
+  useSwapStockTopUpSourcePrewarm({
+    enabled:
+      Boolean(swapActionState.shouldDepositToTrade) &&
+      swapTypeSwitch === ESwapTabSwitchType.STOCK &&
+      toToken?.isStock === true &&
+      fromToken?.isStock !== true,
+    payToken: fromToken,
+  });
   const onDepositToTrade = useSwapDepositEntryPress({
+    getStockTopUp,
     token: fromToken,
     accountInfo: swapFromAddressInfo.isAddressInfoReady
       ? swapFromAddressInfo.accountInfo

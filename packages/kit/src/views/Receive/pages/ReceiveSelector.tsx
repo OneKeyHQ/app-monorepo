@@ -53,6 +53,7 @@ import { tryOpenHeadlessBuy } from '../../FiatCrypto/utils/openFiatCryptoOrHeadl
 import { HomeTokenListProviderMirror } from '../../Home/components/HomeTokenListProvider/HomeTokenListProviderMirror';
 import { WalletActionBuy } from '../../Home/components/WalletActions/WalletActionBuy';
 import { WalletActionReceive } from '../../Home/components/WalletActions/WalletActionReceive';
+import { useReceiveStockTopUpSwap } from '../hooks/useReceiveStockTopUpSwap';
 import { ReceiveTestIDs } from '../testIDs';
 import { resolveReceiveExchangeDestination } from '../utils/receiveNetworkSwitchUtils';
 
@@ -140,8 +141,14 @@ function ReceiveSelectorContent() {
     token,
     onClose,
     showSwapEntry,
+    stockTopUp,
     showDoneButton,
   } = route.params ?? {};
+  const { source: stockTopUpSource, onPress: handleStockTopUpSwapPress } =
+    useReceiveStockTopUpSwap(stockTopUp);
+  // Decided by the route alone: the option itself shows up once its source is
+  // found, and the page must not change containers when it does.
+  const hasExtraOption = Boolean(showSwapEntry || stockTopUp);
 
   // Exchanges cannot withdraw to Lightning invoices, so the
   // "receive from exchange" section is hidden on Lightning networks
@@ -526,9 +533,9 @@ function ReceiveSelectorContent() {
   return (
     <Page
       testID={ReceiveTestIDs.ReceiveSelectorPage}
-      scrollEnabled={!!showSwapEntry}
+      scrollEnabled={hasExtraOption}
       scrollProps={
-        showSwapEntry
+        hasExtraOption
           ? {
               keyboardShouldPersistTaps: 'handled',
             }
@@ -536,7 +543,7 @@ function ReceiveSelectorContent() {
       }
     >
       <Page.Header title={pageTitle} />
-      <Page.Body pb={showSwapEntry ? '$5' : undefined}>
+      <Page.Body pb={hasExtraOption ? '$5' : undefined}>
         <YStack gap="$5" px="$5" pt="$px">
           {showBuyAction ? (
             <WalletActionBuy
@@ -646,6 +653,26 @@ function ReceiveSelectorContent() {
               />
             )}
           />
+          {stockTopUp && stockTopUpSource ? (
+            <ReceiveOptions
+              testID={ReceiveTestIDs.StockTopUpSwapOption}
+              icon="SwitchHorOutline"
+              title={intl.formatMessage({ id: ETranslations.global_swap })}
+              subtitle={intl.formatMessage(
+                {
+                  id: ETranslations.receive_trade_to_token_on_network__desc,
+                },
+                {
+                  token: stockTopUp.payToken.symbol,
+                  network:
+                    networkUtils.getLocalNetworkInfo(
+                      stockTopUp.payToken.networkId,
+                    )?.name ?? '',
+                },
+              )}
+              onPress={handleStockTopUpSwapPress}
+            />
+          ) : null}
           {showSwapEntry && token?.networkId ? (
             <ReceiveOptions
               icon="SwitchHorOutline"

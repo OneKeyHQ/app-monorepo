@@ -113,6 +113,7 @@ function receiveParams() {
     networkId: string;
     indexedAccountId?: string;
     preserveAccountForNetwork?: boolean;
+    stockTopUp?: unknown;
   };
 }
 
@@ -144,6 +145,29 @@ describe('useSwapDepositEntryPress', () => {
       }),
     );
     expect(receiveParams().preserveAccountForNetwork).toBeUndefined();
+  });
+
+  it('asks for the stock top-up request at press time', async () => {
+    const stockTopUp = {
+      stockFunding: { accountKey: 'wallet|account', indexedAccountId: 'a' },
+      payToken: bnbUsdc,
+    };
+    const getStockTopUp = jest.fn(() => stockTopUp);
+    const { result } = renderHook(() =>
+      useSwapDepositEntryPress({
+        token: bnbUsdc,
+        accountInfo: { ...activeAccount, account: bnbAccount },
+        activeAccount,
+        onClose: jest.fn(),
+        getStockTopUp,
+      }),
+    );
+    expect(getStockTopUp).not.toHaveBeenCalled();
+    await act(async () => {
+      result.current();
+    });
+    expect(getStockTopUp).toHaveBeenCalledTimes(1);
+    expect(receiveParams().stockTopUp).toBe(stockTopUp);
   });
 
   it('keeps a resolved form-scoped source through the Receive handoff', async () => {

@@ -2,6 +2,7 @@ import type useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
+import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 export function hasResolvedSwapDepositAccount(
@@ -31,6 +32,7 @@ export function openSwapDepositEntry({
   accountInfo,
   onClose,
   preserveAccountForNetwork,
+  stockTopUp,
   logLowBalance = true,
 }: {
   navigation: ReturnType<typeof useAppNavigation>;
@@ -38,6 +40,8 @@ export function openSwapDepositEntry({
   accountInfo?: IAccountSelectorActiveAccountInfo;
   onClose?: () => void;
   preserveAccountForNetwork?: boolean;
+  // A stock buy's request to also offer a swap into its pay token.
+  stockTopUp?: IReceiveStockTopUpParams;
   // Only entries that exist because the balance is low should count the
   // low-balance funnel event. Always-visible deposit entries, such as the
   // Pro panel's Top up chip, pass false so a sufficient balance does not land
@@ -62,6 +66,7 @@ export function openSwapDepositEntry({
       walletId: accountInfo.wallet?.id ?? '',
       indexedAccountId: accountInfo.indexedAccount?.id,
       ...(preserveAccountForNetwork ? { preserveAccountForNetwork } : {}),
+      ...(stockTopUp ? { stockTopUp } : {}),
       token: {
         networkId: token.networkId ?? '',
         address: token.contractAddress ?? '',
