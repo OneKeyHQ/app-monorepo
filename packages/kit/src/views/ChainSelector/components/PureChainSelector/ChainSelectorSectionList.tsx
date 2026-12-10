@@ -398,6 +398,16 @@ export const ChainSelectorSectionList: FC<IChainSelectorSectionListProps> = ({
       });
     });
 
+    // Nothing is selected: open at the very top, so the first section title
+    // is not scrolled out of view.
+    if (_initialScrollIndex === undefined) {
+      return {
+        sectionIndex: 0,
+        itemIndex: undefined,
+        initialScrollIndexNumber: 0,
+      };
+    }
+
     const initialScrollIndexNumber =
       sections
         .slice(0, _initialScrollIndex?.sectionIndex ?? 0)

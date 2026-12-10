@@ -1557,9 +1557,10 @@ const SwapTokenSelectPage = ({
                 // same-chain network, networks with assets by value, then
                 // every other network A-Z. Values are the wallet's cached
                 // per-network totals; mobile does not preload the selector's
-                // all-network token list the desktop column sums up.
+                // all-network token list the desktop column sums up. No
+                // default network is passed, so the page opens at the top
+                // with no row marked as selected.
                 openChainSelector({
-                  defaultNetworkId: currentSelectNetwork?.networkId,
                   networkIds: buildSwapTokenSelectorMoreNetworkIds({
                     networks: networkFilterData.networks,
                     sameChainNetwork: networkFilterData.sameChainNetwork,
