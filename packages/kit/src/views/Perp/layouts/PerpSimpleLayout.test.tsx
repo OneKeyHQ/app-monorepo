@@ -19,6 +19,7 @@ import type {
 import {
   act,
   fireEvent,
+  renderHook,
   render as renderView,
   within,
 } from '@testing-library/react';
@@ -29,6 +30,7 @@ import type { IPerpDynamicTab } from '@onekeyhq/kit-bg/src/services/ServiceWebvi
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { ITokenSelectorFavoriteOrderEntry } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import type { IPerpsAssetCtx } from '@onekeyhq/shared/types/hyperliquid';
 
 import type { LayoutChangeEvent } from 'react-native';
@@ -45,6 +47,18 @@ const actions = {
     markAllAssetCtxsNotRequired: () => {},
   },
 };
+const watchlistActions = {
+  current: { moveToTopV2: jest.fn(), refreshWatchListV2: jest.fn() },
+};
+let watchlist: { perpsCoin?: string; assetId?: string }[] = [];
+const setFavoritesOrder = jest.fn<
+  void,
+  [
+    (prev: { sequence: ITokenSelectorFavoriteOrderEntry[] }) => {
+      sequence: ITokenSelectorFavoriteOrderEntry[];
+    },
+  ]
+>();
 const refresh = jest.fn();
 const usePromiseResult = jest.fn().mockReturnValue({ run: refresh });
 let online = false;
@@ -238,6 +252,7 @@ const mocks = {
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy': {
     __esModule: true,
     default: {
+      serviceMarketV2: { reconcilePerpsFavorites: jest.fn() },
       serviceHyperliquid: {
         getPortfolioHistory: async () => [],
         getOrderDisplayLeverage,
@@ -285,7 +300,7 @@ const mocks = {
     ],
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
-    usePerpTokenFavoritesPersistAtom: () => [{ favorites: [] }],
+    perpsFavoritesOrderPersistAtom: { set: setFavoritesOrder },
     useSettingsValuePersistAtom: () => [{ hideValue }],
     usePerpsActiveAccountAtom: () => [activeAccount],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
@@ -307,8 +322,14 @@ const mocks = {
       perp: { hyperliquid: { coldStartInitializationError: jest.fn() } },
     },
   },
-  '../hooks/usePerpsFavorites': {
-    usePerpsFavorites: () => ({ favoriteItems: [] }),
+  '../../Market/MarketWatchListProviderMirrorV2': {
+    MarketWatchListProviderMirrorV2: ({ children }: PropsWithChildren) =>
+      children,
+  },
+  '@onekeyhq/kit/src/states/jotai/contexts/marketV2': {
+    useMarketWatchListV2Atom: () => [{ data: watchlist, isMounted: true }],
+    useRefreshWatchListV2OnEvents: jest.fn(),
+    useWatchListV2Actions: () => watchlistActions,
   },
   '../hooks/useShowDepositWithdrawModal': {
     useShowDepositWithdrawModal: () => ({ showDepositWithdrawModal }),
@@ -448,6 +469,41 @@ afterEach(() => publishQuotes());
 
 const { default: PerpSimpleLayout } =
   jest.requireActual<typeof import('./PerpSimpleLayout')>('./PerpSimpleLayout');
+it('reads the Market order of perpetuals and moves the exact contract to the top of that watchlist', async () => {
+  const { useSimpleMarketFavorites } = jest.requireActual<
+    typeof import('../components/Simple/useSimpleMarketFavorites')
+  >('../components/Simple/useSimpleMarketFavorites');
+  const btc = { perpsCoin: 'BTC' };
+  const dexBtc = { perpsCoin: 'xyz:BTC' };
+  const spot = { assetId: 'bitcoin' };
+  watchlist = [btc, spot, dexBtc];
+  try {
+    const view = renderHook(useSimpleMarketFavorites);
+    expect([...view.result.current.coins]).toEqual(['BTC', 'xyz:BTC']);
+    expect(
+      mocks['@onekeyhq/kit/src/background/instance/backgroundApiProxy'].default
+        .serviceMarketV2.reconcilePerpsFavorites,
+    ).not.toHaveBeenCalled();
+    await view.result.current.moveToTop('xyz:BTC');
+    expect(watchlistActions.current.moveToTopV2).toHaveBeenCalledWith({
+      chainId: '',
+      contractAddress: '',
+      perpsCoin: 'xyz:BTC',
+    });
+    const reorder = setFavoritesOrder.mock.lastCall?.[0];
+    const other = { mode: 'perp', coinName: 'BTC' } as const;
+    const pinned = { mode: 'perp', coinName: 'xyz:BTC' } as const;
+    expect(reorder?.({ sequence: [other, pinned] })).toEqual({
+      sequence: [pinned, other],
+    });
+    watchlist = [dexBtc, spot, btc];
+    view.rerender();
+    expect([...view.result.current.coins]).toEqual(['xyz:BTC', 'BTC']);
+  } finally {
+    watchlist = [];
+  }
+});
+
 it('disables withdrawal for a watch-only account and enables it after switching back', () => {
   const previousId = accountA.accountId;
   const watchingId = 'watching--60--0x1111111111111111111111111111111111111111';
