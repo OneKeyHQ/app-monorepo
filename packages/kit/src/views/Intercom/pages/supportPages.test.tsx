@@ -5,6 +5,7 @@ import type {
   KeyboardEventHandler,
   PropsWithChildren,
   ReactNode,
+  Ref,
 } from 'react';
 
 import {
@@ -227,14 +228,27 @@ jest.mock('@onekeyhq/components', () => {
     onPress,
     numberOfLines,
     color,
+    ref,
+    tabIndex,
+    onKeyDown,
   }: PropsWithChildren<{
     testID?: string;
     onPress?: () => void;
     numberOfLines?: number;
     color?: string;
+    ref?: Ref<HTMLButtonElement>;
+    tabIndex?: number;
+    onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
   }>) =>
     onPress ? (
-      <button type="button" data-testid={testID} onClick={onPress}>
+      <button
+        type="button"
+        ref={ref}
+        data-testid={testID}
+        tabIndex={tabIndex}
+        onKeyDown={onKeyDown}
+        onClick={onPress}
+      >
         {children}
       </button>
     ) : (
@@ -1250,6 +1264,26 @@ it('keeps the suggestions while a web IME candidate is composed', async () => {
     'articles/search',
     expect.anything(),
   );
+});
+
+it('switches support tabs from the keyboard on web', async () => {
+  mockRoute.name = 'IntercomHome';
+  render(<SupportScreen />);
+  await screen.findByTestId('support-home-header');
+  const home = screen.getByTestId('support-home');
+  const messages = screen.getByTestId('support-message-history');
+  // Tab reaches only the selected tab.
+  expect(home.tabIndex).toBe(0);
+  expect(messages.tabIndex).toBe(-1);
+  home.focus();
+  fireEvent.keyDown(home, { key: 'ArrowRight' });
+  await screen.findByTestId('support-messages-title');
+  expect(document.activeElement).toBe(messages);
+  expect(messages.tabIndex).toBe(0);
+  expect(home.tabIndex).toBe(-1);
+  fireEvent.keyDown(messages, { key: 'ArrowRight' });
+  await screen.findByTestId('support-home-header');
+  expect(document.activeElement).toBe(home);
 });
 
 it('closes support from the same button on both tabs', async () => {
