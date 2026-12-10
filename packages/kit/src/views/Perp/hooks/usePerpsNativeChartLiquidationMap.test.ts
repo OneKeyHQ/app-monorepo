@@ -255,7 +255,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       guideColor: '#111111',
       layout: 'dock',
       longColor: '#ff0000',
-      maxWidthRatio: 0.28,
+      maxWidthRatio: 0.3,
       shortColor: '#00ff00',
       showChanges: false,
       side: 'right',

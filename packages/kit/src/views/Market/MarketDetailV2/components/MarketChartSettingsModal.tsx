@@ -72,6 +72,7 @@ type IMarketChartSettingsContentProps = {
   showNavigationButtons?: boolean;
   showChartType?: boolean;
   renderChartDisplayLeadingRow?: ITradingViewChartSettingsProps['renderChartDisplayLeadingRow'];
+  extraSections?: ITradingViewChartSettingsProps['extraSections'];
   onClose?: () => void;
 };
 
@@ -91,6 +92,7 @@ function ChartSettingsContent({
   showNavigationButtons = false,
   showChartType,
   renderChartDisplayLeadingRow,
+  extraSections,
   onClose,
 }: IMarketChartSettingsContentProps & {
   settingsState: ReturnType<typeof useTradingViewNativeChartSettings>;
@@ -137,6 +139,7 @@ function ChartSettingsContent({
       renderChartDisplayLeadingRow={renderChartDisplayLeadingRow}
       hiddenAppearanceSectionIds={NATIVE_HIDDEN_APPEARANCE_SECTION_IDS}
       hiddenOptionIds={hiddenOptionIds}
+      extraSections={extraSections}
       onChange={mobileLayout ? handleMobileSettingsChange : undefined}
       onConfirm={updateChartSettings}
       onCancel={onClose}
@@ -149,10 +152,13 @@ export function showMarketChartSettingsDialog({
   storageNamespace,
   showPreviousClose = false,
   showNavigationButtons = false,
+  extraSections,
 }: {
   showPreviousClose?: boolean;
   showNavigationButtons?: boolean;
   storageNamespace?: ITradingViewNativeStorageNamespace;
+  /** The chart's own sidebar sections, after the dialog's. */
+  extraSections?: ITradingViewChartSettingsProps['extraSections'];
 } = {}) {
   return showTradingViewChartSettingsDialog({
     renderContent: (closeDialog, dialogRef) => (
@@ -161,6 +167,7 @@ export function showMarketChartSettingsDialog({
         storageNamespace={storageNamespace}
         showPreviousClose={showPreviousClose}
         showNavigationButtons={showNavigationButtons}
+        extraSections={extraSections}
         onClose={closeDialog}
       />
     ),

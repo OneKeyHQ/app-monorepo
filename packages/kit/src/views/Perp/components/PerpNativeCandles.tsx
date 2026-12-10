@@ -66,7 +66,7 @@ import {
 } from './FavoritesBar/FavoriteTokenItem';
 import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import { PerpLiquidationMapCard } from './PerpLiquidationMapCard';
-import { PerpLiquidationMapSettings } from './PerpLiquidationMapSettings';
+import { usePerpLiquidationMapSettingsSections } from './PerpLiquidationMapSettings';
 import { PerpChartTokenSelector } from './TokenSelector/PerpChartTokenSelector';
 
 import type { IPerpTokenSelection } from './TokenSelector/PerpTokenSelector';
@@ -314,6 +314,9 @@ function PerpNativeSplitPanel({
   // Only this desktop-layout chart draws the liquidation map; the mobile chart
   // above leaves it out.
   const liquidationMap = usePerpsNativeChartLiquidationMap(instrument);
+  const liquidationMapSettingsSections = usePerpLiquidationMapSettingsSections(
+    instrument.mode === 'perp',
+  );
   const metadata = usePerpsNativeChartMetadata(instrument);
   const orderMenu = usePerpsChartOrderMenu(canTrade);
   const chartComponents = useMemo(
@@ -396,11 +399,7 @@ function PerpNativeSplitPanel({
         onReferenceLineAction={handleReferenceLineAction}
         onPriceUpdate={liquidationMap.onPriceUpdate ?? pageProps.onPriceUpdate}
         onLiquidationMapHover={liquidationMap.onLiquidationMapHover}
-        nativeControlsTools={
-          instrument.mode === 'perp' ? (
-            <PerpLiquidationMapSettings />
-          ) : undefined
-        }
+        nativeChartSettingsExtraSections={liquidationMapSettingsSections}
         nativeControlsTrailing={
           <>
             <PerpFloatingChartButton />

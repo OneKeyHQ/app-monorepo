@@ -13,6 +13,7 @@ import type {
   ITradingViewIndicatorOption,
   ITradingViewNativeIndicatorSelection,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
+import type { ITradingViewChartSettingsExtraSection } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings';
 import { getTradingViewTimezone } from '@onekeyhq/kit/src/components/TradingView/utils/tradingViewTimezone';
 import { showMarketChartSettingsDialog } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/MarketChartSettingsModal';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -49,6 +50,8 @@ interface ITradingViewNativeChartControlsContainerProps {
   enableNativeChartSettings?: boolean;
   enablePreviousClose?: boolean;
   enableNavigationButtons?: boolean;
+  /** The chart's own sections of the desktop chart settings dialog. */
+  chartSettingsExtraSections?: readonly ITradingViewChartSettingsExtraSection[];
   intervalConfig: ITradingViewChartControlsProps['intervalConfig'];
   maxSelectableSubIndicatorCount?: number;
   layoutMode?: ITradingViewChartControlsProps['layoutMode'];
@@ -56,7 +59,6 @@ interface ITradingViewNativeChartControlsContainerProps {
   leadingControl?: ITradingViewChartControlsProps['leadingControl'];
   trailingControl?: ITradingViewChartControlsProps['trailingControl'];
   layoutsControl?: ITradingViewChartControlsProps['layoutsControl'];
-  toolsControl?: ITradingViewChartControlsProps['toolsControl'];
   showChartCloseControl?: boolean;
   isFullscreen?: boolean;
   fullscreenHeader?: ReactNode;
@@ -93,6 +95,7 @@ export const TradingViewNativeChartControlsContainer = memo(
     enableNativeChartSettings = false,
     enablePreviousClose = false,
     enableNavigationButtons = false,
+    chartSettingsExtraSections,
     intervalConfig,
     maxSelectableSubIndicatorCount,
     layoutMode = 'mobile',
@@ -100,7 +103,6 @@ export const TradingViewNativeChartControlsContainer = memo(
     leadingControl,
     trailingControl,
     layoutsControl,
-    toolsControl,
     showChartCloseControl = true,
     isFullscreen = false,
     fullscreenHeader,
@@ -137,8 +139,16 @@ export const TradingViewNativeChartControlsContainer = memo(
         showPreviousClose: enablePreviousClose,
         showNavigationButtons: enableNavigationButtons,
         ...(storageNamespace ? { storageNamespace } : {}),
+        ...(chartSettingsExtraSections
+          ? { extraSections: chartSettingsExtraSections }
+          : {}),
       });
-    }, [enableNavigationButtons, enablePreviousClose, storageNamespace]);
+    }, [
+      chartSettingsExtraSections,
+      enableNavigationButtons,
+      enablePreviousClose,
+      storageNamespace,
+    ]);
     const indicators = useMemo<ITradingViewIndicatorOption[]>(
       () =>
         TRADING_VIEW_NATIVE_INDICATOR_CATALOG.map(({ id, label }) => ({
@@ -263,7 +273,6 @@ export const TradingViewNativeChartControlsContainer = memo(
         leadingControl={leadingControl}
         trailingControl={trailingControl}
         layoutsControl={layoutsControl}
-        toolsControl={toolsControl}
         chartTimezone={getTradingViewTimezone()}
         isFullscreen={isFullscreen}
         fullscreenHeader={fullscreenHeader}

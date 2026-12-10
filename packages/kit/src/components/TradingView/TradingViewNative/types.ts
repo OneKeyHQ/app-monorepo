@@ -10,6 +10,7 @@ import type {
 
 import type { ITradingViewNativeCompareSymbolProvider } from './compare/types';
 import type { ITradingViewNativeChartInterval } from './data/tradingViewNativeIntervals';
+import type { ITradingViewChartSettingsExtraSection } from '../TradingViewChartControls/chartSettings/TradingViewChartSettings';
 import type { ITradingViewNativeIndicatorQuickBarState } from '../TradingViewChartControls/indicatorSelector/nativeIndicatorQuickBarState';
 import type { ITradingViewIntervalSegmentsProps } from '../TradingViewChartControls/types';
 
@@ -372,10 +373,10 @@ export interface ITradingViewNativeProps {
   /** Extra control at the end of the desktop controls row. */
   nativeControlsTrailing?: ReactNode;
   /**
-   * Extra control among the chart tools of the desktop controls row, after
-   * the chart settings.
+   * The chart's own sections of the desktop chart settings dialog, after the
+   * dialog's.
    */
-  nativeControlsTools?: ReactNode;
+  nativeChartSettingsExtraSections?: readonly ITradingViewChartSettingsExtraSection[];
   showNativeChartCloseControl?: boolean;
   showNativeIndicatorQuickBar?: boolean;
   /**

@@ -83,6 +83,7 @@ const mockLiquidationMapPriceUpdate = jest.fn();
 const mockLiquidationMapHover = jest.fn();
 const mockLiquidationMapCard = jest.fn();
 const mockLiquidationMapCardProps = { groups: [], ref: { current: null } };
+const mockLiquidationMapSettingsSections = [{ id: 'liquidationMap' }];
 // The map's what-if line, while it shows.
 let mockWhatIfLineId: string | undefined;
 const mockWhatIfLineAction = jest.fn(async () => {});
@@ -399,7 +400,8 @@ jest.mock('../hooks/usePerpsNativeChartMarks', () => ({
 }));
 
 jest.mock('./PerpLiquidationMapSettings', () => ({
-  PerpLiquidationMapSettings: () => null,
+  usePerpLiquidationMapSettingsSections: (isPerpMarket: boolean) =>
+    isPerpMarket ? mockLiquidationMapSettingsSections : undefined,
 }));
 
 jest.mock('./PerpLiquidationMapCard', () => ({
@@ -1147,8 +1149,10 @@ describe('split view', () => {
       const chart = getChartProps(coin);
       expect(chart?.chartComponents).toContain(mockLiquidationMap);
       expect(chart?.onPriceUpdate).toBe(mockLiquidationMapPriceUpdate);
-      // Its switch sits with the chart tools of the panel's toolbar.
-      expect(chart?.nativeControlsTools).toBeDefined();
+      // Its switch and settings are a section of the panel's chart settings.
+      expect(chart?.nativeChartSettingsExtraSections).toBe(
+        mockLiquidationMapSettingsSections,
+      );
       // The chart reports the hovered range to the card beside it.
       expect(chart?.onLiquidationMapHover).toBe(mockLiquidationMapHover);
     }
@@ -1190,7 +1194,7 @@ describe('split view', () => {
       expect(chart).toBeDefined();
       expect(chart?.chartComponents).not.toContain(mockLiquidationMap);
       expect(chart?.onPriceUpdate).toBeUndefined();
-      expect(chart?.nativeControlsTools).toBeUndefined();
+      expect(chart?.nativeChartSettingsExtraSections).toBeUndefined();
       expect(chart?.onLiquidationMapHover).toBeUndefined();
       expect(mockLiquidationMapCard).not.toHaveBeenCalled();
     } finally {

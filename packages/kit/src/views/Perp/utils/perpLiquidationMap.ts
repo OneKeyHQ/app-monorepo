@@ -383,7 +383,7 @@ export const PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS: Required<IPerpsLiquidationMa
     grouping: 'auto',
     cumulative: true,
     cumulativeStyle: 'line',
-    widthPercent: 28,
+    widthPercent: 30,
     tooltip: true,
     whatIf: false,
     changes: false,
@@ -418,11 +418,10 @@ export const PERP_LIQUIDATION_MAP_PRESETS: Record<
   },
 };
 
-export const PERP_LIQUIDATION_MAP_WIDTH_PERCENT = {
-  max: 60,
-  min: 12,
-  step: 4,
-};
+/** The widths on offer: the longest bar as a share of the chart width. */
+export const PERP_LIQUIDATION_MAP_WIDTH_PERCENTS: readonly number[] = [
+  10, 15, 20, 25, 30, 40, 50, 60,
+];
 
 /** The saved settings over the defaults. */
 export function getPerpLiquidationMapSettings(
@@ -437,6 +436,14 @@ export function getPerpLiquidationMapSettings(
       }
     }
   }
+  // A width saved before the offer changed moves to the nearest one on it.
+  resolved.widthPercent = PERP_LIQUIDATION_MAP_WIDTH_PERCENTS.reduce(
+    (nearest, option) =>
+      Math.abs(option - resolved.widthPercent) <
+      Math.abs(nearest - resolved.widthPercent)
+        ? option
+        : nearest,
+  );
   return resolved;
 }
 

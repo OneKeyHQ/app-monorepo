@@ -7,6 +7,7 @@ import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import {
   PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
   PERP_LIQUIDATION_MAP_PRESETS,
+  PERP_LIQUIDATION_MAP_WIDTH_PERCENTS,
   formatPerpLiquidationMapPercent,
   formatPerpLiquidationMapPrice,
   formatPerpLiquidationMapUsd,
@@ -548,6 +549,22 @@ describe('liquidation map settings', () => {
     expect(
       getPerpLiquidationMapSettings({ layout: 'rail', side: undefined }),
     ).toEqual({ ...PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS, layout: 'rail' });
+  });
+
+  it('moves a saved width to the nearest one on offer', () => {
+    const width = (widthPercent: number) =>
+      getPerpLiquidationMapSettings({ widthPercent }).widthPercent;
+    expect(PERP_LIQUIDATION_MAP_WIDTH_PERCENTS).toEqual([
+      10, 15, 20, 25, 30, 40, 50, 60,
+    ]);
+    expect(PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS.widthPercent).toBe(30);
+    expect(PERP_LIQUIDATION_MAP_WIDTH_PERCENTS.map(width)).toEqual(
+      PERP_LIQUIDATION_MAP_WIDTH_PERCENTS,
+    );
+    // The old steps of four, from 12 to 60.
+    expect([12, 16, 24, 28, 32, 36, 44, 48, 56].map(width)).toEqual([
+      10, 15, 25, 30, 30, 40, 40, 50, 60,
+    ]);
   });
 
   it('names the preset the settings match', () => {

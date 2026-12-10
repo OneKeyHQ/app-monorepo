@@ -12,6 +12,7 @@ import type {
   ITradingViewNativeReferenceLineAction,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
@@ -68,11 +69,38 @@ interface IMapSource {
 }
 
 /**
+ * The map's colors for liquidated longs and shorts. Liquidated longs are
+ * forced sells and liquidated shorts forced buys; the color-blind palette
+ * trades red and green for orange and blue.
+ */
+export function usePerpLiquidationMapSideColors(
+  palette: Required<IPerpsLiquidationMapSettings>['palette'],
+) {
+  const themeColors = useTradingViewSettingsThemeColors();
+  const isColorBlind = palette === 'colorBlind';
+  return {
+    longColor:
+      themeColors[
+        isColorBlind
+          ? TRADING_VIEW_NATIVE_THEME_COLORS.indicatorSecondary
+          : TRADING_VIEW_NATIVE_THEME_COLORS.negative
+      ],
+    shortColor:
+      themeColors[
+        isColorBlind
+          ? TRADING_VIEW_NATIVE_THEME_COLORS.indicatorPrimary
+          : TRADING_VIEW_NATIVE_THEME_COLORS.positive
+      ],
+  };
+}
+
+/**
  * The liquidation map of a perp market for the desktop-layout chart: the chart
  * components that draw it and its what-if line, and what
  * `PerpLiquidationMapCard` needs to describe the range under the pointer.
- * `PerpLiquidationMapSettings` switches and sets it up; only dev mode offers
- * it, and it is drawn from mock data until the backend serves the real map.
+ * Its section of the chart settings (`PerpLiquidationMapSettings`) switches
+ * and sets it up; only dev mode offers it, and it is drawn from mock data
+ * until the backend serves the real map.
  *
  * Defaults to the active trade instrument; a split-view panel passes its own.
  */
@@ -195,21 +223,9 @@ export function usePerpsNativeChartLiquidationMap(
     [],
   );
 
-  // Liquidated longs are forced sells and liquidated shorts forced buys; the
-  // color-blind palette trades red and green for orange and blue.
-  const isColorBlind = settings.palette === 'colorBlind';
-  const longColor =
-    themeColors[
-      isColorBlind
-        ? TRADING_VIEW_NATIVE_THEME_COLORS.indicatorSecondary
-        : TRADING_VIEW_NATIVE_THEME_COLORS.negative
-    ];
-  const shortColor =
-    themeColors[
-      isColorBlind
-        ? TRADING_VIEW_NATIVE_THEME_COLORS.indicatorPrimary
-        : TRADING_VIEW_NATIVE_THEME_COLORS.positive
-    ];
+  const { longColor, shortColor } = usePerpLiquidationMapSideColors(
+    settings.palette,
+  );
   const whatIfColor =
     themeColors[TRADING_VIEW_NATIVE_THEME_COLORS.indicatorPrimary];
   const backgroundColor =

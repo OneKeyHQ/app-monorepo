@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+import { useImperativeHandle, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -7,6 +8,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { TradingViewChartSettings } from './TradingViewChartSettings';
 import { createTradingViewChartSettingsValue } from './TradingViewSettingsMockState';
 
+import type {
+  ITradingViewChartSettingsExtraSection,
+  ITradingViewChartSettingsExtraSectionProps,
+} from './TradingViewChartSettings';
 import type { ITradingViewChartSettingsValue } from './TradingViewSettingsMockState';
 
 jest.mock('react-intl', () => ({
@@ -22,21 +27,32 @@ jest.mock('react-native', () => ({
 jest.mock('./TradingViewSettingsDialog', () => ({
   TradingViewSettingsDialog: ({
     children,
+    onConfirm,
     onReset,
     testIDPrefix,
   }: {
     children: (footer: ReactNode) => ReactNode;
+    onConfirm?: () => boolean | Promise<boolean>;
     onReset: () => void;
     testIDPrefix: string;
   }) =>
     children(
-      <button
-        data-testid={`${testIDPrefix}-mock-reset`}
-        onClick={onReset}
-        type="button"
-      >
-        Reset
-      </button>,
+      <>
+        <button
+          data-testid={`${testIDPrefix}-mock-reset`}
+          onClick={onReset}
+          type="button"
+        >
+          Reset
+        </button>
+        <button
+          data-testid={`${testIDPrefix}-mock-confirm`}
+          onClick={() => void onConfirm?.()}
+          type="button"
+        >
+          Confirm
+        </button>
+      </>,
     ),
 }));
 
@@ -117,7 +133,19 @@ jest.mock('@onekeyhq/components', () => {
         type="button"
       />
     ),
-    DesktopTabItem: () => null,
+    DesktopTabItem: ({
+      label,
+      onPress,
+      testID,
+    }: {
+      label?: string;
+      onPress?: () => void;
+      testID?: string;
+    }) => (
+      <button data-testid={testID} onClick={onPress} type="button">
+        {label}
+      </button>
+    ),
     Divider: () => <hr />,
     Icon: () => null,
     IconButton: View,
@@ -564,5 +592,163 @@ describe('TradingViewChartSettings', () => {
         ) as HTMLSelectElement
       ).value,
     ).toBe('auto');
+  });
+
+  describe('sections of the consuming chart', () => {
+    const createOwnSection = () => {
+      const confirm = jest.fn<Promise<void>, []>(() => Promise.resolve());
+      const reset = jest.fn<Promise<void>, []>(() => Promise.resolve());
+      // Counts presses in its own state, like a section's draft.
+      function OwnSection({
+        ref,
+        isSelected,
+      }: ITradingViewChartSettingsExtraSectionProps) {
+        const [count, setCount] = useState(0);
+        useImperativeHandle(ref, () => ({ confirm, reset }), []);
+        return isSelected ? (
+          <button
+            data-testid="own-section"
+            onClick={() => setCount((current) => current + 1)}
+            type="button"
+          >
+            {count}
+          </button>
+        ) : null;
+      }
+      const sections: ITradingViewChartSettingsExtraSection[] = [
+        {
+          id: 'own',
+          icon: 'AlignLeftOutline',
+          label: 'Own',
+          Component: OwnSection,
+        },
+      ];
+      return { confirm, reset, sections };
+    };
+
+    it('lists a section after its own and keeps it mounted while hidden', () => {
+      const { sections } = createOwnSection();
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          extraSections={sections}
+        />,
+      );
+
+      // The dialog opens on its own first section.
+      expect(screen.queryByTestId('own-section')).toBeNull();
+      expect(
+        screen.getByTestId('trading-view-settings-checkbox-body'),
+      ).toBeTruthy();
+
+      const ownTab = screen.getByTestId('trading-view-settings-section-own');
+      expect(ownTab.textContent).toBe('Own');
+      fireEvent.click(ownTab);
+      expect(
+        screen.queryByTestId('trading-view-settings-checkbox-body'),
+      ).toBeNull();
+      fireEvent.click(screen.getByTestId('own-section'));
+      expect(screen.getByTestId('own-section').textContent).toBe('1');
+
+      fireEvent.click(
+        screen.getByTestId('trading-view-settings-section-candles'),
+      );
+      expect(screen.queryByTestId('own-section')).toBeNull();
+      expect(
+        screen.getByTestId('trading-view-settings-checkbox-body'),
+      ).toBeTruthy();
+
+      fireEvent.click(ownTab);
+      expect(screen.getByTestId('own-section').textContent).toBe('1');
+    });
+
+    it("saves a section with the dialog's confirm, even while hidden", async () => {
+      const { confirm, reset, sections } = createOwnSection();
+      const onConfirm = jest.fn<
+        Promise<void>,
+        [ITradingViewChartSettingsValue]
+      >(() => Promise.resolve());
+      const onConfirmSuccess = jest.fn();
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          extraSections={sections}
+          onConfirm={onConfirm}
+          onConfirmSuccess={onConfirmSuccess}
+        />,
+      );
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByTestId('trading-view-settings-mock-confirm'),
+        );
+      });
+
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(reset).not.toHaveBeenCalled();
+      expect(onConfirmSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    it("resets a section with the dialog's reset", async () => {
+      const { confirm, reset, sections } = createOwnSection();
+      const onConfirmSuccess = jest.fn();
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          extraSections={sections}
+          onConfirmSuccess={onConfirmSuccess}
+        />,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('trading-view-settings-mock-reset'));
+      });
+
+      expect(reset).toHaveBeenCalledTimes(1);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(onConfirmSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays open and reports a section that fails to save', async () => {
+      const { confirm, sections } = createOwnSection();
+      const error = new Error('section failed');
+      confirm.mockRejectedValueOnce(error);
+      const onConfirmError = jest.fn();
+      const onConfirmSuccess = jest.fn();
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          extraSections={sections}
+          onConfirmError={onConfirmError}
+          onConfirmSuccess={onConfirmSuccess}
+        />,
+      );
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByTestId('trading-view-settings-mock-confirm'),
+        );
+      });
+
+      expect(onConfirmError).toHaveBeenCalledWith(error);
+      expect(onConfirmSuccess).not.toHaveBeenCalled();
+    });
+
+    it('leaves the sections out of the mobile layout', () => {
+      const { sections } = createOwnSection();
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          extraSections={sections}
+          mobileLayout
+        />,
+      );
+
+      expect(
+        screen.queryByTestId('trading-view-settings-section-own'),
+      ).toBeNull();
+      expect(screen.queryByTestId('own-section')).toBeNull();
+    });
   });
 });

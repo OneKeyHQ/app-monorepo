@@ -31,7 +31,7 @@ const mockTradingViewChartControls = jest.fn<null, [unknown]>(() => null);
 const mockPushModal = jest.fn();
 const mockShowMarketChartSettingsDialog = jest.fn<
   void,
-  [{ showPreviousClose?: boolean } | undefined]
+  [{ showPreviousClose?: boolean; extraSections?: unknown } | undefined]
 >();
 const mockDialogShow = jest.fn<void, [IMockDialogConfig]>();
 const defaultIndicatorSettingsProps = {
@@ -71,6 +71,7 @@ jest.mock(
   () => ({
     showMarketChartSettingsDialog: (options?: {
       showPreviousClose?: boolean;
+      extraSections?: unknown;
     }) => mockShowMarketChartSettingsDialog(options),
   }),
 );
@@ -345,6 +346,40 @@ describe('TradingViewNative chart controls', () => {
       expect(handleFullscreenChange).not.toHaveBeenCalled();
     },
   );
+
+  it("hands the chart's own sections to desktop settings", () => {
+    const extraSections = [
+      {
+        id: 'own',
+        icon: 'AlignLeftOutline' as const,
+        label: 'Own',
+        Component: () => null,
+      },
+    ];
+    render(
+      <TradingViewNativeChartControlsContainer
+        {...defaultIndicatorSettingsProps}
+        activeIndicatorValues={new Set()}
+        chartSettingsExtraSections={extraSections}
+        enableNativeChartSettings
+        intervalConfig={{ activeInterval: '60', intervals: [] }}
+        layoutMode="desktop"
+        onIndicatorChange={jest.fn()}
+        onIntervalChange={jest.fn()}
+      />,
+    );
+
+    const controlsProps = mockTradingViewChartControls.mock.calls[0][0] as {
+      onSettingsPress: () => void;
+    };
+    controlsProps.onSettingsPress();
+
+    expect(mockShowMarketChartSettingsDialog).toHaveBeenCalledWith({
+      extraSections,
+      showNavigationButtons: false,
+      showPreviousClose: false,
+    });
+  });
 
   it('keeps settings out of opted-in mobile controls', () => {
     render(

@@ -200,8 +200,6 @@ export interface ITradingViewChartControlsProps {
   trailingControl?: ReactNode;
   /** Desktop row only: the chart layouts menu, before the chart switch. */
   layoutsControl?: ReactNode;
-  /** Desktop row only: shown with the chart tools, after settings. */
-  toolsControl?: ReactNode;
   chartMode?: ITradingViewChartMode;
   isChartSwitchDisabled?: boolean;
   onChartSwitch?: () => void;
@@ -287,7 +285,6 @@ export const TradingViewChartControls = memo(
     leadingControl,
     trailingControl,
     layoutsControl,
-    toolsControl,
     chartMode,
     isChartSwitchDisabled = false,
     onChartSwitch,
@@ -549,7 +546,7 @@ export const TradingViewChartControls = memo(
       !rightControl &&
       !(
         isDesktopLayout &&
-        (leadingControl || trailingControl || layoutsControl || toolsControl)
+        (leadingControl || trailingControl || layoutsControl)
       ) &&
       !desktopChartTools &&
       !chartSwitchControl &&
@@ -567,7 +564,6 @@ export const TradingViewChartControls = memo(
       calendarControl ||
       settingsControl,
     );
-    const hasDesktopChartTools = hasLeftChartTools || Boolean(toolsControl);
     const hasCompactChartCloseControl = Boolean(
       compactMobileLayout && rightControl && onRightControlPress,
     );
@@ -670,11 +666,11 @@ export const TradingViewChartControls = memo(
                   <XStack alignItems="center" gap="$2" flexShrink={0}>
                     {intervalSelector}
 
-                    {intervalSelector && hasDesktopChartTools ? (
+                    {intervalSelector && hasLeftChartTools ? (
                       <ToolbarSeparator />
                     ) : null}
 
-                    {hasDesktopChartTools ? (
+                    {hasLeftChartTools ? (
                       <XStack gap="$0.5" alignItems="center" flexShrink={0}>
                         {chartTypeControl}
                         {compareControl}
@@ -682,11 +678,10 @@ export const TradingViewChartControls = memo(
                         {desktopChartTools}
                         {calendarControl}
                         {settingsControl}
-                        {toolsControl}
                       </XStack>
                     ) : null}
 
-                    {(intervalSelector || hasDesktopChartTools) &&
+                    {(intervalSelector || hasLeftChartTools) &&
                     undoRedoControls ? (
                       <ToolbarSeparator />
                     ) : null}

@@ -335,7 +335,7 @@ const TradingViewNativeContent = memo(
     nativeControlsFlushHorizontalInset,
     nativeControlsLeading,
     nativeControlsTrailing,
-    nativeControlsTools,
+    nativeChartSettingsExtraSections,
     showNativeChartCloseControl,
     showNativeIndicatorQuickBar = false,
     nativeChartGrowsWithSubIndicators = false,
@@ -1701,7 +1701,7 @@ const TradingViewNativeContent = memo(
         leadingControl={nativeControlsLeading}
         trailingControl={nativeControlsTrailing}
         layoutsControl={layoutsControl}
-        toolsControl={nativeControlsTools}
+        chartSettingsExtraSections={nativeChartSettingsExtraSections}
         showChartCloseControl={showNativeChartCloseControl}
         isFullscreen={isNativeChartFullscreen}
         fullscreenHeader={nativeChartFullscreenHeader}
