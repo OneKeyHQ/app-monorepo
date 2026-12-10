@@ -23,6 +23,7 @@ import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.
 import {
   EProtocolOfExchange,
   ESwapQuoteKind,
+  ESwapQuoteSource,
   ESwapTabSwitchType,
   ESwapTradeSource,
   ESwapTxHistoryStatus,
@@ -270,6 +271,7 @@ export function fetchEarnSwapQuote({
     appEventBus.on(EAppEventBusNames.SwapQuoteEvent, listener);
     void backgroundApiProxy.serviceSwap
       .fetchQuotesEvents({
+        source: ESwapQuoteSource.EARN,
         fromToken,
         toToken,
         fromTokenAmount: amount,
@@ -710,6 +712,7 @@ export async function prepareEarnSwap({
   await assertEarnSwapAccounts(account, receiver);
   const slippage = getEarnSwapSlippage(quote);
   const buildRes = await backgroundApiProxy.serviceSwap.fetchBuildTx({
+    source: ESwapQuoteSource.EARN,
     fromToken,
     toToken,
     fromTokenAmount: amount,

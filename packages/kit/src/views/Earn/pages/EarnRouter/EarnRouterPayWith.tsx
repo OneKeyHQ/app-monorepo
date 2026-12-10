@@ -1,4 +1,10 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -7,11 +13,13 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 
 import { useEarnDesktopWalletHoldings } from '../../components/desktopHome/useEarnDesktopHomeData';
 import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 
 import {
+  filterPayTokensBySwapNetworks,
   listEarnNetworkIds,
   listPayTokens,
   listPayTokensAcrossNetworks,
@@ -36,6 +44,27 @@ const pickedPayTokens = new Map<string, Map<string, IEarnRouterPayToken[]>>();
 const pickedPayTokenListeners = new Set<() => void>();
 const NO_PICKED_PAY_TOKENS: IEarnRouterPayToken[] = [];
 const pickedPayTokenRefreshes = new WeakMap<IEarnRouterPayToken, symbol>();
+
+// Swap's networks, which decide what a bridge can bring across networks:
+// kept for the next form, read again as each one opens
+let payWithSwapNetworks: ISwapNetwork[] | undefined;
+let payWithSwapNetworksRead: Promise<ISwapNetwork[] | undefined> | undefined;
+
+function readPayWithSwapNetworks() {
+  if (!payWithSwapNetworksRead) {
+    payWithSwapNetworksRead = backgroundApiProxy.serviceSwap
+      .fetchSwapNetworks({ autoHandleError: false })
+      .then((networks) => {
+        payWithSwapNetworks = networks;
+        return networks;
+      })
+      .catch(() => payWithSwapNetworks)
+      .finally(() => {
+        payWithSwapNetworksRead = undefined;
+      });
+  }
+  return payWithSwapNetworksRead;
+}
 
 export type IPickedPayOwner = {
   token: string;
@@ -263,6 +292,17 @@ export function usePayTokens({
     isActive: enabled,
     refreshNetworkIds,
   });
+  const [swapNetworks, setSwapNetworks] = useState(() => payWithSwapNetworks);
+  useEffect(() => {
+    if (!acrossNetworks || !enabled) return undefined;
+    let active = true;
+    void readPayWithSwapNetworks().then((networks) => {
+      if (active && networks) setSwapNetworks(networks);
+    });
+    return () => {
+      active = false;
+    };
+  }, [acrossNetworks, enabled]);
   const isExternalOwner =
     wallet.isExternalOwner || isEarnOwnerGuardedAccount(accountId);
   const ownerMatchesForm =
@@ -303,12 +343,16 @@ export function usePayTokens({
     // Before Earn's lists are in, nothing is filtered out
     const payable = payableSymbols.size ? payableSymbols : undefined;
     return acrossNetworks
-      ? listPayTokensAcrossNetworks({
-          groups: wallet.networkGroups,
-          depositSymbol,
+      ? filterPayTokensBySwapNetworks({
+          tokens: listPayTokensAcrossNetworks({
+            groups: wallet.networkGroups,
+            depositSymbol,
+            depositNetworkId: networkId,
+            payableSymbols: payable,
+            depositToken,
+          }),
           depositNetworkId: networkId,
-          payableSymbols: payable,
-          depositToken,
+          swapNetworks,
         })
       : listPayTokens({
           group,
@@ -325,6 +369,7 @@ export function usePayTokens({
     networkId,
     ownerMatchesForm,
     payableSymbols,
+    swapNetworks,
     wallet.networkGroups,
   ]);
   const picked = usePickedPayTokens(

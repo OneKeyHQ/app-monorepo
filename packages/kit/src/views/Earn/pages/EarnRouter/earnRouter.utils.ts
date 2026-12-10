@@ -12,6 +12,8 @@ import type { IStakeTransactionConfirmation } from '@onekeyhq/shared/types/staki
 import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
   IFetchQuoteResult,
+  ISwapNetwork,
+  ISwapNetworkBase,
   ISwapToken,
   ISwapTokenBase,
 } from '@onekeyhq/shared/types/swap/types';
@@ -261,6 +263,70 @@ export function listPayTokensAcrossNetworks({
         rank(a) - rank(b) ||
         (new BigNumber(b.fiatValueUsd).comparedTo(a.fiatValueUsd) ?? 0),
     );
+}
+
+type IEarnSwapNetworkSupport = Pick<
+  ISwapNetworkBase,
+  'networkId' | 'supportCrossChainSwap'
+>;
+
+/**
+ * Across networks, the tokens Swap can bring to the deposit's network: the
+ * ones already on it, and the ones on a network Swap bridges from when Swap
+ * bridges into the deposit's network too. A chain Swap doesn't list (ZEC's)
+ * neither shows in Pay with nor starts it. Until Swap's networks are in, or
+ * when they fail, the list stays as the wallet's
+ */
+export function filterPayTokensBySwapNetworks<
+  T extends Pick<IEarnRouterPayToken, 'networkId'>,
+>({
+  tokens,
+  depositNetworkId,
+  swapNetworks,
+}: {
+  tokens: T[];
+  depositNetworkId: string;
+  swapNetworks?: IEarnSwapNetworkSupport[];
+}): T[] {
+  if (!swapNetworks?.length) {
+    return tokens;
+  }
+  const bridgeNetworkIds = new Set(
+    swapNetworks
+      .filter((item) => item.supportCrossChainSwap)
+      .map((item) => item.networkId),
+  );
+  const bridgesIn = bridgeNetworkIds.has(depositNetworkId);
+  const kept = tokens.filter(
+    (item) =>
+      item.networkId === depositNetworkId ||
+      (bridgesIn && bridgeNetworkIds.has(item.networkId)),
+  );
+  return kept.length === tokens.length ? tokens : kept;
+}
+
+/**
+ * The networks Pay with's picker lists across networks: the deposit's, and
+ * each one a bridge leaves from where the wallet holds a token Pay with
+ * takes. Any other has nothing to pay with
+ */
+export function listPayWithPickerNetworks({
+  swapNetworks,
+  depositNetworkId,
+  heldTokens,
+}: {
+  swapNetworks: ISwapNetwork[];
+  depositNetworkId: string;
+  heldTokens: Pick<ISwapTokenBase, 'networkId'>[];
+}): ISwapNetwork[] {
+  const heldNetworkIds = new Set(heldTokens.map((item) => item.networkId));
+  return swapNetworks.filter(
+    (item) =>
+      !item.isAllNetworks &&
+      (item.networkId === depositNetworkId ||
+        (Boolean(item.supportCrossChainSwap) &&
+          heldNetworkIds.has(item.networkId))),
+  );
 }
 
 /**

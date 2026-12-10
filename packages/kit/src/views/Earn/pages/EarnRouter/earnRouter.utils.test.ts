@@ -6,6 +6,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 import type {
   IFetchQuoteResult,
+  ISwapNetwork,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
@@ -16,6 +17,7 @@ import {
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
   earnRouterSwapReducer,
+  filterPayTokensBySwapNetworks,
   findOffer,
   findPayToken,
   getEarnBridgeStepAmount,
@@ -36,6 +38,7 @@ import {
   listEarnNetworkIds,
   listPayTokens,
   listPayTokensAcrossNetworks,
+  listPayWithPickerNetworks,
   listWithPayTokens,
   matchesPayTokenKeyword,
   mergePickedPayTokens,
@@ -2095,5 +2098,91 @@ describe('getEarnBridgeStepAmount', () => {
         depositPriceUsd: undefined,
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('Pay with across networks follows Swap networks', () => {
+  const swapNetworks: ISwapNetwork[] = [
+    {
+      networkId: 'evm--1',
+      name: 'Ethereum',
+      symbol: 'ETH',
+      supportCrossChainSwap: true,
+    },
+    {
+      networkId: 'evm--42161',
+      name: 'Arbitrum',
+      symbol: 'ETH',
+      supportCrossChainSwap: true,
+    },
+    {
+      networkId: 'aptos--1',
+      name: 'Aptos',
+      symbol: 'APT',
+      supportCrossChainSwap: true,
+    },
+    {
+      networkId: 'evm--59144',
+      name: 'Linea',
+      symbol: 'ETH',
+      supportCrossChainSwap: false,
+    },
+  ];
+  const on = (networkId: string) => ({ networkId });
+
+  it('drops tokens on a network Swap does not list', () => {
+    expect(
+      filterPayTokensBySwapNetworks({
+        tokens: [on('aptos--1'), on('zec--0'), on('evm--42161')],
+        depositNetworkId: 'aptos--1',
+        swapNetworks,
+      }),
+    ).toEqual([on('aptos--1'), on('evm--42161')]);
+  });
+
+  it('keeps only the deposit network when Swap bridges nothing into it', () => {
+    expect(
+      filterPayTokensBySwapNetworks({
+        tokens: [on('evm--59144'), on('evm--1')],
+        depositNetworkId: 'evm--59144',
+        swapNetworks,
+      }),
+    ).toEqual([on('evm--59144')]);
+  });
+
+  it('keeps the wallet list until Swap networks are known', () => {
+    const tokens = [on('zec--0'), on('aptos--1')];
+    expect(
+      filterPayTokensBySwapNetworks({
+        tokens,
+        depositNetworkId: 'aptos--1',
+        swapNetworks: undefined,
+      }),
+    ).toBe(tokens);
+    expect(
+      filterPayTokensBySwapNetworks({
+        tokens,
+        depositNetworkId: 'aptos--1',
+        swapNetworks: [],
+      }),
+    ).toBe(tokens);
+  });
+
+  it('lists the deposit network and the bridge networks the wallet pays from', () => {
+    expect(
+      listPayWithPickerNetworks({
+        swapNetworks: [
+          {
+            networkId: 'onekeyall--0',
+            name: 'All Networks',
+            symbol: '',
+            isAllNetworks: true,
+          },
+          ...swapNetworks,
+        ],
+        depositNetworkId: 'aptos--1',
+        heldTokens: [on('evm--42161'), on('evm--59144'), on('zec--0')],
+      }).map((item) => item.networkId),
+    ).toEqual(['evm--42161', 'aptos--1']);
   });
 });

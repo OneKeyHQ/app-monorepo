@@ -27,6 +27,8 @@ let mockOwnerAccountId = 'external--wc--pay-owner--0';
 let mockWalletHasError = false;
 let mockRefreshNetworkIds: string[] = [];
 let mockWalletGroups: IEarnDesktopWalletNetworkGroup[] = [];
+let mockSwapNetworks: { networkId: string; supportCrossChainSwap?: boolean }[] =
+  [];
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -38,6 +40,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceSwap: {
       fetchSwapTokenDetails: (params: unknown) =>
         mockFetchSwapTokenDetails(params),
+      fetchSwapNetworks: async () => mockSwapNetworks,
     },
   },
 }));
@@ -109,6 +112,7 @@ beforeEach(() => {
   mockWalletHasError = false;
   mockRefreshNetworkIds = [];
   mockWalletGroups = [];
+  mockSwapNetworks = [];
   mockRefreshWallet.mockClear();
 });
 
@@ -571,4 +575,73 @@ it('binds held and remembered same-symbol payments to the active offer contract'
     [otherContract]: 'swapThenDeposit',
     [cachedContract]: 'direct',
   });
+});
+
+it('starts Pay with on a token Swap can bridge, never on a chain Swap does not list', async () => {
+  mockSwapNetworks = [
+    { networkId, supportCrossChainSwap: true },
+    { networkId: 'aptos--1', supportCrossChainSwap: true },
+  ];
+  mockWalletGroups = [
+    {
+      accountId: 'hd-1--zec',
+      networkId: 'zec--0',
+      tokens: [
+        {
+          $key: 'zec',
+          address: '',
+          symbol: 'ZEC',
+          name: 'Zcash',
+          decimals: 8,
+          isNative: true,
+        },
+      ],
+      map: {
+        zec: {
+          balance: '1',
+          balanceParsed: '1',
+          fiatValue: '500',
+          price: 500,
+          currency: 'usd',
+        },
+      },
+    },
+    {
+      accountId: 'hd-1--evm',
+      networkId,
+      tokens: [
+        {
+          $key: 'usdc',
+          address: contractAddress,
+          symbol: 'USDC',
+          name: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+      ],
+      map: {
+        usdc: {
+          balance: '3',
+          balanceParsed: '3',
+          fiatValue: '3',
+          price: 1,
+          currency: 'usd',
+        },
+      },
+    },
+  ];
+  const { result } = renderHook(() =>
+    usePayTokens({
+      accountId: 'hd-1--aptos',
+      networkId: 'aptos--1',
+      depositSymbol: 'APT',
+      acrossNetworks: true,
+    }),
+  );
+  await waitFor(() =>
+    expect(result.current.defaultToken?.networkId).toBe(networkId),
+  );
+  expect(result.current.heldTokens.map((item) => item.networkId)).toEqual([
+    networkId,
+  ]);
 });
