@@ -301,18 +301,26 @@ describe('TradingViewNative shared chart scene', () => {
       ...POINTS[index % POINTS.length],
       t: point.t,
     }));
+    const width = 320;
+    const priceAxisWidth = 60;
+    const axisX = width - priceAxisWidth;
+    const viewport = { offset: 140, zoomScale: 1 };
+    const { endIndex } = getTradingViewNativeVisiblePointRange({
+      chartWidth: getTradingViewNativeChartWidth(width, priceAxisWidth),
+      pointCount: points.length,
+      ...viewport,
+    });
+    points[endIndex + 2] = { ...points[endIndex + 2], h: 210, l: 50 };
     const { pane } = createTradingViewNativeSubIndicatorRenderSnapshot({
       config: { id: 'obv', indicator: 'OBV' },
       points,
     });
-    const width = 320;
-    const priceAxisWidth = 60;
-    const axisX = width - priceAxisWidth;
     const scene = buildTradingViewNativeChartScene({
       candleIntervalSeconds: 3600,
       candleLabels: CANDLE_LABELS,
       chartType: 'candlestick',
       compactPriceLabels: true,
+      priceDecimalPlaces: 0,
       isMobileLayout: true,
       chartComponents: [
         {
@@ -335,10 +343,16 @@ describe('TradingViewNative shared chart scene', () => {
       points,
       priceAxisWidth,
       subIndicatorPanes: [pane],
-      viewport: { offset: 140, zoomScale: 1 },
+      viewport,
       watermarkOpacity: 0,
       width,
     });
+    expect(scene.autoPriceRange).toEqual({ maxPrice: 210, minPrice: 50 });
+    for (const text of ['210', '50']) {
+      expect(scene.commands).toContainEqual(
+        expect.objectContaining({ kind: 'text', font: 'legend', text }),
+      );
+    }
     let lastSeries = -1;
     const clips: number[] = [];
     const underAxis = new Set<string>();

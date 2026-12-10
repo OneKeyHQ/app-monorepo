@@ -990,7 +990,10 @@ export function buildTradingViewNativeChartScene({
     pointCount: points.length,
     zoomScale,
   });
+  // The floating axis reveals more bars without moving the viewport anchor.
+  const axisOverlayWidth = compactPriceLabels ? resolvedPriceAxisWidth : 0;
   const visiblePointRange = getTradingViewNativeVisiblePointRange({
+    rightOverlayWidth: axisOverlayWidth,
     chartWidth,
     initialRightOffset: viewport.initialRightOffset,
     offset,
@@ -1109,20 +1112,7 @@ export function buildTradingViewNativeChartScene({
   }
 
   const priceAxisX = CHART_HORIZONTAL_PADDING + chartWidth;
-  // The compact axis floats over the series. Keep candle positions and gestures
-  // anchored to the scale while painting the additional bars beneath its ticks.
-  const axisOverlayWidth = compactPriceLabels ? resolvedPriceAxisWidth : 0;
   const seriesWidth = chartWidth + axisOverlayWidth;
-  const seriesPointRange = {
-    startIndex: visiblePointRange.startIndex,
-    endIndex: Math.min(
-      points.length,
-      visiblePointRange.endIndex +
-        Math.ceil(
-          axisOverlayWidth / (TRADING_VIEW_NATIVE_CANDLE_STEP * zoomScale),
-        ),
-    ),
-  };
   const gridRight = axisOverlayWidth ? width : priceAxisX + 4;
   const overlayTicks: ITradingViewNativeChartSceneCommand[] = [];
   const axisTickCommands = axisOverlayWidth ? overlayTicks : commands;
@@ -1198,7 +1188,7 @@ export function buildTradingViewNativeChartScene({
     timeAxisHeight,
     priceRangeScale,
     priceScaleMode: isPercentScale ? 'linear' : priceScaleMode,
-    visiblePointRange: seriesPointRange,
+    visiblePointRange,
     width,
   });
   if (!layout) {
@@ -1454,7 +1444,7 @@ export function buildTradingViewNativeChartScene({
   appendIndicatorFillCommands({
     commands,
     customPaintStyles,
-    endIndex: seriesPointRange.endIndex,
+    endIndex: visiblePointRange.endIndex,
     getPointX,
     indicatorSeries,
     layout,
@@ -1468,11 +1458,11 @@ export function buildTradingViewNativeChartScene({
     layout,
     points,
     primarySeries,
-    visiblePointRange: seriesPointRange,
+    visiblePointRange,
   });
   for (
     let index = visiblePointRange.startIndex;
-    index < seriesPointRange.endIndex;
+    index < visiblePointRange.endIndex;
     index += 1
   ) {
     const point = points[index];
@@ -1499,7 +1489,7 @@ export function buildTradingViewNativeChartScene({
   appendIndicatorCommands({
     commands,
     customPaintStyles,
-    endIndex: seriesPointRange.endIndex,
+    endIndex: visiblePointRange.endIndex,
     getPointX,
     indicatorSeries,
     layout,
@@ -1508,7 +1498,7 @@ export function buildTradingViewNativeChartScene({
   if (compareScene) {
     appendTradingViewNativeCompareLineCommands({
       commands,
-      endIndex: seriesPointRange.endIndex,
+      endIndex: visiblePointRange.endIndex,
       getPointX,
       layout,
       prepared: compareScene,
@@ -1529,7 +1519,7 @@ export function buildTradingViewNativeChartScene({
     priceAxisFontSize: timeAxisAboveIndicators
       ? priceAxisFontSize
       : AXIS_FONT_SIZE,
-    endIndex: seriesPointRange.endIndex,
+    endIndex: visiblePointRange.endIndex,
     getPointX,
     layouts: subIndicatorLayouts,
     getAxisTickX,
@@ -1557,7 +1547,7 @@ export function buildTradingViewNativeChartScene({
         (!marketDetailLayout ||
           (y >= (layout.priceChartTop ?? 0) && y <= mainChartBottom)) &&
         anchorX >= CHART_HORIZONTAL_PADDING - pointRadius &&
-        anchorX <= priceAxisX + pointRadius;
+        anchorX <= priceAxisX + axisOverlayWidth + pointRadius;
       if (isPointVisible) {
         const text = formatTradingViewNativePriceTick(
           extremum.price,
@@ -1567,7 +1557,9 @@ export function buildTradingViewNativeChartScene({
         const horizontalLayout =
           getTradingViewNativePriceExtremumHorizontalLayout({
             anchorX,
-            canvasWidth: marketDetailLayout ? priceAxisX : width,
+            canvasWidth: marketDetailLayout
+              ? priceAxisX + axisOverlayWidth
+              : width,
             textWidth: measureTextWidth(text, 'legend'),
           });
         const labelY = marketDetailLayout

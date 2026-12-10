@@ -705,6 +705,8 @@ export const TradingViewNativeChart = memo(
               canvasRect.right - chartLeft,
               priceAxisWidth,
             ),
+            rightOverlayWidth:
+              (compactPriceLabels ?? marketDetailLayout) ? priceAxisWidth : 0,
             pointCount: points.length,
             state: nextRuntimeState,
           });
