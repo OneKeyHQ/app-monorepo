@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
-import { FlatList } from 'react-native';
+import { FlatList, Keyboard } from 'react-native';
 
 import {
   Empty,
   Icon,
-  Input,
   Page,
+  SearchBar,
   SizableText,
   Skeleton,
   Spinner,
@@ -53,12 +53,15 @@ function SupportHelpContent({
   const intl = useIntl();
   const navigation =
     useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
+  // What the field shows, and the text to search: on web the second skips
+  // keystrokes that only compose an IME candidate.
   const [input, setInput] = useState('');
+  const [searchText, setSearchText] = useState('');
   const [phrase, setPhrase] = useState('');
   useEffect(() => {
-    const timer = setTimeout(() => setPhrase(input.trim()), 300);
+    const timer = setTimeout(() => setPhrase(searchText.trim()), 300);
     return () => clearTimeout(timer);
-  }, [input]);
+  }, [searchText]);
   const loadHome = useCallback(async () => {
     if (!session) throw new OneKeyLocalError('Support session is unavailable');
     return session.getHome();
@@ -74,7 +77,7 @@ function SupportHelpContent({
   }, [session, phrase]);
   const search = useSupportResource(loadSearch, active && !!phrase);
   const isSearching = !!input.trim();
-  const waiting = input.trim() !== phrase;
+  const waiting = isSearching && searchText.trim() !== phrase;
   // Placeholders cover only the first answer; later retries keep the screen.
   const homeLoading = !sessionError && !home.settled;
   const showSkeleton = homeLoading && !isSearching;
@@ -83,13 +86,27 @@ function SupportHelpContent({
     ? waiting || search.loading
     : home.loading && !home.data;
   const failed = !!sessionError || (isSearching ? search.failed : home.failed);
-  let articles = NO_ARTICLES;
-  if (!waiting) {
+  const pending = isSearching && (waiting || search.loading);
+  let fresh: IIntercomArticleLink[] | undefined;
+  if (!pending) {
     // Suggestions on screen stay usable while their refresh is retried; a
     // failed search shows only its retry.
-    if (!isSearching) articles = home.data?.articles ?? NO_ARTICLES;
-    else if (!failed) articles = search.data ?? NO_ARTICLES;
+    if (!isSearching) fresh = home.data?.articles;
+    else if (!failed) fresh = search.data;
   }
+  // While a search is on its way the last list stays, dimmed, instead of
+  // blanking on every keystroke and flashing back.
+  const [lastShown, setLastShown] = useState(NO_ARTICLES);
+  useEffect(() => {
+    if (fresh) setLastShown(fresh);
+  }, [fresh]);
+  let articles = fresh ?? NO_ARTICLES;
+  if (!fresh && pending) articles = lastShown;
+  const dimmed = !fresh && pending && articles.length > 0;
+  const submitSearch = () => {
+    setPhrase(searchText.trim());
+    Keyboard.dismiss();
+  };
   const retryPrompt = (
     <Empty
       title={intl.formatMessage({
@@ -145,30 +162,44 @@ function SupportHelpContent({
       />
     );
   }
+  let listHeader: ReactElement | undefined;
+  if (loading && !showSkeleton && !articles.length) {
+    listHeader = <Spinner />;
+  } else if (!isSearching && articles.length) {
+    // Without a query the list is suggestions, not results.
+    listHeader = (
+      <SizableText
+        testID="support-help-suggested"
+        size="$headingSm"
+        color="$textSubdued"
+        px="$5"
+        pt="$2"
+        pb="$1"
+      >
+        {intl.formatMessage({ id: ETranslations.global_popular })}
+      </SizableText>
+    );
+  }
   return (
     <Page>
       <Page.Header
         title={intl.formatMessage({ id: ETranslations.settings_help_center })}
       />
       <Page.Body>
-        <YStack px="$5" py="$3">
-          <Input
+        <YStack px="$5" pt="$1" pb="$3">
+          <SearchBar
             testID="support-help-search-input"
-            leftIconName="SearchOutline"
             value={input}
             onChangeText={setInput}
-            placeholder={intl.formatMessage({
-              id: ETranslations.global_search,
-            })}
+            onSearchTextChange={setSearchText}
+            onSubmitEditing={submitSearch}
             accessibilityLabel={intl.formatMessage({
               id: ETranslations.global_search,
             })}
             autoCapitalize="none"
-            returnKeyType="search"
             autoCorrect={false}
             // Help opens from the search row on the support home.
             autoFocus
-            allowClear
           />
         </YStack>
         <FlatList
@@ -176,10 +207,10 @@ function SupportHelpContent({
           data={articles}
           keyExtractor={(article) => article.id}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           contentContainerStyle={{ paddingBottom: 20 }}
-          ListHeaderComponent={
-            loading && !showSkeleton ? <Spinner /> : undefined
-          }
+          style={{ opacity: dimmed ? 0.5 : 1 }}
+          ListHeaderComponent={listHeader}
           ListEmptyComponent={emptyState}
           ListFooterComponent={
             failed && articles.length ? retryPrompt : undefined
@@ -202,7 +233,9 @@ function SupportHelpContent({
               onPress={() => openUrlExternal(item.url)}
             >
               <YStack flex={1} gap="$1">
-                <SizableText size="$bodyLgMedium">{item.title}</SizableText>
+                <SizableText size="$bodyLgMedium" numberOfLines={2}>
+                  {item.title}
+                </SizableText>
                 {item.summary ? (
                   <SizableText
                     size="$bodyMd"

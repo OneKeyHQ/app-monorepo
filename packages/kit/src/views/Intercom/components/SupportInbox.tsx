@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useNavigationState } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 import { FlatList, View } from 'react-native';
 
@@ -95,13 +94,15 @@ function helpArticleLabel(url: string) {
 export function SupportInbox({
   session,
   active,
-  home,
+  initialTab,
   route,
   sessionError,
 }: {
   session?: IIntercomMessengerSession;
   active: boolean;
-  home: boolean;
+  // Home and the message list are tabs of one screen: switching keeps the
+  // navigation bar and footer in place instead of pushing a page.
+  initialTab: 'home' | 'messages';
   route: IIntercomSupportRoute;
   sessionError?: () => void;
 }) {
@@ -111,8 +112,15 @@ export function SupportInbox({
   const navigation =
     useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
   const unread = useIntercomUnreadCount();
-  // Unread replies can open the message list as the first support screen.
-  const isFirstScreen = useNavigationState((state) => state.index === 0);
+  const [tab, setTab] = useState(initialTab);
+  const home = tab === 'home';
+  const list = useRef<FlatList<IIntercomConversation>>(null);
+  const switchTab = (next: 'home' | 'messages') => {
+    if (next === tab) return;
+    setTab(next);
+    // Each tab opens at its top, like a tab bar's own pages.
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  };
   // Each section starts from the live session's last answer, so a support
   // screen that opens again renders at once and refreshes in place.
   const load = useCallback(async () => {
@@ -261,9 +269,7 @@ export function SupportInbox({
       ...route,
       conversationId: undefined,
     });
-  const showMessages = () => {
-    if (home) navigation.push(EIntercomRoutes.Messages, route);
-  };
+  const showMessages = () => switchTab('messages');
   const showHelp = () => navigation.push(EIntercomRoutes.Help, route);
   const linkLabel = (link: IIntercomHome['links'][number]) => {
     const id = helpArticleLabel(link.url);
@@ -418,14 +424,15 @@ export function SupportInbox({
               onPress={showHelp}
               alignItems="center"
               px="$3"
-              h="$11"
+              h="$10"
               gap="$2"
-              bg="$bgSubdued"
-              borderRadius="$3"
-              borderCurve="continuous"
+              // Drawn like the app's SearchBar, which the help page opens with.
+              bg="$bgStrong"
+              borderRadius="$full"
               {...listItemPressStyle}
+              hoverStyle={{ bg: '$bgStrongHover' }}
+              pressStyle={{ bg: '$bgStrongActive' }}
             >
-              {/* Drawn like the search field it opens. */}
               <Icon name="SearchOutline" size="$5" color="$iconSubdued" />
               <SizableText size="$bodyLg" color="$textPlaceholder" flex={1}>
                 {intl.formatMessage({ id: ETranslations.global_search })}
@@ -528,6 +535,7 @@ export function SupportInbox({
             />
           ) : null}
           <FlatList
+            ref={list}
             testID="support-conversation-list"
             data={home ? [] : conversations}
             contentContainerStyle={{ paddingBottom: 20, flexGrow: 1 }}
@@ -621,12 +629,7 @@ export function SupportInbox({
               <SupportNavigation
                 home={home}
                 unread={unread}
-                onHome={() => {
-                  if (home) return;
-                  if (isFirstScreen)
-                    navigation.replace(EIntercomRoutes.Home, route);
-                  else navigation.pop();
-                }}
+                onHome={() => switchTab('home')}
                 onMessages={showMessages}
                 homeLabel={homeContent.data?.homeLabel}
                 messagesLabel={homeContent.data?.messagesLabel}

@@ -4,7 +4,7 @@ import { SupportSessionBoundary } from '../components/SupportSessionBoundary';
 export default function SupportHome() {
   return (
     <SupportSessionBoundary>
-      {(props) => <SupportInbox {...props} home={true} />}
+      {(props) => <SupportInbox {...props} initialTab="home" />}
     </SupportSessionBoundary>
   );
 }

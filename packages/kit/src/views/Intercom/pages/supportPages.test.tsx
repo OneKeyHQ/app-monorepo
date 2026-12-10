@@ -368,6 +368,26 @@ jest.mock('@onekeyhq/components', () => {
         onChange={(event) => onChangeText(event.target.value)}
       />
     ),
+    SearchBar: ({
+      value,
+      onChangeText,
+      onSearchTextChange,
+      testID,
+    }: {
+      value: string;
+      onChangeText: (text: string) => void;
+      onSearchTextChange?: (text: string) => void;
+      testID: string;
+    }) => (
+      <input
+        data-testid={testID}
+        value={value}
+        onChange={(event) => {
+          onChangeText(event.target.value);
+          onSearchTextChange?.(event.target.value);
+        }}
+      />
+    ),
     TextArea: ({
       value,
       onChangeText,
@@ -739,10 +759,14 @@ it('opens the RN home, message list and an existing conversation', async () => {
   expect(openUrlExternal).toHaveBeenCalledWith(
     'https://help.onekey.so/en/articles/456',
   );
+  // The message list is a tab of the same screen, not a pushed page.
   fireEvent.click(screen.getByTestId('support-message-history'));
-  expect(mockNavigation.push).toHaveBeenCalledWith('IntercomMessages', {
-    userId: null,
-  });
+  await screen.findByTestId('support-messages-title');
+  expect(screen.queryByTestId('support-home-header')).toBeNull();
+  expect(mockNavigation.push).not.toHaveBeenCalledWith(
+    'IntercomMessages',
+    expect.anything(),
+  );
   fireEvent.click(screen.getByTestId('support-conversation-42'));
   expect(mockNavigation.push).toHaveBeenCalledWith('IntercomConversation', {
     userId: null,
@@ -1148,24 +1172,16 @@ it('does not acknowledge cached unread data again until a fresh foreground respo
   await waitFor(() => expect(readCount()).toBe(2));
 });
 
-it.each([
-  ['pushed above support home', 1],
-  ['opened first for unread replies', 0],
-])('returns Home from the message list %s', async (_, stackIndex) => {
+it('switches from the message list to Home in place', async () => {
+  // Unread replies open the message list as the first support screen.
   mockRoute.name = 'IntercomMessages';
-  mockStackIndex = stackIndex;
   render(<SupportScreen />);
   fireEvent.click(await screen.findByTestId('support-home'));
-  if (stackIndex === 0) {
-    // Popping the only support screen would close support instead.
-    expect(mockNavigation.replace).toHaveBeenCalledWith('IntercomHome', {
-      userId: null,
-    });
-    expect(mockNavigation.pop).not.toHaveBeenCalled();
-  } else {
-    expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
-    expect(mockNavigation.replace).not.toHaveBeenCalled();
-  }
+  await screen.findByTestId('support-home-header');
+  expect(screen.queryByTestId('support-messages-title')).toBeNull();
+  expect(mockNavigation.pop).not.toHaveBeenCalled();
+  expect(mockNavigation.replace).not.toHaveBeenCalled();
+  expect(mockNavigation.push).not.toHaveBeenCalled();
 });
 
 it('keeps loaded inbox pages when focus changes', async () => {

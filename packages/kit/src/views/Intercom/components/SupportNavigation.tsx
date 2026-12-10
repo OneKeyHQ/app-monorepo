@@ -56,6 +56,7 @@ export function SupportNavigation({
   return (
     <XStack
       testID="support-navigation"
+      role="tablist"
       bg="$bgApp"
       borderTopWidth={1}
       borderTopColor="$borderSubdued"
@@ -66,8 +67,8 @@ export function SupportNavigation({
         <YStack
           key={item.id}
           testID={item.id}
-          role="button"
-          aria-current={item.selected ? 'page' : undefined}
+          role="tab"
+          aria-selected={item.selected}
           accessibilityState={{ selected: item.selected }}
           accessibilityLabel={`${item.label}${item.badge ? ` (${item.badge})` : ''}`}
           flex={1}
