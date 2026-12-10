@@ -3355,6 +3355,72 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
     );
     expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
   });
+
+  it.each(['evm--1', 'onekeyall--0', 'evm--56'])(
+    'populates TWAP default WETH/USDC pair after refreshing a stale cache lacking supportTwap (home=%s)',
+    async (homeNetworkId) => {
+      await writeContextAtomColdStartCacheValues({
+        entries: Object.values(CONTEXT_ATOM_COLD_START_CACHE_KEYS).map(
+          (coldStartCacheKey) => ({
+            coldStartScopeKey: 'store:swap',
+            coldStartCacheKey,
+            value: undefined,
+          }),
+        ),
+        flushImmediately: true,
+      });
+      const request = deferred<ISwapNetwork[]>();
+      mockGetNetworkCache.mockResolvedValue({
+        data: [freshNetwork, cachedBsc],
+      });
+      mockFetchNetworks.mockReturnValue(request.promise);
+      const nextHomeInfo = {
+        ...homeInfo,
+        selectedAccount: {
+          ...homeSelectedAccount,
+          networkId: homeNetworkId,
+        },
+      };
+      selectedAccount = { ...nextHomeInfo.selectedAccount };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(nextHomeInfo);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(nextHomeInfo);
+      mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.TWAP);
+
+      renderMarket(
+        { swapTabSwitchType: ESwapTabSwitchType.TWAP },
+        'store:swap',
+      );
+      await waitFor(() => expect(mockFetchNetworks).toHaveBeenCalledTimes(1));
+
+      await act(async () =>
+        request.resolve([
+          { ...freshNetwork, supportLimit: true, supportTwap: true },
+          { ...cachedBsc, supportTwap: false },
+        ]),
+      );
+
+      await waitFor(() =>
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(
+          expect.objectContaining({
+            networkId: 'evm--1',
+            symbol: 'WETH',
+            isNative: false,
+          }),
+        ),
+      );
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(
+        expect.objectContaining({
+          networkId: 'evm--1',
+          symbol: 'USDC',
+        }),
+      );
+      expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
+    },
+  );
 });
 
 describe('Trade Again history initialization', () => {

@@ -38,6 +38,9 @@ export function getSwapAnalyticsCategoryFromSwapType(
     }
     return ESwapAnalyticsCategory.LIMIT;
   }
+  if (swapType === ESwapTabSwitchType.TWAP) {
+    return ESwapAnalyticsCategory.TWAP;
+  }
   if (swapType === ESwapTabSwitchType.STOCK) {
     return ESwapAnalyticsCategory.STOCK;
   }
@@ -63,6 +66,9 @@ export function getSwapTradeSource({
   if (protocol === EProtocolOfExchange.LIMIT) {
     return ESwapTradeSource.LIMIT;
   }
+  if (protocol === EProtocolOfExchange.TWAP) {
+    return ESwapTradeSource.TWAP;
+  }
   return ESwapTradeSource.SWAP_BRIDGE;
 }
 
@@ -77,6 +83,9 @@ export function getSwapAnalyticsCategory({
 }) {
   if (protocol === EProtocolOfExchange.LIMIT) {
     return ESwapAnalyticsCategory.LIMIT;
+  }
+  if (protocol === EProtocolOfExchange.TWAP) {
+    return ESwapAnalyticsCategory.TWAP;
   }
   if (protocol === EProtocolOfExchange.STOCK) {
     return ESwapAnalyticsCategory.STOCK;

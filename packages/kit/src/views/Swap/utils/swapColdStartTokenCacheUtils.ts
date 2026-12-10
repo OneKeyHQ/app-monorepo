@@ -11,6 +11,10 @@ import {
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { getSwapNetworkDefaultTokenPair } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import {
+  isSwapProModeActive,
+  isSwapTwapSupportedNetwork,
+} from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import {
   isXmrSwapNetwork,
   isXmrUnavailableOnWeb,
 } from '@onekeyhq/shared/src/utils/swapXmrUtils';
@@ -550,6 +554,7 @@ export function getSwapDefaultToTokenForSwapType({
 }) {
   if (
     preferredSwapType === ESwapTabSwitchType.LIMIT ||
+    preferredSwapType === ESwapTabSwitchType.TWAP ||
     preferredSwapType === ESwapTabSwitchType.STOCK
   ) {
     return toToken;
@@ -649,6 +654,81 @@ export function resolveSwapDefaultTokensState({
     return { status: 'loading' };
   }
 
+  if (preferredSwapType === ESwapTabSwitchType.TWAP) {
+    const twapSupportedNetworks = swapNetworks.filter((network) =>
+      isSwapTwapSupportedNetwork(network),
+    );
+    if (
+      !twapSupportedNetworks.length &&
+      defaultConfigStatus === 'pending' &&
+      (!swapNetworks.length ||
+        swapNetworks.every(
+          (network) => typeof network.supportTwap !== 'boolean',
+        ))
+    ) {
+      return { status: 'loading' };
+    }
+    const hasLimitPair = (targetNetworkId?: string) => {
+      const pair = targetNetworkId
+        ? swapDefaultSetTokens[targetNetworkId]
+        : undefined;
+      return Boolean(pair?.limitFromToken && pair?.limitToToken);
+    };
+    let twapTargetNetworkId: string | undefined;
+    if (
+      !isSwapColdStartAllNetworkContextNetworkId(networkId) &&
+      hasLimitPair(networkId) &&
+      (!swapNetworks.length ||
+        twapSupportedNetworks.some((net) => net.networkId === networkId))
+    ) {
+      twapTargetNetworkId = networkId;
+    } else if (twapSupportedNetworks.length > 0) {
+      twapTargetNetworkId =
+        twapSupportedNetworks.find((net) => hasLimitPair(net.networkId))
+          ?.networkId ?? twapSupportedNetworks[0]?.networkId;
+    } else if (!swapNetworks.length) {
+      const candidateNetworkId = isSwapColdStartAllNetworkContextNetworkId(
+        networkId,
+      )
+        ? swapDefaultSetTokens[networkId]?.fromToken?.networkId
+        : networkId;
+      if (hasLimitPair(candidateNetworkId)) {
+        twapTargetNetworkId = candidateNetworkId;
+      }
+    }
+    if (!twapTargetNetworkId) {
+      return { status: 'empty' };
+    }
+    const twapPresetPair = swapDefaultSetTokens[twapTargetNetworkId];
+    const twapNetwork = swapNetworks.find(
+      (net) => net.networkId === twapTargetNetworkId,
+    );
+    const twapBackendPair =
+      defaultConfigStatus === 'failed'
+        ? undefined
+        : getSwapNetworkDefaultTokenPair(twapNetwork, swapNetworks);
+    const twapFromToken =
+      twapPresetPair?.limitFromToken ??
+      (twapBackendPair?.fromToken && !twapBackendPair.fromToken.isNative
+        ? twapBackendPair.fromToken
+        : undefined);
+    const twapToToken =
+      twapPresetPair?.limitToToken ??
+      twapBackendPair?.toToken ??
+      twapPresetPair?.toToken;
+    if (!twapFromToken && !twapToToken) {
+      return { status: 'empty' };
+    }
+    return {
+      status: 'ready',
+      tokens: {
+        fromToken: twapFromToken,
+        toToken: twapToToken,
+        swapType: ESwapTabSwitchType.TWAP,
+      },
+    };
+  }
+
   const defaultTokens = swapDefaultSetTokens[networkId];
   const useLimitDefaults = preferredSwapType === ESwapTabSwitchType.LIMIT;
   const configNetworkId = getSwapDefaultTokenConfigNetworkId({
@@ -700,7 +780,7 @@ export function resolveSwapDefaultTokensState({
       fromToken,
       toToken,
       swapType: useLimitDefaults
-        ? ESwapTabSwitchType.LIMIT
+        ? (preferredSwapType ?? ESwapTabSwitchType.LIMIT)
         : getDefaultSelectedTokensSwapType({ fromToken, toToken }),
     },
   };
@@ -858,15 +938,18 @@ export function getSelectedTokensColdStartChannelSupport({
   fromToken,
   toToken,
   swapNetworks,
+  networkConfigStatus,
 }: {
   swapType: ESwapTabSwitchType;
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
   swapNetworks: ISwapNetwork[];
+  networkConfigStatus?: ISwapDefaultConfigStatus;
 }) {
   if (
     swapType !== ESwapTabSwitchType.LIMIT &&
-    swapType !== ESwapTabSwitchType.STOCK
+    swapType !== ESwapTabSwitchType.STOCK &&
+    swapType !== ESwapTabSwitchType.TWAP
   ) {
     return true;
   }
@@ -889,6 +972,15 @@ export function getSelectedTokensColdStartChannelSupport({
 
   if (swapType === ESwapTabSwitchType.LIMIT) {
     return Boolean(selectedTokenNetwork?.supportLimit);
+  }
+  if (swapType === ESwapTabSwitchType.TWAP) {
+    if (
+      typeof selectedTokenNetwork.supportTwap !== 'boolean' &&
+      networkConfigStatus === 'pending'
+    ) {
+      return undefined;
+    }
+    return isSwapTwapSupportedNetwork(selectedTokenNetwork);
   }
   return Boolean(selectedTokenNetwork?.supportStock);
 }
@@ -916,6 +1008,9 @@ export function getSwapTokenSupportTypes({
   }
   if (supportNet.supportLimit) {
     supportTypes.push(ESwapTabSwitchType.LIMIT);
+  }
+  if (isSwapTwapSupportedNetwork(supportNet)) {
+    supportTypes.push(ESwapTabSwitchType.TWAP);
   }
   if (supportNet.supportStock) {
     supportTypes.push(ESwapTabSwitchType.STOCK);
@@ -986,7 +1081,7 @@ export function shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
   isNative: boolean;
   swapType: ESwapTabSwitchType;
 }) {
-  return isNative && swapType === ESwapTabSwitchType.LIMIT;
+  return isSwapProModeActive(swapType, isNative);
 }
 
 function buildSwapInitTokenConsumptionKey(token?: ISwapToken) {

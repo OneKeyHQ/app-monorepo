@@ -555,7 +555,8 @@ const SwapTokenSelectPage = ({
       if (
         fromToken?.networkId &&
         (swapTypeSwitch === ESwapTabSwitchType.SWAP ||
-          swapTypeSwitch === ESwapTabSwitchType.LIMIT)
+          swapTypeSwitch === ESwapTabSwitchType.LIMIT ||
+          swapTypeSwitch === ESwapTabSwitchType.TWAP)
       ) {
         if (
           swapTypeSwitch === ESwapTabSwitchType.SWAP &&
@@ -975,7 +976,10 @@ const SwapTokenSelectPage = ({
     let disabledNetworkTipId = ETranslations.swap_toast_bridge_tip;
     if (swapTypeSwitch === ESwapTabSwitchType.SWAP) {
       disabledNetworkTipId = ETranslations.trade_swap_network_only_cross;
-    } else if (swapTypeSwitch === ESwapTabSwitchType.LIMIT) {
+    } else if (
+      swapTypeSwitch === ESwapTabSwitchType.LIMIT ||
+      swapTypeSwitch === ESwapTabSwitchType.TWAP
+    ) {
       disabledNetworkTipId = ETranslations.trade_limit_network_only_swap;
     }
     Toast.message({

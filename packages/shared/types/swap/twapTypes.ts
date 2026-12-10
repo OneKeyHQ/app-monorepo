@@ -1,0 +1,179 @@
+import type { ESwapTxHistoryStatus, IQuoteTip, ISwapToken } from './types';
+
+// Provider id the swap server uses for CoW Swap TWAP orders.
+export const SWAP_TWAP_PROVIDER = 'TwapCow';
+export const COW_VAULT_RELAYER_ADDRESS =
+  '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110';
+
+// The server rejects schedules outside these bounds (ExchangeQuoteDTO).
+export const SWAP_TWAP_MIN_PARTS = 2;
+export const SWAP_TWAP_MAX_PARTS = 100;
+export const SWAP_TWAP_MIN_INTERVAL_SECONDS = 60;
+export const SWAP_TWAP_MAX_INTERVAL_SECONDS = 365 * 24 * 60 * 60;
+
+export enum ESwapTwapOrderStatus {
+  OPEN = 'open',
+  FILLED = 'filled',
+  PARTIALLY_FILLED = 'partially_filled',
+  EXPIRED = 'expired',
+  CANCELLED = 'cancelled',
+}
+
+export enum ESwapTwapPartStatus {
+  PENDING = 'pending',
+  OPEN = 'open',
+  FILLED = 'filled',
+  SKIPPED = 'skipped',
+  CANCELLED = 'cancelled',
+}
+
+export enum ESwapTwapPartSkipReason {
+  NOT_POSTED = 'not_posted',
+  NOT_FILLED_IN_WINDOW = 'not_filled_in_window',
+}
+
+// `quoteResultCtx.cowTwap` returned by `/swap/v1/quote` (amounts in atoms).
+export interface ISwapCowTwapQuoteCtx {
+  numberOfParts: number;
+  timeBetweenParts: number;
+  partSellAmount: string;
+  minPartLimit: string;
+  totalSellAmount: string;
+  appDataHash: string;
+  fullAppData: string;
+}
+
+export interface ISwapTwapQuoteParams {
+  fromToken: ISwapToken;
+  toToken: ISwapToken;
+  fromTokenAmount: string;
+  userAddress: string;
+  receivingAddress?: string;
+  accountId?: string;
+  numberOfParts: number;
+  timeBetweenParts: number;
+  priceProtectionPercent: number;
+}
+
+export interface ISwapTwapAllowanceResult {
+  allowanceTarget: string;
+  amount: string;
+  shouldResetApprove?: boolean;
+}
+
+export interface ISwapTwapApprovedInfo {
+  isApproved: boolean;
+  allowanceTarget?: string;
+  amount?: string;
+}
+
+export interface ISwapTwapQuoteResult {
+  quoteId?: string;
+  provider: string;
+  providerName?: string;
+  providerLogo?: string;
+  fromTokenInfo: ISwapToken;
+  toTokenInfo: ISwapToken;
+  fromAmount?: string;
+  toAmount?: string;
+  instantRate?: string;
+  errorMessage?: string;
+  shouldWrappedToken?: ISwapToken;
+  allowanceResult?: ISwapTwapAllowanceResult;
+  approvedInfo?: ISwapTwapApprovedInfo;
+  quoteShowTip?: IQuoteTip;
+  quoteResultCtx?: {
+    cowTwap?: ISwapCowTwapQuoteCtx;
+    cowSwapQuoteToAmount?: string;
+    cowSwapQuoteFromAmount?: string;
+    cowSwapFeeAmount?: string;
+    [key: string]: unknown;
+  };
+  // Raw quote item; build-tx expects it unchanged.
+  raw: Record<string, unknown>;
+}
+
+export interface ISwapTwapEvmTx {
+  to: string;
+  data: string;
+  value: string;
+}
+
+export interface ISwapTwapBuildTxResult {
+  tx: ISwapTwapEvmTx;
+  twapSalt: string;
+  twapStaticInput: string;
+}
+
+export interface ISwapTwapOrderTokenInfo {
+  networkId: string;
+  contractAddress?: string;
+  symbol?: string;
+  decimals?: number;
+  name?: string;
+  logoURI?: string;
+}
+
+// `/swap/v1/twap-order-state` part item (amounts in atoms, times in seconds).
+export interface ISwapTwapOrderPart {
+  index: number;
+  validFrom: number;
+  validTo: number;
+  orderUid: string;
+  status: ESwapTwapPartStatus;
+  reason?: ESwapTwapPartSkipReason;
+  sellAmount: string;
+  buyAmount: string;
+  executedSellAmount: string;
+  executedBuyAmount: string;
+}
+
+export interface ISwapTwapOrderState {
+  singleOrderHash: string;
+  active: boolean | null;
+  status: ESwapTwapOrderStatus;
+  numberOfParts: number;
+  timeBetweenParts: number;
+  filledParts: number;
+  totalSellAmount: string;
+  executedSellAmount: string;
+  executedBuyAmount: string;
+  partSellAmount: string;
+  minPartLimit: string;
+  t0: number;
+  endTime: number;
+  sellToken: string;
+  buyToken: string;
+  receiver: string;
+  fromTokenInfo?: ISwapTwapOrderTokenInfo;
+  toTokenInfo?: ISwapTwapOrderTokenInfo;
+  parts: ISwapTwapOrderPart[];
+}
+
+// Locally persisted TWAP order. The server has no order list endpoint, so the
+// salt and static input returned by build-tx are the only way to query or
+// remove the order later.
+export interface ISwapTwapLocalOrder {
+  id: string;
+  networkId: string;
+  userAddress: string;
+  accountId?: string;
+  twapSalt: string;
+  twapStaticInput: string;
+  createTxId: string;
+  createdAt: number;
+  fromToken: ISwapToken;
+  toToken: ISwapToken;
+  fromTokenAmount: string;
+  numberOfParts: number;
+  timeBetweenParts: number;
+  priceProtectionPercent: number;
+  allowanceTarget?: string;
+  providerLogo?: string;
+  createTxStatus?: ESwapTxHistoryStatus;
+  createTxConfirmedAt?: number;
+  everActiveOnChain?: boolean;
+  cancelTxId?: string;
+  lastState?: ISwapTwapOrderState;
+  lastStateUpdatedAt?: number;
+}

@@ -2692,6 +2692,9 @@ export function useSwapLimitPriceCheck(
   ]);
 
   useEffect(() => {
+    if (swapTypeSwitchValue === ESwapTabSwitchType.TWAP) {
+      return;
+    }
     if (
       swapTypeSwitchValue !== ESwapTabSwitchType.LIMIT ||
       checkWrappedTokenPair({

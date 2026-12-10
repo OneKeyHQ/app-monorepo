@@ -1,0 +1,124 @@
+import 'fake-indexeddb/auto';
+
+import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
+
+import { createTableStore } from '../tableStore/createTableStore';
+
+import { SimpleDbEntitySwapTwapOrders } from './SimpleDbEntitySwapTwapOrders';
+
+import type { ISwapTwapOrderRow } from './SimpleDbEntitySwapTwapOrders';
+import type { IKnownTableStoreName } from '../tableStore/types';
+
+let seq = 0;
+
+function createIsolatedEntity() {
+  seq += 1;
+  const store = createTableStore<ISwapTwapOrderRow>({
+    tableName: `swap_twap_orders_test_${seq}` as IKnownTableStoreName,
+    primaryKey: 'id',
+    columns: {
+      id: 'TEXT',
+      networkId: 'TEXT',
+      userAddressLower: 'TEXT',
+      createdAt: 'INTEGER',
+      updatedAt: 'INTEGER',
+      payloadJson: 'TEXT',
+    },
+    indexes: ['userAddressLower', 'networkId', 'createdAt'],
+    defaultOrderBy: { column: 'createdAt', direction: 'desc' },
+  });
+  return new SimpleDbEntitySwapTwapOrders(store);
+}
+
+function buildOrder(
+  id: string,
+  overrides: Partial<ISwapTwapLocalOrder> = {},
+): ISwapTwapLocalOrder {
+  return {
+    id,
+    networkId: 'evm--1',
+    userAddress: '0xAbCdEf0000000000000000000000000000000001',
+    twapSalt: `0x00_${id}`,
+    twapStaticInput: '0x1234',
+    createTxId: `0x11_${id}`,
+    createdAt: 1_700_000_000_000,
+    fromToken: {
+      networkId: 'evm--1',
+      contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+      symbol: 'USDC',
+      decimals: 6,
+    },
+    toToken: {
+      networkId: 'evm--1',
+      contractAddress: '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599',
+      symbol: 'WBTC',
+      decimals: 8,
+    },
+    fromTokenAmount: '120000',
+    numberOfParts: 6,
+    timeBetweenParts: 3600,
+    priceProtectionPercent: 5,
+    ...overrides,
+  };
+}
+
+describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
+  it('stores, filters by case-insensitive owner and network, and patches orders', async () => {
+    const entity = createIsolatedEntity();
+    const orderEth = buildOrder('order-eth', { createdAt: 100 });
+    const orderBase = buildOrder('order-base', {
+      networkId: 'evm--8453',
+      createdAt: 200,
+    });
+    const otherUserOrder = buildOrder('order-other', {
+      userAddress: '0x9999999999999999999999999999999999999999',
+      createdAt: 300,
+    });
+
+    await entity.upsertOrder(orderEth);
+    await entity.upsertOrder(orderBase);
+    await entity.upsertOrder(otherUserOrder);
+
+    const allForOwner = await entity.getOrders({
+      userAddress: '0xabcdef0000000000000000000000000000000001',
+    });
+    expect(allForOwner.map((item) => item.id)).toEqual([
+      'order-base',
+      'order-eth',
+    ]);
+
+    const onlyEth = await entity.getOrders({
+      userAddress: orderEth.userAddress,
+      networkId: 'evm--1',
+    });
+    expect(onlyEth.map((item) => item.id)).toEqual(['order-eth']);
+
+    const patched = await entity.patchOrder('order-eth', {
+      cancelTxId: '0x22_cancel',
+      lastState: {
+        singleOrderHash: '0x33_hash',
+        active: false,
+        status: ESwapTwapOrderStatus.CANCELLED,
+        numberOfParts: 6,
+        timeBetweenParts: 3600,
+        filledParts: 1,
+        totalSellAmount: '120000000000',
+        executedSellAmount: '20000000000',
+        executedBuyAmount: '18000000',
+        partSellAmount: '20000000000',
+        minPartLimit: '17000000',
+        t0: 1_700_000_000,
+        endTime: 1_700_021_600,
+        sellToken: orderEth.fromToken.contractAddress,
+        buyToken: orderEth.toToken.contractAddress,
+        receiver: orderEth.userAddress,
+        parts: [],
+      },
+    });
+    expect(patched?.cancelTxId).toBe('0x22_cancel');
+    expect((await entity.getOrder('order-eth'))?.lastState?.status).toBe(
+      ESwapTwapOrderStatus.CANCELLED,
+    );
+  });
+});

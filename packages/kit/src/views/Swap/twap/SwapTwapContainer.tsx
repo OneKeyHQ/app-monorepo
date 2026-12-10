@@ -1,0 +1,548 @@
+import type { ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import BigNumber from 'bignumber.js';
+import { useIntl } from 'react-intl';
+
+import type { IPageNavigationProp } from '@onekeyhq/components';
+import {
+  Dialog,
+  EPageType,
+  KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
+  Keyboard,
+  ScrollView,
+  SizableText,
+  XStack,
+  YStack,
+  useMedia,
+  useScrollContentTabBarOffset,
+} from '@onekeyhq/components';
+import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import {
+  useSwapActions,
+  useSwapFromTokenAmountAtom,
+  useSwapProEnableCurrentSymbolAtom,
+  useSwapToTokenAmountAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
+import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EModalRoutes } from '@onekeyhq/shared/src/routes';
+import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
+import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
+import { getSwapTwapTradeAgainPrefill } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
+import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
+import type {
+  ISwapNetwork,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
+
+import { SwapThirdPartyNotice } from '../components/SwapThirdPartyNotice';
+import { useSwapAddressInfo } from '../hooks/useSwapAccount';
+import SwapHeaderRightActionContainer from '../pages/components/SwapHeaderRightActionContainer';
+import { useSwapHistoryScrollToTop } from '../pages/components/SwapHistoryTradeAgainContext';
+import SwapProTabListContainer from '../pages/components/SwapProTabListContainer';
+import SwapQuoteInput from '../pages/components/SwapQuoteInput';
+import SwapTipsContainer from '../pages/components/SwapTipsContainer';
+import {
+  SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
+  SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+} from '../utils/swapDesktopCardShadow';
+
+import {
+  TwapPriceProtectionCard,
+  TwapProviderAndActionSection,
+  TwapScheduleControls,
+} from './components/TwapFormControls';
+import {
+  TwapDesktopOrderPanel,
+  TwapOrderList,
+} from './components/TwapOrderListPanel';
+import { TwapSchedulePreviewCard } from './components/TwapSchedulePreview';
+import { showTwapReviewDialog } from './dialogs/TwapReviewDialog';
+import { useSwapTwapOrders } from './hooks/useSwapTwapOrders';
+import { useSwapTwapQuote } from './hooks/useSwapTwapQuote';
+
+import type { ScrollViewInstance } from 'react-native';
+import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
+
+interface ISwapTwapContainerProps {
+  pageType?: EPageType;
+  storeName: EJotaiContextStoreNames;
+  onSelectToken: (type: ESwapDirectionType) => void;
+  onTokenPress: (token: ISwapToken) => void;
+  fetchLoading: boolean;
+  onSelectPercentageStage: (stage: number) => void;
+  onBalanceMaxPress: () => void;
+  onToAnotherAddressModal: () => void;
+  supportNetworksList: ISwapNetwork[];
+  supportNetworksReady: boolean;
+  routeSwapType?: import('@onekeyhq/shared/types/swap/types').ESwapTabSwitchType;
+  headerContent?: ReactNode;
+  hasExternalHeader?: boolean;
+  hideSwapTips?: boolean;
+  autoFocusFromInput?: boolean;
+  showThirdPartyNotice?: boolean;
+}
+
+const SwapTwapContainer = memo(function SwapTwapContainer({
+  pageType,
+  storeName,
+  onSelectToken,
+  onTokenPress,
+  fetchLoading,
+  onSelectPercentageStage,
+  onBalanceMaxPress,
+  onToAnotherAddressModal,
+  supportNetworksList,
+  supportNetworksReady,
+  routeSwapType,
+  headerContent,
+  hasExternalHeader,
+  hideSwapTips,
+  autoFocusFromInput,
+  showThirdPartyNotice,
+}: ISwapTwapContainerProps) {
+  const intl = useIntl();
+  const { gtLg } = useMedia();
+  const navigation =
+    useAppNavigation<IPageNavigationProp<IModalSwapParamList>>();
+  const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
+  const desktopScrollViewRef = useRef<ScrollViewInstance>(null);
+  const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
+  const tabBarOffset = useScrollContentTabBarOffset();
+
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [forceOrdersPanel, setForceOrdersPanel] = useState(false);
+
+  const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
+  const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
+  const [, setFromTokenAmount] = useSwapFromTokenAmountAtom();
+  const [, setToTokenAmount] = useSwapToTokenAmountAtom();
+  const [swapCurrentSymbolEnable] = useSwapProEnableCurrentSymbolAtom();
+  const { selectFromToken, selectToToken, setSwapUserInputAmount } =
+    useSwapActions().current;
+
+  const {
+    fromToken,
+    toToken,
+    fromAmount,
+    intervalSeconds,
+    setIntervalSeconds,
+    numberOfParts,
+    setNumberOfParts,
+    totalDurationSeconds,
+    protectionTier,
+    priceProtectionPercent,
+    handlePriceProtectionChange,
+    priceProtectionConfirmed,
+    setPriceProtectionConfirmed,
+    rateInverted,
+    setRateInverted,
+    quote,
+    quoteLoading,
+    quoteError,
+    formError,
+  } = useSwapTwapQuote({ paused: reviewOpen });
+
+  const mobileFilterTokens = useMemo(() => {
+    if (!platformEnv.isNative || !swapCurrentSymbolEnable) {
+      return undefined;
+    }
+    return [fromToken, toToken].filter(
+      (token): token is ISwapToken => token !== undefined,
+    );
+  }, [fromToken, swapCurrentSymbolEnable, toToken]);
+
+  const {
+    orders,
+    openOrders,
+    historyOrders,
+    warningsByOrderId,
+    refreshOrders,
+  } = useSwapTwapOrders({
+    enabled: true,
+    filterTokens: mobileFilterTokens,
+  });
+
+  const hasPositiveAmount = useMemo(() => {
+    const bn = new BigNumber(fromAmount);
+    return bn.isFinite() && bn.gt(0);
+  }, [fromAmount]);
+
+  const prevFromAmountRef = useRef(fromAmount);
+  useEffect(() => {
+    if (fromAmount !== prevFromAmountRef.current) {
+      prevFromAmountRef.current = fromAmount;
+      if (hasPositiveAmount && forceOrdersPanel) {
+        setForceOrdersPanel(false);
+      }
+    }
+  }, [forceOrdersPanel, fromAmount, hasPositiveAmount]);
+
+  const handleApplyTradeAgain = useCallback(
+    (order: ISwapTwapLocalOrder) => {
+      const prefill = getSwapTwapTradeAgainPrefill(order);
+      void selectFromToken(prefill.fromToken);
+      void selectToToken(prefill.toToken);
+      setNumberOfParts(prefill.numberOfParts);
+      setIntervalSeconds(prefill.timeBetweenParts);
+      handlePriceProtectionChange(prefill.priceProtectionPercent);
+      setSwapUserInputAmount(ESwapDirectionType.FROM, {
+        value: prefill.fromTokenAmount,
+        isInput: true,
+      });
+    },
+    [
+      handlePriceProtectionChange,
+      selectFromToken,
+      selectToToken,
+      setIntervalSeconds,
+      setNumberOfParts,
+      setSwapUserInputAmount,
+    ],
+  );
+
+  const handleOpenOrderDetail = useCallback(
+    (order: ISwapTwapLocalOrder) => {
+      dismissKeyboard();
+      navigation.pushModal(EModalRoutes.SwapModal, {
+        screen: EModalSwapRoutes.TwapOrderDetail,
+        params: {
+          orderId: order.id,
+          orderItem: order,
+          storeName,
+          onTradeAgain: handleApplyTradeAgain,
+        },
+      });
+    },
+    [handleApplyTradeAgain, navigation, storeName],
+  );
+
+  const handleReviewPress = useCallback(() => {
+    const accountId = fromAddressInfo.accountInfo?.account?.id;
+    const userAddress = fromAddressInfo.address;
+    if (!accountId || !userAddress || !fromToken || !toToken || !quote) {
+      return;
+    }
+    const receivingAddress = toAddressInfo.address || userAddress;
+    dismissKeyboard();
+    setReviewOpen(true);
+    showTwapReviewDialog({
+      title: intl.formatMessage({
+        id: ETranslations.swap_twap_review_order__action,
+      }),
+      snapshot: {
+        storeName,
+        accountId,
+        userAddress,
+        receivingAddress,
+        fromToken,
+        toToken,
+        fromAmount,
+        numberOfParts,
+        intervalSeconds,
+        priceProtectionPercent,
+        quote,
+      },
+      onClose: () => {
+        setReviewOpen(false);
+      },
+      onOrderCreated: () => {
+        setReviewOpen(false);
+        setFromTokenAmount({ value: '', isInput: false });
+        setToTokenAmount({ value: '', isInput: false });
+        appEventBus.emit(
+          EAppEventBusNames.SwapLimitOrderBuildSuccess,
+          undefined,
+        );
+        void refreshOrders();
+      },
+    });
+  }, [
+    fromAddressInfo.accountInfo?.account?.id,
+    fromAddressInfo.address,
+    fromAmount,
+    fromToken,
+    intervalSeconds,
+    intl,
+    numberOfParts,
+    priceProtectionPercent,
+    quote,
+    refreshOrders,
+    setFromTokenAmount,
+    setToTokenAmount,
+    storeName,
+    toAddressInfo.address,
+    toToken,
+  ]);
+
+  const showDesktopLayout =
+    gtLg && pageType !== EPageType.modal && !platformEnv.isNative;
+
+  const handleHistoryPress = useCallback(() => {
+    if (showDesktopLayout) {
+      setForceOrdersPanel((prev) => !prev);
+      return;
+    }
+    const dialog = Dialog.show({
+      title: intl.formatMessage({ id: ETranslations.swap_twap_orders__title }),
+      disableDrag: true,
+      showFooter: false,
+      showConfirmButton: false,
+      showCancelButton: false,
+      renderContent: (
+        <TwapDesktopOrderPanel
+          openOrders={openOrders}
+          historyOrders={historyOrders}
+          warningsByOrderId={warningsByOrderId}
+          onOrderPress={(order) => {
+            void dialog.close();
+            handleOpenOrderDetail(order);
+          }}
+        />
+      ),
+    });
+  }, [
+    handleOpenOrderDetail,
+    historyOrders,
+    intl,
+    openOrders,
+    showDesktopLayout,
+    warningsByOrderId,
+  ]);
+
+  useSwapHistoryScrollToTop(
+    showDesktopLayout ? desktopScrollViewRef : scrollViewRef,
+  );
+
+  const thirdPartyNotice = showThirdPartyNotice ? (
+    <SwapThirdPartyNotice />
+  ) : null;
+
+  const renderFormControls = (isMobileSurface: boolean) => (
+    <YStack gap="$3">
+      <SwapQuoteInput
+        autoFocusFromInput={autoFocusFromInput}
+        onSelectToken={onSelectToken}
+        selectLoading={fetchLoading}
+        onSelectPercentageStage={onSelectPercentageStage}
+        onBalanceMaxPress={onBalanceMaxPress}
+      />
+      <TwapScheduleControls
+        intervalSeconds={intervalSeconds}
+        onIntervalChange={setIntervalSeconds}
+        numberOfParts={numberOfParts}
+        onPartsChange={setNumberOfParts}
+      />
+      <TwapPriceProtectionCard
+        fromToken={fromToken}
+        toToken={toToken}
+        fromAmount={fromAmount}
+        quote={quote}
+        priceProtectionPercent={priceProtectionPercent}
+        protectionTier={protectionTier}
+        onPriceProtectionChange={handlePriceProtectionChange}
+        priceProtectionConfirmed={priceProtectionConfirmed}
+        onPriceProtectionConfirmedChange={setPriceProtectionConfirmed}
+        rateInverted={rateInverted}
+        onToggleRateInverted={() => setRateInverted((prev) => !prev)}
+      />
+      <TwapProviderAndActionSection
+        fromToken={fromToken}
+        toToken={toToken}
+        fromAmount={fromAmount}
+        numberOfParts={numberOfParts}
+        intervalSeconds={intervalSeconds}
+        totalDurationSeconds={totalDurationSeconds}
+        quote={quote}
+        quoteLoading={quoteLoading}
+        quoteError={quoteError}
+        formError={formError}
+        showMobileScheduleRow={isMobileSurface}
+        onOpenRecipientAddress={onToAnotherAddressModal}
+        onReviewPress={handleReviewPress}
+      />
+    </YStack>
+  );
+
+  if (showDesktopLayout) {
+    const showRightSchedule = hasPositiveAmount && !forceOrdersPanel;
+    const showRightOrders =
+      forceOrdersPanel || (!hasPositiveAmount && orders.length > 0);
+    const hasRightColumn = showRightSchedule || showRightOrders;
+
+    const desktopFormCard = (
+      <YStack
+        p="$6"
+        gap="$4"
+        borderRadius="$6"
+        borderWidth={1}
+        borderColor="$borderSubdued"
+        elevationAndroid="$1"
+        $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
+        style={SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
+      >
+        <XStack alignItems="center" justifyContent="space-between">
+          <SizableText size="$headingLg" color="$text">
+            {intl.formatMessage({ id: ETranslations.swap_twap__title })}
+          </SizableText>
+          <SwapHeaderRightActionContainer
+            storeName={storeName}
+            pageType={pageType}
+            iconSize="$5"
+            iconColor="$iconStrong"
+            hideKLine
+            routeSwapType={routeSwapType}
+            onHistoryPress={handleHistoryPress}
+          />
+        </XStack>
+        {renderFormControls(false)}
+      </YStack>
+    );
+
+    return (
+      <ScrollView
+        ref={desktopScrollViewRef}
+        flex={1}
+        contentContainerStyle={{ flexGrow: 1 }}
+      >
+        {hideSwapTips ? null : <SwapTipsContainer pageType={pageType} />}
+        {headerContent && !hasExternalHeader ? (
+          <YStack pt="$8" pb="$4">
+            {headerContent}
+          </YStack>
+        ) : null}
+
+        {hasRightColumn ? (
+          <XStack
+            gap="$1"
+            px="$5"
+            flex={1}
+            width="100%"
+            maxWidth={1140}
+            marginHorizontal="auto"
+          >
+            <YStack p="$5" flexBasis="50%" gap="$4">
+              {desktopFormCard}
+              {thirdPartyNotice}
+            </YStack>
+            <YStack p="$5" flexBasis="50%">
+              {showRightSchedule ? (
+                <TwapSchedulePreviewCard
+                  fromToken={fromToken}
+                  toToken={toToken}
+                  fromAmount={fromAmount}
+                  toAmount={quote?.toAmount}
+                  instantRate={quote?.instantRate}
+                  quote={quote}
+                  numberOfParts={numberOfParts}
+                  intervalSeconds={intervalSeconds}
+                />
+              ) : (
+                <TwapDesktopOrderPanel
+                  openOrders={openOrders}
+                  historyOrders={historyOrders}
+                  warningsByOrderId={warningsByOrderId}
+                  onOrderPress={handleOpenOrderDetail}
+                />
+              )}
+            </YStack>
+          </XStack>
+        ) : (
+          <YStack
+            p="$5"
+            gap="$4"
+            width="100%"
+            maxWidth={540}
+            marginHorizontal="auto"
+          >
+            {desktopFormCard}
+            {thirdPartyNotice}
+          </YStack>
+        )}
+      </ScrollView>
+    );
+  }
+
+  return (
+    <Keyboard.AwareScrollView
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      ref={scrollViewRef}
+      bottomOffset={bottomOffset}
+    >
+      {hideSwapTips ? null : <SwapTipsContainer pageType={pageType} />}
+      {headerContent && !hasExternalHeader ? (
+        <YStack pt="$8" pb="$4">
+          {headerContent}
+        </YStack>
+      ) : null}
+
+      <YStack
+        pt="$2.5"
+        px="$5"
+        pb={platformEnv.isNative ? tabBarOffset : '$5'}
+        gap="$4"
+        width="100%"
+        maxWidth={520}
+        alignSelf="center"
+      >
+        {pageType === EPageType.modal && !platformEnv.isNative ? (
+          <XStack alignItems="center" justifyContent="space-between">
+            <SizableText size="$headingLg" color="$text">
+              {intl.formatMessage({ id: ETranslations.swap_twap__title })}
+            </SizableText>
+            <SwapHeaderRightActionContainer
+              storeName={storeName}
+              pageType={pageType}
+              iconSize="$5"
+              iconColor="$iconStrong"
+              routeSwapType={routeSwapType}
+              onHistoryPress={handleHistoryPress}
+            />
+          </XStack>
+        ) : null}
+
+        {renderFormControls(true)}
+
+        {platformEnv.isNative && !hasPositiveAmount ? (
+          <YStack pt="$2">
+            <SwapProTabListContainer
+              onTokenPress={onTokenPress}
+              supportNetworksList={supportNetworksList}
+              supportNetworksReady={supportNetworksReady}
+              customOpenOrdersContent={
+                <YStack pt="$3">
+                  <TwapOrderList
+                    type="open"
+                    orders={openOrders}
+                    warningsByOrderId={warningsByOrderId}
+                    onOrderPress={handleOpenOrderDetail}
+                  />
+                </YStack>
+              }
+              customOrderHistoryContent={
+                <YStack pt="$3">
+                  <TwapOrderList
+                    type="history"
+                    orders={historyOrders}
+                    onOrderPress={handleOpenOrderDetail}
+                  />
+                </YStack>
+              }
+            />
+          </YStack>
+        ) : null}
+
+        {thirdPartyNotice}
+      </YStack>
+    </Keyboard.AwareScrollView>
+  );
+});
+
+export default SwapTwapContainer;

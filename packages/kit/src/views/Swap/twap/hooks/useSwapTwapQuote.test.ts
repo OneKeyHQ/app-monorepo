@@ -1,0 +1,282 @@
+/** @jest-environment jsdom */
+import { act, renderHook } from '@testing-library/react';
+
+import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import { SWAP_TWAP_PROVIDER } from '@onekeyhq/shared/types/swap/twapTypes';
+import type {
+  ISwapTwapQuoteParams,
+  ISwapTwapQuoteResult,
+} from '@onekeyhq/shared/types/swap/twapTypes';
+import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+
+import { useSwapTwapQuote } from './useSwapTwapQuote';
+
+const mockFetchTwapQuote = jest.fn<
+  Promise<ISwapTwapQuoteResult | undefined>,
+  [ISwapTwapQuoteParams]
+>();
+
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceSwap: {
+      fetchTwapQuote: (params: ISwapTwapQuoteParams) =>
+        mockFetchTwapQuote(params),
+    },
+  },
+}));
+
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocused: () => true,
+}));
+
+const usdcToken: ISwapToken = {
+  networkId: 'evm--1',
+  contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+  symbol: 'USDC',
+  name: 'USD Coin',
+  decimals: 6,
+  price: '1',
+};
+
+const ethToken: ISwapToken = {
+  networkId: 'evm--1',
+  contractAddress: '',
+  symbol: 'ETH',
+  name: 'Ethereum',
+  decimals: 18,
+  isNative: true,
+  price: '1409.72',
+};
+
+let mockFromAmount = '3';
+let mockNumberOfParts = 2;
+let mockIntervalSeconds = 3600;
+let mockPriceProtectionPercent = 5;
+let mockPriceProtectionEdited = false;
+let mockPriceProtectionConfirmed = false;
+let mockRateInverted = false;
+let mockToTokenAmount = { value: '', isInput: false };
+
+const mockSetNumberOfParts = jest.fn((next: number) => {
+  mockNumberOfParts = next;
+});
+const mockSetIntervalSeconds = jest.fn((next: number) => {
+  mockIntervalSeconds = next;
+});
+const mockSetPriceProtectionPercent = jest.fn((next: number) => {
+  mockPriceProtectionPercent = next;
+});
+const mockSetPriceProtectionEdited = jest.fn((next: boolean) => {
+  mockPriceProtectionEdited = next;
+});
+const mockSetPriceProtectionConfirmed = jest.fn((next: boolean) => {
+  mockPriceProtectionConfirmed = next;
+});
+const mockSetRateInverted = jest.fn((next: boolean) => {
+  mockRateInverted = next;
+});
+const mockSetToTokenAmount = jest.fn(
+  (
+    updater:
+      | { value: string; isInput: boolean }
+      | ((prev: { value: string; isInput: boolean }) => {
+          value: string;
+          isInput: boolean;
+        }),
+  ) => {
+    mockToTokenAmount =
+      typeof updater === 'function' ? updater(mockToTokenAmount) : updater;
+  },
+);
+
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
+  useSwapTypeSwitchAtom: () => [ESwapTabSwitchType.TWAP],
+  useSwapSelectFromTokenAtom: () => [usdcToken],
+  useSwapSelectToTokenAtom: () => [ethToken],
+  useSwapFromTokenAmountAtom: () => [{ value: mockFromAmount, isInput: true }],
+  useSwapToTokenAmountAtom: () => [mockToTokenAmount, mockSetToTokenAmount],
+  useSwapSelectedFromTokenBalanceAtom: () => ['13.5049'],
+  useSwapSelectedTokenBalanceMetaAtom: () => [
+    {
+      from: {
+        address: '0x99f0000000000000000000000000000000000001',
+        networkId: 'evm--1',
+        tokenAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+        accountKey: 'acc-1',
+        updatedAt: 1,
+      },
+    },
+  ],
+  useSwapTwapIntervalSecondsAtom: () => [
+    mockIntervalSeconds,
+    mockSetIntervalSeconds,
+  ],
+  useSwapTwapNumberOfPartsAtom: () => [mockNumberOfParts, mockSetNumberOfParts],
+  useSwapTwapPriceProtectionPercentAtom: () => [
+    mockPriceProtectionPercent,
+    mockSetPriceProtectionPercent,
+  ],
+  useSwapTwapPriceProtectionEditedAtom: () => [
+    mockPriceProtectionEdited,
+    mockSetPriceProtectionEdited,
+  ],
+  useSwapTwapPriceProtectionConfirmedAtom: () => [
+    mockPriceProtectionConfirmed,
+    mockSetPriceProtectionConfirmed,
+  ],
+  useSwapTwapRateInvertedAtom: () => [mockRateInverted, mockSetRateInverted],
+}));
+
+jest.mock('../../hooks/useSwapAccount', () => ({
+  useSwapAddressInfo: () => ({
+    address: '0x99f0000000000000000000000000000000000001',
+    isAddressInfoReady: true,
+    isImportedSourceAccountUnresolved: false,
+    activeAccount: {
+      account: { id: 'acc-1' },
+    },
+    accountInfo: {
+      account: { id: 'acc-1' },
+    },
+  }),
+}));
+
+jest.mock('../../utils/swapBalanceOwnerUtils', () => ({
+  buildSwapBalanceAccountIdentity: () => 'acc-1',
+  resolveVerifiedSwapBalance: () => '13.5049',
+}));
+
+function buildQuoteResult(toAmount: string): ISwapTwapQuoteResult {
+  return {
+    provider: SWAP_TWAP_PROVIDER,
+    providerName: 'CoW Swap',
+    fromTokenInfo: usdcToken,
+    toTokenInfo: ethToken,
+    fromAmount: '3',
+    toAmount,
+    raw: {},
+  };
+}
+
+describe('useSwapTwapQuote', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    mockFromAmount = '3';
+    mockNumberOfParts = 2;
+    mockIntervalSeconds = 3600;
+    mockPriceProtectionPercent = 5;
+    mockPriceProtectionEdited = false;
+    mockPriceProtectionConfirmed = false;
+    mockRateInverted = false;
+    mockToTokenAmount = { value: '', isInput: false };
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('allows small sell amount when server quote succeeds without frontend hardcoded USD minimum block', async () => {
+    mockNumberOfParts = 3;
+    mockFetchTwapQuote.mockResolvedValue(buildQuoteResult('0.002128'));
+
+    const { result } = renderHook(() => useSwapTwapQuote());
+
+    expect(result.current.numberOfParts).toBe(3);
+    expect(result.current.formError).toBe(ESwapTwapFormError.NONE);
+    expect(mockFetchTwapQuote).not.toHaveBeenCalled();
+
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+      await Promise.resolve();
+    });
+
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+    expect(mockFetchTwapQuote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fromTokenAmount: '3',
+        numberOfParts: 3,
+        timeBetweenParts: 3600,
+      }),
+    );
+    expect(mockSetNumberOfParts).not.toHaveBeenCalled();
+    expect(result.current.formError).toBe(ESwapTwapFormError.NONE);
+    expect(result.current.quote?.toAmount).toBe('0.002128');
+    expect(mockToTokenAmount.value).toBe('0.002128');
+  });
+
+  it('surfaces PART_TOO_SMALL only when server quote returns a minimum amount error', async () => {
+    mockNumberOfParts = 4;
+    mockFetchTwapQuote.mockResolvedValue({
+      provider: SWAP_TWAP_PROVIDER,
+      providerName: 'CoW Swap',
+      fromTokenInfo: usdcToken,
+      toTokenInfo: ethToken,
+      errorMessage: 'twap__part_amount_too_small',
+      raw: {},
+    });
+
+    const { result } = renderHook(() => useSwapTwapQuote());
+    expect(result.current.formError).toBe(ESwapTwapFormError.NONE);
+
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+      await Promise.resolve();
+    });
+
+    expect(result.current.formError).toBe(ESwapTwapFormError.PART_TOO_SMALL);
+    expect(mockToTokenAmount.value).toBe('');
+  });
+
+  it('invalidates an in-flight quote immediately when numberOfParts changes during debounce', async () => {
+    let resolveFirstQuote: ((res: ISwapTwapQuoteResult) => void) | undefined;
+    mockFetchTwapQuote
+      .mockImplementationOnce(
+        () =>
+          new Promise<ISwapTwapQuoteResult>((resolve) => {
+            resolveFirstQuote = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(buildQuoteResult('0.003333'));
+
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+
+    // Fire request #1 for numberOfParts = 2 (still in-flight).
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+    expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
+      expect.objectContaining({ numberOfParts: 2 }),
+    );
+
+    // Change numberOfParts to 3 before request #1 finishes.
+    mockNumberOfParts = 3;
+    rerender();
+
+    // Stale request #1 resolves inside the 300ms debounce window for numberOfParts = 3.
+    await act(async () => {
+      resolveFirstQuote?.(buildQuoteResult('0.002222'));
+      await Promise.resolve();
+    });
+
+    // Stale quote from numberOfParts = 2 must NOT overwrite current state.
+    expect(result.current.quote).toBeUndefined();
+    expect(mockToTokenAmount.value).toBe('');
+
+    // After 300ms debounce completes, request #2 for numberOfParts = 3 lands cleanly.
+    await act(async () => {
+      jest.advanceTimersByTime(300);
+      await Promise.resolve();
+    });
+
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+    expect(mockFetchTwapQuote).toHaveBeenLastCalledWith(
+      expect.objectContaining({ numberOfParts: 3 }),
+    );
+    expect(result.current.quote?.toAmount).toBe('0.003333');
+    expect(mockToTokenAmount.value).toBe('0.003333');
+  });
+});

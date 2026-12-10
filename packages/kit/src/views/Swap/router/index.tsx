@@ -11,6 +11,9 @@ import { createMarketDetailV2Route } from '../../Market/MarketDetailV2/MarketDet
 const LimitOrderDetailModal = LazyLoadPage(
   () => import('../pages/modal/LimitOrderDetailModal'),
 );
+const TwapOrderDetailModal = LazyLoadPage(
+  () => import('../twap/pages/TwapOrderDetailModal'),
+);
 const SwapHistoryListModal = LazyLoadPage(
   () => import('../pages/modal/SwapHistoryListModal'),
 );
@@ -105,6 +108,11 @@ export const ModalSwapStack: IModalFlowNavigatorConfig<
     name: EModalSwapRoutes.LimitOrderDetail,
     component: LimitOrderDetailModal,
     translationId: ETranslations.swap_history_detail_title,
+  },
+  {
+    name: EModalSwapRoutes.TwapOrderDetail,
+    component: TwapOrderDetailModal,
+    translationId: ETranslations.swap_twap_order__title,
   },
   {
     name: EModalSwapRoutes.SwapToAnotherAddress,

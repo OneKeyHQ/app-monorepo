@@ -239,6 +239,19 @@ export class SimpleDb {
     return value;
   }
 
+  get swapTwapOrders() {
+    const value = createLazyServiceProxy({
+      serviceName: 'simpleDb@swapTwapOrders',
+      loader: () =>
+        import('../entity/SimpleDbEntitySwapTwapOrders').then(
+          ({ SimpleDbEntitySwapTwapOrders }) =>
+            new SimpleDbEntitySwapTwapOrders(),
+        ),
+    });
+    Object.defineProperty(this, 'swapTwapOrders', { value });
+    return value;
+  }
+
   get localTokens() {
     const value = createLazyServiceProxy({
       serviceName: 'simpleDb@localTokens',

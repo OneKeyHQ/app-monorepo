@@ -1,0 +1,164 @@
+import { Mutex } from 'async-mutex';
+
+import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
+import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
+
+import { createTableStore } from '../tableStore/createTableStore';
+
+import type { ITableStore } from '../tableStore/types';
+
+// Keep the table bounded; oldest ended orders are dropped first when exceeded.
+export const swapTwapOrdersMaxSize = 200;
+
+export interface ISwapTwapOrderRow {
+  id: string;
+  networkId: string;
+  userAddressLower: string;
+  createdAt: number;
+  updatedAt: number;
+  payloadJson: string;
+}
+
+const swapTwapOrdersTableStore = createTableStore<ISwapTwapOrderRow>({
+  tableName: 'swap_twap_orders',
+  primaryKey: 'id',
+  columns: {
+    id: 'TEXT',
+    networkId: 'TEXT',
+    userAddressLower: 'TEXT',
+    createdAt: 'INTEGER',
+    updatedAt: 'INTEGER',
+    payloadJson: 'TEXT',
+  },
+  indexes: ['userAddressLower', 'networkId', 'createdAt'],
+  defaultOrderBy: { column: 'createdAt', direction: 'desc' },
+});
+
+function toOrderRow(order: ISwapTwapLocalOrder): ISwapTwapOrderRow {
+  return {
+    id: order.id,
+    networkId: order.networkId,
+    userAddressLower: order.userAddress.toLowerCase(),
+    createdAt: order.createdAt,
+    updatedAt: order.lastStateUpdatedAt ?? order.createdAt,
+    payloadJson: JSON.stringify(order),
+  };
+}
+
+function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
+  try {
+    const parsed = JSON.parse(row.payloadJson) as Partial<ISwapTwapLocalOrder>;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.id !== 'string' ||
+      typeof parsed.networkId !== 'string' ||
+      typeof parsed.userAddress !== 'string'
+    ) {
+      return undefined;
+    }
+    return parsed as ISwapTwapLocalOrder;
+  } catch {
+    return undefined;
+  }
+}
+
+export class SimpleDbEntitySwapTwapOrders {
+  private readonly mutex = new Mutex();
+
+  private readonly store: ITableStore<ISwapTwapOrderRow>;
+
+  constructor(
+    store: ITableStore<ISwapTwapOrderRow> = swapTwapOrdersTableStore,
+  ) {
+    this.store = store;
+  }
+
+  @backgroundMethod()
+  async getOrders(params: {
+    networkId?: string;
+    userAddress: string;
+  }): Promise<ISwapTwapLocalOrder[]> {
+    const normalizedAddress = params.userAddress.trim().toLowerCase();
+    if (!normalizedAddress) {
+      return [];
+    }
+    const rows = await this.store.getByColumn(
+      'userAddressLower',
+      normalizedAddress,
+    );
+    const orders: ISwapTwapLocalOrder[] = [];
+    for (const row of rows) {
+      if (!params.networkId || row.networkId === params.networkId) {
+        const parsed = fromOrderRow(row);
+        if (parsed) {
+          orders.push(parsed);
+        }
+      }
+    }
+    return orders.toSorted((a, b) => b.createdAt - a.createdAt);
+  }
+
+  @backgroundMethod()
+  async getOrder(id: string): Promise<ISwapTwapLocalOrder | undefined> {
+    const row = await this.store.getById(id);
+    return row ? fromOrderRow(row) : undefined;
+  }
+
+  @backgroundMethod()
+  async upsertOrder(order: ISwapTwapLocalOrder): Promise<void> {
+    await this.mutex.runExclusive(async () => {
+      await this.store.upsertMany([toOrderRow(order)]);
+      const total = await this.store.count();
+      if (total > swapTwapOrdersMaxSize) {
+        const allRows = await this.store.list({
+          orderBy: { column: 'createdAt', direction: 'asc' },
+        });
+        const excess = allRows.length - swapTwapOrdersMaxSize;
+        if (excess > 0) {
+          const deleteIds: string[] = [];
+          for (const row of allRows) {
+            if (deleteIds.length < excess) {
+              const parsed = fromOrderRow(row);
+              if (!parsed || isSwapTwapOrderEnded(parsed.lastState?.status)) {
+                deleteIds.push(row.id);
+              }
+            }
+          }
+          if (deleteIds.length > 0) {
+            await this.store.mutateBatch({ deleteIds });
+          }
+        }
+      }
+    });
+  }
+
+  @backgroundMethod()
+  async patchOrder(
+    id: string,
+    patch: Partial<Omit<ISwapTwapLocalOrder, 'id'>>,
+  ): Promise<ISwapTwapLocalOrder | undefined> {
+    return this.mutex.runExclusive(async () => {
+      const existingRow = await this.store.getById(id);
+      const existing = existingRow ? fromOrderRow(existingRow) : undefined;
+      if (!existing) {
+        return undefined;
+      }
+      const updated: ISwapTwapLocalOrder = {
+        ...existing,
+        ...patch,
+        id: existing.id,
+      };
+      await this.store.upsertMany([toOrderRow(updated)]);
+      return updated;
+    });
+  }
+
+  @backgroundMethod()
+  async clear(): Promise<void> {
+    await this.mutex.runExclusive(async () => {
+      await this.store.clear();
+    });
+  }
+}

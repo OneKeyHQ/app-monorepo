@@ -11,11 +11,11 @@ import {
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap/atoms';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   ESwapNetworkFeeLevel,
   ESwapProTradeType,
-  ESwapTabSwitchType,
   type IMarketPresetTokenContext,
   type ISwapProSpeedConfig,
 } from '@onekeyhq/shared/types/swap/types';
@@ -81,8 +81,10 @@ export function useMarketPresetSwapOverridesEffect({
       });
 
     let tradeSide: EMarketPresetTradeSide | undefined;
-    const focusSwapPro =
-      platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT;
+    const focusSwapPro = isSwapProModeActive(
+      swapTypeSwitch,
+      platformEnv.isNative,
+    );
     const focusSwapProMarket =
       focusSwapPro && swapProTradeType === ESwapProTradeType.MARKET;
     if (focusSwapPro && !focusSwapProMarket) {

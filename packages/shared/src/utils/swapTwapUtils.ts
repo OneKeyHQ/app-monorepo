@@ -1,0 +1,417 @@
+import BigNumber from 'bignumber.js';
+
+import {
+  ESwapTwapOrderStatus,
+  ESwapTwapPartStatus,
+  SWAP_TWAP_MAX_PARTS,
+  SWAP_TWAP_MIN_INTERVAL_SECONDS,
+  SWAP_TWAP_MIN_PARTS,
+} from '../../types/swap/twapTypes';
+
+import type {
+  ISwapCowTwapQuoteCtx,
+  ISwapTwapAllowanceResult,
+  ISwapTwapApprovedInfo,
+  ISwapTwapLocalOrder,
+  ISwapTwapOrderState,
+  ISwapTwapQuoteResult,
+} from '../../types/swap/twapTypes';
+import type { IQuoteTip, ISwapToken } from '../../types/swap/types';
+
+const MINUTE = 60;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const WEEK = 7 * DAY;
+
+// Figma B1: interval is between 5 minutes and 1 year. The selector exposes
+// presets inside that range; the server accepts any value >= 60s.
+export const SWAP_TWAP_INTERVAL_PRESETS_SECONDS = [
+  5 * MINUTE,
+  15 * MINUTE,
+  30 * MINUTE,
+  HOUR,
+  4 * HOUR,
+  12 * HOUR,
+  DAY,
+  WEEK,
+] as const;
+
+export const SWAP_TWAP_DEFAULT_INTERVAL_SECONDS = HOUR;
+export const SWAP_TWAP_DEFAULT_PARTS = 6;
+
+export interface ISwapTwapProtectionTier {
+  defaultPercent: number;
+  confirmAbovePercent: number;
+}
+
+// Figma C2: default and confirmation thresholds depend on total duration.
+// Durations over one month are not specified; they keep the last tier.
+export function getSwapTwapProtectionTier(
+  totalDurationSeconds: number,
+): ISwapTwapProtectionTier {
+  if (totalDurationSeconds <= DAY) {
+    return { defaultPercent: 5, confirmAbovePercent: 10 };
+  }
+  if (totalDurationSeconds <= WEEK) {
+    return { defaultPercent: 10, confirmAbovePercent: 20 };
+  }
+  return { defaultPercent: 15, confirmAbovePercent: 30 };
+}
+
+export function getSwapTwapTotalDurationSeconds({
+  numberOfParts,
+  intervalSeconds,
+}: {
+  numberOfParts: number;
+  intervalSeconds: number;
+}) {
+  return numberOfParts * intervalSeconds;
+}
+
+// Compact duration used across the TWAP copy, e.g. `5m`, `1h`, `2d`, `1w`.
+export function formatSwapTwapDuration(seconds: number) {
+  const units: [number, string][] = [
+    [WEEK, 'w'],
+    [DAY, 'd'],
+    [HOUR, 'h'],
+    [MINUTE, 'm'],
+  ];
+  for (const [size, unit] of units) {
+    if (seconds >= size) {
+      const value = new BigNumber(seconds)
+        .dividedBy(size)
+        .decimalPlaces(1, BigNumber.ROUND_HALF_UP);
+      return `${value.toFixed()}${unit}`;
+    }
+  }
+  return `${Math.max(0, Math.round(seconds))}s`;
+}
+
+export enum ESwapTwapFormError {
+  NONE = 'none',
+  ENTER_AMOUNT = 'enter_amount',
+  INSUFFICIENT_BALANCE = 'insufficient_balance',
+  PART_TOO_SMALL = 'part_too_small',
+  PARTS_INVALID = 'parts_invalid',
+  INTERVAL_INVALID = 'interval_invalid',
+  PROTECTION_INVALID = 'protection_invalid',
+  PROTECTION_NOT_CONFIRMED = 'protection_not_confirmed',
+}
+
+// Per-part minimum sell size is enforced by `/swap/v1/quote` on the server;
+// local validation only checks wallet balance and schedule/protection inputs.
+export function validateSwapTwapForm({
+  fromAmount,
+  balance,
+  numberOfParts,
+  intervalSeconds,
+  priceProtectionPercent,
+  priceProtectionConfirmed,
+}: {
+  fromAmount: string;
+  balance?: string;
+  numberOfParts: number;
+  intervalSeconds: number;
+  priceProtectionPercent: number;
+  priceProtectionConfirmed: boolean;
+}): ESwapTwapFormError {
+  const amount = new BigNumber(fromAmount);
+  if (!amount.isFinite() || amount.lte(0)) {
+    return ESwapTwapFormError.ENTER_AMOUNT;
+  }
+  const balanceBN = new BigNumber(balance ?? '');
+  if (balanceBN.isFinite() && amount.gt(balanceBN)) {
+    return ESwapTwapFormError.INSUFFICIENT_BALANCE;
+  }
+  if (
+    !Number.isInteger(numberOfParts) ||
+    numberOfParts < SWAP_TWAP_MIN_PARTS ||
+    numberOfParts > SWAP_TWAP_MAX_PARTS
+  ) {
+    return ESwapTwapFormError.PARTS_INVALID;
+  }
+  if (
+    !Number.isInteger(intervalSeconds) ||
+    intervalSeconds < SWAP_TWAP_MIN_INTERVAL_SECONDS
+  ) {
+    return ESwapTwapFormError.INTERVAL_INVALID;
+  }
+  if (!Number.isFinite(priceProtectionPercent) || priceProtectionPercent <= 0) {
+    return ESwapTwapFormError.PROTECTION_INVALID;
+  }
+  const tier = getSwapTwapProtectionTier(
+    getSwapTwapTotalDurationSeconds({ numberOfParts, intervalSeconds }),
+  );
+  if (
+    priceProtectionPercent > tier.confirmAbovePercent &&
+    !priceProtectionConfirmed
+  ) {
+    return ESwapTwapFormError.PROTECTION_NOT_CONFIRMED;
+  }
+  return ESwapTwapFormError.NONE;
+}
+
+// The price cap fixed at creation: the worst rate a part may fill at, in
+// `fromToken per toToken` (e.g. `1 WBTC <= 116,025 USDC`).
+export function getSwapTwapPriceCap({
+  cowTwap,
+  fromDecimals,
+  toDecimals,
+}: {
+  cowTwap: Pick<ISwapCowTwapQuoteCtx, 'partSellAmount' | 'minPartLimit'>;
+  fromDecimals: number;
+  toDecimals: number;
+}) {
+  const sell = new BigNumber(cowTwap.partSellAmount).shiftedBy(-fromDecimals);
+  const minBuy = new BigNumber(cowTwap.minPartLimit).shiftedBy(-toDecimals);
+  if (!sell.isFinite() || !minBuy.isFinite() || minBuy.lte(0)) {
+    return undefined;
+  }
+  return sell.dividedBy(minBuy).toFixed();
+}
+
+export function isSwapTwapOrderEnded(status?: ESwapTwapOrderStatus) {
+  return Boolean(status && status !== ESwapTwapOrderStatus.OPEN);
+}
+
+export function getSwapTwapOrderProgress(state: ISwapTwapOrderState) {
+  const skippedParts = state.parts.filter(
+    (part) => part.status === ESwapTwapPartStatus.SKIPPED,
+  ).length;
+  const remainingParts = state.parts.filter(
+    (part) =>
+      part.status === ESwapTwapPartStatus.PENDING ||
+      part.status === ESwapTwapPartStatus.OPEN,
+  ).length;
+  const currentPart =
+    state.parts.find((part) => part.status === ESwapTwapPartStatus.OPEN) ??
+    state.parts.find((part) => part.status === ESwapTwapPartStatus.PENDING);
+  const nextPendingPart = state.parts.find(
+    (part) => part.status === ESwapTwapPartStatus.PENDING,
+  );
+  const unsoldSellAmount = BigNumber.max(
+    new BigNumber(state.totalSellAmount).minus(state.executedSellAmount),
+    0,
+  ).toFixed(0);
+  return {
+    skippedParts,
+    remainingParts,
+    currentPartIndex: currentPart?.index ?? state.numberOfParts,
+    nextPartTime: nextPendingPart?.validFrom,
+    unsoldSellAmount,
+  };
+}
+
+export function getSwapTwapAveragePrice({
+  executedSellAmount,
+  executedBuyAmount,
+  fromDecimals,
+  toDecimals,
+}: {
+  executedSellAmount: string;
+  executedBuyAmount: string;
+  fromDecimals: number;
+  toDecimals: number;
+}) {
+  const sold = new BigNumber(executedSellAmount).shiftedBy(-fromDecimals);
+  const bought = new BigNumber(executedBuyAmount).shiftedBy(-toDecimals);
+  if (!sold.isFinite() || !bought.isFinite() || bought.lte(0)) {
+    return undefined;
+  }
+  return sold.dividedBy(bought).toFixed();
+}
+
+function getOrderUnsoldDecimalAmount(order: ISwapTwapLocalOrder): BigNumber {
+  if (order.lastState) {
+    const { unsoldSellAmount } = getSwapTwapOrderProgress(order.lastState);
+    return new BigNumber(unsoldSellAmount).shiftedBy(-order.fromToken.decimals);
+  }
+  const fallback = new BigNumber(order.fromTokenAmount);
+  return fallback.isFinite() && fallback.gt(0) ? fallback : new BigNumber(0);
+}
+
+// Figma C4 / B4b / B4d: cancelling or revoking one TWAP must keep enough
+// allowance for any other open TWAP on the same token and network.
+export function getSwapTwapRetainedAllowance({
+  orders,
+  excludeOrderId,
+  networkId,
+  tokenAddress,
+}: {
+  orders: ISwapTwapLocalOrder[];
+  excludeOrderId: string;
+  networkId: string;
+  tokenAddress: string;
+}) {
+  const normalizedToken = tokenAddress.toLowerCase();
+  const retained = orders.reduce((sum, item) => {
+    if (
+      item.id === excludeOrderId ||
+      item.networkId !== networkId ||
+      item.fromToken.contractAddress.toLowerCase() !== normalizedToken ||
+      isSwapTwapOrderEnded(item.lastState?.status)
+    ) {
+      return sum;
+    }
+    return sum.plus(getOrderUnsoldDecimalAmount(item));
+  }, new BigNumber(0));
+  return retained.gt(0) ? retained.toFixed() : '0';
+}
+
+// Figma B4a–B4d: Trade Again prefills unsold amount and unfilled parts (min 2),
+// or the original total and parts when the order filled completely.
+export function getSwapTwapTradeAgainPrefill(order: ISwapTwapLocalOrder) {
+  const state = order.lastState;
+  if (!state || state.status === ESwapTwapOrderStatus.FILLED) {
+    return {
+      fromToken: order.fromToken,
+      toToken: order.toToken,
+      fromTokenAmount: order.fromTokenAmount,
+      numberOfParts: Math.max(SWAP_TWAP_MIN_PARTS, order.numberOfParts),
+      timeBetweenParts: order.timeBetweenParts,
+      priceProtectionPercent: order.priceProtectionPercent,
+    };
+  }
+  const unsold = getOrderUnsoldDecimalAmount(order);
+  const unfilledParts = Math.max(
+    SWAP_TWAP_MIN_PARTS,
+    state.numberOfParts - state.filledParts,
+  );
+  return {
+    fromToken: order.fromToken,
+    toToken: order.toToken,
+    fromTokenAmount: unsold.gt(0) ? unsold.toFixed() : order.fromTokenAmount,
+    numberOfParts: Math.min(SWAP_TWAP_MAX_PARTS, unfilledParts),
+    timeBetweenParts: order.timeBetweenParts,
+    priceProtectionPercent: order.priceProtectionPercent,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function readString(value: unknown) {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function parseCowTwap(value: unknown): ISwapCowTwapQuoteCtx | undefined {
+  if (!isRecord(value)) return undefined;
+  const numberOfParts = value.numberOfParts;
+  const timeBetweenParts = value.timeBetweenParts;
+  const partSellAmount = readString(value.partSellAmount);
+  const minPartLimit = readString(value.minPartLimit);
+  const totalSellAmount = readString(value.totalSellAmount);
+  const appDataHash = readString(value.appDataHash);
+  const fullAppData = readString(value.fullAppData);
+  if (
+    typeof numberOfParts !== 'number' ||
+    typeof timeBetweenParts !== 'number' ||
+    !partSellAmount ||
+    !minPartLimit ||
+    !totalSellAmount ||
+    !appDataHash ||
+    fullAppData === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    numberOfParts,
+    timeBetweenParts,
+    partSellAmount,
+    minPartLimit,
+    totalSellAmount,
+    appDataHash,
+    fullAppData,
+  };
+}
+
+function parseAllowanceResult(
+  value: unknown,
+): ISwapTwapAllowanceResult | undefined {
+  if (!isRecord(value)) return undefined;
+  const allowanceTarget = readString(value.allowanceTarget);
+  const amount = readString(value.amount);
+  if (!allowanceTarget || !amount) return undefined;
+  return {
+    allowanceTarget,
+    amount,
+    shouldResetApprove:
+      typeof value.shouldResetApprove === 'boolean'
+        ? value.shouldResetApprove
+        : undefined,
+  };
+}
+
+function parseApprovedInfo(value: unknown): ISwapTwapApprovedInfo | undefined {
+  if (!isRecord(value) || typeof value.isApproved !== 'boolean') {
+    return undefined;
+  }
+  return {
+    isApproved: value.isApproved,
+    allowanceTarget: readString(value.allowanceTarget),
+    amount: readString(value.amount),
+  };
+}
+
+function parseQuoteShowTip(value: unknown): IQuoteTip | undefined {
+  if (!isRecord(value)) return undefined;
+  return value as unknown as IQuoteTip;
+}
+
+function parseToken(value: unknown): ISwapToken | undefined {
+  if (!isRecord(value)) return undefined;
+  const networkId = readString(value.networkId);
+  const contractAddress = readString(value.contractAddress);
+  const symbol = readString(value.symbol);
+  if (
+    !networkId ||
+    contractAddress === undefined ||
+    !symbol ||
+    typeof value.decimals !== 'number'
+  ) {
+    return undefined;
+  }
+  return value as unknown as ISwapToken;
+}
+
+// Narrow the raw `/swap/v1/quote` item; the raw object is kept for build-tx.
+export function parseSwapTwapQuote(
+  raw: Record<string, unknown>,
+): ISwapTwapQuoteResult | undefined {
+  const info = isRecord(raw.info) ? raw.info : {};
+  const quoteResultCtx = isRecord(raw.quoteResultCtx)
+    ? raw.quoteResultCtx
+    : undefined;
+  const fromTokenInfo = parseToken(raw.fromTokenInfo);
+  const toTokenInfo = parseToken(raw.toTokenInfo);
+  if (!fromTokenInfo || !toTokenInfo) return undefined;
+  return {
+    quoteId: readString(raw.quoteId),
+    provider: readString(info.provider) ?? '',
+    providerName: readString(info.providerName),
+    providerLogo: readString(info.providerLogo),
+    fromTokenInfo,
+    toTokenInfo,
+    fromAmount: readString(raw.fromAmount),
+    toAmount: readString(raw.toAmount),
+    instantRate: readString(raw.instantRate),
+    errorMessage: readString(raw.errorMessage),
+    shouldWrappedToken: parseToken(raw.shouldWrappedToken),
+    allowanceResult: parseAllowanceResult(raw.allowanceResult),
+    approvedInfo: parseApprovedInfo(raw.approvedInfo),
+    quoteShowTip: parseQuoteShowTip(raw.quoteShowTip),
+    quoteResultCtx: quoteResultCtx
+      ? {
+          ...quoteResultCtx,
+          cowTwap: parseCowTwap(quoteResultCtx.cowTwap),
+          cowSwapQuoteToAmount: readString(quoteResultCtx.cowSwapQuoteToAmount),
+          cowSwapQuoteFromAmount: readString(
+            quoteResultCtx.cowSwapQuoteFromAmount,
+          ),
+          cowSwapFeeAmount: readString(quoteResultCtx.cowSwapFeeAmount),
+        }
+      : undefined,
+    raw,
+  };
+}

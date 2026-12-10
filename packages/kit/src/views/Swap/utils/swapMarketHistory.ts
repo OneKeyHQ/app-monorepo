@@ -28,6 +28,7 @@ export type ISwapRecentTokenPair = {
 // for both the history modal and the shared clear control.
 export const SWAP_CLEAN_EXCLUDE_PROTOCOLS = [
   EProtocolOfExchange.LIMIT,
+  EProtocolOfExchange.TWAP,
   EProtocolOfExchange.PRIVATE_SEND,
 ];
 
@@ -63,6 +64,7 @@ export function getSwapLimitOpenOrderCount(items: IFetchLimitOrderRes[]) {
 export function isSwapMarketHistoryItem(item: ISwapTxHistory) {
   return (
     item.protocol !== EProtocolOfExchange.LIMIT &&
+    item.protocol !== EProtocolOfExchange.TWAP &&
     !isPrivateSendSwapHistoryItem(item)
   );
 }
@@ -82,6 +84,9 @@ export function getSwapHistoryListTitleId(
   if (type === EProtocolOfExchange.LIMIT) {
     return ETranslations.swap_page_limit_dialog_title;
   }
+  if (type === EProtocolOfExchange.TWAP) {
+    return ETranslations.swap_twap__title;
+  }
   return ETranslations.swap_history_title;
 }
 
@@ -92,7 +97,10 @@ function matchSwapMarketHistoryProtocol({
   item: ISwapTxHistory;
   protocol?: EProtocolOfExchange;
 }) {
-  if (protocol === EProtocolOfExchange.LIMIT) {
+  if (
+    protocol === EProtocolOfExchange.LIMIT ||
+    protocol === EProtocolOfExchange.TWAP
+  ) {
     return false;
   }
   if (!isSwapMarketHistoryItem(item)) {

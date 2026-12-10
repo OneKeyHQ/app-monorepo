@@ -1,0 +1,305 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import {
+  useSwapTwapOrdersAtom,
+  useSwapTwapOrdersLoadingAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import { COW_VAULT_RELAYER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
+import {
+  EProtocolOfExchange,
+  ESwapDirectionType,
+} from '@onekeyhq/shared/types/swap/types';
+import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+
+import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
+import { evaluateTwapNextPartWarning } from '../utils/twapDisplayUtils';
+
+import type { ITwapNextPartWarning } from '../utils/twapDisplayUtils';
+
+const TWAP_ORDERS_POLL_INTERVAL_MS = 15_000;
+
+function buildOrderFundingKey(
+  networkId: string,
+  contractAddress: string,
+  spenderAddress: string,
+) {
+  return `${networkId}__${contractAddress.toLowerCase()}__${spenderAddress.toLowerCase()}`;
+}
+
+export function useSwapTwapOrders({
+  enabled = true,
+  filterTokens,
+}: {
+  enabled?: boolean;
+  filterTokens?: ISwapToken[];
+} = {}) {
+  const isFocused = useRouteIsFocused();
+  const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
+  const userAddress = fromAddressInfo.address;
+  const accountId = fromAddressInfo.accountInfo?.account?.id;
+
+  const [orders, setOrders] = useSwapTwapOrdersAtom();
+  const [loading, setLoading] = useSwapTwapOrdersLoadingAtom();
+  const [fundingMap, setFundingMap] = useState<
+    Record<string, { balance?: string; allowance?: string }>
+  >({});
+
+  const requestIdRef = useRef(0);
+  const latestAddressRef = useRef(userAddress);
+  latestAddressRef.current = userAddress;
+
+  const refreshOpenOrderFunding = useCallback(
+    async (
+      currentOrders: ISwapTwapLocalOrder[],
+      targetAddress: string,
+      targetAccountId: string | undefined,
+      generation: number,
+    ) => {
+      const openItems = currentOrders.filter(
+        (order) =>
+          !isSwapTwapOrderEnded(order.lastState?.status) && !order.cancelTxId,
+      );
+      if (!openItems.length) {
+        if (generation === requestIdRef.current) {
+          setFundingMap({});
+        }
+        return;
+      }
+
+      const uniqueTokens = new Map<
+        string,
+        {
+          networkId: string;
+          contractAddress: string;
+          spenderAddress: string;
+          isNative?: boolean;
+        }
+      >();
+      for (const item of openItems) {
+        const spenderAddress =
+          item.allowanceTarget || COW_VAULT_RELAYER_ADDRESS;
+        const key = buildOrderFundingKey(
+          item.networkId,
+          item.fromToken.contractAddress,
+          spenderAddress,
+        );
+        if (!uniqueTokens.has(key)) {
+          uniqueTokens.set(key, {
+            networkId: item.networkId,
+            contractAddress: item.fromToken.contractAddress,
+            spenderAddress,
+            isNative: item.fromToken.isNative,
+          });
+        }
+      }
+
+      const entries = await Promise.all(
+        Array.from(uniqueTokens.entries()).map(async ([key, token]) => {
+          const [tokenDetailsRes, allowanceRes] = await Promise.allSettled([
+            backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
+              networkId: token.networkId,
+              contractAddress: token.contractAddress,
+              accountAddress: targetAddress,
+              accountId: targetAccountId,
+              protocol: EProtocolOfExchange.TWAP,
+            }),
+            token.isNative || !token.contractAddress
+              ? Promise.resolve(undefined)
+              : backgroundApiProxy.serviceSwap.fetchApproveAllowanceForDisplay({
+                  networkId: token.networkId,
+                  tokenAddress: token.contractAddress,
+                  spenderAddress: token.spenderAddress,
+                  walletAddress: targetAddress,
+                  accountId: targetAccountId,
+                  amount: '0',
+                }),
+          ]);
+
+          const matchedToken =
+            tokenDetailsRes.status === 'fulfilled'
+              ? tokenDetailsRes.value?.find((candidate) =>
+                  equalTokenNoCaseSensitive({
+                    token1: candidate,
+                    token2: {
+                      networkId: token.networkId,
+                      contractAddress: token.contractAddress,
+                    },
+                  }),
+                )
+              : undefined;
+          const balance = matchedToken?.balanceParsed;
+          const allowance =
+            allowanceRes.status === 'fulfilled'
+              ? allowanceRes.value?.approveAmounted
+              : undefined;
+
+          return [key, { balance, allowance }] as const;
+        }),
+      );
+
+      if (
+        generation === requestIdRef.current &&
+        latestAddressRef.current?.toLowerCase() === targetAddress.toLowerCase()
+      ) {
+        setFundingMap(Object.fromEntries(entries));
+      }
+    },
+    [],
+  );
+
+  const refreshOrders = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      const targetAddress = latestAddressRef.current;
+      requestIdRef.current += 1;
+      const generation = requestIdRef.current;
+
+      if (!targetAddress) {
+        setOrders([]);
+        setFundingMap({});
+        setLoading(false);
+        return [];
+      }
+
+      if (!silent) {
+        setLoading(true);
+      }
+
+      try {
+        const cached = await backgroundApiProxy.serviceSwap.getTwapOrders({
+          userAddress: targetAddress,
+        });
+        if (
+          generation === requestIdRef.current &&
+          latestAddressRef.current?.toLowerCase() ===
+            targetAddress.toLowerCase()
+        ) {
+          setOrders(cached);
+        }
+
+        const refreshed =
+          await backgroundApiProxy.serviceSwap.refreshTwapOrders({
+            userAddress: targetAddress,
+          });
+        if (
+          generation === requestIdRef.current &&
+          latestAddressRef.current?.toLowerCase() ===
+            targetAddress.toLowerCase()
+        ) {
+          setOrders(refreshed);
+          await refreshOpenOrderFunding(
+            refreshed,
+            targetAddress,
+            accountId,
+            generation,
+          );
+        }
+        return refreshed;
+      } catch {
+        // Keep last loaded orders when a transient state poll fails.
+        return [];
+      } finally {
+        if (generation === requestIdRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [accountId, refreshOpenOrderFunding, setLoading, setOrders],
+  );
+
+  useEffect(() => {
+    if (!enabled) return;
+    if (!userAddress) {
+      requestIdRef.current += 1;
+      setOrders([]);
+      setFundingMap({});
+      setLoading(false);
+      return;
+    }
+    void refreshOrders();
+  }, [enabled, refreshOrders, setLoading, setOrders, userAddress]);
+
+  const hasOpenOrders = useMemo(
+    () =>
+      orders.some((order) => !isSwapTwapOrderEnded(order.lastState?.status)),
+    [orders],
+  );
+
+  useEffect(() => {
+    if (!enabled || !isFocused || !userAddress || !hasOpenOrders) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void refreshOrders({ silent: true });
+    }, TWAP_ORDERS_POLL_INTERVAL_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [enabled, hasOpenOrders, isFocused, refreshOrders, userAddress]);
+
+  const filteredOrders = useMemo(() => {
+    if (!filterTokens || !filterTokens.length) {
+      return orders;
+    }
+    return orders.filter((order) =>
+      filterTokens.some(
+        (filterToken) =>
+          equalTokenNoCaseSensitive({
+            token1: filterToken,
+            token2: order.fromToken,
+          }) ||
+          equalTokenNoCaseSensitive({
+            token1: filterToken,
+            token2: order.toToken,
+          }),
+      ),
+    );
+  }, [filterTokens, orders]);
+
+  const openOrders = useMemo(
+    () =>
+      filteredOrders.filter(
+        (order) => !isSwapTwapOrderEnded(order.lastState?.status),
+      ),
+    [filteredOrders],
+  );
+
+  const historyOrders = useMemo(
+    () =>
+      filteredOrders.filter((order) =>
+        isSwapTwapOrderEnded(order.lastState?.status),
+      ),
+    [filteredOrders],
+  );
+
+  const warningsByOrderId = useMemo(() => {
+    const result: Record<string, ITwapNextPartWarning | undefined> = {};
+    for (const order of openOrders) {
+      const key = buildOrderFundingKey(
+        order.networkId,
+        order.fromToken.contractAddress,
+        order.allowanceTarget || COW_VAULT_RELAYER_ADDRESS,
+      );
+      const funding = fundingMap[key];
+      result[order.id] = evaluateTwapNextPartWarning({
+        order,
+        walletBalance: funding?.balance,
+        allowance: funding?.allowance,
+      });
+    }
+    return result;
+  }, [fundingMap, openOrders]);
+
+  return {
+    orders,
+    openOrders,
+    historyOrders,
+    warningsByOrderId,
+    loading,
+    refreshOrders,
+  };
+}
