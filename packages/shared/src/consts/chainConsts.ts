@@ -33,5 +33,13 @@ export const TRON_MESSAGE_PREFIX = '\x19TRON Signed Message:\n';
 
 export const TRON_TX_EXPIRATION_TIME = 60 * 10; // 10 minutes
 
+// Fee limit (sun) TronWeb gives a contract call that names none.
+export const TRON_DEFAULT_FEE_LIMIT = 150_000_000;
+// Chain parameter getMaxFeeLimit (sun).
+export const TRON_MAX_FEE_LIMIT = 15_000_000_000;
+// Chain parameter getEnergyFee (sun per energy), for when the node cannot
+// be asked.
+export const TRON_FALLBACK_ENERGY_PRICE = 100;
+
 export const TRON_SCAN_STAKING_URL = 'https://tronscan.io/#/wallet/resources';
 export const TRON_SCAN_VOTE_URL = 'https://tronscan.io/#/sr/votes';
