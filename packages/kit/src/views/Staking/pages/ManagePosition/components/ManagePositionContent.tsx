@@ -608,6 +608,8 @@ export function ManagePositionContent({
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
+    // Over the Earn window it opens from, as over a page
+    dimWindowUnder: true,
   });
 
   const isExternalOwner = isEarnOwnerGuardedAccount(accountId);

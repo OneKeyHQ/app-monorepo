@@ -683,6 +683,7 @@ function EarnLoanRouterPage() {
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
+    dimWindowUnder: true,
   });
   const currencyInfo = useCurrency();
   const currency = currencyInfo.symbol;
