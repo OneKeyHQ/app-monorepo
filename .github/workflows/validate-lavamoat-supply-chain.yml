@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: lavamoat-supply-chain-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   detect-changes:
@@ -27,7 +27,7 @@ jobs:
     steps:
       - name: Checkout repository for diff detection
         if: github.event_name == 'pull_request' || github.event_name == 'push'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 5
           lfs: false
@@ -51,7 +51,7 @@ jobs:
           CHANGED_FILES=""
           if [ "$EVENT_NAME" = "pull_request" ]; then
             # On pull_request, checkout HEAD is the synthetic merge commit (HEAD^1 is base).
-            if ! CHANGED_FILES=$(git diff --name-only HEAD^1 HEAD 2>/dev/null); then
+            if ! CHANGED_FILES=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null); then
               echo "::warning::Failed to compute PR diff; falling back to full 4-platform check."
               echo "run_full=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -64,7 +64,7 @@ jobs:
             if ! git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
               git fetch --no-tags --depth=1 origin "$PUSH_BEFORE_SHA" 2>/dev/null || true
             fi
-            if ! CHANGED_FILES=$(git diff --name-only "$PUSH_BEFORE_SHA" "$PUSH_AFTER_SHA" 2>/dev/null); then
+            if ! CHANGED_FILES=$(git -c core.quotePath=false diff --no-renames --name-only "$PUSH_BEFORE_SHA" "$PUSH_AFTER_SHA" 2>/dev/null); then
               echo "::warning::Failed to compute push diff; falling back to full 4-platform check."
               echo "run_full=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -74,7 +74,7 @@ jobs:
             exit 0
           fi
 
-          SUPPLY_CHAIN_REGEX='(^|/)package\.json$|(^|/)yarn\.lock$|(^|/)\.yarnrc\.yml$|^\.yarn/|(^|/)patches/|^development/lavamoat/|(^|/)lavamoat/supply-chain/|^development/scripts/(postinstall|copy-injected|web-embed)\.js$|^\.github/scripts/ci-dependencies\.py$|^\.github/actions/install-dependencies/|^\.github/tools/eas-cli/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
+          SUPPLY_CHAIN_REGEX='(^|/)package\.json$|(^|/)yarn\.lock$|(^|/)\.yarnrc\.yml$|^\.yarn/|(^|/)patches/|^\.env\.example$|^development/lavamoat/|(^|/)lavamoat/supply-chain/|^development/scripts/(postinstall|copy-injected|web-embed|build-desktop-webview-preload|fonts-sync|font-file-utils)\.js$|^packages/components/src/hocs/Provider/fonts/brand\.lock\.json$|^apps/desktop/qr-scanner-release\.json$|^apps/desktop/electron-builder[^/]*\.config\.js$|^apps/desktop/scripts/(apply-runtime-patches|ensure-runtime-noble|audit-packaged-runtime-patches|packaged-runtime-patch-utils)\.js$|^apps/desktop/scripts/verify-qr-scanner-runtime\.cjs$|^\.github/scripts/ci-dependencies\.py$|^\.github/actions/install-dependencies/|^\.github/tools/eas-cli/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
           MATCHED=$(printf '%s\n' "$CHANGED_FILES" | grep -E "$SUPPLY_CHAIN_REGEX" || true)
 
           if [ -n "$MATCHED" ]; then
@@ -83,7 +83,7 @@ jobs:
               echo "### Supply-chain check: full 4-platform run triggered"
               echo ""
               echo "Matched dependency/policy files:"
-              printf '%s\n' "$MATCHED" | head -n 20 | sed 's/^/- `/' | sed 's/$/`/'
+              printf '%s\n' "$MATCHED" | awk 'NR <= 20 { printf "- `%s`\n", $0 }'
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "run_full=false" >> "$GITHUB_OUTPUT"
@@ -102,11 +102,11 @@ jobs:
     env:
       YARN_ENABLE_GLOBAL_CACHE: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.x
           cache: yarn
