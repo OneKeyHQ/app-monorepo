@@ -425,32 +425,35 @@ function SupportConversationContent({
       headerLoading ? (
         <XStack
           testID="support-chat-header-skeleton"
-          gap="$2.5"
+          gap="$1.5"
           alignItems="center"
         >
-          <Skeleton w={28} h={28} radius="round" />
+          <Skeleton w={20} h={20} radius="round" />
           <Skeleton.HeadingMd />
         </XStack>
       ) : (
-        <XStack gap="$2.5" alignItems="center" maxWidth={240}>
-          {header?.avatars.length ? (
-            <SupportAvatars avatars={header.avatars} size={28} />
-          ) : null}
-          <YStack flexShrink={1}>
-            <SizableText size="$headingMd" numberOfLines={1}>
+        // Centered as a whole, like the bar's own titles: the name with its
+        // avatars on one line, the subtitle centered under it.
+        <YStack alignItems="center" maxWidth={240}>
+          <XStack gap="$1.5" alignItems="center" maxWidth="100%">
+            {header?.avatars.length ? (
+              <SupportAvatars avatars={header.avatars} size={20} />
+            ) : null}
+            <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
               {header?.title || 'OneKey'}
             </SizableText>
-            {header?.subtitle ? (
-              <SizableText
-                size="$bodySm"
-                color="$textSubdued"
-                numberOfLines={1}
-              >
-                {header.subtitle}
-              </SizableText>
-            ) : null}
-          </YStack>
-        </XStack>
+          </XStack>
+          {header?.subtitle ? (
+            <SizableText
+              size="$bodySm"
+              color="$textSubdued"
+              textAlign="center"
+              numberOfLines={1}
+            >
+              {header.subtitle}
+            </SizableText>
+          ) : null}
+        </YStack>
       ),
     [header, headerLoading],
   );

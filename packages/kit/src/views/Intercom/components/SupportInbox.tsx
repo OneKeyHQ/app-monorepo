@@ -6,7 +6,6 @@ import { FlatList, View } from 'react-native';
 import {
   Button,
   Empty,
-  HeaderIconButton,
   Icon,
   IconButton,
   LinearGradient,
@@ -44,7 +43,12 @@ import {
   ConversationRow,
   ConversationRowSkeleton,
 } from '../components/ConversationRow';
-import { SupportHomeHeader } from '../components/SupportHomeHeader';
+import {
+  SUPPORT_CLOSE_SIDE,
+  SUPPORT_CLOSE_TOP,
+  SupportCloseButton,
+  SupportHomeHeader,
+} from '../components/SupportHomeHeader';
 import { SupportNavigation } from '../components/SupportNavigation';
 import { SupportPrimeNote } from '../components/SupportPrimeNote';
 import { useSupportResource } from '../hooks/useSupportResource';
@@ -282,47 +286,60 @@ export function SupportInbox({
     const id = helpArticleLabel(link.url);
     return id ? intl.formatMessage({ id }) : link.label;
   };
-  const renderRefresh = useCallback(() => {
-    const label = intl.formatMessage({ id: ETranslations.global_refresh });
-    return (
-      <HeaderIconButton
-        testID="support-refresh"
-        icon="RefreshCcwOutline"
-        // No tooltip `title`: the tooltip mounts on the first focus and swaps
-        // the button for a new node, which drops keyboard focus.
-        // The apps read `accessibilityLabel`; on web only `aria-label` reaches
-        // the element.
-        accessibilityLabel={label}
-        aria-label={label}
-        onPress={() => {
-          void refresh();
-        }}
-      />
-    );
-  }, [intl, refresh]);
+  const refreshLabel = intl.formatMessage({ id: ETranslations.global_refresh });
+  // The native apps refresh the list with a pull instead.
+  const refreshButton = platformEnv.isNative ? null : (
+    <IconButton
+      testID="support-refresh"
+      position="absolute"
+      top={SUPPORT_CLOSE_TOP}
+      left={SUPPORT_CLOSE_SIDE}
+      icon="RefreshCcwOutline"
+      variant="tertiary"
+      // No tooltip `title`: the tooltip mounts on the first focus and swaps
+      // the button for a new node, which drops keyboard focus.
+      // The apps read `accessibilityLabel`; on web only `aria-label` reaches
+      // the element.
+      accessibilityLabel={refreshLabel}
+      aria-label={refreshLabel}
+      onPress={() => {
+        void refresh();
+      }}
+    />
+  );
   const messagesLabel = homeContent.data?.messagesLabel;
-  // The navigation bar is keyed by its `title`, so a title that arrives late
-  // would remount the bar and take focus away from its buttons. The label is
-  // rendered into a bar whose `title` never changes.
-  const renderTitle = useCallback(
-    () =>
-      labelsLoading ? (
-        <YStack testID="support-messages-title-skeleton">
-          <Skeleton.HeadingLg />
-        </YStack>
-      ) : (
-        <SizableText
-          testID="support-messages-title"
-          role="heading"
-          aria-level={1}
-          // Matches the default navigation title of each platform.
-          size={platformEnv.isNativeAndroid ? '$headingXl' : '$headingLg'}
-          numberOfLines={1}
-        >
-          {messagesLabel}
-        </SizableText>
-      ),
-    [labelsLoading, messagesLabel],
+  // Drawn by the screen instead of the navigation bar, so its close button
+  // sits where the home header puts it.
+  const messagesHeader = (
+    <YStack testID="support-messages-header" pt={SUPPORT_CLOSE_TOP} pb="$2">
+      <XStack
+        // As tall as the buttons beside it, and raised like them: a tertiary
+        // icon button pulls itself up by 7 dp to align its glyph.
+        h="$9"
+        mt={-7}
+        px="$16"
+        alignItems="center"
+        justifyContent="center"
+      >
+        {labelsLoading ? (
+          <YStack testID="support-messages-title-skeleton">
+            <Skeleton.HeadingLg />
+          </YStack>
+        ) : (
+          <SizableText
+            testID="support-messages-title"
+            role="heading"
+            aria-level={1}
+            size="$headingLg"
+            numberOfLines={1}
+          >
+            {messagesLabel}
+          </SizableText>
+        )}
+      </XStack>
+      {refreshButton}
+      <SupportCloseButton onPress={navigation.popStack} />
+    </YStack>
   );
   // Cards that already answered stay behind the placeholders until then.
   const homeCards = homeLoading ? undefined : homeContent.data;
@@ -516,18 +533,9 @@ export function SupportInbox({
   return (
     <Page>
       <Page.Body>
-        <YStack
-          flex={1}
-          bg="$bgApp"
-          pt={home && platformEnv.isNativeAndroid ? top : 0}
-        >
-          {/* The message list titles itself in the navigation bar. */}
-          <Page.Header
-            title=""
-            headerTitle={home ? undefined : renderTitle}
-            headerRight={home ? undefined : renderRefresh}
-            headerShown={!home}
-          />
+        <YStack flex={1} bg="$bgApp" pt={platformEnv.isNativeAndroid ? top : 0}>
+          {/* Both tabs draw their own header. */}
+          <Page.Header headerShown={false} />
           {home ? (
             <LinearGradient
               pointerEvents="none"
@@ -541,6 +549,7 @@ export function SupportInbox({
               locations={[0, 0.35, 1]}
             />
           ) : null}
+          {home ? null : messagesHeader}
           <FlatList
             ref={list}
             testID="support-conversation-list"

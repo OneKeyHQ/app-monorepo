@@ -1174,6 +1174,31 @@ it('does not acknowledge cached unread data again until a fresh foreground respo
   await waitFor(() => expect(readCount()).toBe(2));
 });
 
+it('closes support from the same button on both tabs', async () => {
+  mockRoute.name = 'IntercomMessages';
+  render(<SupportScreen />);
+  await screen.findByTestId('support-messages-title');
+  // One close button per screen, drawn by whichever tab is showing.
+  expect(screen.getAllByTestId('support-close')).toHaveLength(1);
+  fireEvent.click(screen.getByTestId('support-home'));
+  await screen.findByTestId('support-home-header');
+  expect(screen.getAllByTestId('support-close')).toHaveLength(1);
+  fireEvent.click(screen.getByTestId('support-close'));
+  expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
+});
+
+it('leaves refreshing the message list to the pull gesture in the apps', async () => {
+  const restore = setPlatform('isNative');
+  try {
+    mockRoute.name = 'IntercomMessages';
+    render(<SupportScreen />);
+    await screen.findByTestId('support-conversation-42');
+    expect(screen.queryByTestId('support-refresh')).toBeNull();
+  } finally {
+    restore();
+  }
+});
+
 it('switches from the message list to Home in place', async () => {
   // Unread replies open the message list as the first support screen.
   mockRoute.name = 'IntercomMessages';

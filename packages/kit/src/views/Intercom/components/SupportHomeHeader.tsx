@@ -122,18 +122,30 @@ export function SupportHomeHeader({
           </YStack>
         </YStack>
       )}
-      <IconButton
-        testID="support-close"
-        position="absolute"
-        top="$8"
-        right="$6"
-        icon="CrossedLargeOutline"
-        variant="tertiary"
-        accessibilityLabel={intl.formatMessage({
-          id: ETranslations.global_close,
-        })}
-        onPress={onClose}
-      />
+      <SupportCloseButton onPress={onClose} />
     </YStack>
+  );
+}
+
+// Both support tabs draw their close button here, so switching tabs never
+// moves it. On home it lines up with the logo row.
+export const SUPPORT_CLOSE_TOP = '$10';
+export const SUPPORT_CLOSE_SIDE = '$6';
+
+export function SupportCloseButton({ onPress }: { onPress: () => void }) {
+  const intl = useIntl();
+  return (
+    <IconButton
+      testID="support-close"
+      position="absolute"
+      top={SUPPORT_CLOSE_TOP}
+      right={SUPPORT_CLOSE_SIDE}
+      icon="CrossedLargeOutline"
+      variant="tertiary"
+      accessibilityLabel={intl.formatMessage({
+        id: ETranslations.global_close,
+      })}
+      onPress={onPress}
+    />
   );
 }
