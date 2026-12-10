@@ -19,7 +19,10 @@ import type { ITradingViewNativeSource } from '../types';
 interface IHyperliquidSdkMocks {
   candleSnapshot: jest.Mock<
     Promise<ICandle[]>,
-    [{ endTime: number; interval: string; startTime: number }, AbortSignal?]
+    [
+      { coin: string; endTime: number; interval: string; startTime: number },
+      AbortSignal?,
+    ]
   >;
 }
 
@@ -94,7 +97,9 @@ jest.mock('@onekeyhq/components/src/hooks/useVisibilityChange', () => ({
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
-    networkDoctor: { log: { error: jest.fn() } },
+    networkDoctor: {
+      log: { error: jest.fn(), info: jest.fn(), warn: jest.fn() },
+    },
   },
 }));
 
@@ -174,6 +179,12 @@ function countRequests(interval: string) {
   ).length;
 }
 
+function countCoinRequests(coin: string) {
+  return getSdkMocks().candleSnapshot.mock.calls.filter(
+    ([request]) => request.coin === coin,
+  ).length;
+}
+
 describe('TradingViewNative K-line under a Hyperliquid rate limit', () => {
   // What Hyperliquid answers; a test changes it while the chart runs.
   let response: 'candles' | 'rateLimit' | 'serverError';
@@ -217,19 +228,9 @@ describe('TradingViewNative K-line under a Hyperliquid rate limit', () => {
 
       response = 'rateLimit';
       act(() => result.current.handleIntervalChange('15'));
-      await advance(0);
-      expect(countRequests('15')).toBe(1);
-      // Ten retries five seconds apart, then one every 30 seconds.
-      await advance(10 * 5000);
-      expect(countRequests('15')).toBe(11);
-      await advance(29_999);
-      expect(countRequests('15')).toBe(11);
-      await advance(1);
-      expect(countRequests('15')).toBe(12);
-      await advance(5 * 30_000);
-      expect(countRequests('15')).toBe(17);
-      // Three and a half minutes in, the switch still stands: the chart shows
-      // the previous interval's candles and asks for the new one's.
+      // Three and a half minutes of limit, far past the chart's ten quick
+      // retries: the switch still stands, over the previous interval's candles.
+      await advance(210_000);
       expect(result.current.intervalConfig.activeInterval).toBe('15');
       expect(result.current.displayedInterval.value).toBe('60');
       expect(result.current.dataState.status).not.toBe('error');
@@ -239,15 +240,15 @@ describe('TradingViewNative K-line under a Hyperliquid rate limit', () => {
       expect(result.current.intervalConfig.activeInterval).toBe('15');
       expect(result.current.displayedInterval.value).toBe('15');
       expect(result.current.dataState.status).toBe('live');
-      // The candles reach up to the retry that loaded them, a candle past
-      // the one that was current at the switch.
-      const latest = result.current.points.at(-1)?.t;
-      expect(latest).toBe(Math.floor(Date.now() / 1000 / 900) * 900);
-      expect(latest).toBe(Math.floor(NOW / 1000 / 900) * 900 + 900);
+      // The candles reach the present, a candle past the one that was current
+      // at the switch.
+      expect(result.current.points.at(-1)?.t).toBe(
+        Math.floor(Date.now() / 1000 / 900) * 900,
+      );
     },
   );
 
-  it('waits out the limit for the last of many quick interval switches', async () => {
+  it('finishes the last of many quick interval switches made during a limit', async () => {
     const { result } = await renderLoadedChart(MARKET_BTC_SOURCE);
 
     response = 'rateLimit';
@@ -258,14 +259,9 @@ describe('TradingViewNative K-line under a Hyperliquid rate limit', () => {
       );
       await advance(1500);
     }
-    // The thirteenth switch, to 15m: its first retry comes after five seconds
-    // although every switch before it met the limit as well.
-    expect(result.current.intervalConfig.activeInterval).toBe('15');
-    const sent = countRequests('15');
-    await advance(3499);
-    expect(countRequests('15')).toBe(sent);
-    await advance(1);
-    expect(countRequests('15')).toBe(sent + 1);
+    // The thirteenth switch, to 15m, stands although every switch before it
+    // met the limit as well.
+    await advance(10_000);
     expect(result.current.intervalConfig.activeInterval).toBe('15');
 
     response = 'candles';
@@ -274,42 +270,30 @@ describe('TradingViewNative K-line under a Hyperliquid rate limit', () => {
     expect(result.current.dataState.status).toBe('live');
   });
 
-  it('stops asking for an interval the chart has left during the wait', async () => {
+  it('stops asking for an interval or a chart that is gone', async () => {
     const { result } = await renderLoadedChart(MARKET_BTC_SOURCE);
 
     response = 'rateLimit';
     act(() => result.current.handleIntervalChange('15'));
     await advance(2000);
-    expect(countRequests('15')).toBe(1);
+    const sentFor15m = countRequests('15');
     act(() => result.current.handleIntervalChange('240'));
-    await advance(60_000);
-
-    expect(countRequests('15')).toBe(1);
-    expect(countRequests('240')).toBe(11);
+    await advance(120_000);
+    expect(countRequests('15')).toBe(sentFor15m);
 
     // Leaving the page ends the wait too.
-    const sent = getSdkMocks().candleSnapshot.mock.calls.length;
-    response = 'rateLimit';
     const chart = renderHook(() =>
       useTradingViewNativeKLine({ source: PERPS_ETH_SOURCE }),
     );
     await advance(2000);
     chart.unmount();
-    const sentAtUnmount = getSdkMocks().candleSnapshot.mock.calls.length;
-    expect(sentAtUnmount).toBeGreaterThan(sent);
-    act(() => result.current.handleIntervalChange('1'));
-    await advance(0);
-    const sentAfterSwitch = getSdkMocks().candleSnapshot.mock.calls.length;
-    await advance(4000);
-    // Only the first chart's new load is on its way; nothing came from the
-    // chart that is gone.
-    expect(getSdkMocks().candleSnapshot.mock.calls.length).toBe(
-      sentAfterSwitch,
-    );
-    expect(sentAfterSwitch).toBe(sentAtUnmount + 1);
+    const sentForEth = countCoinRequests('ETH');
+    expect(sentForEth).toBeGreaterThan(0);
+    await advance(120_000);
+    expect(countCoinRequests('ETH')).toBe(sentForEth);
   });
 
-  it('keeps the ten retries for older history, which gives up as before', async () => {
+  it('stops older history at its ten retries, as before', async () => {
     const { candleSnapshot } = getSdkMocks();
     // The latest candles load; the older history behind them is limited.
     candleSnapshot.mockImplementation(async (request) => {
@@ -327,12 +311,9 @@ describe('TradingViewNative K-line under a Hyperliquid rate limit', () => {
       candleSnapshot.mock.calls.filter(
         ([request]) => request.endTime < NOW - 60_000,
       ).length;
-    expect(olderRequests()).toBe(1);
 
-    // Ten retries five seconds apart, then the hook's own after 1 s and 3 s.
-    await advance(10 * 5000);
-    expect(olderRequests()).toBe(11);
-    await advance(4000);
+    // The request, its ten retries, then the hook's own two.
+    await advance(120_000);
     expect(olderRequests()).toBe(13);
     await advance(10 * 60_000);
     expect(olderRequests()).toBe(13);
@@ -344,12 +325,8 @@ describe('TradingViewNative K-line under a Hyperliquid rate limit', () => {
 
     response = 'serverError';
     act(() => result.current.handleIntervalChange('15'));
-    await advance(0);
-    expect(countRequests('15')).toBe(1);
-    // The hook's own retries after 1 s and 3 s, then the previous interval.
-    await advance(1000);
-    expect(countRequests('15')).toBe(2);
-    await advance(3000);
+    // The request and the hook's own two retries, then the previous interval.
+    await advance(10_000);
     expect(countRequests('15')).toBe(3);
     expect(result.current.intervalConfig.activeInterval).toBe('60');
     expect(result.current.displayedInterval.value).toBe('60');

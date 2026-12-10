@@ -331,7 +331,22 @@ export class TradingViewNativeHyperliquidGateway {
     waitOutRateLimit?: ITradingViewNativeHistoryRequest['waitOutRateLimit'];
   }) {
     const client = this.getInfoClient(environment);
+    const startedAt = Date.now();
     let requestEndTime = endTime;
+    // A request that reaches the slow pace is logged then and when it ends,
+    // not on each retry, with its coin and interval only.
+    let reachedSlowPace = false;
+    const logSlowPace = (level: 'info' | 'warn', state: string) => {
+      const seconds = Math.round((Date.now() - startedAt) / 1000);
+      defaultLogger.networkDoctor.log[level]({
+        info: `Hyperliquid candles ${coin} ${interval}: ${state} ${seconds} s after the first request`,
+      });
+    };
+    const logSlowPaceEnd = (outcome: 'aborted' | 'failed' | 'loaded') => {
+      if (reachedSlowPace) {
+        logSlowPace('info', outcome);
+      }
+    };
     for (;;) {
       try {
         const candles = await client.candleSnapshot(
@@ -340,9 +355,11 @@ export class TradingViewNativeHyperliquidGateway {
         );
         // The limit has lifted: the chart's next rate limit gets all retries.
         rateLimitRetries.used = 0;
+        logSlowPaceEnd('loaded');
         return candles;
       } catch (error) {
         if (!waitOutRateLimit || !isRateLimitError(error)) {
+          logSlowPaceEnd(signal?.aborted ? 'aborted' : 'failed');
           throw error;
         }
         // Only an abort ends a wait without a limit, so it needs a signal.
@@ -355,10 +372,20 @@ export class TradingViewNativeHyperliquidGateway {
         const retryDelay = hasRetry
           ? RATE_LIMIT_RETRY_DELAY_MS
           : RATE_LIMIT_SLOW_RETRY_DELAY_MS;
+        if (!hasRetry && !reachedSlowPace) {
+          reachedSlowPace = true;
+          logSlowPace(
+            'warn',
+            `still rate limited, retrying every ${
+              RATE_LIMIT_SLOW_RETRY_DELAY_MS / 1000
+            } s,`,
+          );
+        }
         onRateLimitWait?.(retryDelay);
         await waitForRateLimitRetry(retryDelay, signal);
         // Stop once the caller aborts; it ignores the error.
         if (signal?.aborted) {
+          logSlowPaceEnd('aborted');
           throw error;
         }
         // A retry counts when it is sent, so a wait an abort ended costs none.

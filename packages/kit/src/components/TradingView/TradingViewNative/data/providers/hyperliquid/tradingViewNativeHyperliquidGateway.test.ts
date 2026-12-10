@@ -64,9 +64,18 @@ jest.mock('@nktkas/hyperliquid', () => {
   };
 });
 
+const mockLogInfo = jest.fn<void, [{ info: string }]>();
+const mockLogWarn = jest.fn<void, [{ info: string }]>();
+
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
-    networkDoctor: { log: { error: jest.fn() } },
+    networkDoctor: {
+      log: {
+        error: jest.fn(),
+        info: (log: { info: string }) => mockLogInfo(log),
+        warn: (log: { info: string }) => mockLogWarn(log),
+      },
+    },
   },
 }));
 
@@ -868,6 +877,94 @@ describe('TradingViewNative Hyperliquid gateway', () => {
         jest.advanceTimersByTimeAsync(5000),
       ]);
       expect(mocks?.candleSnapshot).toHaveBeenCalledTimes(11);
+      // Only a request at the slow pace is logged.
+      expect(mockLogWarn).not.toHaveBeenCalled();
+      expect(mockLogInfo).not.toHaveBeenCalled();
+    });
+
+    it('logs a request once when it reaches the slow pace and once when it loads', async () => {
+      const gateway = new TradingViewNativeHyperliquidGateway();
+      const mocks = globalMockBag.__tradingViewNativeHyperliquidGatewayMocks;
+      mocks?.candleSnapshot.mockRejectedValue(httpError(429));
+
+      const result = gateway.fetchCandles({
+        ...request,
+        signal: new AbortController().signal,
+        waitOutRateLimit: 'untilAborted',
+      });
+      // Nothing while the ten quick retries last.
+      await jest.advanceTimersByTimeAsync(10 * 5000 - 1);
+      expect(mockLogWarn).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockLogWarn.mock.calls).toEqual([
+        [
+          {
+            info: 'Hyperliquid candles BTC 1h: still rate limited, retrying every 30 s, 50 s after the first request',
+          },
+        ],
+      ]);
+
+      // Not on each slow retry.
+      await jest.advanceTimersByTimeAsync(2 * 30_000);
+      expect(mockLogWarn).toHaveBeenCalledTimes(1);
+      expect(mockLogInfo).not.toHaveBeenCalled();
+
+      mocks?.candleSnapshot.mockResolvedValueOnce([buildCandle()]);
+      await jest.advanceTimersByTimeAsync(30_000);
+      await expect(result).resolves.toMatchObject({ total: 1 });
+      expect(mockLogInfo.mock.calls).toEqual([
+        [
+          {
+            info: 'Hyperliquid candles BTC 1h: loaded 140 s after the first request',
+          },
+        ],
+      ]);
+      expect(mockLogWarn).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs how a request at the slow pace ends when it is aborted or fails', async () => {
+      const gateway = new TradingViewNativeHyperliquidGateway();
+      const mocks = globalMockBag.__tradingViewNativeHyperliquidGatewayMocks;
+      const rateLimit = httpError(429);
+      mocks?.candleSnapshot.mockRejectedValue(rateLimit);
+      const abortController = new AbortController();
+
+      const aborted = gateway.fetchCandles({
+        ...request,
+        signal: abortController.signal,
+        waitOutRateLimit: 'untilAborted',
+      });
+      await jest.advanceTimersByTimeAsync(10 * 5000 + 10_000);
+      abortController.abort();
+      await expect(aborted).rejects.toBe(rateLimit);
+      expect(mockLogInfo.mock.calls).toEqual([
+        [
+          {
+            info: 'Hyperliquid candles BTC 1h: aborted 60 s after the first request',
+          },
+        ],
+      ]);
+
+      // Another error ends the wait; the log does not carry the error.
+      const serverError = httpError(500);
+      const failed = gateway.fetchCandles({
+        ...request,
+        signal: new AbortController().signal,
+        waitOutRateLimit: 'untilAborted',
+      });
+      await jest.advanceTimersByTimeAsync(10 * 5000);
+      mocks?.candleSnapshot.mockRejectedValueOnce(serverError);
+      await Promise.all([
+        expect(failed).rejects.toBe(serverError),
+        jest.advanceTimersByTimeAsync(30_000),
+      ]);
+      expect(mockLogInfo.mock.calls.at(-1)).toEqual([
+        {
+          info: 'Hyperliquid candles BTC 1h: failed 80 s after the first request',
+        },
+      ]);
+      expect(mockLogInfo).toHaveBeenCalledTimes(2);
+      expect(mockLogWarn).toHaveBeenCalledTimes(2);
     });
 
     it('fails other request errors without waiting', async () => {
