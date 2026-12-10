@@ -1058,6 +1058,7 @@ export function ManagePositionContent({
     if (!isExternalOwner) return content;
     return (
       <ExternalOwnerRetainedView
+        fill
         scopeKey={JSON.stringify([
           accountId,
           indexedAccountId,

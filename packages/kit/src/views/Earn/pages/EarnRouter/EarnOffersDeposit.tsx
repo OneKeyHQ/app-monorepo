@@ -1873,6 +1873,7 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
   );
   return (
     <ExternalOwnerRetainedView
+      fill
       scopeKey={JSON.stringify([selectedAccount.walletId, accountId])}
       ownerToken={ready ? owner.ownerToken : undefined}
       pending={!ready}
