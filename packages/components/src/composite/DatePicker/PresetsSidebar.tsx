@@ -1,5 +1,7 @@
 import { memo, useCallback, useMemo } from 'react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { SizableText, Stack, YStack } from '../../primitives';
 
 import type { IDateRange, IDateRangePreset } from './type';
@@ -19,6 +21,14 @@ export const PRESETS_SIDEBAR_WIDTH = 156;
 // item, the active one marked by its background only.
 const hoverStyleConst = { backgroundColor: '$bgHover' } as const;
 const pressStyleConst = { backgroundColor: '$bgActive' } as const;
+const focusVisibleStyleConst = {
+  outlineWidth: 2,
+  outlineStyle: 'solid',
+  // The theme's focusRing gray is about 1.6:1 against the menu, under the 3:1
+  // a focus indicator needs.
+  outlineColor: '$iconSubdued',
+  outlineOffset: -2,
+} as const;
 
 function PresetItem({
   label,
@@ -34,6 +44,17 @@ function PresetItem({
   const handlePress = useCallback(() => {
     onPress(preset);
   }, [onPress, preset]);
+  // Tamagui leaves a pressable Stack out of the tab order on web and doesn't
+  // press it with Enter or Space, so the item takes the button role there.
+  const handleKeyDown = useCallback(
+    (event: { key: string; preventDefault: () => void }) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        onPress(preset);
+      }
+    },
+    [onPress, preset],
+  );
 
   return (
     <Stack
@@ -44,7 +65,16 @@ function PresetItem({
       backgroundColor={isActive ? '$bgActive' : 'transparent'}
       hoverStyle={isActive ? undefined : hoverStyleConst}
       pressStyle={pressStyleConst}
+      focusVisibleStyle={focusVisibleStyleConst}
       onPress={handlePress}
+      {...(platformEnv.isRuntimeBrowser
+        ? {
+            role: 'button' as const,
+            tabIndex: 0,
+            'aria-pressed': isActive,
+            onKeyDown: handleKeyDown,
+          }
+        : null)}
     >
       <SizableText size="$bodyMdMedium" color="$text" userSelect="none">
         {label}

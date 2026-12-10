@@ -62,6 +62,10 @@ import {
 } from '../../../states/jotai/contexts/historyList';
 import { useHomeTokenListSnapshot } from '../../../states/jotai/contexts/tokenList/cells';
 import { maybeOpenPrivateSendHistoryDetail } from '../../Swap/utils/privateSendHistory';
+import {
+  HistoryFilterAppliedRow,
+  useHistoryFilteredList,
+} from '../components/HistoryFilter';
 import { HomeHistoryListView } from '../components/HomeHistoryListView';
 import { HomeTokenListProviderMirrorWrapper } from '../components/HomeTokenListProvider';
 import { onHomePageRefresh } from '../components/PullToRefresh';
@@ -823,6 +827,19 @@ function TxHistoryListContainer(
     frozenTopEnabled,
     frozenTopIdentityKey,
   );
+  const historyFilter = useHistoryFilteredList(
+    displayedHistoryData,
+    frozenTopIdentityKey,
+    isFrozenTopTabScenario,
+    {
+      hasMore: !!loadMoreHasMore,
+      isAllNetworks: isAllNetworksList,
+      accountId: account?.id,
+      networkId: network?.id,
+      loadMore: loadMoreEnabled ? loadMore : undefined,
+      isLoadingMore,
+    },
+  );
 
   const lastVisibilityRefreshAtRef = useRef(0);
   const handleRefreshOnVisibilityActive = useCallback(() => {
@@ -899,7 +916,10 @@ function TxHistoryListContainer(
   const listHeaderComponent = useMemo(
     () =>
       platformEnv.isNative ? (
-        <NotificationEnableAlert scene="txHistory" />
+        <>
+          <NotificationEnableAlert scene="txHistory" />
+          <HistoryFilterAppliedRow />
+        </>
       ) : null,
     [],
   );
@@ -908,7 +928,7 @@ function TxHistoryListContainer(
     <>
       <HomeHistoryListView
         frozenTopEnabled={frozenTopEnabled}
-        frozenTopIdentityKey={frozenTopIdentityKey}
+        frozenTopIdentityKey={historyFilter.identityKey}
         onAwayFromTopChange={onAwayFromTopChange}
         observeFrozenTop={isFrozenTopTabScenario}
         plainMode={plainMode}
@@ -917,7 +937,9 @@ function TxHistoryListContainer(
         inTabList
         hideValue
         onRefresh={onHomePageRefresh}
-        data={displayedHistoryData}
+        data={historyFilter.data}
+        ListEmptyComponent={historyFilter.ListEmptyComponent}
+        ListFooterComponent={historyFilter.ListFooterComponent}
         onPressHistory={handleHistoryItemPress}
         showHeader
         showFooter
@@ -939,9 +961,13 @@ function TxHistoryListContainer(
         emptyTitle={emptyTitle}
         emptyDescription={emptyDescription}
         ListHeaderComponent={listHeaderComponent}
-        onEndReached={loadMoreEnabled ? loadMore : undefined}
+        onEndReached={
+          loadMoreEnabled && !historyFilter.paginationPaused
+            ? loadMore
+            : undefined
+        }
         isLoadingMore={isLoadingMore}
-        hasMore={loadMoreHasMore}
+        hasMore={!historyFilter.paginationPaused && loadMoreHasMore}
       />
     </>
   );

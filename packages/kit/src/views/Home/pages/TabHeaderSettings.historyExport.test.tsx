@@ -32,6 +32,10 @@ const mockDustSweep = {
   openDustSweep: jest.fn((_entry: string) => undefined),
 };
 const mockPopover = jest.fn();
+const mockFilterBar = { visible: false };
+// The home page's filter: absent elsewhere, where the button keeps the popover.
+const mockHomeFilter: { filter: object | null } = { filter: null };
+const mockOpenFilterPage = jest.fn();
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -223,6 +227,18 @@ jest.mock('../../../hooks/useManageToken', () => ({
   }),
 }));
 
+jest.mock('../components/HistoryFilter/useHistoryFilterBarVisible', () => ({
+  useHistoryFilterBarVisible: () => mockFilterBar.visible,
+}));
+
+jest.mock('../components/HistoryFilter/HistoryFilterContext', () => ({
+  useHistoryFilterConditions: () => mockHomeFilter.filter,
+}));
+
+jest.mock('../components/HistoryFilter/useOpenHistoryFilterPage', () => ({
+  useOpenHistoryFilterPage: () => mockOpenFilterPage,
+}));
+
 jest.mock('../../../states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({
     activeAccount: {
@@ -238,6 +254,8 @@ describe('TabHeaderSettings history export entry', () => {
     mockToolbarState.enabled = false;
     mockToolbarState.selected = false;
     mockDustSweep.canDustSweep = false;
+    mockFilterBar.visible = false;
+    mockHomeFilter.filter = null;
     mockClosePopover.mockResolvedValue(undefined);
     mockWait.mockResolvedValue(undefined);
   });
@@ -281,6 +299,61 @@ describe('TabHeaderSettings history export entry', () => {
       [EHomeWalletTab.Portfolio, undefined],
       [EHomeWalletTab.History, undefined],
     ]);
+  });
+
+  it('leaves the History settings to the filter row when it is shown', () => {
+    mockFilterBar.visible = true;
+    const onConfig = jest.fn();
+    const { unmount } = render(
+      <TabHeaderSettings
+        focusedTab={ETranslations.global_history}
+        nativeToolbar={{ onConfig }}
+      />,
+    );
+    expect(
+      onConfig.mock.calls.filter(([key]) => key === EHomeWalletTab.History),
+    ).toEqual([]);
+    expect(screen.queryByTestId('home-export-transaction-history')).toBeNull();
+    unmount();
+    render(<TabHeaderSettings focusedTab={ETranslations.global_history} />);
+    expect(screen.queryByTestId('home-export-transaction-history')).toBeNull();
+  });
+
+  it('opens the filter page from the History button inside the home page', () => {
+    mockToolbarState.enabled = true;
+    mockHomeFilter.filter = { conditions: {} };
+    const onConfig = jest.fn();
+    const onPressConsumed = jest.fn();
+    const press = {
+      key: EHomeWalletTab.History,
+      anchorRect: { x: 1, y: 2, width: 38, height: 38 },
+    };
+    const { unmount } = render(
+      <TabHeaderSettings
+        focusedTab={ETranslations.global_history}
+        nativeToolbar={{ onConfig, press, onPressConsumed }}
+      />,
+    );
+    // The applied-filter chips show what is on; the button stays plain.
+    expect(onConfig).toHaveBeenCalledWith(
+      EHomeWalletTab.History,
+      expect.objectContaining({ selected: false }),
+    );
+    expect(onPressConsumed).toHaveBeenCalledWith(press);
+    expect(mockOpenFilterPage).toHaveBeenCalledTimes(1);
+    expect(
+      mockPopover.mock.calls.filter(
+        ([props]) => props.kind === 'TxHistorySettingsContent',
+      ),
+    ).toEqual([]);
+    unmount();
+    // Without the native toolbar the page draws its own button.
+    render(<TabHeaderSettings focusedTab={ETranslations.global_history} />);
+    fireEvent.click(
+      screen.getByTestId('home-filter-scam-history-supported-icon-btn'),
+    );
+    expect(mockOpenFilterPage).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('home-export-transaction-history')).toBeNull();
   });
 
   it('lists Dust sweep in the Spot filter panel', async () => {

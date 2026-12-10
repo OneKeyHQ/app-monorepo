@@ -121,6 +121,12 @@ jest.mock(
     ),
 );
 jest.mock('./perpsChainTrace', () => ({ debugPerpsChain: jest.fn() }));
+jest.mock('../components/HistoryFilter', () => ({
+  HistoryFilterAppliedRow: () => null,
+  HistoryFilterBar: () => null,
+  HistoryFilterProvider: ({ children }: { children: React.ReactNode }) =>
+    children,
+}));
 jest.mock('react-native-pager-view', () => ({
   ScrollEdgeEffect: { Hard: 'hard', Soft: 'soft' },
   CollapsiblePagerView: ({

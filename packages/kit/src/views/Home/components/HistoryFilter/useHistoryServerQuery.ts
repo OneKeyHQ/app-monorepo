@@ -1,0 +1,162 @@
+import { useEffect, useState } from 'react';
+
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
+
+import { getHistoryTxTime } from './historyFilterUtils';
+
+// Enough for a token or a statement period; past it the answer says how far
+// back it looked instead of claiming to be complete.
+const MAX_PAGES = 8;
+
+// One empty answer, so an idle query doesn't hand the list a new array each
+// render.
+const NO_TXS: IAccountHistoryTx[] = [];
+
+export type IHistoryServerQuery = {
+  active: boolean;
+  loading: boolean;
+  // The request failed: the caller falls back to the rows it already has
+  // rather than reporting "no results".
+  failed: boolean;
+  txs: IAccountHistoryTx[];
+  // Older rows exist beyond the pages fetched.
+  hasMore: boolean;
+};
+
+// On a single network a token or a period is asked of the server (the history
+// request already takes both), so the answer covers the whole period rather
+// than only the pages the list happened to load.
+export function useHistoryServerQuery({
+  enabled,
+  accountId,
+  networkId,
+  tokenIdOnNetwork,
+  rangeStart,
+  rangeEnd,
+  filterScam,
+  filterLowValue,
+  sourceCurrency,
+  refreshKey,
+}: {
+  enabled: boolean;
+  accountId?: string;
+  networkId?: string;
+  // undefined = any token; '' = the native coin.
+  tokenIdOnNetwork?: string;
+  rangeStart?: number;
+  rangeEnd?: number;
+  filterScam: boolean;
+  filterLowValue: boolean;
+  sourceCurrency: string;
+  // Changes when the list itself refreshes (a new or updated transaction), so
+  // the answer is asked again instead of going stale.
+  refreshKey: string;
+}): IHistoryServerQuery {
+  // What is asked; `key` adds the list's state, so new rows ask again.
+  const queryKey =
+    enabled && accountId && networkId
+      ? [
+          accountId,
+          networkId,
+          tokenIdOnNetwork ?? '*',
+          rangeStart ?? '',
+          rangeEnd ?? '',
+          filterScam,
+          filterLowValue,
+          sourceCurrency,
+        ].join('|')
+      : '';
+  const key = queryKey ? `${queryKey}|${refreshKey}` : '';
+  const [result, setResult] = useState<
+    | {
+        key: string;
+        queryKey: string;
+        txs: IAccountHistoryTx[];
+        hasMore: boolean;
+        failed: boolean;
+      }
+    | undefined
+  >();
+
+  useEffect(() => {
+    if (!key || !accountId || !networkId) return;
+    let cancelled = false;
+    void (async () => {
+      const rows = new Map<string, IAccountHistoryTx>();
+      let cursor: string | undefined;
+      let hasMore = true;
+      for (let page = 1; page <= MAX_PAGES && hasMore; page += 1) {
+        const r = await backgroundApiProxy.serviceHistory.fetchAccountHistory({
+          accountId,
+          networkId,
+          tokenIdOnNetwork,
+          filterScam,
+          filterLowValue,
+          excludeTestNetwork: true,
+          sourceCurrency,
+          minTimestampMs: rangeStart,
+          maxTimestampMs: rangeEnd,
+          ...(page > 1 ? { page, cursor } : {}),
+        });
+        if (cancelled) return;
+        r.txs.forEach((tx) => rows.set(tx.id, tx));
+        cursor = r.next;
+        hasMore = !!r.hasMoreOnChainHistory && !!cursor;
+        // Indexer chains only take an upper bound: stop once past the start.
+        if (
+          rangeStart !== undefined &&
+          r.txs.some((tx) => getHistoryTxTime(tx) < rangeStart)
+        ) {
+          hasMore = false;
+        }
+      }
+      if (cancelled) return;
+      setResult({
+        key,
+        queryKey,
+        txs: [...rows.values()].toSorted(
+          (a, b) => getHistoryTxTime(b) - getHistoryTxTime(a),
+        ),
+        hasMore,
+        failed: false,
+      });
+    })().catch(() => {
+      if (!cancelled) {
+        setResult({ key, queryKey, txs: [], hasMore: true, failed: true });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    key,
+    queryKey,
+    accountId,
+    networkId,
+    tokenIdOnNetwork,
+    rangeStart,
+    rangeEnd,
+    filterScam,
+    filterLowValue,
+    sourceCurrency,
+  ]);
+
+  const active = !!key;
+  const ready = active && result?.key === key;
+  // When only the list moved on (a new or confirmed transaction), the last
+  // answer stays up while the new one loads, so the rows don't drop to the
+  // loaded pages and back.
+  const shown =
+    result &&
+    (ready || (active && !result.failed && result.queryKey === queryKey))
+      ? result
+      : undefined;
+  return {
+    active,
+    loading: active && !shown,
+    failed: ready ? result.failed : false,
+    txs: shown ? shown.txs : NO_TXS,
+    hasMore: shown ? shown.hasMore : false,
+  };
+}

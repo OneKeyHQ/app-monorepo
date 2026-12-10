@@ -14,29 +14,15 @@ import {
   XStack,
   usePopoverContext,
 } from '@onekeyhq/components';
-import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useIsDeFiEnabled } from '@onekeyhq/kit/src/hooks/useIsDeFiEnabled';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   DustSweepEntryCapabilitiesProvider,
   useActiveAccountDustSweep,
 } from '@onekeyhq/kit/src/views/DustSweep/hooks/useNavigateToDustSweep';
-import {
-  useSettingsPersistAtom,
-  useTokenSelectorFilterPersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { getNetworkIdsSupportFilterScamHistory } from '@onekeyhq/shared/src/config/presetNetworks';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { useTokenSelectorFilterPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes } from '@onekeyhq/shared/src/routes';
-import { EModalBulkExportHistoryRoutes } from '@onekeyhq/shared/src/routes/bulkExportHistory';
-import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { isTokenSelectorDappTokenFilterSupportedNetwork } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
 import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
@@ -44,6 +30,10 @@ import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 import { ListItem } from '../../../components/ListItem';
 import { useManageToken } from '../../../hooks/useManageToken';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
+import { useHistoryFilterConditions } from '../components/HistoryFilter/HistoryFilterContext';
+import { useHistoryFilterBarVisible } from '../components/HistoryFilter/useHistoryFilterBarVisible';
+import { useOpenHistoryFilterPage } from '../components/HistoryFilter/useOpenHistoryFilterPage';
+import { useTxHistorySettings } from '../components/HistoryFilter/useTxHistorySettings';
 import { HomeTestIDs } from '../testIDs';
 
 import type {
@@ -330,9 +320,6 @@ function SpotTabSettings({
     </DustSweepEntryCapabilitiesProvider>
   );
 }
-const filterScamHistorySupportedNetworkIds = new Set(
-  getNetworkIdsSupportFilterScamHistory(),
-);
 
 function TxHistorySettingsContent({
   filterScamHistorySupported,
@@ -343,8 +330,7 @@ function TxHistorySettingsContent({
   onFilterLowValueHistoryChange,
   exportHistoryDescription,
   exportHistoryTitle,
-  isPrimeSubscriptionActive,
-  networkId,
+  onExportHistory,
 }: {
   filterScamHistorySupported: boolean;
   networkName: string;
@@ -354,29 +340,15 @@ function TxHistorySettingsContent({
   onFilterLowValueHistoryChange: (value: boolean) => void;
   exportHistoryDescription: string;
   exportHistoryTitle: ReactNode;
-  isPrimeSubscriptionActive: boolean;
-  networkId: string | undefined;
+  onExportHistory: ReturnType<typeof useTxHistorySettings>['exportHistory'];
 }) {
   const intl = useIntl();
-  const navigation = useAppNavigation();
   const { closePopover } = usePopoverContext();
 
-  const handleExportHistoryPress = useCallback(async () => {
-    defaultLogger.prime.subscription.primeEntryClick({
-      featureName: EPrimeFeatures.HistoryExport,
-      entryPoint: 'historySettings',
-      isPrimeActive: isPrimeSubscriptionActive,
-    });
-    await closePopover?.();
-    await timerUtils.wait(150);
-
-    navigation.pushModal(EModalRoutes.BulkExportHistoryModal, {
-      screen: EModalBulkExportHistoryRoutes.BulkExportHistoryModal,
-      params: {
-        networkId,
-      },
-    });
-  }, [closePopover, isPrimeSubscriptionActive, navigation, networkId]);
+  const handleExportHistoryPress = useCallback(
+    () => onExportHistory(closePopover),
+    [closePopover, onExportHistory],
+  );
 
   return (
     <Stack py="$2">
@@ -427,6 +399,9 @@ function TxHistorySettingsContent({
         />
       </ListItem>
       <ListItem
+        // The row only stops text selection for a plain-text title; this one
+        // carries the Prime badge.
+        userSelect="none"
         testID="home-export-transaction-history"
         onPress={handleExportHistoryPress}
         drillIn
@@ -446,15 +421,36 @@ function TxHistorySettings({
 }: {
   nativeToolbar?: IHomeNativeToolbar;
 }) {
+  // In the home page the button opens the filter page, which also holds the
+  // switches and export below; anywhere else it keeps this popover.
+  const filter = useHistoryFilterConditions();
+  const hasFilterPage = !!filter;
+  const openFilterPage = useOpenHistoryFilterPage();
   const nativePopover = useNativeSettingsToolbar(
     EHomeWalletTab.History,
     true,
     false,
     nativeToolbar,
   );
+  const nativeOpen = 'open' in nativePopover && nativePopover.open;
+  const setNativeOpen =
+    'onOpenChange' in nativePopover ? nativePopover.onOpenChange : undefined;
+  useEffect(() => {
+    if (!hasFilterPage || !nativeOpen) return;
+    setNativeOpen?.(false);
+    openFilterPage();
+  }, [hasFilterPage, nativeOpen, setNativeOpen, openFilterPage]);
   const intl = useIntl();
-  const [settings, setSettings] = useSettingsPersistAtom();
-  const { isPrimeSubscriptionActive } = useOneKeyAuth();
+  const {
+    filterScamHistorySupported,
+    networkName,
+    isFilterScamHistoryEnabled,
+    isFilterLowValueHistoryEnabled,
+    isPrimeActive,
+    onFilterScamHistoryChange,
+    onFilterLowValueHistoryChange,
+    exportHistory,
+  } = useTxHistorySettings();
   const exportHistoryTitleText = useMemo(
     () =>
       intl.formatMessage({
@@ -473,7 +469,7 @@ function TxHistorySettings({
     () => (
       <XStack alignItems="center" gap="$2">
         <SizableText size="$bodyLgMedium">{exportHistoryTitleText}</SizableText>
-        {isPrimeSubscriptionActive ? null : (
+        {isPrimeActive ? null : (
           <Badge badgeSize="sm" badgeType="default">
             <Badge.Text size="$bodySmMedium">
               {intl.formatMessage({
@@ -484,77 +480,63 @@ function TxHistorySettings({
         )}
       </XStack>
     ),
-    [exportHistoryTitleText, intl, isPrimeSubscriptionActive],
+    [exportHistoryTitleText, intl, isPrimeActive],
   );
 
-  const handleFilterScamHistoryOnChange = useCallback(
-    (value: boolean) => {
-      setSettings((v) => ({
-        ...v,
-        isFilterScamHistoryEnabled: !!value,
-      }));
-      appEventBus.emit(EAppEventBusNames.RefreshHistoryList, undefined);
-    },
-    [setSettings],
-  );
-
-  const handleFilterLowValueHistoryOnChange = useCallback(
-    (value: boolean) => {
-      setSettings((v) => ({
-        ...v,
-        isFilterLowValueHistoryEnabled: !!value,
-      }));
-      appEventBus.emit(EAppEventBusNames.RefreshHistoryList, undefined);
-    },
-    [setSettings],
-  );
-
-  const {
-    activeAccount: { network },
-  } = useActiveAccount({ num: 0 });
-
-  const filterScamHistorySupported = useMemo(
-    () =>
-      network?.isAllNetworks ||
-      filterScamHistorySupportedNetworkIds.has(network?.id ?? ''),
-    [network],
-  );
+  const filterTitle = intl.formatMessage({ id: ETranslations.global_filter });
+  if (hasFilterPage) {
+    return nativeToolbar ? null : (
+      <IconButton
+        testID="home-filter-scam-history-supported-icon-btn"
+        title={filterTitle}
+        variant="tertiary"
+        icon="SliderHorOutline"
+        onPress={openFilterPage}
+      />
+    );
+  }
 
   return (
-    <Stack>
-      <Popover
-        {...nativePopover}
-        title={intl.formatMessage({ id: ETranslations.global_filter })}
-        renderTrigger={
-          nativeToolbar ? null : (
-            <IconButton
-              testID="home-filter-scam-history-supported-icon-btn"
-              title={intl.formatMessage({
-                id: ETranslations.global_filter,
-              })}
-              variant="tertiary"
-              icon="SliderHorOutline"
-            />
-          )
-        }
-        renderContent={
-          <TxHistorySettingsContent
-            filterScamHistorySupported={!!filterScamHistorySupported}
-            networkName={network?.name ?? ''}
-            isFilterScamHistoryEnabled={!!settings.isFilterScamHistoryEnabled}
-            isFilterLowValueHistoryEnabled={
-              !!settings.isFilterLowValueHistoryEnabled
-            }
-            onFilterScamHistoryChange={handleFilterScamHistoryOnChange}
-            onFilterLowValueHistoryChange={handleFilterLowValueHistoryOnChange}
-            exportHistoryDescription={exportHistoryDescription}
-            exportHistoryTitle={exportHistoryTitle}
-            isPrimeSubscriptionActive={!!isPrimeSubscriptionActive}
-            networkId={network?.id}
+    <Popover
+      {...nativePopover}
+      title={filterTitle}
+      renderTrigger={
+        nativeToolbar ? null : (
+          <IconButton
+            testID="home-filter-scam-history-supported-icon-btn"
+            title={filterTitle}
+            variant="tertiary"
+            icon="SliderHorOutline"
           />
-        }
-      />
-    </Stack>
+        )
+      }
+      renderContent={
+        <TxHistorySettingsContent
+          filterScamHistorySupported={filterScamHistorySupported}
+          networkName={networkName}
+          isFilterScamHistoryEnabled={isFilterScamHistoryEnabled}
+          isFilterLowValueHistoryEnabled={isFilterLowValueHistoryEnabled}
+          onFilterScamHistoryChange={onFilterScamHistoryChange}
+          onFilterLowValueHistoryChange={onFilterLowValueHistoryChange}
+          exportHistoryDescription={exportHistoryDescription}
+          exportHistoryTitle={exportHistoryTitle}
+          onExportHistory={exportHistory}
+        />
+      }
+    />
+  );
+}
+
+// The home page's wide web layout keeps these in the History filter row's
+// More menu instead.
+function HistoryTabSettings({
+  nativeToolbar,
+}: {
+  nativeToolbar?: IHomeNativeToolbar;
+}) {
+  const inFilterBar = useHistoryFilterBarVisible();
+  return inFilterBar ? null : (
+    <TxHistorySettings nativeToolbar={nativeToolbar} />
   );
 }
 
@@ -589,7 +571,7 @@ function BasicTabHeaderSettings({
             nativeToolbar={nativeToolbar}
             spotFocused={focusedTab === portfolioName}
           />
-          <TxHistorySettings nativeToolbar={nativeToolbar} />
+          <HistoryTabSettings nativeToolbar={nativeToolbar} />
         </>
       );
     }
@@ -597,7 +579,7 @@ function BasicTabHeaderSettings({
       case portfolioName:
         return <SpotTabSettings nativeToolbar={nativeToolbar} spotFocused />;
       case historyName:
-        return <TxHistorySettings nativeToolbar={nativeToolbar} />;
+        return <HistoryTabSettings nativeToolbar={nativeToolbar} />;
       default:
         return null;
     }
