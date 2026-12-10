@@ -7,7 +7,6 @@
 package.json  @OneKeyHQ/big-fe-reviewer
 yarn.lock  @OneKeyHQ/big-fe-reviewer
 pnpm-lock.yaml  @OneKeyHQ/big-fe-reviewer
-package-lock.json  @OneKeyHQ/big-fe-reviewer
 Podfile.lock  @OneKeyHQ/big-fe-reviewer
 gradle.lockfile  @OneKeyHQ/big-fe-reviewer
 Cargo.lock  @OneKeyHQ/big-fe-reviewer
@@ -53,53 +52,26 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 /development/scripts/build-desktop-webview-preload.js  @OneKeyHQ/big-fe-reviewer
 /development/scripts/copy-injected.js  @OneKeyHQ/big-fe-reviewer
 
-# M: schema and migrations
-db  @OneKeyHQ/big-fe-reviewer
-DB  @OneKeyHQ/big-fe-reviewer
-dbs  @OneKeyHQ/big-fe-reviewer
-database  @OneKeyHQ/big-fe-reviewer
-Database  @OneKeyHQ/big-fe-reviewer
-migration  @OneKeyHQ/big-fe-reviewer
-Migration  @OneKeyHQ/big-fe-reviewer
-migrations  @OneKeyHQ/big-fe-reviewer
-Migrations  @OneKeyHQ/big-fe-reviewer
-dbsimple*  @OneKeyHQ/big-fe-reviewer
-dbSimple*  @OneKeyHQ/big-fe-reviewer
-DbSimple*  @OneKeyHQ/big-fe-reviewer
-*Migration.ts  @OneKeyHQ/big-fe-reviewer
-*Migration.tsx  @OneKeyHQ/big-fe-reviewer
-*Migration.*.ts  @OneKeyHQ/big-fe-reviewer
-*Migration.*.tsx  @OneKeyHQ/big-fe-reviewer
-*Migration.js  @OneKeyHQ/big-fe-reviewer
-*Migration.m  @OneKeyHQ/big-fe-reviewer
-*Migration.mm  @OneKeyHQ/big-fe-reviewer
-*Migration.swift  @OneKeyHQ/big-fe-reviewer
-*Migration.kt  @OneKeyHQ/big-fe-reviewer
-*Migration.java  @OneKeyHQ/big-fe-reviewer
-*migration.ts  @OneKeyHQ/big-fe-reviewer
-*migration.tsx  @OneKeyHQ/big-fe-reviewer
-*migration.*.ts  @OneKeyHQ/big-fe-reviewer
-*migration.*.tsx  @OneKeyHQ/big-fe-reviewer
-*migration.js  @OneKeyHQ/big-fe-reviewer
-*migration.m  @OneKeyHQ/big-fe-reviewer
-*migration.mm  @OneKeyHQ/big-fe-reviewer
-*migration.swift  @OneKeyHQ/big-fe-reviewer
-*migration.kt  @OneKeyHQ/big-fe-reviewer
-*migration.java  @OneKeyHQ/big-fe-reviewer
-*.sql  @OneKeyHQ/big-fe-reviewer
-*.SQL  @OneKeyHQ/big-fe-reviewer
-*schema.ts  @OneKeyHQ/big-fe-reviewer
-*Schema.ts  @OneKeyHQ/big-fe-reviewer
-*schema.tsx  @OneKeyHQ/big-fe-reviewer
-*Schema.tsx  @OneKeyHQ/big-fe-reviewer
+# M: schema, storage, and migrations
+/packages/kit-bg/src/dbs/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/migrations/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceV4Migration/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/states/jotai/atoms/v4migration.ts  @OneKeyHQ/big-fe-reviewer
+/packages/shared/types/v4Migration.ts  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/storage/  @OneKeyHQ/big-fe-reviewer
 
 # Shared UI foundations (core infrastructure & app-wide interaction primitives)
 /packages/components/tamagui.config.ts  @OneKeyHQ/big-fe-reviewer
 /packages/components/tamagui.animations*.ts  @OneKeyHQ/big-fe-reviewer
-/packages/components/src/hocs/  @OneKeyHQ/big-fe-reviewer
-/packages/components/src/layouts/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/hocs/Provider/*.ts  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/hocs/Provider/*.tsx  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/hocs/Provider/hooks/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/layouts/Navigation/Navigator/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/layouts/Navigation/Modal/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/layouts/Navigation/BottomTabs/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/layouts/Navigation/StackNavigator*.ts  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/layouts/Navigation/GlobalScreenOptions*.ts  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/layouts/Page/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/hooks/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/optimization/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/composite/Dialog/  @OneKeyHQ/big-fe-reviewer
@@ -110,7 +82,6 @@ DbSimple*  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/LazyPopover.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/ActionList/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/Toast/  @OneKeyHQ/big-fe-reviewer
-/packages/components/src/primitives/Button/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/forms/Input/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/forms/Form/  @OneKeyHQ/big-fe-reviewer
 
@@ -173,37 +144,23 @@ DbSimple*  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/commands/device/  @OneKeyHQ/big-fe-reviewer
 
 # A: auth and access
-# CODEOWNERS is case-sensitive. Keep the repository's spelling variants explicit.
-auth/  @OneKeyHQ/big-fe-reviewer
-Auth/  @OneKeyHQ/big-fe-reviewer
-crypto/  @OneKeyHQ/big-fe-reviewer
-Crypto/  @OneKeyHQ/big-fe-reviewer
-keystore/  @OneKeyHQ/big-fe-reviewer
-Keystore/  @OneKeyHQ/big-fe-reviewer
-KeyStore/  @OneKeyHQ/big-fe-reviewer
-webview/  @OneKeyHQ/big-fe-reviewer
-WebView/  @OneKeyHQ/big-fe-reviewer
-electron/  @OneKeyHQ/big-fe-reviewer
-Electron/  @OneKeyHQ/big-fe-reviewer
-ota/  @OneKeyHQ/big-fe-reviewer
-Ota/  @OneKeyHQ/big-fe-reviewer
-OTA/  @OneKeyHQ/big-fe-reviewer
-deeplink/  @OneKeyHQ/big-fe-reviewer
-Deeplink/  @OneKeyHQ/big-fe-reviewer
-DeepLink/  @OneKeyHQ/big-fe-reviewer
-secure/  @OneKeyHQ/big-fe-reviewer
-Secure/  @OneKeyHQ/big-fe-reviewer
-*hardware/  @OneKeyHQ/big-fe-reviewer
-*Hardware/  @OneKeyHQ/big-fe-reviewer
-*passphrase*  @OneKeyHQ/big-fe-reviewer
-*Passphrase*  @OneKeyHQ/big-fe-reviewer
-*privatekey*  @OneKeyHQ/big-fe-reviewer
-*privateKey*  @OneKeyHQ/big-fe-reviewer
-*PrivateKey*  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/hardware/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/security/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/biologyAuth/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/webAuth/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/travelMode/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/utils/passphraseUtils*  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/composite/DeviceStage/passphraseRules*  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/Onboarding/pages/ConnectHardwareWallet/passphraseStateUtils*  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/DeviceManagement/pages/DeviceDetailsModal/dialog/DialogPassphraseEnable.tsx  @OneKeyHQ/big-fe-reviewer
+*PrivateKey*.ts  @OneKeyHQ/big-fe-reviewer
+*PrivateKey*.tsx  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/components/WebView/  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/routes/config/deeplink/handler*  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/routes/config/deeplink/binance*  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/routes/config/deeplink/walletConnectPayLink.ts  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/routes/config/deeplink/primeSubscriptionExtHandoff*  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/routes/config/deeplink/ExtPrimeSubscriptionHandoffOnMount.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceOneKeyID/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServicePrime/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceIdentityExit/  @OneKeyHQ/big-fe-reviewer
@@ -217,6 +174,10 @@ Secure/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/src/offscreen/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/src/manifest/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/src/entry/  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/commands/auth/  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/core/auth/  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/config/config-schema.ts  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/schemas/auth-schema.ts  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/commands/security/  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/DAppConnection/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/config/oneKeyIdAuth*  @OneKeyHQ/big-fe-reviewer
@@ -236,3 +197,10 @@ Secure/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/config/endpointsMap*  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/endpoints/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceBase.ts  @OneKeyHQ/big-fe-reviewer
+
+# Non-critical exemptions under protected subtrees (last match wins)
+/apps/mobile/plugins/__tests__/moduleIdRegistry.test.js  @OneKeyHQ/big-fe
+/packages/shared/src/storage/DisplaySnapshotStorage/  @OneKeyHQ/big-fe
+/packages/shared/src/storage/SnapshotCache/  @OneKeyHQ/big-fe
+/packages/shared/src/storage/uiSnapshotCaches.ts  @OneKeyHQ/big-fe
+/packages/shared/src/storage/MockStorage.ts  @OneKeyHQ/big-fe
