@@ -863,6 +863,32 @@ test('message listener repair isolates MessageEvent.source per compartment and n
   partialMsgListener.fn(crossOriginEvent1);
   assert.notEqual(capturedPartialEvent.source, crossOriginSource);
   assert.equal(capturedPartialEvent.source.parent, undefined);
+
+  // TOCTOU getter on `length` must only be read once and exceptions must be translated to host Error
+  let lengthReads = 0;
+  const hostileSource = {
+    get length() {
+      lengthReads += 1;
+      return lengthReads === 1 ? 1 : { leakedRealmObj: true };
+    },
+    postMessage() {
+      const foreignErr = { isForeignError: true };
+      throw foreignErr;
+    },
+  };
+  realGlobal.Error = Error;
+  listeners[0].fn(
+    new FakeMessageEvent('message', {
+      source: hostileSource,
+      target: realGlobal,
+    }),
+  );
+  assert.equal(capturedEventA.source.length, 1);
+  assert.equal(lengthReads, 1);
+  assert.throws(
+    () => capturedEventA.source.postMessage('ping', 'https://example.com'),
+    (err) => err instanceof Error && !err.isForeignError,
+  );
 });
 
 test('SES source transforms preserve string and template literals while transforming code', () => {

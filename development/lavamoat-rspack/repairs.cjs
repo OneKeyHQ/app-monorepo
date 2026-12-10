@@ -143,15 +143,29 @@ const MESSAGE_EVENT_REPAIR = `
       get(_unused, prop) {
         if (BLOCKED_SOURCE_PROPS.has(prop)) return undefined;
         if (prop === 'self' || prop === 'window') return sourceProxy;
-        if (prop === 'postMessage') {
-          if (typeof val.postMessage !== 'function') return undefined;
-          return function postMessage(message, targetOrigin, transfer) {
-            if (arguments.length >= 3) val.postMessage(message, targetOrigin, transfer);
-            else val.postMessage(message, targetOrigin);
-          };
+        try {
+          if (prop === 'postMessage') {
+            if (typeof val.postMessage !== 'function') return undefined;
+            return function postMessage(message, targetOrigin, transfer) {
+              try {
+                if (arguments.length >= 3) {
+                  val.postMessage(message, targetOrigin, transfer);
+                } else {
+                  val.postMessage(message, targetOrigin);
+                }
+              } catch {
+                throw new theRealGlobalThis.Error('MessageEvent.source.postMessage failed');
+              }
+            };
+          }
+          if (prop === 'closed') return Boolean(val.closed);
+          if (prop === 'length') {
+            const len = val.length;
+            return typeof len === 'number' ? len : 0;
+          }
+        } catch {
+          throw new theRealGlobalThis.Error('Blocked cross-realm MessageEvent.source access');
         }
-        if (prop === 'closed') return Boolean(val.closed);
-        if (prop === 'length') return typeof val.length === 'number' ? val.length : 0;
         return undefined;
       },
       set: () => false,
