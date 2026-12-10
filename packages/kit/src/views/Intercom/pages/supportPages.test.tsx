@@ -300,6 +300,8 @@ jest.mock('@onekeyhq/components', () => {
     }),
     Button,
     IconButton: Button,
+    GlassButtonCapsule: ({ children }: PropsWithChildren) => children,
+    isLiquidGlassAvailable: () => false,
     HeaderIconButton: Button,
     YStack: View,
     XStack: View,

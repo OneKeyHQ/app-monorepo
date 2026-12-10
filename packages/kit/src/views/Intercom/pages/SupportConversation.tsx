@@ -12,7 +12,6 @@ import type { ReactElement, Ref } from 'react';
 import { useIntl } from 'react-intl';
 import { FlatList, View } from 'react-native';
 
-
 import {
   Button,
   IconButton,

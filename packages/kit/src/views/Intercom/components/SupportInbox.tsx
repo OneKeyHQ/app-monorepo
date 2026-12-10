@@ -44,10 +44,9 @@ import {
   ConversationRowSkeleton,
 } from '../components/ConversationRow';
 import {
-  SUPPORT_CLOSE_SIDE,
-  SUPPORT_CLOSE_TOP,
   SupportCloseButton,
   SupportHomeHeader,
+  getSupportCloseInset,
 } from '../components/SupportHomeHeader';
 import { SupportNavigation } from '../components/SupportNavigation';
 import { SupportPrimeNote } from '../components/SupportPrimeNote';
@@ -293,12 +292,11 @@ export function SupportInbox({
   };
   const refreshLabel = intl.formatMessage({ id: ETranslations.global_refresh });
   // The native apps refresh the list with a pull instead.
-  const refreshButton = platformEnv.isNative ? null : (
+  const refreshButton = platformEnv.isNative ? (
+    <YStack />
+  ) : (
     <IconButton
       testID="support-refresh"
-      position="absolute"
-      top={SUPPORT_CLOSE_TOP}
-      left={SUPPORT_CLOSE_SIDE}
       icon="RefreshCcwOutline"
       variant="tertiary"
       // No tooltip `title`: the tooltip mounts on the first focus and swaps
@@ -313,18 +311,31 @@ export function SupportInbox({
     />
   );
   const messagesLabel = homeContent.data?.messagesLabel;
+  const historyLabel = intl.formatMessage({ id: ETranslations.global_history });
   // Drawn by the screen instead of the navigation bar, so its close button
   // sits where the home header puts it.
+  const closeInset = getSupportCloseInset();
   const messagesHeader = (
-    <YStack testID="support-messages-header" pt={SUPPORT_CLOSE_TOP} pb="$2">
+    <XStack
+      testID="support-messages-header"
+      // The close button sits where the home header puts it; the row takes
+      // its height, so the title centers on it with or without glass.
+      pt={closeInset.top}
+      px={closeInset.side}
+      pb="$4"
+      alignItems="center"
+      justifyContent="space-between"
+    >
       <XStack
-        // As tall as the buttons beside it, and raised like them: a tertiary
-        // icon button pulls itself up by 7 dp to align its glyph.
-        h="$9"
-        mt={-7}
+        position="absolute"
+        left={0}
+        right={0}
+        top={closeInset.top}
+        bottom="$4"
         px="$16"
         alignItems="center"
         justifyContent="center"
+        pointerEvents="box-none"
       >
         {labelsLoading ? (
           <YStack testID="support-messages-title-skeleton">
@@ -344,7 +355,7 @@ export function SupportInbox({
       </XStack>
       {refreshButton}
       <SupportCloseButton onPress={navigation.popStack} />
-    </YStack>
+    </XStack>
   );
   // Cards that already answered stay behind the placeholders until then.
   const homeCards = homeLoading ? undefined : homeContent.data;
@@ -365,7 +376,9 @@ export function SupportInbox({
             <XStack
               // Lines up with the text of the rows below.
               pl="$5"
-              pr="$3"
+              // With the button's own inset its chevron lines up with the
+              // help card's.
+              pr="$5"
               pt="$2"
               pb="$1"
               alignItems="center"
@@ -378,11 +391,12 @@ export function SupportInbox({
                 testID="support-view-history"
                 variant="tertiary"
                 size="small"
-                icon="ChevronRightOutline"
+                // The same chevron as the help card's rows.
+                icon="ChevronRightSmallOutline"
+                iconProps={{ color: '$iconSubdued' }}
                 onPress={showMessages}
-                accessibilityLabel={intl.formatMessage({
-                  id: ETranslations.global_history,
-                })}
+                accessibilityLabel={historyLabel}
+                aria-label={historyLabel}
               />
             </XStack>
             {conversations.slice(0, recentLimit).map((item) => (
