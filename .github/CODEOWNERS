@@ -5,7 +5,11 @@
 
 # B: build and dependencies
 package.json  @OneKeyHQ/big-fe-reviewer
-/yarn.lock  @OneKeyHQ/big-fe-reviewer
+yarn.lock  @OneKeyHQ/big-fe-reviewer
+pnpm-lock.yaml  @OneKeyHQ/big-fe-reviewer
+package-lock.json  @OneKeyHQ/big-fe-reviewer
+Podfile.lock  @OneKeyHQ/big-fe-reviewer
+gradle.lockfile  @OneKeyHQ/big-fe-reviewer
 /.yarnrc.yml  @OneKeyHQ/big-fe-reviewer
 /.yarn/  @OneKeyHQ/big-fe-reviewer
 /patches/  @OneKeyHQ/big-fe-reviewer
@@ -13,13 +17,31 @@ package.json  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/ios/  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/android/  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/build-bundle*.js  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/build-ios-bundle.js  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/build-android-bundle.js  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/scripts/unionBuild.js  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/scripts/check-split-bundle-integrity.js  @OneKeyHQ/big-fe-reviewer
 /apps/desktop/electron-builder*.config.js  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/electron-dll.config.js  @OneKeyHQ/big-fe-reviewer
 /apps/desktop/scripts/  @OneKeyHQ/big-fe-reviewer
 /development/rspack/rspack.ext.config.ts  @OneKeyHQ/big-fe-reviewer
 
 # M: schema and migrations
-/packages/kit-bg/src/dbs/  @OneKeyHQ/big-fe-reviewer
-/packages/kit-bg/src/migrations/  @OneKeyHQ/big-fe-reviewer
+db  @OneKeyHQ/big-fe-reviewer
+dbs  @OneKeyHQ/big-fe-reviewer
+database  @OneKeyHQ/big-fe-reviewer
+migration  @OneKeyHQ/big-fe-reviewer
+migrations  @OneKeyHQ/big-fe-reviewer
+dbsimple*  @OneKeyHQ/big-fe-reviewer
+dbSimple*  @OneKeyHQ/big-fe-reviewer
+*Migration.*  @OneKeyHQ/big-fe-reviewer
+*migration.*  @OneKeyHQ/big-fe-reviewer
+*.sql  @OneKeyHQ/big-fe-reviewer
+*schema.ts  @OneKeyHQ/big-fe-reviewer
+*schema.tsx  @OneKeyHQ/big-fe-reviewer
+
+# Shared UI foundations
+/packages/components/  @OneKeyHQ/big-fe-reviewer
 
 # F: funds and signing
 /packages/core/  @OneKeyHQ/big-fe-reviewer
@@ -68,6 +90,23 @@ package.json  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/CloudBackup/  @OneKeyHQ/big-fe-reviewer
 
 # A: auth and access
+# CODEOWNERS is case-sensitive. Keep the repository's spelling variants explicit.
+auth/  @OneKeyHQ/big-fe-reviewer
+crypto/  @OneKeyHQ/big-fe-reviewer
+keystore/  @OneKeyHQ/big-fe-reviewer
+webview/  @OneKeyHQ/big-fe-reviewer
+WebView/  @OneKeyHQ/big-fe-reviewer
+electron/  @OneKeyHQ/big-fe-reviewer
+ota/  @OneKeyHQ/big-fe-reviewer
+deeplink/  @OneKeyHQ/big-fe-reviewer
+secure/  @OneKeyHQ/big-fe-reviewer
+*hardware/  @OneKeyHQ/big-fe-reviewer
+*Hardware/  @OneKeyHQ/big-fe-reviewer
+*passphrase*  @OneKeyHQ/big-fe-reviewer
+*Passphrase*  @OneKeyHQ/big-fe-reviewer
+*privatekey*  @OneKeyHQ/big-fe-reviewer
+*privateKey*  @OneKeyHQ/big-fe-reviewer
+*PrivateKey*  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceOneKeyID/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServicePrime/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceDApp*  @OneKeyHQ/big-fe-reviewer
