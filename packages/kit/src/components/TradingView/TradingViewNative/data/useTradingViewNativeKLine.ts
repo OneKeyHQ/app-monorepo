@@ -1743,9 +1743,28 @@ export function useTradingViewNativeKLine({
             readRevision = candleSequence.current;
           };
           startRead();
+          // One event per retry pace, not per retry: a rate limit can last.
+          let reportedRetryDelayMs: number | undefined;
           const data = await rawHistoryProvider.fetchHistory({
             ...request,
             onRateLimitRetry: startRead,
+            onRateLimitWait: (retryDelayMs) => {
+              if (retryDelayMs === reportedRetryDelayMs) {
+                return;
+              }
+              reportedRetryDelayMs = retryDelayMs;
+              emitTradingViewNativeDebugEvent({
+                details: {
+                  durationMs: Date.now() - startedAt,
+                  interval: request.interval.value,
+                  providerKey: seriesKey,
+                  requestId: debugRequestId,
+                  retryDelayMs,
+                },
+                level: 'warning',
+                name: 'history.request.rate-limited',
+              });
+            },
             rateLimitRetries,
           });
           const responseDataSource: IHistoryDataSource =

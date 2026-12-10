@@ -65,6 +65,7 @@ interface IFetchHyperliquidCandlesParams {
   followsLatest?: boolean;
   interval: IHyperliquidCandleInterval;
   onRateLimitRetry?: () => void;
+  onRateLimitWait?: ITradingViewNativeHistoryRequest['onRateLimitWait'];
   // The chart's count; without one, the request counts its own retries.
   rateLimitRetries?: ITradingViewNativeRateLimitRetries;
   signal?: AbortSignal;
@@ -311,6 +312,7 @@ export class TradingViewNativeHyperliquidGateway {
     followsLatest = false,
     interval,
     onRateLimitRetry,
+    onRateLimitWait,
     rateLimitRetries = { used: 0 },
     signal,
     startTime,
@@ -322,6 +324,7 @@ export class TradingViewNativeHyperliquidGateway {
     followsLatest?: boolean;
     interval: IHyperliquidCandleInterval;
     onRateLimitRetry?: () => void;
+    onRateLimitWait?: ITradingViewNativeHistoryRequest['onRateLimitWait'];
     rateLimitRetries?: ITradingViewNativeRateLimitRetries;
     signal?: AbortSignal;
     startTime: number;
@@ -342,24 +345,27 @@ export class TradingViewNativeHyperliquidGateway {
         if (!waitOutRateLimit || !isRateLimitError(error)) {
           throw error;
         }
-        const hasRetry = rateLimitRetries.used < RATE_LIMIT_MAX_RETRIES;
         // Only an abort ends a wait without a limit, so it needs a signal.
-        if (!hasRetry && !(waitOutRateLimit === 'untilAborted' && signal)) {
+        const waitsUntilAborted =
+          waitOutRateLimit === 'untilAborted' && Boolean(signal);
+        const hasRetry = rateLimitRetries.used < RATE_LIMIT_MAX_RETRIES;
+        if (!hasRetry && !waitsUntilAborted) {
           throw error;
         }
-        if (hasRetry) {
-          rateLimitRetries.used += 1;
-        }
-        await waitForRateLimitRetry(
-          hasRetry ? RATE_LIMIT_RETRY_DELAY_MS : RATE_LIMIT_SLOW_RETRY_DELAY_MS,
-          signal,
-        );
+        const retryDelay = hasRetry
+          ? RATE_LIMIT_RETRY_DELAY_MS
+          : RATE_LIMIT_SLOW_RETRY_DELAY_MS;
+        onRateLimitWait?.(retryDelay);
+        await waitForRateLimitRetry(retryDelay, signal);
         // Stop once the caller aborts; it ignores the error.
         if (signal?.aborted) {
-          // This retry was never sent, so the chart's next request has it.
-          if (hasRetry && rateLimitRetries.used > 0) {
-            rateLimitRetries.used -= 1;
-          }
+          throw error;
+        }
+        // A retry counts when it is sent, so a wait an abort ended costs none.
+        if (rateLimitRetries.used < RATE_LIMIT_MAX_RETRIES) {
+          rateLimitRetries.used += 1;
+        } else if (!waitsUntilAborted) {
+          // Another request of the chart sent its last retry during the wait.
           throw error;
         }
         // Other ranges stay fixed: candles past their end could overwrite
@@ -378,6 +384,7 @@ export class TradingViewNativeHyperliquidGateway {
     followsLatest,
     interval,
     onRateLimitRetry,
+    onRateLimitWait,
     rateLimitRetries,
     signal,
     timeFrom,
@@ -398,6 +405,7 @@ export class TradingViewNativeHyperliquidGateway {
       followsLatest,
       interval,
       onRateLimitRetry,
+      onRateLimitWait,
       rateLimitRetries,
       signal,
       startTime,

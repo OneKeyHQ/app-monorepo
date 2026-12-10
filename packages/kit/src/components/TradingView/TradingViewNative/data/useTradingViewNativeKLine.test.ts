@@ -1444,6 +1444,47 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(usedAtLoadStart).toEqual([0, 0, 0]);
   });
 
+  it('records a rate-limited history request once per retry pace', async () => {
+    mockFetchHistory.mockImplementation(async ({ onRateLimitWait }) => {
+      // The provider waits ten times at one pace, then goes on at a slower one.
+      for (let retry = 0; retry < 10; retry += 1) {
+        onRateLimitWait?.(5000);
+      }
+      onRateLimitWait?.(30_000);
+      onRateLimitWait?.(30_000);
+      return buildResponse(100, 100_000);
+    });
+    renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalled());
+
+    const waits = mockEmitTradingViewNativeDebugEvent.mock.calls
+      .map(([event]) => event)
+      .filter(({ name }) => name === 'history.request.rate-limited');
+    const firstRequestWaits = waits.filter(
+      ({ details }) => details?.requestId === waits[0]?.details?.requestId,
+    );
+    expect(
+      firstRequestWaits.map(({ details, level }) => [
+        details?.retryDelayMs,
+        level,
+      ]),
+    ).toEqual([
+      [5000, 'warning'],
+      [30_000, 'warning'],
+    ]);
+    // The request's start event carries the same id.
+    expect(mockEmitTradingViewNativeDebugEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.objectContaining({
+          requestId: waits[0]?.details?.requestId,
+        }),
+        name: 'history.request',
+      }),
+    );
+  });
+
   it('refines the weekly history boundary with daily data and caches it for 24 hours', async () => {
     let now = 200_000_000;
     mockHistoryBatchSize = 2;

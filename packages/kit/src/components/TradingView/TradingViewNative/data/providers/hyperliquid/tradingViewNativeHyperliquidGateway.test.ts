@@ -588,22 +588,28 @@ describe('TradingViewNative Hyperliquid gateway', () => {
     it('gives a chart all retries again after a request succeeds', async () => {
       const gateway = new TradingViewNativeHyperliquidGateway();
       const mocks = globalMockBag.__tradingViewNativeHyperliquidGatewayMocks;
+      const chart = { used: 9 };
+      const usedWhenSent: number[] = [];
       mocks?.candleSnapshot
         .mockRejectedValueOnce(httpError(429))
-        .mockResolvedValueOnce([buildCandle()]);
-      const chart = { used: 9 };
+        .mockImplementationOnce(async () => {
+          usedWhenSent.push(chart.used);
+          return [buildCandle()];
+        });
 
       const result = gateway.fetchCandles({
         ...request,
         rateLimitRetries: chart,
         signal: new AbortController().signal,
       });
-      await jest.advanceTimersByTimeAsync(0);
-      // The chart's tenth retry.
-      expect(chart.used).toBe(10);
-      await jest.advanceTimersByTimeAsync(5000);
+      await jest.advanceTimersByTimeAsync(4999);
+      // A retry counts when it is sent, not while it waits.
+      expect(chart.used).toBe(9);
+      await jest.advanceTimersByTimeAsync(1);
 
       await expect(result).resolves.toMatchObject({ total: 1 });
+      // The chart's tenth retry.
+      expect(usedWhenSent).toEqual([10]);
       expect(chart.used).toBe(0);
     });
 
@@ -647,7 +653,6 @@ describe('TradingViewNative Hyperliquid gateway', () => {
           signal: abortController.signal,
         });
         await jest.advanceTimersByTimeAsync(1000);
-        expect(chart.used).toBe(1);
         abortController.abort();
         await expect(result).rejects.toBe(rateLimit);
         expect(chart.used).toBe(0);
@@ -676,18 +681,19 @@ describe('TradingViewNative Hyperliquid gateway', () => {
       const chart = { used: 0 };
       const abortController = new AbortController();
 
-      const aborted = gateway.fetchCandles({
-        ...request,
-        rateLimitRetries: chart,
-        signal: abortController.signal,
-      });
       const waiting = gateway.fetchCandles({
         ...request,
         rateLimitRetries: chart,
         signal: new AbortController().signal,
       });
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(chart.used).toBe(1);
+      const aborted = gateway.fetchCandles({
+        ...request,
+        rateLimitRetries: chart,
+        signal: abortController.signal,
+      });
       await jest.advanceTimersByTimeAsync(1000);
-      expect(chart.used).toBe(2);
       abortController.abort();
       await expect(aborted).rejects.toBe(rateLimit);
 
@@ -697,16 +703,83 @@ describe('TradingViewNative Hyperliquid gateway', () => {
       await expect(waiting).resolves.toMatchObject({ total: 1 });
     });
 
+    it('counts only sent retries when a wait is aborted after the chart started over', async () => {
+      const gateway = new TradingViewNativeHyperliquidGateway();
+      const mocks = globalMockBag.__tradingViewNativeHyperliquidGatewayMocks;
+      const rateLimit = httpError(429);
+      mocks?.candleSnapshot.mockRejectedValue(rateLimit);
+      const chart = { used: 0 };
+      const staleAbortController = new AbortController();
+      const abortController = new AbortController();
+
+      const stale = gateway.fetchCandles({
+        ...request,
+        rateLimitRetries: chart,
+        signal: staleAbortController.signal,
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      // The chart starts a new load while the earlier request still waits,
+      // and that request is aborted only after the new one met the limit.
+      chart.used = 0;
+      const latest = gateway.fetchCandles({
+        ...request,
+        rateLimitRetries: chart,
+        signal: abortController.signal,
+        waitOutRateLimit: 'untilAborted',
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      staleAbortController.abort();
+      await expect(stale).rejects.toBe(rateLimit);
+      expect(mocks?.candleSnapshot).toHaveBeenCalledTimes(2);
+
+      // The new load has its ten retries five seconds apart, and no more.
+      await jest.advanceTimersByTimeAsync(4000 + 9 * 5000);
+      expect(mocks?.candleSnapshot).toHaveBeenCalledTimes(12);
+      expect(chart.used).toBe(10);
+      await jest.advanceTimersByTimeAsync(29_999);
+      expect(mocks?.candleSnapshot).toHaveBeenCalledTimes(12);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mocks?.candleSnapshot).toHaveBeenCalledTimes(13);
+
+      abortController.abort();
+      await expect(latest).rejects.toBe(rateLimit);
+    });
+
+    it('sends at most ten retries in a row when requests of a chart wait together', async () => {
+      const gateway = new TradingViewNativeHyperliquidGateway();
+      const mocks = globalMockBag.__tradingViewNativeHyperliquidGatewayMocks;
+      const rateLimit = httpError(429);
+      mocks?.candleSnapshot.mockRejectedValue(rateLimit);
+      const chart = { used: 9 };
+
+      const results = [0, 1].map(() =>
+        gateway.fetchCandles({
+          ...request,
+          rateLimitRetries: chart,
+          signal: new AbortController().signal,
+        }),
+      );
+      // Both wait for the chart's last retry; one sends it, the other fails.
+      await Promise.all([
+        ...results.map((result) => expect(result).rejects.toBe(rateLimit)),
+        jest.advanceTimersByTimeAsync(5000),
+      ]);
+      expect(mocks?.candleSnapshot).toHaveBeenCalledTimes(3);
+      expect(chart.used).toBe(10);
+    });
+
     it('keeps retrying a request that waits until aborted, every 30 seconds after ten retries', async () => {
       jest.setSystemTime(1_720_003_600_500);
       const gateway = new TradingViewNativeHyperliquidGateway();
       const mocks = globalMockBag.__tradingViewNativeHyperliquidGatewayMocks;
       mocks?.candleSnapshot.mockRejectedValue(httpError(429));
       const chart = { used: 0 };
+      const onRateLimitWait = jest.fn<void, [number]>();
 
       const result = gateway.fetchCandles({
         ...request,
         followsLatest: true,
+        onRateLimitWait,
         rateLimitRetries: chart,
         signal: new AbortController().signal,
         waitOutRateLimit: 'untilAborted',
@@ -734,6 +807,13 @@ describe('TradingViewNative Hyperliquid gateway', () => {
         expect.anything(),
       );
       expect(chart.used).toBe(0);
+      // Each wait is reported with its delay as it starts.
+      expect(onRateLimitWait.mock.calls.map(([delay]) => delay)).toEqual([
+        ...Array.from({ length: 10 }, () => 5000),
+        30_000,
+        30_000,
+        30_000,
+      ]);
     });
 
     it("fails the chart's other requests at once while one waits until aborted", async () => {
