@@ -826,6 +826,20 @@ test('message listener repair isolates MessageEvent.source per compartment and n
   toggleListener.fn({ type: 'toggle', source: domButton, target: domButton });
   assert.equal(capturedToggleEvent.source, compAGlobal);
   assert.equal(capturedToggleEvent.target, compAGlobal);
+
+  // Compartment WITH an installed document grant preserves exact iframe.contentWindow identity
+  const compDocGlobal = { name: 'compDoc' };
+  const endowmentsDoc = { addEventListener: realGlobal.addEventListener };
+  exportsObj.addEventListener(endowmentsDoc, realGlobal, compDocGlobal, {
+    hasDocumentGrant: true,
+  });
+  let capturedDocEvent;
+  endowmentsDoc.addEventListener('message', (ev) => {
+    capturedDocEvent = ev;
+  });
+  const docMsgListener = listeners[listeners.length - 1];
+  docMsgListener.fn(crossOriginEvent1);
+  assert.equal(capturedDocEvent.source, crossOriginSource);
 });
 
 test('SES source transforms preserve string and template literals while transforming code', () => {

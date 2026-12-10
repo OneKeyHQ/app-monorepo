@@ -58,6 +58,8 @@ const NEEDS_TRANSFORM = new RegExp(
   `(?:${importPatternString}|${htmlCommentPatternString}|${evalPatternString})`,
 );
 
+const AST_META_KEYS = new Set(['type', 'start', 'end', 'loc', 'range']);
+
 function collectAstSesEdits(node, baseOffset, source, edits, literalRanges) {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
@@ -77,45 +79,31 @@ function collectAstSesEdits(node, baseOffset, source, edits, literalRanges) {
 
   if (node.type === 'ImportExpression' && typeof node.start === 'number') {
     const relStart = node.start - baseOffset;
-    if (source.startsWith('import', relStart)) {
-      edits.push({
-        start: relStart,
-        end: relStart + 6,
-        replacement: '__import__',
-      });
-    } else {
+    if (!source.startsWith('import', relStart)) {
       throw new Error(
         `LavaMoatRspackPlugin (Fail-Closed): Unable to rewrite native ImportExpression at offset ${relStart}.`,
       );
     }
+    edits.push({
+      start: relStart,
+      end: relStart + 6,
+      replacement: '__import__',
+    });
   } else if (
     node.type === 'CallExpression' &&
     node.callee?.type === 'Identifier' &&
     node.callee.name === 'eval' &&
-    typeof node.callee.start === 'number' &&
-    typeof node.callee.end === 'number'
+    typeof node.callee.start === 'number'
   ) {
     const relStart = node.callee.start - baseOffset;
     const relEnd = node.callee.end - baseOffset;
     if (source.slice(relStart, relEnd) === 'eval') {
-      edits.push({
-        start: relStart,
-        end: relEnd,
-        replacement: '(0,eval)',
-      });
+      edits.push({ start: relStart, end: relEnd, replacement: '(0,eval)' });
     }
   }
 
   for (const key of Object.keys(node)) {
-    if (
-      key === 'type' ||
-      key === 'start' ||
-      key === 'end' ||
-      key === 'loc' ||
-      key === 'range'
-    ) {
-      continue;
-    }
+    if (AST_META_KEYS.has(key)) continue;
     const child = node[key];
     if (child && typeof child === 'object') {
       collectAstSesEdits(child, baseOffset, source, edits, literalRanges);
@@ -123,27 +111,17 @@ function collectAstSesEdits(node, baseOffset, source, edits, literalRanges) {
   }
 }
 
-function isOffsetInsideRanges(offset, sortedRanges) {
-  for (let i = 0; i < sortedRanges.length; i += 1) {
-    const [start, end] = sortedRanges[i];
-    if (offset < start) return false;
-    if (offset >= start && offset < end) return true;
-  }
-  return false;
-}
-
 function computeSesTransformEdits(source, astContext) {
   let rootNode = astContext?.node;
   let baseOffset = astContext?.baseOffset ?? 0;
 
   if (!rootNode) {
-    if (!NEEDS_TRANSFORM.test(source)) {
-      return [];
-    }
+    if (!NEEDS_TRANSFORM.test(source)) return [];
     const prefix = '(async function(){';
-    const wrapped = `${prefix}${source}\n})`;
-    const parsed = parseScriptAst('<ses-transform>.js', wrapped);
-    rootNode = parsed.program;
+    rootNode = parseScriptAst(
+      '<ses-transform>.js',
+      `${prefix}${source}\n})`,
+    ).program;
     baseOffset = prefix.length;
   }
 
@@ -158,22 +136,20 @@ function computeSesTransformEdits(source, astContext) {
   ) {
     const sortedRanges = literalRanges.toSorted((a, b) => a[0] - b[0]);
     const htmlRe = /<!--|--!?>/g;
-    let match = htmlRe.exec(source);
-    while (match !== null) {
+    for (
+      let match = htmlRe.exec(source);
+      match !== null;
+      match = htmlRe.exec(source)
+    ) {
       const idx = match.index;
-      if (!isOffsetInsideRanges(idx, sortedRanges)) {
+      if (!sortedRanges.some(([s, e]) => idx >= s && idx < e)) {
         edits.push({
           start: idx,
           end: idx + match[0].length,
           replacement: match[0][0] === '<' ? '< ! --' : '-- >',
         });
       }
-      match = htmlRe.exec(source);
     }
-  }
-
-  if (edits.length === 0) {
-    return [];
   }
 
   const sortedEdits = edits.toSorted((a, b) => a.start - b.start);

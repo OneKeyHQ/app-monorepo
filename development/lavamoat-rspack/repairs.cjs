@@ -116,206 +116,76 @@ const MESSAGE_EVENT_REPAIR = `
     }
     return 'ownerDocument' in value || 'defaultView' in value;
   };
-  const sanitizeEventRef = (
-    value,
-    realGlobal,
-    packageCompartmentGlobal,
-    hasDocumentGrant,
-  ) => {
-    if (isHostWindow(value, realGlobal)) {
-      return packageCompartmentGlobal;
-    }
-    if (!hasDocumentGrant && isDomObject(value, realGlobal)) {
-      return packageCompartmentGlobal;
-    }
-    return value;
-  };
   const sourceProxyCacheByGlobal = new WeakMap();
-  const getSafeSourceRef = (
-    val,
-    target,
-    realGlobal,
-    packageCompartmentGlobal,
-    hasDocumentGrant,
-  ) => {
-    if (val === null || (typeof val !== 'object' && typeof val !== 'function')) {
-      return val;
-    }
-    if (isHostWindow(val, realGlobal)) {
-      return packageCompartmentGlobal;
-    }
-    if (!(target instanceof MessageEvent)) {
-      return sanitizeEventRef(
-        val,
-        realGlobal,
-        packageCompartmentGlobal,
-        hasDocumentGrant,
-      );
-    }
+  const BLOCKED_SOURCE_PROPS = new Set(['top', 'parent', 'opener', 'frames', 'document', 'frameElement']);
+  const SANITIZED_EVENT_PROPS = new Set(['target', 'currentTarget', 'srcElement', 'relatedTarget', 'view']);
+  const NATIVE_EVENT_METHODS = new Set([
+    'preventDefault', 'stopPropagation', 'stopImmediatePropagation',
+    'initEvent', 'initCustomEvent', 'initMessageEvent', 'initUIEvent',
+    'initMouseEvent', 'initKeyboardEvent', 'initCompositionEvent', 'getModifierState',
+  ]);
+  const getSafeSourceRef = (val, target, realGlobal, pkgGlobal, hasDoc) => {
+    if (val === null || (typeof val !== 'object' && typeof val !== 'function')) return val;
+    if (isHostWindow(val, realGlobal)) return pkgGlobal;
+    if (hasDoc) return val;
+    if (!(target instanceof MessageEvent)) return isDomObject(val, realGlobal) ? pkgGlobal : val;
     try {
-      if (!hasDocumentGrant && isDomObject(val, realGlobal)) {
-        return packageCompartmentGlobal;
-      }
-    } catch {
-      // Cross-origin WindowProxy throws SecurityError on DOM property probes.
-    }
-    let cache = sourceProxyCacheByGlobal.get(packageCompartmentGlobal);
+      if (isDomObject(val, realGlobal)) return pkgGlobal;
+    } catch {}
+    let cache = sourceProxyCacheByGlobal.get(pkgGlobal);
     if (!cache) {
       cache = new WeakMap();
-      sourceProxyCacheByGlobal.set(packageCompartmentGlobal, cache);
+      sourceProxyCacheByGlobal.set(pkgGlobal, cache);
     }
     const existing = cache.get(val);
-    if (existing) {
-      return existing;
-    }
-    const sourceProxy = new Proxy(
-      {},
-      {
-        get(_unused, prop) {
-          if (
-            prop === 'top' ||
-            prop === 'parent' ||
-            prop === 'opener' ||
-            prop === 'frames' ||
-            prop === 'document' ||
-            prop === 'frameElement'
-          ) {
-            return undefined;
-          }
-          if (prop === 'self' || prop === 'window') {
-            return sourceProxy;
-          }
-          if (prop === 'postMessage') {
-            if (typeof val.postMessage !== 'function') {
-              return undefined;
-            }
-            return function postMessage(message, targetOrigin, transfer) {
-              if (arguments.length >= 3) {
-                val.postMessage(message, targetOrigin, transfer);
-              } else {
-                val.postMessage(message, targetOrigin);
-              }
-            };
-          }
-          if (prop === 'closed') {
-            return Boolean(val.closed);
-          }
-          if (prop === 'length') {
-            return typeof val.length === 'number' ? val.length : 0;
-          }
-          return undefined;
-        },
-        set() {
-          return false;
-        },
+    if (existing) return existing;
+    const sourceProxy = new Proxy({}, {
+      get(_unused, prop) {
+        if (BLOCKED_SOURCE_PROPS.has(prop)) return undefined;
+        if (prop === 'self' || prop === 'window') return sourceProxy;
+        if (prop === 'postMessage') {
+          if (typeof val.postMessage !== 'function') return undefined;
+          return function postMessage(message, targetOrigin, transfer) {
+            if (arguments.length >= 3) val.postMessage(message, targetOrigin, transfer);
+            else val.postMessage(message, targetOrigin);
+          };
+        }
+        if (prop === 'closed') return Boolean(val.closed);
+        if (prop === 'length') return typeof val.length === 'number' ? val.length : 0;
+        return undefined;
       },
-    );
+      set: () => false,
+    });
     cache.set(val, sourceProxy);
     return sourceProxy;
   };
-  const NATIVE_EVENT_METHODS = new Set([
-    'preventDefault',
-    'stopPropagation',
-    'stopImmediatePropagation',
-    'initEvent',
-    'initCustomEvent',
-    'initMessageEvent',
-    'initUIEvent',
-    'initMouseEvent',
-    'initKeyboardEvent',
-    'initCompositionEvent',
-    'getModifierState',
-  ]);
-  const wrapEventForCompartment = (
-    event,
-    realGlobal,
-    packageCompartmentGlobal,
-    hasDocumentGrant,
-  ) => {
-    if (typeof event !== 'object' || event === null) {
-      return event;
-    }
+  const wrapEventForCompartment = (event, realGlobal, pkgGlobal, hasDoc) => {
+    if (typeof event !== 'object' || event === null) return event;
+    const sanitize = (v) =>
+      isHostWindow(v, realGlobal) || (!hasDoc && isDomObject(v, realGlobal)) ? pkgGlobal : v;
     const proxy = new Proxy(event, {
       get(target, prop, receiver) {
-        if (
-          prop === 'target' ||
-          prop === 'currentTarget' ||
-          prop === 'srcElement' ||
-          prop === 'relatedTarget' ||
-          prop === 'view'
-        ) {
-          const val = Reflect.get(target, prop, target);
-          return sanitizeEventRef(
-            val,
-            realGlobal,
-            packageCompartmentGlobal,
-            hasDocumentGrant,
-          );
-        }
+        if (SANITIZED_EVENT_PROPS.has(prop)) return sanitize(Reflect.get(target, prop, target));
         if (prop === 'source') {
-          const val =
-            rawSourceGetter && target instanceof MessageEvent
-              ? rawSourceGetter(target)
-              : Reflect.get(target, prop, target);
-          return getSafeSourceRef(
-            val,
-            target,
-            realGlobal,
-            packageCompartmentGlobal,
-            hasDocumentGrant,
-          );
-        }
-        if (prop === 'composedPath') {
-          const fn = Reflect.get(target, prop, target);
-          if (typeof fn === 'function') {
-            return () =>
-              fn
-                .call(target)
-                .map((entry) =>
-                  sanitizeEventRef(
-                    entry,
-                    realGlobal,
-                    packageCompartmentGlobal,
-                    hasDocumentGrant,
-                  ),
-                );
-          }
-          return fn;
+          const val = rawSourceGetter && target instanceof MessageEvent
+            ? rawSourceGetter(target)
+            : Reflect.get(target, prop, target);
+          return getSafeSourceRef(val, target, realGlobal, pkgGlobal, hasDoc);
         }
         const val = Reflect.get(target, prop, target);
+        if (prop === 'composedPath' && typeof val === 'function') {
+          return () => val.call(target).map(sanitize);
+        }
         if (typeof val === 'function') {
-          if (typeof prop === 'string' && NATIVE_EVENT_METHODS.has(prop)) {
-            return (...args) => {
-              const res = val.apply(target, args);
-              if (res === target) {
-                return proxy;
-              }
-              return sanitizeEventRef(
-                res,
-                realGlobal,
-                packageCompartmentGlobal,
-                hasDocumentGrant,
-              );
-            };
-          }
+          const thisArg = typeof prop === 'string' && NATIVE_EVENT_METHODS.has(prop) ? target : receiver;
           return (...args) => {
-            const res = val.apply(receiver, args);
-            if (res === target) {
-              return proxy;
-            }
-            return sanitizeEventRef(
-              res,
-              realGlobal,
-              packageCompartmentGlobal,
-              hasDocumentGrant,
-            );
+            const res = val.apply(thisArg, args);
+            return res === target ? proxy : sanitize(res);
           };
         }
         return val === target ? proxy : val;
       },
-      set(target, prop, value) {
-        return Reflect.set(target, prop, value, target);
-      },
+      set: (target, prop, value) => Reflect.set(target, prop, value, target),
     });
     return proxy;
   };
