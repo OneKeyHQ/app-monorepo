@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -9,7 +9,10 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 const SCROLL_EDGE_TOLERANCE = 1;
 const SCROLL_STEP = 220;
 
-export function PerpScrollableTabBar({
+// A horizontal ScrollView with a fading chevron at each edge that has more
+// content; pressing one scrolls that way. Its wrapper fills the parent's
+// remaining width, and every prop but `mr` goes to the ScrollView.
+export function EdgeArrowScrollView({
   mr,
   testID,
   ...props
@@ -31,6 +34,26 @@ export function PerpScrollableTabBar({
       viewportWidth > 0 && clampedOffset < maxOffset - SCROLL_EDGE_TOLERANCE,
     );
   }, []);
+
+  // Measure before the first paint: the layout events only arrive after it,
+  // so a remounted bar would drop its arrows for a few frames.
+  useLayoutEffect(() => {
+    const ref = scrollRef.current as
+      | (Partial<Pick<IScrollViewRef, 'getScrollableNode'>> & object)
+      | null;
+    // react-native-web's ref is the scroll node with getScrollableNode added.
+    const node: unknown =
+      typeof ref?.getScrollableNode === 'function'
+        ? ref.getScrollableNode()
+        : ref;
+    if (!(node instanceof HTMLElement)) return;
+    metrics.current = {
+      offset: node.scrollLeft,
+      viewportWidth: node.clientWidth,
+      contentWidth: node.scrollWidth,
+    };
+    updateScrollState();
+  }, [updateScrollState]);
 
   const scroll = useCallback((direction: -1 | 1) => {
     const { offset, viewportWidth, contentWidth } = metrics.current;
