@@ -1270,6 +1270,25 @@ export type IPerpsLastAdvancedOrderType = ETriggerOrderType | 'scale' | 'twap';
 
 export type IPerpsChartPosition = 'top' | 'bottom' | 'hidden';
 
+/**
+ * How the chart's liquidation map draws, as its settings panel leaves it.
+ * Fields left out take their defaults.
+ */
+export interface IPerpsLiquidationMapSettings {
+  layout?: 'dock' | 'rail' | 'axis' | 'ribbons';
+  side?: 'left' | 'right';
+  /** Grid steps per bar, or `auto` to fit the zoom. */
+  grouping?: 'auto' | number;
+  cumulative?: boolean;
+  cumulativeStyle?: 'line' | 'area';
+  /** How far dock bars reach into the chart, in percent of its width. */
+  widthPercent?: number;
+  tooltip?: boolean;
+  whatIf?: boolean;
+  changes?: boolean;
+  palette?: 'standard' | 'colorBlind';
+}
+
 export interface IPerpsCustomSettings {
   // Numbers are dismissal timestamps; booleans are legacy records.
   dismissedRecallBanners?: Record<string, boolean | number>;
@@ -1286,6 +1305,10 @@ export interface IPerpsCustomSettings {
   showLiquidationLine?: boolean;
   // Unset means enabled.
   enableChartQuickOrder?: boolean;
+  // Liquidation map on the chart. Off unless switched on, and only offered
+  // in dev mode while it draws mock data.
+  showLiquidationMap?: boolean;
+  liquidationMapSettings?: IPerpsLiquidationMapSettings;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
   simpleMarketChartMode?: 'line' | 'candles';

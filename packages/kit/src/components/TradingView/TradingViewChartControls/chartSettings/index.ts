@@ -3,7 +3,12 @@ export {
   TradingViewChartSettings,
   TradingViewChartTypeSettingsRow,
 } from './TradingViewChartSettings';
-export type { ITradingViewChartSettingsProps } from './TradingViewChartSettings';
+export type {
+  ITradingViewChartSettingsExtraSection,
+  ITradingViewChartSettingsExtraSectionHandle,
+  ITradingViewChartSettingsExtraSectionProps,
+  ITradingViewChartSettingsProps,
+} from './TradingViewChartSettings';
 export { showTradingViewChartSettingsDialog } from './showTradingViewChartSettingsDialog';
 export { TradingViewIndicatorSettings } from './TradingViewIndicatorSettings';
 export type { ITradingViewIndicatorSettingsProps } from './TradingViewIndicatorSettings';

@@ -299,6 +299,27 @@ describe('MarketChartSettingsModal', () => {
     expect(mockCloseDialog).toHaveBeenCalledTimes(2);
   });
 
+  it("hands the chart's own sections to the dialog", () => {
+    const extraSections = [
+      {
+        id: 'own',
+        icon: 'AlignLeftOutline' as const,
+        label: 'Own',
+        Component: () => null,
+      },
+    ];
+    showMarketChartSettingsDialog({ extraSections });
+    render(
+      mockShowTradingViewChartSettingsDialog.mock.calls[0][0].renderContent(
+        mockCloseDialog,
+      ),
+    );
+
+    expect(mockTradingViewChartSettings.mock.calls[0][0].extraSections).toBe(
+      extraSections,
+    );
+  });
+
   it('exposes the implemented click interaction only on native platforms', () => {
     mockIsNative = true;
     render(<MarketChartSettingsModal />);

@@ -79,6 +79,19 @@ const mockSetSelectedPanelId = jest.fn<void, [string]>();
 let mockPendingActiveSource: ITradingViewNativeSource | undefined;
 const mockReferenceLineAction = jest.fn();
 const mockPriceSelect = jest.fn();
+const mockLiquidationMapPriceUpdate = jest.fn();
+const mockLiquidationMapHover = jest.fn();
+const mockLiquidationMapCard = jest.fn();
+const mockLiquidationMapCardProps = { groups: [], ref: { current: null } };
+const mockLiquidationMapSettingsSections = [{ id: 'liquidationMap' }];
+// The map's what-if line, while it shows.
+let mockWhatIfLineId: string | undefined;
+const mockWhatIfLineAction = jest.fn(async () => {});
+const mockLiquidationMap = {
+  id: 'perp-liquidation-map',
+  type: 'liquidationMap' as const,
+  props: { groups: [], longColor: '#ff0000', shortColor: '#00ff00' },
+};
 const mockMarkAllAssetCtxsRequired = jest.fn();
 const mockMarkAllAssetCtxsNotRequired = jest.fn();
 const mockSetTradeRouteViewState = jest.fn();
@@ -384,6 +397,29 @@ jest.mock('../hooks/usePerpsNativeChartLines', () => ({
 
 jest.mock('../hooks/usePerpsNativeChartMarks', () => ({
   usePerpsNativeChartMarks: () => [],
+}));
+
+jest.mock('./PerpLiquidationMapSettings', () => ({
+  usePerpLiquidationMapSettingsSections: (isPerpMarket: boolean) =>
+    isPerpMarket ? mockLiquidationMapSettingsSections : undefined,
+}));
+
+jest.mock('./PerpLiquidationMapCard', () => ({
+  PerpLiquidationMapCard: (props: unknown) => {
+    mockLiquidationMapCard(props);
+    return null;
+  },
+}));
+
+jest.mock('../hooks/usePerpsNativeChartLiquidationMap', () => ({
+  usePerpsNativeChartLiquidationMap: () => ({
+    card: mockLiquidationMapCardProps,
+    chartComponents: [mockLiquidationMap],
+    onLiquidationMapHover: mockLiquidationMapHover,
+    onPriceUpdate: mockLiquidationMapPriceUpdate,
+    onWhatIfLineAction: mockWhatIfLineAction,
+    whatIfLineId: mockWhatIfLineId,
+  }),
 }));
 
 jest.mock('../hooks/usePerpsChartOrderMenu', () => ({
@@ -1101,6 +1137,66 @@ describe('split view', () => {
     try {
       renderTradingViewCandles();
       expect(getChartProps('ETH')).toBeUndefined();
+    } finally {
+      nativePlatform.restore();
+    }
+  });
+
+  it('draws the liquidation map on every panel of the desktop layout', () => {
+    renderTradingViewCandles();
+
+    for (const coin of ['BTC', 'ETH']) {
+      const chart = getChartProps(coin);
+      expect(chart?.chartComponents).toContain(mockLiquidationMap);
+      expect(chart?.onPriceUpdate).toBe(mockLiquidationMapPriceUpdate);
+      // Its switch and settings are a section of the panel's chart settings.
+      expect(chart?.nativeChartSettingsExtraSections).toBe(
+        mockLiquidationMapSettingsSections,
+      );
+      // The chart reports the hovered range to the card beside it.
+      expect(chart?.onLiquidationMapHover).toBe(mockLiquidationMapHover);
+    }
+    expect(mockLiquidationMapCard).toHaveBeenCalledWith(
+      mockLiquidationMapCardProps,
+    );
+  });
+
+  it('drags the what-if line of the map, and order lines as before', async () => {
+    mockWhatIfLineId = 'what-if';
+    try {
+      renderTradingViewCandles();
+      const action = getChartProps('BTC')?.onReferenceLineAction;
+      expect(action).toBeDefined();
+
+      const whatIfMove = {
+        id: 'what-if',
+        originalPrice: 1,
+        price: 2,
+        type: 'priceChange' as const,
+      };
+      await action?.(whatIfMove);
+      expect(mockWhatIfLineAction).toHaveBeenCalledWith(whatIfMove);
+      expect(mockReferenceLineAction).not.toHaveBeenCalled();
+
+      const orderMove = { ...whatIfMove, id: 'order' };
+      await action?.(orderMove);
+      expect(mockWhatIfLineAction).toHaveBeenCalledTimes(1);
+    } finally {
+      mockWhatIfLineId = undefined;
+    }
+  });
+
+  it('leaves the liquidation map out of the native layout chart', () => {
+    const nativePlatform = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      renderTradingViewCandles();
+      const chart = getChartProps('BTC');
+      expect(chart).toBeDefined();
+      expect(chart?.chartComponents).not.toContain(mockLiquidationMap);
+      expect(chart?.onPriceUpdate).toBeUndefined();
+      expect(chart?.nativeChartSettingsExtraSections).toBeUndefined();
+      expect(chart?.onLiquidationMapHover).toBeUndefined();
+      expect(mockLiquidationMapCard).not.toHaveBeenCalled();
     } finally {
       nativePlatform.restore();
     }

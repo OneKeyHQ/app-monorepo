@@ -16,6 +16,7 @@ import type {
   ITradingViewNativeChartLeafComponent,
   ITradingViewNativeChartType,
   ITradingViewNativeInitialRightOffset,
+  ITradingViewNativeLiquidationMapHover,
   ITradingViewNativePriceSelection,
   ITradingViewNativeReferenceLineAction,
 } from './types';
@@ -59,6 +60,10 @@ export interface ITradingViewNativeChartProps {
   onReferenceLineAction?: (
     action: ITradingViewNativeReferenceLineAction,
   ) => Promise<void>;
+  /** Web only: the liquidation map range under the pointer, or null. */
+  onLiquidationMapHover?: (
+    hover: ITradingViewNativeLiquidationMapHover | null,
+  ) => void;
   chartSettings: ITradingViewNativeChartSettings;
   chartType: ITradingViewNativeChartType;
   chartPictureVersion: number;

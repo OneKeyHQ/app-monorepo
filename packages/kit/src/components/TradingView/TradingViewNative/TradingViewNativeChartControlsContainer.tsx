@@ -13,6 +13,7 @@ import type {
   ITradingViewIndicatorOption,
   ITradingViewNativeIndicatorSelection,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
+import type { ITradingViewChartSettingsExtraSection } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings';
 import { getTradingViewTimezone } from '@onekeyhq/kit/src/components/TradingView/utils/tradingViewTimezone';
 import { showMarketChartSettingsDialog } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/MarketChartSettingsModal';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -51,6 +52,8 @@ interface ITradingViewNativeChartControlsContainerProps {
   enableNativeChartSettings?: boolean;
   enablePreviousClose?: boolean;
   enableNavigationButtons?: boolean;
+  /** The chart's own sections of the desktop chart settings dialog. */
+  chartSettingsExtraSections?: readonly ITradingViewChartSettingsExtraSection[];
   intervalConfig: ITradingViewChartControlsProps['intervalConfig'];
   maxSelectableSubIndicatorCount?: number;
   /** Panes of each sub-indicator shown more than once; they count to the limit. */
@@ -97,6 +100,7 @@ export const TradingViewNativeChartControlsContainer = memo(
     enableNativeChartSettings = false,
     enablePreviousClose = false,
     enableNavigationButtons = false,
+    chartSettingsExtraSections,
     intervalConfig,
     maxSelectableSubIndicatorCount,
     subIndicatorPaneCounts,
@@ -141,8 +145,16 @@ export const TradingViewNativeChartControlsContainer = memo(
         showPreviousClose: enablePreviousClose,
         showNavigationButtons: enableNavigationButtons,
         ...(storageNamespace ? { storageNamespace } : {}),
+        ...(chartSettingsExtraSections
+          ? { extraSections: chartSettingsExtraSections }
+          : {}),
       });
-    }, [enableNavigationButtons, enablePreviousClose, storageNamespace]);
+    }, [
+      chartSettingsExtraSections,
+      enableNavigationButtons,
+      enablePreviousClose,
+      storageNamespace,
+    ]);
     const indicators = useMemo<ITradingViewIndicatorOption[]>(
       () =>
         TRADING_VIEW_NATIVE_INDICATOR_CATALOG.map(({ id, label }) => {
