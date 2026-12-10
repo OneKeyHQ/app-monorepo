@@ -19,6 +19,8 @@ import { useEarnDesktopWalletHoldings } from '../../components/desktopHome/useEa
 import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 
 import {
+  canFundEarnDepositOnNetwork,
+  canPayEarnDepositWithOtherTokens,
   filterPayTokensBySwapNetworks,
   listEarnNetworkIds,
   listPayTokens,
@@ -249,6 +251,7 @@ export function usePayTokens({
   supportsSwapFunding,
   enabled = true,
   acrossNetworks = false,
+  payOnDepositNetwork = false,
 }: {
   accountId: string;
   indexedAccountId?: string;
@@ -261,6 +264,10 @@ export function usePayTokens({
   supportsSwapFunding?: boolean;
   enabled?: boolean;
   acrossNetworks?: boolean;
+  // The Earn deposit window (12-10): Pay with takes only what completes on
+  // the deposit's network; every network's holdings stay the ways row's
+  // sources (sourceTokens), bridged over as a step of their own
+  payOnDepositNetwork?: boolean;
 }) {
   const [{ availableAssetsByType = {} }] = useEarnAtom();
   // Fetched again after the cache: the deposit's network; across networks,
@@ -338,7 +345,7 @@ export function usePayTokens({
         : undefined,
     [networkId, ownerMatchesForm, wallet.networkGroups],
   );
-  const heldTokens = useMemo(() => {
+  const sourceTokens = useMemo(() => {
     if (!ownerMatchesForm) return NO_PICKED_PAY_TOKENS;
     // Before Earn's lists are in, nothing is filtered out
     const payable = payableSymbols.size ? payableSymbols : undefined;
@@ -372,9 +379,37 @@ export function usePayTokens({
     swapNetworks,
     wallet.networkGroups,
   ]);
+  // What pays on the deposit's own network, which Pay with starts on before
+  // any bridge (EARN-01)
+  const funding = useMemo<IEarnDepositFunding>(
+    () => ({
+      depositNetworkId: networkId,
+      depositToken,
+      zapInputs,
+      supportsSwapFunding,
+    }),
+    [depositToken, networkId, supportsSwapFunding, zapInputs],
+  );
+  const isPayAcrossNetworks = acrossNetworks && !payOnDepositNetwork;
+  const canPickOtherTokens = useMemo(
+    () => canPayEarnDepositWithOtherTokens(funding),
+    [funding],
+  );
+  const heldTokens = useMemo(
+    () =>
+      payOnDepositNetwork
+        ? sourceTokens.filter(
+            (item) =>
+              item.networkId === networkId &&
+              (item.isDepositToken ||
+                canFundEarnDepositOnNetwork(item, funding)),
+          )
+        : sourceTokens,
+    [funding, networkId, payOnDepositNetwork, sourceTokens],
+  );
   const picked = usePickedPayTokens(
     picksKey,
-    acrossNetworks ? undefined : networkId,
+    isPayAcrossNetworks ? undefined : networkId,
   );
   const tokens = useMemo(
     () =>
@@ -394,23 +429,12 @@ export function usePayTokens({
       ),
     [heldTokens, picked, depositToken, networkId],
   );
-  // What pays on the deposit's own network, which Pay with starts on before
-  // any bridge (EARN-01)
-  const funding = useMemo<IEarnDepositFunding>(
-    () => ({
-      depositNetworkId: networkId,
-      depositToken,
-      zapInputs,
-      supportsSwapFunding,
-    }),
-    [depositToken, networkId, supportsSwapFunding, zapInputs],
-  );
   const defaultToken = useMemo(
     () =>
-      acrossNetworks
+      isPayAcrossNetworks
         ? pickDefaultPayTokenAcrossNetworks(heldTokens, depositSymbol, funding)
         : pickDefaultPayToken(heldTokens),
-    [acrossNetworks, depositSymbol, funding, heldTokens],
+    [depositSymbol, funding, heldTokens, isPayAcrossNetworks],
   );
   // The wallet holds nothing at all on the network, of any token; across
   // networks, nothing anywhere
@@ -497,6 +521,11 @@ export function usePayTokens({
     // The wallet's, then the picks
     tokens,
     heldTokens,
+    // Every network's, for the ways row: heldTokens unless Pay with stays on
+    // the deposit's network
+    sourceTokens,
+    // False where the deposit's own token is the only one that pays
+    canPickOtherTokens,
     defaultToken,
     // What pays on the deposit's network: a preferred token's own start
     // ranks by it too (pickDefaultPayTokenAcrossNetworks)

@@ -17,6 +17,7 @@ const mockFormMounted = jest.fn();
 const mockFormUnmounted = jest.fn();
 let mockPayHasError = false;
 let mockPayLoaded = true;
+let mockPayCanPickOther = true;
 const mockPayRefresh = jest.fn(async () => undefined);
 const mockRememberPickedPayToken = jest.fn();
 let mockPayExternal = false;
@@ -95,6 +96,8 @@ jest.mock(
     usePayTokens: () => ({
       tokens: mockAvailablePayTokens ?? (mockPayToken ? [mockPayToken] : []),
       heldTokens: mockPayHeldTokens,
+      sourceTokens: mockPayHeldTokens,
+      canPickOtherTokens: mockPayCanPickOther,
       defaultToken: mockPayToken,
       isLoaded: mockPayLoaded,
       hasError: mockPayHasError,
@@ -688,6 +691,7 @@ beforeEach(() => {
   platformEnv.isNative = false;
   mockPayHasError = false;
   mockPayLoaded = true;
+  mockPayCanPickOther = true;
   mockPayExternal = false;
   mockPayOwnerMissing = false;
   mockPayToken = undefined;
@@ -4156,3 +4160,31 @@ it.each<[string, boolean]>([
     );
   },
 );
+
+it('shows Pay with with no picker where only the deposit token pays', async () => {
+  mockPayCanPickOther = false;
+  mockPayToken = {
+    key: 'eth',
+    token: { ...eth, $key: 'eth' },
+    accountId: 'hd-1--0',
+    networkId: 'evm--1',
+    amount: '5',
+    fiatValueUsd: '5',
+    priceUsd: '1',
+    isDepositToken: true,
+  };
+  mockPayHeldTokens = [mockPayToken];
+  mockGetEarnAssetsList.mockResolvedValue({ assets: [item(eth), item(weth)] });
+  render(
+    <StakeSection
+      accountId="hd-1--0"
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={nativeProtocol}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() => expect(screen.getByTestId('stake-form')).toBeTruthy());
+  expect(screen.queryByText('Select token')).toBeNull();
+  expect(mockPushModal).not.toHaveBeenCalled();
+});

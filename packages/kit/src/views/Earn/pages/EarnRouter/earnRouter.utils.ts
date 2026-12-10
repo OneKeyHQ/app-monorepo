@@ -389,6 +389,32 @@ export function canFundEarnDepositOnNetwork(
 }
 
 /**
+ * Whether anything but the deposit's own token pays on its network: a token
+ * the provider takes in itself, or a swap whose output the form can check.
+ * Without either, Pay with has nothing to pick
+ */
+export function canPayEarnDepositWithOtherTokens(funding: IEarnDepositFunding) {
+  const { depositNetworkId, depositToken, zapInputs } = funding;
+  if (zapInputs?.length) return true;
+  if (
+    funding.supportsSwapFunding === false ||
+    depositToken?.decimals === undefined
+  ) {
+    return false;
+  }
+  return canVerifyEarnSwapOutput({
+    payNetworkId: depositNetworkId,
+    token: {
+      networkId: depositNetworkId,
+      contractAddress: depositToken.address ?? '',
+      isNative: depositToken.isNative,
+      decimals: depositToken.decimals,
+      balanceMultiplier: depositToken.balanceMultiplier,
+    },
+  });
+}
+
+/**
  * Where Pay with starts when it lists every network (11-05): the token it
  * starts on (`symbol`: the deposit's, or a kind's while comparing it) where
  * the wallet holds most of it, else the largest holding of anything (the

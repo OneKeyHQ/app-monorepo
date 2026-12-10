@@ -645,3 +645,106 @@ it('starts Pay with on a token Swap can bridge, never on a chain Swap does not l
     networkId,
   ]);
 });
+
+it('keeps Pay with on what pays on the deposit network and leaves the rest to the ways row', async () => {
+  const solNetworkId = 'sol--101';
+  const solUsdc = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const usdt = '0xdac17f958d2ee523a2206206994597c13d831ec7';
+  mockSwapNetworks = [
+    { networkId, supportCrossChainSwap: true },
+    { networkId: solNetworkId, supportCrossChainSwap: true },
+  ];
+  const holding = (balance: string) => ({
+    balance,
+    balanceParsed: balance,
+    fiatValue: balance,
+    price: 1,
+    currency: 'usd',
+  });
+  mockWalletGroups = [
+    {
+      accountId: 'hd-1--evm',
+      networkId,
+      tokens: [
+        {
+          $key: 'usdc',
+          address: contractAddress,
+          symbol: 'USDC',
+          name: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+        {
+          $key: 'usdt',
+          address: usdt,
+          symbol: 'USDT',
+          name: 'USDT',
+          decimals: 6,
+          isNative: false,
+        },
+      ],
+      map: { usdc: holding('500'), usdt: holding('900') },
+    },
+    {
+      accountId: 'hd-1--sol',
+      networkId: solNetworkId,
+      tokens: [
+        {
+          $key: 'sol-usdc',
+          address: solUsdc,
+          symbol: 'USDC',
+          name: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+        {
+          $key: 'sol',
+          address: '',
+          symbol: 'SOL',
+          name: 'Solana',
+          decimals: 9,
+          isNative: true,
+        },
+      ],
+      map: { 'sol-usdc': holding('3'), sol: holding('40') },
+    },
+  ];
+  // Solana: no swap output the form can check, so only USDC there pays
+  const solana = renderHook(() =>
+    usePayTokens({
+      accountId: 'hd-1--sol',
+      networkId: solNetworkId,
+      depositSymbol: 'USDC',
+      depositToken: { address: solUsdc, isNative: false, decimals: 6 },
+      acrossNetworks: true,
+      payOnDepositNetwork: true,
+    }),
+  );
+  await waitFor(() =>
+    expect(solana.result.current.sourceTokens).toHaveLength(4),
+  );
+  expect(solana.result.current.heldTokens.map((item) => item.key)).toEqual([
+    'sol-usdc',
+  ]);
+  expect(solana.result.current.defaultToken?.key).toBe('sol-usdc');
+  expect(solana.result.current.canPickOtherTokens).toBe(false);
+  // Ethereum: a swap there pays too, the largest holding first after USDC
+  const ethereum = renderHook(() =>
+    usePayTokens({
+      accountId: 'hd-1--evm',
+      networkId,
+      depositSymbol: 'USDC',
+      depositToken: { address: contractAddress, isNative: false, decimals: 6 },
+      acrossNetworks: true,
+      payOnDepositNetwork: true,
+    }),
+  );
+  await waitFor(() =>
+    expect(ethereum.result.current.heldTokens.map((item) => item.key)).toEqual([
+      'usdc',
+      'usdt',
+    ]),
+  );
+  expect(ethereum.result.current.defaultToken?.key).toBe('usdc');
+  expect(ethereum.result.current.canPickOtherTokens).toBe(true);
+});

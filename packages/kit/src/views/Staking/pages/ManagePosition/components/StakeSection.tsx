@@ -72,7 +72,6 @@ import {
   normalizeEarnPayTokenAddress,
   pickDefaultPayTokenAcrossNetworks,
   resolvePayMode,
-  toPayTokenSwapToken,
   toPickedPayToken,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils';
 import { useEarnRouterOffers } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnRouterOffer';
@@ -482,6 +481,21 @@ const StakeSectionContent = ({
     tokenInfo.token.symbol.toLowerCase() === depositSymbol.toLowerCase()
       ? tokenInfo.token
       : undefined;
+  const protocolExecutesStake = earnUtils.isProtocolExecutedStake({
+    providerName,
+  });
+  // The tokens Pendle and native staking take in themselves, as the form's
+  // pay mode reads them
+  const payZapInputs = useMemo(
+    () =>
+      isPendleProvider || isNativeProvider
+        ? selectableStakeAssets.map((asset) => ({
+            address: asset.info.address,
+            isNative: asset.info.isNative,
+          }))
+        : undefined,
+    [isNativeProvider, isPendleProvider, selectableStakeAssets],
+  );
   const pay = usePayTokens({
     accountId,
     indexedAccountId: tokenInfo?.indexedAccountId,
@@ -490,7 +504,16 @@ const StakeSectionContent = ({
     depositToken: payWithDepositToken,
     enabled: canPayWith && Boolean(depositSymbol),
     acrossNetworks: isPayAcrossNetworks,
+    zapInputs: payZapInputs,
+    supportsSwapFunding: !protocolExecutesStake,
+    // Pay with takes only what completes on the deposit's network; the
+    // other networks' holdings are the ways row's (12-10)
+    payOnDepositNetwork: true,
   });
+  // Where the deposit's own token is the only one that pays (a protocol that
+  // runs the stake itself, a chain whose swap output the form can't check),
+  // Pay with shows it with no picker to open
+  const canPickPayToken = pay.canPickOtherTokens;
   const payPickerScope = useCommittedEarnScopeGuard(
     JSON.stringify([
       accountId,
@@ -599,9 +622,6 @@ const StakeSectionContent = ({
   const [ownPayKey, setOwnPayKey] = useState<string>();
   const payKey = payWith?.onSelectedKeyChange ? payWith.selectedKey : ownPayKey;
   const setPayKey = payWith?.onSelectedKeyChange ?? setOwnPayKey;
-  const protocolExecutesStake = earnUtils.isProtocolExecutedStake({
-    providerName,
-  });
   const payToken = useMemo(() => {
     if (!canPayWith) {
       return undefined;
@@ -1095,6 +1115,7 @@ const StakeSectionContent = ({
     ],
   );
   const handleOpenPayWith = useCallback(() => {
+    if (!canPickPayToken) return;
     if (pay.isExternalOwner && (!pay.owner || !pay.owner.isCurrent())) return;
     payPickerRevision.current += 1;
     const pickerRevision = payPickerRevision.current;
@@ -1112,26 +1133,11 @@ const StakeSectionContent = ({
               address: payToken.token.address,
               isNative: Boolean(payToken.token.isNative),
               networkId: payToken.networkId || networkId,
-              ...(isPayAcrossNetworks
-                ? { payWithAccountId: payToken.accountId }
-                : undefined),
             }
           : undefined,
-        acrossNetworks: isPayAcrossNetworks,
+        // The deposit's network alone: a token elsewhere is the ways row's
+        // to bridge over (12-10)
         externalOwner: pay.owner,
-        ...(isPayAcrossNetworks
-          ? {
-              heldTokens: pay.heldTokens.map((item) => ({
-                ...toPayTokenSwapToken(item),
-                payWithAccountId: item.accountId,
-              })),
-              accountIdByNetwork: Object.fromEntries(
-                pay.heldTokens.flatMap((item) =>
-                  item.accountId ? [[item.networkId, item.accountId]] : [],
-                ),
-              ),
-            }
-          : {}),
         onSelect: (token: IEarnPayWithToken) => {
           if (
             payPickerRevision.current !== pickerRevision ||
@@ -1174,14 +1180,13 @@ const StakeSectionContent = ({
     });
   }, [
     accountId,
+    canPickPayToken,
     formOwnerCapability,
     handlePickPayToken,
     intl,
     isExternalForm,
-    isPayAcrossNetworks,
     navigation,
     networkId,
-    pay.heldTokens,
     pay.isExternalOwner,
     pay.owner,
     payPickerScope,
@@ -1190,8 +1195,11 @@ const StakeSectionContent = ({
   ]);
   // Laid over each form's own token chip
   const payWithTrigger = useMemo(
-    () => ({ testID: PAY_WITH_TRIGGER_TEST_ID }),
-    [],
+    () => ({
+      testID: PAY_WITH_TRIGGER_TEST_ID,
+      ...(canPickPayToken ? undefined : { disabled: true }),
+    }),
+    [canPickPayToken],
   );
   const payMode = handoff
     ? 'direct'
@@ -1674,6 +1682,8 @@ const StakeSectionContent = ({
   ]);
 
   const stakeTokenSelectorTriggerProps = useMemo(() => {
+    // The deposit's own token alone pays: it shows as a fixed token
+    if (canPayWith && !canPickPayToken) return undefined;
     if (canPayWith) {
       // Pay with's picker opens from the keyboard too
       return {
@@ -1700,6 +1710,7 @@ const StakeSectionContent = ({
   }, [
     stakeAssetPolicy.selection,
     canPayWith,
+    canPickPayToken,
     handleOpenPayWith,
     payWithTrigger,
     selectableStakeAssets.length,
@@ -2820,7 +2831,7 @@ const StakeSectionContent = ({
         isPaymentIntentCurrent={isPaymentIntentCurrent}
         apr={payOfferApr}
         payToken={payToken}
-        payTokens={pay.heldTokens}
+        payTokens={pay.sourceTokens}
         depositToken={{
           // Pendle's buy side's token is not the page's
           symbol: isPendleProvider ? depositTokenToBuy.symbol : depositSymbol,
@@ -2887,12 +2898,16 @@ const StakeSectionContent = ({
           onAutoSubmit={handleAutoSubmit}
           offerSwitch={offerSwitch}
           onAmountChange={handleAmountChange}
-          onTokenSelectorPress={canPayWith ? handleOpenPayWith : undefined}
+          onTokenSelectorPress={
+            canPayWith && canPickPayToken ? handleOpenPayWith : undefined
+          }
           onRefreshBalance={canPayWith ? handleRefreshPayBalance : undefined}
           payWithTrigger={
             canPayWith
               ? {
-                  ...buildKeyboardPressProps(handleOpenPayWith),
+                  ...buildKeyboardPressProps(
+                    canPickPayToken ? handleOpenPayWith : undefined,
+                  ),
                   ...payWithTrigger,
                 }
               : undefined
