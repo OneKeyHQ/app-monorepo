@@ -5,13 +5,123 @@ const { createRequire } = require('module');
 const os = require('os');
 const path = require('path');
 
+const babel = require('@babel/core');
+
+const devVendorConfig = require('../../dev-vendor.config');
+const {
+  applyMobileLockdownConfig,
+  getMobileLockdownWebEmbedCandidateEnabled,
+} = require('../../plugins/mobileLockdown');
+
 const repoRoot = path.resolve(__dirname, '../../../..');
 const sourceRoot = path.join(
   repoRoot,
   'node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview',
 );
 
-describe('react-native-webview protected APK WebEmbed native patch', () => {
+function candidateEnvironment() {
+  return {
+    NODE_ENV: 'production',
+    VERSION: '99.0.0',
+    BUILD_NUMBER: '1',
+    BUNDLE_VERSION: '1',
+    ONEKEY_MOBILE_LOCKDOWN_E2E: 'a'.repeat(32),
+    ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_ARTIFACT: '/fixture/artifact',
+    ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST: '/fixture/manifest.json',
+    ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256: 'b'.repeat(64),
+  };
+}
+
+function withEnvironment(environment, callback) {
+  const saved = process.env;
+  process.env = { ...environment };
+  try {
+    return callback();
+  } finally {
+    process.env = saved;
+  }
+}
+
+describe('protected APK WebEmbed opt-in', () => {
+  test('requires the verified candidate inputs and a Release identity', () => {
+    expect(getMobileLockdownWebEmbedCandidateEnabled({})).toBe(false);
+    expect(
+      getMobileLockdownWebEmbedCandidateEnabled({
+        ONEKEY_MOBILE_LOCKDOWN_E2E: 'a'.repeat(32),
+        ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER: 'true',
+      }),
+    ).toBe(false);
+    expect(
+      getMobileLockdownWebEmbedCandidateEnabled(candidateEnvironment()),
+    ).toBe(true);
+    for (const [key, value] of [
+      ['NODE_ENV', 'development'],
+      ['ONEKEY_MOBILE_LOCKDOWN', 'false'],
+      ['ONEKEY_MOBILE_LOCKDOWN_E2E', undefined],
+      ['VERSION', undefined],
+      ['ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_ARTIFACT', undefined],
+      ['ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST', ''],
+      ['ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256', 'invalid'],
+    ]) {
+      expect(() =>
+        getMobileLockdownWebEmbedCandidateEnabled({
+          ...candidateEnvironment(),
+          [key]: value,
+        }),
+      ).toThrow();
+    }
+  });
+
+  test('injects only a Boolean and separates Metro/vendor caches', () => {
+    for (const environment of [{}, candidateEnvironment()]) {
+      const config = withEnvironment(environment, () =>
+        require('../../babel.config')({ cache() {} }),
+      );
+      const define = config.plugins.find(
+        (plugin) => plugin[2] === 'mobile-lockdown-mode',
+      )[1];
+      const enabled = getMobileLockdownWebEmbedCandidateEnabled(environment);
+      expect(define['process.env.ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER']).toBe(
+        enabled,
+      );
+      expect(JSON.stringify(define)).not.toContain('/fixture/');
+      const result = babel.transformSync(
+        'const enabled = process.env.ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER;',
+        {
+          babelrc: false,
+          configFile: false,
+          plugins: [['transform-define', define]],
+        },
+      ).code;
+      expect(result).toBe(`const enabled = ${enabled};`);
+    }
+    const keys = [
+      candidateEnvironment(),
+      {
+        ...candidateEnvironment(),
+        ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256: 'c'.repeat(64),
+      },
+      {},
+    ].map((environment) =>
+      withEnvironment(
+        environment,
+        () =>
+          applyMobileLockdownConfig({ serializer: { getPolyfills: () => [] } })
+            .cacheVersion,
+      ),
+    );
+    expect(new Set(keys).size).toBe(3);
+    expect(() =>
+      devVendorConfig.applyTransformationEnvironment(candidateEnvironment()),
+    ).toThrow(/Release bundles/);
+    const vendor = {};
+    devVendorConfig.applyTransformationEnvironment(vendor);
+    expect(
+      devVendorConfig.getTransformationEnvironment(vendor)
+        .ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER,
+    ).toBe('false');
+  });
+
   test('executes the installed native URL and bridge policy on the JVM', () => {
     const temporary = fs.mkdtempSync(
       path.join(os.tmpdir(), 'onekey-webembed-native-policy-'),

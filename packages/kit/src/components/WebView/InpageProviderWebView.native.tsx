@@ -18,6 +18,7 @@ import {
   Stack,
   useKeyboardHeight,
 } from '@onekeyhq/components';
+import { IOS_WEB_EMBED_ORIGIN } from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -310,7 +311,13 @@ const InpageProviderWebView: FC<INativeInpageProviderWebViewProps> = forwardRef(
           oneKeyWebEmbedAssets={oneKeyWebEmbedAssets}
           // allowUniversalAccessFromFileURLs
           // *** Note that static HTML will require setting originWhitelist to ["*"].
-          originWhitelist={['*']}
+          originWhitelist={
+            oneKeyWebEmbedAssets &&
+            platformEnv.isNativeIOS &&
+            process.env.ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER
+              ? [IOS_WEB_EMBED_ORIGIN]
+              : ['*']
+          }
           mediaPermissionWhitelist={mediaPermissionWhitelist}
           userAgent={isDesktopMode ? desktopUserAgent : undefined}
           // https://github.com/react-native-webview/react-native-webview/issues/1779
