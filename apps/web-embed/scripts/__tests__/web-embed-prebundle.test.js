@@ -79,7 +79,7 @@ describe('web-embed-prebundle', () => {
       TARGET_PATHS,
     } = require('../../../../.github/scripts/detect-dev-artifacts');
 
-    expect(dispatcher).toContain('push:\n    branches:\n      - x\n    paths:');
+    expect(dispatcher).toContain('push:\n    branches:\n      - x');
     expect(workflow).toContain('workflow_call:');
     for (const triggerPath of [
       'apps/ext/src/assets/preload-html-head.js',
@@ -94,7 +94,6 @@ describe('web-embed-prebundle', () => {
       'yarn.lock',
     ]) {
       expect(TARGET_PATHS.webEmbed).toContain(triggerPath);
-      expect(dispatcher).toContain(`- '${triggerPath}'`);
     }
     const resolveSection = workflow.slice(0, workflow.indexOf('\n  build:\n'));
     expect(resolveSection).toContain(

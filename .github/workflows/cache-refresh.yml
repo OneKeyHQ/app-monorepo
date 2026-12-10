@@ -179,6 +179,7 @@ jobs:
       # - Restore cache if it exists
       # - Prepare to create new cache if not exists or expired
       - name: Setup Node.js ${{ matrix.node-version }} with Yarn cache
+        id: setup-node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node-version }}
@@ -207,14 +208,18 @@ jobs:
         shell: bash
         run: python3 .github/scripts/ci-dependencies.py prepare
 
-      # On push and scheduled runs, exit early if an exact Linux snapshot for the
-      # current (node --version, /etc/os-release, install inputs) already exists
-      # (e.g., a push that only edited non-install package.json scripts or a
-      # scheduled check when Node 24.x did not change). Manual workflow_dispatch
-      # always forces a fresh install.
+      # On push and scheduled runs, exit early ONLY if BOTH the setup-node Yarn
+      # archive cache AND the exact Linux SquashFS snapshot already exist in
+      # cache. If the Yarn archive cache was evicted, still run the clean strict
+      # install so archive-only Linux jobs retain a warmed Yarn cache. Manual
+      # workflow_dispatch always forces a fresh install.
       - name: Check existing dependency image before install (Linux)
         id: initial-snapshot
-        if: runner.os == 'Linux' && github.event_name != 'workflow_dispatch' && steps.fingerprint.outputs.key != ''
+        if: >-
+          runner.os == 'Linux' &&
+          github.event_name != 'workflow_dispatch' &&
+          steps.setup-node.outputs.cache-hit == 'true' &&
+          steps.fingerprint.outputs.key != ''
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.fingerprint.outputs.path }}

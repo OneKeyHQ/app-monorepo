@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-/* cspell:words lavamoat */
+/* cspell:words lavamoat trivy */
 
 /**
  * Dynamic CI Duration & Runner-Cost Budget Gate (V2).
  *
  * Design intent:
  * Evaluates PRs touching CI/build/dependency infrastructure after `01-lint`
- * completes, compares actual dependency-install time, core wall-clock duration,
- * and weighted runner-minutes against recent `x`-targeting P50 baselines,
+ * completes. Budgets are derived from the rolling 14-day average of identical
+ * jobs on recent PRs targeting `x`, clamped between a floor (to avoid false
+ * alarms on normal runner variance) and a ceiling (to prevent baseline drift),
  * posts a concise cost bill comment for reviewers, and sets the
  * `ci-budget-gate` commit status (with `ci-budget-approved` label override).
  */
@@ -15,24 +16,41 @@
 const COMMENT_MARKER = '<!-- onekey-ci-budget-gate -->';
 const BYPASS_LABEL = 'ci-budget-approved';
 const STATUS_CONTEXT = 'ci-budget-gate';
+const BASELINE_WINDOW_DAYS = 14;
 
 const INFRA_PATH_RE =
-  /^(?:\.github\/|development\/(?:lavamoat|lint|rspack|scripts\/postinstall)|jest\.config|package\.json$|yarn\.lock$|\.yarnrc\.yml$|\.yarn\/)/u;
+  /^(?:\.github\/|development\/(?:lavamoat|lint|rspack|scripts\/postinstall)|lavamoat\/supply-chain\/|jest\.config|(?:.+\/)?package\.json$|(?:.+\/)?yarn\.lock$|(?:.+\/)?\.yarnrc\.yml$|\.yarn\/|(?:.+\/)?patches\/)/u;
 
 const LOCKFILE_OR_PATCH_PATH_RE =
-  /^(?:yarn\.lock$|.+\/yarn\.lock$|\.yarnrc\.yml$|.+\/\.yarnrc\.yml$|\.yarn\/(?:releases|plugins|patches)\/|patches\/|.+\/patches\/)/u;
+  /^(?:(?:.+\/)?yarn\.lock$|(?:.+\/)?\.yarnrc\.yml$|\.yarn\/(?:releases|plugins|patches)\/|(?:.+\/)?patches\/)/u;
 
 const INSTALL_STEP_NAME_RE =
   /\b(?:install\s+dependenc(?:y|ies)|mount\s+shared\s+dependency|yarn\s+install)\b/iu;
 
-const BUDGET_LIMITS = {
-  maxInstallSecWithoutLockChange: 180,
-  maxLintWallSec: 600,
-  maxLintRegressionRatio: 0.4,
-  minLintRegressionDeltaSec: 120,
-  maxWeightedRunnerMinutes: 90,
-  maxRunnerMinutesRegressionRatio: 0.5,
-  minRunnerMinutesDelta: 15,
+// Dynamic budget policy anchored to the 14-day rolling mean of the same job,
+// clamped by [floor, ceiling] so budgets are neither too tight nor too loose.
+const BUDGET_POLICY = {
+  install: {
+    multiplier: 2.0,
+    minDeltaSec: 90,
+    floorSec: 180,
+    ceilingSec: 420,
+    fallbackLimitSec: 240,
+  },
+  lintWall: {
+    multiplier: 1.35,
+    minDeltaSec: 120,
+    floorSec: 720,
+    ceilingSec: 1200,
+    fallbackLimitSec: 840,
+  },
+  weightedRunnerMinutes: {
+    multiplier: 1.45,
+    minDeltaMin: 15,
+    floorMin: 45,
+    ceilingMin: 150,
+    fallbackLimitMin: 90,
+  },
 };
 
 function isInfraPr(changedFiles) {
@@ -60,15 +78,37 @@ function parseDurationSec(startedAt, completedAt, nowMs = Date.now()) {
   return Math.round((end - start) / 1000);
 }
 
-function computeMedian(values) {
-  const nums = values
-    .filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)
-    .toSorted((a, b) => a - b);
+function computeMean(values) {
+  const nums = values.filter(
+    (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
+  );
   if (!nums.length) return null;
-  const mid = Math.floor(nums.length / 2);
-  return nums.length % 2 === 1
-    ? nums[mid]
-    : Math.round((nums[mid - 1] + nums[mid]) / 2);
+  const sum = nums.reduce((acc, v) => acc + v, 0);
+  return sum / nums.length;
+}
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function computeAdaptiveBudget({
+  mean,
+  multiplier,
+  minDelta,
+  floor,
+  ceiling,
+  fallback,
+}) {
+  if (
+    mean === null ||
+    mean === undefined ||
+    !Number.isFinite(mean) ||
+    mean <= 0
+  ) {
+    return fallback;
+  }
+  const scaled = Math.max(mean * multiplier, mean + minDelta);
+  return clamp(scaled, floor, ceiling);
 }
 
 function extractMetricsFromJobs(jobs, nowMs = Date.now()) {
@@ -128,57 +168,80 @@ function evaluateBudget({
   baseline = {},
   lockfileChanged = false,
   bypassed = false,
-  limits = BUDGET_LIMITS,
+  policy = BUDGET_POLICY,
 }) {
   const checks = [];
 
+  const installMeanSec =
+    typeof baseline.installMeanSec === 'number'
+      ? Math.round(baseline.installMeanSec)
+      : null;
+  const installBudgetSec = Math.round(
+    computeAdaptiveBudget({
+      mean: installMeanSec,
+      multiplier: policy.install.multiplier,
+      minDelta: policy.install.minDeltaSec,
+      floor: policy.install.floorSec,
+      ceiling: policy.install.ceilingSec,
+      fallback: policy.install.fallbackLimitSec,
+    }),
+  );
   const installBreached =
-    !lockfileChanged &&
-    metrics.maxInstallSec > limits.maxInstallSecWithoutLockChange;
+    !lockfileChanged && metrics.maxInstallSec > installBudgetSec;
   checks.push({
     name: 'Max dependency install step',
     currentSec: metrics.maxInstallSec,
-    baselineSec: baseline.installP50Sec ?? null,
+    baselineSec: installMeanSec,
     limitLabel: lockfileChanged
       ? 'Advisory (lockfile/patch changed)'
-      : `<= ${formatDuration(limits.maxInstallSecWithoutLockChange)}`,
+      : `<= ${formatDuration(installBudgetSec)} (14d avg x${policy.install.multiplier}, clamped ${formatDuration(policy.install.floorSec)}–${formatDuration(policy.install.ceilingSec)})`,
     breached: installBreached,
     detail: metrics.installStepLabel || '',
   });
 
-  const lintBaseline = baseline.lintWallP50Sec ?? null;
-  const lintOverCap = metrics.maxLintWallSec > limits.maxLintWallSec;
-  const lintRegressed =
-    lintBaseline !== null &&
-    lintBaseline > 0 &&
-    metrics.maxLintWallSec - lintBaseline >= limits.minLintRegressionDeltaSec &&
-    (metrics.maxLintWallSec - lintBaseline) / lintBaseline >
-      limits.maxLintRegressionRatio;
+  const lintMeanSec =
+    typeof baseline.lintWallMeanSec === 'number'
+      ? Math.round(baseline.lintWallMeanSec)
+      : null;
+  const lintBudgetSec = Math.round(
+    computeAdaptiveBudget({
+      mean: lintMeanSec,
+      multiplier: policy.lintWall.multiplier,
+      minDelta: policy.lintWall.minDeltaSec,
+      floor: policy.lintWall.floorSec,
+      ceiling: policy.lintWall.ceilingSec,
+      fallback: policy.lintWall.fallbackLimitSec,
+    }),
+  );
   checks.push({
     name: '01-lint wall clock',
     currentSec: metrics.maxLintWallSec,
-    baselineSec: lintBaseline,
-    limitLabel: `<= ${formatDuration(limits.maxLintWallSec)} and <= +${Math.round(limits.maxLintRegressionRatio * 100)}% (+${formatDuration(limits.minLintRegressionDeltaSec)}) vs P50`,
-    breached: lintOverCap || lintRegressed,
+    baselineSec: lintMeanSec,
+    limitLabel: `<= ${formatDuration(lintBudgetSec)} (14d avg x${policy.lintWall.multiplier}, clamped ${formatDuration(policy.lintWall.floorSec)}–${formatDuration(policy.lintWall.ceilingSec)})`,
+    breached: metrics.maxLintWallSec > lintBudgetSec,
     detail: '',
   });
 
-  const runnerBaselineMin = baseline.weightedRunnerMinutesP50 ?? null;
-  const runnerOverCap =
-    metrics.weightedRunnerMinutes > limits.maxWeightedRunnerMinutes;
-  const runnerRegressed =
-    runnerBaselineMin !== null &&
-    runnerBaselineMin > 0 &&
-    metrics.weightedRunnerMinutes - runnerBaselineMin >=
-      limits.minRunnerMinutesDelta &&
-    (metrics.weightedRunnerMinutes - runnerBaselineMin) / runnerBaselineMin >
-      limits.maxRunnerMinutesRegressionRatio;
+  const runnerMeanMin =
+    typeof baseline.weightedRunnerMinutesMean === 'number'
+      ? Number(baseline.weightedRunnerMinutesMean.toFixed(1))
+      : null;
+  const runnerBudgetMin = Number(
+    computeAdaptiveBudget({
+      mean: runnerMeanMin,
+      multiplier: policy.weightedRunnerMinutes.multiplier,
+      minDelta: policy.weightedRunnerMinutes.minDeltaMin,
+      floor: policy.weightedRunnerMinutes.floorMin,
+      ceiling: policy.weightedRunnerMinutes.ceilingMin,
+      fallback: policy.weightedRunnerMinutes.fallbackLimitMin,
+    }).toFixed(1),
+  );
   checks.push({
     name: 'Weighted PR runner-minutes',
     currentMin: metrics.weightedRunnerMinutes,
-    baselineMin: runnerBaselineMin,
-    limitLabel: `<= ${limits.maxWeightedRunnerMinutes}m and <= +${Math.round(limits.maxRunnerMinutesRegressionRatio * 100)}% (+${limits.minRunnerMinutesDelta}m) vs P50`,
-    breached: runnerOverCap || runnerRegressed,
+    baselineMin: runnerMeanMin,
+    limitLabel: `<= ${runnerBudgetMin.toFixed(1)}m (14d avg x${policy.weightedRunnerMinutes.multiplier}, clamped ${policy.weightedRunnerMinutes.floorMin}m–${policy.weightedRunnerMinutes.ceilingMin}m)`,
+    breached: metrics.weightedRunnerMinutes > runnerBudgetMin,
     detail: `${metrics.totalJobs} active job(s)`,
   });
 
@@ -194,6 +257,7 @@ function evaluateBudget({
     lockfileChanged,
     checks,
     breachedCount: breachedChecks.length,
+    sampleCount: baseline.sampleCount || 0,
   };
 }
 
@@ -214,13 +278,18 @@ function renderComment({ headSha, evaluation, triggeredWorkflows = [] }) {
     heading = `### ✅ CI Cost & Duration Budget: Approved via \`${BYPASS_LABEL}\``;
   }
 
+  const sampleNote =
+    evaluation.sampleCount > 0
+      ? ` · ${BASELINE_WINDOW_DAYS}d baseline from ${evaluation.sampleCount} recent PR run(s)`
+      : '';
+
   const lines = [
     COMMENT_MARKER,
     heading,
     '',
-    `Commit: \`${shortSha}\`${evaluation.lockfileChanged ? ' (lockfile/patch modified)' : ''}`,
+    `Commit: \`${shortSha}\`${evaluation.lockfileChanged ? ' (lockfile/patch modified)' : ''}${sampleNote}`,
     '',
-    '| Metric | Current | Baseline P50 | Budget | Status |',
+    '| Metric | Current | 14d Avg | Allowed Budget | Status |',
     '|---|---|---|---|---|',
   ];
 
@@ -253,12 +322,148 @@ function renderComment({ headSha, evaluation, triggeredWorkflows = [] }) {
   if (evaluation.verdict === 'FAIL') {
     lines.push(
       '',
-      '> **Action:** This PR touched CI/build/dependency configuration and exceeded the CI latency or runner-cost budget.',
+      '> **Action:** This PR touched CI/build/dependency configuration and exceeded the 14-day adaptive CI latency or runner-cost budget.',
       `> Optimize the regression or, if a \`@OneKeyHQ/big-fe-reviewer\` confirms the extra cost is intentional (or caused by a transient runner spike), add the **\`${BYPASS_LABEL}\`** label to pass this gate.`,
     );
   }
 
   return lines.join('\n');
+}
+
+async function collectPrRunsAndJobs({
+  github,
+  owner,
+  repo,
+  prNumber,
+  headSha,
+}) {
+  const { data: runsData } = await github.rest.actions.listWorkflowRunsForRepo({
+    owner,
+    repo,
+    head_sha: headSha,
+    event: 'pull_request',
+    per_page: 50,
+  });
+
+  const runById = new Map();
+  for (const run of runsData.workflow_runs || []) {
+    if (run.name !== 'CI Budget Gate') {
+      runById.set(run.id, run);
+    }
+  }
+
+  // Also include trusted `pull_request_target` checks (e.g. Trivy PR gate)
+  // associated with this PR / head SHA so their runner cost is counted.
+  try {
+    const { data: trivyRuns } = await github.rest.actions.listWorkflowRuns({
+      owner,
+      repo,
+      workflow_id: 'trivy-pr-gate.yml',
+      event: 'pull_request_target',
+      per_page: 25,
+    });
+    for (const run of trivyRuns.workflow_runs || []) {
+      const matchesPr = (run.pull_requests || []).some(
+        (p) => p.number === prNumber || p.head?.sha === headSha,
+      );
+      if (matchesPr || run.head_sha === headSha) {
+        runById.set(run.id, run);
+      }
+    }
+  } catch {
+    // Best-effort inclusion; do not abort gate if trivy-pr-gate history lookup fails.
+  }
+
+  const runs = Array.from(runById.values());
+  const allJobs = [];
+  for (const run of runs) {
+    const { data: jobsData } = await github.rest.actions.listJobsForWorkflowRun(
+      {
+        owner,
+        repo,
+        run_id: run.id,
+        per_page: 100,
+      },
+    );
+    allJobs.push(...(jobsData.jobs || []));
+  }
+
+  return {
+    runs,
+    jobs: allJobs,
+    metrics: extractMetricsFromJobs(allJobs),
+  };
+}
+
+async function collectFourteenDayBaseline({
+  github,
+  owner,
+  repo,
+  excludeHeadSha,
+}) {
+  const cutoffIso = new Date(
+    Date.now() - BASELINE_WINDOW_DAYS * 24 * 60 * 60 * 1000,
+  )
+    .toISOString()
+    .slice(0, 10);
+
+  const { data: recentLintRuns } = await github.rest.actions.listWorkflowRuns({
+    owner,
+    repo,
+    workflow_id: 'lint.yml',
+    event: 'pull_request',
+    status: 'success',
+    created: `>=${cutoffIso}`,
+    per_page: 30,
+  });
+
+  // Sample up to 8 distinct recent PR head SHAs targeting `x` over the last 14 days
+  // to stay well within GitHub API budgets while computing real job/step means.
+  const seenShas = new Set([excludeHeadSha]);
+  const sampleRuns = [];
+  for (const run of recentLintRuns.workflow_runs || []) {
+    const baseBranch = run.pull_requests?.[0]?.base?.ref;
+    if (
+      run.head_sha &&
+      !seenShas.has(run.head_sha) &&
+      (!baseBranch || baseBranch === 'x')
+    ) {
+      seenShas.add(run.head_sha);
+      sampleRuns.push(run);
+      if (sampleRuns.length >= 8) break;
+    }
+  }
+
+  const lintWalls = [];
+  const installSecs = [];
+  const weightedMins = [];
+
+  for (const sample of sampleRuns) {
+    try {
+      const prNum = sample.pull_requests?.[0]?.number ?? null;
+      const { metrics } = await collectPrRunsAndJobs({
+        github,
+        owner,
+        repo,
+        prNumber: prNum,
+        headSha: sample.head_sha,
+      });
+      if (metrics.maxLintWallSec > 0) lintWalls.push(metrics.maxLintWallSec);
+      if (metrics.maxInstallSec > 0) installSecs.push(metrics.maxInstallSec);
+      if (metrics.weightedRunnerMinutes > 0) {
+        weightedMins.push(metrics.weightedRunnerMinutes);
+      }
+    } catch {
+      // Ignore individual transient API errors while sampling baseline runs.
+    }
+  }
+
+  return {
+    lintWallMeanSec: computeMean(lintWalls),
+    installMeanSec: computeMean(installSecs),
+    weightedRunnerMinutesMean: computeMean(weightedMins),
+    sampleCount: lintWalls.length,
+  };
 }
 
 async function runGate({ github, context, core }) {
@@ -365,58 +570,23 @@ async function runGate({ github, context, core }) {
   const bypassed = (pr.labels || []).some((l) => l?.name === BYPASS_LABEL);
   const lockfileChanged = hasLockfileChange(changedFiles);
 
-  // Collect all PR workflow runs for this head SHA.
-  const { data: runsData } = await github.rest.actions.listWorkflowRunsForRepo({
+  const { runs, metrics } = await collectPrRunsAndJobs({
+    github,
     owner,
     repo,
-    head_sha: headSha,
-    event: 'pull_request',
-    per_page: 50,
+    prNumber,
+    headSha,
   });
-  const prRuns = (runsData.workflow_runs || []).filter(
-    (r) => r.name !== 'CI Budget Gate',
-  );
   const triggeredWorkflows = Array.from(
-    new Set(prRuns.map((r) => r.name).filter(Boolean)),
+    new Set(runs.map((r) => r.name).filter(Boolean)),
   ).toSorted();
 
-  const allJobs = [];
-  for (const run of prRuns) {
-    const { data: jobsData } = await github.rest.actions.listJobsForWorkflowRun(
-      {
-        owner,
-        repo,
-        run_id: run.id,
-        per_page: 100,
-      },
-    );
-    allJobs.push(...(jobsData.jobs || []));
-  }
-
-  const metrics = extractMetricsFromJobs(allJobs);
-
-  // Compute P50 baseline from recent successful 01-lint PR runs.
-  const { data: recentLintRuns } = await github.rest.actions.listWorkflowRuns({
+  const baseline = await collectFourteenDayBaseline({
+    github,
     owner,
     repo,
-    workflow_id: 'lint.yml',
-    event: 'pull_request',
-    status: 'success',
-    per_page: 15,
+    excludeHeadSha: headSha,
   });
-  const baselineLintDurations = (recentLintRuns.workflow_runs || [])
-    .filter((r) => r.head_sha !== headSha)
-    .slice(0, 12)
-    .map((r) =>
-      parseDurationSec(r.run_started_at || r.created_at, r.updated_at),
-    )
-    .filter((sec) => sec > 0);
-
-  const baseline = {
-    lintWallP50Sec: computeMedian(baselineLintDurations),
-    installP50Sec: null,
-    weightedRunnerMinutesP50: null,
-  };
 
   const evaluation = evaluateBudget({
     metrics,
@@ -483,11 +653,15 @@ async function runGate({ github, context, core }) {
 }
 
 module.exports = {
-  BUDGET_LIMITS,
+  BASELINE_WINDOW_DAYS,
+  BUDGET_POLICY,
   BYPASS_LABEL,
   COMMENT_MARKER,
   STATUS_CONTEXT,
-  computeMedian,
+  collectFourteenDayBaseline,
+  collectPrRunsAndJobs,
+  computeAdaptiveBudget,
+  computeMean,
   evaluateBudget,
   extractMetricsFromJobs,
   formatDuration,

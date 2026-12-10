@@ -276,9 +276,8 @@ SPEC CHECKSUMS:
     const {
       TARGET_PATHS,
     } = require('../../../../.github/scripts/detect-dev-artifacts');
-    expect(dispatchSource).toContain(
-      'push:\n    branches:\n      - x\n    paths:',
-    );
+    expect(dispatchSource).toContain('push:\n    branches:\n      - x');
+    expect(dispatchConfig.on.push.paths).toBeUndefined();
 
     for (const [platform, workflow, targetKey] of [
       ['android', 'mobile-dev-shell-android.yml', 'androidDevShell'],
@@ -388,10 +387,6 @@ SPEC CHECKSUMS:
         (filePath) => !matchesPatterns(targetPaths, filePath),
       );
       expect(uncoveredTargetInputs).toEqual([]);
-      const uncoveredDispatchInputs = allExpectedInputs.filter(
-        (filePath) => !matchesPatterns(dispatchConfig.on.push.paths, filePath),
-      );
-      expect(uncoveredDispatchInputs).toEqual([]);
     }
 
     const action = fs.readFileSync(

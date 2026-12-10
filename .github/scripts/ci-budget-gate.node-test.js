@@ -1,11 +1,12 @@
-/* cspell:words lavamoat */
+/* cspell:words lavamoat trivy */
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const {
   BYPASS_LABEL,
   COMMENT_MARKER,
-  computeMedian,
+  computeAdaptiveBudget,
+  computeMean,
   evaluateBudget,
   extractMetricsFromJobs,
   hasLockfileChange,
@@ -14,14 +15,18 @@ const {
   runnerMultiplier,
 } = require('./ci-budget-gate');
 
-test('isInfraPr and hasLockfileChange classify PR file sets accurately', () => {
+test('isInfraPr and hasLockfileChange cover workspace manifests, nested lockfiles, and patches', () => {
   assert.equal(isInfraPr(['packages/kit/src/views/Home.tsx']), false);
   assert.equal(isInfraPr(['.github/workflows/lint.yml']), true);
   assert.equal(isInfraPr(['development/lavamoat/supply-chain.cjs']), true);
   assert.equal(isInfraPr(['package.json']), true);
+  assert.equal(isInfraPr(['apps/mobile/package.json']), true);
+  assert.equal(isInfraPr(['apps/desktop/app/yarn.lock']), true);
+  assert.equal(isInfraPr(['patches/foo+1.0.0.patch']), true);
 
   assert.equal(hasLockfileChange(['.github/workflows/lint.yml']), false);
   assert.equal(hasLockfileChange(['yarn.lock']), true);
+  assert.equal(hasLockfileChange(['apps/desktop/app/yarn.lock']), true);
   assert.equal(hasLockfileChange(['patches/foo+1.0.0.patch']), true);
 });
 
@@ -31,10 +36,60 @@ test('runnerMultiplier applies GitHub Actions OS billing weights', () => {
   assert.equal(runnerMultiplier(['macos-26']), 10);
 });
 
-test('computeMedian returns P50 for odd, even, and empty arrays', () => {
-  assert.equal(computeMedian([]), null);
-  assert.equal(computeMedian([300, 100, 200]), 200);
-  assert.equal(computeMedian([100, 200, 300, 400]), 250);
+test('computeMean and computeAdaptiveBudget clamp budgets between floor and ceiling', () => {
+  assert.equal(computeMean([]), null);
+  assert.equal(computeMean([300, 100, 200]), 200);
+
+  // Normal 14d mean of 540s (9m) -> 540 * 1.35 = 729s (within [720, 1200])
+  assert.equal(
+    Math.round(
+      computeAdaptiveBudget({
+        mean: 540,
+        multiplier: 1.35,
+        minDelta: 120,
+        floor: 720,
+        ceiling: 1200,
+        fallback: 840,
+      }),
+    ),
+    729,
+  );
+  // Very low mean -> clamped up to floor (not too tight)
+  assert.equal(
+    computeAdaptiveBudget({
+      mean: 300,
+      multiplier: 1.35,
+      minDelta: 120,
+      floor: 720,
+      ceiling: 1200,
+      fallback: 840,
+    }),
+    720,
+  );
+  // Very high mean -> clamped down to ceiling (not too loose)
+  assert.equal(
+    computeAdaptiveBudget({
+      mean: 1100,
+      multiplier: 1.35,
+      minDelta: 120,
+      floor: 720,
+      ceiling: 1200,
+      fallback: 840,
+    }),
+    1200,
+  );
+  // No history -> fallback
+  assert.equal(
+    computeAdaptiveBudget({
+      mean: null,
+      multiplier: 1.35,
+      minDelta: 120,
+      floor: 720,
+      ceiling: 1200,
+      fallback: 840,
+    }),
+    840,
+  );
 });
 
 test('extractMetricsFromJobs sums weighted runner minutes and extracts max install and lint times', () => {
@@ -79,22 +134,38 @@ test('extractMetricsFromJobs sums weighted runner minutes and extracts max insta
   assert.equal(metrics.weightedRunnerMinutes, 28);
 });
 
-test('evaluateBudget flags #14994-style install regressions when yarn.lock is unchanged', () => {
-  const metrics = {
-    maxInstallSec: 460,
-    installStepLabel: 'lint (24.x) / Install dependencies',
-    maxLintWallSec: 720,
-    weightedRunnerMinutes: 64,
-    totalJobs: 8,
-  };
+test('evaluateBudget accepts normal 11m lint run and flags #14994-style regressions against 14d average', () => {
   const baseline = {
-    lintWallP50Sec: 420,
-    installP50Sec: 40,
-    weightedRunnerMinutesP50: 25,
+    lintWallMeanSec: 540, // 9m -> adaptive budget 12m 9s
+    installMeanSec: 45, // 45s -> adaptive budget 3m (floor)
+    weightedRunnerMinutesMean: 32, // 32m -> adaptive budget 47m
+    sampleCount: 8,
   };
 
+  // Normal routine lint (~11m) passes without false positive.
+  const normal = evaluateBudget({
+    metrics: {
+      maxInstallSec: 55,
+      installStepLabel: 'lint (24.x) / Install dependencies',
+      maxLintWallSec: 660,
+      weightedRunnerMinutes: 38,
+      totalJobs: 8,
+    },
+    baseline,
+    lockfileChanged: false,
+    bypassed: false,
+  });
+  assert.equal(normal.verdict, 'PASS');
+
+  // Severe regression breaches all 3 metrics.
   const failed = evaluateBudget({
-    metrics,
+    metrics: {
+      maxInstallSec: 460,
+      installStepLabel: 'lint (24.x) / Install dependencies',
+      maxLintWallSec: 900,
+      weightedRunnerMinutes: 75,
+      totalJobs: 8,
+    },
     baseline,
     lockfileChanged: false,
     bypassed: false,
@@ -102,21 +173,28 @@ test('evaluateBudget flags #14994-style install regressions when yarn.lock is un
   assert.equal(failed.verdict, 'FAIL');
   assert.equal(failed.breachedCount, 3);
 
+  // Label override passes with BYPASSED verdict.
   const approved = evaluateBudget({
-    metrics,
+    metrics: {
+      maxInstallSec: 460,
+      installStepLabel: 'lint (24.x) / Install dependencies',
+      maxLintWallSec: 900,
+      weightedRunnerMinutes: 75,
+      totalJobs: 8,
+    },
     baseline,
     lockfileChanged: false,
     bypassed: true,
   });
   assert.equal(approved.verdict, 'BYPASSED');
 
-  // Lockfile PRs are exempt from the install-step hard cap.
+  // Lockfile PRs are exempt from the install-step cap.
   const lockfilePr = evaluateBudget({
     metrics: {
       maxInstallSec: 360,
       installStepLabel: 'lint (24.x) / Install dependencies',
-      maxLintWallSec: 520,
-      weightedRunnerMinutes: 30,
+      maxLintWallSec: 660,
+      weightedRunnerMinutes: 40,
       totalJobs: 8,
     },
     baseline,
@@ -126,26 +204,32 @@ test('evaluateBudget flags #14994-style install regressions when yarn.lock is un
   assert.equal(lockfilePr.verdict, 'PASS');
 });
 
-test('renderComment includes marker, metrics table, and bypass guidance on failure', () => {
+test('renderComment includes marker, 14d average column, and bypass guidance on failure', () => {
   const evaluation = evaluateBudget({
     metrics: {
       maxInstallSec: 300,
       installStepLabel: 'lint (24.x) / Install dependencies',
-      maxLintWallSec: 650,
-      weightedRunnerMinutes: 45,
+      maxLintWallSec: 850,
+      weightedRunnerMinutes: 65,
       totalJobs: 7,
     },
-    baseline: { lintWallP50Sec: 400 },
+    baseline: {
+      lintWallMeanSec: 540,
+      installMeanSec: 45,
+      weightedRunnerMinutesMean: 32,
+      sampleCount: 8,
+    },
     lockfileChanged: false,
     bypassed: false,
   });
   const body = renderComment({
     headSha: 'abcdef1234567890',
     evaluation,
-    triggeredWorkflows: ['01-lint', '02-unittest'],
+    triggeredWorkflows: ['01-lint', '02-unittest', 'Trivy trusted PR gate'],
   });
   assert.ok(body.includes(COMMENT_MARKER));
-  assert.ok(body.includes('abcdef1234'));
+  assert.ok(body.includes('14d Avg'));
+  assert.ok(body.includes('14d baseline from 8 recent PR run(s)'));
   assert.ok(body.includes(BYPASS_LABEL));
-  assert.ok(body.includes('`01-lint`'));
+  assert.ok(body.includes('`Trivy trusted PR gate`'));
 });

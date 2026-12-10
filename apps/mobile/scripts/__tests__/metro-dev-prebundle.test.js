@@ -322,7 +322,7 @@ describe('metro-dev-prebundle release transport', () => {
     } = require('../../../../.github/scripts/detect-dev-artifacts');
     const metroPaths = TARGET_PATHS.metroPrebundle;
 
-    expect(dispatcher).toContain('push:\n    branches:\n      - x\n    paths:');
+    expect(dispatcher).toContain('push:\n    branches:\n      - x');
     expect(workflow).toContain('workflow_call:');
     for (const inputPath of [
       ...devVendorConfig.fingerprintFiles,

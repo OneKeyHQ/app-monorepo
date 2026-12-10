@@ -25,32 +25,14 @@ name: Dev Artifacts Dispatch
 #     `concurrency` cancellation without letting unrelated merges cancel an
 #     in-flight build of another artifact.
 
+# Do NOT add a workflow-level `push.paths:` filter here: GitHub evaluates
+# `paths:` against at most the first 300 changed files on large pushes.
+# Stage 1 (`detect-dev-artifacts.js`) inspects the complete git diff in ~8s
+# with zero installs and exits immediately if none of the 4 path sets changed.
 on:
   push:
     branches:
       - x
-    paths:
-      - '.env.expo'
-      - '.env.version'
-      - '.github/actions/publish-mobile-dev-shell/**'
-      - '.github/scripts/detect-dev-artifacts.js'
-      - '.github/workflows/dev-artifacts-dispatch.yml'
-      - '.github/workflows/web-embed-prebundle.yml'
-      - '.github/workflows/metro-dev-prebundle.yml'
-      - '.github/workflows/mobile-dev-shell-android.yml'
-      - '.github/workflows/mobile-dev-shell-ios-simulator.yml'
-      - 'apps/ext/src/assets/preload-html-head.js'
-      - 'apps/mobile/**'
-      - 'apps/web-embed/**'
-      - 'development/**'
-      - 'package.json'
-      - 'packages/components/**'
-      - 'packages/core/**'
-      - 'packages/kit/**'
-      - 'packages/kit-bg/**'
-      - 'packages/shared/**'
-      - 'patches/**'
-      - 'yarn.lock'
   schedule:
     - cron: '0 18 * * 0'
   workflow_dispatch:
@@ -248,6 +230,7 @@ jobs:
           fi
 
       - name: Write dispatch summary
+        if: always() && steps.paths.outcome == 'success'
         env:
           CHECK_WEB_EMBED: ${{ steps.paths.outputs.check_web_embed }}
           RUN_WEB_EMBED: ${{ steps.web-embed.outputs.run || 'false' }}

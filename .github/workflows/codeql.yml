@@ -6,17 +6,25 @@ name: CodeQL
 # writing 213 MB java-kotlin caches that evicted Yarn/SquashFS caches under the
 # 10 GB repo cap).
 # 1. On pull_request, inspect the full git diff (avoiding GitHub's 300-file
-#    workflow `paths:` truncation limit) and run only the CodeQL language(s)
-#    touched by the PR.
+#    workflow `paths:` truncation limit). When any CodeQL-analyzed language
+#    changed, run the full 4-language matrix so uploaded `/language:*` SARIF
+#    categories match `x`'s nightly baseline (GitHub Code Scanning marks PRs
+#    `neutral` and skips diff alerts when a PR omits baseline categories; see
+#    github/codeql-action#4330). Docs/asset-only PRs skip all 4 jobs cleanly.
 # 2. Do NOT trigger on every `push` to `x`; PRs already ran CodeQL pre-merge,
 #    and full 4-language scans run nightly via `schedule` plus on `release/*`
 #    and `hotfix/*` pushes and manual `workflow_dispatch`.
 # 3. Disable CodeQL dependency/TRAP Actions caching (`dependency-caching: none`,
 #    `trap-caching: false`) so CodeQL never evicts Yarn/SquashFS caches.
 #
-# Rollout note: Disable repository CodeQL Default Setup in
-# Settings -> Code security -> CodeQL analysis when enabling this workflow;
-# GitHub rejects Advanced Setup runs while Default Setup remains active.
+# Rollout checklist (REQUIRED before disabling Default Setup):
+# 1. Merge `.github/workflows/codeql.yml` into `x` AND backport/cherry-pick it
+#    to all actively maintained `release/*` and `hotfix/*` branches (e.g.
+#    `release/v6.8.0`) so protected maintenance branches do not lose scanning.
+# 2. Disable repository CodeQL Default Setup in
+#    Settings -> Code security -> CodeQL analysis (GitHub rejects Advanced Setup
+#    runs while Default Setup remains active).
+# 3. Verify SARIF uploads succeed on `x` and active `release/*` branches.
 
 on:
   pull_request:
@@ -80,50 +88,32 @@ jobs:
             exit 0
           fi
 
-          RUN_ACTIONS=false
-          RUN_JAVA=false
-          RUN_JS=false
-          RUN_RUST=false
+          HAS_CODEQL_CHANGES=false
 
           while IFS= read -r -d '' f; do
             case "$f" in
-              .github/workflows/*|.github/actions/*|action.yml|action.yaml|*/action.yml|*/action.yaml)
-                RUN_ACTIONS=true
-                ;;
-            esac
-            case "$f" in
-              *.js|*.jsx|*.ts|*.tsx|*.cjs|*.mjs|*.cts|*.mts|*.html|*.ejs|package.json|*/package.json|yarn.lock|*/yarn.lock)
-                RUN_JS=true
-                ;;
-            esac
-            case "$f" in
-              *.java|*.kt|*.kts|*.gradle|*.gradle.kts|gradle.properties|*/gradle.properties|*/AndroidManifest.xml|apps/mobile/android/*)
-                RUN_JAVA=true
-                ;;
-            esac
-            case "$f" in
+              .github/workflows/*|.github/actions/*|action.yml|action.yaml|*/action.yml|*/action.yaml|\
+              *.js|*.jsx|*.ts|*.tsx|*.cjs|*.mjs|*.cts|*.mts|*.html|*.ejs|package.json|*/package.json|yarn.lock|*/yarn.lock|\
+              *.java|*.kt|*.kts|*.gradle|*.gradle.kts|gradle.properties|*/gradle.properties|*/AndroidManifest.xml|apps/mobile/android/*|\
               *.rs|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock)
-                RUN_RUST=true
+                HAS_CODEQL_CHANGES=true
+                break
                 ;;
             esac
           done < "$DIFF_FILE"
 
-          LANGS=()
-          [ "$RUN_ACTIONS" = "true" ] && LANGS+=('"actions"')
-          [ "$RUN_JAVA" = "true" ] && LANGS+=('"java-kotlin"')
-          [ "$RUN_JS" = "true" ] && LANGS+=('"javascript-typescript"')
-          [ "$RUN_RUST" = "true" ] && LANGS+=('"rust"')
-
-          if [ "${#LANGS[@]}" -eq 0 ]; then
+          if [ "$HAS_CODEQL_CHANGES" != "true" ]; then
             echo "No CodeQL-analyzed languages changed in this PR."
             echo "languages=[]" >> "$GITHUB_OUTPUT"
             echo "has_languages=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          JSON="[$(IFS=,; echo "${LANGS[*]}")]"
-          echo "Selected CodeQL languages: $JSON"
-          echo "languages=$JSON" >> "$GITHUB_OUTPUT"
+          # Upload all 4 `/language:*` categories matching `x`'s nightly baseline
+          # so GitHub's aggregate CodeQL PR check performs full diff alerting
+          # instead of concluding `neutral` (github/codeql-action#4330).
+          echo "CodeQL-analyzed files changed; running full 4-language baseline matrix: $ALL_LANGUAGES"
+          echo "languages=$ALL_LANGUAGES" >> "$GITHUB_OUTPUT"
           echo "has_languages=true" >> "$GITHUB_OUTPUT"
 
   analyze:
