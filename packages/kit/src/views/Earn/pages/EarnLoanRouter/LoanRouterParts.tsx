@@ -96,6 +96,12 @@ export const formatLoanFiat = (value: number, currency: string) =>
 export const isLoanLoss = (value?: number) =>
   value !== undefined && value < -1e-9;
 
+// A plan whose collateral earns more than the loan costs: its Net APY in
+// green; a loss stays in the text color, the normal cost of a loan, and red
+// is left for what is at risk (12-08)
+export const isLoanGain = (value?: number) =>
+  value !== undefined && value > 1e-9;
+
 // "-$0.04", "-< $0.01": what a plan makes a year where no rate holds
 export const formatLoanNet = (value: number, currency: string) => {
   const amount = formatLoanFiat(Math.abs(value), currency);
@@ -284,7 +290,7 @@ function solidSlideColors(
 }
 
 const netApyColor = (value?: number): IColorTokens | undefined =>
-  isLoanLoss(value) ? '$textCritical' : undefined;
+  isLoanGain(value) ? '$textSuccess' : undefined;
 
 // Comparing pairs across a kind of token, the pair leads: the collateral's
 // logo and the borrowed token's, overlapped as the app's token groups are,
@@ -814,7 +820,6 @@ function RouteRow({
   isSelected,
   isSettled,
   currency,
-  netApyLabel,
   onSelect,
   onOpenReserve,
   nodeRef,
@@ -823,7 +828,6 @@ function RouteRow({
   isSelected: boolean;
   isSettled: boolean;
   currency: string;
-  netApyLabel: string;
   onSelect: (key: string) => void;
   onOpenReserve?: (route: ILoanRoute, side: ILoanReserveSide) => void;
   // The card's element on web, for the list to slide it to a new place
@@ -908,9 +912,13 @@ function RouteRow({
             ? formatLoanNet(yearly, currency)
             : formatLoanPercent(metrics.netApy)}
         </SizableText>
-        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-          {yearly !== undefined ? earnCopy.aYear : netApyLabel}
-        </SizableText>
+        {/* The rate alone, with no label: everyone reads it as the Net
+            APY (12-08). A year's amount keeps its unit */}
+        {yearly !== undefined ? (
+          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+            {earnCopy.aYear}
+          </SizableText>
+        ) : null}
       </YStack>
       <RouteCheck
         isSelected={isSelected}
@@ -1042,7 +1050,6 @@ export function LoanRouteList({
   isSettled,
   currency,
   emptyText,
-  netApyLabel,
   onSelect,
   onOpenReserve,
   failedMarkets = [],
@@ -1055,8 +1062,6 @@ export function LoanRouteList({
   isSettled: boolean;
   currency: string;
   emptyText: string;
-  // What the cards' rate is worked out for: the plan, or a reference loan
-  netApyLabel: string;
   onSelect: (key: string) => void;
   onOpenReserve?: (route: ILoanRoute, side: ILoanReserveSide) => void;
   // Markets whose reserves didn't load: a card each after the ones that did
@@ -1183,7 +1188,6 @@ export function LoanRouteList({
           isSelected={item.route.key === selectedKey}
           isSettled={isSettled}
           currency={currency}
-          netApyLabel={netApyLabel}
           onSelect={onSelect}
           onOpenReserve={onOpenReserve}
           nodeRef={getNodeRef(item.route.key)}

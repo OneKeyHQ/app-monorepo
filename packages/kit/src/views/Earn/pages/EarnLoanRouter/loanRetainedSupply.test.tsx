@@ -863,6 +863,7 @@ jest.mock('./LoanRouterParts', () => ({
   getLoanBlockText: () => undefined,
   isLendingClosed: () => false,
   isLoanLoss: () => false,
+  isLoanGain: () => false,
   // Which market the check goes to is the page's own rule: it runs as written
   pickUsableLoanItem: (
     ...args: Parameters<typeof import('./LoanRouterParts').pickUsableLoanItem>

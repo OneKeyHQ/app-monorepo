@@ -97,10 +97,7 @@ import {
   EarnFormRow,
 } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
-import {
-  EARN_DESKTOP_LOAN_LTV,
-  isSameLoanAsset,
-} from '../../components/desktopHome/earnDesktopHome.utils';
+import { isSameLoanAsset } from '../../components/desktopHome/earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import {
@@ -205,7 +202,7 @@ import {
   formatLoanLtv,
   formatLoanPercent,
   isLendingClosed,
-  isLoanLoss,
+  isLoanGain,
   pickUsableLoanItem,
 } from './LoanRouterParts';
 import { useLoanToneColors } from './loanToneColors';
@@ -2992,9 +2989,9 @@ function EarnLoanRouterPage() {
   } else {
     outcome = {
       label: netApyLabel,
-      // A gain keeps the text's color, as on the Loans list and the loan
-      // card: green read as borrowing to earn more. A loss in the cards' red
-      isCost: isLoanLoss(netApyAfter),
+      // A gain in green, as on the Loans list and the loan cards; a loss in
+      // the text color, red being for risk (12-08)
+      isEarning: isLoanGain(netApyAfter),
       values:
         netApyAfter === undefined
           ? []
@@ -3069,8 +3066,8 @@ function EarnLoanRouterPage() {
                 // eslint-disable-next-line no-nested-ternary
                 !netApyValue
                   ? '$textPlaceholder'
-                  : outcome.isCost
-                    ? '$textCritical'
+                  : outcome.isEarning
+                    ? '$textSuccess'
                     : '$text'
               }
               fontVariant={['tabular-nums']}
@@ -4192,10 +4189,6 @@ function EarnLoanRouterPage() {
     pickLabel(collateralPick),
     pickLabel(borrowPick),
   );
-  // Named for the loan it is worked out at, as the Loans list's column
-  const routeNetApyLabel = isReferencePlan
-    ? earnCopy.loanNetApyHeader(`${EARN_DESKTOP_LOAN_LTV * 100}%`)
-    : netApyLabel;
   const routeList = (
     <>
       {routeNotices}
@@ -4209,7 +4202,6 @@ function EarnLoanRouterPage() {
           isSettled={isFactsLoaded}
           currency={currency}
           emptyText={routeEmptyText}
-          netApyLabel={routeNetApyLabel}
           onSelect={isLocked ? noop : handlePickRoute}
           // Beside the form the picked market's pages stand under the button
           onOpenReserve={
@@ -4252,7 +4244,6 @@ function EarnLoanRouterPage() {
       isSettled: isFactsLoaded,
       currency,
       emptyText: routeEmptyText,
-      netApyLabel: routeNetApyLabel,
       failedMarkets: routeFailedMarkets,
       onRetryFailed: retryFailedReserves,
       notices: routeNotices,
@@ -4277,7 +4268,6 @@ function EarnLoanRouterPage() {
           item={selectedListItem}
           isLoading={!isMarketsLoaded}
           currency={currency}
-          netApyLabel={routeNetApyLabel}
           disabled={isLocked}
           onPress={handleOpenMarkets}
         />

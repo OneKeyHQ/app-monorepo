@@ -19,7 +19,7 @@ import {
   formatLoanNet,
   formatLoanPercent,
   getLoanBlockText,
-  isLoanLoss,
+  isLoanGain,
 } from '../LoanRouterParts';
 import { useLoanToneColors } from '../loanToneColors';
 
@@ -39,14 +39,12 @@ export function LoanPhoneMarketCard({
   item,
   isLoading,
   currency,
-  netApyLabel,
   disabled,
   onPress,
 }: {
   item?: ILoanRouteItem;
   isLoading: boolean;
   currency: string;
-  netApyLabel: string;
   // Held while a press runs
   disabled?: boolean;
   onPress: () => void;
@@ -69,11 +67,12 @@ export function LoanPhoneMarketCard({
   // Markets page's cards read
   const yearly = metrics.netApy === undefined ? metrics.annualNet : undefined;
   const rate = yearly ?? metrics.netApy;
-  let rateColor: '$textDisabled' | '$textCritical' | '$text' = '$text';
+  // A gain in green; a loss in the text color, red being for risk (12-08)
+  let rateColor: '$textDisabled' | '$textSuccess' | '$text' = '$text';
   if (isBlocked) {
     rateColor = '$textDisabled';
-  } else if (isLoanLoss(rate)) {
-    rateColor = '$textCritical';
+  } else if (isLoanGain(rate)) {
+    rateColor = '$textSuccess';
   }
   // One card shows no Max LTV figure to turn red: every reason is a line
   const blockText = block
@@ -128,9 +127,13 @@ export function LoanPhoneMarketCard({
               ? formatLoanNet(yearly, currency)
               : formatLoanPercent(metrics.netApy)}
           </SizableText>
-          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-            {yearly !== undefined ? earnCopy.aYear : netApyLabel}
-          </SizableText>
+          {/* The rate alone, with no label (12-08); a year's amount keeps
+              its unit */}
+          {yearly !== undefined ? (
+            <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+              {earnCopy.aYear}
+            </SizableText>
+          ) : null}
         </YStack>
         <Icon
           name="ChevronGrabberVerOutline"

@@ -173,7 +173,6 @@ const renderCard = (block?: ILoanRouteBlock) => {
       isSettled
       currency="usd"
       emptyText=""
-      netApyLabel="Net APY"
       onSelect={jest.fn()}
     />,
   );
@@ -230,7 +229,6 @@ describe('the picked card', () => {
         isSettled={isSettled}
         currency="usd"
         emptyText=""
-        netApyLabel="Net APY"
         onSelect={jest.fn()}
       />,
     );
@@ -290,7 +288,6 @@ it('keeps a named card with its Retry for a market that failed, after the pickab
       isSettled
       currency="usd"
       emptyText="No market"
-      netApyLabel="Net APY"
       onSelect={jest.fn()}
       failedMarkets={[failedMarket]}
       onRetryFailed={onRetryFailed}
@@ -315,7 +312,6 @@ it('shows the failed cards in place of "no market" when no market loaded the pai
       isSettled
       currency="usd"
       emptyText="No market"
-      netApyLabel="Net APY"
       onSelect={jest.fn()}
       failedMarkets={[failedMarket]}
       onRetryFailed={jest.fn(async () => undefined)}
