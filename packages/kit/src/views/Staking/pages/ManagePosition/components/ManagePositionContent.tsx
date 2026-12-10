@@ -621,6 +621,7 @@ export function ManagePositionContent({
     protocolInfo,
     managePageData,
     depositDisabled,
+    depositNeedsHolding,
     withdrawDisabled,
     withdrawApprovalUnavailable,
     alerts,
@@ -646,6 +647,10 @@ export function ManagePositionContent({
     revalidateOnFocus: !isInModalContext,
     externalOwner: isExternalOwner ? externalOwner : undefined,
   });
+  // Pay with pays with another token and says itself what is short: none of
+  // the deposit token held closes nothing there
+  const isDepositDisabled =
+    depositDisabled && !(Boolean(payWith) && depositNeedsHolding);
 
   const resolvedProtocolInfo = useMemo(() => {
     if (!protocolInfo) {
@@ -1151,7 +1156,7 @@ export function ManagePositionContent({
         fallbackTokenImageUri={resolvedTokenImageUri}
         protocolInfo={resolvedProtocolInfo}
         earnAccount={earnAccount ?? undefined}
-        depositDisabled={depositDisabled}
+        depositDisabled={isDepositDisabled}
         withdrawDisabled={withdrawDisabled}
         stakeBeforeFooter={stakeBeforeFooter}
         withdrawBeforeFooter={withdrawBeforeFooter}
@@ -1251,7 +1256,7 @@ export function ManagePositionContent({
       fallbackTokenImageUri={resolvedTokenImageUri}
       protocolInfo={resolvedProtocolInfo}
       earnAccount={earnAccount ?? undefined}
-      depositDisabled={depositDisabled}
+      depositDisabled={isDepositDisabled}
       withdrawDisabled={withdrawDisabled}
       stakeBeforeFooter={stakeBeforeFooter}
       withdrawBeforeFooter={withdrawBeforeFooter}
