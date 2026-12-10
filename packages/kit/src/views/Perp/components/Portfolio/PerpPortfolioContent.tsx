@@ -34,6 +34,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   formatChartUsdPrice,
   formatPerpsCompactUsd,
@@ -50,6 +51,7 @@ import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import { usePerpUserFundingHistory } from '../../hooks/usePerpOrderInfoPanel';
 import { usePerpsActivePositionsByAddress } from '../../hooks/usePerpsActivePositionsByAddress';
 import { useShowDepositWithdrawModal } from '../../hooks/useShowDepositWithdrawModal';
+import { PerpActionButton } from '../PerpActionButton';
 import { usePerpDialogButtonSize } from '../PerpDialogLayout';
 
 import { PerpFundingBreakdown } from './PerpFundingBreakdown';
@@ -1243,29 +1245,35 @@ function PerpPortfolioContentComponent({
   const winRateProgress = fillsStats.winRate ?? 0;
 
   // ─── Portfolio Value buttons (shared) ───────────────────────────────────────
+  const DepositButton = isMobile ? PerpActionButton : Button;
+  const actionSize = isMobile ? 'medium' : dialogButtonSize;
+  const actionMinHeight = isMobile ? 48 : undefined;
   const portfolioButtons = (
-    <XStack gap="$2">
-      <Button
+    <XStack gap={isMobile ? '$3' : '$2'}>
+      <DepositButton
         testID="perp-portfolio-buttons-btn"
         flex={1}
         borderRadius="$full"
-        size={dialogButtonSize}
+        size={actionSize}
+        minHeight={actionMinHeight}
         variant="accent"
-        icon="DownloadOutline"
         disabled={isDepositDisabled}
         onPress={() => showDepositWithdrawModal('deposit')}
       >
         {intl.formatMessage({
           id: ETranslations.perp_trade_deposit,
         })}
-      </Button>
+      </DepositButton>
       <Button
         testID="perp-portfolio-buttons-btn"
         flex={1}
         borderRadius="$full"
-        size={dialogButtonSize}
+        size={actionSize}
+        minHeight={actionMinHeight}
         variant="secondary"
-        icon="AlignTopOutline"
+        disabled={accountUtils.isWatchingAccount({
+          accountId: activeAccount.accountId ?? '',
+        })}
         onPress={() => showDepositWithdrawModal('withdraw')}
       >
         {intl.formatMessage({
@@ -1609,7 +1617,7 @@ function PerpPortfolioContentComponent({
   // ─── Mobile ─────────────────────────────────────────────────────────────────
   if (isMobile) {
     return (
-      <YStack gap="$3" px="$5" pb="$5">
+      <YStack gap="$3" px="$5">
         {mobilePortfolioValueBlock}
         {chartPanel}
         {contextualStatsPanel}
