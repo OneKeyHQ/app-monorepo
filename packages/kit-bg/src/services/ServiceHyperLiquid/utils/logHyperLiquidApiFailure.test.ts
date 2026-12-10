@@ -2,10 +2,20 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IHyperLiquidApiFailureEndpoint } from '@onekeyhq/shared/src/logger/scopes/perp/scenes/hyperliquid';
 
+import { hyperLiquidApiClients } from '../hyperLiquidApiClients';
+
 import {
   createLoggedHyperLiquidClient,
   requestLoggedHyperLiquidTransport,
 } from './logHyperLiquidApiFailure';
+
+jest.mock('@nktkas/hyperliquid', () => ({
+  HttpTransport: jest.fn(),
+  InfoClient: jest.fn(() => ({
+    activeAssetData: jest.fn().mockRejectedValue(new Error('lookup failed')),
+    clearinghouseState: jest.fn().mockRejectedValue(new Error('lookup failed')),
+  })),
+}));
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
@@ -28,6 +38,22 @@ function getApiRequestFailureMock() {
 describe('logHyperLiquidApiFailure', () => {
   beforeEach(() => {
     getApiRequestFailureMock().mockClear();
+  });
+
+  it('rejects account-scoped trading reads without recording the wallet and market', async () => {
+    await expect(
+      hyperLiquidApiClients.infoClient.activeAssetData({
+        user: '0x1111111111111111111111111111111111111111',
+        coin: 'BTC',
+      }),
+    ).rejects.toThrow('lookup failed');
+    await expect(
+      hyperLiquidApiClients.infoClient.clearinghouseState({
+        user: '0x1111111111111111111111111111111111111111',
+        dex: 'xyz',
+      }),
+    ).rejects.toThrow('lookup failed');
+    expect(getApiRequestFailureMock()).not.toHaveBeenCalled();
   });
 
   it('allows soft fallback client actions to opt out of failure logs', async () => {
