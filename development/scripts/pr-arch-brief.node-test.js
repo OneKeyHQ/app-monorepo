@@ -1,0 +1,795 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+
+const { selectTriggeredRules } = require('./arch-brief-rules');
+const {
+  DEFAULT_MODEL,
+  DEFAULT_REASONING_EFFORT,
+  SCHEMA_VERSION,
+  analyzeArchWithModel,
+  createRepoTools,
+  encodeBriefPayload,
+  extractArchFacts,
+  parseArchBriefComment,
+  parsePrDiff,
+  renderArchBriefComment,
+  shouldRunLlm,
+  stableStringify,
+} = require('./pr-arch-brief');
+
+function createFixtureRepo(t, { initGit = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-arch-brief-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(path.join(repo, 'packages/core/src/secret'), {
+    recursive: true,
+  });
+  fs.mkdirSync(path.join(repo, 'packages/kit/src/views/Earn'), {
+    recursive: true,
+  });
+  fs.mkdirSync(
+    path.join(repo, 'packages/components/src/actions/SegmentControl'),
+    {
+      recursive: true,
+    },
+  );
+  fs.writeFileSync(
+    path.join(repo, 'packages/core/src/secret/bip32.ts'),
+    'export function deriveKey() { return 1; }\n',
+  );
+  fs.writeFileSync(
+    path.join(repo, 'packages/kit/src/views/Earn/chart.ios.ts'),
+    'export const iosChart = true;\n',
+  );
+  fs.writeFileSync(
+    path.join(repo, 'packages/kit/src/views/Earn/chart.android.ts'),
+    'export const androidChart = true;\n',
+  );
+  fs.writeFileSync(
+    path.join(repo, 'packages/components/src/actions/SegmentControl/index.tsx'),
+    'export function SegmentControl() { return null; }\n',
+  );
+  fs.writeFileSync(path.join(repo, '.env.local'), 'SECRET_VALUE=123\n');
+  fs.writeFileSync(path.join(dir, 'outside.ts'), 'OUTSIDE_SENTINEL\n');
+  fs.symlinkSync('../outside.ts', path.join(repo, 'escape.ts'));
+  if (initGit) {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    execFileSync('git', ['config', 'user.email', 'test@onekey.so'], {
+      cwd: repo,
+    });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo });
+    execFileSync('git', ['add', 'packages'], { cwd: repo });
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: repo });
+  }
+  return repo;
+}
+
+test('extractArchFacts activates targeted OneKey rules without firing unrelated rules', (t) => {
+  const repoRoot = createFixtureRepo(t);
+  const diffText = [
+    'diff --git a/packages/kit/src/views/Earn/EarnHome.tsx b/packages/kit/src/views/Earn/EarnHome.tsx',
+    '--- /dev/null',
+    '+++ b/packages/kit/src/views/Earn/EarnHome.tsx',
+    '@@ -0,0 +1,4 @@',
+    '+import { SegmentControl } from "@onekeyhq/components";',
+    '+console.log("debug earn mnemonic", mnemonic);',
+    '+export function EarnHome() { return <SegmentControl />; }',
+    '+try { fetchEarn(); } catch {}',
+    'diff --git a/packages/components/src/actions/SegmentControl/index.tsx b/packages/components/src/actions/SegmentControl/index.tsx',
+    '--- a/packages/components/src/actions/SegmentControl/index.tsx',
+    '+++ b/packages/components/src/actions/SegmentControl/index.tsx',
+    '@@ -1 +1,2 @@',
+    ' export function SegmentControl() { return null; }',
+    '+export const padding = 12;',
+    'diff --git a/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '--- /dev/null',
+    '+++ b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '@@ -0,0 +1,3 @@',
+    '+import { SimpleDbEntityBase } from "./SimpleDbEntityBase";',
+    '+import { bad } from "@onekeyhq/kit/src/views/Earn/EarnHome";',
+    '+export class SimpleDbEntityEarn extends SimpleDbEntityBase {}',
+    'diff --git a/packages/kit/src/views/Earn/chart.android.ts b/packages/kit/src/views/Earn/chart.android.ts',
+    '--- a/packages/kit/src/views/Earn/chart.android.ts',
+    '+++ b/packages/kit/src/views/Earn/chart.android.ts',
+    '@@ -1 +1,2 @@',
+    ' export const androidChart = true;',
+    '+export const regexParsed = true;',
+  ].join('\n');
+
+  const facts = extractArchFacts(
+    {
+      number: 15_075,
+      headRefOid: 'head15075',
+      title: 'feat: carry forward Earn redesign',
+      body: 'Earn redesign with new SimpleDb entity.',
+      diffText,
+    },
+    { repoRoot },
+  );
+
+  const triggered = selectTriggeredRules(facts);
+  const ids = new Set(triggered.map((rule) => rule.id));
+
+  assert.ok(ids.has('ROOT-01'));
+  assert.ok(ids.has('ROOT-03'));
+  assert.ok(ids.has('SCOPE-01'));
+  assert.ok(ids.has('STOR-01'));
+  assert.ok(ids.has('STOR-02'));
+  assert.ok(ids.has('STOR-03'));
+  assert.ok(ids.has('XPLAT-01'));
+  assert.ok(ids.has('XPLAT-03'));
+  assert.ok(ids.has('XPLAT-04'));
+  assert.ok(ids.has('OBS-02'));
+  assert.ok(ids.has('OBS-03'));
+  assert.equal(ids.has('BUILD-01'), false);
+  assert.equal(ids.has('BUILD-03'), false);
+
+  assert.equal(facts.platformMatrix[0].asymmetric, true);
+  assert.deepEqual(facts.platformMatrix[0].missingSiblings, [
+    'packages/kit/src/views/Earn/chart.ios.ts',
+  ]);
+  assert.equal(facts.signals.restrictedImportHits.length, 1);
+  assert.equal(facts.signals.rawConsoleHits.length, 1);
+  assert.equal(facts.signals.sensitiveLogHits.length, 1);
+  assert.equal(shouldRunLlm(facts, triggered), true);
+});
+
+test('createRepoTools allows tracked wallet secret source files while blocking env and symlink escapes', async (t) => {
+  const repoRoot = createFixtureRepo(t);
+  const tools = createRepoTools(repoRoot);
+  const signal = new AbortController().signal;
+
+  const secretSrc = await tools.call(
+    'read_file_lines',
+    {
+      path: 'packages/core/src/secret/bip32.ts',
+      startLine: 1,
+      endLine: 5,
+    },
+    signal,
+  );
+  assert.match(secretSrc, /1: export function deriveKey/);
+
+  const searchRes = await tools.call(
+    'search_code',
+    { query: 'deriveKey', glob: 'packages/**/*.ts' },
+    signal,
+  );
+  assert.match(searchRes, /packages\/core\/src\/secret\/bip32\.ts:1:/);
+
+  const envBlocked = await tools.call(
+    'read_file_lines',
+    { path: '.env.local', startLine: 1, endLine: 2 },
+    signal,
+  );
+  assert.match(envBlocked, /denied/i);
+
+  const symlinkBlocked = await tools.call(
+    'read_file_lines',
+    { path: 'escape.ts', startLine: 1, endLine: 2 },
+    signal,
+  );
+  assert.match(symlinkBlocked, /denied/i);
+});
+
+test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixer protocol', async (t) => {
+  const repoRoot = createFixtureRepo(t);
+  const diffText = [
+    'diff --git a/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '--- /dev/null',
+    '+++ b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '@@ -0,0 +1,2 @@',
+    '+export class SimpleDbEntityEarn {}',
+    '+export const store = "onekey-app-storage-v1";',
+    'diff --git a/packages/components/src/actions/SegmentControl/index.tsx b/packages/components/src/actions/SegmentControl/index.tsx',
+    '--- a/packages/components/src/actions/SegmentControl/index.tsx',
+    '+++ b/packages/components/src/actions/SegmentControl/index.tsx',
+    '@@ -1 +1,2 @@',
+    ' export function SegmentControl() { return null; }',
+    '+export const compact = true;',
+  ].join('\n');
+
+  const facts = extractArchFacts(
+    {
+      number: 15_075,
+      headRefOid: 'abc123456789',
+      title: 'feat: Earn redesign',
+      body: '',
+      diffText,
+    },
+    { repoRoot },
+  );
+  const triggered = selectTriggeredRules(facts);
+  const requests = [];
+  let callIndex = 0;
+
+  const brief = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    apiKey: 'mock-key',
+    fetchImpl: async (_url, request) => {
+      const payload = JSON.parse(request.body);
+      requests.push(payload);
+      callIndex += 1;
+      if (callIndex === 1) {
+        return {
+          ok: true,
+          json: async () => ({
+            status: 'completed',
+            output: [
+              {
+                type: 'function_call',
+                name: 'search_code',
+                arguments: JSON.stringify({
+                  query: 'SegmentControl',
+                  glob: 'packages/**/*.tsx',
+                }),
+                call_id: 'call-1',
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          status: 'completed',
+          output: [
+            {
+              type: 'message',
+              role: 'assistant',
+              content: [
+                {
+                  type: 'output_text',
+                  text: JSON.stringify({
+                    summary: {
+                      oneLineIntent: '重构 Earn 页面并新增独立数据实体。',
+                      rootCauseAssessment: 'root_cause',
+                      rootCauseRationale:
+                        '新增数据层拆分读取，但存储选型违规。',
+                      overallRisk: 'HIGH',
+                    },
+                    items: triggered.map((rule) => {
+                      if (rule.id === 'STOR-01') {
+                        return {
+                          ruleId: 'STOR-01',
+                          status: 'FAIL',
+                          severity: 'P1',
+                          owner: 'fixer',
+                          files: [
+                            'packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+                          ],
+                          finding: 'SimpleDbEntityEarn 写入共享大 MMKV。',
+                          directive:
+                            '迁移到独立 MMKV instance 或 SQLite tableStore。',
+                          questionForFinder: null,
+                          decisionQuestion: null,
+                          verifyHint: '检查 onekey-app-storage-v1 冻结规则。',
+                        };
+                      }
+                      if (rule.id === 'XPLAT-03') {
+                        return {
+                          ruleId: 'XPLAT-03',
+                          status: 'NEEDS_VERIFY',
+                          severity: 'P1',
+                          owner: 'finder',
+                          files: [
+                            'packages/components/src/actions/SegmentControl/index.tsx',
+                          ],
+                          finding: '修改了公共 SegmentControl 样式。',
+                          directive: null,
+                          questionForFinder:
+                            '检查 Swap / Market / Wallet 调用方布局是否回归。',
+                          decisionQuestion: null,
+                          verifyHint: '全仓搜索 SegmentControl 调用方。',
+                        };
+                      }
+                      if (rule.id === 'SCOPE-01') {
+                        return {
+                          ruleId: 'SCOPE-01',
+                          status: 'NEEDS_DECISION',
+                          severity: 'P1',
+                          owner: 'architect',
+                          files: [
+                            'packages/components/src/actions/SegmentControl/index.tsx',
+                          ],
+                          finding: '业务 PR 夹带公共组件改动 <!-- evil -->。',
+                          directive: null,
+                          questionForFinder: null,
+                          decisionQuestion:
+                            '是否要求将 SegmentControl 改动拆出独立 PR？',
+                          verifyHint: '确认改动范围边界。',
+                        };
+                      }
+                      return {
+                        ruleId: rule.id,
+                        status: 'PASS',
+                        severity: 'P2',
+                        owner: rule.defaultOwner,
+                        files: rule.files,
+                        finding: `${rule.title} 通过检查。`,
+                        directive: null,
+                        questionForFinder: null,
+                        decisionQuestion: null,
+                        verifyHint: '无额外动作。',
+                      };
+                    }),
+                    contextForFinders: {
+                      runtimeScope: 'both (main + bg)',
+                      touchedBoundaries: [
+                        'shared_ui_component',
+                        'storage_or_mmkv',
+                      ],
+                      focusAreas: ['MMKV isolation', 'SegmentControl callers'],
+                      outOfScope: ['Legacy Earn routes'],
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        }),
+      };
+    },
+  });
+
+  assert.equal(requests[0].model, DEFAULT_MODEL);
+  assert.equal(DEFAULT_MODEL, 'gpt-6.2-sol');
+  assert.deepEqual(requests[0].reasoning, { effort: DEFAULT_REASONING_EFFORT });
+  assert.equal(brief.schema, SCHEMA_VERSION);
+  assert.equal(brief.mode, 'full_llm');
+  assert.equal(requests.length, 2);
+
+  const md = renderArchBriefComment(brief);
+  assert.match(md, /Fixer 必改架构红线/);
+  assert.match(md, /Finder 定向侦察线索/);
+  assert.match(md, /Architect 待拍板决策/);
+  assert.match(md, /已通过的架构检查项/);
+  assert.match(md, /`shared_ui_component` · `storage_or_mmkv`/);
+  assert.doesNotMatch(md, /<!-- evil -->/);
+  assert.match(md, /<!-- onekey-arch-brief-json:[A-Za-z0-9+/=]+ -->$/);
+
+  const parsed = parseArchBriefComment(md);
+  assert.deepEqual(parsed, brief);
+
+  // Same-head cached full_llm brief reuses result without making any API request.
+  const cachedBrief = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    cache: parsed,
+    apiKey: 'mock-key',
+    fetchImpl: async () => {
+      throw new Error('Unexpected API call on same-head cache hit');
+    },
+  });
+  assert.equal(cachedBrief.cached, true);
+  assert.equal(cachedBrief.headSha, brief.headSha);
+  assert.equal(cachedBrief.mode, 'full_llm');
+});
+
+test('falls back cleanly to Layer A brief when API key is missing or rate-limited', async (t) => {
+  const repoRoot = createFixtureRepo(t);
+  const diffText = [
+    'diff --git a/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '--- /dev/null',
+    '+++ b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '@@ -0,0 +1,2 @@',
+    '+import { bad } from "@onekeyfe/hd-core";',
+    '+export class SimpleDbEntityEarn {}',
+  ].join('\n');
+  const facts = extractArchFacts(
+    { number: 99, headRefOid: 'sha99', title: 'feat: earn', diffText },
+    { repoRoot },
+  );
+  const triggered = selectTriggeredRules(facts);
+
+  const missingKey = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    apiKey: '',
+  });
+  assert.equal(missingKey.mode, 'layer_a_only');
+  assert.equal(missingKey.fallbackReason, 'missing_api_key');
+  assert.equal(
+    missingKey.items.find((item) => item.ruleId === 'XPLAT-04')?.status,
+    'FAIL',
+  );
+
+  const rateLimited = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    apiKey: 'mock-key',
+    fetchImpl: async () => ({
+      ok: false,
+      status: 429,
+      text: async () => 'rate limit',
+    }),
+  });
+  assert.equal(rateLimited.mode, 'layer_a_only');
+  assert.equal(rateLimited.fallbackReason, 'api_rate_limited');
+});
+
+test('git repo tools exclude untracked local credentials, fail closed without git, and support brace globs', async (t) => {
+  const nonGitDir = createFixtureRepo(t, { initGit: false });
+  assert.equal(createRepoTools(nonGitDir), null);
+
+  const repoRoot = createFixtureRepo(t);
+  assert.equal(
+    createRepoTools(repoRoot, { commitRef: 'nonexistent-ref' }),
+    null,
+  );
+
+  fs.mkdirSync(path.join(repoRoot, 'development/perf-ci'), { recursive: true });
+  fs.writeFileSync(
+    path.join(repoRoot, 'development/perf-ci/config.local.json'),
+    '{"webhook":"SLACK_LOCAL_SECRET_TOKEN"}\n',
+  );
+
+  const tools = createRepoTools(repoRoot);
+  const signal = new AbortController().signal;
+
+  const committed = await tools.call(
+    'read_file_lines',
+    { path: 'packages/core/src/secret/bip32.ts', startLine: 1, endLine: 3 },
+    signal,
+  );
+  assert.match(committed, /1: export function deriveKey/);
+
+  const untrackedRead = await tools.call(
+    'read_file_lines',
+    { path: 'development/perf-ci/config.local.json', startLine: 1, endLine: 3 },
+    signal,
+  );
+  assert.match(untrackedRead, /denied/i);
+
+  const untrackedSearch = await tools.call(
+    'search_code',
+    { query: 'SLACK_LOCAL_SECRET_TOKEN', glob: null },
+    signal,
+  );
+  assert.equal(untrackedSearch, 'No matches');
+
+  const rootDir = await tools.call('list_dir', { path: '.' }, signal);
+  assert.equal(rootDir, 'packages/');
+
+  // #6: trailing slash returned by list_dir is accepted on reuse.
+  const subDir = await tools.call('list_dir', { path: 'packages/' }, signal);
+  assert.match(subDir, /core\//);
+
+  // #5: filename-only glob matches nested files in committed tree.
+  const filenameGlobSearch = await tools.call(
+    'search_code',
+    { query: 'deriveKey', glob: '*.ts' },
+    signal,
+  );
+  assert.match(
+    filenameGlobSearch,
+    /packages\/core\/src\/secret\/bip32\.ts:1: export function deriveKey/,
+  );
+
+  // #1/#4: scoped path glob matches cleanly without null bytes.
+  const scopedSearch = await tools.call(
+    'search_code',
+    { query: 'deriveKey', glob: 'packages/core/**/*.ts' },
+    signal,
+  );
+  assert.equal(scopedSearch.includes('\0'), false);
+  assert.match(scopedSearch, /packages\/core\/src\/secret\/bip32\.ts:1:/);
+
+  // Brace globs (not expanded by git :(glob)) work for directory, recursive, basename, and package alternations.
+  for (const braceGlob of [
+    'packages/core/src/secret/*.{ts,tsx}',
+    '**/*.{ts,tsx}',
+    '*.{ts,tsx}',
+    'packages/{core,kit}/src/**/*.ts',
+  ]) {
+    const braceRes = await tools.call(
+      'search_code',
+      { query: 'deriveKey', glob: braceGlob },
+      signal,
+    );
+    assert.match(
+      braceRes,
+      /packages\/core\/src\/secret\/bip32\.ts:1: export function deriveKey/,
+      `expected brace glob ${braceGlob} to match bip32.ts`,
+    );
+  }
+  const nonMatchingBrace = await tools.call(
+    'search_code',
+    { query: 'deriveKey', glob: 'packages/core/src/secret/*.{tsx,jsx}' },
+    signal,
+  );
+  assert.equal(nonMatchingBrace, 'No matches');
+
+  // When Git tree indexing fails, Layer B omits repository tools instead of reading the working tree.
+  const requests = [];
+  const diffText = [
+    'diff --git a/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '--- /dev/null',
+    '+++ b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '@@ -0,0 +1,2 @@',
+    '+export class SimpleDbEntityEarn {}',
+  ].join('\n');
+  const facts = extractArchFacts(
+    { number: 202, headRefOid: 'h202', title: 'feat: earn', diffText },
+    { repoRoot: nonGitDir },
+  );
+  const triggered = selectTriggeredRules(facts);
+  await analyzeArchWithModel(facts, triggered, {
+    repoRoot: nonGitDir,
+    apiKey: 'mock-key',
+    fetchImpl: async (_url, req) => {
+      requests.push(JSON.parse(req.body));
+      return {
+        ok: true,
+        json: async () => ({
+          status: 'completed',
+          output: [
+            {
+              type: 'message',
+              role: 'assistant',
+              content: [
+                {
+                  type: 'output_text',
+                  text: JSON.stringify({
+                    summary: {
+                      oneLineIntent: 'Earn entity.',
+                      rootCauseAssessment: 'root_cause',
+                      rootCauseRationale: 'Checked from diff.',
+                      overallRisk: 'LOW',
+                    },
+                    items: triggered.map((rule) => ({
+                      ruleId: rule.id,
+                      status: 'PASS',
+                      severity: 'P2',
+                      owner: rule.defaultOwner,
+                      files: rule.files,
+                      finding: 'OK',
+                      directive: null,
+                      questionForFinder: null,
+                      decisionQuestion: null,
+                      verifyHint: 'None',
+                    })),
+                    contextForFinders: {
+                      runtimeScope: 'bg',
+                      touchedBoundaries: ['storage_or_mmkv'],
+                      focusAreas: [],
+                      outOfScope: [],
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        }),
+      };
+    },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].tools, undefined);
+});
+
+test('does not infer nonexistent platform siblings without --repo and uses deterministic stableStringify', () => {
+  const diffText = [
+    'diff --git a/packages/kit/src/views/Onboarding/PixelShimmer.web.tsx b/packages/kit/src/views/Onboarding/PixelShimmer.web.tsx',
+    '--- a/packages/kit/src/views/Onboarding/PixelShimmer.web.tsx',
+    '+++ b/packages/kit/src/views/Onboarding/PixelShimmer.web.tsx',
+    '@@ -1 +1,2 @@',
+    ' export const a = 1;',
+    '+export const b = 2;',
+  ].join('\n');
+  const factsWithoutRepo = extractArchFacts(
+    {
+      number: 201,
+      baseRefOid: 'b1',
+      headRefOid: 'h1',
+      title: 'fix: shimmer',
+      diffText,
+    },
+    { repoRoot: null },
+  );
+  assert.equal(factsWithoutRepo.platformMatrix[0].asymmetric, false);
+  assert.deepEqual(factsWithoutRepo.platformMatrix[0].missingSiblings, []);
+
+  assert.equal(
+    stableStringify({ b: 1, a: { d: 2, c: 3 } }),
+    stableStringify({ a: { c: 3, d: 2 }, b: 1 }),
+  );
+});
+
+test('handles ++/-- hunk lines, allows hd-core import type, detects web-only asymmetry, standalone try/catch, static owner routing, cache invalidation, rule coverage, and compaction', async (t) => {
+  const repoRoot = createFixtureRepo(t);
+  fs.writeFileSync(
+    path.join(repoRoot, 'packages/kit/src/views/Earn/notify.web.ts'),
+    'export const web = 1;\n',
+  );
+  fs.writeFileSync(
+    path.join(repoRoot, 'packages/kit/src/views/Earn/notify.native.ts'),
+    'export const native = 1;\n',
+  );
+  fs.writeFileSync(
+    path.join(repoRoot, 'packages/kit/src/views/Earn/notify.desktop.ts'),
+    'export const desktop = 1;\n',
+  );
+
+  const diffText = [
+    'diff --git a/packages/kit/src/views/Earn/notify.web.ts b/packages/kit/src/views/Earn/notify.web.ts',
+    '--- a/packages/kit/src/views/Earn/notify.web.ts',
+    '+++ b/packages/kit/src/views/Earn/notify.web.ts',
+    '@@ -1 +1,6 @@',
+    ' export const web = 1;',
+    '+++counter;',
+    '+import type { PROTO } from "@onekeyfe/hd-core";',
+    '+try {',
+    '+  runTask().catch((err) => handle(err));',
+    '+} catch (e) { report(e); }',
+    'diff --git a/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '--- /dev/null',
+    '+++ b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '@@ -0,0 +1,2 @@',
+    '+export class SimpleDbEntityEarn {}',
+  ].join('\n');
+
+  const parsedFiles = parsePrDiff(diffText);
+  const webFile = parsedFiles.find((f) => f.path.endsWith('notify.web.ts'));
+  assert.equal(webFile.addedLines[0].text, '++counter;');
+  assert.equal(webFile.addedLines[0].line, 2);
+
+  const facts = extractArchFacts(
+    {
+      number: 200,
+      baseRefOid: 'base-v1',
+      headRefOid: 'head-v1',
+      title: 'feat: notify web',
+      body: '',
+      diffText,
+    },
+    { repoRoot },
+  );
+  const triggered = selectTriggeredRules(facts);
+  const ids = new Set(triggered.map((r) => r.id));
+
+  assert.equal(ids.has('XPLAT-04'), false);
+  assert.ok(ids.has('ROOT-02'));
+  assert.equal(facts.platformMatrix[0].asymmetric, true);
+  assert.deepEqual(facts.platformMatrix[0].missingSiblings.toSorted(), [
+    'packages/kit/src/views/Earn/notify.desktop.ts',
+    'packages/kit/src/views/Earn/notify.native.ts',
+  ]);
+
+  const staticBrief = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    apiKey: '',
+  });
+  const stor01 = staticBrief.items.find((i) => i.ruleId === 'STOR-01');
+  assert.equal(stor01.status, 'NEEDS_VERIFY');
+  assert.equal(stor01.owner, 'finder');
+
+  const partialBrief = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    apiKey: 'mock-key',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [
+              {
+                type: 'output_text',
+                text: JSON.stringify({
+                  summary: {
+                    oneLineIntent: 'Web notify update.',
+                    rootCauseAssessment: 'root_cause',
+                    rootCauseRationale: 'Direct update.',
+                    overallRisk: 'MEDIUM',
+                  },
+                  items: [
+                    {
+                      ruleId: 'ROOT-01',
+                      status: 'PASS',
+                      severity: 'P2',
+                      owner: 'architect',
+                      files: ['packages/kit/src/views/Earn/notify.web.ts'],
+                      finding: 'Looks focused.',
+                      directive: null,
+                      questionForFinder: null,
+                      decisionQuestion: null,
+                      verifyHint: 'None.',
+                    },
+                  ],
+                  contextForFinders: {
+                    runtimeScope: 'both (main + bg)',
+                    touchedBoundaries: ['storage_or_mmkv'],
+                    focusAreas: ['XPLAT-01'],
+                    outOfScope: [],
+                  },
+                }),
+              },
+            ],
+          },
+        ],
+      }),
+    }),
+  });
+  assert.equal(partialBrief.mode, 'partial_llm');
+  assert.equal(partialBrief.items.length, triggered.length);
+
+  const fakeCached = {
+    ...staticBrief,
+    mode: 'full_llm',
+    baseSha: 'base-old',
+    inputDigest: 'stale-digest',
+  };
+  const refreshed = await analyzeArchWithModel(facts, triggered, {
+    repoRoot,
+    cache: fakeCached,
+    apiKey: '',
+  });
+  assert.notEqual(refreshed.cached, true);
+
+  const hugeText = 'X'.repeat(4000);
+  const oversizedBrief = {
+    ...staticBrief,
+    items: Array.from({ length: 12 }, (_, idx) => ({
+      ruleId: `STOR-${idx}`,
+      dimension: 'storage_topology',
+      title: 'MMKV isolation',
+      status: idx % 2 === 0 ? 'FAIL' : 'NEEDS_VERIFY',
+      severity: 'P1',
+      owner: idx % 2 === 0 ? 'fixer' : 'finder',
+      files: ['a.ts', 'b.ts', 'c.ts', 'd.ts'],
+      finding: `Finding ${idx}: ${hugeText}`,
+      directive: idx % 2 === 0 ? `Directive ${idx}: ${hugeText}` : null,
+      questionForFinder: idx % 2 === 1 ? `Question ${idx}: ${hugeText}` : null,
+      decisionQuestion: null,
+      verifyHint: `Verify ${idx}: ${hugeText}`,
+    })),
+  };
+  const encoded = encodeBriefPayload(oversizedBrief);
+  const decoded = parseArchBriefComment(
+    `\n<!-- onekey-arch-brief-json:${encoded} -->`,
+  );
+  assert.ok(decoded.items[0].directive.startsWith('Directive 0:'));
+  assert.ok(decoded.items[1].questionForFinder.startsWith('Question 1:'));
+  assert.ok(decoded.items[0].verifyHint.startsWith('Verify 0:'));
+});
+
+test('CLI skips stale runs when --expected-head-sha does not match PR head', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-arch-stale-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ctxPath = path.join(dir, 'context.json');
+  const outJson = path.join(dir, 'out.json');
+  fs.writeFileSync(
+    ctxPath,
+    JSON.stringify({
+      number: 15_104,
+      baseRefOid: 'base1',
+      headRefOid: 'new-head-sha',
+      title: 'feat: test',
+      body: '',
+      files: [],
+      diffText: '',
+    }),
+  );
+  execFileSync(
+    process.execPath,
+    [
+      path.join(__dirname, 'pr-arch-brief.js'),
+      '--context',
+      ctxPath,
+      '--expected-head-sha',
+      'old-event-sha',
+      '--out-json',
+      outJson,
+    ],
+    { encoding: 'utf8' },
+  );
+  const written = JSON.parse(fs.readFileSync(outJson, 'utf8'));
+  assert.equal(written.stale, true);
+  assert.match(written.staleReason, /event_head_mismatch/);
+});
