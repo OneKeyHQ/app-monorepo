@@ -757,6 +757,33 @@ describe('default variant after the account changes', () => {
     });
   });
 
+  it('drops a selection still resolving with the previous account balances', async () => {
+    const { rerender } = await renderDecidedFor('wallet|first');
+    let finishPending: (token: ISwapToken) => void = () => undefined;
+    mockFetchSelection.mockReturnValueOnce(
+      new Promise<ISwapToken>((resolve) => {
+        finishPending = resolve;
+      }),
+    );
+    let pending: Promise<boolean> | undefined;
+    act(() => {
+      pending = mockSelection?.selectStock(targetStock);
+    });
+
+    mockFundingAccountKey = 'wallet|second';
+    mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+    await act(async () => {
+      rerender(<Subject />);
+    });
+    await act(async () => {
+      finishPending(targetToken);
+      await pending;
+    });
+    // The first account's pick never lands as the second account's default.
+    expect(mockCommitToken).not.toHaveBeenCalled();
+    expect(mockSelection?.loadingScopes.tradeTarget).toBe(true);
+  });
+
   it('keeps a hand pick while the account stays the same', async () => {
     mockFundingAccountKey = 'wallet|picker';
     mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };

@@ -20,9 +20,9 @@ export type ISwapStockFundedNetworkLookup = {
 // is made without balances and is not revisited.
 export const STOCK_FUNDED_NETWORKS_WAIT_MS = 3000;
 
-// A known answer keeps deciding defaults while a newer one loads, so entering
-// a stock never waits twice in one app run. Refreshed in the background once
-// it is this old.
+// How long an answer may decide a default on its own. Past it the next entry
+// waits for a fresh one, as a first entry does, and falls back to the aged
+// answer only when that does not arrive in time.
 const STOCK_FUNDED_NETWORKS_REFRESH_MS = 60 * 1000;
 const STOCK_FUNDED_NETWORKS_MAX_ACCOUNTS = 5;
 
@@ -61,20 +61,33 @@ export function getTradableStockVariantNetworkIds(
 }
 
 // The funded networks among those asked about, or undefined while any of them
-// has never been answered for this account.
+// has no answer for this account that is recent enough to decide with.
+// `allowAged` also accepts answers past that age, for when the wait for a
+// fresh one is over.
 export function peekStockFundedNetworkIds({
   account,
   networkIds,
+  allowAged = false,
 }: {
   account: ISwapStockFundingAccount;
   networkIds: string[];
+  allowAged?: boolean;
 }): ReadonlySet<string> | undefined {
   const ids = normalizeNetworkIds(networkIds);
-  // Without an account nothing is funded, and that is already final.
-  if (!hasStockFundingAccount(account) || !ids.length) return new Set();
+  // Without an account nothing is funded, and with fewer than two networks
+  // balances cannot change the pick: both are already final.
+  if (!hasStockFundingAccount(account) || ids.length < 2) return new Set();
   const entries = fundedNetworksByAccount.get(account.accountKey);
-  if (!entries || ids.some((id) => !entries.has(id))) return undefined;
-  return new Set(ids.filter((id) => entries.get(id)?.funded));
+  const now = Date.now();
+  const isKnown = (id: string) => {
+    const entry = entries?.get(id);
+    return Boolean(
+      entry &&
+      (allowAged || now - entry.updatedAt < STOCK_FUNDED_NETWORKS_REFRESH_MS),
+    );
+  };
+  if (!ids.every(isKnown)) return undefined;
+  return new Set(ids.filter((id) => entries?.get(id)?.funded));
 }
 
 function storeStockFundedNetworks({
@@ -111,10 +124,14 @@ export function refreshStockFundedNetworkIds({
   account: ISwapStockFundingAccount;
   networkIds: string[];
 }): Promise<void> {
-  if (!hasStockFundingAccount(account)) return Promise.resolve();
+  const ids = normalizeNetworkIds(networkIds);
+  // Nothing to ask: see peekStockFundedNetworkIds.
+  if (!hasStockFundingAccount(account) || ids.length < 2) {
+    return Promise.resolve();
+  }
   const entries = fundedNetworksByAccount.get(account.accountKey);
   const now = Date.now();
-  const staleIds = normalizeNetworkIds(networkIds).filter((id) => {
+  const staleIds = ids.filter((id) => {
     const entry = entries?.get(id);
     return !entry || now - entry.updatedAt >= STOCK_FUNDED_NETWORKS_REFRESH_MS;
   });
@@ -145,8 +162,9 @@ export function refreshStockFundedNetworkIds({
   return request;
 }
 
-// What is known now when there is an answer, otherwise the first answer if it
-// arrives within the wait. Undefined means "decide without balances".
+// What is known now when the answer is recent, otherwise the next answer if
+// it arrives within the wait, otherwise an aged answer when there is one.
+// Undefined means "decide without balances".
 export async function resolveStockFundedNetworkIds({
   account,
   networkIds,
@@ -158,7 +176,7 @@ export async function resolveStockFundedNetworkIds({
   const known = peekStockFundedNetworkIds({ account, networkIds });
   if (known) return known;
   await resolveBeforeTimeout(refresh, STOCK_FUNDED_NETWORKS_WAIT_MS);
-  return peekStockFundedNetworkIds({ account, networkIds });
+  return peekStockFundedNetworkIds({ account, networkIds, allowAged: true });
 }
 
 export function buildSwapStockFundedNetworkLookup(

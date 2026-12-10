@@ -331,6 +331,43 @@ describe('StockDetailProvider', () => {
       expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-xstock');
     });
 
+    it('picks from the cached list once the balances settle when its refresh failed', async () => {
+      swrCacheUtils.set(
+        swrKeys.marketStockTokenVariants({ stockId: 'AAPL', locale: 'en-us' }),
+        variantsResponse,
+      );
+      serviceMarketV2.fetchMarketStockTokenVariants.mockRejectedValue(
+        new Error('offline'),
+      );
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() =>
+        expect(
+          serviceMarketV2.fetchMarketStockTokenVariants.mock.calls.length,
+        ).toBeGreaterThan(0),
+      );
+      await flushTaskQueues();
+      // Still waiting for the balances: nothing is picked yet.
+      expect(result.current.tokenVariants).toHaveLength(2);
+      expect(result.current.selectedTokenVariant).toBeUndefined();
+
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe(
+          'aapl-xstock',
+        );
+      });
+    });
+
     it('picks again for another account after a hand pick made during the wait', async () => {
       mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
       const wrapper = ({ children }: PropsWithChildren) => (

@@ -419,7 +419,9 @@ function SwapStockSelectionProvider({
         ? preview
         : undefined,
     );
-  }, [identity]);
+    // A selection still resolving was picked with the previous account's
+    // balances: another account drops it, as another token does.
+  }, [identity, decisionAccountKey]);
   useEffect(
     () => () => {
       requestRef.current += 1;

@@ -117,6 +117,24 @@ it('is settled at once on a revisit within the same app run', async () => {
   expect(mockFetch).toHaveBeenCalledTimes(1);
 });
 
+it('waits again on a revisit once the answer has aged, then falls back to it', async () => {
+  const first = renderNetworks();
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  first.unmount();
+  jest.advanceTimersByTime(60_000);
+  mockFetch.mockReturnValue(new Promise(() => undefined));
+  const { result } = renderNetworks();
+  expect(result.current.isSettled).toBe(false);
+  expect(result.current.fundedNetworkIds).toBeUndefined();
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(3000);
+  });
+  expect(result.current.isSettled).toBe(true);
+  expect(result.current.fundedNetworkIds).toEqual(new Set(['evm--1']));
+});
+
 it('starts over for another list of networks', async () => {
   const { result, rerender } = renderNetworks();
   await act(async () => {

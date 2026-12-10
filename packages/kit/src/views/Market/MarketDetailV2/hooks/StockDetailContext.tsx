@@ -478,13 +478,21 @@ export function StockDetailProvider({
       setSelectedTokenId(undefined);
       return;
     }
-    if (!hasCurrentTokenVariants || tokenVariantResult?.failed) return;
-
-    // Apply explicit navigation once; polling must preserve manual selection.
-    const routeChanged = appliedTokenRouteRef.current !== tokenRouteKey;
+    if (!hasCurrentTokenVariants) return;
     const hasCurrentToken = tokenVariants.some(
       (item) => item.tokenId === selectedTokenId,
     );
+    // A failed refresh still carries the last good list. That list may fill
+    // in a first pick that was waiting for balances, and moves nothing shown.
+    if (
+      tokenVariantResult?.failed &&
+      (hasCurrentToken || !tokenVariants.length)
+    ) {
+      return;
+    }
+
+    // Apply explicit navigation once; polling must preserve manual selection.
+    const routeChanged = appliedTokenRouteRef.current !== tokenRouteKey;
     const routeToken = findStockRouteTokenVariant({
       variants: tokenVariants,
       routeNetworkId: initialNetworkId,

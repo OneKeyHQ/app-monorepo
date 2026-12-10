@@ -79,7 +79,14 @@ export function useSwapStockFundedNetworks({
 
   const fundedNetworkIds = useMemo(
     () =>
-      active ? peekStockFundedNetworkIds({ account, networkIds }) : undefined,
+      active
+        ? peekStockFundedNetworkIds({
+            account,
+            networkIds,
+            // Once the wait for this scope is over, an aged answer will do.
+            allowAged: settled.scope === scope,
+          })
+        : undefined,
     // `settled` re-reads the cache once a request has stored its answer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [account, active, scope, settled],

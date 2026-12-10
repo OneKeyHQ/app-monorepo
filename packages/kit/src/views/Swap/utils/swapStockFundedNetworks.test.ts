@@ -81,10 +81,7 @@ it('knows nothing until asked, then answers from memory', async () => {
   expect(peekStockFundedNetworkIds({ account, networkIds })).toEqual(
     new Set(['evm--1']),
   );
-  // A subset is answered too; one unknown network leaves the whole unknown.
-  expect(
-    peekStockFundedNetworkIds({ account, networkIds: ['evm--56'] }),
-  ).toEqual(new Set());
+  // One unknown network leaves the whole unknown.
   expect(
     peekStockFundedNetworkIds({
       account,
@@ -120,13 +117,28 @@ it('shares one request between concurrent callers and asks only what is missing'
   });
 });
 
-it('keeps answering with the last answer while a refresh after 60 seconds loads', async () => {
+it('waits for a fresh answer once the last one is 60 seconds old', async () => {
   await refreshStockFundedNetworkIds({ account, networkIds });
   jest.advanceTimersByTime(59_000);
   await refreshStockFundedNetworkIds({ account, networkIds });
   expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(peekStockFundedNetworkIds({ account, networkIds })).toEqual(
+    new Set(['evm--1']),
+  );
 
   jest.advanceTimersByTime(1000);
+  // The aged answer no longer decides on its own.
+  expect(peekStockFundedNetworkIds({ account, networkIds })).toBeUndefined();
+  mockFetch.mockResolvedValue(['evm--56']);
+  await expect(
+    resolveStockFundedNetworkIds({ account, networkIds }),
+  ).resolves.toEqual(new Set(['evm--56']));
+  expect(mockFetch).toHaveBeenCalledTimes(2);
+});
+
+it('falls back to the aged answer when the fresh one is late or fails', async () => {
+  await refreshStockFundedNetworkIds({ account, networkIds });
+  jest.advanceTimersByTime(60_000);
   let finish: (ids: string[]) => void = () => undefined;
   mockFetch.mockReturnValue(
     new Promise((resolve) => {
@@ -134,14 +146,35 @@ it('keeps answering with the last answer while a refresh after 60 seconds loads'
     }),
   );
   const lookup = buildSwapStockFundedNetworkLookup(account);
-  await expect(lookup.resolve(networkIds)).resolves.toEqual(
-    new Set(['evm--1']),
-  );
-  expect(mockFetch).toHaveBeenCalledTimes(2);
+  const pending = lookup.resolve(networkIds);
+  await jest.advanceTimersByTimeAsync(3000);
+  await expect(pending).resolves.toEqual(new Set(['evm--1']));
+  expect(lookup.peek(networkIds)).toBeUndefined();
+
+  // The late answer still lands for the next entry.
   finish(['evm--56']);
-  await Promise.resolve();
-  await Promise.resolve();
+  await jest.advanceTimersByTimeAsync(0);
   expect(lookup.peek(networkIds)).toEqual(new Set(['evm--56']));
+
+  jest.advanceTimersByTime(60_000);
+  mockFetch.mockRejectedValue(new Error('offline'));
+  await expect(lookup.resolve(networkIds)).resolves.toEqual(
+    new Set(['evm--56']),
+  );
+});
+
+it('asks nothing when the variants share one network', async () => {
+  // Balances cannot change a pick that has a single network to land on.
+  expect(
+    peekStockFundedNetworkIds({ account, networkIds: ['evm--56'] }),
+  ).toEqual(new Set());
+  await expect(
+    resolveStockFundedNetworkIds({
+      account,
+      networkIds: ['evm--56', 'evm--56'],
+    }),
+  ).resolves.toEqual(new Set());
+  expect(mockFetch).not.toHaveBeenCalled();
 });
 
 it('waits a bounded time for a first answer, then decides without it', async () => {
