@@ -16,6 +16,7 @@ const mockClaim = jest.fn<
 >();
 const mockSetParams = jest.fn();
 const mockToastSuccess = jest.fn<void, [unknown]>();
+const mockToastError = jest.fn<void, [unknown]>();
 const mockRefresh = jest.fn();
 const mockActions = {
   updateSendTxStatus: jest.fn(),
@@ -31,7 +32,10 @@ jest.mock('react-intl', () => {
   return { ...actual, useIntl: () => intl };
 });
 jest.mock('@onekeyhq/components', () => ({
-  Toast: { success: (params: unknown) => mockToastSuccess(params) },
+  Toast: {
+    success: (params: unknown) => mockToastSuccess(params),
+    error: (params: unknown) => mockToastError(params),
+  },
   Notice: ({
     type,
     icon,
@@ -151,14 +155,20 @@ describe('the login button on the network fee notice', () => {
       title: '已领取',
       message: '可在补贴中心查看补贴记录',
     });
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 
-  it('does not point at the subsidy history when the claim is turned down', async () => {
+  it('says the fee is still self-paid when the claim is turned down', async () => {
     mockClaim.mockResolvedValueOnce({ isTronResourceAutoClaimed: false });
     render(<TxFeeSubsidyLoginNotice {...props} />);
     fireEvent.click(screen.getByRole('button'));
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
     expect(mockToastSuccess).not.toHaveBeenCalled();
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+    expect(mockToastError).toHaveBeenCalledWith({
+      title:
+        'Unable to claim free energy. The network fee shown is what you pay.',
+    });
     expect(mockSetParams).toHaveBeenCalledWith({
       transferPayload: {
         ...props.transferPayload,
@@ -180,6 +190,7 @@ describe('the login button on the network fee notice', () => {
     expect(mockClaim).not.toHaveBeenCalled();
     expect(mockRefresh).not.toHaveBeenCalled();
     expect(mockSetParams).not.toHaveBeenCalled();
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 
   it('refreshes the actual fee even if the energy request fails', async () => {
@@ -188,6 +199,7 @@ describe('the login button on the network fee notice', () => {
     fireEvent.click(screen.getByRole('button'));
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
     expect(mockToastSuccess).not.toHaveBeenCalled();
+    expect(mockToastError).toHaveBeenCalledTimes(1);
     expect(mockSetParams).toHaveBeenCalledWith({
       transferPayload: {
         ...props.transferPayload,
@@ -237,6 +249,7 @@ describe('the login button on the network fee notice', () => {
     });
     expect(mockClaim).not.toHaveBeenCalled();
     expect(mockRefresh).not.toHaveBeenCalled();
+    expect(mockToastError).not.toHaveBeenCalled();
     rerender(
       <TxFeeSubsidyLoginNotice
         {...props}
