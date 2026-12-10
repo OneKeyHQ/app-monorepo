@@ -1675,6 +1675,70 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
     jest.useRealTimers();
   });
 
+  test('replays the deferred locked snapshot when device-state reports unlocked', async () => {
+    jest.useFakeTimers();
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: true,
+      isNative: false,
+      isSupportDesktopBle: true,
+    });
+    try {
+      const {
+        getDeviceState,
+        service,
+        serviceInternals,
+        uploadPortfolioPackage,
+      } = prepareHardwareSync({
+        busyResults: [false, false],
+        hardwareTransportType: EHardwareTransportType.WEBUSB,
+      });
+      getDeviceState.mockResolvedValue({
+        identity: { deviceId: 'PRO2_DEVICE_ID' },
+        protocol: 'V2',
+        status: { unlocked: false },
+      });
+
+      await service.notifyAllNetworksTokenListSettled(buildHardwarePayload());
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(uploadPortfolioPackage).not.toHaveBeenCalled();
+
+      await service.notifyAllNetworksTokenListSettled({
+        ...buildHardwarePayload(),
+        totalFiat: '4',
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(getDeviceState).toHaveBeenCalledTimes(1);
+
+      getDeviceState.mockResolvedValue({
+        identity: { deviceId: 'PRO2_DEVICE_ID' },
+        protocol: 'V2',
+        status: { unlocked: true },
+      });
+      await service.notifyHardwareDeviceUnlocked({
+        connectIds: ['PRO2_CONNECT_ID'],
+        deviceDbId: 'db-device-1',
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+
+      expect(getDeviceState).toHaveBeenCalledTimes(2);
+      expect(uploadPortfolioPackage).toHaveBeenCalledTimes(1);
+      expect(
+        (
+          serviceInternals.submitPortfolioJsonToServer.mock.calls[1]?.[0] as {
+            artifacts: { portfolio: { totalFiat?: string } };
+          }
+        )?.artifacts?.portfolio?.totalFiat,
+      ).toBe('$4.00');
+    } finally {
+      Object.assign(mutablePlatformEnv, {
+        isDesktop: false,
+        isNative: true,
+        isSupportDesktopBle: false,
+      });
+      jest.useRealTimers();
+    }
+  });
+
   test('defers subsequent silent settled refreshes without re-probing a locked USB device until USB interaction replays the latest snapshot', async () => {
     jest.useFakeTimers();
     Object.assign(mutablePlatformEnv, {

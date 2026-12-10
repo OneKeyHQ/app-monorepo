@@ -1408,6 +1408,29 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
   }
 
   @backgroundMethod()
+  async notifyHardwareDeviceUnlocked({
+    connectIds,
+    deviceDbId,
+  }: {
+    connectIds?: string[];
+    deviceDbId?: string;
+  }) {
+    const targetKeys = uniq(
+      [
+        deviceDbId,
+        ...(connectIds ?? []).map((connectId) =>
+          this.targetKeyByConnectId.get(connectId),
+        ),
+      ].filter((targetKey): targetKey is string => Boolean(targetKey)),
+    );
+    for (const targetKey of targetKeys) {
+      if (!this.interactiveSyncGenerationByTargetKey.has(targetKey)) {
+        this.replayLockedPortfolioSnapshot(targetKey);
+      }
+    }
+  }
+
+  @backgroundMethod()
   async notifyAllNetworksTokenListSettled(
     eventPayload: IPortfolioSyncSettledPayload,
   ) {
