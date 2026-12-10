@@ -5,6 +5,8 @@ import { act, renderHook } from '@testing-library/react';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { resetStockFundingSourcesForTest } from '../utils/swapStockFundingSource';
+
 import { useSwapStockFundingEntryPress } from './useSwapStockFundingEntry';
 
 const mockPushModal = jest.fn();
@@ -59,6 +61,7 @@ const renderEntry = (props: Partial<IProps> = {}) =>
 
 beforeEach(() => {
   jest.clearAllMocks();
+  resetStockFundingSourcesForTest();
   mockAccount = { accountKey: 'wallet|account', indexedAccountId: 'account' };
   mockDiscover.mockResolvedValue(source);
 });

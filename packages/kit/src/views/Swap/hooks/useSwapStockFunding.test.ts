@@ -13,6 +13,11 @@ import {
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  refreshStockFundingSource,
+  resetStockFundingSourcesForTest,
+} from '../utils/swapStockFundingSource';
+
 import { useSwapStockFunding } from './useSwapStockFunding';
 
 let mockStore = createStore();
@@ -74,6 +79,7 @@ const params = {
 };
 let resolve: (token: ISwapToken | undefined) => void;
 beforeEach(() => {
+  resetStockFundingSourcesForTest();
   mockStore = createStore();
   mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
   mockStore.set(swapSelectToTokenAtom(), toToken);
@@ -209,5 +215,37 @@ describe('amount asked for by the entry', () => {
       expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(funded),
     );
     expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+  });
+});
+
+describe('source the entry already found', () => {
+  const remembered = { ...fromToken, balanceParsed: '500' };
+  const remember = async (token: ISwapToken | undefined) => {
+    mockFetch.mockResolvedValueOnce(token);
+    await refreshStockFundingSource({
+      account: params.stockFunding,
+      toToken,
+    });
+    mockFetch.mockClear();
+  };
+
+  it('starts on it at once, without another scan', async () => {
+    await remember(remembered);
+    renderHook(() => useSwapStockFunding({ ...params, fromAmount: '60.6' }));
+    await waitFor(() =>
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(remembered),
+    );
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('60.6');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('asks again when the last answer was that nothing could fund it', async () => {
+    await remember(undefined);
+    renderHook(() => useSwapStockFunding(params));
+    await act(async () => resolve(remembered));
+    await waitFor(() =>
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(remembered),
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });

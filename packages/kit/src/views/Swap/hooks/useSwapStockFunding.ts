@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions';
 import {
   swapFromTokenAmountAtom,
@@ -16,6 +15,7 @@ import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import { buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount } from '../utils/swapColdStartTokenCacheUtils';
 import { resolveSwapStockFundingPrefill } from '../utils/swapStockFundingEntryUtils';
+import { resolveStockFundingSource } from '../utils/swapStockFundingSource';
 
 import { useSwapTokenRiskCheck } from './useSwapTokenRiskCheck';
 
@@ -34,11 +34,11 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
       fromSelectionChanged.current = true;
     });
     void (async () => {
-      const token =
-        await backgroundApiProxy.serviceSwap.getStockFundingFromToken({
-          stockFunding,
-          toToken: importToToken,
-        });
+      // The entry that opened this flow usually knows the source already.
+      const token = await resolveStockFundingSource({
+        account: stockFunding,
+        toToken: importToToken,
+      });
       if (!token || (await checkRiskToken(token))) return;
       if (
         cancelled ||

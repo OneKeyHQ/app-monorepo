@@ -28288,6 +28288,7 @@
     "packages/kit/src/views/Swap/utils/swapStockAnalytics.ts": 5508,
     "packages/kit/src/views/Swap/utils/swapStockFundedNetworks.ts": 9680,
     "packages/kit/src/views/Swap/utils/swapStockFundingEntryUtils.ts": 7628,
+    "packages/kit/src/views/Swap/utils/swapStockFundingSource.ts": 21005,
     "packages/kit/src/views/Swap/utils/swapStockMarketData.ts": 14331,
     "packages/kit/src/views/Swap/utils/swapStockPositionsUtils.ts": 8374,
     "packages/kit/src/views/Swap/utils/swapStockReviewUtils.ts": 20166,

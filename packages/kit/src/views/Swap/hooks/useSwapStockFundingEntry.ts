@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
@@ -8,6 +7,10 @@ import {
   buildSwapStockFundingAmount,
   buildSwapStockFundingRoute,
 } from '../utils/swapStockFundingEntryUtils';
+import {
+  peekStockFundingSource,
+  refreshStockFundingSource,
+} from '../utils/swapStockFundingSource';
 
 import { getTokenIdentityKey } from './swapStockChannelUtils';
 import { useSwapStockFundingAccount } from './useSwapStockFundedNetworks';
@@ -29,10 +32,10 @@ const STOCK_FUNDING_SOURCE_REFRESH_MS = 50 * 1000;
  * ordinary deposit entry (`onDeposit`).
  *
  * `active` is true while the button actually is that action: the lookup only
- * runs then. Whether a source exists is remembered per account and pay token,
- * so a press answers at once however long the page has been open; the funding
- * swap picks the source itself when it opens. `isResolving` is true while a
- * press waits for the very first answer.
+ * runs then. The answer is remembered per account and pay token (see
+ * swapStockFundingSource), so a press answers at once however long the page
+ * has been open, and the funding swap it opens starts on that same source.
+ * `isResolving` is true while a press waits for the very first answer.
  */
 export function useSwapStockFundingEntryPress({
   enabled,
@@ -56,14 +59,6 @@ export function useSwapStockFundingEntryPress({
   const selectionKey = `${account.accountKey}|${getTokenIdentityKey(payToken)}`;
   const selectionKeyRef = useRef(selectionKey);
   selectionKeyRef.current = selectionKey;
-  // The last answer for a selection, and the request that will produce the
-  // next one.
-  const knownRef = useRef<{ key: string; hasSource: boolean } | undefined>(
-    undefined,
-  );
-  const pendingRef = useRef<
-    { key: string; request: Promise<boolean | undefined> } | undefined
-  >(undefined);
   const [resolvingKey, setResolvingKey] = useState('');
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -80,30 +75,15 @@ export function useSwapStockFundingEntryPress({
     (account.indexedAccountId || account.otherWalletTypeAccountId),
   );
 
-  // Whether a source exists, or undefined when the lookup failed. Callers
-  // for the same selection share one request.
+  // Whether a source exists, or undefined when the lookup failed, in which
+  // case the last answer stands.
   const lookup = useCallback(() => {
-    const key = selectionKeyRef.current;
     const toToken = latest.current.payToken;
     if (!toToken) return Promise.resolve(undefined);
-    if (pendingRef.current?.key === key) return pendingRef.current.request;
-    const request = backgroundApiProxy.serviceSwap
-      .getStockFundingFromToken({ stockFunding: account, toToken })
-      .then(
-        (source) => {
-          knownRef.current = { key, hasSource: Boolean(source) };
-          return Boolean(source);
-        },
-        // A failed lookup keeps the last answer.
-        () => undefined,
-      )
-      .finally(() => {
-        if (pendingRef.current?.request === request) {
-          pendingRef.current = undefined;
-        }
-      });
-    pendingRef.current = { key, request };
-    return request;
+    return refreshStockFundingSource({ account, toToken }).then(
+      (source) => Boolean(source),
+      () => undefined,
+    );
   }, [account]);
 
   useEffect(() => {
@@ -137,10 +117,12 @@ export function useSwapStockFundingEntryPress({
       return;
     }
     const pressedKey = selectionKeyRef.current;
-    const known =
-      knownRef.current?.key === pressedKey ? knownRef.current : undefined;
+    const toToken = latest.current.payToken;
+    const known = toToken
+      ? peekStockFundingSource({ account, toToken })
+      : undefined;
     if (known) {
-      if (known.hasSource) {
+      if (known.token) {
         openFunding();
       } else {
         latest.current.onDeposit();
@@ -171,7 +153,7 @@ export function useSwapStockFundingEntryPress({
         latest.current.onDeposit();
       }
     })();
-  }, [canFund, lookup, openFunding]);
+  }, [account, canFund, lookup, openFunding]);
 
   return {
     onPress,
