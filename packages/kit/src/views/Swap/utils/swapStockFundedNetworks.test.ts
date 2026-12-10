@@ -2,6 +2,7 @@ import type { IMarketStockTokenVariant } from '@onekeyhq/shared/types/marketV2';
 
 import {
   buildSwapStockFundedNetworkLookup,
+  getSwapStockFundingOwnerKey,
   getTradableStockVariantNetworkIds,
   peekStockFundedNetworkIds,
   refreshStockFundedNetworkIds,
@@ -33,6 +34,23 @@ beforeEach(() => {
 });
 afterEach(() => {
   jest.useRealTimers();
+});
+
+it('names who pays without the derive type of the selected network', () => {
+  expect(getSwapStockFundingOwnerKey(account)).toBe('account');
+  expect(
+    getSwapStockFundingOwnerKey({
+      ...account,
+      accountKey: 'wallet|account|taproot',
+    }),
+  ).toBe('account');
+  expect(
+    getSwapStockFundingOwnerKey({
+      accountKey: 'watching|imported',
+      otherWalletTypeAccountId: 'imported',
+    }),
+  ).toBe('imported');
+  expect(getSwapStockFundingOwnerKey({ accountKey: '' })).toBe('');
 });
 
 it('lists each tradable variant network once, in a stable order', () => {

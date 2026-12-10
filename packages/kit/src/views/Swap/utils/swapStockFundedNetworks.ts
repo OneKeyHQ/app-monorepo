@@ -40,6 +40,13 @@ function hasStockFundingAccount(account: ISwapStockFundingAccount) {
   );
 }
 
+// Who pays for a stock, whichever network the account selector sits on. The
+// account key ends in a derive type that follows the selected network, so
+// comparing keys would read a network change as another account.
+export function getSwapStockFundingOwnerKey(account: ISwapStockFundingAccount) {
+  return account.indexedAccountId ?? account.otherWalletTypeAccountId ?? '';
+}
+
 function normalizeNetworkIds(networkIds: string[]) {
   return Array.from(new Set(networkIds.filter(Boolean))).toSorted();
 }

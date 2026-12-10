@@ -17,6 +17,7 @@ import {
   useSwapStockFundingAccount,
 } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapStockFundedNetworks';
 import {
+  getSwapStockFundingOwnerKey,
   getTradableStockVariantNetworkIds,
   peekStockFundedNetworkIds,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapStockFundedNetworks';
@@ -465,8 +466,9 @@ export function StockDetailProvider({
   >(undefined);
   // The account a default was last picked for. Another account pays from
   // other networks, so its default is picked again; a token the route names
-  // is no default and stays.
-  const fundingAccountKey = fundingAccount.accountKey;
+  // is no default and stays. Not the account key: its derive type follows the
+  // selected network, and a network change is not another account.
+  const fundingAccountKey = getSwapStockFundingOwnerKey(fundingAccount);
   const decidedAccountKeyRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
@@ -573,13 +575,14 @@ export function StockDetailProvider({
     (tokenId: string) => {
       const token = tokenVariants.find((item) => item.tokenId === tokenId);
       if (token && isStockTokenVariantTradable(token)) {
-        // A hand pick is final for this route: neither a later variant list
-        // nor balances that arrive afterwards may replace it.
+        // A hand pick is final for this route and account: neither a later
+        // variant list nor balances that arrive afterwards may replace it.
         appliedTokenRouteRef.current = tokenRouteKey;
+        decidedAccountKeyRef.current = fundingAccountKey;
         setSelectedTokenId(tokenId);
       }
     },
-    [tokenRouteKey, tokenVariants],
+    [fundingAccountKey, tokenRouteKey, tokenVariants],
   );
 
   const isStockDetailError = Boolean(

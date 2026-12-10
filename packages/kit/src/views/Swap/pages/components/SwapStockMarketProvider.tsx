@@ -50,7 +50,10 @@ import {
   useSwapStockFundingAccount,
 } from '../../hooks/useSwapStockFundedNetworks';
 import { useSwapTokenRiskCheck } from '../../hooks/useSwapTokenRiskCheck';
-import { getTradableStockVariantNetworkIds } from '../../utils/swapStockFundedNetworks';
+import {
+  getSwapStockFundingOwnerKey,
+  getTradableStockVariantNetworkIds,
+} from '../../utils/swapStockFundedNetworks';
 import {
   type ISwapStockAvailability,
   type ISwapStockDisplayScope,
@@ -258,7 +261,11 @@ function SwapStockSelectionProvider({
   // counts as a first token again and is decided for the new account. Selling
   // spends the stock token itself and keeps one decision across accounts.
   const [, setSettledVersion] = useState(0);
-  const { accountKey: fundingAccountKey } = useSwapStockFundingAccount();
+  // Not the account key: its derive type follows the selected network, and a
+  // network change is not another account.
+  const fundingAccountKey = getSwapStockFundingOwnerKey(
+    useSwapStockFundingAccount(),
+  );
   const decisionAccountKey = isBuySide ? fundingAccountKey : undefined;
   const fundingAccountKeyRef = useRef(fundingAccountKey);
   fundingAccountKeyRef.current = fundingAccountKey;

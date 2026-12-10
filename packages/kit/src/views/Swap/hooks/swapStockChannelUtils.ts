@@ -181,7 +181,16 @@ export function getTokenIdentityKey(token?: Partial<ISwapTokenBase>) {
 const settledSwapStockTokenKeys = new Map<string, string | undefined>();
 
 export function settleSwapStockTokenKey(key: string, accountKey?: string) {
-  if (key) settledSwapStockTokenKeys.set(key, accountKey);
+  if (!key) return;
+  // An explicit entry stays settled for every account: a later settlement
+  // for one account must not narrow it.
+  if (
+    settledSwapStockTokenKeys.has(key) &&
+    settledSwapStockTokenKeys.get(key) === undefined
+  ) {
+    return;
+  }
+  settledSwapStockTokenKeys.set(key, accountKey);
 }
 
 // Without `accountKey` the question is whether any account settled the key.

@@ -2531,7 +2531,11 @@ export default class ServiceSwap extends ServiceBase {
       targetNetworkId,
       neededUsd,
       reserveGasByNetwork: Object.fromEntries(
-        reserves.map((config) => [config.networkId, config.reserveGas]),
+        // Keyed by the network asked about, not by what the response names.
+        reserves.map((config, index) => [
+          nativeNetworkIds[index],
+          config.reserveGas,
+        ]),
       ),
     });
     if (selected || !canSwapOnTargetNetwork) return selected;

@@ -55,10 +55,7 @@ jest.mock(
   '@onekeyhq/kit/src/views/Swap/hooks/useSwapStockFundedNetworks',
   () => ({
     useSwapStockFundingAccount: () => mockFundingAccount,
-    useSwapStockFundedNetworks: () => ({
-      account: mockFundingAccount,
-      ...mockFundedNetworks,
-    }),
+    useSwapStockFundedNetworks: () => mockFundedNetworks,
   }),
 );
 
@@ -332,6 +329,65 @@ describe('StockDetailProvider', () => {
       rerender();
       await flushTaskQueues();
       expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-xstock');
+    });
+
+    it('picks again for another account after a hand pick made during the wait', async () => {
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.tokenVariants).toHaveLength(2);
+      });
+      // Picked before any default was decided for this account.
+      act(() => {
+        result.current.setSelectedTokenId('aapl-ondo');
+      });
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+
+      mockFundingAccount = {
+        accountKey: 'wallet|other',
+        indexedAccountId: 'other',
+      };
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe(
+          'aapl-xstock',
+        );
+      });
+    });
+
+    it('does not read a network change on the same account as another account', async () => {
+      mockFundedNetworks = { fundedNetworkIds: new Set(), isSettled: true };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      });
+
+      // The account key ends in the derive type of the selected network.
+      mockFundingAccount = {
+        accountKey: 'wallet|account|taproot',
+        indexedAccountId: 'account',
+      };
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await flushTaskQueues();
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
     });
 
     it('keeps the token the route names when the account changes', async () => {
