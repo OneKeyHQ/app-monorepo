@@ -27,7 +27,9 @@ on:
       - unlabeled
 
 concurrency:
-  group: ci-budget-gate-${{ github.event.pull_request.number || github.event.workflow_run.head_sha || github.ref }}
+  # Use head SHA for both `workflow_run` and `pull_request_target` so label
+  # updates and workflow completions for the same commit share one group.
+  group: ci-budget-gate-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.ref }}
   cancel-in-progress: true
 
 permissions: {}

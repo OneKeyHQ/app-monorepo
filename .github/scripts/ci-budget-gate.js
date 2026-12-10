@@ -567,7 +567,6 @@ async function runGate({ github, context, core }) {
     return;
   }
 
-  const bypassed = (pr.labels || []).some((l) => l?.name === BYPASS_LABEL);
   const lockfileChanged = hasLockfileChange(changedFiles);
 
   const { runs, metrics } = await collectPrRunsAndJobs({
@@ -588,14 +587,8 @@ async function runGate({ github, context, core }) {
     excludeHeadSha: headSha,
   });
 
-  const evaluation = evaluateBudget({
-    metrics,
-    baseline,
-    lockfileChanged,
-    bypassed,
-  });
-
-  // Verify head SHA did not change while fetching runs.
+  // Re-fetch PR immediately before writing comment/status so both head SHA and
+  // the `ci-budget-approved` label reflect the latest state.
   const { data: latestPr } = await github.rest.pulls.get({
     owner,
     repo,
@@ -607,6 +600,16 @@ async function runGate({ github, context, core }) {
     );
     return;
   }
+
+  const bypassed = (latestPr.labels || []).some(
+    (l) => l?.name === BYPASS_LABEL,
+  );
+  const evaluation = evaluateBudget({
+    metrics,
+    baseline,
+    lockfileChanged,
+    bypassed,
+  });
 
   const commentBody = renderComment({
     headSha,
