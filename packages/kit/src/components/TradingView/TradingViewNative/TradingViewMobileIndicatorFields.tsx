@@ -11,8 +11,6 @@ import {
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { TRADING_VIEW_SETTINGS_COLOR_PALETTE } from '../TradingViewChartControls/chartSettings/TradingViewSettingsShared';
-
 import type { IMobileIndicatorNumberField } from './mobileIndicatorSettingsUtils';
 import type {
   ITradingViewIndicatorSettingsLine,
@@ -63,14 +61,12 @@ export function MobileIndicatorColorPicker({
   disabled?: boolean;
   onChange: (color: string) => void;
 }) {
+  // No `colors`: the picker's default palette, as in the desktop settings.
   return (
     <ColorPicker
       testID={testID}
       value={value}
-      colors={TRADING_VIEW_SETTINGS_COLOR_PALETTE}
-      columns={5}
       triggerSize={44}
-      swatchSize={44}
       disabled={disabled}
       onChange={onChange}
     />

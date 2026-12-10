@@ -33,7 +33,7 @@ import {
 import { isTradingViewNativePriceAxisTouch } from '../utils/priceAxisScale';
 import {
   getTradingViewNativeSubIndicatorLegendHitRegions,
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 } from '../utils/subIndicatorRender';
 import {
   getTradingViewNativeTimeAxisZoomScaleAfterDrag,
@@ -81,6 +81,7 @@ export function useTradingViewNativeChartGestures({
   onInteractionChange?: (isInteracting: boolean) => void;
   onSubIndicatorSettingsPress: (
     indicator: ITradingViewNativeSubIndicator,
+    instanceId?: string,
   ) => void;
   priceAxisResetGesture: GestureType;
   priceAxisScaleGesture: GestureType;
@@ -97,8 +98,10 @@ export function useTradingViewNativeChartGestures({
   const shouldWaitForPageScroll =
     prioritizePageScroll && headerScrollGestures.length > 0;
   const hasMultipleCrosshairTouches = useSharedValue(false);
-  const pressedSubIndicatorSettingsTarget =
-    useSharedValue<ITradingViewNativeSubIndicator | null>(null);
+  const pressedSubIndicatorSettingsTarget = useSharedValue<{
+    indicator: ITradingViewNativeSubIndicator;
+    instanceId: string;
+  } | null>(null);
 
   const panStartTranslationX = useSharedValue(0);
   const isLongPressCrosshairStarted = useSharedValue(false);
@@ -281,7 +284,7 @@ export function useTradingViewNativeChartGestures({
         priceAxisX,
         timeAxisHeight,
       });
-      return getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+      return getTradingViewNativeSubIndicatorLegendPaneAtPoint({
         regions,
         x,
         y,
@@ -379,9 +382,13 @@ export function useTradingViewNativeChartGestures({
       .onEnd((_event, success) => {
         'worklet';
 
-        const indicator = pressedSubIndicatorSettingsTarget.value;
-        if (success && indicator) {
-          scheduleOnRN(onSubIndicatorSettingsPress, indicator);
+        const target = pressedSubIndicatorSettingsTarget.value;
+        if (success && target) {
+          scheduleOnRN(
+            onSubIndicatorSettingsPress,
+            target.indicator,
+            target.instanceId,
+          );
         }
       })
       .onFinalize(() => {

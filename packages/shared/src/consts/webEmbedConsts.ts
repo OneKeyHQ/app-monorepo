@@ -4,6 +4,7 @@
 // WebEmbedLocalOrigin.HOST.
 export const WEB_EMBED_ANDROID_LOCAL_ORIGIN =
   'https://appassets.androidplatform.net';
+export const ANDROID_WEB_EMBED_DOCUMENT_URL = `${WEB_EMBED_ANDROID_LOCAL_ORIGIN}/web-embed/index.html`;
 
 export enum EWebEmbedRoutePath {
   index = '/',

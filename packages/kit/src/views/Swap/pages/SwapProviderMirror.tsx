@@ -19,10 +19,12 @@ import {
   buildSwapInputAmountDraft,
   getSwapTypeSwitchActionAtom,
   swapBalanceDisplayCacheAtom,
+  swapDefaultConfigStatusAtom,
   swapFromTokenAmountAtom,
   swapInitialSelectedTokensSyncedAtom,
   swapInputAmountDraftsAtom,
   swapManualSelectQuoteProvidersAtom,
+  swapNetworks,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
   swapSelectedFromTokenBalanceAtom,
@@ -38,8 +40,15 @@ import {
 import { jotaiContextStore } from '../../../states/jotai/utils/jotaiContextStore';
 import { JotaiContextStoreMirrorTracker } from '../../../states/jotai/utils/JotaiContextStoreMirrorTracker';
 import { updateSwapBalanceDisplayCache } from '../utils/swapBalanceDisplayCacheUtils';
-import { shouldPreserveSwapUserInputOnAccountSwitch } from '../utils/swapColdStartTokenCacheUtils';
+import {
+  buildSwapDefaultSelectedTokensForAccountKey,
+  shouldPreserveSwapUserInputOnAccountSwitch,
+} from '../utils/swapColdStartTokenCacheUtils';
 import { shouldClearSwapSelectedTokensBeforeHomeAccountSync } from '../utils/swapDefaultTokenSeedUtils';
+import {
+  adoptSwapSharedPairBeforeLink,
+  startSwapStoreFromOwnPair,
+} from '../utils/swapSharedPairUtils';
 import { getVisibleSwapTabSwitchType } from '../utils/swapTypeUtils';
 
 import {
@@ -52,27 +61,87 @@ type ISwapContextStore = ReturnType<
 >;
 
 // For forms whose draft belongs to one account (the Home trade column follows
-// the Home account): the account each store's draft was last made for.
+// the Home account): the account each store's draft was last made for, and the
+// Home network it was made on.
 const draftOwnerByStore = new Map<EJotaiContextStoreNames, string>();
+const draftNetworkByStore = new Map<EJotaiContextStoreNames, string>();
 
-function clearSwapDraft(store: ISwapContextStore) {
-  store.set(swapSelectFromTokenAtom(), undefined);
-  store.set(swapSelectToTokenAtom(), undefined);
+// What was typed, and what was read for the account and network the draft was
+// made for.
+function clearSwapDraftInputs(store: ISwapContextStore) {
   store.set(swapSelectedFromTokenBalanceAtom(), '');
   store.set(swapSelectedToTokenBalanceAtom(), '');
   store.set(swapFromTokenAmountAtom(), { value: '', isInput: false });
   store.set(swapToTokenAmountAtom(), { value: '', isInput: false });
-  store.set(swapSelectedTokensColdStartContextAtom(), undefined);
-  store.set(swapStockSelectedTokenAtom(), undefined);
   store.set(swapManualSelectQuoteProvidersAtom(), undefined);
   store.set(swapToAnotherAccountAddressAtom(), {
     networkId: undefined,
     address: undefined,
     accountInfo: undefined,
   });
+}
+
+function clearSwapDraftPair(store: ISwapContextStore) {
+  store.set(swapSelectFromTokenAtom(), undefined);
+  store.set(swapSelectToTokenAtom(), undefined);
+  store.set(swapSelectedTokensColdStartContextAtom(), undefined);
+  store.set(swapStockSelectedTokenAtom(), undefined);
   store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
-  // Lets the default pair load again for the new account.
+  // Lets the default pair load for the form that mounts next.
   store.set(swapInitialSelectedTokensSyncedAtom(), false);
+}
+
+// Another account starts the draft over: what was typed and what was read
+// for the previous account goes. The pair stays, as that is what the user is
+// trading, and from here on it is the new account's.
+function resetSwapDraftForOwner(store: ISwapContextStore, ownerKey: string) {
+  clearSwapDraftInputs(store);
+  if (
+    store.get(swapSelectFromTokenAtom()) ||
+    store.get(swapSelectToTokenAtom())
+  ) {
+    const context = store.get(swapSelectedTokensColdStartContextAtom());
+    if (context && context.accountKey !== ownerKey) {
+      store.set(swapSelectedTokensColdStartContextAtom(), {
+        ...context,
+        accountKey: ownerKey,
+      });
+    }
+    return;
+  }
+  // Nothing was selected, so the default pair loads for the new account.
+  clearSwapDraftPair(store);
+}
+
+// Another Home network starts the draft from that network's default pair,
+// whether the pair it replaces was a default or the user's own choice. The
+// pair is set here when the default config is at hand, so the form does not
+// mount empty and wait for it.
+function resetSwapDraftForNetwork(
+  store: ISwapContextStore,
+  { ownerKey, networkId }: { ownerKey: string; networkId: string },
+) {
+  clearSwapDraftInputs(store);
+  const defaultTokens = buildSwapDefaultSelectedTokensForAccountKey({
+    accountKey: ownerKey,
+    homeNetworkId: networkId,
+    swapType: ESwapTabSwitchType.SWAP,
+    swapNetworks: store.get(swapNetworks()),
+    defaultConfigStatus: store.get(swapDefaultConfigStatusAtom()),
+  });
+  if (!defaultTokens) {
+    clearSwapDraftPair(store);
+    return;
+  }
+  store.set(swapSelectFromTokenAtom(), defaultTokens.fromToken);
+  store.set(swapSelectToTokenAtom(), defaultTokens.toToken);
+  store.set(swapSelectedTokensColdStartContextAtom(), defaultTokens.context);
+  store.set(swapStockSelectedTokenAtom(), undefined);
+  store.set(
+    swapTypeSwitchAtom(),
+    getVisibleSwapTabSwitchType(defaultTokens.swapType) ??
+      defaultTokens.swapType,
+  );
 }
 
 function SwapProviderMirrorColdStartCacheSync() {
@@ -88,8 +157,11 @@ export const SwapProviderMirror = memo(
       pendingSwapDraft?: RefObject<ISwapInputAmountDraft | undefined>;
       homeSelectedAccountOnInit?: IAccountSelectorSelectedAccount | null;
       // The account the form's draft belongs to: another account starts the
-      // draft over before any entry seeding.
+      // draft over, keeping its pair, before any entry seeding.
       draftOwnerKey?: string;
+      // The Home network the draft was made on: another network starts it
+      // from that network's default pair.
+      draftNetworkId?: string;
       initialSelectedTokensOnInit?: {
         accountKey?: string;
         fromToken?: ISwapToken;
@@ -104,6 +176,7 @@ export const SwapProviderMirror = memo(
     const {
       children,
       defaultToSwapOnInit,
+      draftNetworkId,
       draftOwnerKey,
       pendingSwapDraft,
       initialSelectedTokensOnInit,
@@ -116,12 +189,45 @@ export const SwapProviderMirror = memo(
     const hasCheckedDraftOwnerRef = useRef(false);
     if (!hasCheckedDraftOwnerRef.current) {
       hasCheckedDraftOwnerRef.current = true;
+      let startsFromNetworkDefault = false;
       if (draftOwnerKey !== undefined) {
         const previousOwner = draftOwnerByStore.get(storeName);
-        if (previousOwner !== undefined && previousOwner !== draftOwnerKey) {
-          clearSwapDraft(store);
+        const previousNetworkId = draftNetworkByStore.get(storeName);
+        if (
+          draftNetworkId !== undefined &&
+          previousNetworkId !== undefined &&
+          previousNetworkId !== draftNetworkId
+        ) {
+          resetSwapDraftForNetwork(store, {
+            ownerKey: draftOwnerKey,
+            networkId: draftNetworkId,
+          });
+          startsFromNetworkDefault = true;
+        } else if (
+          previousOwner !== undefined &&
+          previousOwner !== draftOwnerKey
+        ) {
+          resetSwapDraftForOwner(store, draftOwnerKey);
         }
         draftOwnerByStore.set(storeName, draftOwnerKey);
+        if (draftNetworkId !== undefined) {
+          draftNetworkByStore.set(storeName, draftNetworkId);
+        }
+      }
+      if (startsFromNetworkDefault) {
+        // Another Home network outranks the shared pair, also for a column
+        // that was hidden while Home moved on and comes back on a new store:
+        // the network's default pair becomes the shared pair once it is in.
+        startSwapStoreFromOwnPair({ store, storeName });
+      } else {
+        // The Trade tab and the Home trade column show one pair. A form whose
+        // store is new starts from it; entry seeding below still has the last
+        // word.
+        adoptSwapSharedPairBeforeLink({
+          store,
+          storeName,
+          ownerKey: draftOwnerKey,
+        });
       }
     }
     const hasInitializedSelectedTokensRef = useRef(false);
