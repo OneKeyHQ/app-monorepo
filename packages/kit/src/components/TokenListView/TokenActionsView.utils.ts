@@ -1,6 +1,10 @@
 import BigNumber from 'bignumber.js';
 
-import { isSwapEntryDisabledToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import {
+  getSwapEntryNetworkSupport,
+  isSwapEntryDisabledToken,
+} from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import { canNetworkEnterSwap } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { sortTokensByOrder } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   ISwapInitParams,
@@ -32,7 +36,7 @@ export function getHomeAggregateSwapOptions({
     if (
       !token.accountId ||
       !network ||
-      (!network.supportSingleSwap && !network.supportCrossChainSwap) ||
+      !canNetworkEnterSwap(network) ||
       isSwapEntryDisabledToken({
         contractAddress: token.address,
         isNative: token.isNative,
@@ -50,6 +54,49 @@ export function getHomeAggregateSwapOptions({
     ...options.filter(({ network }) => network.supportSingleSwap),
     ...options.filter(({ network }) => !network.supportSingleSwap),
   ];
+}
+
+// A merged All Networks row picks its network on press. Once the catalog rules
+// out every network the row holds there is nothing left to pick, so the row can
+// say so ahead of the press. `networkName` is set when the one network held is
+// itself the reason.
+export function getHomeAggregateSwapBlock({
+  members,
+  swapNetworks,
+}: {
+  members?: IAccountToken[];
+  swapNetworks?: ISwapNetwork[];
+}) {
+  if (!members?.length) return undefined;
+  const checks = members.map((member) => ({
+    networkUnsupported:
+      getSwapEntryNetworkSupport({
+        networkId: member.networkId,
+        swapNetworks,
+      }) === 'unsupported',
+    tokenDisabled: isSwapEntryDisabledToken({
+      contractAddress: member.address,
+      isNative: member.isNative,
+      networkId: member.networkId,
+    }),
+  }));
+  if (
+    !checks.every(
+      ({ networkUnsupported, tokenDisabled }) =>
+        networkUnsupported || tokenDisabled,
+    )
+  )
+    return undefined;
+  return {
+    // The cached catalog may predate a network Swap has added since.
+    recheckNetworks: checks.some(
+      ({ networkUnsupported }) => networkUnsupported,
+    ),
+    networkName:
+      members.length === 1 && !checks[0].tokenDisabled
+        ? members[0].networkName
+        : undefined,
+  };
 }
 
 type IHomeSwapSource = {
