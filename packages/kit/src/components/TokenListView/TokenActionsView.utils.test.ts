@@ -1,7 +1,9 @@
+import { ARC_NETWORK_ID } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
 import {
   buildTokenActionSwapFromToken,
+  getHomeAggregateSwapBlock,
   getHomeAggregateSwapOptions,
   getResolvedTokenActionToken,
   isResolvedTokenActionReady,
@@ -293,6 +295,74 @@ describe('getHomeAggregateSwapOptions', () => {
       }),
     ).resolves.toEqual({ status: 'unavailable' });
     expect(refreshSwapNetworks).not.toHaveBeenCalled();
+  });
+});
+
+describe('getHomeAggregateSwapBlock', () => {
+  const ethereum = {
+    networkId: 'evm--1',
+    name: 'Ethereum',
+    symbol: 'ETH',
+    logoURI: '',
+    supportSingleSwap: true,
+  };
+  const arc = { ...ethereum, networkId: ARC_NETWORK_ID, name: 'Arc' };
+  const buildMember = (networkId: string, networkName: string) =>
+    buildAccountToken({
+      $key: `${networkId}-usdc`,
+      address: '0xusdc',
+      isNative: false,
+      networkId,
+      networkName,
+    });
+  const algoMember = buildMember('algo--4160', 'Algorand');
+  const tronMember = buildMember('tron--0x2b6653dc', 'Tron');
+  const ethMember = buildMember(ethereum.networkId, 'Ethereum');
+
+  it('names the only network held when Swap lacks it', () => {
+    expect(
+      getHomeAggregateSwapBlock({
+        members: [algoMember],
+        swapNetworks: [ethereum],
+      }),
+    ).toEqual({ recheckNetworks: true, networkName: 'Algorand' });
+  });
+
+  it('names no network when Swap lacks every one of several held', () => {
+    expect(
+      getHomeAggregateSwapBlock({
+        members: [algoMember, tronMember],
+        swapNetworks: [ethereum],
+      }),
+    ).toEqual({ recheckNetworks: true, networkName: undefined });
+  });
+
+  it('does not blame the network for a token Swap cannot trade', () => {
+    const arcNative = buildAccountToken({
+      networkId: ARC_NETWORK_ID,
+      networkName: 'Arc',
+    });
+    expect(
+      getHomeAggregateSwapBlock({
+        members: [arcNative],
+        swapNetworks: [ethereum, arc],
+      }),
+    ).toEqual({ recheckNetworks: false, networkName: undefined });
+  });
+
+  it.each([
+    { name: 'a held network can trade', members: [algoMember, ethMember] },
+    { name: 'the row holds nothing yet', members: [] },
+  ])('leaves the pick to the press while $name', ({ members }) => {
+    expect(
+      getHomeAggregateSwapBlock({ members, swapNetworks: [ethereum] }),
+    ).toBeUndefined();
+  });
+
+  it('leaves the pick to the press while the catalog is unknown', () => {
+    expect(
+      getHomeAggregateSwapBlock({ members: [algoMember] }),
+    ).toBeUndefined();
   });
 });
 
