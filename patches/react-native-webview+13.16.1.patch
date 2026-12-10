@@ -328,7 +328,7 @@ index 07f73fd..65bd073 100644
 \ No newline at end of file
 +}
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c6803..60bca7f 100644
+index 80c6803..d712b46 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 @@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
@@ -504,7 +504,7 @@ index 80c6803..60bca7f 100644
 +                }
 +                if (!OneKeyWebEmbedUrlPolicy.canReceivePortBridgeMessage(
 +                        isOneKeyWebEmbedNavigationRestricted(),
-+                        oneKeyWebEmbedNativePort == port,
++                        oneKeyWebEmbedNativePort == nativePort,
 +                        generation == oneKeyWebEmbedPortGeneration,
 +                        RNCWebView.this.getUrl())) {
 +                    return;
