@@ -47,15 +47,8 @@ import type { IMarketToken } from '../MarketTokenData';
 // page's favorites sidebar), so each mounted list owns an entry: the cache shows
 // the latest write, and a list that unmounts hands it to one still mounted
 // rather than clearing data another list relies on.
-type IWatchlistTokenCacheEntry = {
-  tokens: IMarketToken[];
-  // Whether the owning list renders its empty (recommendation) state.
-  showsEmptyState?: boolean;
-};
-
 let watchlistTokenCache: IMarketToken[] = [];
-let watchlistShowsEmptyState: boolean | undefined;
-const watchlistTokenCacheEntries = new Map<symbol, IWatchlistTokenCacheEntry>();
+const watchlistTokenCacheEntries = new Map<symbol, IMarketToken[]>();
 let watchlistTokenCacheOwner: symbol | undefined;
 const cacheListeners = new Set<() => void>();
 
@@ -66,13 +59,11 @@ function notifyWatchlistTokenCache() {
 export function publishWatchlistTokenCache(
   owner: symbol,
   tokens: IMarketToken[],
-  showsEmptyState?: boolean,
 ) {
   watchlistTokenCacheEntries.delete(owner);
-  watchlistTokenCacheEntries.set(owner, { tokens, showsEmptyState });
+  watchlistTokenCacheEntries.set(owner, tokens);
   watchlistTokenCacheOwner = owner;
   watchlistTokenCache = tokens;
-  watchlistShowsEmptyState = showsEmptyState;
   notifyWatchlistTokenCache();
 }
 
@@ -85,8 +76,7 @@ export function releaseWatchlistTokenCache(owner: symbol) {
   // cache clears so a later mount reads fresh data.
   const remaining = [...watchlistTokenCacheEntries.entries()].at(-1);
   watchlistTokenCacheOwner = remaining?.[0];
-  watchlistTokenCache = remaining?.[1].tokens ?? [];
-  watchlistShowsEmptyState = remaining?.[1].showsEmptyState;
+  watchlistTokenCache = remaining?.[1] ?? [];
   notifyWatchlistTokenCache();
 }
 
@@ -105,15 +95,6 @@ const getIsReady = () => watchlistTokenCache.length > 0;
 
 export function useIsWatchlistTokenCacheReady(): boolean {
   return useSyncExternalStore(subscribeWatchlistTokenCache, getIsReady);
-}
-
-const getShowsEmptyState = () => watchlistShowsEmptyState === true;
-
-// True when the mounted watchlist renders its empty state. That includes
-// favorites that resolve to no rows, which the stored watchlist alone misses,
-// so headers stay in sync with the list body.
-export function useWatchlistShowsEmptyState(): boolean {
-  return useSyncExternalStore(subscribeWatchlistTokenCache, getShowsEmptyState);
 }
 
 export interface IUseMarketWatchlistTokenListParams {
@@ -860,13 +841,15 @@ export function useMarketWatchlistTokenList({
 
   const resultIsLoading =
     !isWatchlistReady || isLoading || isHoldingWatchlistFirstPaint;
+  // No favorites, or every source settled without rows (failed load, or
+  // favorites that resolve to nothing): the list renders its empty state.
   const showsEmptyState =
     watchlist.length === 0 || (!resultIsLoading && paginatedData.length === 0);
 
   const [cacheOwner] = useState(() => Symbol('watchlist-token-cache'));
   useEffect(() => {
-    publishWatchlistTokenCache(cacheOwner, paginatedData, showsEmptyState);
-  }, [cacheOwner, paginatedData, showsEmptyState]);
+    publishWatchlistTokenCache(cacheOwner, paginatedData);
+  }, [cacheOwner, paginatedData]);
 
   useEffect(
     () => () => {

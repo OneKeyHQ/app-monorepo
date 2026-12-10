@@ -1,10 +1,7 @@
-import { act, renderHook } from '@testing-library/react-native';
-
 import {
   getWatchlistTokenCache,
   publishWatchlistTokenCache,
   releaseWatchlistTokenCache,
-  useWatchlistShowsEmptyState,
 } from './useMarketWatchlistTokenList';
 
 import type { IMarketToken } from '../MarketTokenData';
@@ -59,25 +56,5 @@ describe('watchlist token cache', () => {
 
     expect(getWatchlistTokenCache()).toBe(homeTokens);
     releaseWatchlistTokenCache(home);
-  });
-
-  it('follows the owning list empty state and clears when it unmounts', () => {
-    const home = Symbol('home');
-    const sidebar = Symbol('sidebar');
-    const { result } = renderHook(() => useWatchlistShowsEmptyState());
-    expect(result.current).toBe(false);
-
-    // Favorites that resolve to no rows still show the empty state.
-    act(() => publishWatchlistTokenCache(home, [], true));
-    expect(result.current).toBe(true);
-
-    act(() => publishWatchlistTokenCache(sidebar, tokens('sidebar'), false));
-    expect(result.current).toBe(false);
-
-    act(() => releaseWatchlistTokenCache(sidebar));
-    expect(result.current).toBe(true);
-
-    act(() => releaseWatchlistTokenCache(home));
-    expect(result.current).toBe(false);
   });
 });

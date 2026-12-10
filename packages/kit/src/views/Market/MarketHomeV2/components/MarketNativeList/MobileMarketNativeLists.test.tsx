@@ -837,6 +837,41 @@ describe.each([false, true])(
       expect(mockNativeListMounts).toBe(0);
     });
 
+    it('reports the empty state when saved favorites resolve to no rows', () => {
+      mockStoredWatchlistEmpty = false;
+      mockWatchlistLoading = false;
+      const onEmptyStateChange = jest.fn();
+      const view = render(
+        <MobileMarketNativeWatchlist
+          listContainerProps={{ paddingBottom: 20 }}
+          onEmptyStateChange={onEmptyStateChange}
+        />,
+      );
+      expect(view.getByText('Recommended tokens')).toBeTruthy();
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(true);
+
+      mockEmptyWatchlist = false;
+      view.rerender(
+        <MobileMarketNativeWatchlist
+          listContainerProps={{ paddingBottom: 20 }}
+          onEmptyStateChange={onEmptyStateChange}
+        />,
+      );
+      expect(view.queryByText('Recommended tokens')).toBeNull();
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(false);
+
+      mockEmptyWatchlist = true;
+      view.rerender(
+        <MobileMarketNativeWatchlist
+          listContainerProps={{ paddingBottom: 20 }}
+          onEmptyStateChange={onEmptyStateChange}
+        />,
+      );
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(true);
+      view.unmount();
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(false);
+    });
+
     it('waits for saved favorites to load and shows skeletons when favorites exist', () => {
       mockWatchlistMounted = false;
       const view = render(

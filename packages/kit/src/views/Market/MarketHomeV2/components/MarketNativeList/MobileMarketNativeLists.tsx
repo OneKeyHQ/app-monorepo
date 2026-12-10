@@ -402,6 +402,9 @@ export const MobileMarketNativeTokenList = memo(
 export type IMobileMarketNativeWatchlistProps = ISharedListProps & {
   selectedFilter?: IWatchlistFilterType;
   dataCacheRef?: RefObject<IMarketWatchlistDataCache | undefined>;
+  // Reports whether the list renders its empty state, so the owning layout
+  // can hide the watchlist sub-header in step with the list body.
+  onEmptyStateChange?: (showsEmptyState: boolean) => void;
 };
 
 function MobileMarketNativeWatchlistImpl({
@@ -410,6 +413,7 @@ function MobileMarketNativeWatchlistImpl({
   listContainerProps,
   onColumnModeChange,
   shouldSuppressItemPress,
+  onEmptyStateChange,
 }: IMobileMarketNativeWatchlistProps) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
@@ -451,6 +455,12 @@ function MobileMarketNativeWatchlistImpl({
     pageSize: 999,
     dataCacheRef,
   });
+  const { showsEmptyState } = result;
+  useEffect(() => {
+    onEmptyStateChange?.(showsEmptyState);
+  }, [onEmptyStateChange, showsEmptyState]);
+  useEffect(() => () => onEmptyStateChange?.(false), [onEmptyStateChange]);
+
   const filteredGroups = useWatchlistFilteredGroups(result.data);
   const filteredData = filteredGroups[selectedFilter];
   const contextMenus = useWatchlistContextMenus();
@@ -653,8 +663,7 @@ function MobileMarketNativeWatchlistImpl({
   if (!watchlistState.isMounted) {
     return <ScrollView style={NATIVE_LIST_STYLE.fill} />;
   }
-  // Shared with the layout so its watchlist sub-header hides in step.
-  if (result.showsEmptyState) {
+  if (showsEmptyState) {
     const paddingTop = listContainerProps.emptyContentPaddingTop ?? 16;
     const recommendations = (
       <Stack alignItems="center">

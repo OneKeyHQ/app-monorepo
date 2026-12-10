@@ -350,7 +350,6 @@ jest.mock(
   () => ({
     marketWatchlistDataCacheRef: { current: undefined },
     useIsWatchlistTokenCacheReady: () => true,
-    useWatchlistShowsEmptyState: () => false,
   }),
 );
 jest.mock('../components/MarketTokenList/MarketStockCategorySelector', () => ({

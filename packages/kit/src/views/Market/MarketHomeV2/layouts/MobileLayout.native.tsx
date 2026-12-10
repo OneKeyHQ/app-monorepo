@@ -56,7 +56,6 @@ import { MarketPerpsCategorySelector } from '../components/MarketPerpsList/Marke
 import {
   marketWatchlistDataCacheRef,
   useIsWatchlistTokenCacheReady,
-  useWatchlistShowsEmptyState,
 } from '../components/MarketTokenList/hooks/useMarketWatchlistTokenList';
 import { MarketStockCategorySelector } from '../components/MarketTokenList/MarketStockCategorySelector';
 import {
@@ -397,7 +396,6 @@ function MobileLayoutComponent({
   const intl = useIntl();
   const openMarketWatchlistEditDialog = useOpenMarketWatchlistEditDialog();
   const isTokenCacheReady = useIsWatchlistTokenCacheReady();
-  const watchlistShowsEmptyState = useWatchlistShowsEmptyState();
   const {
     watchlistTabName,
     showWatchlistTab,
@@ -583,7 +581,10 @@ function MobileLayoutComponent({
 
   const tabBarHeight = useTabBarHeight();
   const [watchlistState] = useMarketWatchListV2Atom();
-  // The list also shows its empty state when favorites resolve to no rows.
+  // The list also shows its empty state when favorites resolve to no rows,
+  // so it reports that state here for the sub-header.
+  const [watchlistShowsEmptyState, setWatchlistShowsEmptyState] =
+    useState(false);
   const isWatchlistEmpty =
     !watchlistState.data ||
     watchlistState.data.length === 0 ||
@@ -1035,6 +1036,7 @@ function MobileLayoutComponent({
                 }
                 dataCacheRef={marketWatchlistDataCacheRef}
                 selectedFilter={watchlistFilter}
+                onEmptyStateChange={setWatchlistShowsEmptyState}
                 listContainerProps={getListContainerProps(watchlistTabName)}
                 shouldSuppressItemPress={shouldSuppressItemPress}
               />
