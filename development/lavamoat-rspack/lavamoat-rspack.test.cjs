@@ -809,8 +809,10 @@ test('message listener repair isolates MessageEvent.source per compartment and n
   assert.equal(firstSource.top, undefined);
   assert.equal(firstSource.opener, undefined);
   assert.equal(firstSource.document, undefined);
-  firstSource.postMessage('ping', '*');
-  assert.deepEqual(posted, [{ msg: 'ping', targetOrigin: '*' }]);
+  firstSource.postMessage('ping', 'https://example.com');
+  assert.deepEqual(posted, [
+    { msg: 'ping', targetOrigin: 'https://example.com' },
+  ]);
 
   // Non-MessageEvent with a DOM element `source` (e.g. ToggleEvent) must enforce document grant
   let capturedToggleEvent;

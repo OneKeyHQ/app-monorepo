@@ -83,6 +83,10 @@ function collectAstSesEdits(node, baseOffset, source, edits, literalRanges) {
         end: relStart + 6,
         replacement: '__import__',
       });
+    } else {
+      throw new Error(
+        `LavaMoatRspackPlugin (Fail-Closed): Unable to rewrite native ImportExpression at offset ${relStart}.`,
+      );
     }
   } else if (
     node.type === 'CallExpression' &&
@@ -129,14 +133,13 @@ function isOffsetInsideRanges(offset, sortedRanges) {
 }
 
 function computeSesTransformEdits(source, astContext) {
-  if (!NEEDS_TRANSFORM.test(source)) {
-    return [];
-  }
-
   let rootNode = astContext?.node;
   let baseOffset = astContext?.baseOffset ?? 0;
 
   if (!rootNode) {
+    if (!NEEDS_TRANSFORM.test(source)) {
+      return [];
+    }
     const prefix = '(async function(){';
     const wrapped = `${prefix}${source}\n})`;
     const parsed = parseScriptAst('<ses-transform>.js', wrapped);
@@ -148,19 +151,25 @@ function computeSesTransformEdits(source, astContext) {
   const literalRanges = [];
   collectAstSesEdits(rootNode, baseOffset, source, edits, literalRanges);
 
-  const sortedRanges = literalRanges.toSorted((a, b) => a[0] - b[0]);
-  const htmlRe = /<!--|--!?>/g;
-  let match = htmlRe.exec(source);
-  while (match !== null) {
-    const idx = match.index;
-    if (!isOffsetInsideRanges(idx, sortedRanges)) {
-      edits.push({
-        start: idx,
-        end: idx + match[0].length,
-        replacement: match[0][0] === '<' ? '< ! --' : '-- >',
-      });
+  if (
+    source.includes('<!--') ||
+    source.includes('-->') ||
+    source.includes('--!>')
+  ) {
+    const sortedRanges = literalRanges.toSorted((a, b) => a[0] - b[0]);
+    const htmlRe = /<!--|--!?>/g;
+    let match = htmlRe.exec(source);
+    while (match !== null) {
+      const idx = match.index;
+      if (!isOffsetInsideRanges(idx, sortedRanges)) {
+        edits.push({
+          start: idx,
+          end: idx + match[0].length,
+          replacement: match[0][0] === '<' ? '< ! --' : '-- >',
+        });
+      }
+      match = htmlRe.exec(source);
     }
-    match = htmlRe.exec(source);
   }
 
   if (edits.length === 0) {
