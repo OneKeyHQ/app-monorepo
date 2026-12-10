@@ -22,10 +22,10 @@ function isValidGlobalAccess(value) {
 }
 
 function globalPrivilegeRank(value) {
-  if (value === true || value === 'write') {
+  if (value === 'write') {
     return 2;
   }
-  if (value === 'read') {
+  if (value === true || value === 'read') {
     return 1;
   }
   return 0;

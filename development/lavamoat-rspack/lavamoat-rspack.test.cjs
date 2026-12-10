@@ -664,4 +664,284 @@ test('diffRspackPolicies detects additions, removals, and privilege escalations 
   assert.equal(addedPkgDiff.hasChanges, true);
   assert.equal(addedPkgDiff.hasPrivilegeEscalation, true);
   assert.deepEqual(addedPkgDiff.addedResources, ['pkg-new']);
+
+  // Upgrading boolean true (read) -> 'write' -> hasPrivilegeEscalation=true
+  const trueToWriteDiff = diffRspackPolicies(
+    { resources: { 'pkg-a': { globals: { fetch: true } } } },
+    { resources: { 'pkg-a': { globals: { fetch: 'write' } } } },
+  );
+  assert.equal(trueToWriteDiff.hasChanges, true);
+  assert.equal(trueToWriteDiff.hasPrivilegeEscalation, true);
+  assert.deepEqual(trueToWriteDiff.changedResources['pkg-a'].globals.changed, {
+    fetch: { before: true, after: 'write' },
+  });
+
+  // Changing between true and 'read' does not escalate privileges
+  const trueToReadDiff = diffRspackPolicies(
+    { resources: { 'pkg-a': { globals: { fetch: true } } } },
+    { resources: { 'pkg-a': { globals: { fetch: 'read' } } } },
+  );
+  assert.equal(trueToReadDiff.hasChanges, true);
+  assert.equal(trueToReadDiff.hasPrivilegeEscalation, false);
+});
+
+test('message listener repair isolates MessageEvent.source per compartment and never leaks native event', () => {
+  const repairSource = buildRepairs({
+    resources: { pkgA: { globals: { addEventListener: true } } },
+  });
+
+  const listeners = [];
+  class FakeMessageEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this._source = init.source;
+      this.target = init.target;
+    }
+
+    get source() {
+      return this._source;
+    }
+
+    returnSelf() {
+      return this;
+    }
+  }
+
+  const realGlobal = {
+    MessageEvent: FakeMessageEvent,
+    Compartment: class FakeCompartment {
+      constructor() {
+        this.globalThis = { isLastResort: true };
+      }
+    },
+    addEventListener(type, fn) {
+      listeners.push({ type, fn });
+    },
+    removeEventListener() {},
+  };
+  realGlobal.window = realGlobal;
+
+  const exportsObj = {};
+  const install = new Function(
+    'globalThis',
+    'MessageEvent',
+    'Compartment',
+    'exports',
+    repairSource,
+  );
+  install(realGlobal, FakeMessageEvent, realGlobal.Compartment, exportsObj);
+
+  const compAGlobal = { name: 'compA' };
+  const compBGlobal = { name: 'compB', secretCapability: 'top-secret' };
+
+  const endowmentsA = { addEventListener: realGlobal.addEventListener };
+  const endowmentsB = { addEventListener: realGlobal.addEventListener };
+  exportsObj.addEventListener(endowmentsA, realGlobal, compAGlobal);
+  exportsObj.addEventListener(endowmentsB, realGlobal, compBGlobal);
+
+  let capturedEventA;
+  let capturedEventB;
+  endowmentsA.addEventListener('message', (ev) => {
+    capturedEventA = ev;
+  });
+  endowmentsB.addEventListener('message', (ev) => {
+    capturedEventB = ev;
+  });
+
+  const nativeEvent = new FakeMessageEvent('message', {
+    source: realGlobal,
+    target: realGlobal,
+  });
+  for (const { fn } of listeners) {
+    fn(nativeEvent);
+  }
+
+  // Asynchronous read after both listeners ran: compA must still see compAGlobal, not compBGlobal
+  assert.equal(capturedEventA.source, compAGlobal);
+  assert.equal(capturedEventB.source, compBGlobal);
+  assert.notEqual(capturedEventA.source, compBGlobal);
+
+  // Calling a method returning `this` must never leak the unwrapped nativeEvent
+  const returned = capturedEventA.returnSelf();
+  assert.notEqual(returned, nativeEvent);
+  assert.equal(returned.target, compAGlobal);
+});
+
+test('SES source transforms preserve string and template literals while transforming code', () => {
+  const { applySesSourceTransforms } = require('./wrapAssets.cjs');
+  const src = `
+    exports.s1 = "import('foo')";
+    exports.s2 = '<!-- html -->';
+    exports.s3 = "eval('1')";
+    exports.t1 = \`prefix import('bar') <!-- \${eval('1+1')} -->\`;
+    const run = () => import('baz');
+    exports.hasRun = typeof run === 'function';
+  `;
+  const transformed = applySesSourceTransforms(src);
+  assert.ok(transformed.includes('"import(\'foo\')"'));
+  assert.ok(transformed.includes("'<!-- html -->'"));
+  assert.ok(transformed.includes('"eval(\'1\')"'));
+  assert.match(
+    transformed,
+    /`prefix import\('bar'\) <!-- \$\{\(0,eval\)\('1\+1'\)\} -->`/,
+  );
+  assert.ok(transformed.includes("__import__('baz')"));
+
+  // Execute transformed code to confirm exported strings match verbatim
+  const exportsObj = {};
+  const fn = new Function('exports', '__import__', transformed);
+  fn(exportsObj, () => {});
+  assert.equal(exportsObj.s1, "import('foo')");
+  assert.equal(exportsObj.s2, '<!-- html -->');
+  assert.equal(exportsObj.s3, "eval('1')");
+  assert.equal(exportsObj.t1, "prefix import('bar') <!-- 2 -->");
+});
+
+test('preserves top-level CJS arguments with policy-wrapped require in both this and non-this branches', () => {
+  const assets = {
+    'args.js': makeRawAsset(
+      `"use strict";
+(self["rspackChunkweb"] = self["rspackChunkweb"] || []).push([[1], {
+  501(module, exports, __webpack_require__) {
+    exports.count = arguments.length;
+    exports.sameMod = arguments[0] === module;
+    exports.sameExp = arguments[1] === exports;
+    exports.reqMarker = arguments[2].marker;
+  },
+  502(module, exports, __webpack_require__) {
+    this.fromThis = true;
+    exports.count = arguments.length;
+    exports.sameMod = arguments[0] === module;
+    exports.reqMarker = arguments[2].marker;
+  }
+}]);`,
+    ),
+  };
+
+  const compilation = makeMockCompilation(assets);
+  const moduleAnalysis = {
+    protectableModuleIds: new Set([501, 502]),
+    excludedModuleIds: new Set(),
+    nonJsModuleIds: new Set(),
+    unenforceableModuleIds: [],
+    contextModules: [],
+    moduleIdToMeta: new Map([
+      [501, { moduleId: 501, isEsm: false }],
+      [502, { moduleId: 502, isEsm: false }],
+    ]),
+  };
+  const identifierLookup = {
+    moduleIdToResourceId: new Map([
+      [501, 'pkg-a'],
+      [502, 'pkg-a'],
+    ]),
+  };
+
+  wrapChunkAssets({ compilation, assets, moduleAnalysis, identifierLookup });
+  const wrappedCode = compilation.getUpdated()['args.js'];
+
+  const chunks = [];
+  const fakeSelf = { rspackChunkweb: chunks };
+  new Function('self', wrappedCode)(fakeSelf);
+  const moduleTable = chunks[0][1];
+
+  const wrappedRequire = Object.assign(() => {}, {
+    marker: 'wrapped-policy-require',
+  });
+  const rawRequire = Object.assign(() => {}, {
+    marker: 'raw-unwrapped-require',
+    _L(_resId, kit) {
+      const runtimeHandler = { ...kit };
+      for (const k of Object.keys(runtimeHandler)) {
+        if (runtimeHandler[k] === rawRequire) {
+          runtimeHandler[k] = wrappedRequire;
+        }
+      }
+      return {
+        s: new Proxy(Object.create(null), { has: () => true }),
+        r: runtimeHandler,
+        g: {},
+      };
+    },
+  });
+
+  const mod501 = { exports: {} };
+  moduleTable[501].call(mod501.exports, mod501, mod501.exports, rawRequire);
+  assert.equal(mod501.exports.count, 3);
+  assert.equal(mod501.exports.sameMod, true);
+  assert.equal(mod501.exports.sameExp, true);
+  assert.equal(mod501.exports.reqMarker, 'wrapped-policy-require');
+
+  const mod502 = { exports: {} };
+  moduleTable[502].call(mod502.exports, mod502, mod502.exports, rawRequire);
+  assert.equal(mod502.exports.fromThis, true);
+  assert.equal(mod502.exports.count, 3);
+  assert.equal(mod502.exports.sameMod, true);
+  assert.equal(mod502.exports.reqMarker, 'wrapped-policy-require');
+});
+
+test('LavaMoatRspackPlugin registers watchRun and rejects invalid policy before emitting runtime', () => {
+  const { LavaMoatRspackPlugin } = require('./plugin.cjs');
+  const plugin = new LavaMoatRspackPlugin({
+    policy: {
+      resources: {
+        pkgA: {
+          packages: { pkgB: 'false' },
+        },
+      },
+    },
+  });
+
+  const hooksRegistered = {
+    beforeRun: false,
+    watchRun: false,
+  };
+  let additionalTreeCb;
+  const fakeCompiler = {
+    context: process.cwd(),
+    options: { optimization: {} },
+    hooks: {
+      beforeRun: {
+        tapAsync(_name, cb) {
+          hooksRegistered.beforeRun = typeof cb === 'function';
+        },
+      },
+      watchRun: {
+        tapAsync(_name, cb) {
+          hooksRegistered.watchRun = typeof cb === 'function';
+        },
+      },
+      thisCompilation: {
+        tap(_name, cb) {
+          cb({
+            compiler: fakeCompiler,
+            modules: [],
+            chunks: [],
+            chunkGraph: {
+              getModuleId: () => 1,
+              getModuleChunksIterable: () => [],
+            },
+            hooks: {
+              additionalTreeRuntimeRequirements: {
+                tap(_n, treeCb) {
+                  additionalTreeCb = treeCb;
+                },
+              },
+              processAssets: { tap() {} },
+            },
+          });
+        },
+      },
+      done: { tap() {} },
+    },
+  };
+
+  plugin.apply(fakeCompiler);
+  assert.equal(hooksRegistered.beforeRun, true);
+  assert.equal(hooksRegistered.watchRun, true);
+
+  assert.throws(
+    () => additionalTreeCb({ hasRuntime: () => true }, new Set()),
+    /Invalid policy[\s\S]*packages\["pkgB"\] must be a boolean/,
+  );
 });

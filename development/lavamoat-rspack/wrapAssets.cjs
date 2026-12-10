@@ -54,21 +54,237 @@ const importPatternString = '(?<![.\\w$])\\bimport(\\s*(?:\\(|/[/*]))';
 const htmlCommentPatternString = '(?:<!--|--!?>)';
 const evalPatternString = '(?<![.\\w$]|function\\s+)\\beval(\\s*\\()';
 
-const htmlCommentPattern = new RegExp(htmlCommentPatternString, 'g');
-const importPattern = new RegExp(importPatternString, 'g');
-const evalPattern = new RegExp(evalPatternString, 'g');
 const NEEDS_TRANSFORM = new RegExp(
   `(?:${importPatternString}|${htmlCommentPatternString}|${evalPatternString})`,
 );
+
+function isIdentChar(ch) {
+  if (!ch) return false;
+  const c = ch.charCodeAt(0);
+  return (
+    (c >= 48 && c <= 57) ||
+    (c >= 65 && c <= 90) ||
+    (c >= 97 && c <= 122) ||
+    c === 95 ||
+    c === 36
+  );
+}
+
+function isWhitespace(ch) {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
+}
+
+function skipWsAndComments(source, start) {
+  let i = start;
+  const len = source.length;
+  while (i < len) {
+    if (isWhitespace(source[i])) {
+      i += 1;
+    } else if (source[i] === '/' && source[i + 1] === '/') {
+      i += 2;
+      while (i < len && source[i] !== '\n' && source[i] !== '\r') {
+        i += 1;
+      }
+    } else if (source[i] === '/' && source[i + 1] === '*') {
+      i += 2;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
+        i += 1;
+      }
+      i += 2;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+function getPrevNonWsChar(source, index) {
+  let i = index - 1;
+  while (i >= 0 && isWhitespace(source[i])) {
+    i -= 1;
+  }
+  return i >= 0 ? source[i] : '';
+}
+
+function getPrevWord(source, index) {
+  let i = index - 1;
+  while (i >= 0 && isWhitespace(source[i])) {
+    i -= 1;
+  }
+  const end = i + 1;
+  while (i >= 0 && isIdentChar(source[i])) {
+    i -= 1;
+  }
+  return source.slice(i + 1, end);
+}
+
+function scanAndTransformCode(source, start, stopAtBrace) {
+  let out = '';
+  let i = start;
+  const len = source.length;
+  let braceDepth = 0;
+
+  while (i < len) {
+    const ch = source[i];
+
+    if (stopAtBrace && ch === '}' && braceDepth === 0) {
+      return { out, nextIndex: i };
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '}') {
+      if (braceDepth > 0) braceDepth -= 1;
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    // Preserve single- and double-quoted string literals verbatim
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      const strStart = i;
+      i += 1;
+      while (i < len) {
+        if (source[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      out += source.slice(strStart, i);
+      continue;
+    }
+
+    // Preserve template literal text verbatim; still transform ${ ... } code expressions
+    if (ch === '`') {
+      out += '`';
+      i += 1;
+      while (i < len) {
+        if (source[i] === '\\') {
+          out += source.slice(i, i + 2);
+          i += 2;
+          continue;
+        }
+        if (source[i] === '`') {
+          out += '`';
+          i += 1;
+          break;
+        }
+        if (source[i] === '$' && source[i + 1] === '{') {
+          out += '${';
+          i += 2;
+          const exprRes = scanAndTransformCode(source, i, true);
+          out += exprRes.out;
+          i = exprRes.nextIndex;
+          if (i < len && source[i] === '}') {
+            out += '}';
+            i += 1;
+          }
+          continue;
+        }
+        out += source[i];
+        i += 1;
+      }
+      continue;
+    }
+
+    // Line comment: neutralize HTML comment markers only
+    if (ch === '/' && source[i + 1] === '/') {
+      const cStart = i;
+      i += 2;
+      while (i < len && source[i] !== '\n' && source[i] !== '\r') {
+        i += 1;
+      }
+      out += source
+        .slice(cStart, i)
+        .replace(/<!--/g, '< ! --')
+        .replace(/--!?>/g, '-- >');
+      continue;
+    }
+
+    // Block comment: neutralize HTML comment markers only
+    if (ch === '/' && source[i + 1] === '*') {
+      const cStart = i;
+      i += 2;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
+        i += 1;
+      }
+      i = Math.min(len, i + 2);
+      out += source
+        .slice(cStart, i)
+        .replace(/<!--/g, '< ! --')
+        .replace(/--!?>/g, '-- >');
+      continue;
+    }
+
+    // HTML comment delimiters outside strings
+    if (ch === '<' && source.startsWith('<!--', i)) {
+      out += '< ! --';
+      i += 4;
+      continue;
+    }
+    if (ch === '-' && source.startsWith('-->', i)) {
+      out += '-- >';
+      i += 3;
+      continue;
+    }
+    if (ch === '-' && source.startsWith('--!>', i)) {
+      out += '-- >';
+      i += 4;
+      continue;
+    }
+
+    // Identifiers: check for dynamic `import(` or direct `eval(`
+    if (isIdentChar(ch)) {
+      const idStart = i;
+      while (i < len && isIdentChar(source[i])) {
+        i += 1;
+      }
+      const word = source.slice(idStart, i);
+      if (word === 'import') {
+        const prevCh = getPrevNonWsChar(source, idStart);
+        const nextIdx = skipWsAndComments(source, i);
+        if (prevCh !== '.' && source[nextIdx] === '(') {
+          out += '__import__';
+          continue;
+        }
+      } else if (word === 'eval') {
+        const prevCh = getPrevNonWsChar(source, idStart);
+        const prevWord = getPrevWord(source, idStart);
+        const nextIdx = skipWsAndComments(source, i);
+        if (
+          prevCh !== '.' &&
+          prevWord !== 'function' &&
+          source[nextIdx] === '('
+        ) {
+          out += '(0,eval)';
+          continue;
+        }
+      }
+      out += word;
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return { out, nextIndex: i };
+}
 
 function applySesSourceTransforms(source) {
   if (!NEEDS_TRANSFORM.test(source)) {
     return source;
   }
-  return source
-    .replace(htmlCommentPattern, (m) => (m[0] === '<' ? '< ! --' : '-- >'))
-    .replace(importPattern, '__import__$1')
-    .replace(evalPattern, '(0,eval)$1');
+  return scanAndTransformCode(source, 0, false).out;
 }
 
 function getPropertyKeyId(keyNode) {
@@ -230,15 +446,6 @@ function buildWrappedProperty({ code, prop, resourceId, meta }) {
   const isUsedParam = (present, name) =>
     present && Boolean(name) && !name.startsWith('__unused_');
 
-  const usedP0 = isUsedParam(hasP0, p0);
-  const usedP1 = isUsedParam(hasP1, p1);
-  const usedP2 = isUsedParam(hasP2, p2);
-
-  const kitEntries = [];
-  if (usedP0) kitEntries.push(p0);
-  if (usedP1) kitEntries.push(p1);
-  if (usedP2) kitEntries.push(p2);
-
   const keyText = code.slice(prop.key.start, prop.key.end);
   const bodyInner =
     fnNode.body.type === 'BlockStatement'
@@ -249,8 +456,19 @@ function buildWrappedProperty({ code, prop, resourceId, meta }) {
   const isAsync = Boolean(fnNode.async);
   const isEsm = Boolean(meta?.isEsm);
   const needsCjsThis = !isEsm && /\bthis\b/.test(transformedBody);
+  const usesArguments = !isEsm && /\barguments\b/.test(transformedBody);
   const canUseArrowInner =
-    !needsCjsThis && !/\b(?:this|arguments)\b/.test(transformedBody);
+    !needsCjsThis && !usesArguments && !/\bthis\b/.test(transformedBody);
+
+  const usedP0 = usesArguments || isUsedParam(hasP0, p0);
+  const usedP1 = usesArguments || isUsedParam(hasP1, p1);
+  const usedP2 = usesArguments || isUsedParam(hasP2, p2);
+
+  const kitEntries = [];
+  if (usedP0) kitEntries.push(p0);
+  if (usedP1) kitEntries.push(p1);
+  if (usedP2) kitEntries.push(p2);
+
   const hasLeadingUseStrict = /^\s*["']use strict["']\s*;?/.test(
     transformedBody,
   );
@@ -266,25 +484,41 @@ function buildWrappedProperty({ code, prop, resourceId, meta }) {
     RUNTIME_ENUM;
 
   const lmCall = `${p2}.${RUNTIME_KEY}(${resIdLiteral},{${kitEntries.join(',')}}${modArg})`;
+  const callArgs = usesArguments ? `${p0},${p1},${p2}` : '';
   const innerFn = canUseArrowInner
     ? `(${asyncKw}()=>{${strictPrefix}${transformedBody}})`
     : `(${asyncKw}function(){${strictPrefix}${transformedBody}})`;
 
-  const wrapped = needsCjsThis
-    ? `${asyncKw}${keyText}(${p0},${p1},${p2}){` +
+  let wrapped;
+  if (needsCjsThis && usesArguments) {
+    const thisParam = pickFresh('t');
+    wrapped =
+      `${asyncKw}${keyText}(${p0},${p1},${p2}){` +
+      `${returnKw}(function(){` +
+      `with(this.${NAME_scopeTerminator})` +
+      `with(this.${NAME_runtimeHandler})` +
+      `with(this.${NAME_globalThis})` +
+      `return function(${thisParam}){return (${asyncKw}function(){${strictPrefix}${transformedBody}}).call(${thisParam},${callArgs})}` +
+      `}).call(${lmCall})(this)}`;
+  } else if (needsCjsThis) {
+    wrapped =
+      `${asyncKw}${keyText}(${p0},${p1},${p2}){` +
       `${returnKw}(function(){` +
       `with(this.${NAME_scopeTerminator})` +
       `with(this.${NAME_runtimeHandler})` +
       `with(this.${NAME_globalThis})` +
       `return ${asyncKw}function(){${strictPrefix}${transformedBody}}` +
-      `}).call(${lmCall}).call(this)}`
-    : `${asyncKw}${keyText}(${p0},${p1},${p2}){` +
+      `}).call(${lmCall}).call(this)}`;
+  } else {
+    wrapped =
+      `${asyncKw}${keyText}(${p0},${p1},${p2}){` +
       `${returnKw}(function(){` +
       `with(this.${NAME_scopeTerminator})` +
       `with(this.${NAME_runtimeHandler})` +
       `with(this.${NAME_globalThis})` +
-      `${returnKw}${innerFn}()` +
+      `${returnKw}${innerFn}(${callArgs})` +
       `}).call(${lmCall})}`;
+  }
 
   return wrapped;
 }
@@ -464,22 +698,40 @@ function wrapChunkAssets({
       }
 
       edits.sort((a, b) => a.start - b.start);
-      let cursor = 0;
-      const parts = [];
-      for (const edit of edits) {
-        if (edit.start < cursor) {
+      for (let i = 1; i < edits.length; i += 1) {
+        if (edits[i].start < edits[i - 1].end) {
           throw new Error(
             `LavaMoatRspackPlugin: Overlapping AST edit detected in "${filename}"`,
           );
         }
-        parts.push(code.slice(cursor, edit.start), edit.replacement);
-        cursor = edit.end;
       }
-      parts.push(code.slice(cursor));
-      compilation.updateAsset(
-        filename,
-        new rspack.sources.RawSource(parts.join('')),
-      );
+
+      if (typeof assetSource.sourceAndMap === 'function') {
+        const replaceSource = new rspack.sources.ReplaceSource(
+          assetSource,
+          filename,
+        );
+        for (const edit of edits) {
+          if (edit.start < edit.end) {
+            replaceSource.replace(edit.start, edit.end - 1, edit.replacement);
+          } else {
+            replaceSource.insert(edit.start, edit.replacement);
+          }
+        }
+        compilation.updateAsset(filename, replaceSource);
+      } else {
+        let cursor = 0;
+        const parts = [];
+        for (const edit of edits) {
+          parts.push(code.slice(cursor, edit.start), edit.replacement);
+          cursor = edit.end;
+        }
+        parts.push(code.slice(cursor));
+        compilation.updateAsset(
+          filename,
+          new rspack.sources.RawSource(parts.join('')),
+        );
+      }
     }
     totalRewriteMs += performance.now() - rewriteStart;
   }

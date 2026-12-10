@@ -59,12 +59,13 @@ const MESSAGE_EVENT_REPAIR = `
   const mep = MessageEvent.prototype;
   const lastResortGlobal = new Compartment().globalThis;
   const original = Object.getOwnPropertyDescriptor(mep, 'source');
-  if (original && original.get) {
-    const sourceGetter = call.bind(original.get);
+  const rawSourceGetter =
+    original && original.get ? call.bind(original.get) : null;
+  if (rawSourceGetter) {
     defineProperty(mep, 'source', {
       ...original,
       get() {
-        const w = sourceGetter(this);
+        const w = rawSourceGetter(this);
         if (w === theRealGlobalThis || w === theRealGlobalThis.window) {
           return messageToGlobalMap.get(this) || lastResortGlobal;
         }
@@ -124,12 +125,25 @@ const MESSAGE_EVENT_REPAIR = `
     }
     return value;
   };
+  const NATIVE_EVENT_METHODS = new Set([
+    'preventDefault',
+    'stopPropagation',
+    'stopImmediatePropagation',
+    'initEvent',
+    'initCustomEvent',
+    'initMessageEvent',
+    'initUIEvent',
+    'initMouseEvent',
+    'initKeyboardEvent',
+    'initCompositionEvent',
+    'getModifierState',
+  ]);
   const wrapEventForCompartment = (event, realGlobal, packageCompartmentGlobal) => {
     if (typeof event !== 'object' || event === null) {
       return event;
     }
-    return new Proxy(event, {
-      get(target, prop) {
+    const proxy = new Proxy(event, {
+      get(target, prop, receiver) {
         if (
           prop === 'target' ||
           prop === 'currentTarget' ||
@@ -141,11 +155,14 @@ const MESSAGE_EVENT_REPAIR = `
           return sanitizeEventRef(val, realGlobal, packageCompartmentGlobal);
         }
         if (prop === 'source') {
-          const val = Reflect.get(target, prop, target);
+          const val =
+            rawSourceGetter && target instanceof MessageEvent
+              ? rawSourceGetter(target)
+              : Reflect.get(target, prop, target);
           if (isHostWindow(val, realGlobal)) {
-            return messageToGlobalMap.get(target) || lastResortGlobal;
+            return packageCompartmentGlobal;
           }
-          return val;
+          return sanitizeEventRef(val, realGlobal, packageCompartmentGlobal);
         }
         if (prop === 'composedPath') {
           const fn = Reflect.get(target, prop, target);
@@ -161,14 +178,30 @@ const MESSAGE_EVENT_REPAIR = `
         }
         const val = Reflect.get(target, prop, target);
         if (typeof val === 'function') {
-          return val.bind(target);
+          if (typeof prop === 'string' && NATIVE_EVENT_METHODS.has(prop)) {
+            return (...args) => {
+              const res = val.apply(target, args);
+              if (res === target) {
+                return proxy;
+              }
+              return sanitizeEventRef(res, realGlobal, packageCompartmentGlobal);
+            };
+          }
+          return (...args) => {
+            const res = val.apply(receiver, args);
+            if (res === target) {
+              return proxy;
+            }
+            return sanitizeEventRef(res, realGlobal, packageCompartmentGlobal);
+          };
         }
-        return val;
+        return val === target ? proxy : val;
       },
       set(target, prop, value) {
         return Reflect.set(target, prop, value, target);
       },
     });
+    return proxy;
   };
   exports.addEventListener = (endowments, realGlobal, packageCompartmentGlobal) => {
     const originalListener = endowments.addEventListener;
@@ -194,9 +227,6 @@ const MESSAGE_EVENT_REPAIR = `
           wrappedListener = (event) => {
             if (isOnce) {
               bucket.delete(capture);
-            }
-            if (eventType === 'message') {
-              messageToGlobalMap.set(event, packageCompartmentGlobal);
             }
             const safeEvent = wrapEventForCompartment(
               event,

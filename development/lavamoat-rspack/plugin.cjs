@@ -2,6 +2,7 @@
 
 const { rspack } = require('@rspack/core');
 
+const { validateRspackPolicy } = require('./policy-utils.cjs');
 const {
   buildCanonicalNameMap,
   analyzeRspackModules,
@@ -55,7 +56,7 @@ class LavaMoatRspackPlugin {
       metrics: {},
     };
 
-    compiler.hooks.beforeRun.tapAsync(PLUGIN_NAME, (_compiler, callback) => {
+    const initCanonicalNameMap = (_compiler, callback) => {
       const t0 = performance.now();
       buildCanonicalNameMap({
         rootDir: this.options.rootDir || compiler.context,
@@ -66,7 +67,10 @@ class LavaMoatRspackPlugin {
           callback();
         })
         .catch(callback);
-    });
+    };
+
+    compiler.hooks.beforeRun.tapAsync(PLUGIN_NAME, initCanonicalNameMap);
+    compiler.hooks.watchRun.tapAsync(PLUGIN_NAME, initCanonicalNameMap);
 
     if (this.options.lockdownWorkerChildCompilations) {
       compiler.hooks.compilation.tap(
@@ -142,6 +146,13 @@ class LavaMoatRspackPlugin {
                 });
             store.metrics.policyMs = performance.now() - tPolicy;
 
+            const policyValidation = validateRspackPolicy(policyToApply);
+            if (!policyValidation.valid) {
+              throw new Error(
+                `${PLUGIN_NAME} (Fail-Closed): Invalid policy:\n${policyValidation.errors.join('\n')}`,
+              );
+            }
+
             if (this.options.generatePolicyOnly) {
               return;
             }
@@ -196,13 +207,13 @@ class LavaMoatRspackPlugin {
 
       if (this.options.generatePolicyOnly) return;
 
-      // Stage 1: After SWC minification and SourceMapDevToolPlugin (DEV_TOOLING = 500)
-      // so all .js.map files are emitted natively before wrapping (and before SRI hashing),
-      // AST-scan and wrap all protectable modules + Fail-Closed assertion.
+      // Stage 1: After SWC minification (OPTIMIZE_SIZE = 400) and before SourceMapDevToolPlugin
+      // (DEV_TOOLING = 500) so ReplaceSource / ConcatSource preserve accurate .js.map offsets
+      // (and before SRI hashing), AST-scan and wrap all protectable modules + Fail-Closed assertion.
       compilation.hooks.processAssets.tap(
         {
           name: `${PLUGIN_NAME}_wrapAssets`,
-          stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING + 1,
+          stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING - 2,
         },
         (assets) => {
           if (compilation.compiler !== compiler) return;
@@ -216,11 +227,12 @@ class LavaMoatRspackPlugin {
         },
       );
 
-      // Stage 2: After wrapping (still before SRI hashing), prepend untouched SES prelude to runtime chunk(s)
+      // Stage 2: After wrapping (still before SourceMapDevToolPlugin and SRI hashing),
+      // prepend untouched SES prelude to runtime chunk(s).
       compilation.hooks.processAssets.tap(
         {
           name: `${PLUGIN_NAME}_inlineSes`,
-          stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING + 2,
+          stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING - 1,
         },
         (assets) => {
           if (compilation.compiler !== compiler) return;
