@@ -6,22 +6,25 @@ import {
   swapFromTokenAmountAtom,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
-  swapToAnotherAccountAddressAtom,
   swapTypeSwitchAtom,
   useSwapContextData,
+  useSwapSelectToTokenAtom,
+  useSwapToAnotherAccountAddressAtom,
+  useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   ISwapInitParams,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
-import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import { jotaiContextStore } from '../../../states/jotai/utils/jotaiContextStore';
 import { hasStockFundingAccount } from '../utils/swapStockFundedNetworks';
-import { buildSwapStockTopUpRequest } from '../utils/swapStockFundingEntryUtils';
+import {
+  buildSwapStockTopUpRequest,
+  isSwapStockTopUpOnTarget,
+} from '../utils/swapStockFundingEntryUtils';
 
 import { getTokenIdentityKey } from './swapStockChannelUtils';
 import { useSwapStockFundingAccount } from './useSwapStockFundedNetworks';
@@ -59,37 +62,17 @@ export function useSwapStockTopUpRequest() {
 }
 
 /**
- * For the swap a stock buy's deposit page opens: whether the form still swaps
- * into the pay token it was opened for, to the account that buys. The token
- * selectors, the flip, a history order and a custom recipient can all change
- * that, and then a broadcast is an ordinary trade, not the top-up the opener
- * is waiting for.
- *
- * Takes the params the swap was opened with: a history replay brings its own
- * tokens and must not redefine the target.
+ * Whether the swap a stock buy's deposit page opened is still that top-up
+ * (isSwapStockTopUpOnTarget), judged while the form is shown. A successful
+ * trade clears the form, recipient switch included, before its broadcast is
+ * reported, so reading the form then would be too late: the caller closes
+ * over this value, and the review captures that closure when it is confirmed.
  */
-export function useSwapStockTopUpTargetCheck(params?: ISwapInitParams) {
-  const { store } = useSwapContextData();
-  const isTopUp = Boolean(params?.stockFundingTopUp);
-  const target = params?.importToToken;
-  return useCallback(() => {
-    if (!isTopUp) return true;
-    if (!store || !target) return false;
-    // The funding swap starts with the recipient switch off; an address picked
-    // since may send the pay token to another wallet.
-    const recipient = store.get(swapToAnotherAccountAddressAtom());
-    if (recipient.address && recipient.enabled !== false) return false;
-    return (
-      // A source on another network puts the form on Bridge.
-      [ESwapTabSwitchType.SWAP, ESwapTabSwitchType.BRIDGE].includes(
-        store.get(swapTypeSwitchAtom()),
-      ) &&
-      equalTokenNoCaseSensitive({
-        token1: store.get(swapSelectToTokenAtom()),
-        token2: target,
-      })
-    );
-  }, [isTopUp, store, target]);
+export function useSwapStockTopUpOnTarget(params?: ISwapInitParams) {
+  const [swapType] = useSwapTypeSwitchAtom();
+  const [toToken] = useSwapSelectToTokenAtom();
+  const [recipient] = useSwapToAnotherAccountAddressAtom();
+  return isSwapStockTopUpOnTarget({ params, swapType, toToken, recipient });
 }
 
 /**

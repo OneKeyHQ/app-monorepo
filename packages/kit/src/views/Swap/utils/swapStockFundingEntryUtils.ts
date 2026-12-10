@@ -3,7 +3,11 @@ import BigNumber from 'bignumber.js';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
 import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import type {
+  ISwapInitParams,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
 import {
   ESwapSource,
   ESwapTabSwitchType,
@@ -122,6 +126,40 @@ export function buildSwapStockTopUpRequest({
     payToken,
     ...(fromAmount ? { fromAmount } : {}),
   };
+}
+
+// For the swap a stock buy's deposit page opens: whether the form still swaps
+// into the pay token it was opened for, to the account that buys. The token
+// selectors, the flip, a history order and a custom recipient can all change
+// that, and then a broadcast is an ordinary trade, not the top-up the opener
+// is waiting for.
+//
+// `params` are the ones the swap was opened with: a history replay brings its
+// own tokens and must not redefine the target.
+export function isSwapStockTopUpOnTarget({
+  params,
+  swapType,
+  toToken,
+  recipient,
+}: {
+  params?: ISwapInitParams;
+  swapType: ESwapTabSwitchType;
+  toToken?: ISwapToken;
+  recipient: { enabled?: boolean; address?: string };
+}) {
+  if (!params?.stockFundingTopUp) return true;
+  if (!params.importToToken) return false;
+  // The funding swap starts with the recipient switch off; an address picked
+  // since may send the pay token to another wallet.
+  if (recipient.address && recipient.enabled !== false) return false;
+  return (
+    // A source on another network puts the form on Bridge.
+    [ESwapTabSwitchType.SWAP, ESwapTabSwitchType.BRIDGE].includes(swapType) &&
+    equalTokenNoCaseSensitive({
+      token1: toToken,
+      token2: params.importToToken,
+    })
+  );
 }
 
 // Route for the swap the deposit page offers: To is the pay token to top up,

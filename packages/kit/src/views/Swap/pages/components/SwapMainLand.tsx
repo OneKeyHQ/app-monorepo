@@ -195,7 +195,7 @@ import {
   useSwapSlippagePercentageModeInfo,
 } from '../../hooks/useSwapState';
 import { useSwapStockFunding } from '../../hooks/useSwapStockFunding';
-import { useSwapStockTopUpTargetCheck } from '../../hooks/useSwapStockTopUp';
+import { useSwapStockTopUpOnTarget } from '../../hooks/useSwapStockTopUp';
 import { useSwapTokenSelectorPreload } from '../../hooks/useSwapTokenSelectorPreload';
 import { useSwapXmrPaymentCheck } from '../../hooks/useSwapXmrPaymentCheck';
 import { SwapTestIDs } from '../../testIDs';
@@ -428,12 +428,13 @@ const SwapMainLoad = ({
     onPopStack: onPopSwapModal,
     onBroadcast: swapInitParams?.onSwapBroadcast,
   });
-  const isStockTopUpOnTarget =
-    useSwapStockTopUpTargetCheck(openerSwapInitParams);
+  // A value, not a lookup: the review keeps the callback it is confirmed
+  // with, so the trade is judged as it stood then, before it clears the form.
+  const isStockTopUpOnTarget = useSwapStockTopUpOnTarget(openerSwapInitParams);
   const onSwapBroadcast = useCallback(
     async (isReviewCurrent?: () => boolean) => {
       // Not the top-up this dialog was opened for: leave it and its opener be.
-      if (!isStockTopUpOnTarget()) return;
+      if (!isStockTopUpOnTarget) return;
       await closeSwapModalOnBroadcast(isReviewCurrent);
     },
     [closeSwapModalOnBroadcast, isStockTopUpOnTarget],

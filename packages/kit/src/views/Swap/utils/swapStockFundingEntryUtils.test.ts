@@ -9,6 +9,7 @@ import {
   buildSwapStockFundingAmount,
   buildSwapStockTopUpRequest,
   buildSwapStockTopUpRoute,
+  isSwapStockTopUpOnTarget,
   resolveSwapStockFundingPrefill,
 } from './swapStockFundingEntryUtils';
 
@@ -186,6 +187,73 @@ describe('stock top-up request', () => {
     expect(
       buildSwapStockTopUpRequest({ ...stockBuy, account: other })?.stockFunding,
     ).toEqual(other);
+  });
+});
+
+describe('whether a swap is still the stock top-up it was opened for', () => {
+  const onTarget = (
+    form: Partial<Parameters<typeof isSwapStockTopUpOnTarget>[0]> = {},
+  ) =>
+    isSwapStockTopUpOnTarget({
+      params: { stockFundingTopUp: true, importToToken: payToken },
+      swapType: ESwapTabSwitchType.SWAP,
+      toToken: payToken,
+      recipient: { enabled: false },
+      ...form,
+    });
+
+  it('holds while the swap goes into the pay token, as a swap or a bridge', () => {
+    expect(onTarget()).toBe(true);
+    expect(
+      onTarget({
+        toToken: {
+          ...payToken,
+          contractAddress: payToken.contractAddress.toUpperCase(),
+        },
+      }),
+    ).toBe(true);
+    // A source on another network.
+    expect(onTarget({ swapType: ESwapTabSwitchType.BRIDGE })).toBe(true);
+  });
+
+  it('fails once the form swaps into something else', () => {
+    expect(onTarget({ toToken: undefined })).toBe(false);
+    expect(
+      onTarget({ toToken: { ...payToken, contractAddress: '0xother' } }),
+    ).toBe(false);
+    expect(onTarget({ toToken: { ...payToken, networkId: 'evm--1' } })).toBe(
+      false,
+    );
+    expect(onTarget({ swapType: ESwapTabSwitchType.STOCK })).toBe(false);
+    expect(onTarget({ swapType: ESwapTabSwitchType.LIMIT })).toBe(false);
+  });
+
+  it('fails while the swap pays out to a custom recipient', () => {
+    expect(onTarget({ recipient: { enabled: true, address: '0xother' } })).toBe(
+      false,
+    );
+    // Switched off again: the address is kept but not used.
+    expect(
+      onTarget({ recipient: { enabled: false, address: '0xother' } }),
+    ).toBe(true);
+    expect(onTarget({ recipient: { enabled: true } })).toBe(true);
+  });
+
+  it('fails for a top-up that names no pay token', () => {
+    expect(
+      onTarget({ params: { stockFundingTopUp: true }, toToken: payToken }),
+    ).toBe(false);
+  });
+
+  it('never stands in the way of a swap that is not a top-up', () => {
+    expect(
+      onTarget({
+        params: { importToToken: payToken },
+        toToken: undefined,
+        recipient: { enabled: true, address: '0xother' },
+      }),
+    ).toBe(true);
+    expect(onTarget({ params: undefined })).toBe(true);
   });
 });
 
