@@ -6,7 +6,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import { useInitialNotification } from './hooks.native';
 
-const mockNavigateToNotificationDetail = jest.fn<void, unknown[]>();
+const mockHandleColdStartByNotification = jest.fn<void, unknown[]>();
 const mockWhenAppUnlocked = jest
   .fn<Promise<void>, []>()
   .mockResolvedValue(undefined);
@@ -34,13 +34,6 @@ jest.mock('../../../hooks/useVersionCompatible', () => ({
 jest.mock('@onekeyhq/shared/src/travelMode', () => ({
   travelModeManager: { isMaskingDataSync: () => false },
 }));
-jest.mock('@onekeyhq/shared/src/utils/notificationsUtils', () => ({
-  __esModule: true,
-  default: {
-    navigateToNotificationDetail: (...args: unknown[]) =>
-      mockNavigateToNotificationDetail(...args),
-  },
-}));
 jest.mock('@onekeyhq/shared/src/modules/LaunchOptionsManager', () => ({
   __esModule: true,
   default: {
@@ -52,27 +45,33 @@ jest.mock('@onekeyhq/shared/src/modules/LaunchOptionsManager', () => ({
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
-    serviceNotification: { handleColdStartByNotification: jest.fn() },
+    serviceNotification: {
+      handleColdStartByNotification: (...args: unknown[]) =>
+        mockHandleColdStartByNotification(...args),
+    },
   },
 }));
 
-it('dispatches the local scene notification through the existing click handler once', async () => {
+it('dispatches the local scene notification through the background click handler once', async () => {
   jest.useFakeTimers();
   try {
     const { unmount } = renderHook(() => useInitialNotification());
     await act(async () => jest.advanceTimersByTimeAsync(350));
     expect(mockWhenAppUnlocked).toHaveBeenCalledTimes(1);
-    expect(mockNavigateToNotificationDetail).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: mockLocalNotification,
+    expect(mockHandleColdStartByNotification).toHaveBeenCalledWith({
+      notificationId: mockLocalNotification.notificationId,
+      params: {
         notificationId: mockLocalNotification.notificationId,
-        isFromNotificationClick: true,
-      }),
-    );
+        title: mockLocalNotification.title,
+        description: mockLocalNotification.content,
+        icon: undefined,
+        remotePushMessageInfo: mockLocalNotification,
+      },
+    });
     unmount();
     renderHook(() => useInitialNotification());
     await act(async () => jest.advanceTimersByTimeAsync(350));
-    expect(mockNavigateToNotificationDetail).toHaveBeenCalledTimes(1);
+    expect(mockHandleColdStartByNotification).toHaveBeenCalledTimes(1);
   } finally {
     jest.useRealTimers();
   }

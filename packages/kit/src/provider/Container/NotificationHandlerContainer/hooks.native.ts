@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import launchOptionsManager from '@onekeyhq/shared/src/modules/LaunchOptionsManager';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
-import type { INavigateToNotificationDetailParams } from '@onekeyhq/shared/src/utils/notificationsUtils';
-import notificationsUtils from '@onekeyhq/shared/src/utils/notificationsUtils';
 import type {
   IJPushRemotePushMessageInfo,
   INotificationPushMessageInfo,
@@ -18,21 +16,36 @@ export const useInitialNotification = () => {
   const coldStartRef = useRef(true);
   const { isVersionCompatible } = useVersionCompatible();
   const handleShowNotificationDetail = useCallback(
-    async (
-      params: Omit<
-        INavigateToNotificationDetailParams,
-        'getEarnAccount' | 'localParams'
-      >,
-    ) => {
+    async ({
+      message,
+      notificationId,
+    }: {
+      message: INotificationPushMessageInfo;
+      notificationId: string;
+    }) => {
       if (
         travelModeManager.isMaskingDataSync() ||
-        !isVersionCompatible(params.message?.extras?.miniBundlerVersion)
+        !isVersionCompatible(message?.extras?.miniBundlerVersion)
       ) {
         return;
       }
       await whenAppUnlocked();
       if (!travelModeManager.isMaskingDataSync()) {
-        void notificationsUtils.navigateToNotificationDetail(params);
+        // Route SceneDelegate local launch notifications through the background
+        // click handler so they share the same short-window dedupe cache as
+        // Expo and JPush provider callbacks.
+        void backgroundApiProxy.serviceNotification.handleColdStartByNotification(
+          {
+            notificationId,
+            params: {
+              notificationId,
+              title: message.title || '',
+              description: message.content || '',
+              icon: message.extras?.image,
+              remotePushMessageInfo: message,
+            },
+          },
+        );
       }
     },
     [isVersionCompatible],
@@ -92,10 +105,6 @@ export const useInitialNotification = () => {
         if (userInfo) {
           await handleShowNotificationDetail({
             message: userInfo,
-            isFromNotificationClick: true,
-            notificationAccountId: userInfo?.extras?.params?.accountId,
-            mode: userInfo?.extras?.mode,
-            payload: userInfo?.extras?.payload,
             notificationId:
               userInfo?.extras?.params?.msgId ||
               userInfo?.extras?.msgId ||

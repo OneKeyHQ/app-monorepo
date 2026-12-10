@@ -89,7 +89,6 @@ export default class NotificationProvider extends NotificationProviderBase {
       defaultLogger.notification.common.consoleLog(
         'native addNotificationResponseReceivedListener',
         event.actionIdentifier, // TODO notification_closed
-        data?.extras,
       );
       if (data && event.actionIdentifier === DEFAULT_ACTION_IDENTIFIER) {
         const notificationId =

@@ -4,12 +4,13 @@ import {
 } from 'expo-notifications';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { INotificationClickParams } from '@onekeyhq/shared/types/notification';
 import { EPushProviderEventNames } from '@onekeyhq/shared/types/notification';
 
-import type { INotificationClickParams } from '@onekeyhq/shared/types/notification';
 import NotificationProvider from './NotificationProvider.native';
 
 const mockPushProviderJPushCtor = jest.fn();
+const mockNotificationConsoleLog = jest.fn<void, unknown[]>();
 
 jest.mock('expo-modules-core', () => ({
   PermissionStatus: {
@@ -49,7 +50,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     notification: {
       common: {
-        consoleLog: jest.fn(),
+        consoleLog: (...args: unknown[]) => mockNotificationConsoleLog(...args),
         removeNotification: jest.fn(),
       },
     },
@@ -129,6 +130,10 @@ describe('NotificationProvider.native Expo local-tap delivery', () => {
         notificationId: 'msg-local-1',
         eventSource: 'notificationClick',
       }),
+    );
+    expect(mockNotificationConsoleLog).toHaveBeenCalledWith(
+      'native addNotificationResponseReceivedListener',
+      DEFAULT_ACTION_IDENTIFIER,
     );
   });
 
