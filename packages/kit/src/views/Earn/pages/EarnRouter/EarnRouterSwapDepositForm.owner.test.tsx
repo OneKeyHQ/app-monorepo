@@ -684,29 +684,6 @@ describe.each([
       },
     );
 
-    it('keeps the payment picker available without quoting an unsupported funding path', async () => {
-      const openPicker = jest.fn();
-      render(
-        <EarnRouterSwapDepositForm
-          {...props}
-          summaryRequest={summary}
-          supportsSwapFunding={false}
-          onOpenPayWith={openPicker}
-        />,
-      );
-      await act(async () => Promise.resolve());
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
-      expect(action().disabled).toBe(true);
-      fireEvent.click(action());
-      expect(mockQuote).not.toHaveBeenCalled();
-      expect(mockReserveFunding).not.toHaveBeenCalled();
-      expect(screen.getByText('global.not_available')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Pay with' }));
-      expect(openPicker).toHaveBeenCalledTimes(1);
-    });
-
     it('shows a recovery notice only when funding requires reconciliation', async () => {
       mockRetainedFunding = { status: 'preparing' };
       const draw = () => (
@@ -909,6 +886,39 @@ describe.each([
         screen.getByRole('button', { name: 'swap_page.button_refresh_quotes' }),
       ).toBeTruthy();
       expect(mockReleaseLive).toHaveBeenCalledTimes(1);
+    });
+
+    // Where the protocol runs the deposit itself (Unitas) no combined order
+    // can follow a swap on its own network either: the swap is a step of its
+    // own from the ways, as a bridge is, and Pay with stays a picker (12-10)
+    it('runs a swap for a protocol that deposits itself in two steps, the picker kept', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      const openPicker = jest.fn();
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={sendable}
+          supportsSwapFunding={false}
+          onOpenPayWith={openPicker}
+        />,
+      );
+      await settleQuote();
+      const button = action();
+      expect(button.disabled).toBe(false);
+      expect(screen.queryByText('global.not_available')).toBeNull();
+      const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+      expect(ways?.transfer).toEqual({ source: payToken, fromAmount: '1' });
+      // A swap on the deposit's own network, quoted for its line
+      expect(mockQuote.mock.calls.at(-1)?.[0]).toMatchObject({
+        amount: '1',
+        fromToken: { networkId: 'evm--1' },
+        toToken: { networkId: 'evm--1' },
+      });
+      fireEvent.click(button);
+      expect(mockRunWays).toHaveBeenCalledTimes(1);
+      expect(mockReserveFunding).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Pay with' }));
+      expect(openPicker).toHaveBeenCalledTimes(1);
     });
 
     // No combined order across networks (#312): the bridge is a step of

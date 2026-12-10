@@ -323,8 +323,8 @@ export function buildEarnTransferNeed({
 /**
  * The one way a whole payment takes: exactly the typed amount of Pay with's
  * token, with no margin, bridged where it is the need's own coin and swapped
- * across otherwise. None where Swap can't join the two networks or the token
- * doesn't hold the amount
+ * across otherwise, or swapped on the need's own network. None where Swap
+ * can't run it or the token doesn't hold the amount
  */
 export function buildEarnTransferWays({
   need,
@@ -339,14 +339,14 @@ export function buildEarnTransferWays({
 }): IEarnWay[] {
   const sending = toPositive(fromAmount);
   const held = toPositive(source.amount);
-  if (
-    !need ||
-    !sending ||
-    !held ||
-    held.lt(sending) ||
-    !support.canBridge(source.networkId, need.networkId)
-  )
-    return [];
+  if (!need || !sending || !held || held.lt(sending)) return [];
+  // On the need's own network it is a swap there (a protocol that runs the
+  // deposit itself takes no combined order, 12-10)
+  const canRun =
+    source.networkId === need.networkId
+      ? support.canSwapOn(need.networkId)
+      : support.canBridge(source.networkId, need.networkId);
+  if (!canRun) return [];
   const kind = isSameEarnWayCoin(source.token, need.token) ? 'bridge' : 'swap';
   return [
     {

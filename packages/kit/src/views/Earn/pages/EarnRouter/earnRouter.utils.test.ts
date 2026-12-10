@@ -1724,17 +1724,20 @@ describe('Pay with across networks (11-05)', () => {
     );
     // The largest holding there that a swap can turn into the deposit
     expect([start?.token.symbol, start?.networkId]).toEqual(['USDC', 'evm--1']);
-    // Where the protocol takes no swapped or bridged funds, only what pays
-    // here can start the form, and nothing held does: it starts on the
-    // deposit token itself (Pay with has no picker there to leave a dead end)
+    // Where the protocol runs the deposit itself, no swap here starts it in
+    // one press: the form starts on the largest holding, paid in two steps
+    // through Swap like any other (12-10)
     const unswappable = pickDefaultPayTokenAcrossNetworks(tokens, 'WBTC', {
       ...wbtcFunding,
       supportsSwapFunding: false,
     });
-    expect(unswappable).toBeUndefined();
+    expect([unswappable?.token.symbol, unswappable?.networkId]).toEqual([
+      'ETH',
+      'evm--42161',
+    ]);
   });
 
-  it('lets Pay with pick other tokens across networks unless the provider takes its own token alone', () => {
+  it('lets Pay with pick other tokens across networks, for a protocol that deposits itself too', () => {
     const solFunding = {
       depositNetworkId: 'sol--101',
       depositToken: {
@@ -1746,11 +1749,19 @@ describe('Pay with across networks (11-05)', () => {
     expect(canPayEarnDepositWithOtherTokens(solFunding)).toBe(false);
     // Across networks another network's token is bridged over first
     expect(canPayEarnDepositWithOtherTokens(solFunding, true)).toBe(true);
+    // A protocol that runs the deposit itself takes another token in two
+    // steps across networks (12-10), never as one order on one network
     expect(
       canPayEarnDepositWithOtherTokens(
         { ...solFunding, supportsSwapFunding: false },
         true,
       ),
+    ).toBe(true);
+    expect(
+      canPayEarnDepositWithOtherTokens({
+        ...funding,
+        supportsSwapFunding: false,
+      }),
     ).toBe(false);
     // A token the provider takes in itself still pays
     expect(

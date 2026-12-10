@@ -646,7 +646,7 @@ it('starts Pay with on a token Swap can bridge, never on a chain Swap does not l
   ]);
 });
 
-it('lists every network in Pay with and fixes it only where the provider takes its own token alone', async () => {
+it('lists every network in Pay with, for a protocol that deposits itself too', async () => {
   const solNetworkId = 'sol--101';
   const solUsdc = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
   const usdt = '0xdac17f958d2ee523a2206206994597c13d831ec7';
@@ -723,8 +723,9 @@ it('lists every network in Pay with and fixes it only where the provider takes i
   await waitFor(() => expect(solana.result.current.heldTokens).toHaveLength(4));
   expect(solana.result.current.defaultToken?.key).toBe('sol-usdc');
   expect(solana.result.current.canPickOtherTokens).toBe(true);
-  // A provider that takes its own token alone: no picker, and the form
-  // starts on the token here, not the same token on another network
+  // A protocol that runs the deposit itself (Unitas): still a picker, every
+  // other token paid in two steps through Swap, and the form starts on the
+  // token here (12-10)
   const ownTokenOnly = renderHook(() =>
     usePayTokens({
       accountId: 'hd-1--evm',
@@ -739,5 +740,5 @@ it('lists every network in Pay with and fixes it only where the provider takes i
     expect(ownTokenOnly.result.current.heldTokens).toHaveLength(4),
   );
   expect(ownTokenOnly.result.current.defaultToken?.key).toBe('usdc');
-  expect(ownTokenOnly.result.current.canPickOtherTokens).toBe(false);
+  expect(ownTokenOnly.result.current.canPickOtherTokens).toBe(true);
 });

@@ -400,9 +400,14 @@ export function canPayEarnDepositWithOtherTokens(
 ) {
   const { depositNetworkId, depositToken, zapInputs } = funding;
   if (zapInputs?.length) return true;
-  // The provider takes its own token alone: no swap or bridge before it
-  if (funding.supportsSwapFunding === false) return false;
+  // Across networks every token pays: another network's is bridged over
+  // first, and where the protocol runs the deposit itself (Unitas) a token
+  // on its own network is swapped first too, each then deposited on the
+  // next press (12-10)
   if (acrossNetworks) return true;
+  // On one network the swap and the deposit are one order, which a protocol
+  // that runs the deposit itself can't follow
+  if (funding.supportsSwapFunding === false) return false;
   if (depositToken?.decimals === undefined) return false;
   return canVerifyEarnSwapOutput({
     payNetworkId: depositNetworkId,
@@ -443,11 +448,6 @@ export function pickDefaultPayTokenAcrossNetworks(
       local.find((item) => canFundEarnDepositOnNetwork(item, funding))
     );
   };
-  // A provider that takes its own token alone: no bridge or swap can come
-  // before it, so the form starts only on what pays here
-  if (funding && !canPayEarnDepositWithOtherTokens(funding, true)) {
-    return paysHere(tokens);
-  }
   const same = tokens
     .filter((item) => item.token.symbol.toLowerCase() === symbolKey)
     .toSorted(byValue);

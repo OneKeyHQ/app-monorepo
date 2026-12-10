@@ -485,6 +485,41 @@ describe('a whole payment (12-10)', () => {
     ).toEqual(['swap:usdt-arb']);
   });
 
+  // Unitas runs the deposit itself: a token on its own network is swapped
+  // there first, a step of its own (12-10)
+  it("swaps on the need's own network where Swap runs there", () => {
+    const ethereumUsdt = source(
+      'usdt-eth',
+      'evm--1',
+      { ...usdc, symbol: 'USDT', address: '0xUSDT' },
+      '50',
+      '1',
+    );
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: ethereumUsdt,
+        fromAmount: '20',
+        support: { ...everything, canBridge: () => false },
+      }),
+    ).toEqual([
+      {
+        key: 'swap:usdt-eth',
+        kind: 'swap',
+        source: ethereumUsdt,
+        fromAmount: '20',
+      },
+    ]);
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: ethereumUsdt,
+        fromAmount: '20',
+        support: { ...everything, canSwapOn: () => false },
+      }),
+    ).toEqual([]);
+  });
+
   it('offers no way where the pick holds less or Swap cannot join the networks', () => {
     expect(
       buildEarnTransferWays({

@@ -981,8 +981,15 @@ export function EarnRouterSwapDepositForm({
     );
   // With no combined order across networks, the bridge is a step of its own:
   // the ways row runs it for what the offer's network lacks, then the offer's
-  // own form deposits (PHONE-BUILD-PLAN Phase 1, the two-step table)
-  const isBridgeStep = isBridge && supportsSwapFunding;
+  // own form deposits (PHONE-BUILD-PLAN Phase 1, the two-step table). Where
+  // the protocol runs the deposit itself (Unitas), no combined order can
+  // follow a swap on its own network either: Swap brings its token in the
+  // same way first, and the deposit is the next press (12-10)
+  const isBridgeStep =
+    isBridge ||
+    (!supportsSwapFunding &&
+      isFundingRouteAvailable &&
+      (isEarnDesktopDesignPlatform() || isPhoneSheet));
 
   // USD to the currency the app shows
   const toFiat = useCallback(
@@ -1028,7 +1035,7 @@ export function EarnRouterSwapDepositForm({
   // opens Swap, which quotes the route it runs
   const canQuote =
     hasAmount &&
-    (isSwappable || (isBridgeStep && Boolean(toAccount))) &&
+    (isSwappable || (isBridgeStep && (!isBridge || Boolean(toAccount)))) &&
     ownerReady &&
     (!requiresExternalOwner || Boolean(account && landingAccount));
   // Asked for the tokens and the amount, not for the token objects: a
@@ -2331,7 +2338,9 @@ export function EarnRouterSwapDepositForm({
   // a swap's press does
   let confirmText = copy.swapAnd(actionLabel);
   if (isBridgeStep) {
-    confirmText = copy.bridgeAnd(actionLabel);
+    confirmText = isBridge
+      ? copy.bridgeAnd(actionLabel)
+      : copy.swapAnd(actionLabel);
   } else if (!isFundingRouteAvailable) {
     confirmText = intl.formatMessage({
       id: ETranslations.global_not_available,

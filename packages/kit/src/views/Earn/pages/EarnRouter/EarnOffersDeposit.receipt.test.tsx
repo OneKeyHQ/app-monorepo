@@ -841,7 +841,7 @@ it.each([
   ['USDC', 'evm--56', 'bridge'],
   ['USDT', 'evm--56', 'bridge'],
 ] as const)(
-  'only labels available desktop funding routes for %s on %s',
+  'labels the funding route on every card, a protocol that deposits itself too, for %s on %s',
   (symbol, networkId, expectedRoute) => {
     const [first, second] = mockOffers;
     mockVisibleOffers = [
@@ -877,9 +877,11 @@ it.each([
         isPicked: true,
       });
     });
+    // Unitas runs the deposit itself, and a bridge or a swap still comes
+    // first, a step of its own (12-10)
     expect(
       screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
-    ).toBeNull();
+    ).toBe(expectedRoute);
     expect(
       screen.getByTestId('offer-card-b').getAttribute('data-pay-route'),
     ).toBe(expectedRoute);
