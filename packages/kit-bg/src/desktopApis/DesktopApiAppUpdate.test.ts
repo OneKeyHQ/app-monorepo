@@ -1927,4 +1927,54 @@ describe('install-stage IPC error step rebinding (missing file & SHA mismatch)',
     expect(aborted).toBe(true);
     expect(installed).toBe(true);
   });
+
+  test('downloadASC failure preserves previously cached ASC file instead of clearing it (V8)', async () => {
+    const { api, params } = await preparePackage('darwin');
+    delete process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION;
+    mockStore.getASCFile.mockReturnValue('-----BEGIN PGP SIGNED MESSAGE-----');
+    mockHttpsResponse('', 503);
+
+    await expect(api.downloadASC(params)).rejects.toThrow();
+    expect(mockStore.clearASCFile).not.toHaveBeenCalled();
+    expect(mockStore.setASCFile).not.toHaveBeenCalled();
+  });
+
+  test('Linux AppImage install commits handoff marker atomically before replacing destination (V4)', async () => {
+    const current = path.join(mockTempDir, 'OneKey.AppImage');
+    fs.writeFileSync(current, 'old app');
+    process.env.APPIMAGE = current;
+    const { api, params } = await preparePackage('linux', 'appImage');
+
+    const fsOps: string[] = [];
+    const origRenameSync = fs.renameSync.bind(fs);
+    const origRenameAsync = fs.promises.rename.bind(fs.promises);
+    const renameSyncSpy = jest
+      .spyOn(fs, 'renameSync')
+      .mockImplementation((oldPath, newPath) => {
+        if (String(newPath).includes('appimage-handoff')) {
+          fsOps.push('commit-handoff-marker');
+        }
+        return origRenameSync(oldPath, newPath);
+      });
+    const renameAsyncSpy = jest
+      .spyOn(fs.promises, 'rename')
+      .mockImplementation(async (oldPath, newPath) => {
+        if (String(newPath) === current) {
+          fsOps.push('replace-destination');
+        }
+        return origRenameAsync(oldPath, newPath);
+      });
+
+    try {
+      expect(await api.installPackage(params)).toBe(true);
+    } finally {
+      renameSyncSpy.mockRestore();
+      renameAsyncSpy.mockRestore();
+    }
+
+    const markerIdx = fsOps.indexOf('commit-handoff-marker');
+    const destIdx = fsOps.indexOf('replace-destination');
+    expect(markerIdx).toBeGreaterThanOrEqual(0);
+    expect(destIdx).toBeGreaterThan(markerIdx);
+  });
 });
