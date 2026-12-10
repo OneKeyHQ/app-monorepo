@@ -6,6 +6,7 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EPushProviderEventNames } from '@onekeyhq/shared/types/notification';
 
+import type { INotificationClickParams } from '@onekeyhq/shared/types/notification';
 import NotificationProvider from './NotificationProvider.native';
 
 const mockPushProviderJPushCtor = jest.fn();
@@ -69,7 +70,7 @@ jest.mock('../PushProvider/PushProviderWebSocket', () => ({
   })),
 }));
 
-describe('NotificationProvider.native response listener iOS/JPush guard', () => {
+describe('NotificationProvider.native Expo local-tap delivery', () => {
   const originalIsNativeIOS = platformEnv.isNativeIOS;
   const originalIsNativeIOSMacCatalyst = platformEnv.isNativeIOSMacCatalyst;
 
@@ -104,13 +105,13 @@ describe('NotificationProvider.native response listener iOS/JPush guard', () => 
     },
   });
 
-  it('skips Expo response emission on iOS when JPush is enabled to avoid duplicate click handling', async () => {
+  it('delivers Expo-only local notification taps on iOS even when JPush is enabled', async () => {
     platformEnv.isNativeIOS = true;
     const provider = new NotificationProvider({
       options: { instanceId: 'inst-1', disabledJPush: false },
       backgroundApi: {} as never,
     });
-    const clickedSpy = jest.fn();
+    const clickedSpy = jest.fn<void, [INotificationClickParams]>();
     provider.eventEmitter.on(
       EPushProviderEventNames.notification_clicked,
       clickedSpy,
@@ -122,7 +123,13 @@ describe('NotificationProvider.native response listener iOS/JPush guard', () => 
     await listener(buildLocalTapEvent());
 
     expect(mockPushProviderJPushCtor).toHaveBeenCalledTimes(1);
-    expect(clickedSpy).not.toHaveBeenCalled();
+    expect(clickedSpy).toHaveBeenCalledTimes(1);
+    expect(clickedSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notificationId: 'msg-local-1',
+        eventSource: 'notificationClick',
+      }),
+    );
   });
 
   it('keeps Expo response emission on iOS when JPush is disabled or on Mac Catalyst', async () => {
@@ -132,7 +139,7 @@ describe('NotificationProvider.native response listener iOS/JPush guard', () => 
       options: { instanceId: 'inst-2', disabledJPush: false },
       backgroundApi: {} as never,
     });
-    const clickedSpy = jest.fn();
+    const clickedSpy = jest.fn<void, [INotificationClickParams]>();
     provider.eventEmitter.on(
       EPushProviderEventNames.notification_clicked,
       clickedSpy,
@@ -153,13 +160,13 @@ describe('NotificationProvider.native response listener iOS/JPush guard', () => 
     );
   });
 
-  it('keeps Expo response emission on Android even when JPush is enabled', async () => {
+  it('keeps Expo response emission on Android when JPush is enabled', async () => {
     platformEnv.isNativeIOS = false;
     const provider = new NotificationProvider({
       options: { instanceId: 'inst-3', disabledJPush: false },
       backgroundApi: {} as never,
     });
-    const clickedSpy = jest.fn();
+    const clickedSpy = jest.fn<void, [INotificationClickParams]>();
     provider.eventEmitter.on(
       EPushProviderEventNames.notification_clicked,
       clickedSpy,

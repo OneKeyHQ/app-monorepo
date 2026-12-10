@@ -14,7 +14,7 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import { LRUCache, memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import perfUtils from '@onekeyhq/shared/src/utils/debug/perfUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
 import notificationsUtils, {
@@ -279,15 +279,18 @@ export default class ServiceNotification extends ServiceBase {
     void this.increaseBadgeCountWhenNotificationReceived(messageInfo);
   };
 
+  private static readonly NOTIFICATION_CLICK_DEDUPE_WINDOW_MS = 2000;
+
   // Short-window deduplication for notification taps. Native platforms can emit
   // the same tap through two channels (for example, Expo + JPush delegate
   // chaining on iOS local banners, or cold-start SceneDelegate launchOptions +
   // JPush event queue replay). Use a short TTL rather than permanent
   // suppression so the user can still intentionally tap the same notification
   // again later.
-  private readonly recentClickedNotificationAt = new Map<string, number>();
-
-  private static readonly NOTIFICATION_CLICK_DEDUPE_WINDOW_MS = 2000;
+  private readonly recentClickedNotificationAt = new LRUCache<string, number>({
+    max: 50,
+    ttl: ServiceNotification.NOTIFICATION_CLICK_DEDUPE_WINDOW_MS,
+  });
 
   private isDuplicateNotificationClick(notificationId: string): boolean {
     const now = Date.now();
@@ -302,17 +305,6 @@ export default class ServiceNotification extends ServiceBase {
       }
     }
     this.recentClickedNotificationAt.set(notificationId, now);
-    if (this.recentClickedNotificationAt.size > 50) {
-      for (const [id, ts] of this.recentClickedNotificationAt) {
-        const entryAge = now - ts;
-        if (
-          entryAge < 0 ||
-          entryAge >= ServiceNotification.NOTIFICATION_CLICK_DEDUPE_WINDOW_MS
-        ) {
-          this.recentClickedNotificationAt.delete(id);
-        }
-      }
-    }
     return false;
   }
 

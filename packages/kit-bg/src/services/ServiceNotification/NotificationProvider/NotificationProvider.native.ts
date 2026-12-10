@@ -73,18 +73,16 @@ export default class NotificationProvider extends NotificationProviderBase {
     //   console.log('Notifications dropped');
     // });
 
-    // Android delivers local notification taps through expo-notifications.
-    // On iOS with JPush enabled, @onekeyfe/react-native-jpush no longer swizzles
-    // UNUserNotificationCenter.setDelegate:, so expo-notifications'
-    // NotificationCenterManager chains JPUSHNotificationManager and forwards the
-    // same local-notification tap to both Expo and JPush. Skip Expo here on iOS
-    // when JPush is active so JPush.addLocalNotificationListener remains the
-    // single click source; iOS without JPush (e.g. Mac Catalyst / disabledJPush)
-    // still falls through to Expo.
+    // Keep expo-notifications' response listener active on both Android and iOS.
+    // On iOS, Expo's EXAppDelegatesLoader installs NotificationCenterManager as
+    // UNUserNotificationCenter.delegate during +load before AppDelegate runs,
+    // and @onekeyfe/react-native-jpush preserves an existing delegate when
+    // registered with entity.types = 0. As a result, Expo can be the sole click
+    // callback for WebSocket-scheduled local notifications on iOS; when dual
+    // delivery occurs (e.g. chained Expo + JPush delegates or cold-start launch
+    // options + JPush queue replay), ServiceNotification.onNotificationClicked
+    // deduplicates by notificationId within a short TTL window.
     addNotificationResponseReceivedListener(async (event) => {
-      if (platformEnv.isNativeIOS && this.jpushProvider) {
-        return;
-      }
       const data = event?.notification?.request?.content?.data as
         | IJPushNotificationLocalEvent
         | undefined;

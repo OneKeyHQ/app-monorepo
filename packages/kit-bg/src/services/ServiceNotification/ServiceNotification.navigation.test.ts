@@ -146,5 +146,69 @@ describe('ServiceNotification click deduplication', () => {
     expect(ackSpy).toHaveBeenCalledTimes(2);
     expect(navSpy).toHaveBeenCalledTimes(2);
     expect(removeSpy).toHaveBeenCalledTimes(2);
+
+    // Backward clock jump must not suppress a subsequent tap.
+    nowSpy.mockReturnValue(11_000);
+    await service.onNotificationClicked({
+      ...clickParams,
+      eventSource: 'notificationClick',
+    });
+
+    expect(ackSpy).toHaveBeenCalledTimes(3);
+    expect(navSpy).toHaveBeenCalledTimes(3);
+    expect(removeSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('handles Expo-only delivery once and deduplicates dual Expo + JPush delivery on the same tap', async () => {
+    const nowSpy = jest.spyOn(Date, 'now');
+    nowSpy.mockReturnValue(20_000);
+
+    const service = new ServiceNotification({ backgroundApi: {} });
+    jest.spyOn(service, 'getNotificationProvider').mockResolvedValue({
+      showAndFocusApp: jest.fn(async () => undefined),
+    } as never);
+    const ackSpy = jest
+      .spyOn(service, 'ackNotificationMessage')
+      .mockResolvedValue(undefined as never);
+    const removeSpy = jest
+      .spyOn(service, 'removeNotification')
+      .mockResolvedValue(undefined as never);
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+    const navSpy = jest
+      .spyOn(notificationsUtils, 'navigateToNotificationDetail')
+      .mockResolvedValue(undefined as never);
+
+    // 1. Expo-only local notification tap (e.g. iOS with entity.types = 0 where
+    // Expo owns UNUserNotificationCenter.delegate without chaining JPush).
+    await service.onNotificationClicked({
+      notificationId: 'msg-expo-only',
+      params: {
+        notificationId: 'msg-expo-only',
+        title: 'Received',
+        description: '0.2 ETH',
+      },
+      eventSource: 'notificationClick',
+    });
+    expect(ackSpy).toHaveBeenCalledTimes(1);
+    expect(navSpy).toHaveBeenCalledTimes(1);
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Dual delivery (Expo + JPush firing for the same notification tap).
+    const dualClick = {
+      notificationId: 'msg-dual-channel',
+      params: {
+        notificationId: 'msg-dual-channel',
+        title: 'Sent',
+        description: '1 ETH',
+      },
+      eventSource: 'notificationClick' as const,
+    };
+    await service.onNotificationClicked(dualClick);
+    nowSpy.mockReturnValue(20_050);
+    await service.onNotificationClicked(dualClick);
+
+    expect(ackSpy).toHaveBeenCalledTimes(2);
+    expect(navSpy).toHaveBeenCalledTimes(2);
+    expect(removeSpy).toHaveBeenCalledTimes(2);
   });
 });
