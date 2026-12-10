@@ -265,6 +265,44 @@ test('message listener repair supports removeEventListener, deduplication, and c
   endowments.removeEventListener('message', onCapture, { capture: true });
   fakeWindow.dispatchEvent(new Event('message'));
   assert.equal(captureHits, 2);
+
+  // Verify native host window is never exposed via event.target / currentTarget / composedPath
+  let msgSnapshot;
+  const inspectMessage = (ev) => {
+    msgSnapshot = {
+      target: ev.target,
+      currentTarget: ev.currentTarget,
+      path: ev.composedPath(),
+    };
+    ev.preventDefault();
+  };
+  endowments.addEventListener('message', inspectMessage);
+  fakeWindow.dispatchEvent(new Event('message'));
+  assert.equal(msgSnapshot.target, compGlobal);
+  assert.equal(msgSnapshot.currentTarget, compGlobal);
+  assert.notEqual(msgSnapshot.target, fakeWindow);
+  assert.ok(!msgSnapshot.path.includes(fakeWindow));
+  endowments.removeEventListener('message', inspectMessage);
+
+  // Also verify non-message events (e.g. resize) mask host window and support object listeners
+  let resizeSnapshot;
+  const resizeHandler = {
+    handleEvent(ev) {
+      resizeSnapshot = {
+        target: ev.target,
+        currentTarget: ev.currentTarget,
+      };
+    },
+  };
+  endowments.addEventListener('resize', resizeHandler);
+  fakeWindow.dispatchEvent(new Event('resize'));
+  assert.equal(resizeSnapshot.target, compGlobal);
+  assert.equal(resizeSnapshot.currentTarget, compGlobal);
+  assert.notEqual(resizeSnapshot.target, fakeWindow);
+  endowments.removeEventListener('resize', resizeHandler);
+  resizeSnapshot = undefined;
+  fakeWindow.dispatchEvent(new Event('resize'));
+  assert.equal(resizeSnapshot, undefined);
 });
 
 test('getSesPreludeSource transpiles optional chaining when swcTarget is es2017', () => {

@@ -85,12 +85,18 @@ const MESSAGE_EVENT_REPAIR = `
   const listenerMapsByGlobal = new WeakMap();
   const getCaptureFlag = (options) =>
     Boolean(typeof options === 'boolean' ? options : options && options.capture);
-  const getListenerBucket = (compartmentGlobal, listener, createIfMissing) => {
-    let byListener = listenerMapsByGlobal.get(compartmentGlobal);
+  const getListenerBucket = (compartmentGlobal, type, listener, createIfMissing) => {
+    let byType = listenerMapsByGlobal.get(compartmentGlobal);
+    if (!byType) {
+      if (!createIfMissing) return undefined;
+      byType = new Map();
+      listenerMapsByGlobal.set(compartmentGlobal, byType);
+    }
+    let byListener = byType.get(type);
     if (!byListener) {
       if (!createIfMissing) return undefined;
       byListener = new WeakMap();
-      listenerMapsByGlobal.set(compartmentGlobal, byListener);
+      byType.set(type, byListener);
     }
     let byCapture = byListener.get(listener);
     if (!byCapture) {
@@ -100,17 +106,67 @@ const MESSAGE_EVENT_REPAIR = `
     }
     return byCapture;
   };
+  const isHostWindow = (value, realGlobal) =>
+    value === realGlobal || (realGlobal.window && value === realGlobal.window);
+  const wrapEventForCompartment = (event, realGlobal, packageCompartmentGlobal) => {
+    if (typeof event !== 'object' || event === null) {
+      return event;
+    }
+    return new Proxy(event, {
+      get(target, prop) {
+        if (
+          prop === 'target' ||
+          prop === 'currentTarget' ||
+          prop === 'srcElement'
+        ) {
+          const val = Reflect.get(target, prop, target);
+          return isHostWindow(val, realGlobal) ? packageCompartmentGlobal : val;
+        }
+        if (prop === 'source') {
+          const val = Reflect.get(target, prop, target);
+          if (isHostWindow(val, realGlobal)) {
+            return messageToGlobalMap.get(target) || lastResortGlobal;
+          }
+          return val;
+        }
+        if (prop === 'composedPath') {
+          const fn = Reflect.get(target, prop, target);
+          if (typeof fn === 'function') {
+            return () =>
+              fn
+                .call(target)
+                .map((entry) =>
+                  isHostWindow(entry, realGlobal)
+                    ? packageCompartmentGlobal
+                    : entry,
+                );
+          }
+          return fn;
+        }
+        const val = Reflect.get(target, prop, target);
+        if (typeof val === 'function') {
+          return val.bind(target);
+        }
+        return val;
+      },
+    });
+  };
   exports.addEventListener = (endowments, realGlobal, packageCompartmentGlobal) => {
     const originalListener = endowments.addEventListener;
     if (!originalListener) return;
     endowments.addEventListener = (type, listener, options) => {
       if (
-        type === 'message' &&
-        (typeof listener === 'function' ||
-          (typeof listener === 'object' && listener !== null))
+        typeof listener === 'function' ||
+        (typeof listener === 'object' && listener !== null)
       ) {
+        const eventType = String(type);
         const capture = getCaptureFlag(options);
-        const bucket = getListenerBucket(packageCompartmentGlobal, listener, true);
+        const bucket = getListenerBucket(
+          packageCompartmentGlobal,
+          eventType,
+          listener,
+          true,
+        );
         let wrappedListener = bucket.get(capture);
         if (!wrappedListener) {
           const isOnce = Boolean(
@@ -120,12 +176,19 @@ const MESSAGE_EVENT_REPAIR = `
             if (isOnce) {
               bucket.delete(capture);
             }
-            messageToGlobalMap.set(event, packageCompartmentGlobal);
+            if (eventType === 'message') {
+              messageToGlobalMap.set(event, packageCompartmentGlobal);
+            }
+            const safeEvent = wrapEventForCompartment(
+              event,
+              realGlobal,
+              packageCompartmentGlobal,
+            );
             if (typeof listener === 'function') {
-              return listener.call(packageCompartmentGlobal, event);
+              return listener.call(packageCompartmentGlobal, safeEvent);
             }
             if (typeof listener.handleEvent === 'function') {
-              return listener.handleEvent(event);
+              return listener.handleEvent(safeEvent);
             }
             return undefined;
           };
@@ -141,12 +204,17 @@ const MESSAGE_EVENT_REPAIR = `
     if (!originalRemove) return;
     endowments.removeEventListener = (type, listener, options) => {
       if (
-        type === 'message' &&
-        (typeof listener === 'function' ||
-          (typeof listener === 'object' && listener !== null))
+        typeof listener === 'function' ||
+        (typeof listener === 'object' && listener !== null)
       ) {
+        const eventType = String(type);
         const capture = getCaptureFlag(options);
-        const bucket = getListenerBucket(packageCompartmentGlobal, listener, false);
+        const bucket = getListenerBucket(
+          packageCompartmentGlobal,
+          eventType,
+          listener,
+          false,
+        );
         const wrappedListener = bucket && bucket.get(capture);
         if (wrappedListener) {
           bucket.delete(capture);
