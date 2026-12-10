@@ -187,16 +187,15 @@ export function useChartOrderLineActions({
           },
         });
       } catch (error) {
-        // Only these fields of the error: an HTTP error also carries its
-        // request and response.
-        const { name, className, message, code } = toPlainErrorObject(error);
+        // The kind of error only: its message can quote what it failed on,
+        // and an HTTP error also carries its request and response.
+        const { name, className, code } = toPlainErrorObject(error);
         defaultLogger.app.error.log(
           `[TradingViewPerpsV2] chart order ${
             request.type
           } failed at ${step}: ${stringUtils.stableStringify({
             name,
             className,
-            message: message ?? String(error),
             code,
           })}`,
         );

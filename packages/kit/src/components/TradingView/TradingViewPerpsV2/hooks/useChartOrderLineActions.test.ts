@@ -373,33 +373,36 @@ describe('requests that fail before the dialog', () => {
     {
       name: 'the symbol lookup',
       // An HTTP error carries the request and the response it came from.
-      fail: () =>
+      message: '503 Service Unavailable',
+      fail: (message: string) =>
         mockGetSymbolMeta.mockRejectedValueOnce(
-          Object.assign(new Error('503 Service Unavailable'), {
+          Object.assign(new Error(message), {
             name: 'HttpRequestError',
+            code: 503,
             request: { user: ACCOUNT },
             response: { body: appOrder },
           }),
         ),
       step: 'loadSymbolMeta',
-      error: '{"message":"503 Service Unavailable","name":"HttpRequestError"}',
+      error: '{"code":503,"name":"HttpRequestError"}',
     },
     {
       name: 'the dialog',
-      fail: () =>
+      message: 'no dialog host',
+      fail: (message: string) =>
         mockShowDialog.mockImplementationOnce(() => {
-          throw new TypeError('no dialog host');
+          throw new TypeError(message);
         }),
       step: 'showDialog',
-      error: '{"message":"no dialog host","name":"TypeError"}',
+      error: '{"name":"TypeError"}',
     },
   ])(
-    'puts the line back and logs the step and error when $name fails',
-    async ({ fail, step, error }) => {
+    'puts the line back and logs the step and kind of error when $name fails',
+    async ({ message, fail, step, error }) => {
       const consoleError = jest
         .spyOn(console, 'error')
         .mockImplementation(() => undefined);
-      fail();
+      fail(message);
       const { result } = renderActions();
 
       act(() => result.current.onOrderPriceUpdate(priceUpdate));
@@ -411,6 +414,7 @@ describe('requests that fail before the dialog', () => {
           `[TradingViewPerpsV2] chart order priceUpdate failed at ${step}: ${error}`,
         ],
       ]);
+      expect(mockLogError.mock.calls[0][0]).not.toContain(message);
       expect(consoleError).not.toHaveBeenCalled();
       expect(mockAmendChartOrder).not.toHaveBeenCalled();
       expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
@@ -418,8 +422,10 @@ describe('requests that fail before the dialog', () => {
     },
   );
 
-  it('names a cancel press in the log', async () => {
-    mockGetSymbolMeta.mockRejectedValueOnce(new Error('offline'));
+  it('names a cancel press in the log, without the error message', async () => {
+    mockGetSymbolMeta.mockRejectedValueOnce(
+      new Error('Asset id not found for coin: BTC'),
+    );
     const { result } = renderActions();
 
     act(() => result.current.onOrderCancel(cancelRequest));
@@ -427,7 +433,7 @@ describe('requests that fail before the dialog', () => {
 
     expect(mockLogError.mock.calls).toEqual([
       [
-        '[TradingViewPerpsV2] chart order cancel failed at loadSymbolMeta: {"message":"offline","name":"Error"}',
+        '[TradingViewPerpsV2] chart order cancel failed at loadSymbolMeta: {"name":"Error"}',
       ],
     ]);
     expect(mockCancelChartOrder).not.toHaveBeenCalled();
