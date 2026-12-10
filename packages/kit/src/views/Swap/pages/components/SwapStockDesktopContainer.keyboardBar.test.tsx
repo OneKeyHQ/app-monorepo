@@ -1,7 +1,8 @@
 /** @jest-environment jsdom */
 // The Stocks pay card hands its amount field and the iPhone keyboard bar the
 // same ID, keeps the bar off while the loading skeleton has no field, and
-// lowers the Android bar flag when it goes away.
+// lowers the Android bar flag when it goes away. On the Trade tab's in-app
+// keypad it has no bar and raises the keypad instead.
 
 import type { ComponentProps, ReactNode } from 'react';
 
@@ -11,10 +12,12 @@ import { StockAmountInput } from './SwapStockDesktopContainer';
 
 type IMockInputProps = {
   inputAccessoryViewID?: string;
+  showSoftInputOnFocus?: boolean;
   onFocus?: () => void;
   onBlur?: () => void;
 };
 let mockLastInputProps: IMockInputProps | undefined;
+let mockKeypadStore: { markPayCardTouch: () => void } | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
 const mockSetInAppNotification = jest.fn<
   void,
@@ -173,6 +176,29 @@ jest.mock('./SwapInputActions', () => ({
   __esModule: true,
   default: () => null,
 }));
+jest.mock('./SwapAmountKeypadContext', () => ({
+  useSwapAmountKeypadStore: () => mockKeypadStore,
+}));
+jest.mock('./SwapAmountKeypad', () => {
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  return {
+    SwapAmountKeypad: ({ visible }: { visible: boolean }) =>
+      createElement('div', {
+        'data-testid': 'keypad',
+        'data-visible': String(visible),
+      }),
+  };
+});
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => {
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  return {
+    AmountRejectShake: ({ children }: { children?: ReactNode }) =>
+      createElement('div', null, children),
+  };
+});
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocused: () => true,
+}));
 
 type IAmountInputState = ComponentProps<
   typeof StockAmountInput
@@ -210,6 +236,7 @@ const lastBarFlag = () =>
 
 beforeEach(() => {
   mockLastInputProps = undefined;
+  mockKeypadStore = undefined;
   mockSetInAppNotification.mockClear();
 });
 
@@ -265,4 +292,28 @@ it('a pay amount that unmounts while focused lowers the Android percentage bar',
   view.unmount();
 
   expect(lastBarFlag()).toBe(false);
+});
+
+it("on the Trade tab's keypad the pay amount has no keyboard bar and focus raises the keypad", () => {
+  jest.useFakeTimers();
+  mockKeypadStore = { markPayCardTouch: jest.fn() };
+  const { view } = renderPayCard();
+
+  expect(view.queryByTestId('keyboard-stages')).toBeNull();
+  expect(
+    view.getByTestId('amount').getAttribute('data-accessory-id'),
+  ).toBeNull();
+  expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
+  expect(view.getByTestId('keypad').getAttribute('data-visible')).toBe('false');
+
+  act(() => mockLastInputProps?.onFocus?.());
+  expect(view.getByTestId('keypad').getAttribute('data-visible')).toBe('true');
+  expect(mockSetInAppNotification).not.toHaveBeenCalled();
+
+  act(() => mockLastInputProps?.onBlur?.());
+  expect(view.getByTestId('keypad').getAttribute('data-visible')).toBe('false');
+  act(() => {
+    jest.runOnlyPendingTimers();
+  });
+  jest.useRealTimers();
 });
