@@ -1093,12 +1093,15 @@ export function ManagePositionContent({
 
   if (ownerError) {
     return renderScopedPage(
-      <EarnAccountMarketsError
-        testID="earn-manage-owner-retry"
-        onRetry={async () => {
-          await retryOwner();
-        }}
-      />,
+      // In line with the form it stands in for, not on the window's edge
+      <YStack px="$5">
+        <EarnAccountMarketsError
+          testID="earn-manage-owner-retry"
+          onRetry={async () => {
+            await retryOwner();
+          }}
+        />
+      </YStack>,
     );
   }
 
