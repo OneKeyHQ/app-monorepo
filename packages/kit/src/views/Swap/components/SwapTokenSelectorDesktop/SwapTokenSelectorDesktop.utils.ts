@@ -136,7 +136,7 @@ export function resolveSwapTokenSelectorAssetNetworks({
   }));
 }
 
-function compareNetworkName(a: ISwapNetwork, b: ISwapNetwork) {
+export function compareNetworkName(a: ISwapNetwork, b: ISwapNetwork) {
   const aName = a.name.toLowerCase();
   const bName = b.name.toLowerCase();
   if (aName < bName) {

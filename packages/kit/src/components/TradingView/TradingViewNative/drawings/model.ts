@@ -305,6 +305,101 @@ export function isFibonacciTool(tool: IDrawingTool | 'cursor') {
   return tool.startsWith('fib');
 }
 
+// Circles, arcs and wedges draw a level as a radius, so one at or below zero
+// has nothing to draw.
+export function isDrawingLevelDrawn(tool: IDrawingTool, value: number) {
+  'worklet';
+  return value > 0 || !['fibCircles', 'fibArcs', 'fibWedge'].includes(tool);
+}
+
+/**
+ * Which of the line color, width and dash the tool paints with. The toolbars
+ * offer a control for those only.
+ */
+export function getDrawingLineStyleUse(
+  tool: IDrawingTool | 'cursor',
+  stamp?: IDrawingStyle['stamp'],
+) {
+  // What an icon paints depends on its stamp: a smile has its own colors, a
+  // star and a heart are filled shapes without an outline.
+  let shape = stamp;
+  if (tool === 'icon') shape ??= 'star';
+  else if (tool === 'emoji' || tool === 'sticker') shape ??= 'smile';
+  else shape = undefined;
+  // Candles copied from the chart keep the chart's colors and widths; a
+  // measurement and a volume profile have colors of their own.
+  const candles = tool === 'barsPattern' || tool === 'ghostFeed';
+  // Text and labels have no outline; filled glyphs and bubbles have none
+  // that follows the line width or dash.
+  const outlined =
+    shape !== 'star' &&
+    shape !== 'heart' &&
+    ![
+      'text',
+      'priceLabel',
+      'arrowUp',
+      'arrowDown',
+      'arrowLeft',
+      'arrowRight',
+      'note',
+      'priceNote',
+      'pin',
+      'comment',
+    ].includes(tool);
+  return {
+    color:
+      !candles &&
+      tool !== 'measure' &&
+      tool !== 'volumeProfile' &&
+      shape !== 'smile',
+    width: outlined && !candles,
+    dash:
+      outlined && !['callout', 'arrowMarker', 'anchoredText'].includes(tool),
+  };
+}
+
+/**
+ * The line color, width and dash controls for the selected drawings. A style
+ * change reaches each of them that is not locked, so a control is offered
+ * when one of those paints with its field, and shows the value of the one
+ * selected last among them: the value of a drawing that ignores the field
+ * would be wrong, and picking it again would change nothing. While nothing
+ * is selected they follow the armed `tool` and its `style`.
+ */
+export function getSelectionLineStyle(
+  drawings: readonly IDrawing[],
+  /** In the order they were selected. */
+  selectedIds: readonly string[],
+  tool: IDrawingTool | 'cursor',
+  style: IDrawingStyle,
+) {
+  const selected = selectedIds.flatMap((id) =>
+    drawings.filter((drawing) => drawing.id === id),
+  );
+  const unlocked = selected.filter((drawing) => !drawing.locked);
+  const sources = unlocked.length ? unlocked : selected;
+  const value = { color: style.color, width: style.width, dash: style.dash };
+  if (!sources.length)
+    return { use: getDrawingLineStyleUse(tool, style.stamp), value };
+  const use = { color: false, width: false, dash: false };
+  for (const drawing of sources.toReversed()) {
+    const own = getDrawingLineStyleUse(drawing.tool, drawing.stamp);
+    if (own.color && !use.color) {
+      use.color = true;
+      value.color = drawing.color;
+    }
+    if (own.width && !use.width) {
+      use.width = true;
+      value.width = drawing.width;
+    }
+    if (own.dash && !use.dash) {
+      use.dash = true;
+      value.dash = drawing.dash;
+    }
+  }
+  return { use, value };
+}
+
 export function isRangeTool(tool: IDrawingTool | 'cursor') {
   'worklet';
   return (
