@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { isKnownNonTargetHardwareVendor } from '@onekeyfe/hwk-adapter-core';
 import { useIsFocused } from '@react-navigation/core';
 import natsort from 'natsort';
 import { useIntl } from 'react-intl';
@@ -374,10 +375,20 @@ export default function TrezorConnectionFlow() {
     ) {
       setIsChecking(true);
       try {
-        await promptWebUsbDeviceAccess(EHardwareVendor.trezor);
+        const selectedDevice = await promptWebUsbDeviceAccess(
+          EHardwareVendor.trezor,
+        );
+        if (
+          selectedDevice &&
+          isKnownNonTargetHardwareVendor(selectedDevice, 'trezor')
+        ) {
+          Toast.error({
+            title: intl.formatMessage({ id: ETranslations.hardware_not_same }),
+          });
+          return;
+        }
       } catch {
         if (!platformEnv.isDesktop) {
-          setIsChecking(false);
           return;
         }
       } finally {
@@ -385,7 +396,7 @@ export default function TrezorConnectionFlow() {
       }
     }
     void listingDevice();
-  }, [promptWebUsbDeviceAccess, listingDevice]);
+  }, [intl, promptWebUsbDeviceAccess, listingDevice]);
 
   // --- Focus / unfocus ---
   useEffect(() => {
