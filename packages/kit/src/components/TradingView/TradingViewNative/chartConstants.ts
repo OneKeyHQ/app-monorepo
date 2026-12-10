@@ -1,5 +1,6 @@
 export const TRADING_VIEW_NATIVE_INLINE_MOBILE_PLOT_PROPS = {
   compactPriceLabels: true,
+  holdToInspect: true,
   extendTimeAxisBorderToCanvasEdge: true,
   timeAxisBorderWidth: 0.5,
 } as const;

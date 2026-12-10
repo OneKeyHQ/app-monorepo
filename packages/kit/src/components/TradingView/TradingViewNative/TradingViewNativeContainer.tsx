@@ -329,6 +329,7 @@ const TradingViewNativeContent = memo(
     compareMainSymbolLabel,
     enableDrawings = false,
     prioritizePageScroll = false,
+    holdToInspect,
     nativeChartSettingsInToolbar = false,
     mobileToolbarExtra,
     mobileControlsAppearance,
@@ -1603,6 +1604,7 @@ const TradingViewNativeContent = memo(
           // A compact chart has no room for the candle's price row; it keeps
           // the full chart's indicator rows.
           marketDetailLayout={isMarketDetail}
+          holdToInspect={holdToInspect}
           compactPriceLabels={compactPriceLabels}
           showLegend={showMainIndicators}
           showPriceLegend={!isCompactDisplayMode}

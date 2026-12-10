@@ -1316,6 +1316,7 @@ it.each(['app', 'narrow web'])(
       const props = mockNativeChart.mock.lastCall?.[0];
       expect(props).toMatchObject({
         compactPriceLabels: true,
+        holdToInspect: true,
         defaultBackgroundColor: undefined,
         maxSelectableSubIndicatorCount: 4,
         mobileControlsAppearance: { denseIndicators: true },

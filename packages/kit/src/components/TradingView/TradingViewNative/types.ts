@@ -208,6 +208,7 @@ export interface ITradingViewNativeProps {
   enableDrawings?: boolean;
   /** Let the enclosing page claim vertical drags on an embedded native chart. */
   prioritizePageScroll?: boolean;
+  holdToInspect?: boolean;
   forcedChartType?: ITradingViewNativeChartType;
   chartComponents?: readonly ITradingViewNativeChartComponentNode[];
   onReferenceLineAction?: (

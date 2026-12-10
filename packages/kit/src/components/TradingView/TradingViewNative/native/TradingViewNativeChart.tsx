@@ -226,6 +226,7 @@ export const TradingViewNativeChart = memo(
     priceAxisFontSize = TRADING_VIEW_NATIVE_AXIS_FONT_SIZE,
     priceAxisTickCount,
     marketDetailLayout = false,
+    holdToInspect = marketDetailLayout,
     compactPriceLabels,
     showLegend = true,
     showPriceLegend = true,
@@ -1404,7 +1405,7 @@ export const TradingViewNativeChart = memo(
     );
 
     const chartGestures = useTradingViewNativeChartGestures({
-      holdToInspect: marketDetailLayout,
+      holdToInspect,
       prioritizePageScroll,
       chartRuntime,
       decayOffset,

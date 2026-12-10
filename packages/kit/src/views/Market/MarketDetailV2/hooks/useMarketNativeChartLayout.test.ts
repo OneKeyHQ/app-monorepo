@@ -81,6 +81,7 @@ it('applies the inline plot appearance only on mobile and preserves the pane cou
     subIndicatorCount: 1,
     plotProps: {
       compactPriceLabels: true,
+      holdToInspect: true,
       extendTimeAxisBorderToCanvasEdge: true,
       timeAxisBorderWidth: 0.5,
       mobileControlsAppearance: { denseIndicators: true },
