@@ -427,6 +427,77 @@ describe('useSwapSelectedTokenInfo requested refresh', () => {
     expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
     expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
   });
+
+  it('cancels a pending debounced detail load on focus loss and consumes a preserved refresh on focus return', () => {
+    mockRefreshRequested = { from: true, to: false };
+    const { rerender } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token }),
+    );
+
+    // SwapModal opens over HomeTradePanel before the 300ms debounce fires.
+    mockFocused = false;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+    expect(mockRefreshRequested.from).toBe(true);
+
+    // Closing SwapModal restores focus and consumes the preserved refresh.
+    mockFocused = true;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
+    expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
+    expect(mockRefreshRequested.from).toBe(false);
+  });
+
+  it('preserves a settled-tx forced balance refresh across focus loss before the 300ms debounce fires', () => {
+    const { rerender, unmount } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token }),
+    );
+    const onTabFocus = jest
+      .mocked(useListenTabFocusState)
+      .mock.calls.at(-1)?.[1];
+    act(() => {
+      onTabFocus?.(true, false, undefined);
+      jest.advanceTimersByTime(300);
+    });
+    mockLoadSelectedToken.mockClear();
+
+    // Settlement/refund history update arrives while focused, then the route
+    // loses focus 100ms later before the 300ms debounce dispatches.
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.SwapTxHistoryStatusUpdate, {
+        status: ESwapTxHistoryStatus.SUCCESS,
+        fromToken: token,
+      });
+      jest.advanceTimersByTime(100);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+    expect(mockRefreshRequested.from).toBe(true);
+
+    mockFocused = false;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(500);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+    expect(mockRefreshRequested.from).toBe(true);
+
+    // Returning focus consumes the preserved refresh with fetchBalance = true.
+    mockFocused = true;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
+    expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
+    expect(mockRefreshRequested.from).toBe(false);
+    unmount();
+  });
 });
 
 function deferred() {

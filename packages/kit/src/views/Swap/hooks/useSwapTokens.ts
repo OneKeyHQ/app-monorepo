@@ -1033,6 +1033,9 @@ export function useSwapSelectedTokenInfo({
   const loadSwapSelectTokenDetailDeb = useMemo(
     () =>
       debounce((fetchBalance: boolean) => {
+        if (!fetchBalance && !isFocusRef.current) {
+          return;
+        }
         const addressInfo = swapAddressInfoRef.current;
         let shouldFetchBalance = fetchBalance;
         // Only the forced balance refresh waits: browsing selector networks
@@ -1142,10 +1145,16 @@ export function useSwapSelectedTokenInfo({
             },
           }))
       ) {
-        loadSwapSelectTokenDetailDeb(true);
+        refreshRequestedRef.current = true;
+        setBalanceRefreshRequested((previous) =>
+          previous[type] ? previous : { ...previous, [type]: true },
+        );
+        if (isFocusRef.current) {
+          loadSwapSelectTokenDetailDeb(false);
+        }
       }
     },
-    [type, loadSwapSelectTokenDetailDeb],
+    [loadSwapSelectTokenDetailDeb, setBalanceRefreshRequested, type],
   );
   // One listener per hook, always calling the latest reload, and removed on
   // unmount; a reload whose identity changed would otherwise stay subscribed.
@@ -1181,9 +1190,11 @@ export function useSwapSelectedTokenInfo({
   }, [isFocused, isModalPage, onSwapTxHistoryStatusUpdate]);
 
   useEffect(() => {
-    if (isFocused) {
-      loadSwapSelectTokenDetailDeb(false);
+    if (!isFocused) {
+      loadSwapSelectTokenDetailDeb.cancel();
+      return;
     }
+    loadSwapSelectTokenDetailDeb(false);
   }, [
     isFocused,
     type,

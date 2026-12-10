@@ -611,23 +611,38 @@ export function useSwapAddressInfo(
           type,
         })
       : undefined;
-  const preferredAccountId = sourceAccountOverride
-    ? undefined
-    : activeAccount.account?.id;
+  const walletId = activeAccount.wallet?.id;
+  const indexedAccountId = activeAccount.indexedAccount?.id;
+  // Cross-network HD/HW lookups resolve by (walletId, indexedAccountId,
+  // tokenNetworkId) and the target network's own global deriveType, so another
+  // Swap surface changing activeAccount's network must not invalidate this key.
+  const usesIndexedAccountLookup =
+    !sourceAccountOverride && Boolean(indexedAccountId);
+  const preferredAccountId =
+    sourceAccountOverride || usesIndexedAccountLookup
+      ? undefined
+      : activeAccount.account?.id;
   const preferredDbAccount = sourceAccountOverride
     ? undefined
     : activeAccount.dbAccount;
-  const accountIdForScope =
-    sourceAccountOverride?.accountId ?? activeAccount.account?.id;
-  const deriveTypeForScope =
-    sourceAccountOverride?.deriveType ?? activeAccount.deriveType;
+  const lookupDbAccount = usesIndexedAccountLookup
+    ? undefined
+    : preferredDbAccount;
+  const preferredDbAccountRef = useRef(preferredDbAccount);
+  preferredDbAccountRef.current = preferredDbAccount;
+  const accountIdForScope = usesIndexedAccountLookup
+    ? undefined
+    : (sourceAccountOverride?.accountId ?? activeAccount.account?.id);
+  const deriveTypeForScope = usesIndexedAccountLookup
+    ? undefined
+    : (sourceAccountOverride?.deriveType ?? activeAccount.deriveType);
 
   const shouldResolveTargetNetworkAccount = useMemo(() => {
     if (!tokenNetworkId || !activeAccount.ready) {
       return false;
     }
 
-    if (!activeAccount.indexedAccount?.id && !activeAccount.account?.id) {
+    if (!indexedAccountId && !activeAccount.account?.id) {
       return false;
     }
 
@@ -638,9 +653,9 @@ export function useSwapAddressInfo(
     return activeAccount.network?.id !== tokenNetworkId;
   }, [
     activeAccount.account?.id,
-    activeAccount.indexedAccount?.id,
     activeAccount.network?.id,
     activeAccount.ready,
+    indexedAccountId,
     isAllNetwork,
     sourceAccountOverride,
     tokenNetworkId,
@@ -650,21 +665,48 @@ export function useSwapAddressInfo(
     () =>
       [
         tokenNetworkId,
-        activeAccount.wallet?.id ?? '',
-        activeAccount.indexedAccount?.id ?? '',
+        walletId ?? '',
+        indexedAccountId ?? '',
         accountIdForScope ?? '',
         deriveTypeForScope ?? '',
         ...(sourceAccountOverride ? ['imported'] : []),
       ].join('|'),
     [
       accountIdForScope,
-      activeAccount.indexedAccount?.id,
-      activeAccount.wallet?.id,
       deriveTypeForScope,
+      indexedAccountId,
       sourceAccountOverride,
       tokenNetworkId,
+      walletId,
     ],
   );
+  const lastDirectTargetAccountRef = useRef<{
+    key: string;
+    result: Omit<IResolvedSwapNetworkAccount, 'deriveType'> & {
+      deriveType?: IAccountDeriveTypes;
+    };
+  }>(undefined);
+  if (
+    !sourceAccountOverride &&
+    activeAccount.ready &&
+    !isAllNetwork &&
+    tokenNetworkId &&
+    activeAccount.network?.id === tokenNetworkId &&
+    activeAccount.account
+  ) {
+    lastDirectTargetAccountRef.current = {
+      key: validationScopeKey,
+      result: {
+        account: activeAccount.account,
+        deriveType: activeAccount.deriveType,
+      },
+    };
+  } else if (
+    lastDirectTargetAccountRef.current &&
+    lastDirectTargetAccountRef.current.key !== validationScopeKey
+  ) {
+    lastDirectTargetAccountRef.current = undefined;
+  }
   const targetNetworkAccountResolveKey =
     shouldResolveTargetNetworkAccount && tokenNetworkId
       ? validationScopeKey
@@ -688,8 +730,6 @@ export function useSwapAddressInfo(
     xmrAccountRefresh?.key === xmrAccountResolveKey
       ? xmrAccountRefresh?.revision
       : undefined;
-  const walletId = activeAccount.wallet?.id;
-  const indexedAccountId = activeAccount.indexedAccount?.id;
   useEffect(() => {
     if (!xmrAccountResolveKey || !walletId || !indexedAccountId) return;
     const onAccountsAdded = (
@@ -716,6 +756,22 @@ export function useSwapAddressInfo(
     };
   }, [indexedAccountId, walletId, xmrAccountResolveKey]);
 
+  const directTargetAccountFallback =
+    targetNetworkAccountResolveKey &&
+    retryRevision === undefined &&
+    xmrAccountRefreshRevision === undefined &&
+    lastDirectTargetAccountRef.current?.key === targetNetworkAccountResolveKey
+      ? {
+          key: targetNetworkAccountResolveKey,
+          status: 'resolved' as const,
+          result: lastDirectTargetAccountRef.current.result,
+        }
+      : undefined;
+  const effectiveTargetNetworkAccountResolution =
+    targetNetworkAccountResolution?.key === targetNetworkAccountResolveKey
+      ? targetNetworkAccountResolution
+      : directTargetAccountFallback;
+
   const isAddressInfoReady = useMemo(() => {
     if (!activeAccount.ready) {
       return false;
@@ -724,12 +780,13 @@ export function useSwapAddressInfo(
       return true;
     }
     return (
-      targetNetworkAccountResolution?.key === targetNetworkAccountResolveKey &&
-      targetNetworkAccountResolution.status === 'resolved'
+      effectiveTargetNetworkAccountResolution?.key ===
+        targetNetworkAccountResolveKey &&
+      effectiveTargetNetworkAccountResolution.status === 'resolved'
     );
   }, [
     activeAccount.ready,
-    targetNetworkAccountResolution,
+    effectiveTargetNetworkAccountResolution,
     targetNetworkAccountResolveKey,
   ]);
   // Address-only validation can continue after a terminal account lookup failure.
@@ -737,10 +794,11 @@ export function useSwapAddressInfo(
   const isRecipientValidationReady =
     activeAccount.ready &&
     (!targetNetworkAccountResolveKey ||
-      targetNetworkAccountResolution?.key === targetNetworkAccountResolveKey);
+      effectiveTargetNetworkAccountResolution?.key ===
+        targetNetworkAccountResolveKey);
   const resolvedTargetAccount =
     targetNetworkAccountResolveKey && isAddressInfoReady
-      ? targetNetworkAccountResolution?.result
+      ? effectiveTargetNetworkAccountResolution?.result
       : undefined;
   const accountForTargetNetwork = resolvedTargetAccount?.account;
   const deriveTypeForTargetNetwork = resolvedTargetAccount?.deriveType;
@@ -772,8 +830,9 @@ export function useSwapAddressInfo(
                   ? resolveImportedSwapSourceAccount(sourceAccountOverride)
                   : resolveSwapNetworkAccount({
                       accountId: preferredAccountId,
-                      indexedAccountId: activeAccount.indexedAccount?.id,
-                      dbAccount: preferredDbAccount,
+                      indexedAccountId,
+                      dbAccount:
+                        lookupDbAccount ?? preferredDbAccountRef.current,
                       networkId: tokenNetworkId,
                     }),
             },
@@ -799,9 +858,9 @@ export function useSwapAddressInfo(
       cancelled = true;
     };
   }, [
-    activeAccount.indexedAccount?.id,
+    indexedAccountId,
+    lookupDbAccount,
     preferredAccountId,
-    preferredDbAccount,
     retryRevision,
     shouldResolveTargetNetworkAccount,
     sourceAccountOverride,

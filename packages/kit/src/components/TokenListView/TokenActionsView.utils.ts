@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import { isSwapEntryDisabledToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { sortTokensByOrder } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   ISwapInitParams,
@@ -10,6 +11,14 @@ import type {
 import type { IAccountToken } from '@onekeyhq/shared/types/token';
 
 import type { IHomeAggregateSwapMember } from './TokenListViewContext';
+
+function parsePositiveNumber(value?: string): BigNumber | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const parsed = new BigNumber(value);
+  return parsed.isFinite() && parsed.gt(0) ? parsed : undefined;
+}
 
 export function getHomeAggregateSwapOptions({
   members,
@@ -21,13 +30,13 @@ export function getHomeAggregateSwapOptions({
   const networksById = new Map(
     networks.map((network) => [network.networkId, network]),
   );
-  const balances = new Map(
-    members.map(({ token, balanceParsed }) => [token, balanceParsed]),
-  );
-  const tokens = sortTokensByOrder({
+  const orderedTokens = sortTokensByOrder({
     tokens: members.map(({ token }) => token),
   });
-  const options = tokens.flatMap((token) => {
+  const tokenOrderRank = new Map(
+    orderedTokens.map((token, index) => [token, index]),
+  );
+  const candidates = members.flatMap(({ token, balanceParsed, fiatValue }) => {
     const network = networksById.get(token.networkId ?? '');
     if (
       !token.accountId ||
@@ -40,16 +49,70 @@ export function getHomeAggregateSwapOptions({
       })
     )
       return [];
-    const balance = new BigNumber(balances.get(token) ?? '');
+    const balance = new BigNumber(balanceParsed ?? '');
     const balanceKnown = balance.isFinite() && !balance.isNegative();
+    const funded = balanceKnown && balance.gt(0);
+    const displayBalance = funded
+      ? parsePositiveNumber(
+          tokenRebaseUtils.applyBalanceMultiplier({
+            amount: balanceParsed,
+            balanceMultiplier: token.balanceMultiplier,
+          }),
+        )
+      : undefined;
+    const positiveFiat = funded ? parsePositiveNumber(fiatValue) : undefined;
     return [
-      { token, network, balanceKnown, funded: balanceKnown && balance.gt(0) },
+      {
+        token,
+        network,
+        balanceKnown,
+        funded,
+        displayBalance,
+        positiveFiat,
+      },
     ];
   });
-  return [
-    ...options.filter(({ network }) => network.supportSingleSwap),
-    ...options.filter(({ network }) => !network.supportSingleSwap),
-  ];
+
+  // Keep same-chain Swap networks ahead of cross-chain-only ones, and rank
+  // funded networks within each tier by value descending (matching Wallet's
+  // `sortTokensCommon` sub-token order) before falling back to config `order`.
+  return candidates
+    .toSorted((a, b) => {
+      if (
+        Boolean(a.network.supportSingleSwap) !==
+        Boolean(b.network.supportSingleSwap)
+      ) {
+        return a.network.supportSingleSwap ? -1 : 1;
+      }
+      if (a.funded !== b.funded) {
+        return a.funded ? -1 : 1;
+      }
+      if (a.funded && b.funded) {
+        if (a.positiveFiat && b.positiveFiat) {
+          const fiatDiff = b.positiveFiat.comparedTo(a.positiveFiat);
+          if (fiatDiff !== 0) {
+            return fiatDiff;
+          }
+        } else if (Boolean(a.positiveFiat) !== Boolean(b.positiveFiat)) {
+          return a.positiveFiat ? -1 : 1;
+        }
+        if (a.displayBalance && b.displayBalance) {
+          const balanceDiff = b.displayBalance.comparedTo(a.displayBalance);
+          if (balanceDiff !== 0) {
+            return balanceDiff;
+          }
+        }
+      }
+      return (
+        (tokenOrderRank.get(a.token) ?? 0) - (tokenOrderRank.get(b.token) ?? 0)
+      );
+    })
+    .map(({ token, network, balanceKnown, funded }) => ({
+      token,
+      network,
+      balanceKnown,
+      funded,
+    }));
 }
 
 type IHomeSwapSource = {
