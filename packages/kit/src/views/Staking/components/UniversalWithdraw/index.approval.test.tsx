@@ -10,14 +10,27 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { UniversalWithdraw } from '.';
 
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from '@testing-library/react';
 
+import { keepFirstFrame } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
-import { EEarnLabels } from '@onekeyhq/shared/types/staking';
+import {
+  ECheckAmountActionType,
+  EEarnLabels,
+  EStakingActionType,
+} from '@onekeyhq/shared/types/staking';
 
 import { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
+
+import { buildWithdrawWaysOutKey } from './warmWithdrawWaysOut';
 
 jest.mock(
   '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable',
@@ -66,13 +79,48 @@ const mockRouteFocus = { current: true };
 const mockShowTransactionSection = { current: false };
 const mockVerify = jest.fn<Promise<boolean>, []>();
 const mockFooterAction = jest.fn<void, [() => void]>();
+const mockOpenWebSite = jest.fn<void, [unknown]>();
+const mockGetWithdrawWays = jest.fn<Promise<unknown>, unknown[]>();
+const mockFeeSponsored = { current: false };
+// The phone design's withdraw sheet, once its phase is on
+const mockPhoneWithdraw = { current: false };
+type IMockFeeShortfall = {
+  isFeeShort: boolean;
+  feeShortfall?: { isShort: boolean };
+  need?: { amount: string };
+  refresh: () => void;
+};
+const mockFeeShortfall: { current: IMockFeeShortfall } = {
+  current: { isFeeShort: false, refresh: () => undefined },
+};
+const mockFeeShortfallParams = jest.fn<void, [unknown]>();
+const mockFeeWaysRun = jest.fn<Promise<void>, []>();
+type IMockFeeWays = {
+  visible: boolean;
+  active: boolean;
+  phase: 'idle' | 'funding' | 'watching' | 'added';
+  purpose: 'fee' | 'balance';
+  button?: { label: string; loading: boolean; disabled: boolean };
+  run: () => Promise<void>;
+};
+const mockFeeWays: { current: IMockFeeWays } = {
+  current: {
+    visible: false,
+    active: false,
+    phase: 'idle',
+    purpose: 'fee',
+    run: () => mockFeeWaysRun(),
+  },
+};
 
 jest.mock('../EarnFormFooter', () => ({
+  useIsEarnActionInline: () => true,
   EarnFormFooter: ({
     confirmText,
     confirmButtonProps,
     progress,
     keyboardStage,
+    extraContent,
   }: {
     confirmText: string;
     confirmButtonProps: {
@@ -82,10 +130,12 @@ jest.mock('../EarnFormFooter', () => ({
     };
     progress?: ReactNode;
     keyboardStage?: ReactNode;
+    extraContent?: ReactNode;
   }) => {
     mockFooterAction(confirmButtonProps.onPress);
     return (
-      <div>
+      <div data-testid="form-footer">
+        {extraContent}
         {progress}
         <button
           type="button"
@@ -131,6 +181,7 @@ const mockWaitForStatus = jest.fn<
   Promise<EOnChainHistoryTxStatus | undefined>,
   [unknown]
 >();
+const mockHandleWithdraw = jest.fn<Promise<void>, [unknown]>();
 
 jest.mock('../../../Earn/tasks/earnWorkflowTaskController', () => {
   const actual = jest.requireActual<
@@ -205,7 +256,7 @@ jest.mock('@onekeyhq/components', () => {
         </div>
       );
     }
-    return <div>{children}</div>;
+    return <div data-testid={props.testID}>{children}</div>;
   };
   const Page = Object.assign(Container, {
     Footer: Container,
@@ -246,7 +297,11 @@ jest.mock('@onekeyhq/components', () => {
     descriptionComponent,
   }: {
     title?: string;
-    action?: { primary: string; onPrimaryPress: () => void };
+    action?: {
+      primary: string;
+      onPrimaryPress: () => void;
+      isPrimaryDisabled?: boolean;
+    };
     renderTitle?: () => ReactNode;
     descriptionComponent?: ReactNode;
   }) => (
@@ -254,7 +309,13 @@ jest.mock('@onekeyhq/components', () => {
       {title || renderTitle?.()}
       {descriptionComponent}
       {action ? (
-        <button type="button" onClick={action.onPrimaryPress}>
+        // Marked rather than disabled, so a test can press a held action and
+        // see that it starts nothing
+        <button
+          type="button"
+          aria-disabled={action.isPrimaryDisabled}
+          onClick={action.onPrimaryPress}
+        >
           {action.primary}
         </button>
       ) : null}
@@ -270,17 +331,20 @@ jest.mock('@onekeyhq/components', () => {
       onPress,
       disabled,
       loading,
+      hitSlop,
     }: {
       children?: ReactNode;
       onPress?: () => void;
       disabled?: boolean;
       loading?: boolean;
+      hitSlop?: { top?: number; bottom?: number };
     }) => (
       <button
         type="button"
         onClick={onPress}
         disabled={disabled}
         data-loading={Boolean(loading)}
+        data-hit-slop={hitSlop ? JSON.stringify(hitSlop) : undefined}
       >
         {children}
       </button>
@@ -290,6 +354,7 @@ jest.mock('@onekeyhq/components', () => {
     Icon: Container,
     IconButton: Container,
     Image: Container,
+    NumberSizeableText: Container,
     SizableText: Container,
     Skeleton: Container,
     Stack: Container,
@@ -331,8 +396,39 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       checkAmount: (...args: unknown[]) => mockCheckAmount(...args),
       getTransactionConfirmation: (...args: unknown[]) => mockQuote(...args),
       estimateFee: (...args: unknown[]) => mockEstimateFee(...args),
+      getWithdrawWays: (...args: unknown[]) => mockGetWithdrawWays(...args),
     },
   },
+}));
+jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => {
+  const { resolveEarnFeeRowState } = jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnWays.utils')
+  >('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnWays.utils');
+  return {
+    resolveEarnFeeRowState,
+    EarnFeeShortReason: ({ children }: { children?: ReactNode }) => (
+      <span data-testid="fee-short-reason">{children}</span>
+    ),
+    EarnWaysFundingValue: () => <span data-testid="fee-ways-funding" />,
+    EarnWaysRow: () => <div data-testid="earn-ways-row" />,
+    useEarnFeeShortReason: (shortfall?: { isShort: boolean }) =>
+      shortfall?.isShort ? 'Not enough ETH' : undefined,
+    useEarnFeeShortfall: (params: unknown) => {
+      mockFeeShortfallParams(params);
+      return mockFeeShortfall.current;
+    },
+    useEarnWays: () => mockFeeWays.current,
+  };
+});
+jest.mock('../EstimateNetworkFee/useEarnFeeSponsored', () => ({
+  useEarnFeeSponsored: () => mockFeeSponsored.current,
+}));
+jest.mock('./phone/useIsEarnPhoneWithdraw', () => ({
+  useIsEarnPhoneWithdraw: () => mockPhoneWithdraw.current,
+}));
+// The native touch area, which the web build has none of
+jest.mock('./phone/EarnWithdrawPhoneLayout', () => ({
+  EARN_PHONE_SMALL_BUTTON_HIT_SLOP: { top: 7, bottom: 7 },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -369,7 +465,11 @@ jest.mock('@onekeyhq/kit/src/utils/waitForTxFinalStatus', () => ({
   waitForTxFinalStatus: (params: unknown) => mockWaitForStatus(params),
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
-  useBrowserAction: () => ({ current: { handleOpenWebSite: jest.fn() } }),
+  useBrowserAction: () => ({
+    current: {
+      handleOpenWebSite: (params: unknown) => mockOpenWebSite(params),
+    },
+  }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
@@ -417,24 +517,9 @@ jest.mock('../../hooks/useUtilsHooks', () => ({
   }),
 }));
 jest.mock('../../pages/ProtocolDetails/useHandleActions', () => ({
-  useHandleWithdraw: () => jest.fn(),
+  useHandleWithdraw: () => mockHandleWithdraw,
 }));
 jest.mock('../CalculationList', () => ({ CalculationListItem: () => null }));
-jest.mock('../EstimateNetworkFee', () => ({
-  EstimateNetworkFee: ({
-    loading,
-    estimateFeeResp,
-  }: {
-    loading?: boolean;
-    estimateFeeResp?: { feeFiatValue?: string };
-  }) => (
-    <div
-      data-testid="estimate-fee"
-      data-loading={Boolean(loading)}
-      data-value={estimateFeeResp?.feeFiatValue ?? ''}
-    />
-  ),
-}));
 jest.mock('../ManagePageV2ReceiveInput', () => ({
   ManagePageV2ReceiveInput: ({
     loading,
@@ -515,8 +600,18 @@ jest.mock('../UniversalStake/EarnFormSummary', () => ({
       {footnote}
     </div>
   ),
-  EarnFormRow: ({ label, value }: { label: string; value?: ReactNode }) => (
-    <div>
+  EarnFormRow: ({
+    label,
+    value,
+    testID,
+    isLoading,
+  }: {
+    label: string;
+    value?: ReactNode;
+    testID?: string;
+    isLoading?: boolean;
+  }) => (
+    <div data-testid={testID} data-loading={Boolean(isLoading)}>
       {label}
       {value}
     </div>
@@ -531,8 +626,18 @@ jest.mock('../showHighPriceImpactDialog', () => ({
 }));
 jest.mock('../StakeProgress', () => ({
   EStakeProgressStep: { approve: 0, deposit: 1, unstake: 2 },
-  StakeProgress: ({ currentStep }: { currentStep: number }) => (
-    <div data-testid="withdraw-progress" data-step={currentStep} />
+  StakeProgress: ({
+    currentStep,
+    isRunning,
+  }: {
+    currentStep: number;
+    isRunning?: boolean;
+  }) => (
+    <div
+      data-testid="withdraw-progress"
+      data-step={currentStep}
+      data-running={Boolean(isRunning)}
+    />
   ),
 }));
 jest.mock('../StakingAmountInput', () => ({
@@ -778,12 +883,109 @@ function FormWithRealSingleWithdraw({
   );
 }
 
+const lockClaimToken = {
+  uniqueKey: 'lock-claim',
+  address: '0xclaim',
+  decimals: 18,
+  isNative: false,
+  logoURI: '',
+  name: 'Claim token',
+  symbol: 'CLAIM',
+  totalSupply: '0',
+  riskLevel: 0,
+  coingeckoId: '',
+  networkId: 'evm--1',
+};
+const lockClaimTip = {
+  type: 'info',
+  text: { text: 'Claim the previous withdrawal first' },
+  button: {
+    type: 'claim',
+    text: { text: 'Claim' },
+    disabled: false,
+    data: { balance: '1', token: { info: lockClaimToken } },
+  },
+};
+const lockCancelTip = {
+  type: 'warning',
+  text: { text: 'A withdrawal is already queued' },
+  button: {
+    type: EStakingActionType.CancelWithdrawal,
+    text: { text: 'Cancel withdrawal' },
+    disabled: false,
+  },
+};
+// The vault-details lock as the protocol details page passes it
+const lockedFooterAction: IProps['footerActionOverride'] = {
+  text: 'global.withdraw',
+  onPress: jest.fn(),
+  disabled: true,
+};
+
+// Kept outside the render, so a handler that missed a lock change stays stale
+const lockProtocolInfo: IProps['protocolInfo'] = {
+  stakeTag: '',
+  provider: 'etherfi',
+  networkId: 'evm--1',
+  symbol: 'eETH',
+  vault: '0xvault',
+  providerDetail: { name: 'ether.fi', logoURI: '' },
+  withdrawApprove: { tokenAddress: '0xtoken' },
+  earnAccount: {
+    accountId: 'earn-account',
+    networkId: 'evm--1',
+    accountAddress: '0xaccount',
+    account: {
+      id: 'earn-account',
+      name: 'Account',
+      type: undefined,
+      path: '',
+      coinType: '60',
+      impl: 'evm',
+      pub: '',
+      address: '0xaccount',
+      addressDetail: {
+        isValid: true,
+        networkId: 'evm--1',
+        address: '0xaccount',
+        baseAddress: '0xaccount',
+        normalizedAddress: '0xaccount',
+        displayAddress: '0xaccount',
+        allowEmptyAddress: false,
+      },
+    },
+  },
+};
+const lockTokenInfo: IProps['tokenInfo'] = {
+  accountId: 'account-a',
+  networkId: 'evm--1',
+  provider: 'etherfi',
+  vault: '0xvault',
+  balanceParsed: '2',
+  token: lockClaimToken,
+  price: '1',
+};
+
+function renderLockForm(footerActionOverride?: IProps['footerActionOverride']) {
+  return (
+    <UniversalWithdraw
+      {...props}
+      approveTarget={undefined}
+      footerActionOverride={footerActionOverride}
+      protocolInfo={lockProtocolInfo}
+      tokenInfo={lockTokenInfo}
+    />
+  );
+}
+
 describe('UniversalWithdraw share approval continuation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    platformEnv.isDesktop = false;
+    platformEnv.isNative = false;
+    mockPhoneWithdraw.current = false;
     mockClaimLoading.current = false;
     mockAssertEarnApproval.mockReset().mockResolvedValue();
+    mockHandleWithdraw.mockReset().mockResolvedValue();
     mockAllowanceValue.current = '0';
     mockRouteFocus.current = true;
     mockShowTransactionSection.current = false;
@@ -795,6 +997,19 @@ describe('UniversalWithdraw share approval continuation', () => {
     mockEstimateRequest = undefined;
     mockRunEstimateOnDepsChange = false;
     mockEstimateFee.mockResolvedValue({});
+    mockGetWithdrawWays.mockReset().mockResolvedValue(undefined);
+    mockFeeSponsored.current = false;
+    mockFeeShortfall.current = {
+      isFeeShort: false,
+      refresh: () => undefined,
+    };
+    mockFeeWays.current = {
+      visible: false,
+      active: false,
+      phase: 'idle',
+      purpose: 'fee',
+      run: () => mockFeeWaysRun(),
+    };
     mockVerify.mockResolvedValue(true);
     mockRiskAccepted.mockResolvedValue(true);
     mockConfirm.mockResolvedValue(true);
@@ -1159,10 +1374,13 @@ describe('UniversalWithdraw share approval continuation', () => {
     expect(preview.getAttribute('data-value')).toBe('fresh');
   });
 
+  // WD-12: the fee row is pinned over the button and stays there: a
+  // placeholder while the latest request runs, a dash after it fails
   it('keeps the fee placeholder for the latest request and supports retry after failure', async () => {
     mockShowTransactionSection.current = true;
     mockEstimateFee.mockResolvedValueOnce({ feeFiatValue: '1' });
     const screen = render(<UniversalWithdraw {...props} />);
+    const feeRow = () => screen.getByTestId('earn-withdraw-network-fee');
     const button = await screen.findByRole('button', {
       name: 'global.approve',
     });
@@ -1173,9 +1391,9 @@ describe('UniversalWithdraw share approval continuation', () => {
       mockEstimateResult = await mockEstimateRequest?.();
     });
     screen.rerender(<UniversalWithdraw {...props} />);
-    expect(screen.getByTestId('estimate-fee').getAttribute('data-value')).toBe(
-      '1',
-    );
+    expect(feeRow().textContent).toBe('global.est_network_fee1');
+    // In the footer, over the button, not in the summary
+    expect(screen.getByTestId('form-footer').contains(feeRow())).toBe(true);
 
     screen.rerender(
       <UniversalWithdraw {...props} transactionOutputTokenAddress="0xother" />,
@@ -1183,12 +1401,8 @@ describe('UniversalWithdraw share approval continuation', () => {
     await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
       timeout: 5000,
     });
-    expect(
-      screen.getByTestId('estimate-fee').getAttribute('data-loading'),
-    ).toBe('true');
-    expect(screen.getByTestId('estimate-fee').getAttribute('data-value')).toBe(
-      '',
-    );
+    expect(feeRow().getAttribute('data-loading')).toBe('true');
+    expect(feeRow().textContent).toBe('global.est_network_fee');
 
     const older = deferred<unknown>();
     const newer = deferred<unknown>();
@@ -1202,14 +1416,13 @@ describe('UniversalWithdraw share approval continuation', () => {
       older.resolve(Promise.reject(new Error('old fee failure')));
       await expect(olderRequest).rejects.toThrow('old fee failure');
     });
-    expect(
-      screen.getByTestId('estimate-fee').getAttribute('data-loading'),
-    ).toBe('true');
+    expect(feeRow().getAttribute('data-loading')).toBe('true');
     await act(async () => {
       newer.resolve(Promise.reject(new Error('fee failure')));
       await expect(newerRequest).rejects.toThrow('fee failure');
     });
-    expect(screen.queryByTestId('estimate-fee')).toBeNull();
+    expect(feeRow().getAttribute('data-loading')).toBe('false');
+    expect(feeRow().textContent).toBe('global.est_network_fee');
 
     const retry = deferred<unknown>();
     mockEstimateFee.mockReturnValueOnce(retry.promise);
@@ -1218,9 +1431,7 @@ describe('UniversalWithdraw share approval continuation', () => {
       retryRequest = mockEstimateRequest?.();
     });
     await waitFor(() =>
-      expect(
-        screen.getByTestId('estimate-fee').getAttribute('data-loading'),
-      ).toBe('true'),
+      expect(feeRow().getAttribute('data-loading')).toBe('true'),
     );
     await act(async () => {
       retry.resolve({ feeFiatValue: '2' });
@@ -1229,12 +1440,8 @@ describe('UniversalWithdraw share approval continuation', () => {
     screen.rerender(
       <UniversalWithdraw {...props} transactionOutputTokenAddress="0xother" />,
     );
-    expect(
-      screen.getByTestId('estimate-fee').getAttribute('data-loading'),
-    ).toBe('false');
-    expect(screen.getByTestId('estimate-fee').getAttribute('data-value')).toBe(
-      '2',
-    );
+    expect(feeRow().getAttribute('data-loading')).toBe('false');
+    expect(feeRow().textContent).toBe('global.est_network_fee2');
   });
 
   it('keeps the approval and withdrawal steps visible through confirmation and cancellation', async () => {
@@ -1639,9 +1846,11 @@ describe('UniversalWithdraw share approval continuation', () => {
   });
 
   it('reuses a Stakefish signature only for the same account and validator', async () => {
+    // Ten minutes left on the provider's expiry (STK-10)
     mockSignMessage.mockResolvedValue({
       signature: 'signed',
       message: 'message',
+      expiredAt: String(Math.floor(Date.now() / 1000) + 600),
     });
     mockRiskAccepted.mockResolvedValue(false);
     function StakefishForm({
@@ -1716,6 +1925,68 @@ describe('UniversalWithdraw share approval continuation', () => {
     fireEvent.click(button);
     await waitFor(() => expect(mockSignMessage).toHaveBeenCalledTimes(3));
   });
+
+  // STK-10: a signature whose expiry is unknown or near is never sent again
+  it.each([
+    ['has no expiry', undefined],
+    ['expires within a minute', 'soon'],
+  ])(
+    'signs a Stakefish withdrawal again when the kept signature %s',
+    async (_case, expiry) => {
+      mockSignMessage.mockResolvedValue({
+        signature: 'signed',
+        message: 'message',
+        expiredAt:
+          expiry === 'soon'
+            ? String(Math.floor(Date.now() / 1000) + 30)
+            : undefined,
+      });
+      mockRiskAccepted.mockResolvedValue(false);
+      function StakefishForm() {
+        const withdraw = useUniversalWithdraw({
+          accountId: 'account-a',
+          networkId: 'evm--1',
+        });
+        return (
+          <UniversalWithdraw
+            {...props}
+            accountAddress="0xaccount"
+            providerName="stakefish"
+            tokenSymbol="ETH"
+            identity="validator-a"
+            withdrawalSafetyPolicy={undefined}
+            amountUnit={undefined}
+            approveTarget={undefined}
+            showSingleWithdrawPath={false}
+            onConfirm={(params) =>
+              withdraw({
+                amount: params.amount,
+                withdrawAll: params.withdrawAll,
+                symbol: 'ETH',
+                provider: 'stakefish',
+                identity: 'validator-a',
+                taskAccountAddress: params.taskAccountAddress,
+                isTaskIntentCurrent: params.isTaskIntentCurrent,
+              })
+            }
+          />
+        );
+      }
+      const screen = render(<StakefishForm />);
+      fireEvent.click(screen.getByRole('button', { name: 'max' }));
+      const button = await screen.findByRole('button', {
+        name: 'global.withdraw',
+      });
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(button);
+      await waitFor(() => expect(mockSignMessage).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(button.getAttribute('data-loading')).toBe('false'),
+      );
+      fireEvent.click(button);
+      await waitFor(() => expect(mockSignMessage).toHaveBeenCalledTimes(2));
+    },
+  );
 
   it('uses account A for a queued quote when an account B render suspends', async () => {
     jest.useFakeTimers();
@@ -2331,127 +2602,436 @@ describe('UniversalWithdraw share approval continuation', () => {
     expect(isSendCurrent()).toBe(false);
   });
 
-  it('keeps a disabled path claim independent from selection and preserves its tip', async () => {
-    platformEnv.isDesktop = true;
-    const claimToken = {
-      uniqueKey: 'path-claim',
-      address: '0xclaim',
-      decimals: 18,
-      isNative: false,
-      logoURI: '',
-      name: 'Claim token',
-      symbol: 'CLAIM',
-      totalSupply: '0',
-      riskLevel: 0,
-      coingeckoId: '',
-      networkId: 'evm--1',
-    };
-    const claimButton = {
-      type: 'claim',
-      text: { text: 'Claim' },
-      disabled: false,
-      data: { balance: '1', token: { info: claimToken } },
-    };
+  describe.each([
+    ['web', false],
+    ['native', true],
+  ] as const)('withdraw path rows on %s', (_platform, isNative) => {
+    beforeEach(() => {
+      platformEnv.isNative = isNative;
+    });
+
+    it('keeps a disabled path claim independent from selection and preserves its tip', async () => {
+      const claimToken = {
+        uniqueKey: 'path-claim',
+        address: '0xclaim',
+        decimals: 18,
+        isNative: false,
+        logoURI: '',
+        name: 'Claim token',
+        symbol: 'CLAIM',
+        totalSupply: '0',
+        riskLevel: 0,
+        coingeckoId: '',
+        networkId: 'evm--1',
+      };
+      const claimButton = {
+        type: 'claim',
+        text: { text: 'Claim' },
+        disabled: false,
+        data: { balance: '1', token: { info: claimToken } },
+      };
+      mockQuote.mockResolvedValue({
+        withdrawPath: {
+          data: {
+            confirmBoxes: [
+              {
+                withdrawType: 'instant',
+                title: { text: 'Instant' },
+                description: { text: '1' },
+                subtitle: { text: 'First detail' },
+                subtitleDescription: { text: 'Second detail' },
+              },
+              {
+                withdrawType: 'queued',
+                title: { text: 'Queued' },
+                description: { text: '1' },
+                subtitleDescription: { text: 'Queued fee' },
+                disabled: true,
+                tip: {
+                  text: { text: 'Claim the previous withdrawal first' },
+                  description: { text: 'Additional claim information' },
+                  button: claimButton,
+                },
+              },
+            ],
+          },
+        },
+      });
+      const renderForm = () => (
+        <UniversalWithdraw
+          {...props}
+          approveTarget={undefined}
+          tokenInfo={{
+            accountId: 'account-a',
+            networkId: 'evm--1',
+            provider: 'etherfi',
+            vault: '0xvault',
+            balanceParsed: '2',
+            token: claimToken,
+            price: '1',
+          }}
+        />
+      );
+      const screen = render(renderForm());
+      const queued = await screen.findByRole('radio', { name: /Queued/ });
+      const instant = screen.getByRole('radio', { name: /Instant/ });
+      const claim = screen.getByRole('button', { name: 'Claim' });
+      expect(queued.getAttribute('aria-disabled')).toBe('true');
+      expect(instant.getAttribute('aria-checked')).toBe('true');
+      expect(queued.contains(claim)).toBe(false);
+      expect(queued.parentElement?.contains(claim)).toBe(true);
+      expect(screen.getByText('First detail')).toBeTruthy();
+      expect(screen.getByText('Second detail')).toBeTruthy();
+      const title = screen.getByText('Instant');
+      const timing = screen.getByText('First detail');
+      const fee = screen.getByText('Second detail');
+      expect(timing.parentElement).toBe(title.parentElement);
+      expect(fee.parentElement).toBe(title.parentElement?.parentElement);
+      // The held path writes its claim tip in its own row and Claim takes the
+      // place of its fee; no page-level notice repeats the tip (D252, P263)
+      expect(
+        screen.getAllByText('Claim the previous withdrawal first'),
+      ).toHaveLength(1);
+      expect(
+        queued.contains(
+          screen.getByText('Claim the previous withdrawal first'),
+        ),
+      ).toBe(true);
+      expect(
+        queued.contains(screen.getByText('Additional claim information')),
+      ).toBe(true);
+      expect(screen.queryByText('Queued fee')).toBeNull();
+      fireEvent.click(queued);
+      fireEvent.keyDown(claim, { key: 'Enter' });
+      fireEvent.keyDown(claim, { key: ' ' });
+      expect(instant.getAttribute('aria-checked')).toBe('true');
+      expect(mockConfirm).not.toHaveBeenCalled();
+      fireEvent.click(claim);
+      expect(instant.getAttribute('aria-checked')).toBe('true');
+      expect(mockClaimStart).toHaveBeenCalledTimes(1);
+      expect(mockConfirm).not.toHaveBeenCalled();
+      mockClaimLoading.current = true;
+      screen.rerender(renderForm());
+      expect(
+        screen.getByRole('button', { name: 'Claim' }).hasAttribute('disabled'),
+      ).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Claim' }));
+      expect(mockClaimStart).toHaveBeenCalledTimes(1);
+      mockClaimLoading.current = false;
+      claimButton.disabled = true;
+      screen.rerender(renderForm());
+      expect(
+        screen.getByRole('button', { name: 'Claim' }).hasAttribute('disabled'),
+      ).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Claim' }));
+      expect(mockClaimStart).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes the claim tip in a path row that can still be picked and keeps its fee', async () => {
+      mockQuote.mockResolvedValue({
+        withdrawPath: {
+          data: {
+            confirmBoxes: [
+              {
+                withdrawType: 'instant',
+                title: { text: 'Instant' },
+                description: { text: '1' },
+              },
+              {
+                withdrawType: 'queued',
+                title: { text: 'Queued' },
+                description: { text: '1' },
+                subtitleDescription: { text: 'Queued fee' },
+                tip: {
+                  text: { text: 'Claim first' },
+                  button: lockClaimTip.button,
+                },
+              },
+            ],
+          },
+        },
+      });
+      const screen = render(
+        <UniversalWithdraw
+          {...props}
+          approveTarget={undefined}
+          tokenInfo={lockTokenInfo}
+        />,
+      );
+      const queued = await screen.findByRole(
+        'radio',
+        { name: /Queued/ },
+        { timeout: 5000 },
+      );
+      expect(queued.getAttribute('aria-disabled')).toBe('false');
+      expect(
+        queued.parentElement?.contains(
+          screen.getByRole('button', { name: 'Claim' }),
+        ),
+      ).toBe(true);
+      expect(screen.getAllByText('Claim first')).toHaveLength(1);
+      expect(queued.contains(screen.getByText('Claim first'))).toBe(true);
+      // A path the user can still pick keeps the fee it is chosen by
+      expect(queued.contains(screen.getByText('Queued fee'))).toBe(true);
+    });
+
+    it('cancels a queued withdrawal from its path row', async () => {
+      mockQuote.mockResolvedValue({
+        withdrawPath: {
+          data: {
+            confirmBoxes: [
+              {
+                withdrawType: 'instant',
+                title: { text: 'Instant' },
+                description: { text: '1' },
+              },
+              {
+                withdrawType: 'queued',
+                title: { text: 'Queued' },
+                description: { text: '1' },
+                disabled: true,
+                tip: lockCancelTip,
+              },
+            ],
+          },
+        },
+      });
+      const findCancel = (screen: ReturnType<typeof render>) =>
+        screen.findByRole(
+          'button',
+          { name: 'Cancel withdrawal' },
+          { timeout: 5000 },
+        );
+
+      // Without an earn account there is no withdrawal to cancel from here
+      const withoutAccount = render(
+        <UniversalWithdraw {...props} approveTarget={undefined} />,
+      );
+      const blocked = await findCancel(withoutAccount);
+      expect(blocked.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(blocked);
+      expect(mockHandleWithdraw).not.toHaveBeenCalled();
+      withoutAccount.unmount();
+
+      const screen = render(
+        <UniversalWithdraw
+          {...props}
+          approveTarget={undefined}
+          protocolInfo={lockProtocolInfo}
+        />,
+      );
+      const cancel = await findCancel(screen);
+      const queued = screen.getByRole('radio', { name: /Queued/ });
+      const instant = screen.getByRole('radio', { name: /Instant/ });
+      expect(queued.contains(cancel)).toBe(false);
+      expect(queued.parentElement?.contains(cancel)).toBe(true);
+      expect(cancel.hasAttribute('disabled')).toBe(false);
+      fireEvent.click(cancel);
+      await waitFor(() => expect(mockHandleWithdraw).toHaveBeenCalledTimes(1));
+      expect(mockHandleWithdraw).toHaveBeenCalledWith(
+        expect.objectContaining({
+          withdrawType: EStakingActionType.CancelWithdrawal,
+          protocolInfo: lockProtocolInfo,
+          accountId: 'earn-account',
+          networkId: 'evm--1',
+          symbol: 'eETH',
+          provider: 'etherfi',
+        }),
+      );
+      expect(instant.getAttribute('aria-checked')).toBe('true');
+      expect(mockConfirm).not.toHaveBeenCalled();
+
+      // No cancel while a withdrawal is running
+      const pending = deferred<boolean>();
+      mockConfirm.mockReturnValueOnce(pending.promise);
+      const withdraw = screen.getByRole('button', {
+        name: 'global.withdraw',
+      });
+      await waitFor(
+        () => expect(withdraw.hasAttribute('disabled')).toBe(false),
+        { timeout: 5000 },
+      );
+      fireEvent.click(withdraw);
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole('button', { name: 'Cancel withdrawal' })
+            .hasAttribute('disabled'),
+        ).toBe(true),
+      );
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Cancel withdrawal' }),
+      );
+      expect(mockHandleWithdraw).toHaveBeenCalledTimes(1);
+      await act(async () => pending.resolve(false));
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole('button', { name: 'Cancel withdrawal' })
+            .hasAttribute('disabled'),
+        ).toBe(false),
+      );
+    });
+
+    it('holds Cancel withdrawal and Claim in path rows under a disabled footer override', async () => {
+      mockQuote.mockResolvedValue({
+        withdrawPath: {
+          data: {
+            confirmBoxes: [
+              {
+                withdrawType: 'instant',
+                title: { text: 'Instant' },
+                description: { text: '1' },
+                tip: lockClaimTip,
+              },
+              {
+                withdrawType: 'queued',
+                title: { text: 'Queued' },
+                description: { text: '1' },
+                disabled: true,
+                tip: lockCancelTip,
+              },
+            ],
+          },
+        },
+      });
+      const screen = render(renderLockForm(lockedFooterAction));
+      const cancel = await screen.findByRole(
+        'button',
+        { name: 'Cancel withdrawal' },
+        { timeout: 5000 },
+      );
+      const claim = screen.getByRole('button', { name: 'Claim' });
+      expect(cancel.hasAttribute('disabled')).toBe(true);
+      expect(claim.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(cancel);
+      fireEvent.click(claim);
+      await act(async () => undefined);
+      expect(mockHandleWithdraw).not.toHaveBeenCalled();
+      expect(mockClaimStart).not.toHaveBeenCalled();
+
+      // An override that can be pressed, such as Connect Wallet, holds
+      // nothing
+      screen.rerender(
+        renderLockForm({ text: 'Connect wallet', onPress: jest.fn() }),
+      );
+      const openCancel = screen.getByRole('button', {
+        name: 'Cancel withdrawal',
+      });
+      const openClaim = screen.getByRole('button', { name: 'Claim' });
+      expect(openCancel.hasAttribute('disabled')).toBe(false);
+      expect(openClaim.hasAttribute('disabled')).toBe(false);
+      fireEvent.click(openCancel);
+      await waitFor(() => expect(mockHandleWithdraw).toHaveBeenCalledTimes(1));
+      expect(mockHandleWithdraw).toHaveBeenCalledWith(
+        expect.objectContaining({
+          withdrawType: EStakingActionType.CancelWithdrawal,
+          accountId: 'earn-account',
+        }),
+      );
+      fireEvent.click(openClaim);
+      expect(mockClaimStart).toHaveBeenCalledTimes(1);
+      expect(mockConfirm).not.toHaveBeenCalled();
+    });
+  });
+
+  // WD-16: the tips are lines of the form, their actions small buttons on them
+  it('holds Cancel withdrawal and Claim on their lines under a disabled footer override, but not an explainer', async () => {
     mockQuote.mockResolvedValue({
       withdrawPath: {
         data: {
           confirmBoxes: [
             {
-              withdrawType: 'instant',
-              title: { text: 'Instant' },
+              withdrawType: 'queued',
+              title: { text: 'Queued' },
               description: { text: '1' },
-              subtitle: { text: 'First detail' },
-              subtitleDescription: { text: 'Second detail' },
+              tip: lockCancelTip,
             },
+          ],
+          tip: {
+            type: 'info',
+            text: { text: 'A liquidity request is required' },
+            button: {
+              type: 'popup',
+              text: { text: 'Detail' },
+              data: { description: [{ text: 'Requests settle in turn' }] },
+            },
+          },
+        },
+      },
+    });
+    const screen = render(renderLockForm());
+    const cancel = await screen.findByRole(
+      'button',
+      { name: 'Cancel withdrawal' },
+      { timeout: 5000 },
+    );
+    expect(cancel.hasAttribute('disabled')).toBe(false);
+    expect(screen.getByTestId('earn-withdraw-path-tip').textContent).toContain(
+      'A withdrawal is already queued',
+    );
+    expect(screen.getByTestId('earn-withdraw-form-tip').textContent).toContain(
+      'A liquidity request is required',
+    );
+
+    // A lock that arrives once the tip shows holds its Cancel at once
+    screen.rerender(renderLockForm(lockedFooterAction));
+    const heldCancel = screen.getByRole('button', {
+      name: 'Cancel withdrawal',
+    });
+    expect(heldCancel.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(heldCancel);
+    await act(async () => undefined);
+    expect(mockHandleWithdraw).not.toHaveBeenCalled();
+    // An explainer sends nothing, so the lock leaves it open
+    const detail = screen.getByRole('button', { name: 'Detail' });
+    expect(detail.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(detail);
+    expect(mockDialog).toHaveBeenCalledTimes(1);
+
+    screen.rerender(renderLockForm());
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel withdrawal' }));
+    await waitFor(() => expect(mockHandleWithdraw).toHaveBeenCalledTimes(1));
+    screen.unmount();
+
+    // A claim that has no path row of its own shows on its own line
+    mockQuote.mockResolvedValue({
+      withdrawPath: {
+        data: {
+          confirmBoxes: [
             {
               withdrawType: 'queued',
               title: { text: 'Queued' },
               description: { text: '1' },
-              disabled: true,
-              tip: {
-                text: { text: 'Claim the previous withdrawal first' },
-                description: { text: 'Additional claim information' },
-                button: claimButton,
-              },
+              tip: lockClaimTip,
             },
           ],
         },
       },
     });
-    const renderForm = () => (
-      <UniversalWithdraw
-        {...props}
-        approveTarget={undefined}
-        tokenInfo={{
-          accountId: 'account-a',
-          networkId: 'evm--1',
-          provider: 'etherfi',
-          vault: '0xvault',
-          balanceParsed: '2',
-          token: claimToken,
-          price: '1',
-        }}
-      />
+    const claimScreen = render(renderLockForm(lockedFooterAction));
+    const heldClaim = await claimScreen.findByRole(
+      'button',
+      { name: 'Claim' },
+      { timeout: 5000 },
     );
-    const screen = render(renderForm());
-    const queued = await screen.findByRole('radio', { name: 'Queued' });
-    const instant = screen.getByRole('radio', { name: /Instant/ });
-    const claim = screen.getByRole('button', { name: 'Claim' });
-    expect(queued.getAttribute('aria-disabled')).toBe('true');
-    expect(instant.getAttribute('aria-checked')).toBe('true');
-    expect(queued.contains(claim)).toBe(false);
-    expect(queued.parentElement?.contains(claim)).toBe(true);
-    expect(screen.getByText('First detail')).toBeTruthy();
-    expect(screen.getByText('Second detail')).toBeTruthy();
-    const title = screen.getByText('Instant');
-    const timing = screen.getByText('First detail');
-    const fee = screen.getByText('Second detail');
-    expect(timing.parentElement).toBe(title.parentElement);
-    expect(fee.parentElement).toBe(title.parentElement?.parentElement);
+    expect(heldClaim.hasAttribute('disabled')).toBe(true);
     expect(
-      screen.getByText('Claim the previous withdrawal first'),
-    ).toBeTruthy();
-    expect(screen.getByText('Additional claim information')).toBeTruthy();
-    fireEvent.click(queued);
-    fireEvent.keyDown(claim, { key: 'Enter' });
-    fireEvent.keyDown(claim, { key: ' ' });
-    expect(instant.getAttribute('aria-checked')).toBe('true');
-    expect(mockConfirm).not.toHaveBeenCalled();
-    fireEvent.click(claim);
-    expect(instant.getAttribute('aria-checked')).toBe('true');
+      claimScreen.getByTestId('earn-withdraw-claim-line').textContent,
+    ).toContain('Claim the previous withdrawal first');
+    fireEvent.click(heldClaim);
+    expect(mockClaimStart).not.toHaveBeenCalled();
+
+    claimScreen.rerender(renderLockForm());
+    const openClaim = claimScreen.getByRole('button', { name: 'Claim' });
+    expect(openClaim.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(openClaim);
     expect(mockClaimStart).toHaveBeenCalledTimes(1);
     expect(mockConfirm).not.toHaveBeenCalled();
-    mockClaimLoading.current = true;
-    screen.rerender(renderForm());
-    expect(
-      screen.getByRole('button', { name: 'Claim' }).hasAttribute('disabled'),
-    ).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Claim' }));
-    expect(mockClaimStart).toHaveBeenCalledTimes(1);
-    mockClaimLoading.current = false;
-    claimButton.disabled = true;
-    screen.rerender(renderForm());
-    expect(
-      screen.getByRole('button', { name: 'Claim' }).hasAttribute('disabled'),
-    ).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Claim' }));
-    expect(mockClaimStart).toHaveBeenCalledTimes(1);
-    claimButton.disabled = false;
-    platformEnv.isDesktop = false;
-    screen.rerender(renderForm());
-    const nonDesktopPath = screen.getByRole('radio', { name: 'Queued' });
-    expect(
-      nonDesktopPath.parentElement?.contains(
-        screen.getByRole('button', { name: 'Claim' }),
-      ),
-    ).toBe(false);
-    expect(
-      screen.getByText('Claim the previous withdrawal first'),
-    ).toBeTruthy();
   });
 
   it('keeps a single-path claim available even when a single path card is hidden', async () => {
-    platformEnv.isDesktop = true;
     const claimToken = {
       uniqueKey: 'single-claim',
       address: '0xclaim',
@@ -2513,7 +3093,6 @@ describe('UniversalWithdraw share approval continuation', () => {
   });
 
   it('refreshes the share withdrawal quote after the claim success callback', async () => {
-    platformEnv.isDesktop = true;
     const pending = deferred<unknown>();
     const claimToken = {
       uniqueKey: 'claim-token',
@@ -2617,7 +3196,6 @@ describe('UniversalWithdraw share approval continuation', () => {
   });
 
   it('invalidates the old send guard when the user changes the withdrawal path during handoff', async () => {
-    platformEnv.isDesktop = true;
     const pending = deferred<boolean>();
     mockConfirm.mockReturnValue(pending.promise);
     mockQuote.mockResolvedValue({
@@ -3940,5 +4518,968 @@ describe('UniversalWithdraw share approval continuation', () => {
           .hasAttribute('disabled'),
       ).toBe(false),
     );
+  });
+
+  describe('amount checks without the confirmed-withdrawal policy', () => {
+    const nativeProps: IProps = {
+      ...props,
+      providerName: 'native',
+      withdrawalSafetyPolicy: undefined,
+      amountUnit: undefined,
+      approveTarget: undefined,
+      showSingleWithdrawPath: false,
+    };
+    const findWithdraw = (screen: ReturnType<typeof render>) =>
+      screen.findByRole(
+        'button',
+        { name: 'global.withdraw' },
+        { timeout: 5000 },
+      );
+    const expectBlocked = async (screen: ReturnType<typeof render>) => {
+      const button = await findWithdraw(screen);
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+      await act(async () => undefined);
+      expect(mockConfirm).not.toHaveBeenCalled();
+    };
+
+    it('lets a passed check through', async () => {
+      const screen = render(<UniversalWithdraw {...nativeProps} />);
+      const button = await findWithdraw(screen);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+    });
+
+    // Number() reads each of these as 0, which let the withdrawal through
+    it.each<{ label: string; code: unknown }>([
+      { label: 'null', code: null },
+      { label: 'an empty string', code: '' },
+      { label: 'an empty list', code: [] },
+      { label: 'missing', code: undefined },
+      { label: 'a decimal zero', code: '0.0' },
+    ])('blocks a check whose code is $label', async ({ code }) => {
+      mockCheckAmount.mockResolvedValue({
+        code,
+        message: '',
+        data: { alerts: [] },
+      });
+      const screen = render(<UniversalWithdraw {...nativeProps} />);
+      expect(
+        await screen.findByText(
+          'global.an_error_occurred',
+          {},
+          { timeout: 5000 },
+        ),
+      ).toBeTruthy();
+      await expectBlocked(screen);
+    });
+
+    it('shows a generic error for a failure without a reason and keeps a readable one', async () => {
+      mockCheckAmount.mockResolvedValue({ code: 1, message: '' });
+      const blank = render(<UniversalWithdraw {...nativeProps} />);
+      expect(
+        await blank.findByText(
+          'global.an_error_occurred',
+          {},
+          { timeout: 5000 },
+        ),
+      ).toBeTruthy();
+      await expectBlocked(blank);
+      blank.unmount();
+
+      mockCheckAmount.mockResolvedValue({
+        code: 1,
+        message: 'Minimum withdrawal is 2',
+      });
+      const reason = render(<UniversalWithdraw {...nativeProps} />);
+      expect(
+        await reason.findByText(
+          'Minimum withdrawal is 2',
+          {},
+          { timeout: 5000 },
+        ),
+      ).toBeTruthy();
+      await expectBlocked(reason);
+    });
+
+    it('blocks a passed check whose alerts are not a list', async () => {
+      mockCheckAmount.mockResolvedValue({
+        code: 0,
+        data: { alerts: 'Heads up' },
+      });
+      const screen = render(<UniversalWithdraw {...nativeProps} />);
+      expect(
+        await screen.findByText(
+          'global.an_error_occurred',
+          {},
+          { timeout: 5000 },
+        ),
+      ).toBeTruthy();
+      await expectBlocked(screen);
+    });
+
+    it('blocks a check that could not be made and retries explicitly', async () => {
+      mockCheckAmount.mockRejectedValueOnce(new Error('offline'));
+      const screen = render(<UniversalWithdraw {...nativeProps} />);
+      const retry = await screen.findByRole(
+        'button',
+        { name: 'global.retry' },
+        { timeout: 5000 },
+      );
+      expect(screen.getByText('global.an_error_occurred')).toBeTruthy();
+      await expectBlocked(screen);
+
+      fireEvent.click(retry);
+      const button = await findWithdraw(screen);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      expect(mockCheckAmount).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole('button', { name: 'global.retry' })).toBeNull();
+    });
+
+    describe('Babylon early withdrawal', () => {
+      // Babylon is withdraw-only: WithdrawOptions opens one order with its id
+      // and a preset amount, and this form is the only way to withdraw it
+      const babylonProps: IProps = {
+        ...nativeProps,
+        networkId: 'btc--0',
+        accountAddress: 'bc1qaccount',
+        providerName: 'babylon',
+        protocolVault: undefined,
+        tokenSymbol: 'BTC',
+        identity: 'order-1',
+        initialAmount: '0.01',
+        balance: '0.01',
+        transactionInputTokenAddress: undefined,
+        transactionOutputTokenAddress: undefined,
+        actionGuard: undefined,
+        protocolInfo: {
+          stakeTag: '',
+          provider: 'babylon',
+          networkId: 'btc--0',
+          symbol: 'BTC',
+          vault: '',
+          providerDetail: { name: 'Babylon', logoURI: '' },
+        },
+      };
+
+      it('checks the order on opening and withdraws it once the check passes', async () => {
+        const screen = render(<UniversalWithdraw {...babylonProps} />);
+        const button = await findWithdraw(screen);
+        await waitFor(
+          () => expect(button.hasAttribute('disabled')).toBe(false),
+          { timeout: 5000 },
+        );
+        expect(mockCheckAmount).toHaveBeenCalledWith(
+          expect.objectContaining({
+            accountId: 'account-a',
+            action: ECheckAmountActionType.UNSTAKING,
+            amount: '0.01',
+            identity: 'order-1',
+            networkId: 'btc--0',
+            provider: 'babylon',
+          }),
+        );
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockConfirm.mock.calls[0][0]).toEqual(
+          expect.objectContaining({ amount: '0.01' }),
+        );
+      });
+
+      it('holds the order while its check cannot be made and withdraws after Retry', async () => {
+        mockCheckAmount.mockRejectedValueOnce(new Error('offline'));
+        const screen = render(<UniversalWithdraw {...babylonProps} />);
+        const retry = await screen.findByRole(
+          'button',
+          { name: 'global.retry' },
+          { timeout: 5000 },
+        );
+        await expectBlocked(screen);
+
+        fireEvent.click(retry);
+        const button = await findWithdraw(screen);
+        await waitFor(
+          () => expect(button.hasAttribute('disabled')).toBe(false),
+          { timeout: 5000 },
+        );
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockCheckAmount).toHaveBeenLastCalledWith(
+          expect.objectContaining({ identity: 'order-1', amount: '0.01' }),
+        );
+      });
+    });
+
+    describe('with a withdraw path to quote', () => {
+      // Spark, Bitway and Unitas quote a path first. Without the
+      // confirmed-withdrawal policy the check does not wait for that quote.
+      const sparkProps: IProps = { ...nativeProps, providerName: 'spark' };
+      const queuedQuote = {
+        withdrawPath: {
+          data: {
+            confirmBoxes: [
+              {
+                withdrawType: 'queued',
+                title: { text: 'Queued' },
+                description: { text: '1' },
+              },
+            ],
+          },
+        },
+      };
+
+      it('still shows the reason of a failed check when the path quote fails', async () => {
+        mockQuote.mockRejectedValue(new Error('quote failed'));
+        mockCheckAmount.mockResolvedValue({
+          code: 1,
+          message: 'Minimum withdrawal is 2',
+        });
+        const screen = render(<UniversalWithdraw {...sparkProps} />);
+        expect(
+          await screen.findByText(
+            'Minimum withdrawal is 2',
+            {},
+            { timeout: 5000 },
+          ),
+        ).toBeTruthy();
+        await expectBlocked(screen);
+      });
+
+      it('checks again once the path is ready and follows that check', async () => {
+        const pathQuote = deferred<unknown>();
+        mockQuote.mockImplementation(async (...args: unknown[]) => {
+          const request = args[0] as { withdrawType?: string };
+          // The first quote finds the path; the quote of that path is held
+          return request.withdrawType ? pathQuote.promise : queuedQuote;
+        });
+        const screen = render(<UniversalWithdraw {...sparkProps} />);
+        await waitFor(
+          () =>
+            expect(mockCheckAmount).toHaveBeenCalledWith(
+              expect.objectContaining({ withdrawType: 'queued' }),
+            ),
+          { timeout: 5000 },
+        );
+        // A check that passed before the path was ready does not count
+        expect((await findWithdraw(screen)).hasAttribute('disabled')).toBe(
+          true,
+        );
+        const checksBeforePath = mockCheckAmount.mock.calls.length;
+        mockCheckAmount.mockResolvedValueOnce({
+          code: 1,
+          message: 'Queue is full',
+        });
+
+        await act(async () => pathQuote.resolve(queuedQuote));
+        expect(
+          await screen.findByText('Queue is full', {}, { timeout: 5000 }),
+        ).toBeTruthy();
+        expect(mockCheckAmount).toHaveBeenCalledTimes(checksBeforePath + 1);
+        await expectBlocked(screen);
+      });
+    });
+  });
+
+  describe('Cancel withdrawal on its line', () => {
+    const quoteWithTip = (tip: typeof lockCancelTip) => ({
+      withdrawPath: {
+        data: {
+          confirmBoxes: [
+            {
+              withdrawType: 'queued',
+              title: { text: 'Queued' },
+              description: { text: '1' },
+              tip,
+            },
+          ],
+        },
+      },
+    });
+    const findCancel = (screen: ReturnType<typeof render>) =>
+      screen.findByRole(
+        'button',
+        { name: 'Cancel withdrawal' },
+        { timeout: 5000 },
+      );
+    const expectCancelHeld = async (screen: ReturnType<typeof render>) => {
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole('button', { name: 'Cancel withdrawal' })
+            .hasAttribute('disabled'),
+        ).toBe(true),
+      );
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Cancel withdrawal' }),
+      );
+      await act(async () => undefined);
+      expect(mockHandleWithdraw).not.toHaveBeenCalled();
+    };
+
+    it('follows the server when it says the withdrawal cannot be cancelled', async () => {
+      mockQuote.mockResolvedValue(
+        quoteWithTip({
+          ...lockCancelTip,
+          button: { ...lockCancelTip.button, disabled: true },
+        }),
+      );
+      const screen = render(renderLockForm());
+      await findCancel(screen);
+      await expectCancelHeld(screen);
+    });
+
+    it('holds it without an earn account to send it from', async () => {
+      mockQuote.mockResolvedValue(quoteWithTip(lockCancelTip));
+      const screen = render(
+        <UniversalWithdraw {...props} approveTarget={undefined} />,
+      );
+      await findCancel(screen);
+      await expectCancelHeld(screen);
+    });
+
+    it('holds it while a withdrawal is being sent', async () => {
+      mockQuote.mockResolvedValue(quoteWithTip(lockCancelTip));
+      const screen = render(renderLockForm());
+      const cancel = await findCancel(screen);
+      expect(cancel.hasAttribute('disabled')).toBe(false);
+
+      const pending = deferred<boolean>();
+      mockConfirm.mockReturnValueOnce(pending.promise);
+      const withdraw = screen.getByRole('button', { name: 'global.withdraw' });
+      await waitFor(
+        () => expect(withdraw.hasAttribute('disabled')).toBe(false),
+        { timeout: 5000 },
+      );
+      fireEvent.click(withdraw);
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+      await expectCancelHeld(screen);
+
+      await act(async () => pending.resolve(false));
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole('button', { name: 'Cancel withdrawal' })
+            .hasAttribute('disabled'),
+        ).toBe(false),
+      );
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Cancel withdrawal' }),
+      );
+      await waitFor(() => expect(mockHandleWithdraw).toHaveBeenCalledTimes(1));
+    });
+
+    // The phone's withdraw sheet: the small button's 30 pt reach 44 pt
+    it("gives the small button the phone's touch area in its withdraw sheet", async () => {
+      mockQuote.mockResolvedValue(quoteWithTip(lockCancelTip));
+      const screen = render(renderLockForm());
+      expect((await findCancel(screen)).getAttribute('data-hit-slop')).toBe(
+        null,
+      );
+      screen.unmount();
+
+      mockPhoneWithdraw.current = true;
+      const phone = render(renderLockForm());
+      expect((await findCancel(phone)).getAttribute('data-hit-slop')).toBe(
+        JSON.stringify({ top: 7, bottom: 7 }),
+      );
+    });
+
+    it('holds it while an approval is open', async () => {
+      mockFetchAllowance.mockResolvedValue({ allowanceParsed: '0' });
+      mockQuote.mockResolvedValue(quoteWithTip(lockCancelTip));
+      const screen = render(
+        <UniversalWithdraw
+          {...props}
+          protocolInfo={lockProtocolInfo}
+          tokenInfo={lockTokenInfo}
+        />,
+      );
+      const cancel = await findCancel(screen);
+      expect(cancel.hasAttribute('disabled')).toBe(false);
+
+      const approve = await screen.findByRole(
+        'button',
+        { name: 'global.approve' },
+        { timeout: 5000 },
+      );
+      await waitFor(
+        () => expect(approve.hasAttribute('disabled')).toBe(false),
+        { timeout: 5000 },
+      );
+      fireEvent.click(approve);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      await expectCancelHeld(screen);
+    });
+  });
+  describe('lines, ways and the pinned fee', () => {
+    const quoteTwoWays = (queuedTip?: unknown) => ({
+      tip: {
+        type: 'info',
+        text: { text: 'Withdrawals are processed by the vault' },
+      },
+      withdrawPath: {
+        data: {
+          confirmBoxes: [
+            {
+              withdrawType: 'instant',
+              title: { text: 'Instant withdrawal' },
+              description: { text: '0.995 USDT' },
+            },
+            {
+              withdrawType: 'queued',
+              title: { text: 'Queued withdrawal' },
+              description: { text: '1 USDT' },
+              tip: queuedTip,
+            },
+          ],
+        },
+      },
+    });
+    const underlyingProps: IProps = {
+      ...props,
+      approveTarget: undefined,
+      amountUnit: undefined,
+    };
+    const footerButton = (screen: ReturnType<typeof render>) =>
+      within(screen.getByTestId('form-footer')).getByRole('button');
+
+    // WD-08: the way picked says what the done view starts from
+    it("hands the picked way's You receive to the withdrawal", async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      const screen = render(<UniversalWithdraw {...underlyingProps} />);
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      const button = footerButton(screen);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+      expect(mockConfirm.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          withdrawType: 'instant',
+          receiveAmount: '0.995',
+        }),
+      );
+    });
+
+    it('hands no You receive for a cancellation or a swap', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      const cancel = render(
+        <UniversalWithdraw {...underlyingProps} initialWithdrawType="cancel" />,
+      );
+      const cancelButton = footerButton(cancel);
+      expect(cancelButton.textContent).toBe('global.confirm');
+      await waitFor(
+        () => expect(cancelButton.hasAttribute('disabled')).toBe(false),
+        { timeout: 5000 },
+      );
+      fireEvent.click(cancelButton);
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+      expect(mockConfirm.mock.calls[0][0].receiveAmount).toBeUndefined();
+      cancel.unmount();
+
+      mockConfirm.mockClear();
+      mockQuote.mockResolvedValue({
+        withdrawPath: {
+          data: {
+            confirmBoxes: [
+              {
+                withdrawType: 'instant',
+                title: { text: 'Sell' },
+                description: { text: '0.995 USDT' },
+              },
+            ],
+          },
+        },
+      });
+      const swap = render(
+        <UniversalWithdraw
+          {...underlyingProps}
+          providerName="pendle"
+          withdrawalSafetyPolicy={undefined}
+        />,
+      );
+      const swapButton = footerButton(swap);
+      expect(swapButton.textContent).toBe('global.swap');
+      await waitFor(
+        () => expect(swapButton.hasAttribute('disabled')).toBe(false),
+        { timeout: 5000 },
+      );
+      fireEvent.click(swapButton);
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+      expect(mockConfirm.mock.calls[0][0].receiveAmount).toBeUndefined();
+    });
+
+    // WD-02: with several ways the picked way's own warning used to show
+    // nowhere, and took the form's tip with it
+    it("writes the picked way's warning in its row and keeps the form's tip as a line", async () => {
+      mockQuote.mockResolvedValue(
+        quoteTwoWays({
+          type: 'warning',
+          text: { text: 'The full unclaimed amount starts a new cooldown' },
+        }),
+      );
+      const screen = render(<UniversalWithdraw {...underlyingProps} />);
+      const queued = await screen.findByRole('radio', {
+        name: /Queued withdrawal/,
+      });
+      expect(
+        screen.queryByText('The full unclaimed amount starts a new cooldown'),
+      ).toBeNull();
+      fireEvent.click(queued);
+      await waitFor(() =>
+        expect(
+          screen.getByRole('radio', { name: /Queued withdrawal/ }).textContent,
+        ).toContain('The full unclaimed amount starts a new cooldown'),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByTestId('earn-withdraw-form-tip').textContent,
+        ).toContain('Withdrawals are processed by the vault'),
+      );
+      expect(screen.queryByTestId('earn-withdraw-path-tip')).toBeNull();
+    });
+
+    // WD-04: a new answer no longer takes the ways away and brings them back
+    it('keeps the ways in place, not pressable, while the next answer loads', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      const screen = render(<UniversalWithdraw {...underlyingProps} />);
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole('radio', { name: /Queued withdrawal/ })
+            .getAttribute('aria-disabled'),
+        ).toBe('false'),
+      );
+      const next = deferred<unknown>();
+      mockQuote.mockImplementation(async (...args: unknown[]) =>
+        (args[0] as { amount?: string }).amount === '1.5'
+          ? next.promise
+          : quoteTwoWays(),
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.5' },
+      });
+      await waitFor(() =>
+        expect(mockQuote).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: '1.5' }),
+        ),
+      );
+      const held = screen.getByRole('radio', { name: /Queued withdrawal/ });
+      expect(held.getAttribute('aria-disabled')).toBe('true');
+      expect(screen.queryByTestId('earn-withdraw-ways-placeholder')).toBeNull();
+      expect(footerButton(screen).hasAttribute('disabled')).toBe(true);
+      fireEvent.click(held);
+      expect(
+        screen
+          .getByRole('radio', { name: /Instant withdrawal/ })
+          .getAttribute('aria-checked'),
+      ).toBe('true');
+
+      await act(async () => next.resolve(quoteTwoWays()));
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole('radio', { name: /Queued withdrawal/ })
+            .getAttribute('aria-disabled'),
+        ).toBe('false'),
+      );
+    });
+
+    // WD-07: the shape this vault's ways had last time stands in only for a
+    // typed amount, and only until its first answer
+    it('stands in for the ways only once an amount is typed, until its answer', async () => {
+      keepFirstFrame(
+        buildWithdrawWaysOutKey({
+          networkId: 'evm--1',
+          providerName: 'etherfi',
+          symbol: 'eETH',
+          vault: '0xvault',
+        }),
+        [
+          { title: { text: '' }, description: { text: '' } },
+          { title: { text: '' }, description: { text: '' } },
+        ],
+      );
+      const answer = deferred<unknown>();
+      mockQuote.mockReturnValue(answer.promise);
+      const screen = render(
+        <UniversalWithdraw {...underlyingProps} initialAmount="" />,
+      );
+      await act(async () => undefined);
+      expect(screen.queryByTestId('earn-withdraw-ways-placeholder')).toBeNull();
+      expect(screen.queryByRole('radio')).toBeNull();
+      expect(mockQuote).not.toHaveBeenCalled();
+
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1' },
+      });
+      await waitFor(() =>
+        expect(
+          screen.getByTestId('earn-withdraw-ways-placeholder'),
+        ).toBeTruthy(),
+      );
+      await act(async () => answer.resolve(quoteTwoWays()));
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId('earn-withdraw-ways-placeholder'),
+        ).toBeNull(),
+      );
+      expect(
+        await screen.findByRole(
+          'radio',
+          { name: /Instant withdrawal/ },
+          { timeout: 5000 },
+        ),
+      ).toBeTruthy();
+    });
+
+    // G1.12 (B17): the ways before an amount, read only while it is empty
+    it('lists the ways before an amount and lets one be picked', async () => {
+      mockGetWithdrawWays.mockResolvedValue([
+        {
+          withdrawType: 'instant',
+          feeRate: '0.005',
+          availableLiquidity: '210.13',
+        },
+        { withdrawType: 'queued', feeRate: '0', waitSeconds: 7 * 86_400 },
+      ]);
+      const screen = render(
+        <UniversalWithdraw {...underlyingProps} initialAmount="" />,
+      );
+      const instant = await screen.findByRole('radio', {
+        name: /content__fast/,
+      });
+      expect(mockGetWithdrawWays).toHaveBeenCalledWith({
+        networkId: 'evm--1',
+        provider: 'etherfi',
+        symbol: 'eETH',
+        vault: '0xvault',
+        accountAddress: '0xaccount',
+      });
+      expect(instant.textContent).toContain('0.5%');
+      expect(instant.getAttribute('aria-checked')).toBe('true');
+      const queued = screen.getByRole('radio', { name: /global\.standard/ });
+      expect(queued.textContent).toContain('earn.number_days');
+      expect(queued.textContent).toContain('perp.0_fee');
+      expect(screen.getByText('defi.available_liquidity')).toBeTruthy();
+      expect(mockQuote).not.toHaveBeenCalled();
+
+      fireEvent.click(queued);
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole('radio', { name: /global\.standard/ })
+            .getAttribute('aria-checked'),
+        ).toBe('true'),
+      );
+      expect(screen.queryByText('defi.available_liquidity')).toBeNull();
+
+      // The pick carries into the quote once there is an amount
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1' },
+      });
+      await waitFor(() =>
+        expect(
+          screen
+            .getByRole('radio', { name: /Queued withdrawal/ })
+            .getAttribute('aria-checked'),
+        ).toBe('true'),
+      );
+      expect(screen.queryByRole('radio', { name: /content__fast/ })).toBeNull();
+    });
+
+    it("keeps today's empty form when the server has no ways to list", async () => {
+      mockGetWithdrawWays.mockResolvedValue(undefined);
+      const screen = render(
+        <UniversalWithdraw {...underlyingProps} initialAmount="" />,
+      );
+      await waitFor(() => expect(mockGetWithdrawWays).toHaveBeenCalled());
+      await act(async () => undefined);
+      expect(screen.queryByRole('radio')).toBeNull();
+      expect(screen.queryByText('earn.claimable')).toBeNull();
+    });
+
+    it("gives a single way's wait before an amount", async () => {
+      mockGetWithdrawWays.mockResolvedValue([
+        { withdrawType: 'queued', waitSeconds: 2 * 86_400 },
+      ]);
+      const screen = render(
+        <UniversalWithdraw {...underlyingProps} initialAmount="" />,
+      );
+      await waitFor(() =>
+        expect(screen.getByText('earn.claimable')).toBeTruthy(),
+      );
+      expect(screen.getByText('earn.up_to_number_days')).toBeTruthy();
+      expect(screen.queryByRole('radio')).toBeNull();
+    });
+
+    // WD-12, WAYS-01: the fee sits over the button; a fee the wallet can't
+    // pay says why and hands the button to the ways that bring its coin
+    it('pins the fee over the button and hands the button to the fee ways when short', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      mockEstimateResult = undefined;
+      mockFeeShortfall.current = {
+        isFeeShort: true,
+        feeShortfall: { isShort: true },
+        need: { amount: '0.001' },
+        refresh: () => undefined,
+      };
+      mockFeeWays.current = {
+        visible: true,
+        active: true,
+        phase: 'idle',
+        purpose: 'fee',
+        button: { label: 'Swap ETH', loading: false, disabled: false },
+        run: () => mockFeeWaysRun(),
+      };
+      mockFeeWaysRun.mockResolvedValue(undefined);
+      const screen = render(<UniversalWithdraw {...underlyingProps} />);
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      const footer = screen.getByTestId('form-footer');
+      expect(within(footer).getByTestId('earn-ways-row')).toBeTruthy();
+      expect(
+        within(footer).getByTestId('earn-withdraw-network-fee').textContent,
+      ).toBe('global.est_network_feeNot enough ETH');
+      const button = footerButton(screen);
+      expect(button.textContent).toBe('Swap ETH');
+      fireEvent.click(button);
+      expect(mockFeeWaysRun).toHaveBeenCalledTimes(1);
+      expect(mockConfirm).not.toHaveBeenCalled();
+      expect(mockFeeShortfallParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ enabled: true, isSponsored: false }),
+      );
+
+      // No way to bring the coin in: the withdrawal stays held
+      mockFeeWays.current = {
+        ...mockFeeWays.current,
+        visible: false,
+        active: false,
+        button: undefined,
+      };
+      screen.rerender(<UniversalWithdraw {...underlyingProps} />);
+      expect(screen.queryByTestId('earn-ways-row')).toBeNull();
+      expect(footerButton(screen).textContent).toBe('global.withdraw');
+      await act(async () => undefined);
+      expect(footerButton(screen).hasAttribute('disabled')).toBe(true);
+    });
+
+    it('leaves the button to a withdrawal already being sent when the fee turns short', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      const pending = deferred<boolean>();
+      mockConfirm.mockReturnValueOnce(pending.promise);
+      const screen = render(<UniversalWithdraw {...underlyingProps} />);
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      const button = footerButton(screen);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+
+      mockFeeShortfall.current = {
+        isFeeShort: true,
+        feeShortfall: { isShort: true },
+        need: { amount: '0.001' },
+        refresh: () => undefined,
+      };
+      mockFeeWays.current = {
+        visible: true,
+        active: true,
+        phase: 'idle',
+        purpose: 'fee',
+        button: { label: 'Swap ETH', loading: false, disabled: false },
+        run: () => mockFeeWaysRun(),
+      };
+      screen.rerender(<UniversalWithdraw {...underlyingProps} />);
+      expect(footerButton(screen).textContent).toBe('global.withdraw');
+      fireEvent.click(footerButton(screen));
+      expect(mockFeeWaysRun).not.toHaveBeenCalled();
+
+      await act(async () => pending.resolve(false));
+      await waitFor(() =>
+        expect(footerButton(screen).textContent).toBe('Swap ETH'),
+      );
+    });
+
+    it('keeps the fee ways off on native, where the fee row stays as it was', async () => {
+      platformEnv.isNative = true;
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      mockFeeShortfall.current = {
+        isFeeShort: true,
+        feeShortfall: { isShort: true },
+        refresh: () => undefined,
+      };
+      mockFeeWays.current = {
+        ...mockFeeWays.current,
+        visible: true,
+        active: true,
+        button: { label: 'Swap ETH', loading: false, disabled: false },
+      };
+      const screen = render(<UniversalWithdraw {...underlyingProps} />);
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      expect(screen.queryByTestId('earn-ways-row')).toBeNull();
+      const button = footerButton(screen);
+      expect(button.textContent).toBe('global.withdraw');
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      expect(mockFeeShortfallParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ enabled: false }),
+      );
+    });
+
+    // WAYS-01 in the phone's withdraw sheet, once it ships: a short fee hands
+    // the button to the ways, as on the desktop
+    it("hands a short fee to the fee ways in the phone's withdraw sheet", async () => {
+      platformEnv.isNative = true;
+      mockPhoneWithdraw.current = true;
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      mockFeeShortfall.current = {
+        isFeeShort: true,
+        feeShortfall: { isShort: true },
+        need: { amount: '0.001' },
+        refresh: () => undefined,
+      };
+      mockFeeWays.current = {
+        visible: true,
+        active: true,
+        phase: 'idle',
+        purpose: 'fee',
+        button: { label: 'Swap ETH', loading: false, disabled: false },
+        run: () => mockFeeWaysRun(),
+      };
+      const screen = render(<UniversalWithdraw {...underlyingProps} />);
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      const footer = screen.getByTestId('form-footer');
+      expect(within(footer).getByTestId('earn-ways-row')).toBeTruthy();
+      expect(footerButton(screen).textContent).toBe('Swap ETH');
+      expect(mockFeeShortfallParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ enabled: true }),
+      );
+    });
+
+    it('says a sponsored fee is sponsored', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      mockFeeSponsored.current = true;
+      mockEstimateFee.mockResolvedValue({ feeFiatValue: '0.42' });
+      const screen = render(<UniversalWithdraw {...underlyingProps} />);
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      await act(async () => {
+        mockEstimateResult = await mockEstimateRequest?.();
+      });
+      screen.rerender(<UniversalWithdraw {...underlyingProps} />);
+      expect(screen.getByTestId('earn-withdraw-network-fee').textContent).toBe(
+        `global.est_network_fee${ETranslations.wallet_onekey_sponsored__title}`,
+      );
+    });
+
+    // WD-13: Lido's fee can't be estimated before its permit is signed: the
+    // row is there, with a dash
+    it("gives Lido's form its fee row with a dash", async () => {
+      const screen = render(
+        <UniversalWithdraw
+          {...underlyingProps}
+          providerName="lido"
+          withdrawalSafetyPolicy={undefined}
+        />,
+      );
+      await act(async () => undefined);
+      const fee = screen.getByTestId('earn-withdraw-network-fee');
+      await waitFor(() =>
+        expect(fee.getAttribute('data-loading')).toBe('false'),
+      );
+      expect(fee.textContent).toBe('global.est_network_fee');
+    });
+
+    // WD-16: the server's warnings and the minimum are lines, a link a button
+    // on its line
+    it('writes the server alerts and the minimum as lines under the amount', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      mockCheckAmount.mockResolvedValue({
+        code: 0,
+        data: {
+          alerts: [
+            {
+              type: 'warning',
+              text: { text: 'Liquidity is low' },
+              button: {
+                text: { text: 'Learn more' },
+                type: 'link',
+                data: { link: 'https://example.test/liquidity' },
+              },
+            },
+          ],
+        },
+      });
+      const screen = render(
+        <UniversalWithdraw {...underlyingProps} minAmount="0.8" balance="2" />,
+      );
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '1.5' },
+      });
+      const alert = await screen.findByTestId(
+        'earn-withdraw-check-alert-0',
+        undefined,
+        { timeout: 5000 },
+      );
+      expect(alert.textContent).toContain('Liquidity is low');
+      fireEvent.click(
+        within(alert).getByRole('button', { name: 'Learn more' }),
+      );
+      expect(mockOpenWebSite).toHaveBeenCalledWith(
+        expect.objectContaining({
+          webSite: expect.objectContaining({
+            url: 'https://example.test/liquidity',
+          }),
+        }),
+      );
+      expect(screen.getByTestId('earn-withdraw-min-amount').textContent).toBe(
+        'earn.unstake_all_due_to_min_withdrawal',
+      );
+    });
+
+    // GLOBAL-12: a read that failed says so on its line, with Retry
+    it('puts a failed read of the withdrawal assets on a line with Retry', async () => {
+      const retry = jest.fn();
+      const screen = render(
+        <UniversalWithdraw
+          {...props}
+          approveTarget={undefined}
+          withdrawAssetsStatus="error"
+          onRetryWithdrawAssets={retry}
+        />,
+      );
+      const line = await screen.findByTestId('earn-withdraw-assets-error');
+      expect(line.textContent).toContain('global.an_error_occurred');
+      fireEvent.click(
+        within(line).getByRole('button', { name: 'global.retry' }),
+      );
+      expect(retry).toHaveBeenCalledTimes(1);
+    });
+
+    // WD-18: the step running spins
+    it('spins the approval step while the approval is open', async () => {
+      mockFetchAllowance.mockResolvedValue({ allowanceParsed: '0' });
+      const screen = render(<UniversalWithdraw {...props} />);
+      await waitFor(() =>
+        expect(
+          screen.getByTestId('withdraw-progress').getAttribute('data-running'),
+        ).toBe('false'),
+      );
+      await openApproval(screen);
+      await waitFor(() =>
+        expect(
+          screen.getByTestId('withdraw-progress').getAttribute('data-running'),
+        ).toBe('true'),
+      );
+    });
   });
 });

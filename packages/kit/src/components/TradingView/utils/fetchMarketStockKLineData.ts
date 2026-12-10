@@ -44,12 +44,18 @@ export async function fetchMarketStockKLineData({
   timeFrom: number;
   timeTo: number;
 }): Promise<IMarketKLineDataResponse> {
+  const chartInterval = getMarketStockChartInterval(interval);
+  // Overnight requires period=1d for native intervals. The backend only
+  // aggregates 4hour candles when the interval is sent without a period.
+  const includeOvernight =
+    chartInterval.endsWith('min') || chartInterval === '1hour';
   const response =
     await backgroundApiProxy.serviceMarketV2.fetchMarketStockChart({
       stockId,
-      interval: getMarketStockChartInterval(interval),
+      interval: chartInterval,
       from: timeFrom,
       to: timeTo,
+      ...(includeOvernight ? { period: '1d' } : undefined),
     });
   const points = response.points
     .filter(

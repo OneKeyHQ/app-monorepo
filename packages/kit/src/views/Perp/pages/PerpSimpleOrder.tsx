@@ -30,6 +30,7 @@ import {
   Haptics,
   Icon,
   Page,
+  ScrollView,
   SizableText,
   Spinner,
   Switch,
@@ -121,15 +122,17 @@ import {
   getSimpleOrderPreview,
   validateSimpleAmountInput,
 } from '../utils/simpleTrading';
-import { getTradingButtonStyleProps } from '../utils/styleUtils';
 
 import type { ISimpleOrderType } from '../components/Simple/SimpleOrderTypeDialog';
 import type { ISimpleOrderError } from '../utils/simpleTrading';
 import type { RouteProp } from '@react-navigation/native';
+import type { LayoutChangeEvent } from 'react-native';
 
 type IDirectOrderRequest = {
   phase: 'quote' | 'cancelled' | 'dispatching';
 };
+
+const ORDER_ACTION_HEIGHT = 48;
 
 const ORDER_VALIDATION: Record<ISimpleOrderError, ETranslations> = {
   invalidAmount: ETranslations.defi_action_invalid_amount__msg,
@@ -229,10 +232,12 @@ function SimpleOrderConfirmationSetting() {
 
 function SimpleOrderHeader({
   coin,
+  title,
   width,
   onPress,
 }: {
   coin: string;
+  title: string;
   width: number;
   onPress: () => void;
 }) {
@@ -252,6 +257,7 @@ function SimpleOrderHeader({
     <SimpleMarketHeader
       testID="perps-simple-order-token-selector"
       coin={coin}
+      title={title}
       width={width}
       price={midPriceBN.gt(0) ? simplePrice(midPrice) : '--'}
       changeLabel={changeLabel}
@@ -279,11 +285,20 @@ function SimpleOrderContent() {
     [headerBackgroundColor],
   );
   const side = route.params.side;
-  const sliderActiveColor =
-    side === 'long' ? theme.bgAccent.val : theme.bgCriticalStrong.val;
   const intl = useIntl();
   const { width, height } = useWindowDimensions();
   const compactLayout = height < 740;
+  const [keypadBesideForm, setKeypadBesideForm] = useState(false);
+  const handleBodyLayout = useCallback(
+    ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+      // In two columns the action uses the form column and frees its footer height.
+      const stackedHeight =
+        layout.height - (keypadBesideForm ? ORDER_ACTION_HEIGHT : 0);
+      // Leave a usable form viewport above the slider and all four keypad rows.
+      setKeypadBesideForm(stackedHeight < (compactLayout ? 320 : 400));
+    },
+    [compactLayout, keypadBesideForm],
+  );
   const nativeAmountMaxFontSize = compactLayout ? 48 : 64;
   const confirmDialogRef = useRef<
     ReturnType<typeof showOrderConfirmDialog> | undefined
@@ -818,6 +833,7 @@ function SimpleOrderContent() {
   const directionLabel = intl.formatMessage({
     id: side === 'long' ? ETranslations.perp_long : ETranslations.perp_short,
   });
+  const orderTitle = `${directionLabel} ${coinLabel}`;
   const headerWidth = Math.max(100, Math.min(264, width - 152));
   const openTokenSelector = useCallback(() => {
     if (submitting || directSubmitLock.current || confirmDialogRef.current)
@@ -831,12 +847,13 @@ function SimpleOrderContent() {
       <PerpsProviderMirror>
         <SimpleOrderHeader
           coin={route.params.coin}
+          title={orderTitle}
           width={headerWidth}
           onPress={openTokenSelector}
         />
       </PerpsProviderMirror>
     ),
-    [headerWidth, route.params.coin, openTokenSelector],
+    [headerWidth, route.params.coin, orderTitle, openTokenSelector],
   );
   const reviewOrder = async () => {
     if (!canSubmit || confirmDialogRef.current || directSubmitLock.current) {
@@ -933,13 +950,11 @@ function SimpleOrderContent() {
       },
     });
   };
-  const { textColor: leverageTextColor, ...leverageButtonStyles } =
-    getTradingButtonStyleProps(side);
   const leverageControl = (
     <Button
       testID="perps-simple-leverage"
-      variant={side === 'long' ? 'accent' : 'destructive'}
-      {...leverageButtonStyles}
+      variant="secondary"
+      bg="$neutral2"
       borderRadius="$full"
       size="small"
       minHeight={28}
@@ -982,7 +997,7 @@ function SimpleOrderContent() {
       }}
       childrenAsText={false}
     >
-      <SizableText size="$bodyMdMedium" color={leverageTextColor}>
+      <SizableText size="$bodyMdMedium" color="$textSubdued">
         {scopeReady && dialogSetting
           ? `${marginModeLabel} ${dialogSetting.value}×`
           : '--'}
@@ -990,7 +1005,7 @@ function SimpleOrderContent() {
       <Icon
         name="ChevronTriangleDownSmallSolid"
         size="$3"
-        color={leverageTextColor}
+        color="$iconSubdued"
         ml="$1"
       />
     </Button>
@@ -1012,7 +1027,7 @@ function SimpleOrderContent() {
         <Page.Header
           headerStyle={headerStyle}
           headerContainerBackgroundColor={headerBackgroundColor}
-          title={`${directionLabel} ${coinLabel}`}
+          title={orderTitle}
         />
         <Page.Body alignItems="center" justifyContent="center">
           {marketFocus.failed ? (
@@ -1029,20 +1044,75 @@ function SimpleOrderContent() {
       </Page>
     );
   }
+  const orderAction = (
+    <YStack
+      height={ORDER_ACTION_HEIGHT}
+      minHeight={ORDER_ACTION_HEIGHT}
+      flexShrink={0}
+    >
+      <TradingGuardWrapper
+        disabled={!selectionResolved}
+        buttonSize="large"
+        bypassEnableTradingGuard={tradingDisabled}
+      >
+        <PerpActionButton
+          testID={
+            validationMessage
+              ? 'perps-simple-validation'
+              : 'perps-simple-submit'
+          }
+          size="medium"
+          height={ORDER_ACTION_HEIGHT}
+          minHeight={ORDER_ACTION_HEIGHT}
+          variant={showDeposit ? 'primary' : tradeButtonVariant}
+          borderRadius="$full"
+          disabled={showDeposit ? submitting || isDepositDisabled : !canSubmit}
+          loading={submitting}
+          accessibilityLabel={
+            tradingDisabledLabel || depositLabel || validationMessage
+          }
+          onPress={
+            showDeposit
+              ? () => showDepositWithdrawModal('deposit')
+              : reviewOrder
+          }
+        >
+          {tradingDisabledLabel ||
+            depositLabel ||
+            validationMessage ||
+            (ready ? orderTitle : readinessLabel)}
+        </PerpActionButton>
+      </TradingGuardWrapper>
+    </YStack>
+  );
   return (
     <Page backgroundColor={simplePageBackground}>
       <Page.Header
         headerStyle={headerStyle}
         headerContainerBackgroundColor={headerBackgroundColor}
-        title={`${directionLabel} ${coinLabel}`}
+        title={orderTitle}
         headerTitle={renderHeaderTitle}
         headerRight={renderHeaderRight}
       />
-      <Page.Body minHeight={0}>
-        <YStack flex={1} minHeight={0} px="$5" pt={compactLayout ? '$2' : '$3'}>
-          <YStack flex={1} gap={compactLayout ? '$2' : '$4'}>
+      <Page.Body
+        minHeight={0}
+        px="$5"
+        flexDirection={keypadBesideForm ? 'row' : 'column'}
+        gap={keypadBesideForm ? '$4' : undefined}
+        onLayout={platformEnv.isNative ? handleBodyLayout : undefined}
+      >
+        <YStack flex={1} minHeight={0} minWidth={0}>
+          <ScrollView
+            flex={1}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              flexGrow: 1,
+              gap: compactLayout ? '$2' : '$4',
+              pt: compactLayout ? '$2' : '$3',
+            }}
+          >
             <YStack
-              flex={1}
+              flexGrow={1}
               minHeight={compactLayout ? 104 : 144}
               justifyContent="center"
               gap={compactLayout ? '$1' : '$2'}
@@ -1155,86 +1225,59 @@ function SimpleOrderContent() {
                 }
               />
             </YStack>
-            <YStack gap="$1">
-              <DottedSlider
-                activeColor={sliderActiveColor}
-                aria-label={intl.formatMessage({
-                  id: ETranslations.content__amount,
-                })}
-                value={percent ?? 0}
-                onChange={setPercent}
-                onSlideStart={() => {
-                  sliderDraftRef.current = draft;
-                }}
-                onSlideCancel={() => {
-                  if (scope === openedScope) setDraft(sliderDraftRef.current);
-                }}
-                min={0}
-                max={100}
-                segments={4}
-                snapTapToSegment
-                showBubble
-                disabled={!ready || submitting}
-              />
-            </YStack>
+          </ScrollView>
+          <YStack mt={compactLayout ? '$2' : '$4'}>
+            <DottedSlider
+              activeColor={theme.neutral2.val}
+              aria-label={intl.formatMessage({
+                id: ETranslations.content__amount,
+              })}
+              value={percent ?? 0}
+              onChange={setPercent}
+              onSlideStart={() => {
+                sliderDraftRef.current = draft;
+              }}
+              onSlideCancel={() => {
+                if (scope === openedScope) setDraft(sliderDraftRef.current);
+              }}
+              min={0}
+              max={100}
+              segments={4}
+              snapTapToSegment
+              showBubble
+              disabled={!ready || submitting}
+            />
           </YStack>
+          {keypadBesideForm ? <YStack pt="$1">{orderAction}</YStack> : null}
         </YStack>
+        {platformEnv.isNative ? (
+          <YStack
+            flex={keypadBesideForm ? 1 : undefined}
+            minWidth={0}
+            pt={compactLayout ? '$1' : '$2'}
+            justifyContent={keypadBesideForm ? 'center' : undefined}
+          >
+            <PerpsNativeAmountKeypad
+              compact={compactLayout || keypadBesideForm}
+              hideCta
+              disabled={submitting}
+              onKeyPress={handleAmountKey}
+              onBackspaceLongPress={clearAmount}
+              ctaLabel={intl.formatMessage({
+                id: ETranslations.global_review,
+              })}
+              onCtaPress={reviewOrder}
+            />
+          </YStack>
+        ) : null}
       </Page.Body>
       <Page.Footer>
         <YStack
           px="$5"
           pt={compactLayout ? '$1' : '$2'}
           pb={compactLayout ? '$2' : '$3'}
-          gap={compactLayout ? '$1' : '$2'}
         >
-          {platformEnv.isNative ? (
-            <PerpsNativeAmountKeypad
-              compact={compactLayout}
-              hideCta
-              disabled={submitting}
-              onKeyPress={handleAmountKey}
-              onBackspaceLongPress={clearAmount}
-              ctaLabel={intl.formatMessage({ id: ETranslations.global_review })}
-              onCtaPress={reviewOrder}
-            />
-          ) : null}
-          <YStack height={48} minHeight={48} flexShrink={0}>
-            <TradingGuardWrapper
-              disabled={!selectionResolved}
-              buttonSize="large"
-              bypassEnableTradingGuard={tradingDisabled}
-            >
-              <PerpActionButton
-                testID={
-                  validationMessage
-                    ? 'perps-simple-validation'
-                    : 'perps-simple-submit'
-                }
-                size="medium"
-                height={48}
-                minHeight={48}
-                variant={showDeposit ? 'primary' : tradeButtonVariant}
-                borderRadius="$full"
-                disabled={
-                  showDeposit ? submitting || isDepositDisabled : !canSubmit
-                }
-                loading={submitting}
-                accessibilityLabel={
-                  tradingDisabledLabel || depositLabel || validationMessage
-                }
-                onPress={
-                  showDeposit
-                    ? () => showDepositWithdrawModal('deposit')
-                    : reviewOrder
-                }
-              >
-                {tradingDisabledLabel ||
-                  depositLabel ||
-                  validationMessage ||
-                  (ready ? `${directionLabel} ${coinLabel}` : readinessLabel)}
-              </PerpActionButton>
-            </TradingGuardWrapper>
-          </YStack>
+          {keypadBesideForm ? null : orderAction}
         </YStack>
       </Page.Footer>
     </Page>

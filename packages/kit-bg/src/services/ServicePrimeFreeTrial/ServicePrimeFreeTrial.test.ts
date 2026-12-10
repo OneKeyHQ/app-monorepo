@@ -169,9 +169,11 @@ function createSimpleDbMock() {
       clearPendingAction: jest.fn(
         async (predicate?: (a: IPrimeFreeTrialPendingAction) => boolean) => {
           if (pendingAction && predicate && !predicate(pendingAction)) {
-            return;
+            return undefined;
           }
+          const removed = pendingAction;
           pendingAction = undefined;
+          return removed;
         },
       ),
     },
@@ -2152,10 +2154,27 @@ describe('ServicePrimeFreeTrial', () => {
         networkId: 'btc--0',
       });
 
-      await service.clearPendingActionCreatedBefore({
-        timestamp: action.createdAt,
-      });
+      await expect(
+        service.clearPendingActionCreatedBefore({
+          timestamp: action.createdAt,
+        }),
+      ).resolves.toBeUndefined();
       await expect(service.consumePendingAction()).resolves.toEqual(action);
+      await expect(service.consumePendingAction()).resolves.toBeUndefined();
+    });
+
+    it('returns the action a cancelled login dropped', async () => {
+      const { service } = createService();
+      const action = await service.savePendingAction({
+        type: EPrimeFreeTrialPendingActionType.AddressRiskCheck,
+        networkId: 'evm--1',
+      });
+
+      await expect(
+        service.clearPendingActionCreatedBefore({
+          timestamp: action.createdAt + 1,
+        }),
+      ).resolves.toEqual(action);
       await expect(service.consumePendingAction()).resolves.toBeUndefined();
     });
 

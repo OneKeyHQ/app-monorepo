@@ -38,6 +38,7 @@ import { StakeProgress } from '@onekeyhq/kit/src/views/Staking/components/StakeP
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
 import StakingFormWrapper from '@onekeyhq/kit/src/views/Staking/components/StakingFormWrapper';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
+import { readEarnCheckAmountResponse } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -285,6 +286,7 @@ function RepayWithCollateralForm({
   setupReadyProgressKey,
   onSetupReadyProgressKeyChange,
   onRepayWithCollateralConfirm,
+  inputTitle,
 }: Omit<
   IBorrowRepayPositionProps,
   | 'onWalletConfirm'
@@ -293,6 +295,7 @@ function RepayWithCollateralForm({
 > & {
   setupReadyProgressKey: string;
   onSetupReadyProgressKeyChange: (progressKey: string) => void;
+  inputTitle: string;
 }) {
   // For collateral repay, use debt balance (how much user owes)
   // Fall back to wallet maxBalance (which is also debt) for backward compatibility
@@ -745,12 +748,21 @@ function RepayWithCollateralForm({
           return;
         }
 
-        if (Number(resp.code) === 0) {
+        const verdict = readEarnCheckAmountResponse(resp);
+        const result: unknown = resp.data?.result;
+        if (verdict.passed && typeof result === 'boolean') {
           setCheckAmountMessage('');
-          setCheckAmountAlerts(resp.data?.alerts ?? []);
-          setCheckAmountResult(resp.data?.result);
+          setCheckAmountAlerts(verdict.alerts);
+          setCheckAmountResult(result);
         } else {
-          setCheckAmountMessage(resp.message);
+          // A success that says neither yes nor no holds the repay as a
+          // failure does
+          setCheckAmountMessage(
+            (!verdict.passed && verdict.message) ||
+              intl.formatMessage({
+                id: ETranslations.global_an_error_occurred,
+              }),
+          );
           setCheckAmountAlerts([]);
           setCheckAmountResult(false);
         }
@@ -854,7 +866,8 @@ function RepayWithCollateralForm({
       !transactionConfirmation ||
       isRepayBlocked ||
       isCheckAmountMessageError ||
-      checkAmountResult === false ||
+      // Only a check that answered yes for this amount lets the repay through
+      checkAmountResult !== true ||
       checkAmountLoading
     );
   }, [
@@ -1038,7 +1051,7 @@ function RepayWithCollateralForm({
         <YStack gap="$3">
           <Stack position="relative" opacity={isDisabled ? 0.7 : 1}>
             <StakingAmountInput
-              title={intl.formatMessage({ id: ETranslations.defi_repay })}
+              title={inputTitle}
               disabled={!!isDisabled}
               hasError={isCheckAmountMessageError}
               value={amountValue}
@@ -1351,6 +1364,10 @@ export function BorrowRepayPosition({
 }: IBorrowRepayPositionProps) {
   const intl = useIntl();
   const [mode, setMode] = useState<IRepayMode>('wallet');
+  // Both repay modes label the box "Amount" (D470, P273), not the action
+  const amountTitle =
+    props.inputTitle ??
+    intl.formatMessage({ id: ETranslations.content__amount });
   const [
     internalRepayWithCollateralSetupReadyProgressKey,
     setInternalRepayWithCollateralSetupReadyProgressKey,
@@ -1398,6 +1415,7 @@ export function BorrowRepayPosition({
     return (
       <ManagePosition
         {...props}
+        inputTitle={amountTitle}
         action="repay"
         debtBalance={debtBalance}
         onConfirm={onWalletConfirm}
@@ -1437,6 +1455,7 @@ export function BorrowRepayPosition({
       {mode === 'wallet' ? (
         <ManagePosition
           {...props}
+          inputTitle={amountTitle}
           action="repay"
           debtBalance={debtBalance}
           onConfirm={onWalletConfirm}
@@ -1444,6 +1463,7 @@ export function BorrowRepayPosition({
       ) : (
         <RepayWithCollateralForm
           {...props}
+          inputTitle={amountTitle}
           onRepayWithCollateralConfirm={onRepayWithCollateralConfirm}
           collateralAssets={collateralAssets}
           collateralLoading={collateralLoading}
