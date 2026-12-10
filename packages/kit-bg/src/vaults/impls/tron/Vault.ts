@@ -31,7 +31,14 @@ import contractUtils from '@onekeyhq/shared/src/utils/contractUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { toBigIntHex } from '@onekeyhq/shared/src/utils/numberUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import timerUtils, {
+  resolveBeforeTimeout,
+} from '@onekeyhq/shared/src/utils/timerUtils';
+import {
+  buildTronInventoryRequest,
+  isTronFreeEnergyClaimable,
+} from '@onekeyhq/shared/src/utils/tronResourceUtils';
+import type { ITronFreeEnergyInventory } from '@onekeyhq/shared/src/utils/tronResourceUtils';
 import type {
   IAddressValidation,
   IGeneralInputValidation,
@@ -101,6 +108,8 @@ import type { Types } from 'tronweb';
 
 // How long the confirm page waits to learn whether a TRX recipient still needs activating.
 const TRON_RECIPIENT_LOOKUP_TIMEOUT_MS = 3000;
+// How long the confirm page waits to learn whether a guest can still be offered free energy.
+const TRON_FREE_ENERGY_INVENTORY_TIMEOUT_MS = 3000;
 
 const INFINITE_AMOUNT_HEX =
   '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
@@ -1821,6 +1830,37 @@ export default class Vault extends VaultBase {
       return;
     }
 
+    // A guest can sign in on the confirm page. Only an authenticated claim
+    // should send the request and start the address cooldown. The offer is
+    // made only while a claim for this address could still go through, so a
+    // sign-in is never asked for a claim the server would turn down.
+    const member = await this.backgroundApi.servicePrime.getLocalUserInfo();
+    if (
+      !member.isLoggedIn ||
+      !member.isLoggedInOnServer ||
+      !member.onekeyUserId
+    ) {
+      const { isTestnet } = await this.getNetwork();
+      // The confirm page waits for this read before it opens: an answer that
+      // is slow to come counts as no offer rather than holding the page back.
+      const inventory = await resolveBeforeTimeout(
+        this.backgroundApi.serviceAccountProfile
+          .sendProxyRequestWithTrxRes<ITronFreeEnergyInventory>({
+            networkId: this.networkId,
+            body: buildTronInventoryRequest(
+              accountAddress,
+              isTestnet ? TRON_SOURCE_FLAG_TESTNET : TRON_SOURCE_FLAG_MAINNET,
+            ),
+          })
+          .catch(() => undefined),
+        TRON_FREE_ENERGY_INVENTORY_TIMEOUT_MS,
+      );
+      if (isTronFreeEnergyClaimable(inventory)) {
+        return { tronResourceLoginTxUuid: unsignedTx.uuid };
+      }
+      return;
+    }
+
     // 3. If more than 24 hours have passed since the last attempt, try to claim the subsidy again
     const { timestamp, signed, claimSource } =
       chainResourceUtils.buildTronClaimResourceParams({
@@ -1849,6 +1889,7 @@ export default class Vault extends VaultBase {
             params: {},
           },
           returnRawData: true,
+          issuedTo: { onekeyUserId: member.onekeyUserId },
         });
 
       // 4. Update the local tron claim resource state
@@ -1863,7 +1904,7 @@ export default class Vault extends VaultBase {
         networkId: this.networkId,
         address: accountAddress,
         sourceFlag: claimSource ?? '',
-        isSuccess: true,
+        isSuccess: resp.code === 0,
         resourceType: 'energy',
         isAutoClaimed: true,
       });
