@@ -148,6 +148,7 @@ jobs:
           path: /tmp
 
       - name: Update PR comment and enforce gate
+        id: enforce
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           BYPASSED: ${{ needs.analyze.outputs.bypassed }}
@@ -238,7 +239,6 @@ jobs:
                 try {
                   const prCreatedAt = Date.parse(pullRequest.created_at || '');
                   const headRepoFullName = pullRequest.head?.repo?.full_name || '';
-                  const matchedRuns = [];
                   const maxPages = 3;
                   for (let page = 1; page <= maxPages; page += 1) {
                     pagesScanned = page;
@@ -252,6 +252,7 @@ jobs:
                       page,
                     });
                     const runs = data.workflow_runs || [];
+                    const pageMatches = [];
                     for (const run of runs) {
                       if (run.id === context.runId || run.status !== 'completed') {
                         continue;
@@ -266,23 +267,51 @@ jobs:
                           (!Number.isFinite(prCreatedAt) ||
                             Date.parse(run.created_at || '') >= prCreatedAt));
                       if (matchesPr) {
-                        matchedRuns.push(run);
+                        pageMatches.push(run);
                       }
                     }
-                    if (matchedRuns.length > 0 || runs.length < 100) {
+                    pageMatches.sort(
+                      (a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''),
+                    );
+                    for (const run of pageMatches) {
+                      const { data: jobsData } = await github.rest.actions.listJobsForWorkflowRun({
+                        owner,
+                        repo,
+                        run_id: run.id,
+                        per_page: 20,
+                      });
+                      const gateJob = (jobsData.jobs || []).find(
+                        (job) => job.name === 'report-and-gate',
+                      );
+                      if (!gateJob || gateJob.status !== 'completed') {
+                        continue;
+                      }
+                      if (gateJob.conclusion === 'success') {
+                        latestMatchedRun = run;
+                        break;
+                      }
+                      if (gateJob.conclusion !== 'failure') {
+                        // Skipped/cancelled report-and-gate (e.g. analyze checkout failure) never issued a bloat verdict.
+                        continue;
+                      }
+                      const enforceStep = (gateJob.steps || []).find(
+                        (step) => step.name === 'Update PR comment and enforce gate',
+                      );
+                      if (enforceStep?.conclusion === 'failure') {
+                        latestMatchedRun = run;
+                        previouslyFailed = true;
+                        break;
+                      }
+                      // Infra failure (artifact download) or transient Fail on unverified prior history step is not a REFACTOR_REQUIRED verdict.
+                    }
+                    if (latestMatchedRun || runs.length < 100) {
                       break;
                     }
                     if (page === maxPages && runs.length === 100) {
                       historyComplete = false;
                     }
                   }
-                  matchedRuns.sort(
-                    (a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''),
-                  );
-                  latestMatchedRun = matchedRuns[0] || null;
-                  if (latestMatchedRun?.conclusion === 'failure') {
-                    previouslyFailed = true;
-                  } else if (!latestMatchedRun && !historyComplete) {
+                  if (!latestMatchedRun && !historyComplete) {
                     priorHistoryUnverified = true;
                   }
                 } catch (err) {
@@ -317,9 +346,7 @@ jobs:
                 return;
               }
               if (priorHistoryUnverified) {
-                core.setFailed(
-                  'Unable to verify prior bloat gate history during an INCOMPLETE diff. Re-run after transient API issues clear or have a non-author reviewer add `bloat-reviewed`.',
-                );
+                core.setOutput('history_unverified', 'true');
                 return;
               }
               await upsertComment(
@@ -431,3 +458,9 @@ jobs:
                 'Review-fix bloat thresholds exceeded. Refactor boundaries or add the `bloat-reviewed` label.',
               );
             }
+
+      - name: Fail on unverified prior history
+        if: steps.enforce.outputs.history_unverified == 'true'
+        run: |
+          echo "::error::Unable to verify prior bloat gate history during an INCOMPLETE diff. Re-run after transient API issues clear or have a non-author reviewer add bloat-reviewed."
+          exit 1
