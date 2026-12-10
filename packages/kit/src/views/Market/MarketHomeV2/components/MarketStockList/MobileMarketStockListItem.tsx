@@ -85,13 +85,19 @@ export function MobileMarketStockListItem({
           <SizableText size="$bodyLgMedium" numberOfLines={1}>
             {item.symbol}
           </SizableText>
-          {/* Same second line as a watchlist stock row (`TokenIdentityItem`):
-              the capped company name, then the 24h volume. */}
+          {/* Compact rows show the company name alone: the listing volume is
+              the shares' own trading, not the tokenized variants traded in
+              the app. Two-column rows sit under a Name / Volume header and
+              keep the capped name before the volume; three-column rows give
+              the volume its own column. */}
           <XStack alignItems="center" gap="$1.5" minWidth={0} height={16}>
             {item.name ? (
-              <SubtitleText subtitle={item.name} maxWidth={66} />
+              <SubtitleText
+                subtitle={item.name}
+                maxWidth={bannerColumnMode === 'compact' ? undefined : 66}
+              />
             ) : null}
-            {volume && bannerColumnMode !== 'three' ? (
+            {volume && bannerColumnMode === 'two' ? (
               <NumberSizeableText
                 size="$bodySm"
                 color="$textSubdued"
