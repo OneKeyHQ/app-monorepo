@@ -141,6 +141,171 @@ async function isAccountBucketPopulatedInTx(
   );
 }
 
+type IAccountBucketRecordsSnapshot = {
+  cloudSyncItem: IDBCloudSyncItem[];
+  context: IDBContext[];
+  credential: IDBCredential[];
+  device: IDBDevice[];
+  indexedAccount: IDBIndexedAccount[];
+  wallet: IDBWallet[];
+  account: IDBAccount[];
+};
+
+async function readAccountRecordsFromDb(
+  db: Pick<IndexedDBPromised<IIndexedDBSchemaMap>, 'getAll'>,
+): Promise<IAccountBucketRecordsSnapshot> {
+  const [
+    cloudSyncItem,
+    account,
+    rawCredentials,
+    device,
+    wallet,
+    indexedAccount,
+    context,
+  ] = await Promise.all([
+    db.getAll(ELocalDBStoreNames.CloudSyncItem) as Promise<IDBCloudSyncItem[]>,
+    db.getAll(ELocalDBStoreNames.Account) as Promise<IDBAccount[]>,
+    db.getAll(ELocalDBStoreNames.Credential) as Promise<IDBCredential[]>,
+    db.getAll(ELocalDBStoreNames.Device) as Promise<IDBDevice[]>,
+    db.getAll(ELocalDBStoreNames.Wallet) as Promise<IDBWallet[]>,
+    db.getAll(ELocalDBStoreNames.IndexedAccount) as Promise<
+      IDBIndexedAccount[]
+    >,
+    db.getAll(ELocalDBStoreNames.Context) as Promise<IDBContext[]>,
+  ]);
+  const credential = rawCredentials.filter(
+    (item) =>
+      !accountUtils.isHyperLiquidAgentCredentialId({
+        credentialId: item.id,
+      }),
+  );
+  return {
+    cloudSyncItem,
+    context,
+    credential,
+    device,
+    indexedAccount,
+    wallet,
+    account,
+  };
+}
+
+function hasValidAccountRecords(
+  records: IAccountBucketRecordsSnapshot | null,
+): records is IAccountBucketRecordsSnapshot {
+  if (!records) {
+    return false;
+  }
+  const mainContext = records.context.find((c) => c.id === DB_MAIN_CONTEXT_ID);
+  return (
+    records.device.length > 0 ||
+    records.wallet.length > 3 ||
+    records.credential.length > 0 ||
+    records.account.length > 0 ||
+    records.indexedAccount.length > 0 ||
+    Boolean(
+      mainContext?.verifyString &&
+      mainContext.verifyString !== DEFAULT_VERIFY_STRING,
+    ) ||
+    Boolean(mainContext?.nextHD && mainContext.nextHD > 1) ||
+    Boolean(mainContext?.nextWalletNo && mainContext.nextWalletNo > 1)
+  );
+}
+
+function mergeRecordsById<T extends { id: string }>(
+  legacyRecords: T[],
+  backupRecords: T[],
+): T[] {
+  const merged = new Map<string, T>();
+  for (const record of legacyRecords) {
+    merged.set(record.id, record);
+  }
+  for (const record of backupRecords) {
+    merged.set(record.id, record);
+  }
+  return Array.from(merged.values());
+}
+
+function reconcileBackupAndLegacyAccountRecords({
+  backupRecords,
+  legacyRecords,
+}: {
+  backupRecords: IAccountBucketRecordsSnapshot | null;
+  legacyRecords: IAccountBucketRecordsSnapshot | null;
+}): IAccountBucketRecordsSnapshot | null {
+  const hasBackup = hasValidAccountRecords(backupRecords);
+  const hasLegacy = hasValidAccountRecords(legacyRecords);
+
+  if (!hasBackup && !hasLegacy) {
+    return null;
+  }
+  if (!hasBackup) {
+    return legacyRecords;
+  }
+  if (!hasLegacy) {
+    return backupRecords;
+  }
+
+  const backupContext = backupRecords.context.find(
+    (c) => c.id === DB_MAIN_CONTEXT_ID,
+  );
+  const legacyContext = legacyRecords.context.find(
+    (c) => c.id === DB_MAIN_CONTEXT_ID,
+  );
+  const backupVerify = backupContext?.verifyString;
+  const legacyVerify = legacyContext?.verifyString;
+  const isPasswordContextCompatible =
+    !legacyVerify ||
+    legacyVerify === DEFAULT_VERIFY_STRING ||
+    !backupVerify ||
+    backupVerify === DEFAULT_VERIFY_STRING ||
+    legacyVerify === backupVerify;
+
+  if (!isPasswordContextCompatible) {
+    return backupRecords;
+  }
+
+  const mergedContexts = mergeRecordsById(
+    legacyRecords.context,
+    backupRecords.context,
+  ).map((ctx) => {
+    if (ctx.id !== DB_MAIN_CONTEXT_ID) {
+      return ctx;
+    }
+    return {
+      ...ctx,
+      verifyString:
+        ctx.verifyString && ctx.verifyString !== DEFAULT_VERIFY_STRING
+          ? ctx.verifyString
+          : (legacyContext?.verifyString ?? ctx.verifyString),
+      nextHD: Math.max(ctx.nextHD ?? 1, legacyContext?.nextHD ?? 1),
+      nextWalletNo: Math.max(
+        ctx.nextWalletNo ?? 1,
+        legacyContext?.nextWalletNo ?? 1,
+      ),
+    };
+  });
+
+  return {
+    cloudSyncItem: mergeRecordsById(
+      legacyRecords.cloudSyncItem,
+      backupRecords.cloudSyncItem,
+    ),
+    context: mergedContexts,
+    credential: mergeRecordsById(
+      legacyRecords.credential,
+      backupRecords.credential,
+    ),
+    device: mergeRecordsById(legacyRecords.device, backupRecords.device),
+    indexedAccount: mergeRecordsById(
+      legacyRecords.indexedAccount,
+      backupRecords.indexedAccount,
+    ),
+    wallet: mergeRecordsById(legacyRecords.wallet, backupRecords.wallet),
+    account: mergeRecordsById(legacyRecords.account, backupRecords.account),
+  };
+}
+
 async function migrateBackupedDataToBucket({
   isMigrated,
   accountBucket,
@@ -156,52 +321,28 @@ async function migrateBackupedDataToBucket({
     return false;
   }
 
-  const backupDB = backupAccountBucket;
+  let backupRecords: IAccountBucketRecordsSnapshot | null = null;
+  try {
+    backupRecords = await readAccountRecordsFromDb(backupAccountBucket);
+  } catch (error) {
+    console.error('migrateBackupedDataToBucket read backup ERROR: ', error);
+  }
 
-  const cloudSyncItems: IDBCloudSyncItem[] = await backupDB.getAll(
-    ELocalDBStoreNames.CloudSyncItem,
-  );
+  let legacyRecords: IAccountBucketRecordsSnapshot | null = null;
+  if (await legacyDbExists()) {
+    try {
+      legacyRecords = await readAccountRecordsFromDb(legacyIndexedDb);
+    } catch (error) {
+      console.error('migrateBackupedDataToBucket read legacy ERROR: ', error);
+    }
+  }
 
-  const accounts: IDBAccount[] = await backupDB.getAll(
-    ELocalDBStoreNames.Account,
-  );
-
-  const credentials: IDBCredential[] = (
-    await backupDB.getAll(ELocalDBStoreNames.Credential)
-  ).filter(
-    (credential) =>
-      !accountUtils.isHyperLiquidAgentCredentialId({
-        credentialId: credential.id,
-      }),
-  );
-
-  const devices: IDBDevice[] = await backupDB.getAll(ELocalDBStoreNames.Device);
-
-  const wallets: IDBWallet[] = await backupDB.getAll(ELocalDBStoreNames.Wallet);
-
-  const indexedAccounts: IDBIndexedAccount[] = await backupDB.getAll(
-    ELocalDBStoreNames.IndexedAccount,
-  );
-
-  const contexts: IDBContext[] = await backupDB.getAll(
-    ELocalDBStoreNames.Context,
-  );
-
-  const backupContext = contexts.find((c) => c.id === DB_MAIN_CONTEXT_ID);
-  const hasValidBackupData =
-    devices.length > 0 ||
-    wallets.length > 3 ||
-    credentials.length > 0 ||
-    accounts.length > 0 ||
-    indexedAccounts.length > 0 ||
-    Boolean(
-      backupContext?.verifyString &&
-      backupContext.verifyString !== DEFAULT_VERIFY_STRING,
-    ) ||
-    Boolean(backupContext?.nextHD && backupContext.nextHD > 1) ||
-    Boolean(backupContext?.nextWalletNo && backupContext.nextWalletNo > 1);
-  if (!hasValidBackupData) {
-    return false;
+  const recordsToWrite = reconcileBackupAndLegacyAccountRecords({
+    backupRecords,
+    legacyRecords,
+  });
+  if (!recordsToWrite) {
+    return true;
   }
 
   await timerUtils.wait(1000);
@@ -219,20 +360,12 @@ async function migrateBackupedDataToBucket({
     console.log(
       'migrateBackupedDataToBucket aborted: bucketDB became populated concurrently',
     );
-    return false;
+    return true;
   }
 
   await migrateAccountBucketRecords({
     tx,
-    records: {
-      cloudSyncItem: cloudSyncItems,
-      context: contexts,
-      credential: credentials,
-      device: devices,
-      indexedAccount: indexedAccounts,
-      wallet: wallets,
-      account: accounts,
-    },
+    records: recordsToWrite,
   });
   await tx.done;
 

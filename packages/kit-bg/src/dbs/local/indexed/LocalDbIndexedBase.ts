@@ -238,9 +238,9 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
           buckets,
         });
       if (checkMigratedResult) {
-        let backupMigrated = false;
+        let accountBucketHandled = false;
         try {
-          backupMigrated = Boolean(
+          accountBucketHandled = Boolean(
             await indexedToBucketsMigration.migrateBackupedDataToBucket(
               checkMigratedResult,
             ),
@@ -255,7 +255,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
         try {
           await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket({
             ...checkMigratedResult,
-            skipAccountBucket: backupMigrated,
+            skipAccountBucket: accountBucketHandled,
           });
         } catch (error) {
           console.error(
