@@ -128,7 +128,9 @@ export default function ChainSelectorPage({
         }
       }
       const values = accountNetworkValues;
-      if (values) {
+      // The grouped value list orders its "Networks with assets" section
+      // itself and keeps the caller's order in the A-Z sections below it.
+      if (values && !(grouped && groupByNetworkValue)) {
         // Sort networks by value descending
         networks.sort((a, b) =>
           new BigNumber(values[b.id] || 0).comparedTo(
@@ -166,6 +168,8 @@ export default function ChainSelectorPage({
       networkValues,
       networkValueCurrency,
       featuredNetwork,
+      grouped,
+      groupByNetworkValue,
     ],
     {
       revalidateOnFocus: showNetworkValues,

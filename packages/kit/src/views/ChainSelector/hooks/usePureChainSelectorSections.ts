@@ -21,12 +21,16 @@ export function usePureChainSelectorSections({
   unavailableNetworks,
   accountNetworkValues,
   accountDeFiOverview,
+  featuredNetworkId,
 }: {
   networks: IServerNetwork[];
   searchKey: string;
   unavailableNetworks?: IServerNetwork[];
   accountNetworkValues?: Record<string, string>;
   accountDeFiOverview?: Record<string, { netWorth: number }>;
+  // Listed alone in an untitled first section and left out of the sections
+  // below; search results keep it in place.
+  featuredNetworkId?: string;
 }) {
   const intl = useIntl();
   const networkFuseSearch = useFuseSearch(networks);
@@ -72,7 +76,13 @@ export function usePureChainSelectorSections({
     const networksWithoutValue: IServerNetworkMatch[] = [];
     let totalValue = new BigNumber(0);
 
-    for (const network of mainnetItems) {
+    const featuredNetwork = featuredNetworkId
+      ? mainnetItems.find((network) => network.id === featuredNetworkId)
+      : undefined;
+
+    for (const network of mainnetItems.filter(
+      (item) => item !== featuredNetwork,
+    )) {
       const value = getNetworkValue(network.id);
       if (new BigNumber(value).gt(NETWORK_SHOW_VALUE_THRESHOLD_USD)) {
         networksWithValue.push(network);
@@ -119,6 +129,10 @@ export function usePureChainSelectorSections({
       });
     }
 
+    if (featuredNetwork) {
+      _sections.unshift({ data: [featuredNetwork] });
+    }
+
     if (testnetItems.length > 0) {
       _sections.push({
         title: intl.formatMessage({
@@ -146,6 +160,7 @@ export function usePureChainSelectorSections({
     networkFuseSearch,
     intl,
     getNetworkValue,
+    featuredNetworkId,
   ]);
 
   return {

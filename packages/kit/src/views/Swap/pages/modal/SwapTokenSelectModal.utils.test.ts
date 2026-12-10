@@ -8,6 +8,7 @@ import {
 import {
   buildSwapStockSelectableNetworks,
   buildSwapTokenSelectorDisableNetworks,
+  buildSwapTokenSelectorMoreNetworkIds,
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
@@ -316,6 +317,35 @@ describe('SwapTokenSelectModal.utils', () => {
         token,
       }),
     ).toBe(false);
+  });
+});
+
+describe('buildSwapTokenSelectorMoreNetworkIds', () => {
+  const network = (networkId: string, name: string, isAllNetworks = false) =>
+    ({ networkId, name, isAllNetworks }) as ISwapNetwork;
+  const allNetworks = network('onekeyall--0', 'All Networks', true);
+  const solana = network('sol--101', 'Solana');
+  const base = network('evm--8453', 'Base');
+  const arbitrum = network('evm--42161', 'arbitrum');
+  const bnb = network('evm--56', 'BNB Chain');
+
+  it('lists selectable networks A-Z without the All Networks entry', () => {
+    expect(
+      buildSwapTokenSelectorMoreNetworkIds({
+        networks: [allNetworks, solana, bnb, base, arbitrum],
+        disableNetworks: [],
+      }),
+    ).toEqual(['evm--42161', 'evm--8453', 'evm--56', 'sol--101']);
+  });
+
+  it('drops disabled networks but keeps a disabled same-chain network', () => {
+    expect(
+      buildSwapTokenSelectorMoreNetworkIds({
+        networks: [allNetworks, bnb, base, arbitrum],
+        sameChainNetwork: solana,
+        disableNetworks: ['sol--101', 'evm--8453'],
+      }),
+    ).toEqual(['evm--42161', 'evm--56', 'sol--101']);
   });
 });
 

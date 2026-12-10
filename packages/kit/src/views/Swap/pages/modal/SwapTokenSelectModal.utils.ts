@@ -247,6 +247,36 @@ export function buildSwapTokenSelectorNetworkView({
   };
 }
 
+// Networks for the mobile "more networks" page: the selectable ones in A-Z
+// order (the page lists them in letter sections), plus the same-chain network
+// even when it is disabled so its badge row stays visible.
+export function buildSwapTokenSelectorMoreNetworkIds({
+  networks,
+  sameChainNetwork,
+  disableNetworks,
+}: {
+  networks: ISwapNetwork[];
+  sameChainNetwork?: ISwapNetwork;
+  disableNetworks: string[];
+}) {
+  return [...(sameChainNetwork ? [sameChainNetwork] : []), ...networks]
+    .filter(
+      (network) =>
+        !network.isAllNetworks &&
+        (network.networkId === sameChainNetwork?.networkId ||
+          !disableNetworks.includes(network.networkId)),
+    )
+    .toSorted((a, b) => {
+      const aName = a.name.toLowerCase();
+      const bName = b.name.toLowerCase();
+      if (aName === bName) {
+        return 0;
+      }
+      return aName < bName ? -1 : 1;
+    })
+    .map((network) => network.networkId);
+}
+
 // A pasted address searches every network; keep the selected network's
 // matches first and report where the other-network section starts (-1 when
 // there is none). Without a selected network the list is returned unchanged.

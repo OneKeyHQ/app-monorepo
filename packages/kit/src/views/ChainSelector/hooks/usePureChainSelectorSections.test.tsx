@@ -40,4 +40,56 @@ describe('usePureChainSelectorSections', () => {
       { title: '🚀', ids: ['emoji'] },
     ]);
   });
+
+  it('lists the featured network first, then networks with assets, then A-Z', () => {
+    const networks = [
+      { id: 'arb', name: 'Arbitrum', isTestnet: false },
+      { id: 'base', name: 'Base', isTestnet: false },
+      { id: 'bnb', name: 'BNB Chain', isTestnet: false },
+      { id: 'eth', name: 'Ethereum', isTestnet: false },
+      { id: 'sol', name: 'Solana', isTestnet: false },
+    ] as IServerNetwork[];
+
+    const { result } = renderHook(() =>
+      usePureChainSelectorSections({
+        networks,
+        searchKey: '',
+        accountNetworkValues: { sol: '50', bnb: '9.88', eth: '13.17', arb: '1' },
+        featuredNetworkId: 'sol',
+      }),
+    );
+
+    expect(
+      result.current.sections.map((section) => ({
+        title: section.title,
+        ids: section.data.map((network) => network.id),
+      })),
+    ).toEqual([
+      { title: undefined, ids: ['sol'] },
+      {
+        title: 'network_found_assets_on_networks',
+        ids: ['eth', 'bnb'],
+      },
+      { title: 'A', ids: ['arb'] },
+      { title: 'B', ids: ['base'] },
+    ]);
+  });
+
+  it('ignores a featured network that is not in the list', () => {
+    const networks = [
+      { id: 'arb', name: 'Arbitrum', isTestnet: false },
+    ] as IServerNetwork[];
+
+    const { result } = renderHook(() =>
+      usePureChainSelectorSections({
+        networks,
+        searchKey: '',
+        featuredNetworkId: 'sol',
+      }),
+    );
+
+    expect(result.current.sections.map((section) => section.title)).toEqual([
+      'A',
+    ]);
+  });
 });

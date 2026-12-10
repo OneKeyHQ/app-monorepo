@@ -63,6 +63,7 @@ export const PureChainSelector: FC<IPureChainSelectorProps> = ({
             hideLowValueNetworkValue={hideLowValueNetworkValue}
             groupByNetworkValue={groupByNetworkValue}
             highlightSelected={highlightSelected}
+            featuredNetwork={featuredNetwork}
           />
         ) : (
           <ChainSelectorListView

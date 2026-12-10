@@ -130,6 +130,7 @@ import {
   buildSwapStockMetadataKey,
   buildSwapStockSelectableNetworks,
   buildSwapTokenSelectorDisableNetworks,
+  buildSwapTokenSelectorMoreNetworkIds,
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
@@ -1552,17 +1553,25 @@ const SwapTokenSelectPage = ({
             </XStack>
             <NetworkToggleGroup
               onMoreNetwork={() => {
+                // Same three layers as the desktop network column: the
+                // same-chain network, networks with assets by value, then
+                // every other network A-Z. Values are the wallet's cached
+                // per-network totals; mobile does not preload the selector's
+                // all-network token list the desktop column sums up.
                 openChainSelector({
                   defaultNetworkId: currentSelectNetwork?.networkId,
-                  networkIds: [
-                    ...(networkFilterData.sameChainNetwork
-                      ? [networkFilterData.sameChainNetwork]
-                      : []),
-                    ...networkFilterData.networks,
-                  ]
-                    .filter((item) => !item.isAllNetworks)
-                    .map((item) => item.networkId),
-                  disableNetworkIds: disableNetworks,
+                  networkIds: buildSwapTokenSelectorMoreNetworkIds({
+                    networks: networkFilterData.networks,
+                    sameChainNetwork: networkFilterData.sameChainNetwork,
+                    disableNetworks,
+                  }),
+                  showNetworkValues: true,
+                  hideLowValueNetworkValue: true,
+                  groupByNetworkValue: true,
+                  indexedAccountId: desktopIndexedAccountId,
+                  accountId: desktopOtherWalletTypeAccountId,
+                  recentNetworksEnabled: false,
+                  highlightSelected: true,
                   featuredNetwork: networkFilterData.sameChainNetwork
                     ? {
                         networkId: networkFilterData.sameChainNetwork.networkId,
@@ -1572,7 +1581,6 @@ const SwapTokenSelectPage = ({
                         ),
                       }
                     : undefined,
-                  grouped: false,
                   onSelect: (network) => {
                     if (!network) return;
                     const findSwapNetwork = swapAllSupportNetworks.find(

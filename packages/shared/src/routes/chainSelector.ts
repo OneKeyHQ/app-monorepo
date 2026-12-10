@@ -58,6 +58,8 @@ export type IChainSelectorParams = {
   // Grouped list only: mark the current network with a row background, like
   // the wallet network selector, instead of a check mark.
   highlightSelected?: boolean;
+  // Listed first with a badge (Swap's same-chain network). The grouped list
+  // leaves it out of the sections below.
   featuredNetwork?: {
     networkId: string;
     badgeText: string;
