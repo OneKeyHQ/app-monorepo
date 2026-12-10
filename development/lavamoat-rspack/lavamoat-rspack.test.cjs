@@ -765,6 +765,28 @@ test('message listener repair isolates MessageEvent.source per compartment and n
   const returned = capturedEventA.returnSelf();
   assert.notEqual(returned, nativeEvent);
   assert.equal(returned.target, compAGlobal);
+
+  // Cross-origin WindowProxy source must be returned without probing ownerDocument (avoids SecurityError)
+  const crossOriginSource = new Proxy(
+    {},
+    {
+      has(_t, prop) {
+        if (prop === 'ownerDocument' || prop === 'defaultView') {
+          throw new DOMException(
+            'Blocked a frame from accessing cross-origin property',
+            'SecurityError',
+          );
+        }
+        return false;
+      },
+    },
+  );
+  const crossOriginEvent = new FakeMessageEvent('message', {
+    source: crossOriginSource,
+    target: realGlobal,
+  });
+  listeners[0].fn(crossOriginEvent);
+  assert.equal(capturedEventA.source, crossOriginSource);
 });
 
 test('SES source transforms preserve string and template literals while transforming code', () => {
@@ -773,6 +795,7 @@ test('SES source transforms preserve string and template literals while transfor
     exports.s1 = "import('foo')";
     exports.s2 = '<!-- html -->';
     exports.s3 = "eval('1')";
+    exports.re = /'/;
     exports.t1 = \`prefix import('bar') <!-- \${eval('1+1')} -->\`;
     const run = () => import('baz');
     exports.hasRun = typeof run === 'function';

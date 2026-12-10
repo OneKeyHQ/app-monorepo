@@ -162,7 +162,7 @@ const MESSAGE_EVENT_REPAIR = `
           if (isHostWindow(val, realGlobal)) {
             return packageCompartmentGlobal;
           }
-          return sanitizeEventRef(val, realGlobal, packageCompartmentGlobal);
+          return val;
         }
         if (prop === 'composedPath') {
           const fn = Reflect.get(target, prop, target);

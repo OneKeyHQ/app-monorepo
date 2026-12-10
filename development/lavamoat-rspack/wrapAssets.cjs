@@ -58,233 +58,125 @@ const NEEDS_TRANSFORM = new RegExp(
   `(?:${importPatternString}|${htmlCommentPatternString}|${evalPatternString})`,
 );
 
-function isIdentChar(ch) {
-  if (!ch) return false;
-  const c = ch.charCodeAt(0);
-  return (
-    (c >= 48 && c <= 57) ||
-    (c >= 65 && c <= 90) ||
-    (c >= 97 && c <= 122) ||
-    c === 95 ||
-    c === 36
-  );
-}
-
-function isWhitespace(ch) {
-  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
-}
-
-function skipWsAndComments(source, start) {
-  let i = start;
-  const len = source.length;
-  while (i < len) {
-    if (isWhitespace(source[i])) {
-      i += 1;
-    } else if (source[i] === '/' && source[i + 1] === '/') {
-      i += 2;
-      while (i < len && source[i] !== '\n' && source[i] !== '\r') {
-        i += 1;
-      }
-    } else if (source[i] === '/' && source[i + 1] === '*') {
-      i += 2;
-      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
-        i += 1;
-      }
-      i += 2;
-    } else {
-      break;
+function collectAstSesEdits(node, baseOffset, source, edits, literalRanges) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      collectAstSesEdits(item, baseOffset, source, edits, literalRanges);
     }
-  }
-  return i;
-}
-
-function getPrevNonWsChar(source, index) {
-  let i = index - 1;
-  while (i >= 0 && isWhitespace(source[i])) {
-    i -= 1;
-  }
-  return i >= 0 ? source[i] : '';
-}
-
-function getPrevWord(source, index) {
-  let i = index - 1;
-  while (i >= 0 && isWhitespace(source[i])) {
-    i -= 1;
-  }
-  const end = i + 1;
-  while (i >= 0 && isIdentChar(source[i])) {
-    i -= 1;
-  }
-  return source.slice(i + 1, end);
-}
-
-function scanAndTransformCode(source, start, stopAtBrace) {
-  let out = '';
-  let i = start;
-  const len = source.length;
-  let braceDepth = 0;
-
-  while (i < len) {
-    const ch = source[i];
-
-    if (stopAtBrace && ch === '}' && braceDepth === 0) {
-      return { out, nextIndex: i };
-    }
-    if (ch === '{') {
-      braceDepth += 1;
-      out += ch;
-      i += 1;
-      continue;
-    }
-    if (ch === '}') {
-      if (braceDepth > 0) braceDepth -= 1;
-      out += ch;
-      i += 1;
-      continue;
-    }
-
-    // Preserve single- and double-quoted string literals verbatim
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      const strStart = i;
-      i += 1;
-      while (i < len) {
-        if (source[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (source[i] === quote) {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
-      out += source.slice(strStart, i);
-      continue;
-    }
-
-    // Preserve template literal text verbatim; still transform ${ ... } code expressions
-    if (ch === '`') {
-      out += '`';
-      i += 1;
-      while (i < len) {
-        if (source[i] === '\\') {
-          out += source.slice(i, i + 2);
-          i += 2;
-          continue;
-        }
-        if (source[i] === '`') {
-          out += '`';
-          i += 1;
-          break;
-        }
-        if (source[i] === '$' && source[i + 1] === '{') {
-          out += '${';
-          i += 2;
-          const exprRes = scanAndTransformCode(source, i, true);
-          out += exprRes.out;
-          i = exprRes.nextIndex;
-          if (i < len && source[i] === '}') {
-            out += '}';
-            i += 1;
-          }
-          continue;
-        }
-        out += source[i];
-        i += 1;
-      }
-      continue;
-    }
-
-    // Line comment: neutralize HTML comment markers only
-    if (ch === '/' && source[i + 1] === '/') {
-      const cStart = i;
-      i += 2;
-      while (i < len && source[i] !== '\n' && source[i] !== '\r') {
-        i += 1;
-      }
-      out += source
-        .slice(cStart, i)
-        .replace(/<!--/g, '< ! --')
-        .replace(/--!?>/g, '-- >');
-      continue;
-    }
-
-    // Block comment: neutralize HTML comment markers only
-    if (ch === '/' && source[i + 1] === '*') {
-      const cStart = i;
-      i += 2;
-      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
-        i += 1;
-      }
-      i = Math.min(len, i + 2);
-      out += source
-        .slice(cStart, i)
-        .replace(/<!--/g, '< ! --')
-        .replace(/--!?>/g, '-- >');
-      continue;
-    }
-
-    // HTML comment delimiters outside strings
-    if (ch === '<' && source.startsWith('<!--', i)) {
-      out += '< ! --';
-      i += 4;
-      continue;
-    }
-    if (ch === '-' && source.startsWith('-->', i)) {
-      out += '-- >';
-      i += 3;
-      continue;
-    }
-    if (ch === '-' && source.startsWith('--!>', i)) {
-      out += '-- >';
-      i += 4;
-      continue;
-    }
-
-    // Identifiers: check for dynamic `import(` or direct `eval(`
-    if (isIdentChar(ch)) {
-      const idStart = i;
-      while (i < len && isIdentChar(source[i])) {
-        i += 1;
-      }
-      const word = source.slice(idStart, i);
-      if (word === 'import') {
-        const prevCh = getPrevNonWsChar(source, idStart);
-        const nextIdx = skipWsAndComments(source, i);
-        if (prevCh !== '.' && source[nextIdx] === '(') {
-          out += '__import__';
-          continue;
-        }
-      } else if (word === 'eval') {
-        const prevCh = getPrevNonWsChar(source, idStart);
-        const prevWord = getPrevWord(source, idStart);
-        const nextIdx = skipWsAndComments(source, i);
-        if (
-          prevCh !== '.' &&
-          prevWord !== 'function' &&
-          source[nextIdx] === '('
-        ) {
-          out += '(0,eval)';
-          continue;
-        }
-      }
-      out += word;
-      continue;
-    }
-
-    out += ch;
-    i += 1;
+    return;
   }
 
-  return { out, nextIndex: i };
+  if (
+    (node.type === 'Literal' || node.type === 'TemplateElement') &&
+    typeof node.start === 'number' &&
+    typeof node.end === 'number'
+  ) {
+    literalRanges.push([node.start - baseOffset, node.end - baseOffset]);
+  }
+
+  if (node.type === 'ImportExpression' && typeof node.start === 'number') {
+    const relStart = node.start - baseOffset;
+    if (source.startsWith('import', relStart)) {
+      edits.push({
+        start: relStart,
+        end: relStart + 6,
+        replacement: '__import__',
+      });
+    }
+  } else if (
+    node.type === 'CallExpression' &&
+    node.callee?.type === 'Identifier' &&
+    node.callee.name === 'eval' &&
+    typeof node.callee.start === 'number' &&
+    typeof node.callee.end === 'number'
+  ) {
+    const relStart = node.callee.start - baseOffset;
+    const relEnd = node.callee.end - baseOffset;
+    if (source.slice(relStart, relEnd) === 'eval') {
+      edits.push({
+        start: relStart,
+        end: relEnd,
+        replacement: '(0,eval)',
+      });
+    }
+  }
+
+  for (const key of Object.keys(node)) {
+    if (
+      key === 'type' ||
+      key === 'start' ||
+      key === 'end' ||
+      key === 'loc' ||
+      key === 'range'
+    ) {
+      continue;
+    }
+    const child = node[key];
+    if (child && typeof child === 'object') {
+      collectAstSesEdits(child, baseOffset, source, edits, literalRanges);
+    }
+  }
 }
 
-function applySesSourceTransforms(source) {
+function isOffsetInsideRanges(offset, sortedRanges) {
+  for (let i = 0; i < sortedRanges.length; i += 1) {
+    const [start, end] = sortedRanges[i];
+    if (offset < start) return false;
+    if (offset >= start && offset < end) return true;
+  }
+  return false;
+}
+
+function applySesSourceTransforms(source, astContext) {
   if (!NEEDS_TRANSFORM.test(source)) {
     return source;
   }
-  return scanAndTransformCode(source, 0, false).out;
+
+  let rootNode = astContext?.node;
+  let baseOffset = astContext?.baseOffset ?? 0;
+
+  if (!rootNode) {
+    const prefix = '(async function(){';
+    const wrapped = `${prefix}${source}\n})`;
+    const parsed = parseScriptAst('<ses-transform>.js', wrapped);
+    rootNode = parsed.program;
+    baseOffset = prefix.length;
+  }
+
+  const edits = [];
+  const literalRanges = [];
+  collectAstSesEdits(rootNode, baseOffset, source, edits, literalRanges);
+
+  const sortedRanges = literalRanges.toSorted((a, b) => a[0] - b[0]);
+  const htmlRe = /<!--|--!?>/g;
+  let match = htmlRe.exec(source);
+  while (match !== null) {
+    const idx = match.index;
+    if (!isOffsetInsideRanges(idx, sortedRanges)) {
+      edits.push({
+        start: idx,
+        end: idx + match[0].length,
+        replacement: match[0][0] === '<' ? '< ! --' : '-- >',
+      });
+    }
+    match = htmlRe.exec(source);
+  }
+
+  if (edits.length === 0) {
+    return source;
+  }
+
+  const sortedEdits = edits.toSorted((a, b) => a.start - b.start);
+  let cursor = 0;
+  const parts = [];
+  for (const edit of sortedEdits) {
+    if (edit.start < cursor) continue;
+    parts.push(source.slice(cursor, edit.start), edit.replacement);
+    cursor = edit.end;
+  }
+  parts.push(source.slice(cursor));
+  return parts.join('');
 }
 
 function getPropertyKeyId(keyNode) {
@@ -447,11 +339,22 @@ function buildWrappedProperty({ code, prop, resourceId, meta }) {
     present && Boolean(name) && !name.startsWith('__unused_');
 
   const keyText = code.slice(prop.key.start, prop.key.end);
-  const bodyInner =
-    fnNode.body.type === 'BlockStatement'
-      ? code.slice(fnNode.body.start + 1, fnNode.body.end - 1)
-      : `return(${code.slice(fnNode.body.start, fnNode.body.end)})`;
-  const transformedBody = applySesSourceTransforms(bodyInner);
+  const isBlockBody = fnNode.body.type === 'BlockStatement';
+  const bodyInner = isBlockBody
+    ? code.slice(fnNode.body.start + 1, fnNode.body.end - 1)
+    : `return(${code.slice(fnNode.body.start, fnNode.body.end)})`;
+  const transformedBody = isBlockBody
+    ? applySesSourceTransforms(bodyInner, {
+        node: fnNode.body,
+        baseOffset: fnNode.body.start + 1,
+      })
+    : `return(${applySesSourceTransforms(
+        code.slice(fnNode.body.start, fnNode.body.end),
+        {
+          node: fnNode.body,
+          baseOffset: fnNode.body.start,
+        },
+      )})`;
 
   const isAsync = Boolean(fnNode.async);
   const isEsm = Boolean(meta?.isEsm);
