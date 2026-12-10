@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -8,13 +8,13 @@ import type { IDialogInstance } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { getPerpsOrderChangedMessage } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/config';
+import { formatErrorKind } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/withToast';
 import { showOrderChangeConfirmDialog } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/OrderChangeConfirmModal';
 import { useEnsureTradingEnabled } from '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback';
-import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { getPerpsOrderAmendKind } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
-import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
 import { MESSAGE_TYPES } from '../constants/messageTypes';
 
@@ -54,6 +54,10 @@ export function useChartOrderLineActions({
   const intl = useIntl();
   const actions = useHyperliquidActions();
   const ensureTradingEnabled = useEnsureTradingEnabled();
+  // Set from the moment a dialog is asked for until the user answers it. A
+  // dialog reads as open (isExist) only once it has mounted, which is too
+  // late for a second request in the same tick.
+  const hasUnansweredDialogRef = useRef(false);
 
   const handleRequest = useCallback(
     async (request: IChartOrderRequest) => {
@@ -78,6 +82,12 @@ export function useChartOrderLineActions({
         Toast.error({ title: getPerpsOrderChangedMessage() });
         restoreLine();
       };
+      const logFailure = (failedStep: string, error: unknown) =>
+        defaultLogger.app.error.log(
+          `[TradingViewPerpsV2] chart order ${
+            request.type
+          } failed at ${failedStep}: ${formatErrorKind(error)}`,
+        );
       if (!enabled || !accountAddress) {
         restoreLine();
         return;
@@ -97,9 +107,10 @@ export function useChartOrderLineActions({
           return;
         }
         const oid = Number(orderId);
-        const order = await actions.current
-          .getChartOrder({ oid, expectedAccountAddress: accountAddress })
-          .catch(() => undefined);
+        const order = await actions.current.getChartOrder({
+          oid,
+          expectedAccountAddress: accountAddress,
+        });
         step = 'loadSymbolMeta';
         const symbolMeta = order
           ? await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
@@ -143,7 +154,7 @@ export function useChartOrderLineActions({
 
         // One request at a time: a dialog the user is about to confirm must
         // not be replaced under the pointer.
-        if (dialogRef.current?.isExist()) {
+        if (hasUnansweredDialogRef.current || dialogRef.current?.isExist()) {
           restoreLine();
           return;
         }
@@ -156,8 +167,13 @@ export function useChartOrderLineActions({
           isSpot,
           quoteName: isSpot ? symbolMeta.spotUniverse?.quoteName : undefined,
           newPrice: amendPrice,
-          onCancel: restoreLine,
+          onCancel: () => {
+            hasUnansweredDialogRef.current = false;
+            restoreLine();
+          },
           onConfirm: async (isOpen) => {
+            hasUnansweredDialogRef.current = false;
+            let confirmStep = 'enableTrading';
             try {
               await ensureTradingEnabled();
               if (!isOpen() || !isCurrent()) {
@@ -165,12 +181,14 @@ export function useChartOrderLineActions({
                 return;
               }
               if (amendPrice === undefined) {
+                confirmStep = 'cancelOrder';
                 await actions.current.cancelChartOrder({
                   oid,
                   coin: order.coin,
                   expectedAccountAddress: accountAddress,
                 });
               } else {
+                confirmStep = 'amendOrder';
                 await actions.current.amendChartOrder({
                   coin: order.coin,
                   oid,
@@ -179,26 +197,27 @@ export function useChartOrderLineActions({
                   expectedOrder: order,
                 });
               }
-            } catch {
+            } catch (error) {
               // The enable-trading flow and the order actions own the
               // user-facing messages.
+              logFailure(confirmStep, error);
               restoreLine();
             }
           },
         });
+        hasUnansweredDialogRef.current = true;
       } catch (error) {
-        // The kind of error only: its message can quote what it failed on,
-        // and an HTTP error also carries its request and response.
-        const { name, className, code } = toPlainErrorObject(error);
-        defaultLogger.app.error.log(
-          `[TradingViewPerpsV2] chart order ${
-            request.type
-          } failed at ${step}: ${stringUtils.stableStringify({
-            name,
-            className,
-            code,
-          })}`,
-        );
+        logFailure(step, error);
+        // A failed lookup says nothing about the order, so this is not the
+        // "order changed" message. A request the chart has moved on from
+        // ends quietly, as it does when its lookups succeed.
+        if (isCurrent()) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            }),
+          });
+        }
         restoreLine();
       }
     },

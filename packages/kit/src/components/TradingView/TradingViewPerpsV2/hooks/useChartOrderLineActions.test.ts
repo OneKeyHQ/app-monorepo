@@ -5,6 +5,8 @@ import { act, renderHook } from '@testing-library/react';
 import { Toast } from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
 import type { showOrderChangeConfirmDialog } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/OrderChangeConfirmModal';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { MESSAGE_TYPES } from '../constants/messageTypes';
@@ -32,7 +34,9 @@ const mockGetSymbolMeta = jest.fn<Promise<unknown>, [unknown]>();
 const mockSendMessage = jest.fn();
 const mockLogError = jest.fn<void, [string]>();
 
-jest.mock('react-intl', () => ({ useIntl: () => ({}) }));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
 jest.mock('@onekeyhq/components', () => ({
   Toast: { error: jest.fn() },
 }));
@@ -371,6 +375,15 @@ describe('requests the app cannot match to its own order', () => {
 describe('requests that fail before the dialog', () => {
   it.each([
     {
+      name: 'the order lookup',
+      message: 'The active trading account changed. Please try again.',
+      fail: (message: string) =>
+        mockGetChartOrder.mockRejectedValueOnce(new OneKeyLocalError(message)),
+      step: 'findOrder',
+      error:
+        '{"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}',
+    },
+    {
       name: 'the symbol lookup',
       // An HTTP error carries the request and the response it came from.
       message: '503 Service Unavailable',
@@ -397,7 +410,7 @@ describe('requests that fail before the dialog', () => {
       error: '{"name":"TypeError"}',
     },
   ])(
-    'puts the line back and logs the step and kind of error when $name fails',
+    'says it failed, puts the line back and logs the step and kind of error when $name fails',
     async ({ message, fail, step, error }) => {
       const consoleError = jest
         .spyOn(console, 'error')
@@ -416,11 +429,32 @@ describe('requests that fail before the dialog', () => {
       ]);
       expect(mockLogError.mock.calls[0][0]).not.toContain(message);
       expect(consoleError).not.toHaveBeenCalled();
+      // A failure, not the "order changed" a missing order gets.
+      expect((Toast.error as jest.Mock).mock.calls).toEqual([
+        [{ title: ETranslations.global_an_error_occurred }],
+      ]);
       expect(mockAmendChartOrder).not.toHaveBeenCalled();
       expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
       consoleError.mockRestore();
     },
   );
+
+  it('logs a failed lookup without a message once the account, symbol or chart changed', async () => {
+    mockGetChartOrder.mockImplementation(async () => {
+      generationRef.current += 1;
+      throw new OneKeyLocalError('lookup failed');
+    });
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderPriceUpdate(priceUpdate));
+    await flush();
+
+    expect(mockLogError).toHaveBeenCalledWith(
+      '[TradingViewPerpsV2] chart order priceUpdate failed at findOrder: {"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}',
+    );
+    expect(Toast.error).not.toHaveBeenCalled();
+    expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
 
   it('names a cancel press in the log, without the error message', async () => {
     mockGetSymbolMeta.mockRejectedValueOnce(
@@ -440,6 +474,58 @@ describe('requests that fail before the dialog', () => {
   });
 });
 
+describe('requests that fail after the confirm press', () => {
+  it.each([
+    {
+      name: 'enabling trading',
+      request: 'priceUpdate',
+      fail: (error: Error) =>
+        mockEnsureTradingEnabled.mockRejectedValueOnce(error),
+      step: 'enableTrading',
+    },
+    {
+      name: 'the amendment',
+      request: 'priceUpdate',
+      fail: (error: Error) => mockAmendChartOrder.mockRejectedValueOnce(error),
+      step: 'amendOrder',
+    },
+    {
+      name: 'the cancellation',
+      request: 'cancel',
+      fail: (error: Error) => mockCancelChartOrder.mockRejectedValueOnce(error),
+      step: 'cancelOrder',
+    },
+  ] as const)(
+    'logs the step and kind of error when $name fails',
+    async ({ request, fail, step }) => {
+      // The flows below show this text to the user; the log must not hold it.
+      const message = 'The order changed. Please refresh and try again.';
+      fail(new OneKeyLocalError(message));
+      const { result } = renderActions();
+
+      act(() =>
+        request === 'cancel'
+          ? result.current.onOrderCancel(cancelRequest)
+          : result.current.onOrderPriceUpdate(priceUpdate),
+      );
+      await flush();
+      await confirm();
+
+      expect(mockLogError.mock.calls).toEqual([
+        [
+          `[TradingViewPerpsV2] chart order ${request} failed at ${step}: {"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}`,
+        ],
+      ]);
+      expect(mockLogError.mock.calls[0][0]).not.toContain(message);
+      // The enable-trading flow and the order actions show their own message.
+      expect(Toast.error).not.toHaveBeenCalled();
+      expect(mockSendMessage.mock.calls).toEqual(
+        request === 'cancel' ? [] : [[restoreLineMessage]],
+      );
+    },
+  );
+});
+
 describe('dialog slot and context', () => {
   it('keeps an open dialog instead of replacing it', async () => {
     const { result } = renderActions();
@@ -452,6 +538,64 @@ describe('dialog slot and context', () => {
     expect(mockShowDialog).toHaveBeenCalledTimes(1);
     expect(lastDialog().newPrice).toBeUndefined();
     expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+
+  describe('before the dialog has mounted', () => {
+    // A dialog reads as open only once it has mounted.
+    beforeEach(() => {
+      mockShowDialog.mockImplementation(
+        () => ({ isExist: () => false }) as unknown as IDialogInstance,
+      );
+    });
+
+    it('opens one dialog for two requests in the same tick', async () => {
+      const { result } = renderActions();
+
+      act(() => {
+        result.current.onOrderCancel(cancelRequest);
+        result.current.onOrderPriceUpdate(priceUpdate);
+      });
+      await flush();
+
+      expect(mockShowDialog).toHaveBeenCalledTimes(1);
+      expect(lastDialog().newPrice).toBeUndefined();
+      expect(mockSendMessage.mock.calls).toEqual([[restoreLineMessage]]);
+    });
+
+    it.each(['dismissed', 'confirmed'] as const)(
+      'takes the next request once the dialog is %s',
+      async (answer) => {
+        const { result } = renderActions();
+
+        act(() => result.current.onOrderCancel(cancelRequest));
+        await flush();
+        if (answer === 'dismissed') {
+          act(() => lastDialog().onCancel());
+        } else {
+          await confirm();
+        }
+        act(() => result.current.onOrderPriceUpdate(priceUpdate));
+        await flush();
+
+        expect(mockShowDialog).toHaveBeenCalledTimes(2);
+        expect(lastDialog().newPrice).toBe('96000');
+      },
+    );
+
+    it('takes the next request after a dialog that could not open', async () => {
+      mockShowDialog.mockImplementationOnce(() => {
+        throw new TypeError('no dialog host');
+      });
+      const { result } = renderActions();
+
+      act(() => result.current.onOrderCancel(cancelRequest));
+      await flush();
+      act(() => result.current.onOrderPriceUpdate(priceUpdate));
+      await flush();
+
+      expect(mockShowDialog).toHaveBeenCalledTimes(2);
+      expect(lastDialog().newPrice).toBe('96000');
+    });
   });
 
   it('drops a request when the account, symbol or chart changed meanwhile', async () => {
