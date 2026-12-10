@@ -292,7 +292,7 @@ function SupportComposer({
         <XStack alignItems="flex-end" p="$1.5" gap="$1">
           <IconButton
             testID="support-add-image"
-            icon="ImageSquare2MountainsOutline"
+            icon="PlusLargeOutline"
             accessibilityLabel={addImageLabel}
             aria-label={addImageLabel}
             variant="tertiary"
@@ -313,7 +313,15 @@ function SupportComposer({
               id: ETranslations.global_contact_us,
             })}
             flex={1}
-            minHeight={COMPOSER_BUTTON}
+            // The apps drop the field's line height, so one line is shorter
+            // than the buttons. Android would draw it at the top of a 32 dp
+            // field, above their center, so there the field keeps its own
+            // height and centers in the row; centering the text inside the
+            // field would stop it scrolling past `maxHeight`.
+            minHeight={
+              platformEnv.isNativeAndroid ? undefined : COMPOSER_BUTTON
+            }
+            alignSelf={platformEnv.isNativeAndroid ? 'center' : undefined}
             maxHeight={COMPOSER_MAX_HEIGHT}
             // iOS and Android cap a field at `numberOfLines`, so the apps leave
             // it unset and the field grows with its text up to `maxHeight`. On
@@ -324,7 +332,8 @@ function SupportComposer({
             borderRadius={0}
             bg="transparent"
             px="$1"
-            // A 24 dp line in a 32 dp box, level with the buttons.
+            // One line fills the 32 dp box on web (24 dp line height), level
+            // with the buttons.
             py="$1"
             // The outline reset is web-only. On Android a focus style drops the
             // field's padding while it is focused.
