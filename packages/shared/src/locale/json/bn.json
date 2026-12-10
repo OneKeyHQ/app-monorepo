@@ -3585,6 +3585,7 @@
   "market_chart_range_months__title": "{count, plural, other {# মাস}}",
   "market_chart_range_weeks__title": "{count, plural, other {# সপ্তাহ}}",
   "market_chart_range_years__title": "{count, plural, other {# বছর}}",
+  "market_chart_session_prev_day_time__title": "আগের দিন {time}",
   "market_chart_settings_candle_summary__title": "ক্যান্ডেল সারাংশ",
   "market_chart_settings_floating_window__title": "ফ্লোটিং উইন্ডো",
   "market_drawing_tool_note__title": "নোট",

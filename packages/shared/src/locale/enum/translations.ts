@@ -3590,6 +3590,7 @@ export enum ETranslations {
   market_chart_range_months__title = 'market_chart_range_months__title',
   market_chart_range_weeks__title = 'market_chart_range_weeks__title',
   market_chart_range_years__title = 'market_chart_range_years__title',
+  market_chart_session_prev_day_time__title = 'market_chart_session_prev_day_time__title',
   market_chart_settings_candle_summary__title = 'market_chart_settings_candle_summary__title',
   market_chart_settings_floating_window__title = 'market_chart_settings_floating_window__title',
   market_drawing_tool_note__title = 'market_drawing_tool_note__title',

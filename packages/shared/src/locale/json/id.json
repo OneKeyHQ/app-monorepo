@@ -3585,6 +3585,7 @@
   "market_chart_range_months__title": "{count, plural, other {# bulan}}",
   "market_chart_range_weeks__title": "{count, plural, other {# minggu}}",
   "market_chart_range_years__title": "{count, plural, other {# tahun}}",
+  "market_chart_session_prev_day_time__title": "{time} hari sebelumnya",
   "market_chart_settings_candle_summary__title": "Ringkasan candle",
   "market_chart_settings_floating_window__title": "Jendela mengambang",
   "market_drawing_tool_note__title": "Catatan",
