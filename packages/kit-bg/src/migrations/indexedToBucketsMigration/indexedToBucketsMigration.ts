@@ -112,7 +112,10 @@ async function migrateBackupedDataToBucket({
   isMigrated,
   accountBucket,
   backupAccountBucket,
-}: ICheckCurrentDBIsMigratedToBucketResult) {
+  allowOverwriteAfterLegacyMigration = false,
+}: ICheckCurrentDBIsMigratedToBucketResult & {
+  allowOverwriteAfterLegacyMigration?: boolean;
+}) {
   if (platformEnv.isWebDappMode) {
     return;
   }
@@ -163,40 +166,44 @@ async function migrateBackupedDataToBucket({
 
   // Re-verify inside the write transaction that the primary account bucket is
   // still empty so a concurrent tab creating a wallet cannot be overwritten.
-  const [
-    txAccountCount,
-    txIndexedAccountCount,
-    txWalletCount,
-    txDeviceCount,
-    txCredentialCount,
-    txContext,
-  ] = await Promise.all([
-    tx.objectStore(ELocalDBStoreNames.Account).count(),
-    tx.objectStore(ELocalDBStoreNames.IndexedAccount).count(),
-    tx.objectStore(ELocalDBStoreNames.Wallet).count(),
-    tx.objectStore(ELocalDBStoreNames.Device).count(),
-    tx.objectStore(ELocalDBStoreNames.Credential).count(),
-    tx.objectStore(ELocalDBStoreNames.Context).get(DB_MAIN_CONTEXT_ID),
-  ]);
-  const isNowPopulated =
-    txDeviceCount > 0 ||
-    txWalletCount > 3 ||
-    txCredentialCount > 0 ||
-    txAccountCount > 0 ||
-    txIndexedAccountCount > 0 ||
-    Boolean(
-      txContext?.verifyString &&
-      txContext.verifyString !== DEFAULT_VERIFY_STRING,
-    ) ||
-    Boolean(txContext?.nextHD && txContext.nextHD > 1) ||
-    Boolean(txContext?.nextWalletNo && txContext.nextWalletNo > 1);
-  if (isNowPopulated) {
-    tx.abort();
-    void tx.done.catch(() => undefined);
-    console.log(
-      'migrateBackupedDataToBucket aborted: bucketDB became populated concurrently',
-    );
-    return;
+  // Skip this guard only when migrateOneKeyV5LegacyDBToBucket just populated
+  // the bucket in the same startup pass and backupAccount holds newer data.
+  if (!allowOverwriteAfterLegacyMigration) {
+    const [
+      txAccountCount,
+      txIndexedAccountCount,
+      txWalletCount,
+      txDeviceCount,
+      txCredentialCount,
+      txContext,
+    ] = await Promise.all([
+      tx.objectStore(ELocalDBStoreNames.Account).count(),
+      tx.objectStore(ELocalDBStoreNames.IndexedAccount).count(),
+      tx.objectStore(ELocalDBStoreNames.Wallet).count(),
+      tx.objectStore(ELocalDBStoreNames.Device).count(),
+      tx.objectStore(ELocalDBStoreNames.Credential).count(),
+      tx.objectStore(ELocalDBStoreNames.Context).get(DB_MAIN_CONTEXT_ID),
+    ]);
+    const isNowPopulated =
+      txDeviceCount > 0 ||
+      txWalletCount > 3 ||
+      txCredentialCount > 0 ||
+      txAccountCount > 0 ||
+      txIndexedAccountCount > 0 ||
+      Boolean(
+        txContext?.verifyString &&
+        txContext.verifyString !== DEFAULT_VERIFY_STRING,
+      ) ||
+      Boolean(txContext?.nextHD && txContext.nextHD > 1) ||
+      Boolean(txContext?.nextWalletNo && txContext.nextWalletNo > 1);
+    if (isNowPopulated) {
+      tx.abort();
+      void tx.done.catch(() => undefined);
+      console.log(
+        'migrateBackupedDataToBucket aborted: bucketDB became populated concurrently',
+      );
+      return;
+    }
   }
 
   await migrateAccountBucketRecords({

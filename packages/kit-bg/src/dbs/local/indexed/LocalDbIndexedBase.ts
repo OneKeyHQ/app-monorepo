@@ -238,9 +238,12 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
           buckets,
         });
       if (checkMigratedResult) {
+        let legacyMigrated = false;
         try {
-          await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket(
-            checkMigratedResult,
+          legacyMigrated = Boolean(
+            await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket(
+              checkMigratedResult,
+            ),
           );
         } catch (error) {
           console.error(
@@ -250,9 +253,10 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
           );
         }
         try {
-          await indexedToBucketsMigration.migrateBackupedDataToBucket(
-            checkMigratedResult,
-          );
+          await indexedToBucketsMigration.migrateBackupedDataToBucket({
+            ...checkMigratedResult,
+            allowOverwriteAfterLegacyMigration: legacyMigrated,
+          });
         } catch (error) {
           console.error(
             'migrateBackupedDataToBucket ERROR: ',
