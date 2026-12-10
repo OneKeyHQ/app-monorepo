@@ -2758,9 +2758,10 @@ export default class ServiceSwap extends ServiceBase {
     return { fundedNetworkIds, failedNetworkIds };
   }
 
-  // Per network, so every stock that trades on it shares one answer. Failures
-  // throw and are not cached; a settled answer is kept as long as the funding
-  // source list above.
+  // Per network, so every stock that trades on it shares one answer. One
+  // balance that covers a buy settles it, whatever the other reads say. Short
+  // of that, a failed read throws and is not cached; a settled answer is kept
+  // as long as the funding source list above.
   private getStockPayNetworkFundedMemo = memoizee(
     async (
       _accountKey: string,
@@ -2786,7 +2787,7 @@ export default class ServiceSwap extends ServiceBase {
       const payTokens = (config.speedConfig?.defaultTokens ?? []).filter(
         (token) => !token.isNative && isStockPayTokenSymbol(token.symbol),
       );
-      const balances = await Promise.all(
+      const reads = await Promise.allSettled(
         payTokens.map(async (payToken) => {
           const details = await this.fetchSwapTokenDetails({
             protocol: EProtocolOfExchange.STOCK,
@@ -2806,7 +2807,14 @@ export default class ServiceSwap extends ServiceBase {
           return detail;
         }),
       );
-      return isStockPayNetworkFunded(balances);
+      const balances = reads.flatMap((read) =>
+        read.status === 'fulfilled' ? [read.value] : [],
+      );
+      if (isStockPayNetworkFunded(balances)) return true;
+      if (balances.length < reads.length) {
+        throw new OneKeyLocalError('Stock pay balance is unavailable');
+      }
+      return false;
     },
     { max: 60, maxAge: 60_000, promise: true },
   );

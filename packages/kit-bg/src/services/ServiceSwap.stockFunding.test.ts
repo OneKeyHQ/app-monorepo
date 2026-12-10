@@ -331,11 +331,33 @@ describe('stock funding discovery', () => {
       });
     });
 
-    it('names a network it could not read as failed and asks again next time', async () => {
+    it('takes one readable balance that covers a buy, whatever the other read says', async () => {
       const { service, fetchDetails } = createFundedService({
         'evm--1:USDC': 'error',
         'evm--1:USDT': '100',
         'evm--56:USDC': '50',
+        'evm--56:USDT': undefined,
+      });
+      const ask = () =>
+        service.getStockFundedPayNetworkIds({
+          stockFunding: account,
+          networkIds: ['evm--1', 'evm--56'],
+        });
+      const funded = {
+        fundedNetworkIds: ['evm--1', 'evm--56'],
+        failedNetworkIds: [],
+      };
+      await expect(ask()).resolves.toEqual(funded);
+      // Settled, so kept like any other answer.
+      await expect(ask()).resolves.toEqual(funded);
+      expect(fetchDetails).toHaveBeenCalledTimes(4);
+    });
+
+    it('names a network it could not read as failed and asks again next time', async () => {
+      const { service, fetchDetails } = createFundedService({
+        'evm--1:USDC': 'error',
+        'evm--1:USDT': '19',
+        'evm--56:USDC': '5',
         'evm--56:USDT': undefined,
         'evm--8453:USDC': '100',
         'evm--8453:USDT': '100',
