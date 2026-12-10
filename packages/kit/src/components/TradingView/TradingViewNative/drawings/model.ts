@@ -739,13 +739,58 @@ export function moveDrawing(
   };
 }
 
-export function parseDrawings(value: string | null): IDrawing[] {
+export type IDrawingColorRestorer = (color: string) => string | undefined;
+
+// The style settings once saved a theme token such as `$red9` in the three
+// colors they set. A drawing keeps hex colors only, so one saved with a token
+// was left out at the next load. `restoreColor` gives the hex color to show
+// in the token's place; a color it does not know stays, and is refused below.
+function restoreSavedDrawingColors(
+  item: unknown,
+  restoreColor: IDrawingColorRestorer,
+) {
+  'worklet';
+
+  if (!item || typeof item !== 'object') return;
+  const restore = (color: unknown) =>
+    typeof color === 'string' && !/^#[\da-f]{6}$/i.test(color)
+      ? (restoreColor(color) ?? color)
+      : color;
+  const drawing = item as {
+    fillColor?: unknown;
+    textColor?: unknown;
+    levels?: unknown;
+  };
+  if (drawing.fillColor !== undefined) {
+    drawing.fillColor = restore(drawing.fillColor);
+  }
+  if (drawing.textColor !== undefined) {
+    drawing.textColor = restore(drawing.textColor);
+  }
+  if (!Array.isArray(drawing.levels)) return;
+  for (const level of drawing.levels as unknown[]) {
+    if (level && typeof level === 'object') {
+      const entry = level as { color?: unknown };
+      entry.color = restore(entry.color);
+    }
+  }
+}
+
+export function parseDrawings(
+  value: string | null,
+  restoreColor?: IDrawingColorRestorer,
+): IDrawing[] {
   'worklet';
 
   if (!value) return [];
   try {
     const parsed: unknown = JSON.parse(value);
     if (!Array.isArray(parsed)) return [];
+    if (restoreColor) {
+      for (const item of parsed as unknown[]) {
+        restoreSavedDrawingColors(item, restoreColor);
+      }
+    }
     const ids = new Set<string>();
     return parsed
       .filter((item: unknown): item is IDrawing => {
