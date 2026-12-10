@@ -1,0 +1,667 @@
+/* eslint-disable no-new-func, no-new, max-classes-per-file -- node:test runtime execution assertions */
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+const {
+  diffRspackPolicies,
+  normalizeRspackPolicy,
+  stringifyRspackPolicy,
+  validateRspackPolicy,
+} = require('./policy-utils.cjs');
+const { buildRepairs } = require('./repairs.cjs');
+const { wrapChunkAssets } = require('./wrapAssets.cjs');
+
+function makeMockCompilation(assets) {
+  const updated = {};
+  return {
+    chunks: [{ files: new Set(Object.keys(assets)) }],
+    updateAsset(name, src) {
+      updated[name] = src.source().toString();
+    },
+    getUpdated: () => updated,
+  };
+}
+
+function makeRawAsset(code) {
+  return { source: () => code };
+}
+
+test('Fail-Closed aborts build when 1 protectable module is missing', () => {
+  const assets = {
+    'chunk.js': makeRawAsset(
+      `"use strict";\n(self["rspackChunkweb"] = self["rspackChunkweb"] || []).push([[1], {\n100(module, exports, __webpack_require__) { exports.a = 1; }\n}]);`,
+    ),
+  };
+  const compilation = makeMockCompilation(assets);
+  const moduleAnalysis = {
+    protectableModuleIds: new Set([100, 101]),
+    excludedModuleIds: new Set(),
+    nonJsModuleIds: new Set(),
+    unenforceableModuleIds: [],
+    contextModules: [],
+    moduleIdToMeta: new Map([
+      [100, { moduleId: 100, isEsm: false, resource: '/a.js' }],
+      [101, { moduleId: 101, isEsm: false, resource: '/missing.js' }],
+    ]),
+  };
+  const identifierLookup = {
+    moduleIdToResourceId: new Map([
+      [100, 'pkg-a'],
+      [101, 'pkg-b'],
+    ]),
+  };
+
+  assert.throws(
+    () =>
+      wrapChunkAssets({
+        compilation,
+        assets,
+        moduleAnalysis,
+        identifierLookup,
+      }),
+    /Fail-Closed Assertion Failed.*wrapped=1, expected=2.*missing\.js/,
+  );
+});
+
+test('Fail-Closed aborts build on unknown moduleId in chunk', () => {
+  const assets = {
+    'chunk.js': makeRawAsset(
+      `(self["rspackChunkweb"] = self["rspackChunkweb"] || []).push([[1], {\n100(module) { module.exports = 1; },\n999(module) { module.exports = 2; }\n}]);`,
+    ),
+  };
+  const compilation = makeMockCompilation(assets);
+  const moduleAnalysis = {
+    protectableModuleIds: new Set([100]),
+    excludedModuleIds: new Set(),
+    nonJsModuleIds: new Set(),
+    unenforceableModuleIds: [],
+    contextModules: [],
+    moduleIdToMeta: new Map([
+      [100, { moduleId: 100, isEsm: false, resource: '/a.js' }],
+    ]),
+  };
+  const identifierLookup = {
+    moduleIdToResourceId: new Map([[100, 'pkg-a']]),
+  };
+
+  assert.throws(
+    () =>
+      wrapChunkAssets({
+        compilation,
+        assets,
+        moduleAnalysis,
+        identifierLookup,
+      }),
+    /Unknown moduleId "999"/,
+  );
+});
+
+test('wraps CJS this-binding, ESM strict this=undefined, and async TLA modules', async () => {
+  const assets = {
+    'chunk.js': makeRawAsset(
+      `"use strict";\n(self["rspackChunkweb"] = self["rspackChunkweb"] || []).push([[1], {\n` +
+        `100(module, exports) { this.cjsVal = 42; exports.ok = (this === exports); },\n` +
+        `101(__unused_rspack_module, __webpack_exports__, __webpack_require__) { __webpack_exports__.esmThis = this; },\n` +
+        `102: async function(module, __webpack_exports__, __webpack_require__) { const v = await Promise.resolve(7); __webpack_exports__.val = v; }\n` +
+        `}]);`,
+    ),
+  };
+  const compilation = makeMockCompilation(assets);
+  const moduleAnalysis = {
+    protectableModuleIds: new Set([100, 101, 102]),
+    excludedModuleIds: new Set(),
+    nonJsModuleIds: new Set(),
+    unenforceableModuleIds: [],
+    contextModules: [],
+    moduleIdToMeta: new Map([
+      [100, { moduleId: 100, isEsm: false, resource: '/cjs.js' }],
+      [101, { moduleId: 101, isEsm: true, resource: '/esm.mjs' }],
+      [102, { moduleId: 102, isEsm: true, resource: '/tla.mjs' }],
+    ]),
+  };
+  const identifierLookup = {
+    moduleIdToResourceId: new Map([
+      [100, 'pkg-cjs'],
+      [101, 'pkg-esm'],
+      [102, 'pkg-tla'],
+    ]),
+  };
+
+  const metrics = wrapChunkAssets({
+    compilation,
+    assets,
+    moduleAnalysis,
+    identifierLookup,
+  });
+  assert.equal(metrics.wrappedCount, 3);
+  assert.equal(metrics.totalAsyncModulesWrapped, 1);
+
+  const out = compilation.getUpdated()['chunk.js'];
+  const modules = {};
+  const fakeSelf = {
+    rspackChunkweb: { push: ([, mods]) => Object.assign(modules, mods) },
+  };
+  new Function('self', out)(fakeSelf);
+
+  const lmFn = (_id, kit) => ({
+    s: new Proxy(Object.create(null), { has: () => true }),
+    r: kit,
+    g: { Promise },
+  });
+  const fakeReq = Object.assign(() => {}, { _L: lmFn, _LM_: lmFn });
+
+  const m100 = { exports: {} };
+  modules[100].call(m100.exports, m100, m100.exports, fakeReq);
+  assert.equal(m100.exports.cjsVal, 42);
+  assert.equal(m100.exports.ok, true);
+
+  const m101 = { exports: {} };
+  modules[101].call(m101.exports, m101, m101.exports, fakeReq);
+  assert.equal(m101.exports.esmThis, undefined);
+
+  const m102 = { exports: {} };
+  await modules[102].call(m102.exports, m102, m102.exports, fakeReq);
+  assert.equal(m102.exports.val, 7);
+});
+
+test('buildRepairs includes targeted repairs based on policy globals', () => {
+  const minimal = buildRepairs({ resources: {} });
+  assert.ok(minimal.includes('elevateSecretPrototype'));
+  assert.ok(!minimal.includes('MessageEvent'));
+
+  const withMsg = buildRepairs({
+    resources: { pkgA: { globals: { addEventListener: true, event: true } } },
+  });
+  assert.ok(withMsg.includes('MessageEvent'));
+  assert.ok(withMsg.includes('globalThis.event = undefined'));
+});
+
+test('SES source transforms preserve function eval in strings and member .eval() calls', () => {
+  const assets = {
+    'chunk.js': makeRawAsset(
+      `(self["rspackChunkweb"] = self["rspackChunkweb"] || []).push([[1], {\n` +
+        `100(module) { const src = "function eval(x) { return x; }"; const obj = { eval: (v) => v }; module.exports = { src, a: obj.eval(1) }; }\n` +
+        `}]);`,
+    ),
+  };
+  const compilation = makeMockCompilation(assets);
+  const moduleAnalysis = {
+    protectableModuleIds: new Set([100]),
+    excludedModuleIds: new Set(),
+    nonJsModuleIds: new Set(),
+    unenforceableModuleIds: [],
+    contextModules: [],
+    moduleIdToMeta: new Map([
+      [100, { moduleId: 100, isEsm: false, resource: '/eval-safe.js' }],
+    ]),
+  };
+  const identifierLookup = {
+    moduleIdToResourceId: new Map([[100, 'pkg-eval']]),
+  };
+  wrapChunkAssets({ compilation, assets, moduleAnalysis, identifierLookup });
+  const out = compilation.getUpdated()['chunk.js'];
+  assert.doesNotMatch(out, /function\s*\(0,eval\)/);
+  assert.doesNotMatch(out, /\.\(0,eval\)/);
+  // Must parse without SyntaxError
+  new Function('self', out);
+});
+
+test('message listener repair supports removeEventListener, deduplication, and capture separation', () => {
+  const repairSrc = buildRepairs({
+    resources: {
+      pkgA: { globals: { addEventListener: true, removeEventListener: true } },
+    },
+  });
+  const exportsObj = {};
+  const fakeWindow = new EventTarget();
+  fakeWindow.window = fakeWindow;
+  fakeWindow.MessageEvent = function MockMessageEvent(type, init) {
+    const ev = new Event(type);
+    ev.data = init?.data;
+    return ev;
+  };
+  fakeWindow.Compartment = class MockCompartment {
+    constructor() {
+      this.globalThis = {};
+    }
+  };
+  new Function(
+    'exports',
+    'globalThis',
+    'MessageEvent',
+    'Compartment',
+    repairSrc,
+  )(exportsObj, fakeWindow, fakeWindow.MessageEvent, fakeWindow.Compartment);
+
+  const compGlobal = {};
+  const endowments = {
+    addEventListener: EventTarget.prototype.addEventListener,
+    removeEventListener: EventTarget.prototype.removeEventListener,
+  };
+  exportsObj.addEventListener(endowments, fakeWindow, compGlobal);
+  exportsObj.removeEventListener(endowments, fakeWindow, compGlobal);
+
+  let bubbleHits = 0;
+  let captureHits = 0;
+  const onBubble = () => {
+    bubbleHits += 1;
+  };
+  const onCapture = () => {
+    captureHits += 1;
+  };
+
+  // Duplicate add with same capture flag must deduplicate
+  endowments.addEventListener('message', onBubble, { capture: false });
+  endowments.addEventListener('message', onBubble, { capture: false });
+  endowments.addEventListener('message', onCapture, { capture: true });
+
+  fakeWindow.dispatchEvent(new Event('message'));
+  assert.equal(bubbleHits, 1);
+  assert.equal(captureHits, 1);
+
+  // Removing bubble listener must not remove capture listener
+  endowments.removeEventListener('message', onBubble, { capture: false });
+  fakeWindow.dispatchEvent(new Event('message'));
+  assert.equal(bubbleHits, 1);
+  assert.equal(captureHits, 2);
+
+  // Removing capture listener must stop further invocations
+  endowments.removeEventListener('message', onCapture, { capture: true });
+  fakeWindow.dispatchEvent(new Event('message'));
+  assert.equal(captureHits, 2);
+
+  // Verify native host window is never exposed via event.target / currentTarget / composedPath
+  let msgSnapshot;
+  const inspectMessage = (ev) => {
+    msgSnapshot = {
+      target: ev.target,
+      currentTarget: ev.currentTarget,
+      path: ev.composedPath(),
+    };
+    ev.preventDefault();
+  };
+  endowments.addEventListener('message', inspectMessage);
+  fakeWindow.dispatchEvent(new Event('message'));
+  assert.equal(msgSnapshot.target, compGlobal);
+  assert.equal(msgSnapshot.currentTarget, compGlobal);
+  assert.notEqual(msgSnapshot.target, fakeWindow);
+  assert.ok(!msgSnapshot.path.includes(fakeWindow));
+  endowments.removeEventListener('message', inspectMessage);
+
+  // Also verify non-message events (e.g. resize) mask host window and support object listeners
+  let resizeSnapshot;
+  const resizeHandler = {
+    handleEvent(ev) {
+      resizeSnapshot = {
+        target: ev.target,
+        currentTarget: ev.currentTarget,
+      };
+    },
+  };
+  endowments.addEventListener('resize', resizeHandler);
+  fakeWindow.dispatchEvent(new Event('resize'));
+  assert.equal(resizeSnapshot.target, compGlobal);
+  assert.equal(resizeSnapshot.currentTarget, compGlobal);
+  assert.notEqual(resizeSnapshot.target, fakeWindow);
+  endowments.removeEventListener('resize', resizeHandler);
+  resizeSnapshot = undefined;
+  fakeWindow.dispatchEvent(new Event('resize'));
+  assert.equal(resizeSnapshot, undefined);
+
+  // Verify BeforeUnloadEvent-style native brand-checked returnValue setter works through Proxy
+  const beforeUnloadEv = new Event('beforeunload');
+  let storedReturnValue = '';
+  Object.defineProperty(beforeUnloadEv, 'returnValue', {
+    get() {
+      if (this !== beforeUnloadEv) {
+        throw new TypeError('Illegal invocation');
+      }
+      return storedReturnValue;
+    },
+    set(v) {
+      if (this !== beforeUnloadEv) {
+        throw new TypeError('Illegal invocation');
+      }
+      storedReturnValue = String(v);
+    },
+    configurable: true,
+  });
+  const onBeforeUnload = (ev) => {
+    ev.preventDefault();
+    ev.returnValue = true;
+  };
+  endowments.addEventListener('beforeunload', onBeforeUnload);
+  fakeWindow.dispatchEvent(beforeUnloadEv);
+  assert.equal(storedReturnValue, 'true');
+  endowments.removeEventListener('beforeunload', onBeforeUnload);
+
+  // Verify DOM nodes propagating to window cannot leak ownerDocument.defaultView to compartments without document access
+  const fakeDomNode = { ownerDocument: { defaultView: fakeWindow } };
+  const domEvent = new Event('click');
+  Object.defineProperties(domEvent, {
+    srcElement: { value: fakeDomNode, configurable: true },
+    relatedTarget: { value: fakeDomNode, configurable: true },
+    view: { value: fakeWindow, configurable: true },
+    composedPath: {
+      value: () => [fakeDomNode, fakeWindow],
+      configurable: true,
+    },
+  });
+  let domSnapshot;
+  const onClick = (ev) => {
+    domSnapshot = {
+      srcElement: ev.srcElement,
+      relatedTarget: ev.relatedTarget,
+      view: ev.view,
+      path: ev.composedPath(),
+    };
+  };
+  endowments.addEventListener('click', onClick);
+  fakeWindow.dispatchEvent(domEvent);
+  assert.equal(domSnapshot.srcElement, compGlobal);
+  assert.equal(domSnapshot.relatedTarget, compGlobal);
+  assert.equal(domSnapshot.view, compGlobal);
+  assert.ok(!domSnapshot.path.includes(fakeDomNode));
+  assert.ok(!domSnapshot.path.includes(fakeWindow));
+  endowments.removeEventListener('click', onClick);
+});
+
+test('getSesPreludeSource transpiles optional chaining when swcTarget is es2017 and initializes in classic script', () => {
+  const vm = require('vm');
+  const { getSesPreludeSource } = require('./runtime.cjs');
+  const transpiled = getSesPreludeSource('es2017');
+  assert.ok(transpiled.length > 1000);
+  // ES2017 target must transpile away optional chaining (?.) and nullish coalescing (??)
+  assert.doesNotMatch(transpiled, /\?\./);
+  assert.doesNotMatch(transpiled, /\?\?/);
+  // Parse with acorn (ES2020 allows BigInt literals like 0n which Chromium 67 natively supports)
+  const acorn = require('acorn');
+  const ast = acorn.parse(transpiled, { ecmaVersion: 2020 });
+  assert.equal(ast.type, 'Program');
+
+  // Execute as a classic (non-strict) script to ensure SES initializes without SES_NO_SLOPPY
+  // and does not leak strict mode to subsequent `with (...)` wrappers in the same bundle.
+  const ctx = vm.createContext({ console });
+  vm.runInContext(
+    `${transpiled}\nvar __sloppyCheck; with ({ x: 42 }) { __sloppyCheck = x; }`,
+    ctx,
+  );
+  assert.equal(typeof ctx.Compartment, 'function');
+  assert.equal(typeof ctx.repairIntrinsics, 'function');
+  assert.equal(ctx.__sloppyCheck, 42);
+});
+
+test('runtime-kernel works without Object.fromEntries and preserves top/parent window identity', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const vm = require('vm');
+  const kernelSrc = fs.readFileSync(
+    path.join(__dirname, 'runtime-kernel.js'),
+    'utf8',
+  );
+
+  const runScenario = ({ isTop }) => {
+    const outerTop = { name: 'outer-top' };
+    const hostGlobal = {
+      console,
+      Map,
+      Set,
+      WeakMap,
+      Proxy,
+      Math,
+      Date,
+      Array,
+      Object: Object.assign(Object.create(null), {
+        keys: Object.keys,
+        create: Object.create,
+        freeze: Object.freeze,
+        assign: Object.assign,
+        defineProperty: Object.defineProperty,
+        defineProperties: Object.defineProperties,
+        getOwnPropertyDescriptors: Object.getOwnPropertyDescriptors,
+        entries: Object.entries,
+        values: Object.values,
+        // Intentionally omit fromEntries to emulate Chromium 67
+      }),
+      Error,
+      TypeError,
+      String,
+      Number,
+      Boolean,
+      Symbol,
+      Reflect,
+      repairIntrinsics: () => {},
+      hardenIntrinsics: () => {},
+      harden: (x) => x,
+      Compartment: class TestCompartment {
+        constructor(endowments) {
+          this.globalThis = Object.assign({}, endowments);
+        }
+      },
+      LAVAMOAT: {
+        root: '$root$',
+        idmap: { pkgA: ['1'] },
+        unenforceable: [],
+        ctxm: [],
+        kch: [],
+        externals: {},
+        options: { lockdown: {} },
+        policy: {
+          resources: {
+            pkgA: { globals: { top: true, parent: true } },
+            pkgNoTop: { globals: {} },
+          },
+        },
+        ENUM: {
+          NAME_scopeTerminator: 'sc',
+          NAME_runtimeHandler: 'rh',
+          NAME_globalThis: 'gt',
+        },
+        endowmentsToolkit: () => ({
+          copyWrappedGlobals: (src, dst, aliases) => {
+            Object.defineProperties(dst, {
+              top: { value: src.top, configurable: true },
+              parent: { value: src.parent, configurable: true },
+            });
+            for (const alias of aliases) {
+              Object.defineProperty(dst, alias, {
+                value: dst,
+                configurable: true,
+              });
+            }
+          },
+          getEndowmentsForConfig: (rootGlobal, pkgPolicy) => {
+            const out = {};
+            if (pkgPolicy.globals && pkgPolicy.globals.top) {
+              out.top = rootGlobal.top;
+            }
+            if (pkgPolicy.globals && pkgPolicy.globals.parent) {
+              out.parent = rootGlobal.parent;
+            }
+            return out;
+          },
+        }),
+        repairs: {},
+      },
+    };
+    hostGlobal.globalThis = hostGlobal;
+    hostGlobal.self = hostGlobal;
+    hostGlobal.window = hostGlobal;
+    hostGlobal.top = isTop ? hostGlobal : outerTop;
+    hostGlobal.parent = isTop ? hostGlobal : outerTop;
+
+    vm.runInNewContext(kernelSrc, hostGlobal);
+    const runtimeFn = hostGlobal.LAVAMOAT.defaultExport;
+    const rootCtx = runtimeFn('$root$', {});
+    const pkgACtx = runtimeFn('pkgA', {});
+    const pkgNoTopCtx = runtimeFn('pkgNoTop', {});
+    return {
+      rootGlobal: rootCtx.gt,
+      pkgAGlobal: pkgACtx.gt,
+      pkgNoTopGlobal: pkgNoTopCtx.gt,
+      outerTop,
+    };
+  };
+
+  // Top-level window: top === self and parent === self for root & authorized package
+  const topRes = runScenario({ isTop: true });
+  assert.equal(topRes.rootGlobal.top, topRes.rootGlobal.self);
+  assert.equal(topRes.rootGlobal.parent, topRes.rootGlobal.self);
+  assert.equal(topRes.pkgAGlobal.top, topRes.pkgAGlobal.self);
+  assert.equal(topRes.pkgAGlobal.parent, topRes.pkgAGlobal.self);
+  assert.equal('top' in topRes.pkgNoTopGlobal, false);
+
+  // Embedded iframe: top !== self and parent !== self
+  const iframeRes = runScenario({ isTop: false });
+  assert.notEqual(iframeRes.rootGlobal.top, iframeRes.rootGlobal.self);
+  assert.equal(iframeRes.rootGlobal.top, iframeRes.outerTop);
+  assert.notEqual(iframeRes.pkgAGlobal.top, iframeRes.pkgAGlobal.self);
+  assert.equal(iframeRes.pkgAGlobal.top, iframeRes.outerTop);
+});
+
+test('normalizeRspackPolicy sorts keys, strips falsy/empty entries, and produces stable JSON', () => {
+  const raw = {
+    resources: {
+      'pkg-b': {
+        packages: { 'pkg-z': true, 'pkg-a': false, 'pkg-c': true },
+        globals: { window: 'read', fetch: false, crypto: true },
+        builtin: {},
+        native: false,
+      },
+      'pkg-a': {
+        globals: { setTimeout: false },
+        packages: {},
+      },
+    },
+  };
+
+  const normalized = normalizeRspackPolicy(raw);
+  assert.deepEqual(Object.keys(normalized.resources), ['pkg-a', 'pkg-b']);
+  assert.deepEqual(normalized.resources['pkg-a'], {});
+  assert.deepEqual(normalized.resources['pkg-b'], {
+    globals: { crypto: true, window: 'read' },
+    packages: { 'pkg-c': true, 'pkg-z': true },
+  });
+
+  const reordered = {
+    resources: {
+      'pkg-a': {},
+      'pkg-b': {
+        globals: { window: 'read', crypto: true },
+        packages: { 'pkg-z': true, 'pkg-c': true },
+      },
+    },
+  };
+  assert.equal(stringifyRspackPolicy(raw), stringifyRspackPolicy(reordered));
+});
+
+test('validateRspackPolicy accepts valid policies and reports structural/type errors', () => {
+  const validResult = validateRspackPolicy({
+    resources: {
+      'pkg-a': {
+        globals: { fetch: true, location: 'read', navigator: 'write' },
+        packages: { 'pkg-b': true },
+        builtin: { 'node:crypto': true },
+        native: true,
+        env: 'unfrozen',
+      },
+    },
+  });
+  assert.equal(validResult.valid, true);
+  assert.deepEqual(validResult.errors, []);
+
+  const invalidResult = validateRspackPolicy({
+    resources: {
+      'pkg-bad': {
+        globals: { fetch: 'admin' },
+        packages: { 'pkg-b': 'yes' },
+        native: 'true',
+        unknownField: 123,
+      },
+    },
+  });
+  assert.equal(invalidResult.valid, false);
+  assert.ok(invalidResult.errors.some((e) => e.includes('unsupported field')));
+  assert.ok(invalidResult.errors.some((e) => e.includes('globals["fetch"]')));
+  assert.ok(invalidResult.errors.some((e) => e.includes('packages["pkg-b"]')));
+  assert.ok(invalidResult.errors.some((e) => e.includes('.native')));
+
+  const nonObject = validateRspackPolicy(null);
+  assert.equal(nonObject.valid, false);
+});
+
+test('diffRspackPolicies detects additions, removals, and privilege escalations accurately', () => {
+  const base = {
+    resources: {
+      'pkg-a': {
+        globals: { document: 'read', fetch: true },
+        packages: { 'pkg-b': true },
+      },
+      'pkg-removed': {
+        globals: { crypto: true },
+      },
+    },
+  };
+
+  // Identical (with different key order) -> no changes
+  const sameDiff = diffRspackPolicies(base, {
+    resources: {
+      'pkg-removed': { globals: { crypto: true } },
+      'pkg-a': {
+        packages: { 'pkg-b': true },
+        globals: { fetch: true, document: 'read' },
+      },
+    },
+  });
+  assert.equal(sameDiff.hasChanges, false);
+  assert.equal(sameDiff.hasPrivilegeEscalation, false);
+
+  // Narrowing permissions only -> hasChanges=true, hasPrivilegeEscalation=false
+  const narrowedDiff = diffRspackPolicies(base, {
+    resources: {
+      'pkg-a': {
+        globals: { document: 'read' },
+        packages: { 'pkg-b': true },
+      },
+    },
+  });
+  assert.equal(narrowedDiff.hasChanges, true);
+  assert.equal(narrowedDiff.hasPrivilegeEscalation, false);
+  assert.deepEqual(narrowedDiff.removedResources, ['pkg-removed']);
+  assert.deepEqual(narrowedDiff.changedResources['pkg-a'].globals.removed, {
+    fetch: true,
+  });
+
+  // Escalating read -> write on globals -> hasPrivilegeEscalation=true
+  const escalatedDiff = diffRspackPolicies(base, {
+    resources: {
+      'pkg-a': {
+        globals: { document: 'write', fetch: true },
+        packages: { 'pkg-b': true },
+      },
+      'pkg-removed': {
+        globals: { crypto: true },
+      },
+    },
+  });
+  assert.equal(escalatedDiff.hasChanges, true);
+  assert.equal(escalatedDiff.hasPrivilegeEscalation, true);
+  assert.deepEqual(escalatedDiff.changedResources['pkg-a'].globals.changed, {
+    document: { before: 'read', after: 'write' },
+  });
+
+  // Adding a new package with globals -> hasPrivilegeEscalation=true
+  const addedPkgDiff = diffRspackPolicies(base, {
+    resources: {
+      ...base.resources,
+      'pkg-new': {
+        globals: { localStorage: true },
+      },
+    },
+  });
+  assert.equal(addedPkgDiff.hasChanges, true);
+  assert.equal(addedPkgDiff.hasPrivilegeEscalation, true);
+  assert.deepEqual(addedPkgDiff.addedResources, ['pkg-new']);
+});
