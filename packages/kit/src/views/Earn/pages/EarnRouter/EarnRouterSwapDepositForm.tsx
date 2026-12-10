@@ -107,6 +107,7 @@ import {
   buildEarnTransferNeed,
   formatEarnWayAmount,
   getEarnWaysSecondaryAction,
+  isEarnTransferSent,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
   useEarnFeeShortReason,
@@ -1971,8 +1972,17 @@ export function EarnRouterSwapDepositForm({
       })
     : undefined;
   // Pay with's token holds the amount: the payment goes across. Short of
-  // it, that token comes in first, on its own network (P443)
-  const isTransfer = isBridgeStep && !isInsufficient;
+  // it, that token comes in first, on its own network (P443). Short by this
+  // very payment, sent before the window closed, it stays on it (12-10)
+  const isTransfer =
+    isBridgeStep &&
+    (!isInsufficient ||
+      (hasAmount &&
+        isEarnTransferSent({
+          need: { networkId, accountId, token: landingToken },
+          source: payToken,
+          fromAmount: amount,
+        })));
   const balanceNeed = useMemo(() => {
     if (isTransfer) {
       return bridgeStepAmount

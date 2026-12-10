@@ -471,6 +471,7 @@ jest.mock('../../components/EarnWaysRow', () => {
     buildEarnBalanceNeed: utils.buildEarnBalanceNeed,
     buildEarnTransferNeed: utils.buildEarnTransferNeed,
     getEarnWaysSecondaryAction: (ways: IMockWays) => ways.secondary,
+    isEarnTransferSent: () => false,
     isEarnWayShort: utils.isEarnWayShort,
     shouldEstimateEarnFee: utils.shouldEstimateEarnFee,
     showEarnErrorToast: jest.fn(),

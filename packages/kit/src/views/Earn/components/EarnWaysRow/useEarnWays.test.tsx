@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { getFundingTxKey } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeNeedAction/useEModeFundingTx';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
+import { isEarnTransferSent } from './earnSentTransfers';
 import { useEarnWays } from './useEarnWays';
 
 import type { IEarnWayNeed, IEarnWaySource } from './earnWays.types';
@@ -596,6 +597,137 @@ it('lets a whole payment go with nothing landed once the settle wait is over', a
     });
     expect(result.current.phase).toBe('idle');
     expect(result.current.landed).toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+// A whole payment sent from one form, which then closes (12-10)
+async function sendAndClose(base: IUseEarnWaysParams) {
+  const first = renderHook(
+    (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+    { initialProps: base },
+  );
+  await waitFor(() => expect(first.result.current.visible).toBe(true));
+  await act(async () => {
+    await first.result.current.run();
+  });
+  mockFocused = false;
+  first.rerender(base);
+  act(() => getSwapParams().onSwapBroadcast());
+  mockFocused = true;
+  first.unmount();
+}
+
+function wholePayment(fromAmount: string, held = '0.5') {
+  return props({
+    need: { ...need, amount: fromAmount, held },
+    purpose: 'balance',
+    sources: [sources[0]],
+    transfer: { source: sources[0], fromAmount },
+  });
+}
+
+it('takes a whole payment still on its way up again when its form opens again, from the balance it left (12-10)', async () => {
+  jest.useFakeTimers();
+  try {
+    const base = wholePayment('0.011');
+    await sendAndClose(base);
+    const order = makeOrder();
+    mockPending.swapHistoryPendingList = [order];
+    // The same payment, Pay with's token short by it now
+    const spent = { ...sources[0], amount: '0.0013' };
+    const again = {
+      ...base,
+      sources: [spent],
+      transfer: { source: spent, fromAmount: '0.011' },
+    };
+    const { result, rerender } = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: again },
+    );
+    expect(result.current.phase).toBe('funding');
+    expect(result.current.locked).toBe(true);
+    expect(result.current.picked?.key).toBe('bridge:eth-base');
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    // Arrived with what it received, and the balance shows it
+    mockPending.swapHistoryPendingList = [
+      {
+        ...order,
+        status: 'success',
+        baseInfo: { ...order.baseInfo, toAmount: '0.0108' },
+      },
+    ];
+    await act(async () => {
+      rerender({
+        ...again,
+        need: { ...need, amount: '0.011', held: '0.5108' },
+      });
+    });
+    expect(result.current.phase).toBe('added');
+    expect(result.current.landed).toBe('0.0108');
+    expect(
+      isEarnTransferSent({ need, source: sources[0], fromAmount: '0.011' }),
+    ).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('lands a whole payment that arrived while its form was closed, no more than it received, for that payment alone (12-10)', async () => {
+  jest.useFakeTimers();
+  try {
+    await sendAndClose(wholePayment('0.012'));
+    expect(
+      isEarnTransferSent({ need, source: sources[0], fromAmount: '0.012' }),
+    ).toBe(true);
+    const order = makeOrder();
+    mockPending.swapHistoryPendingList = [
+      {
+        ...order,
+        status: 'success',
+        baseInfo: { ...order.baseInfo, toAmount: '0.0118' },
+      },
+    ];
+    // Another amount is another payment: nothing to take up
+    const other = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: wholePayment('0.004', '0.513') },
+    );
+    await waitFor(() => expect(other.result.current.visible).toBe(true));
+    expect(other.result.current.phase).toBe('idle');
+    other.unmount();
+    // The same one lands what came, other money beside it left out
+    const { result } = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: wholePayment('0.012', '0.513') },
+    );
+    await waitFor(() => expect(result.current.phase).toBe('added'));
+    expect(result.current.landed).toBe('0.0118');
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(
+      isEarnTransferSent({ need, source: sources[0], fromAmount: '0.012' }),
+    ).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('lets a whole payment that failed while its form was closed go (12-10)', async () => {
+  jest.useFakeTimers();
+  try {
+    const base = wholePayment('0.0115');
+    await sendAndClose(base);
+    mockPending.swapHistoryPendingList = [{ ...makeOrder(), status: 'failed' }];
+    const { result } = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: base },
+    );
+    await waitFor(() => expect(result.current.visible).toBe(true));
+    expect(result.current.phase).toBe('idle');
+    expect(
+      isEarnTransferSent({ need, source: sources[0], fromAmount: '0.0115' }),
+    ).toBe(false);
   } finally {
     jest.useRealTimers();
   }

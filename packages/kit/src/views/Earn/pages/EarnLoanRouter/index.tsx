@@ -118,6 +118,7 @@ import {
   buildEarnBalanceNeed,
   buildEarnTransferNeed,
   getEarnWaysSecondaryAction,
+  isEarnTransferSent,
   isEarnWayShort,
   shouldEstimateEarnFee,
   useEarnFeeShortReason,
@@ -4392,8 +4393,27 @@ function EarnLoanRouterPage() {
   // Pay with on another network pays the whole amount (12-10): all of it
   // goes across to the collateral there, whatever that network holds
   // already, and the press then supplies what landed. The need is all of
-  // it, against what is there, so the ways see it land
-  const isTransfer = isBridgeStep && !isInsufficient;
+  // it, against what is there, so the ways see it land. Short by this very
+  // payment, sent before the window closed, it stays on it
+  const isTransfer =
+    isBridgeStep &&
+    (!isInsufficient ||
+      Boolean(
+        hasCollateral &&
+        payToken &&
+        landingToken &&
+        marketNetworkId &&
+        landingAccountId &&
+        isEarnTransferSent({
+          need: {
+            networkId: marketNetworkId,
+            accountId: landingAccountId,
+            token: landingToken,
+          },
+          source: payToken,
+          fromAmount: collateralAmount,
+        }),
+      ));
   const canFundTransfer =
     canUseWays &&
     isTransfer &&

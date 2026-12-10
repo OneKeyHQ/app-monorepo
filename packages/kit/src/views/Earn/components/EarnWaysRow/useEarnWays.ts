@@ -51,6 +51,13 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { showEarnErrorToast } from './earnErrorToast';
 import {
+  buildEarnTransferKey,
+  buildEarnWayNeedKey,
+  forgetEarnSentTransfer,
+  readEarnSentTransfer,
+  recordEarnSentTransfer,
+} from './earnSentTransfers';
+import {
   buildEarnResumedWays,
   buildEarnTransferWays,
   buildEarnWays,
@@ -118,6 +125,8 @@ type IEarnWayRun = {
    * followed there alone: no intent was armed for it.
    */
   resumedOrderKey?: string;
+  /** A whole payment's own key, kept past the form once it is sent */
+  transferKey?: string;
 };
 
 type IEarnWaysAvailability = {
@@ -347,14 +356,7 @@ export function useEarnWays({
   const needNetworkId = need?.networkId;
   const needAccountId = need?.accountId;
   const needTokenAddress = need?.token.address;
-  const needKey = need
-    ? JSON.stringify([
-        purpose,
-        need.networkId,
-        need.accountId,
-        getEarnWayTokenAddress(need.token),
-      ])
-    : undefined;
+  const needKey = need ? buildEarnWayNeedKey(purpose, need) : undefined;
   const canUseWallet = Boolean(
     enabled &&
     need &&
@@ -438,6 +440,8 @@ export function useEarnWays({
   const isTransfer = Boolean(transferSource);
   const isTransferRef = useRef(isTransfer);
   isTransferRef.current = isTransfer;
+  const transferRef = useRef(transfer);
+  transferRef.current = transfer;
   const ways = useMemo(() => {
     if (!isShort || !currentAvailability) return [];
     if (transferSource && transferAmount !== undefined)
@@ -555,47 +559,117 @@ export function useEarnWays({
     [estimatedSeconds, fundingRun, fundingSource],
   );
 
+  // A whole payment sent from a form before it closed (12-10): the same
+  // need, Pay with and amount opened again
+  const sentKey =
+    needKey && transferSource && transferAmount !== undefined
+      ? buildEarnTransferKey({
+          needKey,
+          source: transferSource,
+          fromAmount: transferAmount,
+        })
+      : undefined;
   // A bridge or swap to the short coin still in flight when the form opens
   // again (it was closed while one ran) holds the row as if it had just
-  // started, so the user is not offered a second one.
-  const resumableOrder = useMemo(() => {
+  // started, so the user is not offered a second one. A whole payment sent
+  // from here is taken up in any state: it may have arrived meanwhile
+  const resumable = useMemo(() => {
     if (run || !isShort || !need) return undefined;
-    return findEarnWayOrder({
-      list: pendingList.filter(
-        (history) => !isSwapHistoryTerminalStatus(history.status),
-      ),
+    const target = {
       networkId: need.networkId,
       accountId: need.accountId,
       tokenAddress: getEarnWayTokenAddress(need.token),
+    };
+    const sent = readEarnSentTransfer(sentKey);
+    if (sent)
+      return {
+        sent,
+        order: findEarnWayOrder({
+          ...target,
+          list: pendingList,
+          since: sent.sentAt,
+        }),
+      };
+    const order = findEarnWayOrder({
+      ...target,
+      list: pendingList.filter(
+        (history) => !isSwapHistoryTerminalStatus(history.status),
+      ),
       // Strictly younger, so a run that just timed out is not taken up again
       since: Date.now() - LONG_PENDING_MS + 1,
     });
-  }, [isShort, need, pendingList, run]);
+    return order ? { order } : undefined;
+  }, [isShort, need, pendingList, run, sentKey]);
   useEffect(() => {
-    if (!resumableOrder || !need || !needKey || !currentAvailability) return;
-    const resumed = buildEarnResumedWays({
-      order: resumableOrder,
-      need,
-      ways,
-      sources,
-    });
+    if (!resumable || !need || !needKey) return;
+    const { sent, order } = resumable;
+    const target = {
+      needKey,
+      networkId: need.networkId,
+      accountId: need.accountId,
+      tokenAddress: getEarnWayTokenAddress(need.token),
+    };
+    if (sent) {
+      const isOver = !order || isSwapHistoryTerminalStatus(order.status);
+      const isDelivered = order?.status === ESwapTxHistoryStatus.SUCCESS;
+      // Failed while the form was gone: nothing comes to wait on
+      if (order && isOver && !isDelivered) {
+        forgetEarnSentTransfer(sentKey);
+        return;
+      }
+      // Measured from the balance it left, so what came meanwhile lands. An
+      // order over, or gone from Swap's list, settles on the balance now
+      setRun(
+        (current) =>
+          current ?? {
+            ...target,
+            kind: sent.kind,
+            way: sent.way,
+            ways: sent.ways,
+            startedAt: sent.sentAt,
+            startHeld: sent.startHeld,
+            isTransfer: true,
+            transferKey: sentKey,
+            resumedOrderKey: order ? getFundingTxKey(order) : undefined,
+            ...(isOver
+              ? {
+                  settleUntil: Date.now() + SETTLE_MS,
+                  isDelivered,
+                  deliveredAmount: isDelivered
+                    ? getPositiveAmount(order?.baseInfo.toAmount)
+                    : undefined,
+                }
+              : undefined),
+          },
+      );
+      if (isOver) callRefresh();
+      return;
+    }
+    if (!order || !currentAvailability) return;
+    const resumed = buildEarnResumedWays({ order, need, ways, sources });
     setRun(
       (current) =>
         current ?? {
+          ...target,
           kind: resumed.way.kind,
           way: resumed.way,
           ways: resumed.ways,
-          needKey,
-          networkId: need.networkId,
-          accountId: need.accountId,
-          tokenAddress: getEarnWayTokenAddress(need.token),
-          startedAt: resumableOrder.date.created,
+          startedAt: order.date.created,
           startHeld: need.held,
           isTransfer: isTransferRef.current,
-          resumedOrderKey: getFundingTxKey(resumableOrder),
+          resumedOrderKey: getFundingTxKey(order),
         },
     );
-  }, [currentAvailability, need, needKey, resumableOrder, sources, ways]);
+  }, [
+    callRefresh,
+    currentAvailability,
+    need,
+    needKey,
+    resumable,
+    sentKey,
+    sources,
+    ways,
+  ]);
 
   // Back from Swap without a broadcast: the user cancelled.
   useEffect(() => {
@@ -688,6 +762,7 @@ export function useEarnWays({
           return;
         }
         if (isOwn) disarmFunding();
+        forgetEarnSentTransfer(run.transferKey);
         setRun((current) => (current === run ? undefined : current));
       },
       Math.max(0, end - Date.now()),
@@ -720,6 +795,7 @@ export function useEarnWays({
         : undefined;
       if (!grown) return;
       stopRun();
+      forgetEarnSentTransfer(run.transferKey);
       // No more than the order received: money landing beside it stays out
       const { deliveredAmount } = run;
       setLanded(
@@ -855,6 +931,13 @@ export function useEarnWays({
       // Armed with the need on screen, which the caller checked is this one
       armFundingRef.current();
       setPickState({ needKey: wayNeedKey, key: way.key });
+      const startedAt = Date.now();
+      const transferNow = isTransferRef.current
+        ? transferRef.current
+        : undefined;
+      const transferKey = transferNow
+        ? buildEarnTransferKey({ needKey: wayNeedKey, ...transferNow })
+        : undefined;
       setRun({
         kind: way.kind,
         way,
@@ -863,9 +946,10 @@ export function useEarnWays({
         networkId: target.networkId,
         accountId: target.accountId,
         tokenAddress: getEarnWayTokenAddress(target.token),
-        startedAt: Date.now(),
+        startedAt,
         startHeld: target.held,
         isTransfer: isTransferRef.current,
+        transferKey,
       });
       setLanded(undefined);
       defaultLogger.wallet.walletActions.actionTrade({
@@ -887,7 +971,18 @@ export function useEarnWays({
           swapTabSwitchType: tradeType,
           swapSource: ESwapSource.EARN,
           closeModalAfterSwapBroadcast: true,
-          onSwapBroadcast: markFundingBroadcasted,
+          onSwapBroadcast: () => {
+            // Sent: kept past this form, for one opened again on it
+            if (transferKey)
+              recordEarnSentTransfer(transferKey, {
+                kind: way.kind,
+                way,
+                ways: rowWays,
+                sentAt: startedAt,
+                startHeld: target.held,
+              });
+            return markFundingBroadcasted();
+          },
         },
       });
     },

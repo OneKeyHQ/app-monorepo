@@ -44,6 +44,7 @@ export type {
   IEarnFeeShortfall,
   IUseEarnFeeShortfallParams,
 } from './useEarnFeeShortfall';
+export { isEarnTransferSent } from './earnSentTransfers';
 export { useEarnWays } from './useEarnWays';
 export { useEarnWaysNeed } from './useEarnWaysNeed';
 export type { IUseEarnWaysParams } from './useEarnWays';

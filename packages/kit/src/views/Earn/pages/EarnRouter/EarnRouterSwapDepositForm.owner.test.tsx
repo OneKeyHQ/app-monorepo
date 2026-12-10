@@ -80,6 +80,8 @@ type IFeeShortfall = ReturnType<
   typeof import('../../components/EarnWaysRow').useEarnFeeShortfall
 >;
 const mockRunWays = jest.fn(async () => undefined);
+// A whole payment sent before the window closed (12-10)
+const mockTransferSent = jest.fn((_params: unknown) => false);
 // Buy and Receive both as buttons (12-10): Receive is the second one
 let mockWaysSecondary: { key: string; label: string } | undefined;
 const mockRunWayByKey = jest.fn(async (_key: string) => undefined);
@@ -303,6 +305,7 @@ jest.mock('../../components/EarnWaysRow', () => ({
     typeof import('../../components/EarnWaysRow/earnWays.utils')
   >('../../components/EarnWaysRow/earnWays.utils'),
   useEarnWays: (params: Parameters<IUseEarnWays>[0]) => mockUseEarnWays(params),
+  isEarnTransferSent: (params: unknown) => mockTransferSent(params),
   useEarnFeeShortfall: (
     params: Parameters<
       typeof import('../../components/EarnWaysRow').useEarnFeeShortfall
@@ -550,6 +553,7 @@ beforeEach(() => {
   mockWaitForSwap.mockReset();
   mockShowDialog.mockClear();
   mockRunWays.mockClear();
+  mockTransferSent.mockReset().mockReturnValue(false);
   mockWaysSecondary = undefined;
   mockRunWayByKey.mockClear();
   mockUseEarnWays.mockClear();
@@ -987,6 +991,39 @@ describe.each([
       );
       await settleQuote();
       expect(action().disabled).toBe(false);
+    });
+
+    it('stays on a whole payment sent before the window closed, though what pays went short by it (12-10)', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      const spent = { ...payToken, amount: '0.2' };
+      const draw = () => (
+        <EarnRouterSwapDepositForm
+          {...props}
+          payToken={spent}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+        />
+      );
+      // Not sent: short, so Pay with's token comes in first on its network
+      const view = render(draw());
+      await settleQuote();
+      expect(mockUseEarnWays.mock.calls.at(-1)?.[0].transfer).toBeUndefined();
+      // Sent from here before: the payment stays, its order to take up
+      mockTransferSent.mockReturnValue(true);
+      view.rerender(draw());
+      await settleQuote();
+      expect(mockUseEarnWays.mock.calls.at(-1)?.[0].transfer).toEqual({
+        source: spent,
+        fromAmount: '1',
+      });
+      expect(mockTransferSent).toHaveBeenLastCalledWith({
+        need: expect.objectContaining({
+          networkId: 'evm--1',
+          accountId: props.accountId,
+        }),
+        source: spent,
+        fromAmount: '1',
+      });
     });
 
     it("pays the whole amount across even where the offer's network holds it (12-10)", async () => {
