@@ -1,4 +1,5 @@
 /* eslint-disable onekey/no-raw-error */
+// cspell:ignore lavamoat
 const fs = require('fs');
 const path = require('path');
 
@@ -11,7 +12,6 @@ const {
 
 const DEFAULT_CHROMIUM_BASELINE = 67;
 const buildDir = path.resolve(__dirname, '../web-build');
-const indexHtmlPath = path.join(buildDir, 'index.html');
 const unsupportedNodeTypes = new Set([
   'ClassAccessorProperty',
   'ClassPrivateMethod',
@@ -281,39 +281,62 @@ function extractHtmlScripts(html) {
 
 function inspectHtmlScripts(
   failures,
-  { baseline = DEFAULT_CHROMIUM_BASELINE } = {},
+  {
+    baseline = DEFAULT_CHROMIUM_BASELINE,
+    protectedCandidate = false,
+    targetBuildDir = buildDir,
+  } = {},
 ) {
-  const html = fs.readFileSync(indexHtmlPath, 'utf8');
+  const html = fs.readFileSync(path.join(targetBuildDir, 'index.html'), 'utf8');
   const scripts = extractHtmlScripts(html);
   const entryScripts = scripts.filter((script) =>
     getScriptAttribute(script.attributes, 'src'),
   );
-  if (entryScripts.length !== 5) {
+  const expectedSources = protectedCandidate
+    ? ['lavamoat-runtime', 'web-embed-sentry', 'main'].map(
+        (name) => new RegExp(`^\\./${name}\\.[a-f0-9]{10}\\.bundle\\.js$`),
+      )
+    : [
+        /^\.\/release-meta\.js$/,
+        /^\.\/web-embed\.runtime\./,
+        /^\.\/web-embed\.vendor\./,
+        /^\.\/web-embed\.sentry\./,
+        /^\.\/web-embed\.main\./,
+      ];
+  if (entryScripts.length !== expectedSources.length) {
     throw new Error(
-      `Expected release metadata, runtime, vendor and two web-embed entry scripts, found ${entryScripts.length}`,
+      protectedCandidate
+        ? `Expected ${expectedSources.length} protected web-embed entry scripts, found ${entryScripts.length}`
+        : `Expected release metadata, runtime, vendor and two web-embed entry scripts, found ${entryScripts.length}`,
     );
   }
-  const expectedSources = [
-    './release-meta.js',
-    './web-embed.runtime.',
-    './web-embed.vendor.',
-    './web-embed.sentry.',
-    './web-embed.main.',
-  ];
   entryScripts.forEach((script, index) => {
     const source = getScriptAttribute(script.attributes, 'src');
     const type = getScriptAttribute(script.attributes, 'type');
-    if (!source?.startsWith(expectedSources[index])) {
+    if (!source || !expectedSources[index].test(source)) {
       throw new Error(
-        `Web-embed scripts must load in release metadata, runtime, vendor, Sentry and main order: ${source}`,
+        protectedCandidate
+          ? `Protected web-embed entry script ${index} has an invalid relative URL or order: ${source}`
+          : `Web-embed scripts must load in release metadata, runtime, vendor, Sentry and main order: ${source}`,
       );
+    }
+    if (protectedCandidate) {
+      const integrity = getScriptAttribute(script.attributes, 'integrity');
+      if (
+        !integrity ||
+        !/^sha(?:256|384|512)-[A-Za-z0-9+/=]+$/.test(integrity)
+      ) {
+        throw new Error(
+          `Protected web-embed entry script must include SRI integrity: ${source}`,
+        );
+      }
     }
     if (type?.toLowerCase() === 'module') {
       throw new Error(
         `Web-embed entry scripts must be classic scripts: ${source}`,
       );
     }
-    if (!fs.existsSync(path.resolve(buildDir, source))) {
+    if (!fs.existsSync(path.resolve(targetBuildDir, source))) {
       throw new Error(`Web-embed entry script is missing: ${source}`);
     }
   });
@@ -343,37 +366,60 @@ function inspectHtmlScripts(
   return inlineScriptIndex;
 }
 
-function resolveBaseline(args = process.argv.slice(2)) {
+function resolveCliOptions(args = process.argv.slice(2)) {
   let baseline = DEFAULT_CHROMIUM_BASELINE;
+  let protectedCandidate = false;
+  let targetBuildDir = buildDir;
   for (const arg of args) {
-    if (arg === `--baseline=${CHROMIUM_BASELINE_VERSION}`) {
+    if (
+      arg === `--baseline=${CHROMIUM_BASELINE_VERSION}` ||
+      arg === '--lavamoat'
+    ) {
       baseline = CHROMIUM_BASELINE_VERSION;
+      protectedCandidate = true;
     } else if (arg === `--baseline=${DEFAULT_CHROMIUM_BASELINE}`) {
       baseline = DEFAULT_CHROMIUM_BASELINE;
+      protectedCandidate = false;
+    } else if (arg.startsWith('--build-dir=')) {
+      const customDir = arg.slice('--build-dir='.length);
+      if (!customDir) {
+        throw new Error('Missing value for --build-dir');
+      }
+      targetBuildDir = path.resolve(customDir);
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
-  return baseline;
+  return { baseline, protectedCandidate, targetBuildDir };
 }
 
 function main() {
-  const baseline = resolveBaseline();
+  const { baseline, protectedCandidate, targetBuildDir } = resolveCliOptions();
+  const targetIndexHtmlPath = path.join(targetBuildDir, 'index.html');
   const baselineLabel =
     baseline === CHROMIUM_BASELINE_VERSION
       ? CHROMIUM_BASELINE_LABEL
       : `Chromium ${baseline}`;
-  if (!fs.existsSync(indexHtmlPath)) {
-    throw new Error(`Web-embed build output is missing: ${indexHtmlPath}`);
+  if (!fs.existsSync(targetIndexHtmlPath)) {
+    throw new Error(
+      `Web-embed build output is missing: ${targetIndexHtmlPath}`,
+    );
   }
   const failures = [];
-  const inlineScriptCount = inspectHtmlScripts(failures, { baseline });
-  const javaScriptFiles = collectJavaScriptFiles(buildDir);
+  const inlineScriptCount = inspectHtmlScripts(failures, {
+    baseline,
+    protectedCandidate,
+    targetBuildDir,
+  });
+  const javaScriptFiles = collectJavaScriptFiles(targetBuildDir);
   javaScriptFiles.forEach((filePath) => {
     const source = fs.readFileSync(filePath, 'utf8');
-    inspectJavaScript(source, path.relative(buildDir, filePath), failures, {
-      baseline,
-    });
+    inspectJavaScript(
+      source,
+      path.relative(targetBuildDir, filePath),
+      failures,
+      { baseline },
+    );
   });
 
   if (failures.length > 0) {
