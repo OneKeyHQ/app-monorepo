@@ -6,6 +6,8 @@ import {
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { compareNetworkName } from '../../components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils';
+
 export const TOKENIZED_STOCK_SOURCE_NAME_PATTERN = /\s*\(Ondo Tokenized\)\s*$/i;
 
 export function buildSwapStockMetadataKey({
@@ -246,6 +248,55 @@ export function buildSwapTokenSelectorNetworkView({
       (network) => network.networkId !== sameChainNetwork.networkId,
     ),
   };
+}
+
+// Networks for the mobile "more networks" page: the selectable ones in A-Z
+// order (the page lists them in letter sections), plus the same-chain network
+// even when it is disabled so its badge row stays visible.
+export function buildSwapTokenSelectorMoreNetworkIds({
+  networks,
+  sameChainNetwork,
+  disableNetworks,
+}: {
+  networks: ISwapNetwork[];
+  sameChainNetwork?: ISwapNetwork;
+  disableNetworks: string[];
+}) {
+  return [...(sameChainNetwork ? [sameChainNetwork] : []), ...networks]
+    .filter(
+      (network) =>
+        !network.isAllNetworks &&
+        (network.networkId === sameChainNetwork?.networkId ||
+          !disableNetworks.includes(network.networkId)),
+    )
+    .toSorted(compareNetworkName)
+    .map((network) => network.networkId);
+}
+
+// Whether the all-network holdings can be summed per network. Only desktop
+// and web restore complete holdings at launch. Elsewhere the restored list is
+// capped per account, so the totals wait for a load finished in this launch.
+export function isSwapSelectorAssetSnapshotReady({
+  hasTokens,
+  status,
+  identityVersion,
+  restoresCompleteHoldings,
+}: {
+  hasTokens: boolean;
+  status?: { dataReady?: boolean; identityVersion: number };
+  identityVersion: number;
+  restoresCompleteHoldings: boolean;
+}) {
+  if (!hasTokens) return false;
+  const loaded = restoresCompleteHoldings
+    ? status?.dataReady !== false
+    : status?.dataReady === true;
+  return (
+    loaded &&
+    (status
+      ? status.identityVersion === identityVersion
+      : identityVersion === 0)
+  );
 }
 
 // A pasted address searches every network; keep the selected network's

@@ -28,6 +28,7 @@ function renderMarks(
     y: 0,
   },
   points: readonly IMarketTokenKLineDataPoint[] = POINTS,
+  compactPriceLabels = false,
 ) {
   const commands: ITradingViewNativeChartSceneCommand[] = [];
   const customPaintStyles: Record<
@@ -41,6 +42,7 @@ function renderMarks(
     candleIntervalSeconds: 3600,
     commands,
     components: {
+      compactPriceLabels,
       nodes: [{ id: 'trades', type: 'tradeMarks', props: { marks } }],
     },
     crosshair,
@@ -271,6 +273,28 @@ describe('TradingViewNative trade marks', () => {
     });
     expect(customPaintStyles['chart.tradeMarks.buy'].color).toBe('#26a69a');
     expect(customPaintStyles['chart.tradeMarks.sell'].color).toBe('#ef5350');
+  });
+
+  it('keeps a sell after ten buys on the same inline mobile candle', () => {
+    const buys: ITradingViewNativeTradeMark[] = Array.from(
+      { length: 10 },
+      (_, i) => ({
+        id: String(i),
+        label: 'B',
+        text: 'Buy',
+        time: START + i,
+      }),
+    );
+    const { layouts } = renderMarks(
+      [...buys, { id: 'sell', label: 'S', text: 'Sell', time: START + 10 }],
+      undefined,
+      POINTS,
+      true,
+    );
+    expect(layouts).toMatchObject([
+      { label: 'B', fillCount: 10 },
+      { label: 'S' },
+    ]);
   });
 
   it('shows transaction text only when the crosshair reaches a mark', () => {
