@@ -403,6 +403,7 @@ function SidebarBottomItem({
         hoverStyle={HOVER_STYLE_BG_HOVER}
         pressStyle={PRESS_STYLE_BG_ACTIVE}
         cursor="default"
+        userSelect={platformEnv.isDesktop ? 'none' : undefined}
         onPress={handlePress}
         onPressIn={closeTooltip}
         onHoverIn={handleHoverIn}
