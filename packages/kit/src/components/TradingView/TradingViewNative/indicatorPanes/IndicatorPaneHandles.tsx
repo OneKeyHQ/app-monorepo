@@ -80,7 +80,8 @@ export function IndicatorPaneHandles({
                 mode="resize"
                 top={layout.top - 5}
                 label={`Resize ${layout.pane.shortTitle} pane`}
-                testID={`indicator-pane-resize-${layout.pane.indicator}`}
+                // The pane's own id: several panes can show one indicator.
+                testID={`indicator-pane-resize-${layout.pane.instanceId}`}
                 onStart={start}
                 onReset={resetHeights}
                 onDrag={(delta, finished, cancelled) => {

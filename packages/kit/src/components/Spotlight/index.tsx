@@ -451,7 +451,11 @@ function SpotlightContent({
       <Stack
         ref={usePortalCoordinates ? portalRef : undefined}
         onLayout={usePortalCoordinates ? measurePortalInWindow : undefined}
-        collapsable={usePortalCoordinates ? false : undefined}
+        collapsable={
+          platformEnv.isNativeAndroid || usePortalCoordinates
+            ? false
+            : undefined
+        }
         testID="spotlight-content"
         transition="quick"
         animateOnly={ANIMATE_ONLY_OPACITY}

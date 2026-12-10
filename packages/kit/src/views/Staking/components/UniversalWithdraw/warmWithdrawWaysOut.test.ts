@@ -4,78 +4,39 @@ import {
 } from '../../../Earn/pages/EarnRouter/earnFirstFrameCache';
 
 import {
+  buildWithdrawWaysOutKey,
   keepWithdrawWaysOutShape,
-  warmWithdrawWaysOut,
 } from './warmWithdrawWaysOut';
 
-const mockGetAccount = jest.fn<Promise<{ address: string }>, unknown[]>();
-const mockGetQuote = jest.fn<Promise<unknown>, unknown[]>();
-jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
-  __esModule: true,
-  default: {
-    serviceAccount: {
-      getAccount: (...args: unknown[]) => mockGetAccount(...args),
-    },
-    serviceStaking: {
-      getTransactionConfirmation: (...args: unknown[]) => mockGetQuote(...args),
-    },
-  },
-}));
-
 const args = {
-  accountId: 'account-1',
   networkId: 'evm--1',
   providerName: 'test-provider',
   symbol: 'TOKEN',
-  vault: 'vault',
-  inputTokenAddress: '0xtoken',
 };
 
-describe('withdrawal path prewarming', () => {
-  beforeEach(() => {
-    mockGetAccount.mockReset();
-    mockGetQuote.mockReset();
-  });
-
-  it.each([undefined, '', '0', '-1', 'NaN'])(
-    'does not query for amount %s',
-    async (amount) => {
-      await expect(
-        warmWithdrawWaysOut({ ...args, amount }),
-      ).resolves.toBeUndefined();
-      expect(mockGetAccount).not.toHaveBeenCalled();
-      expect(mockGetQuote).not.toHaveBeenCalled();
-    },
-  );
-
-  it('requests a positive amount for the resolved account and retains only placeholder shape', async () => {
-    mockGetAccount.mockResolvedValue({ address: '0xaccount' });
-    mockGetQuote.mockResolvedValue({
-      withdrawPath: {
-        data: {
-          confirmBoxes: [
-            {
-              title: { text: 'Private title' },
-              description: { text: '123' },
-              subtitle: { text: 'Tomorrow' },
-              subtitleDescription: { text: '2%' },
-              tip: { text: { text: 'Private tip' } },
-            },
-            { title: { text: 'Second' }, description: { text: '456' } },
-          ],
+describe('withdrawal ways placeholder shape', () => {
+  it('keeps only the placeholder shape of a quote, for its coin when no vault is sent', () => {
+    keepWithdrawWaysOutShape({
+      ...args,
+      confirmation: {
+        withdrawPath: {
+          type: 'withdrawPath',
+          data: {
+            confirmBoxes: [
+              {
+                title: { text: 'Private title' },
+                description: { text: '123' },
+                subtitle: { text: 'Tomorrow' },
+                subtitleDescription: { text: '2%' },
+              },
+              { title: { text: 'Second' }, description: { text: '456' } },
+            ],
+          },
         },
       },
     });
-    await warmWithdrawWaysOut({ ...args, amount: '1.25' });
-    expect(mockGetQuote).toHaveBeenCalledWith(
-      expect.objectContaining({
-        accountAddress: '0xaccount',
-        amount: '1.25',
-        inputTokenAddress: '0xtoken',
-      }),
-    );
-    const shape = readFirstFrame(buildWaysOutFirstFrameKey(args));
-    expect(shape).toEqual([
+    expect(readFirstFrame(buildWaysOutFirstFrameKey(args))).toBeUndefined();
+    expect(readFirstFrame(buildWithdrawWaysOutKey(args))).toEqual([
       {
         title: { text: '' },
         description: { text: '' },
@@ -92,8 +53,47 @@ describe('withdrawal path prewarming', () => {
   });
 
   it('does not replace cached shape with an absent response', () => {
-    const key = { networkId: args.networkId, providerName: 'absent-provider' };
+    const key = {
+      networkId: args.networkId,
+      providerName: 'absent-provider',
+      symbol: 'TOKEN',
+    };
     keepWithdrawWaysOutShape(key);
-    expect(readFirstFrame(buildWaysOutFirstFrameKey(key))).toBeUndefined();
+    expect(readFirstFrame(buildWithdrawWaysOutKey(key))).toBeUndefined();
+  });
+
+  // WD-07: the shape was kept per protocol, so one vault's ways stood in for
+  // another vault's that has none
+  it("keeps a vault's ways for that vault and coin only", () => {
+    keepWithdrawWaysOutShape({
+      networkId: args.networkId,
+      providerName: 'Spark',
+      symbol: 'USDC',
+      vault: '0xVaultA',
+      confirmation: {
+        withdrawPath: {
+          type: 'withdrawPath',
+          data: {
+            confirmBoxes: [
+              { title: { text: 'Instant' }, description: { text: '1' } },
+              { title: { text: 'Queued' }, description: { text: '1' } },
+            ],
+          },
+        },
+      },
+    });
+    const vaultA = {
+      networkId: args.networkId,
+      providerName: 'spark',
+      symbol: 'usdc',
+      vault: '0xvaulta',
+    };
+    expect(readFirstFrame(buildWithdrawWaysOutKey(vaultA))).toHaveLength(2);
+    expect(
+      readFirstFrame(buildWithdrawWaysOutKey({ ...vaultA, vault: '0xvaultb' })),
+    ).toBeUndefined();
+    expect(
+      readFirstFrame(buildWithdrawWaysOutKey({ ...vaultA, symbol: 'usdt' })),
+    ).toBeUndefined();
   });
 });

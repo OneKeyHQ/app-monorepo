@@ -54,7 +54,7 @@ export function EarnPositionProtocolList({
           logoURI={protocol.logoURI}
           networkId={protocol.networkId}
           networkName={networkNames.get(protocol.key)}
-          pendingCount={pendingCountByProvider?.[protocol.protocol] ?? 0}
+          pendingCount={pendingCountByProvider?.[protocol.key] ?? 0}
           expanded={expansion.isExpanded(protocol.key)}
           onToggle={() => expansion.toggle(protocol.key)}
           anchorRef={

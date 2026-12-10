@@ -74,6 +74,25 @@ function tagY(
   )[0];
 }
 
+/** Where a symbol's name is drawn beside its label on the axis. */
+function getTagRect(
+  commands: readonly ITradingViewNativeChartSceneCommand[],
+  name: string,
+) {
+  const background =
+    commands[
+      commands.findIndex(
+        (command) =>
+          command.kind === 'text' &&
+          command.font === 'priceAxis' &&
+          command.text === name,
+      ) - 1
+    ];
+  if (background?.kind !== 'rect') return undefined;
+  const { height, width, x, y } = background;
+  return { height, width, x, y };
+}
+
 function buildScene(
   options: Partial<Parameters<typeof buildTradingViewNativeChartScene>[0]>,
 ) {
@@ -260,6 +279,15 @@ describe('TradingViewNative compare scene', () => {
       ),
     ).toBe(true);
     expect(scene.compareLegendHitRegions?.[0]?.key).toBe('eth');
+    // Its legend row and both names in the plot are drawn over the order
+    // lines.
+    expect(scene.referenceLineCoverRects).toEqual(
+      expect.arrayContaining([
+        scene.compareLegendHitRegions?.[0]?.rect,
+        getTagRect(scene.commands, 'BTC'),
+        getTagRect(scene.commands, 'ETH'),
+      ]),
+    );
   });
 
   it.each([
@@ -341,6 +369,10 @@ describe('TradingViewNative compare scene', () => {
     const axisCommands = scene.compareAxisCommands ?? [];
     const axisTexts = texts(axisCommands);
     expect(axisTexts.length).toBeGreaterThan(1);
+    // Its name at the plot's right edge is drawn over the order lines.
+    expect(scene.referenceLineCoverRects).toContainEqual(
+      getTagRect(scene.commands, 'BTC'),
+    );
     // Its last value, on its own column.
     expect(axisTexts).toContain('13.00');
     // The main axis stays in price.

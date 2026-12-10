@@ -1,8 +1,10 @@
 import {
   buildChartTimestamp,
   clampCalendarDateToRange,
+  getCalendarInitialRangeFields,
   getCalendarMaximumTimestamp,
   getChartDateFromTimestamp,
+  getChartDateTimeFromTimestamp,
   isCalendarDateInRange,
   isCalendarMonthInRange,
   normalizeRangeEndSelection,
@@ -58,6 +60,60 @@ describe('CalendarPanelUtils', () => {
         timestamp: Date.UTC(2026, 0, 1, 20) / 1000,
       }),
     ).toEqual(new Date(2026, 0, 2));
+  });
+
+  it('maps timestamps into the chart day and the minutes into it', () => {
+    const timestamp = Date.UTC(2026, 0, 1, 20, 45) / 1000;
+
+    expect(
+      getChartDateTimeFromTimestamp({ timeZone: 'Asia/Shanghai', timestamp }),
+    ).toEqual({ date: new Date(2026, 0, 2), totalMinutes: 4 * 60 + 45 });
+    expect(
+      getChartDateTimeFromTimestamp({ timeZone: 'Asia/Kathmandu', timestamp }),
+    ).toEqual({ date: new Date(2026, 0, 2), totalMinutes: 2 * 60 + 30 });
+    expect(
+      getChartDateTimeFromTimestamp({
+        timeZone: 'UTC',
+        timestamp: Date.UTC(2026, 0, 2) / 1000,
+      }),
+    ).toEqual({ date: new Date(2026, 0, 2), totalMinutes: 0 });
+    expect(
+      getChartDateTimeFromTimestamp({ timeZone: 'UTC', timestamp: Number.NaN }),
+    ).toBeUndefined();
+  });
+
+  it('builds back the timestamps a chart range opens the time range with', () => {
+    const timeRange = {
+      from: Date.UTC(2026, 6, 18, 13, 15) / 1000,
+      to: Date.UTC(2026, 11, 3, 3, 5) / 1000,
+    };
+
+    ['UTC', 'Asia/Shanghai', 'America/New_York'].forEach((timeZone) => {
+      const fields = getCalendarInitialRangeFields({ timeRange, timeZone });
+
+      expect(
+        fields && {
+          from: buildChartTimestamp({ ...fields.start, timeZone }),
+          to: buildChartTimestamp({ ...fields.end, timeZone }),
+        },
+      ).toEqual(timeRange);
+    });
+  });
+
+  it('offers no initial range without a range in view', () => {
+    expect(getCalendarInitialRangeFields({ timeZone: 'UTC' })).toBeUndefined();
+    expect(
+      getCalendarInitialRangeFields({
+        timeRange: { from: 200, to: 100 },
+        timeZone: 'UTC',
+      }),
+    ).toBeUndefined();
+    expect(
+      getCalendarInitialRangeFields({
+        timeRange: { from: 100, to: Number.NaN },
+        timeZone: 'UTC',
+      }),
+    ).toBeUndefined();
   });
 
   it('allows one day beyond now without relying on history data', () => {

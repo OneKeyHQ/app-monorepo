@@ -11,7 +11,6 @@ import {
 import { useIntl } from 'react-intl';
 
 import {
-  Badge,
   Button,
   ESwitchSize,
   Icon,
@@ -21,12 +20,15 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IXStackProps } from '@onekeyhq/components';
+import type {
+  ColorTokens,
+  IKeyOfIcons,
+  INoticeType,
+  IXStackProps,
+} from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { getBorrowMarketLabel } from '@onekeyhq/kit/src/views/Borrow/borrowMarketDisplayName';
 import { BorrowNavigation } from '@onekeyhq/kit/src/views/Borrow/borrowUtils';
-import { BorrowAlerts } from '@onekeyhq/kit/src/views/Borrow/components/BorrowAlerts';
 import { BorrowBonusTooltip } from '@onekeyhq/kit/src/views/Borrow/components/BorrowBonusTooltip';
 import { withNetApyLossColor } from '@onekeyhq/kit/src/views/Borrow/components/borrowOverview.utils';
 import { CollateralBadge } from '@onekeyhq/kit/src/views/Borrow/components/BorrowTableList/CollateralBadge';
@@ -34,22 +36,26 @@ import { CollateralSwitch } from '@onekeyhq/kit/src/views/Borrow/components/Coll
 import { useBorrowEModeStatus } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowEModeStatus';
 import { useBorrowRewards } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowRewards';
 import { useBorrowRewardsClaimDialog } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowRewardsClaimDialog';
-import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
+import {
+  EarnText,
+  resolveEarnAlertType,
+} from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EManagePositionType } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/hooks/useManagePage';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IBorrowEModeStatus,
   IBorrowRewards,
+  IEarnText,
 } from '@onekeyhq/shared/types/staking';
 
+import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
+import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
+import { EarnEmptyState } from '../../components/EarnEmptyState';
 
 import { EarnPositionHealthFactorRow } from './EarnPositionHealthFactorRow';
-import {
-  lendingPendingTxsOf,
-  lendingRewardsOf,
-} from './mobile/earnLendingPositions';
+import { lendingRewardsOf } from './mobile/earnLendingPositions';
 import {
   lendingCollateralOf,
   lendingEModeLabelOf,
@@ -97,6 +103,53 @@ function usePortfolioLendingActions() {
   return useContext(PortfolioLendingActionsContext);
 }
 
+/**
+ * A lending card whose market could not be read this time (PORT-06): its rows
+ * are the last ones read and stand read-only, so the card names the market
+ * that failed and reads the markets again from its own Retry
+ */
+export function LendingMarketLoadFailed({ name }: { name?: string }) {
+  const actions = usePortfolioLendingActions();
+  if (!actions) {
+    return null;
+  }
+  return (
+    <EarnAccountMarketsError
+      details={name}
+      onRetry={actions.refresh}
+      testID="earn-portfolio-market-retry"
+    />
+  );
+}
+
+/**
+ * A lending card whose market could not be read (P190, the desktop's as
+ * the phone's): under its name the card draws its own cards' shapes and reads
+ * the markets again from Retry, alone; the other cards stay as they are
+ */
+export function LendingMarketLoadFailedCard() {
+  const intl = useIntl();
+  const earnCopy = useEarnDesktopHomeCopy();
+  const actions = usePortfolioLendingActions();
+  if (!actions) {
+    return null;
+  }
+  return (
+    <EarnEmptyState
+      ghost="card"
+      testID="earn-portfolio-market-load-failed"
+      // Interim copy until earn_load_failed__title ("Couldn't load {name}")
+      // is translated; the card's header names the market
+      title={earnCopy.loadFailed}
+      action={{
+        label: intl.formatMessage({ id: ETranslations.global_retry }),
+        onPress: actions.refresh,
+        testID: 'earn-portfolio-market-retry',
+      }}
+    />
+  );
+}
+
 type ILendingCard = {
   market: IEarnLendingMarketRef;
   /** the account's E-Mode in the market, as the market page reads it */
@@ -104,6 +157,11 @@ type ILendingCard = {
   /** what the account can claim in the market, as the market page read it */
   borrowRewards: IBorrowRewards | null;
   refreshRewards: () => void;
+  /**
+   * The card shows a snapshot kept from an earlier read (its market failed
+   * to load): its figures stay, its controls don't act on them
+   */
+  readOnly: boolean;
 };
 
 const LendingCardContext = createContext<ILendingCard | undefined>(undefined);
@@ -116,9 +174,11 @@ const LendingCardContext = createContext<ILendingCard | undefined>(undefined);
  */
 export function LendingCardScope({
   market,
+  readOnly = false,
   children,
 }: {
   market: IEarnLendingMarketRef;
+  readOnly?: boolean;
   children: React.ReactNode;
 }) {
   const actions = usePortfolioLendingActions();
@@ -165,8 +225,9 @@ export function LendingCardScope({
       eModeStatus: visibleEModeStatus,
       borrowRewards: visibleRewards,
       refreshRewards,
+      readOnly,
     }),
-    [market, refreshRewards, visibleEModeStatus, visibleRewards],
+    [market, readOnly, refreshRewards, visibleEModeStatus, visibleRewards],
   );
   return (
     <LendingCardContext.Provider value={value}>
@@ -269,12 +330,35 @@ function LendingNetApy() {
   );
 }
 
+/** OneKey's bonus on the market while it runs one, as a row of the card's rewards */
+export type ILendingPlatformBonus = {
+  title: string;
+  /** what the account has received so far */
+  received: IEarnText;
+};
+
 /**
- * OneKey's bonus on the market while it runs one: what the account has
- * received, and the market page's own explanation behind the info button
+ * The bonus row of a lending card's rewards (PORT-16): named as the market
+ * page names it, with what the account has received. Undefined while the
+ * market runs no bonus
  */
-function LendingPlatformBonus() {
+export function useLendingPlatformBonus(): ILendingPlatformBonus | undefined {
   const intl = useIntl();
+  const card = useContext(LendingCardContext);
+  const platformBonus = card?.market.summary?.platformBonus;
+  if (!platformBonus) {
+    return undefined;
+  }
+  return {
+    title:
+      platformBonus.data?.title?.text ||
+      intl.formatMessage({ id: ETranslations.defi_platform_bonus }),
+    received: platformBonus.totalReceived.description,
+  };
+}
+
+/** The bonus row's action: the market page's own explanation behind its info button */
+export function LendingPlatformBonusAction() {
   const card = useContext(LendingCardContext);
   const platformBonus = card?.market.summary?.platformBonus;
   if (!card || !platformBonus) {
@@ -282,57 +366,42 @@ function LendingPlatformBonus() {
   }
   const { market, accountId } = card.market;
   return (
-    <XStack testID="earn-portfolio-lending-bonus" ai="center" gap="$2">
-      <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
-        {platformBonus.data?.title?.text ||
-          intl.formatMessage({ id: ETranslations.defi_platform_bonus })}
-      </SizableText>
-      <EarnText
-        size="$bodyMdMedium"
-        color="$text"
-        fontVariant={TABULAR_NUMS}
-        numberOfLines={1}
-        text={platformBonus.totalReceived.description}
-      />
-      {/* The button's own padding sits outside the line's height */}
-      <Stack my="$-1" ml="$-1">
-        <BorrowBonusTooltip
-          data={platformBonus}
-          accountId={accountId}
-          networkId={market.networkId}
-          provider={market.provider}
-          marketAddress={market.marketAddress}
-        />
-      </Stack>
-    </XStack>
+    <BorrowBonusTooltip
+      data={platformBonus}
+      accountId={accountId}
+      networkId={market.networkId}
+      provider={market.provider}
+      marketAddress={market.marketAddress}
+    />
   );
 }
 
 /**
  * A lending card's figures line, what the market page showed over its
- * tables (demo 11-10): the Health Factor of a loan, the position's Net APY,
- * the market's E-Mode and OneKey's bonus. One line in the wide layout,
- * wrapping when it must; on the phone the Health Factor and the Net APY
- * share a line and the rest go under it
+ * tables (demo 11-10): the Health Factor of a loan, the position's Net APY
+ * and the market's E-Mode. One line in the wide layout, wrapping when it
+ * must; on the phone the Health Factor and the Net APY share a line and
+ * E-Mode goes under it. OneKey's bonus is a row of the card's rewards
  */
 export function LendingHealthLine({
   meta,
   stacked = false,
 }: {
   meta?: IEarnPositionMeta;
-  /** the phone: E-Mode and the bonus on lines of their own */
+  /** the phone: E-Mode on a line of its own */
   stacked?: boolean;
 }) {
   const card = useContext(LendingCardContext);
-  // As LendingEModeTrigger shows: only a market with categories
-  const hasEMode = Boolean(card?.eModeStatus?.categories?.length);
+  // As LendingEModeTrigger shows: only a market with categories, and only
+  // on a card whose market was read
+  const hasEMode =
+    !card?.readOnly && Boolean(card?.eModeStatus?.categories?.length);
   const hasNetApy = Boolean(card?.market.summary?.netApyText);
-  const hasBonus = Boolean(card?.market.summary?.platformBonus);
   const healthFactor =
     meta?.kind === 'healthFactor' ? (
       <EarnPositionHealthFactorRow meta={meta} />
     ) : null;
-  if (!healthFactor && !hasNetApy && !hasEMode && !hasBonus) {
+  if (!healthFactor && !hasNetApy && !hasEMode) {
     return null;
   }
   if (stacked) {
@@ -345,7 +414,6 @@ export function LendingHealthLine({
           </XStack>
         ) : null}
         {hasEMode ? <LendingEModeTrigger /> : null}
-        <LendingPlatformBonus />
       </YStack>
     );
   }
@@ -354,35 +422,82 @@ export function LendingHealthLine({
       {healthFactor}
       <LendingNetApy />
       {hasEMode ? <LendingEModeTrigger /> : null}
-      <LendingPlatformBonus />
     </XStack>
   );
 }
 
+const ALERT_TONES: Record<
+  INoticeType,
+  { icon?: IKeyOfIcons; iconColor: ColorTokens; textColor: ColorTokens }
+> = {
+  critical: {
+    icon: 'ErrorSolid',
+    iconColor: '$iconCritical',
+    textColor: '$textCritical',
+  },
+  warning: {
+    icon: 'ErrorOutline',
+    iconColor: '$iconCaution',
+    textColor: '$textCaution',
+  },
+  info: {
+    icon: 'InfoCircleOutline',
+    iconColor: '$iconInfo',
+    textColor: '$textInfo',
+  },
+  success: {
+    icon: 'CheckRadioOutline',
+    iconColor: '$iconSuccess',
+    textColor: '$textSuccess',
+  },
+  default: { iconColor: '$iconSubdued', textColor: '$textSubdued' },
+};
+
 /**
- * The market's warnings and its health factor's, the market page's own
- * boxes with their Receive and Swap buttons, under the card's figures
+ * The market's warnings and its health factor's (liquidation, a frozen
+ * reserve), each a line under the card's figures: the Notice's icon and the
+ * server's words in the warning's color, as the market page ranks them.
+ * Never dropped; the actions they need are the rows' own (PORT-16)
  */
 export function LendingAlerts() {
   const card = useContext(LendingCardContext);
-  const { activeAccount } = useActiveAccount({ num: 0 });
   const alerts = card?.market.summary?.alerts;
-  if (!card || !alerts?.length) {
+  if (!alerts?.length) {
     return null;
   }
   return (
-    // Clear of the figures above and the table under it
-    <Stack testID="earn-portfolio-lending-alerts" py="$1">
-      <BorrowAlerts
-        alerts={alerts}
-        accountId={activeAccount.account?.id || undefined}
-        walletId={activeAccount.wallet?.id}
-        indexedAccountId={
-          card.market.indexedAccountId ?? activeAccount.indexedAccount?.id
+    <YStack testID="earn-portfolio-lending-alerts" gap="$1">
+      {alerts.map((alert, index) => {
+        const text = alert.title?.text ? alert.title : alert.description;
+        if (!text?.text) {
+          return null;
         }
-        marketNetworkId={card.market.market.networkId}
-      />
-    </Stack>
+        const tone = ALERT_TONES[resolveEarnAlertType(alert.badge, 'default')];
+        return (
+          <XStack
+            key={`${text.text}-${index}`}
+            testID="earn-portfolio-lending-alert"
+            ai="flex-start"
+            gap="$2"
+          >
+            {tone.icon ? (
+              // The text's line height, so the icon centers on its first line
+              <Stack h="$5" jc="center" flexShrink={0}>
+                <Icon name={tone.icon} size="$4" color={tone.iconColor} />
+              </Stack>
+            ) : null}
+            <EarnText
+              size="$bodyMd"
+              color={tone.textColor}
+              flex={1}
+              minWidth={0}
+              // The words alone: the line's color is the warning's
+              text={{ text: text.text }}
+            />
+          </XStack>
+        );
+      })}
+    </YStack>
   );
 }
 
@@ -405,8 +520,8 @@ function useOpenLendingHistory(market: IEarnLendingMarketRef) {
 /**
  * The market's transactions, the market page's History, where the other
  * cards have the way to their detail page: the same place and size, so the
- * card's value still ends over its table's. Its room stays where the
- * market has nothing to list
+ * card's value still ends over its table's. Always there: transactions
+ * still out show in it, and the history page says when it has none
  */
 export function LendingHistoryButton({
   market,
@@ -414,12 +529,10 @@ export function LendingHistoryButton({
   market: IEarnLendingMarketRef;
 }) {
   const { open, label } = useOpenLendingHistory(market);
-  if (!market.summary?.hasHistory) {
-    return <Stack w="$5" />;
-  }
   return (
-    // The chevron's 20 pt of room; the button's own padding reaches past it
-    // on every side without moving the icon
+    // The chevron's 20 pt of room: the 16 pt icon in 6 pt of padding makes a
+    // 28 pt button, and the margins take it back to the room without moving
+    // the icon
     <Stack w="$5" h="$5" ai="center" jc="center">
       <IconButton
         testID="earn-portfolio-lending-history"
@@ -428,60 +541,11 @@ export function LendingHistoryButton({
         variant="tertiary"
         size="small"
         p="$1.5"
-        m={-5}
+        m="$-1"
         title={label}
         aria-label={label}
         onPress={open}
       />
-    </Stack>
-  );
-}
-
-/**
- * The market's transactions still out, beside its name, as the market page
- * counted them where its History was: the rows' own blue badge, opening the
- * market's transactions
- */
-export function LendingPendingBadge({
-  market,
-}: {
-  market: IEarnLendingMarketRef;
-}) {
-  const intl = useIntl();
-  const actions = usePortfolioLendingActions();
-  const { open } = useOpenLendingHistory(market);
-  const count = useMemo(
-    () =>
-      lendingPendingTxsOf({
-        pendingTxs: actions?.pendingTxs ?? NO_PENDING_TXS,
-        market,
-      }).length,
-    [actions?.pendingTxs, market],
-  );
-  if (!count) {
-    return null;
-  }
-  const pending = intl.formatMessage({ id: ETranslations.global_pending });
-  const label = count > 1 ? `${count} ${pending}` : pending;
-  return (
-    // The badge is 20 pt tall; padding the negative margins take back
-    // makes its tap area 44 pt without moving it
-    <Stack
-      testID="earn-portfolio-lending-pending"
-      role="button"
-      aria-label={label}
-      flexShrink={0}
-      py="$3"
-      my="$-3"
-      px="$2"
-      mx="$-2"
-      cursor="pointer"
-      onPress={open}
-      {...buildKeyboardPressProps(open, 2)}
-    >
-      <Badge badgeType="info" badgeSize="sm">
-        <Badge.Text>{label}</Badge.Text>
-      </Badge>
     </Stack>
   );
 }
@@ -516,6 +580,8 @@ export function useLendingCardRewards():
     accountAddress: card?.market.accountAddress,
     borrowRewards: card?.borrowRewards,
     pendingTxs: actions?.pendingTxs ?? NO_PENDING_TXS,
+    // The loan card claims every reward of the loan in one list (D490, P165)
+    oneClaim: true,
     onClaimed: handleClaimed,
   });
   const rewards = useMemo(
@@ -628,7 +694,7 @@ export function LendingCollateralLine({
   const card = useContext(LendingCardContext);
   const actions = usePortfolioLendingActions();
   const collateral = lendingCollateralOf(asset);
-  if (!collateral) {
+  if (!collateral || card?.readOnly) {
     return null;
   }
   const label = intl.formatMessage({ id: ETranslations.defi_collateral });

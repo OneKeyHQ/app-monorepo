@@ -149,7 +149,7 @@ export abstract class V4LocalDbBaseContainer implements IV4LocalDBAgent {
     );
   }
 
-  abstract reset(): Promise<void>;
+  abstract reset(canClear?: () => boolean): Promise<void>;
 
   async clearRecords(params: { name: EV4LocalDBStoreNames }) {
     return this.runWithProtectedAgent((db) => db.clearRecords(params));

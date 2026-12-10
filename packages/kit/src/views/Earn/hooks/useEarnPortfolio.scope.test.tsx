@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { EthereumSUSDe } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IEarnAccountTokenResponse,
   IEarnInvestmentItemV2,
@@ -13,7 +14,7 @@ import type {
 import { useEarnPortfolio } from './useEarnPortfolio';
 
 let mockAccount = { id: 'a', address: 'address-a' };
-const mockListeners = new Map<string, Set<() => void>>();
+const mockListeners = new Map<string, Set<(payload?: unknown) => void>>();
 const mockStaking = {
   getAvailableAssetsV2: jest.fn(),
   getEarnAvailableAccountsParams: jest.fn(),
@@ -37,7 +38,7 @@ const mockActions = {
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 
 jest.mock('@onekeyhq/components', () => {
@@ -71,12 +72,12 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
     AccountUpdate: 'AccountUpdate',
   },
   appEventBus: {
-    on: (name: string, listener: () => void) => {
+    on: (name: string, listener: (payload?: unknown) => void) => {
       const listeners = mockListeners.get(name) ?? new Set();
       listeners.add(listener);
       mockListeners.set(name, listeners);
     },
-    off: (name: string, listener: () => void) =>
+    off: (name: string, listener: (payload?: unknown) => void) =>
       mockListeners.get(name)?.delete(listener),
   },
 }));
@@ -325,6 +326,35 @@ describe('desktop Earn portfolio account ownership', () => {
     view.unmount();
   });
 
+  it('requires a complete account read on web but not on native', async () => {
+    const readAccounts = async () => {
+      mockCache = {};
+      mockEarnAccounts = {};
+      mockStaking.getEarnAvailableAccountsParams.mockClear();
+      const view = renderHook(() => useEarnPortfolio());
+      await waitFor(() =>
+        expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10'),
+      );
+      view.unmount();
+    };
+    await readAccounts();
+    expect(mockStaking.getEarnAvailableAccountsParams).toHaveBeenCalledWith(
+      expect.objectContaining({ requireComplete: true }),
+    );
+    platformEnv.isNative = true;
+    try {
+      await readAccounts();
+      expect(mockStaking.getEarnAvailableAccountsParams).toHaveBeenCalled();
+      expect(
+        mockStaking.getEarnAvailableAccountsParams,
+      ).not.toHaveBeenCalledWith(
+        expect.objectContaining({ requireComplete: true }),
+      );
+    } finally {
+      platformEnv.isNative = false;
+    }
+  });
+
   it('keeps manual refresh independent of an in-flight automatic request', async () => {
     let resolveAssets = () => {};
     mockStaking.getAvailableAssetsV2.mockReturnValueOnce(
@@ -364,6 +394,84 @@ describe('desktop Earn portfolio account ownership', () => {
     );
     await act(async () => resolveAssets());
     view.unmount();
+  });
+
+  it('ignores an account rename but reloads when account data changes', async () => {
+    const view = renderHook(() => useEarnPortfolio());
+    await waitFor(() =>
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10'),
+    );
+    expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(1);
+    const emit = (name: string, payload?: unknown) =>
+      act(async () => {
+        mockListeners.get(name)?.forEach((listener) => listener(payload));
+      });
+
+    await emit('AccountUpdate', { isAccountDataChanged: false });
+    expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(1);
+    expect(mockStaking.getEarnAvailableAccountsParams).toHaveBeenCalledTimes(1);
+
+    await emit('AccountUpdate', { isAccountDataChanged: true });
+    await waitFor(() =>
+      expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(2),
+    );
+    await emit('AccountDataUpdate');
+    await waitFor(() =>
+      expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(3),
+    );
+    view.unmount();
+  });
+
+  it('skips the queued reads of a full refresh that a newer full refresh replaced', async () => {
+    const networks = Array.from({ length: 8 }, (_, i) => `evm--${i + 1}`);
+    mockStaking.getEarnAvailableAccountsParams.mockResolvedValue(
+      networks.map((networkId) => ({ networkId, accountAddress: 'address-a' })),
+    );
+    mockStaking.getAvailableAssetsV2.mockResolvedValue(
+      networks.map((networkId) => ({
+        type: 'normal',
+        networkId,
+        provider: 'pendle',
+        symbol: 'ETH',
+        vault: 'single',
+        enableBatch: false,
+      })),
+    );
+    const blocked = Promise.withResolvers<void>();
+    let blockReads = true;
+    mockStaking.fetchInvestmentDetailV2.mockImplementation(
+      async ({ networkId }: { networkId: string }) => {
+        if (blockReads) await blocked.promise;
+        const item = investment('10');
+        item.network.networkId = networkId;
+        item.protocol.vault = 'single';
+        return item;
+      },
+    );
+    const view = renderHook(() => useEarnPortfolio());
+    try {
+      // Six reads of the first full refresh run; two wait for a slot.
+      await waitFor(() =>
+        expect(mockStaking.fetchInvestmentDetailV2).toHaveBeenCalledTimes(6),
+      );
+      blockReads = false;
+      await act(async () => {
+        await view.result.current.refresh();
+      });
+      expect(mockStaking.fetchInvestmentDetailV2).toHaveBeenCalledTimes(14);
+      expect(view.result.current.principalRead).toBe('complete');
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('80');
+
+      await act(async () => {
+        blocked.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(mockStaking.fetchInvestmentDetailV2).toHaveBeenCalledTimes(14);
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('80');
+    } finally {
+      await act(async () => blocked.resolve());
+      view.unmount();
+    }
   });
 
   it('continues one polling chain after activation', async () => {
@@ -477,13 +585,12 @@ describe('desktop Earn portfolio account ownership', () => {
     view.unmount();
   });
 
-  it('rejects unscoped persisted totals and preserves preferences when writing the new scope', async () => {
+  it('rejects unscoped persisted totals when writing the new scope', async () => {
     mockEarnAccounts = {
       a: {
         accounts: [],
         totalFiatValue: '999',
         earnings24h: '12',
-        hideSmallAssets: true,
       },
     };
     let resolveAccounts = (
@@ -503,7 +610,6 @@ describe('desktop Earn portfolio account ownership', () => {
     await waitFor(() =>
       expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10'),
     );
-    expect(mockEarnAccounts.a.hideSmallAssets).toBe(true);
     expect(mockEarnAccounts.a.portfolioAccountScope).toBeDefined();
     expect(mockEarnAccounts.a.totalFiatValue).not.toBe('999');
     view.unmount();
