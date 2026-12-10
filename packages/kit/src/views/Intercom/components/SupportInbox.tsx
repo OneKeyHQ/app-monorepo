@@ -420,12 +420,10 @@ export function SupportInbox({
               px="$3"
               h="$11"
               gap="$2"
-              bg="$bgStrong"
+              bg="$bgSubdued"
               borderRadius="$3"
               borderCurve="continuous"
               {...listItemPressStyle}
-              hoverStyle={{ bg: '$bgStrongHover' }}
-              pressStyle={{ bg: '$bgStrongActive' }}
             >
               {/* Drawn like the search field it opens. */}
               <Icon name="SearchOutline" size="$5" color="$iconSubdued" />
