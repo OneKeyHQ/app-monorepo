@@ -154,9 +154,9 @@ export function LoanPhoneMarketCard({
 
 /**
  * The Loans panel in the phone design (P430): the form in the phone's
- * centred column (640 at most on a wide native screen, 12-06 Q6). The steps,
- * the ways and the button stay in the page's footer, pinned to the bottom and
- * lifted over the keyboard
+ * centred column (640 at most on a wide native screen, 12-06 Q6). The
+ * liquidation price, the ways, the steps and the button stay in the page's
+ * footer, pinned to the bottom and lifted over the keyboard
  */
 export function LoansSheetPhoneLayout({ form }: { form: ReactNode }) {
   return (

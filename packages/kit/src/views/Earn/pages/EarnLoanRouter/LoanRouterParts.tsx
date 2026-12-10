@@ -22,6 +22,7 @@ import type { IColorTokens } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowReserveSide } from '@onekeyhq/shared/src/routes';
@@ -832,6 +833,7 @@ function RouteRow({
   const intl = useIntl();
   const reduceMotion = useReducedMotion();
   const isDesktopDesign = useIsEarnDesktopDesign();
+  const isLight = useThemeVariant() === 'light';
   const { route, metrics } = item;
   const { block } = metrics;
   const isBlocked = item.isBlocked ?? Boolean(block);
@@ -856,7 +858,11 @@ function RouteRow({
   // Unlit where the market doesn't lend the token and the plan needs it to
   const isLit =
     isSelected && isSettled && !(isBlocked && isLendingClosed(block));
-  const cardColor: IColorTokens = isLit ? '$bgActive' : '$bgSubdued';
+  // The lit card as the Earn window's: a darker gray read as switched off in
+  // the light theme (QA 12-10), so there it is white inside its line; the
+  // dark theme lifts it a step, as its layers do
+  let cardColor: IColorTokens = '$bgSubdued';
+  if (isLit) cardColor = isLight ? '$bg' : '$bgActive';
   // A kind of token on a side: the pair's logos lead, the figures and the
   // reason line start under the market's name past them
   const isPair = Boolean(item.pairLabel);

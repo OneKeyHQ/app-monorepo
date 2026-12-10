@@ -112,6 +112,7 @@ import { EarnFundingUnknownNotice } from '../../components/EarnFundingUnknownNot
 import {
   EarnWaysRow,
   buildEarnBalanceNeed,
+  getEarnWaysSecondaryAction,
   isEarnWayShort,
   shouldEstimateEarnFee,
   useEarnFeeShortReason,
@@ -2760,8 +2761,8 @@ function EarnLoanRouterPage() {
   }
   // A fresh pair before any amount: the bar is the plan's LTV, and what the
   // plan leaves follows from it alone, the health factor and the price that
-  // would sell the collateral. The rows under the bar show them, as its
-  // color already does
+  // would sell the collateral. The health factor under the bar and the price
+  // over the button show them, as its color already does
   const planPreview =
     !isClosed &&
     !hasPosition &&
@@ -3263,9 +3264,9 @@ function EarnLoanRouterPage() {
         gap="$3"
         {...fadeInProps}
       >
-        {/* What the loan does to the position's safety is the result over
-            the button; what backs it, what it owes and where a single pair
-            is liquidated open under "Your position" (LOANS-18) */}
+        {/* What the loan does to the position's safety is the result, and
+            where a single pair is liquidated stands over the button; what
+            backs it and what it owes open under "Your position" (LOANS-18) */}
         <YStack>
           <XStack ai="center" gap="$2">
             <XStack
@@ -3342,28 +3343,15 @@ function EarnLoanRouterPage() {
                   />
                 }
               />
-              {liquidationRow}
             </YStack>
           </HeightTransition>
         </YStack>
       </YStack>
     ) : null;
 
-  // Under the Net APY: the position's place while the figures load, then
-  // the position, or where the account has none there, its risk. One part
-  // in one place, so the form changes height once as the figures land
-  let details: ReactElement | null = null;
-  if (isFiguresLoading) {
-    details = null;
-  } else if (positionBlock) {
-    details = positionBlock;
-  } else if (selectedRoute) {
-    details = liquidationRow ? (
-      <YStack px={figurePadding} gap="$3" {...fadeInProps}>
-        {liquidationRow}
-      </YStack>
-    ) : null;
-  }
+  // Under the Net APY, once the figures are in: the account's position in
+  // the market. Its risk, the liquidation price, stands over the button
+  const details = isFiguresLoading ? null : positionBlock;
 
   // ---------- The press ----------
 
@@ -4551,6 +4539,7 @@ function EarnLoanRouterPage() {
     need: wayPick.need,
     purpose: wayPick.purpose,
     sources: waySources,
+    pairOutsideWays: true,
     refresh:
       wayPick.purpose === 'balance' ? refreshBoxBalance : feeShortfall.refresh,
     isCurrent: isSendCurrent,
@@ -4595,6 +4584,32 @@ function EarnLoanRouterPage() {
       <EarnWaysRow ways={ways} compact reason={feeShortReason} pb="$3" />
     );
   }
+  // The price that would liquidate the loan is the one figure to read before
+  // the press (12-10): one row right over the button, before the ways and
+  // the steps, in the figures' column whether the button ends the form or
+  // stands in the modal's footer
+  let liquidationOverButton: ReactNode = null;
+  if (liquidationRow && selectedRoute && !isFiguresLoading) {
+    liquidationOverButton = isBeside ? (
+      <YStack px={figurePadding} pb="$3" {...fadeInProps}>
+        {liquidationRow}
+      </YStack>
+    ) : (
+      <YStack px="$5" pt="$5" {...fadeInProps}>
+        <YStack px={figurePadding}>{liquidationRow}</YStack>
+      </YStack>
+    );
+  }
+  // A hidden ways row renders nothing, so the gap stands only over one
+  // that shows
+  const footerExtra = liquidationOverButton ? (
+    <YStack gap={isBeside ? undefined : '$3'}>
+      {liquidationOverButton}
+      {waysRow}
+    </YStack>
+  ) : (
+    waysRow
+  );
 
   // The button, as Swap's: under the form in a wide window, else the modal's
   // footer. With no wallet the window still shows every market's rates, and
@@ -4604,6 +4619,7 @@ function EarnLoanRouterPage() {
     action = (
       <EarnFormFooter
         isInModalContext
+        extraContent={footerExtra}
         confirmText={intl.formatMessage({
           id: ETranslations.global_connect_wallet,
         })}
@@ -4617,7 +4633,10 @@ function EarnLoanRouterPage() {
     action = (
       <EarnFormFooter
         isInModalContext
-        extraContent={waysRow}
+        extraContent={footerExtra}
+        secondaryAction={
+          waysButton ? getEarnWaysSecondaryAction(ways) : undefined
+        }
         progress={
           isFundingUnavailable || isBridgeStep || waysButton
             ? undefined

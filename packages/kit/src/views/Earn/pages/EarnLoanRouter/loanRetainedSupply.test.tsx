@@ -173,6 +173,8 @@ type IMockWays = {
   visible: boolean;
   active: boolean;
   button?: { label: string; loading: boolean; disabled: boolean };
+  // Buy and Receive: the form's second button, the row hidden
+  secondary?: { label: string; onPress: () => void };
   run: jest.Mock;
 };
 const mockWaysRun = jest.fn(async () => {});
@@ -463,6 +465,7 @@ jest.mock('../../components/EarnWaysRow', () => {
   >('../../components/EarnWaysRow/earnWays.utils');
   return {
     buildEarnBalanceNeed: utils.buildEarnBalanceNeed,
+    getEarnWaysSecondaryAction: (ways: IMockWays) => ways.secondary,
     isEarnWayShort: utils.isEarnWayShort,
     shouldEstimateEarnFee: utils.shouldEstimateEarnFee,
     showEarnErrorToast: jest.fn(),
@@ -486,7 +489,7 @@ jest.mock('../../components/EarnWaysRow', () => {
       compact?: boolean;
       reason?: string;
     }) =>
-      ways.visible ? (
+      ways.visible && (!ways.secondary || (compact && reason)) ? (
         <div data-testid={compact ? 'earn-ways-row-compact' : 'earn-ways-row'}>
           {reason}
         </div>
@@ -504,6 +507,7 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => {
       confirmText,
       extraContent,
       progress,
+      secondaryAction,
     }: {
       confirmButtonProps: {
         onPress: () => void;
@@ -514,11 +518,18 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => {
       confirmText: string;
       extraContent?: ReactNode;
       progress?: ReactNode;
+      secondaryAction?: { label: string; onPress: () => void };
     }) =>
       React.createElement(
         React.Fragment,
         null,
-        extraContent,
+        extraContent
+          ? React.createElement(
+              'div',
+              { 'data-testid': 'earn-form-footer-extra' },
+              extraContent,
+            )
+          : null,
         progress,
         React.createElement(
           'button',
@@ -531,6 +542,18 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => {
           },
           confirmText,
         ),
+        // Beside the main button; after it here, so what stands over the
+        // buttons stays the main one's previous sibling
+        secondaryAction
+          ? React.createElement(
+              'button',
+              {
+                'data-testid': 'earn-form-secondary-action',
+                onClick: secondaryAction.onPress,
+              },
+              secondaryAction.label,
+            )
+          : null,
       ),
   };
 });
@@ -2721,23 +2744,61 @@ it('badges the health factor a loan leaves only where it is at risk (LOANS-12)',
   }
 });
 
-// A single pair's liquidation price belongs to Your position: under it, once.
-// With no position it stands on its own, and a position holding other
-// assets gives none (LOANS-18)
-it("keeps a single pair's liquidation price under Your position (LOANS-18)", () => {
+// What the footer holds right over the button (no steps run in these),
+// in order
+const overButtonIds = () => {
+  const extra = screen.getByTestId('submit').previousElementSibling;
+  if (extra?.getAttribute('data-testid') !== 'earn-form-footer-extra') {
+    return [];
+  }
+  return Array.from(extra.querySelectorAll('[data-testid]')).map((node) =>
+    node.getAttribute('data-testid'),
+  );
+};
+const LIQUIDATION = 'earn-loan-liquidation';
+
+// The price that would liquidate the loan is the one figure to read before
+// the press: one row right over the button in every layout, and no longer
+// under Your position (12-10)
+it.each([
+  { layout: 'one column', isNative: false, gtLg: false, loansPhase: false },
+  {
+    layout: 'beside the markets',
+    isNative: false,
+    gtLg: true,
+    loansPhase: false,
+  },
+  { layout: 'the phone panel', isNative: true, gtLg: false, loansPhase: true },
+])(
+  'puts the liquidation price right over the button ($layout)',
+  ({ isNative, gtLg, loansPhase }) => {
+    platformEnv.isNative = isNative;
+    mockGtLg = gtLg;
+    mockLoansPhase = loansPhase;
+    mockRun.fundedSupplyAmount = undefined;
+    render(<EarnLoanRouter />);
+    expect(overButtonIds()).toEqual([LIQUIDATION]);
+    expect(screen.getAllByTestId(LIQUIDATION)).toHaveLength(1);
+    expect(
+      within(screen.getByTestId('earn-loan-position')).queryByTestId(
+        LIQUIDATION,
+      ),
+    ).toBeNull();
+  },
+);
+
+// A single pair's liquidation price holds only for that pair: a position
+// holding other assets gives none. With no position the plan's own stands
+// there; none while the market's figures load (LOANS-18)
+it('gives the liquidation price only where it holds (LOANS-18)', () => {
   mockRun.fundedSupplyAmount = undefined;
   const view = render(<EarnLoanRouter />);
-  expect(screen.getAllByTestId('earn-loan-liquidation')).toHaveLength(1);
-  expect(
-    within(screen.getByTestId('earn-loan-position')).getByTestId(
-      'earn-loan-liquidation',
-    ),
-  ).toBeTruthy();
+  expect(overButtonIds()).toEqual([LIQUIDATION]);
 
   mockFacts = { ...mockFacts, collateralAssets: [{ symbol: 'OTHER' }] };
   view.rerender(<EarnLoanRouter />);
   expect(screen.getByTestId('earn-loan-position')).toBeTruthy();
-  expect(screen.queryByTestId('earn-loan-liquidation')).toBeNull();
+  expect(screen.queryByTestId(LIQUIDATION)).toBeNull();
 
   mockFacts = {
     ...mockFacts,
@@ -2747,7 +2808,69 @@ it("keeps a single pair's liquidation price under Your position (LOANS-18)", () 
   };
   view.rerender(<EarnLoanRouter />);
   expect(screen.queryByTestId('earn-loan-position')).toBeNull();
-  expect(screen.getAllByTestId('earn-loan-liquidation')).toHaveLength(1);
+  expect(overButtonIds()).toEqual([LIQUIDATION]);
+  expect(screen.getAllByTestId(LIQUIDATION)).toHaveLength(1);
+
+  mockHasFacts = false;
+  view.rerender(<EarnLoanRouter />);
+  expect(screen.queryByTestId(LIQUIDATION)).toBeNull();
+});
+
+// The ways row picks what the button runs, so it keeps next to the button;
+// the liquidation price stands over it
+it('keeps the ways row between the liquidation price and the button', () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockFacts.walletBalance = '0.1';
+  mockWays = {
+    visible: true,
+    active: true,
+    button: { label: 'Bridge 0.9 ETH', loading: false, disabled: false },
+    run: mockWaysRun,
+  };
+  render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '1' },
+  });
+  expect(overButtonIds()).toEqual([LIQUIDATION, 'earn-ways-row']);
+});
+
+// Where the only ways are Buy and Receive the row hides: Buy is the button,
+// Receive the footer's second one, the price still over them
+it('hands the footer Receive beside Buy, the ways row hidden', () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockFacts.walletBalance = '0.1';
+  const onReceive = jest.fn();
+  mockWays = {
+    visible: true,
+    active: true,
+    button: { label: 'Buy ETH', loading: false, disabled: false },
+    secondary: { label: 'Receive ETH', onPress: onReceive },
+    run: mockWaysRun,
+  };
+  render(<EarnLoanRouter />);
+  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
+    target: { value: '1' },
+  });
+  expect(overButtonIds()).toEqual([LIQUIDATION]);
+  expect(screen.getByTestId('submit').textContent).toBe('Buy ETH');
+  const receive = screen.getByTestId('earn-form-secondary-action');
+  expect(receive.textContent).toBe('Receive ETH');
+  fireEvent.click(receive);
+  expect(onReceive).toHaveBeenCalledTimes(1);
+  expect(mockWaysRun).not.toHaveBeenCalled();
+});
+
+// With no wallet the window still reads the markets: the price stays over
+// the button that connects one
+it('keeps the liquidation price over Connect wallet', () => {
+  mockRun.fundedSupplyAmount = undefined;
+  mockAccountId = '';
+  mockFacts = { ...mockFacts, collateralValue: 0, debtValue: 0 };
+  render(<EarnLoanRouter />);
+  expect(screen.getByTestId('submit').textContent).toBe(
+    ETranslations.global_connect_wallet,
+  );
+  expect(overButtonIds()).toEqual([LIQUIDATION]);
 });
 
 // Past Max LTV the figure turns red with the bar, even where the health
