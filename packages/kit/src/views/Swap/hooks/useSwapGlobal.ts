@@ -85,6 +85,7 @@ import {
   buildSwapSelectedTokensColdStartContext,
   getSelectedTokensColdStartChannelSupport,
   getSwapSelectedTokensColdStartContextNetworkId,
+  getSwapSelectedTokensContextForAnotherHomeOwner,
   getSwapTokenSupportTypes,
   isSelectedAccountMatched,
   isSwapAccountSelectionSyncAccepted,
@@ -1046,6 +1047,25 @@ export function useSwapInit(
                 : undefined,
             resetSwapType: !shouldPreserveLimitTabWithoutDefaultTokens,
           });
+        } else if (hasSelectedTokens) {
+          // The pair stays through another Home account and is that account's
+          // from here on.
+          const cachedContext = selectedTokensColdStartContextRef.current;
+          const nextOwnerContext =
+            getSwapSelectedTokensContextForAnotherHomeOwner({
+              cachedContext,
+              selectedAccount,
+            });
+          if (nextOwnerContext) {
+            selectedTokensColdStartContextRef.current = nextOwnerContext;
+            // Only the context this sync read changes hands. The form may
+            // have been replaced while the account update was pending (the
+            // Home trade column starts over for another Home network), and
+            // the pair its successor loaded keeps its own context.
+            setSelectedTokensColdStartContext((current) =>
+              current === cachedContext ? nextOwnerContext : current,
+            );
+          }
         }
         const syncedSeedContext =
           getSwapDefaultTokenSeedContextForSyncedHomeAccount({
