@@ -842,17 +842,18 @@ const SwapActionsState = ({
   });
   // A stock buy short of its pay token is topped up from the account's stable
   // coins on other chains when it has any; otherwise this is the deposit entry.
-  const onDepositToTrade = useSwapStockFundingEntryPress({
-    enabled:
-      swapTypeSwitch === ESwapTabSwitchType.STOCK &&
-      toToken?.isStock === true &&
-      fromToken?.isStock !== true,
-    active: Boolean(swapActionState.shouldDepositToTrade),
-    payToken: fromToken,
-    amount: fromTokenAmount.value,
-    balance: selectedFromTokenBalance,
-    onDeposit: onOpenDepositEntry,
-  });
+  const { onPress: onDepositToTrade, isResolving: isFundingEntryResolving } =
+    useSwapStockFundingEntryPress({
+      enabled:
+        swapTypeSwitch === ESwapTabSwitchType.STOCK &&
+        toToken?.isStock === true &&
+        fromToken?.isStock !== true,
+      active: Boolean(swapActionState.shouldDepositToTrade),
+      payToken: fromToken,
+      amount: fromTokenAmount.value,
+      balance: selectedFromTokenBalance,
+      onDeposit: onOpenDepositEntry,
+    });
 
   const shouldRetryTokenDetails = multiplierStatus === 'failed';
   const isWaitingForMultiplier =
@@ -871,7 +872,7 @@ const SwapActionsState = ({
     });
   const isPrivacyTradeBlocked =
     isPrivacyRegionBlocked && !swapActionState.shouldDepositToTrade;
-  const shouldShowQuoteActionLoading =
+  const isQuoteActionPending =
     !noConnectWallet &&
     ((privacyRegion.isChecking && !swapActionState.shouldDepositToTrade) ||
       (!isPrivacyTradeBlocked &&
@@ -884,6 +885,10 @@ const SwapActionsState = ({
             !swapActionState.isBalanceInsufficient &&
             (swapActionState.isQuoteActionLoading ||
               Boolean(forceQuoteActionLoading))))));
+  // Also while a top-up press is still finding out where the funds can come
+  // from.
+  const shouldShowQuoteActionLoading =
+    isQuoteActionPending || isFundingEntryResolving;
   const isSwapSourcePending =
     swapFromAddressInfo.isImportedSourceAccountUnresolved;
   const isActionDisabled =
