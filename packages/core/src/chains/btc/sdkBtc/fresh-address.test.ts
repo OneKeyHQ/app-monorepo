@@ -9,11 +9,15 @@ import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 import { EAddressEncodings } from '../../../types';
 
 import {
+  BtcFreshAddressSyncError,
+  EBtcFreshAddressSyncFailure,
   getLocalUsedAddressFromLocalPendingTxs,
   transformAddress,
 } from './fresh-address';
 
 import type { IBtcBlockbookDerivedInfo, IEncodedTxBtc } from '../types';
+
+const ACCOUNT_PATH = "m/49'/0'/0'";
 
 const fixtures = [
   {
@@ -671,6 +675,7 @@ describe('BTC - Fresh Address', () => {
       const addresses = await transformAddress({
         network: getBtcForkNetwork(f.networkChainCode),
         xpub: f.xpub,
+        accountPath: ACCOUNT_PATH,
         addressEncoding: f.addressEncoding,
         derivedInfos: f.tokens,
         localUsedAddressesMap: {},
@@ -683,6 +688,109 @@ describe('BTC - Fresh Address', () => {
         f.firstUnusedChangeAddress,
       );
     }
+  });
+});
+
+describe('BTC - Fresh Address provider data', () => {
+  const [fixture] = fixtures;
+  const transform = ({
+    tokens = fixture.tokens,
+    accountPath = ACCOUNT_PATH,
+  }: {
+    tokens?: IBtcBlockbookDerivedInfo[];
+    accountPath?: string;
+  } = {}) =>
+    transformAddress({
+      network: getBtcForkNetwork(fixture.networkChainCode),
+      xpub: fixture.xpub,
+      accountPath,
+      addressEncoding: fixture.addressEncoding,
+      derivedInfos: tokens,
+      localUsedAddressesMap: {},
+    });
+  const allRows = (structure: Awaited<ReturnType<typeof transformAddress>>) => [
+    ...(structure?.fresh.used ?? []),
+    ...(structure?.fresh.unused ?? []),
+    ...(structure?.change.used ?? []),
+    ...(structure?.change.unused ?? []),
+  ];
+  const expectSyncFailure = async (
+    promise: Promise<unknown>,
+    failure: EBtcFreshAddressSyncFailure,
+  ) => {
+    const error = await promise.then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(BtcFreshAddressSyncError);
+    expect((error as BtcFreshAddressSyncError).failure).toBe(failure);
+    return error as BtcFreshAddressSyncError;
+  };
+
+  it('roots every cached path on the local account path', async () => {
+    // Same branch/index and therefore the same addresses, but the provider
+    // claims they belong to account 5'.
+    const foreignAccountTokens = fixture.tokens.map((token) => ({
+      ...token,
+      path: token.path.replace("m/49'/0'/0'/", "m/49'/0'/5'/"),
+    }));
+
+    const structure = await transform({ tokens: foreignAccountTokens });
+
+    const rows = allRows(structure);
+    expect(rows).toHaveLength(fixture.tokens.length);
+    rows.forEach((row) => {
+      expect(row.path.startsWith(`${ACCOUNT_PATH}/`)).toBe(true);
+    });
+    expect(structure?.change.unused[0].path).toBe(
+      fixture.tokens.find(
+        (token) => token.name === fixture.firstUnusedChangeAddress,
+      )?.path,
+    );
+  });
+
+  it.each([
+    ['a third branch', "m/49'/0'/0'/2/0"],
+    ['a hardened index', "m/49'/0'/0'/0/1'"],
+    ['a non-numeric index', "m/49'/0'/0'/0/x"],
+    ['a non-canonical index', "m/49'/0'/0'/0/01"],
+    ['an index in the hardened range', "m/49'/0'/0'/0/2147483648"],
+    ['a short path', "m/49'/0'/0'/0"],
+    ['a long path', "m/49'/0'/0'/0/1/2"],
+  ])('rejects a provider row with %s', async (_label, path) => {
+    await expectSyncFailure(
+      transform({ tokens: [{ ...fixture.tokens[0], path }] }),
+      EBtcFreshAddressSyncFailure.DerivationPathInvalid,
+    );
+  });
+
+  it.each([
+    ['missing', ''],
+    ['an address-level path', "m/49'/0'/0'/0/0"],
+    ['a relative path', "49'/0'/0'/0"],
+  ])('rejects an account path that is %s', async (_label, accountPath) => {
+    await expectSyncFailure(
+      transform({ accountPath }),
+      EBtcFreshAddressSyncFailure.AccountPathInvalid,
+    );
+  });
+
+  it('reports a derived address mismatch without the xpub or addresses', async () => {
+    const forgedAddress = '3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy';
+    const tokens = fixture.tokens.map((token) =>
+      token.name === fixture.firstUnusedFreshAddress
+        ? { ...token, name: forgedAddress }
+        : token,
+    );
+
+    const error = await expectSyncFailure(
+      transform({ tokens }),
+      EBtcFreshAddressSyncFailure.DerivedAddressMismatch,
+    );
+
+    expect(error.message).not.toContain(fixture.xpub);
+    expect(error.message).not.toContain(forgedAddress);
+    expect(error.message).not.toContain(fixture.firstUnusedFreshAddress);
   });
 });
 
