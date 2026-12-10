@@ -193,6 +193,14 @@ export function settleSwapStockTokenKey(key: string, accountKey?: string) {
   settledSwapStockTokenKeys.set(key, accountKey);
 }
 
+// Takes back a settlement recorded for a decision that never landed, so that
+// account decides again. An explicit entry stays.
+export function unsettleSwapStockTokenKey(key: string, accountKey: string) {
+  if (settledSwapStockTokenKeys.get(key) === accountKey) {
+    settledSwapStockTokenKeys.delete(key);
+  }
+}
+
 // Without `accountKey` the question is whether any account settled the key.
 export function isSwapStockTokenKeySettled(key: string, accountKey?: string) {
   if (!settledSwapStockTokenKeys.has(key)) return false;

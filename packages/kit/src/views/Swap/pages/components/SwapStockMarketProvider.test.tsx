@@ -784,6 +784,52 @@ describe('default variant after the account changes', () => {
     expect(mockSelection?.loadingScopes.tradeTarget).toBe(true);
   });
 
+  it('picks again for an account whose automatic switch another account interrupted', async () => {
+    mockFundingAccountKey = 'wallet|interrupted';
+    mockFundedNetworks = {
+      fundedNetworkIds: new Set(['evm--1']),
+      isSettled: true,
+    };
+    let finishFirst: (token: ISwapToken) => void = () => undefined;
+    mockFetchVariantToken.mockReturnValueOnce(
+      new Promise<ISwapToken>((resolve) => {
+        finishFirst = resolve;
+      }),
+    );
+    const { rerender } = render(<Subject />);
+    await act(async () => {
+      rerender(<Subject />);
+    });
+    expect(mockFetchVariantToken).toHaveBeenCalledTimes(1);
+
+    // Another account, its balances still loading, then back again.
+    mockFundingAccountKey = 'wallet|passing';
+    mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+    await act(async () => {
+      rerender(<Subject />);
+    });
+    mockFundingAccountKey = 'wallet|interrupted';
+    mockFundedNetworks = {
+      fundedNetworkIds: new Set(['evm--1']),
+      isSettled: true,
+    };
+    await act(async () => {
+      rerender(<Subject />);
+    });
+    expect(mockFetchVariantToken).toHaveBeenCalledTimes(2);
+    expect(mockCommitToken).toHaveBeenCalledTimes(1);
+    expect(mockCommitToken).toHaveBeenCalledWith(ondoToken, {
+      resetReceiveAmount: true,
+      manual: false,
+    });
+
+    // The dropped request changes nothing when it finally answers.
+    await act(async () => {
+      finishFirst(ondoToken);
+    });
+    expect(mockCommitToken).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a hand pick while the account stays the same', async () => {
     mockFundingAccountKey = 'wallet|picker';
     mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };

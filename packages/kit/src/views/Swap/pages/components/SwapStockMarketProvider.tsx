@@ -43,6 +43,7 @@ import {
   getTokenIdentityKey,
   isSwapStockTokenKeySettled,
   settleSwapStockTokenKey,
+  unsettleSwapStockTokenKey,
 } from '../../hooks/swapStockChannelUtils';
 import { ESwapStockChannelAsyncStatus } from '../../hooks/useSwapStockChannel';
 import {
@@ -165,6 +166,11 @@ function SwapStockSelectionProvider({
   const [selectedStockPreview, setSelectedStockPreview] =
     useState<IMarketStockDetailPreview>();
   const requestRef = useRef(0);
+  // The automatic switch in flight, with the account it was settled for.
+  const pendingAutoSwitchRef = useRef<
+    | { tokenKey: string; settledFor: string; decisionAccountKey?: string }
+    | undefined
+  >(undefined);
   const retrySelectionRef = useRef<(() => Promise<boolean>) | undefined>(
     undefined,
   );
@@ -408,6 +414,20 @@ function SwapStockSelectionProvider({
   }, []);
   useEffect(() => {
     requestRef.current += 1;
+    // An automatic switch is settled when it starts. One dropped here by an
+    // account change was never decided: its account picks again on return.
+    const pendingAutoSwitch = pendingAutoSwitchRef.current;
+    if (
+      pendingAutoSwitch &&
+      pendingAutoSwitch.decisionAccountKey !== decisionAccountKey
+    ) {
+      pendingAutoSwitchRef.current = undefined;
+      unsettleSwapStockTokenKey(
+        pendingAutoSwitch.tokenKey,
+        pendingAutoSwitch.settledFor,
+      );
+      setSettledVersion((version) => version + 1);
+    }
     setOperation((current) =>
       current.phase === 'applying' && current.tokenKey === identity
         ? current
@@ -694,6 +714,12 @@ function SwapStockSelectionProvider({
     }
     if (autoVariantTarget && stockId) {
       markSettled(identity);
+      const pendingAutoSwitch = {
+        tokenKey: identity,
+        settledFor: fundingAccountKeyRef.current,
+        decisionAccountKey,
+      };
+      pendingAutoSwitchRef.current = pendingAutoSwitch;
       const cached = getCachedSwapStockVariantToken(
         autoVariantTarget,
         stockId,
@@ -710,6 +736,10 @@ function SwapStockSelectionProvider({
           ),
         hasCachedToken: Boolean(cached),
         silent: true,
+      }).finally(() => {
+        if (pendingAutoSwitchRef.current === pendingAutoSwitch) {
+          pendingAutoSwitchRef.current = undefined;
+        }
       });
     } else if (
       (isAutoVariantListReady && isAutoVariantFundingReady) ||
