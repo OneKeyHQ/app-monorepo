@@ -77,13 +77,21 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/composite/Dialog/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/composite/Tabs/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/composite/MorphOverlay/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/composite/DeviceStage/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/composite/HeaderScrollGestureContext.ts  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/content/QRCode/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/content/NumberSizeableText/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/Popover/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/LazyPopover.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/ActionList/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/Toast/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/primitives/Button/index.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/forms/Input/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/forms/Form/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/forms/OTPInput/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/forms/Checkbox/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/forms/Switch/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/forms/TextArea/  @OneKeyHQ/big-fe-reviewer
 
 # F: funds and signing
 /packages/core/  @OneKeyHQ/big-fe-reviewer
@@ -140,22 +148,28 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/signer/  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/commands/sign.ts  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/commands/transfer.ts  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/schemas/sign-schema.ts  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/schemas/transfer-schema.ts  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/commands/swap/  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/commands/device/  @OneKeyHQ/big-fe-reviewer
 
 # A: auth and access
 /packages/shared/src/hardware/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/logger/scopes/hardware/scenes/sdk.ts  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/security/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/biologyAuth/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/webAuth/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/travelMode/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/utils/passphraseUtils*  @OneKeyHQ/big-fe-reviewer
-/packages/components/src/composite/DeviceStage/passphraseRules*  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/Onboarding/pages/ConnectHardwareWallet/passphraseStateUtils*  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/DeviceManagement/pages/DeviceDetailsModal/dialog/DialogPassphraseEnable.tsx  @OneKeyHQ/big-fe-reviewer
 *PrivateKey*.ts  @OneKeyHQ/big-fe-reviewer
 *PrivateKey*.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/components/WebView/  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/WebView/pages/WebViewModal/index.tsx  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/WebView/pages/WebViewPage.tsx  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/WebView/utils/dappWebViewNavigationPolicy.ts  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/routes/config/deeplink/index.ts  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/routes/config/deeplink/handler*  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/routes/config/deeplink/binance*  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/routes/config/deeplink/walletConnectPayLink.ts  @OneKeyHQ/big-fe-reviewer
@@ -200,7 +214,4 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 
 # Non-critical exemptions under protected subtrees (last match wins)
 /apps/mobile/plugins/__tests__/moduleIdRegistry.test.js  @OneKeyHQ/big-fe
-/packages/shared/src/storage/DisplaySnapshotStorage/  @OneKeyHQ/big-fe
-/packages/shared/src/storage/SnapshotCache/  @OneKeyHQ/big-fe
-/packages/shared/src/storage/uiSnapshotCaches.ts  @OneKeyHQ/big-fe
 /packages/shared/src/storage/MockStorage.ts  @OneKeyHQ/big-fe
