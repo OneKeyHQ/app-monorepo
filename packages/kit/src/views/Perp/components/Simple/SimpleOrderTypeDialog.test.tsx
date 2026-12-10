@@ -5,10 +5,22 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
 
+import type { IDialogShowProps } from '@onekeyhq/components';
+
 const intl = createIntl({ locale: 'en', onError: () => {} });
 let content: ReactNode;
 let pressKey: (key: string) => void;
 const close = jest.fn();
+const dialogInstance = {
+  close,
+  preventClose: jest.fn(),
+  getForm: () => undefined,
+  isExist: () => true,
+};
+const showDialog = jest.fn((props: IDialogShowProps) => {
+  content = props.renderContent;
+  return { close };
+});
 const Box = ({
   children,
   testID,
@@ -76,12 +88,22 @@ const mocks = {
     SizableText: Box,
     XStack: Box,
     YStack: Box,
-    useDialogInstance: () => ({ close }),
     Dialog: {
-      show: ({ renderContent }: { renderContent: ReactNode }) => {
-        content = renderContent;
-        return { close };
-      },
+      show: showDialog,
+      Footer: ({
+        cancelButtonProps,
+        confirmButtonProps,
+        onConfirm,
+      }: IDialogShowProps) => (
+        <>
+          <Box testID={cancelButtonProps?.testID} onPress={close} />
+          <Box
+            testID={confirmButtonProps?.testID}
+            disabled={confirmButtonProps?.disabled}
+            onPress={() => onConfirm?.(dialogInstance)}
+          />
+        </>
+      ),
     },
   },
   '@onekeyhq/shared/src/platformEnv': {
@@ -103,6 +125,33 @@ Object.entries(mocks).forEach(([path, mock]) => jest.doMock(path, () => mock));
 const { showSimpleOrderTypeDialog } = jest.requireActual<
   typeof import('./SimpleOrderTypeDialog')
 >('./SimpleOrderTypeDialog');
+
+it('keeps the actions pinned and discards the edited price when cancelled', () => {
+  const props = {
+    value: { type: 'limit' as const, price: '87' },
+    side: 'long' as const,
+    coin: 'BTC',
+    szDecimals: 2,
+    onConfirm: jest.fn(),
+  };
+  showSimpleOrderTypeDialog(props, intl);
+  expect(showDialog).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      boundedSheetLayout: true,
+      fixedHeaderFooterHeight: 'auto',
+      sheetDragArea: 'header',
+    }),
+  );
+  const view = render(<>{content}</>);
+  act(() => pressKey('9'));
+  expect(view.getByDisplayValue('9')).toBeTruthy();
+  fireEvent.click(view.getByTestId('perps-simple-order-type-cancel'));
+  expect(close).toHaveBeenCalled();
+  expect(props.onConfirm).not.toHaveBeenCalled();
+  view.unmount();
+  showSimpleOrderTypeDialog(props, intl);
+  expect(render(<>{content}</>).getByDisplayValue('87')).toBeTruthy();
+});
 
 it.each([
   { type: 'market' as const, price: '', firstKey: '4', expected: '42' },
