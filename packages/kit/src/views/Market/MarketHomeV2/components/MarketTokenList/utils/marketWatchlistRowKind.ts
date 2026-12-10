@@ -42,3 +42,24 @@ export function getStockListingName(
   }
   return record.name.trim() || undefined;
 }
+
+/**
+ * The two text lines of a stock listing row: the company name leads and the
+ * ticker sits under it, matching the Stocks list. A nameless listing keeps
+ * the ticker as its title and leaves the second line empty. Non-stock rows
+ * get `undefined` and keep their symbol-first layout.
+ */
+export function getStockListingLines(
+  record: Pick<
+    IMarketToken,
+    'perpsCoin' | 'networkId' | 'stockId' | 'assetId' | 'name' | 'symbol'
+  >,
+): { title: string; subtitle?: string } | undefined {
+  if (getMarketWatchlistRowKind(record) !== 'stock') {
+    return undefined;
+  }
+  const name = getStockListingName(record);
+  return name
+    ? { title: name, subtitle: record.symbol }
+    : { title: record.symbol };
+}

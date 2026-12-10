@@ -437,8 +437,9 @@ const StockSearchRow = memo(
               loadingStrategy="static"
             />
             <YStack flex={1} minWidth={0} gap="$1" justifyContent="center">
+              {/* The company name leads; the ticker follows the tags below. */}
               <SizableText size="$headingSm" numberOfLines={1}>
-                {item.symbol}
+                {item.name.trim() || item.symbol}
               </SizableText>
               <XStack height={16} alignItems="center" gap="$1.5" minWidth={0}>
                 {marketTags.map((tag) => (
@@ -461,7 +462,7 @@ const StockSearchRow = memo(
                   numberOfLines={1}
                   flexShrink={1}
                 >
-                  {item.name}
+                  {item.name.trim() ? item.symbol : ''}
                 </SizableText>
               </XStack>
             </YStack>

@@ -52,7 +52,10 @@ import {
   parseMarketStockNumber,
 } from '../MarketStockList/utils';
 import { getTokenAgeLabel } from '../MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
-import { getMarketWatchlistRowKind } from '../MarketTokenList/utils/marketWatchlistRowKind';
+import {
+  getMarketWatchlistRowKind,
+  getStockListingLines,
+} from '../MarketTokenList/utils/marketWatchlistRowKind';
 import {
   marketTokenKey,
   toMarketRowKey,
@@ -526,9 +529,13 @@ export function WebMarketTokenList({
                   }),
                 });
             }
+            // Stock listings lead with the company name; the ticker sits
+            // under it, matching the Stocks list.
+            const stockLines = getStockListingLines(item);
             let subtitle: string | undefined = item.name;
             if (kind === 'token') subtitle = item.name?.trim();
             else if (kind === 'perps') subtitle = item.perpsSubtitle;
+            else if (stockLines) subtitle = stockLines.subtitle;
             const address =
               kind === 'token' && copyableAddress
                 ? accountUtils.shortenAddress({
@@ -594,7 +601,8 @@ export function WebMarketTokenList({
               },
               title: {
                 text:
-                  kind === 'asset' ? item.symbol.toUpperCase() : item.symbol,
+                  stockLines?.title ??
+                  (kind === 'asset' ? item.symbol.toUpperCase() : item.symbol),
               },
               lineGap: kind === 'perps' ? 4 : 0,
               badges,
@@ -874,11 +882,17 @@ export function WebMarketTokenList({
                   theme.iconSubdued.val,
                 ),
               },
-              title: { text: stock.symbol },
+              // The company name leads; the ticker sits under it.
+              title: { text: stock.name.trim() || stock.symbol },
               lineGap: 0,
-              secondary: [
-                { text: stock.name, style: { fontSize: 14, lineHeight: 20 } },
-              ],
+              secondary: stock.name.trim()
+                ? [
+                    {
+                      text: stock.symbol,
+                      style: { fontSize: 14, lineHeight: 20 },
+                    },
+                  ]
+                : [],
               secondaryBadges: stock.tags?.filter(Boolean).map((tag) => ({
                 key: tag,
                 text: tag,

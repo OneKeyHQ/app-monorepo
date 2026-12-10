@@ -207,6 +207,15 @@ export function UniversalSearchV2MarketTokenItem({
     network,
   });
   const listingStockId = isStockListing ? stockId?.trim() : undefined;
+  // A stock listing leads with the company name and puts the ticker under it,
+  // like the Market stock list; tokens keep symbol over name.
+  const stockName = isStockListing ? name?.trim() : undefined;
+  const displaySymbol = formatTokenSymbolForDisplay(symbol);
+  const titleText = stockName || displaySymbol;
+  let subtitleText: string | undefined = name;
+  if (isStockListing) {
+    subtitleText = stockName ? displaySymbol : undefined;
+  }
   const isLegacyNavigation = !isStockListing && !network;
   const isContractAddressVisible = shouldRenderContractAddress({
     address,
@@ -295,7 +304,7 @@ export function UniversalSearchV2MarketTokenItem({
                 numberOfLines={1}
                 flexShrink={1}
               >
-                {formatTokenSymbolForDisplay(symbol)}
+                {titleText}
               </SizableText>
               {isStockListing ? null : (
                 <>
@@ -319,7 +328,7 @@ export function UniversalSearchV2MarketTokenItem({
               )}
             </XStack>
             <XStack ai="center" gap="$0.5" minWidth={0}>
-              {name ? (
+              {subtitleText ? (
                 <SizableText
                   size="$bodySm"
                   color="$textSubdued"
@@ -328,12 +337,12 @@ export function UniversalSearchV2MarketTokenItem({
                   flexShrink={1}
                   maxWidth={isContractAddressVisible ? '52%' : '100%'}
                 >
-                  {name}
+                  {subtitleText}
                 </SizableText>
               ) : null}
               {isContractAddressVisible ? (
                 <>
-                  {name ? (
+                  {subtitleText ? (
                     <SizableText size="$bodySm" color="$textSubdued">
                       |
                     </SizableText>

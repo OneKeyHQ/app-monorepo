@@ -52,7 +52,10 @@ import {
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { getTokenPriceChangeStyle } from '@onekeyhq/shared/src/utils/tokenUtils';
 
-import { getMarketWatchlistRowKind } from '../../utils/marketWatchlistRowKind';
+import {
+  getMarketWatchlistRowKind,
+  getStockListingLines,
+} from '../../utils/marketWatchlistRowKind';
 
 import type { IMarketToken } from '../../MarketTokenData';
 import type { IntlShape } from 'react-intl';
@@ -197,14 +200,16 @@ export function WatchlistStockIdentity({
   intl: IntlShape;
 }) {
   const variants = record.stockVariants;
+  // The company name leads; the ticker sits under it, like the Stocks list.
+  const lines = getStockListingLines(record) ?? { title: record.symbol };
   return (
     <ListingIdentityCell
       logo={<ListingLogo uri={record.tokenImageUri} symbol={record.symbol} />}
-      primary={<ListingSymbol>{record.symbol}</ListingSymbol>}
+      primary={<ListingSymbol>{lines.title}</ListingSymbol>}
       subtitle={
         <MarketHoverRevealLine
           lineHeight={MARKET_CELL_SUBTITLE_LINE_HEIGHT}
-          resting={<ListingSubtitle>{record.name}</ListingSubtitle>}
+          resting={<ListingSubtitle>{lines.subtitle ?? ''}</ListingSubtitle>}
           revealed={
             variants?.length ? (
               <XStack

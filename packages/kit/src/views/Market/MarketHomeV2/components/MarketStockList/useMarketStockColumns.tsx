@@ -87,8 +87,10 @@ function MissingValue({
   );
 }
 
-// The company name line, led by the listing market badges when requested.
-// Badges share the line so they slide away with the name on hover.
+// The ticker line under the company name, led by the listing market badges
+// when requested. Badges share the line so they slide away with it on hover.
+// A nameless stock already shows its ticker as the title, so the line keeps
+// only the badges.
 function renderCompanySubtitle({
   record,
   compact,
@@ -103,11 +105,11 @@ function renderCompanySubtitle({
   const lineHeight = compact
     ? COMPACT_SUBTITLE_LINE_HEIGHT
     : MARKET_CELL_SUBTITLE_LINE_HEIGHT;
-  const companyName = (
+  const ticker = (
     <SizableText
-      // Beside the badges the row centers the name instead: a fixed height
+      // Beside the badges the row centers the ticker instead: a fixed height
       // would pin the compact 16px line to the top of the 20px row and leave
-      // the name sitting above the badge.
+      // the ticker sitting above the badge.
       height={hasMarketTags ? undefined : lineHeight}
       size={compact ? '$bodySm' : MARKET_CELL_SUBTITLE_SIZE}
       color="$textSubdued"
@@ -115,11 +117,11 @@ function renderCompanySubtitle({
       ellipsizeMode="tail"
       flexShrink={hasMarketTags ? 1 : undefined}
     >
-      {record.name}
+      {record.name.trim() ? record.symbol : ''}
     </SizableText>
   );
   if (!hasMarketTags) {
-    return companyName;
+    return ticker;
   }
   return (
     <XStack
@@ -143,7 +145,7 @@ function renderCompanySubtitle({
           </Badge.Text>
         </Badge>
       ))}
-      {companyName}
+      {ticker}
     </XStack>
   );
 }
@@ -236,7 +238,7 @@ export function useMarketStockColumns({
                   numberOfLines={1}
                   ellipsizeMode="tail"
                 >
-                  {record.symbol}
+                  {record.name.trim() || record.symbol}
                 </SizableText>
                 <MarketHoverRevealLine
                   lineHeight={
