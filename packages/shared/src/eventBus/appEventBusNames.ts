@@ -204,6 +204,7 @@ export enum EAppEventBusNames {
   OpenAppUpdateDetails = 'OpenAppUpdateDetails',
   AppUpdateCompleted = 'AppUpdateCompleted',
   BundleUpdateRestartFailed = 'BundleUpdateRestartFailed',
+  BundleUpdateInstallLockReset = 'BundleUpdateInstallLockReset',
   ShowAppUpdateIncompleteDialog = 'ShowAppUpdateIncompleteDialog',
   PendingInstallTaskProcessFinished = 'PendingInstallTaskProcessFinished',
   HomePageReady = 'HomePageReady',
