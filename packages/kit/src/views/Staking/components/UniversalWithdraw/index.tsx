@@ -3495,7 +3495,17 @@ export function UniversalWithdraw({
           />,
         );
       }
-      rows.push(...accordionContent);
+      // The server's Receive row says again what You receive already shows
+      // from the selected way: kept only where it says something else
+      const pathReceiveText = displayConfirmation
+        ? displaySelectedPath?.description?.text?.trim()
+        : undefined;
+      const isReceiveRepeated =
+        !isPendleLikeLayout &&
+        Boolean(pathReceiveText) &&
+        transactionConfirmation?.receive?.description?.text?.trim() ===
+          pathReceiveText;
+      if (!isReceiveRepeated) rows.push(...accordionContent);
     }
     if (!usesWithdrawRedesign) {
       const hasInlineFee =
