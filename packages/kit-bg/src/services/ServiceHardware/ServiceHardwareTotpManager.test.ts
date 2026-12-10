@@ -679,14 +679,20 @@ describe('ServiceHardwareTotpManager', () => {
   });
 
   it('omits unixSecond/unixTimestamp on syncDeviceTime when caller does not supply one so SDK samples after BLE pairing', async () => {
-    const deviceTimeSync = jest.fn(async () => ({
-      success: true as const,
-      payload: {
-        syncedTimestamp: 1796200500,
-        applied: true,
-        mode: 'manual_confirm' as const,
-      },
-    }));
+    const deviceTimeSync = jest.fn(
+      async (
+        ..._args: Parameters<
+          NonNullable<IHardwareTotpSdkBridge['deviceTimeSync']>
+        >
+      ) => ({
+        success: true as const,
+        payload: {
+          syncedTimestamp: 1796200500,
+          applied: true,
+          mode: 'manual_confirm' as const,
+        },
+      }),
+    );
     const manager = new ServiceHardwareTotpManager(
       createHost({ deviceTimeSync }),
     );
