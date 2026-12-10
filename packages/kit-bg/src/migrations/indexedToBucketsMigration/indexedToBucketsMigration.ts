@@ -309,9 +309,22 @@ function reconcileBackupAndLegacyAccountRecords({
       legacyCredentialById.has(acc.id)
     );
   });
-  const keptLegacyImportedCredentials = keptLegacyImportedAccounts
-    .map((acc) => legacyCredentialById.get(acc.id))
-    .filter((c): c is IDBCredential => Boolean(c));
+  const keptLegacyImportedCredentials = keptLegacyImportedAccounts.flatMap(
+    (acc) => {
+      const credentials: IDBCredential[] = [];
+      const primaryCredential = legacyCredentialById.get(acc.id);
+      if (primaryCredential) {
+        credentials.push(primaryCredential);
+      }
+      const tonMnemonicCredential = legacyCredentialById.get(
+        accountUtils.buildTonMnemonicCredentialId({ accountId: acc.id }),
+      );
+      if (tonMnemonicCredential) {
+        credentials.push(tonMnemonicCredential);
+      }
+      return credentials;
+    },
+  );
   const keptLegacyImportedAccountIds = keptLegacyImportedAccounts.map(
     (acc) => acc.id,
   );
@@ -419,7 +432,14 @@ async function migrateBackupedDataToBucket({
   try {
     backupRecords = await readAccountRecordsFromDb(backupAccountBucket);
   } catch (error) {
-    console.error('migrateBackupedDataToBucket read backup ERROR: ', error);
+    console.error(
+      'migrateBackupedDataToBucket read backup ERROR (deferring recovery): ',
+      error,
+    );
+    // Defer committing to the primary account bucket (and skip the legacy
+    // account fallback on this startup) so recovery can retry with both
+    // sources intact.
+    return true;
   }
 
   let legacyRecords: IAccountBucketRecordsSnapshot | null = null;
