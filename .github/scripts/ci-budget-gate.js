@@ -353,20 +353,25 @@ async function collectPrRunsAndJobs({
   }
 
   // Also include trusted `pull_request_target` checks (e.g. Trivy PR gate)
-  // associated with this PR / head SHA so their runner cost is counted.
+  // scoped strictly to the immutable `run.head_sha === headSha` so older pushes
+  // on the same PR (whose mutable `pull_requests[].head.sha` advances to the
+  // latest PR head) are never double-counted into this commit's bill.
   try {
     const { data: trivyRuns } = await github.rest.actions.listWorkflowRuns({
       owner,
       repo,
       workflow_id: 'trivy-pr-gate.yml',
       event: 'pull_request_target',
+      head_sha: headSha,
       per_page: 25,
     });
     for (const run of trivyRuns.workflow_runs || []) {
-      const matchesPr = (run.pull_requests || []).some(
-        (p) => p.number === prNumber || p.head?.sha === headSha,
-      );
-      if (matchesPr || run.head_sha === headSha) {
+      const prs = run.pull_requests || [];
+      const matchesPr =
+        prNumber === null ||
+        prs.length === 0 ||
+        prs.some((p) => p.number === prNumber);
+      if (run.head_sha === headSha && matchesPr) {
         runById.set(run.id, run);
       }
     }

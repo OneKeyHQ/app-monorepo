@@ -5,6 +5,7 @@ const test = require('node:test');
 const {
   BYPASS_LABEL,
   COMMENT_MARKER,
+  collectPrRunsAndJobs,
   computeAdaptiveBudget,
   computeMean,
   evaluateBudget,
@@ -232,4 +233,70 @@ test('renderComment includes marker, 14d average column, and bypass guidance on 
   assert.ok(body.includes('14d baseline from 8 recent PR run(s)'));
   assert.ok(body.includes(BYPASS_LABEL));
   assert.ok(body.includes('`Trivy trusted PR gate`'));
+});
+
+test('collectPrRunsAndJobs attributes Trivy pull_request_target runs strictly by immutable run.head_sha', async () => {
+  const currentSha = '48b6bfee7930d96065ad6c9ebe6c33f9e13cc8aa';
+  const olderSha = '72c800b3986ecf3a7148a55b05a2b2b05b23212b';
+
+  const github = {
+    rest: {
+      actions: {
+        listWorkflowRunsForRepo: async () => ({
+          data: {
+            workflow_runs: [{ id: 101, name: '01-lint', head_sha: currentSha }],
+          },
+        }),
+        listWorkflowRuns: async () => ({
+          data: {
+            workflow_runs: [
+              // Older commit run whose mutable pull_requests[].head.sha advanced to currentSha.
+              {
+                id: 201,
+                name: 'Trivy trusted PR gate',
+                head_sha: olderSha,
+                pull_requests: [{ number: 15_145, head: { sha: currentSha } }],
+              },
+              // Current commit run.
+              {
+                id: 202,
+                name: 'Trivy trusted PR gate',
+                head_sha: currentSha,
+                pull_requests: [{ number: 15_145, head: { sha: currentSha } }],
+              },
+            ],
+          },
+        }),
+        listJobsForWorkflowRun: async ({ run_id }) => ({
+          data: {
+            jobs: [
+              {
+                name: run_id === 101 ? 'lint (24.x)' : `trivy-${run_id}`,
+                labels: ['ubuntu-24.04'],
+                conclusion: 'success',
+                started_at: '2026-12-10T10:00:00Z',
+                completed_at: '2026-12-10T10:03:00Z',
+                steps: [],
+              },
+            ],
+          },
+        }),
+      },
+    },
+  };
+
+  const { runs, metrics } = await collectPrRunsAndJobs({
+    github,
+    owner: 'OneKeyHQ',
+    repo: 'app-monorepo',
+    prNumber: 15_145,
+    headSha: currentSha,
+  });
+
+  assert.deepEqual(
+    runs.map((r) => r.id).toSorted((a, b) => a - b),
+    [101, 202],
+  );
+  // 3m (lint) + 3m (current Trivy) = 6.0m; older Trivy run 201 must be excluded.
+  assert.equal(metrics.weightedRunnerMinutes, 6);
 });
