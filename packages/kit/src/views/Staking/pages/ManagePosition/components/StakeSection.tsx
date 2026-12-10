@@ -470,11 +470,6 @@ const StakeSectionContent = ({
   // The page's token: Pendle's form token is the one its buy side starts on
   // (USDC for PT-sUSD3), which isn't the token the page is for
   const depositSymbol = protocolInfo?.symbol || tokenInfo?.token.symbol || '';
-  // The amount box says what it takes (what the user pays with, when Pay with
-  // is on), so the action's name stays on the tab and the button
-  const payInputTitle = canPayWith
-    ? copy.payWith
-    : intl.formatMessage({ id: ETranslations.content__amount });
   // The Earn window's Pay with lists every network's tokens (11-05)
   const isPayAcrossNetworks = canPayWith && Boolean(payWith?.acrossNetworks);
   const payWithDepositToken =
@@ -682,6 +677,18 @@ const StakeSectionContent = ({
     payWith?.preferDepositToken,
     payWith?.preferSymbol,
   ]);
+  // The amount box says what it takes, so the action's name stays on the tab
+  // and the button: with Pay with on, the deposit itself on its own token,
+  // what is paid on another (12-10)
+  let payInputTitle = intl.formatMessage({ id: ETranslations.content__amount });
+  if (canPayWith) {
+    payInputTitle = intl.formatMessage({
+      id:
+        payToken && !payToken.isDepositToken
+          ? ETranslations.global_pay
+          : ETranslations.earn_deposit,
+    });
+  }
   // Told to the deposit modal, which marks the protocols a swap comes before
   const onPayTokenChange = payWith?.onTokenChange;
   const payTokenSymbol = payToken?.token.symbol;

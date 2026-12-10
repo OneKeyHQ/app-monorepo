@@ -2802,7 +2802,8 @@ export function EarnRouterSwapDepositForm({
           />
         ) : null}
         <StakingAmountInput
-          title={copy.payWith}
+          // What is paid: the deposit is the line under it (12-10)
+          title={intl.formatMessage({ id: ETranslations.global_pay })}
           disabled={isLocked}
           keepControlsVisible={isWide && isBusy}
           hasError={isInsufficient}

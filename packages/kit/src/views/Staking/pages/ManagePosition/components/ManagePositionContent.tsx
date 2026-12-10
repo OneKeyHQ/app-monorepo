@@ -248,8 +248,12 @@ export const ManageSectionShell = ({
   // you get at maturity, its rows and "Details", and its button
   const isPendleDepositForm =
     hasPayWith && activeIndex === 0 && isPendleProvider;
+  // The deposit's own word, as the form says it on the deposit's token: the
+  // token it lands on (12-10)
   const boxTitle =
-    isEarnDepositForm || isPendleDepositForm ? copy.payWith : activeLabel;
+    isEarnDepositForm || isPendleDepositForm
+      ? intl.formatMessage({ id: ETranslations.earn_deposit })
+      : activeLabel;
   // A deposit's form says "Deposit" before an amount, approving first or not
   let confirmLabel = activeLabel;
   if (isPendleDepositForm) {

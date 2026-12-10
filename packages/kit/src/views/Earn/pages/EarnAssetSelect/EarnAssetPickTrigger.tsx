@@ -143,34 +143,35 @@ export function EarnAssetPickTrigger({
   // The desktop design's Earn window names its header fields without captions
   const isDesktopEarn = isEarnDesktopDesignPlatform() && purpose === 'earn';
   if (variant === 'header') {
-    return (
-      <EarnHeaderPickRow>
-        <EarnHeaderPickCell
-          testID={testID}
-          label={
-            lead ??
-            (isDesktopEarn
-              ? intl.formatMessage({ id: ETranslations.earn_title })
-              : '')
-          }
-          showLabel={!isDesktopEarn}
-          logo={
-            pick.kind === 'class' ? (
-              <EarnAssetLogos logos={kindLogos} size="xs" />
-            ) : (
-              <Token
-                size="xs"
-                tokenImageUri={token?.logoURI || fallbackLogoURI}
-              />
-            )
-          }
-          value={label}
-          loading={loading}
-          disabled={disabled}
-          onPress={onPress}
-        />
-      </EarnHeaderPickRow>
+    const cell = (
+      <EarnHeaderPickCell
+        testID={testID}
+        label={
+          lead ??
+          (isDesktopEarn
+            ? intl.formatMessage({ id: ETranslations.earn_title })
+            : '')
+        }
+        showLabel={!isDesktopEarn}
+        logo={
+          pick.kind === 'class' ? (
+            <EarnAssetLogos logos={kindLogos} size="xs" />
+          ) : (
+            <Token
+              size="xs"
+              tokenImageUri={token?.logoURI || fallbackLogoURI}
+            />
+          )
+        }
+        value={label}
+        loading={loading}
+        disabled={disabled}
+        onPress={onPress}
+      />
     );
+    // Beside another field (over the offers, next to the network), the row
+    // that sets it against the window's edge is that field's
+    return isLeading ? <EarnHeaderPickRow>{cell}</EarnHeaderPickRow> : cell;
   }
   if (variant === 'headerNetwork') {
     // Where the pick is: every network, or the one it is kept to. Its menu
