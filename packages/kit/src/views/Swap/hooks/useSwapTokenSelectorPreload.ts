@@ -2,7 +2,6 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 import { useMedia } from '@onekeyhq/components';
 import { useSwapActions } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   ESwapTabSwitchType,
   type ISwapNetwork,
@@ -16,6 +15,7 @@ import {
   getSwapTokenSelectorCacheEpoch,
   isSwapTokenSelectorAccountRemoved,
   subscribeSwapTokenSelectorCache,
+  supportsSwapFullChainLists,
 } from '../utils/swapTokenSelectorCacheUtils';
 
 import type { useSwapAddressInfo } from './useSwapAccount';
@@ -72,10 +72,7 @@ export function useSwapTokenSelectorPreload({
   const networkReadyKey = isSwapNetworkCacheReadyForBasicList(networks)
     ? buildSwapNetworkReadyKey(networks)
     : '';
-  const isPreloadPlatformSupported =
-    platformEnv.isDesktop ||
-    platformEnv.isWeb ||
-    (platformEnv.isExtension && gtMd);
+  const isPreloadPlatformSupported = supportsSwapFullChainLists(gtMd);
 
   useEffect(() => {
     if (

@@ -7,6 +7,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
+import { getDefaultDrawingLevels } from '../../drawings/fibonacci';
 import { getDrawingGeometry } from '../../drawings/geometry';
 import { getDrawingLabelLayout } from '../../drawings/labelLayout';
 import { getTradingViewNativeChartLayout } from '../../utils/chartLayout';
@@ -389,6 +390,52 @@ it.each([false, true])(
     expect(hook.result.current.state.history.present).toEqual([first, second]);
   },
 );
+
+it('keeps the zero line of a retracement when a level of the circles selected with it is edited', async () => {
+  const points = [
+    { time: 1_700_000_600, price: 110 },
+    { time: 1_700_001_200, price: 100 },
+  ];
+  const fib: IDrawing = {
+    ...DEFAULT_DRAWING_STYLE,
+    id: 'retracement',
+    tool: 'fib',
+    points,
+    locked: false,
+  };
+  const circles: IDrawing = {
+    ...fib,
+    id: 'circles',
+    tool: 'fibCircles',
+  };
+  stored.set(
+    'trading-view-web-drawings:v1:mixed-levels',
+    JSON.stringify([fib, circles]),
+  );
+  const hook = setup('mixed-levels');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  act(() => hook.result.current.selectDrawing(fib.id));
+  act(() => hook.result.current.selectDrawing(circles.id, true));
+
+  // The settings of the drawing selected last save its whole level list, to
+  // every selected drawing: here with the second level hidden.
+  act(() =>
+    hook.result.current.changeStyle({
+      levels: getDefaultDrawingLevels('fibCircles').map((level, index) =>
+        index === 1 ? { ...level, visible: false } : level,
+      ),
+    }),
+  );
+  await waitFor(() => expect(setItem).toHaveBeenCalled());
+  hook.unmount();
+
+  const reopened = setup('mixed-levels');
+  await waitFor(() => expect(reopened.result.current.state.ready).toBe(true));
+  const [saved] = reopened.result.current.state.history.present;
+  expect(saved.id).toBe(fib.id);
+  expect(saved.levels?.[0]).toMatchObject({ value: 0, visible: true });
+  expect(saved.levels?.[1]).toMatchObject({ value: 0.236, visible: false });
+});
 
 it('keeps edited text out of defaults, new drawings and selected non-text tools', async () => {
   const hook = setup('text-style');
