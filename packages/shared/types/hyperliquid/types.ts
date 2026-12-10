@@ -1,6 +1,5 @@
 import type { IUsdcWithdrawDestinationId } from './perp.constants';
 import type { IFill, IHex, ITIF } from './sdk';
-import type { EHyperLiquidAgentName } from '../../src/consts/perp';
 
 export enum EPerpsSubscriptionCategory {
   MARKET = 'market',
@@ -200,7 +199,7 @@ export interface IBuilderFeeRequest {
 
 export interface IAgentApprovalRequest {
   agent: IHex;
-  agentName: EHyperLiquidAgentName | undefined;
+  agentName: string | undefined;
   authorize: boolean;
 }
 
