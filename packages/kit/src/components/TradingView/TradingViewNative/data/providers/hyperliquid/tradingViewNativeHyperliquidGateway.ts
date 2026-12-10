@@ -24,7 +24,10 @@ import {
 
 import type { IHyperliquidCandleInterval } from './hyperliquidCandleUtils';
 import type { ITradingViewNativeHyperliquidEnvironment } from '../../../types';
-import type { ITradingViewNativeRateLimitRetries } from '../types';
+import type {
+  ITradingViewNativeHistoryRequest,
+  ITradingViewNativeRateLimitRetries,
+} from '../types';
 
 type IHyperliquidCandleListener = (point: IMarketTokenKLineDataPoint) => void;
 
@@ -67,7 +70,7 @@ interface IFetchHyperliquidCandlesParams {
   signal?: AbortSignal;
   timeFrom: number;
   timeTo: number;
-  waitOutRateLimit?: boolean;
+  waitOutRateLimit?: ITradingViewNativeHistoryRequest['waitOutRateLimit'];
 }
 
 function getChannelKey(coin: string, interval: IHyperliquidCandleInterval) {
@@ -84,13 +87,17 @@ function getErrorMessage(error: unknown) {
 // each chart retries at most this many times in a row.
 const RATE_LIMIT_RETRY_DELAY_MS = 5000;
 const RATE_LIMIT_MAX_RETRIES = 10;
+// Past those retries only a request that waits until it is aborted goes on,
+// at a slower pace: rejected requests may count toward the limit, which
+// everyone behind the IP shares.
+const RATE_LIMIT_SLOW_RETRY_DELAY_MS = 30_000;
 
 function isRateLimitError(error: unknown) {
   return error instanceof HttpRequestError && error.response?.status === 429;
 }
 
 // Resolves early once the request is aborted.
-function waitForRateLimitRetry(signal?: AbortSignal) {
+function waitForRateLimitRetry(delay: number, signal?: AbortSignal) {
   if (signal?.aborted) {
     return Promise.resolve();
   }
@@ -101,7 +108,7 @@ function waitForRateLimitRetry(signal?: AbortSignal) {
       signal?.removeEventListener('abort', finish);
       resolve();
     };
-    timeoutState.timer = setTimeout(finish, RATE_LIMIT_RETRY_DELAY_MS);
+    timeoutState.timer = setTimeout(finish, delay);
     signal?.addEventListener('abort', finish, { once: true });
   });
 }
@@ -318,7 +325,7 @@ export class TradingViewNativeHyperliquidGateway {
     rateLimitRetries?: ITradingViewNativeRateLimitRetries;
     signal?: AbortSignal;
     startTime: number;
-    waitOutRateLimit?: boolean;
+    waitOutRateLimit?: ITradingViewNativeHistoryRequest['waitOutRateLimit'];
   }) {
     const client = this.getInfoClient(environment);
     let requestEndTime = endTime;
@@ -332,17 +339,27 @@ export class TradingViewNativeHyperliquidGateway {
         rateLimitRetries.used = 0;
         return candles;
       } catch (error) {
-        if (
-          !waitOutRateLimit ||
-          !isRateLimitError(error) ||
-          rateLimitRetries.used >= RATE_LIMIT_MAX_RETRIES
-        ) {
+        if (!waitOutRateLimit || !isRateLimitError(error)) {
           throw error;
         }
-        rateLimitRetries.used += 1;
-        await waitForRateLimitRetry(signal);
+        const hasRetry = rateLimitRetries.used < RATE_LIMIT_MAX_RETRIES;
+        // Only an abort ends a wait without a limit, so it needs a signal.
+        if (!hasRetry && !(waitOutRateLimit === 'untilAborted' && signal)) {
+          throw error;
+        }
+        if (hasRetry) {
+          rateLimitRetries.used += 1;
+        }
+        await waitForRateLimitRetry(
+          hasRetry ? RATE_LIMIT_RETRY_DELAY_MS : RATE_LIMIT_SLOW_RETRY_DELAY_MS,
+          signal,
+        );
         // Stop once the caller aborts; it ignores the error.
         if (signal?.aborted) {
+          // This retry was never sent, so the chart's next request has it.
+          if (hasRetry && rateLimitRetries.used > 0) {
+            rateLimitRetries.used -= 1;
+          }
           throw error;
         }
         // Other ranges stay fixed: candles past their end could overwrite
