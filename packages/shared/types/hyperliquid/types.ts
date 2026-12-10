@@ -1,6 +1,5 @@
 import type { IUsdcWithdrawDestinationId } from './perp.constants';
 import type { IActiveAssetData, IFill, IHex, ITIF } from './sdk';
-import type { EHyperLiquidAgentName } from '../../src/consts/perp';
 
 export type IPerpsPositionSession = {
   runtimeId: string;
@@ -210,7 +209,7 @@ export interface IBuilderFeeRequest {
 
 export interface IAgentApprovalRequest {
   agent: IHex;
-  agentName: EHyperLiquidAgentName | undefined;
+  agentName: string | undefined;
   authorize: boolean;
 }
 

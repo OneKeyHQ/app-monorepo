@@ -768,6 +768,7 @@ export interface IAppEventBusPayload {
   [EAppEventBusNames.AppUpdateCompleted]: { version: string };
   [EAppEventBusNames.ShowAppUpdateIncompleteDialog]: undefined;
   [EAppEventBusNames.BundleUpdateRestartFailed]: undefined;
+  [EAppEventBusNames.BundleUpdateInstallLockReset]: undefined;
   [EAppEventBusNames.PendingInstallTaskProcessFinished]: undefined;
   [EAppEventBusNames.ShowNotificationViewDialog]: {
     payload: INotificationViewDialogPayload;
