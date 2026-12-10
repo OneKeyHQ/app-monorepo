@@ -677,4 +677,43 @@ describe('ServiceHardwareTotpManager', () => {
       expect(serialized).not.toContain(leakedSecret);
     }
   });
+
+  it('omits unixSecond/unixTimestamp on syncDeviceTime when caller does not supply one so SDK samples after BLE pairing', async () => {
+    const deviceTimeSync = jest.fn(async () => ({
+      success: true as const,
+      payload: {
+        syncedTimestamp: 1796200500,
+        applied: true,
+        mode: 'manual_confirm' as const,
+      },
+    }));
+    const manager = new ServiceHardwareTotpManager(
+      createHost({ deviceTimeSync }),
+    );
+
+    await manager.syncDeviceTime({
+      connectId: 'pro2-ble',
+      mode: 'manual_confirm',
+    });
+
+    expect(deviceTimeSync).toHaveBeenCalledWith('resolved-pro2-ble', {
+      mode: 'manual_confirm',
+      timeoutMs: 120_000,
+    });
+    expect(deviceTimeSync.mock.calls[0][1]).not.toHaveProperty('unixSecond');
+    expect(deviceTimeSync.mock.calls[0][1]).not.toHaveProperty('unixTimestamp');
+
+    await manager.syncDeviceTime({
+      connectId: 'pro2-ble',
+      unixSecond: 1796200123,
+      mode: 'background_silent',
+    });
+
+    expect(deviceTimeSync).toHaveBeenLastCalledWith('resolved-pro2-ble', {
+      unixSecond: 1796200123,
+      unixTimestamp: 1796200123,
+      mode: 'background_silent',
+      timeoutMs: 10_000,
+    });
+  });
 });

@@ -431,8 +431,9 @@ export class ServiceHardwareTotpManager {
     const effectiveTimeout =
       timeoutMs ??
       (isSilent ? TOTP_SILENT_TIMEOUT_MS : TOTP_DEFAULT_CONFIRM_TIMEOUT_MS);
-    const resolvedUnixSecond =
-      unixSecond ?? unixTimestamp ?? Math.floor(Date.now() / 1000);
+    // Preserve explicit caller timestamps; when omitted, let the SDK sample
+    // Date.now() immediately before wire transmission (after BLE pairing/connect).
+    const explicitUnixSecond = unixSecond ?? unixTimestamp;
     try {
       return await this.runWithHostLease(
         {
@@ -452,8 +453,12 @@ export class ServiceHardwareTotpManager {
           return this.host.convertHardwareResponse(
             () =>
               sdk.deviceTimeSync!(compatibleConnectId, {
-                unixSecond: resolvedUnixSecond,
-                unixTimestamp: resolvedUnixSecond,
+                ...(explicitUnixSecond !== undefined
+                  ? {
+                      unixSecond: explicitUnixSecond,
+                      unixTimestamp: explicitUnixSecond,
+                    }
+                  : {}),
                 mode,
                 timeoutMs: effectiveTimeout,
               }),
