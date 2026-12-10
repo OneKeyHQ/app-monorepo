@@ -62,6 +62,7 @@ import {
   getListHeightTransition,
   getListRowMotion,
 } from '../../utils/earnListMotion';
+import { formatEarnMaturity } from '../../utils/earnMaturity';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 import { AprText } from '../AprText';
 import { EarnListEmptyState } from '../EarnListEmptyState';
@@ -941,7 +942,9 @@ function TokenOffers({
                       flexShrink={1}
                     >
                       {isFixedRate
-                        ? item.provider.maturity ||
+                        ? (item.provider.maturity
+                            ? formatEarnMaturity(item.provider.maturity)
+                            : undefined) ||
                           item.provider.vaultName ||
                           providerName
                         : providerName}

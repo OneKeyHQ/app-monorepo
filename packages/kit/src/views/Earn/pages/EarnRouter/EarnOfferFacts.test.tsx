@@ -458,7 +458,8 @@ describe('the point under the desktop strip (12-10)', () => {
       },
     } as IEarnDesktopHoldOffer;
     await showFacts(fixed);
-    expect(screen.getByText('30 Jan 2027')).toBeTruthy();
+    // The server's "30 Jan 2027", as the app shows a date
+    expect(screen.getByText('01/30/2027')).toBeTruthy();
     expect(note().textContent).toBe('Sold at the market price before maturity');
     expect(strip().contains(note())).toBe(false);
     expect(note().getAttribute('data-decoration')).toBeNull();

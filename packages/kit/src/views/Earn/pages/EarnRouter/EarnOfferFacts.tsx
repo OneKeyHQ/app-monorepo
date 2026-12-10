@@ -27,6 +27,7 @@ import { DOTTED_UNDERLINE_PROPS } from '../../../Staking/components/ProtocolDeta
 import { EarnText } from '../../../Staking/components/ProtocolDetails/EarnText';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
+import { formatEarnMaturity } from '../../utils/earnMaturity';
 import {
   buildHeadlineApyParts,
   isYieldSheetAvailable,
@@ -326,8 +327,10 @@ export function EarnOfferFacts({
     tip = undefined;
   }
   const maturity =
-    offer.kind === 'protocol' && offer.isFixedRate
-      ? offer.item.provider.maturity
+    offer.kind === 'protocol' &&
+    offer.isFixedRate &&
+    offer.item.provider.maturity
+      ? formatEarnMaturity(offer.item.provider.maturity)
       : undefined;
 
   const cells: ReactNode[] = [];
