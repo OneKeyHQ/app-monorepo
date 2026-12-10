@@ -140,6 +140,7 @@ function renderPriceScaleAtOffset(
   offset: number,
   withIndicators = false,
   excludeStartEdgeWidth = 0,
+  floatingPriceAxis = false,
 ) {
   const runtime = createTradingViewNativeChartRuntime({
     candleIntervalSeconds: 60,
@@ -190,11 +191,15 @@ function renderPriceScaleAtOffset(
   });
   const chartRuntime = createMockSharedValue(runtime);
   const visiblePointRange = getTradingViewNativeVisiblePointRange({
+    rightOverlayWidth: floatingPriceAxis ? 52 : 0,
     ...runtime.viewport,
     chartWidth,
     pointCount: runtime.points.length,
   });
-  expect(visiblePointRange.endIndex - visiblePointRange.startIndex).toBe(1);
+
+  expect(visiblePointRange.endIndex - visiblePointRange.startIndex).toBe(
+    floatingPriceAxis ? 2 : 1,
+  );
   const layout = getTradingViewNativeChartLayout({
     additionalPriceRange: getTradingViewNativeIndicatorPriceRange({
       ...visiblePointRange,
@@ -212,6 +217,7 @@ function renderPriceScaleAtOffset(
   const { result } = renderHook(
     () =>
       useTradingViewNativePriceScale({
+        floatingPriceAxis,
         chartRuntime,
         chartSize: runtime.size,
         chartWidth,
@@ -300,6 +306,18 @@ describe('useTradingViewNativePriceScale', () => {
     },
   );
 
+  it('pins extrema beneath the floating price axis when turning Auto off', () => {
+    const { chartRuntime, layout, result } = renderPriceScaleAtOffset(
+      1000,
+      false,
+      0,
+      true,
+    );
+    expect(layout?.autoPriceRange).toEqual({ minPrice: 1, maxPrice: 1000 });
+    act(() => result.current.handleAutoScalePress());
+    expect(chartRuntime.value.pinnedPriceRange).toEqual(layout?.autoPriceRange);
+  });
+
   describe.each([
     {
       viewport: 'history',
@@ -385,6 +403,7 @@ describe('useTradingViewNativePriceScale', () => {
     };
     const viewport = chartRuntime.value.viewport;
     const [rsi, macd] = getTradingViewNativeSubIndicatorPriceAxisLayouts({
+      timeAxisAboveIndicators: true,
       height: 300,
       panes,
       timeAxisHeight: 20,
@@ -541,7 +560,7 @@ describe('useTradingViewNativePriceScale', () => {
     const fail = jest.fn();
     act(() => {
       pan.onTouchesDown({ changedTouches: [{ x: 100, y: 260 }] }, { fail });
-      pan.onTouchesDown({ changedTouches: [{ x: 340, y: 290 }] }, { fail });
+      pan.onTouchesDown({ changedTouches: [{ x: 340, y: 234 }] }, { fail });
     });
     expect(fail).toHaveBeenCalledTimes(2);
     act(() => {
