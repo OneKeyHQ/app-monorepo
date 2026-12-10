@@ -6516,7 +6516,9 @@ export function UniversalStake({
             footFeeRow || showsWaysRow ? (
               <YStack>
                 {footFeeRow ? (
-                  <YStack px={isActionInline ? undefined : '$5'}>
+                  // 16 px inside the button's edges, in line with the rows
+                  // over it, as the lending form's fee row (D473)
+                  <YStack px={isActionInline ? '$4' : '$9'}>
                     {footFeeRow}
                   </YStack>
                 ) : null}

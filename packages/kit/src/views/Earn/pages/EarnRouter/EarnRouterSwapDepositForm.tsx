@@ -2869,11 +2869,9 @@ export function EarnRouterSwapDepositForm({
       feeValue = <EarnWaysFundingValue ways={ways} />;
     }
     feeRow = (
-      // In line with the amount box, as the deposit form's fee row
-      <Stack
-        px={isActionInline ? undefined : '$5'}
-        testID="earn-swap-network-fee"
-      >
+      // 16 px inside the button's edges, in line with the rows over it, as
+      // every Earn form's fee row (D473)
+      <Stack px={isActionInline ? '$4' : '$9'} testID="earn-swap-network-fee">
         <EarnFormRow
           label={intl.formatMessage({
             id: ETranslations.global_est_network_fee,
