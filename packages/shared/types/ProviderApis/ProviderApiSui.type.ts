@@ -1,4 +1,3 @@
-import type { transactionBlockResponseFromExecution } from '@mysten/wallet-sdk/json-rpc-compat';
 import type {
   SignedTransaction,
   SuiSignAndExecuteTransactionInput,
@@ -36,9 +35,156 @@ export interface ISuiTransactionBlockResponseOptions {
   showRawInput?: boolean;
 }
 
-export type ISuiTransactionBlockResponse = ReturnType<
-  typeof transactionBlockResponseFromExecution
->;
+export type ISuiObjectOwner =
+  | { AddressOwner: string }
+  | { ObjectOwner: string }
+  | { Shared: { initial_shared_version: number } }
+  | { ConsensusAddressOwner: { owner: string; start_version: number } }
+  | 'Immutable';
+
+export interface ISuiObjectRef {
+  objectId: string;
+  version: number;
+  digest: string;
+}
+
+export interface ISuiOwnedObjectRef {
+  owner: ISuiObjectOwner;
+  reference: ISuiObjectRef;
+}
+
+export interface ISuiGasCostSummary {
+  computationCost: string;
+  storageCost: string;
+  storageRebate: string;
+  nonRefundableStorageFee: string;
+}
+
+export interface ISuiTransactionEffects {
+  messageVersion: 'v1';
+  status: { status: 'success' } | { status: 'failure'; error?: string };
+  executedEpoch: string;
+  gasUsed: ISuiGasCostSummary;
+  transactionDigest: string;
+  gasObject: ISuiOwnedObjectRef;
+  eventsDigest?: string;
+  abortError?: {
+    module_id?: string;
+    function?: string;
+    line?: number;
+    error_code?: number;
+  };
+  modifiedAtVersions?: Array<{ objectId: string; sequenceNumber: string }>;
+  sharedObjects?: ISuiObjectRef[];
+  created?: ISuiOwnedObjectRef[];
+  mutated?: ISuiOwnedObjectRef[];
+  unwrapped?: ISuiOwnedObjectRef[];
+  deleted?: ISuiObjectRef[];
+  unwrappedThenDeleted?: ISuiObjectRef[];
+  wrapped?: ISuiObjectRef[];
+  dependencies?: string[];
+}
+
+export interface ISuiEvent {
+  id: { txDigest: string; eventSeq: string };
+  packageId: string;
+  transactionModule: string;
+  sender: string;
+  type: string;
+  parsedJson: unknown;
+  bcs: string;
+  bcsEncoding: 'base64';
+  timestampMs?: string | null;
+}
+
+export type ISuiObjectChange =
+  | {
+      type: 'published';
+      packageId: string;
+      version: string;
+      digest: string;
+      modules: string[];
+    }
+  | {
+      type: 'transferred';
+      sender: string;
+      recipient: ISuiObjectOwner;
+      objectType: string;
+      objectId: string;
+      version: string;
+      digest: string;
+    }
+  | {
+      type: 'mutated';
+      sender: string;
+      owner: ISuiObjectOwner;
+      objectType: string;
+      objectId: string;
+      version: string;
+      previousVersion: string;
+      digest: string;
+    }
+  | {
+      type: 'deleted';
+      sender: string;
+      objectType: string;
+      objectId: string;
+      version: string;
+    }
+  | {
+      type: 'wrapped';
+      sender: string;
+      objectType: string;
+      objectId: string;
+      version: string;
+    }
+  | {
+      type: 'created';
+      sender: string;
+      owner: ISuiObjectOwner;
+      objectType: string;
+      objectId: string;
+      version: string;
+      digest: string;
+    };
+
+export interface ISuiBalanceChange {
+  owner: { AddressOwner: string };
+  coinType: string;
+  amount: string;
+}
+
+export interface ISuiTransactionBlockResponse {
+  digest: string;
+  confirmedLocalExecution?: boolean;
+  transaction?: {
+    data: {
+      messageVersion: 'v1';
+      sender: string;
+      gasData: {
+        budget: string;
+        owner: string;
+        payment: ISuiObjectRef[];
+        price: string;
+      };
+      transaction: {
+        kind: string;
+        inputs: unknown[];
+        transactions: unknown[];
+      };
+    };
+    txSignatures: string[];
+  };
+  rawTransaction?: string;
+  effects?: ISuiTransactionEffects;
+  events?: ISuiEvent[];
+  objectChanges?: ISuiObjectChange[];
+  balanceChanges?: ISuiBalanceChange[];
+  rawEffects?: number[];
+  timestampMs?: string | null;
+  checkpoint?: string | null;
+  errors?: string[];
+}
 
 export type ISignAndExecuteTransactionBlockInput = {
   blockSerialize: string;

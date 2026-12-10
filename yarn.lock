@@ -8379,18 +8379,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@mysten/wallet-sdk@npm:0.12.5":
-  version: 0.12.5
-  resolution: "@mysten/wallet-sdk@npm:0.12.5"
-  dependencies:
-    "@mysten/bcs": "npm:^2.1.4"
-    "@mysten/wallet-standard": "npm:^0.22.5"
-  peerDependencies:
-    "@mysten/sui": ^3.0.0
-  checksum: 10/174569299f0c5b28dcbada6ee22050b2364de1eacf13381ff4c819195f07bb8d2b9f40bc72772006d9ca8c26815784b83234232b07aa62d23b2f7957606453b8
-  languageName: node
-  linkType: hard
-
 "@mysten/wallet-standard@npm:^0.14.0":
   version: 0.14.9
   resolution: "@mysten/wallet-standard@npm:0.14.9"
@@ -8398,17 +8386,6 @@ __metadata:
     "@mysten/sui": "npm:1.29.1"
     "@wallet-standard/core": "npm:1.1.0"
   checksum: 10/53badd484cb7e9897f29ebf59cb68b66efc34da809871fff7099ca2dbfca93d19b55847bc97db706807aabfe2d8a7c57fdab4583014d8ffab5798dc1a8a647f4
-  languageName: node
-  linkType: hard
-
-"@mysten/wallet-standard@npm:^0.22.5":
-  version: 0.22.5
-  resolution: "@mysten/wallet-standard@npm:0.22.5"
-  dependencies:
-    "@wallet-standard/core": "npm:1.1.2"
-  peerDependencies:
-    "@mysten/sui": ^3.0.0
-  checksum: 10/5b375b1b21e49cd85445c757b5d84815f3dab71f94e36c677b0fc3e9541502e61b019f2f063187bf087dfed1f5a91b43e8c18e7490be472ba72a877b7798d3f2
   languageName: node
   linkType: hard
 
@@ -10684,7 +10661,6 @@ __metadata:
     "@glif/filecoin-rpc-client": "npm:3.0.2"
     "@metamask/eth-sig-util": "npm:5.1.0"
     "@mysten/sui": "npm:3.0.1"
-    "@mysten/wallet-sdk": "npm:0.12.5"
     "@ngraveio/bc-ur": "npm:^1.1.13"
     "@nktkas/hyperliquid": "npm:0.33.3"
     "@onekeyfe/cross-inpage-provider-core": "npm:2.2.80"
@@ -22782,15 +22758,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@wallet-standard/app@npm:^1.1.1":
-  version: 1.1.1
-  resolution: "@wallet-standard/app@npm:1.1.1"
-  dependencies:
-    "@wallet-standard/base": "npm:^1.1.1"
-  checksum: 10/34c7c1656e195edab1aff0faab9593d91ab168e7f594b007bc2179f9319c27cfaec5a4e4e83f9c5afcb401986dff51eaec90ac5f63122fed2befa91b9b8a0edf
-  languageName: node
-  linkType: hard
-
 "@wallet-standard/base@npm:^1.0.1":
   version: 1.0.1
   resolution: "@wallet-standard/base@npm:1.0.1"
@@ -22837,19 +22804,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@wallet-standard/core@npm:1.1.2":
-  version: 1.1.2
-  resolution: "@wallet-standard/core@npm:1.1.2"
-  dependencies:
-    "@wallet-standard/app": "npm:^1.1.1"
-    "@wallet-standard/base": "npm:^1.1.1"
-    "@wallet-standard/errors": "npm:^0.1.2"
-    "@wallet-standard/features": "npm:^1.1.1"
-    "@wallet-standard/wallet": "npm:^1.1.1"
-  checksum: 10/a724ec90922a5367f0d2f660f551f34f2346e98a59c29fe1bdb6e7936350b56e1bd0a9a58951e6bd04d44c36c9d0f8f78e87e6cdca04b0c416ca3389eb819acf
-  languageName: node
-  linkType: hard
-
 "@wallet-standard/errors@npm:^0.1.0":
   version: 0.1.0
   resolution: "@wallet-standard/errors@npm:0.1.0"
@@ -22859,18 +22813,6 @@ __metadata:
   bin:
     errors: bin/cli.mjs
   checksum: 10/5d00d0ddf5cb77cc1c9804ef7ef11fd8c7a5281c9642e9bc040a3bb01b809ef4caee7c784b695fbe61ed93bcf2c8c4d624c8b2c91050c94b0f356b124942951d
-  languageName: node
-  linkType: hard
-
-"@wallet-standard/errors@npm:^0.1.2":
-  version: 0.1.2
-  resolution: "@wallet-standard/errors@npm:0.1.2"
-  dependencies:
-    chalk: "npm:^5.4.1"
-    commander: "npm:^13.1.0"
-  bin:
-    errors: bin/cli.mjs
-  checksum: 10/d7fbcf221dd9272843a71d9cb533a6152712a52da4b2b8c0b1466d3312c241fe8c4395e12cd108908e8f3b9e095ca54707c1289a2edb58d403c7b928fd2fd6a8
   languageName: node
   linkType: hard
 
@@ -22916,15 +22858,6 @@ __metadata:
   dependencies:
     "@wallet-standard/base": "npm:^1.0.1"
   checksum: 10/54d9329120c50685ff1d102e070e71fd540791fddd962d89a6cf38156db2b3f18644b273de6df60d11c20116e5629262b604b3521da9cc89edaa84b01cb105cb
-  languageName: node
-  linkType: hard
-
-"@wallet-standard/wallet@npm:^1.1.1":
-  version: 1.1.1
-  resolution: "@wallet-standard/wallet@npm:1.1.1"
-  dependencies:
-    "@wallet-standard/base": "npm:^1.1.1"
-  checksum: 10/1b6baa51efeaed9db9dd45e2c01616803dcc1e589910ec1477e641572fcb9586d15c2de36f442732c79e714ef2b30453fc72e48caef6a2cac488d820bfdadd7c
   languageName: node
   linkType: hard
 

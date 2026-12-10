@@ -72,6 +72,79 @@ describe('sui createTokenTransaction native max-send', () => {
     expect(transfer?.TransferObjects?.objects?.[0]?.$kind).not.toBe('GasCoin');
   });
 
+  it('mixed balance (coin objects + address balance): tx.gas build includes both CoinReservationRef and coin objects', async () => {
+    const coinObjectId = normalizeSuiAddress('0x9');
+    const coinDigest = '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S';
+    const balancePayload = {
+      balance: {
+        coinType: SUI_TYPE_ARG,
+        balance: '6000000000',
+        coinBalance: '1000000000',
+        addressBalance: '5000000000',
+      },
+    };
+    const core = {
+      getBalance: jest.fn().mockResolvedValue(balancePayload),
+      listCoins: jest.fn().mockResolvedValue({
+        objects: [
+          {
+            objectId: coinObjectId,
+            version: '12',
+            digest: coinDigest,
+            balance: '1000000000',
+          },
+        ],
+        hasNextPage: false,
+        cursor: null,
+      }),
+      getCurrentSystemState: jest.fn().mockResolvedValue({
+        systemState: { epoch: '1340', referenceGasPrice: '1000' },
+      }),
+      getChainIdentifier: jest.fn().mockResolvedValue({
+        chainIdentifier: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S',
+      }),
+      simulateTransaction: jest.fn().mockResolvedValue({
+        $kind: 'Transaction',
+        Transaction: {
+          effects: {
+            gasUsed: {
+              computationCost: '1000000',
+              storageCost: '1000000',
+              storageRebate: '0',
+              nonRefundableStorageFee: '0',
+            },
+          },
+        },
+      }),
+      resolveTransactionPlugin: () => undefined,
+    };
+    const client = {
+      getBalance: jest.fn().mockResolvedValue(balancePayload),
+      core,
+    } as unknown as IOneKeySuiClient;
+
+    const tx = await transactionUtils.createTokenTransaction({
+      client,
+      sender: SENDER,
+      recipient: RECIPIENT,
+      amount: '5998000000',
+      coinType: SUI_TYPE_ARG,
+      maxSendNativeToken: true,
+    });
+    const builtBytes = await tx.build({ client });
+    const builtData = Transaction.from(builtBytes).getData();
+
+    // Entry 0 is the CoinReservationRef covering the 5 SUI address balance;
+    // entry 1 is the owned coin object covering the 1 SUI coin balance.
+    expect(builtData.gasData.payment).toHaveLength(2);
+    expect(builtData.gasData.payment?.[0]?.objectId).not.toBe(coinObjectId);
+    expect(builtData.gasData.payment?.[1]).toEqual({
+      objectId: coinObjectId,
+      version: '12',
+      digest: coinDigest,
+    });
+  });
+
   it('normal (non-max) transfer: keeps the coinWithBalance split path', async () => {
     const tx = await buildTx({
       coinBalance: '1000',
@@ -108,7 +181,6 @@ describe('sui parseTransferDetails', () => {
         to: RECIPIENT,
         amount: '1000000',
         tokenAddress: SUI_TYPE_ARG,
-        gasFee: '1000',
       },
     ]);
   });
@@ -143,7 +215,6 @@ describe('sui parseTransferDetails', () => {
         to: RECIPIENT,
         amount: '50000000',
         tokenAddress: SUI_TYPE_ARG,
-        gasFee: '0',
       },
     ]);
   });

@@ -285,6 +285,7 @@ describe('waitPendingTransaction (gRPC)', () => {
       events: [
         {
           transactionModule: 'coin',
+          type: '0x2::coin::MintEvent',
           bcs: 'AQID',
           bcsEncoding: 'base64',
           timestampMs: '1700000000000',
@@ -416,6 +417,9 @@ describe('waitPendingTransaction (gRPC)', () => {
         showObjectChanges: true,
       });
       expect(getTransaction).toHaveBeenCalledTimes(1);
+      expect(
+        tx.effects?.created?.map(({ reference }) => reference.objectId),
+      ).toContain(recipient);
       expect(tx.objectChanges).toContainEqual(
         expect.objectContaining({ type: 'created', objectId: recipient }),
       );
@@ -439,6 +443,75 @@ describe('waitPendingTransaction (gRPC)', () => {
       }
     },
   );
+
+  it('classifies existing objects whose owner changed as transferred with recipient while keeping same-owner writes mutated', async () => {
+    const transferredId = normalizeSuiAddress('0x101');
+    const mutatedId = normalizeSuiAddress('0x102');
+    const getTransaction = jest.fn().mockResolvedValue({
+      Transaction: {
+        ...execution,
+        objectTypes: {
+          [transferredId]: '0x2::nft::Item',
+          [mutatedId]: '0x2::nft::Item',
+        },
+        effects: {
+          ...execution.effects,
+          changedObjects: [
+            {
+              inputState: 'Exists',
+              outputState: 'ObjectWrite',
+              idOperation: 'None',
+              objectId: transferredId,
+              inputVersion: '4',
+              inputDigest: 'digest-in-1',
+              inputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
+              outputVersion: '5',
+              outputDigest: 'digest-out-1',
+              outputOwner: { $kind: 'AddressOwner', AddressOwner: recipient },
+            },
+            {
+              inputState: 'Exists',
+              outputState: 'ObjectWrite',
+              idOperation: 'None',
+              objectId: mutatedId,
+              inputVersion: '6',
+              inputDigest: 'digest-in-2',
+              inputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
+              outputVersion: '7',
+              outputDigest: 'digest-out-2',
+              outputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
+            },
+          ],
+        },
+      },
+    });
+    const tx = await waitPendingTransaction(
+      { getTransaction } as unknown as IOneKeySuiClient,
+      digest,
+      { showObjectChanges: true },
+    );
+    expect(tx.objectChanges).toEqual([
+      {
+        type: 'transferred',
+        sender,
+        recipient: { AddressOwner: recipient },
+        objectType: '0x2::nft::Item',
+        objectId: transferredId,
+        version: '5',
+        digest: 'digest-out-1',
+      },
+      {
+        type: 'mutated',
+        sender,
+        owner: { AddressOwner: sender },
+        objectType: '0x2::nft::Item',
+        objectId: mutatedId,
+        version: '7',
+        previousVersion: '6',
+        digest: 'digest-out-2',
+      },
+    ]);
+  });
 
   it('returns a finalized failure immediately with the original raw effects', async () => {
     const getTransaction = jest.fn().mockResolvedValue({

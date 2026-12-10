@@ -10,6 +10,8 @@ import BigNumber from 'bignumber.js';
 import { OneKeyInternalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import { getProposalBytes } from './utils';
+
 import type { IOneKeySuiClient } from './ClientSui';
 import type { SuiClientTypes } from '@mysten/sui/client';
 import type { TransactionData } from '@mysten/sui/transactions';
@@ -289,12 +291,11 @@ function getProposalCoinChanges(
   ];
 }
 
-export interface ITransferDetail {
+interface ITransferDetail {
   from: string;
   to: string;
   amount: string;
   tokenAddress: string;
-  gasFee?: string;
 }
 
 function selectPrincipalDebit(
@@ -356,90 +357,118 @@ function parseTransferDetails({
       changes.some((c) => new BigNumber(c.amount).isLessThan(0)),
   );
 
-  // Process transfers for each token type
-  for (const [tokenType, changes] of changesByCoinType.entries()) {
+  changesByCoinType.forEach((changes, tokenType) => {
     const negativeChanges = changes.filter((c) =>
       new BigNumber(c.amount).isLessThan(0),
     );
     const positiveChanges = changes.filter((c) =>
       new BigNumber(c.amount).isGreaterThan(0),
     );
+    if (
+      !positiveChanges.length &&
+      (tokenType !== SUI_TYPE_ARG || hasNonSuiTransfer)
+    ) {
+      return;
+    }
 
-    if (tokenType === SUI_TYPE_ARG) {
-      // Self-transfer (only debit, no external credit): ignore pure gas debits
-      // when another coin is being transferred or when paid by a gas sponsor.
-      if (positiveChanges.length === 0 && !hasNonSuiTransfer) {
-        const sender = selectPrincipalDebit(
-          negativeChanges,
-          normalizedTxSender,
-          normalizedGasOwner,
-        );
-        if (
-          sender &&
-          (negativeChanges.length === 1 ||
-            (normalizedTxSender &&
-              normalizeSuiAddress(sender.address) === normalizedTxSender))
-        ) {
-          transfers.push({
-            from: sender.address,
-            to: sender.address,
-            amount: new BigNumber(0).toFixed(), // Actual transfer amount is 0
-            tokenAddress: tokenType,
-            gasFee: new BigNumber(sender.amount).abs().toFixed(),
-          });
-        }
-      }
-      // Regular transfer
-      else if (positiveChanges.length > 0) {
-        positiveChanges.forEach((posChange) => {
-          const sender = selectPrincipalDebit(
-            negativeChanges,
-            normalizedTxSender,
-            normalizedGasOwner,
-          );
+    const sender = selectPrincipalDebit(
+      negativeChanges,
+      normalizedTxSender,
+      normalizedGasOwner,
+    );
+    if (!sender) return;
 
-          if (sender) {
-            const transferAmount = new BigNumber(posChange.amount);
-            const negativeAmount = new BigNumber(sender.amount).abs();
-            const isSeparateGasSponsor =
-              normalizedGasOwner !== undefined &&
-              normalizeSuiAddress(sender.address) !== normalizedGasOwner;
-            const gasFee = isSeparateGasSponsor
-              ? new BigNumber(0)
-              : negativeAmount.minus(transferAmount);
-
-            transfers.push({
-              from: sender.address,
-              to: posChange.address,
-              amount: transferAmount.toFixed(),
-              tokenAddress: tokenType,
-              gasFee: gasFee.toFixed(),
-            });
-          }
-        });
-      }
-    } else if (positiveChanges.length > 0) {
-      // Transfers for other tokens
-      positiveChanges.forEach((posChange) => {
-        const sender = selectPrincipalDebit(
-          negativeChanges,
-          normalizedTxSender,
-          normalizedGasOwner,
-        );
-
-        if (sender) {
-          transfers.push({
-            from: sender.address,
-            to: posChange.address,
-            amount: new BigNumber(posChange.amount).toFixed(),
-            tokenAddress: tokenType,
-          });
-        }
+    if (
+      !positiveChanges.length &&
+      (negativeChanges.length === 1 ||
+        (normalizedTxSender &&
+          normalizeSuiAddress(sender.address) === normalizedTxSender))
+    ) {
+      // A self-transfer has no external credit. The balance delta only contains gas.
+      transfers.push({
+        from: sender.address,
+        to: sender.address,
+        amount: '0',
+        tokenAddress: tokenType,
       });
     }
-  }
+    for (const credit of positiveChanges) {
+      transfers.push({
+        from: sender.address,
+        to: credit.address,
+        amount: new BigNumber(credit.amount).toFixed(),
+        tokenAddress: tokenType,
+      });
+    }
+  });
 
   return transfers;
+}
+
+async function simulateTransfers(
+  client: IOneKeySuiClient,
+  tx: Transaction,
+  fixedProposalRawTx?: string,
+): Promise<{
+  transfers: ITransferDetail[];
+  complete: boolean;
+  sender?: string;
+  selfTransferMist?: string;
+}> {
+  if (fixedProposalRawTx === undefined) {
+    const result = await client.simulateTransaction({
+      transaction: await tx.build({ client }),
+      include: { balanceChanges: true },
+    });
+    return {
+      transfers: parseTransferDetails({
+        balanceChanges: result.Transaction?.balanceChanges ?? [],
+      }),
+      complete: true,
+    };
+  }
+
+  const bytes = await getProposalBytes(fixedProposalRawTx);
+  const data = Transaction.from(bytes).getData();
+  const { Transaction: simulated, gasPaymentMocked } =
+    await client.simulateTransaction({
+      transaction: bytes,
+      doGasSelection: false,
+      include: { balanceChanges: true, effects: true, objectTypes: true },
+    });
+  if (!simulated) return { transfers: [], complete: false };
+
+  const changes =
+    simulated.status.success && !gasPaymentMocked
+      ? getProposalCoinChanges(
+          data,
+          simulated.balanceChanges,
+          simulated.objectTypes,
+          simulated.effects?.gasUsed,
+        )
+      : undefined;
+  const balanceChanges = changes ?? simulated.balanceChanges;
+  const sender = data.sender ?? undefined;
+  const [change] = balanceChanges;
+  const selfTransferMist =
+    simulated.status.success &&
+    balanceChanges.length === 1 &&
+    change.coinType === SUI_TYPE_ARG &&
+    normalizeSuiAddress(change.address) === sender &&
+    new BigNumber(change.amount).isNegative()
+      ? getSelfTransferMist(data)
+      : undefined;
+
+  return {
+    sender,
+    selfTransferMist,
+    complete: changes !== undefined,
+    transfers: parseTransferDetails({
+      balanceChanges,
+      txSender: sender,
+      gasOwner: data.gasData.owner ?? sender,
+    }),
+  };
 }
 
 function parseMoveCalls(transaction: Transaction) {
@@ -464,7 +493,6 @@ export default {
   createTokenTransaction,
   analyzeTransactionType,
   parseTransferDetails,
-  getSelfTransferMist,
-  getProposalCoinChanges,
+  simulateTransfers,
   parseMoveCalls,
 };

@@ -76,7 +76,6 @@ import {
 import transactionUtils, { ESuiTransactionType } from './sdkSui/transactions';
 import { getProposalBytes, waitPendingTransaction } from './sdkSui/utils';
 
-import type { ITransferDetail } from './sdkSui/transactions';
 import type { IDBWalletType } from '../../../dbs/local/types';
 import type { KeyringBase } from '../../base/KeyringBase';
 import type {
@@ -287,6 +286,86 @@ export default class Vault extends VaultBase {
     };
   }
 
+  private async buildSimulatedTransferPreview(
+    tx: Transaction,
+    encodedTx: IEncodedTxSui,
+  ): Promise<Pick<IDecodedTx, 'actions' | 'nativeAmount'>> {
+    let preview;
+    try {
+      preview = await transactionUtils.simulateTransfers(
+        await this.getClient(),
+        tx,
+        encodedTx.fixedProposal ? encodedTx.rawTx : undefined,
+      );
+    } catch {
+      return { actions: [] };
+    }
+
+    const { selfTransferMist } = preview;
+    const transfers = (
+      await Promise.all(
+        preview.transfers.map(
+          async (transfer): Promise<IDecodedTxTransferInfo | null> => {
+            const token =
+              encodedTx.fixedProposal && transfer.tokenAddress === SUI_TYPE_ARG
+                ? {
+                    ...presetNetworksMap.sui,
+                    address: SUI_TYPE_ARG,
+                    isNative: true,
+                  }
+                : await this.backgroundApi.serviceToken.getToken({
+                    networkId: this.networkId,
+                    accountId: this.accountId,
+                    tokenIdOnNetwork: transfer.tokenAddress,
+                  });
+            if (
+              token?.decimals === undefined ||
+              token.decimals === null ||
+              Number.isNaN(token.decimals)
+            ) {
+              return null;
+            }
+            return {
+              from: transfer.from,
+              to: transfer.to,
+              amount: new BigNumber(transfer.amount)
+                .shiftedBy(-token.decimals)
+                .toFixed(),
+              icon: token.logoURI ?? '',
+              symbol: token.symbol ?? '',
+              name: token.name ?? '',
+              tokenIdOnNetwork: token.address ?? '',
+              ...(token.isNative !== undefined && { isNative: token.isNative }),
+              ...(selfTransferMist !== undefined && {
+                selfTransferDisplayAmount: new BigNumber(selfTransferMist)
+                  .shiftedBy(-token.decimals)
+                  .toFixed(),
+              }),
+            };
+          },
+        ),
+      )
+    ).filter(
+      (transfer): transfer is IDecodedTxTransferInfo => transfer !== null,
+    );
+    if (!transfers.length) return { actions: [] };
+
+    const action = await this.buildTxTransferAssetAction({
+      from: getTransferActionAddress(transfers.map((t) => t.from)),
+      to: getTransferActionAddress(transfers.map((t) => t.to)),
+      transfers,
+      ...(preview.sender && { directionAccountAddress: preview.sender }),
+    });
+    if (
+      !preview.complete ||
+      (encodedTx.fixedProposal && transfers.length !== preview.transfers.length)
+    ) {
+      // An incomplete local display still contributes principal to the existing balance check.
+      return { actions: [], nativeAmount: action.assetTransfer?.nativeAmount };
+    }
+    return { actions: [action] };
+  }
+
   override async buildDecodedTx(
     params: IBuildDecodedTxParams,
   ): Promise<IDecodedTx> {
@@ -333,162 +412,9 @@ export default class Vault extends VaultBase {
         });
         actions.push(action);
       } else {
-        let transfers: ITransferDetail[];
-        let selfTransferMist: string | undefined;
-        let incompletePreview = false;
-        let proposalSender: string | undefined;
-        let proposalGasOwner: string | undefined;
-        try {
-          // use dry-run result to create action
-          const client = await this.getClient();
-          const transactionBytes = encodedTx.fixedProposal
-            ? await getProposalBytes(encodedTx.rawTx)
-            : await tx.build({ client });
-          const signedData = encodedTx.fixedProposal
-            ? Transaction.from(transactionBytes).getData()
-            : undefined;
-          if (signedData) {
-            proposalSender = signedData.sender ?? undefined;
-            proposalGasOwner =
-              signedData.gasData.owner ?? signedData.sender ?? undefined;
-          }
-          const include = signedData
-            ? ({
-                balanceChanges: true,
-                effects: true,
-                objectTypes: true,
-              } as const)
-            : ({ balanceChanges: true } as const);
-          const dryRunResult = await client.simulateTransaction<typeof include>(
-            {
-              transaction: transactionBytes,
-              ...(signedData && { doGasSelection: false }),
-              include,
-            },
-          );
-          let balanceChanges =
-            dryRunResult.$kind === 'Transaction'
-              ? dryRunResult.Transaction.balanceChanges
-              : [];
-          if (signedData) {
-            const previewChanges =
-              dryRunResult.$kind === 'Transaction' &&
-              dryRunResult.Transaction.status.success &&
-              !dryRunResult.gasPaymentMocked
-                ? transactionUtils.getProposalCoinChanges(
-                    signedData,
-                    balanceChanges,
-                    dryRunResult.Transaction.objectTypes,
-                    dryRunResult.Transaction.effects?.gasUsed,
-                  )
-                : undefined;
-            incompletePreview = !previewChanges;
-            if (previewChanges) {
-              balanceChanges = previewChanges;
-            }
-          }
-          if (
-            signedData &&
-            dryRunResult.$kind === 'Transaction' &&
-            dryRunResult.Transaction.status.success &&
-            balanceChanges.length === 1 &&
-            balanceChanges[0].coinType === SUI_TYPE_ARG &&
-            normalizeSuiAddress(balanceChanges[0].address) === proposalSender &&
-            new BigNumber(balanceChanges[0].amount).isNegative()
-          ) {
-            selfTransferMist = transactionUtils.getSelfTransferMist(signedData);
-          }
-          transfers = transactionUtils.parseTransferDetails({
-            balanceChanges,
-            txSender: proposalSender,
-            gasOwner: proposalGasOwner,
-          });
-        } catch (error) {
-          transfers = [];
-        }
-
-        if (transfers.length > 0) {
-          const parsedTransfers = (
-            await Promise.all(
-              transfers.map(
-                async (transfer): Promise<IDecodedTxTransferInfo | null> => {
-                  const token =
-                    encodedTx.fixedProposal &&
-                    transfer.tokenAddress === SUI_TYPE_ARG
-                      ? {
-                          decimals: presetNetworksMap.sui.decimals,
-                          symbol: presetNetworksMap.sui.symbol,
-                          name: presetNetworksMap.sui.name,
-                          logoURI: presetNetworksMap.sui.logoURI,
-                          address: SUI_TYPE_ARG,
-                          isNative: true,
-                        }
-                      : await this.backgroundApi.serviceToken.getToken({
-                          networkId: this.networkId,
-                          accountId: this.accountId,
-                          tokenIdOnNetwork: transfer.tokenAddress,
-                        });
-                  if (
-                    token?.decimals === undefined ||
-                    token?.decimals === null ||
-                    Number.isNaN(token?.decimals)
-                  ) {
-                    return null;
-                  }
-                  const parsedTransfer: IDecodedTxTransferInfo = {
-                    from: transfer.from,
-                    to: transfer.to,
-                    amount: new BigNumber(transfer.amount)
-                      .shiftedBy(-token.decimals)
-                      .toFixed(),
-                    icon: token?.logoURI ?? '',
-                    symbol: token?.symbol ?? '',
-                    name: token?.name ?? '',
-                    tokenIdOnNetwork: token?.address ?? '',
-                  };
-                  if (selfTransferMist !== undefined) {
-                    parsedTransfer.selfTransferDisplayAmount = new BigNumber(
-                      selfTransferMist,
-                    )
-                      .shiftedBy(-token.decimals)
-                      .toFixed();
-                  }
-                  if (token.isNative !== undefined) {
-                    parsedTransfer.isNative = token.isNative;
-                  }
-                  return parsedTransfer;
-                },
-              ),
-            )
-          ).filter(
-            (transfer): transfer is IDecodedTxTransferInfo => transfer !== null,
-          );
-
-          if (parsedTransfers.length > 0) {
-            const action = await this.buildTxTransferAssetAction({
-              from: getTransferActionAddress(
-                parsedTransfers.map((transfer) => transfer.from),
-              ),
-              to: getTransferActionAddress(
-                parsedTransfers.map((transfer) => transfer.to),
-              ),
-              transfers: parsedTransfers,
-              ...(proposalSender
-                ? { directionAccountAddress: proposalSender }
-                : {}),
-            });
-            if (
-              incompletePreview ||
-              (encodedTx.fixedProposal &&
-                parsedTransfers.length !== transfers.length)
-            ) {
-              // Keep existing balance checks while the confirmation falls back to raw data or a server display.
-              fallbackNativeAmount = action.assetTransfer?.nativeAmount;
-            } else {
-              actions.push(action);
-            }
-          }
-        }
+        const preview = await this.buildSimulatedTransferPreview(tx, encodedTx);
+        actions = preview.actions;
+        fallbackNativeAmount = preview.nativeAmount;
       }
     } else if (transactionType === ESuiTransactionType.ContractInteraction) {
       for (const contractInfo of transactionUtils.parseMoveCalls(tx)) {

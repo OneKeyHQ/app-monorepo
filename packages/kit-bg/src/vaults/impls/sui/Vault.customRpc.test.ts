@@ -1,10 +1,5 @@
 import { Transaction, coinWithBalance } from '@mysten/sui/transactions';
-import {
-  SUI_TYPE_ARG,
-  fromBase64,
-  normalizeSuiAddress,
-  toBase64,
-} from '@mysten/sui/utils';
+import { SUI_TYPE_ARG, normalizeSuiAddress, toBase64 } from '@mysten/sui/utils';
 
 import Vault from './Vault';
 
@@ -29,150 +24,91 @@ function createVault() {
   return vault;
 }
 
+const rpcUrl = 'https://rpc.example.com';
+const senderAddress = normalizeSuiAddress('0x1');
+const signedBytes = Uint8Array.of(1, 2, 3, 4, 5);
+const broadcastRequest = {
+  accountId: 'acc-1',
+  networkId: 'sui--mainnet',
+  accountAddress: senderAddress,
+  signedTx: {
+    txid: '',
+    rawTx: toBase64(signedBytes),
+    signature: 'mock-signature',
+    publicKey: '0x1234',
+    encodedTx: { rawTx: '{}', sender: senderAddress },
+  },
+  customRpcInfo: {
+    rpc: rpcUrl,
+    enabled: true,
+    networkId: 'sui--mainnet',
+    updatedAt: 0,
+    isCustomNetwork: false,
+  },
+};
+
+function mockServiceInfo(
+  vault: Vault,
+  info: { chain?: string; chainId?: string; checkpointHeight: bigint },
+) {
+  const getServiceInfo = jest.fn().mockResolvedValue({ response: info });
+  jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValue({
+    ledgerService: { getServiceInfo },
+  } as unknown as SuiGrpcClient);
+  return getServiceInfo;
+}
+
 describe('Sui Vault custom RPC (gRPC)', () => {
   it('measures custom RPC status using gRPC ledgerService.getServiceInfo', async () => {
     const vault = createVault();
-    const mockGrpcClient = {
-      ledgerService: {
-        getServiceInfo: jest.fn().mockResolvedValue({
-          response: { checkpointHeight: 349_662_205n },
-        }),
-      },
-    } as unknown as SuiGrpcClient;
-    jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValue(mockGrpcClient);
-
-    const status = await vault.getCustomRpcEndpointStatus({
-      rpcUrl: 'https://fullnode.mainnet.sui.io:443',
+    const getServiceInfo = mockServiceInfo(vault, {
+      checkpointHeight: 349_662_205n,
     });
-
+    const status = await vault.getCustomRpcEndpointStatus({ rpcUrl });
+    expect(getServiceInfo).toHaveBeenCalledTimes(1);
     expect(status.bestBlockNumber).toBe(349_662_205);
     expect(status.responseTime).toBeGreaterThanOrEqual(0);
   });
 
-  it('broadcasts signed transaction via gRPC executeTransaction', async () => {
-    const vault = createVault();
-    const txBytes = new Uint8Array([1, 2, 3, 4, 5]);
-    const executeTransaction = jest.fn().mockResolvedValue({
-      $kind: 'Transaction',
-      Transaction: {
-        digest: 'custom-rpc-digest',
-        status: { success: true, error: null },
-      },
-    });
-    jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValue({
-      executeTransaction,
-    } as unknown as SuiGrpcClient);
-
-    const signedTx = {
-      txid: '',
-      rawTx: toBase64(txBytes),
-      signature: 'mock-signature',
-      publicKey: '0x1234',
-      encodedTx: {
-        rawTx: '{}',
-        sender: `0x${'1'.repeat(64)}`,
-      },
-    };
-
-    const result = await vault.broadcastTransactionFromCustomRpc({
-      accountId: 'acc-1',
-      networkId: 'sui--mainnet',
-      accountAddress: `0x${'1'.repeat(64)}`,
-      signedTx,
-      customRpcInfo: {
-        rpc: 'https://fullnode.mainnet.sui.io:443',
-        enabled: true,
-        networkId: 'sui--mainnet',
-        updatedAt: 0,
-        isCustomNetwork: false,
-      },
-    });
-
-    expect(result.txid).toBe('custom-rpc-digest');
-    expect(executeTransaction).toHaveBeenCalledWith({
-      transaction: fromBase64(signedTx.rawTx),
-      signatures: ['mock-signature'],
-      include: { effects: true },
-    });
-  });
-
-  it('returns digest when custom RPC reports a finalized on-chain FailedTransaction', async () => {
-    const vault = createVault();
-    jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValue({
-      executeTransaction: jest.fn().mockResolvedValue({
-        $kind: 'FailedTransaction',
-        FailedTransaction: {
-          digest: 'failed-digest',
-          status: {
-            success: false,
-            error: {
-              $kind: 'Unknown',
-              message: 'MoveAbort',
-              Unknown: null,
-            },
-          },
-        },
-      }),
-    } as unknown as SuiGrpcClient);
-
-    const result = await vault.broadcastTransactionFromCustomRpc({
-      accountId: 'acc-1',
-      networkId: 'sui--mainnet',
-      accountAddress: `0x${'1'.repeat(64)}`,
-      signedTx: {
-        txid: '',
-        rawTx: toBase64(new Uint8Array([1])),
-        signature: 'mock-signature',
-        publicKey: '0x1234',
-        encodedTx: {
-          rawTx: '{}',
-          sender: `0x${'1'.repeat(64)}`,
-        },
-      },
-      customRpcInfo: {
-        rpc: 'https://fullnode.mainnet.sui.io:443',
-        enabled: true,
-        networkId: 'sui--mainnet',
-        updatedAt: 0,
-        isCustomNetwork: false,
-      },
-    });
-
-    expect(result.txid).toBe('failed-digest');
-  });
+  it.each(['Transaction', 'FailedTransaction'] as const)(
+    'broadcasts once and returns the digest for %s',
+    async (kind) => {
+      const vault = createVault();
+      const digest = 'custom-rpc-digest';
+      const status =
+        kind === 'Transaction'
+          ? { success: true, error: null }
+          : { success: false, error: { message: 'MoveAbort' } };
+      const executeTransaction = jest
+        .fn()
+        .mockResolvedValue({ $kind: kind, [kind]: { digest, status } });
+      jest
+        .spyOn(vault, 'getCustomRpcClient')
+        .mockResolvedValue({ executeTransaction } as unknown as SuiGrpcClient);
+      const result =
+        await vault.broadcastTransactionFromCustomRpc(broadcastRequest);
+      expect(result.txid).toBe(digest);
+      expect(executeTransaction).toHaveBeenCalledTimes(1);
+      expect(executeTransaction).toHaveBeenCalledWith({
+        transaction: signedBytes,
+        signatures: ['mock-signature'],
+        include: { effects: true },
+      });
+    },
+  );
 
   it('surfaces insufficient gas errors when custom RPC rejects execution without a digest', async () => {
     const vault = createVault();
-    jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValue({
-      executeTransaction: jest
-        .fn()
-        .mockRejectedValue(new Error('Insufficient gas: balance too low')),
-    } as unknown as SuiGrpcClient);
-
+    const executeTransaction = jest
+      .fn()
+      .mockRejectedValue(new Error('Insufficient gas: balance too low'));
+    jest
+      .spyOn(vault, 'getCustomRpcClient')
+      .mockResolvedValue({ executeTransaction } as unknown as SuiGrpcClient);
     await expect(
-      vault.broadcastTransactionFromCustomRpc({
-        accountId: 'acc-1',
-        networkId: 'sui--mainnet',
-        accountAddress: `0x${'1'.repeat(64)}`,
-        signedTx: {
-          txid: '',
-          rawTx: toBase64(new Uint8Array([1])),
-          signature: 'mock-signature',
-          publicKey: '0x1234',
-          encodedTx: {
-            rawTx: '{}',
-            sender: `0x${'1'.repeat(64)}`,
-          },
-        },
-        customRpcInfo: {
-          rpc: 'https://fullnode.mainnet.sui.io:443',
-          enabled: true,
-          networkId: 'sui--mainnet',
-          updatedAt: 0,
-          isCustomNetwork: false,
-        },
-      }),
+      vault.broadcastTransactionFromCustomRpc(broadcastRequest),
     ).rejects.toThrow('msg__broadcast_tx_Insufficient_fee');
+    expect(executeTransaction).toHaveBeenCalledTimes(1);
   });
 
   it('delegates regular estimateFee to estimateFeeByApi (custom RPC only handles status & broadcast)', async () => {
@@ -211,99 +147,45 @@ describe('Sui Vault custom RPC (gRPC)', () => {
     expect(getCustomRpcClient).not.toHaveBeenCalled();
   });
 
-  it('rejects mismatched Sui chain when validateChainId is enabled on custom RPC status check', async () => {
-    const vault = createVault();
-    jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValue({
-      ledgerService: {
-        getServiceInfo: jest.fn().mockResolvedValue({
-          response: { chain: 'testnet', checkpointHeight: 123n },
-        }),
+  it.each([
+    ['mismatched chain name', 'mainnet', { chain: 'testnet' }, false],
+    ['missing chain identity', 'mainnet', {}, false],
+    [
+      'testnet genesis',
+      'mainnet',
+      { chainId: '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD' },
+      false,
+    ],
+    [
+      'mainnet genesis',
+      'mainnet',
+      { chainId: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S' },
+      true,
+    ],
+    [
+      'unknown devnet name',
+      'devnet',
+      {
+        chain: 'unknown',
+        chainId: '2BhtWzQZYPHGDqmkFFW6s1emDnM9CPnhJpGV5Kfci9bt',
       },
-    } as unknown as SuiGrpcClient);
-
-    await expect(
-      vault.getCustomRpcEndpointStatus({
-        rpcUrl: 'https://fullnode.testnet.sui.io:443',
-        validateChainId: true,
-      }),
-    ).rejects.toThrow('Invalid chainId');
+      true,
+    ],
+  ] as const)('validates %s on %s', async (_, chain, info, valid) => {
+    const vault = createVault();
+    jest.spyOn(vault, 'getNetworkChainId').mockResolvedValue(chain);
+    mockServiceInfo(vault, { ...info, checkpointHeight: 123n });
+    const status = vault.getCustomRpcEndpointStatus({
+      rpcUrl,
+      validateChainId: true,
+    });
+    if (valid)
+      await expect(status).resolves.toMatchObject({ bestBlockNumber: 123 });
+    else await expect(status).rejects.toThrow('Invalid chainId');
   });
 
-  it('validates custom RPC chainId fail-closed on missing chain, accepts genesis chainId, and allows devnet unknown', async () => {
+  it('uses the testnet flag for an unrecognized network chain ID', async () => {
     const vault = createVault();
-
-    // Missing both chain and chainId fails closed on mainnet
-    jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValueOnce({
-      ledgerService: {
-        getServiceInfo: jest.fn().mockResolvedValue({
-          response: { checkpointHeight: 123n },
-        }),
-      },
-    } as unknown as SuiGrpcClient);
-    await expect(
-      vault.getCustomRpcEndpointStatus({
-        rpcUrl: 'https://unknown.example.com:443',
-        validateChainId: true,
-      }),
-    ).rejects.toThrow('Invalid chainId');
-
-    // Testnet genesis digest without chain name fails closed on mainnet
-    jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValueOnce({
-      ledgerService: {
-        getServiceInfo: jest.fn().mockResolvedValue({
-          response: {
-            chainId: '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD',
-            checkpointHeight: 123n,
-          },
-        }),
-      },
-    } as unknown as SuiGrpcClient);
-    await expect(
-      vault.getCustomRpcEndpointStatus({
-        rpcUrl: 'https://fullnode.testnet.sui.io:443',
-        validateChainId: true,
-      }),
-    ).rejects.toThrow('Invalid chainId');
-
-    // Mainnet genesis digest alone succeeds on mainnet
-    jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValueOnce({
-      ledgerService: {
-        getServiceInfo: jest.fn().mockResolvedValue({
-          response: {
-            chainId: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S',
-            checkpointHeight: 456n,
-          },
-        }),
-      },
-    } as unknown as SuiGrpcClient);
-    await expect(
-      vault.getCustomRpcEndpointStatus({
-        rpcUrl: 'https://fullnode.mainnet.sui.io:443',
-        validateChainId: true,
-      }),
-    ).resolves.toMatchObject({ bestBlockNumber: 456 });
-
-    // Official devnet returns chain: 'unknown' and should be accepted on devnet
-    jest.spyOn(vault, 'getNetworkChainId').mockResolvedValueOnce('devnet');
-    jest.spyOn(vault, 'getCustomRpcClient').mockResolvedValueOnce({
-      ledgerService: {
-        getServiceInfo: jest.fn().mockResolvedValue({
-          response: {
-            chain: 'unknown',
-            chainId: '2BhtWzQZYPHGDqmkFFW6s1emDnM9CPnhJpGV5Kfci9bt',
-            checkpointHeight: 789n,
-          },
-        }),
-      },
-    } as unknown as SuiGrpcClient);
-    await expect(
-      vault.getCustomRpcEndpointStatus({
-        rpcUrl: 'https://fullnode.devnet.sui.io:443',
-        validateChainId: true,
-      }),
-    ).resolves.toMatchObject({ bestBlockNumber: 789 });
-
-    // Unrecognized chainId falls back to isTestnet
     jest.spyOn(vault, 'getNetworkChainId').mockResolvedValueOnce('custom-test');
     jest.spyOn(vault, 'getNetwork').mockResolvedValueOnce({
       decimals: 9,

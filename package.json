@@ -190,7 +190,6 @@
     "@glif/filecoin-rpc-client": "3.0.2",
     "@metamask/eth-sig-util": "5.1.0",
     "@mysten/sui": "3.0.1",
-    "@mysten/wallet-sdk": "0.12.5",
     "@ngraveio/bc-ur": "^1.1.13",
     "@nktkas/hyperliquid": "0.33.3",
     "@onekeyfe/cross-inpage-provider-core": "2.2.80",
