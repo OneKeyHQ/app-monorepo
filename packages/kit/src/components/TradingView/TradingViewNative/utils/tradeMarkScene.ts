@@ -235,7 +235,12 @@ export function appendTradingViewNativeTradeMarkCommands({
   candleIntervalSeconds,
   candleTimeMode,
   commands,
-  components: { nodes: components, marketDetailLayout = false, priceChartTop },
+  components: {
+    nodes: components,
+    marketDetailLayout = false,
+    compactPriceLabels,
+    priceChartTop,
+  },
   crosshair,
   customPaintStyles,
   getPointX,
@@ -284,7 +289,8 @@ export function appendTradingViewNativeTradeMarkCommands({
   const chartBottom =
     (priceChartTop ?? TRADING_VIEW_NATIVE_CHART_TOP_PADDING) + priceChartHeight;
   const plotTop = priceChartTop ?? TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
-  const occupied = marketDetailLayout
+  const groupBySide = marketDetailLayout || compactPriceLabels;
+  const occupied = groupBySide
     ? new Map<number, { x: number; y: number }[]>()
     : undefined;
   const priceLayout = {
@@ -294,7 +300,7 @@ export function appendTradingViewNativeTradeMarkCommands({
     priceChartHeight,
     priceScaleMode,
   };
-  const candleGroups = marketDetailLayout
+  const candleGroups = groupBySide
     ? new Map<number, ITradingViewNativeTradeMarkLayout>()
     : undefined;
   const barCounts: Record<number, number> = {};
@@ -328,7 +334,7 @@ export function appendTradingViewNativeTradeMarkCommands({
         return;
       }
       const order = barCounts[index] ?? 0;
-      if (!marketDetailLayout) barCounts[index] = order + 1;
+      if (!groupBySide) barCounts[index] = order + 1;
       if (
         order >= MAX_MARKS_PER_BAR ||
         candleX + MARK_RADIUS < TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING ||
