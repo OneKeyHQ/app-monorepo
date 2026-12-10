@@ -77,7 +77,7 @@ function hasWalletDataFromSummary({
   );
 }
 
-async function hasValidWalletDataInBucket(
+export async function hasValidWalletDataInBucket(
   bucket: IndexedDBPromised<IIndexedDBSchemaMap>,
 ): Promise<boolean> {
   const [

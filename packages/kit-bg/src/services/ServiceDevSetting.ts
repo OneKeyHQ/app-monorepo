@@ -16,6 +16,7 @@ import nativeNetworkThrottle, {
   NATIVE_SLOW_4G_LATENCY_MS,
   setNetworkThrottleRuntimeConfig,
 } from '@onekeyhq/shared/src/modules/NetworkThrottle';
+import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import { BundleUpdate } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
@@ -34,6 +35,8 @@ import systemTimeUtils from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import type { IPro2FirmwareUpdateTarget } from '@onekeyhq/shared/types/device';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
+import { INDEXED_DB_BUCKET_PRESET_STORE_NAMES } from '../dbs/local/consts';
+import { EIndexedDBBucketNames } from '../dbs/local/types';
 import { applyPro2FirmwareForceTargetChange } from '../states/jotai/atoms/applyPro2FirmwareForceTargetChange';
 import {
   devSettingsPersistAtom,
@@ -42,14 +45,19 @@ import {
   getGatedFirmwareUpdateDevSetting,
 } from '../states/jotai/atoms/devSettings';
 
-import { armAppRecoveryTestFaults } from './appResetState';
+import {
+  armAppRecoveryTestFaults,
+  writeWalletMigrationBlock,
+} from './appResetState';
 import ServiceBase from './ServiceBase';
+import { hasValidWalletDataInBucket } from './ServiceDBBackup/ServiceDBBackup';
 import {
   identityLifecycleMutex,
   markIdentityRecoveryFailed,
 } from './ServiceIdentityExit/identityLifecycleMutex';
 import { isStandardLiveActivityTestEndpoint } from './ServiceLiveActivity/testEndpoint';
 
+import type { IndexedDBAgent } from '../dbs/local/indexed/IndexedDBAgent';
 import type { IPro2FirmwareForceTargetMode } from '../states/jotai/atoms/applyPro2FirmwareForceTargetChange';
 import type {
   IDevSettings,
@@ -822,6 +830,74 @@ class ServiceDevSetting extends ServiceBase {
       'hdWalletIdOccupied',
       'resetRemoteTimeout',
     ]);
+  }
+
+  @backgroundMethod()
+  async simulateLocalBackupManualRestore(): Promise<void> {
+    if (!(await this.isDevModeEnabled())) {
+      throw new OneKeyLocalError(
+        'Local backup manual restore simulation requires developer mode',
+      );
+    }
+    if (
+      !(
+        platformEnv.isExtension ||
+        platformEnv.isDesktop ||
+        platformEnv.isWeb
+      ) ||
+      platformEnv.isWebDappMode
+    ) {
+      throw new OneKeyLocalError(
+        'Local backup manual restore simulation is only supported on Web/Extension/Desktop',
+      );
+    }
+    const runtimeEnvironment = await travelModeManager.getRuntimeEnvironment();
+    if (runtimeEnvironment.profile.kind === 'travel-mode') {
+      throw new OneKeyLocalError(
+        'Local backup manual restore simulation is unavailable in Travel Mode',
+      );
+    }
+    resetUtils.checkNotInResetting();
+
+    // Refresh daily backup first so backupAccount holds the latest snapshot.
+    await this.backgroundApi.simpleDb.appStatus.clearLastDBBackupTimestamp();
+    await this.backgroundApi.serviceDBBackup.backupDatabaseDaily();
+
+    const nativeDb = (await this.backgroundApi.localDb
+      .readyDb) as Partial<IndexedDBAgent>;
+    const accountBucket = nativeDb?.buckets?.[EIndexedDBBucketNames.account];
+    const backupAccountBucket =
+      nativeDb?.buckets?.[EIndexedDBBucketNames.backupAccount];
+    if (!accountBucket || !backupAccountBucket) {
+      throw new OneKeyLocalError('IndexedDB buckets are not initialized');
+    }
+
+    const hasBackup = await hasValidWalletDataInBucket(backupAccountBucket);
+    if (!hasBackup) {
+      throw new OneKeyLocalError(
+        'No valid backup found in backupAccount. Unlock a wallet first.',
+      );
+    }
+
+    // Block automatic startup migration without leaving a pending reset marker.
+    await writeWalletMigrationBlock('dev-simulate-local-backup-manual-restore');
+
+    const storeNames =
+      INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account];
+    const tx = await accountBucket.transactionAsync(storeNames, 'readwrite', {
+      allowWhenStorageFull: true,
+    });
+    await Promise.all(
+      storeNames.map((storeName) => tx.objectStore(storeName)?.clear()),
+    );
+    await tx.done;
+
+    await this.backgroundApi.servicePassword.checkPasswordSet();
+    await this.backgroundApi.serviceOnboarding.isOnboardingDone();
+    await this.backgroundApi.serviceApp.restartApp({
+      mode: EAppRestartMode.All,
+      reason: 'serviceDevSetting.simulateLocalBackupManualRestore',
+    });
   }
 
   @backgroundMethod()
