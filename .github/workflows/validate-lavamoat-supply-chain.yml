@@ -75,16 +75,12 @@ jobs:
 
           # Only Electron Node/runtime layer or cross-platform policy/tooling changes
           # need the multi-OS matrix and `install-app-deps`.
-          ELECTRON_MATRIX_REGEX='^apps/desktop/package\.json$|^apps/desktop/app/|^apps/desktop/qr-scanner-release\.json$|^apps/desktop/electron-builder[^/]*\.config\.js$|^apps/desktop/scripts/(apply-runtime-patches|ensure-runtime-noble|audit-packaged-runtime-patches|packaged-runtime-patch-utils)\.js$|^apps/desktop/scripts/verify-qr-scanner-runtime\.cjs$|^lavamoat/supply-chain/|^development/lavamoat/|^\.yarnrc\.yml$|^\.yarn/|^patches/|^apps/desktop/patches/|^development/scripts/(postinstall|copy-injected|web-embed)\.js$|^\.github/scripts/ci-dependencies\.py$|^\.github/actions/install-dependencies/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
+          # Root metadata and lockfile changes can affect platform packages even
+          # when a diff changes only a checksum or an install-policy field.
+          ELECTRON_MATRIX_REGEX='^package\.json$|^yarn\.lock$|^apps/desktop/package\.json$|^apps/desktop/app/|^apps/desktop/qr-scanner-release\.json$|^apps/desktop/electron-builder[^/]*\.config\.js$|^apps/desktop/scripts/(apply-runtime-patches|ensure-runtime-noble|audit-packaged-runtime-patches|packaged-runtime-patch-utils)\.js$|^apps/desktop/scripts/verify-qr-scanner-runtime\.cjs$|^lavamoat/supply-chain/|^development/lavamoat/|^\.yarnrc\.yml$|^\.yarn/|^patches/|^apps/desktop/patches/|^development/scripts/(postinstall|copy-injected|web-embed)\.js$|^\.github/scripts/ci-dependencies\.py$|^\.github/actions/install-dependencies/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
           RUN_ELECTRON_MATRIX=false
           if printf '%s\n' "$MATCHED" | grep -Eq "$ELECTRON_MATRIX_REGEX"; then
             RUN_ELECTRON_MATRIX=true
-          elif printf '%s\n' "$MATCHED" | grep -Eq '^yarn\.lock$'; then
-            # Escalate to multi-OS matrix if root yarn.lock changes cross-platform tool/native binaries.
-            CROSS_PLATFORM_PKG_REGEX='(electron|esbuild|@swc/core|@sentry/cli|@rspack/binding|@stoprocent/bluetooth-hci-socket|@stoprocent/noble|@serialport/bindings-cpp|(^|[^a-zA-Z0-9_-])usb@|@onekeyfe/electron-)'
-            if git -c core.quotePath=false diff --unified=0 HEAD^1 HEAD -- yarn.lock 2>/dev/null | grep -E '^[+-]' | grep -Ev '^[+-]{3} ' | grep -Eq "$CROSS_PLATFORM_PKG_REGEX"; then
-              RUN_ELECTRON_MATRIX=true
-            fi
           fi
 
           echo "run_electron_matrix=$RUN_ELECTRON_MATRIX" >> "$GITHUB_OUTPUT"
@@ -112,15 +108,6 @@ jobs:
     env:
       YARN_ENABLE_GLOBAL_CACHE: true
     steps:
-      - name: Exclude workspace and Yarn cache from Windows Defender
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          try {
-            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:LOCALAPPDATA\Yarn"
-          } catch {
-            Write-Warning "Failed to add Windows Defender exclusions: $_"
-          }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: false
@@ -139,12 +126,10 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: --max_old_space_size=4096
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            python3 .github/scripts/ci-dependencies.py install_checked
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python .github/scripts/ci-dependencies.py install_checked
           else
-            # Shared package checksums are checked with --check-cache on Linux;
-            # host binaries remain verified by platform-binaries.json tree hashes.
-            YARN_ENABLE_HARDENED_MODE=0 yarn install --immutable
+            python3 .github/scripts/ci-dependencies.py install_checked
           fi
       - name: Check all installed workspace dependencies
         run: yarn supply-chain check
