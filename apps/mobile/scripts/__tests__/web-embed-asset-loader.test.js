@@ -56,6 +56,16 @@ public class WebEmbedUrlPolicyFixture {
     check(!OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(true, origin, false), "restricted messages require verified frame");
     check(!OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(true, "https://example.test", true), "restricted messages require local origin");
     check(OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(false, "https://example.test", false), "ordinary WebView retains its bridge");
+    check(OneKeyWebEmbedUrlPolicy.shouldUseWebMessagePortBridge(true, false, true), "older provider enables WebMessagePort bridge");
+    check(!OneKeyWebEmbedUrlPolicy.shouldUseWebMessagePortBridge(true, true, true), "modern provider prefers WebMessageListener");
+    check(!OneKeyWebEmbedUrlPolicy.shouldUseWebMessagePortBridge(false, false, true), "ordinary WebView skips port bridge");
+    check(!OneKeyWebEmbedUrlPolicy.shouldUseWebMessagePortBridge(true, false, false), "port bridge requires platform support");
+    check(OneKeyWebEmbedUrlPolicy.canAttachWebMessagePortBridge(true, false, true, origin + "/web-embed/index.html#/route"), "attach port bridge on packaged document");
+    check(!OneKeyWebEmbedUrlPolicy.canAttachWebMessagePortBridge(true, false, true, "https://example.test/web-embed/index.html"), "reject port bridge on remote document");
+    check(OneKeyWebEmbedUrlPolicy.canReceivePortBridgeMessage(true, true, true, origin + "/web-embed/index.html"), "accept message from active main-frame port");
+    check(!OneKeyWebEmbedUrlPolicy.canReceivePortBridgeMessage(true, false, true, origin + "/web-embed/index.html"), "reject message from closed port");
+    check(!OneKeyWebEmbedUrlPolicy.canReceivePortBridgeMessage(true, true, false, origin + "/web-embed/index.html"), "reject message from stale generation");
+    check(!OneKeyWebEmbedUrlPolicy.canReceivePortBridgeMessage(true, true, true, "https://example.test/web-embed/index.html"), "reject message after navigation away");
     System.out.println("WEB_EMBED_NATIVE_URL_POLICY_PASS");
   }
 }

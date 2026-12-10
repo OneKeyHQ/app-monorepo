@@ -71,10 +71,10 @@ index 0000000..ee41ae1
 +}
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedUrlPolicy.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedUrlPolicy.java
 new file mode 100644
-index 0000000..fdbf9b3
+index 0000000..f67d58e
 --- /dev/null
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedUrlPolicy.java
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,101 @@
 +package com.reactnativecommunity.webview;
 +
 +import java.net.URI;
@@ -137,6 +137,31 @@ index 0000000..fdbf9b3
 +
 +    public static boolean shouldUseScopedLoader(boolean requested, boolean secureBridgeSupported) {
 +        return requested && secureBridgeSupported;
++    }
++
++    public static boolean shouldUseWebMessagePortBridge(
++            boolean requested,
++            boolean webMessageListenerSupported,
++            boolean webMessagePortSupported) {
++        return requested && !webMessageListenerSupported && webMessagePortSupported;
++    }
++
++    public static boolean canAttachWebMessagePortBridge(
++            boolean requested,
++            boolean webMessageListenerSupported,
++            boolean webMessagePortSupported,
++            String url) {
++        return shouldUseWebMessagePortBridge(
++                requested, webMessageListenerSupported, webMessagePortSupported)
++                && isDocumentUrl(url);
++    }
++
++    public static boolean canReceivePortBridgeMessage(
++            boolean restricted,
++            boolean activePort,
++            boolean matchingGeneration,
++            String currentUrl) {
++        return restricted && activePort && matchingGeneration && isDocumentUrl(currentUrl);
 +    }
 +
 +    public static boolean isDocumentUrl(String value) {
@@ -303,19 +328,30 @@ index 07f73fd..65bd073 100644
 \ No newline at end of file
 +}
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c6803..9ac9fb7 100644
+index 80c6803..60bca7f 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-@@ -44,6 +44,8 @@ import com.reactnativecommunity.webview.events.TopMessageEvent;
+@@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ import androidx.webkit.JavaScriptReplyProxy;
+ import androidx.webkit.WebMessageCompat;
++import androidx.webkit.WebMessagePortCompat;
+ import androidx.webkit.WebViewCompat;
+ import androidx.webkit.WebViewFeature;
+ 
+@@ -44,7 +45,11 @@ import com.reactnativecommunity.webview.events.TopMessageEvent;
  import org.json.JSONException;
  import org.json.JSONObject;
  
++import java.security.SecureRandom;
 +import java.util.Collections;
 +import java.util.HashSet;
  import java.util.List;
++import java.util.Locale;
  import java.util.Map;
  import java.util.Set;
-@@ -67,6 +69,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+ 
+@@ -67,6 +72,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      protected boolean injectedJavaScriptBeforeContentLoadedForMainFrameOnly = true;
  
      protected boolean messagingEnabled = false;
@@ -325,7 +361,7 @@ index 80c6803..9ac9fb7 100644
      protected @Nullable
      String messagingModuleName;
      protected @Nullable
-@@ -78,6 +83,83 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -78,6 +86,259 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      protected boolean hasScrollEvent = false;
      protected boolean nestedScrollEnabled = false;
      protected ProgressChangedFilter progressChangedFilter;
@@ -350,14 +386,186 @@ index 80c6803..9ac9fb7 100644
 +
 +    private volatile boolean oneKeyWebEmbedNavigationRestricted;
 +
++    // OneKey patch: API 23+ WebMessagePort fallback bound to the packaged main frame
++    // when the System WebView lacks WEB_MESSAGE_LISTENER (Chromium 67-81).
++    private static final SecureRandom sOneKeyWebEmbedNonceRandom = new SecureRandom();
++    private @Nullable WebMessagePortCompat oneKeyWebEmbedNativePort;
++    private long oneKeyWebEmbedPortGeneration = 0L;
++
 +    public boolean isOneKeyWebEmbedNavigationRestricted() {
 +        return oneKeyWebEmbedNavigationRestricted;
 +    }
 +
++    private static boolean isWebMessagePortSupported() {
++        return WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL)
++                && WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)
++                && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_PORT_SET_MESSAGE_CALLBACK)
++                && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_PORT_CLOSE);
++    }
++
++    private boolean isOneKeyWebEmbedPortBridgeActive() {
++        return OneKeyWebEmbedUrlPolicy.shouldUseWebMessagePortBridge(
++                isOneKeyWebEmbedNavigationRestricted(),
++                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER),
++                isWebMessagePortSupported());
++    }
++
++    public void closeOneKeyWebEmbedPortBridge() {
++        oneKeyWebEmbedPortGeneration++;
++        WebMessagePortCompat port = oneKeyWebEmbedNativePort;
++        oneKeyWebEmbedNativePort = null;
++        if (port != null) {
++            try {
++                port.close();
++            } catch (Throwable ignored) {
++                // Ignore close failures on torn-down WebViews.
++            }
++        }
++    }
++
++    private static String nextOneKeyWebEmbedNonce() {
++        byte[] bytes = new byte[16];
++        sOneKeyWebEmbedNonceRandom.nextBytes(bytes);
++        StringBuilder hex = new StringBuilder(32);
++        for (byte value : bytes) {
++            hex.append(String.format(Locale.ROOT, "%02x", value & 0xff));
++        }
++        return hex.toString();
++    }
++
++    private void injectOneKeyWebEmbedPortQueueShim() {
++        if (!getSettings().getJavaScriptEnabled() || isDestroyed || isRenderProcessGone) {
++            return;
++        }
++        String js = "(function(){"
++                + "var w=window." + JAVASCRIPT_INTERFACE + "=window." + JAVASCRIPT_INTERFACE + "||{};"
++                + "if(typeof w.postMessage==='function'){return;}"
++                + "var q=[];"
++                + "var fn=function(m){if(q.length<256){q.push(String(m));}};"
++                + "fn._q=q;"
++                + "w.postMessage=fn;"
++                + "})();";
++        evaluateJavascriptWithFallback(js);
++    }
++
++    public void onOneKeyWebEmbedPageStarted(@Nullable String url) {
++        closeOneKeyWebEmbedPortBridge();
++        if (messagingEnabled && OneKeyWebEmbedUrlPolicy.canAttachWebMessagePortBridge(
++                isOneKeyWebEmbedNavigationRestricted(),
++                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER),
++                isWebMessagePortSupported(),
++                url)) {
++            injectOneKeyWebEmbedPortQueueShim();
++        }
++    }
++
++    public void onOneKeyWebEmbedPageFinished(@Nullable String url) {
++        if (!messagingEnabled || isDestroyed || isRenderProcessGone) {
++            return;
++        }
++        if (!OneKeyWebEmbedUrlPolicy.canAttachWebMessagePortBridge(
++                isOneKeyWebEmbedNavigationRestricted(),
++                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER),
++                isWebMessagePortSupported(),
++                url)) {
++            return;
++        }
++        attachOneKeyWebEmbedPortBridge();
++    }
++
++    private void attachOneKeyWebEmbedPortBridge() {
++        if (!getSettings().getJavaScriptEnabled() || isDestroyed || isRenderProcessGone) {
++            return;
++        }
++        String currentUrl = getUrl();
++        if (!OneKeyWebEmbedUrlPolicy.isDocumentUrl(currentUrl)) {
++            return;
++        }
++        closeOneKeyWebEmbedPortBridge();
++        final WebMessagePortCompat[] channel;
++        try {
++            channel = WebViewCompat.createWebMessageChannel(this);
++        } catch (Throwable e) {
++            FLog.w("RNCWebView", "Failed to create OneKey WebEmbed message channel", e);
++            return;
++        }
++        if (channel == null || channel.length < 2) {
++            return;
++        }
++        final WebMessagePortCompat nativePort = channel[0];
++        final WebMessagePortCompat pagePort = channel[1];
++        final long generation = oneKeyWebEmbedPortGeneration;
++        oneKeyWebEmbedNativePort = nativePort;
++        nativePort.setWebMessageCallback(new WebMessagePortCompat.WebMessageCallbackCompat() {
++            @Override
++            public void onMessage(@NonNull WebMessagePortCompat port, @Nullable WebMessageCompat message) {
++                if (isDestroyed || isRenderProcessGone || message == null) {
++                    return;
++                }
++                if (!OneKeyWebEmbedUrlPolicy.canReceivePortBridgeMessage(
++                        isOneKeyWebEmbedNavigationRestricted(),
++                        oneKeyWebEmbedNativePort == port,
++                        generation == oneKeyWebEmbedPortGeneration,
++                        RNCWebView.this.getUrl())) {
++                    return;
++                }
++                String data = message.getData();
++                if (data != null) {
++                    RNCWebView.this.onMessage(data, OneKeyWebEmbedUrlPolicy.ORIGIN, true);
++                }
++            }
++        });
++
++        final String nonce = nextOneKeyWebEmbedNonce();
++        String handshakeScript = "(function(token){"
++                + "var w=window." + JAVASCRIPT_INTERFACE + "=window." + JAVASCRIPT_INTERFACE + "||{};"
++                + "var q=(typeof w.postMessage==='function'&&w.postMessage._q)?w.postMessage._q:[];"
++                + "var fn=function(m){if(q.length<256){q.push(String(m));}};"
++                + "fn._q=q;"
++                + "w.postMessage=fn;"
++                + "function onMsg(e){"
++                + "if(!e||e.data!==token||!e.ports||!e.ports.length){return;}"
++                + "window.removeEventListener('message',onMsg);"
++                + "token='';"
++                + "var p=e.ports[0];"
++                + "var pending=q.slice();q.length=0;"
++                + "w.postMessage=function(m){p.postMessage(String(m));};"
++                + "for(var i=0;i<pending.length;i++){p.postMessage(pending[i]);}"
++                + "}"
++                + "window.addEventListener('message',onMsg);"
++                + "})('" + nonce + "');";
++        try {
++            evaluateJavascript(handshakeScript, new ValueCallback<String>() {
++                @Override
++                public void onReceiveValue(String value) {
++                    if (isDestroyed || isRenderProcessGone
++                            || generation != oneKeyWebEmbedPortGeneration
++                            || oneKeyWebEmbedNativePort != nativePort
++                            || !OneKeyWebEmbedUrlPolicy.isDocumentUrl(RNCWebView.this.getUrl())) {
++                        return;
++                    }
++                    try {
++                        WebViewCompat.postWebMessage(
++                                RNCWebView.this,
++                                new WebMessageCompat(nonce, new WebMessagePortCompat[]{pagePort}),
++                                Uri.parse(OneKeyWebEmbedUrlPolicy.ORIGIN));
++                    } catch (Throwable e) {
++                        closeOneKeyWebEmbedPortBridge();
++                        FLog.w("RNCWebView", "Failed to post OneKey WebEmbed message port", e);
++                    }
++                }
++            });
++        } catch (OutOfMemoryError | IllegalStateException e) {
++            closeOneKeyWebEmbedPortBridge();
++            FLog.w("RNCWebView", "Failed to install OneKey WebEmbed port handshake", e);
++        }
++    }
++
 +    public void setOneKeyWebEmbedAssets(boolean enabled) {
 +        oneKeyWebEmbedNavigationRestricted = enabled;
-+        // Older System WebViews keep the original local-file interceptor. The
-+        // scoped loader requires a bridge that identifies the sender's origin and frame.
++        closeOneKeyWebEmbedPortBridge();
++        // Older System WebViews keep the original local-file interceptor and use a
++        // main-frame-bound WebMessagePort bridge instead of the legacy JavascriptInterface.
 +        boolean useScopedLoader = OneKeyWebEmbedUrlPolicy.shouldUseScopedLoader(enabled,
 +                enabled && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER));
 +        oneKeyWebEmbedAssetLoader = useScopedLoader
@@ -367,6 +575,10 @@ index 80c6803..9ac9fb7 100644
 +            // OneKey patch: remove an interface installed before the scoped prop arrived.
 +            removeJavascriptInterface(JAVASCRIPT_INTERFACE);
 +            fallbackBridge = null;
++        }
++        if (enabled && messagingEnabled && isOneKeyWebEmbedPortBridgeActive()
++                && OneKeyWebEmbedUrlPolicy.isDocumentUrl(getUrl())) {
++            attachOneKeyWebEmbedPortBridge();
 +        }
 +    }
 +
@@ -409,7 +621,7 @@ index 80c6803..9ac9fb7 100644
  
      /**
       * WebView must be created with an context of the current activity
-@@ -87,10 +169,15 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -87,10 +348,16 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
       */
      public RNCWebView(ThemedReactContext reactContext) {
          super(reactContext);
@@ -420,12 +632,13 @@ index 80c6803..9ac9fb7 100644
  
 +    public void onRenderProcessGone() {
 +        this.isRenderProcessGone = true;
++        closeOneKeyWebEmbedPortBridge();
 +    }
 +
      public void setBasicAuthCredential(RNCBasicAuthCredential credential) {
          mRNCWebViewClient.setBasicAuthCredential(credential);
      }
-@@ -107,6 +194,22 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -107,6 +374,22 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          this.nestedScrollEnabled = nestedScrollEnabled;
      }
  
@@ -448,7 +661,7 @@ index 80c6803..9ac9fb7 100644
      @Override
      public void onHostResume() {
          // do nothing
-@@ -253,7 +356,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -253,7 +536,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
              this.bridgeListener = new WebViewCompat.WebMessageListener() {
                @Override
                public void onPostMessage(@NonNull WebView view, @NonNull WebMessageCompat message, @NonNull Uri sourceOrigin, boolean isMainFrame, @NonNull JavaScriptReplyProxy replyProxy) {
@@ -463,17 +676,23 @@ index 80c6803..9ac9fb7 100644
                }
              };
              WebViewCompat.addWebMessageListener(
-@@ -264,6 +373,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -264,6 +553,15 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
              );
            }
          } else {
 +          // The legacy interface cannot identify the sender. Keep serving the local
-+          // document, but don't expose the privileged WebEmbed channel without proof.
-+          if (isOneKeyWebEmbedNavigationRestricted()) return;
++          // document and use a main-frame-bound WebMessagePort channel instead.
++          if (isOneKeyWebEmbedNavigationRestricted()) {
++            if (isOneKeyWebEmbedPortBridgeActive()
++                    && OneKeyWebEmbedUrlPolicy.isDocumentUrl(getUrl())) {
++              attachOneKeyWebEmbedPortBridge();
++            }
++            return;
++          }
            if (fallbackBridge == null) {
              fallbackBridge = new RNCWebViewBridge(webView);
              addJavascriptInterface(fallbackBridge, JAVASCRIPT_INTERFACE);
-@@ -296,14 +408,41 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -296,14 +594,41 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      }
  
      protected void evaluateJavascriptWithFallback(String script) {
@@ -517,7 +736,7 @@ index 80c6803..9ac9fb7 100644
              injectJavascriptObject(); // re-inject the Javascript object in case it has been overwritten.
          }
      }
-@@ -312,7 +451,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -312,7 +637,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          if (getSettings().getJavaScriptEnabled() &&
                  injectedJSBeforeContentLoaded != null &&
                  !TextUtils.isEmpty(injectedJSBeforeContentLoaded)) {
@@ -545,7 +764,7 @@ index 80c6803..9ac9fb7 100644
              injectJavascriptObject();  // re-inject the Javascript object in case it has been overwritten.
          }
      }
-@@ -325,6 +483,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -325,6 +669,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      }
  
      public void onMessage(String message, String sourceUrl) {
@@ -559,7 +778,7 @@ index 80c6803..9ac9fb7 100644
          ThemedReactContext reactContext = getThemedReactContext();
          RNCWebView mWebView = this;
  
-@@ -333,6 +498,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -333,6 +684,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
              webView.post(new Runnable() {
                  @Override
                  public void run() {
@@ -569,7 +788,7 @@ index 80c6803..9ac9fb7 100644
                      if (mRNCWebViewClient == null) {
                          return;
                      }
-@@ -406,11 +574,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -406,16 +760,32 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      protected void dispatchEvent(WebView webView, Event event) {
          ThemedReactContext reactContext = getThemedReactContext();
          int reactTag = RNCWebViewWrapper.getReactTagFromWebView(webView);
@@ -598,7 +817,13 @@ index 80c6803..9ac9fb7 100644
          destroy();
      }
  
-@@ -444,6 +627,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+     @Override
+     public void destroy() {
++        closeOneKeyWebEmbedPortBridge();
+         if (mWebChromeClient != null) {
+             mWebChromeClient.onHideCustomView();
+         }
+@@ -444,6 +814,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
           */
          @JavascriptInterface
          public void postMessage(String message) {
@@ -608,7 +833,7 @@ index 80c6803..9ac9fb7 100644
                  // Post to main thread because `mWebView.getUrl()` requires to be executed on main.
                  mWebView.post(() -> mWebView.onMessage(message, mWebView.getUrl()));
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
-index 0287e1c..1cdfaca 100644
+index 0287e1c..20f8273 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
 @@ -49,6 +49,59 @@ public class RNCWebViewClient extends WebViewClient {
@@ -671,7 +896,22 @@ index 0287e1c..1cdfaca 100644
      @Override
      public void onPageFinished(WebView webView, String url) {
          super.onPageFinished(webView, url);
-@@ -93,6 +146,8 @@ public class RNCWebViewClient extends WebViewClient {
+@@ -64,6 +117,7 @@ public class RNCWebViewClient extends WebViewClient {
+         if (!mLastLoadFailed) {
+             RNCWebView reactWebView = (RNCWebView) webView;
+ 
++            reactWebView.onOneKeyWebEmbedPageFinished(url);
+             reactWebView.callInjectedJavaScript();
+ 
+             emitFinishEvent(webView, url);
+@@ -87,12 +141,15 @@ public class RNCWebViewClient extends WebViewClient {
+       mLastLoadFailed = false;
+ 
+       RNCWebView reactWebView = (RNCWebView) webView;
++      reactWebView.onOneKeyWebEmbedPageStarted(url);
+       reactWebView.callInjectedJavaScriptBeforeContentLoaded();
+     }
+ 
      @Override
      public boolean shouldOverrideUrlLoading(WebView view, String url) {
          final RNCWebView rncWebView = (RNCWebView) view;
@@ -680,7 +920,7 @@ index 0287e1c..1cdfaca 100644
          final boolean isJsDebugging = rncWebView.getReactApplicationContext().getJavaScriptContextHolder().get() == 0;
  
          if (!isJsDebugging && rncWebView.mMessagingJSModule != null) {
-@@ -297,10 +352,24 @@ public class RNCWebViewClient extends WebViewClient {
+@@ -297,10 +354,24 @@ public class RNCWebViewClient extends WebViewClient {
              return true;
          }
  
