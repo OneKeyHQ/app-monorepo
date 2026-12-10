@@ -48,6 +48,7 @@ import type {
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   formatPriceToSignificantDigits,
@@ -139,6 +140,11 @@ const mockGetTwapStates = jest.fn<
 const mockAmendOrderPriceByOid = jest.fn<
   Promise<HL.IModifyResponse>,
   unknown[]
+>();
+const mockCancelOrder = jest.fn<Promise<unknown>, unknown[]>();
+const mockGetSymbolMeta = jest.fn<
+  Promise<{ assetId: number } | undefined>,
+  [{ coin: string }]
 >();
 const mockGetTwapHistory = jest.fn<Promise<HL.ITwapHistoryRecord[]>, []>();
 const mockGetTwapSliceFills = jest.fn<Promise<HL.ITwapSliceFill[]>, []>();
@@ -336,10 +342,12 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         mockOrdersClose(...args),
       amendOrderPriceByOid: (...args: unknown[]) =>
         mockAmendOrderPriceByOid(...args),
+      cancelOrder: (...args: unknown[]) => mockCancelOrder(...args),
       placeTwapOrder: (params: IPlaceTwapOrderParams) =>
         mockPlaceTwapOrder(params),
     },
     serviceHyperliquid: {
+      getSymbolMeta: (params: { coin: string }) => mockGetSymbolMeta(params),
       getSymbolsMetaMap: (params: { coins: string[] }) =>
         mockGetSymbolsMetaMap(params),
       getMarketOrderReferencePrice: (coin: string) =>
@@ -3254,6 +3262,70 @@ describe('useHyperliquidActions.amendChartOrder', () => {
 
     expect(mockAmendOrderPriceByOid).toHaveBeenCalledTimes(shouldAmend ? 1 : 0);
   });
+});
+
+describe('useHyperliquidActions.cancelChartOrder', () => {
+  const accountAddress = '0xabcd';
+  const order = { coin: 'BTC', oid: 1 } as unknown as HL.IPerpsFrontendOrder;
+  // The lookup's own text names the coin; the log must not hold it.
+  const lookupMessage = 'Asset id not found for coin: BTC';
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    {
+      name: 'fails',
+      lookup: () => Promise.reject(new OneKeyLocalError(lookupMessage)),
+      logged: [
+        [
+          '[HyperliquidActions.cancelChartOrder] failed at loadSymbolMeta: {"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}',
+        ],
+      ],
+    },
+    { name: 'finds nothing', lookup: async () => undefined, logged: [] },
+  ])(
+    'shows an error and sends no cancel when the symbol lookup $name',
+    async ({ lookup, logged }) => {
+      jest.spyOn(perpsActiveAccountAtom, 'get').mockResolvedValue({
+        accountId: null,
+        indexedAccountId: null,
+        deriveType: 'default',
+        accountAddress,
+      });
+      const logError = jest
+        .spyOn(defaultLogger.app.error, 'log')
+        .mockImplementation((errorMessage) => ({
+          errorMessage,
+          stacktrace: '',
+        }));
+      const store = createStore();
+      store.set(perpsActiveOpenOrdersAtom(), {
+        accountAddress,
+        openOrders: [order],
+        openOrdersByCoin: { BTC: [order] },
+      });
+      mockGetSymbolMeta.mockReset().mockImplementation(lookup);
+      mockCancelOrder.mockReset();
+      jest.mocked(Toast.error).mockClear();
+      const { result } = renderHook(() => useHyperliquidActions(), {
+        wrapper: createWrapper(store),
+      });
+
+      await expect(
+        result.current.current.cancelChartOrder({
+          oid: 1,
+          coin: 'BTC',
+          expectedAccountAddress: accountAddress,
+        }),
+      ).resolves.toBeUndefined();
+
+      expect(jest.mocked(Toast.error).mock.calls).toEqual([
+        [{ title: ETranslations.perp_token_info_not_found__msg }],
+      ]);
+      expect(logError.mock.calls).toEqual(logged);
+      expect(mockCancelOrder).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('position owner and foreground session', () => {

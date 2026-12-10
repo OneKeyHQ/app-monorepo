@@ -138,7 +138,7 @@ import {
   tradingLoadingAtom,
   unsettledAssetChangeRequestIdsAtom,
 } from './atoms';
-import { EActionType, withToast } from './utils';
+import { EActionType, formatErrorKind, withToast } from './utils';
 import {
   getPerpsAccountSwitchCleanupPlan,
   normalizePerpsAccountAddress,
@@ -4417,9 +4417,17 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         });
         return undefined;
       }
-      const symbolMeta =
-        await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
-          coin: existing.coin,
+      // A lookup that fails ends like one that finds nothing: with the
+      // toast below, so the order is not taken for cancelled.
+      const symbolMeta = await backgroundApiProxy.serviceHyperliquid
+        .getSymbolMeta({ coin: existing.coin })
+        .catch((error: unknown) => {
+          defaultLogger.app.error.log(
+            `[HyperliquidActions.cancelChartOrder] failed at loadSymbolMeta: ${formatErrorKind(
+              error,
+            )}`,
+          );
+          return undefined;
         });
       if (!symbolMeta) {
         Toast.error({
