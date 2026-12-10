@@ -30,6 +30,7 @@ jobs:
     outputs:
       available: ${{ steps.brief.outputs.available }}
       should_post: ${{ steps.brief.outputs.should_post }}
+      has_existing: ${{ steps.brief.outputs.has_existing }}
     steps:
       - name: Checkout PR head (read-only for repo context)
         uses: actions/checkout@v4
@@ -71,11 +72,20 @@ jobs:
             git show "origin/$PR_BASE:development/scripts/$script" > "$BRIEF_DIR/$script"
           done
           CACHE_ARGS=()
-          if [ "$IS_SAME_REPO" = "true" ] && gh api --paginate --slurp \
-            "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" | \
-            jq -r 'flatten | map(select(.user.login == "github-actions[bot]" and (.body | test("^\\s*<!-- onekey-pr-arch-brief -->")))) | first | .body // empty' \
-            > "$BRIEF_DIR/cache.md"; then
-            CACHE_ARGS=(--cache-file "$BRIEF_DIR/cache.md")
+          HAS_EXISTING=false
+          if [ "$IS_SAME_REPO" = "true" ]; then
+            if gh api --paginate --slurp \
+              "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" | \
+              jq -r 'flatten | map(select(.user.login == "github-actions[bot]" and (.body | test("^\\s*<!-- onekey-pr-arch-brief -->")))) | first | .body // empty' \
+              > "$BRIEF_DIR/cache.md"; then
+              CACHE_ARGS=(--cache-file "$BRIEF_DIR/cache.md")
+              if [ -s "$BRIEF_DIR/cache.md" ]; then
+                HAS_EXISTING=true
+              fi
+            else
+              # Fail safe: if comment lookup fails, allow report job to check.
+              HAS_EXISTING=true
+            fi
           fi
           OPENAI_API_REVIEW_VERIFY_KEY="$API_KEY" node "$BRIEF_DIR/pr-arch-brief.js" \
             --github-repo "$REPO" \
@@ -90,6 +100,7 @@ jobs:
             echo "Skipping stale workflow run; PR head changed since event dispatch."
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "should_post=false" >> "$GITHUB_OUTPUT"
+            echo "has_existing=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           SHOULD_POST=$(node -p '
@@ -101,10 +112,11 @@ jobs:
           ')
           echo "available=true" >> "$GITHUB_OUTPUT"
           echo "should_post=$SHOULD_POST" >> "$GITHUB_OUTPUT"
+          echo "has_existing=$HAS_EXISTING" >> "$GITHUB_OUTPUT"
           cat /tmp/pr-arch-brief.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload architecture brief artifact
-        if: steps.brief.outputs.available == 'true'
+        if: steps.brief.outputs.available == 'true' && (steps.brief.outputs.should_post == 'true' || steps.brief.outputs.has_existing == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: pr-arch-brief-report
@@ -113,10 +125,14 @@ jobs:
             /tmp/pr-arch-brief.md
           retention-days: 1
 
+  # Design intent (CI performance):
+  # Skip booting the write-permission `report` VM (and avoiding a second queue wait)
+  # when the PR is below the posting threshold and has no existing sticky brief comment.
   report:
     needs: analyze
     if: >-
       needs.analyze.outputs.available == 'true' &&
+      (needs.analyze.outputs.should_post == 'true' || needs.analyze.outputs.has_existing == 'true') &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
