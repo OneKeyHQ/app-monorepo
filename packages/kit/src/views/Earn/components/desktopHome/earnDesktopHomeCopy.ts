@@ -133,6 +133,9 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
     get swapSupplyAndBorrow() {
       return format(ETranslations.earn_swap_supply_and_borrow__action);
     },
+    get bridgeSupplyAndBorrow() {
+      return format(ETranslations.earn_loan_bridge_supply_and_borrow__action);
+    },
     get loanLtv() {
       return format(ETranslations.earn_loan_ltv__title);
     },

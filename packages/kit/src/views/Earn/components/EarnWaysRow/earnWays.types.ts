@@ -103,6 +103,11 @@ export type IEarnWaysState = {
   buttonsOnly?: boolean;
   /** Runs a way by its key */
   runWay?: (key: string) => Promise<void>;
+  /**
+   * What the last whole payment brought (12-10): how much the need's balance
+   * grew by once its order was over
+   */
+  landed?: string;
   /** Network names by id, for the row's labels. */
   networkNames: Record<string, string>;
 };

@@ -175,6 +175,7 @@ export function useLoanPayWith({
   loanAccount,
   typedAmount,
   isLocked,
+  canQuoteBridge = false,
   startKey,
   startWalletKey,
   markets,
@@ -190,6 +191,9 @@ export function useLoanPayWith({
   // What the box holds: an amount of the pay token
   typedAmount: string;
   isLocked: boolean;
+  // A bridge is quoted too where the form runs the whole payment across, so
+  // its line says what lands (12-10)
+  canQuoteBridge?: boolean;
   // The token to start on (the window opened again as it was left)
   startKey?: string;
   startWalletKey?: string;
@@ -672,7 +676,7 @@ export function useLoanPayWith({
     .join('>');
   const canQuote =
     areFactsCurrent &&
-    !isBridging &&
+    (!isBridging || canQuoteBridge) &&
     !isPayerSelectionPending &&
     ownerReady &&
     (!pay.isExternalOwner || pay.isLoaded) &&
@@ -1116,6 +1120,43 @@ export function useLoanPayWith({
     setSwapPhase('idle');
     return () => runRef.current?.abort();
   }, [fundingKey]);
+  // What pays stays the pick while a payment it starts is out (a swap, or
+  // the whole payment across, 12-10): a balance spent to zero, or what lands
+  // on the market's network, leaves Pay with where it was
+  const holdPayer = useCallback(() => {
+    if (!payToken || !collateral || !fromAccount) return;
+    if (heldTokens.includes(payToken)) {
+      pinPayer({
+        ...toPickedPayToken({
+          token: {
+            ...toPayTokenSwapToken(payToken),
+            payWithAccountId: fromAccount.accountId,
+            balanceParsed: '0',
+            fiatValue: '0',
+          },
+          tokens: [],
+          depositToken: {
+            address: collateral.address,
+            isNative: !collateral.address,
+          },
+          depositSymbol: collateral.symbol,
+          depositNetworkId: networkId,
+          accountId: fromAccount.accountId,
+        }),
+        isHoldingFallback: true,
+      });
+    } else {
+      setPickedKey(payToken.key);
+    }
+  }, [
+    collateral,
+    fromAccount,
+    heldTokens,
+    networkId,
+    payToken,
+    pinPayer,
+    setPickedKey,
+  ]);
   /**
    * One press's swap or bridge: a fresh quote, the wallet's confirm on the
    * pay token's network, the wait for what it brings to land on the market's
@@ -1156,30 +1197,7 @@ export function useLoanPayWith({
       const isCurrent = scope.capture();
       if (!isCurrent() || (isSendCurrent && !isSendCurrent())) return undefined;
       const wasDefaultPayer = pickedKey === undefined;
-      if (heldTokens.includes(payToken)) {
-        const payer = {
-          ...toPickedPayToken({
-            token: {
-              ...toPayTokenSwapToken(payToken),
-              payWithAccountId: fromAccount.accountId,
-              balanceParsed: '0',
-              fiatValue: '0',
-            },
-            tokens: [],
-            depositToken: {
-              address: collateral.address,
-              isNative: !collateral.address,
-            },
-            depositSymbol: collateral.symbol,
-            depositNetworkId: networkId,
-            accountId: fromAccount.accountId,
-          }),
-          isHoldingFallback: true,
-        };
-        pinPayer(payer);
-      } else {
-        setPickedKey(payToken.key);
-      }
+      holdPayer();
       const pinnedRevision = pickRevisionRef.current;
       const restoreDefaultPayer = () => {
         if (
@@ -1500,18 +1518,16 @@ export function useLoanPayWith({
       fromAccount,
       fromToken,
       fundingKey,
-      heldTokens,
+      holdPayer,
       intl,
       isBridging,
       isPayerBound,
       isPayerSelectionPending,
       isPaymentSelectionCurrent,
       navigationToTxConfirm,
-      networkId,
       pay,
       payToken,
       pickedKey,
-      pinPayer,
       recordSwap,
       route,
       scope,
@@ -1548,6 +1564,8 @@ export function useLoanPayWith({
     isPicked: Boolean(picked),
     pickedKey,
     setPickedKey,
+    // What pays stays the pick while a payment it starts is out
+    holdPayer,
     openPicker,
     estimatedSupply,
     shownSupply,

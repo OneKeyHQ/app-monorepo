@@ -109,6 +109,7 @@ const mockPayWith = {
   payTokenFor: () => ({ networkId: 'evm--1', token: { symbol: 'ETH' } }),
   openPicker: jest.fn(),
   setPickedKey: jest.fn(),
+  holdPayer: jest.fn(),
   swap: mockSwap,
   canSwap: true,
   payMax: '100',
@@ -172,6 +173,9 @@ const mockRun = {
 type IMockWays = {
   visible: boolean;
   active: boolean;
+  phase?: 'idle' | 'funding' | 'added';
+  // What a whole payment across brought, once it landed
+  landed?: string;
   button?: { label: string; loading: boolean; disabled: boolean };
   // Buy and Receive: the form's second button, the row hidden
   secondary?: { label: string; onPress: () => void };
@@ -465,6 +469,7 @@ jest.mock('../../components/EarnWaysRow', () => {
   >('../../components/EarnWaysRow/earnWays.utils');
   return {
     buildEarnBalanceNeed: utils.buildEarnBalanceNeed,
+    buildEarnTransferNeed: utils.buildEarnTransferNeed,
     getEarnWaysSecondaryAction: (ways: IMockWays) => ways.secondary,
     isEarnWayShort: utils.isEarnWayShort,
     shouldEstimateEarnFee: utils.shouldEstimateEarnFee,
@@ -599,7 +604,11 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
     disabled?: boolean;
     onChange: (value: string) => void;
     balanceProps?: { onPress?: () => void; value?: string };
-    tokenSelectorTriggerProps?: { onPress?: () => void; testID?: string };
+    tokenSelectorTriggerProps?: {
+      onPress?: () => void;
+      testID?: string;
+      disabled?: boolean;
+    };
   }) => (
     <>
       <span data-testid={`${inputProps.testID}-title`}>{title}</span>
@@ -617,6 +626,7 @@ jest.mock('../../../Staking/components/StakingAmountInput', () => ({
           type="button"
           aria-label="Select payment token"
           data-testid={tokenSelectorTriggerProps.testID}
+          disabled={tokenSelectorTriggerProps.disabled}
           onClick={tokenSelectorTriggerProps.onPress}
         />
       ) : null}
@@ -646,6 +656,7 @@ jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
     payWith: 'Pay with',
     supplyAndBorrow: 'Supply and Borrow',
     swapSupplyAndBorrow: 'Swap Supply Borrow',
+    bridgeSupplyAndBorrow: 'Bridge Supply Borrow',
     loanSupplied: () => 'Supplied',
     loanDone: () => 'Done',
     loanLtv: 'LTV',
@@ -1533,41 +1544,127 @@ it('shows the cross-chain loan action as unavailable on native before the Loans 
   expect(submit.disabled).toBe(false);
 });
 
-// Where the ways row is (the D design, and the phone sheet with the Loans
-// phase on), the bridge is a step of its own: a way the row runs, the button
-// naming what follows it (PHONE-BUILD-PLAN Phase 5, the two-step table)
-it('runs a cross-chain loan as two steps, the bridge from the ways row first', () => {
+// Where the ways run (the D design, and the phone sheet with the Loans phase
+// on), Pay with on another network pays the whole amount (12-10): the ways
+// send all of it across first, the button naming every step; the press then
+// supplies what landed (PHONE-BUILD-PLAN Phase 5, the two-step table)
+it('runs a cross-chain loan in two steps, the whole amount across from the ways first (12-10)', () => {
   mockRun.fundedSupplyAmount = undefined;
   mockPayWith.isSwapping = true;
   mockPayWith.isBridging = true;
+  // The collateral's own coin from another network
+  mockPayWith.payToken = {
+    amount: '100',
+    token: { symbol: 'ETH', decimals: 18 },
+  };
+  mockPayWith.holdPayer.mockClear();
   const view = render(<EarnLoanRouter />);
-  fireEvent.change(screen.getByTestId('earn-loan-collateral-input'), {
-    target: { value: '10' },
-  });
+  const input = screen.getByTestId<HTMLInputElement>(
+    'earn-loan-collateral-input',
+  );
+  fireEvent.change(input, { target: { value: '10' } });
   const submit = screen.getByTestId<HTMLButtonElement>('submit');
-  expect(submit.textContent).toBe('Supply and Borrow');
+  expect(submit.textContent).toBe('Bridge Supply Borrow');
   expect(submit.disabled).toBe(true);
   expect(screen.queryByTestId('earn-loan-no-funds')).toBeNull();
-  expect(mockWaysParams).toHaveBeenLastCalledWith(
-    expect.objectContaining({ enabled: true }),
-  );
+  // All of it, from Pay with's pick, exactly as typed, to land on the
+  // market's network whatever it holds there
+  expect(mockWaysParams.mock.lastCall?.[0]).toMatchObject({
+    enabled: true,
+    purpose: 'balance',
+    need: { networkId: 'evm--1', amount: '10', held: '0' },
+    transfer: { source: mockPayWith.payToken, fromAmount: '10' },
+  });
   fireEvent.click(submit);
   expect(mockSwap).not.toHaveBeenCalled();
   expect(mockStart).not.toHaveBeenCalled();
-  // The ways row's way takes the button and runs the bridge
+  // The way takes the button under the plan's words and sends the payment,
+  // Pay with held where it is meanwhile
   mockWays = {
     visible: true,
     active: true,
+    phase: 'idle',
     button: { label: 'Bridge ETH', loading: false, disabled: false },
     run: mockWaysRun,
   };
   view.rerender(<EarnLoanRouter />);
-  expect(submit.textContent).toBe('Bridge ETH');
+  expect(submit.textContent).toBe('Bridge Supply Borrow');
+  expect(submit.disabled).toBe(false);
   fireEvent.click(submit);
+  expect(mockPayWith.holdPayer).toHaveBeenCalledTimes(1);
   expect(mockWaysRun).toHaveBeenCalledTimes(1);
   expect(mockSwap).not.toHaveBeenCalled();
   expect(mockStart).not.toHaveBeenCalled();
+  // On its way the ways say where it is; the amount and Pay with hold
+  mockWays = {
+    ...mockWays,
+    phase: 'funding',
+    button: { label: 'Bridging', loading: true, disabled: false },
+  };
+  view.rerender(<EarnLoanRouter />);
+  expect(submit.textContent).toBe('Bridging');
+  expect(input.disabled).toBe(true);
+  expect(
+    screen.getByTestId<HTMLButtonElement>('earn-loan-pay-with-trigger')
+      .disabled,
+  ).toBe(true);
 });
+
+it.each([
+  { landed: '9.8', handed: '9.8', title: 'what landed' },
+  { landed: '12', handed: '10', title: 'no more than was sent' },
+])(
+  "hands a cross-chain loan over to the market's network with $title, once (12-10)",
+  ({ landed, handed }) => {
+    mockRun.fundedSupplyAmount = undefined;
+    mockPayWith.isSwapping = true;
+    mockPayWith.isBridging = true;
+    mockPayWith.payToken = {
+      amount: '100',
+      token: { symbol: 'ETH', decimals: 18 },
+    };
+    mockPayWith.payTokens = [
+      {
+        key: 'evm--1|ETH',
+        networkId: 'evm--1',
+        amount: landed,
+        token: { symbol: 'ETH' },
+      },
+    ];
+    mockPayWith.setPickedKey.mockClear();
+    const view = render(<EarnLoanRouter />);
+    const input = screen.getByTestId<HTMLInputElement>(
+      'earn-loan-collateral-input',
+    );
+    fireEvent.change(input, { target: { value: '10' } });
+    // It landed: the ways say so with what came, then Pay with takes it
+    mockWays = {
+      visible: false,
+      active: true,
+      phase: 'added',
+      landed,
+      button: { label: 'Added', loading: false, disabled: false },
+      run: mockWaysRun,
+    };
+    view.rerender(<EarnLoanRouter />);
+    const submit = screen.getByTestId<HTMLButtonElement>('submit');
+    expect(submit.textContent).toBe('Added');
+    expect(mockPayWith.setPickedKey).not.toHaveBeenCalled();
+    mockWays = {
+      visible: false,
+      active: false,
+      phase: 'idle',
+      landed,
+      run: mockWaysRun,
+    };
+    view.rerender(<EarnLoanRouter />);
+    expect(mockPayWith.setPickedKey).toHaveBeenCalledTimes(1);
+    expect(mockPayWith.setPickedKey).toHaveBeenCalledWith('evm--1|ETH');
+    expect(input.value).toBe(handed);
+    view.rerender(<EarnLoanRouter />);
+    expect(mockPayWith.setPickedKey).toHaveBeenCalledTimes(1);
+  },
+);
 
 it('keeps a swap handoff scoped to its exact account and receipt', async () => {
   mockRun.fundedSupplyAmount = undefined;

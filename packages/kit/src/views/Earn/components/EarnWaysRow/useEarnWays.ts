@@ -40,6 +40,7 @@ import type { IServerNetwork } from '@onekeyhq/shared/types';
 import {
   ESwapSource,
   ESwapTabSwitchType,
+  ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 import type {
   ISwapCheckSupportResponse,
@@ -51,6 +52,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 import { showEarnErrorToast } from './earnErrorToast';
 import {
   buildEarnResumedWays,
+  buildEarnTransferWays,
   buildEarnWays,
   ceilEarnWayAmount,
   formatEarnWayAmount,
@@ -77,6 +79,9 @@ const SETTLE_POLL_MS = 3000;
 const SETTLE_MS = 30_000;
 // How long balances are polled after Card or Another wallet opened.
 const WATCH_MS = 15 * 60_000;
+// A whole payment its order says arrived waits on this much longer for the
+// balance to show it, at the funding pace (12-10)
+const LATE_SETTLE_MS = 10 * 60_000;
 const ADDED_MS = 1600;
 // Swap calls an order this old long pending: a bridge or swap holds the row
 // at most this long, and an older order is not taken up again.
@@ -95,8 +100,19 @@ type IEarnWayRun = {
   tokenAddress: string;
   startedAt: number;
   startHeld: string | undefined;
+  /** A whole payment's run (12-10): it lands on the growth, not the need */
+  isTransfer?: boolean;
   /** Set once the bridge or swap stopped being in flight */
   settleUntil?: number;
+  /**
+   * A whole payment whose order Swap reports arrived (12-10): it waits past
+   * the settle for the balance, and lands no more than the order received
+   * (Swap writes that over the quote where the service reports it)
+   */
+  isDelivered?: boolean;
+  deliveredAmount?: string;
+  /** Waiting on past the settle, at the funding pace */
+  isLateSettle?: boolean;
   /**
    * The order taken up from Swap history when the form opened again. It is
    * followed there alone: no intent was armed for it.
@@ -205,6 +221,20 @@ function hasGrown(now: string | undefined, before: string | undefined) {
   );
 }
 
+// What a balance grew by: undefined unless both sides are known and it grew
+function getGrowth(now: string | undefined, before: string | undefined) {
+  const nowAmount = new BigNumber(now ?? '');
+  const beforeAmount = new BigNumber(before ?? '');
+  if (!nowAmount.isFinite() || !beforeAmount.isFinite()) return undefined;
+  const grown = nowAmount.minus(beforeAmount);
+  return grown.gt(0) ? grown.toFixed() : undefined;
+}
+
+function getPositiveAmount(value: string | undefined) {
+  const amount = new BigNumber(value ?? '');
+  return amount.isFinite() && amount.gt(0) ? amount.toFixed() : undefined;
+}
+
 // An order to the short coin already on its way as the form opens: no
 // intent is armed for it, so it is looked for with the funding hook's own
 // narrow matcher
@@ -253,6 +283,13 @@ export type IUseEarnWaysParams = {
    * they are all there is, stand as its buttons instead of the row (12-10)
    */
   pairOutsideWays?: boolean;
+  /**
+   * Pay with's token on another network pays the whole amount (12-10): the
+   * one way brings exactly `fromAmount` of it, and `need.amount` is all of
+   * the payment. Its run lands once the order is over and the need's
+   * balance grew, and `landed` says by how much
+   */
+  transfer?: { source: IEarnWaySource; fromAmount: string };
 };
 
 /**
@@ -271,6 +308,7 @@ export function useEarnWays({
   verifyCurrent,
   enabled = true,
   pairOutsideWays = false,
+  transfer,
 }: IUseEarnWaysParams): IEarnWaysState {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -395,13 +433,31 @@ export function useEarnWays({
     };
   }, [currentAvailability]);
 
-  const ways = useMemo(
-    () =>
-      isShort && currentAvailability
-        ? buildEarnWays({ need, purpose, sources, support })
-        : [],
-    [currentAvailability, isShort, need, purpose, sources, support],
-  );
+  const transferSource = transfer?.source;
+  const transferAmount = transfer?.fromAmount;
+  const isTransfer = Boolean(transferSource);
+  const isTransferRef = useRef(isTransfer);
+  isTransferRef.current = isTransfer;
+  const ways = useMemo(() => {
+    if (!isShort || !currentAvailability) return [];
+    if (transferSource && transferAmount !== undefined)
+      return buildEarnTransferWays({
+        need,
+        source: transferSource,
+        fromAmount: transferAmount,
+        support,
+      });
+    return buildEarnWays({ need, purpose, sources, support });
+  }, [
+    currentAvailability,
+    isShort,
+    need,
+    purpose,
+    sources,
+    support,
+    transferAmount,
+    transferSource,
+  ]);
 
   const [run, setRun] = useState<IEarnWayRun>();
   const fundingRun = run && isOwnWay(run.kind) ? run : undefined;
@@ -453,6 +509,7 @@ export function useEarnWays({
   }, [isNeedCovered, needKey]);
 
   const [addedAt, setAddedAt] = useState<number>();
+  const [landed, setLanded] = useState<string>();
   const stopRun = useCallback(() => {
     setRun(undefined);
     disarmFunding();
@@ -534,6 +591,7 @@ export function useEarnWays({
           tokenAddress: getEarnWayTokenAddress(need.token),
           startedAt: resumableOrder.date.created,
           startHeld: need.held,
+          isTransfer: isTransferRef.current,
           resumedOrderKey: getFundingTxKey(resumableOrder),
         },
     );
@@ -570,9 +628,21 @@ export function useEarnWays({
   useEffect(() => {
     if (!fundingRun || !isFundingOver || fundingRun.settleUntil) return;
     disarmFunding();
-    setRun({ ...fundingRun, settleUntil: Date.now() + SETTLE_MS });
+    // A whole payment its order says arrived is waited for until the balance
+    // shows it, however late the wallet's balances catch up (12-10)
+    const isDelivered =
+      Boolean(fundingRun.isTransfer) &&
+      fundingHistory?.status === ESwapTxHistoryStatus.SUCCESS;
+    setRun({
+      ...fundingRun,
+      settleUntil: Date.now() + SETTLE_MS,
+      isDelivered,
+      deliveredAmount: isDelivered
+        ? getPositiveAmount(fundingHistory?.baseInfo.toAmount)
+        : undefined,
+    });
     callRefresh();
-  }, [callRefresh, disarmFunding, fundingRun, isFundingOver]);
+  }, [callRefresh, disarmFunding, fundingHistory, fundingRun, isFundingOver]);
 
   const isPolling = Boolean(
     enabled &&
@@ -586,7 +656,7 @@ export function useEarnWays({
     if (!run || !isPolling) return;
     const timer = setInterval(
       callRefresh,
-      run.settleUntil ? SETTLE_POLL_MS : FUNDING_POLL_MS,
+      run.settleUntil && !run.isLateSettle ? SETTLE_POLL_MS : FUNDING_POLL_MS,
     );
     return () => clearInterval(timer);
   }, [callRefresh, isPolling, run]);
@@ -603,6 +673,20 @@ export function useEarnWays({
     // A new run clears this timer, so it always ends the run it was set for.
     const timer = setTimeout(
       () => {
+        // Arrived by its order, not yet in the balance: wait on before
+        // letting it go, so the form never offers to pay it twice (12-10)
+        if (run.settleUntil && run.isDelivered && !run.isLateSettle) {
+          setRun((current) =>
+            current === run
+              ? {
+                  ...run,
+                  settleUntil: Date.now() + LATE_SETTLE_MS,
+                  isLateSettle: true,
+                }
+              : current,
+          );
+          return;
+        }
         if (isOwn) disarmFunding();
         setRun((current) => (current === run ? undefined : current));
       },
@@ -626,6 +710,24 @@ export function useEarnWays({
     if (needKey === undefined) return;
     if (!canUseWallet || needKey !== run.needKey) {
       stopRun();
+      return;
+    }
+    if (run.isTransfer) {
+      // A whole payment lands once its order is over and the balance it goes
+      // to grew: by what it brought, which the form goes on with
+      const grown = run.settleUntil
+        ? getGrowth(needHeld, run.startHeld)
+        : undefined;
+      if (!grown) return;
+      stopRun();
+      // No more than the order received: money landing beside it stays out
+      const { deliveredAmount } = run;
+      setLanded(
+        deliveredAmount && new BigNumber(grown).gt(deliveredAmount)
+          ? deliveredAmount
+          : grown,
+      );
+      setAddedAt(Date.now());
       return;
     }
     if (
@@ -763,7 +865,9 @@ export function useEarnWays({
         tokenAddress: getEarnWayTokenAddress(target.token),
         startedAt: Date.now(),
         startHeld: target.held,
+        isTransfer: isTransferRef.current,
       });
+      setLanded(undefined);
       defaultLogger.wallet.walletActions.actionTrade({
         walletType: activeAccount.wallet?.type ?? '',
         networkId: source.networkId,
@@ -936,6 +1040,7 @@ export function useEarnWays({
     secondary,
     buttonsOnly: isOutsideOnly,
     runWay: runByKey,
+    landed,
     networkNames: currentAvailability?.networkNames ?? {},
   };
 }

@@ -24,6 +24,7 @@ import {
   useDeepCompareEffect,
   useIsKeyboardShown,
 } from '@onekeyhq/components';
+import type { IKeyOfIcons } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
@@ -103,9 +104,9 @@ import {
   EarnWaysFundingValue,
   EarnWaysRow,
   buildEarnBalanceNeed,
+  buildEarnTransferNeed,
   formatEarnWayAmount,
   getEarnWaysSecondaryAction,
-  isEarnWayShort,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
   useEarnFeeShortReason,
@@ -649,6 +650,7 @@ export function EarnRouterSwapDepositForm({
   requiresExternalOwner,
   payTokens,
   onBridgeLanded,
+  onTransferHold,
 }: {
   // The deposit's account and network: where the swap's tokens land
   accountId: string;
@@ -725,11 +727,17 @@ export function EarnRouterSwapDepositForm({
   // fee in from (a bridge of the same token, a swap of another)
   payTokens?: IEarnRouterPayToken[];
   /**
-   * Pay with is on another network: the bridge ran first (two steps, #312)
-   * and the offer's network now holds the amount. Pay with should take the
-   * money there, where the offer's own form deposits it
+   * Pay with is on another network: the whole amount went across first (two
+   * steps, #312; 12-10) and landed. Pay with should take the money there,
+   * where the offer's own form deposits what came
    */
-  onBridgeLanded?: () => void;
+  onBridgeLanded?: (landedAmount: string) => void;
+  /**
+   * The token a whole payment across pays with while it is out, then
+   * undefined: Pay with holds it, whatever its balance or the default now,
+   * so the form stays to hand over what lands (12-10)
+   */
+  onTransferHold?: (payToken: IEarnRouterPayToken | undefined) => void;
 }) {
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
@@ -989,7 +997,11 @@ export function EarnRouterSwapDepositForm({
 
   const amountValue = new BigNumber(amount);
   const hasAmount = amountValue.isFinite() && amountValue.gt(0);
-  const isInsufficient = hasAmount && amountValue.gt(payToken.amount);
+  // A whole payment on its way across (12-10) took Pay with's balance down
+  // itself: what was sent isn't short
+  const [isTransferHeld, setTransferHeld] = useState(false);
+  const isInsufficient =
+    hasAmount && amountValue.gt(payToken.amount) && !isTransferHeld;
   const isIdle = flow.status === 'idle';
 
   // What the swap service quotes for the amount, asked again as it changes.
@@ -1011,9 +1023,11 @@ export function EarnRouterSwapDepositForm({
       { quote: IFetchQuoteResult; at: number; expiresAt?: number }
     >(),
   );
+  // The bridge step is quoted for its line, what lands (12-10); its press
+  // opens Swap, which quotes the route it runs
   const canQuote =
     hasAmount &&
-    isSwappable &&
+    (isSwappable || (isBridgeStep && Boolean(toAccount))) &&
     ownerReady &&
     (!requiresExternalOwner || Boolean(account && landingAccount));
   // Asked for the tokens and the amount, not for the token objects: a
@@ -1923,8 +1937,10 @@ export function EarnRouterSwapDepositForm({
     enabled: checksFee && canEstimateFee,
   });
   const feeShortReason = useEarnFeeShortReason(feeShortfall.feeShortfall);
-  // The bridge step's need is on the offer's network: the offer's token
-  // there, against the typed amount in its units
+  // Pay with on another network pays the whole amount (12-10): all of it
+  // goes across to the offer's token there, whatever that network holds
+  // already, then the offer's own form deposits what landed. The need is
+  // on the offer's network, the typed amount in its token's units
   const landingToken = useMemo<IToken>(
     () => ({
       address: depositToken.address,
@@ -1954,10 +1970,13 @@ export function EarnRouterSwapDepositForm({
         depositPriceUsd: depositToken.priceUsd,
       })
     : undefined;
+  // Pay with's token holds the amount: the payment goes across. Short of
+  // it, that token comes in first, on its own network (P443)
+  const isTransfer = isBridgeStep && !isInsufficient;
   const balanceNeed = useMemo(() => {
-    if (isBridgeStep) {
+    if (isTransfer) {
       return bridgeStepAmount
-        ? buildEarnBalanceNeed({
+        ? buildEarnTransferNeed({
             token: landingToken,
             networkId,
             accountId,
@@ -1988,7 +2007,7 @@ export function EarnRouterSwapDepositForm({
     bridgeStepAmount,
     depositToken.priceUsd,
     hasAmount,
-    isBridgeStep,
+    isTransfer,
     landedBalance,
     landingToken,
     networkId,
@@ -1997,25 +2016,34 @@ export function EarnRouterSwapDepositForm({
     payToken.token,
   ]);
   // Not the deposit token: Pay with pays with it directly, where a swap to
-  // the paying token would only be swapped back. The bridge step brings in
-  // what Pay with picked
+  // the paying token would only be swapped back. The payment across brings
+  // in what Pay with picked
   const waySources = useMemo(
     () =>
-      isBridgeStep
+      isTransfer
         ? [payToken]
         : (payTokens ?? [payToken]).filter((item) => !item.isDepositToken),
-    [isBridgeStep, payToken, payTokens],
+    [isTransfer, payToken, payTokens],
   );
   const wayPick = useEarnWaysNeed({
     balanceNeed,
     feeNeed: feeShortfall.need,
     isFeeShort: feeShortfall.isFeeShort,
   });
+  // Exactly what was typed, from what Pay with picked
+  const transfer = useMemo(
+    () =>
+      isTransfer && hasAmount
+        ? { source: payToken, fromAmount: amount }
+        : undefined,
+    [amount, hasAmount, isTransfer, payToken],
+  );
   const ways = useEarnWays({
     need: canUseWays ? wayPick.need : undefined,
     purpose: wayPick.purpose,
     sources: waySources,
     pairOutsideWays: true,
+    transfer: wayPick.purpose === 'balance' ? transfer : undefined,
     refresh:
       wayPick.purpose === 'balance' ? onRefreshBalance : feeShortfall.refresh,
     isCurrent: () =>
@@ -2029,36 +2057,60 @@ export function EarnRouterSwapDepositForm({
   // While the ways have the button it runs the way picked, and says so
   const waysButton = canUseWays && ways.active ? ways.button : undefined;
   const isFeeShort = checksFee && feeShortfall.isFeeShort;
-  // The offer's network holds the amount: the bridge step has nothing left
-  // to bring in
-  const isBridgeCovered =
-    isBridgeStep &&
-    balanceNeed !== undefined &&
-    !isEarnWayShort(balanceNeed.amount);
+  // The payment on its way, or landed: Pay with and the amount hold still
+  const isTransferRunning =
+    isTransfer && (ways.phase === 'funding' || ways.phase === 'added');
+  const onTransferHoldRef = useRef(onTransferHold);
+  onTransferHoldRef.current = onTransferHold;
+  const heldPayTokenRef = useRef(payToken);
+  heldPayTokenRef.current = payToken;
+  useEffect(() => {
+    setTransferHeld(isTransferRunning);
+    onTransferHoldRef.current?.(
+      isTransferRunning ? heldPayTokenRef.current : undefined,
+    );
+  }, [isTransferRunning]);
+  // A form gone (another offer, the window closed) lets go of it
+  useEffect(() => () => onTransferHoldRef.current?.(undefined), []);
   const onBridgeLandedRef = useRef(onBridgeLanded);
   onBridgeLandedRef.current = onBridgeLanded;
-  const sawLandingRef = useRef(false);
-  // Once the bridged tokens landed (the ways row said so), Pay with takes
-  // them on their own, as the two-step table has it
+  // What the payment brought, from its landing until Pay with takes it
+  const [landedAmount, setLandedAmount] = useState<string>();
   useEffect(() => {
-    if (!isBridgeStep) return;
-    if (ways.phase === 'added') {
-      sawLandingRef.current = true;
-      return;
-    }
-    if (!sawLandingRef.current || !isBridgeCovered) return;
-    sawLandingRef.current = false;
+    if (isTransfer && ways.phase === 'added' && ways.landed)
+      setLandedAmount(ways.landed);
+  }, [isTransfer, ways.landed, ways.phase]);
+  // Once it has shown as added, Pay with takes the money on the offer's
+  // network with what came: no more than was sent, in the deposit's
+  // decimals (the two-step table)
+  useEffect(() => {
+    if (!landedAmount || ways.phase === 'added') return;
+    setLandedAmount(undefined);
     if (isPaymentIntentCurrent?.() === false) return;
-    onBridgeLandedRef.current?.();
-  }, [isBridgeCovered, isBridgeStep, isPaymentIntentCurrent, ways.phase]);
+    const sent = new BigNumber(bridgeStepAmount ?? '');
+    let next = new BigNumber(landedAmount);
+    if (sent.isFinite() && sent.gt(0) && next.gt(sent)) next = sent;
+    next = next.decimalPlaces(depositDecimals, BigNumber.ROUND_DOWN);
+    if (next.gt(0)) onBridgeLandedRef.current?.(next.toFixed());
+  }, [
+    bridgeStepAmount,
+    depositDecimals,
+    isPaymentIntentCurrent,
+    landedAmount,
+    ways.phase,
+  ]);
+  // Landed, until Pay with takes it: the button stays as added
+  const isHandingOver = Boolean(landedAmount) && ways.phase !== 'added';
   const isBusy = !isIdle || isReconciling;
   // The window around the form holds still meanwhile
   useReportEarnFormRunning(isBusy);
   // Nothing to change while the swap runs, or while the provider is off
-  const isLocked = isBusy || Boolean(isDisabled) || Boolean(retainedFunding);
+  const isLocked =
+    isBusy || Boolean(isDisabled) || Boolean(retainedFunding) || isTransferHeld;
   // An unknown swap holds its own Pay with pair.
   const isPayWithLocked =
     isBusy ||
+    isTransferHeld ||
     Boolean(isDisabled) ||
     (Boolean(retainedFunding) && !isFundingUnknown);
   // Pendle's line (the PT bought) comes with its own quote, after the swap's:
@@ -2194,18 +2246,7 @@ export function EarnRouterSwapDepositForm({
     setQuoteState(pending);
     setPreviewAttempt((previous) => previous + 1);
   };
-  // The offer's network already holds the amount, with nothing bridged
-  // here: the press hands over to the money there. A kept funding record
-  // goes first: Resume, or the recheck on its own line
-  const canTakeLanded =
-    isIdle &&
-    isBridgeCovered &&
-    hasAmount &&
-    !isDisabled &&
-    !retainedFunding &&
-    Boolean(onBridgeLanded);
   let handlePress: () => void | Promise<void> = handleStart;
-  if (canTakeLanded) handlePress = () => onBridgeLandedRef.current?.();
   if (canReconcile) handlePress = handleReconcile;
   if (effectiveFooterOverride) handlePress = handleOverridePress;
   const onConfirmPress = () => {
@@ -2235,33 +2276,52 @@ export function EarnRouterSwapDepositForm({
         isFeeShort ||
         (showsRefreshQuote
           ? !canRefreshQuote
-          : !canStart && !canResume && !canReconcile && !canTakeLanded));
-  if (waysButton) {
+          : !canStart && !canResume && !canReconcile));
+  // The whole payment goes from the ways once what it brings is quoted and
+  // its figures are in, as a swap's press waits for them; a quote run out,
+  // or failed, is asked for again first
+  const isTransferIdle =
+    isTransfer && ways.phase === 'idle' && Boolean(waysButton);
+  const runsWays =
+    Boolean(waysButton) && !(isTransferIdle && showsRefreshQuote);
+  const canTransfer =
+    hasAmount &&
+    Boolean(depositAmount) &&
+    !isPendleLineComing &&
+    !isPendleLineMissing &&
+    !isSummaryComing;
+  if (runsWays && waysButton) {
     isConfirmDisabled =
-      Boolean(isPaymentSelectionBlocked) || waysButton.disabled;
+      Boolean(isPaymentSelectionBlocked) ||
+      waysButton.disabled ||
+      (isTransferIdle && !canTransfer);
   }
+  if (isHandingOver) isConfirmDisabled = true;
+  let confirmIcon: IKeyOfIcons | undefined;
+  if (isHandingOver) confirmIcon = 'CheckLargeOutline';
+  else if (runsWays) confirmIcon = waysButton?.icon;
   const confirmButtonProps = {
     testID: 'earn-router-swap-deposit',
-    onPress: waysButton
+    onPress: runsWays
       ? () => {
           void ways.run();
         }
       : onConfirmPress,
     loading:
-      waysButton?.loading ??
+      (runsWays ? waysButton?.loading : undefined) ??
       (effectiveFooterOverride
         ? Boolean(effectiveFooterOverride.loading)
         : isBusy || isRefreshingQuote),
     disabled: isConfirmDisabled,
-    ...(waysButton?.icon ? { icon: waysButton.icon } : null),
+    ...(confirmIcon ? { icon: confirmIcon } : null),
     ...EARN_BUTTON_LOOK_TRANSITION,
   };
   // While another protocol loads, the button waits under its own words. A
-  // route Earn can't run says so. The bridge step's own words are the
-  // offer's action: the ways row's bridge has the button until it lands
+  // route Earn can't run says so. The bridge step names both its steps, as
+  // a swap's press does
   let confirmText = copy.swapAnd(actionLabel);
   if (isBridgeStep) {
-    confirmText = actionLabel;
+    confirmText = copy.bridgeAnd(actionLabel);
   } else if (!isFundingRouteAvailable) {
     confirmText = intl.formatMessage({
       id: ETranslations.global_not_available,
@@ -2280,15 +2340,24 @@ export function EarnRouterSwapDepositForm({
       id: ETranslations.swap_page_button_refresh_quotes,
     });
   }
-  if (waysButton) {
+  // While the payment runs or lands the ways say where it is
+  if (runsWays && waysButton && !isTransferIdle) {
     confirmText = waysButton.label;
   }
+  if (isHandingOver) {
+    confirmText = intl.formatMessage({ id: ETranslations.added });
+  }
   // The steps the press runs, from the start: the swap (or the bridge)
-  // marked as the one it begins with, then spinning while it runs
+  // marked as the one it begins with, then spinning while it runs. The
+  // payment across is done once it lands
+  const isTransferLanded =
+    isHandingOver || (isTransfer && ways.phase === 'added');
   const progress = (
     <StakeProgress
       currentStep={
-        canResume ? EStakeProgressStep.deposit : getProgressStep(flow)
+        canResume || isTransferLanded
+          ? EStakeProgressStep.deposit
+          : getProgressStep(flow)
       }
       step1Label={intl.formatMessage({
         id: isBridge
@@ -2296,7 +2365,7 @@ export function EarnRouterSwapDepositForm({
           : ETranslations.global_swap,
       })}
       step2Label={actionLabel}
-      isRunning={isBusy}
+      isRunning={isBusy || (isTransfer && ways.phase === 'funding')}
     />
   );
 
@@ -2658,8 +2727,8 @@ export function EarnRouterSwapDepositForm({
     canQuote &&
     !quoteState.quote &&
     (quoteState.isLoading || quoteState.amount !== amount);
-  // The bridge step quotes nothing here: the ways row's bridge opens Swap,
-  // which shows its own route
+  // The bridge step's quote is for its line: without one there is no route
+  // to run either
   const showsRouteAlert =
     !isInsufficient &&
     (hasNoRoute ||
@@ -2742,8 +2811,16 @@ export function EarnRouterSwapDepositForm({
   // why it can't be paid, or the balance a way is bringing its coin from
   let feeRow: ReactNode;
   if (showsFeeRow) {
+    // The payment across shows its quote's fee; Swap, which sends it, checks
+    // the coin for it (12-10)
+    const showsTransferFee =
+      isTransfer &&
+      shouldEstimateEarnFee({
+        amount: hasAmount ? amount : undefined,
+        isInsufficientBalance: isInsufficient,
+      });
     const feeRowState = resolveEarnFeeRowState({
-      canEstimate: canEstimateFee,
+      canEstimate: canEstimateFee || showsTransferFee,
       isLoading: isQuoting || isRefreshingQuote,
       feeFiatValue: swapFeeValue,
       isSponsored: isSwapFeeFree,
@@ -2788,7 +2865,8 @@ export function EarnRouterSwapDepositForm({
       </Stack>
     );
   }
-  const showsWaysRow = canUseWays && ways.visible;
+  // The payment across has its one way, Pay with's pick: no row to pick in
+  const showsWaysRow = canUseWays && ways.visible && !isTransfer;
   // Pending: a swap on its way, or one this runtime still has in the wallet
   const showFundingNotice =
     isIdle &&
@@ -2910,12 +2988,18 @@ export function EarnRouterSwapDepositForm({
         }
         animateProgress={!(isWide && isCompact)}
         // Compact, the button names the steps; the tracker comes with the
-        // press, and stays where a step after the first is still to run
-        // While the ways have the button it runs a way, not these steps
+        // press, and stays where a step after the first is still to run.
+        // While the ways have the button it runs a way, not these steps;
+        // the payment across is those steps' first (12-10)
         progress={
-          !waysButton &&
-          (isFundingRouteAvailable || isBusy) &&
-          (!isCompact || isBusy || getProgressStep(flow) > 1)
+          (isTransfer
+            ? Boolean(waysButton) || isHandingOver
+            : !waysButton && (isFundingRouteAvailable || isBusy)) &&
+          (!isCompact ||
+            isBusy ||
+            isTransferRunning ||
+            isHandingOver ||
+            getProgressStep(flow) > 1)
             ? progress
             : undefined
         }

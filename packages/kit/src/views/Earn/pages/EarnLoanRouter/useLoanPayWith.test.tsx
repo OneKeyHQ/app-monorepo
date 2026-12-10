@@ -396,6 +396,37 @@ it('blocks a new cross-chain loan conversion before reserving or requesting a qu
   expect(fetchEarnSwapQuote).not.toHaveBeenCalled();
 });
 
+// Where the form runs the whole payment across, its quote says what lands;
+// still no combined order (12-10)
+it('quotes the whole payment across where the form runs it (12-10)', async () => {
+  const loanAccount = { accountId: '', indexedAccountId: 'wallet-a' };
+  const view = renderHook(() =>
+    useLoanPayWith({
+      route,
+      loanAccount,
+      networkAccountId: 'receiver-a',
+      typedAmount: '1',
+      isLocked: false,
+      canQuoteBridge: true,
+      startKey: oldPick.key,
+      markets: [],
+    }),
+  );
+  await waitFor(() => expect(view.result.current.canSwap).toBe(true));
+  expect(view.result.current.isBridging).toBe(true);
+  await waitFor(() =>
+    expect(fetchEarnSwapQuote).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: '1', toAccount: expect.anything() }),
+    ),
+  );
+  await act(async () => {
+    await expect(view.result.current.swap({ payAmount: '1' })).resolves.toBe(
+      undefined,
+    );
+  });
+  expect(mockReserveFunding).not.toHaveBeenCalled();
+});
+
 it('does not use the previous network reserve while a native token changes networks', async () => {
   const later = Promise.withResolvers<{ reserveGas: string } | undefined>();
   mockNativeConfig

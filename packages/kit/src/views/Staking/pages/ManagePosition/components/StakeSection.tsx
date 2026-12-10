@@ -75,6 +75,7 @@ import {
   toPayTokenSwapToken,
   toPickedPayToken,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils';
+import type { IEarnRouterPayToken } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils';
 import { useEarnRouterOffers } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnRouterOffer';
 import {
   PAY_WITH_TRIGGER_TEST_ID,
@@ -616,9 +617,23 @@ const StakeSectionContent = ({
   const [ownPayKey, setOwnPayKey] = useState<string>();
   const payKey = payWith?.onSelectedKeyChange ? payWith.selectedKey : ownPayKey;
   const setPayKey = payWith?.onSelectedKeyChange ?? setOwnPayKey;
+  // A whole payment across on its way keeps what it pays with, whatever its
+  // balance or the default now, so the form stays to hand over what lands
+  // (12-10)
+  const [heldPayToken, setHeldPayToken] = useState<IEarnRouterPayToken>();
   const payToken = useMemo(() => {
     if (!canPayWith) {
       return undefined;
+    }
+    if (heldPayToken) {
+      return (
+        findPayToken(pay.tokens, heldPayToken.key) ?? {
+          ...heldPayToken,
+          amount: '0',
+          fiatValueUsd: '0',
+          isHoldingFallback: true,
+        }
+      );
     }
     const picked = findPayToken(pay.tokens, payKey);
     if (picked) {
@@ -668,6 +683,7 @@ const StakeSectionContent = ({
   }, [
     canPayWith,
     depositSymbol,
+    heldPayToken,
     isPayAcrossNetworks,
     protocolExecutesStake,
     pay.defaultToken,
@@ -2829,12 +2845,16 @@ const StakeSectionContent = ({
         networkId={networkId}
         externalOwner={pay.owner}
         requiresExternalOwner={pay.isExternalOwner}
-        // The bridged token has landed on the offer's network: Pay with moves
-        // to it and the typed amount stays
-        onBridgeLanded={() => {
+        // The whole amount went across and landed on the offer's network
+        // (12-10): Pay with moves to it, with what came as the amount
+        onBridgeLanded={(landedAmount) => {
           const landed = pay.tokens.find((item) => item.isDepositToken);
-          if (landed) setPayKey(landed.key);
+          if (!landed) return;
+          handleAmountChange(landedAmount);
+          setStartAmount(landedAmount);
+          setPayKey(landed.key);
         }}
+        onTransferHold={setHeldPayToken}
         // A bridge pays from the token's own network and account
         payNetworkId={
           payMode === 'bridgeThenDeposit' ? payToken.networkId : undefined

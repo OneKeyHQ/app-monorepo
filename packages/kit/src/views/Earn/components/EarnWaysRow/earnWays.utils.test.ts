@@ -6,6 +6,8 @@ import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import {
   buildEarnBalanceNeed,
   buildEarnResumedWays,
+  buildEarnTransferNeed,
+  buildEarnTransferWays,
   buildEarnWays,
   ceilEarnWayAmount,
   computeEarnFeeShortfall,
@@ -405,6 +407,109 @@ describe('buildEarnBalanceNeed', () => {
     expect(
       buildEarnBalanceNeed({ ...payer, amount: '1', balance: undefined }),
     ).toBeUndefined();
+  });
+});
+
+describe('a whole payment (12-10)', () => {
+  const arbitrumUsdc = source('usdc-arb', 'evm--42161', usdc, '210.9782', '1');
+  const ethereumUsdc: IEarnWayNeed = {
+    token: usdc,
+    networkId: 'evm--1',
+    accountId: 'account-a',
+    walletId: 'wallet-a',
+    amount: '20',
+    held: '12.9856',
+    priceUsd: '1',
+  };
+
+  it('asks for all of it, whatever the network holds already', () => {
+    const target = {
+      token: usdc,
+      networkId: 'evm--1',
+      accountId: 'account-a',
+      walletId: 'wallet-a',
+    };
+    expect(
+      buildEarnTransferNeed({ ...target, amount: '20', balance: '12.9856' }),
+    ).toMatchObject({ amount: '20', held: '12.9856' });
+    expect(
+      buildEarnTransferNeed({ ...target, amount: '', balance: '0' }),
+    ).toMatchObject({ amount: '0', held: '0' });
+    expect(
+      buildEarnTransferNeed({ ...target, amount: '20', balance: undefined }),
+    ).toBeUndefined();
+  });
+
+  it("sends exactly the typed amount from Pay with's pick, with no margin", () => {
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: arbitrumUsdc,
+        fromAmount: '20',
+        support: everything,
+      }),
+    ).toEqual([
+      {
+        key: 'bridge:usdc-arb',
+        kind: 'bridge',
+        source: arbitrumUsdc,
+        fromAmount: '20',
+      },
+    ]);
+    // All the balance there is, as typed by Max
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: arbitrumUsdc,
+        fromAmount: '210.9782',
+        support: everything,
+      })[0]?.fromAmount,
+    ).toBe('210.9782');
+  });
+
+  it('swaps another coin across', () => {
+    const arbitrumUsdt = source(
+      'usdt-arb',
+      'evm--42161',
+      { ...usdc, symbol: 'USDT', address: '0xUSDT' },
+      '50',
+      '1',
+    );
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: arbitrumUsdt,
+        fromAmount: '20',
+        support: everything,
+      }).map((way) => way.key),
+    ).toEqual(['swap:usdt-arb']);
+  });
+
+  it('offers no way where the pick holds less or Swap cannot join the networks', () => {
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: arbitrumUsdc,
+        fromAmount: '211',
+        support: everything,
+      }),
+    ).toEqual([]);
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: arbitrumUsdc,
+        fromAmount: '20',
+        support: { ...everything, canBridge: () => false },
+      }),
+    ).toEqual([]);
+    expect(
+      buildEarnTransferWays({
+        need: undefined,
+        source: arbitrumUsdc,
+        fromAmount: '20',
+        support: everything,
+      }),
+    ).toEqual([]);
   });
 });
 

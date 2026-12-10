@@ -13,6 +13,8 @@ export { showEarnErrorToast } from './earnErrorToast';
 export {
   EARN_WAYS_MARGIN,
   buildEarnBalanceNeed,
+  buildEarnTransferNeed,
+  buildEarnTransferWays,
   buildEarnWays,
   ceilEarnWayAmount,
   computeEarnFeeShortfall,

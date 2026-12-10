@@ -70,7 +70,9 @@ let mockIsDesktopDesign = true;
 // The phone panel's phase (EARN_PHONE_ROLLOUT.earnSheet) and its keyboard
 let mockEarnSheetOn = true;
 let mockKeyboardShown = false;
-let mockWaysPhase: 'idle' | 'added' = 'idle';
+let mockWaysPhase: 'idle' | 'funding' | 'added' = 'idle';
+// What a whole payment brought, as the ways report it once it landed
+let mockWaysLanded: string | undefined;
 // The ways row's hooks (WAYS-01/02): a short need gets one way, which takes
 // the button
 type IUseEarnWays = typeof import('../../components/EarnWaysRow').useEarnWays;
@@ -108,6 +110,7 @@ const mockUseEarnWays = jest.fn(
       run: mockRunWays,
       secondary: isShort ? mockWaysSecondary : undefined,
       runWay: mockRunWayByKey,
+      landed: mockWaysLanded,
       networkNames: {},
     };
   },
@@ -553,6 +556,7 @@ beforeEach(() => {
   mockEarnSheetOn = true;
   mockKeyboardShown = false;
   mockWaysPhase = 'idle';
+  mockWaysLanded = undefined;
   mockUseFeeShortfall.mockClear();
   mockFeeShortfall = {
     feeShortfall: undefined,
@@ -904,27 +908,28 @@ describe.each([
     });
 
     // No combined order across networks (#312): the bridge is a step of
-    // its own, run from the ways row, then the offer's own form deposits
-    // (PHONE-BUILD-PLAN Phase 1, the two-step table)
-    it('runs a cross-chain deposit in two steps, the bridge first, while keeping a historical bridge recoverable', async () => {
+    // its own, run from the ways, then the offer's own form deposits
+    // (PHONE-BUILD-PLAN Phase 1, the two-step table). Pay with's token pays
+    // the whole amount (12-10): all of it goes across, quoted for its line
+    it('runs a cross-chain deposit in two steps, the whole amount across first, while keeping a historical bridge recoverable', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
       const draw = () => (
         <EarnRouterSwapDepositForm
           {...props}
           payNetworkId="evm--56"
-          summaryRequest={summary}
+          summaryRequest={sendable}
         />
       );
       const view = render(draw());
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
+      await settleQuote();
       const button = screen.getByTestId<HTMLButtonElement>(
         'earn-router-swap-deposit',
       );
-      // The ways row has the button: it brings the amount to the offer's
-      // network, from what Pay with picked
-      expect(button.textContent).toBe('get 1');
+      // The press names both steps and runs the payment across from the
+      // ways, once what lands is quoted
+      expect(button.textContent).toBe('Deposit');
       expect(button.disabled).toBe(false);
+      expect(amountLine()).toContain('0.99');
       const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
       expect(ways?.purpose).toBe('balance');
       expect(ways?.need).toMatchObject({
@@ -934,11 +939,19 @@ describe.each([
         token: { symbol: 'ONE', address: depositToken.address },
       });
       expect(ways?.sources).toEqual([payToken]);
-      // Nothing says the route is missing, and no combined order is quoted
+      expect(ways?.transfer).toEqual({ source: payToken, fromAmount: '1' });
+      // The bridge's own quote, to the deposit's account on its network
+      expect(mockQuote.mock.calls.at(-1)?.[0]).toMatchObject({
+        amount: '1',
+        fromToken: { networkId: 'evm--56' },
+        toToken: { networkId: 'evm--1' },
+        toAccount: { networkId: 'evm--1' },
+      });
+      // Nothing says the route is missing, and there is no way to pick
       expect(screen.queryByTestId('alert')).toBeNull();
+      expect(screen.queryByTestId('earn-ways-row')).toBeNull();
       fireEvent.click(button);
       expect(mockRunWays).toHaveBeenCalledTimes(1);
-      expect(mockQuote).not.toHaveBeenCalled();
       expect(mockReserveFunding).not.toHaveBeenCalled();
 
       mockRetainedFunding = { status: 'submitted', txId: 'bridge' };
@@ -953,10 +966,31 @@ describe.each([
       view.rerender(draw());
       expect(button.textContent).toBe('global.refresh');
       expect(button.disabled).toBe(false);
-      expect(mockQuote).not.toHaveBeenCalled();
     });
 
-    it("waits for an amount, then hands over to the offer network's money once it is there", async () => {
+    it('waits for what lands to be quoted before the payment goes', async () => {
+      const quote = Promise.withResolvers<IFetchQuoteResult>();
+      mockQuote.mockReturnValue(quote.promise);
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+        />,
+      );
+      await settleQuote();
+      expect(action().disabled).toBe(true);
+      fireEvent.click(action());
+      expect(mockRunWays).not.toHaveBeenCalled();
+      await act(async () =>
+        quote.resolve({ toAmount: '0.99' } as IFetchQuoteResult),
+      );
+      await settleQuote();
+      expect(action().disabled).toBe(false);
+    });
+
+    it("pays the whole amount across even where the offer's network holds it (12-10)", async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
       const onBridgeLanded = jest.fn();
       const landed = {
         ...payToken,
@@ -970,60 +1004,91 @@ describe.each([
           initialAmount={initialAmount}
           payNetworkId="evm--56"
           payTokens={[payToken, { ...landed, amount }]}
-          summaryRequest={summary}
+          summaryRequest={sendable}
           onBridgeLanded={onBridgeLanded}
         />
       );
       const view = render(draw('0'));
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
-      // No amount yet (P410): the offer's own action, off
+      await settleQuote();
+      // No amount yet (P410): the action, off
       expect(action().disabled).toBe(true);
       view.unmount();
 
-      // The offer's network already holds it: the press takes that money
+      // The offer's network holds more than the amount: Pay with's pick
+      // pays anyway, all of it
       render(draw('5', '1'));
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
+      await settleQuote();
+      expect(mockUseEarnWays.mock.calls.at(-1)?.[0].need).toMatchObject({
+        amount: '1',
+        held: '5',
       });
       expect(action().disabled).toBe(false);
       fireEvent.click(action());
-      expect(onBridgeLanded).toHaveBeenCalledTimes(1);
-      expect(mockRunWays).not.toHaveBeenCalled();
+      expect(mockRunWays).toHaveBeenCalledTimes(1);
+      expect(onBridgeLanded).not.toHaveBeenCalled();
     });
 
-    it('takes the landed money on its own after the bridge, once', async () => {
-      const onBridgeLanded = jest.fn();
-      const draw = (amount: string) => (
+    it.each([
+      { landed: '0.98', handed: '0.98', title: 'what landed' },
+      { landed: '3', handed: '1', title: 'no more than was sent' },
+    ])(
+      'hands over to the offer network with $title, once',
+      async ({ landed, handed }) => {
+        mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+        const onBridgeLanded = jest.fn();
+        const draw = (amount: string) => (
+          <EarnRouterSwapDepositForm
+            {...props}
+            payNetworkId="evm--56"
+            payTokens={[
+              payToken,
+              { ...payToken, key: 'landed', isDepositToken: true, amount },
+            ]}
+            summaryRequest={sendable}
+            onBridgeLanded={onBridgeLanded}
+          />
+        );
+        const view = render(draw('0'));
+        await settleQuote();
+        // It landed: the ways say so with what came, then Pay with takes it
+        mockWaysPhase = 'added';
+        mockWaysLanded = landed;
+        view.rerender(draw(landed));
+        expect(onBridgeLanded).not.toHaveBeenCalled();
+        mockWaysPhase = 'idle';
+        view.rerender(draw(landed));
+        expect(onBridgeLanded).toHaveBeenCalledTimes(1);
+        expect(onBridgeLanded).toHaveBeenCalledWith(handed);
+        view.rerender(draw(landed));
+        expect(onBridgeLanded).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('holds what pays while the payment is out, then lets it go (12-10)', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      const onTransferHold = jest.fn();
+      const draw = () => (
         <EarnRouterSwapDepositForm
           {...props}
           payNetworkId="evm--56"
-          payTokens={[
-            payToken,
-            { ...payToken, key: 'landed', isDepositToken: true, amount },
-          ]}
-          summaryRequest={summary}
-          onBridgeLanded={onBridgeLanded}
+          summaryRequest={sendable}
+          onTransferHold={onTransferHold}
         />
       );
-      const view = render(draw('0'));
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
-      expect(
-        screen.getByTestId<HTMLButtonElement>('earn-router-swap-deposit')
-          .textContent,
-      ).toBe('get 1');
-      // The bridge landed: the ways row says so, then Pay with takes it
+      const view = render(draw());
+      await settleQuote();
+      expect(onTransferHold).toHaveBeenLastCalledWith(undefined);
+      // Sent: Pay with keeps this token, whatever its balance now
+      mockWaysPhase = 'funding';
+      view.rerender(draw());
+      expect(onTransferHold).toHaveBeenLastCalledWith(payToken);
+      const held = onTransferHold.mock.calls.length;
       mockWaysPhase = 'added';
-      view.rerender(draw('1.02'));
-      expect(onBridgeLanded).not.toHaveBeenCalled();
+      view.rerender(draw());
+      expect(onTransferHold).toHaveBeenCalledTimes(held);
       mockWaysPhase = 'idle';
-      view.rerender(draw('1.02'));
-      expect(onBridgeLanded).toHaveBeenCalledTimes(1);
-      view.rerender(draw('1.02'));
-      expect(onBridgeLanded).toHaveBeenCalledTimes(1);
+      view.rerender(draw());
+      expect(onTransferHold).toHaveBeenLastCalledWith(undefined);
     });
 
     it.each([

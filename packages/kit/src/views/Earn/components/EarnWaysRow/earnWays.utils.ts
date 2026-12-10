@@ -295,6 +295,70 @@ export function buildEarnWays({
 }
 
 /**
+ * A whole payment from Pay with's token on another network (12-10): all of
+ * the typed amount goes to the need's network, whatever that network holds
+ * already, so `amount` is the whole of it and `held` the balance it lands
+ * in. Undefined while that balance is unknown
+ */
+export function buildEarnTransferNeed({
+  amount,
+  balance,
+  ...target
+}: Omit<IEarnWayNeed, 'amount' | 'held'> & {
+  /** The typed amount, in the need token's units */
+  amount: string | undefined;
+  /** What the need's account holds there now, in display units */
+  balance: string | undefined;
+}): IEarnWayNeed | undefined {
+  const whole = toPositive(amount);
+  const held = new BigNumber(balance ?? '');
+  if (!held.isFinite()) return undefined;
+  return {
+    ...target,
+    amount: whole ? ceilEarnWayAmount(whole, target.token.decimals) : '0',
+    held: held.toFixed(),
+  };
+}
+
+/**
+ * The one way a whole payment takes: exactly the typed amount of Pay with's
+ * token, with no margin, bridged where it is the need's own coin and swapped
+ * across otherwise. None where Swap can't join the two networks or the token
+ * doesn't hold the amount
+ */
+export function buildEarnTransferWays({
+  need,
+  source,
+  fromAmount,
+  support,
+}: {
+  need: IEarnWayNeed | undefined;
+  source: IEarnWaySource;
+  fromAmount: string;
+  support: IEarnWaysSupport;
+}): IEarnWay[] {
+  const sending = toPositive(fromAmount);
+  const held = toPositive(source.amount);
+  if (
+    !need ||
+    !sending ||
+    !held ||
+    held.lt(sending) ||
+    !support.canBridge(source.networkId, need.networkId)
+  )
+    return [];
+  const kind = isSameEarnWayCoin(source.token, need.token) ? 'bridge' : 'swap';
+  return [
+    {
+      key: `${kind}:${source.key}`,
+      kind,
+      source,
+      fromAmount: sending.toFixed(),
+    },
+  ];
+}
+
+/**
  * The row for an order already on its way to the short coin, e.g. a bridge
  * started before the form was closed: the way the row lists for the balance
  * it spends, or one built from that balance or from the order, put first

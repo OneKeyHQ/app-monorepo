@@ -412,6 +412,195 @@ it('settles a bridge whose order ends while the need is gone', async () => {
   }
 });
 
+it("brings a whole payment from Pay with's pick alone, exactly as typed (12-10)", async () => {
+  const transfer = { source: sources[0], fromAmount: '0.01' };
+  const { result } = renderWays({
+    need: { ...need, amount: '0.01', held: '0.5' },
+    purpose: 'balance',
+    sources: [sources[0]],
+    transfer,
+  });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  // One way, whatever the need's network holds already: no Card or Receive
+  expect(result.current.ways).toEqual([
+    {
+      key: 'bridge:eth-base',
+      kind: 'bridge',
+      source: sources[0],
+      fromAmount: '0.01',
+    },
+  ]);
+  await act(async () => {
+    await result.current.run();
+  });
+  expect(getSwapParams()).toMatchObject({
+    fromAmount: '0.01',
+    swapTabSwitchType: 'bridge',
+  });
+});
+
+it('lands a whole payment once its order is over and the balance grew, saying by how much', async () => {
+  jest.useFakeTimers();
+  try {
+    const base = props({
+      need: { ...need, amount: '0.01', held: '0.5' },
+      purpose: 'balance',
+      sources: [sources[0]],
+      transfer: { source: sources[0], fromAmount: '0.01' },
+    });
+    const grown = {
+      ...base,
+      need: { ...need, amount: '0.01', held: '0.5098' },
+    };
+    const { result, rerender } = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: base },
+    );
+    await waitFor(() => expect(result.current.visible).toBe(true));
+    await act(async () => {
+      await result.current.run();
+    });
+    mockFocused = false;
+    rerender(base);
+    act(() => getSwapParams().onSwapBroadcast());
+    mockFocused = true;
+    const order = makeOrder();
+    mockPending.swapHistoryPendingList = [order];
+    rerender(base);
+    // Something came in while the order is on its way: not landed yet
+    rerender(grown);
+    expect(result.current.phase).toBe('funding');
+    expect(result.current.landed).toBeUndefined();
+    // Swap's status writes what the order received over the quote
+    mockPending.swapHistoryPendingList = [
+      {
+        ...order,
+        status: 'success',
+        baseInfo: { ...order.baseInfo, toAmount: '0.0099' },
+      },
+    ];
+    await act(async () => {
+      rerender(grown);
+    });
+    expect(result.current.phase).toBe('added');
+    expect(result.current.landed).toBe('0.0098');
+    expect(result.current.button).toMatchObject({
+      label: 'added',
+      icon: 'CheckLargeOutline',
+    });
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(result.current.phase).toBe('idle');
+    expect(result.current.landed).toBe('0.0098');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it.each([
+  { waited: 5 * 60_000, isLanding: true },
+  { waited: 10 * 60_000, isLanding: false },
+])(
+  'waits on for a whole payment its order says arrived ($waited ms, landing: $isLanding), landing no more than it received',
+  async ({ waited, isLanding }) => {
+    jest.useFakeTimers();
+    try {
+      const base = props({
+        need: { ...need, amount: '0.01', held: '0.5' },
+        purpose: 'balance',
+        sources: [sources[0]],
+        transfer: { source: sources[0], fromAmount: '0.01' },
+      });
+      const { result, rerender } = renderHook(
+        (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+        { initialProps: base },
+      );
+      await waitFor(() => expect(result.current.visible).toBe(true));
+      await act(async () => {
+        await result.current.run();
+      });
+      mockFocused = false;
+      rerender(base);
+      act(() => getSwapParams().onSwapBroadcast());
+      mockFocused = true;
+      const order = makeOrder();
+      mockPending.swapHistoryPendingList = [order];
+      rerender(base);
+      // Arrived by its order, with what it received; the balance is late
+      mockPending.swapHistoryPendingList = [
+        {
+          ...order,
+          status: 'success',
+          baseInfo: { ...order.baseInfo, toAmount: '0.0097' },
+        },
+      ];
+      await act(async () => {
+        rerender(base);
+      });
+      act(() => {
+        jest.advanceTimersByTime(30_000);
+      });
+      expect(result.current.phase).toBe('funding');
+      act(() => {
+        jest.advanceTimersByTime(waited);
+      });
+      if (!isLanding) {
+        // Never shown: let go, with nothing landed
+        expect(result.current.phase).toBe('idle');
+        expect(result.current.landed).toBeUndefined();
+        return;
+      }
+      expect(result.current.phase).toBe('funding');
+      // It shows, with other money beside it: what the order received lands
+      await act(async () => {
+        rerender({ ...base, need: { ...need, amount: '0.01', held: '0.52' } });
+      });
+      expect(result.current.phase).toBe('added');
+      expect(result.current.landed).toBe('0.0097');
+    } finally {
+      jest.useRealTimers();
+    }
+  },
+);
+
+it('lets a whole payment go with nothing landed once the settle wait is over', async () => {
+  jest.useFakeTimers();
+  try {
+    const base = props({
+      need: { ...need, amount: '0.01', held: '0.5' },
+      purpose: 'balance',
+      sources: [sources[0]],
+      transfer: { source: sources[0], fromAmount: '0.01' },
+    });
+    const { result, rerender } = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: base },
+    );
+    await waitFor(() => expect(result.current.visible).toBe(true));
+    await act(async () => {
+      await result.current.run();
+    });
+    mockFocused = false;
+    rerender(base);
+    act(() => getSwapParams().onSwapBroadcast());
+    mockFocused = true;
+    const order = makeOrder();
+    mockPending.swapHistoryPendingList = [{ ...order, status: 'failed' }];
+    await act(async () => {
+      rerender(base);
+    });
+    expect(result.current.phase).toBe('funding');
+    act(() => {
+      jest.advanceTimersByTime(30_000);
+    });
+    expect(result.current.phase).toBe('idle');
+    expect(result.current.landed).toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('lets go of a bridge once Swap calls it long pending', async () => {
   jest.useFakeTimers();
   try {
