@@ -103,7 +103,7 @@ jobs:
   trivy-policy-installation:
     name: Trivy policy installation
     needs: trivy-security-scan
-    if: github.event_name == 'pull_request' && needs.trivy-security-scan.outputs.trivy_changed == 'true'
+    if: always() && !cancelled() && github.event_name == 'pull_request' && needs.trivy-security-scan.outputs.trivy_changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -149,7 +149,7 @@ jobs:
   trivy-gate-tests:
     name: Trivy gate unit tests
     needs: trivy-security-scan
-    if: github.event_name == 'pull_request' && needs.trivy-security-scan.outputs.trivy_changed == 'true'
+    if: always() && !cancelled() && github.event_name == 'pull_request' && needs.trivy-security-scan.outputs.trivy_changed == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
