@@ -268,6 +268,14 @@ export function useSubmitReviewedPerpsOrder(
       await actions.current.submitOrder({
         ...order,
         price,
+        reviewedMarket: reviewedLeverage && {
+          coin,
+          leverage: {
+            type: reviewedLeverage.type,
+            value: reviewedLeverage.value,
+          },
+          addToPosition: Boolean(addPositionAccountAddress),
+        },
         expectedAccountAddress:
           addPositionAccountAddress ?? order.expectedAccountAddress,
       });

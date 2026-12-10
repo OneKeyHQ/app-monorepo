@@ -26619,6 +26619,7 @@
     "packages/kit/src/views/Perp/components/PerpScrollableTabBar.tsx": 12370,
     "packages/kit/src/views/Perp/components/PerpSettingsButton.tsx": 8413,
     "packages/kit/src/views/Perp/components/PerpSettingsDialog.tsx": 8016,
+    "packages/kit/src/views/Perp/components/PerpSigningManagement.tsx": 18123,
     "packages/kit/src/views/Perp/components/PerpTips.tsx": 5126,
     "packages/kit/src/views/Perp/components/PerpsActivityCenterAction.tsx": 5534,
     "packages/kit/src/views/Perp/components/PerpsAmountKeypadKey.native.tsx": 14433,
