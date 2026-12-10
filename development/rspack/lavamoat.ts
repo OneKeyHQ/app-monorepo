@@ -17,10 +17,18 @@ function isFalsyEnv(value: string | undefined): boolean {
   return value === '0' || value === 'false';
 }
 
-export function isLavaMoatEnabled(): boolean {
-  // Enabled by default on all Rspack production builds; set ONEKEY_LAVAMOAT=0
-  // as an emergency kill-switch.
-  return !isFalsyEnv(process.env.ONEKEY_LAVAMOAT);
+const DEFAULT_ENABLED_TARGETS = new Set(['web']);
+
+export function isLavaMoatEnabled(target?: string): boolean {
+  if (isTruthyEnv(process.env.ONEKEY_LAVAMOAT)) {
+    return true;
+  }
+  if (isFalsyEnv(process.env.ONEKEY_LAVAMOAT)) {
+    return false;
+  }
+  // Roll out production LavaMoat to web first; other targets remain opt-in
+  // via ONEKEY_LAVAMOAT=1, and web can still be disabled via ONEKEY_LAVAMOAT=0.
+  return target ? DEFAULT_ENABLED_TARGETS.has(target) : false;
 }
 
 export function isLavaMoatGeneratePolicyEnabled(): boolean {
@@ -54,7 +62,7 @@ export function applyLavaMoatToRspackConfig(
   config: RspackOptions,
   options: IApplyLavaMoatOptions,
 ): RspackOptions {
-  if (!isLavaMoatEnabled()) {
+  if (!isLavaMoatEnabled(options.target)) {
     return config;
   }
 
