@@ -6,7 +6,10 @@ import {
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
-import { compareNetworkName } from '../../components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils';
+import {
+  type ISwapNetworkAsset,
+  compareNetworkName,
+} from '../../components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils';
 
 export const TOKENIZED_STOCK_SOURCE_NAME_PATTERN = /\s*\(Ondo Tokenized\)\s*$/i;
 
@@ -270,6 +273,18 @@ export function buildSwapTokenSelectorMoreNetworkIds({
     )
     .toSorted(compareNetworkName)
     .map((network) => network.networkId);
+}
+
+// Per-network totals for the "more networks" page, keyed by network id.
+export function buildSwapTokenSelectorNetworkValues(
+  assetNetworks: ISwapNetworkAsset[],
+) {
+  return Object.fromEntries(
+    assetNetworks.map(({ network, fiatValue }) => [
+      network.networkId,
+      fiatValue,
+    ]),
+  );
 }
 
 // A pasted address searches every network; keep the selected network's
