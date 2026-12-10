@@ -847,69 +847,74 @@ class DesktopApiAppBundleUpdate {
           step: 'verifyASC',
         });
       }
-      fs.rmSync(extractDir, { recursive: true, force: true });
-      if (!allowSkipGPG) {
-        if (typeof zip.extractEntryTo === 'function') {
-          zip.extractEntryTo(metadataEntry, extractDir, false, true);
-        } else if (typeof metadataEntry.getData === 'function') {
-          fs.mkdirSync(extractDir, { recursive: true });
-          fs.writeFileSync(
-            this.getMetadataFilePath({ appVersion, bundleVersion }),
-            metadataEntry.getData(),
+      // Extract and verify into a sibling staging directory first, then
+      // atomically rename into `extractDir` so a mid-extract crash never
+      // leaves a half-extracted directory at the final path (V4).
+      const stagingDir = `${extractDir}.staging-${Date.now()}-${Math.random()
+        .toString(16)
+        .slice(2, 8)}`;
+      const stagingMetadataPath = path.join(stagingDir, 'metadata.json');
+      try {
+        fs.mkdirSync(stagingDir, { recursive: true });
+        if (!allowSkipGPG) {
+          if (typeof zip.extractEntryTo === 'function') {
+            zip.extractEntryTo(metadataEntry, stagingDir, false, true);
+          } else if (typeof metadataEntry.getData === 'function') {
+            fs.writeFileSync(stagingMetadataPath, metadataEntry.getData());
+          }
+          await readSignedMetadata(
+            {
+              appVersion,
+              expectedAppVersion: appVersion,
+              bundleVersion,
+              signature: signature!,
+              metadataPath: stagingMetadataPath,
+            },
+            'verifyASC',
           );
         }
-        await verifySignedMetadata(
-          {
-            appVersion,
-            expectedAppVersion: appVersion,
-            bundleVersion,
-            signature: signature!,
-          },
-          'verifyASC',
-        );
-      }
-      zip.extractAllTo(extractDir, true);
-    } catch (error) {
-      logger.error('Failed to extract bundle zip file:', error);
-      // Cleanup partially extracted directory
-      if (fs.existsSync(extractDir)) {
-        fs.rmSync(extractDir, { recursive: true, force: true });
-      }
-      throw error;
-    }
+        zip.extractAllTo(stagingDir, true);
 
-    try {
-      const metadataFilePath = this.getMetadataFilePath({
-        appVersion,
-        bundleVersion,
-      });
-      logger.info('bundle-verifyBundleASC', metadataFilePath, allowSkipGPG);
-      // Verify all extracted files against metadata SHA512 hashes using the
-      // same verified metadata buffer (no second read from disk).
-      let metadata: Record<string, string>;
-      if (!allowSkipGPG) {
-        metadata = await readSignedMetadata(
-          {
-            appVersion,
-            expectedAppVersion: appVersion,
-            bundleVersion,
-            signature: signature!,
-            metadataPath: metadataFilePath,
-          },
-          'verifyASC',
+        logger.info(
+          'bundle-verifyBundleASC',
+          stagingMetadataPath,
+          allowSkipGPG,
         );
-        if (signature) {
-          this.verifiedBundleSignatures.set(
-            this.getBundleSignatureCacheKey(appVersion, bundleVersion),
-            signature,
+        let metadata: Record<string, string>;
+        if (!allowSkipGPG) {
+          metadata = await readSignedMetadata(
+            {
+              appVersion,
+              expectedAppVersion: appVersion,
+              bundleVersion,
+              signature: signature!,
+              metadataPath: stagingMetadataPath,
+            },
+            'verifyASC',
           );
+          if (signature) {
+            this.verifiedBundleSignatures.set(
+              this.getBundleSignatureCacheKey(appVersion, bundleVersion),
+              signature,
+            );
+          }
+        } else {
+          metadata = readUnsignedMetadata(stagingMetadataPath, 'verifyASC');
         }
-      } else {
-        metadata = readUnsignedMetadata(metadataFilePath, 'verifyASC');
+        this.verifyAllExtractedFiles(stagingDir, metadata, stagingDir);
+
+        fs.rmSync(extractDir, { recursive: true, force: true });
+        fs.renameSync(stagingDir, extractDir);
+      } catch (error) {
+        if (fs.existsSync(stagingDir)) {
+          fs.rmSync(stagingDir, { recursive: true, force: true });
+        }
+        throw error;
       }
-      this.verifyAllExtractedFiles(extractDir, metadata, extractDir);
     } catch (error) {
-      // Cleanup extracted directory on verification failure
+      logger.error('Failed to extract or verify bundle zip file:', error);
+      // Clean up any pre-existing non-installed extractDir (active/fallback
+      // bundles already returned early above).
       if (fs.existsSync(extractDir)) {
         fs.rmSync(extractDir, { recursive: true, force: true });
       }
@@ -1628,6 +1633,7 @@ class DesktopApiAppBundleUpdate {
     try {
       await this.clearDownload();
       await this.clearBundleExtract();
+      this.verifiedBundleSignatures.clear();
       store.clearUpdateBundleData();
       return await new Promise<{ success: boolean; message: string }>(
         (resolve) => {

@@ -516,6 +516,11 @@ class DesktopApiAppUpdate {
         } else if (handoff.destination !== handoff.current) {
           fs.rmSync(handoff.destination, { force: true });
         }
+      } else if (process.env.APPIMAGE === handoff.destination) {
+        // Stale handoff marker from a mismatched version must be cleared so
+        // future AppImage installs are not permanently blocked (V8).
+        fs.rmSync(marker, { force: true });
+        return;
       } else {
         return;
       }
@@ -1045,7 +1050,6 @@ class DesktopApiAppUpdate {
       });
     }
     const metadataGeneration = this.metadataGeneration;
-    store.clearASCFile();
     const record = await this.assertVerifiedRecord(params);
     if (this.isSkipGPGAllowed(params.skipGPGVerification)) return true;
     const ascUrl = new URL(record.url);
@@ -1258,7 +1262,7 @@ class DesktopApiAppUpdate {
   ): Promise<boolean> {
     const current = process.env.APPIMAGE;
     if (!this.canAutoInstallAppImage() || !current) {
-      await this.manualInstallPackage({
+      await this.manualInstallPackageInternal({
         buildNumber: '',
         downloadUrl: record.url,
         latestVersion: record.version,
@@ -1308,8 +1312,6 @@ class DesktopApiAppUpdate {
           await fs.promises.copyFile(destination, backup);
         }
       }
-      await fs.promises.rename(staging, destination);
-      renamed = true;
       const handoff: IAppImageHandoff = {
         current,
         destination,
@@ -1317,8 +1319,14 @@ class DesktopApiAppUpdate {
         version: record.version,
         buildNumber,
       };
+      // Persist handoff marker atomically BEFORE swapping destination binary
+      // so a crash immediately after rename is always recoverable (V8).
       fs.mkdirSync(this.getCacheDir(), { recursive: true });
-      fs.writeFileSync(marker, JSON.stringify(handoff), { mode: 0o600 });
+      const markerTmp = `${marker}.tmp`;
+      fs.writeFileSync(markerTmp, JSON.stringify(handoff), { mode: 0o600 });
+      fs.renameSync(markerTmp, marker);
+      await fs.promises.rename(staging, destination);
+      renamed = true;
       if (restart) {
         app.relaunch({ execPath: destination, args: process.argv.slice(1) });
       }
@@ -1673,15 +1681,28 @@ class DesktopApiAppUpdate {
       this.quitInstallParams = undefined;
       return this.installAppImage(record, params.buildNumber);
     }
-    await this.manualInstallPackage(params);
+    await this.manualInstallPackageInternal(params);
     return true;
   }
 
   async manualInstallPackage(params: IInstallUpdateParams): Promise<void> {
-    const ownsInstallLock = !this.installInProgress;
-    if (ownsInstallLock) {
-      this.installInProgress = true;
+    if (this.installInProgress) {
+      throw createUpdateError({
+        code: EUpdateErrorCode.installFailed,
+        step: 'install',
+      });
     }
+    this.installInProgress = true;
+    try {
+      await this.manualInstallPackageInternal(params);
+    } finally {
+      this.installInProgress = false;
+    }
+  }
+
+  private async manualInstallPackageInternal(
+    params: IInstallUpdateParams,
+  ): Promise<void> {
     try {
       await this.abortActiveDownloadForInstall();
       const record = await this.getInstallRecord(params);
@@ -1707,10 +1728,6 @@ class DesktopApiAppUpdate {
             ? EUpdateErrorCode.installFailed
             : classified.code,
       });
-    } finally {
-      if (ownsInstallLock) {
-        this.installInProgress = false;
-      }
     }
   }
 
