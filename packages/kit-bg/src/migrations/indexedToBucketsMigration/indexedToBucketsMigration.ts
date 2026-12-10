@@ -1,6 +1,8 @@
 import {
   DB_MAIN_CONTEXT_ID,
   DEFAULT_VERIFY_STRING,
+  WALLET_TYPE_HD,
+  WALLET_TYPE_IMPORTED,
 } from '@onekeyhq/shared/src/consts/dbConsts';
 import type { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -265,6 +267,85 @@ function reconcileBackupAndLegacyAccountRecords({
     return backupRecords;
   }
 
+  const backupWalletIds = new Set(backupRecords.wallet.map((w) => w.id));
+  const backupAccountIds = new Set(backupRecords.account.map((a) => a.id));
+  const legacyCredentialById = new Map(
+    legacyRecords.credential.map((c) => [c.id, c]),
+  );
+
+  // Only preserve legacy-only software wallets/accounts that still hold local
+  // credentials:
+  // - Never resurrect forgotten hardware wallets/devices from legacy storage.
+  // - Never attach legacy accounts/indexedAccounts to a wallet ID already
+  //   owned by backupAccount, so mismatched HD seeds can never mix accounts.
+  const keptLegacyHdWallets = legacyRecords.wallet.filter(
+    (w) =>
+      w.type === WALLET_TYPE_HD &&
+      !backupWalletIds.has(w.id) &&
+      legacyCredentialById.has(w.id),
+  );
+  const keptLegacyHdWalletIds = new Set(keptLegacyHdWallets.map((w) => w.id));
+
+  const keptLegacyHdCredentials = keptLegacyHdWallets
+    .map((w) => legacyCredentialById.get(w.id))
+    .filter((c): c is IDBCredential => Boolean(c));
+  const keptLegacyHdIndexedAccounts = legacyRecords.indexedAccount.filter(
+    (ia) => keptLegacyHdWalletIds.has(ia.walletId),
+  );
+  const keptLegacyHdAccounts = legacyRecords.account.filter((acc) => {
+    const walletId = accountUtils.getWalletIdFromAccountId({
+      accountId: acc.id,
+    });
+    return Boolean(walletId && keptLegacyHdWalletIds.has(walletId));
+  });
+
+  const keptLegacyImportedAccounts = legacyRecords.account.filter((acc) => {
+    const walletId = accountUtils.getWalletIdFromAccountId({
+      accountId: acc.id,
+    });
+    return (
+      walletId === WALLET_TYPE_IMPORTED &&
+      !backupAccountIds.has(acc.id) &&
+      legacyCredentialById.has(acc.id)
+    );
+  });
+  const keptLegacyImportedCredentials = keptLegacyImportedAccounts
+    .map((acc) => legacyCredentialById.get(acc.id))
+    .filter((c): c is IDBCredential => Boolean(c));
+  const keptLegacyImportedAccountIds = keptLegacyImportedAccounts.map(
+    (acc) => acc.id,
+  );
+
+  let mergedWallets = [...backupRecords.wallet, ...keptLegacyHdWallets];
+  if (keptLegacyImportedAccountIds.length > 0) {
+    const hasBackupImportedWallet = mergedWallets.some(
+      (w) => w.id === WALLET_TYPE_IMPORTED,
+    );
+    if (hasBackupImportedWallet) {
+      mergedWallets = mergedWallets.map((w) => {
+        if (w.id !== WALLET_TYPE_IMPORTED) {
+          return w;
+        }
+        return {
+          ...w,
+          accounts: Array.from(
+            new Set([...(w.accounts ?? []), ...keptLegacyImportedAccountIds]),
+          ),
+        };
+      });
+    } else {
+      const legacyImportedWallet = legacyRecords.wallet.find(
+        (w) => w.id === WALLET_TYPE_IMPORTED,
+      );
+      if (legacyImportedWallet) {
+        mergedWallets.push({
+          ...legacyImportedWallet,
+          accounts: Array.from(new Set(keptLegacyImportedAccountIds)),
+        });
+      }
+    }
+  }
+
   const mergedContexts = mergeRecordsById(
     legacyRecords.context,
     backupRecords.context,
@@ -287,22 +368,22 @@ function reconcileBackupAndLegacyAccountRecords({
   });
 
   return {
-    cloudSyncItem: mergeRecordsById(
-      legacyRecords.cloudSyncItem,
-      backupRecords.cloudSyncItem,
-    ),
+    cloudSyncItem: backupRecords.cloudSyncItem,
     context: mergedContexts,
     credential: mergeRecordsById(
-      legacyRecords.credential,
+      [...keptLegacyHdCredentials, ...keptLegacyImportedCredentials],
       backupRecords.credential,
     ),
-    device: mergeRecordsById(legacyRecords.device, backupRecords.device),
+    device: backupRecords.device,
     indexedAccount: mergeRecordsById(
-      legacyRecords.indexedAccount,
+      keptLegacyHdIndexedAccounts,
       backupRecords.indexedAccount,
     ),
-    wallet: mergeRecordsById(legacyRecords.wallet, backupRecords.wallet),
-    account: mergeRecordsById(legacyRecords.account, backupRecords.account),
+    wallet: mergedWallets,
+    account: mergeRecordsById(
+      [...keptLegacyHdAccounts, ...keptLegacyImportedAccounts],
+      backupRecords.account,
+    ),
   };
 }
 
