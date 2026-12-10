@@ -292,11 +292,19 @@ const installGlobalsForPolicy = (resourceId, packageCompartmentGlobal) => {
       packagePolicy.globals &&
       keys(packagePolicy.globals).length > 0
     ) {
+      const repairContext = {
+        hasDocumentGrant: Boolean(endowments.document),
+      };
       repairsAvailable.forEach((repairName) => {
         if (endowments[repairName]) {
           const repair = LAVAMOAT.repairs[repairName];
           if (repair) {
-            repair(endowments, theRealGlobalThis, packageCompartmentGlobal);
+            repair(
+              endowments,
+              theRealGlobalThis,
+              packageCompartmentGlobal,
+              repairContext,
+            );
           }
         }
       });

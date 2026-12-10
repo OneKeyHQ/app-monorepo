@@ -63,9 +63,14 @@ function isContextModule(mod) {
 }
 
 function isExternalModule(mod) {
-  return (
-    mod.constructor?.name === 'ExternalModule' && mod.externalType !== undefined
-  );
+  if (
+    mod.constructor?.name === 'ExternalModule' ||
+    mod.externalType !== undefined
+  ) {
+    return true;
+  }
+  const ident = typeof mod.identifier === 'function' ? mod.identifier() : '';
+  return ident.startsWith('external ');
 }
 
 function isExcludedModule(mod, excludeMatchers = []) {
@@ -152,7 +157,19 @@ function analyzeRspackModules(compilation, { excludeMatchers = [] } = {}) {
       }
 
       if (isExternalModule(mod)) {
-        externals[moduleId] = mod.userRequest;
+        const extName =
+          userRequest ||
+          (ident.startsWith('external ')
+            ? ident.replace(
+                /^external\s+(?:[a-z-]+\s+)?["']?([^"']+)["']?$/,
+                '$1',
+              )
+            : '');
+        if (extName) {
+          externals[moduleId] = extName;
+        }
+        excludedModuleIds.add(moduleId);
+        continue;
       }
 
       if (isExcludedModule(mod, excludeMatchers)) {
@@ -353,6 +370,11 @@ function generateRspackPolicy({
 function loadRspackPolicy({ policyFromOptions, policyLocation }) {
   if (policyFromOptions) {
     return policyFromOptions;
+  }
+  if (!policyLocation) {
+    throw new Error(
+      'LavaMoatRspackPlugin: Either "policy" or "policyLocation" must be provided.',
+    );
   }
   const { policy, applyOverride } = loadPoliciesSync({
     policyPath: path.join(policyLocation, 'policy.json'),

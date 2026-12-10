@@ -814,7 +814,9 @@ test('message listener repair isolates MessageEvent.source per compartment and n
     { msg: 'ping', targetOrigin: 'https://example.com' },
   ]);
 
-  // Non-MessageEvent with a DOM element `source` (e.g. ToggleEvent) must enforce document grant
+  // Non-MessageEvent with a DOM element `source` (e.g. ToggleEvent) must enforce immutable
+  // installed document grant even if the compartment writes its own `globalThis.document`
+  compAGlobal.document = { fake: true };
   let capturedToggleEvent;
   endowmentsA.addEventListener('toggle', (ev) => {
     capturedToggleEvent = ev;
@@ -823,6 +825,7 @@ test('message listener repair isolates MessageEvent.source per compartment and n
   const toggleListener = listeners.find((l) => l.type === 'toggle');
   toggleListener.fn({ type: 'toggle', source: domButton, target: domButton });
   assert.equal(capturedToggleEvent.source, compAGlobal);
+  assert.equal(capturedToggleEvent.target, compAGlobal);
 });
 
 test('SES source transforms preserve string and template literals while transforming code', () => {
@@ -1052,4 +1055,45 @@ test('wrapChunkAssets preserves per-line source map mappings inside wrapped modu
     mappedLines.length >= 6,
     `expected preserved multi-line mappings, got ${mappedLines.length}`,
   );
+});
+
+test('LavaMoatRspackPlugin constructor fails closed when neither policy nor policyLocation is provided', () => {
+  const { LavaMoatRspackPlugin } = require('./plugin.cjs');
+  assert.throws(
+    () => new LavaMoatRspackPlugin(),
+    /Either "policy" or "policyLocation" must be provided/,
+  );
+  assert.throws(
+    () => new LavaMoatRspackPlugin({}),
+    /Either "policy" or "policyLocation" must be provided/,
+  );
+});
+
+test('analyzeRspackModules recognizes Rspack ExternalModule without externalType and routes it to externals', () => {
+  const { analyzeRspackModules } = require('./policy.cjs');
+  class ExternalModule {
+    constructor() {
+      this.type = 'javascript/dynamic';
+      this.userRequest = 'node:path';
+    }
+
+    identifier() {
+      return 'external commonjs "node:path"';
+    }
+  }
+
+  const extMod = new ExternalModule();
+  const fakeCompilation = {
+    chunks: [{ id: 'main' }],
+    chunkGraph: {
+      getChunkModules: () => [extMod],
+      getModuleId: () => 777,
+    },
+  };
+
+  const analysis = analyzeRspackModules(fakeCompilation);
+  assert.equal(analysis.externals[777], 'node:path');
+  assert.equal(analysis.protectableModuleIds.has(777), false);
+  assert.equal(analysis.excludedModuleIds.has(777), true);
+  assert.equal(analysis.unenforceableModuleIds.includes(777), false);
 });

@@ -54,7 +54,7 @@ export interface ILavaMoatRspackPluginOptions {
 }
 
 export declare class LavaMoatRspackPlugin {
-  constructor(options?: ILavaMoatRspackPluginOptions);
+  constructor(options: ILavaMoatRspackPluginOptions);
   apply(compiler: Compiler): void;
 }
 

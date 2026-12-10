@@ -116,17 +116,28 @@ const MESSAGE_EVENT_REPAIR = `
     }
     return 'ownerDocument' in value || 'defaultView' in value;
   };
-  const sanitizeEventRef = (value, realGlobal, packageCompartmentGlobal) => {
+  const sanitizeEventRef = (
+    value,
+    realGlobal,
+    packageCompartmentGlobal,
+    hasDocumentGrant,
+  ) => {
     if (isHostWindow(value, realGlobal)) {
       return packageCompartmentGlobal;
     }
-    if (!packageCompartmentGlobal.document && isDomObject(value, realGlobal)) {
+    if (!hasDocumentGrant && isDomObject(value, realGlobal)) {
       return packageCompartmentGlobal;
     }
     return value;
   };
   const sourceProxyCacheByGlobal = new WeakMap();
-  const getSafeSourceRef = (val, target, realGlobal, packageCompartmentGlobal) => {
+  const getSafeSourceRef = (
+    val,
+    target,
+    realGlobal,
+    packageCompartmentGlobal,
+    hasDocumentGrant,
+  ) => {
     if (val === null || (typeof val !== 'object' && typeof val !== 'function')) {
       return val;
     }
@@ -134,10 +145,15 @@ const MESSAGE_EVENT_REPAIR = `
       return packageCompartmentGlobal;
     }
     if (!(target instanceof MessageEvent)) {
-      return sanitizeEventRef(val, realGlobal, packageCompartmentGlobal);
+      return sanitizeEventRef(
+        val,
+        realGlobal,
+        packageCompartmentGlobal,
+        hasDocumentGrant,
+      );
     }
     try {
-      if (!packageCompartmentGlobal.document && isDomObject(val, realGlobal)) {
+      if (!hasDocumentGrant && isDomObject(val, realGlobal)) {
         return packageCompartmentGlobal;
       }
     } catch {
@@ -170,11 +186,22 @@ const MESSAGE_EVENT_REPAIR = `
             return sourceProxy;
           }
           if (prop === 'postMessage') {
-            const pm = val.postMessage;
-            return typeof pm === 'function' ? pm.bind(val) : undefined;
+            if (typeof val.postMessage !== 'function') {
+              return undefined;
+            }
+            return function postMessage(message, targetOrigin, transfer) {
+              if (arguments.length >= 3) {
+                val.postMessage(message, targetOrigin, transfer);
+              } else {
+                val.postMessage(message, targetOrigin);
+              }
+            };
           }
-          if (prop === 'closed' || prop === 'length') {
-            return val[prop];
+          if (prop === 'closed') {
+            return Boolean(val.closed);
+          }
+          if (prop === 'length') {
+            return typeof val.length === 'number' ? val.length : 0;
           }
           return undefined;
         },
@@ -199,7 +226,12 @@ const MESSAGE_EVENT_REPAIR = `
     'initCompositionEvent',
     'getModifierState',
   ]);
-  const wrapEventForCompartment = (event, realGlobal, packageCompartmentGlobal) => {
+  const wrapEventForCompartment = (
+    event,
+    realGlobal,
+    packageCompartmentGlobal,
+    hasDocumentGrant,
+  ) => {
     if (typeof event !== 'object' || event === null) {
       return event;
     }
@@ -213,14 +245,25 @@ const MESSAGE_EVENT_REPAIR = `
           prop === 'view'
         ) {
           const val = Reflect.get(target, prop, target);
-          return sanitizeEventRef(val, realGlobal, packageCompartmentGlobal);
+          return sanitizeEventRef(
+            val,
+            realGlobal,
+            packageCompartmentGlobal,
+            hasDocumentGrant,
+          );
         }
         if (prop === 'source') {
           const val =
             rawSourceGetter && target instanceof MessageEvent
               ? rawSourceGetter(target)
               : Reflect.get(target, prop, target);
-          return getSafeSourceRef(val, target, realGlobal, packageCompartmentGlobal);
+          return getSafeSourceRef(
+            val,
+            target,
+            realGlobal,
+            packageCompartmentGlobal,
+            hasDocumentGrant,
+          );
         }
         if (prop === 'composedPath') {
           const fn = Reflect.get(target, prop, target);
@@ -229,7 +272,12 @@ const MESSAGE_EVENT_REPAIR = `
               fn
                 .call(target)
                 .map((entry) =>
-                  sanitizeEventRef(entry, realGlobal, packageCompartmentGlobal),
+                  sanitizeEventRef(
+                    entry,
+                    realGlobal,
+                    packageCompartmentGlobal,
+                    hasDocumentGrant,
+                  ),
                 );
           }
           return fn;
@@ -242,7 +290,12 @@ const MESSAGE_EVENT_REPAIR = `
               if (res === target) {
                 return proxy;
               }
-              return sanitizeEventRef(res, realGlobal, packageCompartmentGlobal);
+              return sanitizeEventRef(
+                res,
+                realGlobal,
+                packageCompartmentGlobal,
+                hasDocumentGrant,
+              );
             };
           }
           return (...args) => {
@@ -250,7 +303,12 @@ const MESSAGE_EVENT_REPAIR = `
             if (res === target) {
               return proxy;
             }
-            return sanitizeEventRef(res, realGlobal, packageCompartmentGlobal);
+            return sanitizeEventRef(
+              res,
+              realGlobal,
+              packageCompartmentGlobal,
+              hasDocumentGrant,
+            );
           };
         }
         return val === target ? proxy : val;
@@ -261,9 +319,17 @@ const MESSAGE_EVENT_REPAIR = `
     });
     return proxy;
   };
-  exports.addEventListener = (endowments, realGlobal, packageCompartmentGlobal) => {
+  exports.addEventListener = (
+    endowments,
+    realGlobal,
+    packageCompartmentGlobal,
+    repairContext,
+  ) => {
     const originalListener = endowments.addEventListener;
     if (!originalListener) return;
+    const hasDocumentGrant = Boolean(
+      repairContext ? repairContext.hasDocumentGrant : endowments.document,
+    );
     endowments.addEventListener = (type, listener, options) => {
       if (
         typeof listener === 'function' ||
@@ -290,6 +356,7 @@ const MESSAGE_EVENT_REPAIR = `
               event,
               realGlobal,
               packageCompartmentGlobal,
+              hasDocumentGrant,
             );
             if (typeof listener === 'function') {
               return listener.call(packageCompartmentGlobal, safeEvent);

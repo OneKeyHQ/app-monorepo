@@ -38,6 +38,16 @@ class LavaMoatRspackPlugin {
       isBuiltin: options.isBuiltin || (() => false),
       onMetrics: options.onMetrics || null,
     };
+
+    if (
+      !this.options.generatePolicy &&
+      !this.options.policy &&
+      !this.options.policyLocation
+    ) {
+      throw new Error(
+        `${PLUGIN_NAME}: Either "policy" or "policyLocation" must be provided when "generatePolicy" is false.`,
+      );
+    }
   }
 
   apply(compiler) {
