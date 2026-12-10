@@ -10,8 +10,11 @@ import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/h
 import { getPerpsOrderChangedMessage } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/config';
 import { showOrderChangeConfirmDialog } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/OrderChangeConfirmModal';
 import { useEnsureTradingEnabled } from '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { getPerpsOrderAmendKind } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
 import { MESSAGE_TYPES } from '../constants/messageTypes';
 
@@ -79,6 +82,8 @@ export function useChartOrderLineActions({
         restoreLine();
         return;
       }
+      // The step a thrown error is logged under.
+      let step = 'findOrder';
       try {
         const line = sentLinesRef.current.get(payload.lineId);
         const orderId = line?.meta?.orderId;
@@ -95,6 +100,7 @@ export function useChartOrderLineActions({
         const order = await actions.current
           .getChartOrder({ oid, expectedAccountAddress: accountAddress })
           .catch(() => undefined);
+        step = 'loadSymbolMeta';
         const symbolMeta = order
           ? await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
               coin: order.coin,
@@ -108,6 +114,7 @@ export function useChartOrderLineActions({
           rejectChangedOrder();
           return;
         }
+        step = 'showDialog';
         const isSpot = Boolean(symbolMeta.isSpot);
         const szDecimals =
           (isSpot
@@ -180,9 +187,18 @@ export function useChartOrderLineActions({
           },
         });
       } catch (error) {
-        console.error(
-          '[TradingViewPerpsV2] chart order request failed:',
-          error,
+        // Only these fields of the error: an HTTP error also carries its
+        // request and response.
+        const { name, className, message, code } = toPlainErrorObject(error);
+        defaultLogger.app.error.log(
+          `[TradingViewPerpsV2] chart order ${
+            request.type
+          } failed at ${step}: ${stringUtils.stableStringify({
+            name,
+            className,
+            message: message ?? String(error),
+            code,
+          })}`,
         );
         restoreLine();
       }

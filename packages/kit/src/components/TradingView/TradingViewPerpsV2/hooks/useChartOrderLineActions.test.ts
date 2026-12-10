@@ -30,6 +30,7 @@ const mockCancelChartOrder = jest.fn<Promise<void>, [unknown]>();
 const mockEnsureTradingEnabled = jest.fn<Promise<void>, []>();
 const mockGetSymbolMeta = jest.fn<Promise<unknown>, [unknown]>();
 const mockSendMessage = jest.fn();
+const mockLogError = jest.fn<void, [string]>();
 
 jest.mock('react-intl', () => ({ useIntl: () => ({}) }));
 jest.mock('@onekeyhq/components', () => ({
@@ -67,6 +68,11 @@ jest.mock(
   '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback',
   () => ({ useEnsureTradingEnabled: () => mockEnsureTradingEnabled }),
 );
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (message: string) => mockLogError(message) } },
+  },
+}));
 
 const ACCOUNT = '0xabc';
 
@@ -359,6 +365,72 @@ describe('requests the app cannot match to its own order', () => {
 
     expect(mockShowDialog).not.toHaveBeenCalled();
     expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+  });
+});
+
+describe('requests that fail before the dialog', () => {
+  it.each([
+    {
+      name: 'the symbol lookup',
+      // An HTTP error carries the request and the response it came from.
+      fail: () =>
+        mockGetSymbolMeta.mockRejectedValueOnce(
+          Object.assign(new Error('503 Service Unavailable'), {
+            name: 'HttpRequestError',
+            request: { user: ACCOUNT },
+            response: { body: appOrder },
+          }),
+        ),
+      step: 'loadSymbolMeta',
+      error: '{"message":"503 Service Unavailable","name":"HttpRequestError"}',
+    },
+    {
+      name: 'the dialog',
+      fail: () =>
+        mockShowDialog.mockImplementationOnce(() => {
+          throw new TypeError('no dialog host');
+        }),
+      step: 'showDialog',
+      error: '{"message":"no dialog host","name":"TypeError"}',
+    },
+  ])(
+    'puts the line back and logs the step and error when $name fails',
+    async ({ fail, step, error }) => {
+      const consoleError = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+      fail();
+      const { result } = renderActions();
+
+      act(() => result.current.onOrderPriceUpdate(priceUpdate));
+      await flush();
+
+      // The whole line: no account, order or chart message beside these.
+      expect(mockLogError.mock.calls).toEqual([
+        [
+          `[TradingViewPerpsV2] chart order priceUpdate failed at ${step}: ${error}`,
+        ],
+      ]);
+      expect(consoleError).not.toHaveBeenCalled();
+      expect(mockAmendChartOrder).not.toHaveBeenCalled();
+      expect(mockSendMessage).toHaveBeenCalledWith(restoreLineMessage);
+      consoleError.mockRestore();
+    },
+  );
+
+  it('names a cancel press in the log', async () => {
+    mockGetSymbolMeta.mockRejectedValueOnce(new Error('offline'));
+    const { result } = renderActions();
+
+    act(() => result.current.onOrderCancel(cancelRequest));
+    await flush();
+
+    expect(mockLogError.mock.calls).toEqual([
+      [
+        '[TradingViewPerpsV2] chart order cancel failed at loadSymbolMeta: {"message":"offline","name":"Error"}',
+      ],
+    ]);
+    expect(mockCancelChartOrder).not.toHaveBeenCalled();
   });
 });
 
