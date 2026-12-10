@@ -152,8 +152,9 @@ export function StakingAmountInput({
   // No chips: the amount is set some other way (the Loans router's LTV bar)
   hideStages?: boolean;
   // The page's in-app keypad types the amount: the field keeps its focus and
-  // caret without raising the system keyboard, and the balance line drops
-  // its Max, which is the keypad's 100%
+  // caret without raising the system keyboard, and the balance drops its Max
+  // word, which is the keypad's 100%, while a tap on it still fills the
+  // maximum (as on Swap)
   inAppKeypad?: boolean;
 }) {
   const boxRef = useRef<IElement>(null);
@@ -216,8 +217,6 @@ export function StakingAmountInput({
     new BigNumber(balanceValue ?? '').isZero();
   const isBalanceLoadedZero = Boolean(onRefreshBalance) && isLoadedZero;
   const balanceOnPress = props.balanceProps?.onPress;
-  // A zero balance keeps its refresh
-  const hidesMax = Boolean(inAppKeypad) && !isBalanceLoadedZero;
   const balanceNote = useContext(EarnBalanceNoteContext);
   const balanceProps = useMemo(() => {
     if (!props.balanceProps) {
@@ -241,7 +240,7 @@ export function StakingAmountInput({
     return {
       ...props.balanceProps,
       onPress:
-        balanceOnPress && !isLoadedZero && !hidesMax
+        balanceOnPress && !isLoadedZero
           ? () => {
               balanceOnPress();
               keepTypingFocus();
@@ -255,7 +254,6 @@ export function StakingAmountInput({
     isBalanceLoadedZero,
     isLoadedZero,
     isRefreshingBalance,
-    hidesMax,
     keepTypingFocus,
     props.balanceProps,
     refreshBalance,
@@ -414,7 +412,7 @@ export function StakingAmountInput({
         }}
         value={value}
         {...props}
-        enableMaxAmount={hidesMax ? false : props.enableMaxAmount}
+        hideMaxLabel={inAppKeypad || props.hideMaxLabel}
         balanceProps={balanceProps}
         onChange={(val: string) => {
           if (disabled) return;
