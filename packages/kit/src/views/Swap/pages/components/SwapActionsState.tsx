@@ -45,6 +45,7 @@ import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
   useSwapActions,
+  useSwapActiveSelectedFromTokenBalanceAtom,
   useSwapDeferredQuoteAtom,
   useSwapFromTokenAmountAtom,
   useSwapManualSelectQuoteProvidersAtom,
@@ -114,6 +115,7 @@ import {
   useSwapQuoteProgressState,
   useSwapSlippagePercentageModeInfo,
 } from '../../hooks/useSwapState';
+import { useSwapStockFundingEntryPress } from '../../hooks/useSwapStockFundingEntry';
 import { SwapTestIDs } from '../../testIDs';
 import { buildSwapIncognitoSettingsUpdate } from '../../utils/incognitoSettings';
 import {
@@ -463,6 +465,8 @@ const SwapActionsState = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [fromTokenAmount] = useSwapFromTokenAmountAtom();
   const [toTokenAmount] = useSwapToTokenAmountAtom();
+  const [selectedFromTokenBalance] =
+    useSwapActiveSelectedFromTokenBalanceAtom();
   const [quoteEventCompleted] = useSwapQuoteEventCompletedAtom();
   const [, setSwapManualSelectQuoteProvider] =
     useSwapManualSelectQuoteProvidersAtom();
@@ -826,7 +830,7 @@ const SwapActionsState = ({
   // Withhold accountInfo while the cross-network account lookup is pending or
   // has no target result, so a tap resolves the right account from
   // activeAccount instead of opening Receive for the wrong network.
-  const onDepositToTrade = useSwapDepositEntryPress({
+  const onOpenDepositEntry = useSwapDepositEntryPress({
     token: fromToken,
     accountInfo: swapFromAddressInfo.isAddressInfoReady
       ? swapFromAddressInfo.accountInfo
@@ -835,6 +839,19 @@ const SwapActionsState = ({
     preserveAccountForNetwork:
       swapFromAddressInfo.isImportedSourceAccountUnresolved !== undefined,
     onClose: refreshFromTokenBalance,
+  });
+  // A stock buy short of its pay token is topped up from the account's stable
+  // coins on other chains when it has any; otherwise this is the deposit entry.
+  const onDepositToTrade = useSwapStockFundingEntryPress({
+    enabled:
+      swapTypeSwitch === ESwapTabSwitchType.STOCK &&
+      toToken?.isStock === true &&
+      fromToken?.isStock !== true,
+    active: Boolean(swapActionState.shouldDepositToTrade),
+    payToken: fromToken,
+    amount: fromTokenAmount.value,
+    balance: selectedFromTokenBalance,
+    onDeposit: onOpenDepositEntry,
   });
 
   const shouldRetryTokenDetails = multiplierStatus === 'failed';

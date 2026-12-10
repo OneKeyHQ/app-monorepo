@@ -5,6 +5,7 @@ import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/compo
 import { isMarketTokenDecimalsReady } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketTokenIdentity';
 import type { IMarketToken } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/MarketTokenData';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
+import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -148,8 +149,6 @@ export function isStockTradeReadyForQuote({
     payTokenStatus === ESwapStockChannelAsyncStatus.Ready,
   );
 }
-
-const STOCK_DEFAULT_PAY_SYMBOLS = new Set(['USDC', 'USDT']);
 
 function buildUsdPriceFields(price?: number | string) {
   if (price === undefined || price === null || price === '') {
@@ -570,7 +569,7 @@ export function filterStockPayTokenCandidates<
   T extends Partial<ISwapTokenBase>,
 >(candidates: T[]) {
   return candidates.filter((candidate) =>
-    STOCK_DEFAULT_PAY_SYMBOLS.has(candidate.symbol?.toUpperCase() ?? ''),
+    isStockPayTokenSymbol(candidate.symbol),
   );
 }
 

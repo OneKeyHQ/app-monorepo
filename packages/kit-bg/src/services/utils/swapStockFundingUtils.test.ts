@@ -2,6 +2,7 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
   getStockFundingTokenKey,
+  isStockPayNetworkFunded,
   selectStockFundingToken,
 } from './swapStockFundingUtils';
 
@@ -81,5 +82,43 @@ describe('stock funding source selection', () => {
 
   it('never falls back to other symbols during an outage', () => {
     expect(select([dai, token('USDe', '100')])).toBeUndefined();
+  });
+});
+
+describe('funded stock pay network', () => {
+  it('needs 20 USD of a single pay token', () => {
+    expect(isStockPayNetworkFunded([token('USDC', '20')])).toBe(true);
+    expect(isStockPayNetworkFunded([token('USDT', '19.99')])).toBe(false);
+    // A buy spends one token, so two small balances do not add up.
+    expect(
+      isStockPayNetworkFunded([token('USDC', '12'), token('USDT', '12')]),
+    ).toBe(false);
+    expect(isStockPayNetworkFunded([])).toBe(false);
+  });
+
+  it('counts only USDT and USDC, never the native token', () => {
+    expect(isStockPayNetworkFunded([token('DAI', '500')])).toBe(false);
+    expect(isStockPayNetworkFunded([token('USDT0', '500')])).toBe(false);
+    expect(
+      isStockPayNetworkFunded([{ ...token('USDC', '500'), isNative: true }]),
+    ).toBe(false);
+  });
+
+  it('values a stable coin by its balance when the price is missing', () => {
+    expect(
+      isStockPayNetworkFunded([
+        { ...token('USDC', '25'), fiatValue: undefined, price: undefined },
+      ]),
+    ).toBe(true);
+    expect(
+      isStockPayNetworkFunded([
+        { ...token('USDC', '25'), fiatValue: '0', price: '0' },
+      ]),
+    ).toBe(true);
+    expect(
+      isStockPayNetworkFunded([
+        { ...token('USDC', '0'), fiatValue: undefined, price: undefined },
+      ]),
+    ).toBe(false);
   });
 });

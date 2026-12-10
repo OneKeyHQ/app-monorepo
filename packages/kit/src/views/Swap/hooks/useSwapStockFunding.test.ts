@@ -161,3 +161,53 @@ it('leaves other Swap entries untouched', () => {
   renderHook(() => useSwapStockFunding({ importToToken: toToken }));
   expect(mockFetch).not.toHaveBeenCalled();
 });
+
+describe('amount asked for by the entry', () => {
+  const funded = { ...fromToken, balanceParsed: '500' };
+
+  it('fills the requested amount once the source is selected', async () => {
+    renderHook(() => useSwapStockFunding({ ...params, fromAmount: '60.6' }));
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+    await act(async () => resolve(funded));
+    await waitFor(() =>
+      expect(mockStore.get(swapFromTokenAmountAtom())).toEqual({
+        value: '60.6',
+        isInput: true,
+      }),
+    );
+  });
+
+  it('holds the amount to what the source has', async () => {
+    renderHook(() => useSwapStockFunding({ ...params, fromAmount: '60.6' }));
+    await act(async () => resolve({ ...funded, balanceParsed: '25.5' }));
+    await waitFor(() =>
+      expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('25.5'),
+    );
+  });
+
+  it('keeps an amount typed while the source loaded', async () => {
+    renderHook(() => useSwapStockFunding({ ...params, fromAmount: '60.6' }));
+    mockStore.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+    await act(async () => resolve(funded));
+    await waitFor(() =>
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(funded),
+    );
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('10');
+  });
+
+  it('fills nothing when no source is found or none was asked for', async () => {
+    const first = renderHook(() =>
+      useSwapStockFunding({ ...params, fromAmount: '60.6' }),
+    );
+    await act(async () => resolve(undefined));
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+    first.unmount();
+
+    mockFetch.mockResolvedValue(funded);
+    renderHook(() => useSwapStockFunding(params));
+    await waitFor(() =>
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(funded),
+    );
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+  });
+});

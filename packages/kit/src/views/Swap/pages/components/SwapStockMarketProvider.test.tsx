@@ -84,6 +84,18 @@ jest.mock(
     }),
   }),
 );
+let mockTradeSide = 'buy';
+let mockFundedNetworks: {
+  fundedNetworkIds?: ReadonlySet<string>;
+  isSettled: boolean;
+} = { fundedNetworkIds: new Set(), isSettled: true };
+const mockFundedNetworksArgs = jest.fn();
+jest.mock('../../hooks/useSwapStockFundedNetworks', () => ({
+  useSwapStockFundedNetworks: (args: unknown) => {
+    mockFundedNetworksArgs(args);
+    return { account: { accountKey: '' }, lookup: {}, ...mockFundedNetworks };
+  },
+}));
 jest.mock('../../hooks/useSwapTokenRiskCheck', () => ({
   useSwapTokenRiskCheck: () => mockRiskCheck,
 }));
@@ -95,6 +107,7 @@ jest.mock('./SwapStockTradeProvider', () => ({
     currentStockToken: mockCurrentToken,
     selectStockSwapToken: mockCommitToken,
     stockTokenStatus: 'ready',
+    tradeSide: mockTradeSide,
   }),
 }));
 jest.mock('../../utils/swapStockMarketData', () => {
@@ -174,6 +187,8 @@ beforeEach(() => {
   mockRiskCheck.mockReset().mockResolvedValue(false);
   mockTokenVariants = [];
   mockVariantsFresh = false;
+  mockTradeSide = 'buy';
+  mockFundedNetworks = { fundedNetworkIds: new Set(), isSettled: true };
 });
 
 it.each([false, true])(
@@ -434,10 +449,14 @@ it('mounts the cached parent even when the selected child has no own metadata ca
   expect(mockFetchIdentity).not.toHaveBeenCalled();
 });
 
-const variant = (issuer: string, contractAddress: string) =>
+const variant = (
+  issuer: string,
+  contractAddress: string,
+  networkId = 'evm--1',
+) =>
   ({
     tokenId: `${issuer}-${contractAddress}`,
-    networkId: 'evm--1',
+    networkId,
     contractAddress,
     issuer,
     status: 'active',
@@ -567,4 +586,94 @@ it('keeps a manual pick confirmed in the risk prompt when the variant list lands
     expect.objectContaining({ contractAddress: '0xposition-b' }),
     { resetReceiveAmount: true, manual: true },
   );
+});
+
+describe('default variant and pay balances', () => {
+  const bStocks = variant('bstocks', '0xgoogb', 'evm--56');
+  const ondo = variant('ondo', '0xgoogon', 'evm--1');
+  const ondoToken: ISwapToken = {
+    ...targetToken,
+    networkId: ondo.networkId,
+    contractAddress: ondo.contractAddress,
+    stock: { stockId: 'GOOG', subtitle: '', sourceLogoUri: '' },
+  };
+  beforeEach(() => {
+    mockFetchVariantToken.mockResolvedValue(ondoToken);
+    // A restored bStocks token, which the issuer rule alone would keep.
+    mockCurrentToken = {
+      ...ondoToken,
+      networkId: bStocks.networkId,
+      contractAddress: bStocks.contractAddress,
+    };
+    mockStockId = 'GOOG';
+    mockTokenVariants = [bStocks, ondo];
+    mockVariantsFresh = true;
+  });
+
+  it('holds a restored token until the balances settle, then moves it to the funded network', async () => {
+    mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+    const { rerender } = render(<Subject />);
+    expect(mockFundedNetworksArgs).toHaveBeenLastCalledWith({
+      networkIds: ['evm--1', 'evm--56'],
+      enabled: true,
+    });
+    expect(mockFetchVariantToken).not.toHaveBeenCalled();
+    expect(mockSelection?.loadingScopes.tradeTarget).toBe(true);
+
+    mockFundedNetworks = {
+      fundedNetworkIds: new Set(['evm--1']),
+      isSettled: true,
+    };
+    await act(async () => {
+      rerender(<Subject />);
+    });
+    expect(mockFetchVariantToken).toHaveBeenCalledWith(ondo);
+    expect(mockCommitToken).toHaveBeenCalledWith(ondoToken, {
+      resetReceiveAmount: true,
+      manual: false,
+    });
+  });
+
+  it('keeps the restored token when the wait ends without balances', async () => {
+    mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: true };
+    await act(async () => {
+      render(<Subject />);
+    });
+    expect(mockFetchVariantToken).not.toHaveBeenCalled();
+    expect(mockSelection?.loadingScopes.tradeTarget).toBe(false);
+  });
+
+  it('does not move a settled token when balances change later', async () => {
+    const { rerender } = render(<Subject />);
+    await act(async () => {
+      rerender(<Subject />);
+    });
+    expect(mockSelection?.loadingScopes.tradeTarget).toBe(false);
+
+    mockFundedNetworks = {
+      fundedNetworkIds: new Set(['evm--1']),
+      isSettled: true,
+    };
+    await act(async () => {
+      rerender(<Subject />);
+    });
+    expect(mockFetchVariantToken).not.toHaveBeenCalled();
+    expect(mockCommitToken).not.toHaveBeenCalled();
+  });
+
+  it('leaves the Sell side to the issuer rule', async () => {
+    mockTradeSide = 'sell';
+    mockFundedNetworks = {
+      fundedNetworkIds: new Set(['evm--1']),
+      isSettled: true,
+    };
+    await act(async () => {
+      render(<Subject />);
+    });
+    expect(mockFundedNetworksArgs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+    expect(mockFetchVariantToken).not.toHaveBeenCalled();
+    expect(mockCommitToken).not.toHaveBeenCalled();
+  });
 });

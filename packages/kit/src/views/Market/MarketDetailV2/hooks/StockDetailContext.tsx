@@ -12,6 +12,14 @@ import type { PropsWithChildren } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import {
+  useSwapStockFundedNetworks,
+  useSwapStockFundingAccount,
+} from '@onekeyhq/kit/src/views/Swap/hooks/useSwapStockFundedNetworks';
+import {
+  getTradableStockVariantNetworkIds,
+  peekStockFundedNetworkIds,
+} from '@onekeyhq/kit/src/views/Swap/utils/swapStockFundedNetworks';
 import { useSwapStockIssuerPreferencePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
@@ -29,6 +37,7 @@ import type {
 } from '@onekeyhq/shared/types/marketV2';
 
 import {
+  findStockRouteTokenVariant,
   isStockTokenVariantTradable,
   resolveStockTokenVariantSelection,
 } from '../utils/stockTokenVariant';
@@ -167,6 +176,7 @@ export function StockDetailProvider({
   const locale = useLocaleVariant().toLowerCase();
   const [{ issuer: preferredIssuer }] =
     useSwapStockIssuerPreferencePersistAtom();
+  const fundingAccount = useSwapStockFundingAccount();
   const stockDetailSwrKey = normalizedStockId
     ? swrKeys.marketStockDetail({ stockId: normalizedStockId, locale })
     : undefined;
@@ -192,12 +202,33 @@ export function StockDetailProvider({
     if (!cached || cached.failed || cached.stockId !== normalizedStockId) {
       return undefined;
     }
+    // A trading page shows the token it was given, and a route's own token
+    // needs no balances. Any other first pick waits for them (the effect
+    // below) rather than render a variant the balance rule may replace.
+    const fundedNetworkIds = preserveInitialToken
+      ? undefined
+      : peekStockFundedNetworkIds({
+          account: fundingAccount,
+          networkIds: getTradableStockVariantNetworkIds(cached.items),
+        });
+    if (
+      !preserveInitialToken &&
+      !fundedNetworkIds &&
+      !findStockRouteTokenVariant({
+        variants: cached.items,
+        routeNetworkId: initialNetworkId,
+        routeTokenAddress: initialTokenAddress,
+      })
+    ) {
+      return undefined;
+    }
     return resolveStockTokenVariantSelection({
       variants: cached.items,
       defaultTokenId: cached.defaultTokenId,
       routeNetworkId: initialNetworkId,
       routeTokenAddress: initialTokenAddress,
       preferredIssuer,
+      fundedNetworkIds,
     })?.tokenId;
   });
   const [selectedTokenId, setSelectedTokenId] = useState<string | undefined>(
@@ -419,6 +450,19 @@ export function StockDetailProvider({
     () => (hasCurrentTokenVariants ? (tokenVariantResult?.items ?? []) : []),
     [hasCurrentTokenVariants, tokenVariantResult?.items],
   );
+  // Where the account can already pay shapes the default variant only. A
+  // trading page never picks a default here, so it does not ask.
+  const { fundedNetworkIds, isSettled: isFundedNetworksSettled } =
+    useSwapStockFundedNetworks({
+      networkIds: getTradableStockVariantNetworkIds(tokenVariants),
+      enabled: !preserveInitialToken && Boolean(normalizedStockId),
+    });
+  // The balances the default for a route was first decided with. Later
+  // re-resolutions against a fetched list reuse them, so balances that arrive
+  // late never move a variant the page already showed.
+  const fundedDecisionRef = useRef<
+    { routeKey: string; fundedNetworkIds?: ReadonlySet<string> } | undefined
+  >(undefined);
 
   useEffect(() => {
     if (preserveInitialToken) return;
@@ -436,6 +480,19 @@ export function StockDetailProvider({
     );
     if (!routeChanged && hasCurrentToken) return;
 
+    // A default needs to know where the account can pay. Until that answer or
+    // the end of its wait, keep what is shown (the pending state, when nothing
+    // is) instead of picking a variant that is about to change.
+    const routeToken = findStockRouteTokenVariant({
+      variants: tokenVariants,
+      routeNetworkId: initialNetworkId,
+      routeTokenAddress: initialTokenAddress,
+    });
+    if (!routeToken && !isFundedNetworksSettled) return;
+    if (fundedDecisionRef.current?.routeKey !== tokenRouteKey) {
+      fundedDecisionRef.current = { routeKey: tokenRouteKey, fundedNetworkIds };
+    }
+
     // Resolving against a cached list only picks something to render. Until a
     // fetched list has been resolved against, the route stays outstanding so a
     // later list carrying its variant is still applied.
@@ -449,12 +506,15 @@ export function StockDetailProvider({
         routeNetworkId: initialNetworkId,
         routeTokenAddress: initialTokenAddress,
         preferredIssuer,
+        fundedNetworkIds: fundedDecisionRef.current.fundedNetworkIds,
       })?.tokenId,
     );
   }, [
+    fundedNetworkIds,
     hasCurrentTokenVariants,
     initialNetworkId,
     initialTokenAddress,
+    isFundedNetworksSettled,
     preferredIssuer,
     preserveInitialToken,
     normalizedStockId,
@@ -499,10 +559,13 @@ export function StockDetailProvider({
     (tokenId: string) => {
       const token = tokenVariants.find((item) => item.tokenId === tokenId);
       if (token && isStockTokenVariantTradable(token)) {
+        // A hand pick is final for this route: neither a later variant list
+        // nor balances that arrive afterwards may replace it.
+        appliedTokenRouteRef.current = tokenRouteKey;
         setSelectedTokenId(tokenId);
       }
     },
-    [tokenVariants],
+    [tokenRouteKey, tokenVariants],
   );
 
   const isStockDetailError = Boolean(

@@ -228,4 +228,162 @@ describe('stock funding discovery', () => {
     await service.getStockFundingFromToken(params);
     expect(fetchTokens).toHaveBeenCalledTimes(2);
   });
+
+  describe('funded stock pay networks', () => {
+    const account = {
+      accountKey: 'wallet|account|default',
+      indexedAccountId: 'account',
+    };
+    const payToken = (networkId: string, symbol: string) => ({
+      networkId,
+      contractAddress: `0x${symbol.toLowerCase()}`,
+      symbol,
+      decimals: 6,
+    });
+    function createFundedService(balances: Record<string, string | undefined>) {
+      const getNetworkAccount = jest.fn(
+        async ({ networkId }: { networkId: string }) => {
+          if (networkId === 'sol--101')
+            throw new OneKeyLocalError('No account');
+          return { id: `${networkId}-account`, address: '0xaccount' };
+        },
+      );
+      const service = new ServiceSwap({
+        backgroundApi: {
+          serviceNetwork: {
+            getGlobalDeriveTypeOfNetwork: jest
+              .fn()
+              .mockResolvedValue('default'),
+          },
+          serviceAccount: { getNetworkAccount },
+        },
+      });
+      const fetchConfig = jest
+        .spyOn(service, 'fetchSpeedSwapConfig')
+        .mockImplementation(async ({ networkId }) => ({
+          provider: '',
+          speedConfig: {
+            slippage: 0.5,
+            spenderAddress: '',
+            defaultTokens: [
+              { ...payToken(networkId, 'ETH'), isNative: true },
+              payToken(networkId, 'USDC'),
+              payToken(networkId, 'USDT'),
+              payToken(networkId, 'DAI'),
+            ],
+            defaultLimitTokens: [],
+            swapMevNetConfig: [],
+          },
+          supportSpeedSwap: true,
+          onlySupportCrossChain: false,
+          onlySupportSingleChain: false,
+          unavailable: networkId === 'evm--8453',
+        }));
+      const fetchDetails = jest
+        .spyOn(service, 'fetchSwapTokenDetails')
+        .mockImplementation(async ({ networkId, contractAddress }) => {
+          const symbol = contractAddress === '0xusdc' ? 'USDC' : 'USDT';
+          const balance = balances[`${networkId}:${symbol}`];
+          if (balance === 'error') throw new OneKeyLocalError('offline');
+          return [
+            {
+              ...payToken(networkId, symbol),
+              balanceParsed: balance,
+              fiatValue: balance,
+              price: '1',
+            },
+          ];
+        });
+      return { service, fetchConfig, fetchDetails, getNetworkAccount };
+    }
+
+    it('lists the networks holding 20 USD of USDT or USDC and asks only about those tokens', async () => {
+      const { service, fetchDetails, getNetworkAccount } = createFundedService({
+        'evm--1:USDC': '5',
+        'evm--1:USDT': '19',
+        'evm--56:USDC': '0',
+        'evm--56:USDT': '20',
+      });
+      await expect(
+        service.getStockFundedPayNetworkIds({
+          stockFunding: account,
+          networkIds: ['evm--1', 'evm--56', 'evm--56', ''],
+        }),
+      ).resolves.toEqual(['evm--56']);
+      expect(getNetworkAccount).toHaveBeenCalledWith({
+        deriveType: 'default',
+        indexedAccountId: 'account',
+        accountId: undefined,
+        networkId: 'evm--56',
+      });
+      expect(fetchDetails).toHaveBeenCalledTimes(4);
+      expect(fetchDetails).toHaveBeenCalledWith({
+        protocol: 'Stock',
+        networkId: 'evm--56',
+        contractAddress: '0xusdt',
+        accountId: 'evm--56-account',
+        accountAddress: '0xaccount',
+        currency: 'usd',
+        throwOnError: true,
+      });
+    });
+
+    it('reads an unknown network as not funded and asks again next time', async () => {
+      const { service, fetchDetails } = createFundedService({
+        'evm--1:USDC': 'error',
+        'evm--1:USDT': '100',
+        'evm--56:USDC': '50',
+        'evm--56:USDT': undefined,
+        'evm--8453:USDC': '100',
+        'evm--8453:USDT': '100',
+        'sol--101:USDC': '100',
+        'sol--101:USDT': '100',
+      });
+      const ask = () =>
+        service.getStockFundedPayNetworkIds({
+          stockFunding: account,
+          networkIds: ['evm--1', 'evm--56', 'evm--8453', 'sol--101'],
+        });
+      await expect(ask()).resolves.toEqual([]);
+      const calls = fetchDetails.mock.calls.length;
+      jest.runAllTicks();
+      await expect(ask()).resolves.toEqual([]);
+      expect(fetchDetails.mock.calls.length).toBe(calls * 2);
+    });
+
+    it('keeps an answer for 60 seconds per account and network', async () => {
+      const { service, fetchDetails } = createFundedService({
+        'evm--1:USDC': '30',
+        'evm--1:USDT': '0',
+      });
+      const ask = (stockFunding = account) =>
+        service.getStockFundedPayNetworkIds({
+          stockFunding,
+          networkIds: ['evm--1'],
+        });
+      await expect(ask()).resolves.toEqual(['evm--1']);
+      await expect(ask()).resolves.toEqual(['evm--1']);
+      expect(fetchDetails).toHaveBeenCalledTimes(2);
+      await ask({ accountKey: 'other', indexedAccountId: 'other' });
+      expect(fetchDetails).toHaveBeenCalledTimes(4);
+      jest.runAllTicks();
+      jest.advanceTimersByTime(59_000);
+      await ask();
+      expect(fetchDetails).toHaveBeenCalledTimes(4);
+      jest.advanceTimersByTime(1001);
+      await ask();
+      expect(fetchDetails).toHaveBeenCalledTimes(6);
+    });
+
+    it('has nothing to report without an account', async () => {
+      const { service, fetchConfig } = createFundedService({});
+      await expect(
+        service.getStockFundedPayNetworkIds({
+          stockFunding: { accountKey: '' },
+          networkIds: ['evm--1'],
+        }),
+      ).resolves.toEqual([]);
+      expect(fetchConfig).not.toHaveBeenCalled();
+    });
+  });
 });

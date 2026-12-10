@@ -39,12 +39,15 @@ import type {
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  ESwapStockTradeSide,
   getTokenIdentityKey,
   isSwapStockTokenKeySettled,
   settleSwapStockTokenKey,
 } from '../../hooks/swapStockChannelUtils';
 import { ESwapStockChannelAsyncStatus } from '../../hooks/useSwapStockChannel';
+import { useSwapStockFundedNetworks } from '../../hooks/useSwapStockFundedNetworks';
 import { useSwapTokenRiskCheck } from '../../hooks/useSwapTokenRiskCheck';
+import { getTradableStockVariantNetworkIds } from '../../utils/swapStockFundedNetworks';
 import {
   type ISwapStockAvailability,
   type ISwapStockDisplayScope,
@@ -136,8 +139,15 @@ function SwapStockSelectionProvider({
     isTokenVariantsFresh,
     defaultTokenId,
   } = useStockDetail();
-  const { currentStockToken, selectStockSwapToken, stockTokenStatus } =
-    useSwapStockTradeContext();
+  const {
+    currentStockToken,
+    selectStockSwapToken,
+    stockTokenStatus,
+    tradeSide,
+  } = useSwapStockTradeContext();
+  // Balances steer only what a buy defaults to. On the Sell side the stock
+  // token is what gets spent, so the pay network says nothing about it.
+  const isBuySide = tradeSide === ESwapStockTradeSide.Buy;
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalSwapParamList>>();
   const checkRiskToken = useSwapTokenRiskCheck();
@@ -249,6 +259,16 @@ function SwapStockSelectionProvider({
   );
   const isAutoVariantListReady =
     isTokenVariantsFresh && !isTokenVariantPending && !!selectedVariant;
+  const fundedNetworks = useSwapStockFundedNetworks({
+    networkIds: getTradableStockVariantNetworkIds(tokenVariants),
+    enabled: isBuySide && isAutoVariantCandidate,
+  });
+  const fundedLookup = isBuySide ? fundedNetworks.lookup : undefined;
+  const autoVariantFundedNetworkIds = isBuySide
+    ? fundedNetworks.fundedNetworkIds
+    : undefined;
+  // The balance answer, or the end of its wait: decide once, with whichever.
+  const isAutoVariantFundingReady = fundedNetworks.isSettled;
   // Nothing more will arrive to decide with: keep the token as it is.
   const isAutoVariantListBlocked =
     isTokenVariantsError ||
@@ -256,17 +276,23 @@ function SwapStockSelectionProvider({
     (isTokenVariantsFresh && !selectedVariant);
   const autoVariantTarget = useMemo(
     () =>
-      isAutoVariantCandidate && isAutoVariantListReady && selectedVariant
+      isAutoVariantCandidate &&
+      isAutoVariantListReady &&
+      isAutoVariantFundingReady &&
+      selectedVariant
         ? resolveSwapStockAutoVariant({
             variants: tokenVariants,
             current: selectedVariant,
             defaultTokenId,
             preferredIssuer,
+            fundedNetworkIds: autoVariantFundedNetworkIds,
           })
         : undefined,
     [
+      autoVariantFundedNetworkIds,
       defaultTokenId,
       isAutoVariantCandidate,
+      isAutoVariantFundingReady,
       isAutoVariantListReady,
       preferredIssuer,
       selectedVariant,
@@ -277,7 +303,8 @@ function SwapStockSelectionProvider({
     isAutoVariantCandidate &&
     operation.phase === 'idle' &&
     (!!autoVariantTarget ||
-      (!isAutoVariantListReady && !isAutoVariantListBlocked));
+      (!isAutoVariantListBlocked &&
+        (!isAutoVariantListReady || !isAutoVariantFundingReady)));
   const loadingScopes = useMemo(() => {
     const scopes = resolveSwapStockLoadingScopes({
       operation,
@@ -520,6 +547,7 @@ function SwapStockSelectionProvider({
           query,
           locale,
           preferredIssuer,
+          fundedLookup,
         );
         return select({
           kind: 'ticker',
@@ -531,6 +559,7 @@ function SwapStockSelectionProvider({
               locale,
               preferredIssuer,
               onVariantsResolved,
+              fundedLookup,
             ),
           stockPreview: stock,
           tokenVariants: getCachedSwapStockDisplayVariants(
@@ -544,7 +573,7 @@ function SwapStockSelectionProvider({
       retrySelectionRef.current = retry;
       return retry();
     },
-    [locale, preferredIssuer, select, currentDisplay],
+    [locale, preferredIssuer, select, currentDisplay, fundedLookup],
   );
   const requestVariant = useCallback(
     (variant: IMarketStockTokenVariant, onCommitted?: () => void) => {
@@ -644,12 +673,16 @@ function SwapStockSelectionProvider({
         hasCachedToken: Boolean(cached),
         silent: true,
       });
-    } else if (isAutoVariantListReady || isAutoVariantListBlocked) {
+    } else if (
+      (isAutoVariantListReady && isAutoVariantFundingReady) ||
+      isAutoVariantListBlocked
+    ) {
       markSettled(identity);
     }
   }, [
     autoVariantTarget,
     identity,
+    isAutoVariantFundingReady,
     isAutoVariantListBlocked,
     isAutoVariantListReady,
     locale,

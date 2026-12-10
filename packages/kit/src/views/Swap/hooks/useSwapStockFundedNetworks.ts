@@ -1,0 +1,94 @@
+import { useEffect, useMemo, useState } from 'react';
+
+import { useSelectedAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+
+import { buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount } from '../utils/swapColdStartTokenCacheUtils';
+import {
+  STOCK_FUNDED_NETWORKS_WAIT_MS,
+  buildSwapStockFundedNetworkLookup,
+  peekStockFundedNetworkIds,
+  refreshStockFundedNetworkIds,
+} from '../utils/swapStockFundedNetworks';
+
+import type { ISwapStockFundingAccount } from '../utils/swapStockFundedNetworks';
+
+// The account stock funding and funded-network lookups are keyed on: the
+// selected account of the surrounding account selector.
+export function useSwapStockFundingAccount(): ISwapStockFundingAccount {
+  const { selectedAccount } = useSelectedAccount({ num: 0 });
+  const accountKey =
+    buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
+      selectedAccount,
+    );
+  const indexedAccountId = selectedAccount?.indexedAccountId;
+  const otherWalletTypeAccountId = selectedAccount?.othersWalletAccountId;
+  return useMemo(
+    () => ({
+      accountKey: accountKey ?? '',
+      indexedAccountId,
+      otherWalletTypeAccountId,
+    }),
+    [accountKey, indexedAccountId, otherWalletTypeAccountId],
+  );
+}
+
+/**
+ * Where the selected account can already pay for a stock, for the default
+ * variant choice. `fundedNetworkIds` is undefined until an answer exists;
+ * `isSettled` turns true once it does or once the wait is over, which is the
+ * moment a default may be decided for good.
+ */
+export function useSwapStockFundedNetworks({
+  networkIds,
+  enabled = true,
+}: {
+  networkIds: string[];
+  enabled?: boolean;
+}) {
+  const account = useSwapStockFundingAccount();
+  const networkIdsKey = networkIds.join(',');
+  const scope = `${account.accountKey}|${networkIdsKey}`;
+  const lookup = useMemo(
+    () => buildSwapStockFundedNetworkLookup(account),
+    [account],
+  );
+  // Bumped when the answer for `scope` lands or its wait runs out.
+  const [settled, setSettled] = useState<{ scope: string; waited: boolean }>({
+    scope: '',
+    waited: false,
+  });
+  const active = enabled && networkIds.length > 0;
+
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    const settle = (waited: boolean) => {
+      if (!cancelled) setSettled({ scope, waited });
+    };
+    void refreshStockFundedNetworkIds({ account, networkIds }).then(() =>
+      settle(false),
+    );
+    const timer = setTimeout(() => settle(true), STOCK_FUNDED_NETWORKS_WAIT_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // networkIds is tracked through its joined key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account, active, scope]);
+
+  const fundedNetworkIds = useMemo(
+    () =>
+      active ? peekStockFundedNetworkIds({ account, networkIds }) : undefined,
+    // `settled` re-reads the cache once a request has stored its answer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [account, active, scope, settled],
+  );
+
+  return {
+    account,
+    lookup,
+    fundedNetworkIds,
+    isSettled: !active || Boolean(fundedNetworkIds) || settled.scope === scope,
+  };
+}

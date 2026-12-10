@@ -124,6 +124,22 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useLocaleVariant', () => ({
   useLocaleVariant: () => 'en-US',
 }));
+// The real provider below asks where the account can pay; these cases have
+// no account, so nothing is funded and no default waits.
+jest.mock(
+  '@onekeyhq/kit/src/views/Swap/hooks/useSwapStockFundedNetworks',
+  () => {
+    const account = { accountKey: '' };
+    return {
+      useSwapStockFundingAccount: () => account,
+      useSwapStockFundedNetworks: () => ({
+        account,
+        fundedNetworkIds: new Set<string>(),
+        isSettled: true,
+      }),
+    };
+  },
+);
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocusedWhenEnabled: () => true,
 }));

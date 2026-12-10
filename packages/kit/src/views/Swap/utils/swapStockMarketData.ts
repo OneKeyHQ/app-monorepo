@@ -33,7 +33,10 @@ import {
   getTokenIdentityKey,
 } from '../hooks/swapStockChannelUtils';
 
+import { getTradableStockVariantNetworkIds } from './swapStockFundedNetworks';
+
 import type { IStockTokenDetailFetchState } from './stockTokenDetailFreshness';
+import type { ISwapStockFundedNetworkLookup } from './swapStockFundedNetworks';
 
 const STOCK_SELECTION_CACHE_TTL_MS = 60 * 1000;
 const STOCK_VARIANTS_CACHE_TTL_MS = 6000;
@@ -289,11 +292,14 @@ export function selectSwapStockVariant({
   defaultTokenId,
   query,
   preferredIssuer,
+  fundedNetworkIds,
 }: {
   items: IMarketStockTokenVariant[];
   defaultTokenId?: string;
   query?: string;
   preferredIssuer?: string;
+  // Networks where the account can already pay; see getDefaultStockTokenVariant.
+  fundedNetworkIds?: ReadonlySet<string>;
 }) {
   const search = query?.trim();
   const explicitMatches = search
@@ -310,6 +316,7 @@ export function selectSwapStockVariant({
       explicitMatches,
       defaultTokenId,
       preferredIssuer,
+      fundedNetworkIds,
     );
   if (
     search &&
@@ -317,12 +324,17 @@ export function selectSwapStockVariant({
       /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(search))
   )
     return undefined;
-  return getDefaultStockTokenVariant(items, defaultTokenId, preferredIssuer);
+  return getDefaultStockTokenVariant(
+    items,
+    defaultTokenId,
+    preferredIssuer,
+    fundedNetworkIds,
+  );
 }
 
 /**
  * The variant a restored or default-loaded stock token should move to under
- * the issuer rule, or undefined to keep it. A token already from the chosen
+ * the default rule, or undefined to keep it. A token already from the chosen
  * issuer stays put, so its network is not second-guessed.
  */
 export function resolveSwapStockAutoVariant({
@@ -330,25 +342,35 @@ export function resolveSwapStockAutoVariant({
   current,
   defaultTokenId,
   preferredIssuer,
+  fundedNetworkIds,
 }: {
   variants: IMarketStockTokenVariant[];
   // The variant the page currently trades, from the same list.
   current: IMarketStockTokenVariant;
   defaultTokenId?: string;
   preferredIssuer?: string;
+  fundedNetworkIds?: ReadonlySet<string>;
 }) {
   const target = getDefaultStockTokenVariant(
     variants,
     defaultTokenId,
     preferredIssuer,
+    fundedNetworkIds,
   );
   if (!target || target.tokenId === current.tokenId) return undefined;
+  // Staying on the issuer's other network would leave the account unable to
+  // pay there while it can on the target's.
+  const movesToFundedNetwork = Boolean(
+    fundedNetworkIds?.has(target.networkId) &&
+    !fundedNetworkIds.has(current.networkId),
+  );
   // A token from the rule's issuer stays on its own network, unless it can no
   // longer trade and the same issuer has a tradable token elsewhere.
   if (
     normalizeStockIssuer(target.issuer) ===
       normalizeStockIssuer(current.issuer) &&
-    isStockTokenVariantTradable(current)
+    isStockTokenVariantTradable(current) &&
+    !movesToFundedNetwork
   ) {
     return undefined;
   }
@@ -488,12 +510,18 @@ function getCachedSwapStockVariant(
   query?: string,
   locale?: string,
   preferredIssuer?: string,
+  fundedNetworkIds?: ReadonlySet<string>,
 ) {
   const variants = locale
     ? getFreshSwapStockVariants(stock.stockId, locale)
     : undefined;
   const cachedVariant = variants
-    ? selectSwapStockVariant({ ...variants.data, query, preferredIssuer })
+    ? selectSwapStockVariant({
+        ...variants.data,
+        query,
+        preferredIssuer,
+        fundedNetworkIds,
+      })
     : undefined;
   if (cachedVariant && isStockTokenVariantTradable(cachedVariant)) {
     return cachedVariant;
@@ -501,17 +529,33 @@ function getCachedSwapStockVariant(
   return undefined;
 }
 
+// `fundedLookup` makes the pick balance-aware. A cached pick is only offered
+// when the balances for the cached list are already known; otherwise the
+// caller goes through fetchSwapStockSelection, which waits for them.
 export function getCachedSwapStockSelection(
   stock: IMarketStockPublicItem,
   query?: string,
   locale?: string,
   preferredIssuer?: string,
+  fundedLookup?: ISwapStockFundedNetworkLookup,
 ) {
+  let fundedNetworkIds: ReadonlySet<string> | undefined;
+  if (fundedLookup) {
+    const variants = locale
+      ? getFreshSwapStockVariants(stock.stockId, locale)
+      : undefined;
+    if (!variants) return undefined;
+    fundedNetworkIds = fundedLookup.peek(
+      getTradableStockVariantNetworkIds(variants.data.items),
+    );
+    if (!fundedNetworkIds) return undefined;
+  }
   const variant = getCachedSwapStockVariant(
     stock,
     query,
     locale,
     preferredIssuer,
+    fundedNetworkIds,
   );
   return variant
     ? getCachedSwapStockVariantToken(variant, stock.stockId, locale)
@@ -524,13 +568,22 @@ export async function fetchSwapStockSelection(
   locale?: string,
   preferredIssuer?: string,
   onVariantsResolved?: (variants: IMarketStockTokenVariant[]) => void,
+  fundedLookup?: ISwapStockFundedNetworkLookup,
 ) {
-  const cached = getCachedSwapStockVariant(
-    stock,
-    query,
-    locale,
-    preferredIssuer,
-  );
+  const freshVariants = locale
+    ? getFreshSwapStockVariants(stock.stockId, locale)
+    : undefined;
+  const cached = freshVariants
+    ? getCachedSwapStockVariant(
+        stock,
+        query,
+        locale,
+        preferredIssuer,
+        await fundedLookup?.resolve(
+          getTradableStockVariantNetworkIds(freshVariants.data.items),
+        ),
+      )
+    : undefined;
   if (cached) {
     const variants = locale
       ? getCachedSwapStockDisplayVariants(stock.stockId, locale)
@@ -547,6 +600,9 @@ export async function fetchSwapStockSelection(
     ...response,
     query,
     preferredIssuer,
+    fundedNetworkIds: await fundedLookup?.resolve(
+      getTradableStockVariantNetworkIds(response.items),
+    ),
   });
   if (!variant) throw new OneKeyLocalError('No tradable stock token');
   return fetchSwapStockVariantToken(variant, stock.stockId, locale);

@@ -76,6 +76,7 @@ import {
   formatBalance,
   numberFormat,
 } from '@onekeyhq/shared/src/utils/numberUtils';
+import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   getSwapHistoryNetworkIdsToEnrich,
@@ -219,6 +220,7 @@ import {
 import {
   getStockFundingTokenKey,
   getStockFundingTokenValue,
+  isStockPayNetworkFunded,
   selectStockFundingToken,
 } from './utils/swapStockFundingUtils';
 
@@ -2589,6 +2591,102 @@ export default class ServiceSwap extends ServiceBase {
       }
     },
     { max: 20, maxAge: 60_000, promise: true },
+  );
+
+  // The networks, among those given, where the account already holds enough
+  // of a stock pay token to buy with. A network whose lookup fails is left
+  // out: unknown reads as not funded, which keeps the plain issuer order.
+  @backgroundMethod()
+  async getStockFundedPayNetworkIds({
+    stockFunding,
+    networkIds,
+  }: {
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
+    networkIds: string[];
+  }): Promise<string[]> {
+    if (
+      !stockFunding.indexedAccountId &&
+      !stockFunding.otherWalletTypeAccountId
+    ) {
+      return [];
+    }
+    const results = await Promise.all(
+      Array.from(new Set(networkIds.filter(Boolean))).map(async (networkId) => {
+        try {
+          const funded = await this.getStockPayNetworkFundedMemo(
+            stockFunding.accountKey,
+            stockFunding.indexedAccountId,
+            stockFunding.otherWalletTypeAccountId,
+            networkId,
+          );
+          return funded ? networkId : undefined;
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    return results.filter((networkId) => networkId !== undefined);
+  }
+
+  // Per network, so every stock that trades on it shares one answer. Failures
+  // throw and are not cached; a settled answer is kept as long as the funding
+  // source list above.
+  private getStockPayNetworkFundedMemo = memoizee(
+    async (
+      _accountKey: string,
+      indexedAccountId: string | undefined,
+      otherWalletTypeAccountId: string | undefined,
+      networkId: string,
+    ): Promise<boolean> => {
+      const [config, account] = await Promise.all([
+        this.fetchSpeedSwapConfig({ networkId }),
+        // The account the Pay row itself resolves for this network.
+        this.backgroundApi.serviceNetwork
+          .getGlobalDeriveTypeOfNetwork({ networkId })
+          .then((deriveType) =>
+            this.backgroundApi.serviceAccount.getNetworkAccount({
+              deriveType,
+              indexedAccountId,
+              accountId: indexedAccountId
+                ? undefined
+                : otherWalletTypeAccountId,
+              networkId,
+            }),
+          ),
+      ]);
+      if (config.unavailable) {
+        throw new OneKeyLocalError('Stock pay tokens are unavailable');
+      }
+      const accountAddress = account.addressDetail?.address ?? account.address;
+      if (!account.id || !accountAddress) {
+        throw new OneKeyLocalError('Stock pay account is unavailable');
+      }
+      const payTokens = (config.speedConfig?.defaultTokens ?? []).filter(
+        (token) => !token.isNative && isStockPayTokenSymbol(token.symbol),
+      );
+      const balances = await Promise.all(
+        payTokens.map(async (payToken) => {
+          const details = await this.fetchSwapTokenDetails({
+            protocol: EProtocolOfExchange.STOCK,
+            networkId: payToken.networkId,
+            contractAddress: payToken.contractAddress,
+            accountId: account.id,
+            accountAddress,
+            currency: USD_CURRENCY_ID,
+            throwOnError: true,
+          });
+          const detail = details?.find((item) =>
+            equalTokenNoCaseSensitive({ token1: item, token2: payToken }),
+          );
+          if (detail?.balanceParsed === undefined) {
+            throw new OneKeyLocalError('Stock pay balance is unavailable');
+          }
+          return detail;
+        }),
+      );
+      return isStockPayNetworkFunded(balances);
+    },
+    { max: 60, maxAge: 60_000, promise: true },
   );
 
   @backgroundMethod()

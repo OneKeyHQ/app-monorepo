@@ -1,43 +1,24 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack, usePopoverContext } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useSelectedAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
-import {
-  ESwapSource,
-  ESwapTabSwitchType,
-} from '@onekeyhq/shared/types/swap/types';
 
-import { buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount } from '../utils/swapColdStartTokenCacheUtils';
+import { useSwapStockFundingAccount } from '../hooks/useSwapStockFundedNetworks';
+import { buildSwapStockFundingRoute } from '../utils/swapStockFundingEntryUtils';
 
 export function SwapStockGetMore({ token }: { token: ISwapToken }) {
   const intl = useIntl();
   const networkName = networkUtils.getLocalNetworkInfo(token.networkId)?.name;
   const navigation = useAppNavigation();
   const { closePopover } = usePopoverContext();
-  const { selectedAccount } = useSelectedAccount({ num: 0 });
-  const accountKey =
-    buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
-      selectedAccount,
-    );
-  const indexedAccountId = selectedAccount?.indexedAccountId;
-  const otherWalletTypeAccountId = selectedAccount?.othersWalletAccountId;
-  const stockFunding = useMemo(
-    () => ({
-      accountKey: accountKey ?? '',
-      indexedAccountId,
-      otherWalletTypeAccountId,
-    }),
-    [accountKey, indexedAccountId, otherWalletTypeAccountId],
-  );
+  const stockFunding = useSwapStockFundingAccount();
 
   useEffect(() => {
     void backgroundApiProxy.serviceSwap
@@ -62,17 +43,9 @@ export function SwapStockGetMore({ token }: { token: ISwapToken }) {
         } else {
           void closePopover?.();
         }
-        navigation.pushModal(EModalRoutes.SwapModal, {
-          screen: EModalSwapRoutes.SwapStockFunding,
-          params: {
-            stockFunding,
-            importAccountKey: accountKey,
-            importToToken: token,
-            swapTabSwitchType: ESwapTabSwitchType.SWAP,
-            swapSource: ESwapSource.MARKET,
-            clearInputAmounts: true,
-          },
-        });
+        navigation.pushModal(
+          ...buildSwapStockFundingRoute({ account: stockFunding, token }),
+        );
       }}
     >
       {networkName ? (
