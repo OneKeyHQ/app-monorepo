@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -59,7 +59,13 @@ jest.mock('@onekeyhq/components', () => {
       );
       return <div data-testid={props.testID}>{props.children}</div>;
     }),
-    Stack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+    Stack: ({
+      children,
+      ref,
+    }: {
+      children?: ReactNode;
+      ref?: Ref<HTMLDivElement>;
+    }) => <div ref={ref}>{children}</div>,
   };
 });
 
@@ -165,6 +171,42 @@ describe('EdgeArrowScrollView on web', () => {
 
     measure({ contentWidth: 380 });
     expect(getArrows()).toEqual({ left: null, right: null });
+  });
+
+  it('hands keyboard focus to the other arrow when the focused one hides', () => {
+    render(<EdgeArrowScrollView testID="bar" horizontal />);
+    measure({ viewportWidth: 300, contentWidth: 500 });
+    scrollTo(100);
+
+    act(() => {
+      screen.getByTestId('bar-right').focus();
+    });
+    scrollTo(200);
+    expect(getArrows().right).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('bar-left'));
+
+    scrollTo(0);
+    expect(getArrows().left).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('bar-right'));
+  });
+
+  it('leaves focus that is not on a hiding arrow where it is', () => {
+    render(
+      <>
+        <button data-testid="outside" type="button">
+          Outside
+        </button>
+        <EdgeArrowScrollView testID="bar" horizontal />
+      </>,
+    );
+    measure({ viewportWidth: 300, contentWidth: 500 });
+    scrollTo(100);
+
+    act(() => {
+      screen.getByTestId('outside').focus();
+    });
+    scrollTo(200);
+    expect(document.activeElement).toBe(screen.getByTestId('outside'));
   });
 
   it('scrolls one step towards the pressed arrow without passing an end', () => {

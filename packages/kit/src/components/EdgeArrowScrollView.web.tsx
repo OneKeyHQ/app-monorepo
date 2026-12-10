@@ -9,6 +9,8 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 const SCROLL_EDGE_TOLERANCE = 1;
 const SCROLL_STEP = 220;
 
+type IArrowDirection = 'left' | 'right';
+
 // A horizontal ScrollView with a fading chevron at each edge that has more
 // content; pressing one scrolls that way. Its wrapper fills the parent's
 // remaining width, and every prop but `mr` goes to the ScrollView.
@@ -22,6 +24,11 @@ export function EdgeArrowScrollView({
   const metrics = useRef({ offset: 0, viewportWidth: 0, contentWidth: 0 });
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
+  const arrowWrappers = useRef<Record<IArrowDirection, HTMLElement | null>>({
+    left: null,
+    right: null,
+  });
+  const pendingFocus = useRef<IArrowDirection | null>(null);
 
   const updateScrollState = useCallback(() => {
     const { offset, viewportWidth, contentWidth } = metrics.current;
@@ -29,11 +36,39 @@ export function EdgeArrowScrollView({
     // The browser clamps the offset when the viewport grows or content shrinks.
     const clampedOffset = Math.min(offset, maxOffset);
     metrics.current.offset = clampedOffset;
-    setCanScrollLeft(clampedOffset > SCROLL_EDGE_TOLERANCE);
-    setCanScrollRight(
-      viewportWidth > 0 && clampedOffset < maxOffset - SCROLL_EDGE_TOLERANCE,
-    );
+    const showLeft = clampedOffset > SCROLL_EDGE_TOLERANCE;
+    const showRight =
+      viewportWidth > 0 && clampedOffset < maxOffset - SCROLL_EDGE_TOLERANCE;
+    // A focused arrow that hides at its edge would drop keyboard focus to the
+    // page, so the other arrow takes it.
+    const focused = document.activeElement;
+    if (focused) {
+      if (
+        !showRight &&
+        showLeft &&
+        arrowWrappers.current.right?.contains(focused)
+      ) {
+        pendingFocus.current = 'left';
+      } else if (
+        !showLeft &&
+        showRight &&
+        arrowWrappers.current.left?.contains(focused)
+      ) {
+        pendingFocus.current = 'right';
+      }
+    }
+    setCanScrollLeft(showLeft);
+    setCanScrollRight(showRight);
   }, []);
+
+  useLayoutEffect(() => {
+    const direction = pendingFocus.current;
+    if (!direction) return;
+    pendingFocus.current = null;
+    arrowWrappers.current[direction]
+      ?.querySelector<HTMLElement>('button, [role="button"]')
+      ?.focus({ preventScroll: true });
+  }, [canScrollLeft, canScrollRight]);
 
   // Measure before the first paint: the layout events only arrive after it,
   // so a remounted bar would drop its arrows for a few frames.
@@ -92,6 +127,10 @@ export function EdgeArrowScrollView({
         return (
           <Stack
             key={direction}
+            ref={(node: unknown) => {
+              arrowWrappers.current[direction] =
+                node instanceof HTMLElement ? node : null;
+            }}
             position="absolute"
             top={0}
             bottom={0}
