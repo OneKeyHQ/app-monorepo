@@ -28,15 +28,56 @@ jobs:
       pull-requests: read
     outputs:
       bypassed: ${{ steps.label_check.outputs.bypassed }}
+      self_bypass_rejected: ${{ steps.label_check.outputs.self_bypass_rejected }}
     steps:
       - name: Check bloat-reviewed label bypass
         id: label_check
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
-            const labels = context.payload.pull_request?.labels ?? [];
-            const bypassed = labels.some((l) => l?.name === 'bloat-reviewed');
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            const { data: livePr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: pr.number,
+            });
+            const labels = livePr?.labels ?? [];
+            const hasLabel = labels.some((l) => l?.name === 'bloat-reviewed');
+            let bypassed = false;
+            let selfBypassRejected = false;
+            if (hasLabel) {
+              const prAuthor = livePr?.user?.login || pr?.user?.login || '';
+              const events = await github.paginate(github.rest.issues.listEvents, {
+                owner,
+                repo,
+                issue_number: pr.number,
+                per_page: 100,
+              });
+              const latestTransition = [...events]
+                .reverse()
+                .find(
+                  (event) =>
+                    (event.event === 'labeled' || event.event === 'unlabeled') &&
+                    event.label?.name === 'bloat-reviewed',
+                );
+              if (latestTransition?.event === 'labeled') {
+                const labelActor = latestTransition.actor?.login || '';
+                if (labelActor && labelActor !== prAuthor) {
+                  bypassed = true;
+                } else {
+                  selfBypassRejected = true;
+                  core.warning(
+                    `Ignoring bloat-reviewed label applied by PR author or unknown actor (${labelActor || 'unknown'}). A non-author reviewer must apply the label.`,
+                  );
+                }
+              }
+            }
             core.setOutput('bypassed', bypassed ? 'true' : 'false');
+            core.setOutput(
+              'self_bypass_rejected',
+              selfBypassRejected ? 'true' : 'false',
+            );
 
       - name: Checkout PR head commit
         if: steps.label_check.outputs.bypassed != 'true'
@@ -96,6 +137,7 @@ jobs:
     needs: analyze
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       pull-requests: write
     steps:
       - name: Download bloat report artifact
@@ -106,18 +148,22 @@ jobs:
           path: /tmp
 
       - name: Update PR comment and enforce gate
+        id: enforce
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           BYPASSED: ${{ needs.analyze.outputs.bypassed }}
+          SELF_BYPASS_REJECTED: ${{ needs.analyze.outputs.self_bypass_rejected }}
         with:
           script: |
             const fs = require('fs');
             const marker = '<!-- onekey-pr-review-bloat-gate -->';
+            const failedMarker = '<!-- onekey-bloat-gate-state:failed -->';
             const pullRequest = context.payload.pull_request;
             const prNumber = pullRequest.number;
             const { owner, repo } = context.repo;
 
             let existing = null;
+            let commentsReadFailed = false;
             try {
               const comments = await github.paginate(github.rest.issues.listComments, {
                 owner,
@@ -128,9 +174,10 @@ jobs:
               existing = comments.find(
                 (c) =>
                   c.user?.login === 'github-actions[bot]' &&
-                  (c.body || '').includes(marker),
+                  (c.body || '').trimStart().startsWith(marker),
               );
             } catch (err) {
+              commentsReadFailed = true;
               core.warning(`Unable to list PR comments: ${err.message}`);
             }
 
@@ -177,6 +224,131 @@ jobs:
             const report = JSON.parse(fs.readFileSync('/tmp/bloat-report.json', 'utf8'));
 
             if (report.outcome === 'INCOMPLETE') {
+              const existingBody = existing?.body || '';
+              let previouslyFailed =
+                existingBody.includes(failedMarker) ||
+                /^### ⚠️ Review-Fix Bloat Gate: (?:Refactor Recommended|Incomplete After Failure)\s*$/m.test(
+                  existingBody,
+                );
+              let priorHistoryUnverified = false;
+              let historySource = previouslyFailed ? 'sticky-comment' : 'workflow-runs';
+              let pagesScanned = 0;
+              let historyComplete = true;
+              let latestMatchedRun = null;
+              if (!previouslyFailed) {
+                try {
+                  const prCreatedAt = Date.parse(pullRequest.created_at || '');
+                  const headRepoFullName = pullRequest.head?.repo?.full_name || '';
+                  const maxPages = 3;
+                  for (let page = 1; page <= maxPages; page += 1) {
+                    pagesScanned = page;
+                    const { data } = await github.rest.actions.listWorkflowRuns({
+                      owner,
+                      repo,
+                      workflow_id: 'pr-review-bloat-gate.yml',
+                      branch: pullRequest.head?.ref,
+                      event: 'pull_request',
+                      per_page: 100,
+                      page,
+                    });
+                    const runs = data.workflow_runs || [];
+                    const pageMatches = [];
+                    for (const run of runs) {
+                      if (run.id === context.runId || run.status !== 'completed') {
+                        continue;
+                      }
+                      if (run.conclusion !== 'failure' && run.conclusion !== 'success') {
+                        continue;
+                      }
+                      const matchesPr =
+                        (run.pull_requests || []).some((p) => p.number === prNumber) ||
+                        (Boolean(headRepoFullName) &&
+                          run.head_repository?.full_name === headRepoFullName &&
+                          (!Number.isFinite(prCreatedAt) ||
+                            Date.parse(run.created_at || '') >= prCreatedAt));
+                      if (matchesPr) {
+                        pageMatches.push(run);
+                      }
+                    }
+                    pageMatches.sort(
+                      (a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''),
+                    );
+                    for (const run of pageMatches) {
+                      const { data: jobsData } = await github.rest.actions.listJobsForWorkflowRun({
+                        owner,
+                        repo,
+                        run_id: run.id,
+                        per_page: 20,
+                      });
+                      const gateJob = (jobsData.jobs || []).find(
+                        (job) => job.name === 'report-and-gate',
+                      );
+                      if (!gateJob || gateJob.status !== 'completed') {
+                        continue;
+                      }
+                      if (gateJob.conclusion === 'success') {
+                        latestMatchedRun = run;
+                        break;
+                      }
+                      if (gateJob.conclusion !== 'failure') {
+                        // Skipped/cancelled report-and-gate (e.g. analyze checkout failure) never issued a bloat verdict.
+                        continue;
+                      }
+                      const enforceStep = (gateJob.steps || []).find(
+                        (step) => step.name === 'Update PR comment and enforce gate',
+                      );
+                      if (enforceStep?.conclusion === 'failure') {
+                        latestMatchedRun = run;
+                        previouslyFailed = true;
+                        break;
+                      }
+                      // Infra failure (artifact download) or transient Fail on unverified prior history step is not a REFACTOR_REQUIRED verdict.
+                    }
+                    if (latestMatchedRun || runs.length < 100) {
+                      break;
+                    }
+                    if (page === maxPages && runs.length === 100) {
+                      historyComplete = false;
+                    }
+                  }
+                  if (!latestMatchedRun && !historyComplete) {
+                    priorHistoryUnverified = true;
+                  }
+                } catch (err) {
+                  historySource = 'workflow-runs-error';
+                  historyComplete = false;
+                  priorHistoryUnverified = true;
+                  core.warning(`Unable to inspect prior bloat workflow runs: ${err.message}`);
+                }
+              }
+              core.info(
+                JSON.stringify({
+                  event: 'bloat-gate-incomplete-history',
+                  prNumber,
+                  runId: context.runId,
+                  historySource,
+                  pagesScanned,
+                  historyComplete,
+                  commentsReadFailed,
+                  latestMatchedRunId: latestMatchedRun?.id ?? null,
+                  latestMatchedConclusion: latestMatchedRun?.conclusion ?? null,
+                  previouslyFailed,
+                  priorHistoryUnverified,
+                }),
+              );
+              if (previouslyFailed) {
+                await upsertComment(
+                  `${marker}\n${failedMarker}\n### ⚠️ Review-Fix Bloat Gate: Incomplete After Failure\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`) after a previous \`REFACTOR_REQUIRED\` verdict. Rebasing does not clear a failed bloat gate; refactor boundaries or have a non-author reviewer apply the \`bloat-reviewed\` label.`,
+                );
+                core.setFailed(
+                  'Previous REFACTOR_REQUIRED verdict cannot be cleared by an INCOMPLETE rebase diff. Refactor or have a non-author reviewer add `bloat-reviewed`.',
+                );
+                return;
+              }
+              if (priorHistoryUnverified) {
+                core.setOutput('history_unverified', 'true');
+                return;
+              }
               await upsertComment(
                 `${marker}\n### ℹ️ Review-Fix Bloat Gate: Incomplete\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`). Please review diff growth manually.`,
               );
@@ -215,16 +387,21 @@ jobs:
             }
             const amplificationLimit =
               `net ≥ ${thresholds.minFixNetLines} and (${growthLimits.join(' or ')}) and del/add < ${percent(thresholds.minDeletionRatio)}`;
+            const baselineLabel =
+              amp.origNet > 0
+                ? `orig +${amp.origNet}`
+                : `orig churn ${amp.baselineScale ?? amp.origNet}`;
             const ratioText =
               amp.amplificationRatio === null || amp.amplificationRatio === undefined
                 ? 'N/A (baseline net growth is zero)'
-                : `${(amp.amplificationRatio * 100).toFixed(0)}% of orig +${amp.origNet}`;
+                : `${(amp.amplificationRatio * 100).toFixed(0)}% of ${baselineLabel}`;
             const branchText =
               typeof st.netBranches === 'number'
                 ? `, ${st.netBranches >= 0 ? '+' : ''}${st.netBranches} branches`
                 : '';
             const lines = [
               marker,
+              ...(failed ? [failedMarker] : []),
               failed
                 ? '### ⚠️ Review-Fix Bloat Gate: Refactor Recommended'
                 : '### ℹ️ Review-Fix Notice',
@@ -265,7 +442,13 @@ jobs:
               lines.push(
                 '',
                 '> **Action:** Stop stacking review patches. Cluster root causes and consider refactoring the state machine or module boundary.',
-                '> If a human reviewer confirms this growth is intentional, add the **`bloat-reviewed`** label to pass this gate.',
+                '> If a non-author human reviewer confirms this growth is intentional, they can add the **`bloat-reviewed`** label to pass this gate.',
+              );
+            }
+            if (process.env.SELF_BYPASS_REJECTED === 'true') {
+              lines.push(
+                '',
+                '> **Note:** A `bloat-reviewed` label applied by the PR author does not bypass this gate. Ask another reviewer to confirm and re-apply the label.',
               );
             }
 
@@ -275,3 +458,9 @@ jobs:
                 'Review-fix bloat thresholds exceeded. Refactor boundaries or add the `bloat-reviewed` label.',
               );
             }
+
+      - name: Fail on unverified prior history
+        if: steps.enforce.outputs.history_unverified == 'true'
+        run: |
+          echo "::error::Unable to verify prior bloat gate history during an INCOMPLETE diff. Re-run after transient API issues clear or have a non-author reviewer add bloat-reviewed."
+          exit 1

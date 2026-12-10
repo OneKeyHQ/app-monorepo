@@ -156,6 +156,7 @@ After the user confirms:
    - If it emits `[SCOPE_CREEP_WARN]` — verify whether UI overlays or new i18n keys were explicitly approved; if not, revert them and move the item to `Needs Decision`.
 4. **Validate** — run targeted tests and `yarn agent:check --profile commit` (when modifying code).
 5. **GitHub Writeback (Opt-in Only)** — never post replies or resolve threads automatically. Only when the user explicitly asks to reply/resolve on GitHub, show the planned replies first and execute after confirmation.
+   - When closing a `Needs Decision`, `Out of Scope`, or `False Positive` thread without a code fix, start the closing reply with a standardized explicit decision prefix (`Final decision:`, `Scope decision:`, or `最终结论：`) followed by concise source/scope evidence so downstream `review-score-gate.js` closed-thread checks can recognize the ruling and avoid re-raising the same issue. For `P0` findings, require a non-author reviewer's confirmation rather than an author-only dismissal.
 
 ## Verification Checklist
 
