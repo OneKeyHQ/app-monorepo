@@ -128,9 +128,9 @@ function isOffsetInsideRanges(offset, sortedRanges) {
   return false;
 }
 
-function applySesSourceTransforms(source, astContext) {
+function computeSesTransformEdits(source, astContext) {
   if (!NEEDS_TRANSFORM.test(source)) {
-    return source;
+    return [];
   }
 
   let rootNode = astContext?.node;
@@ -164,14 +164,29 @@ function applySesSourceTransforms(source, astContext) {
   }
 
   if (edits.length === 0) {
-    return source;
+    return [];
   }
 
   const sortedEdits = edits.toSorted((a, b) => a.start - b.start);
+  const nonOverlapping = [];
   let cursor = 0;
-  const parts = [];
   for (const edit of sortedEdits) {
     if (edit.start < cursor) continue;
+    nonOverlapping.push(edit);
+    cursor = edit.end;
+  }
+  return nonOverlapping;
+}
+
+function applySesSourceTransforms(source, astContext) {
+  const edits = computeSesTransformEdits(source, astContext);
+  if (edits.length === 0) {
+    return source;
+  }
+
+  let cursor = 0;
+  const parts = [];
+  for (const edit of edits) {
     parts.push(source.slice(cursor, edit.start), edit.replacement);
     cursor = edit.end;
   }
@@ -340,21 +355,28 @@ function buildWrappedProperty({ code, prop, resourceId, meta }) {
 
   const keyText = code.slice(prop.key.start, prop.key.end);
   const isBlockBody = fnNode.body.type === 'BlockStatement';
-  const bodyInner = isBlockBody
-    ? code.slice(fnNode.body.start + 1, fnNode.body.end - 1)
-    : `return(${code.slice(fnNode.body.start, fnNode.body.end)})`;
+  const bodyStart = isBlockBody ? fnNode.body.start + 1 : fnNode.body.start;
+  const bodyEnd = isBlockBody ? fnNode.body.end - 1 : fnNode.body.end;
+  const rawBodySlice = code.slice(bodyStart, bodyEnd);
+  const sesEdits = computeSesTransformEdits(rawBodySlice, {
+    node: fnNode.body,
+    baseOffset: bodyStart,
+  });
+
+  let transformedBodySlice = rawBodySlice;
+  if (sesEdits.length > 0) {
+    let c = 0;
+    const bodyParts = [];
+    for (const e of sesEdits) {
+      bodyParts.push(rawBodySlice.slice(c, e.start), e.replacement);
+      c = e.end;
+    }
+    bodyParts.push(rawBodySlice.slice(c));
+    transformedBodySlice = bodyParts.join('');
+  }
   const transformedBody = isBlockBody
-    ? applySesSourceTransforms(bodyInner, {
-        node: fnNode.body,
-        baseOffset: fnNode.body.start + 1,
-      })
-    : `return(${applySesSourceTransforms(
-        code.slice(fnNode.body.start, fnNode.body.end),
-        {
-          node: fnNode.body,
-          baseOffset: fnNode.body.start,
-        },
-      )})`;
+    ? transformedBodySlice
+    : `return(${transformedBodySlice})`;
 
   const isAsync = Boolean(fnNode.async);
   const isEsm = Boolean(meta?.isEsm);
@@ -388,42 +410,47 @@ function buildWrappedProperty({ code, prop, resourceId, meta }) {
 
   const lmCall = `${p2}.${RUNTIME_KEY}(${resIdLiteral},{${kitEntries.join(',')}}${modArg})`;
   const callArgs = usesArguments ? `${p0},${p1},${p2}` : '';
-  const innerFn = canUseArrowInner
-    ? `(${asyncKw}()=>{${strictPrefix}${transformedBody}})`
-    : `(${asyncKw}function(){${strictPrefix}${transformedBody}})`;
+  const exprOpen = isBlockBody ? '' : 'return(';
+  const exprClose = isBlockBody ? '' : ')';
 
-  let wrapped;
+  const outerHead =
+    `${asyncKw}${keyText}(${p0},${p1},${p2}){` +
+    `${returnKw}(function(){` +
+    `with(this.${NAME_scopeTerminator})` +
+    `with(this.${NAME_runtimeHandler})` +
+    `with(this.${NAME_globalThis})`;
+
+  let prefix;
+  let suffix;
   if (needsCjsThis && usesArguments) {
     const thisParam = pickFresh('t');
-    wrapped =
-      `${asyncKw}${keyText}(${p0},${p1},${p2}){` +
-      `${returnKw}(function(){` +
-      `with(this.${NAME_scopeTerminator})` +
-      `with(this.${NAME_runtimeHandler})` +
-      `with(this.${NAME_globalThis})` +
-      `return function(${thisParam}){return (${asyncKw}function(){${strictPrefix}${transformedBody}}).call(${thisParam},${callArgs})}` +
-      `}).call(${lmCall})(this)}`;
+    prefix = `${outerHead}return function(${thisParam}){return (${asyncKw}function(){${strictPrefix}${exprOpen}`;
+    suffix = `${exprClose}}).call(${thisParam},${callArgs})}}).call(${lmCall})(this)}`;
   } else if (needsCjsThis) {
-    wrapped =
-      `${asyncKw}${keyText}(${p0},${p1},${p2}){` +
-      `${returnKw}(function(){` +
-      `with(this.${NAME_scopeTerminator})` +
-      `with(this.${NAME_runtimeHandler})` +
-      `with(this.${NAME_globalThis})` +
-      `return ${asyncKw}function(){${strictPrefix}${transformedBody}}` +
-      `}).call(${lmCall}).call(this)}`;
+    prefix = `${outerHead}return ${asyncKw}function(){${strictPrefix}${exprOpen}`;
+    suffix = `${exprClose}}}).call(${lmCall}).call(this)}`;
   } else {
-    wrapped =
-      `${asyncKw}${keyText}(${p0},${p1},${p2}){` +
-      `${returnKw}(function(){` +
-      `with(this.${NAME_scopeTerminator})` +
-      `with(this.${NAME_runtimeHandler})` +
-      `with(this.${NAME_globalThis})` +
-      `${returnKw}${innerFn}(${callArgs})` +
-      `}).call(${lmCall})}`;
+    const innerHead = canUseArrowInner
+      ? `(${asyncKw}()=>{${strictPrefix}${exprOpen}`
+      : `(${asyncKw}function(){${strictPrefix}${exprOpen}`;
+    prefix = `${outerHead}${returnKw}${innerHead}`;
+    suffix = `${exprClose}})(${callArgs})}).call(${lmCall})}`;
   }
 
-  return wrapped;
+  // Emit fine-grained edits (prefix + localized SES edits + suffix) so ReplaceSource
+  // preserves 1:1 original source-map mappings for every line inside the module body.
+  const propEdits = [
+    { start: prop.start, end: bodyStart, replacement: prefix },
+  ];
+  for (const e of sesEdits) {
+    propEdits.push({
+      start: bodyStart + e.start,
+      end: bodyStart + e.end,
+      replacement: e.replacement,
+    });
+  }
+  propEdits.push({ start: bodyEnd, end: prop.end, replacement: suffix });
+  return propEdits;
 }
 
 function wrapChunkAssets({
@@ -524,17 +551,15 @@ function wrapChunkAssets({
           if (prop.value?.async) {
             totalAsyncModulesWrapped += 1;
           }
-          const replacement = buildWrappedProperty({
+          const propEdits = buildWrappedProperty({
             code,
             prop,
             resourceId,
             meta,
           });
-          edits.push({
-            start: prop.start,
-            end: prop.end,
-            replacement,
-          });
+          for (const edit of propEdits) {
+            edits.push(edit);
+          }
           wrappedModuleIds.add(matchedId);
           assetWrappedAny = true;
           continue;

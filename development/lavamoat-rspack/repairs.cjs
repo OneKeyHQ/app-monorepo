@@ -125,6 +125,67 @@ const MESSAGE_EVENT_REPAIR = `
     }
     return value;
   };
+  const sourceProxyCacheByGlobal = new WeakMap();
+  const getSafeSourceRef = (val, target, realGlobal, packageCompartmentGlobal) => {
+    if (val === null || (typeof val !== 'object' && typeof val !== 'function')) {
+      return val;
+    }
+    if (isHostWindow(val, realGlobal)) {
+      return packageCompartmentGlobal;
+    }
+    if (!(target instanceof MessageEvent)) {
+      return sanitizeEventRef(val, realGlobal, packageCompartmentGlobal);
+    }
+    try {
+      if (!packageCompartmentGlobal.document && isDomObject(val, realGlobal)) {
+        return packageCompartmentGlobal;
+      }
+    } catch {
+      // Cross-origin WindowProxy throws SecurityError on DOM property probes.
+    }
+    let cache = sourceProxyCacheByGlobal.get(packageCompartmentGlobal);
+    if (!cache) {
+      cache = new WeakMap();
+      sourceProxyCacheByGlobal.set(packageCompartmentGlobal, cache);
+    }
+    const existing = cache.get(val);
+    if (existing) {
+      return existing;
+    }
+    const sourceProxy = new Proxy(
+      {},
+      {
+        get(_unused, prop) {
+          if (
+            prop === 'top' ||
+            prop === 'parent' ||
+            prop === 'opener' ||
+            prop === 'frames' ||
+            prop === 'document' ||
+            prop === 'frameElement'
+          ) {
+            return undefined;
+          }
+          if (prop === 'self' || prop === 'window') {
+            return sourceProxy;
+          }
+          if (prop === 'postMessage') {
+            const pm = val.postMessage;
+            return typeof pm === 'function' ? pm.bind(val) : undefined;
+          }
+          if (prop === 'closed' || prop === 'length') {
+            return val[prop];
+          }
+          return undefined;
+        },
+        set() {
+          return false;
+        },
+      },
+    );
+    cache.set(val, sourceProxy);
+    return sourceProxy;
+  };
   const NATIVE_EVENT_METHODS = new Set([
     'preventDefault',
     'stopPropagation',
@@ -159,10 +220,7 @@ const MESSAGE_EVENT_REPAIR = `
             rawSourceGetter && target instanceof MessageEvent
               ? rawSourceGetter(target)
               : Reflect.get(target, prop, target);
-          if (isHostWindow(val, realGlobal)) {
-            return packageCompartmentGlobal;
-          }
-          return val;
+          return getSafeSourceRef(val, target, realGlobal, packageCompartmentGlobal);
         }
         if (prop === 'composedPath') {
           const fn = Reflect.get(target, prop, target);

@@ -766,9 +766,18 @@ test('message listener repair isolates MessageEvent.source per compartment and n
   assert.notEqual(returned, nativeEvent);
   assert.equal(returned.target, compAGlobal);
 
-  // Cross-origin WindowProxy source must be returned without probing ownerDocument (avoids SecurityError)
+  // Cross-origin WindowProxy source must be proxied without probing ownerDocument:
+  // preserves identity across deliveries, blocks parent/top/opener/document escape, allows postMessage
+  const posted = [];
   const crossOriginSource = new Proxy(
-    {},
+    {
+      parent: realGlobal,
+      top: realGlobal,
+      opener: realGlobal,
+      postMessage(msg, targetOrigin) {
+        posted.push({ msg, targetOrigin });
+      },
+    },
     {
       has(_t, prop) {
         if (prop === 'ownerDocument' || prop === 'defaultView') {
@@ -781,12 +790,37 @@ test('message listener repair isolates MessageEvent.source per compartment and n
       },
     },
   );
-  const crossOriginEvent = new FakeMessageEvent('message', {
+  const crossOriginEvent1 = new FakeMessageEvent('message', {
     source: crossOriginSource,
     target: realGlobal,
   });
-  listeners[0].fn(crossOriginEvent);
-  assert.equal(capturedEventA.source, crossOriginSource);
+  const crossOriginEvent2 = new FakeMessageEvent('message', {
+    source: crossOriginSource,
+    target: realGlobal,
+  });
+  listeners[0].fn(crossOriginEvent1);
+  const firstSource = capturedEventA.source;
+  listeners[0].fn(crossOriginEvent2);
+  const secondSource = capturedEventA.source;
+
+  assert.notEqual(firstSource, crossOriginSource);
+  assert.equal(firstSource, secondSource);
+  assert.equal(firstSource.parent, undefined);
+  assert.equal(firstSource.top, undefined);
+  assert.equal(firstSource.opener, undefined);
+  assert.equal(firstSource.document, undefined);
+  firstSource.postMessage('ping', '*');
+  assert.deepEqual(posted, [{ msg: 'ping', targetOrigin: '*' }]);
+
+  // Non-MessageEvent with a DOM element `source` (e.g. ToggleEvent) must enforce document grant
+  let capturedToggleEvent;
+  endowmentsA.addEventListener('toggle', (ev) => {
+    capturedToggleEvent = ev;
+  });
+  const domButton = { ownerDocument: { cookie: 'secret' } };
+  const toggleListener = listeners.find((l) => l.type === 'toggle');
+  toggleListener.fn({ type: 'toggle', source: domButton, target: domButton });
+  assert.equal(capturedToggleEvent.source, compAGlobal);
 });
 
 test('SES source transforms preserve string and template literals while transforming code', () => {
@@ -966,5 +1000,54 @@ test('LavaMoatRspackPlugin registers watchRun and rejects invalid policy before 
   assert.throws(
     () => additionalTreeCb({ hasRuntime: () => true }, new Set()),
     /Invalid policy[\s\S]*packages\["pkgB"\] must be a boolean/,
+  );
+});
+
+test('wrapChunkAssets preserves per-line source map mappings inside wrapped module bodies', () => {
+  const { rspack } = require('@rspack/core');
+  const sourceCode = [
+    '"use strict";',
+    '(self["rspackChunkweb"] = self["rspackChunkweb"] || []).push([[1], {',
+    '  601(module, exports, __webpack_require__) {',
+    '    const lineA = 1;',
+    '    const lineB = 2;',
+    '    exports.sum = lineA + lineB;',
+    '  }',
+    '}]);',
+  ].join('\n');
+
+  const updatedAssets = {};
+  const originalSource = new rspack.sources.OriginalSource(
+    sourceCode,
+    'mapped.js',
+  );
+  const assets = { 'mapped.js': originalSource };
+  const compilation = {
+    chunks: [{ files: new Set(['mapped.js']) }],
+    updateAsset(name, src) {
+      updatedAssets[name] = src;
+    },
+  };
+  const moduleAnalysis = {
+    protectableModuleIds: new Set([601]),
+    excludedModuleIds: new Set(),
+    nonJsModuleIds: new Set(),
+    unenforceableModuleIds: [],
+    contextModules: [],
+    moduleIdToMeta: new Map([[601, { moduleId: 601, isEsm: false }]]),
+  };
+  const identifierLookup = {
+    moduleIdToResourceId: new Map([[601, 'pkg-a']]),
+  };
+
+  wrapChunkAssets({ compilation, assets, moduleAnalysis, identifierLookup });
+  const result = updatedAssets['mapped.js'].sourceAndMap();
+  assert.ok(result.map, 'expected source map to be preserved');
+  assert.ok(result.source.includes('const lineA = 1;\n    const lineB = 2;'));
+  // Mappings string should contain multiple line entries (semicolons) corresponding to preserved body lines
+  const mappedLines = result.map.mappings.split(';');
+  assert.ok(
+    mappedLines.length >= 6,
+    `expected preserved multi-line mappings, got ${mappedLines.length}`,
   );
 });
