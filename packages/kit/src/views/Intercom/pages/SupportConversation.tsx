@@ -137,6 +137,7 @@ type ISupportComposerHandle = { restoreText: (text: string) => void };
 const COMPOSER_BUTTON = 32;
 const COMPOSER_RADIUS = 22;
 const COMPOSER_MAX_HEIGHT = 140;
+const MESSAGE_MAX_LENGTH = 10_000;
 
 type IComposerKeyEvent = IImeKeyboardEventLike & {
   shiftKey?: boolean;
@@ -328,7 +329,11 @@ function SupportComposer({
             // The outline reset is web-only. On Android a focus style drops the
             // field's padding while it is focused.
             focusStyle={platformEnv.isNative ? undefined : { outlineWidth: 0 }}
-            maxLength={10_000}
+            // A discarded message put back beside new text may run past the
+            // limit. Android's length filter would cut the restored text
+            // without telling `draft`, so the field holds what it is given and
+            // only stops it from growing further.
+            maxLength={Math.max(MESSAGE_MAX_LENGTH, draft.length)}
             value={draft}
             onChangeText={setDraft}
             {...keyboardProps}

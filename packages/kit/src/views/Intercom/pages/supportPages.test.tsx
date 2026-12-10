@@ -356,7 +356,9 @@ jest.mock('@onekeyhq/components', () => {
     }) => (
       <div>
         {title}
-        <Button {...buttonProps} testID={buttonProps?.testID} />
+        {buttonProps ? (
+          <Button {...buttonProps} testID={buttonProps.testID} />
+        ) : null}
       </div>
     ),
     Input: ({
@@ -404,10 +406,12 @@ jest.mock('@onekeyhq/components', () => {
       onCompositionStart,
       onCompositionEnd,
       editable,
+      maxLength,
       testID,
     }: {
       value: string;
       onChangeText: (text: string) => void;
+      maxLength?: number;
       onKeyPress?: KeyboardEventHandler<HTMLTextAreaElement>;
       onCompositionStart?: CompositionEventHandler<HTMLTextAreaElement>;
       onCompositionEnd?: CompositionEventHandler<HTMLTextAreaElement>;
@@ -418,6 +422,7 @@ jest.mock('@onekeyhq/components', () => {
         data-testid={testID}
         value={value}
         disabled={!editable}
+        maxLength={maxLength}
         onChange={(event) => onChangeText(event.target.value)}
         // RN-web maps onKeyPress to keydown.
         onKeyDown={onKeyPress}
@@ -1037,6 +1042,24 @@ it('keeps what was typed meanwhile when a failed message is discarded', async ()
   expect(
     (screen.getByTestId('support-message-input') as HTMLTextAreaElement).value,
   ).toBe('Hello support\nOne more thing');
+});
+
+it('keeps all of a discarded message that runs past the length limit', async () => {
+  mockFailSend = true;
+  render(<SupportScreen />);
+  const long = 'a'.repeat(9990);
+  await enterMessage(long);
+  await screen.findByTestId('support-retry-send');
+  const meanwhile = 'b'.repeat(100);
+  fireEvent.change(screen.getByTestId('support-message-input'), {
+    target: { value: meanwhile },
+  });
+  fireEvent.click(screen.getByTestId('support-discard-send'));
+  const input = screen.getByTestId(
+    'support-message-input',
+  ) as HTMLTextAreaElement;
+  expect(input.value).toBe(`${long}\n${meanwhile}`);
+  expect(input.maxLength).toBeGreaterThanOrEqual(input.value.length);
 });
 
 it('does not offer to resend an acknowledged message when its refresh fails', async () => {
@@ -1924,6 +1947,37 @@ it('keeps cached help suggestions with a retry when their refresh fails', async 
   expect(screen.getByTestId('support-help-result-123')).toBeTruthy();
   expect(homeRequests).toBe(2);
 });
+
+it.each([true, false])(
+  'offers a conversation on no help results only while new ones are taken (%s)',
+  async (open) => {
+    mockRoute.name = 'IntercomHelp';
+    const original = mockRequest.getMockImplementation();
+    mockRequest.mockImplementation(async (path, parameters) => {
+      if (path === 'articles/search') return { articles: [] };
+      if (path === 'new_conversation_content')
+        return {
+          new_conversation: { cta: { text: 'Start a conversation' } },
+          inbound_conversations_disabled: !open,
+          request_id: 'open-1',
+        };
+      return original?.(path, parameters);
+    });
+    render(<SupportScreen />);
+    await screen.findByTestId('support-help-result-123');
+    fireEvent.change(screen.getByTestId('support-help-search-input'), {
+      target: { value: 'nothing' },
+    });
+    await waitFor(() =>
+      expect(screen.queryByTestId('support-help-result-123')).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(mockRequest).toHaveBeenCalledWith('new_conversation_content'),
+    );
+    if (open) await screen.findByTestId('support-help-contact');
+    else expect(screen.queryByTestId('support-help-contact')).toBeNull();
+  },
+);
 
 it('shows only a retry when a help search fails', async () => {
   mockRoute.name = 'IntercomHelp';

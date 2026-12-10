@@ -72,6 +72,15 @@ function SupportHelpContent({
     [session],
   );
   const home = useSupportResource(loadHome, active, false, homeCache);
+  const loadOpen = useCallback(async () => {
+    if (!session) throw new OneKeyLocalError('Support session is unavailable');
+    return session.getOpen();
+  }, [session]);
+  const openCache = useMemo(
+    () => getIntercomResponseCache(session, 'open'),
+    [session],
+  );
+  const open = useSupportResource(loadOpen, active, false, openCache);
   const loadSearch = useCallback(async () => {
     if (!session) throw new OneKeyLocalError('Support session is unavailable');
     return session.searchArticles(phrase);
@@ -106,8 +115,14 @@ function SupportHelpContent({
   let articles = fresh ?? NO_ARTICLES;
   if (!fresh && pending) articles = lastShown;
   const dimmed = !fresh && pending && articles.length > 0;
+  // Whether to offer a conversation is loaded beside the articles; a request
+  // for them retries it too.
+  const retryOpen = () => {
+    if (open.failed) void open.refresh();
+  };
   const submitSearch = () => {
     setPhrase(searchText.trim());
+    retryOpen();
     Keyboard.dismiss();
   };
   const retryPrompt = (
@@ -118,7 +133,12 @@ function SupportHelpContent({
       buttonProps={{
         testID: 'support-help-retry',
         children: intl.formatMessage({ id: ETranslations.global_retry }),
-        onPress: sessionError || (isSearching ? search.refresh : home.refresh),
+        onPress:
+          sessionError ||
+          (() => {
+            void (isSearching ? search.refresh() : home.refresh());
+            retryOpen();
+          }),
       }}
     />
   );
@@ -144,7 +164,8 @@ function SupportHelpContent({
   } else if (failed) {
     emptyState = retryPrompt;
   } else if (!loading) {
-    // No article answers it: hand over to a person instead of ending here.
+    // No article answers it: offer a conversation instead of ending here,
+    // while the workspace takes new ones.
     emptyState = (
       <Empty
         icon="SearchOutline"
@@ -155,17 +176,21 @@ function SupportHelpContent({
         title={intl.formatMessage({
           id: ETranslations.global_search_no_results_title,
         })}
-        buttonProps={{
-          testID: 'support-help-contact',
-          children:
-            home.data?.newConversationLabel ||
-            intl.formatMessage({ id: ETranslations.global_contact_us }),
-          onPress: () =>
-            navigation.push(EIntercomRoutes.Conversation, {
-              ...route,
-              conversationId: undefined,
-            }),
-        }}
+        buttonProps={
+          open.data?.canCreateConversation
+            ? {
+                testID: 'support-help-contact',
+                children:
+                  home.data?.newConversationLabel ||
+                  intl.formatMessage({ id: ETranslations.global_contact_us }),
+                onPress: () =>
+                  navigation.push(EIntercomRoutes.Conversation, {
+                    ...route,
+                    conversationId: undefined,
+                  }),
+              }
+            : undefined
+        }
       />
     );
   }
