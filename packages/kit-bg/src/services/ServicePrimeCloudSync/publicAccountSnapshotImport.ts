@@ -5,6 +5,7 @@ import {
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import { DEV_UNKNOWN_AVATAR_DEVICE_ID } from '@onekeyhq/shared/src/consts/dbConsts';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import type { ICloudSyncCredential } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 import type {
@@ -300,10 +301,14 @@ export async function importPublicAccountSnapshots({
           else result.rejected += 1;
           return;
         }
+        const snapshotId = getPublicAccountSnapshotId(snapshot);
+        if (networkUtils.isLightningNetworkByImpl(snapshot.account.impl)) {
+          result.skippedSnapshotIds.push(snapshotId);
+          return;
+        }
         const matches = walletsByIdentity.get(
           getPublicAccountWalletMatchKey(snapshot.wallet),
         );
-        const snapshotId = getPublicAccountSnapshotId(snapshot);
         if (!matches?.length) {
           result.skippedSnapshotIds.push(snapshotId);
           return;

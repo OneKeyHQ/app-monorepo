@@ -61,6 +61,7 @@ jest.mock('@onekeyhq/components', () => {
         confirmButtonProps,
         onConfirm,
         onConfirmText,
+        showConfirmButton,
       }: {
         confirmButtonProps?: {
           disabled?: boolean;
@@ -68,8 +69,12 @@ jest.mock('@onekeyhq/components', () => {
         };
         onConfirm: () => Promise<void>;
         onConfirmText?: string;
+        showConfirmButton?: boolean;
       }) => {
         mockFooterOnConfirm = onConfirm;
+        if (showConfirmButton === false) {
+          return null;
+        }
         return (
           <button
             data-testid={confirmButtonProps?.testID}
@@ -88,7 +93,13 @@ jest.mock('@onekeyhq/components', () => {
       ScrollView: Container,
     },
     ScrollView: Container,
-    XStack: Container,
+    XStack: ({
+      children,
+      opacity,
+    }: {
+      children?: ReactNode;
+      opacity?: number;
+    }) => <div data-opacity={opacity}>{children}</div>,
     YStack: Container,
     useDialogInstance: () => ({
       close: mockDialogClose,
@@ -108,8 +119,8 @@ jest.mock('@onekeyhq/kit/src/views/Earn/tasks/taskAccount', () => ({
 
 jest.mock('@onekeyhq/shared/src/locale', () => ({
   ETranslations: {
-    defi_claim_all: 'defi_claim_all',
     defi_claimable_rewards: 'defi_claimable_rewards',
+    earn_claim: 'earn_claim',
   },
 }));
 
@@ -399,5 +410,153 @@ describe('BorrowClaimRewardsDialog risk disclaimer', () => {
       await getFooterOnConfirm()();
     });
     expect(mockDialogClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+const secondItem: IEarnRewardClaimItem = {
+  ...claimItem,
+  id: 'reward-2',
+  title: { text: '2 TWO' },
+};
+
+const detailsWith = ({
+  claimAll = true,
+  claimAllDisabled = false,
+  disabled = false,
+}: {
+  claimAll?: boolean;
+  claimAllDisabled?: boolean;
+  disabled?: boolean;
+} = {}): IEarnRewardsDetails => ({
+  ...rewardsDetails,
+  disabled,
+  data: {
+    rewardsDetail: {
+      claimable: [{ items: [claimItem, secondItem] }],
+      button: claimAll
+        ? {
+            type: 'claim',
+            disabled: claimAllDisabled,
+            text: { text: 'Claim all' },
+          }
+        : undefined,
+    },
+  },
+});
+
+function renderDialog({
+  details,
+  pendingClaimIds,
+  oneClaim,
+  onClaimAll = jest.fn(async () => undefined),
+}: {
+  details: IEarnRewardsDetails;
+  pendingClaimIds?: string[];
+  oneClaim?: boolean;
+  onClaimAll?: () => Promise<boolean | void>;
+}) {
+  showBorrowClaimRewardsDialog({
+    rewardsDetails: details,
+    pendingClaimIds,
+    oneClaim,
+    onClaimItem: jest.fn(async () => undefined),
+    onClaimAll,
+  });
+  const config = mockDialogShow.mock.calls[0][0] as IDialogConfig;
+  return render(config.renderContent);
+}
+
+const footerClaim = () =>
+  screen.queryByTestId<HTMLButtonElement>('borrow-claim-all-btn');
+const rowOpacity = (title: string) =>
+  screen
+    .getByText(title)
+    .closest('[data-opacity]')
+    ?.getAttribute('data-opacity');
+
+describe('BorrowClaimRewardsDialog server-driven list (PORT-15)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFooterOnConfirm = undefined;
+    mockDialogClose.mockResolvedValue(undefined);
+  });
+
+  it("labels the footer Claim, not the server's claim-all text", () => {
+    renderDialog({ details: detailsWith() });
+    expect(footerClaim()?.textContent).toBe('earn_claim');
+  });
+
+  it('draws no row buttons when one claim covers the list', () => {
+    renderDialog({ details: detailsWith() });
+    expect(screen.queryAllByTestId('borrow-claim-item-btn')).toHaveLength(0);
+  });
+
+  it('keeps row buttons when the server sends no claim-all button', () => {
+    renderDialog({ details: detailsWith({ claimAll: false }) });
+    expect(screen.queryAllByTestId('borrow-claim-item-btn')).toHaveLength(2);
+    expect(footerClaim()).toBeNull();
+  });
+
+  it('still holds the claim back while a reward is being claimed', () => {
+    renderDialog({ details: detailsWith(), pendingClaimIds: ['reward-1'] });
+    expect(footerClaim()?.disabled).toBe(true);
+  });
+});
+
+describe('BorrowClaimRewardsDialog one claim (MANAGE-05)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFooterOnConfirm = undefined;
+    mockDialogClose.mockResolvedValue(undefined);
+  });
+
+  it('lists every reward without row buttons and one Claim', () => {
+    renderDialog({ details: detailsWith({ claimAll: false }), oneClaim: true });
+    expect(screen.queryAllByTestId('borrow-claim-item-btn')).toHaveLength(0);
+    expect(screen.getByText('1 ONE')).toBeTruthy();
+    expect(screen.getByText('2 TWO')).toBeTruthy();
+    expect(footerClaim()?.textContent).toBe('earn_claim');
+    expect(footerClaim()?.disabled).toBe(false);
+  });
+
+  it('claims the others while one reward is already being claimed', async () => {
+    const onClaimAll = jest.fn(async () => undefined);
+    renderDialog({
+      details: detailsWith(),
+      pendingClaimIds: ['reward-1'],
+      oneClaim: true,
+      onClaimAll,
+    });
+    expect(rowOpacity('1 ONE')).toBe('0.5');
+    expect(rowOpacity('2 TWO')).toBe('1');
+    expect(footerClaim()?.disabled).toBe(false);
+    await act(async () => {
+      await getFooterOnConfirm()();
+    });
+    expect(onClaimAll).toHaveBeenCalledTimes(1);
+    expect(mockDialogClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables Claim when every reward is already being claimed', async () => {
+    const onClaimAll = jest.fn(async () => undefined);
+    renderDialog({
+      details: detailsWith(),
+      pendingClaimIds: ['reward-1', 'reward-2'],
+      oneClaim: true,
+      onClaimAll,
+    });
+    expect(footerClaim()?.disabled).toBe(true);
+    await act(async () => {
+      await getFooterOnConfirm()();
+    });
+    expect(onClaimAll).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the server disables the rewards', { disabled: true }],
+    ['the server disables its claim-all button', { claimAllDisabled: true }],
+  ])('disables Claim when %s', (_label, options) => {
+    renderDialog({ details: detailsWith(options), oneClaim: true });
+    expect(footerClaim()?.disabled).toBe(true);
   });
 });

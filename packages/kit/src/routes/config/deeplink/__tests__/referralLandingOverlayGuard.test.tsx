@@ -235,7 +235,6 @@ describe('referralLandingOverlayGuard', () => {
     expect(showReferralBlockingOverlayToast({ onContinue })).toBe(true);
     expect(mockedToastMessage).toHaveBeenCalledWith(
       expect.objectContaining({
-        actionsAlign: 'left',
         duration: 60 * 60 * 1000,
         message: `translated:${ETranslations.referral_close_current_popup_desc}`,
         title: `translated:${ETranslations.referral_close_current_popup_title}`,
@@ -261,17 +260,21 @@ describe('referralLandingOverlayGuard', () => {
     ]);
   });
 
-  it('hides the close action on tablets', () => {
+  // OK-68801: the toast lasts an hour; without the action a tablet user had
+  // no way to dismiss it or go on to the binding.
+  it('offers the close action on tablets too', async () => {
     setRootRoutes([ERootRoutes.Main, ERootRoutes.Modal]);
     mockedIsNativeTablet.mockReturnValue(true);
+    mockedCloseAllDialogInstances.mockImplementation(async () => {
+      setRootRoutes([ERootRoutes.Main], 0);
+    });
+    const onContinue = jest.fn();
 
-    expect(showReferralBlockingOverlayToast({ onContinue: jest.fn() })).toBe(
-      true,
-    );
+    expect(showReferralBlockingOverlayToast({ onContinue })).toBe(true);
+    getLatestToastContinueHandler()();
+    await flushAsyncTasks();
 
-    const toastProps = mockedToastMessage.mock.calls.at(-1)?.[0];
-    expect(toastProps?.actions).toBeUndefined();
-    expect(toastProps?.actionsAlign).toBeUndefined();
+    expect(onContinue).toHaveBeenCalledTimes(1);
   });
 
   it('asks for confirmation before closing dirty form dialogs', async () => {
