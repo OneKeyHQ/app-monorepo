@@ -95,8 +95,24 @@ DbSimple*  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceV4Migration/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/storage/  @OneKeyHQ/big-fe-reviewer
 
-# Shared UI foundations
-/packages/components/  @OneKeyHQ/big-fe-reviewer
+# Shared UI foundations (core infrastructure & app-wide interaction primitives)
+/packages/components/tamagui.config.ts  @OneKeyHQ/big-fe-reviewer
+/packages/components/tamagui.animations*.ts  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/hocs/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/layouts/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/hooks/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/optimization/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/composite/Dialog/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/composite/Tabs/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/composite/MorphOverlay/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/composite/HeaderScrollGestureContext.ts  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/actions/Popover/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/actions/LazyPopover.tsx  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/actions/ActionList/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/actions/Toast/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/primitives/Button/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/forms/Input/  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/forms/Form/  @OneKeyHQ/big-fe-reviewer
 
 # F: funds and signing
 /packages/core/  @OneKeyHQ/big-fe-reviewer
