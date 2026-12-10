@@ -367,6 +367,16 @@ function reconcileBackupAndLegacyAccountRecords({
     };
   });
 
+  const filteredBackupIndexedAccounts = backupRecords.indexedAccount.filter(
+    (ia) => !keptLegacyHdWalletIds.has(ia.walletId),
+  );
+  const filteredBackupAccounts = backupRecords.account.filter((acc) => {
+    const walletId = accountUtils.getWalletIdFromAccountId({
+      accountId: acc.id,
+    });
+    return !(walletId && keptLegacyHdWalletIds.has(walletId));
+  });
+
   return {
     cloudSyncItem: backupRecords.cloudSyncItem,
     context: mergedContexts,
@@ -377,12 +387,12 @@ function reconcileBackupAndLegacyAccountRecords({
     device: backupRecords.device,
     indexedAccount: mergeRecordsById(
       keptLegacyHdIndexedAccounts,
-      backupRecords.indexedAccount,
+      filteredBackupIndexedAccounts,
     ),
     wallet: mergedWallets,
     account: mergeRecordsById(
       [...keptLegacyHdAccounts, ...keptLegacyImportedAccounts],
-      backupRecords.account,
+      filteredBackupAccounts,
     ),
   };
 }
@@ -412,9 +422,18 @@ async function migrateBackupedDataToBucket({
   let legacyRecords: IAccountBucketRecordsSnapshot | null = null;
   if (await legacyDbExists()) {
     try {
-      legacyRecords = await readAccountRecordsFromDb(legacyIndexedDb);
+      legacyRecords = await readAccountRecordsFromDb({
+        getAll: (name) => legacyIndexedDb.getAllStrict(name),
+      });
     } catch (error) {
-      console.error('migrateBackupedDataToBucket read legacy ERROR: ', error);
+      console.error(
+        'migrateBackupedDataToBucket read legacy ERROR (deferring recovery): ',
+        error,
+      );
+      // Defer committing to the primary account bucket (and skip the legacy
+      // account fallback on this startup) so recovery can retry with both
+      // sources intact.
+      return true;
     }
   }
 
