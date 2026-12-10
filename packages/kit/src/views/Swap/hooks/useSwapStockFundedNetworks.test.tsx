@@ -23,7 +23,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceSwap: {
-      getStockFundedPayNetworkIds: (params: unknown) => mockFetch(params),
+      getStockFundedPayNetworkIds: (params: unknown) =>
+        mockFetch(params).then((fundedNetworkIds: string[]) => ({
+          fundedNetworkIds,
+          failedNetworkIds: [],
+        })),
     },
   },
 }));

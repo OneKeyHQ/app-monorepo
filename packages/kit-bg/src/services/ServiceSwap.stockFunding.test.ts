@@ -309,7 +309,10 @@ describe('stock funding discovery', () => {
           stockFunding: account,
           networkIds: ['evm--1', 'evm--56', 'evm--56', ''],
         }),
-      ).resolves.toEqual(['evm--56']);
+      ).resolves.toEqual({
+        fundedNetworkIds: ['evm--56'],
+        failedNetworkIds: [],
+      });
       expect(getNetworkAccount).toHaveBeenCalledWith({
         deriveType: 'default',
         indexedAccountId: 'account',
@@ -328,7 +331,7 @@ describe('stock funding discovery', () => {
       });
     });
 
-    it('reads an unknown network as not funded and asks again next time', async () => {
+    it('names a network it could not read as failed and asks again next time', async () => {
       const { service, fetchDetails } = createFundedService({
         'evm--1:USDC': 'error',
         'evm--1:USDT': '100',
@@ -344,10 +347,14 @@ describe('stock funding discovery', () => {
           stockFunding: account,
           networkIds: ['evm--1', 'evm--56', 'evm--8453', 'sol--101'],
         });
-      await expect(ask()).resolves.toEqual([]);
+      const unknown = {
+        fundedNetworkIds: [],
+        failedNetworkIds: ['evm--1', 'evm--56', 'evm--8453', 'sol--101'],
+      };
+      await expect(ask()).resolves.toEqual(unknown);
       const calls = fetchDetails.mock.calls.length;
       jest.runAllTicks();
-      await expect(ask()).resolves.toEqual([]);
+      await expect(ask()).resolves.toEqual(unknown);
       expect(fetchDetails.mock.calls.length).toBe(calls * 2);
     });
 
@@ -361,8 +368,9 @@ describe('stock funding discovery', () => {
           stockFunding,
           networkIds: ['evm--1'],
         });
-      await expect(ask()).resolves.toEqual(['evm--1']);
-      await expect(ask()).resolves.toEqual(['evm--1']);
+      const funded = { fundedNetworkIds: ['evm--1'], failedNetworkIds: [] };
+      await expect(ask()).resolves.toEqual(funded);
+      await expect(ask()).resolves.toEqual(funded);
       expect(fetchDetails).toHaveBeenCalledTimes(2);
       await ask({ accountKey: 'other', indexedAccountId: 'other' });
       expect(fetchDetails).toHaveBeenCalledTimes(4);
@@ -382,7 +390,7 @@ describe('stock funding discovery', () => {
           stockFunding: { accountKey: '' },
           networkIds: ['evm--1'],
         }),
-      ).resolves.toEqual([]);
+      ).resolves.toEqual({ fundedNetworkIds: [], failedNetworkIds: [] });
       expect(fetchConfig).not.toHaveBeenCalled();
     });
   });

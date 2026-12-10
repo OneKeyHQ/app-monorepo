@@ -2718,8 +2718,9 @@ export default class ServiceSwap extends ServiceBase {
   );
 
   // The networks, among those given, where the account already holds enough
-  // of a stock pay token to buy with. A network whose lookup fails is left
-  // out: unknown reads as not funded, which keeps the plain issuer order.
+  // of a stock pay token to buy with. A network whose lookup fails is named
+  // apart: it is not funded as far as this answer goes, but the caller may
+  // know better from an earlier one.
   @backgroundMethod()
   async getStockFundedPayNetworkIds({
     stockFunding,
@@ -2727,29 +2728,34 @@ export default class ServiceSwap extends ServiceBase {
   }: {
     stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
     networkIds: string[];
-  }): Promise<string[]> {
+  }): Promise<{ fundedNetworkIds: string[]; failedNetworkIds: string[] }> {
+    const fundedNetworkIds: string[] = [];
+    const failedNetworkIds: string[] = [];
     if (
       !stockFunding.indexedAccountId &&
       !stockFunding.otherWalletTypeAccountId
     ) {
-      return [];
+      return { fundedNetworkIds, failedNetworkIds };
     }
-    const results = await Promise.all(
-      Array.from(new Set(networkIds.filter(Boolean))).map(async (networkId) => {
-        try {
-          const funded = await this.getStockPayNetworkFundedMemo(
-            stockFunding.accountKey,
-            stockFunding.indexedAccountId,
-            stockFunding.otherWalletTypeAccountId,
-            networkId,
-          );
-          return funded ? networkId : undefined;
-        } catch {
-          return undefined;
-        }
-      }),
+    const ids = Array.from(new Set(networkIds.filter(Boolean)));
+    const results = await Promise.allSettled(
+      ids.map((networkId) =>
+        this.getStockPayNetworkFundedMemo(
+          stockFunding.accountKey,
+          stockFunding.indexedAccountId,
+          stockFunding.otherWalletTypeAccountId,
+          networkId,
+        ),
+      ),
     );
-    return results.filter((networkId) => networkId !== undefined);
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        failedNetworkIds.push(ids[index]);
+      } else if (result.value) {
+        fundedNetworkIds.push(ids[index]);
+      }
+    });
+    return { fundedNetworkIds, failedNetworkIds };
   }
 
   // Per network, so every stock that trades on it shares one answer. Failures

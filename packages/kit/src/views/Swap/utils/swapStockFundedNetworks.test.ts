@@ -10,16 +10,22 @@ import {
   resolveStockFundedNetworkIds,
 } from './swapStockFundedNetworks';
 
+// Resolves with the funded networks; the ones whose lookup failed are named
+// by mockFailedNetworkIds.
 const mockFetch = jest.fn<
   Promise<string[]>,
   [{ stockFunding: { accountKey: string }; networkIds: string[] }]
 >();
+let mockFailedNetworkIds: string[] = [];
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceSwap: {
       getStockFundedPayNetworkIds: (params: Parameters<typeof mockFetch>[0]) =>
-        mockFetch(params),
+        mockFetch(params).then((fundedNetworkIds) => ({
+          fundedNetworkIds,
+          failedNetworkIds: mockFailedNetworkIds,
+        })),
     },
   },
 }));
@@ -31,6 +37,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   resetStockFundedNetworksForTest();
   mockFetch.mockReset().mockResolvedValue(['evm--1']);
+  mockFailedNetworkIds = [];
 });
 afterEach(() => {
   jest.useRealTimers();
@@ -160,6 +167,39 @@ it('falls back to the aged answer when the fresh one is late or fails', async ()
   mockFetch.mockRejectedValue(new Error('offline'));
   await expect(lookup.resolve(networkIds)).resolves.toEqual(
     new Set(['evm--56']),
+  );
+});
+
+it('keeps a network known to be funded when its lookup fails', async () => {
+  await refreshStockFundedNetworkIds({ account, networkIds });
+  jest.advanceTimersByTime(60_000);
+  // Only the other network answers this time.
+  mockFailedNetworkIds = ['evm--1'];
+  mockFetch.mockResolvedValue([]);
+  await expect(
+    resolveStockFundedNetworkIds({ account, networkIds }),
+  ).resolves.toEqual(new Set(['evm--1']));
+  // Still an aged answer: the next entry asks about it again.
+  expect(peekStockFundedNetworkIds({ account, networkIds })).toBeUndefined();
+  mockFailedNetworkIds = [];
+  mockFetch.mockResolvedValue(['evm--1']);
+  await refreshStockFundedNetworkIds({ account, networkIds });
+  expect(mockFetch).toHaveBeenLastCalledWith({
+    stockFunding: account,
+    networkIds: ['evm--1'],
+  });
+  expect(peekStockFundedNetworkIds({ account, networkIds })).toEqual(
+    new Set(['evm--1']),
+  );
+});
+
+it('reads a network never seen funded as not funded when its lookup fails', async () => {
+  mockFailedNetworkIds = ['evm--56'];
+  await expect(
+    resolveStockFundedNetworkIds({ account, networkIds }),
+  ).resolves.toEqual(new Set(['evm--1']));
+  expect(peekStockFundedNetworkIds({ account, networkIds })).toEqual(
+    new Set(['evm--1']),
   );
 });
 

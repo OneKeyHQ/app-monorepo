@@ -94,10 +94,12 @@ function storeStockFundedNetworks({
   accountKey,
   networkIds,
   fundedNetworkIds,
+  failedNetworkIds,
 }: {
   accountKey: string;
   networkIds: string[];
   fundedNetworkIds: string[];
+  failedNetworkIds: string[];
 }) {
   const entries = fundedNetworksByAccount.get(accountKey) ?? new Map();
   // Re-insert so the map keeps the most recently answered account last.
@@ -105,7 +107,12 @@ function storeStockFundedNetworks({
   fundedNetworksByAccount.set(accountKey, entries);
   const updatedAt = Date.now();
   const funded = new Set(fundedNetworkIds);
+  const failed = new Set(failedNetworkIds);
   networkIds.forEach((id) => {
+    // A lookup that failed says nothing new. A network known to be funded
+    // keeps that answer at its age, as the fallback once the wait is over;
+    // one never seen funded reads as not funded.
+    if (failed.has(id) && entries.get(id)?.funded) return;
     entries.set(id, { funded: funded.has(id), updatedAt });
   });
   while (fundedNetworksByAccount.size > STOCK_FUNDED_NETWORKS_MAX_ACCOUNTS) {
@@ -144,11 +151,12 @@ export function refreshStockFundedNetworkIds({
       stockFunding: account,
       networkIds: staleIds,
     })
-    .then((fundedNetworkIds) => {
+    .then(({ fundedNetworkIds, failedNetworkIds }) => {
       storeStockFundedNetworks({
         accountKey: account.accountKey,
         networkIds: staleIds,
         fundedNetworkIds,
+        failedNetworkIds,
       });
     })
     // A failed request leaves the question open for the next entry.
