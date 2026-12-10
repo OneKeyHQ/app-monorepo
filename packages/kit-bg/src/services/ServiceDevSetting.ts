@@ -926,13 +926,6 @@ class ServiceDevSetting extends ServiceBase {
         indexedAccounts,
         contexts,
       ]);
-      const staleAgentCredentialIds = (
-        await backupAccountBucket.getAll(ELocalDBStoreNames.Credential)
-      )
-        .map((c) => c.id)
-        .filter((id) =>
-          accountUtils.isHyperLiquidAgentCredentialId({ credentialId: id }),
-        );
       const storeNames =
         INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account];
 
@@ -940,28 +933,26 @@ class ServiceDevSetting extends ServiceBase {
         storeNames,
         'readwrite',
       );
-      await Promise.all([
-        migrateAccountBucketRecords({
-          tx: backupTx,
-          records: {
-            cloudSyncItem: cloudSyncItems,
-            context: contexts,
-            credential: liveCredentials.filter(
-              (c) =>
-                !accountUtils.isHyperLiquidAgentCredentialId({
-                  credentialId: c.id,
-                }),
-            ),
-            device: devices,
-            indexedAccount: indexedAccounts,
-            wallet: wallets,
-            account: accounts,
-          },
-        }),
-        ...staleAgentCredentialIds.map((id) =>
-          backupTx.objectStore(ELocalDBStoreNames.Credential)?.delete(id),
-        ),
-      ]);
+      await Promise.all(
+        storeNames.map((storeName) => backupTx.objectStore(storeName)?.clear()),
+      );
+      await migrateAccountBucketRecords({
+        tx: backupTx,
+        records: {
+          cloudSyncItem: cloudSyncItems,
+          context: contexts,
+          credential: liveCredentials.filter(
+            (c) =>
+              !accountUtils.isHyperLiquidAgentCredentialId({
+                credentialId: c.id,
+              }),
+          ),
+          device: devices,
+          indexedAccount: indexedAccounts,
+          wallet: wallets,
+          account: accounts,
+        },
+      });
       await backupTx.done;
 
       const clearTx = await accountBucket.transactionAsync(
