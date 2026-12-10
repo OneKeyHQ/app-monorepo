@@ -104,8 +104,10 @@ export function SupportNavigation({
           {loading ? (
             <Skeleton.BodyMd w={56} />
           ) : (
+            // Only the color marks the selected tab: a weight change would
+            // reflow the label by a pixel.
             <SizableText
-              size={item.selected ? '$bodyMdMedium' : '$bodyMd'}
+              size="$bodyMdMedium"
               color={item.selected ? '$text' : '$textSubdued'}
             >
               {item.label}

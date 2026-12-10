@@ -1882,9 +1882,9 @@ it('shows conversation placeholders until the inbox answers, then its empty stat
   render(<SupportScreen />);
   // An inbox that has not answered yet is loading, not empty.
   expect(screen.getByTestId('support-conversation-list-skeleton')).toBeTruthy();
-  expect(screen.queryByText('No data')).toBeNull();
+  expect(screen.queryByTestId('support-messages-empty')).toBeNull();
   await act(async () => session.resolve(mockSession));
-  await screen.findByText('No data');
+  await screen.findByTestId('support-messages-empty');
   expect(screen.queryByTestId('support-conversation-list-skeleton')).toBeNull();
 });
 

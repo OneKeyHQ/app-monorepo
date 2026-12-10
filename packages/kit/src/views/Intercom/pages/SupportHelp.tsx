@@ -17,7 +17,6 @@ import {
 } from '@onekeyhq/components';
 import type { IModalNavigationProp } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useIntercomUnreadCount } from '@onekeyhq/kit/src/hooks/useIntercomUnreadCount';
 import { getIntercomResponseCache } from '@onekeyhq/kit/src/views/Intercom/client';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -33,7 +32,6 @@ import type {
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
-import { SupportNavigation } from '../components/SupportNavigation';
 import { SupportSessionBoundary } from '../components/SupportSessionBoundary';
 import { useSupportResource } from '../hooks/useSupportResource';
 
@@ -55,7 +53,6 @@ function SupportHelpContent({
   const intl = useIntl();
   const navigation =
     useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
-  const unread = useIntercomUnreadCount();
   const [input, setInput] = useState('');
   const [phrase, setPhrase] = useState('');
   useEffect(() => {
@@ -127,11 +124,24 @@ function SupportHelpContent({
   } else if (failed) {
     emptyState = retryPrompt;
   } else if (!loading) {
+    // No article answers it: hand over to a person instead of ending here.
     emptyState = (
       <Empty
+        icon="SearchOutline"
         title={intl.formatMessage({
           id: ETranslations.global_search_no_results_title,
         })}
+        buttonProps={{
+          testID: 'support-help-contact',
+          children:
+            home.data?.newConversationLabel ||
+            intl.formatMessage({ id: ETranslations.global_contact_us }),
+          onPress: () =>
+            navigation.push(EIntercomRoutes.Conversation, {
+              ...route,
+              conversationId: undefined,
+            }),
+        }}
       />
     );
   }
@@ -156,6 +166,8 @@ function SupportHelpContent({
             autoCapitalize="none"
             returnKeyType="search"
             autoCorrect={false}
+            // Help opens from the search row on the support home.
+            autoFocus
             allowClear
           />
         </YStack>
@@ -210,17 +222,6 @@ function SupportHelpContent({
           )}
         />
       </Page.Body>
-      <Page.Footer>
-        <SupportNavigation
-          home
-          unread={unread}
-          homeLabel={home.data?.homeLabel}
-          messagesLabel={home.data?.messagesLabel}
-          loading={homeLoading}
-          onHome={navigation.pop}
-          onMessages={() => navigation.replace(EIntercomRoutes.Messages, route)}
-        />
-      </Page.Footer>
     </Page>
   );
 }

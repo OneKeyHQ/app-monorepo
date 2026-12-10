@@ -137,6 +137,9 @@ export function MessagePart({
     <XStack
       alignSelf={part.isAdmin ? 'flex-start' : 'flex-end'}
       maxWidth={part.isAdmin ? '96%' : '85%'}
+      // A bubble sizes to its text, and a form field has none: it would
+      // collapse to the width of its label.
+      width={part.form ? '96%' : undefined}
       alignItems="flex-end"
       gap="$2"
       mb={lastInGroup ? '$4' : '$1'}
@@ -151,7 +154,12 @@ export function MessagePart({
           <SupportAvatar avatar={part.avatar} size={28} />
         </YStack>
       ) : null}
-      <YStack flexShrink={1} minWidth={0} gap="$1.5">
+      <YStack
+        flexShrink={1}
+        flexGrow={part.form ? 1 : 0}
+        minWidth={0}
+        gap="$1.5"
+      >
         <YStack
           borderRadius={20}
           borderTopLeftRadius={part.isAdmin && !firstInGroup ? 4 : 20}

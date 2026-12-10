@@ -141,6 +141,7 @@ type IComposerKeyEvent = IImeKeyboardEventLike & {
 function SupportComposer({
   ref,
   editable,
+  busy,
   placeholder,
   image,
   failed,
@@ -150,6 +151,9 @@ function SupportComposer({
 }: {
   ref: Ref<ISupportComposerHandle>;
   editable: boolean;
+  // A message is on its way: typing goes on, sending waits. Disabling the
+  // field instead would blur it and drop the keyboard after every send.
+  busy: boolean;
   placeholder?: string;
   image?: IPickedImage;
   failed: boolean;
@@ -202,7 +206,7 @@ function SupportComposer({
       ) : null}
       <YStack
         testID="support-composer"
-        borderWidth={1.5}
+        borderWidth={1}
         borderColor={focused ? '$borderActive' : '$borderStrong'}
         borderRadius={20}
         bg="$bgApp"
@@ -232,15 +236,15 @@ function SupportComposer({
           accessibilityLabel={intl.formatMessage({
             id: ETranslations.global_contact_us,
           })}
-          minHeight={64}
+          minHeight={44}
           maxHeight={140}
-          numberOfLines={2}
+          numberOfLines={1}
           borderWidth={0}
           borderRadius={0}
           bg="transparent"
-          px="$5"
-          pt="$4"
-          pb="$2"
+          px="$4"
+          pt="$3"
+          pb="$1"
           // The outline reset is web-only. On Android a focus style drops the
           // field's padding while it is focused.
           focusStyle={platformEnv.isNative ? undefined : { outlineWidth: 0 }}
@@ -271,7 +275,7 @@ function SupportComposer({
             width={36}
             height={36}
             ml="$0.5"
-            disabled={!editable}
+            disabled={busy || !editable}
             onPress={() => {
               void onPickImage();
             }}
@@ -287,7 +291,7 @@ function SupportComposer({
             width={36}
             height={36}
             mr="$0.5"
-            disabled={!editable || (!draft.trim() && !image)}
+            disabled={busy || !editable || (!draft.trim() && !image)}
             onPress={submit}
           />
         </XStack>
@@ -639,7 +643,10 @@ function SupportConversationContent({
             ) : null}
           </YStack>
           {pending.status === 'sending' ? (
-            <Spinner />
+            // Sits where the time goes once the message is accepted.
+            <XStack alignSelf="flex-end" h={16} pr="$1" alignItems="center">
+              <Spinner size="small" />
+            </XStack>
           ) : (
             <XStack gap="$2">
               <Button
@@ -704,7 +711,14 @@ function SupportConversationContent({
                 <YStack gap="$2" pb="$4">
                   {/* Above the welcome text: it is known before the open
                       response, so nothing moves when that arrives. */}
-                  <SupportPrimeNote testID="support-chat-prime-note" />
+                  {isPrime ? (
+                    <YStack pb="$3">
+                      <SupportPrimeNote
+                        testID="support-chat-prime-note"
+                        variant="chip"
+                      />
+                    </YStack>
+                  ) : null}
                   {open?.welcome ? (
                     <SizableText color="$textSubdued">
                       {open.welcome}
@@ -790,7 +804,8 @@ function SupportConversationContent({
           <Page.Footer>
             <SupportComposer
               ref={composer}
-              editable={canReply && !pending}
+              editable={canReply}
+              busy={!!pending}
               placeholder={current?.placeholder || open?.composerPlaceholder}
               image={image}
               failed={actionFailed}

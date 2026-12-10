@@ -38,6 +38,7 @@ import type {
   IIntercomParamList,
   IIntercomSupportRoute,
 } from '@onekeyhq/shared/src/routes/intercom';
+import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import {
@@ -52,6 +53,31 @@ import { useSupportResource } from '../hooks/useSupportResource';
 import { SupportError } from './SupportError';
 
 const ARTICLE_PLACEHOLDER_WIDTHS = ['80%', '60%', '70%', '50%'] as const;
+// One surface for every home card: a hairline edge that carries dark mode and
+// a soft, wide shadow that lifts the card in light mode.
+const CARD_STYLE = {
+  bg: '$bgApp',
+  borderWidth: 1,
+  borderColor: '$borderSubdued',
+  borderRadius: '$4',
+  borderCurve: 'continuous',
+  boxShadow: platformEnv.isNative
+    ? undefined
+    : '0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.04)',
+  shadowColor: '$shadowColor',
+  shadowOpacity: 0.05,
+  shadowRadius: 16,
+  shadowOffset: { width: 0, height: 6 },
+  elevation: platformEnv.isNativeAndroid ? 1 : undefined,
+} as const;
+// A pressable card highlights as a whole and shows a keyboard focus ring.
+const CARD_PRESS_STYLE = {
+  ...listItemPressStyle,
+  focusVisibleStyle: {
+    ...listItemPressStyle.focusVisibleStyle,
+    outlineOffset: 2,
+  },
+} as const;
 const CONVERSATION_PLACEHOLDER_ROWS = 5;
 // Intercom serves the label of an external link in one language only. A link
 // to one of these help articles is labelled from the app's translations.
@@ -300,16 +326,11 @@ export function SupportInbox({
       ) : null}
       <YStack px="$5" gap="$3" pb="$4">
         {home && recentLimit && conversations.length ? (
-          <YStack
-            bg="$bgApp"
-            borderWidth={1}
-            borderColor="$borderSubdued"
-            borderRadius={12}
-            overflow="hidden"
-            py="$2"
-          >
+          <YStack {...CARD_STYLE} overflow="hidden" py="$2">
             <XStack
-              px="$4"
+              // Lines up with the text of the rows below.
+              pl="$5"
+              pr="$3"
               pt="$2"
               pb="$1"
               alignItems="center"
@@ -329,13 +350,10 @@ export function SupportInbox({
                 })}
               />
             </XStack>
-            {conversations.slice(0, recentLimit).map((item, index) => (
+            {conversations.slice(0, recentLimit).map((item) => (
               <ConversationRow
                 key={item.id}
                 conversation={item}
-                divider={
-                  index < Math.min(conversations.length, recentLimit) - 1
-                }
                 onPress={() =>
                   navigation.push(EIntercomRoutes.Conversation, {
                     ...route,
@@ -369,22 +387,8 @@ export function SupportInbox({
             px="$4"
             py="$4"
             gap="$4"
-            borderWidth={1}
-            borderColor="$borderSubdued"
-            borderRadius={12}
-            bg="$bgApp"
-            boxShadow={
-              platformEnv.isNative
-                ? undefined
-                : '0 2px 12px rgba(0, 0, 0, 0.08)'
-            }
-            shadowColor="$shadowColor"
-            shadowOpacity={0.06}
-            shadowRadius={12}
-            shadowOffset={{ width: 0, height: 4 }}
-            elevation={platformEnv.isNativeAndroid ? 2 : undefined}
-            hoverStyle={{ bg: '$bgHover' }}
-            pressStyle={{ bg: '$bgActive' }}
+            {...CARD_STYLE}
+            {...(open.data?.canCreateConversation ? CARD_PRESS_STYLE : null)}
             opacity={homeLoading || open.data?.canCreateConversation ? 1 : 0.5}
           >
             <YStack flex={1} gap="$1">
@@ -407,41 +411,27 @@ export function SupportInbox({
           </XStack>
         ) : null}
         {home ? (
-          <YStack
-            testID="support-help-card"
-            bg="$bgApp"
-            borderWidth={1}
-            borderColor="$borderSubdued"
-            borderRadius={12}
-            p="$2"
-            boxShadow={
-              platformEnv.isNative
-                ? undefined
-                : '0 2px 12px rgba(0, 0, 0, 0.08)'
-            }
-            shadowColor="$shadowColor"
-            shadowOpacity={0.06}
-            shadowRadius={12}
-            shadowOffset={{ width: 0, height: 4 }}
-            elevation={platformEnv.isNativeAndroid ? 2 : undefined}
-          >
+          <YStack testID="support-help-card" {...CARD_STYLE} p="$2">
             <XStack
               testID="support-help-search"
               role="button"
               onPress={showHelp}
               alignItems="center"
               px="$3"
-              py="$3"
-              gap="$3"
-              bg="$bgSubdued"
-              borderRadius="$2"
-              hoverStyle={{ bg: '$bgHover' }}
-              pressStyle={{ bg: '$bgActive' }}
+              h="$11"
+              gap="$2"
+              bg="$bgStrong"
+              borderRadius="$3"
+              borderCurve="continuous"
+              {...listItemPressStyle}
+              hoverStyle={{ bg: '$bgStrongHover' }}
+              pressStyle={{ bg: '$bgStrongActive' }}
             >
-              <SizableText size="$bodyLgMedium" flex={1}>
+              {/* Drawn like the search field it opens. */}
+              <Icon name="SearchOutline" size="$5" color="$iconSubdued" />
+              <SizableText size="$bodyLg" color="$textPlaceholder" flex={1}>
                 {intl.formatMessage({ id: ETranslations.global_search })}
               </SizableText>
-              <Icon name="SearchOutline" size="$5" />
             </XStack>
             <YStack pt="$2">
               {homeLoading
@@ -461,17 +451,17 @@ export function SupportInbox({
                   px="$3"
                   py="$2.5"
                   gap="$3"
-                  borderRadius="$2"
-                  hoverStyle={{ bg: '$bgHover' }}
-                  pressStyle={{ bg: '$bgActive' }}
+                  borderRadius="$3"
+                  borderCurve="continuous"
+                  {...listItemPressStyle}
                 >
-                  <SizableText size="$bodyLg" color="$textSubdued" flex={1}>
+                  <SizableText size="$bodyLg" flex={1}>
                     {article.title}
                   </SizableText>
                   <Icon
-                    name="ChevronRightOutline"
+                    name="ChevronRightSmallOutline"
                     size="$5"
-                    color="$icon"
+                    color="$iconSubdued"
                     flexShrink={0}
                   />
                 </XStack>
@@ -488,33 +478,19 @@ export function SupportInbox({
                 role="button"
                 onPress={() => openUrlExternal(link.url)}
                 alignItems="center"
-                px="$5"
+                px="$4"
                 py="$4"
                 gap="$3"
-                bg="$bgApp"
-                borderWidth={1}
-                borderColor="$borderSubdued"
-                borderRadius={12}
-                boxShadow={
-                  platformEnv.isNative
-                    ? undefined
-                    : '0 2px 12px rgba(0, 0, 0, 0.08)'
-                }
-                shadowColor="$shadowColor"
-                shadowOpacity={0.06}
-                shadowRadius={12}
-                shadowOffset={{ width: 0, height: 4 }}
-                elevation={platformEnv.isNativeAndroid ? 2 : undefined}
-                hoverStyle={{ bg: '$bgHover' }}
-                pressStyle={{ bg: '$bgActive' }}
+                {...CARD_STYLE}
+                {...CARD_PRESS_STYLE}
               >
-                <SizableText size="$bodyLg" flex={1}>
+                <SizableText size="$bodyLgMedium" flex={1}>
                   {linkLabel(link)}
                 </SizableText>
                 <Icon
                   name="OpenOutline"
                   size="$5"
-                  color="$icon"
+                  color="$iconSubdued"
                   flexShrink={0}
                 />
               </XStack>
@@ -548,7 +524,9 @@ export function SupportInbox({
               left={0}
               right={0}
               bottom={0}
-              colors={[theme.bgApp.val, theme.bgSubdued.val]}
+              colors={[theme.bgApp.val, theme.bgApp.val, theme.bgSubdued.val]}
+              // Solid behind the header, so the header meets no seam.
+              locations={[0, 0.35, 1]}
             />
           ) : null}
           <FlatList
@@ -566,10 +544,7 @@ export function SupportInbox({
                     {Array.from(
                       { length: CONVERSATION_PLACEHOLDER_ROWS },
                       (_, index) => (
-                        <ConversationRowSkeleton
-                          key={index}
-                          divider={index < CONVERSATION_PLACEHOLDER_ROWS - 1}
-                        />
+                        <ConversationRowSkeleton key={index} />
                       ),
                     )}
                   </YStack>
@@ -578,19 +553,23 @@ export function SupportInbox({
                   <Spinner />
                 ) : null}
                 {!home && inbox.data && !inbox.failed ? (
-                  <Empty
-                    icon="BubblesOutline"
-                    title={intl.formatMessage({
-                      id: ETranslations.global_no_data,
-                    })}
-                  />
+                  <YStack testID="support-messages-empty">
+                    <Empty
+                      icon="BubbleOutline"
+                      // TODO(prototype): move the copy into onekey-i18n.
+                      title={
+                        intl.locale?.startsWith('zh')
+                          ? '还没有对话'
+                          : 'No conversations yet'
+                      }
+                    />
+                  </YStack>
                 ) : null}
               </View>
             }
-            renderItem={({ item, index }) => (
+            renderItem={({ item }) => (
               <ConversationRow
                 conversation={item}
-                divider={index < conversations.length - 1}
                 onPress={() =>
                   navigation.push(EIntercomRoutes.Conversation, {
                     ...route,

@@ -1,4 +1,5 @@
 import { useIntl } from 'react-intl';
+import { StyleSheet } from 'react-native';
 
 import { Icon, SizableText, XStack } from '@onekeyhq/components';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -11,31 +12,74 @@ export function useSupportIsPrime() {
   return isLoggedIn && !!primeSubscription?.isActive;
 }
 
-// TODO(prototype): move the label into onekey-i18n before shipping.
+// TODO(prototype): move the copy into onekey-i18n before shipping.
 function usePriorityLabel() {
   const intl = useIntl();
-  return intl.locale.startsWith('zh')
-    ? 'Prime 会员优先接入、优先处理'
-    : 'Prime · Priority support';
+  return intl.locale?.startsWith('zh')
+    ? { lead: 'Prime', rest: ' 会员优先接入、优先处理' }
+    : { lead: 'Prime', rest: ' · Priority support' };
 }
 
-export function SupportPrimeNote({ testID }: { testID?: string }) {
-  const isPrime = useSupportIsPrime();
+function PrimeMark() {
   const dark = useThemeVariant() === 'dark';
-  const label = usePriorityLabel();
+  return (
+    <Icon
+      name={dark ? 'OnekeyPrimeDarkColored' : 'OnekeyPrimeLightColored'}
+      size="$4"
+      // Centers the 16 px mark on the first 20 px line when the label wraps.
+      my="$0.5"
+      flexShrink={0}
+    />
+  );
+}
+
+function PriorityLabel() {
+  const { lead, rest } = usePriorityLabel();
+  return (
+    <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
+      <SizableText size="$bodyMdMedium" color="$text">
+        {lead}
+      </SizableText>
+      {rest}
+    </SizableText>
+  );
+}
+
+// `inline`: a second line under an entry's label.
+// `chip`: a centered system line at the top of a new conversation, styled like
+// the date that heads a day's messages.
+export function SupportPrimeNote({
+  testID,
+  variant = 'inline',
+}: {
+  testID?: string;
+  variant?: 'inline' | 'chip';
+}) {
+  const isPrime = useSupportIsPrime();
   if (!isPrime) return null;
+  if (variant === 'chip') {
+    return (
+      <XStack
+        testID={testID}
+        alignSelf="center"
+        alignItems="flex-start"
+        gap="$1.5"
+        px="$3"
+        py="$1"
+        borderRadius="$full"
+        borderWidth={StyleSheet.hairlineWidth}
+        borderColor="$borderSubdued"
+        bg="$bgSubdued"
+      >
+        <PrimeMark />
+        <PriorityLabel />
+      </XStack>
+    );
+  }
   return (
     <XStack testID={testID} alignItems="flex-start" gap="$1.5">
-      <Icon
-        name={dark ? 'OnekeyPrimeDarkColored' : 'OnekeyPrimeLightColored'}
-        size="$4"
-        // Centers the 16 px mark on the first 20 px line when the label wraps.
-        my="$0.5"
-        flexShrink={0}
-      />
-      <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
-        {label}
-      </SizableText>
+      <PrimeMark />
+      <PriorityLabel />
     </XStack>
   );
 }
