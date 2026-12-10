@@ -23,7 +23,7 @@ const {
   stableStringify,
 } = require('./pr-arch-brief');
 
-function createFixtureRepo(t) {
+function createFixtureRepo(t, { initGit = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-arch-brief-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const repo = path.join(dir, 'repo');
@@ -58,6 +58,15 @@ function createFixtureRepo(t) {
   fs.writeFileSync(path.join(repo, '.env.local'), 'SECRET_VALUE=123\n');
   fs.writeFileSync(path.join(dir, 'outside.ts'), 'OUTSIDE_SENTINEL\n');
   fs.symlinkSync('../outside.ts', path.join(repo, 'escape.ts'));
+  if (initGit) {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    execFileSync('git', ['config', 'user.email', 'test@onekey.so'], {
+      cwd: repo,
+    });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo });
+    execFileSync('git', ['add', 'packages'], { cwd: repo });
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: repo });
+  }
   return repo;
 }
 
@@ -402,15 +411,15 @@ test('falls back cleanly to Layer A brief when API key is missing or rate-limite
   assert.equal(rateLimited.fallbackReason, 'api_rate_limited');
 });
 
-test('git repo tools exclude untracked local credentials like config.local.json', async (t) => {
+test('git repo tools exclude untracked local credentials, fail closed without git, and support brace globs', async (t) => {
+  const nonGitDir = createFixtureRepo(t, { initGit: false });
+  assert.equal(createRepoTools(nonGitDir), null);
+
   const repoRoot = createFixtureRepo(t);
-  execFileSync('git', ['init', '-q'], { cwd: repoRoot });
-  execFileSync('git', ['config', 'user.email', 'test@onekey.so'], {
-    cwd: repoRoot,
-  });
-  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoRoot });
-  execFileSync('git', ['add', 'packages'], { cwd: repoRoot });
-  execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: repoRoot });
+  assert.equal(
+    createRepoTools(repoRoot, { commitRef: 'nonexistent-ref' }),
+    null,
+  );
 
   fs.mkdirSync(path.join(repoRoot, 'development/perf-ci'), { recursive: true });
   fs.writeFileSync(
@@ -468,6 +477,98 @@ test('git repo tools exclude untracked local credentials like config.local.json'
   );
   assert.equal(scopedSearch.includes('\0'), false);
   assert.match(scopedSearch, /packages\/core\/src\/secret\/bip32\.ts:1:/);
+
+  // Brace globs (not expanded by git :(glob)) work for directory, recursive, basename, and package alternations.
+  for (const braceGlob of [
+    'packages/core/src/secret/*.{ts,tsx}',
+    '**/*.{ts,tsx}',
+    '*.{ts,tsx}',
+    'packages/{core,kit}/src/**/*.ts',
+  ]) {
+    const braceRes = await tools.call(
+      'search_code',
+      { query: 'deriveKey', glob: braceGlob },
+      signal,
+    );
+    assert.match(
+      braceRes,
+      /packages\/core\/src\/secret\/bip32\.ts:1: export function deriveKey/,
+      `expected brace glob ${braceGlob} to match bip32.ts`,
+    );
+  }
+  const nonMatchingBrace = await tools.call(
+    'search_code',
+    { query: 'deriveKey', glob: 'packages/core/src/secret/*.{tsx,jsx}' },
+    signal,
+  );
+  assert.equal(nonMatchingBrace, 'No matches');
+
+  // When Git tree indexing fails, Layer B omits repository tools instead of reading the working tree.
+  const requests = [];
+  const diffText = [
+    'diff --git a/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '--- /dev/null',
+    '+++ b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    '@@ -0,0 +1,2 @@',
+    '+export class SimpleDbEntityEarn {}',
+  ].join('\n');
+  const facts = extractArchFacts(
+    { number: 202, headRefOid: 'h202', title: 'feat: earn', diffText },
+    { repoRoot: nonGitDir },
+  );
+  const triggered = selectTriggeredRules(facts);
+  await analyzeArchWithModel(facts, triggered, {
+    repoRoot: nonGitDir,
+    apiKey: 'mock-key',
+    fetchImpl: async (_url, req) => {
+      requests.push(JSON.parse(req.body));
+      return {
+        ok: true,
+        json: async () => ({
+          status: 'completed',
+          output: [
+            {
+              type: 'message',
+              role: 'assistant',
+              content: [
+                {
+                  type: 'output_text',
+                  text: JSON.stringify({
+                    summary: {
+                      oneLineIntent: 'Earn entity.',
+                      rootCauseAssessment: 'root_cause',
+                      rootCauseRationale: 'Checked from diff.',
+                      overallRisk: 'LOW',
+                    },
+                    items: triggered.map((rule) => ({
+                      ruleId: rule.id,
+                      status: 'PASS',
+                      severity: 'P2',
+                      owner: rule.defaultOwner,
+                      files: rule.files,
+                      finding: 'OK',
+                      directive: null,
+                      questionForFinder: null,
+                      decisionQuestion: null,
+                      verifyHint: 'None',
+                    })),
+                    contextForFinders: {
+                      runtimeScope: 'bg',
+                      touchedBoundaries: ['storage_or_mmkv'],
+                      focusAreas: [],
+                      outOfScope: [],
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        }),
+      };
+    },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].tools, undefined);
 });
 
 test('does not infer nonexistent platform siblings without --repo and uses deterministic stableStringify', () => {

@@ -14,7 +14,7 @@
  * Human Architect (`owner: architect`).
  */
 
-const { execFile, execFileSync, spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -45,22 +45,6 @@ const REASONING_MODEL_RE = /^(?:gpt-6|gpt-5|o[134])/i;
 // while allowing all tracked wallet source files (including packages/core/src/secret/*.ts).
 const PRIVATE_PATH_RE =
   /^(?:\.git|node_modules|\.env(?:\..*)?|.*\.env(?:\..*)?|\.(?:ssh|aws|gnupg|kube|npmrc|netrc|pypirc|gitconfig)|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|.*\.(?:pem|key|p8|p12|pfx|jks|keystore|kdbx|mobileprovision)|(?:credentials|service[._-]?account(?:[._-].*)?)\.json)$/i;
-
-const WALK_SKIP_DIRS = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  'build',
-  '.next',
-  '.turbo',
-  '.cache',
-  'Pods',
-  'DerivedData',
-  'coverage',
-]);
-
-const BINARY_OR_BULK_EXT_RE =
-  /\.(?:png|jpe?g|gif|webp|ico|bmp|tiff?|pdf|zip|gz|tar|tgz|rar|7z|jar|aar|apk|ipa|wasm|ttf|otf|woff2?|eot|mp[34]|mov|wav|ogg|avi|so|dylib|dll|exe|bin|dat|db|sqlite|lock|snap)$/i;
 
 const TEST_FILE_RE =
   /(?:^|\/)(?:__tests__|__mocks__|e2e|tests?)\/|\.(?:test|spec|node-test|e2e)\.[cm]?[jt]sx?$/i;
@@ -559,7 +543,7 @@ function shouldRunLlm(facts, triggeredRules) {
 }
 
 // ---------------------------------------------------------------------------
-// Read-only repository tools for Layer B (`rg` primary + Node walk fallback)
+// Read-only committed-tree repository tools for Layer B (fail-closed)
 // ---------------------------------------------------------------------------
 
 function loadCommittedTreeIndex(root, commitRef) {
@@ -598,32 +582,17 @@ function loadCommittedTreeIndex(root, commitRef) {
 }
 
 function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
-  const root = fs.realpathSync(repoRoot);
-  // When operating on a git repository, serve reads/searches/listings strictly
-  // from the committed PR tree so untracked local credentials (e.g. config.local.json)
-  // are never exposed to the model.
-  const committedTree = loadCommittedTreeIndex(root, commitRef);
-
-  function resolveRepoPath(relative) {
-    if (!validRelativePath(relative)) throw new Error('Path denied');
-    const resolved = path.resolve(root, relative);
-    const fromRoot = path.relative(root, resolved);
-    if (
-      fromRoot.startsWith(`..${path.sep}`) ||
-      fromRoot === '..' ||
-      path.isAbsolute(fromRoot)
-    ) {
-      throw new Error('Path denied');
-    }
-    let current = root;
-    for (const component of fromRoot.split(path.sep).filter(Boolean)) {
-      current = path.join(current, component);
-      if (fs.lstatSync(current).isSymbolicLink()) {
-        throw new Error('Path denied');
-      }
-    }
-    return resolved;
+  let root;
+  try {
+    root = fs.realpathSync(repoRoot);
+  } catch {
+    return null;
   }
+  // Serve reads/searches/listings strictly from the committed PR tree so
+  // untracked local credentials (e.g. config.local.json) can never be exposed
+  // to the model. Fail closed (disable tools) if Git tree indexing fails.
+  const committedTree = loadCommittedTreeIndex(root, commitRef);
+  if (!committedTree) return null;
 
   function normalizeRepoRelative(relative) {
     if (!validRelativePath(relative)) throw new Error('Path denied');
@@ -654,6 +623,12 @@ function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
     return lines;
   }
 
+  function normalizeSearchGlob(glob) {
+    if (!glob) return null;
+    const normalized = path.posix.normalize(glob);
+    return normalized === '.' ? null : normalized;
+  }
+
   function matchesSearchGlob(rel, glob) {
     if (!glob) return true;
     return glob.includes('/')
@@ -661,7 +636,24 @@ function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
       : path.matchesGlob(path.posix.basename(rel), glob);
   }
 
-  function searchCommittedTree(query, glob, signal) {
+  function gitPathFilterForGlob(glob) {
+    if (!glob) return null;
+    // Git :(glob) does not expand {a,b} brace patterns; narrow git grep to the
+    // literal directory prefix (if any) and let matchesSearchGlob filter hits.
+    if (/[{}]/.test(glob)) {
+      const metaIndex = glob.search(/[*?[{]/);
+      const literalPrefix = metaIndex === -1 ? glob : glob.slice(0, metaIndex);
+      const slashIndex = literalPrefix.lastIndexOf('/');
+      const dirPrefix =
+        slashIndex > 0 ? literalPrefix.slice(0, slashIndex) : '';
+      return dirPrefix ? `:(literal)${dirPrefix}` : null;
+    }
+    const gitGlob = glob.includes('/') ? glob : `**/${glob}`;
+    return `:(glob)${gitGlob}`;
+  }
+
+  function searchCommittedTree(query, rawGlob, signal) {
+    const glob = normalizeSearchGlob(rawGlob);
     const args = [
       'grep',
       '-n',
@@ -672,9 +664,9 @@ function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
       query,
       committedTree.commitRef,
     ];
-    if (glob) {
-      const gitGlob = glob.includes('/') ? glob : `**/${glob}`;
-      args.push('--', `:(glob)${gitGlob}`);
+    const pathFilter = gitPathFilterForGlob(glob);
+    if (pathFilter) {
+      args.push('--', pathFilter);
     }
     return new Promise((resolve, reject) => {
       const child = spawn('git', args, {
@@ -756,133 +748,6 @@ function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
     });
   }
 
-  function readLines(file) {
-    const fd = fs.openSync(
-      file,
-      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
-    );
-    try {
-      const stats = fs.fstatSync(fd);
-      if (!stats.isFile() || stats.size > MAX_FILE_BYTES) {
-        throw new Error('File unavailable');
-      }
-      const buffer = Buffer.alloc(stats.size);
-      const count = fs.readSync(fd, buffer, 0, buffer.length, 0);
-      const contents = buffer.subarray(0, count);
-      if (contents.includes(0)) throw new Error('File unavailable');
-      const lines = contents.toString('utf8').split(/\r?\n/);
-      if (lines.at(-1) === '') lines.pop();
-      return lines;
-    } finally {
-      fs.closeSync(fd);
-    }
-  }
-
-  function tryReadLines(relative) {
-    try {
-      return readLines(resolveRepoPath(relative));
-    } catch {
-      return [];
-    }
-  }
-
-  async function* walk(directory, signal) {
-    const entries = await fs.promises.opendir(directory);
-    for await (const entry of entries) {
-      signal.throwIfAborted();
-      if (validRelativePath(entry.name) && !WALK_SKIP_DIRS.has(entry.name)) {
-        const absolute = path.join(directory, entry.name);
-        if (entry.isDirectory()) yield* walk(absolute, signal);
-        if (entry.isFile() && !BINARY_OR_BULK_EXT_RE.test(entry.name)) {
-          yield absolute;
-        }
-      }
-    }
-  }
-
-  function searchWithRg(query, glob, signal) {
-    const rgArgs = [
-      '--hidden',
-      '--fixed-strings',
-      '--line-number',
-      '--with-filename',
-      '--null',
-      '--color=never',
-      '--no-heading',
-      '--max-filesize',
-      '1M',
-      '--max-count',
-      '30',
-      '--glob',
-      '!.git/**',
-      '--glob',
-      '!node_modules/**',
-      '--glob',
-      '!.env*',
-      '--glob',
-      '!*.env*',
-      '--glob',
-      '!*.pem',
-      '--glob',
-      '!*.key',
-      '--glob',
-      '!*.keystore',
-    ];
-    if (glob) rgArgs.push('--glob', glob);
-    rgArgs.push('--', query, '.');
-    return new Promise((resolve, reject) => {
-      execFile(
-        'rg',
-        rgArgs,
-        { cwd: root, signal, maxBuffer: 2 * 1024 * 1024 },
-        (error, stdout) => {
-          if (error) {
-            if (error.code === 1) {
-              resolve('No matches');
-              return;
-            }
-            if (error.name === 'AbortError' || signal.aborted) {
-              reject(error);
-              return;
-            }
-            resolve(null);
-            return;
-          }
-          const lines = [];
-          for (const rawLine of stdout.split(/\r?\n/)) {
-            if (rawLine) {
-              const nulIndex = rawLine.indexOf('\0');
-              if (nulIndex > 0) {
-                const rel = rawLine
-                  .slice(0, nulIndex)
-                  .replace(/^\.[\\/]/, '')
-                  .split(path.sep)
-                  .join('/');
-                const rest = rawLine.slice(nulIndex + 1);
-                let allowed = false;
-                try {
-                  resolveRepoPath(rel);
-                  allowed = true;
-                } catch {
-                  allowed = false;
-                }
-                if (allowed) {
-                  lines.push(`${rel}:${rest}`);
-                  if (lines.length >= 30) break;
-                }
-              }
-            }
-          }
-          resolve(
-            lines.length > 0
-              ? truncateBytes(lines.join('\n'), MAX_TOOL_BYTES)
-              : 'No matches',
-          );
-        },
-      );
-    });
-  }
-
   return {
     async call(name, args, signal) {
       try {
@@ -897,9 +762,7 @@ function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
           ) {
             return 'Invalid line range';
           }
-          const lines = committedTree
-            ? readCommittedLines(args.path)
-            : readLines(resolveRepoPath(args.path));
+          const lines = readCommittedLines(args.path);
           const end = Math.min(endLine, lines.length, startLine + 159);
           return truncateBytes(
             lines
@@ -921,53 +784,15 @@ function createRepoTools(repoRoot, { commitRef = 'HEAD' } = {}) {
           ) {
             return 'Invalid query or glob';
           }
-          if (committedTree) {
-            return await searchCommittedTree(query, glob, signal);
-          }
-          const rgOut = await searchWithRg(query, glob, signal);
-          if (rgOut !== null) return rgOut;
-          const matches = [];
-          for await (const file of walk(root, signal)) {
-            const rel = path.relative(root, file).split(path.sep).join('/');
-            if (matchesSearchGlob(rel, glob)) {
-              for (const [index, line] of tryReadLines(rel).entries()) {
-                if (line.includes(query)) {
-                  matches.push(`${rel}:${index + 1}: ${line}`);
-                  if (matches.length >= 30) break;
-                }
-              }
-              if (matches.length >= 30) break;
-            }
-          }
-          return matches.length > 0
-            ? truncateBytes(matches.join('\n'), MAX_TOOL_BYTES)
-            : 'No matches';
+          return await searchCommittedTree(query, glob, signal);
         }
         if (name === 'list_dir') {
-          if (committedTree) {
-            const dirKey =
-              normalizeRepoRelative(args.path).replace(/\/+$/, '') || '.';
-            const entries = committedTree.dirEntries.get(dirKey);
-            if (!entries) return 'Path denied or unavailable';
-            return truncateBytes(
-              [...entries].toSorted().join('\n'),
-              MAX_TOOL_BYTES,
-            );
-          }
-          const directory = resolveRepoPath(args.path);
-          const entries = await fs.promises.readdir(directory, {
-            withFileTypes: true,
-          });
+          const dirKey =
+            normalizeRepoRelative(args.path).replace(/\/+$/, '') || '.';
+          const entries = committedTree.dirEntries.get(dirKey);
+          if (!entries) return 'Path denied or unavailable';
           return truncateBytes(
-            entries
-              .filter(
-                (entry) =>
-                  validRelativePath(entry.name) &&
-                  (entry.isDirectory() || entry.isFile()),
-              )
-              .map((entry) => `${entry.name}${entry.isDirectory() ? '/' : ''}`)
-              .toSorted()
-              .join('\n'),
+            [...entries].toSorted().join('\n'),
             MAX_TOOL_BYTES,
           );
         }
@@ -1347,9 +1172,13 @@ async function analyzeArchWithModel(
       signal.throwIfAborted();
       const remaining = maxTurns - turn;
       const finalTurn = remaining === 0;
-      const turnNote = finalTurn
-        ? 'Tool budget exhausted. Return the final JSON checkup now.'
-        : `You have up to ${remaining} read-only repository tool calls left. Inspect only files needed to settle uncertain rules.`;
+      let turnNote = `You have up to ${remaining} read-only repository tool calls left. Inspect only files needed to settle uncertain rules.`;
+      if (!tools) {
+        turnNote =
+          'Repository tools are unavailable for this run. Return the final JSON checkup now.';
+      } else if (finalTurn) {
+        turnNote = 'Tool budget exhausted. Return the final JSON checkup now.';
+      }
       const response = await fetchImpl('https://api.openai.com/v1/responses', {
         method: 'POST',
         headers: {
