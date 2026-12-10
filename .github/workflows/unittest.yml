@@ -190,7 +190,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: unittest
-    if: always()
+    # Do not run when the workflow or upstream shard matrix was cancelled
+    # (e.g. concurrency cancel-in-progress), otherwise the shard check below
+    # turns a superseded cancelled run into a false FAILURE check on the PR.
+    if: ${{ always() && !cancelled() && needs.unittest.result != 'cancelled' }}
 
     steps:
       - uses: actions/checkout@v4
