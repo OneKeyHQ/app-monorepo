@@ -40,9 +40,11 @@ const mockCaptureEarnWindowReturn = jest.fn(
 const mockPreActionsBeforeConfirm = jest.fn(
   async (_params: unknown): Promise<Record<string, never>> => ({}),
 );
+// Most cases cover the page from before the redesign, which only the dev
+// setting brings back; the confirm sheet cases switch it off again.
 const mockDevSettings = {
-  enabled: false,
-  settings: { newConfirmLayout: false },
+  enabled: true,
+  settings: { legacyConfirmLayout: true },
 };
 const mockPrepareUnsigned = jest.fn<Promise<IUnsignedTxPro>, [unknown]>();
 const mockPrepareUnsignedTxs = jest.fn<
@@ -81,6 +83,10 @@ jest.mock('./useAppNavigation', () => ({
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  getDevSettingsNewConfirmLayout: (devSettings: {
+    enabled?: boolean;
+    settings?: { legacyConfirmLayout?: boolean };
+  }) => !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout),
   useDevSettingsPersistAtom: () => [mockDevSettings],
 }));
 
@@ -749,13 +755,11 @@ describe('useSignatureConfirm', () => {
     beforeEach(() => {
       mockPlatformEnv.isNativeIOS = true;
       mockPlatformEnv.isNativeIOSPad = false;
-      mockDevSettings.enabled = true;
-      mockDevSettings.settings.newConfirmLayout = true;
+      mockDevSettings.settings.legacyConfirmLayout = false;
     });
     afterEach(() => {
       mockPlatformEnv.isNativeIOS = false;
-      mockDevSettings.enabled = false;
-      mockDevSettings.settings.newConfirmLayout = false;
+      mockDevSettings.settings.legacyConfirmLayout = true;
     });
 
     const sendFromForm = async (

@@ -33,6 +33,7 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import {
+  getDevSettingsNewConfirmLayout,
   useDevSettingsPersistAtom,
   useInscriptionProtectionStateAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -236,9 +237,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   const currentTxUuid =
     reactiveUnsignedTxs?.[0]?.uuid ?? unsignedTxs?.[0]?.uuid;
   const [devSettings] = useDevSettingsPersistAtom();
-  const isNewConfirmLayout = Boolean(
-    devSettings.enabled && devSettings.settings?.newConfirmLayout,
-  );
+  const isNewConfirmLayout = getDevSettingsNewConfirmLayout(devSettings);
   // Today's page shows only what is read now. On the new one, a request read again (its amount edited) stays up as it
   // was last read, the button waiting, rather than going back to its skeleton for a moment.
   const [lastRead, setLastRead] = useState<{
@@ -791,7 +790,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     );
   }
   const confirmModal = useConfirmModalSize(
-    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
+    getDevSettingsNewConfirmLayout(devSettings),
   );
   const isWide = confirmModal.isWide;
   const renderRequestTitle = useCallback(

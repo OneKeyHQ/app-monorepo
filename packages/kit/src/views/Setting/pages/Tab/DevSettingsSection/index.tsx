@@ -3363,9 +3363,9 @@ const BaseDevSettingsSection = () => {
                       </SectionFieldItem>
                       <SectionFieldItem
                         icon="LayoutTopOutline"
-                        name="newConfirmLayout"
-                        title="新版交易确认页"
-                        subtitle="按新设计显示金额、各行和 Show more（单笔交易与签名）"
+                        name="legacyConfirmLayout"
+                        title="旧版交易确认页"
+                        subtitle="切回改版前的交易与签名确认页，用于对比"
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>

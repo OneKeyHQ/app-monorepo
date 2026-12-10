@@ -40,6 +40,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  getDevSettingsNewConfirmLayout: (devSettings: {
+    enabled?: boolean;
+    settings?: { legacyConfirmLayout?: boolean };
+  }) => !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout),
   useDeviceStageAtom: () => [
     { step: 'deviceNotFound', connectId: 'test-device' },
   ],

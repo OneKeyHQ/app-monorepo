@@ -1,6 +1,7 @@
 import {
   devSettingsPersistAtom,
   firmwareUpdateDevSettingsPersistAtom,
+  getDevSettingsNewConfirmLayout,
   getGatedFirmwareUpdateDevSetting,
 } from './devSettings';
 
@@ -57,5 +58,34 @@ describe('getGatedFirmwareUpdateDevSetting', () => {
     await expect(
       getGatedFirmwareUpdateDevSetting('usePreReleaseConfig'),
     ).resolves.toBe(false);
+  });
+});
+
+describe('getDevSettingsNewConfirmLayout', () => {
+  it('gives everyone the redesigned confirm page', () => {
+    expect(getDevSettingsNewConfirmLayout({ enabled: false })).toBe(true);
+    expect(
+      getDevSettingsNewConfirmLayout({ enabled: false, settings: {} }),
+    ).toBe(true);
+    expect(
+      getDevSettingsNewConfirmLayout({ enabled: true, settings: {} }),
+    ).toBe(true);
+  });
+
+  it('goes back to the previous page only for a developer who asks for it', () => {
+    expect(
+      getDevSettingsNewConfirmLayout({
+        enabled: true,
+        settings: { legacyConfirmLayout: true },
+      }),
+    ).toBe(false);
+    // A value left over from a session with dev mode on does not count once
+    // dev mode is off.
+    expect(
+      getDevSettingsNewConfirmLayout({
+        enabled: false,
+        settings: { legacyConfirmLayout: true },
+      }),
+    ).toBe(true);
   });
 });

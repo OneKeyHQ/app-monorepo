@@ -62,6 +62,7 @@ import {
   maybeOpenPrivateSendHistoryDetail,
 } from '@onekeyhq/kit/src/views/Swap/utils/privateSendHistory';
 import {
+  getDevSettingsNewConfirmLayout,
   useCurrencyPersistAtom,
   useDevSettingsPersistAtom,
   useSettingsPersistAtom,
@@ -674,9 +675,7 @@ function HistoryDetails() {
   // of their own).
   const starknetPrivateTx = useStarknetPrivateHistoryTx({
     decodedTx: loadedHistoryTx?.decodedTx,
-    enabled: Boolean(
-      devSettings.enabled && devSettings.settings?.newConfirmLayout,
-    ),
+    enabled: getDevSettingsNewConfirmLayout(devSettings),
   });
   const historyTx = useMemo(() => {
     const readActions = starknetPrivateTx.tx?.decodedTx.actions;
@@ -1941,9 +1940,7 @@ function HistoryDetails() {
     starknetPrivateTx.isPrivateTransfer,
     starknetPrivateTx.tx,
   ]);
-  const isNewLayoutSetting = Boolean(
-    devSettings.enabled && devSettings.settings?.newConfirmLayout,
-  );
+  const isNewLayoutSetting = getDevSettingsNewConfirmLayout(devSettings);
   // With the new layout on, the page waits for its network and the chain's settings before it picks one, so a slow
   // phone never shows today's page first and then swaps it for the new one.
   const isLayoutUndecided =

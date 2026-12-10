@@ -23,6 +23,7 @@ import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useScopedAcknowledgement } from '@onekeyhq/kit/src/hooks/useScopedAcknowledgement';
 import {
+  getDevSettingsNewConfirmLayout,
   useBatchTxSignAtom,
   useDevSettingsPersistAtom,
   useSettingsPersistAtom,
@@ -317,9 +318,7 @@ function BatchTxConfirm() {
   // The new confirm page (T2.10): SignGuard's check rides the one button, and what it found grows into a card over it;
   // a finding that asks for a tick holds every way out that signs or hands back, as the risk checkbox does today.
   const [devSettings] = useDevSettingsPersistAtom();
-  const isNewLayout = Boolean(
-    devSettings.enabled && devSettings.settings?.newConfirmLayout,
-  );
+  const isNewLayout = getDevSettingsNewConfirmLayout(devSettings);
   const siteHost = getSignatureConfirmSiteHost({
     sourceInfo,
     origin: sourceInfo?.origin,

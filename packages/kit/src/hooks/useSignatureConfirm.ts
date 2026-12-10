@@ -10,7 +10,10 @@ import type {
   IUnsignedMessage,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
-import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  getDevSettingsNewConfirmLayout,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
   IApproveInfo,
   ITransferInfo,
@@ -211,15 +214,16 @@ type IUseSignatureConfirmResult = {
   normalizeTxConfirm: INavigationToTxConfirm;
 };
 
-// iPhone floats the new confirm page in its own sheet and Android phones attach one to the bottom, behind the dev setting
-// for now. Tablets keep the modal: their split view pushes into its detail pane, where a root sheet has no place.
+// iPhone floats the new confirm page in its own sheet and Android phones attach one to the bottom. Tablets keep the
+// modal: their split view pushes into its detail pane, where a root sheet has no place. The page from before the
+// redesign, which a developer can switch back to, keeps the modal everywhere.
 export function useIsConfirmSheetEnabled() {
   const [devSettings] = useDevSettingsPersistAtom();
   return (
     Boolean(
       (platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) ||
       (platformEnv.isNativeAndroid && !isNativeTablet()),
-    ) && Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout)
+    ) && getDevSettingsNewConfirmLayout(devSettings)
   );
 }
 

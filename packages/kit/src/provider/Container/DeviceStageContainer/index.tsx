@@ -20,6 +20,7 @@ import { useBackHandler } from '@onekeyhq/components/src/hooks';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
+  getDevSettingsNewConfirmLayout,
   useDevSettingsPersistAtom,
   useDeviceStageAtom,
   useSettingsPersistAtom,
@@ -640,7 +641,7 @@ function DeviceStageContainerCmp() {
       confirmCount={stage?.confirmCount}
       // The countdown comes with the new confirm page; today's prompt shows the device's name.
       confirmExpiresAt={
-        devSettings.enabled && devSettings.settings?.newConfirmLayout
+        getDevSettingsNewConfirmLayout(devSettings)
           ? stage?.confirmExpiresAt
           : undefined
       }
