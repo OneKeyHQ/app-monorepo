@@ -10,7 +10,6 @@ import {
   SizableText,
   XStack,
   YStack,
-  useDialogInstance,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -22,7 +21,6 @@ import {
   applySimpleAmountKey,
   getSimpleLimitPricePreset,
 } from '../../utils/simpleTrading';
-import { PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS } from '../PerpDialogLayout';
 import { PerpsNativeAmountKeypad } from '../PerpsNativeAmountKeypad';
 
 import type { IntlShape } from 'react-intl';
@@ -46,7 +44,6 @@ function OrderTypeContent({
   onConfirm,
 }: IProps) {
   const intl = useIntl();
-  const dialog = useDialogInstance();
   const { midPrice = '' } = useTradingPrice({ perpCoin: coin });
   const [type, setType] = useState(value.type);
   const [edit, setEdit] = useState(() => {
@@ -86,10 +83,12 @@ function OrderTypeContent({
       };
     });
   };
-  const confirm = () => {
-    if (type === 'limit' && !validPrice) return;
+  const confirm = (action?: { preventClose: () => void }) => {
+    if (type === 'limit' && !validPrice) {
+      action?.preventClose();
+      return;
+    }
     onConfirm({ type, price: normalizedPrice });
-    void dialog.close();
   };
   return (
     <YStack gap="$4">
@@ -228,26 +227,18 @@ function OrderTypeContent({
           ) : null}
         </YStack>
       ) : null}
-      <XStack gap="$3" pt="$2">
-        <Button
-          testID="perps-simple-order-type-cancel"
-          flex={1}
-          size="large"
-          onPress={() => dialog.close()}
-        >
-          {intl.formatMessage({ id: ETranslations.global_cancel })}
-        </Button>
-        <Button
-          testID="perps-simple-order-type-confirm"
-          flex={1}
-          size="large"
-          variant="primary"
-          disabled={type === 'limit' && !validPrice}
-          onPress={confirm}
-        >
-          {intl.formatMessage({ id: ETranslations.global_confirm })}
-        </Button>
-      </XStack>
+      <Dialog.Footer
+        cancelButtonProps={{
+          testID: 'perps-simple-order-type-cancel',
+          size: 'large',
+        }}
+        confirmButtonProps={{
+          testID: 'perps-simple-order-type-confirm',
+          size: 'large',
+          disabled: type === 'limit' && !validPrice,
+        }}
+        onConfirm={confirm}
+      />
     </YStack>
   );
 }
@@ -262,8 +253,9 @@ export function showSimpleOrderTypeDialog(
     title: intl.formatMessage({
       id: ETranslations.perp_trade_order_type,
     }),
-    showFooter: false,
-    contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+    boundedSheetLayout: true,
+    fixedHeaderFooterHeight: 'auto',
+    sheetDragArea: 'header',
     renderContent: (
       <PerpsProviderMirror>
         <OrderTypeContent {...props} />
