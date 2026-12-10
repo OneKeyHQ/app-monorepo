@@ -9,6 +9,7 @@ import {
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
   swapStockSelectedFromTokenBalanceAtom,
+  swapToAnotherAccountAddressAtom,
   swapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap/atoms';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
@@ -147,6 +148,28 @@ describe('useSwapStockTopUpTargetCheck', () => {
     mockStore.set(swapSelectToTokenAtom(), payToken);
     mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
     expect(result.current()).toBe(false);
+  });
+
+  it('fails while the swap pays out to a custom recipient', () => {
+    mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.BRIDGE);
+    mockStore.set(swapSelectToTokenAtom(), payToken);
+    const recipient = {
+      networkId: payToken.networkId,
+      address: '0xother',
+      accountInfo: undefined,
+    };
+    const { result } = renderHook(() => useSwapStockTopUpTargetCheck(params));
+    mockStore.set(swapToAnotherAccountAddressAtom(), {
+      ...recipient,
+      enabled: true,
+    });
+    expect(result.current()).toBe(false);
+    // Switched off again: the address is kept but not used.
+    mockStore.set(swapToAnotherAccountAddressAtom(), {
+      ...recipient,
+      enabled: false,
+    });
+    expect(result.current()).toBe(true);
   });
 
   it('never stands in the way of a swap that is not a top-up', () => {

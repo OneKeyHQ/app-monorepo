@@ -6,6 +6,7 @@ import {
   swapFromTokenAmountAtom,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
+  swapToAnotherAccountAddressAtom,
   swapTypeSwitchAtom,
   useSwapContextData,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
@@ -59,9 +60,10 @@ export function useSwapStockTopUpRequest() {
 
 /**
  * For the swap a stock buy's deposit page opens: whether the form still swaps
- * into the pay token it was opened for. The token selectors, the flip and a
- * history order can all change that, and then a broadcast is an ordinary
- * trade, not the top-up the opener is waiting for.
+ * into the pay token it was opened for, to the account that buys. The token
+ * selectors, the flip, a history order and a custom recipient can all change
+ * that, and then a broadcast is an ordinary trade, not the top-up the opener
+ * is waiting for.
  *
  * Takes the params the swap was opened with: a history replay brings its own
  * tokens and must not redefine the target.
@@ -70,23 +72,24 @@ export function useSwapStockTopUpTargetCheck(params?: ISwapInitParams) {
   const { store } = useSwapContextData();
   const isTopUp = Boolean(params?.stockFundingTopUp);
   const target = params?.importToToken;
-  return useCallback(
-    () =>
-      !isTopUp ||
-      Boolean(
-        store &&
-        target &&
-        // A source on another network puts the form on Bridge.
-        [ESwapTabSwitchType.SWAP, ESwapTabSwitchType.BRIDGE].includes(
-          store.get(swapTypeSwitchAtom()),
-        ) &&
-        equalTokenNoCaseSensitive({
-          token1: store.get(swapSelectToTokenAtom()),
-          token2: target,
-        }),
-      ),
-    [isTopUp, store, target],
-  );
+  return useCallback(() => {
+    if (!isTopUp) return true;
+    if (!store || !target) return false;
+    // The funding swap starts with the recipient switch off; an address picked
+    // since may send the pay token to another wallet.
+    const recipient = store.get(swapToAnotherAccountAddressAtom());
+    if (recipient.address && recipient.enabled !== false) return false;
+    return (
+      // A source on another network puts the form on Bridge.
+      [ESwapTabSwitchType.SWAP, ESwapTabSwitchType.BRIDGE].includes(
+        store.get(swapTypeSwitchAtom()),
+      ) &&
+      equalTokenNoCaseSensitive({
+        token1: store.get(swapSelectToTokenAtom()),
+        token2: target,
+      })
+    );
+  }, [isTopUp, store, target]);
 }
 
 /**
