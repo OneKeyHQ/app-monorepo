@@ -42,6 +42,12 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import {
+  AmountKeypad,
+  AmountKeypadPanel,
+  AmountKeypadShortcut,
+  AmountRejectShake,
+} from '@onekeyhq/kit/src/components/AmountKeypad';
+import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
 } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
@@ -133,7 +139,7 @@ import {
 } from '../../utils/utils';
 import { BtcFeeRateInput } from '../BtcFeeRateInput';
 import { CalculationListItem } from '../CalculationList';
-import { EarnFormFooter } from '../EarnFormFooter';
+import { EarnFormFooter, useIsEarnActionInline } from '../EarnFormFooter';
 import { showEarnRiskWarningDialog } from '../EarnRiskWarningDialog';
 import {
   EstimateNetworkFee,
@@ -2308,6 +2314,17 @@ export function UniversalStake({
     },
     [balance, decimals, onUserChangeAmountValue, onMax],
   );
+
+  // On native the modal's form types its amount on the in-app keypad
+  // (Send's keypad zone) instead of the system keyboard; a form whose
+  // button stands inline keeps the system keyboard
+  const isActionInline = useIsEarnActionInline(isInModalContext);
+  const isInAppKeypad = platformEnv.isNative && !isActionInline;
+  // Bumped to shake the amount when the keypad refuses a key
+  const [amountRejectTick, setAmountRejectTick] = useState(0);
+  const handleAmountReject = useCallback(() => {
+    setAmountRejectTick((tick) => tick + 1);
+  }, []);
 
   const currentValue = useMemo<string | undefined>(() => {
     if (Number(amountValue) > 0 && Number(tokenInfo?.price) > 0) {
@@ -5172,6 +5189,20 @@ export function UniversalStake({
     baseConfirmLoading = quoteRefreshing;
     baseConfirmDisabled = isAmountPrecisionInvalid;
   }
+  const footerOverride =
+    isRecoveryOnly ||
+    depositRecordingCanRetry ||
+    depositRecordingCanFinish ||
+    (depositTaskCanQuery && footerActionOverride?.allowStatusQuery)
+      ? undefined
+      : footerActionOverride;
+  const footerGuard =
+    isRecoveryOnly ||
+    depositTaskCanQuery ||
+    depositRecordingCanRetry ||
+    depositRecordingCanFinish
+      ? undefined
+      : actionGuard;
   const guardedAction = useEarnActionGuard({
     action: {
       text: onConfirmText,
@@ -5190,22 +5221,15 @@ export function UniversalStake({
           !depositRecordingCanFinish),
       ),
     },
-    override:
-      isRecoveryOnly ||
-      depositRecordingCanRetry ||
-      depositRecordingCanFinish ||
-      (depositTaskCanQuery && footerActionOverride?.allowStatusQuery)
-        ? undefined
-        : footerActionOverride,
-    guard:
-      isRecoveryOnly ||
-      depositTaskCanQuery ||
-      depositRecordingCanRetry ||
-      depositRecordingCanFinish
-        ? undefined
-        : actionGuard,
+    override: footerOverride,
+    guard: footerGuard,
     identity: actionIdentity,
   });
+  // The button doesn't act on a typed amount: a deposit underway (its
+  // status, retry or finish), or the page's or a guard's own action
+  const isAmountFreeAction = Boolean(
+    activeDepositTask || footerOverride || footerGuard?.action,
+  );
   const loadingConfirmText = confirmWordIdWhileLoading
     ? intl.formatMessage({ id: confirmWordIdWhileLoading })
     : '';
@@ -5820,65 +5844,108 @@ export function UniversalStake({
       amountErrorText?.trim().toLowerCase(),
   );
 
+  const amountBox = (
+    <Stack position="relative" opacity={amountInputDisabled ? 0.7 : 1}>
+      <StakingAmountInput
+        title={
+          inputTitle || intl.formatMessage({ id: ETranslations.earn_deposit })
+        }
+        disabled={amountInputDisabled}
+        hasError={
+          isAmountPrecisionInvalid ||
+          isInsufficientBalance ||
+          isCheckAmountMessageError
+        }
+        value={typedAmountValue}
+        onChange={onUserChangeAmountValue}
+        onBlur={onBlurAmountValue}
+        tokenSelectorTriggerProps={{
+          selectedTokenImageUri: tokenImageUri,
+          selectedTokenImageLoading: tokenImageLoading,
+          selectedTokenSymbol: tokenSymbol,
+          selectedNetworkImageUri: networkLogoURI,
+          ...tokenSelectorTriggerProps,
+          disabled: amountInputDisabled || tokenSelectorTriggerProps?.disabled,
+        }}
+        balanceProps={{
+          value: balance,
+          onPress: onMax,
+          // During a protocol switch the on-screen balance still belongs
+          // to the previous protocol/network — show the built-in balance
+          // skeleton instead of a stale value that jumps on load.
+          loading:
+            Boolean(balanceLoading) ||
+            Boolean(isStakeAssetLoading) ||
+            (Boolean(footerActionOverride?.loading) && !offerSwitch),
+        }}
+        inputProps={{
+          placeholder: '0',
+          autoFocus: !amountInputDisabled,
+        }}
+        valueProps={{
+          value: currentValue,
+          currency: currencySymbol,
+        }}
+        enableMaxAmount
+        usePercentageKeyboardAccessory
+        inAppKeypad={isInAppKeypad}
+        onAmountFocusChange={onAmountFocusChange}
+        onSelectPercentageStage={onSelectPercentageStage}
+        bottomContent={amountBoxBottom}
+        boxTestID={amountBoxTestID}
+        onRefreshBalance={onRefreshBalance}
+      />
+      {amountInputDisabled ? (
+        <Stack position="absolute" w="100%" h="100%" zIndex={1} />
+      ) : null}
+    </Stack>
+  );
+
+  // Send's keypad zone under the form: the quick amounts (100% is Max)
+  // until there's an amount, then the button in their place. A button that
+  // doesn't act on an amount takes the slot from the start.
+  const keypadZone = isInAppKeypad
+    ? (action: ReactNode) => (
+        <AmountKeypadPanel
+          showAction={Number(typedAmountValue) > 0 || isAmountFreeAction}
+          action={action}
+          shortcuts={[25, 50, 100].map((stage) => (
+            <AmountKeypadShortcut
+              key={stage}
+              testID={`earn-amount-shortcut-${stage}`}
+              disabled={amountInputDisabled || !(Number(balance) > 0)}
+              onPress={() => onSelectPercentageStage(stage)}
+            >
+              {`${stage}%`}
+            </AmountKeypadShortcut>
+          ))}
+        >
+          <AmountKeypad
+            testID="earn-amount-keypad"
+            value={typedAmountValue ?? ''}
+            onChange={onUserChangeAmountValue}
+            maxDecimals={decimals}
+            onReject={handleAmountReject}
+            disabled={amountInputDisabled}
+            accessibilityAnnouncement={`${typedAmountValue || '0'} ${
+              tokenSymbol ?? ''
+            }`}
+          />
+        </AmountKeypadPanel>
+      )
+    : undefined;
+
   return (
     <StakingFormWrapper>
       <Stack position="relative">
         <YStack gap="$2">
-          <Stack position="relative" opacity={amountInputDisabled ? 0.7 : 1}>
-            <StakingAmountInput
-              title={
-                inputTitle ||
-                intl.formatMessage({ id: ETranslations.earn_deposit })
-              }
-              disabled={amountInputDisabled}
-              hasError={
-                isAmountPrecisionInvalid ||
-                isInsufficientBalance ||
-                isCheckAmountMessageError
-              }
-              value={typedAmountValue}
-              onChange={onUserChangeAmountValue}
-              onBlur={onBlurAmountValue}
-              tokenSelectorTriggerProps={{
-                selectedTokenImageUri: tokenImageUri,
-                selectedTokenImageLoading: tokenImageLoading,
-                selectedTokenSymbol: tokenSymbol,
-                selectedNetworkImageUri: networkLogoURI,
-                ...tokenSelectorTriggerProps,
-                disabled:
-                  amountInputDisabled || tokenSelectorTriggerProps?.disabled,
-              }}
-              balanceProps={{
-                value: balance,
-                onPress: onMax,
-                // During a protocol switch the on-screen balance still belongs
-                // to the previous protocol/network — show the built-in balance
-                // skeleton instead of a stale value that jumps on load.
-                loading:
-                  Boolean(balanceLoading) ||
-                  Boolean(isStakeAssetLoading) ||
-                  (Boolean(footerActionOverride?.loading) && !offerSwitch),
-              }}
-              inputProps={{
-                placeholder: '0',
-                autoFocus: !amountInputDisabled,
-              }}
-              valueProps={{
-                value: currentValue,
-                currency: currencySymbol,
-              }}
-              enableMaxAmount
-              usePercentageKeyboardAccessory
-              onAmountFocusChange={onAmountFocusChange}
-              onSelectPercentageStage={onSelectPercentageStage}
-              bottomContent={amountBoxBottom}
-              boxTestID={amountBoxTestID}
-              onRefreshBalance={onRefreshBalance}
-            />
-            {amountInputDisabled ? (
-              <Stack position="absolute" w="100%" h="100%" zIndex={1} />
-            ) : null}
-          </Stack>
+          {isInAppKeypad ? (
+            <AmountRejectShake trigger={amountRejectTick}>
+              {amountBox}
+            </AmountRejectShake>
+          ) : (
+            amountBox
+          )}
           {showInlineCheckAmountError || showInlineBalanceError ? (
             <SizableText px="$3.5" size="$bodyMd" color="$textCritical">
               {amountErrorText}
@@ -6223,8 +6290,9 @@ export function UniversalStake({
             loading: effectiveConfirmLoading,
             disabled: effectiveConfirmDisabled,
           }}
+          keypadZone={keypadZone}
           keyboardStage={
-            platformEnv.isNativeIOSPhone ? null : (
+            isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
               <PercentageStageOnKeyboard
                 isAmountFocused={isAmountFocused && !amountInputDisabled}
                 onSelectPercentageStage={
