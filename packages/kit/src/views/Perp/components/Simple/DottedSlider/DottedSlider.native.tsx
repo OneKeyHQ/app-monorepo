@@ -105,6 +105,8 @@ export function DottedSlider({
   segments,
   disabled = false,
   activeColor,
+  fillColors,
+  fillBackgroundColor,
   showBubble = true,
   snapTapToSegment = false,
   onSlideStart,
@@ -112,14 +114,15 @@ export function DottedSlider({
   onSlideCancel,
 }: IDottedSliderProps) {
   const theme = useTheme();
+  const fillEndColor = activeColor ?? theme.bgPrimary.val;
   const color = useMemo(
     () =>
       resolveDottedSliderColor(
-        activeColor ?? theme.bgPrimary.val,
+        fillEndColor,
         theme.neutral3.val,
         theme.bgApp.val,
       ),
-    [activeColor, theme.bgPrimary.val, theme.neutral3.val, theme.bgApp.val],
+    [fillEndColor, theme.neutral3.val, theme.bgApp.val],
   );
   const range = max - min;
   const position = useSharedValue(Math.max(min, Math.min(max, value)));
@@ -355,19 +358,8 @@ export function DottedSlider({
     [theme.neutral2.val],
   );
   const filledStyle = useMemo(
-    () => [styles.fill, { backgroundColor: color }, fillStyle],
-    [color, fillStyle],
-  );
-  const fillColors = useMemo(
-    () => [
-      resolveDottedSliderColor(
-        colord(color).alpha(0.75).toRgbString(),
-        theme.neutral3.val,
-        theme.bgApp.val,
-      ),
-      color,
-    ],
-    [color, theme.neutral3.val, theme.bgApp.val],
+    () => [styles.fill, { backgroundColor: fillBackgroundColor }, fillStyle],
+    [fillBackgroundColor, fillStyle],
   );
   const handleStyle = useMemo(
     () => [styles.thumb, { backgroundColor: color }, thumbStyle],
@@ -409,7 +401,6 @@ export function DottedSlider({
             <Animated.View style={filledStyle}>
               <LinearGradient
                 flex={1}
-                mr={THUMB_SIZE / 2}
                 colors={fillColors}
                 start={GRADIENT_START}
                 end={GRADIENT_END}
