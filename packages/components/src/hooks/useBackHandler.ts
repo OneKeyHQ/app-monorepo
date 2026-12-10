@@ -36,25 +36,35 @@ export const useBackHandler = (
       if (!isKeyDown && overlayStore.resolveBack().kind !== 'pass') return;
       callbackRef.current?.();
     };
+    const usePrototypeEventTarget =
+      typeof EventTarget === 'function' && globalThis instanceof EventTarget;
     if (!isKeyDown) {
       // The preload resize wrapper drops listener options on window.
-      EventTarget.prototype.addEventListener.call(
-        globalThis,
-        'keydown',
-        observeKeyDown,
-        true,
-      );
+      if (usePrototypeEventTarget) {
+        EventTarget.prototype.addEventListener.call(
+          globalThis,
+          'keydown',
+          observeKeyDown,
+          true,
+        );
+      } else {
+        globalThis.addEventListener('keydown', observeKeyDown, true);
+      }
       globalThis.addEventListener('blur', resetEscapePair);
     }
     globalThis.addEventListener(isKeyDown ? 'keydown' : 'keyup', handleKey);
     return () => {
       resetEscapePair();
-      EventTarget.prototype.removeEventListener.call(
-        globalThis,
-        'keydown',
-        observeKeyDown,
-        true,
-      );
+      if (usePrototypeEventTarget) {
+        EventTarget.prototype.removeEventListener.call(
+          globalThis,
+          'keydown',
+          observeKeyDown,
+          true,
+        );
+      } else {
+        globalThis.removeEventListener('keydown', observeKeyDown, true);
+      }
       globalThis.removeEventListener('blur', resetEscapePair);
       globalThis.removeEventListener(
         isKeyDown ? 'keydown' : 'keyup',

@@ -6,6 +6,7 @@ import { rspack } from '@rspack/core';
 import { merge } from 'webpack-merge';
 
 import { nodeEnv } from './constant';
+import { applyLavaMoatToRspackConfig } from './lavamoat';
 import { createBaseConfig } from './rspack.base.config';
 import { createDevelopmentConfig } from './rspack.development.config';
 import { createProductionConfig } from './rspack.prod.config';
@@ -156,8 +157,8 @@ export function createDesktopConfig({
   };
 
   switch (nodeEnv) {
-    case 'production':
-      return merge(
+    case 'production': {
+      const config = merge(
         baseConfig,
         createProductionConfig({ platform, basePath }),
         commonDesktopConfig,
@@ -194,6 +195,12 @@ export function createDesktopConfig({
           ].filter(Boolean),
         },
       );
+      return applyLavaMoatToRspackConfig(config, {
+        target: platform,
+        context: basePath,
+        enableSri: false,
+      });
+    }
     case 'development':
     default:
       return merge(

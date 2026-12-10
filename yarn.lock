@@ -3976,6 +3976,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@endo/immutable-arraybuffer@npm:^1.1.2":
+  version: 1.1.2
+  resolution: "@endo/immutable-arraybuffer@npm:1.1.2"
+  checksum: 10/99159e4a04aad1dbe633b54b90f4591ff527c301ff2dc6585b65949e9c98b8942d726a23815470e6e4641c447bc94368cc96282f8fb50fb78f326b670c48cd16
+  languageName: node
+  linkType: hard
+
 "@endo/immutable-arraybuffer@npm:^2.0.0":
   version: 2.0.0
   resolution: "@endo/immutable-arraybuffer@npm:2.0.0"
@@ -7577,6 +7584,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@lavamoat/aa@npm:5.0.1":
+  version: 5.0.1
+  resolution: "@lavamoat/aa@npm:5.0.1"
+  dependencies:
+    resolve: "npm:1.22.12"
+  bin:
+    lavamoat-ls: src/cli.js
+  checksum: 10/a93db450b850dde46e5ae12383086bc85244c00c2e380fe04f5c59d1d064a6329c3d7eed3d3e15c926a72c6d72976716d2164fee8c8b00254b03a68ce9c9963f
+  languageName: node
+  linkType: hard
+
 "@lavamoat/git-safe-dependencies@npm:1.0.1":
   version: 1.0.1
   resolution: "@lavamoat/git-safe-dependencies@npm:1.0.1"
@@ -7600,6 +7618,24 @@ __metadata:
   peerDependencies:
     "@react-native/js-polyfills": "*"
   checksum: 10/b3966456d2ca8b75161e063e07e5b84fe177df3309dddaa2251e3d4566d3f86aee0aeeb0a4c173bd3bc494eb21419a7f62da479a9e0e14dc6dc8ea87339e1224
+  languageName: node
+  linkType: hard
+
+"@lavamoat/types@npm:^1.0.2":
+  version: 1.0.2
+  resolution: "@lavamoat/types@npm:1.0.2"
+  dependencies:
+    "@babel/types": "npm:7.29.7"
+  checksum: 10/5f52dad4a032c96c98460c587e381dd597929d070f2abca1e62a55780f6b63bc411730d91a4f2b78d16daff159d71c754cad8df1b7e8646a2ec25e0ef841ad87
+  languageName: node
+  linkType: hard
+
+"@lavamoat/types@npm:^2.0.1":
+  version: 2.0.1
+  resolution: "@lavamoat/types@npm:2.0.1"
+  dependencies:
+    "@babel/types": "npm:7.29.7"
+  checksum: 10/3e011a9e2462cc3d910d8e2e23ff71123c0c28ba1fab30e84ba59cdc76240787d3c6636fd89892ffde60c07ea70c06b90fc9f734d98ef0e79556f53b5b44d081
   languageName: node
   linkType: hard
 
@@ -10614,6 +10650,7 @@ __metadata:
     "@expo/webpack-config": "npm:~19.0.1"
     "@formatjs/icu-messageformat-parser": "npm:2.7.8"
     "@glif/filecoin-rpc-client": "npm:3.0.2"
+    "@lavamoat/aa": "npm:5.0.1"
     "@lavamoat/git-safe-dependencies": "npm:1.0.1"
     "@metamask/eth-sig-util": "npm:5.1.0"
     "@mysten/sui": "npm:2.17.0"
@@ -10715,6 +10752,7 @@ __metadata:
     "@wagmi/core": "npm:2.21.0"
     "@walletconnect/sign-client": "npm:2.23.10"
     "@walletconnect/universal-provider": "npm:2.23.10"
+    acorn: "npm:8.15.0"
     agentation: "npm:^3.0.2"
     allotment: "npm:^1.20.5"
     array.prototype.toreversed: "npm:^1.1.2"
@@ -10779,8 +10817,10 @@ __metadata:
     jotai: "npm:^2.5.0"
     js-md5: "npm:^0.8.3"
     jsdom: "npm:^20.0.0"
+    json-stable-stringify: "npm:1.3.0"
     jsonc-parser: "npm:3.2.0"
     juicebox-sdk: "npm:^0.3.4"
+    lavamoat-core: "npm:18.0.5"
     lightweight-charts: "npm:5.2.0"
     long: "npm:^5.2.1"
     lru-cache: "npm:^10.2.0"
@@ -10942,10 +10982,11 @@ __metadata:
     react-native-keyboard-aware-scroll-view: "npm:^0.9.5"
     react-native-root-siblings: "npm:^5.0.1"
     react-native-svg: "npm:15.16.0"
+    react-native-web: "npm:0.21.2"
   languageName: unknown
   linkType: soft
 
-"@onekeyhq/core@workspace:*, @onekeyhq/core@workspace:packages/core":
+"@onekeyhq/core@npm:*, @onekeyhq/core@workspace:*, @onekeyhq/core@workspace:packages/core":
   version: 0.0.0-use.local
   resolution: "@onekeyhq/core@workspace:packages/core"
   dependencies:
@@ -11020,6 +11061,12 @@ __metadata:
     "@onekeyfe/electron-mac-icloud": "npm:1.2.6"
     "@onekeyfe/electron-qr-scanner": "npm:44.0.2"
     "@onekeyfe/electron-windows-hello": "npm:44.0.2-alpha.1"
+    "@onekeyhq/components": "npm:*"
+    "@onekeyhq/core": "npm:*"
+    "@onekeyhq/kit": "npm:*"
+    "@onekeyhq/kit-bg": "npm:*"
+    "@onekeyhq/qr-wallet-sdk": "npm:*"
+    "@onekeyhq/shared": "npm:*"
     "@sentry/electron": "npm:7.8.0"
     "@stoprocent/noble": "npm:2.3.16"
     "@types/adm-zip": "npm:^0"
@@ -11046,14 +11093,17 @@ __metadata:
   resolution: "@onekeyhq/ext@workspace:apps/ext"
   dependencies:
     "@onekeyhq/components": "npm:*"
+    "@onekeyhq/core": "npm:*"
     "@onekeyhq/kit": "npm:*"
+    "@onekeyhq/kit-bg": "npm:*"
+    "@onekeyhq/qr-wallet-sdk": "npm:*"
     "@onekeyhq/shared": "npm:*"
     adm-zip: "npm:0.6.1"
     rimraf: "npm:3.0.2"
   languageName: unknown
   linkType: soft
 
-"@onekeyhq/kit-bg@workspace:packages/kit-bg":
+"@onekeyhq/kit-bg@npm:*, @onekeyhq/kit-bg@workspace:packages/kit-bg":
   version: 0.0.0-use.local
   resolution: "@onekeyhq/kit-bg@workspace:packages/kit-bg"
   dependencies:
@@ -11276,7 +11326,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@onekeyhq/qr-wallet-sdk@workspace:packages/qr-wallet-sdk":
+"@onekeyhq/qr-wallet-sdk@npm:*, @onekeyhq/qr-wallet-sdk@workspace:packages/qr-wallet-sdk":
   version: 0.0.0-use.local
   resolution: "@onekeyhq/qr-wallet-sdk@workspace:packages/qr-wallet-sdk"
   dependencies:
@@ -11314,7 +11364,10 @@ __metadata:
   resolution: "@onekeyhq/web-embed@workspace:apps/web-embed"
   dependencies:
     "@onekeyhq/components": "npm:*"
+    "@onekeyhq/core": "npm:*"
     "@onekeyhq/kit": "npm:*"
+    "@onekeyhq/kit-bg": "npm:*"
+    "@onekeyhq/qr-wallet-sdk": "npm:*"
     "@onekeyhq/shared": "npm:*"
     cross-env: "npm:7.0.3"
     rimraf: "npm:3.0.2"
@@ -11328,7 +11381,10 @@ __metadata:
   dependencies:
     "@aaroon/workbox-rspack-plugin": "npm:^1.0.1"
     "@onekeyhq/components": "npm:*"
+    "@onekeyhq/core": "npm:*"
     "@onekeyhq/kit": "npm:*"
+    "@onekeyhq/kit-bg": "npm:*"
+    "@onekeyhq/qr-wallet-sdk": "npm:*"
     "@onekeyhq/shared": "npm:*"
     rimraf: "npm:3.0.2"
   languageName: unknown
@@ -20824,7 +20880,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/babel__traverse@npm:^7.20.7":
+"@types/babel__traverse@npm:7.28.0, @types/babel__traverse@npm:^7.20.7":
   version: 7.28.0
   resolution: "@types/babel__traverse@npm:7.28.0"
   dependencies:
@@ -23700,6 +23756,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"acorn@npm:8.15.0, acorn@npm:^8.15.0, acorn@npm:^8.9.0":
+  version: 8.15.0
+  resolution: "acorn@npm:8.15.0"
+  bin:
+    acorn: bin/acorn
+  checksum: 10/77f2de5051a631cf1729c090e5759148459cdb76b5f5c70f890503d629cf5052357b0ce783c0f976dd8a93c5150f59f6d18df1def3f502396a20f81282482fa4
+  languageName: node
+  linkType: hard
+
 "acorn@npm:^8.0.4, acorn@npm:^8.1.0, acorn@npm:^8.7.1, acorn@npm:^8.8.1, acorn@npm:^8.8.2":
   version: 8.11.2
   resolution: "acorn@npm:8.11.2"
@@ -23724,15 +23789,6 @@ __metadata:
   bin:
     acorn: bin/acorn
   checksum: 10/2eea1588075124df569b15995423204055c5575ad992283025dddfcb557a0340de7d75cc1bc25dca8df148c60c4222e576e0e519965f0ec7f86f6085c8428824
-  languageName: node
-  linkType: hard
-
-"acorn@npm:^8.15.0, acorn@npm:^8.9.0":
-  version: 8.15.0
-  resolution: "acorn@npm:8.15.0"
-  bin:
-    acorn: bin/acorn
-  checksum: 10/77f2de5051a631cf1729c090e5759148459cdb76b5f5c70f890503d629cf5052357b0ce783c0f976dd8a93c5150f59f6d18df1def3f502396a20f81282482fa4
   languageName: node
   linkType: hard
 
@@ -37635,6 +37691,19 @@ __metadata:
   languageName: node
   linkType: hard
 
+"json-stable-stringify@npm:1.3.0":
+  version: 1.3.0
+  resolution: "json-stable-stringify@npm:1.3.0"
+  dependencies:
+    call-bind: "npm:^1.0.8"
+    call-bound: "npm:^1.0.4"
+    isarray: "npm:^2.0.5"
+    jsonify: "npm:^0.0.1"
+    object-keys: "npm:^1.1.1"
+  checksum: 10/6661e9704733d2826b2012fea7b152ca216c82d8c725c8d390ee6434eabdf43c66fa6e6b423cce9bf95f8fec0ef52004c09a99043c7daf6e58595a0cff204629
+  languageName: node
+  linkType: hard
+
 "json-stable-stringify@npm:^1.0.2":
   version: 1.2.1
   resolution: "json-stable-stringify@npm:1.2.1"
@@ -37938,6 +38007,37 @@ __metadata:
     picocolors: "npm:^1.0.0"
     shell-quote: "npm:^1.8.1"
   checksum: 10/2ef26369d89ad22938c1f5c343a622ff2e8e2f7709901c739ef38319a103b7da400afc147005e765fc0c22fd467eeb5f63f98568b3882e21f7782a4061fdeb60
+  languageName: node
+  linkType: hard
+
+"lavamoat-core@npm:18.0.5":
+  version: 18.0.5
+  resolution: "lavamoat-core@npm:18.0.5"
+  dependencies:
+    "@babel/types": "npm:7.29.7"
+    "@lavamoat/types": "npm:^1.0.2"
+    json-stable-stringify: "npm:1.3.0"
+    lavamoat-tofu: "npm:^9.0.3"
+    ses: "npm:1.15.0"
+  bin:
+    lavamoat-sort-policy: src/policy-sort-cli.js
+  checksum: 10/713b1fb5f1312d074a04f30daa86856a593b6f3a36ecfe94f2d16004a97bc68b6583e8b91303125a4edfced9287b8c01ead3cc0354431c238d0c3b2513fd8f38
+  languageName: node
+  linkType: hard
+
+"lavamoat-tofu@npm:^9.0.3":
+  version: 9.1.1
+  resolution: "lavamoat-tofu@npm:9.1.1"
+  dependencies:
+    "@babel/parser": "npm:7.29.7"
+    "@babel/traverse": "npm:7.29.7"
+    "@babel/types": "npm:7.29.7"
+    "@lavamoat/types": "npm:^2.0.1"
+    "@types/babel__traverse": "npm:7.28.0"
+    type-fest: "npm:4.41.0"
+  peerDependencies:
+    lavamoat-core: ">15.4.0"
+  checksum: 10/b9c01cc0a9351a2f6c5789f5e2ef5eed6283f05e3e62bca7f743d8add8afc2cc0ea3093ee684cbadf454f9ea07568672c9da9200795dd9991eb5a7e67ff9a5c3
   languageName: node
   linkType: hard
 
@@ -45192,6 +45292,20 @@ __metadata:
   languageName: node
   linkType: hard
 
+"resolve@npm:1.22.12, resolve@npm:^1.22.8":
+  version: 1.22.12
+  resolution: "resolve@npm:1.22.12"
+  dependencies:
+    es-errors: "npm:^1.3.0"
+    is-core-module: "npm:^2.16.1"
+    path-parse: "npm:^1.0.7"
+    supports-preserve-symlinks-flag: "npm:^1.0.0"
+  bin:
+    resolve: bin/resolve
+  checksum: 10/1d2a081e4b7198e2a70abd7bbbf8aea5380c2d074b6c870035aab50ebfb7312b6492b3588e752faef83a75147862a3d3e09b222bc9afd536804181fd3a515ef9
+  languageName: node
+  linkType: hard
+
 "resolve@npm:^1.10.0, resolve@npm:^1.20.0, resolve@npm:^1.22.1, resolve@npm:^1.22.4":
   version: 1.22.8
   resolution: "resolve@npm:1.22.8"
@@ -45231,20 +45345,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"resolve@npm:^1.22.8":
-  version: 1.22.12
-  resolution: "resolve@npm:1.22.12"
-  dependencies:
-    es-errors: "npm:^1.3.0"
-    is-core-module: "npm:^2.16.1"
-    path-parse: "npm:^1.0.7"
-    supports-preserve-symlinks-flag: "npm:^1.0.0"
-  bin:
-    resolve: bin/resolve
-  checksum: 10/1d2a081e4b7198e2a70abd7bbbf8aea5380c2d074b6c870035aab50ebfb7312b6492b3588e752faef83a75147862a3d3e09b222bc9afd536804181fd3a515ef9
-  languageName: node
-  linkType: hard
-
 "resolve@npm:^2.0.0-next.4":
   version: 2.0.0-next.5
   resolution: "resolve@npm:2.0.0-next.5"
@@ -45255,6 +45355,20 @@ __metadata:
   bin:
     resolve: bin/resolve
   checksum: 10/2d6fd28699f901744368e6f2032b4268b4c7b9185fd8beb64f68c93ac6b22e52ae13560ceefc96241a665b985edf9ffd393ae26d2946a7d3a07b7007b7d51e79
+  languageName: node
+  linkType: hard
+
+"resolve@patch:resolve@npm%3A1.22.12#optional!builtin<compat/resolve>, resolve@patch:resolve@npm%3A^1.22.8#optional!builtin<compat/resolve>":
+  version: 1.22.12
+  resolution: "resolve@patch:resolve@npm%3A1.22.12#optional!builtin<compat/resolve>::version=1.22.12&hash=9bd1a5"
+  dependencies:
+    es-errors: "npm:^1.3.0"
+    is-core-module: "npm:^2.16.1"
+    path-parse: "npm:^1.0.7"
+    supports-preserve-symlinks-flag: "npm:^1.0.0"
+  bin:
+    resolve: bin/resolve
+  checksum: 10/7c0ee8a1bd6126d7adde06b8cbba7578f6b791560200cd235b696106b9803038fcf680f0273b350a4e9476de1a5194a9a77827cb08e10d80bea38f4d63b1d254
   languageName: node
   linkType: hard
 
@@ -45294,20 +45408,6 @@ __metadata:
   bin:
     resolve: bin/resolve
   checksum: 10/c990146fed81dd7792c56c1d62c170a8c8330bee86ef5d2524f0b1db79cfd9a6e2b4ad3cd4742b2685e51117b67be5d6f8cfd6ffa9c57bd64a1c8c8c9ff4c965
-  languageName: node
-  linkType: hard
-
-"resolve@patch:resolve@npm%3A^1.22.8#optional!builtin<compat/resolve>":
-  version: 1.22.12
-  resolution: "resolve@patch:resolve@npm%3A1.22.12#optional!builtin<compat/resolve>::version=1.22.12&hash=9bd1a5"
-  dependencies:
-    es-errors: "npm:^1.3.0"
-    is-core-module: "npm:^2.16.1"
-    path-parse: "npm:^1.0.7"
-    supports-preserve-symlinks-flag: "npm:^1.0.0"
-  bin:
-    resolve: bin/resolve
-  checksum: 10/7c0ee8a1bd6126d7adde06b8cbba7578f6b791560200cd235b696106b9803038fcf680f0273b350a4e9476de1a5194a9a77827cb08e10d80bea38f4d63b1d254
   languageName: node
   linkType: hard
 
@@ -46215,6 +46315,17 @@ __metadata:
   version: 0.0.1
   resolution: "server-only@npm:0.0.1"
   checksum: 10/c432348956641ea3f460af8dc3765f3a1bdbcf7a1e0205b0756d868e6e6fe8934cdee6bff68401a1dd49ba4a831c75916517a877446d54b334f7de36fa273e53
+  languageName: node
+  linkType: hard
+
+"ses@npm:1.15.0":
+  version: 1.15.0
+  resolution: "ses@npm:1.15.0"
+  dependencies:
+    "@endo/cache-map": "npm:^1.1.0"
+    "@endo/env-options": "npm:^1.1.11"
+    "@endo/immutable-arraybuffer": "npm:^1.1.2"
+  checksum: 10/494894d35de847103ca0e4357632d80436c0e3dbc0e0bf98448a962d2257cb9045db9c6e7737b4003846a690318fcf5c06ef5a9a51c8b47cd4ffeaf2fa330155
   languageName: node
   linkType: hard
 
@@ -48907,6 +49018,13 @@ __metadata:
   version: 4.0.8
   resolution: "type-detect@npm:4.0.8"
   checksum: 10/5179e3b8ebc51fce1b13efb75fdea4595484433f9683bbc2dca6d99789dba4e602ab7922d2656f2ce8383987467f7770131d4a7f06a26287db0615d2f4c4ce7d
+  languageName: node
+  linkType: hard
+
+"type-fest@npm:4.41.0":
+  version: 4.41.0
+  resolution: "type-fest@npm:4.41.0"
+  checksum: 10/617ace794ac0893c2986912d28b3065ad1afb484cad59297835a0807dc63286c39e8675d65f7de08fafa339afcb8fe06a36e9a188b9857756ae1e92ee8bda212
   languageName: node
   linkType: hard
 

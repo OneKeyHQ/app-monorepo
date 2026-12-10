@@ -13,6 +13,7 @@ import {
   targetBrowser,
   webPort,
 } from './constant';
+import { applyLavaMoatToRspackConfig } from './lavamoat';
 import { createBaseConfig } from './rspack.base.config';
 import { createDevelopmentConfig } from './rspack.development.config';
 import { createProductionConfig } from './rspack.prod.config';
@@ -544,10 +545,28 @@ export function createExtConfig({
     throw new Error('The Rspack extension build supports Manifest V3 only.');
   }
 
+  const pagesConfig = createPagesConfig(basePath);
+  const backgroundConfig = createBackgroundConfig(basePath);
+  const contentScriptConfig = createContentScriptConfig(basePath);
+
+  if (isDev) {
+    return [pagesConfig, backgroundConfig, contentScriptConfig];
+  }
+
   return [
-    createPagesConfig(basePath),
-    createBackgroundConfig(basePath),
-    createContentScriptConfig(basePath),
+    applyLavaMoatToRspackConfig(pagesConfig, {
+      target: 'ext/pages',
+      context: basePath,
+    }),
+    applyLavaMoatToRspackConfig(backgroundConfig, {
+      target: 'ext/background',
+      context: basePath,
+      lockdownWorkerChildCompilations: true,
+    }),
+    applyLavaMoatToRspackConfig(contentScriptConfig, {
+      target: 'ext/content-script',
+      context: basePath,
+    }),
   ];
 }
 

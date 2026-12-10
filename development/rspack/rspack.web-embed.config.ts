@@ -3,6 +3,7 @@ import path from 'path';
 import { merge } from 'webpack-merge';
 
 import { nodeEnv, publicUrl } from './constant';
+import { applyLavaMoatToRspackConfig } from './lavamoat';
 import { createBaseConfig } from './rspack.base.config';
 import { createDevelopmentConfig } from './rspack.development.config';
 import { createProductionConfig } from './rspack.prod.config';
@@ -84,7 +85,12 @@ export function createWebEmbedConfig({
           },
         },
       };
-      return config;
+      return applyLavaMoatToRspackConfig(config, {
+        target: 'web-embed',
+        context: basePath,
+        enableSri: true,
+        lockdownWorkerChildCompilations: true,
+      });
     }
     case 'development':
     default:
