@@ -69,8 +69,14 @@ jobs:
             if git -c core.quotePath=false diff -z --name-only --diff-filter=ACMRTUXB HEAD^1 HEAD > "$DIFF_FILE" 2>/dev/null; then
               EXISTING_FILES=()
               while IFS= read -r -d '' f; do
-                if [ -n "$f" ] && [ -f "$f" ]; then
-                  EXISTING_FILES+=("$f")
+                if [ -n "$f" ]; then
+                  # Prefix every relative target with `./` because codacy-cli-v2
+                  # forwards file paths to Opengrep without `--`, so a leading-dash
+                  # filename could otherwise be interpreted as a CLI option.
+                  safe_path="./${f#./}"
+                  if [ -f "$safe_path" ]; then
+                    EXISTING_FILES+=("$safe_path")
+                  fi
                 fi
               done < "$DIFF_FILE"
               if [ "${#EXISTING_FILES[@]}" -eq 0 ]; then

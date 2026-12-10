@@ -95,8 +95,10 @@ jobs:
         run: |
           git fetch origin "$PR_BASE" --depth=50 --no-tags
           if ! git merge-base "origin/$PR_BASE" "$PR_HEAD" >/dev/null 2>&1; then
-            git fetch --unshallow --no-tags || true
-            git fetch origin "$PR_BASE" --no-tags
+            git fetch origin "$PR_BASE" --unshallow --no-tags || {
+              git fetch --unshallow --no-tags || true
+              git fetch origin "$PR_BASE" --no-tags
+            }
           fi
           CHECKER_DIR=$(mktemp -d "$RUNNER_TEMP/bloat-checker.XXXXXX")
           git show "origin/$PR_BASE:development/scripts/check-bloat.mjs" > "$CHECKER_DIR/check-bloat.mjs"
@@ -121,13 +123,15 @@ jobs:
               --json \
               --warn-only > /tmp/bloat-report.json
           }
-          # If a long-lived PR's pre-review baseline commit falls outside the
-          # 50-commit shallow window, unshallow once and retry so merge-base succeeds.
+          # If a long-lived or rebased PR's pre-review baseline commit falls outside
+          # the 50-commit shallow window, unshallow once and retry so merge-base succeeds.
           if ! run_bloat_check; then
             if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
               echo "::notice::Shallow history lacked pre-review baseline ancestry; unshallowing and retrying."
-              git fetch --unshallow --no-tags || true
-              git fetch origin "$PR_BASE" --no-tags
+              git fetch origin "$PR_BASE" --unshallow --no-tags || {
+                git fetch --unshallow --no-tags || true
+                git fetch origin "$PR_BASE" --no-tags
+              }
               run_bloat_check
             else
               exit 1
