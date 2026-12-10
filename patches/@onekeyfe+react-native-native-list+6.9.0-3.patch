@@ -1,8 +1,8 @@
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
-index 12b21d4..368d834 100644
+index 24517d3..787fb78 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
-@@ -1639,7 +1639,9 @@ function isAllowedImageUri(value) {
+@@ -1656,7 +1656,9 @@ function isAllowedImageUri(value) {
  }
  const IMAGE_FIELDS = ['uri', 'width', 'height', 'headers', 'contentFit', 'cachePolicy', 'autoplay', 'optimizeTos', 'overscan', 'loadingStrategy', 'fallbackUri', 'fallbackUris', 'retryTimes'];
  const ICON_FIELDS = ['name', 'tintColor', 'backgroundColor', 'size', 'accessibilityLabel', 'hoverActionKey'];
@@ -13,7 +13,7 @@ index 12b21d4..368d834 100644
  const TEXT_STYLE_FIELDS = ['token', 'fontSize', 'fontWeight', 'color', 'lineHeight', 'lines', 'truncate', 'alignment', 'verticalAlignment', 'offsetY', 'letterSpacing', 'tabularNumbers'];
  const ACCESSORY_FIELDS = {
    value: ['kind', 'text', 'secondary', 'textSegments'],
-@@ -1873,7 +1875,9 @@ function sanitizeDecoration(value, field) {
+@@ -1891,7 +1893,9 @@ function sanitizeDecoration(value, field) {
    if (['leading', 'visual', 'secondaryLeading'].includes(field)) {
      if (next.kind === 'image' && !next.image) return {
        kind: 'token',
@@ -25,10 +25,10 @@ index 12b21d4..368d834 100644
      if (next.kind === 'stackedImages' && (!Array.isArray(next.images) || next.images.length < 2)) return {
        kind: 'token'
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
-index e68848d..b371ade 100644
+index 6891581..30943f9 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
-@@ -875,6 +875,12 @@ function createVisual(context, visual, selectorPresentation) {
+@@ -885,6 +885,12 @@ function createVisual(context, visual, selectorPresentation) {
        frame.querySelector('.ok-native-list-visual-fallback:not(.ok-native-list-visual-corner)')?.remove();
        const fallback = createElement(context.document, 'span', 'ok-native-list-visual-fallback', fallbackIcon ? undefined : 'fallbackText' in visual ? visual.fallbackText ?? '' : '');
        if ('fallbackTextColor' in visual && visual.fallbackTextColor && !fallbackIcon) fallback.style.color = visual.fallbackTextColor;
@@ -41,7 +41,7 @@ index e68848d..b371ade 100644
        if (fallbackIcon) {
          applySelectorIcon(fallback, fallbackIcon.name);
          if (fallbackIcon.tintColor) fallback.style.color = fallbackIcon.tintColor;
-@@ -888,7 +894,10 @@ function createVisual(context, visual, selectorPresentation) {
+@@ -898,7 +904,10 @@ function createVisual(context, visual, selectorPresentation) {
            }
          }
        }
@@ -54,7 +54,7 @@ index e68848d..b371ade 100644
      };
      if (image) image.addEventListener('error', showFallback, {
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts b/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
-index 5ac1c62..558d090 100644
+index 34bccff..4a5ea3a 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
 @@ -266,6 +266,10 @@ type VisualWithImage = Readonly<{
@@ -69,7 +69,7 @@ index 5ac1c62..558d090 100644
      shape?: 'circle' | 'rounded' | 'square';
      cornerIcon?: Readonly<{
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/models.ts b/node_modules/@onekeyfe/react-native-native-list/src/models.ts
-index a88a789..fe167c1 100644
+index 915723d..64b0c2f 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/models.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/models.ts
 @@ -386,6 +386,10 @@ type VisualWithImage = Readonly<{
@@ -84,10 +84,10 @@ index a88a789..fe167c1 100644
    shape?: 'circle' | 'rounded' | 'square';
    cornerIcon?: Readonly<{
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/validation.ts b/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
-index b8f90e6..88c21c2 100644
+index 3d94a29..69d6ec2 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
-@@ -3677,6 +3677,9 @@ const VISUAL_FIELDS = [
+@@ -3724,6 +3724,9 @@ const VISUAL_FIELDS = [
    'fallbackIcon',
    'fallbackText',
    'fallbackTextColor',
@@ -97,7 +97,7 @@ index b8f90e6..88c21c2 100644
    'overlays',
    'borderStyle',
    'borderColor',
-@@ -4345,6 +4348,9 @@ function sanitizeDecoration(value: unknown, field: string): unknown {
+@@ -4393,6 +4396,9 @@ function sanitizeDecoration(value: unknown, field: string): unknown {
            'fallbackIcon',
            'fallbackText',
            'fallbackTextColor',
@@ -108,10 +108,10 @@ index b8f90e6..88c21c2 100644
        };
      if (
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts b/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
-index e3f3b27..c212ee5 100644
+index d0e6a5e..974f853 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
-@@ -1447,6 +1447,16 @@ function createVisual(
+@@ -1457,6 +1457,16 @@ function createVisual(
          !fallbackIcon
        )
          fallback.style.color = visual.fallbackTextColor;
@@ -128,7 +128,7 @@ index e3f3b27..c212ee5 100644
        if (fallbackIcon) {
          applySelectorIcon(fallback, fallbackIcon.name);
          if (fallbackIcon.tintColor)
-@@ -1461,10 +1471,15 @@ function createVisual(
+@@ -1471,10 +1481,15 @@ function createVisual(
            }
          }
        }

@@ -1,8 +1,8 @@
 diff --git a/node_modules/react-native-pager-view/lib/module/CollapsiblePagerView.web.js b/node_modules/react-native-pager-view/lib/module/CollapsiblePagerView.web.js
-index a8de378..5fe8fec 100644
+index 69fa78b..a49b52b 100644
 --- a/node_modules/react-native-pager-view/lib/module/CollapsiblePagerView.web.js
 +++ b/node_modules/react-native-pager-view/lib/module/CollapsiblePagerView.web.js
-@@ -123,6 +123,7 @@ export class CollapsiblePagerView extends React.PureComponent {
+@@ -131,6 +131,7 @@ export class CollapsiblePagerView extends React.PureComponent {
          this.forceUpdate();
        }
      }
@@ -10,14 +10,14 @@ index a8de378..5fe8fec 100644
      this.scheduleScrollConfiguration();
      this.syncFallbackHeader();
      this.notifyMountedPagesChanged();
-@@ -253,24 +254,31 @@ export class CollapsiblePagerView extends React.PureComponent {
+@@ -261,24 +262,30 @@ export class CollapsiblePagerView extends React.PureComponent {
      if (this.disposed || this.chromeMeasureFrame !== null || typeof requestAnimationFrame !== "function") return;
      this.chromeMeasureFrame = requestAnimationFrame(() => {
        this.chromeMeasureFrame = null;
 -      const header = this.headerContent;
 -      const sticky = this.stickyContent;
--      const nextHeader = header?.isConnected ? Math.max(0, header.getBoundingClientRect().height) : 0;
--      const nextSticky = sticky?.isConnected ? Math.max(0, sticky.getBoundingClientRect().height) : 0;
+-      const nextHeader = header?.isConnected ? untransformedHeight(header) : 0;
+-      const nextSticky = sticky?.isConnected ? untransformedHeight(sticky) : 0;
 -      const headerChanged = this.measuredHeaderHeight !== nextHeader || this.headerMeasured !== Boolean(header?.isConnected);
 -      const stickyChanged = this.measuredStickyHeight !== nextSticky || this.stickyMeasured !== Boolean(sticky?.isConnected);
 -      this.measuredHeaderHeight = nextHeader;
@@ -33,15 +33,14 @@ index a8de378..5fe8fec 100644
 +      this.measureChrome();
      });
    };
-+
 +  // OneKey patch: also measured in the commit that mounts the header, so
 +  // the first frame already places the tab bar under it (a frame measured
 +  // later painted the tab bar at the top, then dropped it by the header).
 +  measureChrome = () => {
 +    const header = this.headerContent;
 +    const sticky = this.stickyContent;
-+    const nextHeader = header?.isConnected ? Math.max(0, header.getBoundingClientRect().height) : 0;
-+    const nextSticky = sticky?.isConnected ? Math.max(0, sticky.getBoundingClientRect().height) : 0;
++    const nextHeader = header?.isConnected ? untransformedHeight(header) : 0;
++    const nextSticky = sticky?.isConnected ? untransformedHeight(sticky) : 0;
 +    const headerChanged = this.measuredHeaderHeight !== nextHeader || this.headerMeasured !== Boolean(header?.isConnected);
 +    const stickyChanged = this.measuredStickyHeight !== nextSticky || this.stickyMeasured !== Boolean(sticky?.isConnected);
 +    this.measuredHeaderHeight = nextHeader;
@@ -58,7 +57,7 @@ index a8de378..5fe8fec 100644
    onPageBridge = (key, bridge) => {
      if (bridge) {
        this.pageBridges.set(key, bridge);
-@@ -1012,8 +1020,27 @@ export class CollapsiblePagerView extends React.PureComponent {
+@@ -1020,8 +1027,27 @@ export class CollapsiblePagerView extends React.PureComponent {
      if (this.headerSlot) this.headerSlot.style.transform = transform;
      if (this.stickySlot) this.stickySlot.style.transform = transform;
    };
@@ -87,7 +86,7 @@ index a8de378..5fe8fec 100644
      if (typeof requestAnimationFrame === "function") {
        this.configureFrame = requestAnimationFrame(this.configureActiveScrollElement);
      } else {
-@@ -1099,6 +1126,9 @@ export class CollapsiblePagerView extends React.PureComponent {
+@@ -1107,6 +1133,9 @@ export class CollapsiblePagerView extends React.PureComponent {
          }
          this.restorePageOffset(position);
        };
@@ -98,10 +97,10 @@ index a8de378..5fe8fec 100644
          requestAnimationFrame(restore);
        } else {
 diff --git a/node_modules/react-native-pager-view/src/CollapsiblePagerView.web.tsx b/node_modules/react-native-pager-view/src/CollapsiblePagerView.web.tsx
-index f8a9a74..df95350 100644
+index 7818398..64567f7 100644
 --- a/node_modules/react-native-pager-view/src/CollapsiblePagerView.web.tsx
 +++ b/node_modules/react-native-pager-view/src/CollapsiblePagerView.web.tsx
-@@ -309,6 +309,7 @@ export class CollapsiblePagerView extends React.PureComponent<
+@@ -317,6 +317,7 @@ export class CollapsiblePagerView extends React.PureComponent<
          this.forceUpdate();
        }
      }
@@ -109,17 +108,17 @@ index f8a9a74..df95350 100644
      this.scheduleScrollConfiguration();
      this.syncFallbackHeader();
      this.notifyMountedPagesChanged();
-@@ -460,33 +461,40 @@ export class CollapsiblePagerView extends React.PureComponent<
+@@ -468,33 +469,40 @@ export class CollapsiblePagerView extends React.PureComponent<
        return;
      this.chromeMeasureFrame = requestAnimationFrame(() => {
        this.chromeMeasureFrame = null;
 -      const header = this.headerContent;
 -      const sticky = this.stickyContent;
 -      const nextHeader = header?.isConnected
--        ? Math.max(0, header.getBoundingClientRect().height)
+-        ? untransformedHeight(header)
 -        : 0;
 -      const nextSticky = sticky?.isConnected
--        ? Math.max(0, sticky.getBoundingClientRect().height)
+-        ? untransformedHeight(sticky)
 -        : 0;
 -      const headerChanged =
 -        this.measuredHeaderHeight !== nextHeader ||
@@ -148,10 +147,10 @@ index f8a9a74..df95350 100644
 +    const header = this.headerContent;
 +    const sticky = this.stickyContent;
 +    const nextHeader = header?.isConnected
-+      ? Math.max(0, header.getBoundingClientRect().height)
++      ? untransformedHeight(header)
 +      : 0;
 +    const nextSticky = sticky?.isConnected
-+      ? Math.max(0, sticky.getBoundingClientRect().height)
++      ? untransformedHeight(sticky)
 +      : 0;
 +    const headerChanged =
 +      this.measuredHeaderHeight !== nextHeader ||
@@ -174,7 +173,7 @@ index f8a9a74..df95350 100644
    private onPageBridge = (key: string, bridge: WebCollapsiblePagerPageBridge | null) => {
      if (bridge) {
        this.pageBridges.set(key, bridge);
-@@ -1456,8 +1464,31 @@ export class CollapsiblePagerView extends React.PureComponent<
+@@ -1464,8 +1472,31 @@ export class CollapsiblePagerView extends React.PureComponent<
      if (this.stickySlot) this.stickySlot.style.transform = transform;
    };
  
@@ -207,7 +206,7 @@ index f8a9a74..df95350 100644
      if (typeof requestAnimationFrame === "function") {
        this.configureFrame = requestAnimationFrame(
          this.configureActiveScrollElement
-@@ -1581,6 +1612,9 @@ export class CollapsiblePagerView extends React.PureComponent<
+@@ -1589,6 +1620,9 @@ export class CollapsiblePagerView extends React.PureComponent<
            }
            this.restorePageOffset(position);
          };

@@ -141,11 +141,11 @@ describe('useGetSignatureSections', () => {
     const items = Array.from({ length: 10 }, (_, index) => ({
       createdAt: Date.now() - index,
     }));
-    let resolveEthereumPage: ((value: typeof items) => void) | undefined;
+    let resolveSecondPage: ((value: typeof items) => void) | undefined;
     const method = jest.fn((params: ISignatureItemQueryParams) => {
-      if (params.networkId === ethereumNetworkId && params.offset === 10) {
+      if (params.networkId === allNetworkId && params.offset === 10) {
         return new Promise<typeof items>((resolve) => {
-          resolveEthereumPage = resolve;
+          resolveSecondPage = resolve;
         });
       }
       return Promise.resolve(items);
@@ -168,34 +168,48 @@ describe('useGetSignatureSections', () => {
     await waitFor(() => {
       expect(result.current.sections[0]?.data).toHaveLength(10);
     });
-    act(() => setNetworkId(ethereumNetworkId));
-    await waitFor(() => {
-      expect(method).toHaveBeenCalledWith(
-        expect.objectContaining({ networkId: ethereumNetworkId, offset: 0 }),
-      );
-      expect(result.current.sections[0]?.data).toHaveLength(10);
-    });
     act(() => result.current.onEndReached());
     await waitFor(() => {
-      expect(resolveEthereumPage).toBeDefined();
+      expect(resolveSecondPage).toBeDefined();
     });
 
-    const callsBeforeReturningToAll = method.mock.calls.length;
-    act(() => setNetworkId(allNetworkId));
+    const callsBeforeFiltering = method.mock.calls.length;
+    act(() => setNetworkId(ethereumNetworkId));
     await waitFor(() => {
-      expect(method.mock.calls.length).toBeGreaterThan(
-        callsBeforeReturningToAll,
-      );
+      expect(result.current.sections[0]?.data).toHaveLength(10);
     });
     expect(
       method.mock.calls
-        .slice(callsBeforeReturningToAll)
-        .filter(([params]) => params.networkId === allNetworkId)
+        .slice(callsBeforeFiltering)
+        .filter(([params]) => params.networkId === ethereumNetworkId)
         .map(([params]) => params.offset),
     ).toEqual([0]);
 
     await act(async () => {
-      resolveEthereumPage?.(items);
+      resolveSecondPage?.(items);
     });
+  });
+
+  it('reports no further pages for a filtered query', async () => {
+    const items = Array.from({ length: 12 }, (_, index) => ({
+      createdAt: Date.now() - index,
+    }));
+    const method = jest.fn(() => Promise.resolve(items));
+    const Wrapper = ({ children }: PropsWithChildren) => {
+      const value = useMemo(() => ({ networkId: 'evm--1' }), []);
+      return (
+        <SignatureContext.Provider value={value}>
+          {children}
+        </SignatureContext.Provider>
+      );
+    };
+    const { result } = renderHook(() => useGetSignatureSections(method), {
+      wrapper: Wrapper,
+    });
+
+    await waitFor(() => {
+      expect(result.current.sections[0]?.data).toHaveLength(12);
+    });
+    expect(result.current.hasMore).toBe(false);
   });
 });

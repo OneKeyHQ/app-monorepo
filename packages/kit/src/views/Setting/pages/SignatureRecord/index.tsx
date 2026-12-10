@@ -2,16 +2,15 @@ import { memo, useCallback, useContext, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import {
-  Page,
-  SearchBar,
-  Stack,
-  Tab,
-  Tabs,
-  XStack,
-} from '@onekeyhq/components';
+import { Page, SearchBar, Stack, XStack } from '@onekeyhq/components';
 import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
+import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
+import type {
+  IAppPagerPage,
+  IAppPagerTabBarProps,
+} from '@onekeyhq/kit/src/components/AppPager/types';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
+import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import useConfigurableChainSelector from '@onekeyhq/kit/src/views/ChainSelector/hooks/useChainSelector';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -24,7 +23,7 @@ import { SignatureContext } from './Context';
 import { SignText } from './SignText';
 import { Transactions } from './Transactions';
 
-const ListHeaderComponent = () => {
+const SearchHeader = () => {
   const intl = useIntl();
   const { searchContent, setSearchContent } = useContext(SignatureContext);
   return (
@@ -74,6 +73,9 @@ const ChainSelectorCmp = ({
 
 const ChainSelector = memo(ChainSelectorCmp);
 
+const renderSearchHeader = () => <SearchHeader />;
+const renderTabBar = (props: IAppPagerTabBarProps) => <TabBar {...props} />;
+
 const PageView = () => {
   const intl = useIntl();
   const [networkId, setNetworkId] = useState<string>(
@@ -101,6 +103,34 @@ const PageView = () => {
     [onPress, networkId],
   );
 
+  const isRouteFocused = useRouteIsFocused();
+  // Each page is a NativeList, which owns its native scroll inside the pager.
+  const pages = useMemo<IAppPagerPage[]>(
+    () => [
+      {
+        key: 'transactions',
+        name: intl.formatMessage({ id: ETranslations.settings_transactions }),
+        children: <Transactions />,
+        nativeOwnsScroll: true,
+      },
+      {
+        key: 'signText',
+        name: intl.formatMessage({ id: ETranslations.settings_sign_text }),
+        children: <SignText />,
+        nativeOwnsScroll: true,
+      },
+      {
+        key: 'connectedSites',
+        name: intl.formatMessage({
+          id: ETranslations.explore_dapp_connections,
+        }),
+        children: <ConnectedSites />,
+        nativeOwnsScroll: true,
+      },
+    ],
+    [intl],
+  );
+
   return (
     <Page testID={SettingTestIDs.signatureRecordPage}>
       <Page.Header
@@ -111,33 +141,15 @@ const PageView = () => {
       />
       <SignatureContext.Provider value={values}>
         <Page.Body>
-          <Tabs.Container
-            renderHeader={() => <ListHeaderComponent />}
-            containerStyle={{ flex: 1 }}
-            renderTabBar={(props) => <TabBar {...props} />}
-          >
-            <Tab
-              name={intl.formatMessage({
-                id: ETranslations.settings_transactions,
-              })}
-            >
-              <Transactions />
-            </Tab>
-            <Tab
-              name={intl.formatMessage({
-                id: ETranslations.settings_sign_text,
-              })}
-            >
-              <SignText />
-            </Tab>
-            <Tab
-              name={intl.formatMessage({
-                id: ETranslations.explore_dapp_connections,
-              })}
-            >
-              <ConnectedSites />
-            </Tab>
-          </Tabs.Container>
+          <AppPager
+            testID="signature-record-pager"
+            pages={pages}
+            isRouteFocused={isRouteFocused}
+            // Like the original tabs: every tab keeps its own search-bar state.
+            webPerPageHeaderOffset
+            renderHeader={renderSearchHeader}
+            renderTabBar={renderTabBar}
+          />
         </Page.Body>
       </SignatureContext.Provider>
     </Page>
