@@ -51,7 +51,7 @@ function parseScriptAst(filename, code) {
 }
 
 const importPatternString = '(?<![.\\w$])\\bimport(\\s*(?:\\(|/[/*]))';
-const htmlCommentPatternString = '(?:<!--|-->)';
+const htmlCommentPatternString = '(?:<!--|--!?>)';
 const evalPatternString = '(?<![.\\w$]|function\\s+)\\beval(\\s*\\()';
 
 const htmlCommentPattern = new RegExp(htmlCommentPatternString, 'g');
@@ -464,8 +464,8 @@ function wrapChunkAssets({
       }
 
       edits.sort((a, b) => a.start - b.start);
-      const parts = [];
       let cursor = 0;
+      const parts = [];
       for (const edit of edits) {
         if (edit.start < cursor) {
           throw new Error(
@@ -476,8 +476,10 @@ function wrapChunkAssets({
         cursor = edit.end;
       }
       parts.push(code.slice(cursor));
-      const newCode = parts.join('');
-      compilation.updateAsset(filename, new rspack.sources.RawSource(newCode));
+      compilation.updateAsset(
+        filename,
+        new rspack.sources.RawSource(parts.join('')),
+      );
     }
     totalRewriteMs += performance.now() - rewriteStart;
   }

@@ -346,6 +346,8 @@ function resolveWebEmbedSpecifier({ fallback, resolve }, context, specifier) {
   // Generated icon URLs are fully determined by the canonical/compiler inputs above.
   // Do not require ignored build output when computing a fresh checkout's key.
   if (specifier === '#onekey-icon-assets') return false;
+  // Optional platform/WASM bindings inside oxc-parser are not installed on all hosts.
+  if (specifier.startsWith('@oxc-parser/binding-')) return false;
   if (BUILTIN_MODULES.has(specifier)) {
     const builtinName = specifier.startsWith('node:')
       ? specifier.slice('node:'.length)

@@ -36,18 +36,20 @@ export const useBackHandler = (
       if (!isKeyDown && overlayStore.resolveBack().kind !== 'pass') return;
       callbackRef.current?.();
     };
-    const usePrototypeEventTarget =
-      typeof EventTarget === 'function' && globalThis instanceof EventTarget;
+    let usedPrototypeEventTarget = false;
     if (!isKeyDown) {
-      // The preload resize wrapper drops listener options on window.
-      if (usePrototypeEventTarget) {
+      // The preload resize wrapper drops listener options on window; in
+      // LavaMoat Compartments `globalThis` is not a host EventTarget, so fall
+      // back to `globalThis.addEventListener` when `.call` rejects it.
+      try {
         EventTarget.prototype.addEventListener.call(
           globalThis,
           'keydown',
           observeKeyDown,
           true,
         );
-      } else {
+        usedPrototypeEventTarget = true;
+      } catch {
         globalThis.addEventListener('keydown', observeKeyDown, true);
       }
       globalThis.addEventListener('blur', resetEscapePair);
@@ -55,13 +57,17 @@ export const useBackHandler = (
     globalThis.addEventListener(isKeyDown ? 'keydown' : 'keyup', handleKey);
     return () => {
       resetEscapePair();
-      if (usePrototypeEventTarget) {
-        EventTarget.prototype.removeEventListener.call(
-          globalThis,
-          'keydown',
-          observeKeyDown,
-          true,
-        );
+      if (usedPrototypeEventTarget) {
+        try {
+          EventTarget.prototype.removeEventListener.call(
+            globalThis,
+            'keydown',
+            observeKeyDown,
+            true,
+          );
+        } catch {
+          globalThis.removeEventListener('keydown', observeKeyDown, true);
+        }
       } else {
         globalThis.removeEventListener('keydown', observeKeyDown, true);
       }

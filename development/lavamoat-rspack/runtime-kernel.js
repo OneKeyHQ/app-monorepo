@@ -46,16 +46,28 @@ if (typeof Float64Array === 'function') {
 }
 
 const knownWritableFields = new Set();
+const internedGlobals = Array.isArray(LAVAMOAT.policy.gs)
+  ? LAVAMOAT.policy.gs
+  : null;
 
 values(LAVAMOAT.policy.resources || {}).forEach((resource) => {
   if (Array.isArray(resource.g)) {
     const globalsObj = resource.globals || (resource.globals = {});
     for (let i = 0; i < resource.g.length; i += 1) {
-      if (!(resource.g[i] in globalsObj)) {
-        globalsObj[resource.g[i]] = true;
+      const entry = resource.g[i];
+      const name =
+        typeof entry === 'number' && internedGlobals
+          ? internedGlobals[entry]
+          : entry;
+      if (name && !(name in globalsObj)) {
+        globalsObj[name] = true;
       }
     }
     delete resource.g;
+  }
+  if (resource.p && !resource.packages) {
+    resource.packages = resource.p;
+    delete resource.p;
   }
   if (resource.globals && typeof resource.globals === 'object') {
     entries(resource.globals).forEach(([key, value]) => {

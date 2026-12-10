@@ -195,12 +195,13 @@ class LavaMoatRspackPlugin {
 
       if (this.options.generatePolicyOnly) return;
 
-      // Stage 1: After SWC minification (so SWC can mangle locals & DCE without
-      // `with` scope de-optimization), AST-scan and wrap all protectable modules + Fail-Closed assertion.
+      // Stage 1: After SWC minification and SourceMapDevToolPlugin (DEV_TOOLING = 500)
+      // so all .js.map files are emitted natively before wrapping (and before SRI hashing),
+      // AST-scan and wrap all protectable modules + Fail-Closed assertion.
       compilation.hooks.processAssets.tap(
         {
           name: `${PLUGIN_NAME}_wrapAssets`,
-          stage: rspack.Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE_SIZE + 1,
+          stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING + 1,
         },
         (assets) => {
           if (compilation.compiler !== compiler) return;
@@ -214,11 +215,11 @@ class LavaMoatRspackPlugin {
         },
       );
 
-      // Stage 2: After minification (before dev tooling / sourcemaps), prepend untouched SES prelude to runtime chunk(s)
+      // Stage 2: After wrapping (still before SRI hashing), prepend untouched SES prelude to runtime chunk(s)
       compilation.hooks.processAssets.tap(
         {
           name: `${PLUGIN_NAME}_inlineSes`,
-          stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING - 1,
+          stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING + 2,
         },
         (assets) => {
           if (compilation.compiler !== compiler) return;

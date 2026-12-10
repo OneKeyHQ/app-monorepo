@@ -75,6 +75,18 @@ function toCompactId(id) {
 
 function compactPolicyForRuntime(policyData) {
   const resources = {};
+  const globalTable = [];
+  const globalIndex = new Map();
+  const internGlobal = (name) => {
+    let idx = globalIndex.get(name);
+    if (idx === undefined) {
+      idx = globalTable.length;
+      globalIndex.set(name, idx);
+      globalTable.push(name);
+    }
+    return idx;
+  };
+
   for (const [resId, cfg] of Object.entries(policyData?.resources || {})) {
     if (!cfg || typeof cfg !== 'object') {
       // skip empty
@@ -85,7 +97,7 @@ function compactPolicyForRuntime(policyData) {
         const specialGlobals = {};
         for (const [gKey, gVal] of Object.entries(cfg.globals)) {
           if (gVal === true) {
-            readGlobals.push(gKey);
+            readGlobals.push(internGlobal(gKey));
           } else if (gVal === 'write') {
             specialGlobals[gKey] = 2;
           } else if (gVal !== false) {
@@ -93,7 +105,7 @@ function compactPolicyForRuntime(policyData) {
           }
         }
         if (readGlobals.length > 0) {
-          next.g = readGlobals.toSorted();
+          next.g = readGlobals.toSorted((a, b) => a - b);
         }
         if (Object.keys(specialGlobals).length > 0) {
           next.globals = specialGlobals;
@@ -108,7 +120,7 @@ function compactPolicyForRuntime(policyData) {
           .map(([k]) => toCompactId(k))
           .toSorted((a, b) => String(a).localeCompare(String(b)));
         if (allowed.length > 0) {
-          next.packages = allowed;
+          next.p = allowed;
         }
       }
       if (Object.keys(next).length > 0) {
@@ -116,7 +128,10 @@ function compactPolicyForRuntime(policyData) {
       }
     }
   }
-  return { resources };
+  return {
+    ...(globalTable.length > 0 ? { gs: globalTable } : {}),
+    resources,
+  };
 }
 
 function assembleLavaMoatRuntime({
@@ -135,15 +150,21 @@ function assembleLavaMoatRuntime({
   ]);
   const compactPolicy = compactPolicyForRuntime(policyData);
 
-  const endowmentsToolkitSource = fs.readFileSync(
-    require.resolve('lavamoat-core/src/endowmentsToolkit.js'),
-    'utf8',
+  const endowmentsToolkitSource = minifyJsSource(
+    'endowmentsToolkit',
+    fs.readFileSync(
+      require.resolve('lavamoat-core/src/endowmentsToolkit.js'),
+      'utf8',
+    ),
   );
-  const kernelSource = fs.readFileSync(
-    path.join(__dirname, 'runtime-kernel.js'),
-    'utf8',
+  const kernelSource = minifyJsSource(
+    'runtime-kernel',
+    fs.readFileSync(path.join(__dirname, 'runtime-kernel.js'), 'utf8'),
   );
-  const repairsSource = buildRepairs(policyData);
+  const rawRepairs = buildRepairs(policyData);
+  const repairsSource = rawRepairs
+    ? minifyJsSource(`repairs:${rawRepairs.length}`, rawRepairs)
+    : '';
 
   const fragments = [
     `const LAVAMOAT = Object.create(null);`,
@@ -205,24 +226,32 @@ function createLavaMoatRuntimeModules(params) {
   return modules;
 }
 
-let cachedMinifiedSesSource = null;
+const minifiedCache = new Map();
 
-function getSesPreludeSource() {
-  if (cachedMinifiedSesSource !== null) {
-    return cachedMinifiedSesSource;
+function minifyJsSource(cacheKey, rawSource) {
+  if (minifiedCache.has(cacheKey)) {
+    return minifiedCache.get(cacheKey);
   }
-  const rawSes = fs.readFileSync(require.resolve('ses'), 'utf8');
+  let output = rawSource;
   try {
     const swc = require('@swc/core');
-    const minified = swc.minifySync(rawSes, {
+    const minified = swc.minifySync(rawSource, {
       compress: true,
       mangle: true,
     });
-    cachedMinifiedSesSource = minified.code || rawSes;
+    if (minified.code) {
+      output = minified.code;
+    }
   } catch {
-    cachedMinifiedSesSource = rawSes;
+    output = rawSource;
   }
-  return cachedMinifiedSesSource;
+  minifiedCache.set(cacheKey, output);
+  return output;
+}
+
+function getSesPreludeSource() {
+  const rawSes = fs.readFileSync(require.resolve('ses'), 'utf8');
+  return minifyJsSource('ses-prelude', rawSes);
 }
 
 module.exports = {
