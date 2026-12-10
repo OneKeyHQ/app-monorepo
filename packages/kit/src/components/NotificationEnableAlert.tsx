@@ -58,8 +58,15 @@ function BasicNotificationEnableAlert({
 
     noop(lastSettingsUpdateTime);
 
-    const serverSettings =
-      await backgroundApiProxy.serviceNotification.fetchServerNotificationSettingsWithCache();
+    let serverSettings;
+    try {
+      serverSettings =
+        await backgroundApiProxy.serviceNotification.fetchServerNotificationSettingsWithCache();
+    } catch {
+      return {
+        shouldShow: false,
+      };
+    }
 
     // If serverSettings is undefined (API failed), don't show the alert
     if (!serverSettings) {

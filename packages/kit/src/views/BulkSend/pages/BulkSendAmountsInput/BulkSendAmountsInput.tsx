@@ -191,8 +191,26 @@ function BaseBulkSendAmountsInput({
   const isNativeBatchTransfer =
     vaultSettings?.nativeBatchTransferEnabled ?? false;
 
-  // Tell users up front that a large list is split and signed per tx
-  const maxTransfersPerTx = vaultSettings?.bulkSendMaxTransfersPerTx;
+  // Tell users up front that a large list is split and signed per tx. The
+  // limit comes from the background so the count matches the actual split,
+  // which depends on the signing device on some networks.
+  const isNativeToken = Boolean(tokenInfo?.isNative);
+  const isSameAmount = useMemo(
+    () => bulkSendUtils.isSameAmountTransfers(transfersInfo),
+    [transfersInfo],
+  );
+  const { result: maxTransfersPerTx } = usePromiseResult(
+    async () =>
+      isOneToMany && accountId
+        ? backgroundApiProxy.serviceSend.getBulkSendMaxTransfersPerTx({
+            networkId,
+            accountId,
+            isNativeToken,
+            isSameAmount,
+          })
+        : undefined,
+    [isOneToMany, networkId, accountId, isNativeToken, isSameAmount],
+  );
   const splitTxCount = useMemo(
     () =>
       isOneToMany

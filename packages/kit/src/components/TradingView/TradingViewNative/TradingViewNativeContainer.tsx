@@ -39,7 +39,10 @@ import {
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
-import { useTradingViewSettingsThemeColors } from '../TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors';
+import {
+  getTradingViewSettingsThemeColorHex,
+  useTradingViewSettingsThemeColors,
+} from '../TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors';
 import {
   canToggleTradingViewNativeIndicatorOn,
   getAppNativeIndicators,
@@ -1508,6 +1511,12 @@ const TradingViewNativeContent = memo(
       layoutId,
       storageNamespace,
     });
+    // A drawing color saved as a theme token is shown as the theme has it now.
+    const restoreDrawingColor = useCallback(
+      (color: string) =>
+        getTradingViewSettingsThemeColorHex(color, themeColors),
+      [themeColors],
+    );
     // Pane order and heights follow the indicator settings they arrange: one
     // set per namespace, plus one per split-view panel.
     const indicatorPanesStorageKey = `${storageNamespace ?? 'market'}${
@@ -1529,6 +1538,7 @@ const TradingViewNativeContent = memo(
           drawingStorageKey={drawingStorageKey}
           indicatorPanesStorageKey={indicatorPanesStorageKey}
           loadDrawingHistory={loadDrawingHistory}
+          restoreDrawingColor={restoreDrawingColor}
           prioritizePageScroll={
             prioritizePageScroll && !isNativeChartFullscreen
           }

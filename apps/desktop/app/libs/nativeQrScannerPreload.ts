@@ -9,10 +9,16 @@ import type {
   IDesktopQrScanner,
 } from '@onekeyhq/shared/types/desktopQrScanner';
 
-export function createNativeQrScannerBridge(): IDesktopQrScanner | undefined {
+export function createNativeQrScannerBridge({
+  platform,
+  isMainFrame,
+}: {
+  platform: string | undefined;
+  isMainFrame: boolean;
+}): IDesktopQrScanner | undefined {
   if (
-    !process.isMainFrame ||
-    (process.platform !== 'darwin' && process.platform !== 'win32') ||
+    !isMainFrame ||
+    (platform !== 'darwin' && platform !== 'win32') ||
     !sharedTexture
   )
     return undefined;
