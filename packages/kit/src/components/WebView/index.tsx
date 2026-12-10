@@ -40,6 +40,8 @@ export interface IWebViewProps
   containerProps?: ComponentProps<typeof Stack>;
   customReceiveHandler?: IJsBridgeReceiveHandler;
   nativeWebviewSource?: WebViewSource | undefined;
+  /** Opt in only for the packaged native WebEmbed singleton. */
+  oneKeyWebEmbedAssets?: boolean;
   nativeInjectedJavaScriptBeforeContentLoaded?: string;
   isSpinnerLoading?: boolean;
   pullToRefreshEnabled?: boolean;

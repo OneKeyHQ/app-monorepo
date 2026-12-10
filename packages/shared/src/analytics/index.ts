@@ -123,7 +123,9 @@ export class Analytics {
           },
         });
       } else {
-        void this.requestEvent(eventName, eventProps);
+        void this.requestEvent(eventName, eventProps).catch(() => {
+          // Best-effort fire-and-forget analytics must not surface unhandled rejections.
+        });
       }
     } else {
       this.cacheEvents.push([eventName, eventProps]);
@@ -275,7 +277,9 @@ export class Analytics {
 
   public updateUserProfile(attributes: IAnalyticsUserProfile) {
     if (this.instanceId && this.baseURL) {
-      void this.requestUserProfile(attributes);
+      void this.requestUserProfile(attributes).catch(() => {
+        // Best-effort fire-and-forget analytics must not surface unhandled rejections.
+      });
     } else {
       this.cacheUserProfile.push(attributes);
     }

@@ -25,6 +25,11 @@ export interface ITradingViewIndicatorOption {
   label: string;
   value: string;
   active?: boolean;
+  /**
+   * Panes an active sub-indicator takes when the chart shows it more than
+   * once. Without it the indicator counts as one pane.
+   */
+  paneCount?: number;
 }
 
 export interface ITradingViewNativeIndicatorSelection {
