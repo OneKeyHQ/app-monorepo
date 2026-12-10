@@ -13,13 +13,13 @@ import {
   defaultSelectedAccount,
   selectedAccountsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision.desktop';
+import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 
 import { getDesktopGuideScope } from './earnGuide.utils';
 import {
@@ -27,38 +27,22 @@ import {
   subscribeExternalGuideScope,
   verifyExternalGuideScope,
 } from './externalGuideScopeRegistry';
-import { useEarnGuideScroll } from './useEarnGuideScroll';
-import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard.desktop';
+import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard';
 
 const mockStore = createStore();
-const mockSetCollapsed = jest.fn<void, [string, boolean]>();
-let mockLiveScope = 'a';
+let mockSelectorStore: typeof mockStore | undefined = mockStore;
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
-jest.mock('./earnGuideStore', () => ({
-  earnGuideStore: {
-    getSnapshot: () => ({
-      saved: {},
-      live: {
-        scope: mockLiveScope,
-        hasWallet: true,
-        isWatching: false,
-        hasPositions: false,
-        isLoading: false,
-        hasGas: false,
-      },
-    }),
-    setCollapsed: (scope: string, collapsed: boolean) =>
-      mockSetCollapsed(scope, collapsed),
-  },
-}));
+const setNative = (isNative: boolean) => {
+  (platformEnv as { isNative: boolean }).isNative = isNative;
+};
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   ...jest.requireActual<
     typeof import('@onekeyhq/kit/src/states/jotai/contexts/accountSelector')
   >('@onekeyhq/kit/src/states/jotai/contexts/accountSelector'),
-  useAccountSelectorContextData: () => ({ store: mockStore }),
+  useAccountSelectorContextData: () => ({ store: mockSelectorStore }),
 }));
 
 const selected = (id: string) => ({
@@ -88,56 +72,43 @@ const active = (id: string) => ({
 });
 
 beforeEach(() => {
-  mockSetCollapsed.mockClear();
-  mockLiveScope = 'a';
+  mockSelectorStore = mockStore;
+  setNative(false);
   mockStore.set(selectedAccountsAtom(), { 0: selected('a') });
   mockStore.set(activeAccountsAtom(), { 0: active('a') });
   mockStore.set(activeAccountEpochAtom(), { 0: 1 });
 });
 
-it('guards the registered scroll handler during account switches and after unmount', () => {
-  const handlers: Array<((offset: number) => void) | null> = [];
-  const register = (handler: ((offset: number) => void) | null) => {
-    handlers.push(handler);
-  };
-  const { rerender, unmount } = renderHook(
-    ({ scope, isActive }) => {
-      const selectorGuard = useEarnGuideSelectorGuard({
-        scope,
-        currentScope: scope,
-      });
-      useEarnGuideScroll({
-        currentScope: scope,
-        isActive,
-        selectorGuard,
-        onRegister: register,
-      });
-    },
-    { initialProps: { scope: 'a', isActive: true } },
+// GUIDE-11 took the guide's scroll fold away; the guard moved out of its
+// .web file, so a native screen outside an account selector (the Earn window
+// on a phone) has none to follow: the scopes alone decide there (P6)
+it('falls back to the scopes alone on a native screen outside an account selector', () => {
+  setNative(true);
+  mockSelectorStore = undefined;
+  const { result, rerender } = renderHook(
+    ({ scope, currentScope, isScopePending }) =>
+      useEarnGuideSelectorGuard({ scope, currentScope, isScopePending }),
+    { initialProps: { scope: 'a', currentScope: 'a', isScopePending: false } },
   );
-  const oldScroll = handlers.at(-1);
-  if (!oldScroll)
-    throw new OneKeyLocalError('scroll handler was not registered');
-  act(() => oldScroll(120));
-  expect(mockSetCollapsed).toHaveBeenCalledWith('a', true);
-  mockSetCollapsed.mockClear();
-  act(() => {
-    mockStore.set(selectedAccountsAtom(), { 0: selected('b') });
-    oldScroll(120);
-  });
-  expect(mockSetCollapsed).not.toHaveBeenCalled();
-  mockLiveScope = 'b';
-  act(() => mockStore.set(activeAccountsAtom(), { 0: active('b') }));
-  rerender({ scope: 'b', isActive: true });
-  act(() => oldScroll(120));
-  expect(mockSetCollapsed).toHaveBeenCalledWith('b', true);
-  mockSetCollapsed.mockClear();
-  rerender({ scope: 'b', isActive: false });
-  act(() => oldScroll(120));
-  expect(mockSetCollapsed).not.toHaveBeenCalled();
-  unmount();
-  act(() => oldScroll(120));
-  expect(mockSetCollapsed).not.toHaveBeenCalled();
+  expect(result.current.isCurrent()).toBe(true);
+  expect(result.current.isOwnerCurrent()).toBe(true);
+  rerender({ scope: 'a', currentScope: 'b', isScopePending: false });
+  expect(result.current.isCurrent()).toBe(false);
+  rerender({ scope: 'b', currentScope: 'b', isScopePending: true });
+  expect(result.current.isCurrent()).toBe(false);
+  rerender({ scope: 'b', currentScope: 'b', isScopePending: false });
+  expect(result.current.isCurrent()).toBe(true);
+});
+
+it('still requires the selector on the web', () => {
+  mockSelectorStore = undefined;
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  expect(() =>
+    renderHook(() =>
+      useEarnGuideSelectorGuard({ scope: 'a', currentScope: 'a' }),
+    ),
+  ).toThrow('Account selector store not initialized');
+  jest.mocked(console.error).mockRestore();
 });
 
 it('invalidates old callbacks synchronously for A to B to A and permits a stable B', () => {

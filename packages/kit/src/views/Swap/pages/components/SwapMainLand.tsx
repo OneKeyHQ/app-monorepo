@@ -99,6 +99,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { useSwapProJumpTokenAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/swap';
+import { XMR_DECIMALS } from '@onekeyhq/shared/src/config/xmr';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -1054,51 +1055,11 @@ const SwapMainLoad = ({
     toAddressInfo?.address,
   ]);
 
+  const fromNetworkId = fromSelectToken?.networkId;
+  const reserveGas = swapNativeTokenReserveGas.find(
+    (item) => item.networkId === fromNetworkId,
+  )?.reserveGas;
   const shouldReserveFromTokenGas = shouldReserveSwapGas(fromSelectToken);
-  const checkNativeTokenGasToast = useCallback(() => {
-    if (!safeFromTokenBalanceAmount) {
-      return undefined;
-    }
-    if (!shouldReserveFromTokenGas) {
-      return safeFromTokenBalanceAmount;
-    }
-    const reserveGas = swapNativeTokenReserveGas.find(
-      (item) => item.networkId === fromSelectToken?.networkId,
-    )?.reserveGas;
-    const { maxAmount, notice } = resolveSwapMaxAmountWithGasReserve({
-      balance: safeFromTokenBalanceAmount,
-      reserveGas,
-      decimals: fromSelectToken?.decimals,
-    });
-    if (notice === 'reserveExceedsBalance' && reserveGas) {
-      Toast.message({
-        title: intl.formatMessage(
-          { id: ETranslations.swap_max_insufficient_for_network_fees__msg },
-          {
-            token: fromSelectToken?.symbol ?? '',
-            amount: numberFormat(reserveGas.toString(), {
-              formatter: 'balance',
-            }),
-          },
-        ),
-      });
-    } else if (notice === 'reserveUnknown') {
-      Toast.message({
-        title: intl.formatMessage({
-          id: ETranslations.swap_native_token_max_tip,
-        }),
-      });
-    }
-    return maxAmount;
-  }, [
-    safeFromTokenBalanceAmount,
-    shouldReserveFromTokenGas,
-    fromSelectToken?.networkId,
-    fromSelectToken?.decimals,
-    fromSelectToken?.symbol,
-    swapNativeTokenReserveGas,
-    intl,
-  ]);
 
   const maxAccountId = focusSwapPro
     ? swapProAccount.result?.id
@@ -1139,22 +1100,19 @@ const SwapMainLoad = ({
     ],
   );
 
-  const xmrMaxRequestRef = useRef<Promise<string> | undefined>(undefined);
-  const fromNetworkId = fromSelectToken?.networkId;
-  const xmrMaxAccountReady =
-    !focusSwapPro &&
-    swapFromAddressInfo.isAddressInfoReady &&
-    swapFromAddressInfo.networkId === fromNetworkId;
-  const shouldCheckXmrPayment =
-    isXmrSwapNetwork(fromNetworkId) &&
+  const isXmrFromNetwork = isXmrSwapNetwork(fromNetworkId);
+  const canUseXmrMax =
+    isXmrFromNetwork &&
     fromSelectToken?.isNative &&
-    toSelectToken &&
     isSwapOrBridge &&
     isFocused &&
     !isAppLocked &&
-    xmrMaxAccountReady;
+    !focusSwapPro &&
+    !isFormSourceAccountUnresolved &&
+    swapFromAddressInfo.isAddressInfoReady &&
+    swapFromAddressInfo.networkId === fromNetworkId;
   const xmrMaxSnapshot = fromTokenAmount.maxAmountSnapshot;
-  const xmrPaymentAmount =
+  const currentXmrMax =
     xmrMaxSnapshot &&
     isSwapMaxAmountCurrent({
       snapshot: xmrMaxSnapshot,
@@ -1163,111 +1121,96 @@ const SwapMainLoad = ({
       accountAddress: maxAccountAddress,
       accountId: maxAccountId,
     })
-      ? xmrMaxSnapshot.rawAmount
-      : fromTokenAmount.value;
-  const xmrPaymentStatus = useSwapXmrPaymentCheck({
-    networkId: shouldCheckXmrPayment ? fromNetworkId : undefined,
-    accountId: maxAccountId,
-    fromAddress: maxAccountAddress,
-    amount: xmrPaymentAmount,
-    balance: shouldCheckXmrPayment
-      ? resolveVerifiedSwapBalance({
-          balance: swapFromTokenBalance,
-          balanceMeta: swapTokenBalanceMeta.from,
-          token: fromSelectToken,
-          accountAddress: maxAccountAddress,
-          accountIdentity: buildSwapBalanceAccountIdentity(
-            swapFromAddressInfo.activeAccount,
-          ),
-          isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
-        })
-      : undefined,
-  });
-  useLayoutEffect(
-    () => () => {
-      xmrMaxRequestRef.current = undefined;
-    },
-    [
-      fromTokenAmount,
-      fromNetworkId,
-      isAppLocked,
-      isFocused,
-      maxAccountAddress,
-      maxAccountId,
-      multiplierStatus,
-      swapTypeSwitch,
-      toAddressInfo.address,
-      toSelectToken?.contractAddress,
-      toSelectToken?.networkId,
-      xmrMaxAccountReady,
-    ],
-  );
-
+      ? xmrMaxSnapshot
+      : undefined;
+  const xmrPaymentAmount = currentXmrMax?.rawAmount ?? fromTokenAmount.value;
+  const verifiedXmrBalance = canUseXmrMax
+    ? resolveVerifiedSwapBalance({
+        balance: swapFromTokenBalance,
+        balanceMeta: swapTokenBalanceMeta.from,
+        token: fromSelectToken,
+        accountAddress: maxAccountAddress,
+        accountIdentity: buildSwapBalanceAccountIdentity(
+          swapFromAddressInfo.activeAccount,
+        ),
+        isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+      })
+    : undefined;
+  const { status: xmrPaymentStatus, retry: retryXmrPaymentCheck } =
+    useSwapXmrPaymentCheck({
+      networkId: canUseXmrMax && toSelectToken ? fromNetworkId : undefined,
+      accountId: maxAccountId,
+      fromAddress: maxAccountAddress,
+      amount: xmrPaymentAmount,
+      balance: verifiedXmrBalance,
+    });
   const onBalanceMaxPress = useCallback(() => {
     if (multiplierStatus !== 'ready' || !fromSelectToken) return;
-    if (isXmrSwapNetwork(fromNetworkId)) {
-      if (
-        !isSwapOrBridge ||
-        !fromSelectToken.isNative ||
-        !isFocused ||
-        isAppLocked ||
-        !xmrMaxAccountReady ||
-        !maxAccountId ||
-        !maxAccountAddress ||
-        !fromNetworkId ||
-        xmrMaxRequestRef.current
-      ) {
-        return;
-      }
-      const request = backgroundApiProxy.serviceSwap.previewXmrSwapMaxAmount({
-        networkId: fromNetworkId,
-        accountId: maxAccountId,
-        fromAddress: maxAccountAddress,
+    if (isXmrFromNetwork && !canUseXmrMax) return;
+
+    const balance = isXmrFromNetwork
+      ? getSwapSafeInputBalanceAmount({ balance: verifiedXmrBalance })
+      : safeFromTokenBalanceAmount;
+    if (!balance) return;
+
+    const decimals = isXmrFromNetwork ? XMR_DECIMALS : fromSelectToken.decimals;
+    let maxAmount = balance;
+    if (shouldReserveFromTokenGas) {
+      const result = resolveSwapMaxAmountWithGasReserve({
+        balance,
+        reserveGas,
+        decimals,
       });
-      xmrMaxRequestRef.current = request;
-      void (async () => {
-        try {
-          const rawAmount = await request;
-          if (xmrMaxRequestRef.current === request) applyMaxAmount(rawAmount);
-        } catch (error) {
-          if (xmrMaxRequestRef.current === request) {
-            Toast.error({
-              title:
-                error instanceof Error && error.message
-                  ? error.message
-                  : intl.formatMessage({
-                      id: ETranslations.privacy_error_build_failed__msg,
-                    }),
-            });
-          }
-        } finally {
-          if (xmrMaxRequestRef.current === request) {
-            xmrMaxRequestRef.current = undefined;
-          }
-        }
-      })();
+      if (result.notice === 'reserveExceedsBalance' && reserveGas) {
+        Toast.message({
+          title: intl.formatMessage(
+            { id: ETranslations.swap_max_insufficient_for_network_fees__msg },
+            {
+              token: fromSelectToken.symbol,
+              amount: numberFormat(reserveGas.toString(), {
+                formatter: 'balance',
+              }),
+            },
+          ),
+        });
+      } else if (result.notice === 'reserveUnknown') {
+        Toast.message({
+          title: intl.formatMessage({
+            id: ETranslations.swap_native_token_max_tip,
+          }),
+        });
+        if (isXmrFromNetwork) return;
+      }
+      maxAmount = result.maxAmount;
+    }
+    if (!maxAmount.isFinite()) return;
+    const rawAmount = maxAmount
+      .decimalPlaces(decimals, BigNumber.ROUND_DOWN)
+      .toFixed();
+    if (
+      isXmrFromNetwork &&
+      currentXmrMax?.rawAmount === rawAmount &&
+      (xmrPaymentStatus === 'insufficient' || xmrPaymentStatus === 'checking')
+    ) {
+      // Reapplying Max would replace the snapshot and restart the quote.
+      retryXmrPaymentCheck();
       return;
     }
-    const maxAmount = checkNativeTokenGasToast();
-    if (!maxAmount || maxAmount.isNaN() || !maxAmount.isFinite()) return;
-    applyMaxAmount(
-      maxAmount
-        .decimalPlaces(fromSelectToken.decimals, BigNumber.ROUND_DOWN)
-        .toFixed(),
-    );
+    applyMaxAmount(rawAmount);
   }, [
     applyMaxAmount,
-    checkNativeTokenGasToast,
-    fromNetworkId,
+    canUseXmrMax,
+    currentXmrMax,
     fromSelectToken,
     intl,
-    isAppLocked,
-    isFocused,
-    isSwapOrBridge,
-    maxAccountAddress,
-    maxAccountId,
+    isXmrFromNetwork,
     multiplierStatus,
-    xmrMaxAccountReady,
+    reserveGas,
+    retryXmrPaymentCheck,
+    safeFromTokenBalanceAmount,
+    shouldReserveFromTokenGas,
+    verifiedXmrBalance,
+    xmrPaymentStatus,
   ]);
 
   const onSelectPercentageStage = useCallback(

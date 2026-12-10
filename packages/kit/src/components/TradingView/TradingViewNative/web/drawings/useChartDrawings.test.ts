@@ -17,7 +17,11 @@ import { buildTradingViewNativeChartScene } from '../../utils/chartScene';
 import { DEFAULT_DRAWING_STYLE, drawingPointToScreen } from './model';
 import { useChartDrawings } from './useChartDrawings';
 
-import type { IDrawing, IDrawingProjection } from './model';
+import type {
+  IDrawing,
+  IDrawingColorRestorer,
+  IDrawingProjection,
+} from './model';
 
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
@@ -27,7 +31,11 @@ const getItem = jest.mocked(appStorage.getItem);
 const setItem = jest.mocked(appStorage.setItem);
 const stored = new Map<string, string>();
 
-function setup(storageKey = 'ASTER', enabled = true) {
+function setup(
+  storageKey = 'ASTER',
+  enabled = true,
+  restoreColor?: IDrawingColorRestorer,
+) {
   const points = Array.from({ length: 50 }, (_, index) => ({
     t: 1_700_000_000 + index * 60,
     o: 100,
@@ -71,6 +79,7 @@ function setup(storageKey = 'ASTER', enabled = true) {
     rootRef: { current: root },
     toolsRef: undefined as { current: HTMLDivElement } | undefined,
     takesKeys: undefined as boolean | undefined,
+    restoreColor,
     measureText: undefined as
       | ((text: string, size: number) => number)
       | undefined,
@@ -1148,6 +1157,48 @@ it('edits anchored text in viewport percentages without changing its price coord
   expect(hook.result.current.state.history.present[0]).toEqual(first);
   void act(() => hook.result.current.editAnchor({ x: 2 }));
   expect(hook.result.current.state.history.present[0]).toEqual(first);
+});
+
+it('shows a drawing whose color was saved as a theme token and saves it as a hex color', async () => {
+  const saved: IDrawing = {
+    ...DEFAULT_DRAWING_STYLE,
+    id: 'token',
+    tool: 'rectangle',
+    points: [
+      { time: 1_700_000_600, price: 110 },
+      { time: 1_700_001_200, price: 100 },
+    ],
+    locked: false,
+    fillColor: '$red9',
+  };
+  const key = 'trading-view-web-drawings:v1:token-color';
+  stored.set(key, JSON.stringify([saved]));
+
+  const unrestored = setup('token-color');
+  await waitFor(() => expect(unrestored.result.current.state.ready).toBe(true));
+  expect(unrestored.result.current.state.history.present).toEqual([]);
+  unrestored.unmount();
+
+  const hook = setup('token-color', true, (color) =>
+    color === '$red9' ? '#E5484D' : undefined,
+  );
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  const restored = { ...saved, fillColor: '#E5484D' };
+  expect(hook.result.current.state.history.present).toEqual([restored]);
+  // Loading saves nothing: the token stays until the drawings are edited.
+  expect(setItem).not.toHaveBeenCalled();
+
+  // Another theme's restorer does not read the saved drawings again.
+  const reads = getItem.mock.calls.length;
+  hook.rerender({ ...hook.options, restoreColor: () => '#000000' });
+  expect(getItem).toHaveBeenCalledTimes(reads);
+  expect(hook.result.current.state.history.present).toEqual([restored]);
+
+  hook.line();
+  await waitFor(() => expect(setItem).toHaveBeenCalled());
+  const [first, second] = JSON.parse(stored.get(key) ?? '[]') as IDrawing[];
+  expect(first).toEqual(restored);
+  expect(second.tool).toBe('trend');
 });
 
 it('tells where a drawing in view is, for the layers it is drawn over', async () => {

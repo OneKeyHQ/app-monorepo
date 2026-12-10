@@ -11,7 +11,6 @@ import {
   BASE_TIMESTAMP,
   CHART_HEIGHT,
   INTEREST_RATE_CHART_COLORS,
-  InterestRateModelHeader,
   InterestRateModelLegend,
   InterestRateModelTooltip,
   UTILIZATION_RANGE,
@@ -362,15 +361,9 @@ export function InterestRateModelChart({
     }
   }, [chartConfig, webViewReady]);
 
-  const utilizationPercentage =
-    normalizedUtilizationRatio !== null
-      ? `${(normalizedUtilizationRatio * 100).toFixed(2)}%`
-      : '0.00%';
-
   if (isLoading) {
     return (
       <YStack gap="$6">
-        <Skeleton width={180} height={24} borderRadius="$2" />
         <XStack gap="$3" ai="center">
           <Skeleton width={80} height={16} borderRadius="$2" />
           <Skeleton width={80} height={16} borderRadius="$2" />
@@ -389,11 +382,6 @@ export function InterestRateModelChart({
 
   return (
     <YStack gap="$6">
-      <InterestRateModelHeader
-        utilizationPercentage={utilizationPercentage}
-        utilizationRatioLabel={utilizationRatioLabel}
-      />
-
       <InterestRateModelLegend
         borrowApyLabel={borrowApyLabel}
         supplyApyLabel={supplyApyLabel}

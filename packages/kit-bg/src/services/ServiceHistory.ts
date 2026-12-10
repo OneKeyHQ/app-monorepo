@@ -4025,6 +4025,28 @@ class ServiceHistory extends ServiceBase {
               ? EDecodedTxStatus.Removed
               : EDecodedTxStatus.Pending,
         });
+
+        // A funding record waiting on the replaced transaction follows it
+        // (PR-30); the save never waits on it
+        const replacement = {
+          networkId,
+          prevTxId: prevTx.decodedTx.txid,
+          nextTxId: newHistoryTx.decodedTx.txid,
+          cancel: newHistoryTx.replacedType === EReplaceTxType.Cancel,
+          nonce: prevTx.decodedTx.nonce,
+        };
+        void Promise.resolve()
+          .then(() =>
+            this.backgroundApi.serviceStaking.recordEarnFundingReplacement(
+              replacement,
+            ),
+          )
+          .catch((error: unknown) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'funding', step: 'recordReplacement', networkId },
+              error,
+            );
+          });
       }
     }
 

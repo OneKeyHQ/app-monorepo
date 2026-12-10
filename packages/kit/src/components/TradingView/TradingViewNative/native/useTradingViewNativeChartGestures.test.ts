@@ -34,7 +34,7 @@ import {
 } from '../utils/chartViewport';
 import {
   getTradingViewNativeSubIndicatorLegendHitRegions,
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 } from '../utils/subIndicatorRender';
 
 import {
@@ -62,7 +62,7 @@ const mockPanGestures: IMockGestureBuilder[] = [];
 const mockPinchGestures: IMockGestureBuilder[] = [];
 const mockScheduleOnRN = jest.mocked(scheduleOnRN);
 const mockGetSubIndicatorAtPoint = jest.mocked(
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 );
 const mockGetSubIndicatorLegendHitRegions = jest.mocked(
   getTradingViewNativeSubIndicatorLegendHitRegions,
@@ -159,8 +159,9 @@ jest.mock('react-native-worklets', () => ({
 
 jest.mock('../utils/subIndicatorRender', () => ({
   getTradingViewNativeSubIndicatorLegendHitRegions: jest.fn(() => []),
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint: jest.fn(
-    ({ y }: { y: number }): 'RSI' | null => (y === 100 ? 'RSI' : null),
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint: jest.fn(
+    ({ y }: { y: number }) =>
+      y === 100 ? { indicator: 'RSI', instanceId: 'RSI#2' } : null,
   ),
   getTradingViewNativeVisibleSubIndicatorPaneCount: jest.fn(() => 1),
 }));
@@ -308,8 +309,8 @@ describe('useTradingViewNativeChartGestures', () => {
     mockPanGestures.length = 0;
     mockPinchGestures.length = 0;
     mockTapGestures.length = 0;
-    mockGetSubIndicatorAtPoint.mockImplementation(
-      ({ y }: { y: number }): 'RSI' | null => (y === 100 ? 'RSI' : null),
+    mockGetSubIndicatorAtPoint.mockImplementation(({ y }: { y: number }) =>
+      y === 100 ? { indicator: 'RSI', instanceId: 'RSI#2' } : null,
     );
   });
 
@@ -398,11 +399,13 @@ describe('useTradingViewNativeChartGestures', () => {
       expect.objectContaining({ timeAxisHeight: 20 }),
     );
     expect(mockGetSubIndicatorAtPoint).toHaveBeenCalledTimes(1);
+    // The pane goes along: its indicator can be shown in several.
     expect(mockScheduleOnRN).toHaveBeenCalledWith(
       onSubIndicatorSettingsPress,
       'RSI',
+      'RSI#2',
     );
-    expect(onSubIndicatorSettingsPress).toHaveBeenCalledWith('RSI');
+    expect(onSubIndicatorSettingsPress).toHaveBeenCalledWith('RSI', 'RSI#2');
   });
 
   it('does not open settings after the tap recognizer rejects the gesture', () => {

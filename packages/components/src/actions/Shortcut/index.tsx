@@ -18,4 +18,6 @@ export function Shortcut(_: IShortcutProps) {
 
 Shortcut.Key = ShortcutKey;
 
+export { ShortcutKeys } from './ShortcutKeys';
+
 export * from './type';

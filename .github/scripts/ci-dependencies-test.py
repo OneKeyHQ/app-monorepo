@@ -43,6 +43,61 @@ class SnapshotTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
+    def test_archive_only_install_rechecks_cache_and_ignores_snapshot_key(self):
+        snapshot = dependencies.Snapshot()
+        with patch.dict(os.environ, {'DEPENDENCY_SNAPSHOT_KEY': 'old-snapshot'}), \
+                patch.object(snapshot, 'mount') as mount, \
+                patch.object(dependencies.subprocess, 'run') as run:
+            snapshot.install_from_archives()
+        mount.assert_not_called()
+        run.assert_called_once_with(['yarn', 'install', '--immutable', '--check-cache'],
+                                    cwd=self.root, check=True)
+        self.assertIn('Verified Yarn package archives against their sources', (self.runner / 'summary').read_text())
+
+    def test_checked_install_retries_transient_failures_with_backoff(self):
+        error = subprocess.CalledProcessError(1, ['yarn', 'install', '--immutable', '--check-cache'])
+        with patch.object(dependencies.subprocess, 'run', side_effect=[error, error, None]) as run, \
+                patch.object(dependencies.time, 'sleep') as sleep, \
+                contextlib.redirect_stdout(io.StringIO()):
+            attempts = dependencies.run_checked_install(self.root, max_attempts=3, retry_delay=15)
+        self.assertEqual(attempts, 3)
+        self.assertEqual(run.call_count, 3)
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][-3:], ['install', '--immutable', '--check-cache'])
+            self.assertEqual(call.kwargs, {'cwd': self.root, 'check': True})
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [15, 30])
+
+    def test_checked_install_raises_after_exhausting_retries(self):
+        error = subprocess.CalledProcessError(1, ['yarn', 'install', '--immutable', '--check-cache'])
+        with patch.object(dependencies.subprocess, 'run', side_effect=[error, error, error]) as run, \
+                patch.object(dependencies.time, 'sleep') as sleep, \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(subprocess.CalledProcessError):
+                dependencies.run_checked_install(self.root, max_attempts=3, retry_delay=10)
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [10, 20])
+
+    def test_archive_only_install_refuses_existing_roots_and_install_state(self):
+        for name, create in [
+            ('node_modules', Path.mkdir),
+            ('apps/web/node_modules', Path.mkdir),
+            ('.yarn/install-state.gz', Path.touch),
+        ]:
+            with self.subTest(name=name):
+                target = self.root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                create(target)
+                try:
+                    with patch.object(dependencies.subprocess, 'run') as run:
+                        with self.assertRaisesRegex(RuntimeError, 'requires a clean checkout'):
+                            dependencies.Snapshot().install_from_archives()
+                    run.assert_not_called()
+                finally:
+                    if target.is_dir():
+                        target.rmdir()
+                    else:
+                        target.unlink()
+
     def test_key_changes_for_dependencies_and_runtime_but_not_source(self):
         runtime = {'node': 'v24.21.0', 'arch': 'x86_64'}
         key = dependencies.fingerprint(self.root, runtime)
@@ -193,6 +248,17 @@ class SnapshotTests(unittest.TestCase):
         package.write_text(json.dumps({'name': 'fixture', 'scripts': {'postinstall': 'node setup.js'}}))
         (self.root / 'apps/web/package.json').write_text('{"name":"changed-workspace"}')
         self.assertNotEqual(key, dependencies.fingerprint(self.root, runtime, compatible=True))
+
+    def test_install_policy_changes_invalidate_compatible_snapshots(self):
+        runtime = {'node': 'v24.21.0'}
+        policy = self.root / 'lavamoat/supply-chain/install-scripts.json'
+        policy.parent.mkdir(parents=True)
+        policy.write_text('{"version":1,"packages":[]}')
+        subprocess.run(['git', 'add', str(policy.relative_to(self.root))],
+                       cwd=self.root, check=True)
+        original = dependencies.fingerprint(self.root, runtime, compatible=True)
+        policy.write_text('{"version":2,"packages":[]}')
+        self.assertNotEqual(original, dependencies.fingerprint(self.root, runtime, compatible=True))
 
     def test_patch_delta_cleans_added_changed_deleted_and_sequenced_packages_only(self):
         (self.root / 'patches/example.patch').unlink()

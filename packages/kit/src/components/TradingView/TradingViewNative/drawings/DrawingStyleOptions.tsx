@@ -13,8 +13,6 @@ import {
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { TRADING_VIEW_SETTINGS_COLOR_PALETTE } from '../../TradingViewChartControls/chartSettings/TradingViewSettingsShared';
-
 import { getDefaultDrawingLevels } from './fibonacci';
 import {
   DRAWING_FONT_SIZES,
@@ -105,14 +103,13 @@ function StyleColor({
   disabled: boolean;
   onChange: (color: string) => void;
 }) {
+  // No `colors`: the picker's default palette. Its values are hex colors, the
+  // only form a saved drawing keeps.
   return (
     <ColorPicker
       testID={`drawing-style-${label}`}
       value={value}
-      colors={TRADING_VIEW_SETTINGS_COLOR_PALETTE}
-      columns={5}
       triggerSize={28}
-      swatchSize={32}
       disabled={disabled}
       onChange={onChange}
     />

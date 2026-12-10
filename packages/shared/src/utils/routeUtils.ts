@@ -210,6 +210,8 @@ export const buildAllowList = (
         showUrl: true,
         showParams: true,
       },
+    // Its object and callback params need the stringify/parse in
+    // kit/src/routes/config/earnManagePositionRoute.ts to survive a reload.
     [pagePath`${ERootRoutes.Modal}${EModalRoutes.StakingModal}${EModalStakingRoutes.ManagePosition}`]:
       {
         showUrl: true,

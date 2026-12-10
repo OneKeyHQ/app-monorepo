@@ -9,7 +9,10 @@ import {
 
 import { createLoggedHyperLiquidClient } from './utils/logHyperLiquidApiFailure';
 
-const INFO_CLIENT_SOFT_FALLBACK_ACTIONS = new Set([
+const INFO_CLIENT_ACTIONS_WITHOUT_FAILURE_LOGS = new Set([
+  // Account-scoped trading reads include the wallet and market or DEX.
+  'activeAssetData',
+  'clearinghouseState',
   'allMids',
   'perpsAtOpenInterestCap',
 ]);
@@ -27,7 +30,7 @@ class HyperLiquidApiClients {
           endpoint: 'info',
           extra: { source: 'hyperLiquidApiClients.infoClient' },
           shouldLogFailure: ({ action }) =>
-            !INFO_CLIENT_SOFT_FALLBACK_ACTIONS.has(action),
+            !INFO_CLIENT_ACTIONS_WITHOUT_FAILURE_LOGS.has(action),
         },
       );
     }
