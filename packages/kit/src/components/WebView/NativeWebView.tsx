@@ -20,6 +20,7 @@ import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/ato
 import {
   WEB_EMBED_ANDROID_LOCAL_ORIGIN,
   getIOSWebEmbedMessageOrigin,
+  isIOSWebEmbedDocumentUrl,
 } from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import GeckoView from '@onekeyhq/shared/src/modules3rdParty/geckoview';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -150,16 +151,16 @@ const NativeWebView = forwardRef(
         if (isUnmountingRef.current) return;
 
         const { data, url } = event.nativeEvent;
+        const sourceUri =
+          props.source && 'uri' in props.source ? props.source.uri : undefined;
         const protectedIOSOrigin =
           props.oneKeyWebEmbedAssets &&
           platformEnv.isNativeIOS &&
-          process.env.ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER;
+          process.env.ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER &&
+          isIOSWebEmbedDocumentUrl(sourceUri);
         const verifiedIOSOrigin = protectedIOSOrigin
           ? getIOSWebEmbedMessageOrigin({
-              sourceUrl:
-                props.source && 'uri' in props.source
-                  ? props.source.uri
-                  : undefined,
+              sourceUrl: sourceUri,
               messageUrl: url,
             })
           : undefined;

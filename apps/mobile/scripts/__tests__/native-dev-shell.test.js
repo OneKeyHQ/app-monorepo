@@ -27,6 +27,7 @@ const {
   getShellCompatibility,
   launchNativeApp,
   parseAndroidDevices,
+  assertMetroBindHostForTarget,
   parseArgs,
   parseIosSimulators,
   parseMetroBaseUrl,
@@ -164,6 +165,34 @@ describe('native-dev-shell', () => {
         parseArgs(['launch', '--platform', 'ios', '--metro-bind-host', value]),
       ).toThrow();
     }
+    expect(() =>
+      assertMetroBindHostForTarget({
+        listenerHost: '127.0.0.1',
+        platform: 'ios',
+        physical: true,
+      }),
+    ).toThrow(/Physical iOS devices cannot reach Metro bound to 127\.0\.0\.1/);
+    expect(() =>
+      assertMetroBindHostForTarget({
+        listenerHost: '0.0.0.0',
+        platform: 'ios',
+        physical: true,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertMetroBindHostForTarget({
+        listenerHost: '127.0.0.1',
+        platform: 'ios',
+        physical: false,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertMetroBindHostForTarget({
+        listenerHost: '127.0.0.1',
+        platform: 'android',
+        physical: true,
+      }),
+    ).not.toThrow();
   });
 
   it('keeps worktree and device identity in a unique runtime session ID', () => {

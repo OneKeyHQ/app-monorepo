@@ -1,5 +1,6 @@
 // cspell:ignore reactnativecommunity
 const { spawnSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const { createRequire } = require('module');
 const os = require('os');
@@ -11,6 +12,7 @@ const devVendorConfig = require('../../dev-vendor.config');
 const {
   applyMobileLockdownConfig,
   getMobileLockdownWebEmbedCandidateEnabled,
+  verifyStagedWebEmbedCandidate,
 } = require('../../plugins/mobileLockdown');
 
 const repoRoot = path.resolve(__dirname, '../../../..');
@@ -120,6 +122,63 @@ describe('protected APK WebEmbed opt-in', () => {
       devVendorConfig.getTransformationEnvironment(vendor)
         .ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER,
     ).toBe('false');
+  });
+
+  test('verifies staged WebEmbed candidate assets against the manifest digest', () => {
+    const tempDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'onekey-webembed-candidate-verify-'),
+    );
+    try {
+      const stagedDir = path.join(tempDir, 'web-embed');
+      fs.mkdirSync(path.join(stagedDir, 'static/js'), { recursive: true });
+      const indexContent =
+        '<!doctype html><script src="./static/js/app.js"></script>';
+      const appContent = 'console.log("candidate");';
+      fs.writeFileSync(path.join(stagedDir, 'index.html'), indexContent);
+      fs.writeFileSync(path.join(stagedDir, 'static/js/app.js'), appContent);
+      const sha256 = (value) =>
+        crypto.createHash('sha256').update(value).digest('hex');
+      const manifestRaw = JSON.stringify({
+        files: {
+          'index.html': sha256(indexContent),
+          'static/js/app.js': sha256(appContent),
+        },
+      });
+      const manifestPath = path.join(tempDir, 'manifest.json');
+      fs.writeFileSync(manifestPath, manifestRaw);
+      const env = {
+        ...candidateEnvironment(),
+        ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST: manifestPath,
+        ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256:
+          sha256(manifestRaw),
+      };
+
+      expect(verifyStagedWebEmbedCandidate(stagedDir, {})).toBe(false);
+      expect(verifyStagedWebEmbedCandidate(stagedDir, env)).toEqual({
+        manifestSha256: sha256(manifestRaw),
+        fileCount: 2,
+      });
+
+      expect(() =>
+        verifyStagedWebEmbedCandidate(stagedDir, {
+          ...env,
+          ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256: '0'.repeat(64),
+        }),
+      ).toThrow(/manifest digest mismatch/);
+
+      fs.writeFileSync(path.join(stagedDir, 'extra.js'), 'unexpected');
+      expect(() => verifyStagedWebEmbedCandidate(stagedDir, env)).toThrow(
+        /unexpected file/,
+      );
+      fs.rmSync(path.join(stagedDir, 'extra.js'));
+
+      fs.writeFileSync(path.join(stagedDir, 'static/js/app.js'), 'tampered');
+      expect(() => verifyStagedWebEmbedCandidate(stagedDir, env)).toThrow(
+        /digest mismatch for static\/js\/app\.js/,
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   test('executes the installed native URL and bridge policy on the JVM', () => {

@@ -33,6 +33,7 @@ import com.reactnativecommunity.webview.RNCWebViewWrapper;
 import org.json.JSONObject;
 import org.json.JSONArray;
 import org.json.JSONTokener;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.Timeout;
@@ -85,7 +86,7 @@ public class WebEmbedWebViewTest {
             + " && Object.isFrozen(Promise.prototype)";
 
     @Rule public ActivityTestRule<MainActivity> activity =
-            new ActivityTestRule<>(MainActivity.class, false, true);
+            new ActivityTestRule<>(MainActivity.class, false, false);
     @Rule public Timeout deadline = new Timeout(180, TimeUnit.SECONDS);
 
     private static byte[] read(InputStream input) throws Exception {
@@ -420,6 +421,10 @@ public class WebEmbedWebViewTest {
     }
 
     @Test public void realBrowserEnforcesApkBridgeAndIntegrity() throws Exception {
+        Assume.assumeTrue(
+                "Protected Release WebEmbed instrumentation test requires -e onekeyProtectedWebEmbed true",
+                "true".equals(InstrumentationRegistry.getArguments().getString("onekeyProtectedWebEmbed")));
+        activity.launchActivity(null);
         JSONObject report = new JSONObject();
         String stage = "release-preflight";
         boolean passed = false;

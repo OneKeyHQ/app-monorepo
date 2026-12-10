@@ -130,6 +130,14 @@ function parseMetroBindHost(value = '0.0.0.0') {
   return value;
 }
 
+function assertMetroBindHostForTarget({ listenerHost, platform, physical }) {
+  if (platform === 'ios' && physical && listenerHost !== '0.0.0.0') {
+    throw new Error(
+      `[nativeDevShell] Physical iOS devices cannot reach Metro bound to ${listenerHost}; omit --metro-bind-host or pass --metro-bind-host 0.0.0.0.`,
+    );
+  }
+}
+
 function getMetroCommandArgs({ metroPort, metroBindHost }) {
   return [
     'workspace',
@@ -2938,6 +2946,11 @@ async function launchDevShell({
     requestedDevice: device,
   });
   if (platform === 'ios' && selectedDevice.physical) {
+    assertMetroBindHostForTarget({
+      listenerHost,
+      platform,
+      physical: selectedDevice.physical,
+    });
     await launchIosPhysicalDeviceDevelopment({
       deviceId: selectedDevice.id,
       metroPort: requestedMetroPort,
@@ -3185,6 +3198,7 @@ module.exports = {
   launchIosPhysicalDeviceDevelopment,
   loadVendorManifest,
   parseAndroidDevices,
+  assertMetroBindHostForTarget,
   parseArgs,
   parseIosSimulators,
   parseMetroBaseUrl,

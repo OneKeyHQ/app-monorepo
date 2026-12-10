@@ -14,7 +14,6 @@ import {
 import {
   ANDROID_WEB_EMBED_DOCUMENT_URL,
   EWebEmbedRoutePath,
-  IOS_WEB_EMBED_DOCUMENT_URL,
   WEB_EMBED_ANDROID_LOCAL_ORIGIN,
 } from '@onekeyhq/shared/src/consts/webEmbedConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -343,9 +342,7 @@ export function WebViewWebEmbed({
     }
     // iOS
     if (platformEnv.isNativeIOS) {
-      const uri = process.env.ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER
-        ? IOS_WEB_EMBED_DOCUMENT_URL
-        : 'web-embed/index.html';
+      const uri = 'web-embed/index.html';
       defaultLogger.app.webembed.webEmbedWebViewSource({
         nativeUri: uri,
         restrictBundledNavigation,

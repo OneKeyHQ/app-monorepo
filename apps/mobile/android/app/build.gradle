@@ -509,6 +509,17 @@ def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
                 def target = file("${destination}/web-embed")
                 delete target
                 def source = file("${appProjectRootDir}/android/app/src/main/assets/web-embed")
+                def hasCandidateEnv = [
+                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_ARTIFACT',
+                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST',
+                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256',
+                ].any { key -> System.getenv(key) != null }
+                if (hasCandidateEnv) {
+                    exec {
+                        workingDir appProjectRootDir
+                        commandLine 'node', "${appProjectRootDir}/plugins/mobileLockdown.js", '--verify-staged-web-embed', source.absolutePath
+                    }
+                }
                 if (!source.exists()) {
                     return
                 }
@@ -670,6 +681,17 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
                 def target = file("${destination}/web-embed")
                 delete target
                 def source = file("${appProjectRootDir}/android/app/src/main/assets/web-embed")
+                def hasCandidateEnv = [
+                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_ARTIFACT',
+                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST',
+                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256',
+                ].any { key -> System.getenv(key) != null }
+                if (hasCandidateEnv) {
+                    exec {
+                        workingDir appProjectRootDir
+                        commandLine 'node', "${appProjectRootDir}/plugins/mobileLockdown.js", '--verify-staged-web-embed', source.absolutePath
+                    }
+                }
                 if (!source.exists()) {
                     return
                 }
