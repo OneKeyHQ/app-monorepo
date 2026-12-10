@@ -238,28 +238,24 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
           buckets,
         });
       if (checkMigratedResult) {
-        let accountBucketHandled = false;
         try {
-          accountBucketHandled = Boolean(
-            await indexedToBucketsMigration.migrateBackupedDataToBucket(
-              checkMigratedResult,
-            ),
+          await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket(
+            checkMigratedResult,
           );
         } catch (error) {
           console.error(
-            'migrateBackupedDataToBucket ERROR: ',
+            'migrateOneKeyV5LegacyDBToBucket ERROR: ',
             error,
             checkMigratedResult,
           );
         }
         try {
-          await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket({
-            ...checkMigratedResult,
-            skipAccountBucket: accountBucketHandled,
-          });
+          await indexedToBucketsMigration.migrateBackupedDataToBucket(
+            checkMigratedResult,
+          );
         } catch (error) {
           console.error(
-            'migrateOneKeyV5LegacyDBToBucket ERROR: ',
+            'migrateBackupedDataToBucket ERROR: ',
             error,
             checkMigratedResult,
           );

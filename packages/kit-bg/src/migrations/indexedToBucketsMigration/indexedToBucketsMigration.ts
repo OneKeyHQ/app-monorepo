@@ -505,7 +505,7 @@ async function migrateOneKeyV5LegacyDBToBucket({
   walletCount,
   contextCount,
   context,
-  skipAccountBucket = false,
+  skipAccountBucket = !platformEnv.isWebDappMode,
 }: ICheckCurrentDBIsMigratedToBucketResult & {
   skipAccountBucket?: boolean;
 }) {
@@ -523,44 +523,7 @@ async function migrateOneKeyV5LegacyDBToBucket({
     return;
   }
 
-  const legacyContextCount = await legacyIndexedDb.count(
-    ELocalDBStoreNames.Context,
-  );
-  const legacyAccountCount = await legacyIndexedDb.count(
-    ELocalDBStoreNames.Account,
-  );
-  const legacyWalletCount = await legacyIndexedDb.count(
-    ELocalDBStoreNames.Wallet,
-  );
-
-  const legacyCloudSyncItems: IDBCloudSyncItem[] = await legacyIndexedDb.getAll(
-    ELocalDBStoreNames.CloudSyncItem,
-  );
-  const legacyAccounts: IDBAccount[] = await legacyIndexedDb.getAll(
-    ELocalDBStoreNames.Account,
-  );
-  // Bucket storage migration shipped before HyperLiquid agent credentials.
-  // A legitimate legacy primary DB cannot contain them; this filter only
-  // defends against manually modified or otherwise unsupported database state.
-  const legacyCredentials: IDBCredential[] = (
-    await legacyIndexedDb.getAll(ELocalDBStoreNames.Credential)
-  ).filter(
-    (credential) =>
-      !accountUtils.isHyperLiquidAgentCredentialId({
-        credentialId: credential.id,
-      }),
-  );
-  const legacyDevices: IDBDevice[] = await legacyIndexedDb.getAll(
-    ELocalDBStoreNames.Device,
-  );
-  const legacyWallets: IDBWallet[] = await legacyIndexedDb.getAll(
-    ELocalDBStoreNames.Wallet,
-  );
-  const legacyIndexedAccounts: IDBIndexedAccount[] =
-    await legacyIndexedDb.getAll(ELocalDBStoreNames.IndexedAccount);
-  const legacyContexts: IDBContext[] = await legacyIndexedDb.getAll(
-    ELocalDBStoreNames.Context,
-  );
+  const migrateResults: IMigrateRecordsResult[] = [];
   const legacyAddresses: IDBAddress[] = await legacyIndexedDb.getAll(
     ELocalDBStoreNames.Address,
   );
@@ -573,12 +536,51 @@ async function migrateOneKeyV5LegacyDBToBucket({
     ELocalDBStoreNames.ConnectedSite,
   );
 
-  await timerUtils.wait(1000);
-
-  const migrateResults: IMigrateRecordsResult[] = [];
-
-  // #region migrate account bucket
+  // #region migrate account bucket (only in webDapp mode where
+  // migrateBackupedDataToBucket is skipped; normal mode reconciles legacy and
+  // backup account records together in migrateBackupedDataToBucket after
+  // address/archive commits succeed).
+  let legacyContextCount = 0;
+  let legacyAccountCount = 0;
+  let legacyWalletCount = 0;
+  let legacyAccounts: IDBAccount[] = [];
   if (!skipAccountBucket) {
+    legacyContextCount = await legacyIndexedDb.count(
+      ELocalDBStoreNames.Context,
+    );
+    legacyAccountCount = await legacyIndexedDb.count(
+      ELocalDBStoreNames.Account,
+    );
+    legacyWalletCount = await legacyIndexedDb.count(ELocalDBStoreNames.Wallet);
+
+    const legacyCloudSyncItems: IDBCloudSyncItem[] =
+      await legacyIndexedDb.getAll(ELocalDBStoreNames.CloudSyncItem);
+    legacyAccounts = await legacyIndexedDb.getAll(ELocalDBStoreNames.Account);
+    // Bucket storage migration shipped before HyperLiquid agent credentials.
+    // A legitimate legacy primary DB cannot contain them; this filter only
+    // defends against manually modified or otherwise unsupported database state.
+    const legacyCredentials: IDBCredential[] = (
+      await legacyIndexedDb.getAll(ELocalDBStoreNames.Credential)
+    ).filter(
+      (credential) =>
+        !accountUtils.isHyperLiquidAgentCredentialId({
+          credentialId: credential.id,
+        }),
+    );
+    const legacyDevices: IDBDevice[] = await legacyIndexedDb.getAll(
+      ELocalDBStoreNames.Device,
+    );
+    const legacyWallets: IDBWallet[] = await legacyIndexedDb.getAll(
+      ELocalDBStoreNames.Wallet,
+    );
+    const legacyIndexedAccounts: IDBIndexedAccount[] =
+      await legacyIndexedDb.getAll(ELocalDBStoreNames.IndexedAccount);
+    const legacyContexts: IDBContext[] = await legacyIndexedDb.getAll(
+      ELocalDBStoreNames.Context,
+    );
+
+    await timerUtils.wait(1000);
+
     const objectStoreNames: ELocalDBStoreNames[] =
       INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account];
 
@@ -638,6 +640,7 @@ async function migrateOneKeyV5LegacyDBToBucket({
       records: legacyAddresses,
     }),
   );
+  await addressBucketTx.done;
   // #endregion
 
   // #region migrate archive bucket
@@ -666,6 +669,7 @@ async function migrateOneKeyV5LegacyDBToBucket({
       records: legacyConnectedSites,
     }),
   );
+  await archiveBucketTx.done;
   // #endregion
 
   // #region migrate cloud sync bucket
@@ -701,7 +705,9 @@ async function migrateOneKeyV5LegacyDBToBucket({
     },
   });
 
-  await timerUtils.wait(1000);
+  if (!skipAccountBucket) {
+    await timerUtils.wait(1000);
+  }
 
   return true;
 }
