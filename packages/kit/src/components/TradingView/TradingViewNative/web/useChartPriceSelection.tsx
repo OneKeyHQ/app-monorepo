@@ -3,12 +3,19 @@ import type { MouseEvent, PointerEvent, RefObject } from 'react';
 
 import { useTheme } from '@onekeyhq/components';
 
+import { TRADING_VIEW_NATIVE_CHART_TOP_PADDING } from '../chartConstants';
 import { getTradingViewNativePriceAtY } from '../utils/chartLayout';
 
 import type { IDrawingProjection } from '../drawings/model';
 import type { ITradingViewNativePriceSelection } from '../types';
+import type { ITradingViewNativeChartLayout } from '../utils/chartLayout';
 
-const CONTROL_DISPLAY = 'flex';
+const CONTROL_DISPLAY = 'block';
+const CONTROL_SIZE = 22;
+// From the control's left edge to the price axis.
+const CONTROL_AXIS_OFFSET = 24;
+const CONTROL_RADIUS = 4;
+const CONTROL_ICON_REACH = 4.5;
 const MENU_SELECTOR =
   '[data-testid="popover-panel"], [data-testid="TMPopover-ScrollView"], [role="menu"], [role="dialog"]';
 
@@ -50,6 +57,7 @@ export function useChartPriceSelection({
   onSelect,
   pointerLeaveRef,
   projectionRef,
+  redrawRef,
   scopeKey,
 }: {
   canvasRef: RefObject<HTMLCanvasElement | null>;
@@ -59,16 +67,82 @@ export function useChartPriceSelection({
   // The chart's own pointer-leave handling.
   pointerLeaveRef: RefObject<() => void>;
   projectionRef: RefObject<IDrawingProjection | null>;
+  // Asks the chart for a frame; the control's box is part of its canvas.
+  redrawRef: RefObject<() => void>;
   scopeKey?: string;
 }) {
   const theme = useTheme();
   const button = useRef<HTMLButtonElement>(null);
   const selectedY = useRef<number | null>(null);
   const openMenu = useRef<object | null>(null);
+  // The control is drawn on the chart's canvas, in the frame that draws the
+  // crosshair, and takes its presses on an element as tall as the price pane.
+  // An element following the pointer costs the page a layout and a
+  // compositing update on every pointer move, which holds the crosshair back.
+  const box = useRef<{ x: number; y: number } | null>(null);
+  // What the element was last told, so a style is written only on a change.
+  // An element mounted anew starts hidden and unplaced.
+  const hitArea = useRef<{
+    control: HTMLButtonElement | null;
+    left: number;
+    top: number;
+    height: number;
+    shown: boolean;
+  }>({ control: null, left: -1, top: -1, height: -1, shown: false });
   const hide = useCallback(() => {
     selectedY.current = null;
-    if (button.current) button.current.style.display = 'none';
-  }, []);
+    const area = hitArea.current;
+    if (area.shown) {
+      area.shown = false;
+      if (area.control) area.control.style.display = 'none';
+    }
+    if (box.current) {
+      box.current = null;
+      redrawRef.current();
+    }
+  }, [redrawRef]);
+  /** Puts the control on the row at `y`; true when its box moved. */
+  const place = useCallback(
+    (layout: ITradingViewNativeChartLayout, y: number) => {
+      const control = button.current;
+      if (!control) return false;
+      const x = Math.max(0, layout.priceAxisX - CONTROL_AXIS_OFFSET);
+      // The rows that have a price.
+      const top = layout.priceChartTop ?? TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
+      const height = layout.priceChartHeight;
+      let area = hitArea.current;
+      if (area.control !== control) {
+        area = { control, left: -1, top: -1, height: -1, shown: false };
+        hitArea.current = area;
+      }
+      if (area.left !== x) {
+        area.left = x;
+        control.style.left = `${x}px`;
+      }
+      if (area.top !== top) {
+        area.top = top;
+        control.style.top = `${top}px`;
+      }
+      if (area.height !== height) {
+        area.height = height;
+        control.style.height = `${height}px`;
+      }
+      if (!area.shown) {
+        area.shown = true;
+        control.style.display = CONTROL_DISPLAY;
+      }
+      // On whole device pixels, as the element's own box was: the pointer's
+      // row can be a fraction of a pixel, which would blur the 1px border.
+      const scale = globalThis.devicePixelRatio || 1;
+      const boxX = Math.round(x * scale) / scale;
+      const boxY =
+        Math.round(Math.max(0, y - CONTROL_SIZE / 2) * scale) / scale;
+      if (box.current?.x === boxX && box.current.y === boxY) return false;
+      box.current = { x: boxX, y: boxY };
+      return true;
+    },
+    [],
+  );
   const reset = useCallback(() => {
     openMenu.current = null;
     hide();
@@ -182,19 +256,60 @@ export function useChartPriceSelection({
         return;
       }
       selectedY.current = selection.y;
-      // Update only the floating control; pointer movement must not rerender the chart.
-      button.current.style.display = CONTROL_DISPLAY;
-      button.current.style.left = `${Math.max(0, selection.layout.priceAxisX - 24)}px`;
-      button.current.style.top = `${Math.max(0, selection.y - 11)}px`;
+      // Pointer movement must not rerender the chart: the control only asks
+      // for the frame the crosshair is drawn in.
+      if (place(selection.layout, selection.y)) redrawRef.current();
     },
-    [getPrice, hide],
+    [getPrice, hide, place, redrawRef],
   );
-  // The layout can change under a stationary pointer (resize, price axis width).
+  // The layout can change under a stationary pointer (resize, price axis
+  // width). Called while the chart draws, before `draw`.
   const updateControl = useCallback(() => {
     const layout = projectionRef.current?.layout;
-    if (button.current && layout && selectedY.current !== null)
-      button.current.style.left = `${Math.max(0, layout.priceAxisX - 24)}px`;
-  }, [projectionRef]);
+    if (layout && selectedY.current !== null) place(layout, selectedY.current);
+  }, [place, projectionRef]);
+  const borderColor = theme.borderSubdued.val;
+  const iconColor = theme.text.val;
+  const backgroundColor = theme.bgApp.val;
+  /** Draws the control's box in the chart's frame, over everything else. */
+  const draw = useCallback(
+    (context: CanvasRenderingContext2D) => {
+      const current = box.current;
+      if (!current) return;
+      const { x, y } = current;
+      const center = CONTROL_SIZE / 2;
+      context.save();
+      context.globalAlpha = 1;
+      context.setLineDash([]);
+      context.fillStyle = backgroundColor;
+      context.beginPath();
+      context.roundRect(x, y, CONTROL_SIZE, CONTROL_SIZE, CONTROL_RADIUS);
+      context.fill();
+      // A 1px border inside the box, over its background.
+      context.strokeStyle = borderColor;
+      context.lineWidth = 1;
+      context.beginPath();
+      context.roundRect(
+        x + 0.5,
+        y + 0.5,
+        CONTROL_SIZE - 1,
+        CONTROL_SIZE - 1,
+        CONTROL_RADIUS - 0.5,
+      );
+      context.stroke();
+      context.strokeStyle = iconColor;
+      context.lineWidth = 1.5;
+      context.lineCap = 'round';
+      context.beginPath();
+      context.moveTo(x + center, y + center - CONTROL_ICON_REACH);
+      context.lineTo(x + center, y + center + CONTROL_ICON_REACH);
+      context.moveTo(x + center - CONTROL_ICON_REACH, y + center);
+      context.lineTo(x + center + CONTROL_ICON_REACH, y + center);
+      context.stroke();
+      context.restore();
+    },
+    [backgroundColor, borderColor, iconColor],
+  );
   const onContextMenu = useCallback(
     (event: MouseEvent<HTMLCanvasElement>) => {
       const selection = getPrice(event);
@@ -207,27 +322,55 @@ export function useChartPriceSelection({
   const onClick = useCallback(
     (event: MouseEvent<HTMLButtonElement>) => {
       const layout = projectionRef.current?.layout;
-      if (enabled && layout && selectedY.current !== null) {
+      const current = box.current;
+      if (enabled && layout && current && selectedY.current !== null) {
         const price = getTradingViewNativePriceAtY({
           ...layout,
           y: selectedY.current,
         });
         const rect = event.currentTarget.getBoundingClientRect();
+        // The menu opens under the box, wherever in the element it is drawn.
         if (price !== null && Number.isFinite(price) && price > 0)
-          select(price, rect.left, rect.bottom);
+          select(
+            price,
+            rect.left,
+            rect.top - hitArea.current.top + current.y + CONTROL_SIZE,
+          );
       }
     },
     [enabled, projectionRef, select],
   );
+  // Only the box is the control: the rest of the element is there for the rows
+  // the pointer may move to.
+  const isOnBox = useCallback((event: PointerEvent<HTMLButtonElement>) => {
+    const current = box.current;
+    if (!current) return false;
+    const y =
+      event.clientY -
+      event.currentTarget.getBoundingClientRect().top +
+      hitArea.current.top;
+    return y >= current.y && y <= current.y + CONTROL_SIZE;
+  }, []);
   const onControlPointerMove = useCallback(
     (event: PointerEvent<HTMLButtonElement>) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
       // The control covers the canvas; forward hover moves so the crosshair,
       // price axis label and the control itself keep tracking the pointer.
-      // A pressed move would hide the control before its click lands.
-      if (canvasRef.current && event.buttons === 0)
-        forwardPointerMove(canvasRef.current, event);
+      // A pressed move would hide the control before its click lands, unless
+      // it leaves the box: that is a drag, not a press of the control.
+      if (event.buttons === 0) forwardPointerMove(canvas, event);
+      else if (!isOnBox(event)) hide();
     },
-    [canvasRef],
+    [canvasRef, hide, isOnBox],
+  );
+  // A mouse is on the box when it presses; a touch can land anywhere on the
+  // element, and off the box it gives the column back to the canvas.
+  const onControlPointerDown = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => {
+      if (!isOnBox(event)) hide();
+    },
+    [hide, isOnBox],
   );
   // Axis and pane overlays next to the canvas take the pointer without reaching
   // the canvas handler, so leaving for anything but each other hides the control.
@@ -252,43 +395,23 @@ export function useChartPriceSelection({
         title={label}
         data-testid="trading-view-native-price-action"
         onClick={onClick}
+        onPointerDown={onControlPointerDown}
         onPointerLeave={onPointerLeave}
         onPointerMove={onControlPointerMove}
         style={{
           display: 'none',
-          alignItems: 'center',
-          justifyContent: 'center',
-          boxSizing: 'border-box',
           position: 'absolute',
-          width: 22,
-          height: 22,
+          width: CONTROL_SIZE,
           padding: 0,
-          borderRadius: 4,
-          border: `1px solid ${theme.borderSubdued.val}`,
-          color: theme.text.val,
-          background: theme.bgApp.val,
+          border: 0,
+          background: 'transparent',
           cursor: 'pointer',
         }}
-      >
-        <svg
-          width={12}
-          height={12}
-          viewBox="0 0 12 12"
-          fill="none"
-          aria-hidden="true"
-          style={{ display: 'block' }}
-        >
-          <path
-            d="M6 1.5v9M1.5 6h9"
-            stroke="currentColor"
-            strokeWidth={1.5}
-            strokeLinecap="round"
-          />
-        </svg>
-      </button>
+      />
     ) : null;
   return {
     control,
+    draw,
     onContextMenu,
     onPointerLeave,
     onPointerMove,

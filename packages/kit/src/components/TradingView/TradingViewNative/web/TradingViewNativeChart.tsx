@@ -413,9 +413,11 @@ export const TradingViewNativeChart = memo(
       onSelect: onPriceSelect,
       pointerLeaveRef: priceSelectionLeaveRef,
       projectionRef: drawingProjectionRef,
+      redrawRef: drawingRedrawRef,
       scopeKey: drawingStorageKey,
     });
     const {
+      draw: drawPriceSelectionControl,
       hide: hidePriceSelection,
       updateControl: updatePriceSelectionControl,
     } = priceSelection;
@@ -882,6 +884,7 @@ export const TradingViewNativeChart = memo(
             fonts.text,
           );
         }
+        if (context) drawPriceSelectionControl(context);
         priceChartHeightRef.current = scene?.layout?.priceChartHeight ?? 0;
         priceScaleModelRef.current.autoPriceRange =
           scene?.autoPriceRange ?? null;
@@ -933,6 +936,7 @@ export const TradingViewNativeChart = memo(
         priceDecimalPlaces,
         drawDrawings,
         fonts,
+        drawPriceSelectionControl,
         drawingsEnabled,
         drawingText,
         getReferenceLeft,

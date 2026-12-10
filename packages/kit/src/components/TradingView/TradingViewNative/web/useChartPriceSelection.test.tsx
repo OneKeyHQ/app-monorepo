@@ -2,11 +2,15 @@
 
 import type { MouseEvent, PointerEvent } from 'react';
 
-import { act, render, renderHook } from '@testing-library/react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
-import { getTradingViewNativeChartLayout } from '../utils/chartLayout';
+import { TRADING_VIEW_NATIVE_CHART_TOP_PADDING } from '../chartConstants';
+import {
+  getTradingViewNativeChartLayout,
+  getTradingViewNativePriceAtY,
+} from '../utils/chartLayout';
 
 import { useChartPriceSelection } from './useChartPriceSelection';
 
@@ -73,6 +77,7 @@ function setup() {
     onSelect: (selection: ITradingViewNativePriceSelection) =>
       selections.push(selection),
     pointerLeaveRef: { current: jest.fn() },
+    redrawRef: { current: jest.fn() },
     projectionRef: {
       current: {
         layout,
@@ -124,6 +129,23 @@ function setup() {
         }),
       );
     });
+  // Where the chart's frame would draw the control's box, if anywhere.
+  const drawnBox = () => {
+    const roundRect = jest.fn();
+    hook.result.current.draw({
+      beginPath: jest.fn(),
+      fill: jest.fn(),
+      lineTo: jest.fn(),
+      moveTo: jest.fn(),
+      restore: jest.fn(),
+      roundRect,
+      save: jest.fn(),
+      setLineDash: jest.fn(),
+      stroke: jest.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const [x, y, width, height] = (roundRect.mock.calls[0] ?? []) as number[];
+    return roundRect.mock.calls.length ? { x, y, width, height } : null;
+  };
   const event = (y = 100) => ({
     currentTarget: canvas,
     clientX: 120,
@@ -138,6 +160,8 @@ function setup() {
     selections,
     button,
     canvasMoves,
+    drawnBox,
+    layout,
     overlay,
     rightClickAt,
     moveOver,
@@ -210,8 +234,8 @@ describe('chart price selection', () => {
     hook.hoverCanvas(100);
     hook.selectPrice();
     hook.hoverCanvas(200);
-    expect(hook.button.style.display).toBe('flex');
-    expect(hook.button.style.top).toBe('189px');
+    expect(hook.button.style.display).toBe('block');
+    expect(hook.drawnBox()).toMatchObject({ y: 189 });
     // The menu's backdrop covers the chart, so plot hovers pass through it.
     hook.moveOver(hook.overlay, 130, 140);
     hook.moveOver(hook.overlay, 135, 145, 1);
@@ -241,12 +265,99 @@ describe('chart price selection', () => {
     expect(hook.button.style.left).toBe(
       `${projection.layout.priceAxisX - 24}px`,
     );
-    expect(hook.button.style.top).toBe('89px');
+    expect(hook.drawnBox()).toMatchObject({
+      x: projection.layout.priceAxisX - 24,
+      y: 89,
+    });
     act(() => {
       hook.result.current.hide();
       hook.result.current.updateControl();
     });
     expect(hook.button.style.display).toBe('none');
+    expect(hook.drawnBox()).toBeNull();
+  });
+
+  it('draws the control in the chart frame and leaves its element still', () => {
+    const hook = setup();
+    const redraw = hook.options.redrawRef.current;
+    expect(hook.drawnBox()).toBeNull();
+    hook.hoverCanvas(100);
+    expect(redraw).toHaveBeenCalledTimes(1);
+    expect(hook.drawnBox()).toEqual({
+      x: hook.layout.priceAxisX - 24,
+      y: 89,
+      width: 22,
+      height: 22,
+    });
+    // The element takes the presses of every row that has a price.
+    expect(hook.button.style.top).toBe(
+      `${hook.layout.priceChartTop ?? TRADING_VIEW_NATIVE_CHART_TOP_PADDING}px`,
+    );
+    expect(hook.button.style.height).toBe(`${hook.layout.priceChartHeight}px`);
+    const style = hook.button.getAttribute('style');
+    hook.hoverCanvas(200);
+    expect(redraw).toHaveBeenCalledTimes(2);
+    expect(hook.drawnBox()).toMatchObject({ y: 189 });
+    // Following the pointer writes no style: that would cost the page a
+    // layout on every move.
+    expect(hook.button.getAttribute('style')).toBe(style);
+    hook.hoverCanvas(200);
+    expect(redraw).toHaveBeenCalledTimes(2);
+    // The frame that follows erases the box.
+    act(() => hook.result.current.hide());
+    expect(redraw).toHaveBeenCalledTimes(3);
+    expect(hook.drawnBox()).toBeNull();
+    act(() => hook.result.current.hide());
+    expect(redraw).toHaveBeenCalledTimes(3);
+  });
+
+  it('draws the box on whole pixels for a pointer between two', () => {
+    const hook = setup();
+    hook.hoverCanvas(100.3);
+    expect(hook.drawnBox()).toMatchObject({ y: 89 });
+    hook.hoverCanvas(100.6);
+    expect(hook.drawnBox()).toMatchObject({ y: 90 });
+  });
+
+  it('opens the menu under the drawn box when the control is pressed', () => {
+    const hook = setup();
+    const paneTop =
+      hook.layout.priceChartTop ?? TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
+    hook.button.getBoundingClientRect = () =>
+      ({ left: 716, top: 50 + paneTop }) as DOMRect;
+    hook.hoverCanvas(200);
+    fireEvent.click(hook.button);
+    expect(hook.selections).toHaveLength(1);
+    expect(hook.selections[0]).toMatchObject({
+      price: getTradingViewNativePriceAtY({ ...hook.layout, y: 200 }),
+      screenX: 716,
+      // The box's bottom edge: 50 + (200 - 11) + 22.
+      screenY: 261,
+    });
+  });
+
+  it('drops the control when a press leaves its box', () => {
+    const hook = setup();
+    const paneTop =
+      hook.layout.priceChartTop ?? TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
+    hook.button.getBoundingClientRect = () =>
+      ({ left: 716, top: 50 + paneTop }) as DOMRect;
+    // The box covers rows 189 to 211 of the chart.
+    hook.hoverCanvas(200);
+    fireEvent.pointerDown(hook.button, { clientY: 50 + 205 });
+    hook.moveOver(hook.button, 720, 50 + 195, 1);
+    expect(hook.drawnBox()).toMatchObject({ y: 189 });
+    // Dragged down the column: a drag, not a press of the control.
+    hook.moveOver(hook.button, 720, 50 + 260, 1);
+    expect(hook.button.style.display).toBe('none');
+    expect(hook.drawnBox()).toBeNull();
+    fireEvent.click(hook.button);
+    expect(hook.selections).toHaveLength(0);
+    // A touch lands anywhere on the element, not only on the box.
+    hook.hoverCanvas(200);
+    fireEvent.pointerDown(hook.button, { clientY: 50 + 300 });
+    expect(hook.button.style.display).toBe('none');
+    expect(hook.drawnBox()).toBeNull();
   });
 
   it('forwards hover moves over the control to the canvas', () => {
@@ -278,7 +389,7 @@ describe('chart price selection', () => {
     hook.hoverCanvas();
     leaveCanvasFor(hook.button);
     leaveControlFor(canvas);
-    expect(hook.button.style.display).toBe('flex');
+    expect(hook.button.style.display).toBe('block');
     // Axis and pane overlays take the pointer without reaching the canvas.
     leaveCanvasFor(hook.overlay);
     expect(hook.button.style.display).toBe('none');

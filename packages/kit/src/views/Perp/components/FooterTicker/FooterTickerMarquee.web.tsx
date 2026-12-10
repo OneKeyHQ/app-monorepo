@@ -38,9 +38,11 @@ function FooterTickerMarquee({
   const firstLoopRef = useRef<HTMLDivElement>(null);
   const latestItemsRef = useRef(items);
   const displayStructureKeyRef = useRef(getFooterTickerStructureKey(items));
+  // The scroll position in px while no animation is running.
   const offsetRef = useRef(0);
   const loopWidthRef = useRef(0);
-  const lastFrameTimeRef = useRef<number | null>(null);
+  const animationRef = useRef<Animation | null>(null);
+  const loopEndRef = useRef<() => void>(() => undefined);
   const pausedRef = useRef(false);
   const prefersReducedMotionRef = useRef(false);
   const needsScrollRef = useRef(false);
@@ -58,6 +60,52 @@ function FooterTickerMarquee({
     [items],
   );
 
+  // Where the scroll is, in px into the loop.
+  const getScrollOffset = useCallback(() => {
+    const elapsed = animationRef.current?.currentTime;
+    return typeof elapsed === 'number'
+      ? (elapsed / 1000) * SCROLL_SPEED_PX_PER_SEC
+      : offsetRef.current;
+  }, []);
+
+  const stopScroll = useCallback(() => {
+    const animation = animationRef.current;
+    if (!animation) return;
+    offsetRef.current = getScrollOffset();
+    animationRef.current = null;
+    animation.onfinish = null;
+    animation.cancel();
+  }, [getScrollOffset]);
+
+  // One pass over the loop, from `offset` px in. The browser runs it on the
+  // compositor, so the scroll takes no main-thread frame; a script moving the
+  // track every frame kept the whole page rendering at the display's rate.
+  const startScroll = useCallback(
+    (loopWidth: number, offset: number) => {
+      const track = trackRef.current;
+      stopScroll();
+      offsetRef.current = offset;
+      if (!track || loopWidth <= 0 || typeof track.animate !== 'function') {
+        return;
+      }
+      const animation = track.animate(
+        [
+          { transform: 'translate3d(0, 0, 0)' },
+          { transform: `translate3d(${-loopWidth}px, 0, 0)` },
+        ],
+        {
+          duration: (loopWidth / SCROLL_SPEED_PX_PER_SEC) * 1000,
+          easing: 'linear',
+        },
+      );
+      animation.currentTime = (offset / SCROLL_SPEED_PX_PER_SEC) * 1000;
+      if (pausedRef.current) animation.pause();
+      animation.onfinish = () => loopEndRef.current();
+      animationRef.current = animation;
+    },
+    [stopScroll],
+  );
+
   const commitDisplayItems = useCallback(
     (nextItems: IFooterTickerItemData[]) => {
       const nextStructureKey = getFooterTickerStructureKey(nextItems);
@@ -68,23 +116,22 @@ function FooterTickerMarquee({
       setDisplayItems(nextItems);
 
       if (structureChanged) {
+        // The new list is measured, and scrolled from its start, once laid out.
+        stopScroll();
         offsetRef.current = 0;
         loopWidthRef.current = 0;
-        lastFrameTimeRef.current = null;
       }
     },
-    [],
+    [stopScroll],
   );
 
   const syncLoopMetrics = useCallback(() => {
     const container = containerRef.current;
-    const track = trackRef.current;
     const firstLoop = firstLoopRef.current;
-    if (!container || !firstLoop) return 0;
+    if (!container || !firstLoop) return;
 
     const singleLoopWidth =
       firstLoop.getBoundingClientRect().width || firstLoop.scrollWidth;
-    loopWidthRef.current = singleLoopWidth;
     const nextNeedsScroll = shouldAnimateFooterTicker({
       contentWidth: singleLoopWidth,
       containerWidth: container.clientWidth,
@@ -96,17 +143,37 @@ function FooterTickerMarquee({
     );
 
     if (!nextNeedsScroll) {
+      stopScroll();
       offsetRef.current = 0;
-      lastFrameTimeRef.current = null;
-      if (track) {
-        track.style.transform = 'translate3d(0, 0, 0)';
-      }
-    } else if (offsetRef.current >= singleLoopWidth) {
-      offsetRef.current %= singleLoopWidth;
+      loopWidthRef.current = singleLoopWidth;
+      return;
     }
+    if (animationRef.current && loopWidthRef.current === singleLoopWidth) {
+      return;
+    }
+    // A live value resized the loop: keep the place, in px, on the new one.
+    const offset = getScrollOffset();
+    loopWidthRef.current = singleLoopWidth;
+    startScroll(
+      singleLoopWidth,
+      singleLoopWidth > 0 ? offset % singleLoopWidth : 0,
+    );
+  }, [getScrollOffset, startScroll, stopScroll]);
 
-    return singleLoopWidth;
-  }, []);
+  useLayoutEffect(() => {
+    loopEndRef.current = () => {
+      const latestItems = latestItemsRef.current;
+      if (
+        displayStructureKeyRef.current !==
+        getFooterTickerStructureKey(latestItems)
+      ) {
+        // The seam is where the list can change without a visible jump.
+        commitDisplayItems(latestItems);
+      } else {
+        startScroll(loopWidthRef.current, 0);
+      }
+    };
+  }, [commitDisplayItems, startScroll]);
 
   useLayoutEffect(() => {
     syncLoopMetrics();
@@ -150,9 +217,6 @@ function FooterTickerMarquee({
   }, [displayStructureKey, syncLoopMetrics]);
 
   useLayoutEffect(() => {
-    const track = trackRef.current;
-    if (!track) return;
-
     const mediaQuery = globalThis.matchMedia?.(
       '(prefers-reduced-motion: reduce)',
     );
@@ -166,51 +230,19 @@ function FooterTickerMarquee({
     syncReducedMotion();
     mediaQuery?.addEventListener?.('change', syncReducedMotion);
 
-    let frameId = 0;
-    const step = (timestamp: number) => {
-      const loopWidth = loopWidthRef.current || syncLoopMetrics();
-      const lastTimestamp = lastFrameTimeRef.current ?? timestamp;
-      const elapsedSeconds = Math.min(timestamp - lastTimestamp, 1000) / 1000;
-      lastFrameTimeRef.current = timestamp;
-
-      if (prefersReducedMotionRef.current || !needsScrollRef.current) {
-        track.style.transform = 'translate3d(0, 0, 0)';
-      } else if (!pausedRef.current && loopWidth > 0) {
-        const nextOffset =
-          offsetRef.current + elapsedSeconds * SCROLL_SPEED_PX_PER_SEC;
-        if (nextOffset >= loopWidth) {
-          const latestItems = latestItemsRef.current;
-          if (
-            displayStructureKeyRef.current !==
-            getFooterTickerStructureKey(latestItems)
-          ) {
-            commitDisplayItems(latestItems);
-          } else {
-            offsetRef.current = 0;
-          }
-        } else {
-          offsetRef.current = nextOffset;
-        }
-        track.style.transform = `translate3d(${-offsetRef.current}px, 0, 0)`;
-      }
-
-      frameId = requestAnimationFrame(step);
-    };
-    frameId = requestAnimationFrame(step);
-
     return () => {
-      cancelAnimationFrame(frameId);
       mediaQuery?.removeEventListener?.('change', syncReducedMotion);
-      lastFrameTimeRef.current = null;
+      stopScroll();
     };
-  }, [commitDisplayItems, syncLoopMetrics]);
+  }, [commitDisplayItems, stopScroll, syncLoopMetrics]);
 
   const handleMouseEnter = useCallback(() => {
     pausedRef.current = true;
+    animationRef.current?.pause();
   }, []);
   const handleMouseLeave = useCallback(() => {
     pausedRef.current = false;
-    lastFrameTimeRef.current = null;
+    animationRef.current?.play();
   }, []);
 
   const renderLoop = useCallback(
