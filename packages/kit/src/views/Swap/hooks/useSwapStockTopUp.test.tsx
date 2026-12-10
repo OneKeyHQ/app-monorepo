@@ -123,6 +123,9 @@ describe('useSwapStockTopUpTargetCheck', () => {
     });
     const { result } = renderHook(() => useSwapStockTopUpTargetCheck(params));
     expect(result.current()).toBe(true);
+    // A source on another network: the same top-up, as a bridge.
+    mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.BRIDGE);
+    expect(result.current()).toBe(true);
   });
 
   it('fails once the form swaps into something else', () => {

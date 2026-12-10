@@ -296,6 +296,8 @@ interface ISwapMainLoadProps {
 
 type ISwapMainLoadContentProps = Omit<ISwapMainLoadProps, 'storeName'> & {
   pendingSwapDraft?: React.RefObject<ISwapInputAmountDraft | undefined>;
+  /** What the page was opened with; `swapInitParams` may be a history replay. */
+  openerSwapInitParams?: ISwapInitParams;
   storeName: EJotaiContextStoreNames;
 };
 
@@ -341,6 +343,7 @@ const SwapMainLoad = ({
   pendingSwapDraft,
   storeName,
   swapInitParams,
+  openerSwapInitParams,
   pageType,
   marketStockTrade,
   marketNonStockTrade,
@@ -425,7 +428,8 @@ const SwapMainLoad = ({
     onPopStack: onPopSwapModal,
     onBroadcast: swapInitParams?.onSwapBroadcast,
   });
-  const isStockTopUpOnTarget = useSwapStockTopUpTargetCheck(swapInitParams);
+  const isStockTopUpOnTarget =
+    useSwapStockTopUpTargetCheck(openerSwapInitParams);
   const onSwapBroadcast = useCallback(
     async (isReviewCurrent?: () => boolean) => {
       // Not the top-up this dialog was opened for: leave it and its opener be.
@@ -3129,6 +3133,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
                         pageType={pageType}
                         pendingSwapDraft={pendingSwapDraft}
                         swapInitParams={effectiveSwapInitParams}
+                        openerSwapInitParams={swapInitParams}
                       />
                     </SwapFormSourceAccountContext.Provider>
                   </SwapTabPrefillPendingContext.Provider>

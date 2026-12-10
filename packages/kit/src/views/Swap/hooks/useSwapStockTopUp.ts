@@ -62,6 +62,9 @@ export function useSwapStockTopUpRequest() {
  * into the pay token it was opened for. The token selectors, the flip and a
  * history order can all change that, and then a broadcast is an ordinary
  * trade, not the top-up the opener is waiting for.
+ *
+ * Takes the params the swap was opened with: a history replay brings its own
+ * tokens and must not redefine the target.
  */
 export function useSwapStockTopUpTargetCheck(params?: ISwapInitParams) {
   const { store } = useSwapContextData();
@@ -73,7 +76,10 @@ export function useSwapStockTopUpTargetCheck(params?: ISwapInitParams) {
       Boolean(
         store &&
         target &&
-        store.get(swapTypeSwitchAtom()) === ESwapTabSwitchType.SWAP &&
+        // A source on another network puts the form on Bridge.
+        [ESwapTabSwitchType.SWAP, ESwapTabSwitchType.BRIDGE].includes(
+          store.get(swapTypeSwitchAtom()),
+        ) &&
         equalTokenNoCaseSensitive({
           token1: store.get(swapSelectToTokenAtom()),
           token2: target,
