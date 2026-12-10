@@ -6,8 +6,8 @@ on:
   push:
     branches: [x]
   schedule:
-    # Daily full 4-platform verification at 03:00 UTC+8 (19:00 UTC)
-    - cron: '0 19 * * *'
+    # Daily full 4-platform verification at 05:23 UTC+8 (21:23 UTC), staggered off 03:00-04:30 daily-build peak
+    - cron: '23 21 * * *'
   workflow_dispatch:
 
 permissions:
