@@ -10,6 +10,7 @@ import {
   Icon,
   ScrollView,
   SizableText,
+  Spinner,
   XStack,
   getSharedButtonStyles,
   useTheme,
@@ -136,12 +137,14 @@ function CategoryTab({
 export function SimpleMarketCategories({
   tabs,
   selectedId,
+  isLoading = false,
   onSelect,
   indexDecimal,
 }: {
   indexDecimal: SharedValue<number>;
   tabs: { tabId: string; name: string }[];
   selectedId: string;
+  isLoading?: boolean;
   onSelect: (tabId: string) => void;
 }) {
   const [tabHeight, setTabHeight] = useState(32);
@@ -220,6 +223,9 @@ export function SimpleMarketCategories({
             }}
           />
         ))}
+        {isLoading ? (
+          <Spinner testID="perps-simple-categories-loading" />
+        ) : null}
       </XStack>
     </ScrollView>
   );
