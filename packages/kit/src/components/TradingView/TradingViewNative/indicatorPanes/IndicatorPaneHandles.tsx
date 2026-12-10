@@ -19,9 +19,11 @@ import type { useIndicatorPanes } from './useIndicatorPanes';
 
 export function IndicatorPaneHandles({
   controller,
+  timeAxisAboveIndicators,
   timeAxisHeight,
 }: {
   controller: ReturnType<typeof useIndicatorPanes>;
+  timeAxisAboveIndicators?: boolean;
   timeAxisHeight: number;
 }) {
   const [height, setHeight] = useState(0);
@@ -31,6 +33,7 @@ export function IndicatorPaneHandles({
       height,
       paneCount: panes.length,
       panes,
+      timeAxisAboveIndicators,
       timeAxisHeight,
     });
     return getTradingViewNativeSubIndicatorPaneLayouts({
@@ -40,7 +43,7 @@ export function IndicatorPaneHandles({
       startIndex: 0,
       endIndex: 0,
     });
-  }, [height, panes, timeAxisHeight]);
+  }, [height, panes, timeAxisAboveIndicators, timeAxisHeight]);
   const initial = useRef({ layouts, preferences: snapshot() });
   // The preferences this drag last put on show. Any other change to them,
   // e.g. a reset from a second pointer, ends the drag's claim on what is shown.
@@ -86,7 +89,8 @@ export function IndicatorPaneHandles({
                         index,
                         minimumTop:
                           TRADING_VIEW_NATIVE_CHART_TOP_PADDING +
-                          TRADING_VIEW_NATIVE_SUB_INDICATOR_MIN_MAIN_CHART_HEIGHT,
+                          TRADING_VIEW_NATIVE_SUB_INDICATOR_MIN_MAIN_CHART_HEIGHT +
+                          (timeAxisAboveIndicators ? timeAxisHeight : 0),
                         panes: initial.current.layouts.map((item) => ({
                           id: item.pane.instanceId,
                           top: item.top,

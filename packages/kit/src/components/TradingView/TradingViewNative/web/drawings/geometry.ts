@@ -14,10 +14,13 @@ import type { IDrawing, IDrawingProjection } from '../../drawings/model';
 export * from '../../drawings/geometry';
 
 /** Text widths as the drawings' labels are painted on `context`. */
-export function getDrawingTextMeasure(context: CanvasRenderingContext2D) {
+export function getDrawingTextMeasure(
+  context: CanvasRenderingContext2D,
+  fontFamily = 'sans-serif',
+) {
   return (text: string, size: number) => {
     context.save();
-    context.font = `${size}px sans-serif`;
+    context.font = `${size}px ${fontFamily}`;
     const width = context.measureText(text).width;
     context.restore();
     return width;
@@ -31,6 +34,7 @@ export function drawChartDrawings(
   selectedId: string | null,
   background: string,
   selectedIds: readonly string[] = [],
+  fontFamily = 'sans-serif',
 ) {
   context.save();
   context.beginPath();
@@ -77,7 +81,7 @@ export function drawChartDrawings(
       const layout = getDrawingLabelLayout(
         label,
         projection,
-        getDrawingTextMeasure(context),
+        getDrawingTextMeasure(context, fontFamily),
       );
       context.setLineDash([]);
       context.globalAlpha = label.opacity ?? 1;
@@ -100,7 +104,7 @@ export function drawChartDrawings(
       }
       context.globalAlpha = 1;
       context.fillStyle = label.color ?? drawing.textColor ?? drawing.color;
-      context.font = `${layout.fontSize}px sans-serif`;
+      context.font = `${layout.fontSize}px ${fontFamily}`;
       context.textAlign = label.align === 'center' ? 'center' : 'left';
       const textX =
         label.align === 'center'
@@ -154,7 +158,7 @@ export function drawChartDrawings(
     }
     context.globalAlpha = 1;
     context.fillStyle = '#FFFFFF';
-    context.font = '11px sans-serif';
+    context.font = `11px ${fontFamily}`;
     context.textAlign = 'left';
     context.textBaseline = 'alphabetic';
     for (const label of axes.labels)

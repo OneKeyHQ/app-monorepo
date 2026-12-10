@@ -27,6 +27,7 @@ export interface ITradingViewNativeCanvasPriceScale {
 
 export interface ITradingViewNativeCanvasPriceAxisLabels {
   autoPriceRange: ITradingViewNativePriceRange | null;
+  priceAxisFont?: string;
   chartComponentPrice: string;
   /**
    * The widest label of each symbol compared on a price scale of its own; each
@@ -82,7 +83,7 @@ export function getTradingViewNativeCanvasCompareColumnWidths(
   canvas: HTMLCanvasElement,
   labels: Pick<
     ITradingViewNativeCanvasPriceAxisLabels,
-    'compareColumns' | 'yAxisVisible'
+    'compareColumns' | 'yAxisVisible' | 'priceAxisFont'
   >,
   priceAxisFontSize?: number,
 ) {
@@ -94,7 +95,9 @@ export function getTradingViewNativeCanvasCompareColumnWidths(
   if (!context) {
     return [];
   }
-  context.font = getTradingViewNativeCanvasFont('priceAxis', priceAxisFontSize);
+  context.font =
+    labels.priceAxisFont ??
+    getTradingViewNativeCanvasFont('priceAxis', priceAxisFontSize);
   // Room for the last value's label, which is wider than a tick.
   return columns.map((label) =>
     Math.ceil(
@@ -123,7 +126,9 @@ export function getTradingViewNativeCanvasPriceAxisWidth(
       widestPriceLabelWidth: 0,
     });
   }
-  context.font = getTradingViewNativeCanvasFont('priceAxis', priceAxisFontSize);
+  context.font =
+    labels.priceAxisFont ??
+    getTradingViewNativeCanvasFont('priceAxis', priceAxisFontSize);
   const priceRange = priceScale.pinnedPriceRange ?? labels.autoPriceRange;
   const scaledPriceLabel = priceRange
     ? getTradingViewNativeScaledPriceAxisLabel({
