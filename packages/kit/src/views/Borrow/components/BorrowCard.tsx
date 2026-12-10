@@ -70,8 +70,9 @@ export const BorrowCard = () => {
     (item: IBorrowAsset) => {
       if (!market) return;
       if (gtMd) {
-        // Desktop: navigate to details page
+        // Desktop: navigate to details page, on the borrow side
         BorrowNavigation.pushToBorrowReserveDetails(navigation, {
+          tab: 'borrow',
           networkId: market.networkId,
           provider: market.provider,
           marketAddress: market.marketAddress,

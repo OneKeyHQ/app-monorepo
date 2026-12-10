@@ -32,7 +32,17 @@ def dependency_inputs(root, ref=None, legacy=False):
         '.github/scripts/ci-dependencies.py', '.github/actions/install-dependencies',
     ]
     if not legacy:
-        patterns.append(':(glob)**/patches/**')
+        patterns.extend([
+            ':(glob)**/patches/**',
+            'lavamoat/supply-chain/platform-binaries.json',
+            'apps/desktop/app/.yarnrc.yml', 'apps/desktop/app/yarn.lock',
+            'apps/desktop/app/lavamoat/supply-chain/install-scripts.json',
+            'development/lavamoat/supply-chain.cjs',
+            'development/lavamoat/supply-chain-plugin.cjs',
+            'development/lavamoat/error.cjs',
+            'lavamoat/supply-chain/install-scripts.json',
+            'lavamoat/supply-chain/vendor',
+        ])
     if ref is None:
         names = subprocess.check_output(
             ['git', 'ls-files', '-z', '--', *patterns], cwd=root,
@@ -153,6 +163,25 @@ def validate_roots(root, roots):
 def mounted(path):
     # Unlike os.path.ismount, mountpoint also detects same-filesystem bind mounts.
     return subprocess.run(['mountpoint', '-q', '--', str(path)]).returncode == 0
+
+
+def run_checked_install(root, max_attempts=3, retry_delay=15):
+    yarn_bin = shutil.which('yarn') if os.name == 'nt' else None
+    command = [yarn_bin or 'yarn', 'install', '--immutable', '--check-cache']
+    for attempt in range(1, max_attempts + 1):
+        try:
+            subprocess.run(command, cwd=root, check=True)
+            return attempt
+        except subprocess.CalledProcessError as error:
+            if attempt >= max_attempts:
+                raise
+            wait_seconds = retry_delay * attempt
+            print(
+                f'::warning::Checked yarn install failed on attempt {attempt}/{max_attempts} '
+                f'(exit {error.returncode}); retrying in {wait_seconds}s.',
+                flush=True,
+            )
+            time.sleep(wait_seconds)
 
 
 class Snapshot:
@@ -300,6 +329,22 @@ class Snapshot:
         if self.state_path.exists():
             self.save_state()
 
+    def install_from_archives(self):
+        # A lockfile checksum verifies the archive, not an already-linked copy
+        # that may run approved hooks or their transitive tools. Do not hand
+        # Yarn a restored installation tree or its incremental install state.
+        install_state = self.root / '.yarn/install-state.gz'
+        if dependency_roots(self.root) or install_state.exists() or install_state.is_symlink():
+            raise RuntimeError('Archive-only dependency installation requires a clean checkout')
+        start = time.monotonic()
+        # Host-specific optional packages can lack a lockfile checksum.
+        # Check cached archives against fresh sources before Yarn links them.
+        run_checked_install(self.root)
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+            summary.write('### Dependencies\n\n'
+                          '- Verified Yarn package archives against their sources; no installed snapshot reused.\n'
+                          f'- Immutable install and postinstall: {time.monotonic() - start:.1f}s\n')
+
     def install(self):
         start = time.monotonic()
         restored = False
@@ -388,6 +433,12 @@ class Snapshot:
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['prepare', 'x_fallback', 'install', 'build', 'cleanup'])
+    parser.add_argument(
+        'command',
+        choices=['prepare', 'x_fallback', 'install', 'install_from_archives', 'install_checked', 'build', 'cleanup'],
+    )
     args = parser.parse_args()
-    getattr(Snapshot(), args.command)()
+    if args.command == 'install_checked':
+        run_checked_install(Path(os.environ.get('GITHUB_WORKSPACE', '.')).resolve())
+    else:
+        getattr(Snapshot(), args.command)()

@@ -62,7 +62,6 @@ const fingerprintFiles = [
   'development/env.js',
   'development/envExposedToClient.js',
   'development/platformEnvDefine.js',
-  'package.json',
   // The generated font manifest is a workspace module served by Metro.
   'packages/components/src/hocs/Provider/fonts/brandFont.ts',
   'packages/components/src/utils/scale.ts',
@@ -70,7 +69,33 @@ const fingerprintFiles = [
   'packages/components/tamagui.animations.ts',
   'packages/components/tamagui.config.ts',
   'packages/shared/src/buildTimeEnv.js',
-  'yarn.lock',
+];
+
+const metroLockfileWorkspaceManifests = [
+  'apps/mobile/package.json',
+  'packages/components/package.json',
+  'packages/core/package.json',
+  'packages/kit/package.json',
+  'packages/kit-bg/package.json',
+  'packages/shared/package.json',
+];
+
+// Hoisted polyfills imported directly by packages/shared/src/polyfills/polyfillsPlatform.js
+// without an explicit workspace manifest dependency entry.
+const metroLockfileExtraSeeds = [
+  'array.prototype.flatmap',
+  'array.prototype.tosorted',
+];
+
+const nativeShellLockfileBuildSeeds = [
+  '@expo/config-plugins',
+  '@react-native/codegen',
+  '@react-native/gradle-plugin',
+  'expo',
+  'expo-modules-autolinking',
+  'hermes-compiler',
+  'patch-package',
+  'react-native',
 ];
 
 const nativeContractDependencies = {
@@ -303,7 +328,6 @@ const shellInputFiles = {
     'packages/components/src/hocs/Provider/fonts/fallback/Inter-Medium.ttf',
     'packages/components/src/hocs/Provider/fonts/fallback/Inter-Regular.ttf',
     'packages/components/src/hocs/Provider/fonts/fallback/Inter-SemiBold.ttf',
-    'yarn.lock',
   ],
 };
 
@@ -366,13 +390,16 @@ module.exports = {
   applyTransformationEnvironment,
   commonBytecodeName: 'common.hbc',
   commonSourceName: 'common.js',
-  fingerprintDirectories: ['packages/components/colors', 'patches'],
+  fingerprintDirectories: ['packages/components/colors'],
   fingerprintFiles,
   fingerprintOptionalFiles: [],
+  metroLockfileExtraSeeds,
+  metroLockfileWorkspaceManifests,
   nativeContractDependencies,
   nativeContractDirectories,
   nativeContractFiles,
   nativeIconResourceDirectories,
+  nativeShellLockfileBuildSeeds,
   getTransformationEnvironment,
   isVendorModule,
   outputRoot(projectRoot, env = process.env) {

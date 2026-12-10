@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { ScrollView, YStack } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 // How far an edge with pills past it fades into the page
 const EDGE_FADE = 24;
@@ -39,7 +40,12 @@ export function EarnDesktopPillScroller({
       mx="$-5"
       w="100%"
       flexGrow={1}
-      style={{ WebkitMaskImage: mask, maskImage: mask }}
+      // A CSS mask: the apps have none, and their edges stay sharp
+      style={
+        platformEnv.isNative
+          ? undefined
+          : { WebkitMaskImage: mask, maskImage: mask }
+      }
     >
       <ScrollView
         horizontal

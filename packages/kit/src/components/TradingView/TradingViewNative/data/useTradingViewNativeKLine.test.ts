@@ -4022,6 +4022,179 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(mockFetchHistory).toHaveBeenCalledTimes(4);
   });
 
+  it('fills a gap from the side the middle of the plot is on', async () => {
+    const targetTimestamp = 1_000_000;
+    mockHistoryBatchSize = 3;
+    mockHistoryRequestCandleCount = 2;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 10,
+          firstTimestamp: 100_000,
+          startingClose: 100,
+        }),
+      )
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 70, timestamp: targetTimestamp },
+          { close: 80, timestamp: targetTimestamp + 3600 },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 100,
+          firstTimestamp: targetTimestamp - 100 * 3600,
+          startingClose: 200,
+        }),
+      );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+    await act(async () => {
+      await result.current.handleViewportTargetChange({
+        kind: 'timeRange',
+        from: targetTimestamp,
+        to: targetTimestamp + 3600,
+      });
+    });
+    const navigationRequestId = result.current.viewportRequest?.requestId;
+    expect(result.current.points).toHaveLength(12);
+    act(() =>
+      result.current.handleViewportRequestApplied(navigationRequestId ?? 0),
+    );
+
+    // The range sits at the middle of a plot that is empty to its right, so
+    // the points in view are centered on the older page across the gap.
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        centerIndex: 10,
+        endIndex: 12,
+        startIndex: 0,
+      }),
+    );
+
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(3));
+    expect(mockFetchHistory.mock.calls[2]?.[0]).toEqual(
+      expect.objectContaining({
+        timeFrom: targetTimestamp - 100 * 3600,
+        timeTo: targetTimestamp - 1,
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(112));
+    expect(result.current.viewportRequest).toEqual(
+      expect.objectContaining({
+        preserveVisibleAnchor: true,
+        requestId: (navigationRequestId ?? 0) + 1,
+        target: {
+          kind: 'timestamp',
+          timestamp: targetTimestamp,
+        },
+      }),
+    );
+  });
+
+  it('fills the gaps of the view a request left when the chart reports it at once', async () => {
+    const targetTimestamp = 100_000;
+    mockHistoryBatchSize = 3;
+    mockHistoryRequestCandleCount = 2;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 10,
+          firstTimestamp: 1_000_000,
+          startingClose: 100,
+        }),
+      )
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 70, timestamp: targetTimestamp },
+          { close: 80, timestamp: targetTimestamp + 3600 },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 100,
+          firstTimestamp: targetTimestamp + 2 * 3600,
+          startingClose: 81,
+        }),
+      );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+    await act(async () => {
+      await result.current.handleViewportTargetChange({
+        kind: 'timestamp',
+        timestamp: targetTimestamp,
+      });
+    });
+
+    // The web chart applies the request and reports the resulting view in one
+    // commit. No other report follows when that view does not move again.
+    act(() => {
+      result.current.handleViewportRequestApplied(
+        result.current.viewportRequest?.requestId ?? 0,
+      );
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      });
+    });
+
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(3));
+    expect(mockFetchHistory.mock.calls[2]?.[0]).toEqual(
+      expect.objectContaining({
+        timeFrom: targetTimestamp + 3601,
+        timeTo: targetTimestamp + 101 * 3600,
+      }),
+    );
+  });
+
+  it('has no candle in view once the plot is panned past the newest one', async () => {
+    const firstTimestamp = 100_000;
+    const newestTimestamp = firstTimestamp + 9 * 3600;
+    mockFetchHistory.mockResolvedValueOnce(
+      buildSequentialResponse({ count: 10, firstTimestamp }),
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 10,
+        startIndex: 8,
+      }),
+    );
+    expect(
+      result.current.getVisibleTimeRange({ requireCandleInView: true }),
+    ).toEqual({
+      from: newestTimestamp - 3600,
+      to: newestTimestamp + 3600,
+    });
+
+    // A plot cropped on the left reaches its pan limit with the newest candle
+    // outside it. The chart then reports an empty range past the last point.
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 10,
+        startIndex: 10,
+      }),
+    );
+    expect(
+      result.current.getVisibleTimeRange({ requireCandleInView: true }),
+    ).toBeUndefined();
+    // Callers that only need a span or an anchor keep the nearest candle.
+    expect(result.current.getVisibleTimeRange()).toEqual({
+      from: newestTimestamp,
+      to: newestTimestamp + 3600,
+    });
+  });
+
   it('continues scanning after an empty visible-gap window', async () => {
     const targetTimestamp = 100_000;
     mockHistoryBatchSize = 3;

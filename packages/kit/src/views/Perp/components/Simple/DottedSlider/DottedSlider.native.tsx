@@ -351,8 +351,8 @@ export function DottedSlider({
     [disabled],
   );
   const trackStyle = useMemo(
-    () => [styles.track, { backgroundColor: theme.neutral3.val }],
-    [theme.neutral3.val],
+    () => [styles.track, { backgroundColor: theme.neutral2.val }],
+    [theme.neutral2.val],
   );
   const filledStyle = useMemo(
     () => [styles.fill, { backgroundColor: color }, fillStyle],

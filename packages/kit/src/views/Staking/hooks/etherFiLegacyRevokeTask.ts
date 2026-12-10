@@ -52,7 +52,6 @@ export function createEtherFiLegacyRevokeTask({
   const status = () => state.getTask().steps[0]?.status.type;
   return {
     getTask: state.getTask,
-    subscribe: state.subscribe,
     run: async <TPrepared>({
       prepare,
       navigate,
