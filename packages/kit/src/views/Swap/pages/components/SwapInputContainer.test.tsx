@@ -4,7 +4,9 @@
 // mount (init params, the approving-success fill). The token selector names
 // the token's network for screen readers. The pay side hands the XMR balance
 // details entry to the amount input. On phones the percentage stages sit on
-// the pay amount's keyboard, not in the card.
+// the pay amount's keyboard, not in the card. Where the page provides the
+// in-app keypad, the pay amount keeps the system keyboard down and the cards
+// name themselves without their From / To row.
 
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
@@ -14,6 +16,10 @@ import { act, render } from '@testing-library/react';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  SwapAmountKeypadContext,
+  createSwapAmountKeypadStore,
+} from './SwapAmountKeypadContext';
 import SwapInputContainer from './SwapInputContainer';
 
 const mockFocus = jest.fn();
@@ -49,6 +55,8 @@ type IMockBalanceDetailsParams = {
 type IMockInputProps = {
   ref?: { current: unknown };
   inputAccessoryViewID?: string;
+  showSoftInputOnFocus?: boolean;
+  'aria-label'?: string;
   onFocus?: () => void;
   onBlur?: () => void;
 };
@@ -73,6 +81,10 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {},
+}));
+// The keypad's shake runs on Reanimated, which this web suite doesn't load
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountRejectShake: ({ children }: { children: ReactNode }) => children,
 }));
 jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -182,6 +194,9 @@ jest.mock('@onekeyhq/shared/src/utils/tokenUtils', () => ({
 }));
 jest.mock('../../components/SwapRateDifferenceText', () => ({
   SwapRateDifferenceText: () => null,
+}));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('../../components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
@@ -587,4 +602,46 @@ it('a pay amount that unmounts unfocused leaves the percentage bar flag alone', 
   view.unmount();
 
   expect(mockSetInAppNotification).not.toHaveBeenCalled();
+});
+
+function renderWithKeypad(direction: ESwapDirectionType) {
+  const store = createSwapAmountKeypadStore();
+  return render(
+    <SwapAmountKeypadContext.Provider value={store}>
+      <SwapInputContainer
+        direction={direction}
+        amountValue=""
+        balance=""
+        onSelectToken={jest.fn()}
+      />
+    </SwapAmountKeypadContext.Provider>,
+  );
+}
+
+it('with the in-app keypad the pay amount keeps the system keyboard and its bar down', () => {
+  const view = renderWithKeypad(ESwapDirectionType.FROM);
+
+  expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
+  expect(view.queryByTestId('keyboard-stages')).toBeNull();
+  expect(
+    view.getByTestId('amount').getAttribute('data-accessory-id'),
+  ).toBeNull();
+});
+
+it('with the in-app keypad focusing the pay amount leaves the Android percentage bar down', () => {
+  renderWithKeypad(ESwapDirectionType.FROM);
+
+  act(() => mockLastInputProps?.onFocus?.());
+
+  expect(mockSetInAppNotification).not.toHaveBeenCalled();
+});
+
+it('with the in-app keypad each card names its amount for screen readers', () => {
+  const pay = renderWithKeypad(ESwapDirectionType.FROM);
+  expect(mockLastInputProps?.['aria-label']).toBe('swap_page.from');
+  pay.unmount();
+
+  renderWithKeypad(ESwapDirectionType.TO);
+  expect(mockLastInputProps?.['aria-label']).toBe('swap_page.to');
+  expect(mockLastInputProps?.showSoftInputOnFocus).toBeUndefined();
 });

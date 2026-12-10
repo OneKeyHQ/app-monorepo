@@ -26,6 +26,7 @@ import { useSwapLimitPriceCheck } from '../../hooks/useSwapPro';
 import { useSwapQuoteProgressState } from '../../hooks/useSwapState';
 import { SwapTestIDs } from '../../testIDs';
 
+import { useSwapUsesAmountKeypad } from './SwapAmountKeypadContext';
 import SwapInputContainer, {
   SWAP_RAISED_DROP_SHADOW,
   SWAP_RAISED_SHADOW,
@@ -35,6 +36,10 @@ import type { LayoutChangeEvent } from 'react-native';
 
 // Half of the $2 gap between the two cards.
 const SWAP_CARDS_HALF_GAP = 4;
+// With the in-app keypad the cards drop their From / To row, and the arrow
+// between them carries the direction alone: 44pt rather than about 30pt,
+// its icon 24pt and a step darker
+const KEYPAD_ARROW_SIZE = 44;
 
 interface ISwapQuoteInputProps {
   selectLoading?: boolean;
@@ -73,14 +78,23 @@ const SwapQuoteInput = ({
       }
     : { boxShadow: SWAP_RAISED_SHADOW };
 
+  const usesAmountKeypad = useSwapUsesAmountKeypad();
   const getTransform = useCallback(() => {
     if (!platformEnv.isNative) {
       return { transform: 'translate(-50%, -50%)' };
     }
+    if (usesAmountKeypad) {
+      return {
+        transform: [
+          { translateX: -KEYPAD_ARROW_SIZE / 2 },
+          { translateY: -KEYPAD_ARROW_SIZE / 2 },
+        ],
+      };
+    }
     return {
       transform: [{ translateX: -13 }, { translateY: -13 }], // size small
     };
-  }, []);
+  }, [usesAmountKeypad]);
 
   useSwapLimitPriceCheck(fromToken, toToken);
 
@@ -145,9 +159,16 @@ const SwapQuoteInput = ({
             // swaps the two tokens.
             icon="ArrowBottomOutline"
             iconProps={{
-              color: '$icon',
+              color: usesAmountKeypad ? '$iconActive' : '$icon',
             }}
             size="small"
+            {...(usesAmountKeypad && {
+              iconSize: '$6' as const,
+              p: '$0' as const,
+              m: 0,
+              width: KEYPAD_ARROW_SIZE,
+              height: KEYPAD_ARROW_SIZE,
+            })}
             disabled={swapTokenDetailLoading.from || swapTokenDetailLoading.to}
             onPress={alternationToken}
             borderWidth="$1"

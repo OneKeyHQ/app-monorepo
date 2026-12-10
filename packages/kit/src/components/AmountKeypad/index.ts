@@ -11,7 +11,11 @@ export type {
   IAmountKeypadActivation,
   IAmountKeypadSize,
 } from './AmountKeypadKey.types';
-export { AmountKeypadPanel, AmountKeypadShortcut } from './AmountKeypadPanel';
+export {
+  AMOUNT_KEYPAD_SLOT_ROOM,
+  AmountKeypadPanel,
+  AmountKeypadShortcut,
+} from './AmountKeypadPanel';
 export { AmountRejectShake } from './AmountRejectShake';
 export {
   AMOUNT_KEYPAD_ROWS,

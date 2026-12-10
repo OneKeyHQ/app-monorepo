@@ -13,12 +13,15 @@ import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 
 interface ISwapAccountAddressContainerProps {
   type: ESwapDirectionType;
+  // Just the address type selector, if the network has one
+  hideLabel?: boolean;
 }
 // The card's direction label, followed by the address type (derive path)
 // selector on networks that have one (e.g. Bitcoin). The network itself is
 // shown as a badge on the token icon, not here.
 const SwapAccountAddressContainer = ({
   type,
+  hideLabel,
 }: ISwapAccountAddressContainerProps) => {
   const intl = useIntl();
   const [fromToken] = useSwapSelectFromTokenAtom();
@@ -34,21 +37,24 @@ const SwapAccountAddressContainer = ({
     activeAccount.vaultSettings?.mergeDeriveAssetsEnabled,
   );
 
+  if (hideLabel && !showAddressTypeSelector) return null;
   return (
     <XStack alignItems="center" gap="$1">
-      <SizableText
-        size="$bodyMd"
-        mr="$1"
-        userSelect="none"
-        color="$textSubdued"
-      >
-        {intl.formatMessage({
-          id:
-            type === ESwapDirectionType.FROM
-              ? ETranslations.swap_page_from
-              : ETranslations.swap_page_to,
-        })}
-      </SizableText>
+      {hideLabel ? null : (
+        <SizableText
+          size="$bodyMd"
+          mr="$1"
+          userSelect="none"
+          color="$textSubdued"
+        >
+          {intl.formatMessage({
+            id:
+              type === ESwapDirectionType.FROM
+                ? ETranslations.swap_page_from
+                : ETranslations.swap_page_to,
+          })}
+        </SizableText>
+      )}
       {showAddressTypeSelector ? (
         <AddressTypeSelector
           refreshOnOpen

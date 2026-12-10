@@ -8,6 +8,7 @@ import {
   YStack,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
+import type { IElement } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import type { IPrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -26,6 +27,7 @@ import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
 
 import SwapActionsState from './SwapActionsState';
 import SwapAlertContainer from './SwapAlertContainer';
+import { useSwapAmountKeypadStore } from './SwapAmountKeypadContext';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from './SwapProTabListContainer';
 import SwapQuoteInput from './SwapQuoteInput';
@@ -138,6 +140,18 @@ const SwapSwapMbContainer = ({
   }, []);
   const showProviderPanel = !!providerPanelCapable && panelBeside;
   const tabBarHeight = useScrollContentTabBarOffset();
+  const amountKeypadStore = useSwapAmountKeypadStore();
+  // Where this page's column is on screen, so the pay amount's keypad keeps
+  // to it (an iPad split view's left column)
+  const paneRef = useRef<IElement | null>(null);
+  const measurePane = useCallback(() => {
+    paneRef.current?.measureInWindow((x, _y, width) => {
+      amountKeypadStore?.setState({
+        paneX: Math.round(x),
+        paneWidth: Math.round(width),
+      });
+    });
+  }, [amountKeypadStore]);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -204,10 +218,11 @@ const SwapSwapMbContainer = ({
       supportNetworksReady={supportNetworksReady}
     />
   );
-  return (
+  const page = (
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
       ref={scrollViewRef}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingBottom: tabBarHeight }}
@@ -288,6 +303,12 @@ const SwapSwapMbContainer = ({
           : null}
       </YStack>
     </Keyboard.AwareScrollView>
+  );
+  if (!amountKeypadStore) return page;
+  return (
+    <YStack flex={1} ref={paneRef} onLayout={measurePane}>
+      {page}
+    </YStack>
   );
 };
 

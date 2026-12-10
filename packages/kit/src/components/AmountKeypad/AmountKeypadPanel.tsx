@@ -15,6 +15,20 @@ const SLOT_HEIGHT = 90;
 // inset that leaves 8pt between the slot's 50pt row and the first key, the
 // same 8pt that separates the keys
 const KEYS_PULL_UP = -16;
+// Compact quick amounts are 40pt, as tall as the system keyboard's
+// percentage bar they replace on Swap, and the slot shrinks with them,
+// keeping 20pt above the row and the 8pt to the first key; the page's button
+// keeps its full block
+const COMPACT_SHORTCUT_HEIGHT = 40;
+const COMPACT_SLOT_HEIGHT = COMPACT_SHORTCUT_HEIGHT + 40;
+// Touch room up to 48pt, short of the keys below
+const COMPACT_SHORTCUT_HIT_SLOP = { top: 4, bottom: 4 } as const;
+
+// How far the slot reaches above the keys
+export const AMOUNT_KEYPAD_SLOT_ROOM = {
+  default: SLOT_HEIGHT + KEYS_PULL_UP,
+  compact: COMPACT_SLOT_HEIGHT + KEYS_PULL_UP,
+} as const;
 
 type IAmountKeypadPanelProps = {
   // Quick amounts (AmountKeypadShortcut), shown while there's no amount
@@ -25,6 +39,8 @@ type IAmountKeypadPanelProps = {
   showAction: boolean;
   // The AmountKeypad
   children: ReactNode;
+  // With compact quick amounts (AmountKeypadShortcut compact)
+  compact?: boolean;
   testID?: string;
 };
 
@@ -38,11 +54,15 @@ export function AmountKeypadPanel({
   action,
   showAction,
   children,
+  compact,
   testID,
 }: IAmountKeypadPanelProps) {
   return (
     <YStack testID={testID}>
-      <YStack height={SLOT_HEIGHT} justifyContent="center">
+      <YStack
+        height={compact && !showAction ? COMPACT_SLOT_HEIGHT : SLOT_HEIGHT}
+        justifyContent="center"
+      >
         <LayoutAnimationConfig skipEntering>
           {showAction ? (
             <Animated.View
@@ -73,19 +93,25 @@ export function AmountKeypadPanel({
 }
 
 // One quick amount: as tall as the primary button and an equal share of
-// the row
+// the row; compact ones are 40pt
 export function AmountKeypadShortcut({
   testID,
+  compact,
   ...props
 }: Omit<ComponentProps<typeof Button>, 'size' | 'variant' | 'testID'> & {
   testID: string;
+  compact?: boolean;
 }) {
   return (
     <Button
       testID={testID}
       flex={1}
-      size="large"
+      size={compact ? 'medium' : 'large'}
       variant="secondary"
+      {...(compact && {
+        h: COMPACT_SHORTCUT_HEIGHT,
+        hitSlop: COMPACT_SHORTCUT_HIT_SLOP,
+      })}
       {...props}
     />
   );

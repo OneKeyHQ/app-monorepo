@@ -14,6 +14,10 @@ export const SwapTestIDs = {
   maxButton: 'swap-max-button',
   balanceRefreshButton: 'swap-balance-refresh-button',
   balanceDetailsButton: 'swap-balance-details-button',
+  amountKeypad: 'swap-amount-keypad',
+  amountShortcut: (stage: number) => `swap-amount-shortcut-${stage}`,
+  // The page's button, copied into the keypad where the keys would cover it
+  keypadSlotAction: 'swap-keypad-slot-action',
 
   // Actions
   swapButton: 'swap-action-button',

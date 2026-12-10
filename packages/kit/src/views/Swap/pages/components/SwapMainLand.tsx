@@ -231,6 +231,10 @@ import {
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
 import PreSwapDialogContent from './PreSwapDialogContent';
+import {
+  SwapAmountKeypadContext,
+  createSwapAmountKeypadStore,
+} from './SwapAmountKeypadContext';
 import SwapHeaderContainer from './SwapHeaderContainer';
 import {
   SwapHistoryChannelIntentContext,
@@ -372,17 +376,6 @@ const SwapMainLoad = ({
   const isEmbeddedSwap = Boolean(singleSwapBridgeHeader);
   const isMarketEmbeddedSwap =
     isEmbeddedSwap && analyticsSwapSource === ESwapSource.MARKET;
-  // On a phone a focused input raises the keyboard, which covers half the
-  // page the user just opened, so only pointer platforms focus the pay input
-  // on entry. Embedded in a Market page or the home's trade column, the swap
-  // panel is not what the user came for, so it must not take the focus. A
-  // page opened to resume an approved trade gets its amount shortly after it
-  // opens, and the focus must not land on that trade.
-  const autoFocusFromInput =
-    !platformEnv.isNative &&
-    !platformEnv.isWebMobile &&
-    !isEmbeddedSwap &&
-    analyticsSwapSource !== ESwapSource.APPROVING_SUCCESS;
   const [marketSwapApprovalFlowId] = useState(() => generateUUID());
   useEffect(() => {
     // Lets the approval notice know this form's review is on screen there.
@@ -447,6 +440,25 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+  // On a phone the system keyboard covers half the page the user just
+  // opened, so the pay input takes the focus on entry only where it raises
+  // the in-app keypad instead (Swap & Bridge on phones and tablets), and on
+  // pointer platforms. Embedded in a Market page or the home's trade column,
+  // the swap panel is not what the user came for, so it must not take the
+  // focus. A page opened to resume an approved trade gets its amount shortly
+  // after it opens, and the focus must not land on that trade.
+  const autoFocusFromInput =
+    (platformEnv.isNative
+      ? swapTypeSwitch !== ESwapTabSwitchType.LIMIT
+      : !platformEnv.isWebMobile) &&
+    !isEmbeddedSwap &&
+    analyticsSwapSource !== ESwapSource.APPROVING_SUCCESS;
+  // The pay amount's in-app keypad on phones and tablets: this page's parts
+  // tell it where the page's button and column are, and a touch on the page
+  // off the pay card puts it away
+  const [amountKeypadStore] = useState(() =>
+    platformEnv.isNative ? createSwapAmountKeypadStore() : undefined,
+  );
   const [{ swapIncognitoMode }] = useSettingsAtom();
   const isSwapOrBridge = isSwapOrBridgeQuoteType(swapTypeSwitch);
   const privacyRegion = usePrivacyRegionCheck(
@@ -2760,6 +2772,7 @@ const SwapMainLoad = ({
       <Page.Container flex={1} layout={containerLayout} padded={false}>
         <YStack
           testID={SwapTestIDs.pageContainer}
+          onTouchStart={amountKeypadStore?.handlePageTouchStart}
           flex={1}
           width="100%"
           pt={contentTopPadding}
@@ -2840,7 +2853,11 @@ const SwapMainLoad = ({
       </Page.Container>
     </StockReceiveSnapshotProvider>
   );
-  return pageContent;
+  return (
+    <SwapAmountKeypadContext.Provider value={amountKeypadStore}>
+      {pageContent}
+    </SwapAmountKeypadContext.Provider>
+  );
 };
 
 function hasUnavailableSwapImport(params?: ISwapInitParams) {

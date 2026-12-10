@@ -33,6 +33,7 @@ import {
   useMedia,
   usePopoverContext,
 } from '@onekeyhq/components';
+import type { IElement } from '@onekeyhq/components';
 import { FormatHyperlinkText } from '@onekeyhq/kit/src/components/HyperlinkText';
 import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -127,6 +128,10 @@ import {
 } from '../../utils/swapActionContentMotion';
 
 import { SwapActionContentMotion } from './SwapActionContentMotion';
+import {
+  useSwapAmountKeypadSelector,
+  useSwapAmountKeypadStore,
+} from './SwapAmountKeypadContext';
 import { SwapIncognitoRecipientInput } from './SwapIncognitoRecipientInput';
 import { PercentageStageOnKeyboard } from './SwapInputContainer';
 import { SwapSmoothReveal } from './SwapSmoothReveal';
@@ -1525,6 +1530,32 @@ const SwapActionsState = ({
     actionContentKey,
     !!isActionDisabled,
   );
+  // The pay amount's keypad keeps clear of the button: it learns where the
+  // button ends on screen, and holds a copy of it where it can't (the page's
+  // own is hidden meanwhile)
+  const amountKeypadStore = useSwapAmountKeypadStore();
+  const keypadSlotActive = useSwapAmountKeypadSelector(
+    amountKeypadStore,
+    (state) => state.slotActive,
+  );
+  const actionButtonElement = useRef<IElement | null>(null);
+  const setActionButtonElement = useCallback(
+    (node: IElement | null) => {
+      actionButtonRef(node as HTMLElement | null);
+      actionButtonElement.current = node;
+    },
+    [actionButtonRef],
+  );
+  const measureActionForKeypad = useCallback(() => {
+    if (!amountKeypadStore) return;
+    actionButtonElement.current?.measureInWindow((_x, y, _width, height) => {
+      amountKeypadStore.setState({ actionBottom: Math.round(y + height) });
+    });
+  }, [amountKeypadStore]);
+  useEffect(
+    () => amountKeypadStore?.registerActionMeasurer(measureActionForKeypad),
+    [amountKeypadStore, measureActionForKeypad],
+  );
 
   const actionButtonChildren = useMemo(
     () =>
@@ -1583,6 +1614,37 @@ const SwapActionsState = ({
     ],
   );
 
+  // The copy speaks once an amount is typed, or when the button acts
+  // rather than asks for one (Deposit to Trade)
+  useEffect(() => {
+    if (!amountKeypadStore) return undefined;
+    amountKeypadStore.setState({
+      slotAction: (
+        <Button
+          testID={SwapTestIDs.keypadSlotAction}
+          onPress={onActionHandlerBefore}
+          size="large"
+          variant="primary"
+          disabled={isActionDisabled}
+          {...(isActionDisabled && ACTION_BUTTON_DISABLED_STYLE)}
+          borderRadius="$full"
+          childrenAsText={false}
+        >
+          {actionButtonChildren}
+        </Button>
+      ),
+      slotWanted: !isActionDisabled || Number(fromTokenAmount.value) > 0,
+    });
+    return () =>
+      amountKeypadStore.setState({ slotAction: null, slotWanted: false });
+  }, [
+    actionButtonChildren,
+    amountKeypadStore,
+    fromTokenAmount.value,
+    isActionDisabled,
+    onActionHandlerBefore,
+  ]);
+
   const actionRowComponent = useMemo(
     () => (
       <Stack
@@ -1603,7 +1665,7 @@ const SwapActionsState = ({
           {isDesktopModalPage ? costSavingsAboveButtonComponent : null}
           {xmrPrivacyNotice}
           <Button
-            ref={actionButtonRef}
+            ref={setActionButtonElement}
             testID={SwapTestIDs.swapButton}
             onPress={onActionHandlerBefore}
             size={isDesktopModalPage ? 'medium' : 'large'}
@@ -1612,6 +1674,10 @@ const SwapActionsState = ({
             {...(isActionDisabled && ACTION_BUTTON_DISABLED_STYLE)}
             borderRadius="$full"
             childrenAsText={false}
+            {...(keypadSlotActive && {
+              opacity: 0,
+              pointerEvents: 'none' as const,
+            })}
           >
             <SwapActionContentMotion
               contentKey={actionContentKey}
@@ -1629,7 +1695,8 @@ const SwapActionsState = ({
       onActionHandlerBefore,
       actionButtonChildren,
       actionContentKey,
-      actionButtonRef,
+      setActionButtonElement,
+      keypadSlotActive,
       isActionDisabled,
       isDesktopModalPage,
       recipientComponent,
@@ -1665,6 +1732,7 @@ const SwapActionsState = ({
     return (
       <Stack
         gap="$4"
+        onLayout={amountKeypadStore ? measureActionForKeypad : undefined}
         {...(showRecipientInMetaRow
           ? {
               flex: 1,
@@ -1684,6 +1752,8 @@ const SwapActionsState = ({
     showRecipientInMetaRow,
     isDesktopModalPage,
     recipientMetaRowComponent,
+    amountKeypadStore,
+    measureActionForKeypad,
   ]);
 
   const desktopModalRecipientSection = useMemo(() => {
