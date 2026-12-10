@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import { StackActions, useNavigation } from '@react-navigation/native';
+import { noop } from 'lodash';
 import { AppState } from 'react-native';
 
 import { Page, Spinner, Stack } from '@onekeyhq/components';
@@ -8,6 +9,7 @@ import type { IEncodedTx } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import useDappQuery from '@onekeyhq/kit/src/hooks/useDappQuery';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import {
   EAppEventBusNames,
@@ -16,6 +18,8 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalSignatureConfirmRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalSignatureConfirmParamList } from '@onekeyhq/shared/src/routes';
+
+import { SignatureConfirmOpeningPage } from '../../../SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmOpeningPage';
 
 import type {
   NavigationAction,
@@ -56,6 +60,11 @@ function SendConfirmFromDApp() {
   const isNavigateNewPageRef = useRef(false);
 
   const signatureConfirmRoute = EModalSignatureConfirmRoutes.TxConfirm;
+
+  const [devSettings] = useDevSettingsPersistAtom();
+  const isNewConfirmLayout = Boolean(
+    devSettings.enabled && devSettings.settings?.newConfirmLayout,
+  );
 
   const dispatchAction = useCallback(
     (action: NavigationAction | ((state: any) => NavigationAction)) => {
@@ -109,55 +118,77 @@ function SendConfirmFromDApp() {
       }
     });
 
-    const navigationToSendConfirm = async () => {
-      let action: any;
+    const buildConfirmParams = async () => {
       let newEncodedTx = encodedTx;
       let feeInfoEditable = true;
-      if (newEncodedTx) {
-        const vaultSettings =
-          await backgroundApiProxy.serviceNetwork.getVaultSettings({
-            networkId,
-          });
-        if (vaultSettings?.preCheckDappTxFeeInfoRequired) {
-          const encodedTxWithFee =
-            await backgroundApiProxy.serviceGas.preCheckDappTxFeeInfo({
-              accountId,
-              networkId,
-              encodedTx: newEncodedTx,
-            });
-          if (encodedTxWithFee === '') {
-            feeInfoEditable = false;
-          } else {
-            feeInfoEditable = feeInfoEditable && true; // Keep false if Soroban
-            newEncodedTx = encodedTxWithFee;
-          }
-        }
-
-        const unsignedTx =
-          await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
+      const vaultSettings =
+        await backgroundApiProxy.serviceNetwork.getVaultSettings({
+          networkId,
+        });
+      if (vaultSettings?.preCheckDappTxFeeInfoRequired) {
+        const encodedTxWithFee =
+          await backgroundApiProxy.serviceGas.preCheckDappTxFeeInfo({
             accountId,
             networkId,
             encodedTx: newEncodedTx,
-            transfersInfo,
           });
+        if (encodedTxWithFee === '') {
+          feeInfoEditable = false;
+        } else {
+          feeInfoEditable = feeInfoEditable && true; // Keep false if Soroban
+          newEncodedTx = encodedTxWithFee;
+        }
+      }
+
+      const unsignedTx =
+        await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
+          accountId,
+          networkId,
+          encodedTx: newEncodedTx,
+          transfersInfo,
+        });
+      const params: IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm] =
+        {
+          networkId,
+          accountId,
+          unsignedTxs: [unsignedTx],
+          sourceInfo: $sourceInfo,
+          signOnly,
+          useFeeInTx,
+          feeInfoEditable,
+          gasAccountScenario: 'dapp',
+          onSuccess: (result) => sendConfirmCallback(result, undefined),
+          onFail: (error) => sendConfirmCallback(null, error),
+          // @ts-ignore
+          _disabledAnimationOfNavigate: true,
+          _$t,
+        };
+      return params;
+    };
+
+    const navigationToSendConfirm = async () => {
+      let action: any;
+      if (encodedTx && isNewConfirmLayout) {
+        // The new confirmation opens at once on its skeleton and the request, prepared under it, fills the same page
+        // in (S1.1).
         const params: IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm] =
           {
             networkId,
             accountId,
-            unsignedTxs: [unsignedTx],
+            unsignedTxs: [],
             sourceInfo: $sourceInfo,
-            signOnly,
-            useFeeInTx,
-            feeInfoEditable,
-            gasAccountScenario: 'dapp',
-            onSuccess: (result) => sendConfirmCallback(result, undefined),
-            onFail: (error) => sendConfirmCallback(null, error),
+            opening: { request: buildConfirmParams(), onLeave: noop },
             // @ts-ignore
             _disabledAnimationOfNavigate: true,
             _$t,
           };
-        // Replace the DApp entry screen with the shared TxConfirm page.
         action = StackActions.replace(signatureConfirmRoute, params);
+      } else if (encodedTx) {
+        // Replace the DApp entry screen with the shared TxConfirm page.
+        action = StackActions.replace(
+          signatureConfirmRoute,
+          await buildConfirmParams(),
+        );
       }
 
       if (action) {
@@ -187,10 +218,23 @@ function SendConfirmFromDApp() {
     dispatchAction,
     sendConfirmCallback,
     signatureConfirmRoute,
+    isNewConfirmLayout,
   ]);
+
+  if (isNewConfirmLayout) {
+    return (
+      <SignatureConfirmOpeningPage
+        kind="transaction"
+        accountId={accountId}
+        networkId={networkId}
+        onClose={handlePageClose}
+      />
+    );
+  }
 
   return (
     <Page onClose={handlePageClose}>
+      <Page.Header />
       <Page.Body bg="$bgApp">
         <Stack
           h="100%"

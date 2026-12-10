@@ -1,18 +1,24 @@
+import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
 import {
+  EARN_GUIDE_PROVIDER,
   EARN_GUIDE_VAULT,
-  deriveGuideDisplayState,
-  deriveGuideState,
+  deriveGuideFlow,
+  findGuideEntryRowKey,
   findGuideGas,
   getDesktopGuideScope,
+  getEarnDoneReturn,
+  getEarnGuideOfferKey,
+  getEarnGuideToken,
+  getGuideProgress,
+  getGuideProgressPatch,
   getGuideScope,
-  getPreviewGuideState,
+  hasGuideFeeStep,
   hasGuideGas,
   isGuideVaultOffer,
-  nextPreviewStep,
-  shouldResetCompletedGuide,
+  normalizeGuideSaved,
   shouldShowGuide,
 } from './earnGuide.utils';
 
@@ -64,47 +70,6 @@ describe('desktop external account scope', () => {
   });
 });
 
-describe('completed guide restart', () => {
-  const params = {
-    isDesktop: true,
-    isPreview: false,
-    isLoading: false,
-    hasWallet: true,
-    hasPositions: false,
-    saved: { completed: true, depositedAt: 1, flowVersion: 2 as const },
-  };
-
-  it('does not reset desktop version 2 for pending or failed portfolio reads', () => {
-    expect(shouldResetCompletedGuide(params)).toBe(false);
-    expect(shouldResetCompletedGuide({ ...params, isLoading: true })).toBe(
-      false,
-    );
-  });
-
-  it('preserves legacy and non-desktop reset behavior', () => {
-    expect(
-      shouldResetCompletedGuide({ ...params, saved: { completed: true } }),
-    ).toBe(true);
-    expect(shouldResetCompletedGuide({ ...params, isDesktop: false })).toBe(
-      true,
-    );
-    expect(
-      shouldResetCompletedGuide({
-        ...params,
-        isDesktop: false,
-        hasPositions: true,
-      }),
-    ).toBe(false);
-    expect(
-      shouldResetCompletedGuide({
-        ...params,
-        saved: { completed: true },
-        isPreview: true,
-      }),
-    ).toBe(false);
-  });
-});
-
 const token = (
   symbol: string,
   key: string,
@@ -153,93 +118,186 @@ const protocolOffer = (
   } as unknown as IStakeProtocolListItem,
 });
 
-describe('guide steps', () => {
-  it.each([
-    [1, 1, [false, false, false]],
-    [2, 2, [true, false, false]],
-    [3, 2, [true, false, false]],
-    [4, 3, [true, true, false]],
-  ] as const)(
-    'maps internal step %s to display step %s',
-    (step, current, done) => {
-      expect(deriveGuideDisplayState(getPreviewGuideState(step))).toEqual({
-        current,
-        done,
-      });
-    },
-  );
+const doneCount = (flow: ReturnType<typeof deriveGuideFlow>) =>
+  flow.steps.filter((step) => flow.done[step]).length;
 
-  it('maps completion without changing the stored four-step state', () => {
-    const state = deriveGuideState({
+describe('guide steps (GUIDE-03, GUIDE-04)', () => {
+  it('has two steps starting at the deposit when ETH covers the fee', () => {
+    const flow = deriveGuideFlow({
+      feeStep: false,
+      hasGas: true,
+      hasPositions: false,
+    });
+    expect(flow.steps).toEqual(['deposit', 'view']);
+    expect(flow.current).toBe('deposit');
+  });
+
+  it('has three steps starting at the fee when ETH is short', () => {
+    const flow = deriveGuideFlow({
+      feeStep: true,
       hasGas: false,
-      saved: { depositedAt: 1, completed: true },
+      hasPositions: false,
     });
-    expect(state.done).toEqual([true, true, true, true]);
-    expect(deriveGuideDisplayState(state)).toEqual({
-      done: [true, true, true],
-      current: 3,
+    expect(flow.steps).toEqual(['fee', 'deposit', 'view']);
+    expect(flow.current).toBe('fee');
+    expect(doneCount(flow)).toBe(0);
+  });
+
+  it('keeps the fee step once ETH lands, one of three done (D176)', () => {
+    const flow = deriveGuideFlow({
+      feeStep: true,
+      hasGas: true,
+      hasPositions: false,
     });
+    expect(flow.steps).toHaveLength(3);
+    expect(flow.current).toBe('deposit');
+    expect(doneCount(flow)).toBe(1);
   });
 
-  it('starts at step 1 without ETH on Base', () => {
-    expect(deriveGuideState({ hasGas: false, saved: {} })).toEqual({
-      done: [false, false, false, false],
-      current: 1,
+  it('ticks the deposit only once the account has a position', () => {
+    // Nothing a send reports counts: without a position the deposit waits
+    expect(
+      deriveGuideFlow({ feeStep: true, hasGas: true, hasPositions: false }).done
+        .deposit,
+    ).toBe(false);
+    const landed = deriveGuideFlow({
+      feeStep: true,
+      hasGas: false,
+      hasPositions: true,
     });
+    // The deposit paid its fee, whatever ETH is left
+    expect(landed.done).toEqual({ fee: true, deposit: true, view: false });
+    expect(landed.current).toBe('view');
   });
 
-  it('starts at step 2 with ETH on Base', () => {
-    expect(deriveGuideState({ hasGas: true, saved: {} }).current).toBe(2);
+  it('marks every step done once ended', () => {
+    const flow = deriveGuideFlow({
+      feeStep: false,
+      hasGas: true,
+      hasPositions: true,
+      completed: true,
+    });
+    expect(doneCount(flow)).toBe(flow.steps.length);
+  });
+});
+
+describe('the fee step (G1.6)', () => {
+  it('follows the saved decision whatever ETH there is now', () => {
+    expect(hasGuideFeeStep({ saved: { feeStep: true }, hasGas: true })).toBe(
+      true,
+    );
+    expect(hasGuideFeeStep({ saved: { feeStep: false }, hasGas: false })).toBe(
+      false,
+    );
   });
 
-  it('moves to the deposit once a vault is picked', () => {
+  it('counts a sponsorship not known as none until decided', () => {
+    expect(hasGuideFeeStep({ saved: {}, hasGas: false })).toBe(true);
+    expect(hasGuideFeeStep({ saved: {}, hasGas: false, sponsored: true })).toBe(
+      false,
+    );
+    expect(hasGuideFeeStep({ saved: {}, hasGas: true })).toBe(false);
+  });
+});
+
+describe('what the guide saves as it shows', () => {
+  const shown = {
+    isShown: true,
+    hasWallet: true,
+    hasPositions: false,
+    saved: {},
+    hasGas: false,
+  };
+
+  it('starts the guide for a wallet without positions', () => {
+    expect(getGuideProgressPatch(shown)).toEqual({ started: true });
+  });
+
+  it('decides the fee step once the sponsorship read is in', () => {
+    const started = { ...shown, saved: { started: true } };
+    expect(getGuideProgressPatch({ ...started, sponsored: false })).toEqual({
+      feeStep: true,
+    });
+    expect(getGuideProgressPatch({ ...started, sponsored: true })).toEqual({
+      feeStep: false,
+    });
     expect(
-      deriveGuideState({ hasGas: true, saved: { vaultKey: 'v' } }).current,
-    ).toBe(3);
+      getGuideProgressPatch({ ...started, hasGas: true, sponsored: false }),
+    ).toEqual({ feeStep: false });
   });
 
-  it('goes back to step 1 when the ETH is gone before the deposit', () => {
+  it('only ever adds the fee step, and only before the deposit', () => {
+    // ETH arriving never takes the step away
     expect(
-      deriveGuideState({ hasGas: false, saved: { vaultKey: 'v' } }),
-    ).toEqual({ done: [false, true, false, false], current: 1 });
-  });
-
-  it('keeps steps 1 to 3 done after its deposit, whatever ETH is left', () => {
-    expect(
-      deriveGuideState({ hasGas: false, saved: { depositedAt: 1 } }),
-    ).toEqual({ done: [true, true, true, false], current: 4 });
-  });
-
-  it('marks every step done when finished', () => {
-    expect(
-      deriveGuideState({
+      getGuideProgressPatch({
+        ...shown,
+        saved: { started: true, feeStep: true },
         hasGas: true,
-        saved: { vaultKey: 'v', depositedAt: 1, completed: true },
-      }).done,
-    ).toEqual([true, true, true, true]);
+        sponsored: false,
+      }),
+    ).toBeUndefined();
+    // ETH gone before the deposit adds it
+    expect(
+      getGuideProgressPatch({
+        ...shown,
+        saved: { started: true, feeStep: false },
+        sponsored: false,
+      }),
+    ).toEqual({ feeStep: true });
+    expect(
+      getGuideProgressPatch({
+        ...shown,
+        hasPositions: true,
+        saved: { started: true, feeStep: false },
+        sponsored: false,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('saves nothing for a guide not shown or no wallet', () => {
+    expect(
+      getGuideProgressPatch({ ...shown, isShown: false, sponsored: false }),
+    ).toBeUndefined();
+    expect(
+      getGuideProgressPatch({ ...shown, hasWallet: false, sponsored: false }),
+    ).toBeUndefined();
   });
 });
 
-describe('guide preview', () => {
-  it('shows every step before the previewed one done', () => {
-    expect(getPreviewGuideState(3)).toEqual({
-      done: [true, true, false, false],
-      current: 3,
+describe('saved guides from before 12-06', () => {
+  it('keeps an unfinished guide going with its fee step and drops the deposit fields', () => {
+    expect(
+      normalizeGuideSaved({
+        vaultKey: 'v',
+        depositedAt: 1,
+        amount: '5',
+        submissionId: 'tx',
+        flowVersion: 2,
+      }),
+    ).toEqual({ started: true, feeStep: true });
+  });
+
+  it('keeps a finished guide finished', () => {
+    expect(
+      normalizeGuideSaved({ completed: true, depositedAt: 1, flowVersion: 2 }),
+    ).toEqual({ started: true, feeStep: true, completed: true });
+  });
+
+  it('turns a skip into the compact form (GUIDE-07)', () => {
+    expect(normalizeGuideSaved({ skipped: true })).toEqual({
+      started: true,
+      feeStep: true,
+      collapsed: true,
     });
   });
 
-  it('cycles 1 to 4 and back to the real state', () => {
-    const seen = [];
-    let step = nextPreviewStep(undefined);
-    while (step) {
-      seen.push(step);
-      step = nextPreviewStep(step);
-    }
-    expect(seen).toEqual([1, 2, 3, 4]);
+  it('reads a current entry as it is', () => {
+    const saved = { started: true, feeStep: false, collapsed: true };
+    expect(normalizeGuideSaved(saved)).toBe(saved);
   });
 });
 
-describe('when the guide card shows', () => {
+describe('when the guide shows (GUIDE-06)', () => {
   const base = {
     isLoading: false,
     hasWallet: true,
@@ -264,86 +322,100 @@ describe('when the guide card shows', () => {
     expect(shouldShowGuide({ ...base, isWatching: true })).toBe(false);
   });
 
-  it('ends when a position comes some other way', () => {
+  it('stays for its last step after a first position from any window', () => {
+    expect(
+      shouldShowGuide({
+        ...base,
+        hasPositions: true,
+        saved: { started: true },
+      }),
+    ).toBe(true);
+  });
+
+  it('does not start for an account that already had positions', () => {
     expect(shouldShowGuide({ ...base, hasPositions: true })).toBe(false);
   });
 
-  it('stays for step 4 after its own deposit', () => {
+  it('never comes back once ended, a full withdrawal later included', () => {
+    const saved = { started: true, completed: true };
+    expect(shouldShowGuide({ ...base, hasPositions: true, saved })).toBe(false);
+    expect(shouldShowGuide({ ...base, saved })).toBe(false);
+    expect(shouldShowGuide({ ...base, hasWallet: false, saved })).toBe(false);
+  });
+
+  it("hides for the session after the pill's X (GUIDE-07)", () => {
+    expect(shouldShowGuide({ ...base, isHidden: true })).toBe(false);
+    expect(shouldShowGuide({ ...base, hasWallet: false, isHidden: true })).toBe(
+      false,
+    );
+  });
+});
+
+describe('the guide on the home and in the Earn window (GUIDE-01)', () => {
+  it("counts the steps done and places the current one for the cards' dots and the pill", () => {
     expect(
-      shouldShowGuide({
-        ...base,
-        hasPositions: true,
-        saved: { depositedAt: 1 },
-      }),
+      getGuideProgress(
+        deriveGuideFlow({ feeStep: true, hasGas: false, hasPositions: false }),
+      ),
+    ).toEqual({ index: 1, done: 0, total: 3 });
+    expect(
+      getGuideProgress(
+        deriveGuideFlow({ feeStep: true, hasGas: true, hasPositions: false }),
+      ),
+    ).toEqual({ index: 2, done: 1, total: 3 });
+    expect(
+      getGuideProgress(
+        deriveGuideFlow({ feeStep: false, hasGas: false, hasPositions: true }),
+      ),
+    ).toEqual({ index: 2, done: 1, total: 2 });
+    expect(
+      getGuideProgress(
+        deriveGuideFlow({
+          feeStep: false,
+          hasGas: false,
+          hasPositions: true,
+          completed: true,
+        }),
+      ),
+    ).toEqual({ index: 2, done: 2, total: 2 });
+  });
+
+  it("opens the window on the PO's vault", () => {
+    expect(getEarnGuideOfferKey()).toBe(
+      `${BASE}-${EARN_GUIDE_PROVIDER}-${EARN_GUIDE_VAULT}`,
+    );
+    expect(
+      isGuideVaultOffer(protocolOffer(EARN_GUIDE_PROVIDER, EARN_GUIDE_VAULT)),
     ).toBe(true);
   });
 
-  it('always shows without positions, finished before or not', () => {
-    expect(shouldShowGuide({ ...base, saved: { completed: true } })).toBe(true);
-  });
-
-  it('keeps a completed desktop floating guide hidden while positions are pending or unavailable', () => {
-    const saved = { completed: true, depositedAt: 1, flowVersion: 2 as const };
-    expect(shouldShowGuide({ ...base, saved, isDesktop: true })).toBe(false);
-    expect(
-      shouldShowGuide({ ...base, saved, isLoading: true, isDesktop: true }),
-    ).toBe(false);
-    expect(shouldShowGuide({ ...base, saved, isDesktop: false })).toBe(true);
-    expect(
-      shouldShowGuide({ ...base, saved, isDesktop: true, previewStep: 1 }),
-    ).toBe(true);
-  });
-
-  it('is gone once finished with a position', () => {
-    expect(
-      shouldShowGuide({
-        ...base,
-        hasPositions: true,
-        saved: { depositedAt: 1, completed: true },
-      }),
-    ).toBe(false);
-  });
-
-  it('shows in preview whatever the account holds', () => {
-    expect(
-      shouldShowGuide({
-        ...base,
-        isWatching: true,
-        hasPositions: true,
-        saved: { completed: true },
-        previewStep: 2,
-      }),
-    ).toBe(true);
-  });
-
-  it('hides a skipped guide without marking its progress complete', () => {
-    const saved = { vaultKey: 'v', skipped: true };
-    expect(shouldShowGuide({ ...base, saved, isDesktop: true })).toBe(false);
-    expect(deriveGuideState({ hasGas: true, saved })).toEqual({
-      done: [true, true, false, false],
-      current: 3,
+  it('puts the entry card on the USDC row, the one on Base first (D120, P456)', () => {
+    const row = (key: string, symbol: string, networkId: string) => ({
+      key,
+      networkId,
+      asset: { symbol } as unknown as IEarnAvailableAsset,
     });
     expect(
-      shouldShowGuide({
-        ...base,
-        saved: { ...saved, skipped: false },
-        isDesktop: true,
-      }),
-    ).toBe(true);
+      findGuideEntryRowKey([
+        row('eth', 'ETH', BASE),
+        row('usdc-eth', 'USDC', 'evm--1'),
+        row('usdc-base', 'usdc', BASE),
+      ]),
+    ).toBe('usdc-base');
+    expect(findGuideEntryRowKey([row('usdc-eth', 'USDC', 'evm--1')])).toBe(
+      'usdc-eth',
+    );
+    expect(findGuideEntryRowKey([row('eth', 'ETH', BASE)])).toBeUndefined();
   });
 
-  it('hides the skipped no-wallet guide, but leaves preview available', () => {
-    const saved = { skipped: true };
-    expect(
-      shouldShowGuide({ ...base, hasWallet: false, saved, isDesktop: true }),
-    ).toBe(false);
-    expect(
-      shouldShowGuide({ ...base, saved, previewStep: 1, isDesktop: true }),
-    ).toBe(true);
-  });
-
-  it('ignores a saved desktop skip on other platforms', () => {
-    expect(shouldShowGuide({ ...base, saved: { skipped: true } })).toBe(true);
+  it('names USDC on Base for the ways in before the wallet holds any (D124)', () => {
+    expect(getEarnGuideToken('usdc.png')).toMatchObject({
+      symbol: 'USDC',
+      decimals: 6,
+      isNative: false,
+      networkId: BASE,
+      logoURI: 'usdc.png',
+    });
   });
 });
 
@@ -386,5 +458,39 @@ describe('guide gas and vault', () => {
     expect(getGuideScope({})).toBe('none');
     expect(getGuideScope({ accountId: 'a', indexedAccountId: 'i' })).toBe('i');
     expect(getGuideScope({ accountId: 'a' })).toBe('a');
+  });
+});
+
+describe('Done after a deposit (D170)', () => {
+  it("goes back to the guide's window as wide as it was, else closes the modal", () => {
+    expect(
+      getEarnDoneReturn({
+        isGuideWindow: true,
+        isDepositDone: true,
+        wasWide: true,
+      }),
+    ).toBe('wideWindow');
+    expect(
+      getEarnDoneReturn({
+        isGuideWindow: true,
+        isDepositDone: true,
+        wasWide: false,
+      }),
+    ).toBe('window');
+    // A withdrawal's done view, and any other window, close as before
+    expect(
+      getEarnDoneReturn({
+        isGuideWindow: true,
+        isDepositDone: false,
+        wasWide: true,
+      }),
+    ).toBe('close');
+    expect(
+      getEarnDoneReturn({
+        isGuideWindow: false,
+        isDepositDone: true,
+        wasWide: true,
+      }),
+    ).toBe('close');
   });
 });

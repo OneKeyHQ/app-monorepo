@@ -127,10 +127,19 @@ export function createBeforeQuitHandler(
       if (appUpdate.hasPreparedQuitInstall()) {
         event.preventDefault();
         quitInstallStarted = true;
-        void appUpdate.installOnQuit().finally(() => {
+        let finished = false;
+        const quitInstallTimer: { id?: ReturnType<typeof setTimeout> } = {};
+        const finishQuitInstall = () => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(quitInstallTimer.id);
           quitInstallDone = true;
           setImmediate(() => deps.app.quit());
-        });
+        };
+        // Bound quit-install wait so a hung installer never blocks app exit (V9).
+        quitInstallTimer.id = setTimeout(finishQuitInstall, 10_000);
+        (quitInstallTimer.id as { unref?: () => void })?.unref?.();
+        void appUpdate.installOnQuit().finally(finishQuitInstall);
         return;
       }
     }

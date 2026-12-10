@@ -25,8 +25,21 @@ jest.mock('@onekeyhq/components', () => {
   );
   Page.Header = () => null;
   Page.Body = Page;
-  return { Page };
+  // The Withdraw page's done view (STAKE-04): its frame, its back
+  // interception and the layout the analytics name
+  return {
+    Page,
+    YStack: Page,
+    usePreventRemove: () => undefined,
+    useIsWebHorizontalLayout: () => false,
+  };
 });
+// Its footer fade loads reanimated, which Jest does not transform; these
+// tests read the form and the task owner
+jest.mock(
+  '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnWithdrawDone',
+  () => ({ EarnWithdrawDone: () => null }),
+);
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({ pop: jest.fn(), pushModal: jest.fn() }),
@@ -74,6 +87,9 @@ jest.mock(
   '@onekeyhq/kit/src/views/Borrow/components/BorrowRepayPosition',
   () => ({ BorrowRepayPosition: () => null }),
 );
+jest.mock('../components/EarnWithdrawOrderForm', () => ({
+  EarnWithdrawOrderForm: () => null,
+}));
 jest.mock('../components/EarnProtocolForms/Withdraw', () => ({
   EarnWithdrawForm: (props: IFormProps) => {
     mockForm(props);
@@ -82,6 +98,11 @@ jest.mock('../components/EarnProtocolForms/Withdraw', () => ({
 }));
 jest.mock('../../Discovery/components/DiscoveryBrowserProviderMirror', () => ({
   DiscoveryBrowserProviderMirror: ({ children }: { children?: ReactNode }) => (
+    <>{children}</>
+  ),
+}));
+jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
+  AccountSelectorProviderMirror: ({ children }: { children?: ReactNode }) => (
     <>{children}</>
   ),
 }));

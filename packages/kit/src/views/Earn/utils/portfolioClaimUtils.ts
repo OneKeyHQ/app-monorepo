@@ -101,7 +101,7 @@ export function resolveUniquePortfolioClaimSourceIdentity({
   return identities.size === 1 ? Array.from(identities.values())[0] : null;
 }
 
-export function resolvePortfolioActionSymbol({
+function resolvePortfolioActionSymbol({
   providerName,
   assetSymbol,
   protocolSymbol,

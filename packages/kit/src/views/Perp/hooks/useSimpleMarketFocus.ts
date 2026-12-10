@@ -104,6 +104,7 @@ export function useSimpleMarketFocus(coin: string, enabled: boolean) {
     retryCount,
   ]);
   return {
+    matches,
     failed: !matches && failedCoin === coin,
     isSwitching: !matches && isSwitching,
     retry,
