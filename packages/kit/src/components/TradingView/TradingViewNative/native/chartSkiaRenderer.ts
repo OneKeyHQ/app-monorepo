@@ -1,6 +1,7 @@
 // cspell:ignore Alphaf Skia
 import {
   ClipOp,
+  FontHinting,
   FontSlant,
   FontWeight,
   FontWidth,
@@ -80,6 +81,7 @@ export function getTradingViewNativeSkiaLegendText({
     candleLabels.high,
     candleLabels.low,
     candleLabels.close,
+    ...Object.values(candleLabels.dataPanel ?? {}),
     ...chartComponents.flatMap((component) => {
       if (component.type === 'tradeMarks') {
         return component.props.marks.map(
@@ -166,19 +168,21 @@ function createTradingViewNativeSkiaFontFromSystemFamilies({
   return primaryFont;
 }
 
-export function createTradingViewNativeSkiaFontForText({
-  fontFamily,
-  fontSize,
-  fontWeight = FontWeight.Normal,
-  locale,
-  requiredText,
-}: {
+interface ITradingViewNativeSkiaTextFontOptions {
   fontFamily: string;
   fontSize: number;
   fontWeight?: FontWeight;
   locale: string;
   requiredText: string;
-}): SkFont {
+}
+
+function resolveTradingViewNativeSkiaFontForText({
+  fontFamily,
+  fontSize,
+  fontWeight = FontWeight.Normal,
+  locale,
+  requiredText,
+}: ITradingViewNativeSkiaTextFontOptions): SkFont {
   const fontManager = Skia.FontMgr.System();
   const primaryFont = createTradingViewNativeSkiaFont({
     fontFamily,
@@ -241,6 +245,17 @@ export function createTradingViewNativeSkiaFontForText({
     primaryFont,
     requiredText,
   });
+}
+
+export function createTradingViewNativeSkiaFontForText(
+  options: ITradingViewNativeSkiaTextFontOptions,
+): SkFont {
+  const font = resolveTradingViewNativeSkiaFontForText(options);
+  // Skia hints by default, which squeezes the letters of Android's system
+  // font onto the pixel grid while their advances stay as designed: words
+  // come out with loose, uneven spacing.
+  font.setHinting(FontHinting.None);
+  return font;
 }
 
 export function getTradingViewNativeSkiaPaintStyleSignature(

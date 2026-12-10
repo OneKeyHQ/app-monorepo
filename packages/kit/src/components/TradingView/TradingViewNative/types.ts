@@ -50,11 +50,31 @@ export type { ITradingViewNativeStorageNamespace };
 export type ITradingViewNativePriceScaleMode = 'linear' | 'logarithmic';
 export type ITradingViewNativeCandleTimeMode = 'calendar' | 'fixed';
 
+/** Row names of the panel of the candle under the crosshair. */
+export interface ITradingViewNativeDataPanelLabels {
+  amplitude: string;
+  change: string;
+  changePercent: string;
+  close: string;
+  high: string;
+  low: string;
+  open: string;
+  /** The close of a chart type that draws closes only, e.g. a line. */
+  price: string;
+  time: string;
+  volume: string;
+}
+
 export interface ITradingViewNativeCandleLabels {
   close: string;
   high: string;
   low: string;
   open: string;
+  /**
+   * The chart shows the candle under its crosshair in a panel in a top corner
+   * of the plot. Without these names it draws none.
+   */
+  dataPanel?: ITradingViewNativeDataPanelLabels;
 }
 
 export type ITradingViewNativeDataStatus =

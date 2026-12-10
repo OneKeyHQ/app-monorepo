@@ -26,6 +26,7 @@ import {
   TRADING_VIEW_NATIVE_WATERMARK_DARK_OPACITY as WATERMARK_DARK_OPACITY,
   TRADING_VIEW_NATIVE_WATERMARK_LIGHT_OPACITY as WATERMARK_LIGHT_OPACITY,
 } from '../chartConstants';
+import { estimateDrawingTextWidth } from '../drawings/labelLayout';
 import { useDrawingCanvasText } from '../drawings/useDrawingCanvasText';
 import { IndicatorPaneHandles } from '../indicatorPanes/IndicatorPaneHandles';
 import { useIndicatorPanes } from '../indicatorPanes/useIndicatorPanes';
@@ -69,7 +70,7 @@ import {
 import {
   getTradingViewNativeSubIndicatorAxisLabel,
   getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint,
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
   getTradingViewNativeSubIndicatorValueRange,
   getTradingViewNativeVisibleSubIndicatorPaneCount,
 } from '../utils/subIndicatorRender';
@@ -101,6 +102,7 @@ import {
 import { ChartInspector } from './drawings/ChartInspector';
 import { getDataWindowSnapshot } from './drawings/dataWindow';
 import { DrawingToolbar } from './drawings/DrawingToolbar';
+import { getDrawingTextMeasure } from './drawings/geometry';
 import {
   isEditableKeyTarget,
   useChartDrawings,
@@ -158,7 +160,10 @@ interface IPointerPanDragState {
   startClientX: number;
   startClientY: number;
   startOffset: number;
-  subIndicatorSettingsTarget: ITradingViewNativeSubIndicator | null;
+  subIndicatorSettingsTarget: {
+    indicator: ITradingViewNativeSubIndicator;
+    instanceId: string;
+  } | null;
   zoomScale: number;
 }
 
@@ -179,6 +184,7 @@ export const TradingViewNativeChart = memo(
     drawingStorageKey,
     indicatorPanesStorageKey,
     loadDrawingHistory,
+    restoreDrawingColor,
     enableDrawings: drawingsEnabled = false,
     enableNavigationControls = true,
     candleIntervalSeconds,
@@ -221,6 +227,7 @@ export const TradingViewNativeChart = memo(
     onVisiblePointRangeChange,
     candleLabels,
     points,
+    zeroVolumeIsMissing,
     subIndicatorPanes: inputSubIndicatorPanes = [],
     testID,
     viewportRequest,
@@ -323,25 +330,27 @@ export const TradingViewNativeChart = memo(
     const [cancelLoadingRegions, setCancelLoadingRegions] = useState<
       ITradingViewNativeReferenceLineHitRegion[]
     >([]);
-    const referenceLineInteraction = useReferenceLineInteraction({
-      components: chartComponents,
-      enabled: Boolean(onReferenceLineAction) && !isSwitchingInterval,
-      hitRegionsRef: referenceLineHitRegionsRef,
-      projectionRef: drawingProjectionRef,
-      redrawRef: drawingRedrawRef,
-      onAction: onReferenceLineAction,
-    });
-    const {
-      getComponents: getInteractiveChartComponents,
-      getPriceRange: getReferenceLinePriceRange,
-      isInteracting: isReferenceLineInteracting,
-    } = referenceLineInteraction;
+    const overlayRectsRef = useRef<
+      ITradingViewNativeReferenceLineHitRegion['rect'][]
+    >([]);
+    const referenceLineCoverRectsRef = useRef<
+      ITradingViewNativeReferenceLineHitRegion['rect'][]
+    >([]);
+    // Labels' text as the canvas paints it, for presses on drawings.
+    const measureDrawingText = useCallback((text: string, size: number) => {
+      const context = canvasRef.current?.getContext('2d');
+      return context
+        ? getDrawingTextMeasure(context)(text, size)
+        : estimateDrawingTextWidth(text, size);
+    }, []);
     const drawingController = useChartDrawings({
       enabled: drawingsEnabled,
+      measureText: measureDrawingText,
       projectionRef: drawingProjectionRef,
       redrawRef: drawingRedrawRef,
       storageKey: drawingStorageKey,
       loadHistory: loadDrawingHistory,
+      restoreColor: restoreDrawingColor,
       historyContext: { points, interval: candleIntervalSeconds },
       rootRef: drawingRootRef,
       toolsRef: drawingToolsRef,
@@ -354,6 +363,24 @@ export const TradingViewNativeChart = memo(
       getRenderState: getDrawingRenderState,
       updateData,
     } = drawingController;
+    const referenceLineInteraction = useReferenceLineInteraction({
+      components: chartComponents,
+      coveredRectsRef: overlayRectsRef,
+      enabled: Boolean(onReferenceLineAction) && !isSwitchingInterval,
+      // Drawings are drawn over the lines and their labels.
+      hasCoverAt: drawingController.hasDrawingAt,
+      hitRegionsRef: referenceLineHitRegionsRef,
+      lineCoveredRectsRef: referenceLineCoverRectsRef,
+      projectionRef: drawingProjectionRef,
+      redrawRef: drawingRedrawRef,
+      shiftMeasures: drawingsEnabled,
+      onAction: onReferenceLineAction,
+    });
+    const {
+      getComponents: getInteractiveChartComponents,
+      getPriceRange: getReferenceLinePriceRange,
+      isInteracting: isReferenceLineInteracting,
+    } = referenceLineInteraction;
     const runtimeStateRef = useRef<ITradingViewNativeChartRuntimeState>(
       createTradingViewNativeChartRuntimeState({
         initialRightOffset,
@@ -747,6 +774,7 @@ export const TradingViewNativeChart = memo(
           extendTimeAxisBorderToCanvasEdge,
           hasVolume,
           candleLabels,
+          zeroVolumeIsMissing,
           currentPriceLabel,
           priceAxisDecimalPlaces,
           priceDecimalPlaces,
@@ -808,6 +836,9 @@ export const TradingViewNativeChart = memo(
         referenceLineHitRegionsRef.current =
           scene?.referenceLineHitRegions ?? [];
         referenceLineRectsRef.current = scene?.referenceLineRects ?? [];
+        overlayRectsRef.current = scene?.overlayRects ?? [];
+        referenceLineCoverRectsRef.current =
+          scene?.referenceLineCoverRects ?? [];
         const loadingRegions = referenceLineHitRegionsRef.current.filter(
           (region) => region.loadingColor !== undefined,
         );
@@ -921,6 +952,7 @@ export const TradingViewNativeChart = memo(
         isMobileLayout,
         line,
         candleLabels,
+        zeroVolumeIsMissing,
         points,
         updatePriceSelectionControl,
         priceAxisFontSize,
@@ -1423,7 +1455,7 @@ export const TradingViewNativeChart = memo(
         const x = event.clientX - canvasRect.left;
         const y = event.clientY - canvasRect.top;
         const subIndicatorSettingsTarget =
-          getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+          getTradingViewNativeSubIndicatorLegendPaneAtPoint({
             regions: subIndicatorLegendHitRegionsRef.current,
             x,
             y,
@@ -1625,7 +1657,7 @@ export const TradingViewNativeChart = memo(
             }
           : null;
         event.currentTarget.style.cursor =
-          getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+          getTradingViewNativeSubIndicatorLegendPaneAtPoint({
             regions: subIndicatorLegendHitRegionsRef.current,
             x: event.clientX - canvasRect.left,
             y: event.clientY - canvasRect.top,
@@ -1707,7 +1739,10 @@ export const TradingViewNativeChart = memo(
           shouldOpenSubIndicatorSettings &&
           dragState.subIndicatorSettingsTarget
         ) {
-          onSubIndicatorSettingsPress(dragState.subIndicatorSettingsTarget);
+          onSubIndicatorSettingsPress(
+            dragState.subIndicatorSettingsTarget.indicator,
+            dragState.subIndicatorSettingsTarget.instanceId,
+          );
         }
       },
       [

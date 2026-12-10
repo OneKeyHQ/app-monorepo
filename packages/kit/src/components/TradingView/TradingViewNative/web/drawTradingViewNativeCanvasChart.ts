@@ -47,6 +47,7 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   extendTimeAxisBorderToCanvasEdge: boolean;
   hasVolume: boolean;
   candleLabels: ITradingViewNativeCandleLabels;
+  zeroVolumeIsMissing?: boolean;
   currentPriceLabel: string;
   priceAxisDecimalPlaces?: number;
   priceDecimalPlaces?: number;
@@ -90,6 +91,7 @@ export function drawTradingViewNativeCanvasChart({
   extendTimeAxisBorderToCanvasEdge,
   hasVolume,
   candleLabels,
+  zeroVolumeIsMissing,
   currentPriceLabel,
   priceAxisDecimalPlaces,
   priceDecimalPlaces,
@@ -169,6 +171,7 @@ export function drawTradingViewNativeCanvasChart({
       return context.measureText(measuredText).width;
     },
     candleLabels,
+    zeroVolumeIsMissing,
     currentPriceLabel,
     priceAxisDecimalPlaces,
     priceDecimalPlaces,

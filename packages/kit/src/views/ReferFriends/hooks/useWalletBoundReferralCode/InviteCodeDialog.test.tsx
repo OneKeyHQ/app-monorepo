@@ -11,6 +11,7 @@ import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 
 import { InviteCodeDialog } from './InviteCodeDialog';
 
+import type { IReferralCodeWalletInfo } from './types';
 import type { IWalletWithReferralBindStatus } from './useFetchWalletsWithBoundStatus';
 
 type ISelectItem = {
@@ -160,6 +161,17 @@ jest.mock('./useGetReferralCodeWalletInfo', () => ({
   useGetReferralCodeWalletInfo: () => jest.fn(async () => null),
 }));
 
+function createWalletInfo(wallet: IDBWallet): IReferralCodeWalletInfo {
+  return {
+    wallet,
+    walletId: wallet.id,
+    networkId: 'evm--1',
+    accountId: `${wallet.id}--m/44'/60'/0'/0/0`,
+    address: `0x${wallet.id}`,
+    isBtcOnlyWallet: false,
+  };
+}
+
 function createWallet(id: string, name = id): IDBWallet {
   return {
     id,
@@ -187,11 +199,13 @@ describe('InviteCodeDialog', () => {
       walletsWithStatus: [
         {
           wallet: unknownWallet,
+          walletInfo: createWalletInfo(unknownWallet),
           isBound: false,
           status: 'unknown',
         },
         {
           wallet: bindableWallet,
+          walletInfo: createWalletInfo(bindableWallet),
           isBound: false,
           bindable: true,
           status: 'bindable',
@@ -233,6 +247,7 @@ describe('InviteCodeDialog', () => {
       walletsWithStatus: [
         {
           wallet: unknownWallet,
+          walletInfo: createWalletInfo(unknownWallet),
           isBound: false,
           status: 'unknown',
         },
@@ -260,17 +275,20 @@ describe('InviteCodeDialog', () => {
       walletsWithStatus: [
         {
           wallet: createWallet('hd-bound'),
+          walletInfo: createWalletInfo(createWallet('hd-bound')),
           isBound: true,
           status: 'bound',
         },
         {
           wallet: createWallet('hd-first'),
+          walletInfo: createWalletInfo(createWallet('hd-first')),
           isBound: false,
           bindable: true,
           status: 'bindable',
         },
         {
           wallet: createWallet('hd-active'),
+          walletInfo: createWalletInfo(createWallet('hd-active')),
           isBound: false,
           bindable: true,
           status: 'bindable',

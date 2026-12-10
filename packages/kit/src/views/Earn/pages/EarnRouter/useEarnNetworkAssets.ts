@@ -6,7 +6,6 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
@@ -25,6 +24,7 @@ import {
   useEarnDesktopMarkets,
   useEarnDesktopWalletHoldings,
 } from '../../components/desktopHome/useEarnDesktopHomeData';
+import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
 import {
   getEarnAssetType,
   listAssetSelectNetworks,
@@ -37,6 +37,12 @@ import {
   listPayTokens,
 } from './earnRouter.utils';
 import { readEarnAssetProtocols } from './readEarnAssetProtocols';
+import {
+  getProtocolTokenKey,
+  matchEarnProtocolContracts,
+  mergeEarnContractMatches,
+  readEarnProtocolTokenAddresses,
+} from './readEarnProtocolTokenAddresses';
 import { resolveEarnAssetContracts } from './resolveEarnAssetContracts';
 
 import type {
@@ -52,6 +58,7 @@ import type {
 
 const NO_PROTOCOLS: IStakeProtocolListItem[] = [];
 const NO_ASSETS: IEarnAvailableAsset[] = [];
+const NO_TOKEN_ADDRESSES = new Map<string, string>();
 
 export type IEarnNetworkAssets = {
   resolveContract?: IEarnAssetContractResolver;
@@ -189,6 +196,25 @@ export function useEarnNetworkAssets({
     }, [accountId, accountNetworkId, assetSymbolsKey, catalogScope, enabled]);
   const protocolResult = catalog?.scope === catalogScope ? catalog : undefined;
   const protocols = protocolResult?.items ?? NO_PROTOCOLS;
+  // The contract each protocol takes, for the row's menu and an exact
+  // contract search, as a lending market names its own
+  const depositProtocols = useMemo(
+    () =>
+      protocols.filter(
+        (item) =>
+          item.symbol &&
+          item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly,
+      ),
+    [protocols],
+  );
+  const { result: protocolTokenAddresses = NO_TOKEN_ADDRESSES } =
+    usePromiseResult(
+      async () =>
+        enabled && depositProtocols.length
+          ? readEarnProtocolTokenAddresses(depositProtocols)
+          : NO_TOKEN_ADDRESSES,
+      [depositProtocols, enabled],
+    );
   const {
     offerMarkets,
     marketList,
@@ -199,7 +225,7 @@ export function useEarnNetworkAssets({
     retryFailedReserves,
   } = useEarnDesktopMarkets({
     isActive: enabled,
-    useStrictDesktop: Boolean(platformEnv.isDesktop),
+    useStrictDesktop: true,
   });
   const lendingOffers = useMemo(
     () => collectLendingOffers({ markets: offerMarkets }),
@@ -249,10 +275,12 @@ export function useEarnNetworkAssets({
     walletHasError,
   );
   const incompleteCatalogNetworks = useMemo(() => {
-    if (!platformEnv.isDesktop) return undefined;
     if (protocolResult?.hasError || hasListError) {
       return networkId ? [networkId] : ('all' as const);
     }
+    // Only the strict market source (off native) can retry a market whose
+    // reserves failed; without that retry, native keeps the short list
+    if (!isEarnDesktopDesignPlatform()) return undefined;
     const missing = offerMarkets
       .filter((entry) => !entry.reserves)
       .map((entry) => entry.market.networkId)
@@ -377,12 +405,15 @@ export function useEarnNetworkAssets({
             ? heldHere.fiatValueUsd.toNumber()
             : undefined,
         });
-        // A wallet may hold a namesake. Only a market's own token can bind
-        // an exact contract search to a deposit offer.
+        // A wallet may hold a namesake. Only an offer's own token (a market's
+        // reserve, a protocol's configured token) can bind an exact contract
+        // search to a deposit offer.
         const seenAddresses = new Set<string>();
         onNetwork.forEach((offer) => {
           const address =
-            offer.kind === 'lending' ? offer.offer.tokenAddress : undefined;
+            offer.kind === 'lending'
+              ? offer.offer.tokenAddress
+              : protocolTokenAddresses.get(getProtocolTokenKey(offer.item));
           if (!address) return;
           const keyAddress = normalizeTokenContractAddress({
             networkId: id,
@@ -457,18 +488,33 @@ export function useEarnNetworkAssets({
       getContractBalance: (id: string, address: string) =>
         getEarnContractBalance(wallet.networkGroups, id, address),
       retryCatalog,
-      resolveContract: (
+      resolveContract: async (
         address: string,
         selectedNetworkId: string | undefined,
         signal: AbortSignal,
-      ) =>
-        resolveEarnAssetContracts({
+      ) => {
+        const resolved = await resolveEarnAssetContracts({
           address,
           selectedNetworkId,
           signal,
           offersBySymbol,
           holdings: wallet.networkGroups,
-        }),
+        });
+        // A configured token binds its protocol offers, as the list's own
+        // contract does, even when their details can't be read
+        return {
+          ...resolved,
+          matches: mergeEarnContractMatches(
+            resolved.matches,
+            matchEarnProtocolContracts({
+              address,
+              selectedNetworkId,
+              offersBySymbol,
+              tokenAddresses: protocolTokenAddresses,
+            }),
+          ),
+        };
+      },
       offersBySymbol,
       heldNetworkIdsBySymbol,
       networks,
@@ -497,6 +543,7 @@ export function useEarnNetworkAssets({
     lendingOffers,
     network,
     networkId,
+    protocolTokenAddresses,
     protocols,
     stableSymbols,
   ]);

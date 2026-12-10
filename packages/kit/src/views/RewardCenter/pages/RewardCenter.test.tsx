@@ -21,6 +21,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { RewardCenterTestIDs } from '../testIDs';
 
 import { TronRewardCenterContent, clearTronPoolCache } from './RewardCenter';
+import { TronBenefitCard } from './SubsidyCenter/BenefitCard';
 
 const mockConfirmAccountSelect = jest.fn(async (_params: unknown) => true);
 const mockWaitForAutoSelectUnlock = jest.fn(async () => undefined);
@@ -45,6 +46,7 @@ const mockAccount = {
 let mockActiveAccount: {
   network?: typeof mockNetwork;
   account?: typeof mockAccount;
+  accountName?: string;
 } = {};
 // The proxy answers a delivered issuance with an empty body (null).
 type IMockIssuanceResponse =
@@ -130,7 +132,7 @@ jest.mock('@onekeyhq/components', () => {
     NavCloseButton: Null,
     Page: Object.assign(Passthrough, { Header: Null, Body: Passthrough }),
     SizableText: Null,
-    Skeleton: Object.assign(Null, { BodyLg: Null }),
+    Skeleton: Object.assign(Null, { BodyLg: Null, BodySm: Null }),
     Stack: Passthrough,
     Toast: { error: jest.fn(), success: jest.fn() },
     XStack: Passthrough,
@@ -149,6 +151,13 @@ jest.mock('@onekeyhq/components', () => {
     }),
   };
 });
+
+jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
+  ListItem: {
+    Text: ({ secondary }: { secondary: ReactNode }) => <span>{secondary}</span>,
+    DrillIn: () => null,
+  },
+}));
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
@@ -628,6 +637,31 @@ describe('inline TRON energy claim', () => {
     ).toBeTruthy();
   });
 
+  it('explains a missing TRON account outside the disabled claim and redeem buttons', async () => {
+    mockIsOthersAccount.mockReturnValue(true);
+    try {
+      mockActiveAccount = { account: mockAccount, network: { id: 'evm--1' } };
+      render(inlineCenter());
+      expect(
+        await screen.findByText(
+          `notice:${ETranslations.wallet_no_tron_account}`,
+        ),
+      ).toBeTruthy();
+      const buttons = screen.getAllByTestId(
+        RewardCenterTestIDs.unsupportedAccountBtn,
+      );
+      expect(buttons.map((button) => button.textContent)).toEqual([
+        ETranslations.subsidy_claim__action,
+        ETranslations.global_redeem,
+      ]);
+      for (const button of buttons) {
+        expect(button).toHaveProperty('disabled', true);
+      }
+    } finally {
+      mockIsOthersAccount.mockReturnValue(false);
+    }
+  });
+
   it('shows no activation notice for an activated account', async () => {
     render(inlineCenter());
     const claim = await screen.findByTestId(RewardCenterTestIDs.claimBtn);
@@ -784,14 +818,76 @@ describe('inline TRON energy claim', () => {
       };
       view.rerender(inlineCenter());
 
-      // No flash of "Claim" for a pool that is known to be empty.
+      // The pool is shared, but the button label depends on this account.
       expect(screen.getByText('inventory-loading')).toBeTruthy();
+      expect(screen.getByText('pool:0/500')).toBeTruthy();
       expect(screen.getByTestId(RewardCenterTestIDs.claimBtn).textContent).toBe(
-        ETranslations.wallet_subsidy_all_used,
+        '',
+      );
+      await waitFor(
+        () =>
+          expect(
+            screen.getByTestId(RewardCenterTestIDs.claimBtn).textContent,
+          ).toBe(ETranslations.wallet_subsidy_all_used),
+        { timeout: 3000 },
       );
     } finally {
       mockInventory.remaining = 1;
     }
+  });
+
+  it('waits for the next account before suggesting a redemption code from an empty pool', async () => {
+    mockInventory.remaining = 0;
+    mockInventory.isReceived = true;
+    const energyCard = () => (
+      <TronRewardCenterContent
+        params={{ accountId: '', networkId: mockNetwork.id }}
+        renderInline={(state) => (
+          <TronBenefitCard {...state} wide signedIn onPress={() => {}} />
+        )}
+      />
+    );
+    const view = render(energyCard());
+    const claimedNotice = ETranslations.subsidy_claimed_today__title;
+    expect(
+      await screen.findByText(`Account 1 · ${claimedNotice}`, undefined, {
+        timeout: 3000,
+      }),
+    ).toBeTruthy();
+    mockActiveAccount = {
+      account: {
+        ...mockAccount,
+        id: 'hd-1--account-2',
+        address: 'second-address',
+        name: 'Account 2',
+      },
+      accountName: 'Account 2',
+      network: mockNetwork,
+    };
+    view.rerender(energyCard());
+    expect(screen.getByText('Account 2')).toBeTruthy();
+    expect(
+      screen.queryByText(ETranslations.subsidy_code_available__desc),
+    ).toBeNull();
+    expect(screen.queryByText(`Account 1 · ${claimedNotice}`)).toBeNull();
+    expect(
+      await screen.findByText(`Account 2 · ${claimedNotice}`, undefined, {
+        timeout: 3000,
+      }),
+    ).toBeTruthy();
+    mockInventory.isReceived = false;
+    mockActiveAccount = { account: mockAccount, network: mockNetwork };
+    view.rerender(energyCard());
+    expect(
+      screen.queryByText(ETranslations.subsidy_code_available__desc),
+    ).toBeNull();
+    expect(
+      await screen.findByText(
+        ETranslations.subsidy_code_available__desc,
+        undefined,
+        { timeout: 3000 },
+      ),
+    ).toBeTruthy();
   });
 
   // Today's pool is shared: a claim that lands after another address was

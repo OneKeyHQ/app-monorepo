@@ -189,6 +189,8 @@ export enum EAppEventBusNames {
   DesktopBleRepairRequired = 'DesktopBleRepairRequired',
   ShowHardwareErrorDialog = 'ShowHardwareErrorDialog',
   SwapPanelDismissKeyboard = 'SwapPanelDismissKeyboard',
+  // Swap stored a network catalog it has just fetched.
+  SwapNetworksCatalogUpdated = 'SwapNetworksCatalogUpdated',
   ShowFallbackUpdateDialog = 'ShowFallbackUpdateDialog',
   // Background → foreground signal: an update was discovered mid-session and
   // its server strategy is auto (silent/seamless) or it is a rollback, so the
@@ -202,6 +204,7 @@ export enum EAppEventBusNames {
   OpenAppUpdateDetails = 'OpenAppUpdateDetails',
   AppUpdateCompleted = 'AppUpdateCompleted',
   BundleUpdateRestartFailed = 'BundleUpdateRestartFailed',
+  BundleUpdateInstallLockReset = 'BundleUpdateInstallLockReset',
   ShowAppUpdateIncompleteDialog = 'ShowAppUpdateIncompleteDialog',
   PendingInstallTaskProcessFinished = 'PendingInstallTaskProcessFinished',
   HomePageReady = 'HomePageReady',

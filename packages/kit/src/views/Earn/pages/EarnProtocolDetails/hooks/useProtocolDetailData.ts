@@ -260,6 +260,8 @@ export function useProtocolDetailData({
     failedRequestKeyRef.current === requestKey;
 
   return {
+    locale,
+    currencyId,
     earnAccount,
     detailInfo,
     rewardTokensSnapshot,

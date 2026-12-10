@@ -31,6 +31,7 @@ jest.mock('@onekeyhq/components', () => ({
   },
   Toast: {
     error: jest.fn(),
+    message: jest.fn(),
     success: jest.fn(),
     warning: jest.fn(),
   },
@@ -55,6 +56,11 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
     app: {
       error: {
         log: jest.fn(),
+      },
+    },
+    staking: {
+      page: {
+        workflowDiagnostic: jest.fn(),
       },
     },
   },
@@ -178,7 +184,11 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import { EApproveType, EEarnLabels } from '@onekeyhq/shared/types/staking';
 
-import { borrowApprovalTaskRegistry } from '../../../hooks/borrowApprovalTaskRegistry';
+import {
+  BORROW_APPROVAL_UNKNOWN_HOLD_MS,
+  BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS,
+  borrowApprovalTaskRegistry,
+} from '../../../hooks/borrowApprovalTaskRegistry';
 import * as approvalWorkflowModule from '../../../hooks/borrowApprovalWorkflow';
 import { useUniversalBorrowBorrow } from '../../../hooks/useUniversalBorrowHooks';
 import { useUniversalBorrowRepay } from '../../../hooks/useUniversalBorrowWithdrawRepayHooks';
@@ -247,33 +257,47 @@ const tokenApproveTarget = {
   },
 };
 
+const tokenScope = {
+  accountId: 'account-id',
+  networkId: 'evm--1',
+  accountAddress: '0xOwner',
+  kind: 'token' as const,
+  target: '0xMarket',
+  asset: '0xToken',
+};
+
+const delegationScope = {
+  ...tokenScope,
+  kind: 'delegation' as const,
+  asset: '',
+};
+
+const usdtApproveTarget = {
+  ...tokenApproveTarget,
+  token: {
+    ...tokenApproveTarget.token,
+    address: '0xUSDT',
+    decimals: 6,
+    symbol: 'USDT',
+  },
+};
+
+const usdtScope = { ...tokenScope, asset: '0xUSDT' };
+
+const pendingNotice = {
+  title: ETranslations.global_pending,
+  message:
+    ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+};
+
+// Moves the registry clock forward while time keeps running.
+function shiftNow(ms: number) {
+  const realNow = Date.now;
+  return jest.spyOn(Date, 'now').mockImplementation(() => realNow() + ms);
+}
+
 afterEach(() => {
-  for (const scope of [
-    {
-      accountId: 'account-id',
-      networkId: 'evm--1',
-      accountAddress: '0xOwner',
-      kind: 'token' as const,
-      target: '0xMarket',
-      asset: '0xToken',
-    },
-    {
-      accountId: 'account-id',
-      networkId: 'evm--1',
-      accountAddress: '0xOwner',
-      kind: 'token' as const,
-      target: '0xMarket',
-      asset: '0xUSDT',
-    },
-    {
-      accountId: 'account-id',
-      networkId: 'evm--1',
-      accountAddress: '0xOwner',
-      kind: 'delegation' as const,
-      target: '0xMarket',
-      asset: '',
-    },
-  ]) {
+  for (const scope of [tokenScope, usdtScope, delegationScope]) {
     const entry = borrowApprovalTaskRegistry.find(scope);
     if (entry?.type === 'owned')
       borrowApprovalTaskRegistry.release(scope, entry.token);
@@ -312,6 +336,7 @@ describe('useBorrowApproval', () => {
       .mockResolvedValue('0xOwner');
     (Dialog.show as jest.Mock).mockReset();
     (Toast.error as jest.Mock).mockReset();
+    (Toast.message as jest.Mock).mockReset();
     (Toast.success as jest.Mock).mockReset();
     (Toast.warning as jest.Mock).mockReset();
     waitForTxFinalStatusMock.mockReset();
@@ -830,6 +855,357 @@ describe('useBorrowApproval', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it('holds an approval left unknown without a txid for a minute with a neutral notice, then lets the user approve again', async () => {
+    signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
+    const submit = jest.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() =>
+      useBorrowApproval({
+        action: 'repay',
+        providerName: 'aave',
+        amountValue: '5',
+        approveType: EApproveType.Legacy,
+        approveTarget: tokenApproveTarget,
+        onApprovedSubmit: submit,
+        onApprovedTaskSubmit: submit,
+      }),
+    );
+    await act(async () => {
+      await result.current.onApprove();
+    });
+    const approval = signatureConfirmMock.navigationToTxConfirm.mock
+      .calls[0][0] as {
+      onBeforeSend: () => Promise<void>;
+      onFail: (error: Error) => void;
+    };
+    // A broadcast error after Confirm leaves the outcome unknown, with no txid.
+    await act(async () => {
+      await approval.onBeforeSend();
+      approval.onFail(new OneKeyLocalError('Broadcast failed'));
+    });
+    expect(Toast.message).not.toHaveBeenCalled();
+
+    // The hold counts from the failure, not from the first press after it.
+    const almost = shiftNow(BORROW_APPROVAL_UNKNOWN_HOLD_MS - 5000);
+    try {
+      expect(borrowApprovalTaskRegistry.find(tokenScope)?.type).toBe('owned');
+      await act(async () => {
+        await result.current.onApprove();
+      });
+    } finally {
+      almost.mockRestore();
+    }
+    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(1);
+    expect(Toast.message).toHaveBeenCalledTimes(1);
+    expect(Toast.message).toHaveBeenCalledWith(pendingNotice);
+
+    const later = shiftNow(BORROW_APPROVAL_UNKNOWN_HOLD_MS + 1000);
+    try {
+      await act(async () => {
+        await result.current.onApprove();
+      });
+    } finally {
+      later.mockRestore();
+    }
+    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(2);
+    expect(Toast.message).toHaveBeenCalledTimes(1);
+    expect(Toast.success).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each(['token', 'delegation'] as const)(
+    'releases an unknown %s approval once the latest allowance covers the request',
+    async (kind) => {
+      signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
+      allowanceMock.allowance = '5';
+      allowanceMock.fetchAllowanceResponse
+        .mockResolvedValueOnce({ allowanceParsed: '0' })
+        .mockResolvedValue({ allowanceParsed: '5' });
+      backgroundMock.serviceStaking.getBorrowManagePage
+        .mockResolvedValueOnce({ borrowAllowance: '0' })
+        .mockResolvedValue({ borrowAllowance: '5' });
+      const submit = jest.fn().mockResolvedValue(undefined);
+      const { result } = renderHook(() =>
+        useBorrowApproval(
+          kind === 'token'
+            ? {
+                action: 'repay',
+                providerName: 'aave',
+                amountValue: '5',
+                approveType: EApproveType.Legacy,
+                approveTarget: tokenApproveTarget,
+                onApprovedSubmit: submit,
+                onApprovedTaskSubmit: submit,
+              }
+            : {
+                action: 'borrow',
+                providerName: 'aave',
+                amountValue: '5',
+                borrowDelegationApproveTarget: {
+                  ...delegationTarget,
+                  allowance: '5',
+                },
+                onApprovedSubmit: submit,
+                onApprovedTaskSubmit: submit,
+              },
+        ),
+      );
+      await act(async () => {
+        await result.current.onApprove();
+      });
+      const approval = signatureConfirmMock.navigationToTxConfirm.mock
+        .calls[0][0] as {
+        onBeforeSend: () => Promise<void>;
+        onFail: (error: Error) => void;
+      };
+      await act(async () => {
+        await approval.onBeforeSend();
+        approval.onFail(new OneKeyLocalError('Broadcast failed'));
+      });
+      const scope = kind === 'token' ? tokenScope : delegationScope;
+      expect(borrowApprovalTaskRegistry.find(scope)?.type).toBe('owned');
+
+      let readyToSubmit = false;
+      await act(async () => {
+        readyToSubmit = await result.current.ensureReadyToSubmit();
+      });
+
+      expect(readyToSubmit).toBe(true);
+      expect(borrowApprovalTaskRegistry.find(scope)).toBeUndefined();
+      expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(Toast.message).not.toHaveBeenCalled();
+      expect(Toast.success).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps a still-pending approval transaction for ten minutes, then lets the user approve again', async () => {
+    signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
+    waitForTxFinalStatusMock.mockResolvedValue(undefined);
+    const submit = jest.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() =>
+      useBorrowApproval({
+        action: 'repay',
+        providerName: 'aave',
+        amountValue: '5',
+        approveType: EApproveType.Legacy,
+        approveTarget: tokenApproveTarget,
+        onApprovedSubmit: submit,
+        onApprovedTaskSubmit: submit,
+      }),
+    );
+    await act(async () => {
+      await result.current.onApprove();
+    });
+    const approval = signatureConfirmMock.navigationToTxConfirm.mock
+      .calls[0][0] as { onSuccess: (data: unknown[]) => void };
+    act(() =>
+      approval.onSuccess([
+        { signedTx: { txid: '0xApprove' }, decodedTx: { txid: '0xApprove' } },
+      ]),
+    );
+    await waitFor(() => expect(result.current.approving).toBe(false));
+    expect(Toast.message).toHaveBeenCalledWith(pendingNotice);
+
+    await act(async () => {
+      await result.current.onApprove();
+    });
+    expect(waitForTxFinalStatusMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ txid: '0xApprove' }),
+    );
+    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(1);
+    expect(Toast.message).toHaveBeenCalledTimes(2);
+
+    const later = shiftNow(BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS + 1000);
+    try {
+      await act(async () => {
+        await result.current.onApprove();
+      });
+    } finally {
+      later.mockRestore();
+    }
+    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(2);
+    expect(Toast.success).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("lets a covered request through without releasing another window's live approval", async () => {
+    signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
+    allowanceMock.allowance = '5';
+    allowanceMock.fetchAllowanceResponse
+      .mockResolvedValueOnce({ allowanceParsed: '0' })
+      .mockResolvedValue({ allowanceParsed: '5' });
+    const submit = jest.fn().mockResolvedValue(undefined);
+    const renderApproval = () =>
+      renderHook(() =>
+        useBorrowApproval({
+          action: 'repay',
+          providerName: 'aave',
+          amountValue: '5',
+          approveType: EApproveType.Legacy,
+          approveTarget: tokenApproveTarget,
+          onApprovedSubmit: submit,
+          onApprovedTaskSubmit: submit,
+        }),
+      );
+    const owner = renderApproval();
+    await act(async () => {
+      await owner.result.current.onApprove();
+    });
+    const live = borrowApprovalTaskRegistry.find(tokenScope);
+    expect(live?.type).toBe('owned');
+
+    const other = renderApproval();
+    let readyToSubmit = false;
+    await act(async () => {
+      readyToSubmit = await other.result.current.ensureReadyToSubmit();
+    });
+
+    expect(readyToSubmit).toBe(true);
+    expect(borrowApprovalTaskRegistry.find(tokenScope)).toEqual(live);
+    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(1);
+    expect(Toast.message).not.toHaveBeenCalled();
+  });
+
+  it('holds a covered request while a USDT reset to zero left unknown may still land', async () => {
+    const workflowSpy = jest.mocked(
+      approvalWorkflowModule.createBorrowApprovalWorkflow,
+    );
+    workflowSpy.mockClear();
+    // The reset's receipt poll runs out, so its outcome stays unknown.
+    waitForTxFinalStatusMock.mockResolvedValue(undefined);
+    allowanceMock.allowance = '50';
+    allowanceMock.fetchAllowanceResponse.mockResolvedValue({
+      allowanceParsed: '50',
+    });
+    signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
+    const submit = jest.fn().mockResolvedValue(undefined);
+    const { result, rerender } = renderHook<
+      ReturnType<typeof useBorrowApproval>,
+      { amount: string }
+    >(
+      ({ amount }) =>
+        useBorrowApproval({
+          action: 'repay',
+          providerName: 'aave',
+          amountValue: amount,
+          approveType: EApproveType.Legacy,
+          approveTarget: usdtApproveTarget,
+          onApprovedSubmit: submit,
+          onApprovedTaskSubmit: submit,
+        }),
+      { initialProps: { amount: '100' } },
+    );
+    await act(async () => {
+      await result.current.onApprove();
+    });
+    const dialog = (Dialog.show as jest.Mock).mock.calls[0][0] as {
+      onConfirm: () => void;
+    };
+    act(() => dialog.onConfirm());
+    await waitFor(() =>
+      expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(
+        1,
+      ),
+    );
+    const reset = signatureConfirmMock.navigationToTxConfirm.mock
+      .calls[0][0] as { onSuccess: (data: unknown[]) => void };
+    reset.onSuccess([
+      { signedTx: { txid: '0xReset' }, decodedTx: { txid: '0xReset' } },
+    ]);
+    await waitFor(() => expect(result.current.approving).toBe(false));
+    const workflow = workflowSpy.mock.results[0].value as ReturnType<
+      typeof approvalWorkflowModule.createBorrowApprovalWorkflow
+    >;
+    expect(workflow.getTask().steps[0]).toMatchObject({
+      kind: 'resetApproval',
+      status: { type: 'unknown', txid: '0xReset' },
+    });
+    expect(Toast.message).toHaveBeenCalledTimes(1);
+
+    // The old allowance covers a smaller repay, but a landing reset would
+    // revoke it before the repay runs.
+    rerender({ amount: '40' });
+    let readyToSubmit = true;
+    await act(async () => {
+      readyToSubmit = await result.current.ensureReadyToSubmit();
+    });
+    expect(readyToSubmit).toBe(false);
+    expect(waitForTxFinalStatusMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ txid: '0xReset' }),
+    );
+    expect(Toast.message).toHaveBeenCalledTimes(2);
+    expect(Toast.message).toHaveBeenLastCalledWith(pendingNotice);
+    expect(borrowApprovalTaskRegistry.find(usdtScope)?.type).toBe('owned');
+
+    // A reset that failed on chain left the allowance in place.
+    waitForTxFinalStatusMock.mockResolvedValueOnce(
+      EOnChainHistoryTxStatus.Failed,
+    );
+    await act(async () => {
+      readyToSubmit = await result.current.ensureReadyToSubmit();
+    });
+    expect(readyToSubmit).toBe(false);
+    expect(Toast.warning).toHaveBeenCalledTimes(1);
+    expect(borrowApprovalTaskRegistry.find(usdtScope)).toBeUndefined();
+    await act(async () => {
+      readyToSubmit = await result.current.ensureReadyToSubmit();
+    });
+    expect(readyToSubmit).toBe(true);
+    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(1);
+    expect(Toast.success).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("holds a covered request while another window's USDT reset to zero is open", async () => {
+    allowanceMock.allowance = '50';
+    allowanceMock.fetchAllowanceResponse.mockResolvedValue({
+      allowanceParsed: '50',
+    });
+    signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
+    const submit = jest.fn().mockResolvedValue(undefined);
+    const renderApproval = (amountValue: string) =>
+      renderHook(() =>
+        useBorrowApproval({
+          action: 'repay',
+          providerName: 'aave',
+          amountValue,
+          approveType: EApproveType.Legacy,
+          approveTarget: usdtApproveTarget,
+          onApprovedSubmit: submit,
+          onApprovedTaskSubmit: submit,
+        }),
+      );
+    const owner = renderApproval('100');
+    await act(async () => {
+      await owner.result.current.onApprove();
+    });
+    const dialog = (Dialog.show as jest.Mock).mock.calls[0][0] as {
+      onConfirm: () => void;
+    };
+    act(() => dialog.onConfirm());
+    await waitFor(() =>
+      expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(
+        1,
+      ),
+    );
+    const live = borrowApprovalTaskRegistry.find(usdtScope);
+    expect(live?.type).toBe('owned');
+
+    const other = renderApproval('40');
+    let readyToSubmit = true;
+    await act(async () => {
+      readyToSubmit = await other.result.current.ensureReadyToSubmit();
+    });
+
+    expect(readyToSubmit).toBe(false);
+    expect(Toast.message).toHaveBeenCalledTimes(1);
+    expect(Toast.message).toHaveBeenCalledWith(pendingNotice);
+    expect(borrowApprovalTaskRegistry.find(usdtScope)).toEqual(live);
+    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it('allows submit when the fresh delegation allowance is still enough', async () => {
     const onApprovedSubmit = jest.fn().mockResolvedValue(undefined);
     backgroundMock.serviceStaking.getBorrowManagePage.mockResolvedValue({
@@ -1232,9 +1608,9 @@ describe('useBorrowApproval', () => {
       signal: expect.any(AbortSignal),
     });
     expect(allowanceMock.fetchAllowanceResponse).toHaveBeenCalledTimes(1);
-    expect(Toast.success).toHaveBeenCalledWith({
-      title: ETranslations.feedback_transaction_submitted,
-    });
+    // Still unknown, so the notice is neutral rather than a green success.
+    expect(Toast.message).toHaveBeenCalledWith(pendingNotice);
+    expect(Toast.success).not.toHaveBeenCalled();
     expect(Toast.warning).not.toHaveBeenCalled();
     expect(onApprovedSubmit).not.toHaveBeenCalled();
   });

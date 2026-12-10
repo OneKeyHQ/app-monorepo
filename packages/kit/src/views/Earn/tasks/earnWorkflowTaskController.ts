@@ -791,19 +791,24 @@ export function createEarnWorkflowTaskController<
             if (retryingWait)
               waitAction =
                 step.status.type === 'failed' ? 'retryFailed' : 'retry';
-            const started =
-              adapter.kind === 'wait'
-                ? apply(step.id, attemptId, {
-                    kind: 'wait',
-                    action: waitAction,
-                  })
-                : apply(step.id, attemptId, {
-                    kind: adapter.kind,
-                    action:
-                      adapter.kind === 'sign' && retryingSign
-                        ? 'retry'
-                        : 'start',
-                  });
+            let started: boolean;
+            if (adapter.kind === 'wait')
+              started = apply(step.id, attemptId, {
+                kind: 'wait',
+                action: waitAction,
+              });
+            else if (adapter.kind === 'sign')
+              started = apply(step.id, attemptId, {
+                kind: 'sign',
+                action: retryingSign ? 'retry' : 'start',
+              });
+            // An external side effect is only ever started: an uncertain one
+            // settles from its own attempt (STK-12)
+            else
+              started = apply(step.id, attemptId, {
+                kind: 'external',
+                action: 'start',
+              });
             if (!started) return;
           }
           retryingWait = false;

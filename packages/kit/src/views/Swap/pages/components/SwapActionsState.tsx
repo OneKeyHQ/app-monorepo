@@ -832,6 +832,8 @@ const SwapActionsState = ({
       ? swapFromAddressInfo.accountInfo
       : undefined,
     activeAccount: swapFromAddressInfo.activeAccount,
+    preserveAccountForNetwork:
+      swapFromAddressInfo.isImportedSourceAccountUnresolved !== undefined,
     onClose: refreshFromTokenBalance,
   });
 
@@ -860,20 +862,28 @@ const SwapActionsState = ({
           (multiplierStatus === 'ready' &&
             !swapActionState.isRefreshQuote &&
             !swapActionState.shouldDepositToTrade &&
+            // A balance shortfall is final whatever the quote says; waiting
+            // for the quote event would only delay the label.
+            !swapActionState.isBalanceInsufficient &&
             (swapActionState.isQuoteActionLoading ||
               Boolean(forceQuoteActionLoading))))));
-  const isActionDisabled = noConnectWallet
-    ? shouldRedirectOnboardingToTravelMode()
-    : Boolean(disabled) ||
-      isPrivacyTradeBlocked ||
-      (!shouldRetryTokenDetails &&
-        (swapActionState.disabled || swapActionState.isLoading)) ||
-      isWaitingForMultiplier ||
-      shouldShowQuoteActionLoading ||
-      (isXmrDestination && swapActionState.shouldEnterRecipient) ||
-      shouldBlockIncognitoRecipientAction;
+  const isSwapSourcePending =
+    swapFromAddressInfo.isImportedSourceAccountUnresolved;
+  const isActionDisabled =
+    isSwapSourcePending ||
+    (noConnectWallet
+      ? shouldRedirectOnboardingToTravelMode()
+      : Boolean(disabled) ||
+        isPrivacyTradeBlocked ||
+        (!shouldRetryTokenDetails &&
+          (swapActionState.disabled || swapActionState.isLoading)) ||
+        isWaitingForMultiplier ||
+        shouldShowQuoteActionLoading ||
+        (isXmrDestination && swapActionState.shouldEnterRecipient) ||
+        shouldBlockIncognitoRecipientAction);
 
   const onActionHandlerBefore = useCallback(async () => {
+    if (isSwapSourcePending) return;
     if (noConnectWallet) {
       if (platformEnv.isWebDappMode) {
         navigation.pushModal(EModalRoutes.OnboardingModal, {
@@ -933,6 +943,7 @@ const SwapActionsState = ({
   }, [
     currentQuoteRes?.kind,
     isPrivacyTradeBlocked,
+    isSwapSourcePending,
     isWaitingForMultiplier,
     onDepositToTrade,
     navigation,

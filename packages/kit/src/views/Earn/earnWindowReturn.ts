@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { useNavigation, useRoute } from '@react-navigation/native';
 
@@ -7,7 +7,6 @@ import {
   useAccountSelectorStorageInitDoneAtom,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, ERootRoutes } from '@onekeyhq/shared/src/routes';
 import type {
   EModalStakingRoutes,
@@ -19,6 +18,7 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import { createExternalEarnReturnGuard } from './externalEarnReturnGuard';
+import { isEarnOwnerGuardedAccount } from './hooks/earnOwnerGuard';
 import { useVerifiedExternalWalletOwner } from './hooks/useVerifiedExternalWalletOwner';
 
 import type { IExternalEarnReturnGuard } from './externalEarnReturnGuard';
@@ -54,11 +54,22 @@ type ITicket = {
 // One at a time: the last page a window opened
 let ticket: ITicket | undefined;
 
+// The pages that read which window opened them follow the ticket
+const ticketListeners = new Set<() => void>();
+const notifyTicket = () => ticketListeners.forEach((listener) => listener());
+const subscribeTicket = (listener: () => void) => {
+  ticketListeners.add(listener);
+  return () => {
+    ticketListeners.delete(listener);
+  };
+};
+
 function clearTicket(mine: ITicket | undefined) {
   if (!mine || ticket !== mine) return;
   ticket = undefined;
   if (mine.claimTimer) clearTimeout(mine.claimTimer);
   mine.ownerGuard?.dispose();
+  notifyTicket();
 }
 
 // A page showing later than this after its window closed isn't that one
@@ -73,11 +84,10 @@ export function leaveEarnWindowFor(
 ) {
   if (scope.networkId && ('anonymous' in scope || scope.accountId)) {
     let ownerGuard: IExternalEarnReturnGuard | undefined;
-    if (
-      platformEnv.isDesktop &&
-      'accountId' in scope &&
-      accountUtils.isExternalAccount({ accountId: scope.accountId })
-    ) {
+    // An external wallet's way back needs its verified owner wherever the
+    // desktop design runs; native's owner guard is a stub until the phone
+    // design brings it
+    if ('accountId' in scope && isEarnOwnerGuardedAccount(scope.accountId)) {
       if (scope.ownerToken && scope.ownerRevision) {
         ownerGuard = createExternalEarnReturnGuard({
           accountId: scope.accountId,
@@ -117,8 +127,7 @@ export const matchesEarnWindowScope = (
     b.ownerToken ||
     a.ownerRevision ||
     b.ownerRevision ||
-    (platformEnv.isDesktop &&
-      accountUtils.isExternalAccount({ accountId: a.accountId })),
+    isEarnOwnerGuardedAccount(a.accountId),
   );
   return (
     !requiresOwner ||
@@ -142,7 +151,10 @@ export function useEarnWindowScope({
 }): IEarnWindowScope | undefined {
   const { selectedAccount } = useSelectedAccount({ num: 0 });
   const [isStorageInitialized] = useAccountSelectorStorageInitDoneAtom();
-  const owner = useVerifiedExternalWalletOwner(accountId);
+  // Only a guarded account's owner is checked: elsewhere the answer is unused
+  const owner = useVerifiedExternalWalletOwner(
+    isEarnOwnerGuardedAccount(accountId) ? accountId : undefined,
+  );
   if (!networkId || !isStorageInitialized) return undefined;
   if (accountId) {
     const isCurrentWallet =
@@ -153,10 +165,7 @@ export function useEarnWindowScope({
       : isCurrentWallet &&
         selectedAccount.indexedAccountId === indexedAccountId;
     if (!isCurrentAccount) return undefined;
-    if (
-      platformEnv.isDesktop &&
-      accountUtils.isExternalAccount({ accountId })
-    ) {
+    if (isEarnOwnerGuardedAccount(accountId)) {
       return owner.isReady && owner.ownerToken && owner.isCurrent()
         ? {
             accountId,
@@ -253,10 +262,21 @@ function reopen(mine: ITicket, underKey: string | undefined) {
   }, REOPEN_DELAY_MS);
 }
 
-// On a page a window may have opened: takes the way back once it shows
-export function useEarnWindowReturn(scope?: IEarnWindowScope) {
+/**
+ * On a page a window may have opened: takes the way back once it shows.
+ * Returns the window it holds the way back to, while it holds it: the
+ * reserve page's Borrow goes back to the Loans window that opened it (12-04)
+ */
+export function useEarnWindowReturn(
+  scope?: IEarnWindowScope,
+): IEarnWindowReturn['screen'] | undefined {
   const navigation = useNavigation();
   const { key: routeKey, name: routeName } = useRoute();
+  const getOpener = useCallback(
+    () => (ticket?.pageKey === routeKey ? ticket.window.screen : undefined),
+    [routeKey],
+  );
+  const opener = useSyncExternalStore(subscribeTicket, getOpener, getOpener);
   const accountId = scope && 'accountId' in scope ? scope.accountId : undefined;
   const anonymous = Boolean(scope && 'anonymous' in scope);
   const networkId = scope?.networkId;
@@ -293,6 +313,7 @@ export function useEarnWindowReturn(scope?: IEarnWindowScope) {
     }
     mine.pageKey = routeKey;
     if (mine.claimTimer) clearTimeout(mine.claimTimer);
+    notifyTicket();
     const isMine = () => ticket === mine;
     // What a back from the page shows: the screen under it
     const stackRoutes = navigation.getState()?.routes ?? [];
@@ -344,4 +365,5 @@ export function useEarnWindowReturn(scope?: IEarnWindowScope) {
     routeKey,
     routeName,
   ]);
+  return opener;
 }

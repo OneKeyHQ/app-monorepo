@@ -855,6 +855,39 @@ export function formatTradingViewNativeCrosshairTime(
   return `${dateLabel} ${hour}:${minute}`;
 }
 
+/**
+ * The candle's time in the crosshair data panel: the full date of a candle of
+ * a day or longer, the day without its year and the time of a shorter one.
+ */
+export function formatTradingViewNativeDataPanelTime(
+  timestamp: number,
+  candleIntervalSeconds: number,
+  dateFormatTemplate?: string,
+) {
+  'worklet';
+
+  if (candleIntervalSeconds >= SECONDS_PER_DAY) {
+    return formatTradingViewNativeCrosshairTime(
+      timestamp,
+      candleIntervalSeconds,
+      dateFormatTemplate,
+    );
+  }
+
+  const date = new Date(timestamp * 1000);
+  const month = padTimeAxisValue(date.getMonth() + 1);
+  const day = padTimeAxisValue(date.getDate());
+  const monthDay = dateFormatTemplate
+    ? formatDateTimeParts(
+        getDateTimeParts(date),
+        omitDateFormatFields(dateFormatTemplate, { hideYear: true }),
+      )
+    : `${month}-${day}`;
+  const hour = padTimeAxisValue(date.getHours());
+  const minute = padTimeAxisValue(date.getMinutes());
+  return `${monthDay} ${hour}:${minute}`;
+}
+
 function formatTradingViewNativeTimeTick(
   timestamp: number,
   unit: ITradingViewNativeTimeAxisUnit,

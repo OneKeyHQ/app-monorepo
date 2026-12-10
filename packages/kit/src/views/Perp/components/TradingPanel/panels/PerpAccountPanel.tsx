@@ -228,7 +228,6 @@ function PerpAccountPanel() {
           />
           <PerpsAccountNumberValue
             value={computedValue?.accountValue ?? ''}
-            isPartial={computedValue?.isAccountValuePartial}
             skeletonWidth={70}
           />
         </XStack>
@@ -313,6 +312,8 @@ function PerpAccountPanel() {
             testID="perp-btn"
             borderRadius="$full"
             flex={1}
+            flexBasis={0}
+            minWidth={0}
             size="medium"
             h={36}
             variant="secondary"
@@ -326,20 +327,25 @@ function PerpAccountPanel() {
               {intl.formatMessage({ id: ETranslations.perp_trade_deposit })}
             </SizableText>
           </Button>
-          <IconButton
+          <Button
             testID="perp-icon-btn"
             borderRadius="$full"
+            flex={1}
+            flexBasis={0}
+            minWidth={0}
             size="medium"
             h={36}
-            w={36}
             variant="secondary"
-            icon="AlignTopOutline"
-            iconSize="$4.5"
-            title={intl.formatMessage({
-              id: ETranslations.perp_trade_withdraw,
+            disabled={accountUtils.isWatchingAccount({
+              accountId: selectedAccount.accountId ?? '',
             })}
             onPress={() => void showDepositWithdrawModal('withdraw')}
-          />
+            childrenAsText={false}
+          >
+            <SizableText size="$bodySmMedium">
+              {intl.formatMessage({ id: ETranslations.perp_trade_withdraw })}
+            </SizableText>
+          </Button>
           <IconButton
             testID="perp-icon-btn"
             borderRadius="$full"

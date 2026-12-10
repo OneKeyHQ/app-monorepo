@@ -15,7 +15,6 @@ import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   DEFAULT_PERPS_SLIPPAGE,
   DISABLE_PERPS_WALLET_BIND,
-  type EHyperLiquidAgentName,
   PERPS_EMPTY_ADDRESS,
   PERPS_EVM_CHAIN_ID_HEX,
 } from '@onekeyhq/shared/src/consts/perp';
@@ -63,6 +62,7 @@ import {
   formatSpotPriceToValid,
   getValidPriceDecimals,
   mapTriggerOrderType,
+  parseDexCoin,
   parseSignatureToRSV,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import {
@@ -183,7 +183,9 @@ interface IAccountStatusSigningOptions {
   checkSeq: number;
 }
 
-type IPlaceOrderRawOptions = IOrderLogOptions & IOrderAccountGuardOptions;
+type IPlaceOrderRawOptions = IOrderLogOptions &
+  IOrderAccountGuardOptions &
+  Pick<IOrderOpenParams, 'reviewedMarket'>;
 
 interface IOrderAssetPrecision {
   szDecimals: number;
@@ -449,6 +451,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     userAccountId?: string;
     agentCredential?: IHyperLiquidAgentCredentialInfo;
     checkSeq?: number;
+    assertBeforeSign?: (signerAddress: string) => void;
   }): Promise<void> {
     try {
       const { hyperliquidBuilderAddress, hyperliquidMaxBuilderFee } =
@@ -469,6 +472,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
             userAccountId: params.userAccountId,
             expectedUserAddress: params.userAddress,
+            assertBeforeSign: params.assertBeforeSign,
           });
         account = params.userAddress;
       } else {
@@ -589,6 +593,79 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         }),
       );
     }
+  }
+
+  private async _getSubmissionLeverage(
+    user: IHex,
+    { coin, addToPosition }: NonNullable<IOrderOpenParams['reviewedMarket']>,
+    isBuy: boolean,
+  ) {
+    if (addToPosition) {
+      // One venue snapshot binds the position direction and its leverage.
+      const state = await hyperLiquidApiClients.infoClient.clearinghouseState({
+        user,
+        dex: parseDexCoin(coin).dexLabel,
+      });
+      const position = state.assetPositions.find(
+        (item) => item.position.coin === coin,
+      )?.position;
+      const size = new BigNumber(position?.szi ?? '0');
+      if (!position || !size.isFinite() || !(isBuy ? size.gt(0) : size.lt(0))) {
+        throw new OneKeyLocalError(
+          appLocale.intl.formatMessage({
+            id: ETranslations.position_or_account_changed__msg,
+          }),
+        );
+      }
+      return position.leverage;
+    }
+    const data =
+      await this.backgroundApi.serviceHyperliquid.getActiveAssetDataByCoin({
+        coin,
+        user,
+      });
+    return data?.user?.toLowerCase() === user.toLowerCase() &&
+      data.coin === coin
+      ? data.leverage
+      : undefined;
+  }
+
+  private async _assertReviewedMarket(
+    order: IOrderParams | undefined,
+    owner: string | undefined,
+    reviewed: IOrderOpenParams['reviewedMarket'],
+  ) {
+    const { accountAddress } = jotaiDefaultStore.get(
+      perpsActiveAccountAtom.atom(),
+    );
+    if (
+      order &&
+      reviewed &&
+      accountAddress &&
+      owner?.toLowerCase() === accountAddress.toLowerCase()
+    ) {
+      const meta = await this.backgroundApi.serviceHyperliquid.getSymbolMeta({
+        coin: reviewed.coin,
+      });
+      if (meta && !meta.isSpot && meta.assetId === order.a) {
+        const leverage = await this._getSubmissionLeverage(
+          accountAddress,
+          reviewed,
+          order.b,
+        );
+        if (
+          leverage?.type === reviewed.leverage.type &&
+          leverage.value === reviewed.leverage.value
+        ) {
+          return;
+        }
+      }
+    }
+    throw new OneKeyLocalError(
+      appLocale.intl.formatMessage({
+        id: ETranslations.target_market_data_changed__msg,
+      }),
+    );
   }
 
   @backgroundMethod()
@@ -1009,7 +1086,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
   @backgroundMethod()
   async removeAgent(
-    params: { agentName: EHyperLiquidAgentName | undefined },
+    params: Pick<IAgentApprovalRequest, 'agentName'>,
     options?: IAccountStatusSigningOptions,
   ) {
     await this.checkAccountCanTrade();
@@ -1108,6 +1185,13 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     );
     const firstTimePayload =
       typeof isFirstTime === 'boolean' ? { isFirstTime } : {};
+    if (options.action === 'orderOpen' && options.tradingUiMode === 'simple') {
+      await this._assertReviewedMarket(
+        orders[0],
+        options.expectedAccountAddress,
+        options.reviewedMarket,
+      );
+    }
     const startedAt = Date.now();
     this._assertExchangeUserAddress(expectedAccountAddress);
     this._assertSelectedAccountAddress(options.expectedAccountAddress);
@@ -1472,6 +1556,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
         {
           action: 'orderOpen',
+          reviewedMarket: params.reviewedMarket,
           tradingUiMode: params.tradingUiMode ?? 'pro',
           expectedAccountAddress:
             options.expectedAccountAddress ?? params.expectedAccountAddress,
@@ -2284,6 +2369,23 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     }
   }
 
+  assertCurrentAccount(accountId: string, address: string, checkSeq?: number) {
+    const active = jotaiDefaultStore.get(perpsActiveAccountAtom.atom());
+    const { serviceHyperliquid } = this.backgroundApi;
+    if (
+      active.accountId !== accountId ||
+      active.accountAddress?.toLowerCase() !== address.toLowerCase() ||
+      (checkSeq !== undefined &&
+        !serviceHyperliquid.isAccountStatusCheckCurrent(checkSeq))
+    ) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      );
+    }
+  }
+
   @backgroundMethod()
   async setAbstractionWithUserWallet(params: {
     userAccountId: string;
@@ -2292,27 +2394,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     abstraction: 'disabled' | 'unifiedAccount' | 'portfolioMargin';
   }): Promise<void> {
     await this.checkAccountCanTrade();
-    const { checkSeq } = params;
-    const assertCurrentAccount = (signingSeq?: number) => {
-      const activeAccount = jotaiDefaultStore.get(
-        perpsActiveAccountAtom.atom(),
-      );
-      if (
-        (signingSeq !== undefined &&
-          !this.backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent(
-            signingSeq,
-          )) ||
-        activeAccount.accountId !== params.userAccountId ||
-        activeAccount.accountAddress?.toLowerCase() !==
-          params.userAddress.toLowerCase()
-      ) {
-        throw new OneKeyLocalError(
-          appLocale.intl.formatMessage({
-            id: ETranslations.active_trading_account_changed__msg,
-          }),
-        );
-      }
-    };
+    const { checkSeq, userAccountId, userAddress } = params;
+    const assertCurrentAccount = (signingSeq?: number) =>
+      this.assertCurrentAccount(userAccountId, userAddress, signingSeq);
     const wallet =
       await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
         userAccountId: params.userAccountId,

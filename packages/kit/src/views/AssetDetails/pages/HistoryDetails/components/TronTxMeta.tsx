@@ -10,6 +10,27 @@ import { type IDecodedTx } from '@onekeyhq/shared/types/tx';
 
 import { InfoItem } from './TxDetailsInfoItem';
 
+// What a Tron transaction used: its energy, and its bandwidth (the TRX it burned over a unit's price when it paid for
+// bandwidth). Today's page and the new one show the same numbers.
+export function getTronResourceUsage(receipt: IOnChainHistoryTx['receipt']) {
+  if (!receipt) {
+    return undefined;
+  }
+  const { netUsage, netFee, netFeeCost } = receipt;
+  let bandwidth: string | number = '0';
+  if (
+    !isNil(netFee) &&
+    !isNil(netFeeCost) &&
+    new BigNumber(netFee).isGreaterThan(0) &&
+    new BigNumber(netFeeCost).isGreaterThan(0)
+  ) {
+    bandwidth = new BigNumber(netFee).div(netFeeCost).toFixed();
+  } else if (!isNil(netUsage)) {
+    bandwidth = netUsage;
+  }
+  return { energy: receipt.energyUsageTotal ?? '0', bandwidth };
+}
+
 function TronAttributes({
   txDetails,
 }: {
@@ -18,30 +39,14 @@ function TronAttributes({
 }) {
   const intl = useIntl();
 
-  const totalNetUsage = useMemo(() => {
-    const netUsage = txDetails?.receipt?.netUsage;
-    const netFee = txDetails?.receipt?.netFee;
-    const netFeeCost = txDetails?.receipt?.netFeeCost;
-
-    if (
-      !isNil(netFee) &&
-      !isNil(netFeeCost) &&
-      new BigNumber(netFee).isGreaterThan(0) &&
-      new BigNumber(netFeeCost).isGreaterThan(0)
-    ) {
-      return new BigNumber(netFee).div(netFeeCost).toFixed();
-    }
-
-    if (!isNil(netUsage)) {
-      return netUsage;
-    }
-
-    return '0';
-  }, [txDetails?.receipt]);
+  const usage = useMemo(
+    () => getTronResourceUsage(txDetails?.receipt),
+    [txDetails?.receipt],
+  );
 
   return (
     <>
-      {txDetails && txDetails.receipt ? (
+      {txDetails && usage ? (
         <InfoItem
           label={intl.formatMessage({ id: ETranslations.global_resources })}
           renderContent={intl.formatMessage(
@@ -49,8 +54,8 @@ function TronAttributes({
               id: ETranslations.global_energy_bandwidth_num,
             },
             {
-              num_1: txDetails.receipt.energyUsageTotal ?? '0',
-              num_2: totalNetUsage,
+              num_1: usage.energy,
+              num_2: usage.bandwidth,
             },
           )}
         />

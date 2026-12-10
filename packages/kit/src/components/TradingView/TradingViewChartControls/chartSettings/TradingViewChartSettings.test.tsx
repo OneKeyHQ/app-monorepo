@@ -364,6 +364,43 @@ describe('TradingViewChartSettings', () => {
     );
   });
 
+  it('offers how the candle under the crosshair is described', () => {
+    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
+    const { unmount } = render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+        onChange={onChange}
+      />,
+    );
+    const select = screen.getByTestId(
+      'trading-view-settings-select-data-panel',
+    );
+
+    expect((select as HTMLSelectElement).value).toBe('window');
+    expect(
+      Array.from(select.querySelectorAll('option')).map(
+        (option) => option.value,
+      ),
+    ).toEqual(['window', 'top', 'none']);
+
+    fireEvent.change(select, { target: { value: 'top' } });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('top');
+
+    // A chart without the crosshair option has nothing to describe.
+    unmount();
+    render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+        hiddenOptionIds={['crossLine']}
+      />,
+    );
+    expect(
+      screen.queryByTestId('trading-view-settings-select-data-panel'),
+    ).toBeNull();
+  });
+
   it('shows native chart types in settings and updates the preference', () => {
     const initialValue = createTradingViewChartSettingsValue();
     const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
