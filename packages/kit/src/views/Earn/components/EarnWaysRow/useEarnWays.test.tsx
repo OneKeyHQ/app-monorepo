@@ -233,6 +233,8 @@ it('lists own balances, then Card and Another wallet, with the first picked', as
   });
   expect(result.current.funding).toBeUndefined();
   expect(result.current.networkNames['evm--8453']).toBe('Base');
+  // Ways from what is held: the row picks, the form has one button
+  expect(result.current.secondary).toBeUndefined();
 });
 
 it('renames the button after the pick', async () => {
@@ -667,27 +669,80 @@ it('opens Receive for the short coin on its network, naming the shortfall (D122)
   });
 });
 
+// A coin the wallet holds none of, which only Buy or Receive brings in
+const heldNoneNeed: IEarnWayNeed = {
+  ...need,
+  token: usdc,
+  networkId: 'evm--8453',
+  amount: '0',
+  held: '0',
+  open: true,
+};
+
 it('opens Receive naming no amount for a coin the wallet holds none of (D124)', async () => {
   const { result } = renderWays({
-    need: {
-      ...need,
-      token: usdc,
-      networkId: 'evm--8453',
-      amount: '0',
-      held: '0',
-      open: true,
-    },
+    need: heldNoneNeed,
     purpose: 'balance',
+    pairOutsideWays: true,
   });
   await waitFor(() => expect(result.current.visible).toBe(true));
-  act(() => result.current.pick('receive'));
+  // Receive is the form's second button, beside Buy
+  expect(result.current.secondary?.key).toBe('receive');
   await act(async () => {
-    await result.current.run();
+    await result.current.runWay?.('receive');
   });
   expect(mockPush).toHaveBeenCalledWith('ReceiveModal', {
     screen: 'ReceiveToken',
     params: expect.not.objectContaining({ amount: expect.anything() }),
   });
+  expect(mockBuy).not.toHaveBeenCalled();
+});
+
+it('runs Buy from the main button where Buy and Receive are the only ways (12-10)', async () => {
+  const { result } = renderWays({
+    need: heldNoneNeed,
+    purpose: 'balance',
+    pairOutsideWays: true,
+  });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  await act(async () => {
+    await result.current.run();
+  });
+  expect(mockBuy).toHaveBeenCalledTimes(1);
+  expect(mockBuy.mock.calls[0][0]).toMatchObject({
+    type: 'buy',
+    networkId: 'evm--8453',
+    tokenSymbol: 'USDC',
+  });
+  expect(mockPush).not.toHaveBeenCalled();
+});
+
+it('keeps Receive beside Buy while what Buy opened is watched', async () => {
+  const { result } = renderWays({
+    need: heldNoneNeed,
+    purpose: 'balance',
+    pairOutsideWays: true,
+  });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  await act(async () => {
+    await result.current.run();
+  });
+  expect(result.current.phase).toBe('watching');
+  // The row stays hidden: its pick would not move the main button
+  expect(result.current.secondary).toEqual({
+    key: 'receive',
+    label: 'receive_token__title {"token":"USDC"}',
+  });
+  expect(result.current.button?.label).toBe(
+    'dexmarket.buy_token_default {"TokenName":"USDC"}',
+  );
+  await act(async () => {
+    await result.current.runWay?.('receive');
+  });
+  expect(mockPush).toHaveBeenCalledWith(
+    'ReceiveModal',
+    expect.objectContaining({ screen: 'ReceiveToken' }),
+  );
 });
 
 it('opens nothing when the wallet cannot be used or the form moved on', async () => {
@@ -729,6 +784,7 @@ it('offers only what the networks and the wallet support', async () => {
   const { result } = renderWays();
   await waitFor(() => expect(result.current.visible).toBe(true));
   expect(result.current.ways.map((way) => way.key)).toEqual(['receive']);
+  expect(result.current.secondary).toBeUndefined();
   const { result: watching } = renderWays({
     need: { ...need, walletId: 'watching' },
   });
@@ -738,17 +794,10 @@ it('offers only what the networks and the wallet support', async () => {
 });
 
 it('brings in a coin the wallet holds none of from outside, named by its symbol (D124, P460)', async () => {
-  const openNeed: IEarnWayNeed = {
-    ...need,
-    token: usdc,
-    networkId: 'evm--8453',
-    amount: '0',
-    held: '0',
-    open: true,
-  };
   const { result, rerender } = renderWays({
-    need: openNeed,
+    need: heldNoneNeed,
     purpose: 'balance',
+    pairOutsideWays: true,
   });
   await waitFor(() => expect(result.current.visible).toBe(true));
   expect(result.current.ways.map((way) => way.key)).toEqual([
@@ -756,18 +805,59 @@ it('brings in a coin the wallet holds none of from outside, named by its symbol 
     'receive',
   ]);
   expect(result.current.active).toBe(true);
+  // Buy has the main button, Receive the second (12-10)
   expect(result.current.button?.label).toBe(
     'dexmarket.buy_token_default {"TokenName":"USDC"}',
   );
+  expect(result.current.secondary).toEqual({
+    key: 'receive',
+    label: 'receive_token__title {"token":"USDC"}',
+  });
+  // No row to pick in: a pick moves neither button
+  act(() => result.current.pick('receive'));
+  expect(result.current.button?.label).toBe(
+    'dexmarket.buy_token_default {"TokenName":"USDC"}',
+  );
+  expect(result.current.secondary?.key).toBe('receive');
+  // Any of the coin held covers it
+  rerender(
+    props({
+      need: { ...heldNoneNeed, held: '5' },
+      purpose: 'balance',
+      pairOutsideWays: true,
+    }),
+  );
+  await act(async () => {});
+  expect(result.current.visible).toBe(false);
+  expect(result.current.button).toBeUndefined();
+  expect(result.current.secondary).toBeUndefined();
+});
+
+it('keeps Buy and Receive in the row where the form draws one button (12-10)', async () => {
+  const { result } = renderWays({ need: heldNoneNeed, purpose: 'balance' });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  expect(result.current.secondary).toBeUndefined();
+  expect(result.current.buttonsOnly).toBe(false);
+  // The row's pick moves the button
   act(() => result.current.pick('receive'));
   expect(result.current.button?.label).toBe(
     'receive_token__title {"token":"USDC"}',
   );
-  // Any of the coin held covers it
-  rerender(props({ need: { ...openNeed, held: '5' }, purpose: 'balance' }));
-  await act(async () => {});
-  expect(result.current.visible).toBe(false);
-  expect(result.current.button).toBeUndefined();
+});
+
+it('makes a lone Receive the button alone where the form draws two (12-10)', async () => {
+  mockSwapSupport.mockResolvedValue({
+    isSupportSwap: false,
+    isSupportCrossChain: false,
+  });
+  mockBuySupport.mockResolvedValue(false);
+  const { result } = renderWays({ pairOutsideWays: true });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  expect(result.current.ways.map((way) => way.key)).toEqual(['receive']);
+  // No row: the button already names it
+  expect(result.current.buttonsOnly).toBe(true);
+  expect(result.current.secondary).toBeUndefined();
+  expect(result.current.button?.label).toMatch(/^receive_token__title/);
 });
 
 it('stays out of the way while nothing is short', async () => {

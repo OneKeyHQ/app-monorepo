@@ -78,6 +78,9 @@ type IFeeShortfall = ReturnType<
   typeof import('../../components/EarnWaysRow').useEarnFeeShortfall
 >;
 const mockRunWays = jest.fn(async () => undefined);
+// Buy and Receive both as buttons (12-10): Receive is the second one
+let mockWaysSecondary: { key: string; label: string } | undefined;
+const mockRunWayByKey = jest.fn(async (_key: string) => undefined);
 const mockUseEarnWays = jest.fn(
   (params: Parameters<IUseEarnWays>[0]): ReturnType<IUseEarnWays> => {
     const isShort = Boolean(
@@ -103,6 +106,8 @@ const mockUseEarnWays = jest.fn(
           }
         : undefined,
       run: mockRunWays,
+      secondary: isShort ? mockWaysSecondary : undefined,
+      runWay: mockRunWayByKey,
       networkNames: {},
     };
   },
@@ -117,7 +122,11 @@ const mockUseFeeShortfall = jest.fn(
 );
 
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+  useIntl: () => ({
+    // The shortfall line names how much is missing
+    formatMessage: ({ id }: { id: string }, values?: { short?: string }) =>
+      values?.short ? `${id} ${values.short}` : id,
+  }),
 }));
 jest.mock('@onekeyhq/components', () => ({
   Dialog: {
@@ -253,6 +262,7 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     confirmButtonProps,
     confirmText,
     extraContent,
+    secondaryAction,
   }: {
     confirmButtonProps: {
       testID: string;
@@ -261,9 +271,19 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     };
     confirmText: string;
     extraContent?: ReactNode;
+    secondaryAction?: { label: string; onPress: () => void };
   }) => (
     <div>
       {extraContent}
+      {secondaryAction ? (
+        <button
+          type="button"
+          data-testid="earn-form-secondary-action"
+          onClick={secondaryAction.onPress}
+        >
+          {secondaryAction.label}
+        </button>
+      ) : null}
       <button
         type="button"
         data-testid={confirmButtonProps.testID}
@@ -292,6 +312,19 @@ jest.mock('../../components/EarnWaysRow', () => ({
   ),
   EarnFeeShortReason: Box,
   EarnWaysFundingValue: () => null,
+  // As the row's own does: the second button runs its way by key
+  getEarnWaysSecondaryAction: (state?: ReturnType<IUseEarnWays>) => {
+    const secondary = state?.secondary;
+    const runWay = state?.runWay;
+    return secondary && runWay
+      ? {
+          label: secondary.label,
+          onPress: () => {
+            void runWay(secondary.key);
+          },
+        }
+      : undefined;
+  },
 }));
 jest.mock('../../../Staking/components/ProtocolDetails/EarnText', () => ({
   EarnText: () => null,
@@ -514,6 +547,8 @@ beforeEach(() => {
   mockWaitForSwap.mockReset();
   mockShowDialog.mockClear();
   mockRunWays.mockClear();
+  mockWaysSecondary = undefined;
+  mockRunWayByKey.mockClear();
   mockUseEarnWays.mockClear();
   mockEarnSheetOn = true;
   mockKeyboardShown = false;
@@ -1746,6 +1781,12 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     expect(screen.getByTestId('earn-ways-row').textContent).toBe('balance-way');
     expect(button().textContent).toBe('get 2');
     expect(button().disabled).toBe(false);
+    // How much is missing, in the line under the amount (12-10)
+    expect(
+      screen.getByText('defi_emode_amount_short__desc 2 PAY'),
+    ).toBeTruthy();
+    // A way from what is held: one button
+    expect(screen.queryByTestId('earn-form-secondary-action')).toBeNull();
     // The fee row and its balance read are the window's alone
     expect(screen.queryByText('global.est_network_fee')).toBeNull();
     expect(lastFeeCheck()).toMatchObject({
@@ -1756,6 +1797,29 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     expect(mockRunWays).toHaveBeenCalledTimes(1);
     expect(mockHoldSend).not.toHaveBeenCalled();
     expect(mockPrepareSwap).not.toHaveBeenCalled();
+  });
+
+  it('gives Receive the second button beside Buy where nothing held covers the amount (12-10)', async () => {
+    mockWaysSecondary = { key: 'receive', label: 'Receive PAY' };
+    mockQuote.mockResolvedValue({ toAmount: '12' } as IFetchQuoteResult);
+    render(
+      inWindow(
+        <EarnRouterSwapDepositForm
+          {...props}
+          initialAmount="12"
+          summaryRequest={sendable}
+          payTokens={[payToken]}
+        />,
+      ),
+    );
+    await flushQuote();
+    const second = screen.getByTestId('earn-form-secondary-action');
+    expect(second.textContent).toBe('Receive PAY');
+    fireEvent.click(second);
+    expect(mockRunWayByKey).toHaveBeenCalledWith('receive');
+    expect(mockRunWays).not.toHaveBeenCalled();
+    fireEvent.click(button());
+    expect(mockRunWays).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the phone's ways to the phone's own forms", async () => {

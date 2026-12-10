@@ -93,6 +93,16 @@ export type IEarnWaysState = {
   button: IEarnWaysButton | undefined;
   /** Runs the picked way. */
   run: () => Promise<void>;
+  /**
+   * Nothing held covers the need: the two ways in from outside stand as the
+   * form's two buttons, Buy the main one and Receive this one, and the row
+   * shows neither (12-10)
+   */
+  secondary?: { key: string; label: string };
+  /** Buy and Receive alone stand as the form's buttons: no row to pick in */
+  buttonsOnly?: boolean;
+  /** Runs a way by its key */
+  runWay?: (key: string) => Promise<void>;
   /** Network names by id, for the row's labels. */
   networkNames: Record<string, string>;
 };

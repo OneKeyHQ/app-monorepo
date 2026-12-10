@@ -248,6 +248,11 @@ export type IUseEarnWaysParams = {
   /** Re-verifies an external wallet's owner before a way opens */
   verifyCurrent?: () => Promise<boolean>;
   enabled?: boolean;
+  /**
+   * The form draws `secondary` beside its own button: Buy and Receive, when
+   * they are all there is, stand as its buttons instead of the row (12-10)
+   */
+  pairOutsideWays?: boolean;
 };
 
 /**
@@ -265,6 +270,7 @@ export function useEarnWays({
   isCurrent,
   verifyCurrent,
   enabled = true,
+  pairOutsideWays = false,
 }: IUseEarnWaysParams): IEarnWaysState {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -680,6 +686,18 @@ export function useEarnWays({
         );
     }
   };
+  // Nothing held covers the need: where the form draws two buttons, Buy and
+  // Receive are its buttons, Buy the main one, and the row shows neither; a
+  // lone one is the button alone (12-10)
+  const cardWay = shownWays.find((way) => way.kind === 'card');
+  const receiveWay = shownWays.find((way) => way.kind === 'receive');
+  const isOutsideOnly =
+    pairOutsideWays &&
+    shownWays.length > 0 &&
+    shownWays.every((way) => way.kind === 'card' || way.kind === 'receive');
+  const isOutsidePair =
+    isOutsideOnly && Boolean(cardWay) && Boolean(receiveWay);
+  const buttonWay = isOutsidePair ? cardWay : picked;
   let button: IEarnWaysButton | undefined;
   if (phase === 'added') {
     // Interim until earn_ways_token_added__msg ('{token} added') lands
@@ -697,13 +715,23 @@ export function useEarnWays({
       loading: true,
       disabled: true,
     };
-  } else if (picked && need && isShort) {
+  } else if (buttonWay && need && isShort) {
     button = {
-      label: getActionLabel(picked, need),
+      label: getActionLabel(buttonWay, need),
       loading: false,
       disabled: false,
     };
   }
+  // Kept while what Buy or Receive opened is watched: the row stays hidden
+  // then too, as its pick would not move the main button
+  const secondary =
+    isOutsidePair &&
+    receiveWay &&
+    need &&
+    isShort &&
+    (phase === 'idle' || phase === 'watching')
+      ? { key: receiveWay.key, label: getActionLabel(receiveWay, need) }
+      : undefined;
 
   const latest = useRef({ picked, ways, need, needKey, locked });
   latest.current = { picked, ways, need, needKey, locked };
@@ -767,112 +795,124 @@ export function useEarnWays({
     ],
   );
 
-  const runPicked = useCallback(async () => {
-    const {
-      picked: way,
-      ways: rowWays,
-      need: target,
-      needKey: wayNeedKey,
-      locked: isLocked,
-    } = latest.current;
-    if (!way || !target || !wayNeedKey || isLocked || runningRef.current)
-      return;
-    runningRef.current = true;
-    const isFormCurrent = () => isCurrentRef.current?.() !== false;
-    // Nothing opens over a screen the user moved to while a guard waited, or
-    // for a need the form left (one only gone for a moment still counts).
-    const canOpen = () => {
-      const currentNeedKey = latest.current.needKey;
-      return (
-        isFocusedRef.current &&
-        isFormCurrent() &&
-        (currentNeedKey === undefined || currentNeedKey === wayNeedKey)
-      );
-    };
-    const verifyStillCurrent = async () =>
-      verifyCurrentRef.current ? verifyCurrentRef.current() : true;
-    try {
-      if (!canOpen() || !(await verifyStillCurrent()) || !canOpen()) return;
-      if (isOwnWay(way.kind)) {
-        // Swap history is matched against the need on screen, so it has to
-        // be this one now.
-        if (latest.current.needKey !== wayNeedKey) return;
-        openOwnWay(way, target, wayNeedKey, rowWays);
+  const runWay = useCallback(
+    async (key?: string) => {
+      const {
+        picked: pickedWay,
+        ways: rowWays,
+        need: target,
+        needKey: wayNeedKey,
+        locked: isLocked,
+      } = latest.current;
+      const way = key ? rowWays.find((item) => item.key === key) : pickedWay;
+      if (!way || !target || !wayNeedKey || isLocked || runningRef.current)
         return;
-      }
-      if (
-        await blockIfWalletLocalSecretEnvelopeUnavailable({
-          walletId: target.walletId,
-          accountId: target.accountId,
-        })
-      )
-        return;
-      if (!canOpen()) return;
-      if (way.kind === 'card') {
-        // A widget that opened nothing (a wallet not backed up, the form
-        // gone meanwhile) leaves the row as it was
-        const opened = await openFiatCryptoWidget({
-          type: 'buy',
-          networkId: target.networkId,
-          tokenAddress: target.token.address,
-          tokenSymbol: target.token.symbol,
-          accountId: target.accountId,
-          walletId: target.walletId,
-          walletType: activeAccount.wallet?.type,
-          source: 'earn',
-          isSoftwareWalletOnlyUser,
-          actionGuard: {
-            isCurrent: canOpen,
-            verifyCurrent: verifyStillCurrent,
-          },
-        });
-        if (!opened || !isFormCurrent()) return;
-      } else {
-        navigation.pushModal(EModalRoutes.ReceiveModal, {
-          screen: EModalReceiveRoutes.ReceiveToken,
-          params: {
+      runningRef.current = true;
+      const isFormCurrent = () => isCurrentRef.current?.() !== false;
+      // Nothing opens over a screen the user moved to while a guard waited, or
+      // for a need the form left (one only gone for a moment still counts).
+      const canOpen = () => {
+        const currentNeedKey = latest.current.needKey;
+        return (
+          isFocusedRef.current &&
+          isFormCurrent() &&
+          (currentNeedKey === undefined || currentNeedKey === wayNeedKey)
+        );
+      };
+      const verifyStillCurrent = async () =>
+        verifyCurrentRef.current ? verifyCurrentRef.current() : true;
+      try {
+        if (!canOpen() || !(await verifyStillCurrent()) || !canOpen()) return;
+        if (isOwnWay(way.kind)) {
+          // Swap history is matched against the need on screen, so it has to
+          // be this one now.
+          if (latest.current.needKey !== wayNeedKey) return;
+          openOwnWay(way, target, wayNeedKey, rowWays);
+          return;
+        }
+        if (
+          await blockIfWalletLocalSecretEnvelopeUnavailable({
+            walletId: target.walletId,
+            accountId: target.accountId,
+          })
+        )
+          return;
+        if (!canOpen()) return;
+        if (way.kind === 'card') {
+          // A widget that opened nothing (a wallet not backed up, the form
+          // gone meanwhile) leaves the row as it was
+          const opened = await openFiatCryptoWidget({
+            type: 'buy',
             networkId: target.networkId,
+            tokenAddress: target.token.address,
+            tokenSymbol: target.token.symbol,
             accountId: target.accountId,
             walletId: target.walletId,
-            indexedAccountId: target.indexedAccountId,
-            token: target.token,
-            // The shortfall rides along; an open need names no amount (D122)
-            amount:
-              !target.open && isEarnWayNeedShort(target)
-                ? ceilEarnWayAmount(target.amount, target.token.decimals)
-                : undefined,
-            disableSelector: true,
+            walletType: activeAccount.wallet?.type,
             source: 'earn',
-          },
+            isSoftwareWalletOnlyUser,
+            actionGuard: {
+              isCurrent: canOpen,
+              verifyCurrent: verifyStillCurrent,
+            },
+          });
+          if (!opened || !isFormCurrent()) return;
+        } else {
+          navigation.pushModal(EModalRoutes.ReceiveModal, {
+            screen: EModalReceiveRoutes.ReceiveToken,
+            params: {
+              networkId: target.networkId,
+              accountId: target.accountId,
+              walletId: target.walletId,
+              indexedAccountId: target.indexedAccountId,
+              token: target.token,
+              // The shortfall rides along; an open need names no amount (D122)
+              amount:
+                !target.open && isEarnWayNeedShort(target)
+                  ? ceilEarnWayAmount(target.amount, target.token.decimals)
+                  : undefined,
+              disableSelector: true,
+              source: 'earn',
+            },
+          });
+        }
+        setPickState({ needKey: wayNeedKey, key: way.key });
+        setRun({
+          kind: way.kind,
+          way,
+          ways: rowWays,
+          needKey: wayNeedKey,
+          networkId: target.networkId,
+          accountId: target.accountId,
+          tokenAddress: getEarnWayTokenAddress(target.token),
+          startedAt: Date.now(),
+          startHeld: target.held,
         });
+      } catch (error) {
+        showEarnErrorToast(
+          error,
+          intl.formatMessage({ id: ETranslations.global_failed }),
+        );
+      } finally {
+        runningRef.current = false;
       }
-      setPickState({ needKey: wayNeedKey, key: way.key });
-      setRun({
-        kind: way.kind,
-        way,
-        ways: rowWays,
-        needKey: wayNeedKey,
-        networkId: target.networkId,
-        accountId: target.accountId,
-        tokenAddress: getEarnWayTokenAddress(target.token),
-        startedAt: Date.now(),
-        startHeld: target.held,
-      });
-    } catch (error) {
-      showEarnErrorToast(
-        error,
-        intl.formatMessage({ id: ETranslations.global_failed }),
-      );
-    } finally {
-      runningRef.current = false;
-    }
-  }, [
-    activeAccount.wallet?.type,
-    intl,
-    isSoftwareWalletOnlyUser,
-    navigation,
-    openOwnWay,
-  ]);
+    },
+    [
+      activeAccount.wallet?.type,
+      intl,
+      isSoftwareWalletOnlyUser,
+      navigation,
+      openOwnWay,
+    ],
+  );
+
+  // The main button runs Buy where Buy and Receive are both buttons
+  const buttonWayKey = isOutsidePair ? cardWay?.key : undefined;
+  const runPicked = useCallback(
+    () => runWay(buttonWayKey),
+    [buttonWayKey, runWay],
+  );
+  const runByKey = useCallback((key: string) => runWay(key), [runWay]);
 
   const pick = useCallback((key: string) => {
     const { locked: isLocked, needKey: currentNeedKey } = latest.current;
@@ -893,6 +933,9 @@ export function useEarnWays({
     active: phase === 'added' || phase === 'funding' || shownWays.length > 0,
     button,
     run: runPicked,
+    secondary,
+    buttonsOnly: isOutsideOnly,
+    runWay: runByKey,
     networkNames: currentAvailability?.networkNames ?? {},
   };
 }

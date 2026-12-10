@@ -89,6 +89,8 @@ const mockWaysState: {
   purpose: string;
   button?: { label: string; loading?: boolean; disabled?: boolean };
   run: jest.Mock;
+  secondary?: { key: string; label: string };
+  runWay?: (key: string) => Promise<void>;
 } = {
   visible: false,
   active: false,
@@ -111,6 +113,19 @@ jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
   useEarnFeeShortReason: () => 'fee-short-reason',
   useEarnFeeShortfall: () => mockFeeShortfall,
   useEarnWays: () => mockWaysState,
+  // As the row's own does: the second button runs its way by key
+  getEarnWaysSecondaryAction: (state?: typeof mockWaysState) => {
+    const secondary = state?.secondary;
+    const runWay = state?.runWay;
+    return secondary && runWay
+      ? {
+          label: secondary.label,
+          onPress: () => {
+            void runWay(secondary.key);
+          },
+        }
+      : undefined;
+  },
 }));
 
 const mockAmountInputChange: { current?: (value: string) => void } = {};
@@ -195,10 +210,13 @@ const mockGasAlert = jest.fn<
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }) =>
-      mockEmptyGlobalError.enabled && id === 'global.an_error_occurred'
-        ? ''
-        : id,
+    formatMessage: ({ id }: { id: string }, values?: { short?: string }) => {
+      if (mockEmptyGlobalError.enabled && id === 'global.an_error_occurred') {
+        return '';
+      }
+      // The shortfall line names how much is missing
+      return values?.short ? `${id} ${values.short}` : id;
+    },
   }),
 }));
 jest.mock('react-native-reanimated', () => ({
@@ -234,6 +252,7 @@ jest.mock('@onekeyhq/components', () => {
     FooterActions: ({
       onConfirmText,
       confirmButtonProps,
+      cancelButton,
     }: {
       onConfirmText: string;
       confirmButtonProps: {
@@ -241,15 +260,19 @@ jest.mock('@onekeyhq/components', () => {
         disabled?: boolean;
         loading?: boolean;
       };
+      cancelButton?: ReactNode;
     }) => (
-      <button
-        type="button"
-        onClick={confirmButtonProps.onPress}
-        disabled={confirmButtonProps.disabled || confirmButtonProps.loading}
-        data-loading={confirmButtonProps.loading ? 'true' : 'false'}
-      >
-        {onConfirmText}
-      </button>
+      <>
+        {cancelButton}
+        <button
+          type="button"
+          onClick={confirmButtonProps.onPress}
+          disabled={confirmButtonProps.disabled || confirmButtonProps.loading}
+          data-loading={confirmButtonProps.loading ? 'true' : 'false'}
+        >
+          {onConfirmText}
+        </button>
+      </>
     ),
   });
   const Accordion = Object.assign(Container, {
@@ -266,6 +289,17 @@ jest.mock('@onekeyhq/components', () => {
     Page,
     Accordion,
     Popover,
+    Button: ({
+      children,
+      onPress,
+    }: {
+      children?: ReactNode;
+      onPress?: () => void;
+    }) => (
+      <button type="button" onClick={onPress}>
+        {children}
+      </button>
+    ),
     NoticeGroup: Container,
     Notice: ({
       action,
@@ -1024,24 +1058,49 @@ describe('EtherFi USDT approval reset', () => {
         />,
       );
       await waitFor(() => expect(mockCheck).toHaveBeenCalled());
-      expect(Boolean(screen.queryByText('earn.insufficient_balance'))).toBe(
-        expected,
-      );
+      // How much is missing (12-10): 6 typed over 5 held
+      expect(
+        Boolean(screen.queryByText('defi_emode_amount_short__desc 1 USDT')),
+      ).toBe(expected);
     },
   );
 
-  it('keeps a server error visible alongside a verified balance error', async () => {
+  it("holds the server's word on an amount over the balance until it fits (12-10)", async () => {
     mockCheck.mockResolvedValue({
       code: 1,
       message: 'server validation failed',
       data: {},
     });
+    mockAllowanceState.value = '10';
+    mockAllowance.mockResolvedValue({ allowanceParsed: '10' });
     const screen = render(
-      <UniversalStake {...props} initialAmount="6" isBalanceVerified />,
+      <UniversalStake
+        {...props}
+        initialAmount="6"
+        currentAllowance="10"
+        isBalanceVerified
+      />,
     );
-    const serverError = await screen.findByText('server validation failed');
-    expect(serverError.closest('[data-testid="alert-critical"]')).toBeTruthy();
-    expect(screen.getByText('earn.insufficient_balance')).toBeTruthy();
+    await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+    await act(async () => Promise.resolve());
+    // The line under the box says the balance is short; the server's word
+    // on the same amount would say it twice
+    expect(
+      screen.getByText('defi_emode_amount_short__desc 1 USDT'),
+    ).toBeTruthy();
+    expect(screen.queryByText('server validation failed')).toBeNull();
+    expect(screen.queryByTestId('alert-critical')).toBeNull();
+    const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+    expect(deposit.hasAttribute('disabled')).toBe(true);
+    // Within the balance, the server's word stands and still blocks
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '4' },
+    });
+    await screen.findByText('server validation failed');
+    expect(
+      screen.queryByText('defi_emode_amount_short__desc 1 USDT'),
+    ).toBeNull();
+    expect(deposit.hasAttribute('disabled')).toBe(true);
   });
 
   it('does not duplicate a matching server balance error', async () => {
@@ -1055,7 +1114,10 @@ describe('EtherFi USDT approval reset', () => {
     );
     await waitFor(() => expect(mockCheck).toHaveBeenCalled());
     await act(async () => Promise.resolve());
-    expect(screen.getAllByText('earn.insufficient_balance')).toHaveLength(1);
+    expect(
+      screen.getAllByText('defi_emode_amount_short__desc 1 USDT'),
+    ).toHaveLength(1);
+    expect(screen.queryByText('earn.insufficient_balance')).toBeNull();
     expect(screen.queryByTestId('alert-critical')).toBeNull();
   });
 
@@ -1072,9 +1134,20 @@ describe('EtherFi USDT approval reset', () => {
           isBalanceVerified
         />,
       );
-      await screen.findByText('global.an_error_occurred');
-      expect(screen.getByText('earn.insufficient_balance')).toBeTruthy();
+      await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+      await act(async () => Promise.resolve());
+      // Over the balance, the shortfall line speaks for the amount
+      expect(
+        screen.getByText('defi_emode_amount_short__desc 0.5 USDT'),
+      ).toBeTruthy();
+      expect(screen.queryByText('global.an_error_occurred')).toBeNull();
       const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(deposit.hasAttribute('disabled')).toBe(true);
+      // Within it, the failed check still blocks and says so
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '0.4' },
+      });
+      await screen.findByText('global.an_error_occurred');
       expect(deposit.hasAttribute('disabled')).toBe(true);
     },
   );
@@ -7555,6 +7628,45 @@ describe('EtherFi USDT approval reset', () => {
         visible: false,
         active: false,
         button: undefined,
+      });
+    }
+  });
+
+  it("gives Receive the window's second button beside Buy (12-10)", () => {
+    const runWay = jest.fn(async (_key: string) => undefined);
+    mockWaysState.run.mockClear();
+    Object.assign(mockWaysState, {
+      visible: true,
+      active: true,
+      purpose: 'balance',
+      button: { label: 'Buy USDT' },
+      secondary: { key: 'receive', label: 'Receive USDT' },
+      runWay,
+    });
+    try {
+      const screen = render(
+        <UniversalStake {...props} currentAllowance="10" isInModalContext />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Receive USDT' }));
+      expect(runWay).toHaveBeenCalledWith('receive');
+      expect(mockWaysState.run).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Buy USDT' }));
+      expect(mockWaysState.run).toHaveBeenCalledTimes(1);
+      // No second way: one button
+      mockWaysState.secondary = undefined;
+      screen.rerender(
+        <UniversalStake {...props} currentAllowance="10" isInModalContext />,
+      );
+      expect(screen.queryByRole('button', { name: 'Receive USDT' })).toBeNull();
+    } finally {
+      mockWaysState.run.mockClear();
+      Object.assign(mockWaysState, {
+        visible: false,
+        active: false,
+        purpose: 'fee',
+        button: undefined,
+        secondary: undefined,
+        runWay: undefined,
       });
     }
   });

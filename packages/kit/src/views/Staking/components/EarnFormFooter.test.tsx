@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 
 import { EarnGuideFooterSlotContext } from '../../Earn/components/phoneGuide/earnGuideFooterSlot';
 import { EarnPhoneContentWidthContext } from '../../Earn/pages/EarnRouter/phone/earnSheetPageContext';
@@ -23,15 +23,62 @@ jest.mock('@onekeyhq/components', () => {
     children?: ReactNode;
     maxWidth?: number;
   }) => <div data-max-width={maxWidth}>{children}</div>;
+  type IMockButtonProps = {
+    flex?: number;
+    w?: string;
+    size?: string;
+    minHeight?: number;
+  };
   const Page = Object.assign(Box, {
     Footer: ({ children }: { children?: ReactNode }) => (
       <div data-testid="page-footer">{children}</div>
     ),
-    FooterActions: ({ onConfirmText }: { onConfirmText?: string }) => (
-      <button type="button">{onConfirmText}</button>
+    FooterActions: ({
+      onConfirmText,
+      cancelButton,
+      confirmButtonProps,
+    }: {
+      onConfirmText?: string;
+      cancelButton?: ReactNode;
+      confirmButtonProps?: IMockButtonProps;
+    }) => (
+      <>
+        {cancelButton}
+        <button
+          type="button"
+          data-flex={confirmButtonProps?.flex}
+          data-width={confirmButtonProps?.w}
+          data-min-height={confirmButtonProps?.minHeight}
+        >
+          {onConfirmText}
+        </button>
+      </>
     ),
   });
   return {
+    Button: ({
+      children,
+      testID,
+      onPress,
+      flex,
+      size,
+      minHeight,
+    }: IMockButtonProps & {
+      children?: ReactNode;
+      testID?: string;
+      onPress?: () => void;
+    }) => (
+      <button
+        type="button"
+        data-testid={testID}
+        data-flex={flex}
+        data-size={size}
+        data-min-height={minHeight}
+        onClick={onPress}
+      >
+        {children}
+      </button>
+    ),
     HeightTransition: Box,
     Page,
     Stack: Box,
@@ -186,5 +233,70 @@ describe("the guide's step at the button", () => {
     const plain = render(footer);
     expect(plain.queryByTestId('guide-card')).toBeNull();
     expect(plain.queryByTestId('guide-ways')).toBeNull();
+  });
+});
+
+// Buy and Receive both stand as buttons where nothing held covers the need
+describe('a second button beside it (12-10)', () => {
+  const withSecond = (isInModalContext: boolean, onPress = jest.fn()) => (
+    <EarnFormFooter
+      isInModalContext={isInModalContext}
+      confirmText="Buy USDC"
+      confirmButtonProps={{}}
+      secondaryAction={{ label: 'Receive USDC', onPress }}
+    />
+  );
+
+  it('stands before the button, the two sharing the row', () => {
+    const onPress = jest.fn();
+    const view = render(withSecond(true, onPress));
+    const second = view.getByTestId('earn-form-secondary-action');
+    const main = view.getByRole('button', { name: 'Buy USDC' });
+    expect(second.textContent).toBe('Receive USDC');
+    expect(
+      second.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(second.getAttribute('data-flex')).toBe('1');
+    expect(second.getAttribute('data-size')).toBe('large');
+    expect(main.getAttribute('data-flex')).toBe('1');
+    expect(main.getAttribute('data-width')).toBeNull();
+    fireEvent.click(second);
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("is as tall as the wide window's button", () => {
+    const view = render(
+      <EarnFormActionPlacementContext.Provider value={320}>
+        {withSecond(true)}
+      </EarnFormActionPlacementContext.Provider>,
+    );
+    expect(
+      view
+        .getByTestId('earn-form-secondary-action')
+        .getAttribute('data-min-height'),
+    ).toBe('50');
+    expect(
+      view
+        .getByRole('button', { name: 'Buy USDC' })
+        .getAttribute('data-min-height'),
+    ).toBe('50');
+  });
+
+  it('stands beside the button where the form ends the page as well', () => {
+    const view = render(withSecond(false));
+    expect(view.getByTestId('earn-form-secondary-action').textContent).toBe(
+      'Receive USDC',
+    );
+    expect(
+      view.getByRole('button', { name: 'Buy USDC' }).getAttribute('data-flex'),
+    ).toBe('1');
+  });
+
+  it('leaves the one button the full width without it', () => {
+    const view = render(footer);
+    expect(view.queryByTestId('earn-form-secondary-action')).toBeNull();
+    const main = view.getByRole('button', { name: 'Deposit' });
+    expect(main.getAttribute('data-width')).toBe('100%');
+    expect(main.getAttribute('data-flex')).toBeNull();
   });
 });

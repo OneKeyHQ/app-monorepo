@@ -75,6 +75,8 @@ import {
   EarnWaysFundingValue,
   EarnWaysRow,
   buildEarnBalanceNeed,
+  ceilEarnWayAmount,
+  getEarnWaysSecondaryAction,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
   useEarnFeeShortReason,
@@ -5338,6 +5340,8 @@ export function UniversalStake({
   const ways = useEarnWays({
     need: canUseWays && !vaultRefusesAmount ? wayPick.need : undefined,
     purpose: wayPick.purpose,
+    // The modal's footer draws Receive beside Buy; the page's has one button
+    pairOutsideWays: Boolean(isInModalContext),
     refresh:
       wayPick.purpose === 'balance' ? onRefreshBalance : feeShortfall.refresh,
     isCurrent: () =>
@@ -5464,7 +5468,9 @@ export function UniversalStake({
 
   const footerContent = (
     <YStack bg="$bgApp" gap="$5">
-      {isShowStakeProgress ? <Stack>{stakeProgress}</Stack> : null}
+      {isShowStakeProgress && !waysButton ? (
+        <Stack>{stakeProgress}</Stack>
+      ) : null}
       {showsWaysRow ? <EarnWaysRow ways={ways} /> : null}
       <Page.FooterActions
         p={0}
@@ -5975,9 +5981,20 @@ export function UniversalStake({
     if (isAmountPrecisionInvalid) {
       amountErrorText = precisionErrorText;
     } else if (isInsufficientBalance) {
-      amountErrorText = intl.formatMessage({
-        id: ETranslations.earn_insufficient_balance,
-      });
+      // How much is missing, which says the balance is short too, rounded
+      // up as the ways' button says it
+      amountErrorText = intl.formatMessage(
+        { id: ETranslations.defi_emode_amount_short__desc },
+        {
+          short: `${numberFormat(
+            ceilEarnWayAmount(
+              new BigNumber(amountValue).minus(balance),
+              decimals,
+            ),
+            { formatter: 'balance' },
+          )} ${tokenSymbol ?? ''}`.trim(),
+        },
+      );
     } else if (isCheckAmountMessageError) {
       amountErrorText = checkAmountMessage;
     }
@@ -6212,6 +6229,10 @@ export function UniversalStake({
         !showInlinePrecisionError &&
         !showInlineCheckAmountError &&
         !isDuplicateBalanceCheckError &&
+        // The line under the box says the balance is short; the server's
+        // word on the same amount ("Deposit balance insufficient") would
+        // say it twice
+        !(showInlineBalanceError && !isAmountPrecisionInvalid) &&
         !(isPendleLikeLayout && showReceiveInput) ? (
           <Notice
             type="critical"
@@ -6481,6 +6502,9 @@ export function UniversalStake({
       {isInModalContext ? (
         <EarnFormFooter
           isInModalContext
+          secondaryAction={
+            waysButton ? getEarnWaysSecondaryAction(ways) : undefined
+          }
           extraContent={
             footFeeRow || showsWaysRow ? (
               <YStack>
@@ -6500,7 +6524,8 @@ export function UniversalStake({
               </YStack>
             ) : undefined
           }
-          progress={isShowStakeProgress ? stakeProgress : null}
+          // While the ways have the button it runs a way, not these steps
+          progress={isShowStakeProgress && !waysButton ? stakeProgress : null}
           confirmText={confirmText}
           confirmButtonProps={confirmButtonProps}
           keypadZone={keypadZone}

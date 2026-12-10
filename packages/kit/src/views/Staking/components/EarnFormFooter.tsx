@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { createContext, useContext, useRef, useState } from 'react';
 
 import {
+  Button,
   HeightTransition,
   Page,
   Stack,
@@ -96,6 +97,7 @@ export function EarnFormFooter({
   animateProgress = true,
   confirmText,
   confirmButtonProps,
+  secondaryAction,
   keyboardStage,
   extraContent,
   keypadZone,
@@ -105,6 +107,8 @@ export function EarnFormFooter({
   animateProgress?: boolean;
   confirmText?: string;
   confirmButtonProps: IButtonProps;
+  // A second way beside the button, as wide as it (Receive beside Buy)
+  secondaryAction?: { label: string; onPress: () => void; disabled?: boolean };
   keyboardStage?: ReactNode;
   extraContent?: ReactNode;
   // The in-app keypad's zone (Send's), given the button: in the modal's
@@ -124,8 +128,21 @@ export function EarnFormFooter({
   const buttonProps: IButtonProps = {
     ...EARN_BUTTON_LOOK_TRANSITION,
     ...confirmButtonProps,
-    w: '100%',
+    ...(secondaryAction ? { flex: 1 } : { w: '100%' }),
   };
+  const renderSecondary = (extra?: IButtonProps) =>
+    secondaryAction ? (
+      <Button
+        testID="earn-form-secondary-action"
+        flex={1}
+        size="large"
+        {...extra}
+        disabled={secondaryAction.disabled}
+        onPress={secondaryAction.onPress}
+      >
+        {secondaryAction.label}
+      </Button>
+    ) : undefined;
   if (isInline) {
     return (
       <YStack bg="$bgApp">
@@ -146,6 +163,7 @@ export function EarnFormFooter({
         <Page.FooterActions
           p={0}
           onConfirmText={confirmText}
+          cancelButton={renderSecondary()}
           buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
           confirmButtonProps={{
             ...buttonProps,
@@ -182,6 +200,7 @@ export function EarnFormFooter({
           keypadZone(
             <Page.FooterActions
               onConfirmText={confirmText}
+              cancelButton={renderSecondary()}
               buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
               confirmButtonProps={{ ...buttonProps, size: 'large' }}
             />,
@@ -190,6 +209,9 @@ export function EarnFormFooter({
           <Page.FooterActions
             pb={footerPaddingBottom}
             onConfirmText={confirmText}
+            cancelButton={renderSecondary(
+              isWide ? { minHeight: 50 } : undefined,
+            )}
             buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
             confirmButtonProps={{
               ...buttonProps,

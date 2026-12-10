@@ -2,9 +2,13 @@ export {
   EarnFeeShortReason,
   EarnWaysFundingValue,
   EarnWaysRow,
+  getEarnWaysSecondaryAction,
   useEarnFeeShortReason,
 } from './EarnWaysRow';
-export type { IEarnWaysRowProps } from './EarnWaysRow';
+export type {
+  IEarnFormSecondaryAction,
+  IEarnWaysRowProps,
+} from './EarnWaysRow';
 export { showEarnErrorToast } from './earnErrorToast';
 export {
   EARN_WAYS_MARGIN,

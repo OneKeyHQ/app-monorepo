@@ -103,6 +103,8 @@ import {
   EarnWaysFundingValue,
   EarnWaysRow,
   buildEarnBalanceNeed,
+  formatEarnWayAmount,
+  getEarnWaysSecondaryAction,
   isEarnWayShort,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
@@ -2013,6 +2015,7 @@ export function EarnRouterSwapDepositForm({
     need: canUseWays ? wayPick.need : undefined,
     purpose: wayPick.purpose,
     sources: waySources,
+    pairOutsideWays: true,
     refresh:
       wayPick.purpose === 'balance' ? onRefreshBalance : feeShortfall.refresh,
     isCurrent: () =>
@@ -2704,9 +2707,17 @@ export function EarnRouterSwapDepositForm({
             size="$bodyMd"
             color="$textCritical"
           >
-            {intl.formatMessage({
-              id: ETranslations.earn_insufficient_balance,
-            })}
+            {/* How much is missing, which says the balance is short too,
+                rounded up as the ways' button says it */}
+            {intl.formatMessage(
+              { id: ETranslations.defi_emode_amount_short__desc },
+              {
+                short: formatEarnWayAmount(
+                  amountValue.minus(payToken.amount),
+                  payToken.token,
+                ),
+              },
+            )}
           </SizableText>
         ) : (
           <StakingAmountResultLine
@@ -2762,7 +2773,11 @@ export function EarnRouterSwapDepositForm({
       feeValue = <EarnWaysFundingValue ways={ways} />;
     }
     feeRow = (
-      <Stack pl={36} pr="$8" testID="earn-swap-network-fee">
+      // In line with the amount box, as the deposit form's fee row
+      <Stack
+        px={isActionInline ? undefined : '$5'}
+        testID="earn-swap-network-fee"
+      >
         <EarnFormRow
           label={intl.formatMessage({
             id: ETranslations.global_est_network_fee,
@@ -2871,6 +2886,13 @@ export function EarnRouterSwapDepositForm({
       )}
       <EarnFormFooter
         isInModalContext={Boolean(isInModalContext)}
+        secondaryAction={
+          waysButton
+            ? getEarnWaysSecondaryAction(ways, {
+                disabled: Boolean(isPaymentSelectionBlocked),
+              })
+            : undefined
+        }
         extraContent={
           feeRow || showsWaysRow ? (
             <YStack>
@@ -2889,7 +2911,9 @@ export function EarnRouterSwapDepositForm({
         animateProgress={!(isWide && isCompact)}
         // Compact, the button names the steps; the tracker comes with the
         // press, and stays where a step after the first is still to run
+        // While the ways have the button it runs a way, not these steps
         progress={
+          !waysButton &&
           (isFundingRouteAvailable || isBusy) &&
           (!isCompact || isBusy || getProgressStep(flow) > 1)
             ? progress
