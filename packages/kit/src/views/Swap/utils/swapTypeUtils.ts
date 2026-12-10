@@ -1,4 +1,5 @@
 import {
+  canNetworkEnterSwap,
   getSwapSupportCheckType,
   getVisibleSwapTabSwitchType,
 } from '@onekeyhq/shared/src/utils/swapTypeUtils';
@@ -48,7 +49,7 @@ export function getSwapNetworkSupportTabSwitchTypes({
   supportStock?: boolean;
 }) {
   const supportTypes: ESwapTabSwitchType[] = [];
-  if (supportSingleSwap || supportCrossChainSwap) {
+  if (canNetworkEnterSwap({ supportSingleSwap, supportCrossChainSwap })) {
     supportTypes.push(ESwapTabSwitchType.SWAP);
   }
   if (supportCrossChainSwap) {

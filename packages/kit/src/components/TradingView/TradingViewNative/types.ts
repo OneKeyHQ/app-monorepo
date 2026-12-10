@@ -29,9 +29,9 @@ type IChartButtonAppearance = Pick<
 >;
 
 export interface ITradingViewMobileControlsAppearance {
-  renderIntervals: (props: ITradingViewIntervalSegmentsProps) => ReactElement;
-  settingsButton: IChartButtonAppearance;
-  fullscreenButton: IChartButtonAppearance;
+  renderIntervals?: (props: ITradingViewIntervalSegmentsProps) => ReactElement;
+  settingsButton?: IChartButtonAppearance;
+  fullscreenButton?: IChartButtonAppearance;
   denseIndicators: boolean;
 }
 
@@ -222,6 +222,7 @@ export interface ITradingViewNativeProps {
   drawingToolsCollapse?: ITradingViewNativeDrawingToolsCollapse;
   /** Let the enclosing page claim vertical drags on an embedded native chart. */
   prioritizePageScroll?: boolean;
+  holdToInspect?: boolean;
   forcedChartType?: ITradingViewNativeChartType;
   chartComponents?: readonly ITradingViewNativeChartComponentNode[];
   onReferenceLineAction?: (
@@ -251,6 +252,9 @@ export interface ITradingViewNativeProps {
   initialRightOffset?: ITradingViewNativeInitialRightOffset;
   initialZoomScale?: number;
   defaultPriceRangeScale?: number;
+  compactPriceLabels?: boolean;
+  extendTimeAxisBorderToCanvasEdge?: boolean;
+  timeAxisBorderWidth?: number;
   nativeChartDisplayMode?: ITradingViewNativeChartDisplayMode;
   /**
    * Draws the namespace's saved main-chart overlays (MA, EMA, BOLL, ...) on a

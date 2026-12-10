@@ -51,6 +51,7 @@ export interface ITradingViewNativeChartProps {
   drawingToolsCollapse?: ITradingViewNativeDrawingToolsCollapse;
   enableNavigationControls?: boolean;
   prioritizePageScroll?: boolean;
+  holdToInspect?: boolean;
   /** Owned by the data controller so native presentation changes retain the viewport. */
   runtimeRef?: RefObject<{
     runtime: SharedValue<ITradingViewNativeChartRuntime>;
@@ -99,6 +100,7 @@ export interface ITradingViewNativeChartProps {
   locale: string;
   priceAxisFontSize?: number;
   priceAxisTickCount?: number;
+  compactPriceLabels?: boolean;
   marketDetailLayout?: boolean;
   showLegend?: boolean;
   /**

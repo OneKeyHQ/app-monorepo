@@ -9,10 +9,7 @@ import {
   useSwapTradingViewIndicatorSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 
-import {
-  getTradingViewNativeSubIndicatorInstances,
-  normalizeTradingViewNativeIndicatorSettings,
-} from './indicatorSettingsAdapter';
+import { getTradingViewNativeVisibleSubIndicatorCount } from './indicatorSettingsAdapter';
 
 import type { ITradingViewNativeStorageNamespace } from './types';
 
@@ -44,10 +41,7 @@ export function useTradingViewNativeSubIndicatorCount(
 ) {
   const [indicatorSettings] = useTradingViewNativeIndicatorSettings(namespace);
   return useMemo(
-    () =>
-      getTradingViewNativeSubIndicatorInstances(
-        normalizeTradingViewNativeIndicatorSettings(indicatorSettings),
-      ).length,
+    () => getTradingViewNativeVisibleSubIndicatorCount(indicatorSettings),
     [indicatorSettings],
   );
 }
