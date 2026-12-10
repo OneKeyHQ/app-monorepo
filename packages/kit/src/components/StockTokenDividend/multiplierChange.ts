@@ -134,3 +134,28 @@ export function getVerifiedStockDividend(
   const verified = getVerifiedStockMultiplierChange(change, now);
   return verified?.type === 'dividend' ? verified : undefined;
 }
+
+// /tokens returns only the single most recent multiplier change, so a newer
+// split or reverse split cannot tell whether an earlier dividend existed.
+export function isNonDividendMultiplierChange(
+  change?: IMarketStockLatestMultiplierChange,
+  now = Date.now(),
+) {
+  const verified = getVerifiedStockMultiplierChange(change, now);
+  if (verified) {
+    return verified.type !== 'dividend';
+  }
+  if (change?.kind !== 'change') {
+    return false;
+  }
+  if (change.display && change.display.type !== 'dividend') {
+    return true;
+  }
+  const reason = change.reason?.trim().toLowerCase();
+  return (
+    reason === 'split' ||
+    reason === 'reversesplit' ||
+    reason === 'stock_split' ||
+    reason === 'reverse_split'
+  );
+}

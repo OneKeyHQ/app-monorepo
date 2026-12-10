@@ -3,6 +3,7 @@ import type { IMarketStockLatestMultiplierChange } from '@onekeyhq/shared/types/
 import {
   getVerifiedStockDividend,
   getVerifiedStockMultiplierChange,
+  isNonDividendMultiplierChange,
 } from './multiplierChange';
 
 const now = Date.parse('2026-12-10T00:00:00Z');
@@ -156,5 +157,25 @@ describe('getVerifiedStockDividend', () => {
     );
     expect(getVerifiedStockDividend(splitChange, now)).toBeUndefined();
     expect(getVerifiedStockDividend(reverseSplitChange, now)).toBeUndefined();
+  });
+});
+
+describe('isNonDividendMultiplierChange', () => {
+  it('flags split and reverse split records while keeping missing and dividend records false', () => {
+    expect(isNonDividendMultiplierChange(undefined, now)).toBe(false);
+    expect(isNonDividendMultiplierChange(dividendChange, now)).toBe(false);
+    expect(isNonDividendMultiplierChange(splitChange, now)).toBe(true);
+    expect(isNonDividendMultiplierChange(reverseSplitChange, now)).toBe(true);
+    expect(
+      isNonDividendMultiplierChange(
+        {
+          id: 'unverified-split',
+          kind: 'change',
+          timePrecision: 'observed',
+          reason: 'ReverseSplit',
+        },
+        now,
+      ),
+    ).toBe(true);
   });
 });

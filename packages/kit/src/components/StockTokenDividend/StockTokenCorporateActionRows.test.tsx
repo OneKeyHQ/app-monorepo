@@ -288,4 +288,17 @@ it('shows verified dividend summary and empty state in Wallet popover', () => {
   expect(
     screen.getByTestId('wallet-stock-dividend-empty').textContent,
   ).toContain('No verified info yet');
+
+  rerender(
+    <WalletStockDividendPopover
+      token={{
+        stockId: 'NFLX',
+        symbol: 'NFLXx',
+        issuer: 'xstock',
+        latestMultiplierChange: forwardSplit,
+      }}
+    />,
+  );
+  expect(screen.queryByTestId('wallet-stock-dividend-summary')).toBeNull();
+  expect(screen.queryByTestId('wallet-stock-dividend-empty')).toBeNull();
 });

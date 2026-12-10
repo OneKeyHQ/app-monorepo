@@ -24,6 +24,7 @@ import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import {
   getVerifiedStockDividend,
   getVerifiedStockMultiplierChange,
+  isNonDividendMultiplierChange,
 } from './multiplierChange';
 
 import type {
@@ -422,6 +423,9 @@ export function WalletStockDividendPopover({
 }: {
   token: IStockCorporateActionToken;
 }) {
+  if (isNonDividendMultiplierChange(token.latestMultiplierChange)) {
+    return null;
+  }
   return (
     <Popover
       title="Latest dividend"
