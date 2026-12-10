@@ -14,12 +14,17 @@ let mockRouteParams:
   | undefined;
 let mockWide = false;
 let mockDesktopDesign = false;
+let mockPortfolioPhaseOn = false;
 
 jest.mock('@onekeyhq/components', () => ({
   useMedia: () => ({ gtMd: mockWide }),
 }));
 jest.mock('../../hooks/useEarnLayout', () => ({
   useIsEarnDesktopDesign: () => mockDesktopDesign,
+}));
+jest.mock('../../earnPhoneRollout', () => ({
+  useEarnPhonePhase: (phase: string) =>
+    phase === 'portfolio' && mockPortfolioPhaseOn,
 }));
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({
@@ -65,6 +70,7 @@ jest.mock('./mobile/MyPortfolioPage', () => ({
 beforeEach(() => {
   mockWide = false;
   mockDesktopDesign = false;
+  mockPortfolioPhaseOn = false;
   mockRouteParams = undefined;
 });
 
@@ -90,11 +96,14 @@ it('lays My portfolio out wide at desktop width', () => {
   expect(screen.getByText('wide')).toBeTruthy();
 });
 
-it('keeps the narrow My portfolio for a native app in a wide window', () => {
-  // An iOS app on a Mac: gtMd, but native, so not the desktop design
+it('preserves wide table layout on wide native (iPad) while the portfolio phase is off, and uses narrow layout when enabled', () => {
   mockWide = true;
   mockDesktopDesign = false;
-  render(<EarnPositions />);
+  const view = render(<EarnPositions />);
+  expect(screen.getByText('wide')).toBeTruthy();
+
+  mockPortfolioPhaseOn = true;
+  view.rerender(<EarnPositions />);
   expect(screen.getByText('narrow')).toBeTruthy();
 });
 

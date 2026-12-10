@@ -3,8 +3,9 @@ import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
 
-import { Divider, YStack } from '@onekeyhq/components';
+import { Divider, YStack, useMedia } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
+import { useEarnPhonePhase } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
 import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
   PageFrame,
@@ -98,8 +99,11 @@ const DetailsPartComponent = ({
   initialTab,
   onTabChange,
 }: IDetailsPartProps) => {
-  // The phone design on native at any width (P290-P296)
-  const isWide = useIsEarnDesktopDesign();
+  // The phone design on native at any width once its phase ships (P290-P296)
+  const { gtMd } = useMedia();
+  const isSheetsPhaseOn = useEarnPhonePhase('sheets');
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isWide = isSheetsPhaseOn ? isEarnDesktopDesign : gtMd;
   const currencyInfo = useCurrency();
   const formattedOraclePrice = formatOraclePrice({
     oraclePrice: details?.oraclePrice,

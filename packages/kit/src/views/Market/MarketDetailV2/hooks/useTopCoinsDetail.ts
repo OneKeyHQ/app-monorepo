@@ -3,7 +3,10 @@ import { useMemo } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { EarnNavigation } from '@onekeyhq/kit/src/views/Earn/earnUtils';
+import {
+  EarnNavigation,
+  canOpenEarnOffersPanel,
+} from '@onekeyhq/kit/src/views/Earn/earnUtils';
 import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import type {
   IRecommendAsset,
@@ -44,12 +47,25 @@ export function findTopCoinsEarnAsset({
 export async function openTopCoinsEarn({
   navigation,
   earnAsset,
+  useOffersPanel,
 }: {
   navigation: IAppNavigation;
   earnAsset: IRecommendAsset;
+  useOffersPanel?: boolean;
 }) {
   const earnProtocol = earnAsset.protocols[0];
   if (!earnProtocol) {
+    return;
+  }
+  const offersPanelEnabled = useOffersPanel ?? canOpenEarnOffersPanel();
+  if (!offersPanelEnabled) {
+    await EarnNavigation.pushToEarnProtocolDetails(navigation, {
+      networkId: earnProtocol.networkId,
+      symbol: earnAsset.symbol,
+      provider: earnProtocol.provider,
+      vault: earnProtocol.vault,
+      logoURI: earnAsset.logoURI,
+    });
     return;
   }
   const { networkId } = earnProtocol;
@@ -76,6 +92,7 @@ export async function openTopCoinsEarn({
     logoURI: earnAsset.logoURI,
     protocolList,
     allNetworks: protocolList.length > 1,
+    useOffersPanel: true,
   });
 }
 

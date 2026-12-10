@@ -36,7 +36,10 @@ import {
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
+import { useIsEarnPhoneSheet } from '../../Earn/earnPhoneRollout';
 import { EarnNavigation } from '../../Earn/earnUtils';
+import { useIsEarnDesktopDesign } from '../../Earn/hooks/useEarnLayout';
+import { shouldHandEarnWindowsToExpandTab } from '../../Earn/openExtensionEarnHomeInExpandTab';
 import { tryOpenHeadlessBuy } from '../../FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { getLegacyMarketPrimaryNetwork } from '../utils/legacyMarketNetwork';
 
@@ -268,6 +271,13 @@ export const useMarketTradeActions = (
     ],
   );
 
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isEarnPhoneSheet = useIsEarnPhoneSheet();
+  const useOffersPanel =
+    isEarnDesktopDesign ||
+    isEarnPhoneSheet ||
+    shouldHandEarnWindowsToExpandTab();
+
   const handleStaking = useCallback(async () => {
     const networkAccount = await createAccountIfNotExists();
     if (!networkAccount) {
@@ -293,8 +303,16 @@ export const useMarketTradeActions = (
       logoURI: image,
       protocolList,
       allNetworks: protocolList.length > 1,
+      useOffersPanel,
     });
-  }, [createAccountIfNotExists, image, navigation, networkId, symbol]);
+  }, [
+    createAccountIfNotExists,
+    image,
+    navigation,
+    networkId,
+    symbol,
+    useOffersPanel,
+  ]);
   const canStaking = useMemo(() => isSupportStaking(symbol), [symbol]);
 
   return useMemo(

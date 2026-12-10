@@ -126,6 +126,7 @@ import {
 } from '../../hooks/useEarnLayout';
 import { useEarnServerOrderRefresh } from '../../hooks/useEarnServerOrderRefresh';
 import { useStakingPendingTxs } from '../../hooks/useStakingPendingTxs';
+import { shouldHandEarnWindowsToExpandTab } from '../../openExtensionEarnHomeInExpandTab';
 import { getEarnProtocol } from '../../protocols';
 import { isEarnDepositOffer } from '../../utils/availableAssetsUtils';
 import {
@@ -2016,7 +2017,10 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
   // vault's own form stays only for a vault the offers do not list
   // (withdraw-only, no rate) or have not been read for
   const handleOpenDeposit = useCallback(() => {
-    if (isEarnPhoneSheet && panelOfferKey) {
+    if (
+      (isEarnPhoneSheet || shouldHandEarnWindowsToExpandTab()) &&
+      panelOfferKey
+    ) {
       EarnNavigation.pushToEarnOffersDeposit(appNavigation, {
         symbol,
         networkId,

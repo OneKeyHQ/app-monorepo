@@ -556,6 +556,14 @@ function withoutPhoneSheets() {
   };
 }
 
+// The phone design's Earn panel, as dev settings turn it on for QA
+function withPhoneEarnSheet() {
+  mockDevSettings = {
+    enabled: true,
+    settings: { earnPhonePhases: { earnSheet: true } },
+  };
+}
+
 // The phone design's withdraw sheet, as dev settings turn it on for QA
 function withPhoneSheets() {
   mockDevSettings = {
@@ -1093,6 +1101,7 @@ describe('phone Deposit', () => {
 
   it('opens the Earn panel on the vault, keyed as the offers key it, and reads the page again after a deposit', () => {
     onPhone();
+    withPhoneEarnSheet();
     render(<EarnProtocolDetails route={route} />);
     pressDeposit();
     expect(mockPushModal).not.toHaveBeenCalled();
@@ -1116,6 +1125,7 @@ describe('phone Deposit', () => {
 
   it('opens the panel from the narrow web page too', () => {
     mockIsEarnDesktopDesign = false;
+    withPhoneEarnSheet();
     render(<EarnProtocolDetails route={route} />);
     pressDeposit();
     expect(mockPushOffers).toHaveBeenCalledWith(
@@ -1153,10 +1163,6 @@ describe('phone Deposit', () => {
 
   it('keeps the vault form while the Earn panel phase is off', () => {
     onPhone();
-    mockDevSettings = {
-      enabled: true,
-      settings: { earnPhonePhases: { earnSheet: false } },
-    };
     render(<EarnProtocolDetails route={route} />);
     pressDeposit();
     expectVaultForm();
@@ -1182,6 +1188,7 @@ describe('phone Deposit', () => {
   // The link's utm goes with the panel's forms
   it("opens the Earn panel with a campaign link's utm", () => {
     onPhone();
+    withPhoneEarnSheet();
     render(<EarnProtocolDetails route={shareRoute} />);
     pressDeposit();
     expect(mockPushModal).not.toHaveBeenCalled();
@@ -1249,6 +1256,7 @@ describe("inside the Earn panel's sheet", () => {
 
     it("pushes the withdraw form with the stakes on the panel's stack on native (P252)", () => {
       onPhone();
+      withPhoneSheets();
       renderInSheet(everstakeRoute);
       act(() => {
         phoneFooter(mockSheetFrame?.footer).cancelButtonProps?.onPress?.();
@@ -1262,7 +1270,6 @@ describe("inside the Earn panel's sheet", () => {
 
     it("pushes the stake picker on the panel's stack on native while the sheets are off", () => {
       onPhone();
-      withoutPhoneSheets();
       renderInSheet(everstakeRoute);
       act(() => {
         phoneFooter(mockSheetFrame?.footer).cancelButtonProps?.onPress?.();

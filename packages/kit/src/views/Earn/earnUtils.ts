@@ -32,6 +32,7 @@ import {
   requestEarnHomeCategory,
   requestEarnHomeLoansTab,
 } from './components/phoneHome/earnHomeRequestStore';
+import { isEarnPhonePhaseInEffect } from './earnPhoneRollout';
 import { isEarnDesktopDesignPlatform } from './hooks/useEarnLayout';
 import {
   type IEarnExpandTabTarget,
@@ -245,6 +246,22 @@ export function getEarnExpandTabTargetForRoute(
     }
   }
   return { kind: 'home' };
+}
+
+export function canOpenEarnOffersPanel(): boolean {
+  if (shouldHandEarnWindowsToExpandTab()) {
+    return true;
+  }
+  if (platformEnv.isNative) {
+    return isEarnPhonePhaseInEffect('earnSheet');
+  }
+  const isNarrowViewport = Boolean(
+    globalThis.matchMedia?.('(max-width: 767px)')?.matches,
+  );
+  if (isNarrowViewport) {
+    return isEarnPhonePhaseInEffect('earnSheet');
+  }
+  return true;
 }
 
 export const EarnNetworkUtils = {
@@ -801,6 +818,7 @@ export const EarnNavigation = {
       allNetworks,
       filterNetworkId,
       inSheet,
+      useOffersPanel,
     }: {
       symbol: string;
       logoURI?: string;
@@ -814,8 +832,36 @@ export const EarnNavigation = {
       filterNetworkId?: string;
       // The panel is pushed in the caller's modal sheet (P501)
       inSheet?: boolean;
+      // Whether the Earn offers window/sheet is active on this surface
+      useOffersPanel?: boolean;
     },
   ): Promise<void> {
+    const offersPanelEnabled = useOffersPanel ?? canOpenEarnOffersPanel();
+    if (!offersPanelEnabled) {
+      if (protocolList.length === 1) {
+        const protocol = protocolList[0];
+        await EarnNavigation.pushToEarnProtocolDetails(navigation, {
+          networkId: protocol.network?.networkId ?? networkId ?? '',
+          symbol,
+          provider: protocol.provider.name,
+          vault: earnUtils.shouldSendEarnProtocolVault({
+            providerName: protocol.provider.name,
+          })
+            ? protocol.provider.vault
+            : undefined,
+          logoURI,
+        });
+        return;
+      }
+
+      EarnNavigation.pushToEarnProtocols(navigation, {
+        symbol,
+        filterNetworkId,
+        logoURI: logoURI ? encodeURIComponent(logoURI) : undefined,
+      });
+      return;
+    }
+
     const entry = getEarnTokenEntry({ protocolList, networkId });
     if (entry.kind === 'panel') {
       EarnNavigation.pushToEarnOffersDeposit(navigation, {

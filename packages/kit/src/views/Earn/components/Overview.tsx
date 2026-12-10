@@ -18,6 +18,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { useRouteIsFocused } from '../../../hooks/useRouteIsFocused';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
 import { useEarnAtom } from '../../../states/jotai/contexts/earn';
+import { useEarnPhonePhase } from '../earnPhoneRollout';
 import { useEarnAccountKey } from '../hooks/useEarnAccountKey';
 import { EarnTestIDs } from '../testIDs';
 import { formatEarnEarnings } from '../utils/earnEarningsFormat';
@@ -70,9 +71,13 @@ const OverviewComponent = ({
   });
   const intl = useIntl();
   // Total earned in the 24h estimate's place once the server counts every
-  // position (PORT-01); its figure stops counting while the page is left
-  const { totalEarned, refreshTotalEarned } =
-    useEarnAccountTotalEarned(activeAccount);
+  // position (PORT-01) and the phone home redesign is active; its figure
+  // stops counting while the page is left
+  const isPhoneHome = useEarnPhonePhase('home');
+  const { totalEarned, refreshTotalEarned } = useEarnAccountTotalEarned(
+    activeAccount,
+    { enabled: isPhoneHome },
+  );
   const isFocused = useRouteIsFocused();
 
   const handleRefresh = useCallback(() => {

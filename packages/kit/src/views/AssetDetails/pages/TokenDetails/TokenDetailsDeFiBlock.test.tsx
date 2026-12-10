@@ -18,6 +18,7 @@ type IMockEarnResult = {
 };
 
 let mockGtMd = false;
+let mockEarnPhoneSheet = false;
 let mockHideValue = false;
 let mockEarnResult: IMockEarnResult | undefined;
 // The block's loader, as the last render handed it to usePromiseResult
@@ -81,6 +82,9 @@ jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => {
       actual.isEarnDesktopDesignPlatform() && mockGtMd,
   };
 });
+jest.mock('@onekeyhq/kit/src/views/Earn/earnPhoneRollout', () => ({
+  useIsEarnPhoneSheet: () => mockEarnPhoneSheet,
+}));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
@@ -197,6 +201,7 @@ const initialIsNative = platformEnv.isNative;
 
 beforeEach(() => {
   mockGtMd = false;
+  mockEarnPhoneSheet = false;
   mockHideValue = false;
   mockEarnResult = undefined;
   mockLoadEarnResult = undefined;
@@ -225,6 +230,7 @@ describe('TokenDetailsDeFiBlock', () => {
         allNetworks: false,
         filterNetworkId: 'evm--1',
         inSheet: false,
+        useOffersPanel: true,
       }),
     );
     expect(mockActionEarn).toHaveBeenCalledWith({
@@ -255,6 +261,7 @@ describe('TokenDetailsDeFiBlock', () => {
         allNetworks: true,
         filterNetworkId: undefined,
         inSheet: false,
+        useOffersPanel: true,
       }),
     );
   });
@@ -266,10 +273,43 @@ describe('TokenDetailsDeFiBlock', () => {
   ];
 
   it.each(phoneLayouts)(
-    "pushes the Earn panel in the token's sheet at %s (P501)",
+    'uses legacy Earn routes and banner description at %s while the phone sheet phase is off',
     async (_layout, isNative, gtMd) => {
       platformEnv.isNative = isNative;
       mockGtMd = gtMd;
+      mockEarnResult = {
+        ...earnResult([withdrawOnly, depositOffer]),
+        maxApr: 5.29,
+      };
+      renderBlock({ balanceFiatValue: '184.73' });
+
+      expect(screen.getByText('wallet_banner_defi_desc')).toBeTruthy();
+      expect(screen.queryByText('earn_a_year__title')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button'));
+
+      await waitFor(() =>
+        expect(mockOpenEarnForToken).toHaveBeenCalledWith(
+          mockNavigation,
+          expect.objectContaining({
+            protocolList: [withdrawOnly, depositOffer],
+            inSheet: true,
+            useOffersPanel: false,
+          }),
+        ),
+      );
+      expect(mockActionEarn).toHaveBeenCalledWith(
+        expect.objectContaining({ source: 'tokenDetails', layout: 'P' }),
+      );
+    },
+  );
+
+  it.each(phoneLayouts)(
+    "pushes the Earn panel in the token's sheet at %s when the phone sheet phase is on (P501)",
+    async (_layout, isNative, gtMd) => {
+      platformEnv.isNative = isNative;
+      mockGtMd = gtMd;
+      mockEarnPhoneSheet = true;
       mockEarnResult = earnResult([withdrawOnly, depositOffer]);
       pressBanner();
 
@@ -279,6 +319,7 @@ describe('TokenDetailsDeFiBlock', () => {
           expect.objectContaining({
             protocolList: [withdrawOnly, depositOffer],
             inSheet: true,
+            useOffersPanel: true,
           }),
         ),
       );
@@ -327,6 +368,11 @@ describe('TokenDetailsDeFiBlock', () => {
   });
 
   describe("the second line: the balance's year at the best rate (P500)", () => {
+    beforeEach(() => {
+      platformEnv.isNative = false;
+      mockGtMd = true;
+    });
+
     it('estimates the year as the home does', () => {
       mockEarnResult = { ...earnResult([depositOffer]), maxApr: 5.29 };
       renderBlock({ balanceFiatValue: '184.73' });

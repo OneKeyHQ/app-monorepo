@@ -198,6 +198,7 @@ import {
 } from '../StakingAmountInput';
 import { StakingAmountResultLine } from '../StakingAmountResultLine';
 import StakingFormWrapper from '../StakingFormWrapper';
+import { TradeOrBuy } from '../TradeOrBuy';
 import { formatStakingDistanceToNowStrict } from '../utils';
 
 import {
@@ -630,6 +631,7 @@ type IUniversalStakeProps = {
   protocolSwitchConfig?: IManagePositionProtocolSwitchConfig;
   showApyDetail?: boolean;
   suppressPlatformBonus?: boolean;
+  hideTradeOrBuy?: boolean;
   offerSwitch?: ReactNode;
   onAmountChange?: (amount: string) => void;
   isInModalContext?: boolean;
@@ -706,6 +708,7 @@ export function UniversalStake({
   protocolSwitchConfig,
   showApyDetail = false,
   suppressPlatformBonus = false,
+  hideTradeOrBuy = false,
   offerSwitch,
   onAmountChange,
   isInModalContext = false,
@@ -5270,9 +5273,11 @@ export function UniversalStake({
     ),
   });
   // What is short, the amount's token or the fee's coin, and the ways to
-  // bring it (WAYS-01, P483, P499): one row over the button on every
-  // platform, the only way the form offers to a short balance (WAYS-02)
+  // bring it (WAYS-01, P483, P499): shown on the desktop design and when the
+  // phone sheet phase is active; legacy mobile/small-screen keeps TradeOrBuy.
+  const usesWaysDesign = isEarnDesktopDesign || isEarnPhoneSheet;
   const canUseWays =
+    usesWaysDesign &&
     !isRetainedTask &&
     !activeDepositTask &&
     !isDisabled &&
@@ -5602,16 +5607,38 @@ export function UniversalStake({
     showPendleTransactionSection,
   });
 
+  let tradeOrBuyContent: ReactElement | null = null;
+  if (
+    !usesWaysDesign &&
+    !hideTradeOrBuy &&
+    stakePresentation.transactionLayout !== 'market'
+  ) {
+    tradeOrBuyContent = isStakeAssetLoading ? (
+      <XStack h="$8" />
+    ) : (
+      <TradeOrBuy
+        token={tokenInfo?.token as IToken}
+        accountId={accountId}
+        networkId={networkId}
+        containerStyle={{
+          pt: '$0',
+        }}
+      />
+    );
+  }
+
   const platformBonus =
     suppressPlatformBonus || hideYieldPreview
       ? undefined
       : transactionConfirmation?.platformBonus;
+  const shouldShowPlatformBonus = Boolean(platformBonus);
 
   const platformBonusContent = platformBonus ? (
     <EarnPlatformBonusSection
       platformBonus={platformBonus}
       protocolInfo={protocolInfo}
       tokenInfo={tokenInfo}
+      footer={tradeOrBuyContent}
     />
   ) : null;
 
@@ -5662,7 +5689,10 @@ export function UniversalStake({
   // card should then only render when it actually has body content, otherwise it
   // would show up as an empty bordered box.
   const summaryCardHasBodyContent = Boolean(
-    summaryContent || summaryLoadingContent || ongoingValidator,
+    summaryContent ||
+    summaryLoadingContent ||
+    ongoingValidator ||
+    (!shouldShowPlatformBonus && tradeOrBuyContent),
   );
 
   const shownQuoteScope = displayQuote;
@@ -5892,9 +5922,12 @@ export function UniversalStake({
       rows={formSummaryRows}
       detailsPlaceholder={isPendleRowsReserved}
       footnote={
-        pendleTipText ? (
-          <YStack>
-            <EarnText text={pendleTipText} size="$bodySm" />
+        pendleTipText || (!shouldShowPlatformBonus && tradeOrBuyContent) ? (
+          <YStack gap="$3">
+            {pendleTipText ? (
+              <EarnText text={pendleTipText} size="$bodySm" />
+            ) : null}
+            {shouldShowPlatformBonus ? null : tradeOrBuyContent}
           </YStack>
         ) : undefined
       }
@@ -6346,6 +6379,7 @@ export function UniversalStake({
                 </Accordion.Item>
               </Accordion>
             ) : null}
+            {shouldShowPlatformBonus ? null : tradeOrBuyContent}
           </YStack>
         </YStack>
       ) : null}

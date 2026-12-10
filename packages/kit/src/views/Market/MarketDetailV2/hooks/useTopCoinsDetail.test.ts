@@ -8,6 +8,7 @@ import type {
 import { findTopCoinsEarnAsset, openTopCoinsEarn } from './useTopCoinsDetail';
 
 const mockPushToEarnOffersDeposit = jest.fn<void, unknown[]>();
+const mockPushToEarnProtocolDetails = jest.fn<Promise<void>, unknown[]>();
 const mockOpenEarnForToken = jest.fn<Promise<void>, unknown[]>();
 const mockGetProtocolList = jest.fn<
   Promise<IStakeProtocolListItem[]>,
@@ -37,9 +38,12 @@ jest.mock('./useMarketDetailDisplayData', () => ({
 }));
 
 jest.mock('@onekeyhq/kit/src/views/Earn/earnUtils', () => ({
+  canOpenEarnOffersPanel: () => true,
   EarnNavigation: {
     pushToEarnOffersDeposit: (...args: unknown[]) =>
       mockPushToEarnOffersDeposit(...args),
+    pushToEarnProtocolDetails: (...args: unknown[]) =>
+      mockPushToEarnProtocolDetails(...args),
     openEarnForToken: (...args: unknown[]) => mockOpenEarnForToken(...args),
   },
 }));
@@ -84,6 +88,7 @@ describe('openTopCoinsEarn', () => {
 
   beforeEach(() => {
     mockPushToEarnOffersDeposit.mockReset();
+    mockPushToEarnProtocolDetails.mockReset().mockResolvedValue(undefined);
     mockOpenEarnForToken.mockReset().mockResolvedValue(undefined);
     mockGetProtocolList.mockReset().mockResolvedValue(protocolList);
     mockCreateAddressIfNotExists.mockReset();
@@ -102,7 +107,27 @@ describe('openTopCoinsEarn', () => {
       logoURI: earnAsset.logoURI,
       protocolList,
       allNetworks: true,
+      useOffersPanel: true,
     });
+    expect(mockPushToEarnOffersDeposit).not.toHaveBeenCalled();
+  });
+
+  it('opens the primary protocol details directly when the offers panel is disabled', async () => {
+    await openTopCoinsEarn({
+      navigation,
+      earnAsset,
+      useOffersPanel: false,
+    });
+
+    expect(mockPushToEarnProtocolDetails).toHaveBeenCalledWith(navigation, {
+      networkId: 'evm--1',
+      symbol: 'USDC',
+      provider: 'morpho',
+      vault: '0xvault',
+      logoURI: earnAsset.logoURI,
+    });
+    expect(mockGetProtocolList).not.toHaveBeenCalled();
+    expect(mockOpenEarnForToken).not.toHaveBeenCalled();
     expect(mockPushToEarnOffersDeposit).not.toHaveBeenCalled();
   });
 
