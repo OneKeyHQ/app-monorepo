@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+import { OneKeyImageCacheType } from '@onekeyfe/react-native-image';
 import { render } from '@testing-library/react';
 import { Platform } from 'react-native';
 
@@ -11,6 +12,7 @@ import type { OneKeyImageProps } from '@onekeyfe/react-native-image';
 type INativeImageProps = Pick<
   OneKeyImageProps,
   | 'loadingStrategy'
+  | 'onLoad'
   | 'optimizeTos'
   | 'placeholderColor'
   | 'round'
@@ -40,6 +42,7 @@ jest.mock('react-native', () => ({
 jest.mock('@onekeyfe/react-native-image', () => ({
   OneKeyImage: (props: INativeImageProps) => mockNativeImage(props),
   OneKeyImageCachePolicy: { MEMORY_DISK: 'memory-disk' },
+  OneKeyImageCacheType: { MEMORY: 'memory' },
   OneKeyImageContentFit: { COVER: 'cover' },
   OneKeyImageLoadingStrategy: {
     NONE: 'none',
@@ -102,6 +105,37 @@ describe('native ImageV2 rendition ownership', () => {
     expect(mockNativeImage).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: undefined }),
     );
+  });
+
+  it('keeps the iOS load handler when the caller removes its callback', () => {
+    const src = 'https://example.com/token.png';
+    const firstOnLoad = jest.fn();
+    const nextOnLoad = jest.fn();
+    const event = {
+      source: { url: src, width: 40, height: 40 },
+      cacheType: OneKeyImageCacheType.MEMORY,
+    };
+
+    const { rerender } = render(<ImageV2 src={src} />);
+    const initialOnLoad = mockNativeImage.mock.lastCall?.[0].onLoad;
+
+    rerender(<ImageV2 src={src} onLoad={firstOnLoad} />);
+    const onLoadProp = mockNativeImage.mock.lastCall?.[0].onLoad;
+    const nativeOnLoad =
+      typeof onLoadProp === 'function' ? onLoadProp : undefined;
+    nativeOnLoad?.(event);
+    expect(firstOnLoad).toHaveBeenCalledWith(event);
+
+    rerender(<ImageV2 src={src} />);
+    expect(mockNativeImage.mock.lastCall?.[0].onLoad).toBe(nativeOnLoad);
+    nativeOnLoad?.(event);
+    expect(firstOnLoad).toHaveBeenCalledTimes(1);
+
+    rerender(<ImageV2 src={src} onLoad={nextOnLoad} />);
+    expect(mockNativeImage.mock.lastCall?.[0].onLoad).toBe(nativeOnLoad);
+    expect(initialOnLoad).toBe(nativeOnLoad);
+    nativeOnLoad?.(event);
+    expect(nextOnLoad).toHaveBeenCalledWith(event);
   });
 
   it('keeps the original URL and layout while forwarding resize hints', () => {
