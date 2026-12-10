@@ -10,6 +10,7 @@ import {
   Select,
   SizableText,
   Skeleton,
+  SkeletonContainer,
   Spinner,
   XStack,
   YStack,
@@ -38,14 +39,16 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
 import { PerpActionButton } from '../components/PerpActionButton';
-import { buildPortfolioChartData } from '../components/Portfolio/portfolioStats';
+import { getPortfolioPeriodSummary } from '../components/Portfolio/portfolioStats';
 import { SimpleMarketCategories } from '../components/Simple/SimpleMarketCategories';
 import { SimpleMarketList } from '../components/Simple/SimpleMarketList';
 import { SimpleNetworkAlert } from '../components/Simple/SimpleNetworkAlert';
+import { SimpleOrderList } from '../components/Simple/SimpleOrderList';
 import { SimpleOrderSummary } from '../components/Simple/SimpleOrderSummary';
 import { SimplePortfolioTabs } from '../components/Simple/SimplePortfolioTabs';
 import { SimplePositionSummary } from '../components/Simple/SimplePositionCard';
@@ -54,14 +57,14 @@ import { SimpleTwapEntry } from '../components/Simple/SimpleTwapEntry';
 import { SimpleValue } from '../components/Simple/SimpleValue';
 import { usePerpsAccountScopedActivePositions } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
-import { usePerpsAccountScopedCacheAddress } from '../hooks/usePerpsAccountScopedCacheAddress';
+import {
+  useIsPerpsAccountSelectionResolved,
+  usePerpsAccountScopedCacheAddress,
+} from '../hooks/usePerpsAccountScopedCacheAddress';
 import { usePerpsFavorites } from '../hooks/usePerpsFavorites';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
-import {
-  getPerpsAccountScopedListData,
-  isPerpsAccountSelectionResolved,
-} from '../utils/accountScopedData';
+import { getPerpsAccountScopedListData } from '../utils/accountScopedData';
 import { loadPerpsCachedData } from '../utils/perpsCachedData';
 import { simpleUsd } from '../utils/simpleDisplay';
 import { getSimpleOrderSummary } from '../utils/simpleOrderSummary';
@@ -142,20 +145,19 @@ export default function PerpSimpleLayout() {
   const [account] = usePerpsActiveAccountAtom();
   const [accountLoading] = usePerpsAccountLoadingInfoAtom();
   const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
-  const isAccountSelectionResolved = isPerpsAccountSelectionResolved({
-    selectedWalletReady: selectedWalletAccount.ready,
-    selectAccountLoading: accountLoading.selectAccountLoading,
-    selectedAccountId: selectedWalletAccount.account?.id,
-    selectedIndexedAccountId: selectedWalletAccount.indexedAccount?.id,
-    activeAccountId: account.accountId,
-    activeIndexedAccountId: account.indexedAccountId,
-  });
+  const isAccountSelectionResolved = useIsPerpsAccountSelectionResolved();
   const address = isAccountSelectionResolved ? account.accountAddress : null;
   const hasAccount = Boolean(address);
+  const selectedAccountId =
+    selectedWalletAccount.indexedAccount?.id ??
+    selectedWalletAccount.account?.id;
+  const isAccountUnavailable = Boolean(
+    selectedAccountId && account.unavailableForAccountId === selectedAccountId,
+  );
   const isAccountSelectionPending =
     !selectedWalletAccount.ready ||
     accountLoading.selectAccountLoading ||
-    (!isAccountSelectionResolved && Boolean(account.accountAddress));
+    (!isAccountSelectionResolved && !isAccountUnavailable);
   const [timePeriod, setTimePeriod] = useState<IPortfolioTimePeriod>('week');
   const { showPortfolio } = useShowPortfolio({
     initialTimePeriod: timePeriod,
@@ -189,38 +191,7 @@ export default function PerpSimpleLayout() {
   );
   const currentAccountHistory = useMemo(() => {
     if (!address || accountHistory?.address !== address) return undefined;
-    const { portfolioData } = accountHistory;
-    const periodData = buildPortfolioChartData({
-      portfolioData,
-      timePeriod,
-    });
-    const periodPnl = periodData?.pnlHistory;
-    const startingValue = periodData?.accountValueHistory.find(
-      ([timestamp]) => timestamp === periodPnl?.[0]?.[0],
-    )?.[1];
-    const first = periodPnl?.[0]?.[1];
-    const last = periodPnl?.[periodPnl.length - 1]?.[1];
-    const pnl =
-      periodPnl &&
-      periodPnl.length > 1 &&
-      first !== undefined &&
-      last !== undefined &&
-      Number.isFinite(first) &&
-      Number.isFinite(last)
-        ? last - first
-        : undefined;
-    return {
-      address,
-      chart: periodData?.accountValueHistory,
-      pnl,
-      pnlPercent:
-        pnl !== undefined &&
-        startingValue !== undefined &&
-        Number.isFinite(startingValue) &&
-        startingValue > 0
-          ? (pnl / startingValue) * 100
-          : undefined,
-    };
+    return getPortfolioPeriodSummary(accountHistory.portfolioData, timePeriod);
   }, [accountHistory, address, timePeriod]);
   const pnl = currentAccountHistory?.pnl;
   let pnlColor: '$textSubdued' | '$textSuccess' | '$textCritical' =
@@ -380,16 +351,15 @@ export default function PerpSimpleLayout() {
     },
     [isFocused, navigation],
   );
+  const isBalancePending =
+    isAccountSelectionPending || (hasAccount && value?.isLoading !== false);
   const isEmptyAccount =
     hasAccount &&
-    !value?.isAccountValuePartial &&
+    !isBalancePending &&
+    !value?.hasOutcomeBalances &&
     value?.accountValue !== undefined &&
     new BigNumber(value.accountValue).lte(0);
   const accountValue = simpleUsd(hasAccount ? value?.accountValue : undefined);
-  const formattedAccountValue =
-    hasAccount && value?.isAccountValuePartial && accountValue !== '--'
-      ? `≈${accountValue}`
-      : accountValue;
   const pnlAmount = hasAccount ? simpleUsd(pnl) : '--';
   const pnlPercent =
     hasAccount && currentAccountHistory?.pnlPercent !== undefined
@@ -486,28 +456,46 @@ export default function PerpSimpleLayout() {
                     }}
                     onPress={toggleAssetVisibility}
                   >
-                    <RollingNumberText
-                      key={address}
-                      size="$heading4xl"
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      flexShrink={1}
+                    <SkeletonContainer
+                      isLoading={!hideValue && isBalancePending}
+                      width="$24"
+                      height="$8"
                     >
-                      {hideValue ? '****' : formattedAccountValue}
-                    </RollingNumberText>
+                      <RollingNumberText
+                        key={address}
+                        size="$heading4xl"
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        flexShrink={1}
+                      >
+                        {hideValue ? '****' : accountValue}
+                      </RollingNumberText>
+                    </SkeletonContainer>
                   </XStack>
                   <XStack gap="$1" alignItems="baseline">
-                    <RollingNumberText
-                      key={address}
-                      size="$bodySmMedium"
-                      y={hideValue ? 2 : 0}
-                      color={hideValue ? '$textSubdued' : pnlColor}
-                      numberOfLines={1}
-                      flexShrink={1}
-                      adjustsFontSizeToFit
+                    <SkeletonContainer
+                      isLoading={
+                        !hideValue &&
+                        (isAccountSelectionPending ||
+                          (hasAccount &&
+                            isAccountHistoryLoading !== false &&
+                            !currentAccountHistory))
+                      }
+                      width="$12"
+                      height="$3"
                     >
-                      {hideValue ? '****' : pnlAmount}
-                    </RollingNumberText>
+                      <RollingNumberText
+                        key={address}
+                        size="$bodySmMedium"
+                        y={hideValue ? 2 : 0}
+                        color={hideValue ? '$textSubdued' : pnlColor}
+                        numberOfLines={1}
+                        flexShrink={1}
+                        adjustsFontSizeToFit
+                      >
+                        {hideValue ? '****' : pnlAmount}
+                      </RollingNumberText>
+                    </SkeletonContainer>
                     {!hideValue && pnlPercent ? (
                       <SizableText
                         size="$bodySmMedium"
@@ -612,11 +600,17 @@ export default function PerpSimpleLayout() {
               </YStack>
             </XStack>
             <SimpleValue
+              testID="perps-simple-available-balance"
               compact
               label={`${intl.formatMessage({
                 id: ETranslations.perp_available_balance,
               })} (USDC)`}
               value={hideValue ? '****' : availableUsdc}
+              loading={
+                !hideValue &&
+                (isAccountSelectionPending ||
+                  (hasAccount && value?.availableUsdc === undefined))
+              }
             />
             <XStack gap="$3">
               <PerpActionButton
@@ -654,6 +648,9 @@ export default function PerpSimpleLayout() {
                   minHeight={48}
                   borderRadius="$full"
                   variant="secondary"
+                  disabled={accountUtils.isWatchingAccount({
+                    accountId: account.accountId ?? '',
+                  })}
                   onPress={() => showDepositWithdrawModal('withdraw')}
                 >
                   {intl.formatMessage({
@@ -671,11 +668,12 @@ export default function PerpSimpleLayout() {
             {(activePortfolioTab) => (
               <>
                 {activePortfolioTab === 'orders' ? (
-                  <YStack gap="$3">
+                  <SimpleOrderList>
                     {openOrders.map((order) => (
                       <SimpleOrderSummary
                         key={order.oid}
                         {...getSimpleOrderSummary(order)}
+                        accountAddress={accountScopedAddress}
                         leverage={leverageByCoin.get(order.coin)}
                         hideValue={hideValue}
                         onPress={() => {
@@ -684,7 +682,7 @@ export default function PerpSimpleLayout() {
                       />
                     ))}
                     <SimpleTwapEntry count={activeTwapOrders.length} />
-                  </YStack>
+                  </SimpleOrderList>
                 ) : null}
                 {activePortfolioTab === 'positions' && positions.length > 0
                   ? positions.map((position) => (
@@ -708,6 +706,7 @@ export default function PerpSimpleLayout() {
       renderCategories={(onSelect, indexDecimal) => (
         <SimpleMarketCategories
           tabs={categoryTabs}
+          isLoading={dynamicTabs === null}
           selectedId={selectedMarketTab.tabId}
           onSelect={onSelect}
           indexDecimal={indexDecimal}

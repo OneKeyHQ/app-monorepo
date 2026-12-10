@@ -17,8 +17,9 @@ import type { IStackProps } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar/NetworkAvatar';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
+
+import { isEarnDesktopDesignPlatform } from '../hooks/useEarnLayout';
 
 import { buildKeyboardPressProps } from './desktopHome/earnDesktopPressable';
 import { getQuickNetworkIds } from './networkFilter.utils';
@@ -70,12 +71,27 @@ function PillSegment({
   );
 }
 
+// A picked row's tick, or a blank as wide, so the counts line up
+function NetworkOptionCheck({ isSelected }: { isSelected: boolean }) {
+  const isDesktopDesign = isEarnDesktopDesignPlatform();
+  return isSelected ? (
+    <ListItem.CheckMark
+      {...(isDesktopDesign ? { w: '$6', ml: '$-1' } : undefined)}
+    />
+  ) : (
+    <Stack
+      w={isDesktopDesign ? '$6' : '$5'}
+      ml={isDesktopDesign ? '$-1' : undefined}
+    />
+  );
+}
+
 /**
  * The desktop network filter, drawn as Market's network selector: "All", the
  * networks with the most items as icons, and the full list behind a chevron.
- * Where Market picks one network, this picks several: an icon or a row turns
- * its network on or off, "All" clears the picks, and the list stays open
- * while networks are ticked in it
+ * Like Market it picks all networks or one (D136, D384): an icon or a row
+ * picks its network in place of the one picked, the picked one pressed again
+ * goes back to All, and the control closes the list on every pick
  */
 function NetworkFilterPill({
   testID = 'earn-network-pill',
@@ -85,25 +101,31 @@ function NetworkFilterPill({
   countLabel,
   isOpen,
   onOpenChange,
-  onToggle,
+  onSelect,
   onReset,
 }: {
   testID?: string;
   /** Every network on offer, the most items first */
   networks: IServerNetwork[];
+  /** The network picked, or none for all of them */
   selectedNetworkIds: string[];
   networkAssetCounts: Record<string, number>;
   /** What the list's numbers count ("Tokens"), over their column */
   countLabel?: string;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
-  onToggle: (networkId: string) => void;
+  /** Picks the network, or goes back to All when it is the one picked */
+  onSelect: (networkId: string) => void;
   onReset: () => void;
 }) {
   const intl = useIntl();
+  const isDesktopDesign = isEarnDesktopDesignPlatform();
   const isAllSelected = selectedNetworkIds.length === 0;
   const allNetworksLabel = intl.formatMessage({
     id: ETranslations.global_all_networks,
+  });
+  const selectNetworkLabel = intl.formatMessage({
+    id: ETranslations.global_select_network,
   });
 
   const quickNetworks = useMemo(() => {
@@ -117,7 +139,12 @@ function NetworkFilterPill({
   }, [networks, selectedNetworkIds]);
 
   const list = (
-    <YStack py="$2">
+    <YStack
+      py="$2"
+      {...(isDesktopDesign
+        ? { role: 'radiogroup' as const, 'aria-label': selectNetworkLabel }
+        : undefined)}
+    >
       {/* The numbers' column named once, ending where the numbers do: bare,
           a "29" beside a network said nothing of what it counted (11-10) */}
       {countLabel ? (
@@ -154,29 +181,20 @@ function NetworkFilterPill({
         }
         title={allNetworksLabel}
         onPress={onReset}
-        {...(platformEnv.isDesktop
+        {...(isDesktopDesign
           ? {
-              role: 'button' as const,
-              'aria-pressed': isAllSelected,
+              role: 'radio' as const,
+              'aria-checked': isAllSelected,
               ...buildKeyboardPressProps(onReset),
             }
           : undefined)}
       >
-        {isAllSelected ? (
-          <ListItem.CheckMark
-            {...(platformEnv.isDesktop ? { w: '$6', ml: '$-1' } : undefined)}
-          />
-        ) : (
-          <Stack
-            w={platformEnv.isDesktop ? '$6' : '$5'}
-            ml={platformEnv.isDesktop ? '$-1' : undefined}
-          />
-        )}
+        <NetworkOptionCheck isSelected={isAllSelected} />
       </ListItem>
       {networks.map((network) => {
         const isSelected = selectedNetworkIds.includes(network.id);
         const count = networkAssetCounts[network.id] ?? 0;
-        const toggleNetwork = () => onToggle(network.id);
+        const selectNetwork = () => onSelect(network.id);
         return (
           <ListItem
             key={network.id}
@@ -194,12 +212,12 @@ function NetworkFilterPill({
               />
             }
             title={network.name}
-            onPress={toggleNetwork}
-            {...(platformEnv.isDesktop
+            onPress={selectNetwork}
+            {...(isDesktopDesign
               ? {
-                  role: 'checkbox' as const,
+                  role: 'radio' as const,
                   'aria-checked': isSelected,
-                  ...buildKeyboardPressProps(toggleNetwork),
+                  ...buildKeyboardPressProps(selectNetwork),
                 }
               : undefined)}
           >
@@ -212,18 +230,7 @@ function NetworkFilterPill({
                 {String(count)}
               </SizableText>
             ) : null}
-            {isSelected ? (
-              <ListItem.CheckMark
-                {...(platformEnv.isDesktop
-                  ? { w: '$6', ml: '$-1' }
-                  : undefined)}
-              />
-            ) : (
-              <Stack
-                w={platformEnv.isDesktop ? '$6' : '$5'}
-                ml={platformEnv.isDesktop ? '$-1' : undefined}
-              />
-            )}
+            <NetworkOptionCheck isSelected={isSelected} />
           </ListItem>
         );
       })}
@@ -235,6 +242,7 @@ function NetworkFilterPill({
       testID={testID}
       bg="$bgStrong"
       borderRadius="$full"
+      // The segmented track's 2 pt inset (the canvases' .seg)
       p="$0.5"
       gap="$1"
       ai="center"
@@ -268,7 +276,7 @@ function NetworkFilterPill({
               isSelected={selectedNetworkIds.includes(network.id)}
               selectedBg="$neutral6"
               selectedHoverBg="$neutral7"
-              onPress={() => onToggle(network.id)}
+              onPress={() => onSelect(network.id)}
               p="$1"
             >
               <Image
@@ -282,7 +290,7 @@ function NetworkFilterPill({
         />
       ))}
       <Popover
-        title={intl.formatMessage({ id: ETranslations.global_select_network })}
+        title={selectNetworkLabel}
         showHeader={false}
         open={isOpen}
         onOpenChange={onOpenChange}
@@ -292,9 +300,7 @@ function NetworkFilterPill({
           <Stack
             testID={`${testID}-more`}
             role="button"
-            aria-label={intl.formatMessage({
-              id: ETranslations.global_select_network,
-            })}
+            aria-label={selectNetworkLabel}
             aria-expanded={isOpen}
             p="$1"
             borderRadius="$full"

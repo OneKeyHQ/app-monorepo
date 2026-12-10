@@ -88,6 +88,10 @@ export type ISubsidyRecordRow = {
   // A row shows either a USD amount or a status label, never both.
   amountUsd?: string;
   statusId?: ETranslations;
+  // The record has not reached its final state on the server: a settlement in
+  // its queue, an issuance on its way to the supplier. The server sends no
+  // signal when it does, so a list that shows such a row asks again.
+  isPending?: boolean;
 };
 
 export const desktopRecordHeight = 52;
@@ -166,6 +170,7 @@ function buildGaRow(record: ISubsidyGaRecord): ISubsidyRecordRow {
     row.amountUsd = amountUsd;
   } else if (record.ga?.amountStatus === ESubsidyGaAmountStatus.Pending) {
     row.statusId = subsidyRecordCopy.settling;
+    row.isPending = true;
   }
   return row;
 }
@@ -173,7 +178,7 @@ function buildGaRow(record: ISubsidyGaRecord): ISubsidyRecordRow {
 // A TRON record is an issuance attempt and carries no amount, so the row
 // reports how far the attempt got instead.
 function buildTronRow(record: ISubsidyTronRecord): ISubsidyRecordRow {
-  return {
+  const row: ISubsidyRecordRow = {
     id: record.id,
     icon: 'FlashSolid',
     titleId:
@@ -182,6 +187,10 @@ function buildTronRow(record: ISubsidyTronRecord): ISubsidyRecordRow {
     createdAt: record.createdAt,
     statusId: tronStateLabels.get(record.state) ?? subsidyRecordCopy.otherState,
   };
+  if (record.state === ESubsidyTronState.Dispatching) {
+    row.isPending = true;
+  }
+  return row;
 }
 
 export function buildSubsidyRecordRow(
@@ -203,6 +212,12 @@ export function buildSubsidyRecordRow(
     networkId: record.networkId,
     createdAt: record.createdAt,
   };
+}
+
+export function hasPendingSubsidyRecord(
+  items: ISubsidyRecordRow[] | undefined,
+): boolean {
+  return Boolean(items?.some((item) => item.isPending));
 }
 
 export type ISubsidySummaryView = {

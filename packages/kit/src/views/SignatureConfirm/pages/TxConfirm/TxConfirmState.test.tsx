@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren } from 'react';
+import { type PropsWithChildren, useEffect } from 'react';
 
 import { act, renderHook } from '@testing-library/react';
 
@@ -133,6 +133,42 @@ it('keeps stacked BTC reviews and their edits in their originating route', async
     decoded(btc),
   ]);
   expect(first.result.current.get(decodedTxsInitAtom())).toBe(true);
+});
+
+it('keeps a page that opened before its request was built up as it comes', async () => {
+  service.buildDecodedTxs.mockReset().mockResolvedValueOnce([decoded(btc)]);
+  const onMount = jest.fn();
+  let unsignedTxs: (typeof btc)[] = [];
+  const { result, rerender } = renderHook(
+    () => {
+      const [txs] = useUnsignedTxsAtom();
+      useTxConfirmDecodedTxs({
+        accountId: btc.accountId,
+        networkId: btc.networkId,
+        unsignedTxs: txs,
+      });
+      useEffect(() => {
+        onMount();
+      }, []);
+      return useSignatureConfirmContextData().store!;
+    },
+    {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <TxConfirmState unsignedTxs={unsignedTxs}>{children}</TxConfirmState>
+      ),
+    },
+  );
+  const store = result.current;
+  expect(service.buildDecodedTxs.mock.calls).toEqual([]);
+  expect(store.get(decodedTxsInitAtom())).toBe(false);
+
+  unsignedTxs = [btc];
+  await act(async () => rerender());
+  expect(onMount).toHaveBeenCalledTimes(1);
+  expect(result.current).toBe(store);
+  expect(store.get(unsignedTxsAtom())).toEqual([btc]);
+  expect(store.get(decodedTxsAtom()).decodedTxs).toEqual([decoded(btc)]);
+  expect(store.get(decodedTxsInitAtom())).toBe(true);
 });
 
 it('finishes loading and keeps signing unavailable when a revocation cannot be verified', async () => {

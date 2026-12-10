@@ -57,10 +57,13 @@ export const FullWidth: Story = {
   args: { fullWidth: true },
 };
 
-// KNOWN GAP (verified 2026-07-12): option-level `disabled` is visual-only —
-// it dims the segment and drops keyboard focus, but onPress still fires and
-// selection moves. No production call site passes it today, so this story
-// documents the trap rather than a supported state.
+// The touch size: a 44 px track whose segments are at least 48 x 44.
+export const Large: Story = {
+  args: { size: 'large', fullWidth: true },
+};
+
+// Option-level `disabled` dims the segment, drops keyboard focus and ignores
+// presses, so the selection stays where it is.
 export const WithDisabledOption: Story = {
   args: {
     options: [

@@ -1,6 +1,6 @@
 import platformEnv from '../platformEnv';
 
-const isMacStyleKeyboard =
+export const isMacStyleKeyboard =
   platformEnv.isDesktopMac ||
   platformEnv.isNativeIOS ||
   platformEnv.isRuntimeMacOSBrowser;

@@ -16,6 +16,7 @@ let mockOverlaySnapshot: IOverlaySnapshot = { entries: [], queued: [] };
 let mockPageHostFocused = true;
 let mockProps: IOverlayViewProps;
 let mockSurfaceProps: { width?: unknown; pb?: unknown };
+let mockScrollProps: { flexGrow?: unknown } | undefined;
 let mockPlatformOS = 'android';
 const mockSafeAreaInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 const mockContentFrame = { x: 0, y: 0, width: 1000, height: 800 };
@@ -69,7 +70,16 @@ jest.mock('../../primitives', () => ({
   },
 }));
 jest.mock('../../layouts/ScrollView', () => ({
-  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  ScrollView: ({
+    children,
+    ...props
+  }: {
+    children?: ReactNode;
+    flexGrow?: unknown;
+  }) => {
+    mockScrollProps = props;
+    return <div>{children}</div>;
+  },
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -80,6 +90,7 @@ const nativeEnv = platformEnv as {
   isNativeAndroid: boolean;
 };
 const pageScope = { hostKey: 'main', ownerKey: 'screen' };
+const autoWidthCard = { width: 'auto' } as const;
 const dialogProps = {
   open: true,
   level: 'modal' as const,
@@ -94,6 +105,7 @@ const dialogProps = {
 beforeEach(() => {
   mockOverlaySnapshot = { entries: [], queued: [] };
   mockPageHostFocused = true;
+  mockScrollProps = undefined;
 });
 
 function setPageSuspended(suspended: boolean) {
@@ -303,6 +315,23 @@ it('leaves page overlays and non-Android presentations without a gesture root', 
   rerender(<OverlayDialogPresentation {...dialogProps} />);
   expect(queryByTestId('dialog-gesture-root')).toBeNull();
 });
+
+it.each([
+  ['ios', false],
+  ['android', true],
+])(
+  'keeps a native centered card at the height of its content (%s)',
+  (os, android) => {
+    nativeEnv.isNativeAndroid = android;
+    mockPlatformOS = os;
+    // A card without a fixed width, like the color picker's: React Native's
+    // Yoga grew a growing scroll view to the card's max height.
+    render(
+      <OverlayDialogPresentation {...dialogProps} cardProps={autoWidthCard} />,
+    );
+    expect(mockScrollProps?.flexGrow).toBe(0);
+  },
+);
 
 it('leaves an iOS global sheet to the width the overlay reports', () => {
   nativeEnv.isNativeAndroid = false;

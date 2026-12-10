@@ -104,15 +104,23 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 // eslint-disable-next-line import-js/order, import/first
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+// eslint-disable-next-line import-js/order, import/first
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 // eslint-disable-next-line import-js/order, import/first
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 // eslint-disable-next-line import-js/order, import/first
 import type { IBroadcastRecord } from '../dbs/simple/entity/SimpleDbEntityBroadcastRecords';
 // eslint-disable-next-line import-js/order, import/first
+import 'fake-indexeddb/auto';
+// eslint-disable-next-line import-js/order, import/first
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 // eslint-disable-next-line import-js/order, import/first
 import { SimpleDbEntityEarnFunding } from '../dbs/simple/entity/SimpleDbEntityEarnFunding';
+// eslint-disable-next-line import-js/order, import/first
+import { createTableStore } from '../dbs/simple/tableStore/createTableStore';
+// eslint-disable-next-line import-js/order, import/first
+import type { IKnownTableStoreName } from '../dbs/simple/tableStore/types';
 // eslint-disable-next-line import-js/order, import/first
 import { vaultFactory } from '../vaults/factory';
 // eslint-disable-next-line import-js/order, import/first
@@ -229,14 +237,79 @@ describe('ServiceSend confirmed broadcast fact', () => {
     ).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a transaction with replacement candidates unknown even if a node accepted the latest', async () => {
-    const { service, broadcastRecords, backgroundApi } = makeService();
-    broadcastRecords.records.set('u1', {
+  // PR-30: payloads re-signed under one uuid conflict, so the chain executes
+  // at most one; exactly one that settled is the send that went out. This
+  // used to stay unknown whenever a re-signed payload existed.
+  function resignedRecord(): IBroadcastRecord {
+    return {
       ...storedRecord(),
       supersededSignedTxs: [
         { txid: 'older', rawTx: 'older-payload', encodedTx: null },
       ],
-    });
+    };
+  }
+
+  function chainResults(
+    results: Record<string, EOnChainHistoryTxStatus | Error | undefined>,
+  ) {
+    return async ({ txid }: { txid: string }) => {
+      const result = results[txid];
+      if (result instanceof Error) throw result;
+      return { data: result ? { tx: txid, status: result } : null };
+    };
+  }
+
+  it.each([
+    [EOnChainHistoryTxStatus.Success, {}],
+    [EOnChainHistoryTxStatus.Failed, { sourceTxFailed: true }],
+  ])(
+    'accepts the one re-signed payload the chain executed (%s)',
+    async (status, extra) => {
+      const { service, broadcastRecords, backgroundApi } = makeService();
+      broadcastRecords.records.set('u1', resignedRecord());
+      backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
+        chainResults({ older: status }),
+      );
+      await expect(
+        service.resolveBroadcastAcceptanceFactByUuid({
+          uuid: 'u1',
+          accountId,
+          networkId,
+        }),
+      ).resolves.toEqual({
+        status: 'accepted',
+        ...request,
+        txid: 'older',
+        ...extra,
+      });
+      expect(
+        backgroundApi.serviceHistory.fetchHistoryTxDetails,
+      ).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ['none of them settled, even if a node accepted the latest', {}],
+    [
+      'more than one reports a result',
+      {
+        older: EOnChainHistoryTxStatus.Success,
+        'sig-u1': EOnChainHistoryTxStatus.Success,
+      },
+    ],
+    [
+      'a lookup fails',
+      {
+        older: EOnChainHistoryTxStatus.Success,
+        'sig-u1': new Error('history unavailable'),
+      },
+    ],
+  ])('keeps a re-signed send unknown when %s', async (_case, results) => {
+    const { service, broadcastRecords, backgroundApi } = makeService();
+    broadcastRecords.records.set('u1', resignedRecord());
+    backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
+      chainResults(results),
+    );
     await expect(
       service.resolveBroadcastAcceptanceFactByUuid({
         uuid: 'u1',
@@ -244,9 +317,37 @@ describe('ServiceSend confirmed broadcast fact', () => {
         networkId,
       }),
     ).resolves.toEqual({ status: 'unknown' });
-    expect(
-      backgroundApi.serviceHistory.fetchHistoryTxDetails,
-    ).not.toHaveBeenCalled();
+  });
+
+  it('ignores a re-signed result if another payload was signed during the check', async () => {
+    const { service, broadcastRecords, backgroundApi } = makeService();
+    broadcastRecords.records.set('u1', resignedRecord());
+    backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
+      async ({ txid }: { txid: string }) => {
+        if (txid === 'sig-u1')
+          broadcastRecords.records.set('u1', {
+            ...resignedRecord(),
+            supersededSignedTxs: [
+              { txid: 'older', rawTx: 'older-payload', encodedTx: null },
+              storedRecord().signedTx,
+            ],
+            signedTx: { txid: 'newest', rawTx: 'newest', encodedTx: null },
+          });
+        return {
+          data:
+            txid === 'older'
+              ? { tx: txid, status: EOnChainHistoryTxStatus.Success }
+              : null,
+        };
+      },
+    );
+    await expect(
+      service.resolveBroadcastAcceptanceFactByUuid({
+        uuid: 'u1',
+        accountId,
+        networkId,
+      }),
+    ).resolves.toEqual({ status: 'unknown' });
   });
 
   it('ignores a chain result if the stored signed payload changed during the check', async () => {
@@ -666,6 +767,52 @@ it('records an Earn external swap hash before post-sign bookkeeping without rebr
   expect(vault.broadcastTransaction).not.toHaveBeenCalled();
 });
 
+it('keeps an Earn external swap sent when recording its broadcast hash fails', async () => {
+  const { service, vault, backgroundApi, recordExternalEarnSwapAcceptance } =
+    makeService();
+  const account = 'external--wc--topic123--evm';
+  const network = 'evm--1';
+  const diagnostic = jest.spyOn(
+    defaultLogger.staking.page,
+    'workflowDiagnostic',
+  );
+  try {
+    backgroundApi.serviceAccount.getAccountAddressForApi.mockResolvedValue(
+      '0xaaa',
+    );
+    const storageError = new Error('storage write failed');
+    recordExternalEarnSwapAcceptance.mockRejectedValueOnce(storageError);
+    const unsignedTx = {
+      ...buildUnsignedTx('swap-uuid'),
+      encodedTx: { from: '0xaaa' },
+      swapInfo: { accountAddress: '0xaaa' } as IUnsignedTxPro['swapInfo'],
+    } as IUnsignedTxPro;
+    await expect(
+      service.signAndSendTransaction({
+        accountId: account,
+        networkId: network,
+        unsignedTx,
+        signOnly: false,
+        preserveBatchTxIds: true,
+      }),
+    ).resolves.toMatchObject({ txid: signatureOf('swap-uuid') });
+    expect(recordExternalEarnSwapAcceptance).toHaveBeenCalledTimes(1);
+    expect(diagnostic).toHaveBeenCalledWith(
+      {
+        flow: 'funding',
+        step: 'recordExternalAcceptance',
+        attemptId: 'swap-uuid',
+        networkId: network,
+        reason: 'recordFailed',
+      },
+      storageError,
+    );
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  } finally {
+    diagnostic.mockRestore();
+  }
+});
+
 it('recovers an externally broadcast Earn swap from real funding storage after bookkeeping fails', async () => {
   const {
     service,
@@ -676,8 +823,44 @@ it('recovers an externally broadcast Earn swap from real funding storage after b
   } = makeService();
   const account = 'external--wc--topic123--evm';
   const network = 'evm--1';
-  const entity = new SimpleDbEntityEarnFunding();
-  Reflect.set(entity, 'appStorage', createMemoryStorage(null));
+  const entity = new SimpleDbEntityEarnFunding({
+    store: createTableStore<{
+      scope: string;
+      groupId?: string;
+      status: string;
+      updatedAt: number;
+      swapTxUuid?: string;
+      destinationUuid?: string;
+      sourceScope?: string;
+      byteLength: number;
+      recordJson: string;
+    }>({
+      tableName: 'service_send_earn_funding_test' as IKnownTableStoreName,
+      primaryKey: 'scope',
+      columns: {
+        scope: 'TEXT',
+        groupId: 'TEXT',
+        status: 'TEXT',
+        updatedAt: 'INTEGER',
+        swapTxUuid: 'TEXT',
+        destinationUuid: 'TEXT',
+        sourceScope: 'TEXT',
+        byteLength: 'INTEGER',
+        recordJson: 'TEXT',
+      },
+      indexes: [
+        'groupId',
+        'status',
+        'updatedAt',
+        'swapTxUuid',
+        'destinationUuid',
+        'sourceScope',
+      ],
+      defaultOrderBy: { column: 'updatedAt', direction: 'desc' },
+    }),
+    legacyStorage: createMemoryStorage(null),
+  });
+  await entity.clearRawData();
   const token = {
     networkId: network,
     contractAddress: '0xtoken',
