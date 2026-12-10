@@ -187,6 +187,7 @@ jest.mock('../../WebView/utils/webViewNavigation', () => ({
 }));
 jest.mock('react-native', () => ({
   View: ({ children }: PropsWithChildren) => <div>{children}</div>,
+  StyleSheet: { hairlineWidth: 1 },
   AppState: {
     currentState: 'active',
     addEventListener: () => ({ remove: jest.fn() }),
@@ -314,6 +315,7 @@ jest.mock('@onekeyhq/components', () => {
     LinearGradient: View,
     SizableText: View,
     Skeleton: Object.assign(View, {
+      BodySm: View,
       BodyMd: View,
       BodyLg: View,
       HeadingMd: View,
@@ -1679,6 +1681,30 @@ it('paints a reopened support home from the live session and refreshes it in pla
   expect(screen.queryByTestId('support-conversation-42')).toBeNull();
   expect(screen.queryByTestId('support-home-header-skeleton')).toBeNull();
   expect(screen.queryByText('Loading')).toBeNull();
+});
+
+it('checks a remembered empty message list before calling it empty', async () => {
+  mockRoute.name = 'IntercomMessages';
+  const original = mockRequest.getMockImplementation();
+  mockRequest.mockImplementation(async (path, parameters) =>
+    path === 'conversations'
+      ? { conversation_page: { conversations: [] } }
+      : original?.(path, parameters),
+  );
+  const view = render(<SupportScreen />);
+  await screen.findByTestId('support-messages-empty');
+  view.unmount();
+  mockLiveSession = mockSession;
+  mockRequest.mockImplementation(original);
+  // The first message may have been sent since the empty list was cached.
+  const session = deferred<IIntercomMessengerSession>();
+  mockCreateSession.mockReturnValueOnce(session.promise);
+  render(<SupportScreen />);
+  expect(screen.getByTestId('support-conversation-list-skeleton')).toBeTruthy();
+  expect(screen.queryByTestId('support-messages-empty')).toBeNull();
+  await act(async () => session.resolve(mockSession));
+  await screen.findByTestId('support-conversation-42');
+  expect(screen.queryByTestId('support-messages-empty')).toBeNull();
 });
 
 it('shows placeholders on reopen when no live session can be reused', async () => {

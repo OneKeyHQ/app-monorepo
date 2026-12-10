@@ -254,6 +254,13 @@ export function SupportInbox({
   const awaiting = (resource: { settled: boolean }) =>
     !sessionError && !resource.settled;
   const inboxLoading = awaiting(inbox);
+  // Only this screen's own answer can call the list empty: a remembered empty
+  // list may predate the first conversation.
+  const inboxEmpty =
+    inbox.fresh && !inbox.failed && !inbox.data?.conversations.length;
+  // Rendered only while no row is, so it covers the first load, a retry after
+  // a failure, and a remembered empty list waiting for its check.
+  const showRowPlaceholders = !sessionError && !inbox.failed && !inboxEmpty;
   const openLoading = awaiting(open);
   const labelsLoading = awaiting(homeContent);
   // Home stacks cards from all three responses. Holding every placeholder until
@@ -330,7 +337,7 @@ export function SupportInbox({
           onClose={navigation.popStack}
         />
       ) : null}
-      <YStack px="$5" gap="$3" pb="$4">
+      <YStack px="$5" gap="$3" pb={home ? '$4' : '$2'}>
         {home && recentLimit && conversations.length ? (
           <YStack {...CARD_STYLE} overflow="hidden" py="$2">
             <XStack
@@ -544,34 +551,47 @@ export function SupportInbox({
             refreshing={refreshing}
             onRefresh={refresh}
             ListEmptyComponent={
-              <View>
-                {!home && inboxLoading ? (
-                  <YStack testID="support-conversation-list-skeleton">
-                    {Array.from(
-                      { length: CONVERSATION_PLACEHOLDER_ROWS },
-                      (_, index) => (
-                        <ConversationRowSkeleton key={index} />
-                      ),
-                    )}
-                  </YStack>
-                ) : null}
-                {inbox.settled && inbox.loading && !inbox.data ? (
-                  <Spinner />
-                ) : null}
-                {!home && inbox.data && !inbox.failed ? (
-                  <YStack testID="support-messages-empty">
-                    <Empty
-                      icon="BubbleOutline"
-                      // TODO(prototype): move the copy into onekey-i18n.
-                      title={
-                        intl.locale?.startsWith('zh')
-                          ? '还没有对话'
-                          : 'No conversations yet'
-                      }
-                    />
-                  </YStack>
-                ) : null}
-              </View>
+              home ? undefined : (
+                <View style={{ flex: 1 }}>
+                  {showRowPlaceholders ? (
+                    <YStack testID="support-conversation-list-skeleton">
+                      {Array.from(
+                        { length: CONVERSATION_PLACEHOLDER_ROWS },
+                        (_, index) => (
+                          <ConversationRowSkeleton key={index} />
+                        ),
+                      )}
+                    </YStack>
+                  ) : null}
+                  {inboxEmpty ? (
+                    <YStack
+                      testID="support-messages-empty"
+                      flex={1}
+                      justifyContent="center"
+                      // Sits a little above the middle, where the eye expects it.
+                      pb="$16"
+                    >
+                      <Empty
+                        icon="BubbleOutline"
+                        iconProps={{ size: '$10', mb: '$3' }}
+                        titleProps={{ size: '$headingMd', mb: '$1' }}
+                        descriptionProps={{ size: '$bodyMd' }}
+                        // TODO(prototype): move the copy into onekey-i18n.
+                        title={
+                          intl.locale?.startsWith('zh')
+                            ? '还没有对话'
+                            : 'No conversations yet'
+                        }
+                        description={
+                          intl.locale?.startsWith('zh')
+                            ? '发出的问题和回复会显示在这里'
+                            : 'Your questions and our replies will show up here'
+                        }
+                      />
+                    </YStack>
+                  ) : null}
+                </View>
+              )
             }
             renderItem={({ item }) => (
               <ConversationRow

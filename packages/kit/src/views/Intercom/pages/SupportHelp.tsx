@@ -145,6 +145,10 @@ function SupportHelpContent({
     emptyState = (
       <Empty
         icon="SearchOutline"
+        // Same scale as the empty message list.
+        pt="$10"
+        iconProps={{ size: '$10', mb: '$3' }}
+        titleProps={{ size: '$headingMd', mb: '$1' }}
         title={intl.formatMessage({
           id: ETranslations.global_search_no_results_title,
         })}

@@ -9,14 +9,17 @@ import { formatRelativeTimeAbbr } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import { SupportAvatar } from './SupportAvatar';
 
+// The app's list items use a 40 dp avatar beside two lines of text.
+const AVATAR_SIZE = 40;
+
 // Same box as a loaded row, so the list does not move when data arrives.
 export function ConversationRowSkeleton() {
   return (
-    <XStack mx="$2" px="$3" py="$3" gap="$3" alignItems="center">
-      <Skeleton w={32} h={32} radius="round" flexShrink={0} />
-      <YStack flex={1} minWidth={0} gap="$1">
-        <Skeleton.BodyMd w={120} />
-        <Skeleton.BodyMd w={200} maxWidth="100%" />
+    <XStack mx="$2" px="$3" py="$2.5" gap="$3" alignItems="center">
+      <Skeleton w={AVATAR_SIZE} h={AVATAR_SIZE} radius="round" flexShrink={0} />
+      <YStack flex={1} minWidth={0} gap="$0.5">
+        <Skeleton.BodyLg w={96} />
+        <Skeleton.BodyMd w={240} maxWidth="100%" />
       </YStack>
     </XStack>
   );
@@ -45,21 +48,21 @@ export function ConversationRow({
       // gap between rows replaces dividers.
       mx="$2"
       px="$3"
-      py="$3"
+      py="$2.5"
       gap="$3"
       alignItems="center"
       borderRadius="$3"
       borderCurve="continuous"
       {...listItemPressStyle}
     >
-      <SupportAvatar avatar={conversation.header.avatars[0] ?? admin?.avatar} />
-      <YStack flex={1} minWidth={0} gap="$1">
-        <XStack gap="$2" alignItems="center">
-          <SizableText
-            flex={1}
-            size={conversation.read ? '$bodyMd' : '$bodyMdMedium'}
-            numberOfLines={1}
-          >
+      <SupportAvatar
+        avatar={conversation.header.avatars[0] ?? admin?.avatar}
+        size={AVATAR_SIZE}
+      />
+      <YStack flex={1} minWidth={0} gap="$0.5">
+        {/* The smaller time sits on the title's baseline. */}
+        <XStack gap="$2" alignItems="baseline">
+          <SizableText flex={1} size="$bodyLgMedium" numberOfLines={1}>
             {conversation.title ||
               intl.formatMessage({ id: ETranslations.global_support })}
           </SizableText>
@@ -78,7 +81,9 @@ export function ConversationRow({
           <SizableText
             flex={1}
             size="$bodyMd"
-            color="$textSubdued"
+            // Unread rows stand out by their preview and dot; the title keeps
+            // one weight so rows do not change width as they are read.
+            color={conversation.read ? '$textSubdued' : '$text'}
             numberOfLines={1}
           >
             {summary ||

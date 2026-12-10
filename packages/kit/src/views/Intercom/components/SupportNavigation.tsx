@@ -1,4 +1,5 @@
 import { useIntl } from 'react-intl';
+import { StyleSheet } from 'react-native';
 
 import {
   Icon,
@@ -58,7 +59,7 @@ export function SupportNavigation({
       testID="support-navigation"
       role="tablist"
       bg="$bgApp"
-      borderTopWidth={1}
+      borderTopWidth={StyleSheet.hairlineWidth}
       borderTopColor="$borderSubdued"
       px="$2"
       py="$2"
@@ -75,10 +76,10 @@ export function SupportNavigation({
           // Web sizes a flex item from its content; equal tabs must not move
           // when a label loads or changes length.
           flexBasis={0}
-          minHeight={56}
+          minHeight={52}
           alignItems="center"
           justifyContent="center"
-          gap="$2"
+          gap="$1"
           borderRadius="$2"
           hoverStyle={{ bg: '$bgHover' }}
           pressStyle={{ bg: '$bgActive' }}
@@ -88,7 +89,8 @@ export function SupportNavigation({
             <Icon
               name={item.icon}
               size="$6"
-              color={item.selected ? '$icon' : '$iconSubdued'}
+              // Same colors as the app's own tab bar.
+              color={item.selected ? '$iconActive' : '$iconSubdued'}
             />
             {item.badge ? (
               // Fixed 8 dp: the default size token shrinks on narrow Android
@@ -103,12 +105,12 @@ export function SupportNavigation({
             ) : null}
           </XStack>
           {loading ? (
-            <Skeleton.BodyMd w={56} />
+            <Skeleton.BodySm w={40} />
           ) : (
             // Only the color marks the selected tab: a weight change would
             // reflow the label by a pixel.
             <SizableText
-              size="$bodyMdMedium"
+              size="$bodySmMedium"
               color={item.selected ? '$text' : '$textSubdued'}
             >
               {item.label}
