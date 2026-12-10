@@ -6630,6 +6630,7 @@ export enum ETranslations {
   swap_third_party_notice__desc = 'swap_third_party_notice__desc',
   swap_token_selector_contract_info = 'swap_token_selector.contract_info',
   swap_token_selector_popular_token = 'swap_token_selector.popular_token',
+  swap_top_up_token__action = 'swap_top_up_token__action',
   sweep_add_anyway = 'sweep_add_anyway',
   sweep_dust_sweep_conversion_progress = 'sweep_dust_sweep_conversion_progress',
   sweep_dust_sweep_paused = 'sweep_dust_sweep_paused',

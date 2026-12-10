@@ -6625,6 +6625,7 @@
   "swap_third_party_notice__desc": "Von Dritten zu deren Bedingungen bereitgestellt",
   "swap_token_selector.contract_info": "Im Explorer anzeigen",
   "swap_token_selector.popular_token": "Beliebtes Token",
+  "swap_top_up_token__action": "{token} aufladen",
   "sweep_add_anyway": "Trotzdem",
   "sweep_dust_sweep_conversion_progress": "{current} von {total} werden konvertiert...",
   "sweep_dust_sweep_paused": "Pausiert",

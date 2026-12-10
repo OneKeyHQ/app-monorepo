@@ -12,6 +12,7 @@ import {
   type ITradingViewNativeViewportRequest,
   clampTradingViewNativePanOffset,
   clampTradingViewNativeZoomScale,
+  getTradingViewNativeCenterPointIndex,
   getTradingViewNativePanOffsetAfterDataUpdate,
   getTradingViewNativePanPosition,
   getTradingViewNativeViewportForPointRange,
@@ -338,6 +339,7 @@ export function getTradingViewNativeChartRuntimeVisiblePointRange({
   };
   return {
     ...getTradingViewNativeVisiblePointRange(viewport),
+    centerIndex: getTradingViewNativeCenterPointIndex(viewport),
     followsLive: getTradingViewNativePanPosition(viewport).followsLive,
   };
 }

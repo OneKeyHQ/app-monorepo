@@ -6625,6 +6625,7 @@
   "swap_third_party_notice__desc": "तृतीय पक्षों द्वारा उनकी अपनी शर्तों के तहत प्रदान किया जाता है",
   "swap_token_selector.contract_info": "एक्सप्लोरर में देखें",
   "swap_token_selector.popular_token": "लोकप्रिय टोकन",
+  "swap_top_up_token__action": "{token} टॉप अप करें",
   "sweep_add_anyway": "फिर भी जोड़ें",
   "sweep_dust_sweep_conversion_progress": "कन्वर्ट हो रहे हैं: {current}/{total}...",
   "sweep_dust_sweep_paused": "रुका हुआ",

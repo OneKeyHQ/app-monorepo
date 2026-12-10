@@ -25,6 +25,7 @@ describe('the hovered compare legend row on web', () => {
       {
         compareKey: 'btc',
         indicator: 'COMPARE' as const,
+        instanceId: 'compare:btc',
         rect: { height: 15, width: 60, x: 4, y: 200 },
       },
     ];

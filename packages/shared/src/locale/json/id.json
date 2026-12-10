@@ -6625,6 +6625,7 @@
   "swap_third_party_notice__desc": "Disediakan pihak ketiga sesuai ketentuan mereka",
   "swap_token_selector.contract_info": "Lihat di penjelajah",
   "swap_token_selector.popular_token": "Token populer",
+  "swap_top_up_token__action": "Saldo {token} kurang, isi ulang",
   "sweep_add_anyway": "Tetap tambah",
   "sweep_dust_sweep_conversion_progress": "Mengonversi {current} dari {total}...",
   "sweep_dust_sweep_paused": "Dijeda",
