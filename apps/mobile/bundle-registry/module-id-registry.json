@@ -28281,6 +28281,7 @@
     "packages/kit/src/views/Swap/utils/swapReviewRebuildStateMachine.ts": 4688,
     "packages/kit/src/views/Swap/utils/swapReviewState.ts": 11086,
     "packages/kit/src/views/Swap/utils/swapRootColdStartUtils.ts": 7007,
+    "packages/kit/src/views/Swap/utils/swapSharedPairUtils.ts": 16580,
     "packages/kit/src/views/Swap/utils/swapStableCoinUtils.ts": 2476,
     "packages/kit/src/views/Swap/utils/swapStepHistory.ts": 13433,
     "packages/kit/src/views/Swap/utils/swapStockAnalytics.ts": 5508,
