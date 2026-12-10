@@ -84,7 +84,7 @@ class LavaMoatRspackPlugin {
               stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING - 1,
             },
             (assets) => {
-              const sesSource = getSesPreludeSource();
+              const sesSource = getSesPreludeSource(this.options.swcTarget);
               const lockdownCall = `\n;if (typeof repairIntrinsics === 'function') { repairIntrinsics(${JSON.stringify(this.options.lockdown)}); hardenIntrinsics(); }\n;\n`;
               for (const [filename, orig] of Object.entries(assets)) {
                 if (!filename.endsWith('.js')) continue;

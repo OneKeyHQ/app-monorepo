@@ -305,7 +305,8 @@ test('message listener repair supports removeEventListener, deduplication, and c
   assert.equal(resizeSnapshot, undefined);
 });
 
-test('getSesPreludeSource transpiles optional chaining when swcTarget is es2017', () => {
+test('getSesPreludeSource transpiles optional chaining when swcTarget is es2017 and initializes in classic script', () => {
+  const vm = require('vm');
   const { getSesPreludeSource } = require('./runtime.cjs');
   const transpiled = getSesPreludeSource('es2017');
   assert.ok(transpiled.length > 1000);
@@ -316,6 +317,17 @@ test('getSesPreludeSource transpiles optional chaining when swcTarget is es2017'
   const acorn = require('acorn');
   const ast = acorn.parse(transpiled, { ecmaVersion: 2020 });
   assert.equal(ast.type, 'Program');
+
+  // Execute as a classic (non-strict) script to ensure SES initializes without SES_NO_SLOPPY
+  // and does not leak strict mode to subsequent `with (...)` wrappers in the same bundle.
+  const ctx = vm.createContext({ console });
+  vm.runInContext(
+    `${transpiled}\nvar __sloppyCheck; with ({ x: 42 }) { __sloppyCheck = x; }`,
+    ctx,
+  );
+  assert.equal(typeof ctx.Compartment, 'function');
+  assert.equal(typeof ctx.repairIntrinsics, 'function');
+  assert.equal(ctx.__sloppyCheck, 42);
 });
 
 test('runtime-kernel works without Object.fromEntries and preserves top/parent window identity', () => {

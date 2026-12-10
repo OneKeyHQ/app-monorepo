@@ -238,6 +238,7 @@ function minifyJsSource(cacheKey, rawSource, swcTarget) {
     const swc = require('@swc/core');
     if (swcTarget) {
       const transformed = swc.transformSync(rawSource, {
+        isModule: false,
         jsc: {
           parser: { syntax: 'ecmascript' },
           target: swcTarget,
@@ -269,7 +270,10 @@ function minifyJsSource(cacheKey, rawSource, swcTarget) {
 
 function getSesPreludeSource(swcTarget) {
   const rawSes = fs.readFileSync(require.resolve('ses'), 'utf8');
-  return minifyJsSource('ses-prelude', rawSes, swcTarget);
+  const minified = minifyJsSource('ses-prelude', rawSes, swcTarget);
+  // Keep SES initialization inside its own strict IIFE so classic-script runtime
+  // bundles satisfy SES_NO_SLOPPY without making outer `with (...)` wrappers strict.
+  return `(function(){"use strict";${minified}})();`;
 }
 
 module.exports = {
