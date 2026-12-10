@@ -1,8 +1,6 @@
 /** @jest-environment jsdom */
 
-import { useEffect, useState } from 'react';
-
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
@@ -19,7 +17,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceSwap: {
-      getStockFundingFromToken: (params: unknown) => mockFetch(params),
+      getStockTopUpSourceToken: (params: unknown) => mockFetch(params),
     },
   },
 }));
@@ -29,23 +27,6 @@ jest.mock('../../../hooks/useAppNavigation', () => ({
 }));
 jest.mock('../../../hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => mockIsFocused,
-}));
-// The real hook waits on navigation focus, which this test has no tree for.
-jest.mock('../../../hooks/usePromiseResult', () => ({
-  usePromiseResult: <T,>(method: () => Promise<T>, deps: unknown[]) => {
-    const [result, setResult] = useState<T>();
-    useEffect(() => {
-      let cancelled = false;
-      void method().then((value) => {
-        if (!cancelled) setResult(value);
-      });
-      return () => {
-        cancelled = true;
-      };
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, deps);
-    return { result };
-  },
 }));
 
 const request: IReceiveStockTopUpParams = {
@@ -68,7 +49,7 @@ const source: ISwapToken = {
 
 function swapParams() {
   return mockPushModal.mock.calls[0][1].params as {
-    stockFundingFromToken?: ISwapToken;
+    stockFundingTopUp?: boolean;
     importToToken?: ISwapToken;
     fromAmount?: string;
     hideStockAndProTabs?: boolean;
@@ -82,40 +63,33 @@ beforeEach(() => {
   mockFetch.mockResolvedValue(source);
 });
 
-it('looks for the largest stable coin on another network', async () => {
-  const { result } = renderHook(() => useReceiveStockTopUpSwap(request));
-  expect(result.current.source).toBeUndefined();
-  await waitFor(() => expect(result.current.source).toEqual(source));
+it('asks for the source ahead, so the swap has it ready', async () => {
+  renderHook(() => useReceiveStockTopUpSwap(request));
+  await act(async () => {});
+  expect(mockFetch).toHaveBeenCalledTimes(1);
   expect(mockFetch).toHaveBeenCalledWith({
     stockFunding: request.stockFunding,
     toToken: request.payToken,
-    largestFirst: true,
+    neededUsd: '45.78',
   });
 });
 
-it('offers nothing without a request, a source, or a working lookup', async () => {
-  const none = renderHook(() => useReceiveStockTopUpSwap(undefined));
+it('offers nothing without a request', async () => {
+  const { result } = renderHook(() => useReceiveStockTopUpSwap(undefined));
   await act(async () => {});
+  act(() => result.current.onPress());
   expect(mockFetch).not.toHaveBeenCalled();
-  act(() => none.result.current.onPress());
-
-  mockFetch.mockResolvedValue(undefined);
-  const empty = renderHook(() => useReceiveStockTopUpSwap(request));
-  await act(async () => {});
-  act(() => empty.result.current.onPress());
-
-  mockFetch.mockRejectedValue(new Error('offline'));
-  const failed = renderHook(() => useReceiveStockTopUpSwap(request));
-  await act(async () => {});
-  act(() => failed.result.current.onPress());
-
-  expect(failed.result.current.source).toBeUndefined();
   expect(mockPushModal).not.toHaveBeenCalled();
 });
 
-it('opens the swap on the found source with what the buy is short of', async () => {
+it.each([
+  ['is still running', () => new Promise<ISwapToken | undefined>(() => {})],
+  ['found nothing', async () => undefined],
+  ['failed', async () => Promise.reject(new Error('offline'))],
+])('opens the swap even when the lookup %s', async (_name, lookup) => {
+  mockFetch.mockImplementation(lookup);
   const { result } = renderHook(() => useReceiveStockTopUpSwap(request));
-  await waitFor(() => expect(result.current.source).toEqual(source));
+  await act(async () => {});
   act(() => result.current.onPress());
   expect(mockPushModal).toHaveBeenCalledTimes(1);
   expect(mockPushModal.mock.calls[0][0]).toBe(EModalRoutes.SwapModal);
@@ -124,7 +98,7 @@ it('opens the swap on the found source with what the buy is short of', async () 
   );
   expect(swapParams()).toEqual(
     expect.objectContaining({
-      stockFundingFromToken: source,
+      stockFundingTopUp: true,
       importToToken: request.payToken,
       fromAmount: '45.78',
       hideStockAndProTabs: true,
@@ -136,7 +110,6 @@ it('closes itself once the swap is broadcast and it is back in front', async () 
   const { result, rerender } = renderHook(() =>
     useReceiveStockTopUpSwap(request),
   );
-  await waitFor(() => expect(result.current.source).toEqual(source));
   act(() => result.current.onPress());
 
   // The swap modal covers this page while it broadcasts.
@@ -161,7 +134,6 @@ it('stays open when the swap is closed without a broadcast', async () => {
   const { result, rerender } = renderHook(() =>
     useReceiveStockTopUpSwap(request),
   );
-  await waitFor(() => expect(result.current.source).toEqual(source));
   act(() => result.current.onPress());
   mockIsFocused = false;
   rerender();

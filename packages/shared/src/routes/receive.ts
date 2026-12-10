@@ -58,8 +58,7 @@ export type IReceiveSelectNetworkParams = {
 };
 
 // A stock buy that is short of its pay token. With it the selector also
-// offers a swap into that token from the account's stable coins on other
-// networks.
+// offers a swap into that token from what the account already holds.
 export type IReceiveStockTopUpParams = {
   stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
   payToken: ISwapToken;

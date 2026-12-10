@@ -4,6 +4,7 @@ import {
   getStockFundingTokenKey,
   isStockPayNetworkFunded,
   selectStockFundingToken,
+  selectStockTopUpSource,
 } from './swapStockFundingUtils';
 
 function token(
@@ -39,23 +40,6 @@ describe('stock funding source selection', () => {
     expect(select([dai, usdt, usdc], verified)).toEqual(usdc);
     expect(select([dai, usdt], verified)).toEqual(usdt);
     expect(select([dai], verified)).toEqual(dai);
-  });
-
-  it('ranks by value alone when asked for the largest holding', () => {
-    const largest = (tokens: ISwapToken[]) =>
-      selectStockFundingToken({
-        tokens,
-        stableTokenKeys: verified,
-        targetNetworkId: 'evm--56',
-        targetSymbol: 'USDC',
-        largestFirst: true,
-      });
-    expect(largest([dai, usdt, usdc])).toEqual(dai);
-    expect(largest([usdt, usdc])).toEqual(usdt);
-    // Still never the target chain, and never change below $5.
-    expect(
-      largest([token('USDT', '900', 'evm--56'), token('USDC', '4', 'evm--10')]),
-    ).toBeUndefined();
   });
 
   it('takes the largest fiat value within the preferred family', () => {
@@ -137,5 +121,89 @@ describe('funded stock pay network', () => {
         { ...token('USDC', '0'), fiatValue: undefined, price: undefined },
       ]),
     ).toBe(false);
+  });
+});
+
+describe('stock top-up source selection', () => {
+  const native = (
+    symbol: string,
+    balance: string,
+    price: string,
+    networkId: string,
+  ): ISwapToken => ({
+    symbol,
+    networkId,
+    contractAddress: '',
+    isNative: true,
+    decimals: 18,
+    balanceParsed: balance,
+    price,
+  });
+  const bnb = native('BNB', '0.05', '600', 'evm--56');
+  const eth = native('ETH', '0.1', '1500', 'evm--1');
+  const sol = native('SOL', '2', '100', 'sol--101');
+  const ethUsdt = token('USDT', '518');
+  const arbUsdc = token('USDC', '40', 'evm--42161');
+  const select = (
+    tokens: ISwapToken[],
+    options: Partial<Parameters<typeof selectStockTopUpSource>[0]> = {},
+  ) =>
+    selectStockTopUpSource({ tokens, targetNetworkId: 'evm--56', ...options });
+
+  it('tries the pay network native token, then stable coins and native tokens elsewhere', () => {
+    expect(select([eth, ethUsdt, sol, bnb])).toEqual(bnb);
+    expect(select([eth, ethUsdt, sol])).toEqual(ethUsdt);
+    expect(select([eth, sol])).toEqual(sol);
+    expect(select([])).toBeUndefined();
+  });
+
+  it('takes the holding worth the most within a kind', () => {
+    expect(select([arbUsdc, ethUsdt])).toEqual(ethUsdt);
+    expect(select([eth, sol])).toEqual(sol);
+  });
+
+  it('asks $20 of the pay network native token and $5 of the others', () => {
+    const smallBnb = { ...bnb, balanceParsed: '0.03' };
+    expect(select([smallBnb, arbUsdc])).toEqual(arbUsdc);
+    expect(select([smallBnb])).toBeUndefined();
+    expect(
+      select([token('USDC', '4.99'), native('ETH', '0.003', '1500', 'evm--1')]),
+    ).toBeUndefined();
+  });
+
+  it('never offers another token of the pay network or an unverified one', () => {
+    const sameChainUsdc = token('USDC', '900', 'evm--56');
+    const meme = token('PEPE', '900');
+    expect(select([sameChainUsdc, meme])).toBeUndefined();
+    // With the stable coin check answered, symbols alone no longer count.
+    expect(select([ethUsdt], { stableTokenKeys: new Set() })).toBeUndefined();
+    expect(
+      select([meme], {
+        stableTokenKeys: new Set([getStockFundingTokenKey(meme)]),
+      }),
+    ).toEqual(meme);
+  });
+
+  it('lets a holding that covers the shortfall win over an earlier kind', () => {
+    // $30 of BNB cannot pay for $45.78; the stable coin on Ethereum can.
+    expect(select([bnb, ethUsdt], { neededUsd: '45.78' })).toEqual(ethUsdt);
+    expect(select([bnb, ethUsdt], { neededUsd: '25' })).toEqual(bnb);
+    // Nothing covers it: back to the plain order.
+    expect(select([bnb, arbUsdc], { neededUsd: '500' })).toEqual(bnb);
+    expect(
+      select([bnb, ethUsdt], { neededUsd: '45.78', preferCovering: false }),
+    ).toEqual(bnb);
+  });
+
+  it('counts a native token without what it keeps back for fees', () => {
+    // 0.05 BNB is $30, but only 0.04 of it, $24, can be swapped away.
+    const options = {
+      neededUsd: '28',
+      reserveGasByNetwork: { 'evm--56': 0.01 },
+    };
+    expect(select([bnb, arbUsdc], options)).toEqual(arbUsdc);
+    expect(select([bnb, arbUsdc], { ...options, neededUsd: '24' })).toEqual(
+      bnb,
+    );
   });
 });

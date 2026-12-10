@@ -9,6 +9,8 @@ import {
   ESwapTabSwitchType,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { resolveSwapMaxAmountWithGasReserve } from './swapAmountUtils';
+
 import type { ISwapStockFundingAccount } from './swapStockFundedNetworks';
 
 // Bridging takes a fee out of what arrives. Asking for exactly the missing
@@ -39,21 +41,49 @@ export function buildSwapStockFundingAmount({
     .toFixed();
 }
 
-// The requested amount, held to what the funding source actually has.
+// A native amount longer than this reads as noise in the From field.
+const STOCK_FUNDING_NATIVE_PREFILL_DECIMALS = 6;
+
+// The requested amount, held to what the funding source actually has. It is
+// asked for in the pay token, a stable coin: another stable coin fills it one
+// for one, a native token at its price and never into what it keeps for fees.
 export function resolveSwapStockFundingPrefill({
   amount,
   sourceBalance,
+  native,
 }: {
   amount?: string;
   sourceBalance?: string;
+  native?: { price?: string; decimals: number; reserveGas?: number };
 }) {
   const amountBN = new BigNumber(amount ?? '');
   if (!amountBN.isFinite() || !amountBN.gt(0)) return undefined;
   const balanceBN = new BigNumber(sourceBalance ?? '');
-  if (balanceBN.isFinite() && balanceBN.gt(0) && balanceBN.lt(amountBN)) {
-    return balanceBN.toFixed();
+  if (!native) {
+    if (balanceBN.isFinite() && balanceBN.gt(0) && balanceBN.lt(amountBN)) {
+      return balanceBN.toFixed();
+    }
+    return amountBN.toFixed();
   }
-  return amountBN.toFixed();
+  const price = new BigNumber(native.price ?? '');
+  if (!price.isFinite() || !price.gt(0) || !balanceBN.isFinite()) {
+    return undefined;
+  }
+  const decimals = Math.min(
+    native.decimals,
+    STOCK_FUNDING_NATIVE_PREFILL_DECIMALS,
+  );
+  const { maxAmount } = resolveSwapMaxAmountWithGasReserve({
+    balance: balanceBN,
+    reserveGas: native.reserveGas,
+    decimals,
+  });
+  // Nothing spendable: the swap's own insufficient balance state says so.
+  if (!maxAmount.gt(0)) return undefined;
+  return BigNumber.min(
+    amountBN.div(price).decimalPlaces(decimals, BigNumber.ROUND_UP),
+    maxAmount,
+  ).toFixed();
 }
 
 // What the deposit page needs to offer a swap into the pay token: only a
@@ -94,16 +124,14 @@ export function buildSwapStockTopUpRequest({
   };
 }
 
-// Route for the cross-chain swap the deposit page offers: To is the pay token
-// to top up, From is the source the page already found, and the Stocks and
-// Pro tabs stay out of a swap that has one job.
+// Route for the swap the deposit page offers: To is the pay token to top up,
+// From is found by the swap itself in the top-up source order, and the
+// Stocks and Pro tabs stay out of a swap that has one job.
 export function buildSwapStockTopUpRoute({
   request,
-  fromToken,
   onSwapBroadcast,
 }: {
   request: IReceiveStockTopUpParams;
-  fromToken: ISwapToken;
   onSwapBroadcast?: () => void;
 }) {
   return [
@@ -112,7 +140,7 @@ export function buildSwapStockTopUpRoute({
       screen: EModalSwapRoutes.SwapStockFunding,
       params: {
         stockFunding: request.stockFunding,
-        stockFundingFromToken: fromToken,
+        stockFundingTopUp: true,
         importAccountKey: request.stockFunding.accountKey || undefined,
         importToToken: request.payToken,
         swapTabSwitchType: ESwapTabSwitchType.SWAP,

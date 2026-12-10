@@ -66,6 +66,59 @@ describe('prefill held to the funding source', () => {
       ).toBeUndefined();
     },
   );
+
+  describe('from a native token', () => {
+    const bnb = { price: '600', decimals: 18 };
+
+    it('converts the dollars at the token price, rounded up', () => {
+      expect(
+        resolveSwapStockFundingPrefill({
+          amount: '45.78',
+          sourceBalance: '1',
+          native: bnb,
+        }),
+      ).toBe('0.0763');
+      expect(
+        resolveSwapStockFundingPrefill({
+          amount: '45.78',
+          sourceBalance: '1',
+          native: { price: '1470.41', decimals: 18 },
+        }),
+      ).toBe('0.031135');
+    });
+
+    it('never reaches into what the network keeps for fees', () => {
+      expect(
+        resolveSwapStockFundingPrefill({
+          amount: '45.78',
+          sourceBalance: '0.05',
+          native: { ...bnb, reserveGas: 0.01 },
+        }),
+      ).toBe('0.04');
+      // No reserve known: the whole balance is the limit.
+      expect(
+        resolveSwapStockFundingPrefill({
+          amount: '45.78',
+          sourceBalance: '0.05',
+          native: bnb,
+        }),
+      ).toBe('0.05');
+    });
+
+    it.each([
+      ['an empty balance', { sourceBalance: '0', native: bnb }],
+      ['an unknown balance', { native: bnb }],
+      [
+        'a balance the fee reserve uses up',
+        { sourceBalance: '0.005', native: { ...bnb, reserveGas: 0.01 } },
+      ],
+      ['no price', { sourceBalance: '1', native: { decimals: 18 } }],
+    ])('fills nothing with %s', (_name, source) => {
+      expect(
+        resolveSwapStockFundingPrefill({ amount: '45.78', ...source }),
+      ).toBeUndefined();
+    });
+  });
 });
 
 const account = { accountKey: 'wallet|account', indexedAccountId: 'account' };
@@ -137,16 +190,9 @@ describe('stock top-up request', () => {
 });
 
 describe('stock top-up swap route', () => {
-  const fromToken: ISwapToken = {
-    symbol: 'USDT',
-    networkId: 'evm--1',
-    contractAddress: '0xeth-usdt',
-    decimals: 6,
-    balanceParsed: '518.49',
-  };
   const base = {
     stockFunding: account,
-    stockFundingFromToken: fromToken,
+    stockFundingTopUp: true,
     importAccountKey: account.accountKey,
     importToToken: payToken,
     swapTabSwitchType: ESwapTabSwitchType.SWAP,
@@ -156,11 +202,10 @@ describe('stock top-up swap route', () => {
     closeModalAfterSwapBroadcast: true,
   };
 
-  it('opens the funding swap on the found source, without the Stocks and Pro tabs', () => {
+  it('opens the funding swap as a top-up, without the Stocks and Pro tabs', () => {
     expect(
       buildSwapStockTopUpRoute({
         request: { stockFunding: account, payToken },
-        fromToken,
       }),
     ).toEqual([
       EModalRoutes.SwapModal,
@@ -173,7 +218,6 @@ describe('stock top-up swap route', () => {
     expect(
       buildSwapStockTopUpRoute({
         request: { stockFunding: account, payToken, fromAmount: '45.78' },
-        fromToken,
         onSwapBroadcast,
       }),
     ).toEqual([

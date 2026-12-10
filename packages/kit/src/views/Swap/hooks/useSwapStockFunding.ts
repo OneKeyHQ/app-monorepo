@@ -20,7 +20,7 @@ import { resolveSwapStockFundingPrefill } from '../utils/swapStockFundingEntryUt
 import { useSwapTokenRiskCheck } from './useSwapTokenRiskCheck';
 
 export function useSwapStockFunding(params?: ISwapInitParams) {
-  const { stockFunding, stockFundingFromToken, importToToken, fromAmount } =
+  const { stockFunding, stockFundingTopUp, importToToken, fromAmount } =
     params ?? {};
   const { store } = useSwapContextData();
   const { getSelectedAccount } = useAccountSelectorActions().current;
@@ -35,14 +35,26 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
       fromSelectionChanged.current = true;
     });
     void (async () => {
-      // The entry that opened this flow may already have found the source.
-      const token =
-        stockFundingFromToken ??
-        (await backgroundApiProxy.serviceSwap.getStockFundingFromToken({
-          stockFunding,
-          toToken: importToToken,
-        }));
+      const { serviceSwap } = backgroundApiProxy;
+      const token = stockFundingTopUp
+        ? await serviceSwap.getStockTopUpSourceToken({
+            stockFunding,
+            toToken: importToToken,
+            neededUsd: fromAmount,
+          })
+        : await serviceSwap.getStockFundingFromToken({
+            stockFunding,
+            toToken: importToToken,
+          });
       if (!token || (await checkRiskToken(token))) return;
+      // Resolves with no reserve when the network's config cannot be read.
+      const reserveGas = token.isNative
+        ? (
+            await serviceSwap.fetchSwapNativeTokenConfig({
+              networkId: token.networkId,
+            })
+          ).reserveGas
+        : undefined;
       if (
         cancelled ||
         fromSelectionChanged.current ||
@@ -65,6 +77,15 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
       const prefill = resolveSwapStockFundingPrefill({
         amount: fromAmount,
         sourceBalance: token.balanceParsed,
+        ...(token.isNative
+          ? {
+              native: {
+                price: token.price,
+                decimals: token.decimals,
+                reserveGas,
+              },
+            }
+          : {}),
       });
       if (
         prefill &&
@@ -84,7 +105,7 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
     };
   }, [
     stockFunding,
-    stockFundingFromToken,
+    stockFundingTopUp,
     importToToken,
     fromAmount,
     store,

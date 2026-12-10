@@ -7,6 +7,9 @@ import {
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+// Holdings worth less than this are change, not something to fund a buy from.
+export const STOCK_FUNDING_SOURCE_MIN_USD = 5;
+
 export function getStockFundingStablecoinFamily(symbol: string) {
   switch (symbol.toUpperCase()) {
     case 'USDT':
@@ -57,13 +60,10 @@ export function selectStockFundingToken({
   targetNetworkId,
   targetSymbol,
   stableTokenKeys,
-  largestFirst,
 }: {
   tokens: ISwapToken[];
   targetNetworkId: string;
   targetSymbol: string;
-  // Rank by value alone instead of preferring the target's own stable coin.
-  largestFirst?: boolean;
   // Undefined means the classification request failed; an empty set is a
   // successful response with no verified stable coins and must not use symbols.
   stableTokenKeys?: ReadonlySet<string>;
@@ -76,10 +76,11 @@ export function selectStockFundingToken({
     const value = getStockFundingTokenValue(token);
     const family = getStockFundingStablecoinFamily(token.symbol);
     if (
+      token.isNative ||
       token.networkId === targetNetworkId ||
       !new BigNumber(token.balanceParsed ?? '0').gt(0) ||
       !value.isFinite() ||
-      value.lt(5) ||
+      value.lt(STOCK_FUNDING_SOURCE_MIN_USD) ||
       (stableTokenKeys
         ? !stableTokenKeys.has(getStockFundingTokenKey(token))
         : !family)
@@ -87,9 +88,7 @@ export function selectStockFundingToken({
       return;
     }
     let priority = 2;
-    if (largestFirst) {
-      priority = 0;
-    } else if (family) {
+    if (family) {
       priority = family === targetFamily ? 0 : 1;
     }
     if (
@@ -102,4 +101,114 @@ export function selectStockFundingToken({
     }
   });
   return selected;
+}
+
+export type IStockTopUpSourceKind =
+  | 'sameChainNative'
+  | 'otherChainStable'
+  | 'otherChainNative';
+
+// Where the swap offered on a stock buy's deposit page starts from, in the
+// order tried; within a kind the holding worth the most wins. This list is the
+// whole rule: reorder, add or drop a line here to change it.
+export const STOCK_TOP_UP_SOURCE_ORDER: ReadonlyArray<{
+  kind: IStockTopUpSourceKind;
+  minUsd: number;
+}> = [
+  // Same network as the pay token: no bridge, so the quickest to arrive.
+  { kind: 'sameChainNative', minUsd: 20 },
+  { kind: 'otherChainStable', minUsd: STOCK_FUNDING_SOURCE_MIN_USD },
+  { kind: 'otherChainNative', minUsd: STOCK_FUNDING_SOURCE_MIN_USD },
+];
+
+// When the buy says how much it is short of, a holding that covers it wins
+// over an earlier kind that does not. Turn off to always take the first kind
+// that meets its minimum.
+export const STOCK_TOP_UP_PREFER_COVERING_SOURCE = true;
+
+function getStockTopUpSourceKind({
+  token,
+  targetNetworkId,
+  stableTokenKeys,
+}: {
+  token: ISwapToken;
+  targetNetworkId: string;
+  stableTokenKeys?: ReadonlySet<string>;
+}): IStockTopUpSourceKind | undefined {
+  const isSameChain = token.networkId === targetNetworkId;
+  if (token.isNative) {
+    return isSameChain ? 'sameChainNative' : 'otherChainNative';
+  }
+  // The pay token's own network already offers its other stable coin in the
+  // buy panel's pay token list.
+  if (isSameChain) return undefined;
+  const isStable = stableTokenKeys
+    ? stableTokenKeys.has(getStockFundingTokenKey(token))
+    : Boolean(getStockFundingStablecoinFamily(token.symbol));
+  return isStable ? 'otherChainStable' : undefined;
+}
+
+export function selectStockTopUpSource({
+  tokens,
+  targetNetworkId,
+  stableTokenKeys,
+  neededUsd,
+  reserveGasByNetwork,
+  preferCovering = STOCK_TOP_UP_PREFER_COVERING_SOURCE,
+}: {
+  tokens: ISwapToken[];
+  targetNetworkId: string;
+  // Same meaning as in selectStockFundingToken.
+  stableTokenKeys?: ReadonlySet<string>;
+  // What the buy is short of, in dollars.
+  neededUsd?: string;
+  // What each network keeps back of its native token for fees.
+  reserveGasByNetwork?: Readonly<Record<string, number | undefined>>;
+  preferCovering?: boolean;
+}) {
+  const candidates = tokens.flatMap((token) => {
+    const kind = getStockTopUpSourceKind({
+      token,
+      targetNetworkId,
+      stableTokenKeys,
+    });
+    const balance = new BigNumber(token.balanceParsed ?? '0');
+    const value = getStockFundingTokenValue(token);
+    if (!kind || !balance.gt(0) || !value.isFinite() || !value.gt(0)) {
+      return [];
+    }
+    // A native token cannot all be swapped away: part of it pays the fee.
+    const reserve = new BigNumber(
+      (token.isNative ? reserveGasByNetwork?.[token.networkId] : 0) ?? 0,
+    );
+    const spendable =
+      reserve.isFinite() && reserve.gt(0)
+        ? value.times(BigNumber.max(0, balance.minus(reserve))).div(balance)
+        : value;
+    return [{ token, kind, value, spendable }];
+  });
+  const pick = (pool: typeof candidates) => {
+    for (const { kind, minUsd } of STOCK_TOP_UP_SOURCE_ORDER) {
+      let best: (typeof candidates)[number] | undefined;
+      for (const candidate of pool) {
+        if (
+          candidate.kind === kind &&
+          candidate.value.gte(minUsd) &&
+          (!best || candidate.value.gt(best.value))
+        ) {
+          best = candidate;
+        }
+      }
+      if (best) return best.token;
+    }
+    return undefined;
+  };
+  const needed = new BigNumber(neededUsd ?? '');
+  if (preferCovering && needed.isFinite() && needed.gt(0)) {
+    const covering = pick(
+      candidates.filter((candidate) => candidate.spendable.gte(needed)),
+    );
+    if (covering) return covering;
+  }
+  return pick(candidates);
 }

@@ -144,10 +144,8 @@ function ReceiveSelectorContent() {
     stockTopUp,
     showDoneButton,
   } = route.params ?? {};
-  const { source: stockTopUpSource, onPress: handleStockTopUpSwapPress } =
+  const { onPress: handleStockTopUpSwapPress } =
     useReceiveStockTopUpSwap(stockTopUp);
-  // Decided by the route alone: the option itself shows up once its source is
-  // found, and the page must not change containers when it does.
   const hasExtraOption = Boolean(showSwapEntry || stockTopUp);
 
   // Exchanges cannot withdraw to Lightning invoices, so the
@@ -653,7 +651,7 @@ function ReceiveSelectorContent() {
               />
             )}
           />
-          {stockTopUp && stockTopUpSource ? (
+          {stockTopUp ? (
             <ReceiveOptions
               testID={ReceiveTestIDs.StockTopUpSwapOption}
               icon="SwitchHorOutline"

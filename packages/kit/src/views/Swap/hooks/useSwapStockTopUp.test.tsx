@@ -30,7 +30,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceSwap: {
-      getStockFundingFromToken: (params: unknown) => mockFetch(params),
+      getStockTopUpSourceToken: (params: unknown) => mockFetch(params),
     },
   },
 }));
@@ -112,7 +112,6 @@ describe('useSwapStockTopUpSourcePrewarm', () => {
     expect(mockFetch).toHaveBeenCalledWith({
       stockFunding: mockAccount,
       toToken: payToken,
-      largestFirst: true,
     });
 
     jest.advanceTimersByTime(50 * 1000);

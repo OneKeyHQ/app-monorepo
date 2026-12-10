@@ -220,9 +220,9 @@ export interface ISwapInitParams {
     indexedAccountId?: string;
     otherWalletTypeAccountId?: string;
   };
-  // The funding source the opener already found: the funding flow starts on
-  // it instead of looking one up again.
-  stockFundingFromToken?: ISwapToken;
+  // Opened from a stock buy's deposit page: From follows the top-up source
+  // order instead of the rule of the pay token list's own swap entry.
+  stockFundingTopUp?: boolean;
   // The current Market token side; resolved using Swap's loaded capabilities.
   marketSwapDirection?: 'from' | 'to';
   importFromAccount?: {

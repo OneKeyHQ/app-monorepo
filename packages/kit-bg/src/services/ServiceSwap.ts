@@ -218,10 +218,12 @@ import {
   shouldUpdateSwapHistoryAfterTxState,
 } from './utils/swapHistoryStatusUtils';
 import {
+  STOCK_FUNDING_SOURCE_MIN_USD,
   getStockFundingTokenKey,
   getStockFundingTokenValue,
   isStockPayNetworkFunded,
   selectStockFundingToken,
+  selectStockTopUpSource,
 } from './utils/swapStockFundingUtils';
 
 import type { IAllNetworkAccountInfo } from './ServiceAllNetwork/ServiceAllNetwork';
@@ -2459,11 +2461,9 @@ export default class ServiceSwap extends ServiceBase {
   async getStockFundingFromToken({
     stockFunding,
     toToken,
-    largestFirst,
   }: {
     stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
     toToken: ISwapToken;
-    largestFirst?: boolean;
   }): Promise<ISwapToken | undefined> {
     if (
       !stockFunding.indexedAccountId &&
@@ -2482,8 +2482,87 @@ export default class ServiceSwap extends ServiceBase {
       stableTokenKeys,
       targetNetworkId: toToken.networkId,
       targetSymbol: toToken.symbol,
-      largestFirst,
     });
+  }
+
+  // Where the swap on a stock buy's deposit page starts from. The order lives
+  // in STOCK_TOP_UP_SOURCE_ORDER; when nothing there qualifies it is still the
+  // pay network's own native token, so the swap never opens without a From
+  // unless that network cannot swap in place.
+  @backgroundMethod()
+  async getStockTopUpSourceToken({
+    stockFunding,
+    toToken,
+    neededUsd,
+  }: {
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
+    toToken: ISwapToken;
+    // What the buy is short of, when it said so.
+    neededUsd?: string;
+  }): Promise<ISwapToken | undefined> {
+    const { indexedAccountId, otherWalletTypeAccountId } = stockFunding;
+    if (!indexedAccountId && !otherWalletTypeAccountId) {
+      return undefined;
+    }
+    const targetNetworkId = toToken.networkId;
+    const { tokens, stableTokenKeys, canSwapOnTargetNetwork } =
+      await this.getStockFundingTokensMemo(
+        stockFunding.accountKey,
+        indexedAccountId,
+        otherWalletTypeAccountId,
+        targetNetworkId,
+      );
+    const nativeNetworkIds = Array.from(
+      new Set(
+        tokens
+          .filter((token) => token.isNative)
+          .map((token) => token.networkId),
+      ),
+    );
+    // Resolves with no reserve when a network's config cannot be read.
+    const reserves = await Promise.all(
+      nativeNetworkIds.map((networkId) =>
+        this.fetchSwapNativeTokenConfig({ networkId }),
+      ),
+    );
+    const selected = selectStockTopUpSource({
+      tokens,
+      stableTokenKeys,
+      targetNetworkId,
+      neededUsd,
+      reserveGasByNetwork: Object.fromEntries(
+        reserves.map((config) => [config.networkId, config.reserveGas]),
+      ),
+    });
+    if (selected || !canSwapOnTargetNetwork) return selected;
+    const heldNative = tokens.find(
+      (token) => token.isNative && token.networkId === targetNetworkId,
+    );
+    if (heldNative) return heldNative;
+    try {
+      // A native token the account holds none of is not among its holdings.
+      const account = await this.backgroundApi.serviceAccount.getNetworkAccount(
+        {
+          deriveType:
+            await this.backgroundApi.serviceNetwork.getGlobalDeriveTypeOfNetwork(
+              { networkId: targetNetworkId },
+            ),
+          indexedAccountId,
+          accountId: indexedAccountId ? undefined : otherWalletTypeAccountId,
+          networkId: targetNetworkId,
+        },
+      );
+      const details = await this.fetchSwapTokenDetails({
+        networkId: targetNetworkId,
+        contractAddress: '',
+        accountId: account.id,
+        accountAddress: account.addressDetail?.address ?? account.address,
+        currency: USD_CURRENCY_ID,
+      });
+      return details?.find((token) => token.isNative);
+    } catch {
+      return undefined;
+    }
   }
 
   private getStockFundingTokensMemo = memoizee(
@@ -2492,7 +2571,12 @@ export default class ServiceSwap extends ServiceBase {
       indexedAccountId: string | undefined,
       otherWalletTypeAccountId: string | undefined,
       targetNetworkId: string,
-    ): Promise<{ tokens: ISwapToken[]; stableTokenKeys?: Set<string> }> => {
+    ): Promise<{
+      // Every native holding, and other holdings worth funding a buy from.
+      tokens: ISwapToken[];
+      stableTokenKeys?: Set<string>;
+      canSwapOnTargetNetwork: boolean;
+    }> => {
       const [swapNetworks, { networks }] = await Promise.all([
         this.getCacheSwapSupportNetworks(),
         this.backgroundApi.serviceNetwork.getAllNetworks({
@@ -2516,14 +2600,23 @@ export default class ServiceSwap extends ServiceBase {
         IMPL_XMR,
         IMPL_DNX,
       ]);
+      const canSwapOnTargetNetwork = swapNetworks.some(
+        (network) =>
+          network.networkId === targetNetworkId &&
+          mainnetIds.has(network.networkId) &&
+          Boolean(network.supportSingleSwap),
+      );
       const { swapSupportAccounts } = await this.getSupportSwapAllAccounts({
         indexedAccountId,
         otherWalletTypeAccountId,
         swapSupportNetworks: swapNetworks.filter(
           (network) =>
-            network.networkId !== targetNetworkId &&
             mainnetIds.has(network.networkId) &&
-            network.supportCrossChainSwap &&
+            // The target network funds itself with a swap in place, every
+            // other network with a bridge.
+            (network.networkId === targetNetworkId
+              ? canSwapOnTargetNetwork
+              : network.supportCrossChainSwap) &&
             !excludedImpls.has(
               networkUtils.getNetworkImpl({ networkId: network.networkId }),
             ),
@@ -2556,13 +2649,15 @@ export default class ServiceSwap extends ServiceBase {
         )
         .filter(
           (token) =>
-            !token.isNative &&
-            Boolean(token.contractAddress) &&
             new BigNumber(token.balanceParsed ?? '0').gt(0) &&
-            getStockFundingTokenValue(token).gte(5),
+            (token.isNative ||
+              (Boolean(token.contractAddress) &&
+                getStockFundingTokenValue(token).gte(
+                  STOCK_FUNDING_SOURCE_MIN_USD,
+                ))),
         );
       const addressesByNetwork = new Map<string, Set<string>>();
-      for (const token of tokens) {
+      for (const token of tokens.filter((item) => !item.isNative)) {
         const addresses = addressesByNetwork.get(token.networkId) ?? new Set();
         addresses.add(token.contractAddress);
         addressesByNetwork.set(token.networkId, addresses);
@@ -2576,6 +2671,7 @@ export default class ServiceSwap extends ServiceBase {
         });
         return {
           tokens,
+          canSwapOnTargetNetwork,
           stableTokenKeys: new Set(
             stableCoins.flatMap((network) =>
               network.results
@@ -2590,7 +2686,7 @@ export default class ServiceSwap extends ServiceBase {
           ),
         };
       } catch {
-        return { tokens };
+        return { tokens, canSwapOnTargetNetwork };
       }
     },
     { max: 20, maxAge: 60_000, promise: true },

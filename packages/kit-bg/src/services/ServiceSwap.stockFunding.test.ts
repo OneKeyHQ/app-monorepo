@@ -387,3 +387,146 @@ describe('stock funding discovery', () => {
     });
   });
 });
+
+describe('stock top-up source', () => {
+  const previousBackgroundScope = globalThis.$onekeyIsInBackground;
+  beforeAll(async () => {
+    jest.useFakeTimers();
+    ({ default: ServiceSwap } = await import('./ServiceSwap'));
+    globalThis.$onekeyIsInBackground = true;
+  });
+  afterAll(() => {
+    globalThis.$onekeyIsInBackground = previousBackgroundScope;
+    jest.useRealTimers();
+  });
+
+  const bnb = {
+    networkId: 'evm--56',
+    contractAddress: '',
+    symbol: 'BNB',
+    isNative: true,
+    decimals: 18,
+    price: '600',
+    balanceParsed: '0.05',
+    fiatValue: '30',
+  };
+
+  // The pay network swaps in place, and holds the given tokens.
+  function createTopUpService(payNetworkTokens: (typeof bnb)[]) {
+    const created = createService();
+    const { service, getAccounts, fetchTokens } = created;
+    jest.spyOn(service, 'getCacheSwapSupportNetworks').mockResolvedValue(
+      ['evm--1', 'evm--56'].map((networkId) => ({
+        networkId,
+        name: networkId,
+        symbol: '',
+        supportCrossChainSwap: true,
+        supportSingleSwap: true,
+      })),
+    );
+    getAccounts.mockResolvedValue({
+      accountIdKey: 'account',
+      swapSupportAccounts: ['evm--1', 'evm--56'].map(
+        (networkId) =>
+          ({
+            networkId,
+            accountId: `${networkId}-account`,
+            apiAddress: '0xaccount',
+            isTestnet: false,
+          }) as IAllNetworkAccountInfo,
+      ),
+      supportAccountsFetchFailed: false,
+    });
+    fetchTokens.mockImplementation(async ({ networkId }) =>
+      networkId === 'evm--56' ? payNetworkTokens : [usdc],
+    );
+    const reserve = jest
+      .spyOn(service, 'fetchSwapNativeTokenConfig')
+      .mockImplementation(async ({ networkId }) => ({
+        networkId,
+        reserveGas: 0.01,
+      }));
+    const fetchDetails = jest
+      .spyOn(service, 'fetchSwapTokenDetails')
+      .mockResolvedValue([{ ...bnb, balanceParsed: '0', fiatValue: '0' }]);
+    return { ...created, reserve, fetchDetails };
+  }
+
+  it('scans the pay network too and starts on its native token', async () => {
+    const { service, getAccounts, checkStable, reserve } = createTopUpService([
+      bnb,
+    ]);
+    await expect(service.getStockTopUpSourceToken(params)).resolves.toEqual(
+      bnb,
+    );
+    expect(
+      getAccounts.mock.calls[0][0].swapSupportNetworks.map(
+        (network) => network.networkId,
+      ),
+    ).toEqual(['evm--1', 'evm--56']);
+    // Native tokens are never sent to the stable coin check.
+    expect(checkStable).toHaveBeenCalledWith({
+      list: [{ networkId: 'evm--1', contractAddressList: ['0xusdc'] }],
+    });
+    expect(reserve).toHaveBeenCalledWith({ networkId: 'evm--56' });
+    // The pay token list's own swap entry still only looks elsewhere.
+    await expect(service.getStockFundingFromToken(params)).resolves.toEqual(
+      usdc,
+    );
+  });
+
+  it('prefers a holding that covers what the buy is short of', async () => {
+    // $30 of BNB, of which $24 is spendable, against $10 of USDC elsewhere.
+    const { service } = createTopUpService([bnb]);
+    await expect(
+      service.getStockTopUpSourceToken({ ...params, neededUsd: '9' }),
+    ).resolves.toEqual(bnb);
+    const small = createTopUpService([
+      { ...bnb, balanceParsed: '0.02', fiatValue: '12' },
+    ]);
+    await expect(
+      small.service.getStockTopUpSourceToken({ ...params, neededUsd: '9' }),
+    ).resolves.toEqual(usdc);
+  });
+
+  it('falls back to the pay network native token, held or not', async () => {
+    const dust = { ...bnb, balanceParsed: '0.001', fiatValue: '0.6' };
+    const held = createTopUpService([dust]);
+    held.checkStable.mockResolvedValue([]);
+    await expect(
+      held.service.getStockTopUpSourceToken(params),
+    ).resolves.toEqual(dust);
+    expect(held.fetchDetails).not.toHaveBeenCalled();
+
+    const none = createTopUpService([]);
+    none.checkStable.mockResolvedValue([]);
+    Object.assign(none.service.backgroundApi.serviceNetwork, {
+      getGlobalDeriveTypeOfNetwork: jest.fn().mockResolvedValue('default'),
+    });
+    Object.assign(none.service.backgroundApi.serviceAccount, {
+      getNetworkAccount: jest
+        .fn()
+        .mockResolvedValue({ id: 'bnb-account', address: '0xaccount' }),
+    });
+    await expect(
+      none.service.getStockTopUpSourceToken(params),
+    ).resolves.toEqual({ ...bnb, balanceParsed: '0', fiatValue: '0' });
+    expect(none.fetchDetails).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: 'evm--56',
+        contractAddress: '',
+        accountId: 'bnb-account',
+      }),
+    );
+  });
+
+  it('leaves From to the user when the pay network cannot swap in place', async () => {
+    const { service, checkStable } = createService();
+    checkStable.mockResolvedValue([]);
+    const fetchDetails = jest.spyOn(service, 'fetchSwapTokenDetails');
+    await expect(
+      service.getStockTopUpSourceToken(params),
+    ).resolves.toBeUndefined();
+    expect(fetchDetails).not.toHaveBeenCalled();
+  });
+});

@@ -50,7 +50,7 @@ export type IModalSwapParamList = {
   [EModalSwapRoutes.DustSweep]: IDustSweepRouteParams | undefined;
   [EModalSwapRoutes.SwapMainLand]: {
     stockFunding?: ISwapInitParams['stockFunding'];
-    stockFundingFromToken?: ISwapToken;
+    stockFundingTopUp?: boolean;
     // A single-purpose swap: no way out to the Stocks, Pro or Limit tabs.
     hideStockAndProTabs?: boolean;
     marketSwapDirection?: 'from' | 'to';

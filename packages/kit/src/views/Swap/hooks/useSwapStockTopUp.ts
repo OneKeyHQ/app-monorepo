@@ -46,7 +46,7 @@ export function useSwapStockTopUpRequest() {
 /**
  * Finding where a top-up can come from scans the account's holdings on every
  * network, which takes seconds cold. Asking while the button already reads
- * "top up" lets the deposit page show its swap option as soon as it opens.
+ * "top up" lets the swap behind the deposit page start on its source at once.
  */
 export function useSwapStockTopUpSourcePrewarm({
   enabled,
@@ -68,10 +68,9 @@ export function useSwapStockTopUpSourcePrewarm({
     }
     const ask = () => {
       void backgroundApiProxy.serviceSwap
-        .getStockFundingFromToken({
+        .getStockTopUpSourceToken({
           stockFunding: account,
           toToken: payToken,
-          largestFirst: true,
         })
         .catch(() => undefined);
     };

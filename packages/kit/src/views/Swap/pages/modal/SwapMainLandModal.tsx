@@ -34,7 +34,7 @@ const SwapMainLandModalPage = () => {
     >();
   const {
     stockFunding,
-    stockFundingFromToken,
+    stockFundingTopUp,
     hideStockAndProTabs,
     importAccountKey,
     importFromAccount,
@@ -101,7 +101,7 @@ const SwapMainLandModalPage = () => {
         hideStockAndProTabs={hideStockAndProTabs}
         swapInitParams={{
           stockFunding,
-          stockFundingFromToken,
+          stockFundingTopUp,
           importAccountKey,
           importFromAccount,
           importFromToken,
