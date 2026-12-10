@@ -477,9 +477,7 @@ export function SwapStockVariantSelector({
     } else if (gtLg) {
       priceContent = priceLabel;
     } else {
-      priceContent = (
-        <StockTokenInfoPopover label={priceLabel} showCorporateActions />
-      );
+      priceContent = <StockTokenInfoPopover label={priceLabel} />;
     }
   }
   return (

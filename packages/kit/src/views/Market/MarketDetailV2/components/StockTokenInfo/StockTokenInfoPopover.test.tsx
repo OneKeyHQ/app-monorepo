@@ -64,11 +64,11 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/kit/src/components/StockTokenDividend', () => ({
-  StockTokenCorporateActionRows: ({
+  StockTokenCorporateActionRow: ({
     token,
   }: {
     token: IMarketStockTokenVariant;
-  }) => <div data-testid="stocks-dividend-row">{token.symbol}</div>,
+  }) => <div data-testid="stocks-corporate-actions-row">{token.symbol}</div>,
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
@@ -120,15 +120,15 @@ beforeEach(() => {
   mockOpenUrlExternal.mockReset();
 });
 
-it('shows the selected token corporate actions when opened from Stocks', () => {
+it('shows the selected token corporate actions row', () => {
   useStockDetailMock.mockReturnValue({
     selectedTokenVariant: variant,
     stockId: 'AAPL',
   });
-  const { rerender } = render(<StockTokenInfoPopover label="$319.97" />);
-  expect(screen.queryByTestId('stocks-dividend-row')).toBeNull();
-  rerender(<StockTokenInfoPopover label="$319.97" showCorporateActions />);
-  expect(screen.getByTestId('stocks-dividend-row').textContent).toBe('AAPLon');
+  render(<StockTokenInfoPopover label="$319.97" />);
+  expect(screen.getByTestId('stocks-corporate-actions-row').textContent).toBe(
+    'AAPLon',
+  );
 });
 
 describe('StockTokenInfoPopover shares', () => {

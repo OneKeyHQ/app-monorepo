@@ -35,8 +35,16 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/components/StockTokenDividend', () => ({
-  WalletStockDividendPopover: ({ token }: { token: { symbol?: string } }) => (
-    <div data-testid="wallet-stock-dividend-trigger">{token.symbol}</div>
+  WalletStockDividendPopover: ({
+    token,
+  }: {
+    token: { symbol?: string; latestMultiplierChange?: { id?: string } };
+  }) => (
+    <div data-testid="wallet-stock-dividend-trigger">
+      {[token.symbol, token.latestMultiplierChange?.id]
+        .filter(Boolean)
+        .join(':')}
+    </div>
   ),
 }));
 
@@ -56,7 +64,18 @@ const tokenDetail = {
 const tokenVariants = {
   stockId: 'AAPL',
   items: [
-    { issuer: 'bstock', networkId, contractAddress: address, symbol: 'AAPLB' },
+    {
+      issuer: 'bstock',
+      networkId,
+      contractAddress: address,
+      symbol: 'AAPLB',
+      latestMultiplierChange: {
+        id: 'change-1',
+        kind: 'change',
+        timePrecision: 'exact',
+        effectiveAt: '2026-11-12T14:30:00Z',
+      },
+    },
   ],
 };
 
@@ -67,7 +86,7 @@ beforeEach(() => {
 });
 
 it.each([
-  [networkId, 'AAPLB'],
+  [networkId, 'AAPLB:change-1'],
   ['evm--1', null],
 ])(
   'uses the address lookup only for the matching network %s',
@@ -126,7 +145,7 @@ it('restores the dividend entry when the network reconnects after the initial lo
   );
   expect(
     (await screen.findByTestId('wallet-stock-dividend-trigger')).textContent,
-  ).toBe('AAPLB');
+  ).toBe('AAPLB:change-1');
 });
 
 it('keeps the confirmed entry on failed refresh and hides it for another contract', async () => {
@@ -139,7 +158,7 @@ it('keeps the confirmed entry on failed refresh and hides it for another contrac
   );
   expect(
     (await screen.findByTestId('wallet-stock-dividend-trigger')).textContent,
-  ).toBe('AAPLB');
+  ).toBe('AAPLB:change-1');
 
   mockFocused = false;
   rerender(
@@ -155,7 +174,7 @@ it('keeps the confirmed entry on failed refresh and hides it for another contrac
     ).toHaveBeenCalledTimes(2),
   );
   expect(screen.getByTestId('wallet-stock-dividend-trigger').textContent).toBe(
-    'AAPLB',
+    'AAPLB:change-1',
   );
 
   rerender(

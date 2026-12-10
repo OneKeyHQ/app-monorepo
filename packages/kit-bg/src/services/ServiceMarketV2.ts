@@ -67,8 +67,6 @@ import type {
   IMarketStockPublicListRequest,
   IMarketStockPublicListResponse,
   IMarketStockPublicSearchRequest,
-  IMarketStockTokenCorporateActionsRequest,
-  IMarketStockTokenCorporateActionsResponse,
   IMarketStockTokenVariantsResponse,
   IMarketTokenBatchListResponse,
   IMarketTokenBatchRequestParams,
@@ -1451,31 +1449,6 @@ class ServiceMarketV2 extends ServiceBase {
       requestConfig,
     );
     return response.data.data;
-  }
-
-  @backgroundMethod()
-  async fetchMarketStockTokenCorporateActions({
-    stockId,
-    ...params
-  }: IMarketStockTokenCorporateActionsRequest) {
-    const client = await this.getClient(EServiceEndpointEnum.Utility);
-    const requestConfig: Parameters<typeof client.get>[1] & {
-      autoHandleError?: boolean;
-    } = { params, autoHandleError: false };
-    const { data: response } = await client.get<{
-      code: number;
-      message: string;
-      data: IMarketStockTokenCorporateActionsResponse | null;
-    }>(
-      `/utility/v1/stocks/${encodeURIComponent(stockId)}/tokens/corporate-actions`,
-      requestConfig,
-    );
-    if (response.code !== 0 || !Array.isArray(response.data?.items)) {
-      throw new OneKeyLocalError(
-        'Unable to load stock token corporate actions',
-      );
-    }
-    return response.data;
   }
 
   @backgroundMethod()

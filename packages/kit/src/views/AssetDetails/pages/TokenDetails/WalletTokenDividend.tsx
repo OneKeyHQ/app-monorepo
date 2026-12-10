@@ -49,6 +49,7 @@ export function WalletTokenDividend(tokenRef: {
         networkId: variant.networkId,
         contractAddress: variant.contractAddress,
         symbol: variant.symbol ?? token.symbol,
+        latestMultiplierChange: variant.latestMultiplierChange,
       };
     },
     [networkId, contractAddress],

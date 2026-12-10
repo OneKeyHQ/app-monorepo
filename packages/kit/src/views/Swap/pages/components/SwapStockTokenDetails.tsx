@@ -16,8 +16,8 @@ import {
   useDialogInstance,
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
-import { StockTokenCorporateActionRows } from '@onekeyhq/kit/src/components/StockTokenDividend';
-import type { IStockDividendToken } from '@onekeyhq/kit/src/components/StockTokenDividend/useStockTokenDividend';
+import { StockTokenCorporateActionRow } from '@onekeyhq/kit/src/components/StockTokenDividend';
+import type { IStockCorporateActionToken } from '@onekeyhq/kit/src/components/StockTokenDividend/multiplierChange';
 import { openExplorerAddressUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -227,7 +227,7 @@ export function SwapStockTokenDetails({
   loading?: boolean;
   networkId?: string;
   tokenDetail?: IMarketTokenDetail;
-  corporateActionToken?: IStockDividendToken;
+  corporateActionToken?: IStockCorporateActionToken;
 }) {
   const intl = useIntl();
   const stock = tokenDetail?.stock;
@@ -350,7 +350,7 @@ export function SwapStockTokenDetails({
           )}
         </TokenDetailRow>
         {!loading && corporateActionToken ? (
-          <StockTokenCorporateActionRows token={corporateActionToken} />
+          <StockTokenCorporateActionRow token={corporateActionToken} />
         ) : null}
       </YStack>
     </YStack>

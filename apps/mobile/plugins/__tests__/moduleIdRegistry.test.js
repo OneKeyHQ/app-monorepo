@@ -29,8 +29,7 @@ function createRegistry({ modules = {}, tombstones = {} } = {}) {
 describe('moduleIdRegistry', () => {
   it.each([
     'packages/kit/src/components/StockTokenDividend/index.tsx',
-    'packages/kit/src/components/StockTokenDividend/stockSplit.ts',
-    'packages/kit/src/components/StockTokenDividend/useStockTokenDividend.ts',
+    'packages/kit/src/components/StockTokenDividend/multiplierChange.ts',
     'packages/kit/src/utils/findMarketStockTokenVariant.ts',
     'packages/kit/src/utils/stockIssuerLabel.ts',
     'packages/kit/src/views/AssetDetails/pages/TokenDetails/WalletTokenDividend.tsx',

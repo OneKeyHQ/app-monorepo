@@ -1074,8 +1074,6 @@ export interface IMarketStockEvent {
   description?: string;
   date: string;
   status: IMarketStockEventStatus;
-  splitDirection?: 'forward' | 'reverse';
-  verificationStatus?: string;
   metadata?: Record<string, string | number | null>;
 }
 
@@ -1084,6 +1082,59 @@ export interface IMarketStockEventsResponse {
   items: IMarketStockEvent[];
   updatedAt: string;
 }
+
+// cspell:words tokenholder
+export type IMarketStockTokenholderProtectionType =
+  | 'real_asset_backing'
+  | 'dividend_reinvestment'
+  | 'security_interest_in_collateral'
+  | 'bankruptcy_remote'
+  | 'daily_attestation_reports'
+  | 'monthly_attestation_reports'
+  | 'proof_of_reserves'
+  | 'proof_of_collateral';
+
+export interface IMarketStockTokenholderProtection {
+  type: IMarketStockTokenholderProtectionType | (string & {});
+  url?: string;
+}
+
+export type IMarketStockMultiplierAdjustment = 'balance' | 'price';
+
+export interface IMarketStockMultiplierSplitRatio {
+  numerator: number;
+  denominator: number;
+}
+
+export type IMarketStockMultiplierDisplay = {
+  adjustment: IMarketStockMultiplierAdjustment;
+  sourceUrl: string;
+} & (
+  | { type: 'dividend'; stockPayDate: string; cashPaid: false }
+  | {
+      type: 'split' | 'reverse_split';
+      splitRatio: IMarketStockMultiplierSplitRatio;
+    }
+);
+
+export type IMarketStockLatestMultiplierChange = {
+  id: string;
+  kind: 'change';
+  multiplierType?: string;
+  before?: string;
+  after?: string;
+  source?: string;
+  sourceScope?: 'deployment' | 'issuer_symbol';
+  reference?: string;
+  sourceUrl?: string;
+  reason?: string;
+  display?: IMarketStockMultiplierDisplay;
+  observedAt?: string;
+} & (
+  | { timePrecision: 'exact'; effectiveAt: string }
+  | { timePrecision: 'observed_interval'; previousObservedAt: string }
+  | { timePrecision: 'observed' }
+);
 
 export interface IMarketStockTokenVariant {
   tokenId: string;
@@ -1099,6 +1150,8 @@ export interface IMarketStockTokenVariant {
   networkLogoUrl?: string;
   contractAddress: string;
   tokenToAssetRatio?: string;
+  tokenholderProtections?: IMarketStockTokenholderProtection[];
+  latestMultiplierChange?: IMarketStockLatestMultiplierChange;
   tradingHours?: {
     days?: string;
     isMarketOpen?: boolean;
@@ -1123,39 +1176,6 @@ export interface IMarketStockTokenVariantsResponse {
   stockId: string;
   items: IMarketStockTokenVariant[];
   defaultTokenId?: string;
-}
-
-export interface IMarketStockTokenCorporateActionsRequest {
-  stockId: string;
-  issuer: string;
-  networkId: string;
-  contractAddress: string;
-}
-
-interface IMarketStockTokenCorporateActionValues {
-  balanceMultiplier?: string;
-  sharesMultiplier?: string;
-}
-
-export interface IMarketStockTokenCorporateAction {
-  id: string;
-  type: 'cash_dividend' | 'stock_split' | 'reverse_split';
-  effectiveAt: string;
-  underlyingEvent: {
-    paymentDate?: string;
-    splitDate?: string;
-    numerator?: string;
-    denominator?: string;
-  };
-  treatment: string;
-  before?: IMarketStockTokenCorporateActionValues;
-  after?: IMarketStockTokenCorporateActionValues;
-  verificationStatus: string;
-  source?: { url?: string };
-}
-
-export interface IMarketStockTokenCorporateActionsResponse extends IMarketStockTokenCorporateActionsRequest {
-  items: IMarketStockTokenCorporateAction[];
 }
 
 export type IMarketHighlightAsset = {
