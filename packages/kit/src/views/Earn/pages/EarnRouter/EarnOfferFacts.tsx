@@ -23,6 +23,7 @@ import type {
   IStakeEarnDetail,
 } from '@onekeyhq/shared/types/staking';
 
+import { DOTTED_UNDERLINE_PROPS } from '../../../Staking/components/ProtocolDetails/DottedUnderline';
 import { EarnText } from '../../../Staking/components/ProtocolDetails/EarnText';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
@@ -138,9 +139,10 @@ const pickWithdrawFact = (
 // semicolon after which these tips go into the detail
 const getTipClause = (tip: IProtocolTip) => {
   const text = getEarnOfferTipText(tip.description?.text);
-  const end = text.search(/[.!?。](\s|$)/);
+  // A full-width stop ends a sentence with no space after it (zh, ja)
+  const end = text.search(/[.!?](\s|$)|[。！？]/);
   const sentence = end >= 0 ? text.slice(0, end + 1) : text;
-  const cut = sentence.search(/\s[—–]\s|[:;]\s/);
+  const cut = sentence.search(/\s[—–]\s|[:;]\s|[：；]/);
   return cut > 0 ? sentence.slice(0, cut) : sentence;
 };
 
@@ -169,32 +171,41 @@ function NoteTip({ text, tip }: { text: string; tip?: IProtocolTip }) {
   );
 }
 
-// The tip's point behind a mark, beside the figures: pointing at it shows
-// the whole tip, worded as on the details page
-function NoteMark({ text, tip }: { text: string; tip?: IProtocolTip }) {
+// Under the strip, the point in a line of its own: read in place, its whole
+// tip behind a dotted rule on hover, and no press of its own (12-10)
+function NoteUnderStrip({ text, tip }: { text: string; tip?: IProtocolTip }) {
+  // One line as wide as the strip over it, cut with an ellipsis
+  const line = (
+    <SizableText
+      testID="earn-offer-note"
+      size="$bodyMd"
+      color="$textSubdued"
+      numberOfLines={1}
+      flexShrink={1}
+      minWidth={0}
+      {...(tip ? DOTTED_UNDERLINE_PROPS : undefined)}
+    >
+      {text}
+    </SizableText>
+  );
   return (
-    <Tooltip
-      placement="top"
-      contentProps={{ maxWidth: 320 }}
-      renderTrigger={
-        <XStack
-          testID="earn-offer-note"
-          aria-label={text}
-          w="$6"
-          h="$6"
-          ai="center"
-          jc="center"
-          flexShrink={0}
-        >
-          <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
-        </XStack>
-      }
-      renderContent={<NoteTip text={text} tip={tip} />}
-    />
+    <XStack px="$3" minWidth={0}>
+      {tip ? (
+        <Tooltip
+          placement="top"
+          triggerAsChild
+          contentProps={{ maxWidth: 320 }}
+          renderTrigger={line}
+          renderContent={<NoteTip text={text} tip={tip} />}
+        />
+      ) : (
+        line
+      )}
+    </XStack>
   );
 }
 
-// With no figure in the strip, the point itself in one line
+// With no figure in the phone's strip, the point itself in one line
 function NoteLine({ text, tip }: { text: string; tip?: IProtocolTip }) {
   const line = (
     <XStack
@@ -435,28 +446,39 @@ export function EarnOfferFacts({
   let lead: ReactNode = cells;
   if (!cells.length) {
     const fallback = name ? (
-      // Under the form's own "Details" fold: the offer's name, not the
-      // same word again
-      <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
+      // The way to the offer's page, by its name (not "Details" again)
+      <SizableText size="$bodyMdMedium" numberOfLines={1}>
         {name}
       </SizableText>
     ) : (
       <SizableText size="$bodyMdMedium">{detailsLabel}</SizableText>
     );
-    lead = noteText ? <NoteLine text={noteText} tip={noteTip} /> : fallback;
+    // The phone's strip keeps the point in its one line
+    lead =
+      isPhoneStrip && noteText ? (
+        <NoteLine text={noteText} tip={noteTip} />
+      ) : (
+        fallback
+      );
   }
+  // Beside the strip, not in it: the strip goes to the offer's page, the
+  // point under it is read where it is (12-10)
+  const noteUnder =
+    !isPhoneStrip && noteText ? (
+      <NoteUnderStrip text={noteText} tip={noteTip} />
+    ) : null;
 
   // One strip under the card's row, and the way to the offer's page: its
   // figures a cell each, and a chevron at its end. A layer of its own in
-  // the card: lighter than the picked card in the light theme, darker in
-  // the dark one
-  return (
+  // the card: a gray on the white picked card in the light theme, darker
+  // than it in the dark one
+  const strip = (
     <XStack
       testID="earn-offer-details"
       role="link"
       aria-label={detailsLabel}
       aria-disabled={disabled ? true : undefined}
-      mt="$3"
+      mt={noteUnder ? undefined : '$3'}
       ai="center"
       gap="$2"
       bg="$bgSubdued"
@@ -496,9 +518,6 @@ export function EarnOfferFacts({
       >
         {lead}
       </XStack>
-      {cells.length && noteText && !isPhoneStrip ? (
-        <NoteMark text={noteText} tip={noteTip} />
-      ) : null}
       <Icon
         name="ChevronRightSmallOutline"
         size="$5"
@@ -506,5 +525,13 @@ export function EarnOfferFacts({
         flexShrink={0}
       />
     </XStack>
+  );
+  return noteUnder ? (
+    <YStack mt="$3" gap="$2">
+      {strip}
+      {noteUnder}
+    </YStack>
+  ) : (
+    strip
   );
 }

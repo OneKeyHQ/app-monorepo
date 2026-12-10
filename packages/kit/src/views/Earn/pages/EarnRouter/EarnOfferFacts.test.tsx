@@ -20,10 +20,22 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Icon: () => null,
     Image: () => null,
-    SizableText: Box,
+    SizableText: ({
+      children,
+      testID,
+      textDecorationStyle,
+    }: {
+      children?: ReactNode;
+      testID?: string;
+      textDecorationStyle?: string;
+    }) => (
+      <div data-testid={testID} data-decoration={textDecorationStyle}>
+        {children}
+      </div>
+    ),
     Stack: Box,
     Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => (
-      <>{renderTrigger}</>
+      <div data-tooltip="trigger">{renderTrigger}</div>
     ),
     XStack: ({
       children,
@@ -73,6 +85,15 @@ jest.mock('@onekeyhq/shared/src/utils/earnUtils', () => ({
   __esModule: true,
   default: { shouldSendEarnProtocolVault: () => true },
 }));
+jest.mock(
+  '../../../Staking/components/ProtocolDetails/DottedUnderline',
+  () => ({
+    DOTTED_UNDERLINE_PROPS: {
+      textDecorationLine: 'underline',
+      textDecorationStyle: 'dotted',
+    },
+  }),
+);
 jest.mock('../../../Staking/components/ProtocolDetails/EarnText', () => ({
   EarnText: ({ text }: { text?: { text: string } }) => (
     <span>{text?.text}</span>
@@ -83,6 +104,8 @@ jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
     bonus: 'Bonus',
     endsIn: 'Ends in',
     days: (count: number) => `${count} days`,
+    maturity: 'Maturity',
+    fixedRateEarlySale: 'Sold at the market price before maturity',
   }),
 }));
 jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
@@ -331,10 +354,114 @@ describe("the strip under the phone's form (P410)", () => {
     expect(screen.queryByTestId('earn-offer-note')).toBeNull();
   });
 
-  it('keeps the mark beside the figures on the desktop design', async () => {
+  it('keeps the point under the strip on the desktop design', async () => {
     await showFacts(vaultAt('0xmark-wide'), tipDetail, {
       depositedFiatValue: 20,
     });
     expect(screen.getByTestId('earn-offer-note')).toBeTruthy();
+  });
+});
+
+describe('the point under the desktop strip (12-10)', () => {
+  const proxy = jest.requireMock<{
+    default: { serviceStaking?: { getProtocolDetailsV2: jest.Mock } };
+  }>('@onekeyhq/kit/src/background/instance/backgroundApiProxy').default;
+  const vaultAt = (address: string) =>
+    ({
+      ...vault,
+      key: address,
+      item: { ...vault.item, provider: { name: 'morpho', vault: address } },
+    }) as IEarnDesktopHoldOffer;
+  const tipDetail = {
+    protocolTips: {
+      tips: [
+        {
+          title: { text: 'About redemption' },
+          description: {
+            text: 'Redemption takes 7 days. Funds stay in the vault meanwhile.',
+          },
+        },
+      ],
+    },
+  };
+  const showFacts = async (
+    offer: IEarnDesktopHoldOffer,
+    props: {
+      isPhoneStrip?: boolean;
+      depositedFiatValue?: number;
+      name?: string;
+    } = {},
+  ) => {
+    proxy.serviceStaking = {
+      getProtocolDetailsV2: jest
+        .fn()
+        .mockResolvedValue(tipDetail as unknown as IStakeEarnDetail),
+    };
+    render(
+      <EarnOfferFacts
+        offer={offer}
+        symbol="USDC"
+        isShown
+        onDetails={jest.fn()}
+        {...props}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+  };
+  const note = () => screen.getByTestId('earn-offer-note');
+  const strip = () => screen.getByTestId('earn-offer-details');
+
+  afterEach(() => {
+    delete proxy.serviceStaking;
+  });
+
+  it('reads in its own line beside the figures, its tip behind a dotted rule', async () => {
+    await showFacts(vaultAt('0xnote-cells'), { depositedFiatValue: 20 });
+    expect(note().textContent).toBe('Redemption takes 7 days.');
+    // Not in the strip, which goes to the offer's page
+    expect(strip().contains(note())).toBe(false);
+    expect(
+      strip().compareDocumentPosition(note()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(note().getAttribute('data-decoration')).toBe('dotted');
+    expect(note().closest('[data-tooltip]')).toBeTruthy();
+  });
+
+  it('names the offer in a strip with no figure, the point under it', async () => {
+    await showFacts(vaultAt('0xnote-name'), { name: 'Morpho Alpha' });
+    expect(strip().textContent).toBe('Morpho Alpha');
+    expect(strip().contains(note())).toBe(false);
+    expect(note().textContent).toBe('Redemption takes 7 days.');
+  });
+
+  it("keeps the point in the phone strip's one line", async () => {
+    await showFacts(vaultAt('0xnote-phone'), {
+      isPhoneStrip: true,
+      name: 'Morpho Alpha',
+    });
+    expect(strip().contains(note())).toBe(true);
+    expect(screen.queryByText('Morpho Alpha')).toBeNull();
+  });
+
+  it("says a fixed rate's early sale plainly, with no tip behind it", async () => {
+    const fixed = {
+      kind: 'protocol',
+      key: 'pt',
+      apr: 5,
+      isFixedRate: true,
+      item: {
+        provider: { name: 'pendle', vault: '0xpt', maturity: '30 Jan 2027' },
+        network: { networkId: 'evm--1' },
+      },
+    } as IEarnDesktopHoldOffer;
+    await showFacts(fixed);
+    expect(screen.getByText('30 Jan 2027')).toBeTruthy();
+    expect(note().textContent).toBe('Sold at the market price before maturity');
+    expect(strip().contains(note())).toBe(false);
+    expect(note().getAttribute('data-decoration')).toBeNull();
+    expect(note().closest('[data-tooltip]')).toBeNull();
   });
 });
