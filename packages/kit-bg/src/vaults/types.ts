@@ -452,6 +452,7 @@ export type IVaultSettings = {
   // Max recipients per OneToMany bulk send tx (contract call or native batch).
   // Larger lists are split into multiple txs to stay under per-tx limits.
   // Leave unset when the vault splits by other means (e.g. SOL tx size).
+  // An account may allow fewer: read vault.getBulkSendMaxTransfersPerTx().
   bulkSendMaxTransfersPerTx?: number;
 };
 
@@ -992,6 +993,20 @@ export interface IBatchSignTransactionParamsBase {
   // When set, emits BatchSignTxProgress before signing each tx so the UI can
   // show which tx of the batch is being signed.
   progressEventId?: string;
+  // Set by the tx confirm page when the developer setting waived its
+  // insufficient balance check. The background then signs only while
+  // developer sign-only holds on its side too and the account can sign
+  // without sending.
+  devSignOnlyRequired?: boolean;
+  // What the caller's confirmation decided for each tx: the uuids listed
+  // were left out as already broadcast, and this call may only finish their
+  // record; every other tx was shown as a payment. The call rejects at a tx
+  // for which that no longer holds, before signing it: one left out that
+  // would have to be signed or sent again (the chain ruled the earlier
+  // payload out, or the record of it is gone), or one shown as a payment
+  // that turns out to be on the network already. Omitted: nothing is
+  // checked.
+  replayOnlyTxUuids?: string[];
 }
 
 // What a vault's pre-send step gets. `signOnly` and the two pre-broadcast
