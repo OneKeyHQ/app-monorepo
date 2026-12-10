@@ -20,6 +20,7 @@ import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/component
 import { getTradingViewNativeSourceKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { TradingViewNativeTokenHeader } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader';
+import { useMobileChartAxes } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/useMobileChartAxes';
 import { TradingViewPerpsV2 } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
@@ -76,10 +77,7 @@ export function PerpCandles({
   const [isChartInteracting, setIsChartInteracting] = useState(false);
   const { gtMd } = useMedia();
   const isDesktopLayout = gtMd && !platformEnv.isNative;
-  const isMobileMarketChart = Boolean(
-    platformEnv.isNative ||
-    (platformEnv.isWeb && !platformEnv.isDesktop && !gtMd),
-  );
+  const isMobileMarketChart = useMobileChartAxes();
   const supportsDepthChart =
     isDesktopLayout &&
     activeTradeInstrument.mode === 'perp' &&
