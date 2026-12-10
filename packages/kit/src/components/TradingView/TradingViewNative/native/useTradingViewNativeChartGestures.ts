@@ -59,7 +59,7 @@ const MIN_FLING_VELOCITY = 100;
 export function useTradingViewNativeChartGestures({
   chartRuntime,
   decayOffset,
-  isClickInteractionEnabled: allowClickInteraction,
+  isClickInteractionEnabled,
   holdToInspect = false,
   isCrosshairEnabled,
   onChartDragStart,
@@ -110,7 +110,6 @@ export function useTradingViewNativeChartGestures({
   const isPanMovingCrosshair = useSharedValue(false);
   const crosshairIdleTimer = useSharedValue(0);
   const activeGestures = useSharedValue(0);
-  const isClickInteractionEnabled = allowClickInteraction && !holdToInspect;
   // A crosshair that stays after the finger lifts takes the drags on the
   // chart, a tap dismisses it, and it hides by itself when left alone.
   const keepsCrosshairAfterRelease = isCrosshairEnabled && !holdToInspect;
