@@ -195,6 +195,7 @@ import {
   useSwapSlippagePercentageModeInfo,
 } from '../../hooks/useSwapState';
 import { useSwapStockFunding } from '../../hooks/useSwapStockFunding';
+import { useSwapStockTopUpTargetCheck } from '../../hooks/useSwapStockTopUp';
 import { useSwapTokenSelectorPreload } from '../../hooks/useSwapTokenSelectorPreload';
 import { useSwapXmrPaymentCheck } from '../../hooks/useSwapXmrPaymentCheck';
 import { SwapTestIDs } from '../../testIDs';
@@ -415,7 +416,7 @@ const SwapMainLoad = ({
   const onPopSwapModal = useCallback(() => {
     navigation.popStack();
   }, [navigation]);
-  const onSwapBroadcast = useSwapModalAutoCloseOnBroadcast({
+  const closeSwapModalOnBroadcast = useSwapModalAutoCloseOnBroadcast({
     enabled:
       pageType === EPageType.modal &&
       Boolean(swapInitParams?.closeModalAfterSwapBroadcast),
@@ -424,6 +425,15 @@ const SwapMainLoad = ({
     onPopStack: onPopSwapModal,
     onBroadcast: swapInitParams?.onSwapBroadcast,
   });
+  const isStockTopUpOnTarget = useSwapStockTopUpTargetCheck(swapInitParams);
+  const onSwapBroadcast = useCallback(
+    async (isReviewCurrent?: () => boolean) => {
+      // Not the top-up this dialog was opened for: leave it and its opener be.
+      if (!isStockTopUpOnTarget()) return;
+      await closeSwapModalOnBroadcast(isReviewCurrent);
+    },
+    [closeSwapModalOnBroadcast, isStockTopUpOnTarget],
+  );
   const reviewAnalyticsRef = useRef<ISwapReviewAnalytics | undefined>(
     undefined,
   );
@@ -2873,6 +2883,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   const tradeAgainSource = {
     marketNonStockTrade,
     marketStockTrade,
+    swapBridgeOnly: props.swapBridgeOnly,
     swapInitParams,
     locale,
   };

@@ -112,6 +112,7 @@ function getHistoryStockToken(params?: ISwapInitParams) {
 type IMarketHistoryTradeAgainSource = {
   marketStockTrade?: boolean;
   marketNonStockTrade?: boolean;
+  swapBridgeOnly?: boolean;
   swapInitParams?: ISwapInitParams;
   locale: string;
 };
@@ -141,10 +142,18 @@ export function isTradeAgainAllowedInMarketModal(
   {
     marketStockTrade,
     marketNonStockTrade,
+    swapBridgeOnly,
     swapInitParams,
     locale,
   }: IMarketHistoryTradeAgainSource,
 ) {
+  // The header shows no other tab to replay an order on.
+  if (swapBridgeOnly) {
+    return (
+      params.swapTabSwitchType === ESwapTabSwitchType.SWAP ||
+      params.swapTabSwitchType === ESwapTabSwitchType.BRIDGE
+    );
+  }
   if (marketNonStockTrade) {
     return (
       params.swapTabSwitchType !== ESwapTabSwitchType.STOCK &&

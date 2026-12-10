@@ -251,6 +251,18 @@ describe('swap history Trade Again', () => {
     },
   );
 
+  it('replays only Swap and Bridge orders in a Swap & Bridge-only dialog', () => {
+    const allowed = (swapTabSwitchType: ESwapTabSwitchType) =>
+      isTradeAgainAllowedInMarketModal(
+        { swapTabSwitchType },
+        { swapBridgeOnly: true, locale: 'en-us' },
+      );
+    expect(allowed(ESwapTabSwitchType.SWAP)).toBe(true);
+    expect(allowed(ESwapTabSwitchType.BRIDGE)).toBe(true);
+    expect(allowed(ESwapTabSwitchType.STOCK)).toBe(false);
+    expect(allowed(ESwapTabSwitchType.LIMIT)).toBe(false);
+  });
+
   it('keeps a controlled stock entry only for its own stock history', () => {
     const stockA = { ...toToken, isStock: true };
     const stockB = { ...stockA, contractAddress: '0xdef' };

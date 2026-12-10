@@ -17,9 +17,14 @@ import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import {
   useSwapStockTopUpRequest,
   useSwapStockTopUpSourcePrewarm,
+  useSwapStockTopUpTargetCheck,
 } from './useSwapStockTopUp';
 
 let mockStore = createStore();
+let mockFundingStore: ReturnType<typeof createStore> | undefined;
+jest.mock('../../../states/jotai/utils/jotaiContextStore', () => ({
+  jotaiContextStore: { getStore: () => mockFundingStore },
+}));
 let mockAccount: {
   accountKey: string;
   indexedAccountId?: string;
@@ -64,6 +69,7 @@ const stock: ISwapToken = {
 
 beforeEach(() => {
   mockStore = createStore();
+  mockFundingStore = undefined;
   mockAccount = { accountKey: 'wallet|account', indexedAccountId: 'account' };
   mockFetch.mockReset();
   mockFetch.mockResolvedValue(undefined);
@@ -86,12 +92,65 @@ describe('useSwapStockTopUpRequest', () => {
     });
   });
 
+  it('has nothing to offer from a buy made inside the funding swap', () => {
+    mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
+    mockStore.set(swapSelectFromTokenAtom(), payToken);
+    mockStore.set(swapSelectToTokenAtom(), stock);
+    const { result } = renderHook(() => useSwapStockTopUpRequest());
+    expect(result.current()).toBeDefined();
+    // The same form the top-up swap would open on.
+    mockFundingStore = mockStore;
+    expect(result.current()).toBeUndefined();
+  });
+
   it('has nothing to offer on the Swap tab', () => {
     mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
     mockStore.set(swapSelectFromTokenAtom(), payToken);
     mockStore.set(swapSelectToTokenAtom(), stock);
     const { result } = renderHook(() => useSwapStockTopUpRequest());
     expect(result.current()).toBeUndefined();
+  });
+});
+
+describe('useSwapStockTopUpTargetCheck', () => {
+  const params = { stockFundingTopUp: true, importToToken: payToken };
+
+  it('holds while the swap still goes into the pay token', () => {
+    mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    mockStore.set(swapSelectToTokenAtom(), {
+      ...payToken,
+      contractAddress: '0xUSDT',
+    });
+    const { result } = renderHook(() => useSwapStockTopUpTargetCheck(params));
+    expect(result.current()).toBe(true);
+  });
+
+  it('fails once the form swaps into something else', () => {
+    mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    const { result } = renderHook(() => useSwapStockTopUpTargetCheck(params));
+    // No To token at all.
+    expect(result.current()).toBe(false);
+    // Another token, the same token on another network, a stock order.
+    mockStore.set(swapSelectToTokenAtom(), {
+      ...payToken,
+      contractAddress: '0xusdc',
+    });
+    expect(result.current()).toBe(false);
+    mockStore.set(swapSelectToTokenAtom(), {
+      ...payToken,
+      networkId: 'evm--1',
+    });
+    expect(result.current()).toBe(false);
+    mockStore.set(swapSelectToTokenAtom(), payToken);
+    mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
+    expect(result.current()).toBe(false);
+  });
+
+  it('never stands in the way of a swap that is not a top-up', () => {
+    const { result } = renderHook(() =>
+      useSwapStockTopUpTargetCheck({ importToToken: payToken }),
+    );
+    expect(result.current()).toBe(true);
   });
 });
 

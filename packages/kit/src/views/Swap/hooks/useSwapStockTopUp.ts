@@ -9,9 +9,16 @@ import {
   swapTypeSwitchAtom,
   useSwapContextData,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
+import type {
+  ISwapInitParams,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
+import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
+import { jotaiContextStore } from '../../../states/jotai/utils/jotaiContextStore';
 import { hasStockFundingAccount } from '../utils/swapStockFundedNetworks';
 import { buildSwapStockTopUpRequest } from '../utils/swapStockFundingEntryUtils';
 
@@ -29,6 +36,16 @@ export function useSwapStockTopUpRequest() {
   const account = useSwapStockFundingAccount();
   return useCallback((): IReceiveStockTopUpParams | undefined => {
     if (!store) return undefined;
+    // A buy made inside the funding swap shares that swap's form: a top-up
+    // from there would open the same swap over the buy it is meant to fund.
+    if (
+      store ===
+      jotaiContextStore.getStore({
+        storeName: EJotaiContextStoreNames.swapStockFunding,
+      })
+    ) {
+      return undefined;
+    }
     return buildSwapStockTopUpRequest({
       account,
       swapType: store.get(swapTypeSwitchAtom()),
@@ -38,6 +55,32 @@ export function useSwapStockTopUpRequest() {
       balance: store.get(swapActiveSelectedFromTokenBalanceAtom()),
     });
   }, [account, store]);
+}
+
+/**
+ * For the swap a stock buy's deposit page opens: whether the form still swaps
+ * into the pay token it was opened for. The token selectors, the flip and a
+ * history order can all change that, and then a broadcast is an ordinary
+ * trade, not the top-up the opener is waiting for.
+ */
+export function useSwapStockTopUpTargetCheck(params?: ISwapInitParams) {
+  const { store } = useSwapContextData();
+  const isTopUp = Boolean(params?.stockFundingTopUp);
+  const target = params?.importToToken;
+  return useCallback(
+    () =>
+      !isTopUp ||
+      Boolean(
+        store &&
+        target &&
+        store.get(swapTypeSwitchAtom()) === ESwapTabSwitchType.SWAP &&
+        equalTokenNoCaseSensitive({
+          token1: store.get(swapSelectToTokenAtom()),
+          token2: target,
+        }),
+      ),
+    [isTopUp, store, target],
+  );
 }
 
 /**
