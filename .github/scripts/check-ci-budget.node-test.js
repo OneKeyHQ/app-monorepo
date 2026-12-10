@@ -215,3 +215,61 @@ jobs:
   assert.ok(errors.some((e) => e.includes('dependency-caching: none')));
   assert.ok(errors.some((e) => e.includes('trap-caching: false')));
 });
+
+test('rejects missing snapshot action, missing macOS cancel-in-progress, and respects branch exclusions', (t) => {
+  const root = createFixture(t, {
+    '.github/workflows/lint.yml': `
+name: 01-lint
+on:
+  pull_request:
+    branches: [x]
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: yarn install --immutable
+`,
+    '.github/workflows/dev-artifacts-dispatch.yml': `
+name: Dispatch
+on:
+  push:
+    branches: [x]
+jobs:
+  ios:
+    uses: ./.github/workflows/mobile-dev-shell-ios-simulator.yml
+`,
+    '.github/workflows/mobile-dev-shell-ios-simulator.yml': `
+name: iOS Shell
+on:
+  workflow_call:
+concurrency:
+  group: ios-shell-\${{ github.ref }}
+jobs:
+  build:
+    runs-on: macos-26
+    steps: []
+`,
+    '.github/workflows/non-x-only.yml': `
+name: Non X Only
+on:
+  push:
+    branches-ignore: [x]
+  pull_request:
+    branches: ['*', '!x']
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps: []
+`,
+  });
+  const { errors } = checkCiBudget(root);
+  assert.ok(
+    errors.some((e) =>
+      e.includes(
+        'core PR workflow must install dependencies via ./.github/actions/install-dependencies',
+      ),
+    ),
+  );
+  assert.ok(errors.some((e) => e.includes('macOS workflow')));
+  assert.ok(!errors.some((e) => e.includes('non-x-only.yml')));
+});

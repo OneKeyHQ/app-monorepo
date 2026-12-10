@@ -15,6 +15,8 @@ on:
   workflow_run:
     workflows:
       - '01-lint'
+      - '02-unittest'
+      - 'Startup Graph Budget Check'
     types:
       - completed
   pull_request_target:

@@ -54,11 +54,32 @@ const ALLOWED_PR_TO_X_WORKFLOWS = new Set([
 function matchesBranchX(triggerConfig) {
   if (triggerConfig === null || triggerConfig === undefined) return true;
   if (typeof triggerConfig !== 'object') return true;
-  if (triggerConfig.tags && !triggerConfig.branches) return false;
+  if (
+    triggerConfig.tags &&
+    !triggerConfig.branches &&
+    !triggerConfig['branches-ignore']
+  ) {
+    return false;
+  }
+  const branchesIgnore = triggerConfig['branches-ignore'];
+  if (
+    Array.isArray(branchesIgnore) &&
+    branchesIgnore.some((b) => b === 'x' || b === '*' || b === '**')
+  ) {
+    return false;
+  }
   const branches = triggerConfig.branches;
   if (!branches) return true;
   if (!Array.isArray(branches)) return false;
-  return branches.some((b) => b === 'x' || b === '*' || b === '**');
+  let matched = false;
+  for (const b of branches) {
+    if (b === '!x' || b === '!*' || b === '!**') {
+      matched = false;
+    } else if (b === 'x' || b === '*' || b === '**') {
+      matched = true;
+    }
+  }
+  return matched;
 }
 
 function getTriggers(document) {
@@ -142,6 +163,7 @@ function checkWorkflowStepsForBudget(file, document, triggers, errors) {
   const jobs = Object.entries(document?.jobs || {});
   const isCoreSnapshotPr = SNAPSHOT_PR_WORKFLOWS.has(file);
   const checkCheckoutHygiene = triggers.prToX || triggers.pushToX;
+  let snapshotInstallCount = 0;
 
   for (const [jobName, job] of jobs) {
     for (const step of job?.steps || []) {
@@ -149,6 +171,7 @@ function checkWorkflowStepsForBudget(file, document, triggers, errors) {
       const withInputs = step?.with || {};
 
       if (isCoreSnapshotPr && isInstallDepsReference(uses)) {
+        snapshotInstallCount += 1;
         if (withInputs.mode !== 'snapshot') {
           errors.push(
             `.github/workflows/${file} (${jobName}): core PR workflow must invoke install-dependencies with mode: snapshot (got ${String(withInputs.mode)})`,
@@ -207,6 +230,12 @@ function checkWorkflowStepsForBudget(file, document, triggers, errors) {
         }
       }
     }
+  }
+
+  if (isCoreSnapshotPr && snapshotInstallCount === 0) {
+    errors.push(
+      `.github/workflows/${file}: core PR workflow must install dependencies via ./.github/actions/install-dependencies with mode: snapshot`,
+    );
   }
 }
 
@@ -289,6 +318,8 @@ function checkCiBudget(root) {
       const cancelInProgress = doc?.concurrency?.['cancel-in-progress'];
       if (
         !doc?.concurrency?.group ||
+        cancelInProgress === undefined ||
+        cancelInProgress === null ||
         cancelInProgress === false ||
         cancelInProgress === 'false'
       ) {
