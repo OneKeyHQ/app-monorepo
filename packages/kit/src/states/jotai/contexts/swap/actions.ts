@@ -78,7 +78,10 @@ import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { getSwapDefaultCounterpartToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
-import { getVisibleSwapTabSwitchType } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import {
+  canNetworkEnterSwap,
+  getVisibleSwapTabSwitchType,
+} from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
@@ -5575,7 +5578,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
             if (normalizedType === ESwapTabSwitchType.LIMIT) {
               return net.supportLimit;
             }
-            return net.supportSingleSwap || net.supportCrossChainSwap;
+            return canNetworkEnterSwap(net);
           });
         const shouldRestoreLastNonLimitSelectedTokens =
           normalizedType !== ESwapTabSwitchType.LIMIT &&
