@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
+import { useIntl } from 'react-intl';
 import { View } from 'react-native';
 import {
   CollapsiblePagerView,
@@ -18,12 +19,13 @@ import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsM
 import type { IPerpsMarketRowItem } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useSimpleMarketAssetCtxs } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getDexIndexByAssetId,
   toCtxIndex,
 } from '@onekeyhq/shared/src/utils/perpsDexUtils';
-import perpsUtils, {
+import {
   getHyperliquidTokenImageUris,
   getTokenSubtitle,
   parseDexCoin,
@@ -33,6 +35,8 @@ import type {
   IPerpsAssetCtx,
   IPerpsUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
+
+import { getSimpleMarketQuote } from '../../utils/simpleDisplay';
 
 import type { useSimpleMarketFavorites } from './useSimpleMarketFavorites';
 import type { CollapsiblePagerViewOnPageScrollEvent } from 'react-native-pager-view';
@@ -48,6 +52,7 @@ type IMarketPageProps = {
   favorites: ReturnType<typeof useSimpleMarketFavorites>;
   category: IMarketCategory;
   isSelected: boolean;
+  pendingQuoteText: string;
   swipeRevision?: number;
   onOpen: (coin: string) => void;
   tokenSearchAliases?: ITokenSearchAliases;
@@ -60,6 +65,8 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
   favorites,
   category,
   isSelected,
+  pendingQuoteText,
+  swipeRevision,
   onOpen,
   tokenSearchAliases,
   emptyState,
@@ -86,21 +93,16 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
         };
         let previous: IPerpsAssetCtx | undefined;
         let token: IPerpsMarketRowItem = identity;
-        return (snapshot: typeof contexts) => {
+        return (snapshot: typeof contexts, active: boolean) => {
           const raw = snapshot?.[dex]?.[index];
+          if (!raw && !active) return token;
           if (
             raw?.markPx !== previous?.markPx ||
             raw?.prevDayPx !== previous?.prevDayPx ||
             raw?.dayNtlVlm !== previous?.dayNtlVlm
           ) {
-            const quote = raw ? perpsUtils.formatAssetCtx(raw) : undefined;
-            token = quote
-              ? {
-                  ...identity,
-                  markPrice: quote.markPrice,
-                  volume24h: quote.volume24h,
-                  change24hPercent: quote.change24hPercent,
-                }
+            token = raw
+              ? { ...identity, ...getSimpleMarketQuote(raw) }
               : identity;
             previous = raw;
           }
@@ -110,13 +112,16 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
     [category.markets, tokenSearchAliases],
   );
   const tokens = useMemo(
-    () => quoteReaders.map((read) => read(contexts)),
-    [quoteReaders, contexts],
+    () => quoteReaders.map((read) => read(contexts, isSelected)),
+    [quoteReaders, contexts, isSelected],
   );
   return (
     <NativePerpsMarketList
       favorites={favorites}
       tokens={tokens}
+      pendingQuoteText={
+        isSelected || (swipeRevision ?? 0) > 0 ? pendingQuoteText : undefined
+      }
       onMoveFavoriteToTop={
         category.id === 'favorites' ? favorites.moveToTop : undefined
       }
@@ -169,6 +174,10 @@ export function SimpleMarketList({
   refreshing,
   onRefresh,
 }: ISimpleMarketListProps) {
+  const intl = useIntl();
+  const pendingQuoteText = intl.formatMessage({
+    id: ETranslations.tray_loading_title,
+  });
   const pagerRef = useRef<CollapsiblePagerView>(null);
   const [overviewHeight, setOverviewHeight] = useState<number | null>(null);
   const [categoriesHeight, setCategoriesHeight] = useState<number | null>(null);
@@ -314,8 +323,9 @@ export function SimpleMarketList({
             favorites={favorites}
             category={category}
             isSelected={isHomeFocused && category.id === controller.focusedName}
+            pendingQuoteText={pendingQuoteText}
             swipeRevision={
-              Math.abs(index - controller.selectedIndex) === 1
+              isHomeFocused && Math.abs(index - controller.selectedIndex) === 1
                 ? swipeRevision
                 : undefined
             }
