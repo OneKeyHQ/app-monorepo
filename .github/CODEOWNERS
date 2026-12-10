@@ -12,6 +12,10 @@ package.json  @OneKeyHQ/big-fe-reviewer
 /.github/  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/ios/  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/android/  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/build-bundle*.js  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/electron-builder*.config.js  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/scripts/  @OneKeyHQ/big-fe-reviewer
+/development/rspack/rspack.ext.config.ts  @OneKeyHQ/big-fe-reviewer
 
 # M: schema and migrations
 /packages/kit-bg/src/dbs/  @OneKeyHQ/big-fe-reviewer
@@ -30,6 +34,7 @@ package.json  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceCloudBackupV2/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceDBBackup/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceAccount/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceBatchCreateAccount/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceFirmwareUpdate/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServicePrimeTransfer/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceLiteCardMnemonic/  @OneKeyHQ/big-fe-reviewer
@@ -66,12 +71,14 @@ package.json  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceOneKeyID/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServicePrime/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceDApp*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceDappSide/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/providers/  @OneKeyHQ/big-fe-reviewer
 /apps/desktop/app/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/src/background/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/src/content-script/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/src/offscreen/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/src/manifest/  @OneKeyHQ/big-fe-reviewer
+/apps/ext/src/entry/  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/DAppConnection/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/config/oneKeyIdAuth*  @OneKeyHQ/big-fe-reviewer
 
@@ -88,3 +95,5 @@ package.json  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/appUpdate/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/request/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/config/endpointsMap*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/endpoints/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceBase.ts  @OneKeyHQ/big-fe-reviewer
