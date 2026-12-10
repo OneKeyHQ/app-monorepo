@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run_full: ${{ steps.filter.outputs.run_full }}
+      linux_only: ${{ steps.filter.outputs.linux_only }}
     steps:
       - name: Checkout repository for diff detection
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -79,8 +80,18 @@ jobs:
 
           if [ -n "$MATCHED" ]; then
             echo "run_full=true" >> "$GITHUB_OUTPUT"
+            # Only known shared asset inputs can use the single Linux check.
+            # Dependency, build-script, and policy changes keep the full matrix.
+            LINUX_ONLY_REGEX='^(\.env\.example|packages/components/src/hocs/Provider/fonts/brand\.lock\.json)$'
+            CHECK_LABEL="full 4-platform run"
+            if printf '%s\n' "$MATCHED" | grep -Ev "$LINUX_ONLY_REGEX" >/dev/null; then
+              :
+            elif [ "$?" = 1 ]; then
+              echo "linux_only=true" >> "$GITHUB_OUTPUT"
+              CHECK_LABEL="Linux-only run"
+            fi
             {
-              echo "### Supply-chain check: full 4-platform run triggered"
+              echo "### Supply-chain check: $CHECK_LABEL triggered"
               echo ""
               echo "Matched dependency/policy files:"
               printf '%s\n' "$MATCHED" | awk 'NR <= 20 { printf "- `%s`\n", $0 }'
@@ -96,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2022]
+        os: ${{ fromJSON(needs.detect-changes.outputs.linux_only == 'true' && '["ubuntu-24.04"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-26","windows-2022"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -135,11 +146,12 @@ jobs:
       - name: Test Git checker compatibility and existing binary installations
         run: node --test development/lavamoat/supply-chain-git.test.cjs development/lavamoat/check-install-binaries.test.cjs
       - name: Install Linux Desktop native build prerequisites
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.detect-changes.outputs.linux_only != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y libudev-dev
       - name: Install and verify Desktop release runtime dependencies
+        if: needs.detect-changes.outputs.linux_only != 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: yarn workspace @onekeyhq/desktop install-app-deps
