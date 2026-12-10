@@ -1466,8 +1466,9 @@ function EarnPayWithTokenSelectPage() {
             tokenSearchValue={searchInput}
             tokenSearchPlaceholder={searchPlaceholder}
             allNetworksLabel={allNetworksLabel}
-            // As the token selector's, a comma for Swap's dot
-            allSectionLabel={`${allNetworksLabel}, A–Z`}
+            // The order shows itself: the label alone, with no "A–Z" joined
+            // on as Swap's has it
+            allSectionLabel={allNetworksLabel}
             sameChainLabel=""
             onNetworkSearchChange={setNetworkSearch}
             onTokenSearchChange={setSearchInput}
