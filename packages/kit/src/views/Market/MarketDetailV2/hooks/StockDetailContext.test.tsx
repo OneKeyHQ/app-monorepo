@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren } from 'react';
+import type { ContextType, PropsWithChildren } from 'react';
 
+import { NavigationContext } from '@react-navigation/core';
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -1500,6 +1501,119 @@ describe('StockDetailProvider', () => {
       secondMount.result.current.stockChartSelectionRef?.current,
     ).toBeUndefined();
     secondMount.unmount();
+  });
+
+  it('omits stockChartSelectionRef for non-stock routes', () => {
+    const { result, unmount } = renderHook(() => useStockDetail(), {
+      wrapper: ({ children }: PropsWithChildren) => (
+        <StockDetailProvider>{children}</StockDetailProvider>
+      ),
+    });
+    expect(result.current.stockChartSelectionRef).toBeUndefined();
+    unmount();
+  });
+
+  it('resets the chart entry when returning from another tab, but keeps it while staying on the same tab', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    serviceMarketV2.fetchMarketStockDetail.mockResolvedValue({
+      stockId: 'GOOGL',
+      symbol: 'GOOGL',
+      name: 'Alphabet',
+      logoUrl: '',
+      assetType: 'stock',
+      currency: 'USD',
+      categories: [],
+      aliases: [],
+    });
+    serviceMarketV2.fetchMarketStockTokenVariants.mockResolvedValue({
+      stockId: 'GOOGL',
+      items: [],
+    });
+
+    const tabListeners = new Set<() => void>();
+    let tabIndex = 1;
+    const tabState = () => ({
+      type: 'tab',
+      index: tabIndex,
+      routes: [
+        { key: 'tab-home', state: { key: 'stack-home' } },
+        { key: 'tab-market', state: { key: 'stack-market' } },
+      ],
+    });
+    const tabNavigation = {
+      getState: tabState,
+      addListener: (_event: string, listener: () => void) => {
+        tabListeners.add(listener);
+        return () => {
+          tabListeners.delete(listener);
+        };
+      },
+    };
+    const stackNavigation = {
+      getState: () => ({ type: 'stack', key: 'stack-market' }),
+      getParent: () => tabNavigation,
+    };
+    const navigationValue = stackNavigation as unknown as ContextType<
+      typeof NavigationContext
+    >;
+
+    const createWrapper = (value: ContextType<typeof NavigationContext>) => {
+      function TabNavigationWrapper({ children }: PropsWithChildren) {
+        return (
+          <NavigationContext.Provider value={value}>
+            <StockDetailProvider stockId="GOOGL">
+              {children}
+            </StockDetailProvider>
+          </NavigationContext.Provider>
+        );
+      }
+      return TabNavigationWrapper;
+    };
+
+    const { result, unmount } = renderHook(() => useStockDetail(), {
+      wrapper: createWrapper(navigationValue),
+    });
+
+    await waitFor(() => {
+      expect(result.current.isStockDetailReady).toBe(true);
+    });
+    const initialRef = result.current.stockChartSelectionRef;
+    const initialEnteredAt = result.current.stockEnteredAt;
+    expect(initialRef).toBeDefined();
+    if (initialRef) {
+      initialRef.current = {
+        range: '1D',
+        session: 'overnight',
+        lastSession: 'overnight',
+      };
+    }
+
+    // Same-tab state emissions (e.g. root modal open/close) keep the entry.
+    now.mockReturnValue(1_800_000_030_000);
+    act(() => {
+      tabListeners.forEach((listener) => listener());
+    });
+    expect(result.current.stockChartSelectionRef).toBe(initialRef);
+    expect(result.current.stockEnteredAt).toBe(initialEnteredAt);
+
+    // Switching away to Wallet and back to Market creates a fresh chart entry.
+    act(() => {
+      tabIndex = 0;
+      tabListeners.forEach((listener) => listener());
+    });
+    expect(result.current.stockChartSelectionRef).toBe(initialRef);
+
+    now.mockReturnValue(1_800_000_060_000);
+    act(() => {
+      tabIndex = 1;
+      tabListeners.forEach((listener) => listener());
+    });
+    expect(result.current.stockChartSelectionRef).not.toBe(initialRef);
+    expect(result.current.stockChartSelectionRef?.current).toBeUndefined();
+    expect(result.current.stockEnteredAt).toBe(1_800_000_060_000);
+
+    unmount();
+    now.mockRestore();
   });
 });
 
