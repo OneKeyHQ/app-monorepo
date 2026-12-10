@@ -7,10 +7,8 @@ import { useWindowDimensions } from 'react-native';
 
 import {
   Button,
-  Dialog,
   Icon,
   SizableText,
-  Toast,
   XStack,
   YStack,
   useMedia,
@@ -66,28 +64,6 @@ const HERO_EXIT_CLEANUP_MS = HERO_CHAR_ANIMATION_MS + 20 * HERO_CHAR_STAGGER_MS;
 // terms below the hero.
 const HERO_COMPACT_WINDOW_HEIGHT = 700;
 type IHeroTextSize = '$heading4xl' | '$heading5xl';
-
-function getLocalBackupRestoreCopy(locale: string) {
-  const isChinese = locale.toLowerCase().startsWith('zh');
-  if (isChinese) {
-    return {
-      button: '从本地备份恢复钱包',
-      title: '从本地备份恢复钱包',
-      description:
-        '检测到当前设备存在本地钱包备份。确认恢复后将导入本地备份数据并重启应用，恢复完成后仍需使用原钱包密码解锁。',
-      confirm: '确认恢复',
-      error: '本地备份恢复失败',
-    };
-  }
-  return {
-    button: 'Restore wallet from local backup',
-    title: 'Restore Wallet from Local Backup',
-    description:
-      'A local wallet backup was found on this device. Confirming will import the local backup data and restart the app. You will still need your original wallet password to unlock it.',
-    confirm: 'Restore',
-    error: 'Failed to restore from local backup',
-  };
-}
 
 // Unicode-safe grapheme split: handles CJK, combining marks, emoji ZWJ
 // sequences. Falls back to codepoint split where Intl.Segmenter is missing
@@ -416,60 +392,6 @@ function GetStarted() {
       : '$heading5xl';
 
   const isFocused = useIsFocused();
-  const [canRestoreLocalBackup, setCanRestoreLocalBackup] = useState(false);
-
-  const refreshLocalBackupAvailability = useCallback(async () => {
-    if (platformEnv.isNative || platformEnv.isWebDappMode) {
-      return false;
-    }
-    try {
-      return await backgroundApiProxy.serviceDBBackup.canRestoreFromLocalBackup();
-    } catch {
-      return false;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (platformEnv.isNative || platformEnv.isWebDappMode || !isFocused) {
-      return;
-    }
-    let cancelled = false;
-    void refreshLocalBackupAvailability().then((available) => {
-      if (!cancelled) {
-        setCanRestoreLocalBackup(available);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [isFocused, refreshLocalBackupAvailability]);
-
-  const localBackupCopy = useMemo(
-    () => getLocalBackupRestoreCopy(intl.locale),
-    [intl.locale],
-  );
-
-  const handleRestoreLocalBackup = useCallback(() => {
-    Dialog.confirm({
-      title: localBackupCopy.title,
-      description: localBackupCopy.description,
-      onConfirmText: localBackupCopy.confirm,
-      onConfirm: async () => {
-        try {
-          await backgroundApiProxy.serviceDBBackup.forceRestoreFromLocalBackup();
-        } catch (error) {
-          const message = (error as Error)?.message;
-          Toast.error({
-            title: localBackupCopy.error,
-            message: message || undefined,
-          });
-          const stillAvailable = await refreshLocalBackupAvailability();
-          setCanRestoreLocalBackup(stillAvailable);
-          throw error;
-        }
-      },
-    });
-  }, [localBackupCopy, refreshLocalBackupAvailability]);
   const coldStart = useColdStart();
   const dispatchColdStart = coldStart?.dispatch;
   const onLayout = useCallback(() => {
@@ -659,18 +581,6 @@ function GetStarted() {
             ))}
           </YStack>
         )}
-        {canRestoreLocalBackup ? (
-          <XStack justifyContent="center" pb={gtMd ? '$0' : '$4'}>
-            <Button
-              testID={OnboardingTestIDs.restoreLocalBackupButton}
-              variant="tertiary"
-              size="medium"
-              onPress={handleRestoreLocalBackup}
-            >
-              {localBackupCopy.button}
-            </Button>
-          </XStack>
-        ) : null}
       </YStack>
     </OnboardingPage>
   );

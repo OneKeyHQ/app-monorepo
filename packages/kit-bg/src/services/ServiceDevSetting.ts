@@ -929,10 +929,37 @@ class ServiceDevSetting extends ServiceBase {
       const storeNames =
         INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account];
 
+      const liveNonAgentCredentialIds = new Set(
+        liveCredentials
+          .map((c) => c.id)
+          .filter(
+            (id) =>
+              !accountUtils.isHyperLiquidAgentCredentialId({
+                credentialId: id,
+              }),
+          ),
+      );
+
       const backupTx = await backupAccountBucket.transactionAsync(
         storeNames,
         'readwrite',
       );
+      const existingBackupCredentials = await backupTx
+        .objectStore(ELocalDBStoreNames.Credential)
+        .getAll();
+      const hasBackupOnlyCredential = existingBackupCredentials.some(
+        (c) =>
+          !accountUtils.isHyperLiquidAgentCredentialId({
+            credentialId: c.id,
+          }) && !liveNonAgentCredentialIds.has(c.id),
+      );
+      if (hasBackupOnlyCredential) {
+        backupTx.abort();
+        void backupTx.done.catch(() => undefined);
+        throw new OneKeyLocalError(
+          'Existing backup contains credentials not present in the live database; restore or clear them before running simulation.',
+        );
+      }
       await Promise.all(
         storeNames.map((storeName) => backupTx.objectStore(storeName)?.clear()),
       );
