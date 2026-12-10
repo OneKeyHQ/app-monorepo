@@ -54,7 +54,12 @@ describe('usePureChainSelectorSections', () => {
       usePureChainSelectorSections({
         networks,
         searchKey: '',
-        accountNetworkValues: { sol: '50', bnb: '9.88', eth: '13.17', arb: '1' },
+        accountNetworkValues: {
+          sol: '50',
+          bnb: '9.88',
+          eth: '13.17',
+          arb: '1',
+        },
         featuredNetworkId: 'sol',
       }),
     );

@@ -295,12 +295,13 @@ export const ChainSelectorSectionList: FC<IChainSelectorSectionListProps> = ({
     typingTimerRef.current = setTimeout(() => {
       setIsTyping(false);
     }, 100);
-    setText(value.trim());
+    // Keep the raw input: trimming here would drop the space between words.
+    setText(value);
   }, []);
 
   const { sections } = usePureChainSelectorSections({
     networks,
-    searchKey: text,
+    searchKey: text.trim(),
     unavailableNetworks: unavailable,
     accountNetworkValues: groupByNetworkValue
       ? accountNetworkValues

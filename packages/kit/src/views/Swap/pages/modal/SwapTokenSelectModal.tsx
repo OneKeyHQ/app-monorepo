@@ -119,6 +119,7 @@ import {
 import {
   getSwapTokenSelectorCacheEpoch,
   subscribeSwapTokenSelectorCache,
+  supportsSwapFullChainLists,
 } from '../../utils/swapTokenSelectorCacheUtils';
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
@@ -509,10 +510,7 @@ const SwapTokenSelectPage = ({
   );
   // Desktop, web and the wide extension already keep this snapshot loaded:
   // the main page preloads it and every selector opening revalidates it.
-  const hasFullChainListLoader =
-    platformEnv.isDesktop ||
-    platformEnv.isWeb ||
-    (platformEnv.isExtension && gtMd);
+  const hasFullChainListLoader = supportsSwapFullChainLists(gtMd);
   const allNetworkLoadScopeRef = useRef<string | undefined>(undefined);
   // Elsewhere the holdings are only loaded while All Networks is selected.
   // Load them once per opening so the "more networks" page can group networks
