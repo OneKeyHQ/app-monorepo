@@ -117,6 +117,11 @@ export function SupportInbox({
     useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
   const unread = useIntercomUnreadCount();
   const [tab, setTab] = useState(initialTab);
+  // Support reopened on this screen with new params (say, for an unread
+  // reply) starts again on the tab its route names.
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab, route]);
   const home = tab === 'home';
   const list = useRef<FlatList<IIntercomConversation>>(null);
   const switchTab = (next: 'home' | 'messages') => {

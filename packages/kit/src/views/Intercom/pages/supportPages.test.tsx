@@ -154,11 +154,8 @@ jest.mock('../utils/pickSupportImage', () => ({
   pickSupportImage: jest.fn(),
   cleanSupportImage: jest.fn(async () => {}),
 }));
-let mockStackIndex = 1;
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => mockRoute,
-  useNavigationState: <T,>(selector: (state: { index: number }) => T) =>
-    selector({ index: mockStackIndex }),
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -179,15 +176,23 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   useAppIsLockedAtom: () => [mockLocked],
 }));
+let mockPrime: {
+  isLoggedIn: boolean;
+  onekeyUserId?: string;
+  primeSubscription?: { isActive: boolean };
+} = { isLoggedIn: false };
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/prime', () => ({
-  usePrimePersistAtom: () => [{ isLoggedIn: false }],
+  usePrimePersistAtom: () => [mockPrime],
 }));
+// A web IME candidate reaches the field but not the search.
+let mockSearchComposing = false;
 jest.mock('../../WebView/utils/webViewNavigation', () => ({
   openWebView: jest.fn(),
 }));
 jest.mock('react-native', () => ({
   View: ({ children }: PropsWithChildren) => <div>{children}</div>,
   StyleSheet: { hairlineWidth: 1 },
+  Keyboard: { dismiss: jest.fn() },
   AppState: {
     currentState: 'active',
     addEventListener: () => ({ remove: jest.fn() }),
@@ -386,7 +391,7 @@ jest.mock('@onekeyhq/components', () => {
         value={value}
         onChange={(event) => {
           onChangeText(event.target.value);
-          onSearchTextChange?.(event.target.value);
+          if (!mockSearchComposing) onSearchTextChange?.(event.target.value);
         }}
       />
     ),
@@ -678,7 +683,8 @@ beforeEach(() => {
   mockFailRefresh = false;
   mockFocused = true;
   mockUnread = 0;
-  mockStackIndex = 1;
+  mockPrime = { isLoggedIn: false };
+  mockSearchComposing = false;
   mockLiveSession = undefined;
   mockResponses.clear();
   mockRoute.name = 'IntercomConversation';
@@ -1016,6 +1022,21 @@ it('retries with the same UUID after a failed send', async () => {
   expect(attempts[1][1]).toEqual(first);
 });
 
+it('keeps what was typed meanwhile when a failed message is discarded', async () => {
+  mockFailSend = true;
+  render(<SupportScreen />);
+  await enterMessage('Hello support');
+  await screen.findByTestId('support-retry-send');
+  // Typing goes on while a message is out.
+  fireEvent.change(screen.getByTestId('support-message-input'), {
+    target: { value: 'One more thing' },
+  });
+  fireEvent.click(screen.getByTestId('support-discard-send'));
+  expect(
+    (screen.getByTestId('support-message-input') as HTMLTextAreaElement).value,
+  ).toBe('Hello support\nOne more thing');
+});
+
 it('does not offer to resend an acknowledged message when its refresh fails', async () => {
   mockFailRefresh = true;
   render(<SupportScreen />);
@@ -1172,6 +1193,38 @@ it('does not acknowledge cached unread data again until a fresh foreground respo
   expect(readCount()).toBe(1);
   await act(async () => refreshed.resolve({ ...conversation, read: false }));
   await waitFor(() => expect(readCount()).toBe(2));
+});
+
+it('shows the priority note only to Prime members', async () => {
+  mockRoute.name = 'IntercomHome';
+  const view = render(<SupportScreen />);
+  await screen.findByTestId('support-conversation-42');
+  expect(screen.queryByTestId('support-home-prime-note')).toBeNull();
+  view.unmount();
+  mockPrime = {
+    isLoggedIn: true,
+    onekeyUserId: 'user-1',
+    primeSubscription: { isActive: true },
+  };
+  mockRoute.params = { userId: 'user-1' };
+  render(<SupportScreen />);
+  await screen.findByTestId('support-home-prime-note');
+});
+
+it('keeps the suggestions while a web IME candidate is composed', async () => {
+  mockRoute.name = 'IntercomHelp';
+  render(<SupportScreen />);
+  await screen.findByTestId('support-help-suggested');
+  mockSearchComposing = true;
+  fireEvent.change(screen.getByTestId('support-help-search-input'), {
+    target: { value: 'zhu' },
+  });
+  expect(screen.getByTestId('support-help-suggested')).toBeTruthy();
+  expect(screen.queryByTestId('support-help-contact')).toBeNull();
+  expect(mockRequest).not.toHaveBeenCalledWith(
+    'articles/search',
+    expect.anything(),
+  );
 });
 
 it('closes support from the same button on both tabs', async () => {

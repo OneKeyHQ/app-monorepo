@@ -72,6 +72,7 @@ export function SupportNavigation({
           aria-selected={item.selected}
           accessibilityState={{ selected: item.selected }}
           accessibilityLabel={`${item.label}${item.badge ? ` (${item.badge})` : ''}`}
+          aria-label={`${item.label}${item.badge ? ` (${item.badge})` : ''}`}
           flex={1}
           // Web sizes a flex item from its content; equal tabs must not move
           // when a label loads or changes length.

@@ -134,6 +134,7 @@ export const SUPPORT_CLOSE_SIDE = '$6';
 
 export function SupportCloseButton({ onPress }: { onPress: () => void }) {
   const intl = useIntl();
+  const label = intl.formatMessage({ id: ETranslations.global_close });
   return (
     <IconButton
       testID="support-close"
@@ -142,9 +143,10 @@ export function SupportCloseButton({ onPress }: { onPress: () => void }) {
       right={SUPPORT_CLOSE_SIDE}
       icon="CrossedLargeOutline"
       variant="tertiary"
-      accessibilityLabel={intl.formatMessage({
-        id: ETranslations.global_close,
-      })}
+      // The apps read `accessibilityLabel`; on web only `aria-label` reaches
+      // the element.
+      accessibilityLabel={label}
+      aria-label={label}
       onPress={onPress}
     />
   );

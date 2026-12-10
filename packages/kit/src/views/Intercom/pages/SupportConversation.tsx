@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import type { ReactElement, Ref } from 'react';
 
 import { useIntl } from 'react-intl';
 import { FlatList, View } from 'react-native';
+
 
 import {
   Button,
@@ -62,6 +64,7 @@ import { useSupportResource } from '../hooks/useSupportResource';
 import { cleanSupportImage, pickSupportImage } from '../utils/pickSupportImage';
 
 import type { ISupportSessionProps } from '../components/SupportSessionBoundary';
+import type { TextInputInstance } from 'react-native';
 
 type IOutgoing = {
   id: string;
@@ -127,12 +130,14 @@ async function findCreatedConversation(
 const isTouchFirst = () =>
   globalThis.matchMedia?.('(pointer: coarse)')?.matches ?? false;
 
-type ISupportComposerHandle = { setText: (text: string) => void };
+// Puts a discarded message back without losing what was typed meanwhile.
+type ISupportComposerHandle = { restoreText: (text: string) => void };
 
 // A one-line composer is as tall as a 32 dp button plus its 6 dp inset, and
 // fully rounded at that height.
 const COMPOSER_BUTTON = 32;
 const COMPOSER_RADIUS = 22;
+const COMPOSER_MAX_HEIGHT = 140;
 
 type IComposerKeyEvent = IImeKeyboardEventLike & {
   shiftKey?: boolean;
@@ -171,7 +176,27 @@ function SupportComposer({
   const [draft, setDraft] = useState('');
   const [focused, setFocused] = useState(false);
   const composition = useImeCompositionLock();
-  useImperativeHandle(ref, () => ({ setText: setDraft }), []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      restoreText: (text: string) =>
+        setDraft((current) => (current.trim() ? `${text}\n${current}` : text)),
+    }),
+    [],
+  );
+  // A web textarea keeps the height of its `rows`; it follows its text here,
+  // as the native field does by itself.
+  const input = useRef<TextInputInstance>(null);
+  useLayoutEffect(() => {
+    if (platformEnv.isNative) return;
+    const element = input.current as unknown as HTMLTextAreaElement | null;
+    if (!element?.style) return;
+    element.style.height = '0px';
+    element.style.height = `${Math.min(
+      COMPOSER_MAX_HEIGHT,
+      Math.max(COMPOSER_BUTTON, element.scrollHeight),
+    )}px`;
+  }, [draft]);
   const submit = () => {
     if (onSend(draft)) setDraft('');
   };
@@ -200,6 +225,13 @@ function SupportComposer({
           onCompositionStart: composition.start,
           onCompositionEnd: composition.end,
         };
+  // The apps read `accessibilityLabel`; on web only `aria-label` reaches the
+  // element.
+  const removeImageLabel = intl.formatMessage({
+    id: ETranslations.global_cancel,
+  });
+  const addImageLabel = intl.formatMessage({ id: ETranslations.global_add });
+  const sendLabel = intl.formatMessage({ id: ETranslations.global_send });
   return (
     // Same side margin as the messages above it.
     <YStack px="$4" pb="$3" pt="$2" bg="$bgApp">
@@ -223,8 +255,10 @@ function SupportComposer({
         opacity={editable ? 1 : 0.6}
       >
         {image ? (
-          <XStack px="$2" pt="$2">
-            <YStack>
+          // The remove button overhangs the thumbnail's corner; its parent
+          // reserves that room, as Android drops touches outside a parent.
+          <XStack pl="$2" pt="$0.5">
+            <YStack pt={6} pr={6}>
               <Image
                 source={{ uri: image.path }}
                 cachePolicy="none"
@@ -236,14 +270,13 @@ function SupportComposer({
               <IconButton
                 testID="support-remove-image"
                 icon="CrossedSmallOutline"
-                accessibilityLabel={intl.formatMessage({
-                  id: ETranslations.global_cancel,
-                })}
+                accessibilityLabel={removeImageLabel}
+                aria-label={removeImageLabel}
                 size="small"
                 iconSize="$4"
                 position="absolute"
-                top={-6}
-                right={-6}
+                top={0}
+                right={0}
                 bg="$bgInverse"
                 hoverStyle={{ bg: '$bgInverseHover' }}
                 pressStyle={{ bg: '$bgInverseActive' }}
@@ -260,9 +293,8 @@ function SupportComposer({
           <IconButton
             testID="support-add-image"
             icon="ImageMountainsOutline"
-            accessibilityLabel={intl.formatMessage({
-              id: ETranslations.global_add,
-            })}
+            accessibilityLabel={addImageLabel}
+            aria-label={addImageLabel}
             variant="tertiary"
             m={0}
             width={COMPOSER_BUTTON}
@@ -275,13 +307,14 @@ function SupportComposer({
             }}
           />
           <TextArea
+            ref={input}
             testID="support-message-input"
             accessibilityLabel={intl.formatMessage({
               id: ETranslations.global_contact_us,
             })}
             flex={1}
             minHeight={COMPOSER_BUTTON}
-            maxHeight={140}
+            maxHeight={COMPOSER_MAX_HEIGHT}
             // iOS and Android cap a field at `numberOfLines`, so the apps leave
             // it unset and the field grows with its text up to `maxHeight`. On
             // web it is the textarea's starting `rows`.
@@ -308,9 +341,8 @@ function SupportComposer({
           <IconButton
             testID="support-send"
             icon="ArrowTopOutline"
-            accessibilityLabel={intl.formatMessage({
-              id: ETranslations.global_send,
-            })}
+            accessibilityLabel={sendLabel}
+            aria-label={sendLabel}
             variant="primary"
             width={COMPOSER_BUTTON}
             height={COMPOSER_BUTTON}
@@ -699,7 +731,7 @@ function SupportConversationContent({
                 size="small"
                 variant="tertiary"
                 onPress={() => {
-                  composer.current?.setText(pending.text);
+                  composer.current?.restoreText(pending.text);
                   setImage(pending.image);
                   setPending(undefined);
                 }}

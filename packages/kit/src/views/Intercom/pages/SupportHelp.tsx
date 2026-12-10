@@ -24,6 +24,7 @@ import type {
   IIntercomArticleLink,
   IIntercomMessengerSession,
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EIntercomRoutes } from '@onekeyhq/shared/src/routes/intercom';
 import type {
   IIntercomParamList,
@@ -76,7 +77,9 @@ function SupportHelpContent({
     return session.searchArticles(phrase);
   }, [session, phrase]);
   const search = useSupportResource(loadSearch, active && !!phrase);
-  const isSearching = !!input.trim();
+  // Follows the committed text: a web IME candidate still being composed is
+  // not a search yet.
+  const isSearching = !!searchText.trim();
   const waiting = isSearching && searchText.trim() !== phrase;
   // Placeholders cover only the first answer; later retries keep the screen.
   const homeLoading = !sessionError && !home.settled;
@@ -211,7 +214,8 @@ function SupportHelpContent({
           data={articles}
           keyExtractor={(article) => article.id}
           keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
+          // On web a scroll would blur the search field.
+          keyboardDismissMode={platformEnv.isNative ? 'on-drag' : 'none'}
           contentContainerStyle={{ paddingBottom: 20 }}
           style={{ opacity: dimmed ? 0.5 : 1 }}
           ListHeaderComponent={listHeader}
