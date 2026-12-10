@@ -27774,6 +27774,7 @@
     "packages/kit/src/views/SignatureConfirm/components/TxFee/TxFeeEditor.tsx": 7568,
     "packages/kit/src/views/SignatureConfirm/components/TxFee/TxFeeInfo.tsx": 9062,
     "packages/kit/src/views/SignatureConfirm/components/TxFee/TxFeeSelectorTrigger.tsx": 13616,
+    "packages/kit/src/views/SignatureConfirm/components/TxFee/TxFeeSubsidyLoginNotice.tsx": 3348,
     "packages/kit/src/views/SignatureConfirm/components/TxFee/index.tsx": 3055,
     "packages/kit/src/views/SignatureConfirm/components/TxFee/presetFeeInfoUtils.ts": 23051,
     "packages/kit/src/views/SignatureConfirm/constants/gasAccountErrorCodes.ts": 2492,
