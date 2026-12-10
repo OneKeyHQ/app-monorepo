@@ -184,13 +184,16 @@ export function selectStockTopUpSource({
         : value;
     return [{ token, kind, value, spendable }];
   });
-  const pick = (pool: typeof candidates) => {
+  const pick = (pool: typeof candidates, covering = false) => {
     for (const { kind, minUsd } of STOCK_TOP_UP_SOURCE_ORDER) {
+      // On the pay network nothing has to be bridged, so a balance that
+      // covers the buy is enough whatever its size.
+      const min = covering && kind === 'sameChainNative' ? 0 : minUsd;
       let best: (typeof candidates)[number] | undefined;
       for (const candidate of pool) {
         if (
           candidate.kind === kind &&
-          candidate.value.gte(minUsd) &&
+          candidate.value.gte(min) &&
           (!best || candidate.value.gt(best.value))
         ) {
           best = candidate;
@@ -206,6 +209,7 @@ export function selectStockTopUpSource({
   if (needed.isFinite() && needed.gt(0)) {
     const covering = pick(
       candidates.filter((candidate) => candidate.spendable.gte(needed)),
+      true,
     );
     if (covering) return covering;
   }

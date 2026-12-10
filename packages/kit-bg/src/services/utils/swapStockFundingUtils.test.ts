@@ -192,6 +192,26 @@ describe('stock top-up source selection', () => {
     expect(select([bnb, arbUsdc], { neededUsd: '500' })).toEqual(bnb);
   });
 
+  it('takes a small pay network native balance when it covers the shortfall', () => {
+    // $18 of BNB is under the $20 asked of it, but pays for $10 in place.
+    const smallBnb = { ...bnb, balanceParsed: '0.03' };
+    const smallUsdc = token('USDC', '6', 'evm--42161');
+    expect(select([smallBnb, smallUsdc], { neededUsd: '10' })).toEqual(
+      smallBnb,
+    );
+    // Only $6 of it is left after fees: the plain order stands.
+    expect(
+      select([smallBnb, smallUsdc], {
+        neededUsd: '10',
+        reserveGasByNetwork: { 'evm--56': 0.02 },
+      }),
+    ).toEqual(smallUsdc);
+    // Holdings elsewhere still have to reach their own minimum.
+    expect(
+      select([token('USDC', '4', 'evm--42161')], { neededUsd: '2' }),
+    ).toBeUndefined();
+  });
+
   it('counts a native token without what it keeps back for fees', () => {
     // 0.05 BNB is $30, but only 0.04 of it, $24, can be swapped away.
     const options = {
