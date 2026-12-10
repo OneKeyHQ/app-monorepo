@@ -447,7 +447,9 @@ export function SupportInbox({
               role="button"
               onPress={showHelp}
               alignItems="center"
-              px="$3"
+              // The glyph sits inside its 20 dp box; this puts its edge on the
+              // card's text column.
+              px="$2.5"
               h="$10"
               gap="$2"
               // Drawn like the app's SearchBar, which the help page opens with.
@@ -585,17 +587,12 @@ export function SupportInbox({
                         iconProps={{ size: '$10', mb: '$3' }}
                         titleProps={{ size: '$headingMd', mb: '$1' }}
                         descriptionProps={{ size: '$bodyMd' }}
-                        // TODO(prototype): move the copy into onekey-i18n.
-                        title={
-                          intl.locale?.startsWith('zh')
-                            ? '还没有对话'
-                            : 'No conversations yet'
-                        }
-                        description={
-                          intl.locale?.startsWith('zh')
-                            ? '发出的问题和回复会显示在这里'
-                            : 'Your questions and our replies will show up here'
-                        }
+                        title={intl.formatMessage({
+                          id: ETranslations.support_messages_empty__title,
+                        })}
+                        description={intl.formatMessage({
+                          id: ETranslations.support_messages_empty__desc,
+                        })}
                       />
                     </YStack>
                   ) : null}

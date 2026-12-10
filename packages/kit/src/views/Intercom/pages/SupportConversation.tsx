@@ -129,6 +129,11 @@ const isTouchFirst = () =>
 
 type ISupportComposerHandle = { setText: (text: string) => void };
 
+// A one-line composer is as tall as a 32 dp button plus its 6 dp inset, and
+// fully rounded at that height.
+const COMPOSER_BUTTON = 32;
+const COMPOSER_RADIUS = 22;
+
 type IComposerKeyEvent = IImeKeyboardEventLike & {
   shiftKey?: boolean;
   preventDefault?: () => void;
@@ -196,9 +201,10 @@ function SupportComposer({
           onCompositionEnd: composition.end,
         };
   return (
-    <YStack px="$3" pb="$3" pt="$2" bg="$bgApp">
+    // Same side margin as the messages above it.
+    <YStack px="$4" pb="$3" pt="$2" bg="$bgApp">
       {failed ? (
-        <SizableText px="$5" color="$textCritical">
+        <SizableText size="$bodySm" color="$textCritical" px="$1" pb="$1.5">
           {intl.formatMessage({
             id: ETranslations.global_unknown_error_retry_message,
           })}
@@ -206,79 +212,98 @@ function SupportComposer({
       ) : null}
       <YStack
         testID="support-composer"
+        // A quiet field on the page: a soft fill and a hairline edge that only
+        // darkens a step on focus, instead of a black outline.
+        bg="$bgSubdued"
         borderWidth={1}
-        borderColor={focused ? '$borderActive' : '$borderStrong'}
-        borderRadius={20}
-        bg="$bgApp"
+        borderColor={focused ? '$borderStrong' : '$borderSubdued'}
+        borderRadius={COMPOSER_RADIUS}
+        borderCurve="continuous"
         overflow="hidden"
+        opacity={editable ? 1 : 0.6}
       >
         {image ? (
-          <XStack px="$3" pt="$3" gap="$3" alignItems="center">
-            <Image
-              source={{ uri: image.path }}
-              cachePolicy="none"
-              width={64}
-              height={64}
-              resizeMode="contain"
-            />
-            <IconButton
-              testID="support-remove-image"
-              icon="CrossedLargeOutline"
-              accessibilityLabel={intl.formatMessage({
-                id: ETranslations.global_cancel,
-              })}
-              onPress={onRemoveImage}
-            />
+          <XStack px="$2" pt="$2">
+            <YStack>
+              <Image
+                source={{ uri: image.path }}
+                cachePolicy="none"
+                width={56}
+                height={56}
+                borderRadius="$2.5"
+                resizeMode="cover"
+              />
+              <IconButton
+                testID="support-remove-image"
+                icon="CrossedSmallOutline"
+                accessibilityLabel={intl.formatMessage({
+                  id: ETranslations.global_cancel,
+                })}
+                size="small"
+                iconSize="$4"
+                position="absolute"
+                top={-6}
+                right={-6}
+                bg="$bgInverse"
+                hoverStyle={{ bg: '$bgInverseHover' }}
+                pressStyle={{ bg: '$bgInverseActive' }}
+                iconProps={{ color: '$iconInverse' }}
+                p="$0.5"
+                onPress={onRemoveImage}
+              />
+            </YStack>
           </XStack>
         ) : null}
-        <TextArea
-          testID="support-message-input"
-          accessibilityLabel={intl.formatMessage({
-            id: ETranslations.global_contact_us,
-          })}
-          minHeight={44}
-          maxHeight={140}
-          numberOfLines={1}
-          borderWidth={0}
-          borderRadius={0}
-          bg="transparent"
-          px="$4"
-          pt="$3"
-          pb="$1"
-          // The outline reset is web-only. On Android a focus style drops the
-          // field's padding while it is focused.
-          focusStyle={platformEnv.isNative ? undefined : { outlineWidth: 0 }}
-          maxLength={10_000}
-          value={draft}
-          onChangeText={setDraft}
-          {...keyboardProps}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          editable={editable}
-          placeholder={placeholder}
-        />
-        <XStack
-          px="$2"
-          pb="$2"
-          alignItems="center"
-          justifyContent="space-between"
-        >
-          {/* Mirrors the send button: a tertiary variant has no background
-              and a negative margin that pulls it into the corner. */}
+        {/* One row while short; the field grows upward and the buttons stay
+            on its last line. */}
+        <XStack alignItems="flex-end" p="$1.5" gap="$1">
           <IconButton
             testID="support-add-image"
             icon="ImageMountainsOutline"
             accessibilityLabel={intl.formatMessage({
               id: ETranslations.global_add,
             })}
-            borderRadius={18}
-            width={36}
-            height={36}
-            ml="$0.5"
+            variant="tertiary"
+            m={0}
+            width={COMPOSER_BUTTON}
+            height={COMPOSER_BUTTON}
+            p={0}
+            iconSize="$5"
             disabled={busy || !editable}
             onPress={() => {
               void onPickImage();
             }}
+          />
+          <TextArea
+            testID="support-message-input"
+            accessibilityLabel={intl.formatMessage({
+              id: ETranslations.global_contact_us,
+            })}
+            flex={1}
+            minHeight={COMPOSER_BUTTON}
+            maxHeight={140}
+            // iOS and Android cap a field at `numberOfLines`, so the apps leave
+            // it unset and the field grows with its text up to `maxHeight`. On
+            // web it is the textarea's starting `rows`.
+            numberOfLines={platformEnv.isNative ? undefined : 1}
+            height="auto"
+            borderWidth={0}
+            borderRadius={0}
+            bg="transparent"
+            px="$1"
+            // A 24 dp line in a 32 dp box, level with the buttons.
+            py="$1"
+            // The outline reset is web-only. On Android a focus style drops the
+            // field's padding while it is focused.
+            focusStyle={platformEnv.isNative ? undefined : { outlineWidth: 0 }}
+            maxLength={10_000}
+            value={draft}
+            onChangeText={setDraft}
+            {...keyboardProps}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            editable={editable}
+            placeholder={placeholder}
           />
           <IconButton
             testID="support-send"
@@ -287,10 +312,10 @@ function SupportComposer({
               id: ETranslations.global_send,
             })}
             variant="primary"
-            borderRadius={18}
-            width={36}
-            height={36}
-            mr="$0.5"
+            width={COMPOSER_BUTTON}
+            height={COMPOSER_BUTTON}
+            p={0}
+            iconSize="$5"
             disabled={busy || !editable || (!draft.trim() && !image)}
             onPress={submit}
           />
@@ -629,7 +654,15 @@ function SupportConversationContent({
           gap="$2"
           testID="support-pending-message"
         >
-          <YStack bg="$bgInverse" px="$4" py="$3" borderRadius={20} gap="$2">
+          {/* Drawn like the user's sent bubbles. */}
+          <YStack
+            bg="$bgInverse"
+            px="$3.5"
+            py="$2.5"
+            borderRadius={18}
+            borderCurve="continuous"
+            gap="$2"
+          >
             {pending.text ? (
               <SizableText selectable size="$bodyLg" color="$textInverse">
                 {pending.text}
