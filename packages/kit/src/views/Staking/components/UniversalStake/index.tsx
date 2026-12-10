@@ -219,6 +219,7 @@ import {
   buildRewardsOutcome,
   buildRowKeys,
   splitPendleRewardRows,
+  withoutPendleDateRows,
 } from './EarnFormSummary';
 import { ProtocolSwitchRow } from './ProtocolSwitchRow';
 import { hasStakingRewardsSummary } from './StakingConfirmationSummary';
@@ -5494,7 +5495,12 @@ export function UniversalStake({
     if (usePendleSummaryLayout) {
       return (
         <PendleSummarySection
-          rewardRows={pendleRewardRows}
+          // In the window the maturity date is the strip's under the form
+          rewardRows={
+            isCompact
+              ? withoutPendleDateRows(pendleRewardRows)
+              : pendleRewardRows
+          }
           tipText={pendleTipText}
           loading={quoteLoading}
         />
@@ -5622,6 +5628,7 @@ export function UniversalStake({
     hasSummarySection,
     usePendleSummaryLayout,
     pendleRewardRows,
+    isCompact,
     pendleTipText,
     transactionConfirmation,
     quoteLoading,
