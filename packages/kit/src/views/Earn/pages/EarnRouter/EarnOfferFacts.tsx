@@ -436,14 +436,15 @@ export function EarnOfferFacts({
     );
   }
   // Getting the money back out: the tip, or that leaving a fixed rate early
-  // is at the market's price. Beside the figures it is a mark with the
-  // point behind it; with no figure, the strip's own line
+  // is at the market's price. The tip goes by its own title ("About
+  // redemption"), whole, with its words behind it: its first sentence cut
+  // to one line hid the point it was cut for (12-10)
   let noteText: string | undefined;
   let noteTip: IProtocolTip | undefined;
   if (maturity) {
     noteText = copy.fixedRateEarlySale;
   } else if (tip && tipClause) {
-    noteText = tipClause;
+    noteText = tip.title?.text?.trim() || tipClause;
     noteTip = tip;
   }
   let lead: ReactNode = cells;

@@ -260,8 +260,9 @@ describe("the card's line on getting the money out (VAULT-07)", () => {
       ],
       protocolTips: { tips: [redemptionTip] },
     });
+    // By its own title, whole; its words behind it (12-10)
     expect(screen.getByTestId('earn-offer-note').textContent).toBe(
-      'Redemption takes 7 days.',
+      'About redemption',
     );
   });
 });
@@ -419,7 +420,8 @@ describe('the point under the desktop strip (12-10)', () => {
 
   it('reads in its own line beside the figures, its tip behind a dotted rule', async () => {
     await showFacts(vaultAt('0xnote-cells'), { depositedFiatValue: 20 });
-    expect(note().textContent).toBe('Redemption takes 7 days.');
+    // The tip by its title, not its first sentence cut to a line (12-10)
+    expect(note().textContent).toBe('About redemption');
     // Not in the strip, which goes to the offer's page
     expect(strip().contains(note())).toBe(false);
     expect(
@@ -434,7 +436,7 @@ describe('the point under the desktop strip (12-10)', () => {
     await showFacts(vaultAt('0xnote-name'), { name: 'Morpho Alpha' });
     expect(strip().textContent).toBe('Morpho Alpha');
     expect(strip().contains(note())).toBe(false);
-    expect(note().textContent).toBe('Redemption takes 7 days.');
+    expect(note().textContent).toBe('About redemption');
   });
 
   it("keeps the point in the phone strip's one line", async () => {
