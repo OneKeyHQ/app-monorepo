@@ -66,13 +66,13 @@ import {
   writeWalletMigrationBlock,
 } from './appResetState';
 import ServiceBase from './ServiceBase';
-import { hasValidWalletDataInBucket } from './ServiceDBBackup/ServiceDBBackup';
 import {
   identityLifecycleMutex,
   markIdentityRecoveryFailed,
 } from './ServiceIdentityExit/identityLifecycleMutex';
 import { isStandardLiveActivityTestEndpoint } from './ServiceLiveActivity/testEndpoint';
 
+import type { IHardwareEip712TestParams } from './hardwareEip712Test';
 import type { IndexedDBAgent } from '../dbs/local/indexed/IndexedDBAgent';
 import type { IPro2FirmwareForceTargetMode } from '../states/jotai/atoms/applyPro2FirmwareForceTargetChange';
 import type {
@@ -82,7 +82,6 @@ import type {
   IFirmwareUpdateDevSettings,
   IFirmwareUpdateDevSettingsKeys,
 } from '../states/jotai/atoms/devSettings';
-import type { IHardwareEip712TestParams } from './hardwareEip712Test';
 
 @backgroundClass()
 class ServiceDevSetting extends ServiceBase {
@@ -888,14 +887,6 @@ class ServiceDevSetting extends ServiceBase {
         throw new OneKeyLocalError('IndexedDB buckets are not initialized');
       }
 
-      if (!(await hasValidWalletDataInBucket(accountBucket))) {
-        throw new OneKeyLocalError(
-          'Primary wallet database is already empty; create or import a wallet first.',
-        );
-      }
-
-      // Capture a fresh snapshot directly from the live account bucket and
-      // commit it to backupAccount before touching the primary database.
       const [
         cloudSyncItems,
         accounts,
@@ -913,7 +904,20 @@ class ServiceDevSetting extends ServiceBase {
         accountBucket.getAll(ELocalDBStoreNames.IndexedAccount),
         accountBucket.getAll(ELocalDBStoreNames.Context),
       ]);
-      const expectedLiveFingerprint = stringUtils.stableStringify({
+      const liveContext = contexts.find((c) => c.id === DB_MAIN_CONTEXT_ID);
+      if (
+        devices.length === 0 &&
+        wallets.length <= 3 &&
+        liveCredentials.length === 0 &&
+        accounts.length === 0 &&
+        indexedAccounts.length === 0
+      ) {
+        throw new OneKeyLocalError(
+          'Primary wallet database is already empty; create or import a wallet first.',
+        );
+      }
+
+      const expectedLiveFingerprint = stringUtils.stableStringify([
         cloudSyncItems,
         accounts,
         liveCredentials,
@@ -921,30 +925,20 @@ class ServiceDevSetting extends ServiceBase {
         wallets,
         indexedAccounts,
         contexts,
-      });
-
-      const backupCredentials = liveCredentials.filter(
-        (credential) =>
-          !accountUtils.isHyperLiquidAgentCredentialId({
-            credentialId: credential.id,
-          }),
-      );
+      ]);
       const staleAgentCredentialIds = (
         await backupAccountBucket.getAll(ELocalDBStoreNames.Credential)
       )
-        .map((credential) => credential.id)
-        .filter((credentialId) =>
-          accountUtils.isHyperLiquidAgentCredentialId({ credentialId }),
+        .map((c) => c.id)
+        .filter((id) =>
+          accountUtils.isHyperLiquidAgentCredentialId({ credentialId: id }),
         );
-
       const storeNames =
         INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account];
+
       const backupTx = await backupAccountBucket.transactionAsync(
         storeNames,
         'readwrite',
-      );
-      const backupCredentialStore = backupTx.objectStore(
-        ELocalDBStoreNames.Credential,
       );
       await Promise.all([
         migrateAccountBucketRecords({
@@ -952,38 +946,30 @@ class ServiceDevSetting extends ServiceBase {
           records: {
             cloudSyncItem: cloudSyncItems,
             context: contexts,
-            credential: backupCredentials,
+            credential: liveCredentials.filter(
+              (c) =>
+                !accountUtils.isHyperLiquidAgentCredentialId({
+                  credentialId: c.id,
+                }),
+            ),
             device: devices,
             indexedAccount: indexedAccounts,
             wallet: wallets,
             account: accounts,
           },
         }),
-        ...staleAgentCredentialIds.map((credentialId) =>
-          backupCredentialStore?.delete(credentialId),
+        ...staleAgentCredentialIds.map((id) =>
+          backupTx.objectStore(ELocalDBStoreNames.Credential)?.delete(id),
         ),
       ]);
       await backupTx.done;
 
-      // Clear primary account stores only if the live database has not changed
-      // since the snapshot was captured, and recreate default context/singletons
-      // so checkPasswordSet() and isOnboardingDone() succeed before restart.
       const clearTx = await accountBucket.transactionAsync(
         storeNames,
         'readwrite',
-        {
-          allowWhenStorageFull: true,
-        },
+        { allowWhenStorageFull: true },
       );
-      const [
-        txCloudSyncItems,
-        txAccounts,
-        txLiveCredentials,
-        txDevices,
-        txWallets,
-        txIndexedAccounts,
-        txContexts,
-      ] = await Promise.all([
+      const txSnapshot = await Promise.all([
         clearTx.objectStore(ELocalDBStoreNames.CloudSyncItem).getAll(),
         clearTx.objectStore(ELocalDBStoreNames.Account).getAll(),
         clearTx.objectStore(ELocalDBStoreNames.Credential).getAll(),
@@ -992,16 +978,7 @@ class ServiceDevSetting extends ServiceBase {
         clearTx.objectStore(ELocalDBStoreNames.IndexedAccount).getAll(),
         clearTx.objectStore(ELocalDBStoreNames.Context).getAll(),
       ]);
-      const currentLiveFingerprint = stringUtils.stableStringify({
-        cloudSyncItems: txCloudSyncItems,
-        accounts: txAccounts,
-        liveCredentials: txLiveCredentials,
-        devices: txDevices,
-        wallets: txWallets,
-        indexedAccounts: txIndexedAccounts,
-        contexts: txContexts,
-      });
-      if (currentLiveFingerprint !== expectedLiveFingerprint) {
+      if (stringUtils.stableStringify(txSnapshot) !== expectedLiveFingerprint) {
         clearTx.abort();
         void clearTx.done.catch(() => undefined);
         throw new OneKeyLocalError(
@@ -1022,28 +999,28 @@ class ServiceDevSetting extends ServiceBase {
           localSecretEnvelopeCredentialMigratedTargetVersion: 0,
           localSecretEnvelopeCredentialMigrationLastScannedCredentialId: '',
           backupUUID: generateUUID(),
-          nextSignatureMessageId: 1,
-          nextSignatureTransactionId: 1,
-          nextConnectedSiteId: 1,
+          nextSignatureMessageId: liveContext?.nextSignatureMessageId ?? 1,
+          nextSignatureTransactionId:
+            liveContext?.nextSignatureTransactionId ?? 1,
+          nextConnectedSiteId: liveContext?.nextConnectedSiteId ?? 1,
         }),
-        clearTx.objectStore(ELocalDBStoreNames.Wallet).put(
-          this.backgroundApi.localDb.buildSingletonWalletRecord({
-            walletId: WALLET_TYPE_IMPORTED,
-          }),
-        ),
-        clearTx.objectStore(ELocalDBStoreNames.Wallet).put(
-          this.backgroundApi.localDb.buildSingletonWalletRecord({
-            walletId: WALLET_TYPE_WATCHING,
-          }),
-        ),
-        clearTx.objectStore(ELocalDBStoreNames.Wallet).put(
-          this.backgroundApi.localDb.buildSingletonWalletRecord({
-            walletId: WALLET_TYPE_EXTERNAL,
-          }),
+        ...(
+          [
+            WALLET_TYPE_IMPORTED,
+            WALLET_TYPE_WATCHING,
+            WALLET_TYPE_EXTERNAL,
+          ] as const
+        ).map((walletId) =>
+          clearTx.objectStore(ELocalDBStoreNames.Wallet).put(
+            this.backgroundApi.localDb.buildSingletonWalletRecord({
+              walletId,
+            }),
+          ),
         ),
       ]);
       await clearTx.done;
 
+      await this.backgroundApi.simpleDb.dappConnection.clearRawData();
       await writeWalletMigrationBlock(
         'dev-simulate-local-backup-manual-restore',
       );

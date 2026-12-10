@@ -46,23 +46,26 @@ import type {
 import type { ISimpleDBAppStatus } from '../../dbs/simple/entity/SimpleDbEntityAppStatus';
 import type { IDBPTransaction } from 'idb';
 
-type IAccountBucketSummary = {
-  accountCount: number;
-  indexedAccountCount: number;
-  walletCount: number;
-  deviceCount: number;
-  credentialCount: number;
-  context: IDBContext | undefined;
-};
+async function hasValidWalletData(reader: {
+  count: (store: ELocalDBStoreNames) => Promise<number>;
+  getContext: () => Promise<IDBContext | undefined>;
+}): Promise<boolean> {
+  const [
+    accountCount,
+    indexedAccountCount,
+    walletCount,
+    deviceCount,
+    credentialCount,
+    context,
+  ] = await Promise.all([
+    reader.count(ELocalDBStoreNames.Account),
+    reader.count(ELocalDBStoreNames.IndexedAccount),
+    reader.count(ELocalDBStoreNames.Wallet),
+    reader.count(ELocalDBStoreNames.Device),
+    reader.count(ELocalDBStoreNames.Credential),
+    reader.getContext(),
+  ]);
 
-function hasWalletDataFromSummary({
-  accountCount,
-  indexedAccountCount,
-  walletCount,
-  deviceCount,
-  credentialCount,
-  context,
-}: IAccountBucketSummary): boolean {
   return (
     deviceCount > 0 ||
     walletCount > 3 ||
@@ -77,61 +80,23 @@ function hasWalletDataFromSummary({
   );
 }
 
-export async function hasValidWalletDataInBucket(
+function hasValidWalletDataInBucket(
   bucket: IndexedDBPromised<IIndexedDBSchemaMap>,
 ): Promise<boolean> {
-  const [
-    accountCount,
-    indexedAccountCount,
-    walletCount,
-    deviceCount,
-    credentialCount,
-    context,
-  ] = await Promise.all([
-    bucket.count(ELocalDBStoreNames.Account),
-    bucket.count(ELocalDBStoreNames.IndexedAccount),
-    bucket.count(ELocalDBStoreNames.Wallet),
-    bucket.count(ELocalDBStoreNames.Device),
-    bucket.count(ELocalDBStoreNames.Credential),
-    bucket.get(ELocalDBStoreNames.Context, DB_MAIN_CONTEXT_ID),
-  ]);
-
-  return hasWalletDataFromSummary({
-    accountCount,
-    indexedAccountCount,
-    walletCount,
-    deviceCount,
-    credentialCount,
-    context,
+  return hasValidWalletData({
+    count: (store) => bucket.count(store),
+    getContext: () =>
+      bucket.get(ELocalDBStoreNames.Context, DB_MAIN_CONTEXT_ID),
   });
 }
 
-async function hasValidWalletDataInTx(
+function hasValidWalletDataInTx(
   tx: IDBPTransaction<IIndexedDBSchemaMap, ELocalDBStoreNames[], 'readwrite'>,
 ): Promise<boolean> {
-  const [
-    accountCount,
-    indexedAccountCount,
-    walletCount,
-    deviceCount,
-    credentialCount,
-    context,
-  ] = await Promise.all([
-    tx.objectStore(ELocalDBStoreNames.Account).count(),
-    tx.objectStore(ELocalDBStoreNames.IndexedAccount).count(),
-    tx.objectStore(ELocalDBStoreNames.Wallet).count(),
-    tx.objectStore(ELocalDBStoreNames.Device).count(),
-    tx.objectStore(ELocalDBStoreNames.Credential).count(),
-    tx.objectStore(ELocalDBStoreNames.Context).get(DB_MAIN_CONTEXT_ID),
-  ]);
-
-  return hasWalletDataFromSummary({
-    accountCount,
-    indexedAccountCount,
-    walletCount,
-    deviceCount,
-    credentialCount,
-    context,
+  return hasValidWalletData({
+    count: (store) => tx.objectStore(store).count(),
+    getContext: () =>
+      tx.objectStore(ELocalDBStoreNames.Context).get(DB_MAIN_CONTEXT_ID),
   });
 }
 
