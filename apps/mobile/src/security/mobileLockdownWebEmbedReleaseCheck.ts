@@ -1,8 +1,36 @@
 /* eslint-disable onekey/no-raw-error */
 import type { IKaspaSdkApi } from '@onekeyhq/core/src/chains/kaspa/sdkKaspa/types/sdk';
 import { isIOSWebEmbedDocumentUrl } from '@onekeyhq/shared/src/consts/webEmbedConsts';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { writeMobileLockdownE2EReport } from './mobileLockdownReleaseCheck';
+
+function isIOSBundledFileWebEmbedUrl(rawUrl: string): boolean {
+  const beforeHash = rawUrl.split('#', 1)[0];
+  if (
+    !beforeHash.startsWith('file:///') ||
+    beforeHash.includes('?') ||
+    beforeHash.includes('@') ||
+    beforeHash.includes('%') ||
+    beforeHash.includes('..') ||
+    !beforeHash.endsWith('/web-embed/index.html')
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === 'file:' &&
+      !parsed.host &&
+      !parsed.search &&
+      !parsed.username &&
+      !parsed.password &&
+      parsed.pathname.endsWith('/web-embed/index.html')
+    );
+  } catch {
+    return false;
+  }
+}
 
 function requirePublicKaspaResult(condition: unknown): asserts condition {
   if (!condition) throw new Error('Unexpected unsigned Kaspa E2E result.');
@@ -295,7 +323,12 @@ export async function runMobileLockdownWebEmbedReleaseCheck() {
   let kaspaUnsigned = false;
   let kaspaRuns = 0;
   let fileBridge = false;
-  let bridgeSource: 'file' | 'bundled-https' | 'bundled-scheme' | undefined;
+  let bridgeSource:
+    | 'file'
+    | 'bundled-https'
+    | 'bundled-file'
+    | 'bundled-scheme'
+    | undefined;
   const startedAt = Date.now();
   let stage = 'bridge-import';
   const progress: { phase: 'load' | 'request' | 'result' } = { phase: 'load' };
@@ -344,6 +377,13 @@ export async function runMobileLockdownWebEmbedReleaseCheck() {
         !url.password
       ) {
         bridgeSource = 'bundled-https';
+      }
+      if (
+        process.env.ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER &&
+        platformEnv.isNativeIOS &&
+        isIOSBundledFileWebEmbedUrl(result.slice(prefix.length))
+      ) {
+        bridgeSource = 'bundled-file';
       }
       if (
         process.env.ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER &&
@@ -783,13 +823,15 @@ function installPageTrace(session: ITraceSession) {
   const snapshot = session.snapshot?.();
   const bridge = snapshot?.bridge;
   const view = getTraceView(bridge);
-  const origin =
+  const allowedOrigins =
     snapshot?.platform === 'ios'
-      ? 'onekey-web-embed://bundle'
-      : 'https://appassets.androidplatform.net';
+      ? ['onekey-web-embed://bundle', 'file://', 'null']
+      : ['https://appassets.androidplatform.net'];
+  const origin = bridge?.remoteInfo?.origin;
   if (
     !bridge ||
-    bridge.remoteInfo?.origin !== origin ||
+    !origin ||
+    !allowedOrigins.includes(origin) ||
     !bridge.globalOnMessageEnabled ||
     Object.isFrozen(bridge) ||
     !Object.isExtensible(bridge) ||

@@ -283,6 +283,46 @@ test.each([
   },
 );
 
+test.each([
+  [
+    'file:///Bundle/Application/OneKeyWallet.app/web-embed/index.html#/webembed/api',
+    'bundled-file',
+  ],
+  [
+    'file:///Bundle/Application/OneKeyWallet.app/web-embed/index.html?remote=1',
+    undefined,
+  ],
+  [
+    'file:///Bundle/Application/OneKeyWallet.app/web-embed/../index.html',
+    undefined,
+  ],
+  [
+    'file:///Bundle/Application/OneKeyWallet.app/web-embed/other.html',
+    undefined,
+  ],
+])(
+  'iOS protected candidate accepts only exact bundled file entry: %s',
+  async (url, expectedSource) => {
+    process.env.ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER = 'true';
+    jest.doMock('@onekeyhq/shared/src/platformEnv', () => ({
+      __esModule: true,
+      default: {
+        isNativeIOS: true,
+        isNativeAndroid: false,
+      },
+    }));
+    mockBridge.mockResolvedValue(`${runId}: ${url}`);
+    await require('../../src/security/mobileLockdownWebEmbedReleaseCheck').runMobileLockdownWebEmbedReleaseCheck();
+    expect(report()).toMatchObject({
+      status: expectedSource ? 'passed' : 'failed',
+      ...(expectedSource
+        ? { bridgeSource: expectedSource, fileBridge: false }
+        : { stage: 'origin' }),
+    });
+    expect(mockSecurityState).toHaveBeenCalledTimes(expectedSource ? 1 : 0);
+  },
+);
+
 test('the iOS JS bridge requires both original document URLs and never maps an opaque origin', () => {
   const {
     getIOSWebEmbedMessageOrigin,

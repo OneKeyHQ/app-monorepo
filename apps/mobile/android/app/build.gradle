@@ -515,7 +515,7 @@ def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
                     'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256',
                 ].any { key -> System.getenv(key) != null }
                 if (hasCandidateEnv) {
-                    exec {
+                    project.services.get(org.gradle.process.ExecOperations).exec {
                         workingDir appProjectRootDir
                         commandLine 'node', "${appProjectRootDir}/plugins/mobileLockdown.js", '--verify-staged-web-embed', source.absolutePath
                     }
@@ -687,7 +687,7 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
                     'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256',
                 ].any { key -> System.getenv(key) != null }
                 if (hasCandidateEnv) {
-                    exec {
+                    project.services.get(org.gradle.process.ExecOperations).exec {
                         workingDir appProjectRootDir
                         commandLine 'node', "${appProjectRootDir}/plugins/mobileLockdown.js", '--verify-staged-web-embed', source.absolutePath
                     }

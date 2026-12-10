@@ -241,7 +241,7 @@ describe('Release artifact and native log acceptance', () => {
         runtime: 'background',
         status: 'passed',
         fileBridge: false,
-        bridgeSource: 'bundled-scheme',
+        bridgeSource: 'bundled-file',
         intrinsics: true,
         kaspaUnsigned: true,
         kaspaRuns: 2,
@@ -250,10 +250,10 @@ describe('Release artifact and native log acceptance', () => {
     expect(
       validateReleaseRecords(iosLog, { ...options, platform: 'ios' }).webEmbed
         .bridgeSource,
-    ).toBe('bundled-scheme');
-    for (const wrongSource of ['file', 'bundled-https']) {
+    ).toBe('bundled-file');
+    for (const wrongSource of ['file', 'bundled-https', 'bundled-scheme']) {
       expect(() =>
-        validateReleaseRecords(iosLog.replace('bundled-scheme', wrongSource), {
+        validateReleaseRecords(iosLog.replace('bundled-file', wrongSource), {
           ...options,
           platform: 'ios',
         }),

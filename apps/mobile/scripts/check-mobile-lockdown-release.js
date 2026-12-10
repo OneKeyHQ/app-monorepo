@@ -157,8 +157,7 @@ function validateReleaseRecords(log, { runId, platform, artifacts }) {
         runtime: 'background',
         status: 'passed',
         fileBridge: false,
-        bridgeSource:
-          platform === 'android' ? 'bundled-https' : 'bundled-scheme',
+        bridgeSource: platform === 'android' ? 'bundled-https' : 'bundled-file',
         intrinsics: true,
         kaspaUnsigned: true,
         kaspaRuns: 2,
