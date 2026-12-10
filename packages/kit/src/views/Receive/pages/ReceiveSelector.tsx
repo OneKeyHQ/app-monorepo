@@ -657,19 +657,13 @@ function ReceiveSelectorContent() {
             <ReceiveOptions
               testID={ReceiveTestIDs.StockTopUpSwapOption}
               icon="SwitchHorOutline"
-              title={intl.formatMessage({ id: ETranslations.global_swap })}
-              subtitle={intl.formatMessage(
-                {
-                  id: ETranslations.receive_trade_to_token_on_network__desc,
-                },
-                {
-                  token: stockTopUp.payToken.symbol,
-                  network:
-                    networkUtils.getLocalNetworkInfo(
-                      stockTopUp.payToken.networkId,
-                    )?.name ?? '',
-                },
+              title={intl.formatMessage(
+                { id: ETranslations.receive_swap_to_token__title },
+                { token: stockTopUp.payToken.symbol },
               )}
+              subtitle={intl.formatMessage({
+                id: ETranslations.receive_swap_use_other_tokens__desc,
+              })}
               onPress={handleStockTopUpSwapPress}
             />
           ) : null}
