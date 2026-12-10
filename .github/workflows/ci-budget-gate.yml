@@ -26,12 +26,6 @@ on:
       - labeled
       - unlabeled
 
-concurrency:
-  # Use head SHA for both `workflow_run` and `pull_request_target` so label
-  # updates and workflow completions for the same commit share one group.
-  group: ci-budget-gate-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.ref }}
-  cancel-in-progress: true
-
 permissions: {}
 
 jobs:
@@ -43,6 +37,12 @@ jobs:
        github.event.workflow_run.conclusion != 'cancelled') ||
       (github.event_name == 'pull_request_target' &&
        github.event.label.name == 'ci-budget-approved')
+    # Job-level concurrency runs only when `if` is true, so unrelated label
+    # changes (e.g. `bloat-reviewed`) never enter this group or cancel an
+    # active budget evaluation for the same commit.
+    concurrency:
+      group: ci-budget-gate-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
