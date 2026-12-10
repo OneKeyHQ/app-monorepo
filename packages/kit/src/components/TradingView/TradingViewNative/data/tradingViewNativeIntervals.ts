@@ -145,6 +145,34 @@ export function buildTradingViewNativeGoToDateTimeRange({
   };
 }
 
+/**
+ * The range the calendar's time range opens on: the open times of the first
+ * and last candle in view. `visibleRange.to` is the last candle's close, which
+ * on a daily chart already reads as the next day.
+ */
+export function buildTradingViewNativeCalendarInitialTimeRange({
+  interval,
+  visibleRange,
+}: {
+  interval: string;
+  visibleRange?: {
+    from: number;
+    to: number;
+  };
+}) {
+  const intervalSeconds = getTradingViewNativeKLineInterval(interval)?.seconds;
+  if (
+    !visibleRange ||
+    intervalSeconds === undefined ||
+    !Number.isFinite(visibleRange.from) ||
+    !Number.isFinite(visibleRange.to)
+  ) {
+    return undefined;
+  }
+  const to = visibleRange.to - intervalSeconds;
+  return to >= visibleRange.from ? { from: visibleRange.from, to } : undefined;
+}
+
 export function getTradingViewNativeKLineIntervalForTimeRange({
   chartWidth,
   currentInterval,
