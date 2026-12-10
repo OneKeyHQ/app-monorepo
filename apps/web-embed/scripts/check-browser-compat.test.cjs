@@ -1,6 +1,7 @@
 // cspell:ignore lavamoat
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -119,18 +120,19 @@ test('CLI --baseline=80 and --lavamoat verify 3-entry protected candidate layout
       'web-embed-sentry.abcdef0123.bundle.js',
       'main.9876543210.bundle.js',
     ];
+    const sri = (content) =>
+      `sha384-${crypto.createHash('sha384').update(content).digest('base64')}`;
+    const validScript =
+      'const ready = ({ ready: true })?.ready ?? false; void ready;';
     for (const file of entries) {
-      fs.writeFileSync(
-        path.join(dir, file),
-        'const ready = ({ ready: true })?.ready ?? false; void ready;',
-      );
+      fs.writeFileSync(path.join(dir, file), validScript);
     }
     fs.writeFileSync(
       path.join(dir, 'index.html'),
       `<!doctype html><html><head>${entries
         .map(
           (file) =>
-            `<script src="./${file}" integrity="sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="></script>`,
+            `<script src="./${file}" integrity="${sri(validScript)}"></script>`,
         )
         .join('')}</head></html>`,
     );
@@ -141,9 +143,29 @@ test('CLI --baseline=80 and --lavamoat verify 3-entry protected candidate layout
       assert.match(pass.stdout, /Chromium 80 syntax compatibility/);
     }
 
+    // Stale SRI hash after script content change must fail
+    fs.writeFileSync(path.join(dir, 'main.9876543210.bundle.js'), 'void 1;');
+    const failStaleSri = runCli(['--baseline=80', `--build-dir=${dir}`]);
+    assert.equal(failStaleSri.status, 1);
+    assert.match(failStaleSri.stderr, /SRI mismatch/);
+
+    const badSyntaxScript = 'let value; value ??= 1;';
     fs.writeFileSync(
       path.join(dir, 'main.9876543210.bundle.js'),
-      'let value; value ??= 1;',
+      badSyntaxScript,
+    );
+    fs.writeFileSync(
+      path.join(dir, 'index.html'),
+      `<!doctype html><html><head>${entries
+        .map(
+          (file) =>
+            `<script src="./${file}" integrity="${sri(
+              file === 'main.9876543210.bundle.js'
+                ? badSyntaxScript
+                : validScript,
+            )}"></script>`,
+        )
+        .join('')}</head></html>`,
     );
     const failSyntax = runCli(['--baseline=80', `--build-dir=${dir}`]);
     assert.equal(failSyntax.status, 1);

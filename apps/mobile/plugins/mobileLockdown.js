@@ -80,146 +80,77 @@ function getMobileLockdownWebEmbedCandidateEnabled(env = process.env) {
   return true;
 }
 
-function sha256File(filePath) {
-  return crypto
-    .createHash('sha256')
-    .update(fs.readFileSync(filePath))
-    .digest('hex');
-}
+const sha256File = (p) =>
+  crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 
-function collectStagedFiles(
-  rootDir,
-  currentDir = rootDir,
-  entries = new Map(),
-) {
-  for (const entry of fs.readdirSync(currentDir, { withFileTypes: true })) {
-    const fullPath = path.join(currentDir, entry.name);
-    if (entry.isSymbolicLink()) {
-      throw new Error(
-        `Staged WebEmbed candidate must not contain symbolic links: ${fullPath}`,
-      );
-    }
-    if (entry.isDirectory()) {
-      collectStagedFiles(rootDir, fullPath, entries);
-    } else if (entry.isFile()) {
-      const relative = path
-        .relative(rootDir, fullPath)
-        .split(path.sep)
-        .join('/');
-      entries.set(relative, fullPath);
-    }
+function collectStagedFiles(root, dir = root, out = new Map()) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isSymbolicLink()) throw new Error(`Symlink forbidden: ${full}`);
+    if (entry.isDirectory()) collectStagedFiles(root, full, out);
+    else if (entry.isFile())
+      out.set(path.relative(root, full).split(path.sep).join('/'), full);
   }
-  return entries;
+  return out;
 }
 
-function parseCandidateManifestEntries(rawManifest) {
-  const parsed = JSON.parse(rawManifest);
+function verifyStagedWebEmbedCandidate(stagedDir, env = process.env) {
+  if (!getMobileLockdownWebEmbedCandidateEnabled(env)) return false;
+  const manifestPath = path.resolve(
+    env.ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST,
+  );
+  const expectedDigest =
+    env.ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256;
+  if (!fs.existsSync(manifestPath) || !fs.lstatSync(manifestPath).isFile()) {
+    throw new Error(`WebEmbed candidate manifest missing: ${manifestPath}`);
+  }
+  const actualDigest = sha256File(manifestPath);
+  if (actualDigest !== expectedDigest) {
+    throw new Error(`WebEmbed candidate manifest digest mismatch`);
+  }
+  const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const record =
-    parsed &&
-    typeof parsed === 'object' &&
-    !Array.isArray(parsed) &&
-    parsed.files &&
+    parsed?.files &&
     typeof parsed.files === 'object' &&
     !Array.isArray(parsed.files)
       ? parsed.files
       : parsed;
-  if (!record || typeof record !== 'object' || Array.isArray(record)) {
-    throw new Error(
-      'WebEmbed candidate manifest must map relative paths to SHA-256 digests.',
-    );
-  }
-  const entries = Object.entries(record);
+  const entries =
+    record && typeof record === 'object' && !Array.isArray(record)
+      ? Object.entries(record)
+      : [];
   if (entries.length === 0) {
     throw new Error('WebEmbed candidate manifest must not be empty.');
   }
-  const normalized = new Map();
-  for (const [relativePath, expectedDigest] of entries) {
+  const resolvedDir = path.resolve(stagedDir);
+  if (!fs.existsSync(resolvedDir) || !fs.lstatSync(resolvedDir).isDirectory()) {
+    throw new Error(`Staged WebEmbed directory missing: ${resolvedDir}`);
+  }
+  const staged = collectStagedFiles(resolvedDir);
+  const manifestMap = new Map();
+  for (const [rel, digest] of entries) {
     if (
-      typeof relativePath !== 'string' ||
-      !relativePath ||
-      relativePath.startsWith('/') ||
-      relativePath.includes('\\') ||
-      relativePath
-        .split('/')
-        .some(
-          (segment) => segment === '' || segment === '.' || segment === '..',
-        )
+      !rel ||
+      rel.startsWith('/') ||
+      rel.includes('\\') ||
+      rel.split('/').some((s) => !s || s === '.' || s === '..') ||
+      !/^[a-f0-9]{64}$/.test(String(digest))
     ) {
-      throw new Error(
-        `Invalid relative path in WebEmbed candidate manifest: ${relativePath}`,
-      );
+      throw new Error(`Invalid manifest entry: ${rel}`);
     }
-    if (
-      typeof expectedDigest !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(expectedDigest)
-    ) {
-      throw new Error(
-        `Invalid SHA-256 digest in WebEmbed candidate manifest for ${relativePath}`,
-      );
-    }
-    normalized.set(relativePath, expectedDigest);
-  }
-  return normalized;
-}
-
-function verifyStagedWebEmbedCandidate(stagedDir, env = process.env) {
-  if (!getMobileLockdownWebEmbedCandidateEnabled(env)) {
-    return false;
-  }
-  const manifestPath = path.resolve(
-    env.ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST,
-  );
-  const expectedManifestDigest =
-    env.ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256;
-  if (!fs.existsSync(manifestPath) || !fs.lstatSync(manifestPath).isFile()) {
-    throw new Error(
-      `WebEmbed candidate manifest file is missing: ${manifestPath}`,
-    );
-  }
-  const actualManifestDigest = sha256File(manifestPath);
-  if (actualManifestDigest !== expectedManifestDigest) {
-    throw new Error(
-      `WebEmbed candidate manifest digest mismatch: expected ${expectedManifestDigest}, got ${actualManifestDigest}`,
-    );
-  }
-  const manifestEntries = parseCandidateManifestEntries(
-    fs.readFileSync(manifestPath, 'utf8'),
-  );
-  const resolvedStagedDir = path.resolve(stagedDir);
-  if (
-    !fs.existsSync(resolvedStagedDir) ||
-    !fs.lstatSync(resolvedStagedDir).isDirectory()
-  ) {
-    throw new Error(
-      `Staged WebEmbed candidate directory is missing: ${resolvedStagedDir}`,
-    );
-  }
-  const stagedFiles = collectStagedFiles(resolvedStagedDir);
-  for (const [relativePath, expectedDigest] of manifestEntries.entries()) {
-    const filePath = stagedFiles.get(relativePath);
-    if (!filePath) {
-      throw new Error(
-        `Staged WebEmbed candidate is missing manifest entry: ${relativePath}`,
-      );
-    }
-    const actualDigest = sha256File(filePath);
-    if (actualDigest !== expectedDigest) {
-      throw new Error(
-        `Staged WebEmbed candidate digest mismatch for ${relativePath}: expected ${expectedDigest}, got ${actualDigest}`,
-      );
+    manifestMap.set(rel, digest);
+    const file = staged.get(rel);
+    if (!file) throw new Error(`Staged WebEmbed missing entry: ${rel}`);
+    if (sha256File(file) !== digest) {
+      throw new Error(`Staged WebEmbed digest mismatch for ${rel}`);
     }
   }
-  for (const relativePath of stagedFiles.keys()) {
-    if (!manifestEntries.has(relativePath)) {
-      throw new Error(
-        `Staged WebEmbed candidate contains unexpected file not in manifest: ${relativePath}`,
-      );
+  for (const rel of staged.keys()) {
+    if (!manifestMap.has(rel)) {
+      throw new Error(`Staged WebEmbed unexpected file: ${rel}`);
     }
   }
-  return {
-    manifestSha256: actualManifestDigest,
-    fileCount: manifestEntries.size,
-  };
+  return { manifestSha256: actualDigest, fileCount: manifestMap.size };
 }
 
 function mobileLockdownE2EGate() {

@@ -1,5 +1,6 @@
 /* eslint-disable onekey/no-raw-error */
 // cspell:ignore lavamoat
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -320,24 +321,32 @@ function inspectHtmlScripts(
           : `Web-embed scripts must load in release metadata, runtime, vendor, Sentry and main order: ${source}`,
       );
     }
-    if (protectedCandidate) {
-      const integrity = getScriptAttribute(script.attributes, 'integrity');
-      if (
-        !integrity ||
-        !/^sha(?:256|384|512)-[A-Za-z0-9+/=]+$/.test(integrity)
-      ) {
-        throw new Error(
-          `Protected web-embed entry script must include SRI integrity: ${source}`,
-        );
-      }
-    }
     if (type?.toLowerCase() === 'module') {
       throw new Error(
         `Web-embed entry scripts must be classic scripts: ${source}`,
       );
     }
-    if (!fs.existsSync(path.resolve(targetBuildDir, source))) {
+    const scriptFilePath = path.resolve(targetBuildDir, source);
+    if (!fs.existsSync(scriptFilePath)) {
       throw new Error(`Web-embed entry script is missing: ${source}`);
+    }
+    if (protectedCandidate) {
+      const integrity = getScriptAttribute(script.attributes, 'integrity');
+      const sriMatch = integrity?.match(/^sha(256|384|512)-([A-Za-z0-9+/=]+)$/);
+      if (!sriMatch) {
+        throw new Error(
+          `Protected web-embed entry script must include SRI integrity: ${source}`,
+        );
+      }
+      const actualHash = crypto
+        .createHash(`sha${sriMatch[1]}`)
+        .update(fs.readFileSync(scriptFilePath))
+        .digest('base64');
+      if (actualHash !== sriMatch[2]) {
+        throw new Error(
+          `Protected web-embed entry script SRI mismatch: ${source}`,
+        );
+      }
     }
   });
 
