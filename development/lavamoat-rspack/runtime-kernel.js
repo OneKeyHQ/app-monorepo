@@ -292,8 +292,10 @@ const installGlobalsForPolicy = (resourceId, packageCompartmentGlobal) => {
       packagePolicy.globals &&
       keys(packagePolicy.globals).length > 0
     ) {
+      const docGrant = packagePolicy.globals.document;
       const repairContext = {
-        hasDocumentGrant: Boolean(endowments.document),
+        hasDocumentGrant:
+          docGrant === true || docGrant === 'read' || docGrant === 'write',
       };
       repairsAvailable.forEach((repairName) => {
         if (endowments[repairName]) {

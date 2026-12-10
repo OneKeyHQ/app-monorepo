@@ -840,6 +840,29 @@ test('message listener repair isolates MessageEvent.source per compartment and n
   const docMsgListener = listeners[listeners.length - 1];
   docMsgListener.fn(crossOriginEvent1);
   assert.equal(capturedDocEvent.source, crossOriginSource);
+
+  // Partial dot-path `document.*` grant must NOT enable full DOM access in runtime-kernel
+  const partialEndowments = {
+    addEventListener: realGlobal.addEventListener,
+    document: { createElement() {} },
+  };
+  const compPartialGlobal = { name: 'compPartial' };
+  exportsObj.addEventListener(
+    partialEndowments,
+    realGlobal,
+    compPartialGlobal,
+    {
+      hasDocumentGrant: false,
+    },
+  );
+  let capturedPartialEvent;
+  partialEndowments.addEventListener('message', (ev) => {
+    capturedPartialEvent = ev;
+  });
+  const partialMsgListener = listeners[listeners.length - 1];
+  partialMsgListener.fn(crossOriginEvent1);
+  assert.notEqual(capturedPartialEvent.source, crossOriginSource);
+  assert.equal(capturedPartialEvent.source.parent, undefined);
 });
 
 test('SES source transforms preserve string and template literals while transforming code', () => {
