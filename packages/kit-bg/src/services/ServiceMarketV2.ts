@@ -1455,7 +1455,12 @@ class ServiceMarketV2 extends ServiceBase {
   async fetchMarketStockChart(params: IMarketStockPublicChartRequest) {
     const { stockId } = params;
     const chartParams = params.interval
-      ? { interval: params.interval, from: params.from, to: params.to }
+      ? {
+          interval: params.interval,
+          from: params.from,
+          to: params.to,
+          ...(params.period ? { period: params.period } : undefined),
+        }
       : {
           period: params.period ?? '1d',
           ...(params.session ? { session: params.session } : undefined),
