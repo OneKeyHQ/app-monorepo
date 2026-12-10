@@ -1227,7 +1227,7 @@ describe('web_open deep link (web open-in-App entries)', () => {
       'https://app.onekey.so/market?utm_source=x_web_open&utm_campaign=c1',
     );
     expect(url).toBe(
-      'onekey-wallet://web_open?url=https%3A%2F%2Fapp.onekey.so%2Fmarket%3Futm_source%3Dx_web_open%26utm_campaign%3Dc1&utm_source=x_web_open&utm_campaign=c1',
+      'onekey-wallet://web_open?url=https%3A%2F%2Fapp.onekey.so%2Fmarket&utm_source=x_web_open&utm_campaign=c1',
     );
 
     handleDeepLinkUrl({ url });
@@ -1270,6 +1270,34 @@ describe('web_open deep link (web open-in-App entries)', () => {
     expect(switchTabAsync).not.toHaveBeenCalled();
     // Ordinary startup, not a launch intent.
     expect(isSupportedColdStartDeepLinkUrl(url)).toBe(false);
+  });
+
+  it('never hands a Prime redemption code to the App', async () => {
+    const url = buildWebOpenInAppDeepLink(
+      'https://app.onekey.so/prime/redeem?code=SECRET-CODE&utm_source=mail',
+    );
+    expect(url).toBe('onekey-wallet://web_open?utm_source=mail');
+
+    handleDeepLinkUrl({ url });
+    await flushAsyncTasks();
+
+    expect(utmReportSpy).toHaveBeenCalledWith({ utm_source: 'mail' });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(isSupportedColdStartDeepLinkUrl(url)).toBe(false);
+  });
+
+  it('keeps the earn vault and campaign in the handed-off page', () => {
+    const url = buildWebOpenInAppDeepLink(
+      'https://app.onekey.so/earn/evm--1/USDC/aave?vault=0xAbC&utm_source=x&foo=1',
+    );
+    expect(isSupportedColdStartDeepLinkUrl(url)).toBe(true);
+    expect(
+      new URL(
+        new URLSearchParams(url.split('?')[1]).get('url') ?? '',
+      ).toString(),
+    ).toBe(
+      'https://app.onekey.so/earn/evm--1/USDC/aave?vault=0xAbC&utm_source=x',
+    );
   });
 
   it.each([

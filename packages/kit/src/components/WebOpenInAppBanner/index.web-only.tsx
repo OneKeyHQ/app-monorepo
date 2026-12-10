@@ -17,14 +17,17 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { getLoggerUtmParamsFromUrl } from '@onekeyhq/shared/src/logger/utmParams';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { buildWebOpenInAppDeepLink } from '@onekeyhq/shared/src/utils/webOpenInAppUtils';
+import {
+  buildWebOpenInAppDeepLink,
+  getWebOpenInAppUtmParams,
+} from '@onekeyhq/shared/src/utils/webOpenInAppUtils';
 
 import {
   isIOSSafariBrowser,
   openAppViaDeepLink,
   redirectToStore,
   scheduleDeepLinkFallbackHint,
-} from '../../views/Home/utils/deepLinkLaunchUtils';
+} from '../../utils/deepLinkLaunchUtils';
 
 import {
   isWebOpenInAppBannerDismissed,
@@ -63,10 +66,7 @@ function buildCurrentPageDeepLink() {
 }
 
 function getCurrentUtmParams() {
-  const pageUtmParams = getLoggerUtmParamsFromUrl(globalThis.location.href);
-  return Object.keys(pageUtmParams).length > 0
-    ? pageUtmParams
-    : landingUtmParams;
+  return getWebOpenInAppUtmParams(globalThis.location.href, landingUtmParams);
 }
 
 function getCurrentPathname() {
@@ -200,6 +200,8 @@ export function WebOpenInAppBanner({ placement }: IWebOpenInAppBannerProps) {
       size="small"
       icon="CrossedSmallOutline"
       title={intl.formatMessage({ id: ETranslations.global_close })}
+      aria-label={intl.formatMessage({ id: ETranslations.global_close })}
+      hotKey
       onPress={handleDismiss}
       testID="web-open-in-app-banner-close"
     />

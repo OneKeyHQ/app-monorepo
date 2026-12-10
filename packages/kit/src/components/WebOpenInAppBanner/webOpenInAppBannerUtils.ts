@@ -1,6 +1,6 @@
 import { APP_STORE_APP_ID } from '@onekeyhq/shared/src/config/appConfig';
 
-import { isAppClipBannerMetaContent } from '../../views/Home/utils/deepLinkLaunchUtils';
+import { isAppClipBannerMetaContent } from '../../utils/deepLinkLaunchUtils';
 
 const DISMISSED_AT_STORAGE_KEY = 'onekey_web_open_in_app_banner_dismissed_at';
 // "Prompt once": a dismissed banner stays hidden in this browser for a while.
