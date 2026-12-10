@@ -31,5 +31,17 @@
       "#14991"
     ],
     "notes": "feat: add expand-on-hover toggle for desktop browser tabs OK-66559 (#14902), fix: keep native K-line live in unfocused desktop windows (OK-68407) (#14927), feat: update dust sweep value thresholds (OK-67431) (#14932), fix: EVM native transfer to a deposit forwarder contract fails fee estimation with 40034 (OK-68414) (#14933), feat: add stock pay funding entry (OK-68278) (#14939), fix: use server stock trading hours OK-68425 (#14948), fix: open a search page for the universal search Google item (OK-68457) (#14954), fix: EVM transfer with a hex-digit message fails fee estimation(OK-68201) (#14966), fix: show referral cumulative rewards in the wallet currency (OK-68595) (#14991). Release branch maintenance includes the MMKV lint backport (#14964) and EAS submit configuration update (#14989)."
+  },
+  {
+    "seq": 3,
+    "commit": "6d7ac3829182321a6cf8030e6ce497aa6dcc1339",
+    "date": "2026-12-09T07:09:47Z",
+    "prs": [
+      "#14929",
+      "#15044",
+      "#15056",
+      "#15067"
+    ],
+    "notes": "Fix TRON bulk-send fee limits and hardware recipient limits (#14929), prevent an iOS Market image-load crash (#15044), add overnight sessions to US stock charts (#15056), and restore BIP49 fresh-address rotation for legacy hardware accounts (#15067)."
   }
 ]
