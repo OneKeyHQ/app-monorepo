@@ -21,6 +21,8 @@ const RELEASE_ROOTS =
   /^(?:release.*|daily-build.*|cache-refresh|lint|security-checks)\.ya?ml$/u;
 const STRICT_INSTALL_WORKFLOWS =
   /^\.github\/workflows\/(?:release.*|daily-build.*|cache-refresh)\.ya?ml$/u;
+const INSTALL_DEPENDENCIES_ACTION =
+  '.github/actions/install-dependencies/action.yml';
 
 function workflowSteps(document) {
   const steps = Object.values(document.jobs || {}).flatMap(
@@ -60,7 +62,28 @@ function checkRemoteReference(reference, file, errors) {
   }
 }
 
-function checkWorkflow(root, file, errors, yarnRelease) {
+function checkStrictInstallSteps(root, file, document, errors) {
+  for (const step of workflowSteps(document)) {
+    if (step.uses?.startsWith('./')) {
+      let resolved = null;
+      try {
+        resolved = localActionPath(root, step.uses);
+      } catch {
+        resolved = null;
+      }
+      if (resolved === INSTALL_DEPENDENCIES_ACTION) {
+        const mode = step.with?.mode;
+        if (mode !== undefined && mode !== 'strict') {
+          errors.push(
+            `${file}: privileged release/cache workflows (and reusable workflows they call) must use strict install mode, not ${String(mode)}`,
+          );
+        }
+      }
+    }
+  }
+}
+
+function checkWorkflow(root, file, errors, yarnRelease, requireStrictInstall) {
   const document = YAML.parse(fs.readFileSync(path.join(root, file), 'utf8'));
   const local = [];
   for (const reference of actionReferences(document)) {
@@ -73,16 +96,10 @@ function checkWorkflow(root, file, errors, yarnRelease) {
       local.push(localActionPath(root, reference));
     else checkRemoteReference(reference, file, errors);
   }
+  if (requireStrictInstall) {
+    checkStrictInstallSteps(root, file, document, errors);
+  }
   for (const step of workflowSteps(document)) {
-    if (
-      STRICT_INSTALL_WORKFLOWS.test(file) &&
-      step.uses === './.github/actions/install-dependencies' &&
-      step.with?.mode === 'snapshot'
-    ) {
-      errors.push(
-        `${file}: privileged release/cache workflows must not use snapshot install mode`,
-      );
-    }
     if (DOWNLOAD_TOOL.test(step.run || '')) {
       errors.push(`${file}: use locked local tools instead of npx/yarn dlx`);
     }
@@ -122,22 +139,50 @@ function workflowRoots(root) {
 
 function releaseGraph(root, errors) {
   const yarnRelease = repositoryYarnRelease(root, errors);
-  const pending = workflowRoots(root);
-  const visited = new Set(pending);
-  if (!pending.some((name) => path.basename(name).startsWith('release'))) {
+  const roots = workflowRoots(root);
+  if (!roots.some((name) => path.basename(name).startsWith('release'))) {
     errors.push('No release workflows found');
   }
+  // Propagate strict-install enforcement transitively from every privileged
+  // release/daily-build/cache-refresh root into all reusable workflows and
+  // composite actions they call (e.g. build-desktop-renderer.yml).
+  const pending = roots.map((file) => ({
+    file,
+    strict: STRICT_INSTALL_WORKFLOWS.test(file),
+  }));
+  const visited = new Set();
+  const visitedStrict = new Set();
   while (pending.length) {
-    const file = pending.pop();
-    try {
-      for (const local of checkWorkflow(root, file, errors, yarnRelease)) {
-        if (!visited.has(local)) {
-          visited.add(local);
-          pending.push(local);
+    const { file, strict } = pending.pop();
+    const alreadyChecked = visited.has(file);
+    const alreadyStrict = visitedStrict.has(file);
+    if (!alreadyChecked || (strict && !alreadyStrict)) {
+      visited.add(file);
+      if (strict) visitedStrict.add(file);
+      try {
+        let local;
+        if (!alreadyChecked) {
+          local = checkWorkflow(root, file, errors, yarnRelease, strict);
+        } else {
+          const document = YAML.parse(
+            fs.readFileSync(path.join(root, file), 'utf8'),
+          );
+          checkStrictInstallSteps(root, file, document, errors);
+          local = actionReferences(document)
+            .filter(
+              (reference) =>
+                typeof reference === 'string' && reference.startsWith('./'),
+            )
+            .map((reference) => localActionPath(root, reference));
         }
+        for (const next of local) {
+          if (!visited.has(next) || (strict && !visitedStrict.has(next))) {
+            pending.push({ file: next, strict });
+          }
+        }
+      } catch (error) {
+        errors.push(`${file}: ${error.message}`);
       }
-    } catch (error) {
-      errors.push(`${file}: ${error.message}`);
     }
   }
   return Array.from(visited).toSorted();

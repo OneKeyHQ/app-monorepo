@@ -63,13 +63,16 @@ jobs:
           SCOPED_PR_DIFF=false
 
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            if mapfile -t CHANGED_FILES < <(git -c core.quotePath=false diff --name-only --diff-filter=ACMRTUXB HEAD^1 HEAD 2>/dev/null); then
+            DIFF_FILE="${RUNNER_TEMP}/codacy-changed-files.z"
+            # Check git's exit status directly (not via process substitution) and
+            # read NUL-delimited paths so quoted/special filenames are preserved.
+            if git -c core.quotePath=false diff -z --name-only --diff-filter=ACMRTUXB HEAD^1 HEAD > "$DIFF_FILE" 2>/dev/null; then
               EXISTING_FILES=()
-              for f in "${CHANGED_FILES[@]}"; do
+              while IFS= read -r -d '' f; do
                 if [ -n "$f" ] && [ -f "$f" ]; then
                   EXISTING_FILES+=("$f")
                 fi
-              done
+              done < "$DIFF_FILE"
               if [ "${#EXISTING_FILES[@]}" -eq 0 ]; then
                 echo "No added or modified files to scan in this PR; skipping Opengrep."
                 echo "has_results=false" >> "$GITHUB_OUTPUT"
