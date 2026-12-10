@@ -120,6 +120,7 @@ import { retireSwapTabPrefill } from '@onekeyhq/shared/src/utils/notificationsUt
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import { shouldReserveSwapGas } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import { canNetworkEnterSwap } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   isXmrSwapNetwork,
   isXmrUnavailableOnWeb,
@@ -290,6 +291,8 @@ interface ISwapMainLoadProps {
   onInputDraftChange?: (draft: ISwapInputAmountDraft) => void;
   /** The account the draft belongs to; another one starts the draft over. */
   draftOwnerKey?: string;
+  /** The Home network the draft was made on; another one loads its default pair. */
+  draftNetworkId?: string;
 }
 
 type ISwapMainLoadContentProps = Omit<ISwapMainLoadProps, 'storeName'> & {
@@ -2219,9 +2222,7 @@ const SwapMainLoad = ({
           compareSwapProPositionNetworkIds(left.networkId, right.networkId),
         ),
       swap: swapNetworks
-        .filter(
-          (item) => !!item.supportSingleSwap || !!item.supportCrossChainSwap,
-        )
+        .filter((item) => canNetworkEnterSwap(item))
         .toSorted((left, right) =>
           compareSwapProPositionNetworkIds(left.networkId, right.networkId),
         ),
@@ -2889,6 +2890,7 @@ function hasUnavailableSwapImport(params?: ISwapInitParams) {
 const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   const {
     clearInputAmounts,
+    draftNetworkId,
     draftOwnerKey,
     initialInputAmountDraft,
     marketNonStockTrade,
@@ -3128,6 +3130,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
     <SwapProviderMirror
       storeName={storeName}
       draftOwnerKey={draftOwnerKey}
+      draftNetworkId={draftNetworkId}
       initialSelectedTokensOnInit={initialSelectedTokensOnInit}
       defaultToSwapOnInit={defaultToSwapOnInit}
       pendingSwapDraft={pendingSwapDraft}

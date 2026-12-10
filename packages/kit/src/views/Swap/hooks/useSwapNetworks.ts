@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import {
   useSwapDefaultConfigStatusAtom,
@@ -139,6 +144,10 @@ export function useSwapNetworks() {
             await backgroundApiProxy.simpleDb.swapNetworksSort.setRawData({
               data: networks,
             });
+            appEventBus.emit(
+              EAppEventBusNames.SwapNetworksCatalogUpdated,
+              undefined,
+            );
           }
         } catch {
           // Keep cached networks usable; automatic retries suppress their error toast.

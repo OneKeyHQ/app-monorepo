@@ -1,6 +1,6 @@
 import { ESwapTabSwitchType } from '../../types/swap/types';
 
-import type { ISwapNetworkBase } from '../../types/swap/types';
+import type { ISwapNetwork, ISwapNetworkBase } from '../../types/swap/types';
 
 // Swap Pro is retired: Native Limit now uses the merged Limit mode under
 // Swap & Bridge while the third top tab becomes TWAP (OK-68713 / OK-68356).
@@ -18,6 +18,13 @@ export function isSwapProModeActive(
     isNative &&
     swapType === ESwapTabSwitchType.LIMIT,
   );
+}
+
+// The Swap tab takes a network that trades on its own chain or across chains.
+export function canNetworkEnterSwap(
+  network?: Pick<ISwapNetwork, 'supportSingleSwap' | 'supportCrossChainSwap'>,
+) {
+  return Boolean(network?.supportSingleSwap || network?.supportCrossChainSwap);
 }
 
 export function getVisibleSwapTabSwitchType(type?: ESwapTabSwitchType) {

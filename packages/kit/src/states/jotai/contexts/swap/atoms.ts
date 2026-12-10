@@ -36,7 +36,10 @@ import {
   SWAP_TWAP_DEFAULT_INTERVAL_SECONDS,
   SWAP_TWAP_DEFAULT_PARTS,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import { isSwapTwapSupportedNetwork } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import {
+  canNetworkEnterSwap,
+  isSwapTwapSupportedNetwork,
+} from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { normalizeXmrSwapToken } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
@@ -234,7 +237,7 @@ export const {
     if (swapType === ESwapTabSwitchType.STOCK) {
       return net.supportStock;
     }
-    return net.supportSingleSwap || net.supportCrossChainSwap;
+    return canNetworkEnterSwap(net);
   });
   const allNetwork = {
     networkId: getNetworkIdsMap().onekeyall,

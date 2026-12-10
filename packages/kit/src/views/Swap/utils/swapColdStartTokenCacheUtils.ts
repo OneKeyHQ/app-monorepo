@@ -280,6 +280,54 @@ export function isSwapSelectedTokensColdStartOwnerMatchedWithSelectedAccountIgno
   );
 }
 
+// The selected pair was last owned by an account other than this one. Unknown
+// owners on either side are not "another account".
+export function isSwapSelectedTokensColdStartOwnedByAnotherAccount({
+  cachedContext,
+  selectedAccount,
+}: {
+  cachedContext?: ISwapSelectedTokensColdStartContext;
+  selectedAccount?: IAccountSelectorSelectedAccount;
+}) {
+  const cachedOwnerKey =
+    buildSwapSelectedTokensColdStartOwnerKeyFromContext(cachedContext);
+  const selectedOwnerKey =
+    buildSwapSelectedTokensColdStartOwnerKeyFromSelectedAccount(
+      selectedAccount,
+    );
+  return Boolean(
+    cachedOwnerKey && selectedOwnerKey && cachedOwnerKey !== selectedOwnerKey,
+  );
+}
+
+// A pair kept across a Home account change belongs to that account from then
+// on, so later ownership checks do not read it as another account's leftover.
+export function getSwapSelectedTokensContextForAnotherHomeOwner({
+  cachedContext,
+  selectedAccount,
+}: {
+  cachedContext?: ISwapSelectedTokensColdStartContext;
+  selectedAccount?: IAccountSelectorSelectedAccount;
+}): ISwapSelectedTokensColdStartContext | undefined {
+  if (
+    !cachedContext ||
+    !isSwapSelectedTokensColdStartOwnedByAnotherAccount({
+      cachedContext,
+      selectedAccount,
+    })
+  ) {
+    return undefined;
+  }
+  const accountKey =
+    buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
+      selectedAccount,
+    );
+  if (!accountKey) {
+    return undefined;
+  }
+  return { ...cachedContext, accountKey };
+}
+
 function isHomeMainAccountUpdate({
   eventPayload,
 }: {
@@ -353,7 +401,9 @@ export function shouldClearSwapSelectedTokensOnHomeAccountUpdate({
   );
 }
 
-export function shouldSyncSwapAutomaticDefaultNetwork({
+// An automatic default pair sits on a network other than Home's, whoever owns
+// it. A pair the user chose is never "automatic".
+export function isSwapAutomaticDefaultFromAnotherNetwork({
   cachedContext,
   selectedAccount,
   swapType,
@@ -367,13 +417,31 @@ export function shouldSyncSwapAutomaticDefaultNetwork({
     (swapType ?? cachedContext.swapType) === ESwapTabSwitchType.SWAP &&
     cachedContext.networkId &&
     selectedAccount?.networkId &&
-    cachedContext.networkId !== selectedAccount.networkId &&
+    cachedContext.networkId !== selectedAccount.networkId,
+  );
+}
+
+export function shouldSyncSwapAutomaticDefaultNetwork({
+  cachedContext,
+  selectedAccount,
+  swapType,
+}: {
+  cachedContext?: ISwapSelectedTokensColdStartContext;
+  selectedAccount?: IAccountSelectorSelectedAccount;
+  swapType?: ESwapTabSwitchType;
+}) {
+  return (
+    isSwapAutomaticDefaultFromAnotherNetwork({
+      cachedContext,
+      selectedAccount,
+      swapType,
+    }) &&
     isSwapSelectedTokensColdStartOwnerMatchedWithSelectedAccountIgnoringDeriveType(
       {
         cachedContext,
         selectedAccount,
       },
-    ),
+    )
   );
 }
 
@@ -430,6 +498,22 @@ export function shouldHandleSwapColdStartHomeAccountUpdate({
     )
   ) {
     return false;
+  }
+
+  // Another Home account keeps the pair; only an automatic default follows it
+  // to another network.
+  if (
+    hasSelectedTokens &&
+    isSwapSelectedTokensColdStartOwnedByAnotherAccount({
+      cachedContext,
+      selectedAccount: eventPayload.selectedAccount,
+    })
+  ) {
+    return isSwapAutomaticDefaultFromAnotherNetwork({
+      cachedContext,
+      selectedAccount: eventPayload.selectedAccount,
+      swapType,
+    });
   }
 
   if (
@@ -849,6 +933,37 @@ export function getSwapSelectedTokensColdStartContextNetworkId({
   return fromTokenNetworkId ?? accountNetworkId;
 }
 
+function buildSwapAutomaticDefaultTokenContextForAccountKey({
+  accountKey,
+  homeNetworkId,
+  fromToken,
+  toToken,
+  swapType,
+  now = Date.now(),
+}: {
+  accountKey?: string;
+  homeNetworkId?: string;
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  swapType: ESwapTabSwitchType;
+  now?: number;
+}): ISwapSelectedTokensColdStartContext | undefined {
+  const networkId = getSwapSelectedTokensColdStartContextNetworkId({
+    accountNetworkId: homeNetworkId,
+    fromTokenNetworkId: fromToken?.networkId,
+  });
+  if (!accountKey || !networkId || !homeNetworkId) {
+    return undefined;
+  }
+  return {
+    accountKey,
+    networkId,
+    swapType,
+    updatedAt: now,
+    defaultTokenSeed: buildSwapDefaultTokenSeed({ fromToken, toToken }),
+  };
+}
+
 export function buildSwapAutomaticDefaultTokenContext({
   homeSelectedAccount,
   fromToken,
@@ -862,24 +977,59 @@ export function buildSwapAutomaticDefaultTokenContext({
   swapType: ESwapTabSwitchType;
   now?: number;
 }): ISwapSelectedTokensColdStartContext | undefined {
-  const accountKey =
-    buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
-      homeSelectedAccount,
-    );
-  const networkId = getSwapSelectedTokensColdStartContextNetworkId({
-    accountNetworkId: homeSelectedAccount?.networkId,
-    fromTokenNetworkId: fromToken?.networkId,
+  return buildSwapAutomaticDefaultTokenContextForAccountKey({
+    accountKey:
+      buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
+        homeSelectedAccount,
+      ),
+    homeNetworkId: homeSelectedAccount?.networkId,
+    fromToken,
+    toToken,
+    swapType,
+    now,
   });
-  if (!accountKey || !networkId || !homeSelectedAccount?.networkId) {
+}
+
+// The default pair of a Home network for a form that knows its account only by
+// key. Undefined while the default config is still loading, or when the
+// network has no default pair.
+export function buildSwapDefaultSelectedTokensForAccountKey({
+  accountKey,
+  homeNetworkId,
+  swapType: preferredSwapType,
+  swapNetworks,
+  defaultConfigStatus = 'success',
+  now = Date.now(),
+}: {
+  accountKey?: string;
+  homeNetworkId?: string;
+  swapType?: ESwapTabSwitchType;
+  swapNetworks?: ISwapNetwork[];
+  defaultConfigStatus?: ISwapDefaultConfigStatus;
+  now?: number;
+}) {
+  const selectedTokens = buildSwapDefaultSelectedTokensForNetwork({
+    networkId: homeNetworkId,
+    swapType: preferredSwapType,
+    swapNetworks,
+    defaultConfigStatus,
+  });
+  if (!selectedTokens) {
     return undefined;
   }
-  return {
+  const { fromToken, toToken, swapType } = selectedTokens;
+  const context = buildSwapAutomaticDefaultTokenContextForAccountKey({
     accountKey,
-    networkId,
+    homeNetworkId,
+    fromToken,
+    toToken,
     swapType,
-    updatedAt: now,
-    defaultTokenSeed: buildSwapDefaultTokenSeed({ fromToken, toToken }),
-  };
+    now,
+  });
+  if (!context) {
+    return undefined;
+  }
+  return { fromToken, toToken, context, swapType };
 }
 
 export function buildSwapDefaultSelectedTokensFromHomeAccount({
@@ -903,34 +1053,17 @@ export function buildSwapDefaultSelectedTokensFromHomeAccount({
   if (preferredSwapType === ESwapTabSwitchType.STOCK) {
     return undefined;
   }
-  const selectedTokens = buildSwapDefaultSelectedTokensForNetwork({
-    networkId: homeNetworkId,
+  return buildSwapDefaultSelectedTokensForAccountKey({
+    accountKey:
+      buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
+        homeSelectedAccount,
+      ),
+    homeNetworkId,
     swapType: preferredSwapType,
     swapNetworks,
     defaultConfigStatus,
-  });
-  if (!selectedTokens) {
-    return undefined;
-  }
-  const { fromToken, toToken, swapType } = selectedTokens;
-
-  const context = buildSwapAutomaticDefaultTokenContext({
-    homeSelectedAccount,
-    fromToken,
-    toToken,
-    swapType,
     now,
   });
-  if (!context) {
-    return undefined;
-  }
-
-  return {
-    fromToken,
-    toToken,
-    context,
-    swapType,
-  };
 }
 
 export function getSelectedTokensColdStartChannelSupport({
