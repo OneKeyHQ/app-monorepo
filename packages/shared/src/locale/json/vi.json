@@ -3585,6 +3585,7 @@
   "market_chart_range_months__title": "{count, plural, other {# tháng}}",
   "market_chart_range_weeks__title": "{count, plural, other {# tuần}}",
   "market_chart_range_years__title": "{count, plural, other {# năm}}",
+  "market_chart_session_prev_day_time__title": "{time} hôm trước",
   "market_chart_settings_candle_summary__title": "Tóm tắt nến",
   "market_chart_settings_floating_window__title": "Cửa sổ nổi",
   "market_drawing_tool_note__title": "Ghi chú",
