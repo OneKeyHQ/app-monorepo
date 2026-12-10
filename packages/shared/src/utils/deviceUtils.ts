@@ -3,6 +3,7 @@ import {
   EFirmwareType,
   type HardwareConnectProtocol,
   canonicalizePro2BleAdvertisementName,
+  isPro2FindMyAdvertisementName,
 } from '@onekeyfe/hd-shared';
 import semver from 'semver';
 
@@ -81,9 +82,14 @@ function getDefaultDeviceLabel(deviceType: IDeviceType): string {
 }
 
 function canonicalizeBleNameForDevice(name: string, deviceType?: IDeviceType) {
-  return deviceType === EDeviceType.Pro2
-    ? canonicalizePro2BleAdvertisementName(name)
-    : name;
+  if (deviceType !== EDeviceType.Pro2) {
+    return name;
+  }
+  // Preserve Find My advertised BLE names (e.g. "Pro 2 6FD6 - Find My") so
+  // connected device surfaces match the OS Bluetooth pairing prompt.
+  return isPro2FindMyAdvertisementName(name)
+    ? name
+    : canonicalizePro2BleAdvertisementName(name);
 }
 
 function getDeviceDisplayName({

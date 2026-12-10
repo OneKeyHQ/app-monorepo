@@ -2,7 +2,41 @@ diff --git a/node_modules/@onekeyfe/hd-core/dist/index.js b/node_modules/@onekey
 index c625459..ef534c6 100644
 --- a/node_modules/@onekeyfe/hd-core/dist/index.js
 +++ b/node_modules/@onekeyfe/hd-core/dist/index.js
-@@ -48179,7 +48179,9 @@ class SearchDevices extends BaseMethod {
+@@ -421,13 +421,14 @@ const resolveDeviceFirmwareType = (features) => {
+         ? hdShared.EFirmwareType.BitcoinOnly
+         : hdShared.EFirmwareType.Universal;
+ };
++const formatPro2BleDisplayName = (value) => hdShared.isPro2FindMyAdvertisementName(value) ? value : hdShared.canonicalizePro2BleAdvertisementName(value);
+ const resolveDeviceBleName = (features) => {
+     var _a;
+     if (!features)
+         return null;
+     const compatible = asCompatibleFeatures(features);
+     const bleName = (_a = firstNonEmptyString(compatible.bleName, compatible.onekey_ble_name, compatible.ble_name)) !== null && _a !== void 0 ? _a : null;
+-    return bleName ? hdShared.canonicalizePro2BleAdvertisementName(bleName) : null;
++    return bleName ? formatPro2BleDisplayName(bleName) : null;
+ };
+ const resolveDeviceFirmwareVersion = (features) => {
+     var _a;
+@@ -45427,7 +45428,7 @@ const mapProtocolV2DeviceInfoToState = (info, mode = 'unknown') => {
+             vendor: 'onekey.so',
+             serialNo: (_b = info.hw) === null || _b === void 0 ? void 0 : _b.serial_no,
+             bleName: ((_c = info.coprocessor) === null || _c === void 0 ? void 0 : _c.bt_adv_name)
+-                ? hdShared.canonicalizePro2BleAdvertisementName(info.coprocessor.bt_adv_name)
++                ? formatPro2BleDisplayName(info.coprocessor.bt_adv_name)
+                 : undefined,
+             deviceId: loader ? null : undefined,
+         }),
+@@ -46366,7 +46367,7 @@ class Device extends EventEmitter {
+     getCurrentBleName() {
+         var _a, _b;
+         const bleName = (_b = (_a = this.state) === null || _a === void 0 ? void 0 : _a.identity.bleName) !== null && _b !== void 0 ? _b : null;
+-        return bleName ? hdShared.canonicalizePro2BleAdvertisementName(bleName) : null;
++        return bleName ? formatPro2BleDisplayName(bleName) : null;
+     }
+     getCurrentLabel() {
+         var _a, _b;
+@@ -48179,7 +48180,9 @@ class SearchDevices extends BaseMethod {
                          seenIds.add(lowerId);
                          const rawBleName = (_g = (_f = device.name) !== null && _f !== void 0 ? _f : device.localName) !== null && _g !== void 0 ? _g : '';
                          const bleName = hdShared.canonicalizePro2BleAdvertisementName(rawBleName);
@@ -13,7 +47,7 @@ index c625459..ef534c6 100644
                      }
                  }
                  return devices;
-@@ -55460,8 +55462,11 @@ class FirmwareUpdateV4 extends FirmwareUpdateBaseMethod {
+@@ -55460,8 +55463,11 @@ class FirmwareUpdateV4 extends FirmwareUpdateBaseMethod {
                      }
                  };
                  try {

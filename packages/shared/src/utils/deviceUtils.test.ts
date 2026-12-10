@@ -212,6 +212,20 @@ describe('deviceUtils', () => {
     expect(deviceUtils.getDeviceDisplayName({ state })).toBe('Pro 2 6136');
   });
 
+  it('preserves Find My suffix in Pro2 BLE names for display', () => {
+    const state = {
+      identity: {
+        label: null,
+        bleName: 'Pro 2 6FD6 - Find My',
+        deviceType: EDeviceType.Pro2,
+      },
+    } as never;
+
+    expect(deviceUtils.getDeviceDisplayName({ state })).toBe(
+      'Pro 2 6FD6 - Find My',
+    );
+  });
+
   it('does not rewrite OneKey Pro BLE names whose suffix starts with 2', () => {
     const state = {
       identity: {
@@ -261,6 +275,14 @@ describe('buildDeviceStageName', () => {
         } as never,
       }),
     ).toBe('OneKey Pro 2 6136');
+    expect(
+      deviceUtils.buildDeviceStageName({
+        features: {
+          bleName: 'Pro 2 6FD6 - Find My',
+          deviceType: EDeviceType.Pro2,
+        } as never,
+      }),
+    ).toBe('Pro 2 6FD6 - Find My');
   });
 
   it('leaves a non-Pro2 Bluetooth name exactly as advertised', () => {
