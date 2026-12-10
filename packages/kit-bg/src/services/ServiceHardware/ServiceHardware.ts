@@ -1915,6 +1915,20 @@ class ServiceHardware extends ServiceBase {
               connectIds: [event.connectId, event.state.identity.serialNo],
               protocol: event.state.protocol,
             });
+            if (event.state.status?.unlocked === true) {
+              await this.backgroundApi.serviceHardwarePortfolioSync
+                ?.notifyHardwareDeviceUnlocked({
+                  connectIds: [
+                    event.connectId,
+                    event.state.identity.serialNo,
+                  ].filter((id): id is string => Boolean(id)),
+                  deviceDbId:
+                    persistenceResult?.kind === 'updated'
+                      ? persistenceResult.deviceDbId
+                      : undefined,
+                })
+                .catch(() => undefined);
+            }
             try {
               appEventBus.emit(
                 EAppEventBusNames.HardwareDeviceStateUpdate,
