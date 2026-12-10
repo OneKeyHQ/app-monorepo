@@ -1,5 +1,12 @@
+import { bcs } from '@mysten/sui/bcs';
 import { TransactionError } from '@mysten/sui/client';
-import { SUI_TYPE_ARG } from '@mysten/sui/utils';
+import { Transaction } from '@mysten/sui/transactions';
+import {
+  SUI_TYPE_ARG,
+  fromBase64,
+  normalizeSuiAddress,
+  toBase64,
+} from '@mysten/sui/utils';
 
 import {
   createGrpcWebAxiosFetch,
@@ -166,361 +173,293 @@ describe('createGrpcWebCompatibleFetch & custom RPC client', () => {
 });
 
 describe('waitPendingTransaction (gRPC)', () => {
-  it('retries TransactionError(notFound) and maps gRPC transaction result to block response', async () => {
+  const sender = normalizeSuiAddress('0x1');
+  const recipient = normalizeSuiAddress('0x2');
+  const digest = 'test-digest';
+  const execution = {
+    digest,
+    sender,
+    signatures: ['AQID', 'BAUG'],
+    epoch: '50',
+    timestampMs: 1_700_000_000_000,
+    checkpoint: '123',
+    status: { success: true, error: null },
+    effects: {
+      lamportVersion: '11',
+      transactionDigest: digest,
+      changedObjects: [],
+      unchangedConsensusObjects: [],
+      dependencies: [],
+      gasObject: null,
+      gasUsed: {
+        computationCost: '10',
+        storageCost: '20',
+        storageRebate: '5',
+        nonRefundableStorageFee: '0',
+      },
+      bcs: Uint8Array.of(9, 8, 7),
+    },
+    transaction: {
+      sender,
+      kind: { $kind: 'ProgrammableTransaction' },
+      gasData: { owner: sender, price: '100', budget: '100000', payment: [] },
+      inputs: [],
+      commands: [],
+    },
+  };
+
+  it('retries a missing digest and returns signed BCS, legacy inputs, event encoding, and block metadata', async () => {
+    // Canonical TransactionData from Mysten's transfer-sui compatibility fixture.
+    const bytes = fromBase64(
+      'AAACAAjoAwAAAAAAAAAgHDjjzm9OVNA1wm1hJs9ikazAiJrZGhdwvIvjsX+MrPkCAgABAQAAAQEDAAAAAAEBACbmn4jreDzaBgRbKUhAEhWGG2xLb4ha5jPNpBrbVjdzAdulnTT7BDmGGoVSA2J0xpfl//LbiNzQ3a/Ix2AET39MAgAAAAAAAAAgEIkfLSBtCDltFbWxGcbNEY5ZpuPdVxZBZHBI0aesvfAm5p+I63g82gYEWylIQBIVhhtsS2+IWuYzzaQa21Y3c+gDAAAAAAAAAOH1BQAAAAAA',
+    );
     const getTransaction = jest
       .fn()
-      .mockRejectedValueOnce(new TransactionError('notFound', 'digest-1'))
+      .mockRejectedValueOnce(new TransactionError('notFound', digest))
       .mockResolvedValueOnce({
-        $kind: 'Transaction',
         Transaction: {
-          digest: 'digest-1',
-          sender: `0x${'1'.repeat(64)}`,
-          signatures: [],
-          epoch: '1329',
-          timestampMs: 1_700_000_000_000,
-          checkpoint: '12345',
-          status: { success: true, error: null },
-          effects: {
-            bcs: new Uint8Array([9, 8, 7]),
-            gasUsed: {
-              computationCost: '100',
-              storageCost: '200',
-              storageRebate: '50',
-              nonRefundableStorageFee: '0',
-            },
+          ...execution,
+          bcs: bytes,
+          transaction: {
+            ...Transaction.from(bytes).getData(),
+            kind: execution.transaction.kind,
           },
           balanceChanges: [
+            { coinType: SUI_TYPE_ARG, address: recipient, amount: '1000' },
+          ],
+          events: [
             {
-              coinType: SUI_TYPE_ARG,
-              address: `0x${'2'.repeat(64)}`,
-              amount: '1000',
+              sender,
+              packageId: '0x2',
+              module: 'coin',
+              eventType: '0x2::coin::MintEvent',
+              json: { amount: '1000' },
+              bcs: Uint8Array.of(1, 2, 3),
             },
           ],
         },
       });
-
-    const client = { getTransaction } as unknown as IOneKeySuiClient;
     const tx = await waitPendingTransaction(
-      client,
-      'digest-1',
-      { showRawEffects: true, showBalanceChanges: true },
-      true,
-      3,
+      { getTransaction } as unknown as IOneKeySuiClient,
+      digest,
+      {
+        showInput: true,
+        showRawInput: true,
+        showEvents: true,
+        showBalanceChanges: true,
+        showRawEffects: true,
+      },
     );
-
     expect(getTransaction).toHaveBeenCalledTimes(2);
-    expect(tx).toEqual({
-      digest: 'digest-1',
-      effects: {
-        messageVersion: 'v1',
-        executedEpoch: '1329',
-        status: { status: 'success' },
-        gasUsed: {
-          computationCost: '100',
-          storageCost: '200',
-          storageRebate: '50',
-          nonRefundableStorageFee: '0',
-        },
-        transactionDigest: 'digest-1',
-      },
-      rawEffects: [9, 8, 7],
-      balanceChanges: [
-        {
-          owner: { AddressOwner: `0x${'2'.repeat(64)}` },
-          coinType: SUI_TYPE_ARG,
-          amount: '1000',
-        },
-      ],
-      timestampMs: '1700000000000',
-      checkpoint: '12345',
-    });
-  });
-
-  it('maps legacy transaction input, effects, objectChanges (including unwrapped), and events', async () => {
-    const sender = `0x${'1'.repeat(64)}`;
-    const recipient = `0x${'2'.repeat(64)}`;
-    const createdObjId = `0x${'a'.repeat(64)}`;
-    const transferredObjId = `0x${'b'.repeat(64)}`;
-    const unwrappedObjId = `0x${'c'.repeat(64)}`;
-    const gasObjId = `0x${'d'.repeat(64)}`;
-    const getTransaction = jest.fn().mockResolvedValueOnce({
-      $kind: 'Transaction',
-      Transaction: {
-        digest: 'digest-legacy',
-        sender,
-        signatures: ['sig-1'],
-        epoch: '1335',
-        timestampMs: 1_700_000_000_000,
-        checkpoint: '12346',
-        status: { success: true, error: null },
-        effects: {
-          bcs: null,
-          gasUsed: {
-            computationCost: '100',
-            storageCost: '200',
-            storageRebate: '50',
-            nonRefundableStorageFee: '0',
-          },
-          gasObject: {
-            objectId: gasObjId,
-            inputState: 'Exists',
-            inputVersion: '1',
-            inputDigest: 'dig-gas-in',
-            inputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
-            outputState: 'ObjectWrite',
-            outputVersion: '2',
-            outputDigest: 'dig-gas-out',
-            outputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
-            idOperation: 'None',
-          },
-          dependencies: ['dep-1'],
-          eventsDigest: 'ev-digest-1',
-          changedObjects: [
-            {
-              objectId: createdObjId,
-              inputState: 'DoesNotExist',
-              inputVersion: null,
-              inputDigest: null,
-              inputOwner: null,
-              outputState: 'ObjectWrite',
-              outputVersion: '10',
-              outputDigest: 'dig-created',
-              outputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
-              idOperation: 'Created',
-            },
-            {
-              objectId: transferredObjId,
-              inputState: 'Exists',
-              inputVersion: '9',
-              inputDigest: 'dig-prev',
-              inputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
-              outputState: 'ObjectWrite',
-              outputVersion: '10',
-              outputDigest: 'dig-xfr',
-              outputOwner: { $kind: 'AddressOwner', AddressOwner: recipient },
-              idOperation: 'None',
-            },
-            {
-              objectId: unwrappedObjId,
-              inputState: 'DoesNotExist',
-              inputVersion: null,
-              inputDigest: null,
-              inputOwner: null,
-              outputState: 'ObjectWrite',
-              outputVersion: '11',
-              outputDigest: 'dig-unwrapped',
-              outputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
-              idOperation: 'None',
-            },
-          ],
-        },
-        events: [
-          {
-            packageId: '0x2',
-            module: 'coin',
-            sender,
-            eventType: '0x2::coin::MintEvent',
-            bcs: new Uint8Array([1, 2, 3]),
-            json: { amount: '100' },
-          },
-        ],
-        objectTypes: {
-          [createdObjId]: '0x2::coin::Coin<0x2::sui::SUI>',
-          [transferredObjId]: '0x2::nft::Nft',
-          [unwrappedObjId]: '0x2::kiosk::Item',
-        },
-        transaction: {
-          version: 2,
-          sender,
-          gasData: {
-            budget: '1000000',
-            price: '100',
-            owner: sender,
-            payment: [],
-          },
-          expiration: null,
-          inputs: [{ $kind: 'Pure', bytes: 'AA==' }],
-          commands: [{ $kind: 'SplitCoins' }],
-          kind: { $kind: 'ProgrammableTransaction' },
-        },
-      },
-    });
-
-    const client = { getTransaction } as unknown as IOneKeySuiClient;
-    const tx = await waitPendingTransaction(
-      client,
-      'digest-legacy',
-      { showInput: true, showObjectChanges: true, showEvents: true },
-      true,
-      2,
-    );
-
-    expect(getTransaction).toHaveBeenCalledWith({
-      digest: 'digest-legacy',
+    expect(getTransaction).toHaveBeenLastCalledWith({
+      digest,
       include: {
         effects: true,
-        events: true,
         transaction: true,
-        objectTypes: true,
+        bcs: true,
+        balanceChanges: true,
+        events: true,
       },
     });
-    expect(tx?.effects).toEqual({
-      messageVersion: 'v1',
-      executedEpoch: '1335',
-      status: { status: 'success' },
-      gasUsed: {
-        computationCost: '100',
-        storageCost: '200',
-        storageRebate: '50',
-        nonRefundableStorageFee: '0',
+    expect(tx).toMatchObject({
+      digest,
+      checkpoint: '123',
+      timestampMs: '1700000000000',
+      effects: { status: { status: 'success' }, transactionDigest: digest },
+      rawEffects: [9, 8, 7],
+      balanceChanges: [{ owner: { AddressOwner: recipient }, amount: '1000' }],
+      transaction: {
+        data: {
+          transaction: {
+            inputs: expect.arrayContaining([
+              { type: 'pure', valueType: 'u64', value: '1000' },
+            ]),
+            transactions: expect.arrayContaining([
+              { SplitCoins: ['GasCoin', [{ Input: 0 }]] },
+              { TransferObjects: [[{ NestedResult: [0, 0] }], { Input: 1 }] },
+            ]),
+          },
+        },
+        txSignatures: execution.signatures,
       },
-      transactionDigest: 'digest-legacy',
-      gasObject: {
-        owner: { AddressOwner: sender },
-        reference: {
-          objectId: gasObjId,
-          version: '2',
-          digest: 'dig-gas-out',
-        },
-      },
-      created: [
+      events: [
         {
-          owner: { AddressOwner: sender },
-          reference: {
-            objectId: createdObjId,
-            version: '10',
-            digest: 'dig-created',
-          },
+          transactionModule: 'coin',
+          bcs: 'AQID',
+          bcsEncoding: 'base64',
+          timestampMs: '1700000000000',
         },
       ],
-      mutated: [
-        {
-          owner: { AddressOwner: recipient },
-          reference: {
-            objectId: transferredObjId,
-            version: '10',
-            digest: 'dig-xfr',
-          },
-        },
-      ],
-      unwrapped: [
-        {
-          owner: { AddressOwner: sender },
-          reference: {
-            objectId: unwrappedObjId,
-            version: '11',
-            digest: 'dig-unwrapped',
-          },
-        },
-      ],
-      dependencies: ['dep-1'],
-      eventsDigest: 'ev-digest-1',
     });
-    expect(tx?.events).toEqual([
-      {
-        id: { txDigest: 'digest-legacy', eventSeq: '0' },
-        packageId: '0x2',
-        transactionModule: 'coin',
-        sender,
-        type: '0x2::coin::MintEvent',
-        parsedJson: { amount: '100' },
-        bcs: 'AQID',
-        timestampMs: '1700000000000',
-      },
-    ]);
-    expect(tx?.transaction).toEqual({
-      data: {
-        messageVersion: 'v1',
-        sender,
-        gasData: {
-          budget: '1000000',
-          price: '100',
-          owner: sender,
-          payment: [],
-        },
-        transaction: {
-          kind: 'ProgrammableTransaction',
-          inputs: [{ $kind: 'Pure', bytes: 'AA==' }],
-          transactions: [{ $kind: 'SplitCoins' }],
-        },
-      },
-      txSignatures: ['sig-1'],
-    });
-    expect(tx?.objectChanges).toEqual([
-      {
-        type: 'created',
-        sender,
-        owner: { AddressOwner: sender },
-        objectType: '0x2::coin::Coin<0x2::sui::SUI>',
-        objectId: createdObjId,
-        version: '10',
-        digest: 'dig-created',
-      },
-      {
-        type: 'transferred',
-        sender,
-        recipient: { AddressOwner: recipient },
-        objectType: '0x2::nft::Nft',
-        objectId: transferredObjId,
-        version: '10',
-        digest: 'dig-xfr',
-      },
-      {
-        type: 'mutated',
-        sender,
-        owner: { AddressOwner: sender },
-        objectType: '0x2::kiosk::Item',
-        objectId: unwrappedObjId,
-        version: '11',
-        previousVersion: '',
-        digest: 'dig-unwrapped',
-      },
-    ]);
+    const [signed] = bcs.SenderSignedData.parse(fromBase64(tx.rawTransaction!));
+    expect(signed.txSignatures).toEqual(execution.signatures);
+    expect(
+      toBase64(
+        bcs.TransactionData.serialize(signed.intentMessage.value).toBytes(),
+      ),
+    ).toEqual(toBase64(bytes));
   });
 
-  it('returns immediately when a transaction is finalized with failure status', async () => {
+  it('keeps the finalized receipt when signed input is unavailable', async () => {
+    const getTransaction = jest
+      .fn()
+      .mockResolvedValue({ Transaction: { ...execution, signatures: [] } });
+    const tx = await waitPendingTransaction(
+      { getTransaction } as unknown as IOneKeySuiClient,
+      digest,
+      { showRawInput: true },
+    );
+    expect(tx.effects?.status.status).toBe('success');
+    expect(tx.rawTransaction).toBeUndefined();
+    expect(tx.errors).toHaveLength(1);
+    expect(getTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses removal references and separates unwrapped-then-deleted objects', async () => {
+    const removed = (id: string, inputState: string, idOperation: string) => ({
+      objectId: normalizeSuiAddress(id),
+      inputState,
+      idOperation,
+      inputVersion: '5',
+      inputDigest: 'old-live-digest',
+      outputState: 'DoesNotExist',
+      outputVersion: null,
+      outputDigest: null,
+    });
     const getTransaction = jest.fn().mockResolvedValue({
-      $kind: 'FailedTransaction',
+      Transaction: {
+        ...execution,
+        effects: {
+          ...execution.effects,
+          changedObjects: [
+            removed('0xa', 'Exists', 'Deleted'),
+            removed('0xb', 'DoesNotExist', 'Deleted'),
+            removed('0xc', 'Exists', 'None'),
+          ],
+        },
+      },
+    });
+    const tx = await waitPendingTransaction(
+      { getTransaction } as unknown as IOneKeySuiClient,
+      digest,
+    );
+    expect(tx.effects?.deleted).toHaveLength(1);
+    expect(tx.effects?.deleted?.[0]).toMatchObject({
+      objectId: normalizeSuiAddress('0xa'),
+      version: 11,
+    });
+    const tombstone = tx.effects?.deleted?.[0].digest;
+    expect(tombstone).not.toBe('old-live-digest');
+    expect(tx.effects?.unwrappedThenDeleted?.[0]).toMatchObject({
+      objectId: normalizeSuiAddress('0xb'),
+      version: 11,
+      digest: tombstone,
+    });
+    expect(tx.effects?.wrapped?.[0]).toMatchObject({
+      objectId: normalizeSuiAddress('0xc'),
+      version: 11,
+    });
+    expect(tx.effects?.wrapped?.[0].digest).not.toBe(tombstone);
+  });
+
+  it.each([1, 2])(
+    'reports only unambiguous module names when publishing %i packages',
+    async (count) => {
+      // Minimal Move module headers with the self-module names "first" and "second".
+      const packages = [
+        {
+          id: normalizeSuiAddress('0xa'),
+          bytecode: 'oRzrCwYAAAACAQACBwIGAAAFZmlyc3QA',
+        },
+        {
+          id: normalizeSuiAddress('0xb'),
+          bytecode: 'oRzrCwYAAAACAQACBwIHAAAGc2Vjb25kAA==',
+        },
+      ].slice(0, count);
+      const getTransaction = jest.fn().mockResolvedValue({
+        Transaction: {
+          ...execution,
+          objectTypes: { [recipient]: '0x2::m::Asset' },
+          effects: {
+            ...execution.effects,
+            changedObjects: [
+              {
+                inputState: 'DoesNotExist',
+                outputState: 'ObjectWrite',
+                idOperation: 'Created',
+                objectId: recipient,
+                outputVersion: '1',
+                outputDigest: 'digest-asset',
+                outputOwner: { $kind: 'AddressOwner', AddressOwner: sender },
+              },
+              ...packages.map(({ id }) => ({
+                inputState: 'DoesNotExist',
+                outputState: 'PackageWrite',
+                idOperation: 'Created',
+                objectId: id,
+                outputVersion: '1',
+                outputDigest: id,
+              })),
+            ],
+          },
+          transaction: {
+            ...execution.transaction,
+            commands: packages.map(({ bytecode }) => ({
+              $kind: 'Publish',
+              Publish: { modules: [bytecode], dependencies: [] },
+            })),
+          },
+        },
+      });
+      const client = { getTransaction } as unknown as IOneKeySuiClient;
+      const tx = await waitPendingTransaction(client, digest, {
+        showObjectChanges: true,
+      });
+      expect(getTransaction).toHaveBeenCalledTimes(1);
+      expect(tx.objectChanges).toContainEqual(
+        expect.objectContaining({ type: 'created', objectId: recipient }),
+      );
+      const published = tx.objectChanges?.filter(
+        (change) => change.type === 'published',
+      );
+      if (count === 1) {
+        expect(published).toEqual([
+          {
+            type: 'published',
+            packageId: packages[0].id,
+            version: '1',
+            digest: packages[0].id,
+            modules: ['first'],
+          },
+        ]);
+        expect(tx.errors).toBeUndefined();
+      } else {
+        expect(published).toEqual([]);
+        expect(tx.errors).toHaveLength(1);
+      }
+    },
+  );
+
+  it('returns a finalized failure immediately with the original raw effects', async () => {
+    const getTransaction = jest.fn().mockResolvedValue({
       FailedTransaction: {
-        digest: 'digest-failed',
-        sender: `0x${'1'.repeat(64)}`,
-        signatures: [],
-        epoch: '1336',
-        timestampMs: 1_700_000_001_000,
-        checkpoint: '12347',
+        ...execution,
         status: {
           success: false,
           error: { $kind: 'Unknown', message: 'MoveAbort' },
         },
-        effects: {
-          bcs: new Uint8Array([1, 2]),
-          gasUsed: {
-            computationCost: '50',
-            storageCost: '0',
-            storageRebate: '0',
-            nonRefundableStorageFee: '0',
-          },
-          changedObjects: [],
-          dependencies: [],
-          eventsDigest: null,
-          gasObject: null,
-        },
       },
     });
-    const client = { getTransaction } as unknown as IOneKeySuiClient;
     const tx = await waitPendingTransaction(
-      client,
-      'digest-failed',
+      { getTransaction } as unknown as IOneKeySuiClient,
+      digest,
       { showRawEffects: true },
-      true,
-      5,
     );
-
     expect(getTransaction).toHaveBeenCalledTimes(1);
-    expect(tx?.effects?.status).toEqual({
+    expect(tx.effects?.status).toEqual({
       status: 'failure',
       error: 'MoveAbort',
     });
-    expect(tx?.rawEffects).toEqual([1, 2]);
+    expect(tx.rawEffects).toEqual([9, 8, 7]);
   });
 });

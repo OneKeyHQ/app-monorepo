@@ -489,8 +489,8 @@ it('attributes fixedProposal ContractInteraction action.from to the proposal sen
     type: 'FUNCTION_CALL',
     functionCall: {
       from: sender,
-      to: 'dex::swap',
-      functionName: 'swap',
+      to: normalizeSuiAddress('0x999'),
+      functionName: 'dex::swap',
     },
   });
 });
@@ -548,6 +548,110 @@ it.each([
         isNative: true,
       });
       expect(h.getToken).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it.each(['1000', '123000000', '130000000'])(
+  'shows the signed principal when the recipient also pays %s MIST in gas',
+  async (gas) => {
+    const h = harness();
+    const tx = proposal(recipient);
+    tx.setGasBudget(200_000_000);
+    const bytes = await tx.build();
+    const netCredit = 123_000_000n - BigInt(gas);
+    h.dryRun.mockResolvedValue({
+      $kind: 'Transaction',
+      Transaction: {
+        status: { success: true },
+        balanceChanges: [
+          { address: sender, coinType: SUI_TYPE_ARG, amount: '-123000000' },
+          ...(netCredit === 0n
+            ? []
+            : [
+                {
+                  address: recipient,
+                  coinType: SUI_TYPE_ARG,
+                  amount: String(netCredit),
+                },
+              ]),
+        ],
+        effects: {
+          gasUsed: {
+            computationCost: gas,
+            storageCost: '0',
+            storageRebate: '0',
+          },
+        },
+        objectTypes: {},
+      },
+    });
+    const encodedTx = await prepareSuiSignOnly(toBase64(bytes), member);
+    h.buildAction.mockResolvedValue({ type: 'ASSET_TRANSFER' });
+    const decoded = await h.vault.buildDecodedTx({ unsignedTx: { encodedTx } });
+    expect(h.dryRun).toHaveBeenCalledWith({
+      transaction: bytes,
+      doGasSelection: false,
+      include: { balanceChanges: true, effects: true, objectTypes: true },
+    });
+    expect(h.buildAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transfers: [
+          expect.objectContaining({
+            from: sender,
+            to: recipient,
+            amount: '0.123',
+            isNative: true,
+            symbol: 'SUI',
+          }),
+        ],
+      }),
+    );
+    expect(decoded.actions[0].type).toBe('ASSET_TRANSFER');
+  },
+);
+
+it.each([
+  ['0x9::art::Painting', 'UNKNOWN'],
+  [undefined, 'UNKNOWN'],
+  ['0x2::coin::Coin<0x2::sui::SUI>', 'ASSET_TRANSFER'],
+])(
+  'uses a limited local preview for a mixed proposal unless the direct object is a coin (%s)',
+  async (objectType, expectedAction) => {
+    const h = harness();
+    const tx = proposal();
+    const objectId = normalizeSuiAddress('0xab');
+    tx.transferObjects(
+      [tx.objectRef({ objectId, version: '1', digest: '1'.repeat(32) })],
+      recipient,
+    );
+    h.buildAction.mockResolvedValue({
+      type: 'ASSET_TRANSFER',
+      assetTransfer: { nativeAmount: '0.123' },
+    });
+    h.dryRun.mockResolvedValue({
+      $kind: 'Transaction',
+      Transaction: {
+        status: { success: true },
+        balanceChanges: [
+          { address: sender, coinType: SUI_TYPE_ARG, amount: '-123001000' },
+          { address: recipient, coinType: SUI_TYPE_ARG, amount: '123000000' },
+        ],
+        objectTypes: objectType ? { [objectId]: objectType } : {},
+      },
+    });
+    const encodedTx = await prepareSuiSignOnly(
+      toBase64(await tx.build()),
+      member,
+    );
+    const decoded = await h.vault.buildDecodedTx({ unsignedTx: { encodedTx } });
+    expect(decoded.actions[0].type).toBe(expectedAction);
+    expect(Boolean(decoded.showRawTxOnConfirm)).toBe(
+      expectedAction === 'UNKNOWN',
+    );
+    if (expectedAction === 'UNKNOWN') {
+      expect(decoded.nativeAmount).toBe('0.123');
+      expect(decoded.isLocalParsed).toBeUndefined();
     }
   },
 );

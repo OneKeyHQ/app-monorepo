@@ -305,10 +305,10 @@ export default class Vault extends VaultBase {
       ? (tx.getData().sender ?? account.address)
       : account.address;
     let actions: IDecodedTxAction[] = [];
+    let fallbackNativeAmount: string | undefined;
 
     if (transactionType === ESuiTransactionType.TokenTransfer) {
-      console.log('unsignedTx.transfersInfo: ', unsignedTx.transfersInfo);
-      if (unsignedTx.transfersInfo?.[0]) {
+      if (!encodedTx.fixedProposal && unsignedTx.transfersInfo?.[0]) {
         const { from, to, amount, tokenInfo } = unsignedTx.transfersInfo[0];
         const token = await this.backgroundApi.serviceToken.getToken({
           networkId: this.networkId,
@@ -335,6 +335,7 @@ export default class Vault extends VaultBase {
       } else {
         let transfers: ITransferDetail[];
         let selfTransferMist: string | undefined;
+        let incompletePreview = false;
         let proposalSender: string | undefined;
         let proposalGasOwner: string | undefined;
         try {
@@ -351,15 +352,41 @@ export default class Vault extends VaultBase {
             proposalGasOwner =
               signedData.gasData.owner ?? signedData.sender ?? undefined;
           }
-          const dryRunResult = await client.simulateTransaction({
-            transaction: transactionBytes,
-            ...(encodedTx.fixedProposal && { doGasSelection: false }),
-            include: { balanceChanges: true },
-          });
-          const balanceChanges =
+          const include = signedData
+            ? ({
+                balanceChanges: true,
+                effects: true,
+                objectTypes: true,
+              } as const)
+            : ({ balanceChanges: true } as const);
+          const dryRunResult = await client.simulateTransaction<typeof include>(
+            {
+              transaction: transactionBytes,
+              ...(signedData && { doGasSelection: false }),
+              include,
+            },
+          );
+          let balanceChanges =
             dryRunResult.$kind === 'Transaction'
               ? dryRunResult.Transaction.balanceChanges
               : [];
+          if (signedData) {
+            const previewChanges =
+              dryRunResult.$kind === 'Transaction' &&
+              dryRunResult.Transaction.status.success &&
+              !dryRunResult.gasPaymentMocked
+                ? transactionUtils.getProposalCoinChanges(
+                    signedData,
+                    balanceChanges,
+                    dryRunResult.Transaction.objectTypes,
+                    dryRunResult.Transaction.effects?.gasUsed,
+                  )
+                : undefined;
+            incompletePreview = !previewChanges;
+            if (previewChanges) {
+              balanceChanges = previewChanges;
+            }
+          }
           if (
             signedData &&
             dryRunResult.$kind === 'Transaction' &&
@@ -386,20 +413,21 @@ export default class Vault extends VaultBase {
               transfers.map(
                 async (transfer): Promise<IDecodedTxTransferInfo | null> => {
                   const token =
-                    selfTransferMist === undefined
-                      ? await this.backgroundApi.serviceToken.getToken({
-                          networkId: this.networkId,
-                          accountId: this.accountId,
-                          tokenIdOnNetwork: transfer.tokenAddress,
-                        })
-                      : {
+                    encodedTx.fixedProposal &&
+                    transfer.tokenAddress === SUI_TYPE_ARG
+                      ? {
                           decimals: presetNetworksMap.sui.decimals,
                           symbol: presetNetworksMap.sui.symbol,
                           name: presetNetworksMap.sui.name,
                           logoURI: presetNetworksMap.sui.logoURI,
                           address: SUI_TYPE_ARG,
                           isNative: true,
-                        };
+                        }
+                      : await this.backgroundApi.serviceToken.getToken({
+                          networkId: this.networkId,
+                          accountId: this.accountId,
+                          tokenIdOnNetwork: transfer.tokenAddress,
+                        });
                   if (
                     token?.decimals === undefined ||
                     token?.decimals === null ||
@@ -449,13 +477,21 @@ export default class Vault extends VaultBase {
                 ? { directionAccountAddress: proposalSender }
                 : {}),
             });
-            actions.push(action);
+            if (
+              incompletePreview ||
+              (encodedTx.fixedProposal &&
+                parsedTransfers.length !== transfers.length)
+            ) {
+              // Keep existing balance checks while the confirmation falls back to raw data or a server display.
+              fallbackNativeAmount = action.assetTransfer?.nativeAmount;
+            } else {
+              actions.push(action);
+            }
           }
         }
       }
     } else if (transactionType === ESuiTransactionType.ContractInteraction) {
-      const contractInfo = transactionUtils.parseMoveCall(tx);
-      if (contractInfo) {
+      for (const contractInfo of transactionUtils.parseMoveCalls(tx)) {
         actions.push({
           type: EDecodedTxActionType.FUNCTION_CALL,
           functionCall: {
@@ -480,6 +516,7 @@ export default class Vault extends VaultBase {
       ];
     }
 
+    const showRawTxOnConfirm = encodedTx.fixedProposal && actions.length === 0;
     if (actions.length === 0) {
       actions.push({
         type: EDecodedTxActionType.UNKNOWN,
@@ -501,6 +538,10 @@ export default class Vault extends VaultBase {
       networkId: this.networkId,
       accountId: this.accountId,
       extraInfo: null,
+      ...(showRawTxOnConfirm && { showRawTxOnConfirm: true }),
+      ...(fallbackNativeAmount !== undefined && {
+        nativeAmount: fallbackNativeAmount,
+      }),
       encodedTx,
     };
 

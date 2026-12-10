@@ -1,5 +1,7 @@
 import { GrpcWebFetchTransport, SuiGrpcClient } from '@mysten/sui/grpc';
 
+import { FETCH_LOG_LABEL_OPTION } from '@onekeyhq/shared/src/request/requestConst';
+
 import type { SuiClientTypes } from '@mysten/sui/client';
 import type { AxiosInstance } from 'axios';
 
@@ -211,13 +213,13 @@ export function createSuiGrpcCustomRpcClient({
   }
 
   const compatibleFetch = createGrpcWebCompatibleFetch(fetchFn);
-  const resolvedFetch: typeof fetch = queryString
-    ? (((input: RequestInfo | URL, init?: RequestInit) =>
-        compatibleFetch(
-          appendQueryString(input, queryString),
-          init,
-        )) as typeof fetch)
-    : compatibleFetch;
+  const resolvedFetch: typeof fetch = (input, init) => {
+    const options = { ...init, [FETCH_LOG_LABEL_OPTION]: 'Sui custom RPC' };
+    return compatibleFetch(
+      queryString ? appendQueryString(input, queryString) : input,
+      options,
+    );
+  };
 
   return new SuiGrpcClient({
     network,

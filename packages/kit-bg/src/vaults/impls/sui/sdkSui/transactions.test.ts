@@ -1,5 +1,5 @@
 import { Transaction } from '@mysten/sui/transactions';
-import { SUI_TYPE_ARG } from '@mysten/sui/utils';
+import { SUI_TYPE_ARG, normalizeSuiAddress } from '@mysten/sui/utils';
 
 import transactionUtils, { ESuiTransactionType } from './transactions';
 
@@ -200,7 +200,7 @@ describe('sui parseTransferDetails', () => {
   });
 });
 
-describe('sui analyzeTransactionType and parseMoveCall', () => {
+describe('sui analyzeTransactionType and parseMoveCalls', () => {
   it('classifies SIP-58 address-balance redeem_funds + send_funds as TokenTransfer', () => {
     const tx = new Transaction();
     tx.setSender(SENDER);
@@ -235,7 +235,7 @@ describe('sui analyzeTransactionType and parseMoveCall', () => {
     );
   });
 
-  it('skips coin helper MoveCalls in parseMoveCall so contract interaction shows the target call', () => {
+  it('skips coin helper MoveCalls in parseMoveCalls so contract interaction shows the target call', () => {
     const tx = new Transaction();
     tx.setSender(SENDER);
     const withdrawal = tx.withdrawal({ amount: 1_000_000, type: SUI_TYPE_ARG });
@@ -252,9 +252,10 @@ describe('sui analyzeTransactionType and parseMoveCall', () => {
     expect(transactionUtils.analyzeTransactionType(tx)).toBe(
       ESuiTransactionType.ContractInteraction,
     );
-    expect(transactionUtils.parseMoveCall(tx)).toEqual({
-      contractName: 'swap',
-      contractTo: 'dex::swap',
-    });
+    tx.moveCall({ target: '0x777::dex::swap' });
+    expect(transactionUtils.parseMoveCalls(tx)).toEqual([
+      { contractName: 'dex::swap', contractTo: normalizeSuiAddress('0x999') },
+      { contractName: 'dex::swap', contractTo: normalizeSuiAddress('0x777') },
+    ]);
   });
 });

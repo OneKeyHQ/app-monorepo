@@ -202,6 +202,9 @@ describe('ProviderApiSui JSBridge / CIP round-trip contract', () => {
         checkpoint: '10000',
         status: { success: true, error: null },
         effects: {
+          lamportVersion: '7',
+          unchangedConsensusObjects: [],
+          transactionDigest: 'digest-exec-1',
           bcs: new Uint8Array([5, 6]),
           gasUsed: {
             computationCost: '10',
@@ -324,6 +327,7 @@ describe('ProviderApiSui JSBridge / CIP round-trip contract', () => {
         sender: ADDRESS,
         signatures: ['c2lnLWJ5dGVz'],
         epoch: '1342',
+        transaction: { gasData: { owner: ADDRESS } },
         timestampMs: 1_700_000_000_500,
         checkpoint: '10001',
         status: {
@@ -331,6 +335,9 @@ describe('ProviderApiSui JSBridge / CIP round-trip contract', () => {
           error: { $kind: 'Unknown', message: 'MoveAbort(0x2, 1)' },
         },
         effects: {
+          lamportVersion: '8',
+          unchangedConsensusObjects: [],
+          transactionDigest: 'digest-exec-1',
           bcs: new Uint8Array([9, 9]),
           gasUsed: {
             computationCost: '100',

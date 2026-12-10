@@ -171,6 +171,7 @@ const hyperliquidSigningPath = require.resolve('@nktkas/hyperliquid/signing');
 // Sub-path aliases for packages whose `exports` map Metro can't read with
 // `unstable_enablePackageExports=false`; resolved via Node's `require.resolve()`, which does honor it. Update this array when packages add new sub-paths.
 const SUBPATH_EXPORT_ALIASES = [
+  '@mysten/wallet-sdk/json-rpc-compat',
   '@onekeyfe/react-native-image/icon',
   '@onekeyfe/hwk-adapter-core/errors',
   '@onekeyfe/hwk-adapter-core/ui-events',

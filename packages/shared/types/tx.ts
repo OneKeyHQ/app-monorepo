@@ -182,6 +182,7 @@ export type IDecodedTx = {
   originalTxId?: string; // for ton
 
   // for signature confirm page display
+  showRawTxOnConfirm?: boolean;
   txDisplay?: ISignatureConfirmDisplay;
   txParseType?: EParseTxType;
   txABI?: ITransactionData;

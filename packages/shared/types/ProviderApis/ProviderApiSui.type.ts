@@ -1,3 +1,4 @@
+import type { transactionBlockResponseFromExecution } from '@mysten/wallet-sdk/json-rpc-compat';
 import type {
   SignedTransaction,
   SuiSignAndExecuteTransactionInput,
@@ -35,43 +36,9 @@ export interface ISuiTransactionBlockResponseOptions {
   showRawInput?: boolean;
 }
 
-export interface ISuiTransactionBlockResponse {
-  digest: string;
-  transaction?: Record<string, unknown> | null;
-  rawTransaction?: string;
-  effects?: {
-    status?: {
-      status?: 'success' | 'failure' | string;
-      error?: string;
-    };
-    gasUsed?: {
-      computationCost: string;
-      storageCost: string;
-      storageRebate: string;
-      nonRefundableStorageFee: string;
-    };
-    transactionDigest?: string;
-    [key: string]: unknown;
-  } | null;
-  events?: unknown[] | null;
-  objectChanges?: unknown[] | null;
-  balanceChanges?: Array<{
-    owner:
-      | { AddressOwner: string }
-      | { ObjectOwner: string }
-      | { Shared: { initial_shared_version: number | string } }
-      | 'Immutable'
-      | string;
-    coinType: string;
-    amount: string;
-  }> | null;
-  timestampMs?: string | null;
-  confirmedLocalExecution?: boolean | null;
-  checkpoint?: string | null;
-  errors?: string[];
-  rawEffects?: number[];
-  [key: string]: unknown;
-}
+export type ISuiTransactionBlockResponse = ReturnType<
+  typeof transactionBlockResponseFromExecution
+>;
 
 export type ISignAndExecuteTransactionBlockInput = {
   blockSerialize: string;

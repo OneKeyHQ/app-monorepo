@@ -80,6 +80,8 @@ async function createTokenTransaction({
   return tx;
 }
 
+const COIN_OBJECT_TYPE = /^0x0*2::coin::Coin</;
+
 // coinWithBalance and SIP-58 address-balance transfers inject 0x2::coin /
 // 0x2::balance helper calls (redeem_funds, send_funds, etc.); keep an explicit
 // whitelist so sensitive calls like 0x2::coin::burn remain ContractInteraction.
@@ -194,6 +196,97 @@ function getSelfTransferMist({
   const encodedAmount = inputs[amount.Input]?.Pure?.bytes;
   const bytes = encodedAmount && fromBase64(encodedAmount);
   return bytes && bytes.length === 8 ? bcs.U64.parse(bytes) : undefined;
+}
+
+// Balance changes only describe coins. A direct object input can be any Move
+// object, while the accepted framework helpers and SplitCoins only produce
+// coins as transferable results.
+function getProposalCoinRecipients(
+  { commands, inputs }: TransactionData,
+  objectTypes: Record<string, string> | undefined,
+) {
+  const recipients = new Set<string>();
+  for (const command of commands) {
+    let address;
+    if (command.$kind === 'TransferObjects') {
+      for (const object of command.TransferObjects.objects) {
+        if (object.$kind === 'Input') {
+          const id = inputs[object.Input]?.Object?.ImmOrOwnedObject?.objectId;
+          const type = id && objectTypes?.[id];
+          if (!type || !COIN_OBJECT_TYPE.test(type)) {
+            return undefined;
+          }
+        }
+      }
+      address = command.TransferObjects.address;
+    } else if (
+      command.$kind === 'MoveCall' &&
+      isCoinFrameworkMoveCall(command.MoveCall)
+    ) {
+      if (isCoinSendFundsMoveCall(command.MoveCall)) {
+        address = command.MoveCall.arguments[1];
+      }
+    } else if (
+      command.$kind !== 'MergeCoins' &&
+      command.$kind !== 'SplitCoins'
+    ) {
+      return undefined;
+    }
+    if (address) {
+      const bytes =
+        address.$kind === 'Input' && inputs[address.Input]?.Pure?.bytes;
+      if (!bytes) return undefined;
+      recipients.add(bcs.Address.parse(fromBase64(bytes)));
+    }
+  }
+  return recipients;
+}
+
+// A sponsor who is also the only recipient sees principal minus net gas.
+// Reconcile both sides against the gas actually charged by this simulation.
+function getProposalCoinChanges(
+  data: TransactionData,
+  balanceChanges: SuiClientTypes.BalanceChange[],
+  objectTypes: Record<string, string> | undefined,
+  gasUsed: SuiClientTypes.GasCostSummary | undefined,
+): SuiClientTypes.BalanceChange[] | undefined {
+  const recipients = getProposalCoinRecipients(data, objectTypes);
+  if (!recipients?.size) return undefined;
+  const sponsor = data.gasData.owner;
+  if (!sponsor || sponsor === data.sender || !recipients.has(sponsor)) {
+    return balanceChanges;
+  }
+  const nativeChanges = balanceChanges.filter(
+    (change) => change.coinType === SUI_TYPE_ARG,
+  );
+  const debit = nativeChanges.find((change) => change.address === data.sender);
+  if (!debit || !new BigNumber(debit.amount).isNegative()) {
+    return balanceChanges;
+  }
+  if (
+    recipients.size !== 1 ||
+    !gasUsed ||
+    nativeChanges.some(
+      (change) => change.address !== data.sender && change.address !== sponsor,
+    )
+  ) {
+    return undefined;
+  }
+  const netCredit =
+    nativeChanges.find((change) => change.address === sponsor)?.amount ?? '0';
+  const principal = new BigNumber(debit.amount).negated();
+  const grossCredit = new BigNumber(netCredit)
+    .plus(gasUsed.computationCost)
+    .plus(gasUsed.storageCost)
+    .minus(gasUsed.storageRebate);
+  if (!principal.eq(grossCredit)) return undefined;
+  return [
+    ...balanceChanges.filter(
+      (change) =>
+        change.coinType !== SUI_TYPE_ARG || change.address !== sponsor,
+    ),
+    { address: sponsor, coinType: SUI_TYPE_ARG, amount: principal.toFixed() },
+  ];
 }
 
 export interface ITransferDetail {
@@ -349,29 +442,22 @@ function parseTransferDetails({
   return transfers;
 }
 
-function parseMoveCall(transaction: Transaction) {
-  const tx = transaction.getData();
-  if (!tx.commands || !tx.commands.length) {
-    return null;
-  }
-  const firstMoveCallCommand =
-    tx.commands.find(
-      (i) =>
-        i.$kind === 'MoveCall' &&
-        i.MoveCall &&
-        !isCoinFrameworkMoveCall(i.MoveCall),
-    ) ?? tx.commands.find((i) => i.$kind === 'MoveCall');
-
-  if (!firstMoveCallCommand?.MoveCall) {
-    return null;
-  }
-
-  const functionName = firstMoveCallCommand.MoveCall.function;
-  const moduleName = firstMoveCallCommand.MoveCall.module;
-  return {
-    contractName: functionName,
-    contractTo: `${moduleName}::${functionName}`,
-  };
+function parseMoveCalls(transaction: Transaction) {
+  return transaction.getData().commands.flatMap((command) => {
+    if (
+      command.$kind !== 'MoveCall' ||
+      isCoinFrameworkMoveCall(command.MoveCall)
+    ) {
+      return [];
+    }
+    const call = command.MoveCall;
+    return [
+      {
+        contractName: `${call.module}::${call.function}`,
+        contractTo: normalizeSuiAddress(call.package),
+      },
+    ];
+  });
 }
 
 export default {
@@ -379,5 +465,6 @@ export default {
   analyzeTransactionType,
   parseTransferDetails,
   getSelfTransferMist,
-  parseMoveCall,
+  getProposalCoinChanges,
+  parseMoveCalls,
 };

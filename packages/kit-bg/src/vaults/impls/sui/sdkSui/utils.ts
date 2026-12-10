@@ -1,12 +1,15 @@
-import { type SuiClientTypes, TransactionError } from '@mysten/sui/client';
+import { TransactionError } from '@mysten/sui/client';
 import { GrpcStatusCode, RpcError } from '@mysten/sui/grpc';
 import { Transaction } from '@mysten/sui/transactions';
 import {
   SUI_TYPE_ARG,
   fromBase64,
   normalizeSuiAddress,
-  toBase64,
 } from '@mysten/sui/utils';
+import {
+  mappableIncludeFor,
+  transactionBlockResponseFromExecution,
+} from '@mysten/wallet-sdk/json-rpc-compat';
 
 import type { IEncodedTxSui } from '@onekeyhq/core/src/chains/sui/types';
 import {
@@ -21,6 +24,7 @@ import type {
 } from '@onekeyhq/shared/types/ProviderApis/ProviderApiSui.type';
 
 import type { IOneKeySuiClient } from './ClientSui';
+import type { SuiClientTypes } from '@mysten/sui/client';
 
 export function normalizeSuiCoinType(coinType: string): string {
   if (coinType !== SUI_TYPE_ARG) {
@@ -160,7 +164,6 @@ export async function toTransaction(
 }
 
 const POLL_INTERVAL = 2000;
-type IPollFn<T> = (time?: number, index?: number) => T;
 
 function isTransactionNotFoundError(error: unknown): boolean {
   if (error instanceof TransactionError && error.reason === 'notFound') {
@@ -185,371 +188,83 @@ function isTransactionNotFoundError(error: unknown): boolean {
   return false;
 }
 
-type IWaitPendingGrpcTransaction = Pick<
-  SuiClientTypes.Transaction<{ effects: true }>,
-  | 'digest'
-  | 'sender'
-  | 'signatures'
-  | 'epoch'
-  | 'status'
-  | 'effects'
-  | 'timestampMs'
-  | 'checkpoint'
-> & {
-  balanceChanges?: SuiClientTypes.BalanceChange[];
-  events?: SuiClientTypes.Event[];
-  bcs?: Uint8Array;
-  transaction?: SuiClientTypes.TransactionData;
-  objectTypes?: Record<string, string>;
-};
-
-function mapGrpcObjectOwner(
-  owner: SuiClientTypes.ObjectOwner | null,
-): Record<string, unknown> | 'Immutable' | null {
-  if (!owner) {
-    return null;
-  }
-  switch (owner.$kind) {
-    case 'AddressOwner':
-      return { AddressOwner: owner.AddressOwner };
-    case 'ObjectOwner':
-      return { ObjectOwner: owner.ObjectOwner };
-    case 'Shared':
-      return {
-        Shared: { initial_shared_version: owner.Shared.initialSharedVersion },
-      };
-    case 'Immutable':
-      return 'Immutable';
-    case 'ConsensusAddressOwner':
-      return {
-        ConsensusAddressOwner: {
-          start_version: owner.ConsensusAddressOwner.startVersion,
-          owner: owner.ConsensusAddressOwner.owner,
-        },
-      };
-    default:
-      return null;
-  }
-}
-
-function getOwnerAddressKey(
-  owner: SuiClientTypes.ObjectOwner | null,
-): string | null {
-  if (!owner) {
-    return null;
-  }
-  if (owner.$kind === 'AddressOwner') {
-    return `addr:${normalizeSuiAddress(owner.AddressOwner)}`;
-  }
-  if (owner.$kind === 'ObjectOwner') {
-    return `obj:${normalizeSuiAddress(owner.ObjectOwner)}`;
-  }
-  if (owner.$kind === 'ConsensusAddressOwner') {
-    return `consensus:${normalizeSuiAddress(owner.ConsensusAddressOwner.owner)}`;
-  }
-  return owner.$kind;
-}
-
-function mapGrpcChangedObjectsToLegacy(
-  tx: IWaitPendingGrpcTransaction,
-): Record<string, unknown>[] {
-  const changedObjects = tx.effects.changedObjects ?? [];
-  const objectTypes = tx.objectTypes ?? {};
-  const result: Record<string, unknown>[] = [];
-
-  for (const obj of changedObjects) {
-    const objectType = objectTypes[obj.objectId] ?? '';
-    if (obj.outputState === 'PackageWrite') {
-      result.push({
-        type: 'published',
-        packageId: obj.objectId,
-        version: obj.outputVersion ?? '',
-        digest: obj.outputDigest ?? '',
-        modules: [],
-      });
-    } else if (
-      obj.idOperation === 'Created' &&
-      obj.outputState === 'ObjectWrite'
-    ) {
-      result.push({
-        type: 'created',
-        sender: tx.sender,
-        owner: mapGrpcObjectOwner(obj.outputOwner),
-        objectType,
-        objectId: obj.objectId,
-        version: obj.outputVersion ?? '',
-        digest: obj.outputDigest ?? '',
-      });
-    } else if (obj.idOperation === 'Deleted') {
-      result.push({
-        type: 'deleted',
-        sender: tx.sender,
-        objectType,
-        objectId: obj.objectId,
-        version: obj.outputVersion ?? obj.inputVersion ?? '',
-      });
-    } else if (
-      obj.inputState === 'Exists' &&
-      obj.outputState === 'DoesNotExist' &&
-      obj.idOperation === 'None'
-    ) {
-      result.push({
-        type: 'wrapped',
-        sender: tx.sender,
-        objectType,
-        objectId: obj.objectId,
-        version: obj.outputVersion ?? obj.inputVersion ?? '',
-      });
-    } else if (
-      obj.inputState === 'DoesNotExist' &&
-      obj.outputState === 'ObjectWrite' &&
-      obj.idOperation === 'None'
-    ) {
-      result.push({
-        type: 'mutated',
-        sender: tx.sender,
-        owner: mapGrpcObjectOwner(obj.outputOwner),
-        objectType,
-        objectId: obj.objectId,
-        version: obj.outputVersion ?? '',
-        previousVersion: obj.inputVersion ?? '',
-        digest: obj.outputDigest ?? '',
-      });
-    } else if (
-      obj.inputState === 'Exists' &&
-      obj.outputState === 'ObjectWrite'
-    ) {
-      const inKey = getOwnerAddressKey(obj.inputOwner);
-      const outKey = getOwnerAddressKey(obj.outputOwner);
-      if (inKey && outKey && inKey !== outKey) {
-        result.push({
-          type: 'transferred',
-          sender: tx.sender,
-          recipient: mapGrpcObjectOwner(obj.outputOwner),
-          objectType,
-          objectId: obj.objectId,
-          version: obj.outputVersion ?? '',
-          digest: obj.outputDigest ?? '',
-        });
-      } else {
-        result.push({
-          type: 'mutated',
-          sender: tx.sender,
-          owner: mapGrpcObjectOwner(obj.outputOwner),
-          objectType,
-          objectId: obj.objectId,
-          version: obj.outputVersion ?? '',
-          previousVersion: obj.inputVersion ?? '',
-          digest: obj.outputDigest ?? '',
-        });
-      }
-    }
-  }
-
-  return result;
-}
-
-function toLegacyObjectRef(obj: SuiClientTypes.ChangedObject) {
-  return {
-    objectId: obj.objectId,
-    version: obj.outputVersion ?? obj.inputVersion ?? '',
-    digest: obj.outputDigest ?? obj.inputDigest ?? '',
-  };
-}
-
-function toLegacyOwnedObjectRef(obj: SuiClientTypes.ChangedObject) {
-  return {
-    owner: mapGrpcObjectOwner(obj.outputOwner),
-    reference: toLegacyObjectRef(obj),
-  };
-}
-
-function mapGrpcTransactionEffectsToLegacy(
-  tx: IWaitPendingGrpcTransaction,
-): NonNullable<ISuiTransactionBlockResponse['effects']> {
-  const created: ReturnType<typeof toLegacyOwnedObjectRef>[] = [];
-  const mutated: ReturnType<typeof toLegacyOwnedObjectRef>[] = [];
-  const unwrapped: ReturnType<typeof toLegacyOwnedObjectRef>[] = [];
-  const deleted: ReturnType<typeof toLegacyObjectRef>[] = [];
-  const wrapped: ReturnType<typeof toLegacyObjectRef>[] = [];
-
-  for (const obj of tx.effects.changedObjects ?? []) {
-    if (
-      obj.outputState === 'PackageWrite' ||
-      (obj.idOperation === 'Created' && obj.outputState === 'ObjectWrite')
-    ) {
-      created.push(
-        obj.outputState === 'PackageWrite'
-          ? { owner: 'Immutable', reference: toLegacyObjectRef(obj) }
-          : toLegacyOwnedObjectRef(obj),
-      );
-    } else if (obj.idOperation === 'Deleted') {
-      deleted.push(toLegacyObjectRef(obj));
-    } else if (
-      obj.inputState === 'Exists' &&
-      obj.outputState === 'DoesNotExist' &&
-      obj.idOperation === 'None'
-    ) {
-      wrapped.push(toLegacyObjectRef(obj));
-    } else if (
-      obj.inputState === 'DoesNotExist' &&
-      obj.outputState === 'ObjectWrite' &&
-      obj.idOperation === 'None'
-    ) {
-      unwrapped.push(toLegacyOwnedObjectRef(obj));
-    } else if (
-      obj.inputState === 'Exists' &&
-      obj.outputState === 'ObjectWrite'
-    ) {
-      mutated.push(toLegacyOwnedObjectRef(obj));
-    }
-  }
-
-  return {
-    messageVersion: 'v1',
-    status: tx.status.success
-      ? { status: 'success' }
-      : {
-          status: 'failure',
-          error: tx.status.error?.message,
-        },
-    ...(tx.epoch !== null && tx.epoch !== undefined
-      ? { executedEpoch: tx.epoch }
-      : {}),
-    gasUsed: tx.effects.gasUsed,
-    transactionDigest: tx.digest,
-    ...(tx.effects.gasObject
-      ? { gasObject: toLegacyOwnedObjectRef(tx.effects.gasObject) }
-      : {}),
-    ...(created.length > 0 ? { created } : {}),
-    ...(mutated.length > 0 ? { mutated } : {}),
-    ...(unwrapped.length > 0 ? { unwrapped } : {}),
-    ...(deleted.length > 0 ? { deleted } : {}),
-    ...(wrapped.length > 0 ? { wrapped } : {}),
-    ...(tx.effects.dependencies?.length
-      ? { dependencies: tx.effects.dependencies }
-      : {}),
-    ...(tx.effects.eventsDigest
-      ? { eventsDigest: tx.effects.eventsDigest }
-      : {}),
-  };
-}
-
-function mapGrpcTransactionToBlockResponse(
-  tx: IWaitPendingGrpcTransaction,
-  options?: ISuiTransactionBlockResponseOptions,
-): ISuiTransactionBlockResponse {
-  const response: ISuiTransactionBlockResponse = {
-    digest: tx.digest,
-    effects: mapGrpcTransactionEffectsToLegacy(tx),
-    timestampMs:
-      tx.timestampMs !== null && tx.timestampMs !== undefined
-        ? String(tx.timestampMs)
-        : null,
-    checkpoint: tx.checkpoint,
-  };
-
-  if (options?.showRawEffects && tx.effects.bcs) {
-    response.rawEffects = Array.from(tx.effects.bcs);
-  }
-  if (options?.showBalanceChanges && tx.balanceChanges) {
-    response.balanceChanges = tx.balanceChanges.map((change) => ({
-      owner: { AddressOwner: change.address },
-      coinType: change.coinType,
-      amount: change.amount,
-    }));
-  }
-  if (options?.showEvents && tx.events) {
-    response.events = tx.events.map((event, index) => ({
-      id: { txDigest: tx.digest, eventSeq: String(index) },
-      packageId: event.packageId,
-      transactionModule: event.module,
-      sender: event.sender,
-      type: event.eventType,
-      parsedJson: event.json,
-      bcs: toBase64(event.bcs),
-      ...(response.timestampMs ? { timestampMs: response.timestampMs } : {}),
-    }));
-  }
-  if (options?.showRawInput && tx.bcs) {
-    response.rawTransaction = toBase64(tx.bcs);
-  }
-  if (options?.showInput && tx.transaction) {
-    response.transaction = {
-      data: {
-        messageVersion: 'v1',
-        sender: tx.transaction.sender,
-        gasData: tx.transaction.gasData,
-        transaction: {
-          kind: tx.transaction.kind.$kind,
-          inputs: tx.transaction.inputs,
-          transactions: tx.transaction.commands,
-        },
-      },
-      txSignatures: tx.signatures ?? [],
-    };
-  }
-  if (options?.showObjectChanges) {
-    response.objectChanges = mapGrpcChangedObjectsToLegacy(tx);
-  }
-
-  return response;
-}
-
-export function waitPendingTransaction(
+export async function waitPendingTransaction(
   client: IOneKeySuiClient,
   txId: string,
   options?: ISuiTransactionBlockResponseOptions,
   right = true,
   retryCount = 10,
-): Promise<ISuiTransactionBlockResponse | undefined> {
-  let retry = 0;
-
-  const poll: IPollFn<
-    Promise<ISuiTransactionBlockResponse | undefined>
-  > = async (time = POLL_INTERVAL) => {
-    retry += 1;
-
-    let transaction: ISuiTransactionBlockResponse | undefined;
-    try {
-      const result = await client.getTransaction({
-        digest: txId,
-        include: {
-          effects: true,
-          ...(options?.showBalanceChanges ? { balanceChanges: true } : {}),
-          ...(options?.showEvents ? { events: true } : {}),
-          ...(options?.showRawInput ? { bcs: true } : {}),
-          ...(options?.showInput ? { transaction: true } : {}),
-          ...(options?.showObjectChanges ? { objectTypes: true } : {}),
-        },
-      });
-      const tx: IWaitPendingGrpcTransaction =
-        result.$kind === 'Transaction'
-          ? result.Transaction
-          : result.FailedTransaction;
-      transaction = mapGrpcTransactionToBlockResponse(tx, options);
-    } catch (error: unknown) {
-      if (right && !isTransactionNotFoundError(error)) {
-        return Promise.reject(new OneKeyError(error as Error));
-      }
-    }
-
-    const status = transaction?.effects?.status?.status;
-
-    if (status === 'success' || status === 'failure') {
-      return Promise.resolve(transaction);
-    }
-
-    if (retry > retryCount) {
-      return Promise.reject(new OneKeyError('transaction timeout'));
-    }
-
-    return new Promise(
-      (
-        resolve: (p: Promise<ISuiTransactionBlockResponse | undefined>) => void,
-      ) => setTimeout(() => resolve(poll(time)), time),
-    );
+): Promise<ISuiTransactionBlockResponse> {
+  const receiptOptions = { showEffects: true, ...options };
+  const include = {
+    ...mappableIncludeFor(receiptOptions),
+    ...(receiptOptions.showRawInput && { bcs: true }),
   };
+  let transaction: SuiClientTypes.Transaction<typeof include>;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const result = await client.getTransaction({ digest: txId, include });
+      transaction = result.Transaction ?? result.FailedTransaction;
+      break;
+    } catch (error) {
+      if (right && !isTransactionNotFoundError(error)) {
+        throw new OneKeyError(error as Error);
+      }
+      if (attempt >= retryCount) {
+        throw new OneKeyError('transaction timeout');
+      }
+      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL));
+    }
+  }
 
-  return poll();
+  // A successful lookup is final even when execution failed or an optional section is absent.
+  const fields: {
+    bcs?: Uint8Array;
+    transaction?: SuiClientTypes.TransactionData;
+  } = transaction;
+  const missingSignedInput =
+    receiptOptions.showRawInput &&
+    (!fields.bcs?.length || !transaction.signatures.length);
+  const receipt = transactionBlockResponseFromExecution(transaction, {
+    bytes: fields.bcs ?? '',
+    signatures: transaction.signatures,
+    options: missingSignedInput
+      ? { ...receiptOptions, showRawInput: false }
+      : receiptOptions,
+  });
+  if (missingSignedInput) {
+    receipt.errors = ['Signed transaction input is unavailable'];
+  }
+  receipt.timestampMs =
+    transaction.timestampMs === null ? null : String(transaction.timestampMs);
+  receipt.checkpoint = transaction.checkpoint;
+  if (receipt.timestampMs && receipt.events) {
+    for (const event of receipt.events) event.timestampMs = receipt.timestampMs;
+  }
+  // The upstream mapper pools the module names from all Publish/Upgrade commands.
+  if (
+    receipt.objectChanges?.some((change) => change.type === 'published') &&
+    (fields.transaction?.commands.filter(
+      (command) => command.$kind === 'Publish' || command.$kind === 'Upgrade',
+    ).length ?? 0) > 1
+  ) {
+    receipt.objectChanges = receipt.objectChanges.filter(
+      (change) => change.type !== 'published',
+    );
+    receipt.errors = [
+      ...(receipt.errors ?? []),
+      'Published module names cannot be attributed to individual packages',
+    ];
+  }
+  if (
+    receiptOptions.showEffects &&
+    !receipt.effects &&
+    !transaction.status.success
+  ) {
+    receipt.errors = [
+      ...(receipt.errors ?? []),
+      transaction.status.error.message,
+    ];
+  }
+  return receipt;
 }

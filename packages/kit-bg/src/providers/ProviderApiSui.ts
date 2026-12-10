@@ -180,7 +180,10 @@ class ProviderApiSui extends ProviderApiBase {
       networkId: networkId ?? '',
     })) as IVaultSui;
 
-    const tx = await vault.waitPendingTransaction(result.txid, params.options);
+    const tx = await vault.waitPendingTransaction(result.txid, {
+      ...params.options,
+      showEffects: true,
+    });
 
     if (!tx) throw new OneKeyLocalError('Transaction not found');
 
@@ -364,6 +367,7 @@ class ProviderApiSui extends ProviderApiBase {
 
     const tx = await vault.waitPendingTransaction(result.txid, {
       showRawEffects: true,
+      showEffects: false,
     });
 
     if (!tx) throw new OneKeyLocalError('Transaction not found');
@@ -373,7 +377,10 @@ class ProviderApiSui extends ProviderApiBase {
       : '';
 
     return Promise.resolve({
-      ...tx,
+      digest: tx.digest,
+      timestampMs: tx.timestampMs,
+      checkpoint: tx.checkpoint,
+      rawEffects: tx.rawEffects,
       bytes: result.rawTx,
       signature: result.signature ?? '',
       effects: rawEffectsBase64,
