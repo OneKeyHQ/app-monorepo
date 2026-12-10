@@ -8,6 +8,7 @@ import type {
   ITradingViewNativeCompareSymbol,
 } from './compare/types';
 import type { IDrawingHistoryLoader } from './drawings/drawingHistory';
+import type { IDrawingColorRestorer } from './drawings/model';
 import type { ITradingViewNativeChartRuntime } from './native/chartRuntime';
 import type {
   ITradingViewNativeCandleLabels,
@@ -39,6 +40,11 @@ export interface ITradingViewNativeChartProps {
    */
   indicatorPanesStorageKey?: string;
   loadDrawingHistory?: IDrawingHistoryLoader;
+  /**
+   * The hex color to show for a drawing color that was saved as a theme
+   * token; see `parseDrawings`.
+   */
+  restoreDrawingColor?: IDrawingColorRestorer;
   enableDrawings?: boolean;
   enableNavigationControls?: boolean;
   prioritizePageScroll?: boolean;
