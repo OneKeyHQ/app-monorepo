@@ -1415,6 +1415,9 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
     connectIds?: string[];
     deviceDbId?: string;
   }) {
+    if (!platformEnv.isDesktop) {
+      return;
+    }
     const targetKeys = uniq(
       [
         deviceDbId,
@@ -1424,7 +1427,11 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       ].filter((targetKey): targetKey is string => Boolean(targetKey)),
     );
     for (const targetKey of targetKeys) {
-      if (!this.interactiveSyncGenerationByTargetKey.has(targetKey)) {
+      if (
+        !this.interactiveSyncGenerationByTargetKey.has(targetKey) &&
+        !this.inFlightReservationByTargetKey.has(targetKey) &&
+        !this.syncDebouncedByTargetKey.has(targetKey)
+      ) {
         this.replayLockedPortfolioSnapshot(targetKey);
       }
     }

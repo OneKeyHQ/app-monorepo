@@ -47,6 +47,7 @@ export function createActiveAccountFirmwareUpdateDetector({
       (result.status === 'failed' && !hasScheduledFailure) ||
       (result.status === 'throttled' &&
         result.reason !== 'cooldown' &&
+        result.reason !== 'deferred-until-unlock' &&
         !hasScheduledThrottle);
     if (!shouldRetry) {
       return;

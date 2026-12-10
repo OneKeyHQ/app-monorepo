@@ -60,6 +60,21 @@ describe('createActiveAccountFirmwareUpdateDetector', () => {
     expect(detect).toHaveBeenCalledTimes(1);
   });
 
+  it('does not schedule a background retry when deferred until desktop unlock', async () => {
+    const detect = jest.fn().mockResolvedValue({
+      status: 'throttled',
+      reason: 'deferred-until-unlock',
+      retryAfterMs: 5 * 60_000,
+    });
+    const detector = createActiveAccountFirmwareUpdateDetector({ detect });
+
+    detector.start();
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(10 * 60_000);
+
+    expect(detect).toHaveBeenCalledTimes(1);
+  });
+
   it('retries a failed detection once without periodic polling', async () => {
     const detect = jest
       .fn()

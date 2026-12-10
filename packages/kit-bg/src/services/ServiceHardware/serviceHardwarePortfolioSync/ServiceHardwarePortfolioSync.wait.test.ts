@@ -1859,16 +1859,25 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
 
       // After the user unlocks the WebUSB device in the browser/extension,
       // the next Home refresh must proceed without waiting for a desktop
-      // interactive-operation replay callback.
-      getDeviceState.mockResolvedValue({
-        identity: { deviceId: 'PRO2_DEVICE_ID' },
-        protocol: 'V2',
-        status: { unlocked: true },
+      // interactive-operation replay callback, and an in-band DEVICE.STATE
+      // unlock notification during its firmware probe must not replay the
+      // stale locked snapshot A over the newer snapshot B.
+      getDeviceState.mockImplementation(async () => {
+        await service.notifyHardwareDeviceUnlocked({
+          connectIds: ['PRO2_CONNECT_ID'],
+          deviceDbId: 'db-device-1',
+        });
+        return {
+          identity: { deviceId: 'PRO2_DEVICE_ID' },
+          protocol: 'V2',
+          status: { unlocked: true },
+        };
       });
       await service.notifyAllNetworksTokenListSettled({
         ...buildHardwarePayload(),
         totalFiat: '2',
       });
+      await jest.advanceTimersByTimeAsync(1000);
       await jest.advanceTimersByTimeAsync(1000);
 
       expect(getDeviceState).toHaveBeenCalledTimes(2);
@@ -1880,6 +1889,9 @@ describe('ServiceHardwarePortfolioSync.syncSettledPortfolio', () => {
           }
         )?.artifacts?.portfolio?.totalFiat,
       ).toBe('$2.00');
+      expect(
+        serviceInternals.submitPortfolioJsonToServer,
+      ).toHaveBeenCalledTimes(2);
     } finally {
       Object.assign(mutablePlatformEnv, {
         isDesktop: false,

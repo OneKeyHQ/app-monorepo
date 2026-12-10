@@ -173,7 +173,11 @@ export type IDetectActiveAccountFirmwareUpdatesResult =
   | {
       status: 'throttled';
       retryAfterMs: number;
-      reason?: 'startup-delay' | 'deferred' | 'cooldown';
+      reason?:
+        | 'startup-delay'
+        | 'deferred'
+        | 'deferred-until-unlock'
+        | 'cooldown';
     }
   | {
       status: 'finished' | 'skipped';
@@ -628,6 +632,8 @@ class ServiceFirmwareUpdate extends ServiceBase {
     backgroundApi: this.backgroundApi,
   });
 
+  private pendingDesktopUnlockDetectConnectIds = new Set<string>();
+
   // hd-ble-sdk answers a Bluetooth-off call (701) with a BLUETOOTH_PERMISSION
   // ui event that carries no call context, so silentMode cannot stop it and
   // the "Enable Bluetooth" dialog pops without any user action — OK-63752.
@@ -663,7 +669,47 @@ class ServiceFirmwareUpdate extends ServiceBase {
   @backgroundMethod()
   async resetShouldDetectTimeCheck({ connectId }: { connectId: string }) {
     const identity = await this.getFirmwareUpdateDetectIdentity(connectId);
+    this.pendingDesktopUnlockDetectConnectIds.delete(identity.connectId);
     this.detectMap.resetLastDetectAt({ connectId: identity.connectId });
+  }
+
+  @backgroundMethod()
+  async notifyHardwareDeviceUnlocked({
+    connectIds,
+  }: {
+    connectIds?: string[];
+  }) {
+    if (
+      !platformEnv.isDesktop ||
+      !this.pendingDesktopUnlockDetectConnectIds.size
+    ) {
+      return;
+    }
+    const resolvedConnectIds = new Set<string>();
+    for (const connectId of connectIds ?? []) {
+      if (!connectId) {
+        continue;
+      }
+      if (this.pendingDesktopUnlockDetectConnectIds.has(connectId)) {
+        resolvedConnectIds.add(connectId);
+        continue;
+      }
+      const identity = await this.getFirmwareUpdateDetectIdentity(connectId);
+      if (this.pendingDesktopUnlockDetectConnectIds.has(identity.connectId)) {
+        resolvedConnectIds.add(identity.connectId);
+      }
+    }
+    for (const detectConnectId of resolvedConnectIds) {
+      this.pendingDesktopUnlockDetectConnectIds.delete(detectConnectId);
+      if (!this.detectMap.hasCompletedDetect({ connectId: detectConnectId })) {
+        this.detectMap.resetLastDetectAt({ connectId: detectConnectId });
+        setTimeout(() => {
+          void this.detectActiveAccountFirmwareUpdates({
+            connectId: detectConnectId,
+          }).catch(() => undefined);
+        }, 0);
+      }
+    }
   }
 
   @backgroundMethod()
@@ -793,12 +839,44 @@ class ServiceFirmwareUpdate extends ServiceBase {
               },
             );
           };
-          if (!this.detectMap.shouldDetect({ connectId: detectConnectId })) {
+          const isDesktopProtocolV2 =
+            platformEnv.isDesktop &&
+            isProtocolV2ProductType(dbDevice?.deviceType);
+          if (
+            isDesktopProtocolV2 &&
+            this.pendingDesktopUnlockDetectConnectIds.has(detectConnectId)
+          ) {
             return {
               status: 'throttled',
-              reason: this.detectMap.getThrottleReason({
-                connectId: detectConnectId,
-              }),
+              reason: 'deferred-until-unlock',
+              retryAfterMs: Math.max(
+                1,
+                this.detectMap.getNextDetectDelay({
+                  connectId: detectConnectId,
+                }),
+              ),
+            };
+          }
+          if (!this.detectMap.shouldDetect({ connectId: detectConnectId })) {
+            const throttleReason = this.detectMap.getThrottleReason({
+              connectId: detectConnectId,
+            });
+            if (isDesktopProtocolV2 && throttleReason === 'deferred') {
+              this.pendingDesktopUnlockDetectConnectIds.add(detectConnectId);
+              return {
+                status: 'throttled',
+                reason: 'deferred-until-unlock',
+                retryAfterMs: Math.max(
+                  1,
+                  this.detectMap.getNextDetectDelay({
+                    connectId: detectConnectId,
+                  }),
+                ),
+              };
+            }
+            return {
+              status: 'throttled',
+              reason: throttleReason,
               retryAfterMs: Math.max(
                 1,
                 this.detectMap.getNextDetectDelay({

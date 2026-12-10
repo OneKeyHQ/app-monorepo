@@ -1332,6 +1332,91 @@ describe('ServiceFirmwareUpdate.detectActiveAccountFirmwareUpdates', () => {
     expect(getCompatibleConnectId).not.toHaveBeenCalled();
   });
 
+  it('keeps post-interaction Pro 2 detect pending on desktop until a fresh unlock signal', async () => {
+    jest.useFakeTimers();
+    try {
+      mockedLocalDb.getDeviceByQuery.mockResolvedValue({
+        id: 'db-device-1',
+        connectId: 'ONEKEY_USB_ID',
+        usbConnectId: 'ONEKEY_USB_ID',
+        bleConnectId: 'ONEKEY_BLE_ID',
+        deviceType: EDeviceType.Pro2,
+        vendor: EHardwareVendor.onekey,
+      } as IDBDevice);
+      const getCompatibleConnectId = jest
+        .fn()
+        .mockResolvedValue('ONEKEY_USB_ID');
+      const tryRunExclusiveOneKeyOperation = jest.fn(
+        async (operation: () => Promise<unknown>) => ({
+          acquired: true as const,
+          result: await operation(),
+        }),
+      );
+      const service = new ServiceFirmwareUpdate({
+        backgroundApi: {
+          serviceDevSetting: {
+            getFirmwareUpdateDevSettings: jest.fn().mockResolvedValue(false),
+          },
+          serviceHardware: {
+            getCompatibleConnectId,
+          },
+          serviceHardwareUI: {
+            silenceDeviceStageForFirmwareWorkflow: jest.fn(),
+            tryRunExclusiveOneKeyOperation,
+          },
+          serviceFirmwareUpdate: {
+            showAutoUpdateCheckDebugToast: jest.fn(),
+          },
+        } as unknown as IBackgroundApi,
+      });
+      const checkBootloaderSpy = jest
+        .spyOn(service, 'checkDeviceIsBootloaderMode')
+        .mockResolvedValue({
+          isBootloaderMode: false,
+          state: undefined,
+          features: undefined,
+          error: undefined,
+        });
+
+      service.detectMap.firstDetectAt =
+        Date.now() - timerUtils.getTimeDurationMs({ minute: 2 });
+      await service.delayShouldDetectTimeCheck({ connectId: 'ONEKEY_USB_ID' });
+
+      const deferredResult = await service.detectActiveAccountFirmwareUpdates({
+        connectId: 'ONEKEY_USB_ID',
+      });
+      expect(deferredResult.status).toBe('throttled');
+      if (deferredResult.status === 'throttled') {
+        expect(deferredResult.reason).toBe('deferred-until-unlock');
+      }
+      expect(getCompatibleConnectId).not.toHaveBeenCalled();
+
+      // Even after the 5-minute deferral window passes while sleeping,
+      // another Home focus check must not wake the locked USB device.
+      jest.advanceTimersByTime(timerUtils.getTimeDurationMs({ minute: 6 }));
+      const stillPendingResult =
+        await service.detectActiveAccountFirmwareUpdates({
+          connectId: 'ONEKEY_USB_ID',
+        });
+      expect(stillPendingResult.status).toBe('throttled');
+      if (stillPendingResult.status === 'throttled') {
+        expect(stillPendingResult.reason).toBe('deferred-until-unlock');
+      }
+      expect(getCompatibleConnectId).not.toHaveBeenCalled();
+
+      // Once a fresh unlock signal arrives, the deferred check runs automatically.
+      await service.notifyHardwareDeviceUnlocked({
+        connectIds: ['ONEKEY_USB_ID'],
+      });
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(getCompatibleConnectId).toHaveBeenCalledTimes(1);
+      expect(checkBootloaderSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('runs OneKey SDK detection only while holding the hardware lease', async () => {
     mockedLocalDb.getDeviceByQuery.mockResolvedValue({
       id: 'db-device-1',
