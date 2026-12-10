@@ -506,6 +506,52 @@ describe('web chart drawings', () => {
       ),
     ).toEqual([line]);
   });
+  it('restores the colors saved as theme tokens and leaves out a drawing it cannot restore', () => {
+    const themeColors: Record<string, string> = {
+      $red9: '#E5484D',
+      $bgApp: '#0F0F0F',
+    };
+    const restoreColor = (color: string): string | undefined =>
+      themeColors[color];
+    const rectangle = drawing('rectangle');
+    const fib = {
+      ...drawing('fib'),
+      id: 'fib',
+      levels: getDefaultDrawingLevels('fib'),
+    };
+    const withLevelColor = (color: string) => ({
+      ...fib,
+      levels: fib.levels.map((level, index) =>
+        index === 1 ? { ...level, color } : level,
+      ),
+    });
+    const saved = JSON.stringify([
+      { ...rectangle, fillColor: '$red9', textColor: '$bgApp' },
+      withLevelColor('$red9'),
+    ]);
+
+    expect(parseDrawings(saved)).toEqual([]);
+    expect(parseDrawings(saved, restoreColor)).toEqual([
+      { ...rectangle, fillColor: '#E5484D', textColor: '#0F0F0F' },
+      withLevelColor('#E5484D'),
+    ]);
+    // Hex colors are kept as saved.
+    expect(
+      parseDrawings(
+        JSON.stringify([{ ...rectangle, fillColor: '#abcdef' }]),
+        () => '#000000',
+      ),
+    ).toEqual([{ ...rectangle, fillColor: '#abcdef' }]);
+    for (const unrestored of [
+      { ...rectangle, fillColor: '$unknown' },
+      // The style settings never saved a token as the line color.
+      { ...rectangle, color: '$red9' },
+      withLevelColor('$unknown'),
+    ])
+      expect(parseDrawings(JSON.stringify([unrestored]), restoreColor)).toEqual(
+        [],
+      );
+  });
   it('undoes deletion and style changes and clears the redo branch after a new edit', () => {
     const original = drawing();
     const added = changeDrawingHistory({ past: [], present: [], future: [] }, [
