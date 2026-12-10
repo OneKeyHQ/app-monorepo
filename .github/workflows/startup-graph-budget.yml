@@ -19,18 +19,126 @@ env:
   YARN_ENABLE_GLOBAL_CACHE: true
 
 jobs:
+  # Design intent (CI performance):
+  # Running all 4 full-platform builds (Native, Web, Desktop, Extension) on every PR
+  # consumes ~47 runner-minutes even for docs, CLI, or single-platform changes.
+  # Route by changed paths conservatively: unknown/shared paths fail safe and trigger
+  # all 4 platform budget jobs; platform-only app changes run only that platform;
+  # docs/skills/CLI/unrelated CI changes skip all 4 builds.
+  detect-changes:
+    name: Detect affected platforms
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_native: ${{ steps.filter.outputs.run_native }}
+      run_web: ${{ steps.filter.outputs.run_web }}
+      run_desktop: ${{ steps.filter.outputs.run_desktop }}
+      run_ext: ${{ steps.filter.outputs.run_ext }}
+    steps:
+      - name: Checkout repository for diff detection
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          lfs: false
+          persist-credentials: false
+
+      - name: Determine affected startup budget platforms
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          enable_all() {
+            echo "run_native=true" >> "$GITHUB_OUTPUT"
+            echo "run_web=true" >> "$GITHUB_OUTPUT"
+            echo "run_desktop=true" >> "$GITHUB_OUTPUT"
+            echo "run_ext=true" >> "$GITHUB_OUTPUT"
+          }
+
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            enable_all
+            echo "### Startup Graph Budget: full 4-platform run ($EVENT_NAME)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if ! CHANGED_FILES=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null); then
+            echo "::warning::Failed to compute PR diff; falling back to all 4 platforms."
+            enable_all
+            exit 0
+          fi
+
+          RUN_NATIVE=false
+          RUN_WEB=false
+          RUN_DESKTOP=false
+          RUN_EXT=false
+
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+
+            # Non-app documentation, skills, CLI, and unrelated workflow/script files
+            # cannot affect Native/Web/Desktop/Extension startup bundles.
+            case "$file" in
+              *.md|docs/*|.skillshare/*|.agents/*|.claude/*|apps/cli/*|CODEOWNERS|.github/CODEOWNERS|.github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE*|.github/tools/*)
+                continue
+                ;;
+              .github/workflows/startup-graph-budget.yml|.github/actions/install-dependencies/*|.github/scripts/ci-dependencies.py)
+                RUN_NATIVE=true; RUN_WEB=true; RUN_DESKTOP=true; RUN_EXT=true
+                break
+                ;;
+              .github/workflows/*|.github/scripts/*)
+                continue
+                ;;
+              apps/mobile/*)
+                RUN_NATIVE=true
+                ;;
+              apps/web/*)
+                RUN_WEB=true
+                ;;
+              apps/desktop/*)
+                RUN_DESKTOP=true
+                ;;
+              apps/ext/*)
+                RUN_EXT=true
+                ;;
+              *)
+                # Shared packages, root config, lockfile, patches, development scripts,
+                # web-embed, or any unknown path: fail safe and run all 4 platforms.
+                RUN_NATIVE=true; RUN_WEB=true; RUN_DESKTOP=true; RUN_EXT=true
+                break
+                ;;
+            esac
+          done <<< "$CHANGED_FILES"
+
+          echo "run_native=$RUN_NATIVE" >> "$GITHUB_OUTPUT"
+          echo "run_web=$RUN_WEB" >> "$GITHUB_OUTPUT"
+          echo "run_desktop=$RUN_DESKTOP" >> "$GITHUB_OUTPUT"
+          echo "run_ext=$RUN_EXT" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Startup Graph Budget platform routing"
+            echo "- Native: \`$RUN_NATIVE\`"
+            echo "- Web: \`$RUN_WEB\`"
+            echo "- Desktop: \`$RUN_DESKTOP\`"
+            echo "- Extension: \`$RUN_EXT\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Dual-thread three-bundle architecture check (Phase 4)
   # Runs unionBuild to produce allocation reports, then validates
   # forbidden packages, module budgets, and architectural rules.
   native-startup-graph-budget:
     name: Native
+    needs: detect-changes
+    if: needs.detect-changes.outputs.run_native == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
         with:
-          lfs: true
+          # Repo .gitattributes defines no Git LFS filters; keep lfs: false to avoid extra probes.
+          lfs: false
 
       - name: Use Node.js 24.x
         uses: actions/setup-node@v6
@@ -47,6 +155,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
 
       - name: Union Build (three-bundle split)
         env:
@@ -111,13 +221,15 @@ jobs:
 
   web-startup-graph-budget:
     name: Web
+    needs: detect-changes
+    if: needs.detect-changes.outputs.run_web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
         with:
-          lfs: true
+          lfs: false
 
       - name: Use Node.js 24.x
         uses: actions/setup-node@v6
@@ -134,6 +246,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
 
       # Current GitHub Actions cold-entry median baseline, measured on
       # ubuntu-24.04 with 3 fresh-browser runs in PR #12286 run 28733529052.
@@ -215,13 +329,15 @@ jobs:
 
   desktop-startup-budget:
     name: Desktop
+    needs: detect-changes
+    if: needs.detect-changes.outputs.run_desktop == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
         with:
-          lfs: true
+          lfs: false
 
       - name: Use Node.js 24.x
         uses: actions/setup-node@v6
@@ -238,6 +354,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
 
       - name: Build desktop renderer budget artifact with release Rspack config
         env:
@@ -275,13 +393,15 @@ jobs:
 
   ext-build-budget:
     name: Extension
+    needs: detect-changes
+    if: needs.detect-changes.outputs.run_ext == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
         with:
-          lfs: true
+          lfs: false
 
       - name: Use Node.js 24.x
         uses: actions/setup-node@v6
@@ -298,6 +418,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
 
       - name: Check extension production build budgets
         env:

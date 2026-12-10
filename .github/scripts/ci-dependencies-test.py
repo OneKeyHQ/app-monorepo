@@ -43,9 +43,20 @@ class SnapshotTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
-    def test_archive_only_install_rechecks_cache_and_ignores_snapshot_key(self):
+    def test_archive_only_install_uses_offline_verification_by_default_and_ignores_snapshot_key(self):
         snapshot = dependencies.Snapshot()
         with patch.dict(os.environ, {'DEPENDENCY_SNAPSHOT_KEY': 'old-snapshot'}), \
+                patch.object(snapshot, 'mount') as mount, \
+                patch.object(dependencies.subprocess, 'run') as run:
+            snapshot.install_from_archives()
+        mount.assert_not_called()
+        run.assert_called_once_with(['yarn', 'install', '--immutable'],
+                                    cwd=self.root, check=True)
+        self.assertIn('offline LavaMoat platform-binary verification', (self.runner / 'summary').read_text())
+
+    def test_archive_only_install_rechecks_cache_when_explicitly_enabled(self):
+        snapshot = dependencies.Snapshot()
+        with patch.dict(os.environ, {'DEPENDENCY_SNAPSHOT_KEY': 'old-snapshot', 'CI_DEPENDENCY_CHECK_CACHE': 'true'}), \
                 patch.object(snapshot, 'mount') as mount, \
                 patch.object(dependencies.subprocess, 'run') as run:
             snapshot.install_from_archives()

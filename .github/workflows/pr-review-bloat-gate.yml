@@ -28,22 +28,53 @@ jobs:
       pull-requests: read
     outputs:
       bypassed: ${{ steps.label_check.outputs.bypassed }}
+      needs_report: ${{ steps.bloat.outputs.needs_report || steps.label_check.outputs.needs_report || 'true' }}
     steps:
+      # Design intent (CI performance):
+      # Maintain read-only vs write-permission job isolation, but skip spawning
+      # the second `report-and-gate` VM (and second runner queue wait) when no
+      # comment needs to be created/updated and the gate passed cleanly.
       - name: Check bloat-reviewed label bypass
         id: label_check
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
+            const marker = '<!-- onekey-pr-review-bloat-gate -->';
             const labels = context.payload.pull_request?.labels ?? [];
             const bypassed = labels.some((l) => l?.name === 'bloat-reviewed');
             core.setOutput('bypassed', bypassed ? 'true' : 'false');
+            let hasExisting = false;
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.payload.pull_request.number,
+                per_page: 100,
+              });
+              hasExisting = comments.some(
+                (c) =>
+                  c.user?.login === 'github-actions[bot]' &&
+                  (c.body || '').includes(marker),
+              );
+            } catch (err) {
+              core.warning(`Unable to check existing bloat gate comments: ${err.message}`);
+              hasExisting = true;
+            }
+            core.setOutput('has_existing', hasExisting ? 'true' : 'false');
+            if (bypassed) {
+              core.setOutput('needs_report', hasExisting ? 'true' : 'false');
+            }
 
+      # Design intent (CI performance):
+      # Full-history `fetch-depth: 0` takes ~50s on this monorepo. Fetch the last
+      # 50 commits first and unshallow only when merge-base resolution needs deeper history.
       - name: Checkout PR head commit
         if: steps.label_check.outputs.bypassed != 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
+          fetch-depth: 50
+          lfs: false
 
       - name: Setup Node.js
         if: steps.label_check.outputs.bypassed != 'true'
@@ -52,6 +83,7 @@ jobs:
           node-version: '22'
 
       - name: Run review-fix bloat analysis (read-only)
+        id: bloat
         if: steps.label_check.outputs.bypassed != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -59,8 +91,13 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.ref }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
+          HAS_EXISTING_COMMENT: ${{ steps.label_check.outputs.has_existing }}
         run: |
-          git fetch origin "$PR_BASE" --no-tags
+          git fetch origin "$PR_BASE" --depth=50 --no-tags
+          if ! git merge-base "origin/$PR_BASE" "$PR_HEAD" >/dev/null 2>&1; then
+            git fetch --unshallow --no-tags || true
+            git fetch origin "$PR_BASE" --no-tags
+          fi
           CHECKER_DIR=$(mktemp -d "$RUNNER_TEMP/bloat-checker.XXXXXX")
           git show "origin/$PR_BASE:development/scripts/check-bloat.mjs" > "$CHECKER_DIR/check-bloat.mjs"
           PARSER_VERSION=$(git show "origin/$PR_BASE:package.json" | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).devDependencies["oxc-parser"] || ""')
@@ -83,9 +120,19 @@ jobs:
             --json \
             --warn-only > /tmp/bloat-report.json
           cat /tmp/bloat-report.json
+          NEEDS_REPORT=$(node -p '
+            const r = JSON.parse(require("node:fs").readFileSync("/tmp/bloat-report.json", "utf8"));
+            const hasExisting = process.env.HAS_EXISTING_COMMENT === "true";
+            const incomplete = r.outcome === "INCOMPLETE";
+            const failed = r.verdict === "REFACTOR_REQUIRED";
+            const hasWarnings = (r.scopeCreepWarnings || []).length > 0;
+            const hasNotice = Boolean(r.complexity && (r.complexity.score < 0 || r.complexity.hotspots.length > 0));
+            String(Boolean(incomplete || (!r.skipped && (failed || hasWarnings || hasNotice)) || hasExisting));
+          ')
+          echo "needs_report=$NEEDS_REPORT" >> "$GITHUB_OUTPUT"
 
       - name: Upload bloat report artifact
-        if: steps.label_check.outputs.bypassed != 'true'
+        if: steps.label_check.outputs.bypassed != 'true' && steps.bloat.outputs.needs_report == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: bloat-report
@@ -94,6 +141,7 @@ jobs:
 
   report-and-gate:
     needs: analyze
+    if: needs.analyze.outputs.needs_report == 'true'
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write

@@ -15,9 +15,12 @@ const YARN_SENTRY_CLI = /\byarn\s+(?:(?:exec|run)\s+)?sentry-cli\b/u;
 // Release steps call the repository's Yarn binary by path, so a Yarn upgrade
 // that removes or moves the previous release must update every such step.
 const YARN_RELEASE = /\.yarn\/releases\/[\w.-]+\.cjs/gu;
-// cache-refresh populates the Yarn package archive cache used by release jobs.
+// cache-refresh populates the Yarn package archive cache and clean Linux
+// SquashFS snapshot used by unprivileged PR checks.
 const RELEASE_ROOTS =
   /^(?:release.*|daily-build.*|cache-refresh|lint|security-checks)\.ya?ml$/u;
+const STRICT_INSTALL_WORKFLOWS =
+  /^\.github\/workflows\/(?:release.*|daily-build.*|cache-refresh)\.ya?ml$/u;
 
 function workflowSteps(document) {
   const steps = Object.values(document.jobs || {}).flatMap(
@@ -71,6 +74,15 @@ function checkWorkflow(root, file, errors, yarnRelease) {
     else checkRemoteReference(reference, file, errors);
   }
   for (const step of workflowSteps(document)) {
+    if (
+      STRICT_INSTALL_WORKFLOWS.test(file) &&
+      step.uses === './.github/actions/install-dependencies' &&
+      step.with?.mode === 'snapshot'
+    ) {
+      errors.push(
+        `${file}: privileged release/cache workflows must not use snapshot install mode`,
+      );
+    }
     if (DOWNLOAD_TOOL.test(step.run || '')) {
       errors.push(`${file}: use locked local tools instead of npx/yarn dlx`);
     }

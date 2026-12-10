@@ -191,3 +191,25 @@ test('requires exact EAS version, matching integrity and disabled install hooks'
   );
   assert.match(f.check().errors.join('\n'), /disable dependency scripts/u);
 });
+
+test('forbids snapshot install mode in privileged release and cache-refresh workflows', (t) => {
+  const f = fixture(t);
+  f.write(
+    '.github/actions/install-dependencies/action.yml',
+    'runs:\n  using: composite\n  steps:\n    - run: echo ok\n',
+  );
+  f.write(
+    '.github/workflows/release-test.yml',
+    'jobs:\n  build:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
+  );
+  f.write(
+    '.github/workflows/lint.yml',
+    'jobs:\n  lint:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
+  );
+  const errors = f.check().errors;
+  assert.equal(errors.length, 1);
+  assert.match(
+    errors[0],
+    /release-test\.yml: privileged release\/cache workflows must not use snapshot install mode/u,
+  );
+});

@@ -1,9 +1,86 @@
+# Design intent (dual-channel CI dependency installation):
+# 1. Default `mode: strict` + `check-cache: 'false'` is used by all privileged
+#    release/signing/daily-build workflows: installs from a clean checkout (never
+#    reusing a pre-linked node_modules snapshot) and verifies every checksum-less
+#    npm package offline via lavamoat/supply-chain/platform-binaries.json instead
+#    of forcing Yarn `--check-cache` to re-fetch ~1.34 GB from npmjs on every job.
+# 2. `mode: snapshot` is reserved EXCLUSIVELY for unprivileged read-only PR checks
+#    (lint, unittest, startup-graph-budget) that hold zero release/signing secrets.
+#    It restores the clean, `--check-cache`-verified Linux SquashFS snapshot
+#    published by Cache Refresh on refs/heads/x (~1m vs ~7-9m per job).
+#    .github/scripts/check-release-supply-chain.js statically blocks `mode: snapshot`
+#    from being used in release*, daily-build*, or cache-refresh workflows.
+# 3. `check-cache: 'true'` is opt-in for Cache Refresh on x (authoritative cache
+#    and snapshot producer) and validate-lavamoat-supply-chain.yml.
 name: Install dependencies
-description: Restore Yarn package archives and install from a clean dependency tree.
+description: Install repository dependencies in strict archive-only mode (default) or read-only PR SquashFS snapshot mode.
+
+inputs:
+  mode:
+    description: >-
+      Dependency installation mode. 'strict' (default) installs from a clean
+      checkout using Yarn package archives and offline LavaMoat verification.
+      'snapshot' restores an x-built SquashFS dependency overlay for
+      unprivileged read-only PR checks (never use for release/signing jobs).
+    required: false
+    default: 'strict'
+  check-cache:
+    description: >-
+      When 'true' in strict mode, pass --check-cache to re-verify cached Yarn
+      archives against remote registries (used by Cache Refresh).
+    required: false
+    default: 'false'
+
+outputs:
+  snapshot-hit:
+    description: Whether the installation successfully reused a snapshot.
+    value: ${{ steps.install-snapshot.outputs.snapshot-hit || 'false' }}
+  snapshot-kind:
+    description: Exact, incremental, or none.
+    value: ${{ steps.install-snapshot.outputs.snapshot-kind || 'none' }}
+  cache-key:
+    description: Fingerprint for snapshot lookup or publication.
+    value: ${{ steps.fingerprint.outputs.key }}
+  cache-path:
+    description: Local snapshot directory.
+    value: ${{ steps.fingerprint.outputs.path }}
 
 runs:
   using: composite
   steps:
+    - name: Validate install mode
+      shell: bash
+      env:
+        INSTALL_MODE: ${{ inputs.mode }}
+        CHECK_CACHE: ${{ inputs.check-cache }}
+      run: |
+        if [[ "$INSTALL_MODE" != "strict" && "$INSTALL_MODE" != "snapshot" ]]; then
+          echo "::error::Unsupported install-dependencies mode: $INSTALL_MODE (expected 'strict' or 'snapshot')"
+          exit 1
+        fi
+        if [[ "$CHECK_CACHE" != "true" && "$CHECK_CACHE" != "false" ]]; then
+          echo "::error::Unsupported check-cache input: $CHECK_CACHE (expected 'true' or 'false')"
+          exit 1
+        fi
+
+    - name: Compute dependency fingerprint
+      if: inputs.mode == 'snapshot'
+      id: fingerprint
+      shell: bash
+      run: python3 .github/scripts/ci-dependencies.py prepare
+
+    - name: Restore dependency image from x
+      if: inputs.mode == 'snapshot'
+      id: snapshot
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      continue-on-error: true
+      with:
+        path: ${{ steps.fingerprint.outputs.path }}
+        key: ${{ steps.fingerprint.outputs.key }}
+        restore-keys: ${{ steps.fingerprint.outputs.prefix }}
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+
     - name: Locate Yarn cache
       id: yarn-cache
       shell: bash
@@ -26,7 +103,6 @@ runs:
         fs.appendFileSync(process.env.GITHUB_OUTPUT, `path=${cache}\narch=${process.arch}\npresent=${present}\n`);
         NODE
 
-    # Reuse package archives, never an already-linked executable tree.
     - name: Restore Yarn cache from x
       if: steps.yarn-cache.outputs.present != 'true'
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -37,6 +113,17 @@ runs:
         restore-keys: |
           node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-
 
-    - name: Install and validate dependencies from Yarn archives
+    - name: Mount and validate dependencies from x snapshot
+      if: inputs.mode == 'snapshot'
+      id: install-snapshot
       shell: bash
+      env:
+        DEPENDENCY_SNAPSHOT_KEY: ${{ steps.snapshot.outputs.cache-matched-key }}
+      run: python3 .github/scripts/ci-dependencies.py install
+
+    - name: Install and validate dependencies from Yarn archives
+      if: inputs.mode == 'strict'
+      shell: bash
+      env:
+        CI_DEPENDENCY_CHECK_CACHE: ${{ inputs.check-cache }}
       run: python3 .github/scripts/ci-dependencies.py install_from_archives

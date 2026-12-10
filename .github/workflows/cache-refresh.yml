@@ -89,7 +89,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          lfs: true # Enable Git LFS support
+          # Repo .gitattributes defines no Git LFS filters; keep lfs: false.
+          lfs: false
 
       # Step 2: Setup Node.js environment and enable Yarn cache
       # This step will:
@@ -114,13 +115,24 @@ jobs:
         run: echo "dir=${{ github.workspace }}/.yarn" >> "$GITHUB_OUTPUT"
 
       # Step 4: Install dependencies to refresh cache
-      # This step will:
-      # - Download and install all dependencies from package.json
-      # - Update cache files in .yarn/cache directory
-      # - GitHub Actions will auto-save updated cache at job end
+      # Design intent (supply-chain trust boundary):
+      # Cache Refresh runs ONLY on protected refs/heads/x and ALWAYS installs from
+      # a clean checkout with `mode: strict` + `check-cache: 'true'` (never mounting
+      # an older snapshot). This guarantees every published Linux SquashFS snapshot
+      # is freshly verified against upstream registries and LavaMoat before read-only
+      # PR checks consume it, preventing stale/poisoned snapshots from propagating.
+      - name: Compute dependency snapshot fingerprint (Linux)
+        if: runner.os == 'Linux'
+        id: fingerprint
+        shell: bash
+        run: python3 .github/scripts/ci-dependencies.py prepare
+
       - name: Install dependencies from Yarn archives (Linux)
         if: runner.os == 'Linux'
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: strict
+          check-cache: 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=4096'
@@ -168,6 +180,36 @@ jobs:
         run: |
           echo "Warming TypeScript incremental build info cache..."
           yarn _tsc || echo "⚠️ TypeScript cache warm-up exited non-zero; continuing cache refresh"
+
+      # Step 8: Publish a clean, verified Linux SquashFS snapshot for unprivileged PR checks
+      # Another run may have published this exact key while installation ran.
+      - name: Check dependency image before building
+        id: existing-snapshot
+        if: runner.os == 'Linux' && steps.fingerprint.outputs.key != ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.fingerprint.outputs.path }}
+          key: ${{ steps.fingerprint.outputs.key }}
+          lookup-only: true
+
+      - name: Build dependency image
+        id: snapshot
+        if: runner.os == 'Linux' && steps.fingerprint.outputs.key != '' && steps.existing-snapshot.outputs.cache-hit != 'true'
+        shell: bash
+        run: python3 .github/scripts/ci-dependencies.py build
+
+      - name: Publish dependency image from x
+        if: steps.snapshot.outputs.built == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        continue-on-error: true
+        with:
+          path: ${{ steps.fingerprint.outputs.path }}
+          key: ${{ steps.fingerprint.outputs.key }}
+
+      - name: Unmount dependency image
+        if: always() && runner.os == 'Linux' && steps.fingerprint.outcome != 'skipped'
+        shell: bash
+        run: python3 .github/scripts/ci-dependencies.py cleanup
 
 # Important Notes:
 # 1. Separate caches are created for each operating system (Linux, macOS, Windows)

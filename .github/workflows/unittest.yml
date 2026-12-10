@@ -55,7 +55,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          lfs: true
+          # Repo .gitattributes defines no Git LFS filters; keep lfs: false.
+          lfs: false
 
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v6
@@ -72,16 +73,18 @@ jobs:
           node .github/scripts/ciFailureIssue.js prompt unittest > ci-ai/unittest-ai-prompt.md || \
             echo "AI prompt generation failed; inspect the failed step log and jest shard log." > ci-ai/unittest-ai-prompt.md
 
-      - name: Get yarn cache directory path
-        id: yarn-cache-dir-path
-        run: echo "dir=${{ github.workspace }}/.yarn" >> "$GITHUB_OUTPUT"
-
+      # Design intent (CI performance):
+      # Unprivileged read-only PR test shards opt into the x-verified SquashFS
+      # snapshot ('mode: snapshot') so 3 parallel shards do not burn ~24 runner-min
+      # cold-unpacking node_modules and compiling 18 native addons on every PR.
       - name: Install Dependency
         id: dependencies
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=4096'
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
 
       - name: Run Tests
         env:
@@ -197,7 +200,13 @@ jobs:
     if: ${{ always() && (github.event_name == 'schedule' || (!cancelled() && needs.unittest.result != 'cancelled')) }}
 
     steps:
+      # Design intent (CI performance):
+      # PR runs only gate on shard status and skip coverage merging; avoid
+      # checking out the repository unless coverage scripts are actually needed.
       - uses: actions/checkout@v4
+        if: env.COLLECT_JEST_COVERAGE == 'true'
+        with:
+          lfs: false
 
       - name: Check unit test shards
         run: |

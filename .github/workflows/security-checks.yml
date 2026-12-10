@@ -1,11 +1,23 @@
 name: 05-security-checks
 
 on:
+  # Design intent (CI performance):
+  # Minimum release-age checks only inspect yarn.lock dependency diffs and the
+  # minimum-release-age policy/exceptions. Avoid booting a runner VM on PRs that
+  # do not touch any lockfile, manifest, or release-age policy files.
   pull_request:
     branches:
       - x
       - hotfix/*
       - release/*
+    paths:
+      - 'yarn.lock'
+      - '**/yarn.lock'
+      - 'package.json'
+      - '**/package.json'
+      - 'development/scripts/minimum-release-age/**'
+      - 'lavamoat/supply-chain/**'
+      - '.github/workflows/security-checks.yml'
 
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered

@@ -165,9 +165,11 @@ def mounted(path):
     return subprocess.run(['mountpoint', '-q', '--', str(path)]).returncode == 0
 
 
-def run_checked_install(root, max_attempts=3, retry_delay=15):
+def run_yarn_install(root, *, check_cache=False, max_attempts=3, retry_delay=15):
     yarn_bin = shutil.which('yarn') if os.name == 'nt' else None
-    command = [yarn_bin or 'yarn', 'install', '--immutable', '--check-cache']
+    command = [yarn_bin or 'yarn', 'install', '--immutable']
+    if check_cache:
+        command.append('--check-cache')
     for attempt in range(1, max_attempts + 1):
         try:
             subprocess.run(command, cwd=root, check=True)
@@ -176,12 +178,17 @@ def run_checked_install(root, max_attempts=3, retry_delay=15):
             if attempt >= max_attempts:
                 raise
             wait_seconds = retry_delay * attempt
+            label = 'Checked yarn install' if check_cache else 'Immutable yarn install'
             print(
-                f'::warning::Checked yarn install failed on attempt {attempt}/{max_attempts} '
+                f'::warning::{label} failed on attempt {attempt}/{max_attempts} '
                 f'(exit {error.returncode}); retrying in {wait_seconds}s.',
                 flush=True,
             )
             time.sleep(wait_seconds)
+
+
+def run_checked_install(root, max_attempts=3, retry_delay=15):
+    return run_yarn_install(root, check_cache=True, max_attempts=max_attempts, retry_delay=retry_delay)
 
 
 class Snapshot:
@@ -337,12 +344,24 @@ class Snapshot:
         if dependency_roots(self.root) or install_state.exists() or install_state.is_symlink():
             raise RuntimeError('Archive-only dependency installation requires a clean checkout')
         start = time.monotonic()
-        # Host-specific optional packages can lack a lockfile checksum.
-        # Check cached archives against fresh sources before Yarn links them.
-        run_checked_install(self.root)
+        check_cache = os.environ.get('CI_DEPENDENCY_CHECK_CACHE') == 'true'
+        # Design intent (do not blindly re-enable --check-cache here):
+        # Yarn --check-cache refetches all ~4,400 packages (~1.34 GB) from remote
+        # registries even on a 100% cache hit, adding ~2+ min per job and risking
+        # 429/5xx flakes. All checksum-less npm packages in yarn.lock (including
+        # @rspack/binding-*, @oxlint/*, @esbuild/*, @swc/core-*, @sentry/cli-*)
+        # are verified offline via lavamoat/supply-chain/platform-binaries.json in
+        # supply-chain-plugin.cjs afterAllInstalled. Remote re-checks remain opt-in
+        # via CI_DEPENDENCY_CHECK_CACHE=true (Cache Refresh & supply-chain CI).
+        run_yarn_install(self.root, check_cache=check_cache)
+        mode_note = (
+            'Verified Yarn package archives against their sources; no installed snapshot reused.'
+            if check_cache
+            else 'Installed from Yarn package archives with offline LavaMoat platform-binary verification; no installed snapshot reused.'
+        )
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
             summary.write('### Dependencies\n\n'
-                          '- Verified Yarn package archives against their sources; no installed snapshot reused.\n'
+                          f'- {mode_note}\n'
                           f'- Immutable install and postinstall: {time.monotonic() - start:.1f}s\n')
 
     def install(self):

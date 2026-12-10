@@ -31,6 +31,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # PRs check out a synthetic merge commit whose first parent (HEAD^1) is the base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - name: Install Codacy CLI v2
         run: |
@@ -45,21 +48,70 @@ jobs:
       - name: Initialize Codacy default configuration
         run: '"$RUNNER_TEMP/codacy-cli-v2" init'
 
+      # Design intent (CI performance):
+      # Scanning the full repository with Opengrep takes 6-9 minutes per PR.
+      # On pull_request events, scan only added/modified files (falling back to `.` if diff
+      # calculation fails or exceeds 200 files); full-repo scans remain active on nightly
+      # schedule, release/*, hotfix/* pushes, and manual workflow_dispatch.
       - name: Run Codacy security analysis
+        id: analyze
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          TARGETS=(".")
+          SCOPED_PR_DIFF=false
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if mapfile -t CHANGED_FILES < <(git -c core.quotePath=false diff --name-only --diff-filter=ACMRTUXB HEAD^1 HEAD 2>/dev/null); then
+              EXISTING_FILES=()
+              for f in "${CHANGED_FILES[@]}"; do
+                if [ -n "$f" ] && [ -f "$f" ]; then
+                  EXISTING_FILES+=("$f")
+                fi
+              done
+              if [ "${#EXISTING_FILES[@]}" -eq 0 ]; then
+                echo "No added or modified files to scan in this PR; skipping Opengrep."
+                echo "has_results=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              if [ "${#EXISTING_FILES[@]}" -le 200 ]; then
+                TARGETS=("${EXISTING_FILES[@]}")
+                SCOPED_PR_DIFF=true
+                echo "Scanning ${#TARGETS[@]} changed PR file(s) with Codacy Opengrep."
+              else
+                echo "PR touches ${#EXISTING_FILES[@]} files (>200); falling back to full repository scan."
+              fi
+            else
+              echo "::warning::Failed to compute PR diff; falling back to full repository scan."
+            fi
+          fi
+
+          ANALYZE_LOG="${RUNNER_TEMP}/codacy-analyze.log"
           "${RUNNER_TEMP}/codacy-cli-v2" analyze \
             --tool opengrep \
             --format sarif \
             --output results.sarif \
-            .
-          test -s results.sarif
+            -- "${TARGETS[@]}" 2>&1 | tee "$ANALYZE_LOG"
+
+          if [ ! -s results.sarif ]; then
+            if [ "$SCOPED_PR_DIFF" = "true" ] && grep -q "No tools support the specified file(s)" "$ANALYZE_LOG"; then
+              echo "No changed files in this PR are supported by Opengrep; skipping SARIF upload."
+              echo "has_results=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::Codacy Opengrep produced no SARIF output; analysis did not execute"
+            exit 1
+          fi
+
           if ! jq -e '.runs | type == "array" and length > 0' results.sarif > /dev/null; then
             echo "::error::Codacy Opengrep produced no SARIF runs; analysis did not execute"
             exit 1
           fi
+          echo "has_results=true" >> "$GITHUB_OUTPUT"
 
       - name: Normalize SARIF for GitHub
+        if: steps.analyze.outputs.has_results == 'true'
         run: |
           set -euo pipefail
           jq '(.runs[].tool.driver.rules //= [])' \
@@ -73,6 +125,7 @@ jobs:
           mv normalized-results.sarif results.sarif
 
       - name: Upload SARIF results
+        if: steps.analyze.outputs.has_results == 'true'
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: results.sarif

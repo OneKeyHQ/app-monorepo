@@ -5,11 +5,21 @@ on:
     branches:
       - hotfix/*
       - release/*
+  # Design intent (CI performance & 10 GB cache hygiene):
+  # Every PR is already gated incrementally by trivy-pr-gate.yml (pull_request_target).
+  # Running this full-repo scan + 2 unit/policy jobs on every unrelated PR burned 3 runner
+  # slots per push and wrote duplicate 104 MB per-PR cache-trivy entries that evicted Yarn
+  # caches. Scope pull_request triggers here to Trivy workflow/script changes only; full-repo
+  # SARIF scans still run on release/* and hotfix/* pushes, nightly schedule, and dispatch.
   pull_request:
     branches:
       - x
       - hotfix/*
       - release/*
+    paths:
+      - '.github/workflows/trivy.yml'
+      - '.github/workflows/trivy-pr-gate.yml'
+      - '.github/scripts/*trivy*'
   schedule:
     - cron: '35 19 * * *'
   workflow_dispatch:
@@ -47,6 +57,9 @@ jobs:
         env:
           TRIVY_SECRET_CONFIG: ${{ github.workspace }}/.github/scripts/trivy-secret.yaml
         with:
+          # Disable trivy-action's per-branch Actions cache (104 MB/entry) to prevent
+          # evicting Yarn caches under GitHub's 10 GB repository cache cap.
+          cache: false
           version: v0.71.0
           skip-setup-trivy: true
           scan-type: fs
