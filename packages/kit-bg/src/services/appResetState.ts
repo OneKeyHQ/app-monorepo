@@ -142,11 +142,8 @@ export async function writeWalletMigrationBlock(value: string): Promise<void> {
   if (!globalThis.indexedDB) return;
   return withResetControl(async (db) => {
     const tx = db.transaction(STORE, 'readwrite');
-    await Promise.all([
-      tx.store.put(value, WALLET_MIGRATION_BLOCK_KEY),
-      tx.store.delete(KEY),
-      tx.done,
-    ]);
+    await tx.store.put(value, WALLET_MIGRATION_BLOCK_KEY);
+    await tx.done;
   });
 }
 

@@ -1672,14 +1672,16 @@ const BaseDevSettingsSection = () => {
                           searchKeywords="本地备份 手动恢复 backupAccount wallet-migration-block OK-68534"
                           testID="simulate-local-backup-manual-restore"
                           onPress={() => {
-                            Dialog.confirm({
+                            showDevOnlyPasswordDialog({
                               title: '模拟本地备份手动恢复场景',
                               description:
                                 '将先尝试刷新本地日备份，再写入 wallet-migration-block 并清空主账户库后重启进入 Onboarding，用于测试手动恢复入口。',
-                              onConfirmText: '确认执行',
-                              onConfirm: async () => {
+                              confirmText: '确认执行',
+                              onConfirm: async (params) => {
                                 try {
-                                  await backgroundApiProxy.serviceDevSetting.simulateLocalBackupManualRestore();
+                                  await backgroundApiProxy.serviceDevSetting.simulateLocalBackupManualRestore(
+                                    params,
+                                  );
                                 } catch (error) {
                                   Toast.error({
                                     title: '构造模拟场景失败',
