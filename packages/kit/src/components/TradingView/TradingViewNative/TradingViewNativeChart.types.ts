@@ -8,6 +8,7 @@ import type {
   ITradingViewNativeCompareSymbol,
 } from './compare/types';
 import type { IDrawingHistoryLoader } from './drawings/drawingHistory';
+import type { IDrawingColorRestorer } from './drawings/model';
 import type { ITradingViewNativeChartRuntime } from './native/chartRuntime';
 import type {
   ITradingViewNativeCandleLabels,
@@ -40,6 +41,11 @@ export interface ITradingViewNativeChartProps {
    */
   indicatorPanesStorageKey?: string;
   loadDrawingHistory?: IDrawingHistoryLoader;
+  /**
+   * The hex color to show for a drawing color that was saved as a theme
+   * token; see `parseDrawings`.
+   */
+  restoreDrawingColor?: IDrawingColorRestorer;
   enableDrawings?: boolean;
   /** Web: the drawing tools column's collapse state, kept by the host. */
   drawingToolsCollapse?: ITradingViewNativeDrawingToolsCollapse;
@@ -105,8 +111,13 @@ export interface ITradingViewNativeChartProps {
   timeAxisBorderWidth?: number;
   onChartWidthChange?: (width: number) => void;
   onChartUnavailable?: () => void;
+  /**
+   * A press on an indicator pane's legend. `instanceId` names the pane, which
+   * tells the panes of an indicator shown more than once apart.
+   */
   onSubIndicatorSettingsPress: (
     indicator: ITradingViewNativeSubIndicator,
+    instanceId?: string,
   ) => void;
   onViewportRequestApplied?: (requestId: number) => void;
   onVisiblePointRangeChange?: (

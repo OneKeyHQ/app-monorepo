@@ -112,6 +112,31 @@ jobs:
       - name: Check third-party native storage compatibility
         run: yarn check:third-party-native-storage
 
+      - name: Check if app-update formal verification is needed
+        id: app-update-formal-scope
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only HEAD^1 HEAD || true)"
+          if echo "$changed" | grep -Eq '^(packages/shared/src/appUpdate/|packages/shared/src/modules3rdParty/auto-update/|packages/kit-bg/src/services/ServiceAppUpdate\.ts$|packages/kit-bg/src/services/servicePendingInstallTask\.ts$|packages/kit-bg/src/desktopApis/DesktopApiAppUpdate\.ts$|packages/kit-bg/src/desktopApis/DesktopApiBundleUpdate\.ts$|packages/kit/src/components/AppUpdate/|apps/desktop/app/libs/appQuitHandlers\.ts$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache TLA+ TLC jar
+        if: steps.app-update-formal-scope.outputs.run == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.cache/tla
+          key: tla2tools-${{ runner.os }}-v1.8.0
+
+      - name: Verify app-update TLA+ formal model
+        if: steps.app-update-formal-scope.outputs.run == 'true'
+        run: bash packages/shared/src/appUpdate/formal/verify-tla.sh
+
       # Runs, in order: tsc (tsgo) -> standard oxlint pass + oxfmt -> type-aware
       # oxlint pass -> lightweight concurrent checks. No ONEKEY_OXLINT_PASS or
       # ONEKEY_LINT_SKIP_TSC override, so this is the full local `yarn lint`.

@@ -9,6 +9,7 @@ import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 import {
   perpsAbstractionModeAtom,
   perpsActiveAccountAtom,
+  perpsComputedAccountValueAtom,
   perpsLiquidationRiskInputsAtom,
 } from '../../states/jotai/atoms/perps';
 import { globalJotaiStorageReadyHandler } from '../../states/jotai/jotaiStorage';
@@ -185,6 +186,86 @@ describe('liquidation risk snapshot lifecycle', () => {
       const risk = await perpsLiquidationRiskInputsAtom.get();
       expect(risk?.tokenToAvailableAfterMaintenance).toEqual({ 0: '20' });
       expect(risk?.crossMarginByDex).toBeUndefined();
+    },
+  );
+
+  it.each([false, true])(
+    'retains the newly selected balance when older frames finish (return to A: %s)',
+    async (returnToA) => {
+      const oldAccount = await perpsActiveAccountAtom.get();
+      const oldRead = deferred<typeof oldAccount>();
+      jest
+        .spyOn(perpsActiveAccountAtom, 'get')
+        .mockReturnValueOnce(oldRead.promise)
+        .mockReturnValueOnce(oldRead.promise);
+      const receive = (address: IHex, spot: string, perp: string) =>
+        Promise.all([
+          service.updateSpotBalances({
+            user: address,
+            spotState: {
+              balances: [
+                {
+                  coin: 'USDC',
+                  token: 0,
+                  total: spot,
+                  hold: '0',
+                  entryNtl: '0',
+                },
+              ],
+            },
+          }),
+          service.updateActiveAccountSummaryFromClearinghouseState({
+            user: address,
+            clearinghouseStates: [
+              [
+                '',
+                { marginSummary: { accountValue: perp }, withdrawable: '88' },
+              ],
+            ],
+          } as IWsAllDexsClearinghouseState),
+        ]);
+      const old = receive(USER, '1', '2');
+      Object.assign(backgroundApi, {
+        serviceAccountProfile: {
+          _getRequestWalletType: async () => 'software',
+        },
+        serviceAccount: {
+          isBtcOnlyFirmwareByWalletId: async () => false,
+          getNetworkAccount: async ({ accountId }: { accountId: string }) => ({
+            id: accountId,
+            address: accountId,
+          }),
+          saveAccountAddresses: jest.fn(),
+        },
+      });
+      Object.assign(backgroundApi.serviceHyperliquidCache, {
+        hydratePerpsAccountDisplayCache: jest.fn(),
+      });
+      const other: IHex = '0xbbb';
+      for (const address of returnToA ? [other, USER] : [other]) {
+        await service.changeActivePerpsAccount({
+          accountId: address,
+          walletId: null,
+          indexedAccountId: null,
+          deriveType: 'default',
+        });
+      }
+      const finalAddress = returnToA ? USER : other;
+      await perpsAbstractionModeAtom.set({
+        accountAddress: finalAddress,
+        mode: EHyperLiquidAbstractionMode.DISABLED,
+        source: 'live',
+      });
+      await receive(finalAddress, '12', '100');
+      const ready = { accountValue: '112', availableUsdc: '88' };
+      await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject(
+        ready,
+      );
+      oldRead.resolve(oldAccount);
+      await old;
+      await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject(
+        ready,
+      );
     },
   );
 

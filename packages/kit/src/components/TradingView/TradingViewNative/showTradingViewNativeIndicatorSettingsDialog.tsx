@@ -14,7 +14,6 @@ import { localizeTradingViewNativeIndicatorSettingsValue } from './indicatorSett
 
 import type { IIndicatorSettingsIntl } from './indicatorSettingsLocalization';
 import type { ITradingViewNativeStorageNamespace } from './types';
-import type { ITradingViewNativeAnyIndicator } from './utils/chartIndicators';
 import type { ITradingViewSettingsDialogRef } from '../TradingViewChartControls/chartSettings/TradingViewSettingsDialog';
 
 export function showTradingViewNativeIndicatorSettingsDialog({
@@ -29,7 +28,11 @@ export function showTradingViewNativeIndicatorSettingsDialog({
   displayMode?: 'focused' | 'full';
   /** The chart's document when that is not the app's own. */
   hostDocument?: Document;
-  initialIndicatorId?: ITradingViewNativeAnyIndicator;
+  /**
+   * The entry the dialog opens on: an indicator, or the instance id of a pane
+   * added to a sub-indicator.
+   */
+  initialIndicatorId?: string;
   intl: IIndicatorSettingsIntl;
   onConfirm: (
     value: ITradingViewNativeIndicatorSettings,
@@ -63,6 +66,8 @@ export function showTradingViewNativeIndicatorSettingsDialog({
         return localizeTradingViewNativeIndicatorSettingsValue(defaults, intl);
       }}
       maxActiveSubIndicatorCount={null}
+      // The mobile sheet edits one indicator and has no list to add to.
+      enableIndicatorInstances={!isFocused}
       onClose={() => {
         void closeDialog();
       }}

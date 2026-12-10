@@ -37,12 +37,14 @@ import type {
   ITradingViewNativeChartType,
   ITradingViewNativeStorageNamespace,
 } from './types';
+import type { ITradingViewNativeSubIndicatorPaneCounts } from '../TradingViewChartControls/indicatorSelector/indicatorUtils';
 
 interface ITradingViewNativeChartControlsContainerProps {
   storageNamespace?: ITradingViewNativeStorageNamespace;
   activeChartType: ITradingViewNativeChartType;
   activeIndicatorValues: Set<string>;
   calendarAvailableTimeRange?: ITradingViewChartControlsProps['calendarAvailableTimeRange'];
+  getCalendarInitialTimeRange?: ITradingViewChartControlsProps['getCalendarInitialTimeRange'];
   compactMobileLayout?: boolean;
   renderMobileIntervals?: ITradingViewChartControlsProps['renderMobileIntervals'];
   mobileControlsPaddingHorizontal?: number;
@@ -52,6 +54,8 @@ interface ITradingViewNativeChartControlsContainerProps {
   enableNavigationButtons?: boolean;
   intervalConfig: ITradingViewChartControlsProps['intervalConfig'];
   maxSelectableSubIndicatorCount?: number;
+  /** Panes of each sub-indicator shown more than once; they count to the limit. */
+  subIndicatorPaneCounts?: ITradingViewNativeSubIndicatorPaneCounts;
   layoutMode?: ITradingViewChartControlsProps['layoutMode'];
   flushDesktopControls?: ITradingViewChartControlsProps['flushDesktopControls'];
   leadingControl?: ITradingViewChartControlsProps['leadingControl'];
@@ -86,6 +90,7 @@ export const TradingViewNativeChartControlsContainer = memo(
     activeChartType,
     activeIndicatorValues,
     calendarAvailableTimeRange,
+    getCalendarInitialTimeRange,
     compactMobileLayout = false,
     renderMobileIntervals,
     mobileControlsPaddingHorizontal,
@@ -95,6 +100,7 @@ export const TradingViewNativeChartControlsContainer = memo(
     enableNavigationButtons = false,
     intervalConfig,
     maxSelectableSubIndicatorCount,
+    subIndicatorPaneCounts,
     layoutMode = 'mobile',
     flushDesktopControls,
     leadingControl,
@@ -147,12 +153,16 @@ export const TradingViewNativeChartControlsContainer = memo(
     ]);
     const indicators = useMemo<ITradingViewIndicatorOption[]>(
       () =>
-        TRADING_VIEW_NATIVE_INDICATOR_CATALOG.map(({ id, label }) => ({
-          active: activeIndicatorValues.has(id),
-          label,
-          value: id,
-        })),
-      [activeIndicatorValues],
+        TRADING_VIEW_NATIVE_INDICATOR_CATALOG.map(({ id, label }) => {
+          const paneCount = subIndicatorPaneCounts?.[id];
+          return {
+            active: activeIndicatorValues.has(id),
+            label,
+            value: id,
+            ...(paneCount === undefined ? {} : { paneCount }),
+          };
+        }),
+      [activeIndicatorValues, subIndicatorPaneCounts],
     );
     const indicatorsTitle = intl.formatMessage({
       id: ETranslations.market_indicators,
@@ -235,6 +245,7 @@ export const TradingViewNativeChartControlsContainer = memo(
       <TradingViewChartControls
         backgroundColor="$transparent"
         calendarAvailableTimeRange={calendarAvailableTimeRange}
+        getCalendarInitialTimeRange={getCalendarInitialTimeRange}
         compactMobileLayout={compactMobileLayout}
         renderMobileIntervals={renderMobileIntervals}
         mobileControlsPaddingHorizontal={mobileControlsPaddingHorizontal}

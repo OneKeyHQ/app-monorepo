@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import { isEqual, noop } from 'lodash';
+import { AppState } from 'react-native';
 
 import { useUpdateEffect } from '@onekeyhq/components';
 import {
@@ -67,11 +68,11 @@ import type {
 import type {
   EPerpsSubscriptionCategory,
   IPerpOrderBookTickOptionPersist,
+  IPerpsPositionSession,
 } from '@onekeyhq/shared/types/hyperliquid/types';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
-import { useHandleAppStateActive } from '../../../hooks/useHandleAppStateActive';
 import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
 import { useLocaleVariant } from '../../../hooks/useLocaleVariant';
 import { useNetworkRestore } from '../../../hooks/useNetworkRestore';
@@ -373,6 +374,8 @@ function useHyperliquidEventBusListener() {
         subType: ESubscriptionType;
         data: any;
         metadata?: { source?: string; timestamp?: number };
+        positionSession?: IPerpsPositionSession;
+        positionConfirmation?: string;
       };
       const { subType, data } = eventPayload;
       markPerpsColdStartPerfOnce(`event_bus_first_${subType}`, {
@@ -399,6 +402,8 @@ function useHyperliquidEventBusListener() {
           case ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE: {
             void actions.current.updateAllDexsClearinghouseState(
               data as IWsAllDexsClearinghouseState,
+              eventPayload.positionSession,
+              eventPayload.positionConfirmation,
             );
             break;
           }
@@ -1432,30 +1437,33 @@ function AutoPauseSubscriptions() {
     }
   });
 
-  const handleAppActiveFromBackground = useCallback(() => {
-    if (isFocusedRef.current || recoveredWhileBlurredRef.current) {
-      // Native doesn't set lastFocusStateRef to false on background,
-      // so reset it here to prevent dedup guard from blocking resume
-      lastFocusStateRef.current = false;
-      void onFocusHandler({ isFocus: true });
-    }
-  }, [onFocusHandler]);
-
-  useHandleAppStateActive(
-    platformEnv.isNative ? handleAppActiveFromBackground : undefined,
-  );
-
-  // Desktop / web: keep the subscription live as long as the Perp route
-  // is mounted. Browser-tab hidden, window blur, switching to another OS
-  // app, same-origin iframe focus — none of these should pause the data
-  // flow. Only in-app navigation away from Perp (handled by
-  // useListenTabFocusState above) or auto-lock triggers a pause. On
-  // native the OS itself suspends JS in the background and resume is
-  // handled by useHandleAppStateActive.
-
   const [isLocked] = useAppIsLockedAtom();
   const isLockedRef = useRef(isLocked);
   isLockedRef.current = isLocked;
+
+  useEffect(() => {
+    if (!platformEnv.isNative) return;
+    let backgrounded = AppState.currentState === 'background';
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'background' && !backgrounded) {
+        backgrounded = true;
+        if (isFocusedRef.current || recoveredWhileBlurredRef.current) {
+          // The socket can keep delivering frames while the native UI is suspended.
+          void backgroundApiProxy.serviceHyperliquidSubscription.disableSubscriptionsHandler();
+        }
+      } else if (state === 'active' && backgrounded) {
+        backgrounded = false;
+        if (
+          !isLockedRef.current &&
+          (isFocusedRef.current || recoveredWhileBlurredRef.current)
+        ) {
+          lastFocusStateRef.current = false;
+          void onFocusHandler({ isFocus: true });
+        }
+      }
+    });
+    return () => listener.remove();
+  }, [onFocusHandler]);
 
   useEffect(() => {
     if (isLocked) {
