@@ -982,9 +982,15 @@ class ServiceDevSetting extends ServiceBase {
       });
       await backupTx.done;
 
-      // Clear saved dapp approvals before clearing primary wallet records so a
-      // cleanup failure cannot leave stale approvals paired with a reset nextHD.
-      await this.backgroundApi.simpleDb.dappConnection.clearRawData();
+      // Overwrite saved dapp approvals with an empty record instead of deleting
+      // the row, so clearing the last SimpleDB row cannot trigger a legacy
+      // WebStorage re-import on restart.
+      await this.backgroundApi.simpleDb.dappConnection.setRawData({
+        data: {
+          injectedProvider: {},
+          walletConnect: {},
+        },
+      });
 
       const clearTx = await accountBucket.transactionAsync(
         storeNames,

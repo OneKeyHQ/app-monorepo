@@ -238,28 +238,28 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
           buckets,
         });
       if (checkMigratedResult) {
-        let legacyMigrated = false;
+        let backupMigrated = false;
         try {
-          legacyMigrated = Boolean(
-            await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket(
+          backupMigrated = Boolean(
+            await indexedToBucketsMigration.migrateBackupedDataToBucket(
               checkMigratedResult,
             ),
           );
         } catch (error) {
           console.error(
-            'migrateOneKeyV5LegacyDBToBucket ERROR: ',
+            'migrateBackupedDataToBucket ERROR: ',
             error,
             checkMigratedResult,
           );
         }
         try {
-          await indexedToBucketsMigration.migrateBackupedDataToBucket({
+          await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket({
             ...checkMigratedResult,
-            allowOverwriteAfterLegacyMigration: legacyMigrated,
+            skipAccountBucket: backupMigrated,
           });
         } catch (error) {
           console.error(
-            'migrateBackupedDataToBucket ERROR: ',
+            'migrateOneKeyV5LegacyDBToBucket ERROR: ',
             error,
             checkMigratedResult,
           );

@@ -108,22 +108,52 @@ async function checkCurrentDBIsMigrated({
   };
 }
 
+async function isAccountBucketPopulatedInTx(
+  tx: Parameters<typeof migrateAccountBucketRecords>[0]['tx'],
+): Promise<boolean> {
+  const [
+    txAccountCount,
+    txIndexedAccountCount,
+    txWalletCount,
+    txDeviceCount,
+    txCredentialCount,
+    txContext,
+  ] = await Promise.all([
+    tx.objectStore(ELocalDBStoreNames.Account).count(),
+    tx.objectStore(ELocalDBStoreNames.IndexedAccount).count(),
+    tx.objectStore(ELocalDBStoreNames.Wallet).count(),
+    tx.objectStore(ELocalDBStoreNames.Device).count(),
+    tx.objectStore(ELocalDBStoreNames.Credential).count(),
+    tx.objectStore(ELocalDBStoreNames.Context).get(DB_MAIN_CONTEXT_ID),
+  ]);
+  return (
+    txDeviceCount > 0 ||
+    txWalletCount > 3 ||
+    txCredentialCount > 0 ||
+    txAccountCount > 0 ||
+    txIndexedAccountCount > 0 ||
+    Boolean(
+      txContext?.verifyString &&
+      txContext.verifyString !== DEFAULT_VERIFY_STRING,
+    ) ||
+    Boolean(txContext?.nextHD && txContext.nextHD > 1) ||
+    Boolean(txContext?.nextWalletNo && txContext.nextWalletNo > 1)
+  );
+}
+
 async function migrateBackupedDataToBucket({
   isMigrated,
   accountBucket,
   backupAccountBucket,
-  allowOverwriteAfterLegacyMigration = false,
-}: ICheckCurrentDBIsMigratedToBucketResult & {
-  allowOverwriteAfterLegacyMigration?: boolean;
-}) {
+}: ICheckCurrentDBIsMigratedToBucketResult): Promise<boolean> {
   if (platformEnv.isWebDappMode) {
-    return;
+    return false;
   }
   if (isMigrated) {
     console.log(
       'migrateBackupedDataToBucket skipped:  bucketDB is migrated already',
     );
-    return;
+    return false;
   }
 
   const backupDB = backupAccountBucket;
@@ -157,6 +187,23 @@ async function migrateBackupedDataToBucket({
     ELocalDBStoreNames.Context,
   );
 
+  const backupContext = contexts.find((c) => c.id === DB_MAIN_CONTEXT_ID);
+  const hasValidBackupData =
+    devices.length > 0 ||
+    wallets.length > 3 ||
+    credentials.length > 0 ||
+    accounts.length > 0 ||
+    indexedAccounts.length > 0 ||
+    Boolean(
+      backupContext?.verifyString &&
+      backupContext.verifyString !== DEFAULT_VERIFY_STRING,
+    ) ||
+    Boolean(backupContext?.nextHD && backupContext.nextHD > 1) ||
+    Boolean(backupContext?.nextWalletNo && backupContext.nextWalletNo > 1);
+  if (!hasValidBackupData) {
+    return false;
+  }
+
   await timerUtils.wait(1000);
 
   const tx = await accountBucket.transactionAsync(
@@ -166,44 +213,13 @@ async function migrateBackupedDataToBucket({
 
   // Re-verify inside the write transaction that the primary account bucket is
   // still empty so a concurrent tab creating a wallet cannot be overwritten.
-  // Skip this guard only when migrateOneKeyV5LegacyDBToBucket just populated
-  // the bucket in the same startup pass and backupAccount holds newer data.
-  if (!allowOverwriteAfterLegacyMigration) {
-    const [
-      txAccountCount,
-      txIndexedAccountCount,
-      txWalletCount,
-      txDeviceCount,
-      txCredentialCount,
-      txContext,
-    ] = await Promise.all([
-      tx.objectStore(ELocalDBStoreNames.Account).count(),
-      tx.objectStore(ELocalDBStoreNames.IndexedAccount).count(),
-      tx.objectStore(ELocalDBStoreNames.Wallet).count(),
-      tx.objectStore(ELocalDBStoreNames.Device).count(),
-      tx.objectStore(ELocalDBStoreNames.Credential).count(),
-      tx.objectStore(ELocalDBStoreNames.Context).get(DB_MAIN_CONTEXT_ID),
-    ]);
-    const isNowPopulated =
-      txDeviceCount > 0 ||
-      txWalletCount > 3 ||
-      txCredentialCount > 0 ||
-      txAccountCount > 0 ||
-      txIndexedAccountCount > 0 ||
-      Boolean(
-        txContext?.verifyString &&
-        txContext.verifyString !== DEFAULT_VERIFY_STRING,
-      ) ||
-      Boolean(txContext?.nextHD && txContext.nextHD > 1) ||
-      Boolean(txContext?.nextWalletNo && txContext.nextWalletNo > 1);
-    if (isNowPopulated) {
-      tx.abort();
-      void tx.done.catch(() => undefined);
-      console.log(
-        'migrateBackupedDataToBucket aborted: bucketDB became populated concurrently',
-      );
-      return;
-    }
+  if (await isAccountBucketPopulatedInTx(tx)) {
+    tx.abort();
+    void tx.done.catch(() => undefined);
+    console.log(
+      'migrateBackupedDataToBucket aborted: bucketDB became populated concurrently',
+    );
+    return false;
   }
 
   await migrateAccountBucketRecords({
@@ -221,6 +237,7 @@ async function migrateBackupedDataToBucket({
   await tx.done;
 
   await timerUtils.wait(1000);
+  return true;
 }
 
 async function migrateOneKeyV5LegacyDBToBucket({
@@ -232,7 +249,10 @@ async function migrateOneKeyV5LegacyDBToBucket({
   walletCount,
   contextCount,
   context,
-}: ICheckCurrentDBIsMigratedToBucketResult) {
+  skipAccountBucket = false,
+}: ICheckCurrentDBIsMigratedToBucketResult & {
+  skipAccountBucket?: boolean;
+}) {
   if (isMigrated) {
     console.log(
       'migrateOneKeyV5LegacyDBToBucket skipped:  bucketDB is migrated already',
@@ -302,28 +322,39 @@ async function migrateOneKeyV5LegacyDBToBucket({
   const migrateResults: IMigrateRecordsResult[] = [];
 
   // #region migrate account bucket
-  const objectStoreNames: ELocalDBStoreNames[] =
-    INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account];
+  if (!skipAccountBucket) {
+    const objectStoreNames: ELocalDBStoreNames[] =
+      INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account];
 
-  const updateRecords = {
-    cloudSyncItem: legacyCloudSyncItems,
-    context: legacyContexts,
-    credential: legacyCredentials,
-    device: legacyDevices,
-    wallet: legacyWallets,
-    indexedAccount: legacyIndexedAccounts,
-    account: legacyAccounts,
-  };
-  const accountBucketTx = await accountBucket.transactionAsync(
-    objectStoreNames,
-    'readwrite',
-  );
-  migrateResults.push(
-    ...(await migrateAccountBucketRecords({
-      tx: accountBucketTx,
-      records: updateRecords,
-    })),
-  );
+    const updateRecords = {
+      cloudSyncItem: legacyCloudSyncItems,
+      context: legacyContexts,
+      credential: legacyCredentials,
+      device: legacyDevices,
+      wallet: legacyWallets,
+      indexedAccount: legacyIndexedAccounts,
+      account: legacyAccounts,
+    };
+    const accountBucketTx = await accountBucket.transactionAsync(
+      objectStoreNames,
+      'readwrite',
+    );
+    if (await isAccountBucketPopulatedInTx(accountBucketTx)) {
+      accountBucketTx.abort();
+      void accountBucketTx.done.catch(() => undefined);
+      console.log(
+        'migrateOneKeyV5LegacyDBToBucket account bucket aborted: bucketDB became populated concurrently',
+      );
+    } else {
+      migrateResults.push(
+        ...(await migrateAccountBucketRecords({
+          tx: accountBucketTx,
+          records: updateRecords,
+        })),
+      );
+      await accountBucketTx.done;
+    }
+  }
 
   // Do not update backup data from legacy database, it will overwrite the backup data
   // const backupAccountBucketTx = backupAccountBucket.transaction(
