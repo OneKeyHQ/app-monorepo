@@ -179,6 +179,7 @@ const mockBorrowHandoff = jest.fn<
         isCurrent: () => boolean;
         verifyCurrent: () => Promise<boolean>;
       };
+      inputTitle?: string;
     },
   ]
 >();
@@ -387,6 +388,7 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
     accountAddress,
     isDisabled,
     ownerCapability,
+    inputTitle,
   }: {
     onConfirm?: (
       params: import('@onekeyhq/kit/src/views/Borrow/components/ManagePosition').IManagePositionConfirmParams,
@@ -403,6 +405,7 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
       isCurrent: () => boolean;
       verifyCurrent: () => Promise<boolean>;
     };
+    inputTitle?: string;
   }) => {
     mockBorrowConfirm(onConfirm);
     mockBorrowHandoff({
@@ -415,6 +418,7 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
       accountAddress,
       isDisabled,
       ownerCapability,
+      inputTitle,
     });
     return null;
   },
@@ -2254,6 +2258,47 @@ it('rechecks a landed handoff before automatic submission on native, without the
     });
     expect(original?.()).toBe(false);
   });
+});
+
+// A lending market's own token is supplied: its box says so, in the word its
+// button and its list action use (12-10)
+it("titles a lending market's amount box Supply", async () => {
+  mockPayToken = {
+    key: 'weth',
+    token: { ...weth, $key: 'weth' },
+    networkId: 'evm--1',
+    amount: '1',
+    fiatValueUsd: '1',
+    priceUsd: '1',
+    isDepositToken: true,
+  };
+  mockBorrowContext = {
+    isBorrow: true,
+    isEarn: false,
+    borrowApiParams: {
+      networkId: 'evm--1',
+      accountId: 'account-1',
+      provider: 'aave',
+      marketAddress: '0xmarket',
+      reserveAddress: '0xreserve',
+      action: 'supply',
+    },
+  };
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={{ ...nativeProtocol, provider: 'aave' }}
+      useBorrowApi
+      borrowMarketAddress="0xmarket"
+      borrowReserveAddress="0xreserve"
+      borrowAction="supply"
+      payWith={{}}
+    />,
+  );
+  await waitFor(() => expect(mockBorrowHandoff).toHaveBeenCalled());
+  expect(mockBorrowHandoff.mock.lastCall?.[0].inputTitle).toBe('defi.supply');
 });
 
 it('keeps the supply callback stable when only the handoff auto-submit is consumed', async () => {
