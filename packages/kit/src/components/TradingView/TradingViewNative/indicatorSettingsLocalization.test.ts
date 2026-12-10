@@ -1,7 +1,11 @@
 // cspell:ignore donchian macd MAEMV MAMTM MAROC supertrend trix
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { createTradingViewNativeIndicatorSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
-import { createTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsAdapter';
+import {
+  createTradingViewNativeIndicatorSettingsValue,
+  getTradingViewNativeIndicatorSettingsValue,
+} from './indicatorSettingsAdapter';
 import { localizeTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsLocalization';
 import { TRADING_VIEW_NATIVE_ALL_INDICATORS } from './utils/chartIndicators';
 
@@ -321,6 +325,41 @@ describe('indicatorSettingsLocalization', () => {
     );
     expect(roc?.lines.find((line) => line.id === 'band:zero')?.label).toBe(
       ETranslations.market_chart_indicator_zero_line__label,
+    );
+  });
+
+  it('reads an added instance like the indicator it is an instance of', () => {
+    const value = getTradingViewNativeIndicatorSettingsValue({
+      ...createTradingViewNativeIndicatorSettings(),
+      subIndicators: [
+        {
+          active: true,
+          id: 'MACD',
+          instanceId: 'MACD#2',
+          lines: {},
+          parameters: {},
+          transparency: 0,
+        },
+      ],
+    });
+    const localized = localizeTradingViewNativeIndicatorSettingsValue(value, {
+      formatMessage: ({ id }) => `t:${id}`,
+    });
+    const [macd, secondMacd] = localized.indicators.filter(
+      ({ label }) => label === 'MACD',
+    );
+
+    expect(secondMacd.id).toBe('MACD#2');
+    expect(secondMacd).toMatchObject({
+      description: macd.description,
+      name: macd.name,
+      title: macd.title,
+    });
+    expect(secondMacd.title).toBe(
+      `MACD (t:${ETranslations.market_chart_indicator_macd__desc})`,
+    );
+    expect(secondMacd.parameters?.map(({ label }) => label)).toEqual(
+      macd.parameters?.map(({ label }) => label),
     );
   });
 });

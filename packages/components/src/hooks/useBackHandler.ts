@@ -36,42 +36,44 @@ export const useBackHandler = (
       if (!isKeyDown && overlayStore.resolveBack().kind !== 'pass') return;
       callbackRef.current?.();
     };
-    let usedPrototypeEventTarget = false;
-    if (!isKeyDown) {
-      // The preload resize wrapper drops listener options on window; in
-      // LavaMoat Compartments `globalThis` is not a host EventTarget, so fall
-      // back to `globalThis.addEventListener` when `.call` rejects it.
+    const addCaptureKeyDownListener = () => {
       try {
+        // The preload resize wrapper drops listener options on window.
         EventTarget.prototype.addEventListener.call(
           globalThis,
           'keydown',
           observeKeyDown,
           true,
         );
-        usedPrototypeEventTarget = true;
       } catch {
+        // Inside a LavaMoat compartment, globalThis is not a native EventTarget;
+        // fall back to the compartment endowment wrapper which unwraps receiver.
         globalThis.addEventListener('keydown', observeKeyDown, true);
       }
+    };
+    const removeCaptureKeyDownListener = () => {
+      try {
+        EventTarget.prototype.removeEventListener.call(
+          globalThis,
+          'keydown',
+          observeKeyDown,
+          true,
+        );
+      } catch {
+        globalThis.removeEventListener('keydown', observeKeyDown, true);
+      }
+    };
+    if (!isKeyDown) {
+      addCaptureKeyDownListener();
       globalThis.addEventListener('blur', resetEscapePair);
     }
     globalThis.addEventListener(isKeyDown ? 'keydown' : 'keyup', handleKey);
     return () => {
       resetEscapePair();
-      if (usedPrototypeEventTarget) {
-        try {
-          EventTarget.prototype.removeEventListener.call(
-            globalThis,
-            'keydown',
-            observeKeyDown,
-            true,
-          );
-        } catch {
-          globalThis.removeEventListener('keydown', observeKeyDown, true);
-        }
-      } else {
-        globalThis.removeEventListener('keydown', observeKeyDown, true);
+      if (!isKeyDown) {
+        removeCaptureKeyDownListener();
+        globalThis.removeEventListener('blur', resetEscapePair);
       }
-      globalThis.removeEventListener('blur', resetEscapePair);
       globalThis.removeEventListener(
         isKeyDown ? 'keydown' : 'keyup',
         handleKey,

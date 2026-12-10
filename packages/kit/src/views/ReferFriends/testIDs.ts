@@ -38,8 +38,6 @@ export const ReferFriendsTestIDs = {
   inviteRewardScopeInfo: 'refer-friends-invite-reward-scope-info',
   inviteRewardScopeLearnMore: 'refer-friends-invite-reward-scope-learn-more',
   invitePayoutAddress: 'refer-friends-invite-payout-address',
-  invitePayoutAddressVisibility:
-    'refer-friends-invite-payout-address-visibility',
   inviteRetryBtn: 'refer-friends-invite-retry-btn',
   levelRetryBtn: 'refer-friends-level-retry-btn',
   inviteRewardsEmptyCopyBtn: 'refer-friends-invite-rewards-empty-copy-btn',
