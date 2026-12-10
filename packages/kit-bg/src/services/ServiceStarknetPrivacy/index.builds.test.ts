@@ -81,6 +81,10 @@ import { loadLocaleMessages } from '@onekeyhq/shared/src/locale/localeLoaders';
 // eslint-disable-next-line import/first
 import { checkIsDefined } from '@onekeyhq/shared/src/utils/assertUtils';
 // eslint-disable-next-line import/first
+import { getHistoryTxDetailInfo } from '@onekeyhq/shared/src/utils/historyUtils';
+// eslint-disable-next-line import/first
+import type { IOnChainHistoryTx } from '@onekeyhq/shared/types/history';
+// eslint-disable-next-line import/first
 import type { IProxyRequest } from '@onekeyhq/shared/types/proxy';
 // eslint-disable-next-line import/first
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
@@ -1826,7 +1830,7 @@ it('does not build a transaction from a proof that completed after a lock', asyn
 });
 
 it.each([undefined, 'cny'])(
-  'keeps native fees and the known local fee currency (%s) when Discovery replaces the transaction',
+  'values a private STRK receipt after Discovery replaces a local send with fee currency %s',
   async (feeCurrency) => {
     const { service, backgroundApi } = build();
     const fetchToken = backgroundApi.serviceToken.fetchTokenInfoOnly;
@@ -1893,7 +1897,7 @@ it.each([undefined, 'cny'])(
     expect(result.txs).toHaveLength(1);
     expect(result.txs[0].decodedTx).toMatchObject({
       totalFeeInNative: '2.2',
-      totalFeeFiatValue: feeCurrency ? '7' : undefined,
+      totalFeeFiatValue: feeCurrency ? '7' : '4.4',
       nonce: 7,
       createdAt: 100,
       extraInfo: { privacy: { protocolFee: PROTOCOL_FEE, tokenAddress: STRK } },
@@ -1901,6 +1905,15 @@ it.each([undefined, 'cny'])(
     expect(result.txs[0].fiatCurrency).toBe('usd');
     expect(result.txs[0].feeFiatCurrency).toBe(feeCurrency);
     expect(result.txs[0].isLocalCreated).toBe(true);
+    expect(
+      getHistoryTxDetailInfo({
+        historyTx: result.txs[0],
+        txDetails: { gasFee: '2' } as IOnChainHistoryTx,
+      }),
+    ).toMatchObject({
+      gasFee: '2',
+      ...(feeCurrency ? {} : { gasFeeFiatValue: '4', feeFiatValue: '4' }),
+    });
   },
 );
 

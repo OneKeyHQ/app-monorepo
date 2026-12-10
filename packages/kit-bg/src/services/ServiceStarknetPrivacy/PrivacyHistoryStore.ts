@@ -21,6 +21,8 @@ import type {
 } from '@onekeyhq/shared/types/token';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
+import { STRK_TOKEN_ADDRESS } from '../../vaults/impls/starknet/sdkStarknet/consts';
+
 import { buildPrivacyCacheKey } from './types';
 
 import type { IStarknetPrivacyContext, IStoredHistoryCursor } from './types';
@@ -389,22 +391,32 @@ export class PrivacyHistoryStore {
     if (currency && price.isFinite() && price.gt(0)) {
       const priceText = price.toFixed();
       const tokenAddress = new BigNumber(p.tokenAddress);
+      const isNativeFeeQuote = tokenAddress.eq(STRK_TOKEN_ADDRESS);
       displayTxs = datedTxs.map((tx) => {
         const pricedTx = mapHistoryTransfers(tx, (transfer) =>
           new BigNumber(transfer.tokenIdOnNetwork).eq(tokenAddress)
             ? { ...transfer, price: priceText }
             : transfer,
         );
-        return pricedTx === tx
-          ? tx
-          : {
-              ...pricedTx,
-              fiatCurrency: currency,
-              ...(tx.decodedTx.totalFeeFiatValue !== undefined &&
-              tx.fiatCurrency !== currency
-                ? { feeFiatCurrency: tx.fiatCurrency }
-                : {}),
-            };
+        if (pricedTx === tx) return tx;
+        const feeInNative = new BigNumber(tx.decodedTx.totalFeeInNative ?? NaN);
+        const totalFeeFiatValue =
+          isNativeFeeQuote &&
+          tx.isLocalCreated &&
+          !tx.fiatCurrency &&
+          feeInNative.isFinite() &&
+          feeInNative.gte(0)
+            ? feeInNative.times(price).toFixed()
+            : tx.decodedTx.totalFeeFiatValue;
+        return {
+          ...pricedTx,
+          fiatCurrency: currency,
+          ...(tx.decodedTx.totalFeeFiatValue !== undefined &&
+          tx.fiatCurrency !== currency
+            ? { feeFiatCurrency: tx.fiatCurrency }
+            : {}),
+          decodedTx: { ...pricedTx.decodedTx, totalFeeFiatValue },
+        };
       });
     }
     return {
