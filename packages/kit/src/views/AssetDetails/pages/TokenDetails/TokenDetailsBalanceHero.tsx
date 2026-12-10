@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -28,6 +29,7 @@ type IProps = {
   currency?: string;
   fiatValue?: string;
   balanceParsed?: string;
+  balanceInfo?: ReactNode;
   sync?: {
     isRefreshing?: boolean;
     lastSyncedAt?: number;
@@ -42,6 +44,7 @@ function TokenDetailsBalanceHero({
   currency,
   fiatValue,
   balanceParsed,
+  balanceInfo,
   sync,
 }: IProps) {
   const intl = useIntl();
@@ -128,6 +131,7 @@ function TokenDetailsBalanceHero({
             >
               {displayOrUnavailable(balanceParsed)}
             </NumberSizeableTextWrapper>
+            {balanceInfo}
             {lastSyncedLabel && lastSyncedFullLabel ? (
               <Tooltip
                 renderContent={lastSyncedFullLabel}

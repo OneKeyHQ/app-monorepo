@@ -28,6 +28,11 @@ function createRegistry({ modules = {}, tombstones = {} } = {}) {
 
 describe('moduleIdRegistry', () => {
   it.each([
+    'packages/kit/src/components/StockTokenDividend/index.tsx',
+    'packages/kit/src/components/StockTokenDividend/multiplierChange.ts',
+    'packages/kit/src/utils/findMarketStockTokenVariant.ts',
+    'packages/kit/src/utils/stockIssuerLabel.ts',
+    'packages/kit/src/views/AssetDetails/pages/TokenDetails/WalletTokenDividend.tsx',
     'packages/kit/src/views/Setting/pages/PrivacyNetwork/PrivacyAccountRow.tsx',
     'packages/kit/src/views/Developer/pages/Gallery/Components/stories/PrivacyAccountManagement.tsx',
   ])('registers %s for strict native builds', (moduleKey) => {

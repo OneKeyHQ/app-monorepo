@@ -25,6 +25,7 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { getIssuerLabel } from '@onekeyhq/kit/src/utils/stockIssuerLabel';
 import { useSwapStockIssuerPreferencePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -46,6 +47,8 @@ import {
 import { getStockPortfolioVariantKey } from '../../utils/stockTokenVariant';
 
 import { StockSelectorPopover } from './StockSelectorPopover';
+
+export { getIssuerLabel };
 
 // Figma 25497:17813 (Select): the panel is 384 wide and its header/rows share a
 // four-slot layout - a 32 avatar slot followed by three equal-width columns
@@ -82,21 +85,6 @@ const StockTokenVariantPortfolioContext = createContext<
 const StockTokenVariantResolvedContext = createContext<Set<string>>(
   new Set<string>(),
 );
-
-// Keyed by normalizeStockIssuer() so every alias shares one label.
-const ISSUER_LABELS: Record<string, string> = {
-  // cspell:disable-next-line
-  bstocks: 'bStocks',
-  ondo: 'Ondo',
-  // cspell:disable-next-line
-  xstocks: 'xStocks',
-};
-
-export function getIssuerLabel(issuer: string) {
-  const normalizedIssuer = issuer.trim();
-  if (!normalizedIssuer) return VALUE_FALLBACK;
-  return ISSUER_LABELS[normalizeStockIssuer(issuer)] ?? normalizedIssuer;
-}
 
 function isAlwaysOpenVariant(variant: IMarketStockTokenVariant) {
   return /^7\s*[x×]\s*24$/i.test(variant.tradingHours?.days?.trim() ?? '');

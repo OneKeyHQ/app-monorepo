@@ -36,6 +36,7 @@ import {
   getTradingViewNativeSubIndicatorLegendHitRegions,
   getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 } from '../utils/subIndicatorRender';
+import { createTradingViewNativeSubIndicatorRenderSnapshots } from '../utils/subIndicatorRender/pipeline';
 
 import {
   createTradingViewNativeChartRuntime,
@@ -461,6 +462,25 @@ describe('useTradingViewNativeChartGestures', () => {
     expect(chartRuntime.value.timeAxisScaleGesture.isActive).toBe(false);
   });
 
+  it('moves the time-scale gesture above the visible indicator', () => {
+    const { chartRuntime, timeAxisScaleGesture } = renderChartGestures();
+    chartRuntime.value.subIndicatorPanes =
+      createTradingViewNativeSubIndicatorRenderSnapshots({
+        configs: [{ id: 'kst', indicator: 'KST' }],
+        points: chartRuntime.value.points,
+      }).map(({ pane }) => ({ ...pane, preferredHeight: 60 }));
+    const fail = jest.fn();
+    const touch = (y: number) =>
+      timeAxisScaleGesture.handlers.onTouchesDown?.(
+        { changedTouches: [{ x: 100, y }] },
+        { fail },
+      );
+    touch(230);
+    expect(fail).not.toHaveBeenCalled();
+    touch(290);
+    expect(fail).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps crosshair gestures from claiming time-axis touches', () => {
     renderChartGestures();
     const crosshairGesture = mockPanGestures[0];
@@ -667,18 +687,43 @@ describe('useTradingViewNativeChartGestures', () => {
     expect(onChartDragStart).toHaveBeenCalledTimes(1);
   });
 
-  it('pans a hold-to-inspect chart, whose crosshair never stays', () => {
-    const { chartRuntime, contentPanGesture } = renderChartGestures({
-      holdToInspect: true,
-    });
-    const startOffset = chartRuntime.value.viewport.offset;
+  it.each([true, false])(
+    'honors the tap setting (%s) and pans after a hold ends',
+    (isClickInteractionEnabled) => {
+      const {
+        chartRuntime,
+        contentPanGesture,
+        crosshairGesture,
+        tapCrosshairGesture,
+      } = renderChartGestures({
+        holdToInspect: true,
+        isClickInteractionEnabled,
+      });
+      expect(tapCrosshairGesture?.enabled).toHaveBeenCalledWith(
+        isClickInteractionEnabled,
+      );
+      chartRuntime.value.crosshair.visible = false;
+      if (isClickInteractionEnabled) {
+        tapCrosshairGesture?.handlers.onEnd?.({ x: 100, y: 120 }, true);
+        crosshairGesture.handlers.onFinalize?.({}, false);
+        expect(chartRuntime.value.crosshair.visible).toBe(true);
+      }
+      crosshairGesture.handlers.onStart?.({ x: 100, y: 120 });
+      crosshairGesture.handlers.onFinalize?.({}, true);
+      expect(chartRuntime.value.crosshair.visible).toBe(false);
+      const startOffset = chartRuntime.value.viewport.offset;
 
-    contentPanGesture.handlers.onStart?.({ translationX: 0, x: 100, y: 120 });
-    contentPanGesture.handlers.onUpdate?.({ translationX: -40, x: 60, y: 150 });
+      contentPanGesture.handlers.onStart?.({ translationX: 0, x: 100, y: 120 });
+      contentPanGesture.handlers.onUpdate?.({
+        translationX: -40,
+        x: 60,
+        y: 150,
+      });
 
-    expect(chartRuntime.value.crosshair.visible).toBe(false);
-    expect(chartRuntime.value.viewport.offset).not.toBe(startOffset);
-  });
+      expect(chartRuntime.value.crosshair.visible).toBe(false);
+      expect(chartRuntime.value.viewport.offset).not.toBe(startOffset);
+    },
+  );
 
   it.each([
     [

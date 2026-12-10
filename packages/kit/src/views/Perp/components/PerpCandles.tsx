@@ -19,6 +19,8 @@ import {
 import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext';
 import { getTradingViewNativeSourceKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import { TradingViewNativeTokenHeader } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader';
+import { useMobileChartAxes } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/useMobileChartAxes';
 import { TradingViewPerpsV2 } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
@@ -31,6 +33,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   formatSpotPairDisplayName,
+  getHyperliquidTokenImageUrl,
   getSpotTokenDisplayName,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
@@ -40,6 +43,7 @@ import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton
 import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 import { PerpNativeCandles, PerpNativeSplitCandles } from './PerpNativeCandles';
 import { PerpOrderBook } from './PerpOrderBook';
+import { PerpsMobileMarketChart } from './Simple/SimpleMarketChart';
 
 import type { IPerpNativeCandlesProps } from './PerpNativeCandles';
 
@@ -73,6 +77,7 @@ export function PerpCandles({
   const [isChartInteracting, setIsChartInteracting] = useState(false);
   const { gtMd } = useMedia();
   const isDesktopLayout = gtMd && !platformEnv.isNative;
+  const isMobileMarketChart = useMobileChartAxes();
   const supportsDepthChart =
     isDesktopLayout &&
     activeTradeInstrument.mode === 'perp' &&
@@ -286,7 +291,34 @@ export function PerpCandles({
           />
         </XStack>
       ) : null}
-      {isTradingViewNative && activeTradeInstrument.coin ? (
+      {isTradingViewNative &&
+      isMobileMarketChart &&
+      activeTradeInstrument.coin ? (
+        <PerpsMobileMarketChart
+          key={activeTradeInstrument.coin}
+          coin={activeTradeInstrument.coin}
+          active={isVisible}
+          variant="pro"
+          mobileToolbarExtra={mobileToolbarExtra}
+          fullscreen={isMobileChartFullscreen}
+          onFullscreenChange={handleFullscreenChange}
+          onInteractionChange={setIsChartInteracting}
+          nativeChartGrowsWithSubIndicators={nativeChartGrowsWithSubIndicators}
+          useFullscreenOverlay
+          onChartSwitch={showChartModeSelect ? handleChartSwitch : undefined}
+          nativeChartFullscreenHeader={
+            displayPair && displayCoin ? (
+              <TradingViewNativeTokenHeader
+                name={displayPair}
+                tokenImageUri={getHyperliquidTokenImageUrl(displayCoin)}
+              />
+            ) : undefined
+          }
+        />
+      ) : null}
+      {isTradingViewNative &&
+      !isMobileMarketChart &&
+      activeTradeInstrument.coin ? (
         <NativeCandles
           // The single chart is keyed by its token; split view keeps its grid
           // mounted and keys the panels itself.
