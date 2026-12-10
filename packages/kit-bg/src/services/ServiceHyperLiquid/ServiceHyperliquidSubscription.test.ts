@@ -1,12 +1,15 @@
 import { SubscriptionClient, WebSocketTransport } from '@nktkas/hyperliquid';
 
 import { PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   HYPERLIQUID_NETWORK_OFFLINE_GRACE_MS,
+  HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS,
   PERPS_RECENT_TRADES_LIMIT,
 } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 import type {
@@ -407,6 +410,246 @@ describe('ServiceHyperliquidSubscription BBO lifecycle', () => {
     expect(internals._resumeRecoveryPromise).toBeNull();
     expect(internals._subscriptionUpdateRecoveryPromise).toBeNull();
   });
+});
+
+it('renews foreground position, balance and order snapshots while public quotes stay subscribed', async () => {
+  jest.useFakeTimers();
+  const native = platformEnv.isNative;
+  platformEnv.isNative = true;
+  const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(false);
+  const service = new ServiceHyperliquidSubscription({
+    backgroundApi: {
+      serviceHyperliquid: {
+        updateActiveAccountSummaryFromClearinghouseState: jest.fn(),
+        updateSpotBalances: jest.fn(),
+        updatePerpsConfigByServerSilently: jest.fn(),
+        extractSpotPricesFromAllMids: jest.fn(),
+        recalculateSpotTotalUsd: jest.fn(),
+      },
+    } as unknown as IBackgroundApi,
+  });
+  const client = {
+    transport: { socket: { readyState: WebSocket.OPEN } },
+    subscribe: jest.fn(
+      async (_type: ESubscriptionType, _params: unknown) => {},
+    ),
+    unsubscribe: jest.fn(
+      async (_type: ESubscriptionType, _params: unknown) => {},
+    ),
+  };
+  const internals = service as unknown as {
+    _client: typeof client;
+    _currentState: NonNullable<
+      Awaited<ReturnType<typeof service.buildRequiredSubscriptionsMap>>
+    >['params'];
+    _executeSubscriptionChanges: () => Promise<void>;
+    _handleSubscriptionData: (
+      type: ESubscriptionType,
+      event: CustomEvent,
+    ) => Promise<void>;
+    _startPostOpenDataCheck: () => void;
+    _startPingLoop: () => void;
+    getWebSocketClient: () => Promise<unknown>;
+  };
+  const user = '0xaaaa';
+  const account = ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE;
+  const market = ESubscriptionType.ALL_MIDS;
+  const orders = ESubscriptionType.OPEN_ORDERS;
+  const spot = ESubscriptionType.SPOT_STATE;
+  const specs = {
+    mainOrders: {
+      key: 'mainOrders',
+      type: orders,
+      params: { user, dex: '' },
+      priority: 2,
+    },
+    dexOrders: {
+      key: 'dexOrders',
+      type: orders,
+      params: { user, dex: 'xyz' },
+      priority: 2,
+    },
+    [spot]: { key: spot, type: spot, params: { user }, priority: 2 },
+    [account]: { key: account, type: account, params: { user }, priority: 2 },
+    [market]: { key: market, type: market, params: {}, priority: 1 },
+  } as const;
+  const publish = (type: ESubscriptionType, detail: unknown) =>
+    internals._handleSubscriptionData(type, { detail } as CustomEvent);
+  const publishAccount = (address = user) =>
+    publish(account, {
+      user: address,
+      clearinghouseStates: [['', { assetPositions: [] }]],
+    });
+  const publishQuotes = () => publish(market, { mids: { BTC: '100' } });
+  const lastFrame = (): unknown =>
+    emit.mock.calls
+      .filter(([name]) => name === EAppEventBusNames.HyperliquidDataUpdate)
+      .at(-1)?.[1];
+  internals._client = client;
+  jest.spyOn(internals, 'getWebSocketClient').mockResolvedValue(client);
+  jest.spyOn(internals, '_startPostOpenDataCheck').mockImplementation(() => {});
+  jest.spyOn(internals, '_startPingLoop').mockImplementation(() => {});
+  jest.spyOn(perpsNetworkStatusAtom, 'set').mockResolvedValue(undefined);
+  jest.spyOn(service, 'buildRequiredSubscriptionsMap').mockResolvedValue({
+    params: { ...internals._currentState, currentUser: user },
+    requiredSubSpecsMap: specs,
+  });
+  try {
+    service.pendingSubSpecsMap = specs;
+    await internals._executeSubscriptionChanges();
+    await publishAccount();
+    expect(lastFrame()).not.toHaveProperty('positionSession');
+    await publishQuotes();
+    let acknowledge = () => {};
+    client.unsubscribe.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          acknowledge = resolve;
+        }),
+    );
+    const firstSession = { runtimeId: 'main-1', revision: 42 };
+    const first = service.requestPositionSnapshot(firstSession);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(client.unsubscribe.mock.calls).toEqual([[account, { user }]]);
+    await publishAccount();
+    expect(lastFrame()).not.toHaveProperty('positionSession');
+    acknowledge();
+    await first;
+    await publishAccount('0xbbbb');
+    expect(lastFrame()).not.toHaveProperty('positionSession');
+    await publishAccount();
+    const dropped = lastFrame() as { positionConfirmation: string };
+    expect(dropped.positionConfirmation).toEqual(expect.any(String));
+    // The foreground's route listener hasn't mounted yet.
+    await publishQuotes();
+    await jest.advanceTimersByTimeAsync(
+      HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
+    );
+    expect(client.unsubscribe.mock.calls).toEqual([
+      [account, { user }],
+      [account, { user }],
+    ]);
+    await publish(account, { user, clearinghouseStates: [] });
+    expect(lastFrame()).toMatchObject({
+      subType: account,
+      positionSession: firstSession,
+    });
+    const accepted = lastFrame() as { positionConfirmation: string };
+    expect(accepted.positionConfirmation).not.toBe(
+      dropped.positionConfirmation,
+    );
+    await service.acknowledgePositionSnapshot(dropped.positionConfirmation);
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({
+      positionConfirmation: accepted.positionConfirmation,
+    });
+    await service.acknowledgePositionSnapshot(accepted.positionConfirmation);
+    await jest.advanceTimersByTimeAsync(
+      HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
+    );
+    expect(client.unsubscribe).toHaveBeenCalledTimes(2);
+    expect(
+      client.subscribe.mock.calls.filter(([type]) => type === market),
+    ).toHaveLength(1);
+    const restarted = { runtimeId: 'main-2', revision: 1 };
+    await service.requestPositionSnapshot(restarted);
+    await service.requestPositionSnapshot({ ...firstSession, revision: 43 });
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({ positionSession: restarted });
+    expect(client.unsubscribe).toHaveBeenCalledTimes(3);
+    await service.acknowledgePositionSnapshot(
+      (lastFrame() as { positionConfirmation: string }).positionConfirmation,
+    );
+
+    client.unsubscribe.mockClear();
+    client.subscribe.mockClear();
+    await publishQuotes();
+    await service.disableSubscriptionsHandler();
+    emit.mockClear();
+    const closedOrders = { user, dex: 'xyz', orders: [] };
+    const balance = {
+      user,
+      spotState: { balances: [{ coin: 'USDC', total: '0' }] },
+    };
+    await publish(orders, closedOrders);
+    await publish(spot, balance);
+    expect(emit).not.toHaveBeenCalled();
+    let rejectSpot = true;
+    let rejectDexOrders = true;
+    client.subscribe.mockImplementation(async (type, params) => {
+      if (
+        (rejectSpot && type === spot) ||
+        (rejectDexOrders &&
+          type === orders &&
+          (params as { dex: string }).dex === 'xyz')
+      ) {
+        throw new OneKeyLocalError('Subscription rejected');
+      }
+    });
+    await service.resumeSubscriptions();
+    const snapshots = [
+      [orders, { user, dex: '' }],
+      [orders, { user, dex: 'xyz' }],
+      [spot, { user }],
+    ];
+    expect(client.unsubscribe.mock.calls).toEqual(
+      expect.arrayContaining(snapshots),
+    );
+    expect(client.subscribe.mock.calls).toEqual(
+      expect.arrayContaining(snapshots),
+    );
+    expect(client.unsubscribe).not.toHaveBeenCalledWith(market, {});
+    const activeKeys = async () =>
+      (await service.getSubscriptionStatus()).activeSubscriptions.map(
+        (sub) => sub.key,
+      );
+    expect(new Set(await activeKeys())).toEqual(
+      new Set([market, account, 'mainOrders']),
+    );
+
+    // Public quotes stay live while the two private subscriptions recover independently.
+    setInterval(() => {
+      void publishQuotes();
+    }, 500);
+    client.subscribe.mockClear();
+    client.unsubscribe.mockClear();
+    rejectSpot = false;
+    await jest.advanceTimersByTimeAsync(
+      HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
+    );
+    expect(client.subscribe.mock.calls).toHaveLength(2);
+    expect(client.subscribe.mock.calls).toEqual(
+      expect.arrayContaining([
+        [spot, { user }],
+        [orders, { user, dex: 'xyz' }],
+      ]),
+    );
+    expect(await activeKeys()).toContain(spot);
+    expect(await activeKeys()).not.toContain('dexOrders');
+
+    client.subscribe.mockClear();
+    rejectDexOrders = false;
+    const refresh = service.refreshAllPerpsData();
+    await jest.advanceTimersByTimeAsync(3000);
+    await refresh;
+    await jest.advanceTimersByTimeAsync(
+      HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
+    );
+    expect(client.subscribe.mock.calls).toEqual([
+      [orders, { user, dex: 'xyz' }],
+    ]);
+    expect(client.unsubscribe).not.toHaveBeenCalled();
+    expect(await activeKeys()).toContain('dexOrders');
+    await publish(orders, closedOrders);
+    expect(lastFrame()).toMatchObject({ subType: orders, data: closedOrders });
+    await publish(spot, balance);
+    expect(lastFrame()).toMatchObject({ subType: spot, data: balance });
+  } finally {
+    platformEnv.isNative = native;
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  }
 });
 
 describe('ServiceHyperliquidSubscription ping measurement', () => {

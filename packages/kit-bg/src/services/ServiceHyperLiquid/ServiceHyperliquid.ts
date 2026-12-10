@@ -761,6 +761,17 @@ export default class ServiceHyperliquid extends ServiceBase {
     return requestId === this.activePerpsAccountChangeRequestId;
   }
 
+  private async getAccountFrameScope() {
+    const requestId = this.activePerpsAccountChangeRequestId;
+    const activeAccount = await perpsActiveAccountAtom.get();
+    // A subscription handler may resume after another account is selected,
+    // even after a round trip back to the same address.
+    const isCurrent = () =>
+      this.isLatestActivePerpsAccountChange(requestId) &&
+      jotaiDefaultStore.get(perpsActiveAccountAtom.atom()) === activeAccount;
+    return { activeAccount, isCurrent };
+  }
+
   private async updateTokenSelectorFavoriteInBg({
     mode,
     coin,
@@ -1114,7 +1125,7 @@ export default class ServiceHyperliquid extends ServiceBase {
 
     void this.backgroundApi.simpleDb.perp
       .getPerpData()
-      .then((config) => {
+      .then(async (config) => {
         this.builderAddress = (config.hyperliquidBuilderAddress ||
           FALLBACK_BUILDER_ADDRESS) as IHex;
         this.maxBuilderFee =
@@ -1122,6 +1133,13 @@ export default class ServiceHyperliquid extends ServiceBase {
 
         // Initialize the error resolver with locale data.
         hyperLiquidErrorResolver.updateLocales(config.hyperliquidErrorLocales);
+        const cachedTabs = config.tokenSelectorTabs;
+        if (cachedTabs) {
+          // A faster server response, including an empty list, wins.
+          await perpTokenSelectorTabsAtom.set(
+            (current) => current ?? cachedTabs,
+          );
+        }
       })
       .catch((error) => {
         console.error('Failed to load perp config:', error);
@@ -1223,6 +1241,8 @@ export default class ServiceHyperliquid extends ServiceBase {
     }: IPerpServerConfigResponse,
     options?: { fromServerConfig?: boolean },
   ) {
+    const nextTabs =
+      tokenSelectorTabs ?? (options?.fromServerConfig ? [] : undefined);
     let shouldNotifyToDapp = false;
 
     // Check configVersion change before updating
@@ -1306,7 +1326,7 @@ export default class ServiceHyperliquid extends ServiceBase {
           hyperliquidErrorLocales:
             hyperLiquidErrorLocales || prev?.hyperliquidErrorLocales,
           tokenSearchAliases: tokenSearchAliases || prev?.tokenSearchAliases,
-          tokenSelectorTabs: tokenSelectorTabs ?? prev?.tokenSelectorTabs,
+          tokenSelectorTabs: nextTabs ?? prev?.tokenSelectorTabs,
           perpsAssetMetaMap: perpsAssetMetaMap || prev?.perpsAssetMetaMap,
         };
         if (
@@ -1323,10 +1343,9 @@ export default class ServiceHyperliquid extends ServiceBase {
     // Update the error resolver locale data.
     hyperLiquidErrorResolver.updateLocales(hyperLiquidErrorLocales);
 
-    // Update token selector tabs atom
-    // Always set to transition from null (not loaded) to a valid state,
-    // even when server doesn't return tokenSelectorTabs (undefined → [])
-    await perpTokenSelectorTabsAtom.set(tokenSelectorTabs ?? []);
+    if (nextTabs) {
+      await perpTokenSelectorTabsAtom.set(nextTabs);
+    }
 
     if (shouldNotifyToDapp) {
       const config = await this.backgroundApi.simpleDb.perp.getPerpData();
@@ -2763,7 +2782,8 @@ export default class ServiceHyperliquid extends ServiceBase {
   }
 
   async updateActiveAccountSummary(webData2: IWsWebData2) {
-    const activeAccount = await perpsActiveAccountAtom.get();
+    const { activeAccount, isCurrent } = await this.getAccountFrameScope();
+    if (!isCurrent()) return;
     if (
       activeAccount?.accountAddress &&
       activeAccount?.accountAddress?.toLowerCase() ===
@@ -2794,7 +2814,10 @@ export default class ServiceHyperliquid extends ServiceBase {
         withdrawable: webData2.clearinghouseState?.withdrawable,
         totalUnrealizedPnl,
       };
-      await perpsActiveAccountSummaryAtom.set(summary);
+      await perpsActiveAccountSummaryAtom.set((prev) =>
+        isCurrent() ? summary : prev,
+      );
+      if (!isCurrent()) return;
       void this.cacheService
         .writePerpsAccountDisplaySummary(summary)
         .catch((error: unknown) => {
@@ -2816,15 +2839,13 @@ export default class ServiceHyperliquid extends ServiceBase {
           });
       }
     } else {
-      const activeAccountSummary = await perpsActiveAccountSummaryAtom.get();
-      // TODO PERPS_EMPTY_ADDRESS check
-      if (
-        activeAccountSummary?.accountAddress?.toLowerCase() !==
-        activeAccount?.accountAddress?.toLowerCase()
-      ) {
-        // TODO set undefined when account address changed
-        await perpsActiveAccountSummaryAtom.set(undefined);
-      }
+      await perpsActiveAccountSummaryAtom.set((prev) =>
+        isCurrent() &&
+        prev?.accountAddress?.toLowerCase() !==
+          activeAccount.accountAddress?.toLowerCase()
+          ? undefined
+          : prev,
+      );
     }
   }
 
@@ -2832,17 +2853,17 @@ export default class ServiceHyperliquid extends ServiceBase {
     data: IWsAllDexsClearinghouseState,
   ) {
     const generation = getLiquidationRiskGeneration();
-    const activeAccount = await perpsActiveAccountAtom.get();
+    const { activeAccount, isCurrent } = await this.getAccountFrameScope();
+    if (!isCurrent()) return;
     const activeAddress = activeAccount?.accountAddress?.toLowerCase();
     const dataUser = data?.user?.toLowerCase();
 
     if (!activeAddress || activeAddress !== dataUser) {
-      const activeAccountSummary = await perpsActiveAccountSummaryAtom.get();
-      if (
-        activeAccountSummary?.accountAddress?.toLowerCase() !== activeAddress
-      ) {
-        await perpsActiveAccountSummaryAtom.set(undefined);
-      }
+      await perpsActiveAccountSummaryAtom.set((prev) =>
+        isCurrent() && prev?.accountAddress?.toLowerCase() !== activeAddress
+          ? undefined
+          : prev,
+      );
       return;
     }
 
@@ -2943,7 +2964,10 @@ export default class ServiceHyperliquid extends ServiceBase {
       withdrawable: aggregated.withdrawable.toFixed(),
       totalUnrealizedPnl: aggregated.totalUnrealizedPnl.toFixed(),
     };
-    await perpsActiveAccountSummaryAtom.set(summary);
+    await perpsActiveAccountSummaryAtom.set((prev) =>
+      isCurrent() ? summary : prev,
+    );
+    if (!isCurrent()) return;
     void this.cacheService
       .writePerpsAccountDisplaySummary(summary)
       .catch((error: unknown) => {
@@ -2968,7 +2992,8 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   async updateSpotBalances(spotStateData: IWsSpotStateWithAvailability) {
     const generation = getLiquidationRiskGeneration();
-    const activeAccount = await perpsActiveAccountAtom.get();
+    const { activeAccount, isCurrent } = await this.getAccountFrameScope();
+    if (!isCurrent()) return;
     const activeAddress = activeAccount?.accountAddress?.toLowerCase();
     const dataUser = spotStateData?.user?.toLowerCase();
 
@@ -3429,6 +3454,12 @@ export default class ServiceHyperliquid extends ServiceBase {
           }),
         );
       }, HIDE_SELECT_ACCOUNT_LOADING_DELAY_MS);
+    }
+
+    // Distinguish a completed lookup with no Perps address from the initial empty atom.
+    if (!perpsAccount.accountAddress) {
+      perpsAccount.unavailableForAccountId =
+        indexedAccountId ?? accountId ?? undefined;
     }
 
     // Only wipe stale per-account data when the address actually changes.
