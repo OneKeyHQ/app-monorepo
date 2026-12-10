@@ -969,6 +969,7 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
       ? { compareKey: paneLayout.pane.compareKey }
       : {}),
     indicator: paneLayout.pane.indicator,
+    instanceId: paneLayout.pane.instanceId,
     rect: hitRect,
   }));
 }
