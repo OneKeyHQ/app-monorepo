@@ -313,8 +313,17 @@ describe('metro-dev-prebundle release transport', () => {
       path.join(REPO_ROOT, '.github/workflows/metro-dev-prebundle.yml'),
       'utf8',
     );
+    const dispatcher = fs.readFileSync(
+      path.join(REPO_ROOT, '.github/workflows/dev-artifacts-dispatch.yml'),
+      'utf8',
+    );
+    const {
+      TARGET_PATHS,
+    } = require('../../../../.github/scripts/detect-dev-artifacts');
+    const metroPaths = TARGET_PATHS.metroPrebundle;
 
-    expect(workflow).toContain('push:\n    branches:\n      - x\n    paths:');
+    expect(dispatcher).toContain('push:\n    branches:\n      - x\n    paths:');
+    expect(workflow).toContain('workflow_call:');
     for (const inputPath of [
       ...devVendorConfig.fingerprintFiles,
       ...devVendorConfig.metroLockfileWorkspaceManifests,
@@ -325,7 +334,7 @@ describe('metro-dev-prebundle release transport', () => {
       'package.json',
       'yarn.lock',
     ]) {
-      expect(workflow).toContain(`- '${inputPath}'`);
+      expect(metroPaths).toContain(inputPath);
     }
     for (const inputDirectory of [
       ...devVendorConfig.fingerprintDirectories,
@@ -335,10 +344,10 @@ describe('metro-dev-prebundle release transport', () => {
       ...devVendorConfig.nativeIconResourceDirectories,
       'patches',
     ]) {
-      expect(workflow).toContain(`- '${inputDirectory}/**'`);
+      expect(metroPaths).toContain(`${inputDirectory}/**`);
     }
-    expect(workflow).toContain(
-      "- 'apps/mobile/bundle-registry/module-id-registry.json'",
+    expect(metroPaths).toContain(
+      'apps/mobile/bundle-registry/module-id-registry.json',
     );
     expect(workflow.indexOf('- name: Install dependencies')).toBeLessThan(
       workflow.indexOf('- name: Resolve immutable OCI tag'),

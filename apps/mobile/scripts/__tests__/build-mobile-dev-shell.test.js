@@ -268,36 +268,52 @@ SPEC CHECKSUMS:
   });
 
   it('serializes x-only publishing with branch dispatch builds', () => {
-    for (const [platform, workflow] of [
-      ['android', 'mobile-dev-shell-android.yml'],
-      ['ios-simulator', 'mobile-dev-shell-ios-simulator.yml'],
+    const dispatchSource = fs.readFileSync(
+      path.join(repoRoot, '.github/workflows/dev-artifacts-dispatch.yml'),
+      'utf8',
+    );
+    const dispatchConfig = yaml.parse(dispatchSource);
+    const {
+      TARGET_PATHS,
+    } = require('../../../../.github/scripts/detect-dev-artifacts');
+    expect(dispatchSource).toContain(
+      'push:\n    branches:\n      - x\n    paths:',
+    );
+
+    for (const [platform, workflow, targetKey] of [
+      ['android', 'mobile-dev-shell-android.yml', 'androidDevShell'],
+      ['ios-simulator', 'mobile-dev-shell-ios-simulator.yml', 'iosDevShell'],
     ]) {
       const source = fs.readFileSync(
         path.join(repoRoot, '.github/workflows', workflow),
         'utf8',
       );
+      const targetPaths = TARGET_PATHS[targetKey];
       expect(source).toContain(
         `group: mobile-dev-shell-${platform}-${'$'}{{ github.ref }}`,
       );
-      expect(source).toContain('push:\n    branches:\n      - x\n    paths:');
-      expect(source).toContain("- 'apps/mobile/package.json'");
-      expect(source).toContain("- 'apps/mobile/dev-vendor.config.js'");
-      expect(source).toContain("- 'apps/mobile/native/mmkv/**'");
-      expect(source).toContain("- 'development/onekey-icons/**'");
-      expect(source).toContain(
-        "- 'development/scripts/prepare-mmkv-source.js'",
+      expect(dispatchSource).toContain(
+        `group: mobile-dev-shell-${platform}-${'$'}{{ github.ref }}`,
       );
-      expect(source).toContain("- 'packages/components/svg/**'");
-      expect(source).not.toContain("- 'apps/web-embed/**'");
-      expect(source).not.toContain("- 'packages/kit/**'");
+      expect(source).toContain('workflow_call:');
+      expect(targetPaths).toContain('apps/mobile/package.json');
+      expect(targetPaths).toContain('apps/mobile/dev-vendor.config.js');
+      expect(targetPaths).toContain('apps/mobile/native/mmkv/**');
+      expect(targetPaths).toContain('development/onekey-icons/**');
+      expect(targetPaths).toContain(
+        'development/scripts/prepare-mmkv-source.js',
+      );
+      expect(targetPaths).toContain('packages/components/svg/**');
+      expect(targetPaths).not.toContain('apps/web-embed/**');
+      expect(targetPaths).not.toContain('packages/kit/**');
       expect(source).toContain("ONEKEY_FONTS_FORCE_FALLBACK: '1'");
-      expect(source).toContain("- 'patches/**'");
-      expect(source).toContain("- 'yarn.lock'");
+      expect(targetPaths).toContain('patches/**');
+      expect(targetPaths).toContain('yarn.lock');
       expect(source).not.toContain('workflow_run:');
-      expect(source).toContain(
+      expect(targetPaths).toContain(
         platform === 'android'
-          ? "- 'apps/mobile/android/**'"
-          : "- 'apps/mobile/ios/**'",
+          ? 'apps/mobile/android/**'
+          : 'apps/mobile/ios/**',
       );
       expect(source).toContain("github.ref != 'refs/heads/x'");
       expect(source).toContain("github.event_name != 'workflow_dispatch'");
@@ -305,7 +321,7 @@ SPEC CHECKSUMS:
         `- name: Publish ${platform === 'android' ? 'Android' : 'iOS Simulator'} dev shell to GHCR\n        if: ${'$'}{{ github.ref == 'refs/heads/x' }}`,
       );
       expect(source).toContain(
-        `exact_tag: ${'$'}{{ needs.resolve.outputs.tag }}`,
+        `exact_tag: ${'$'}{{ inputs.resolved_tag || needs.resolve.outputs.tag }}`,
       );
       expect(source).toContain('--expected-exact-tag "$EXPECTED_EXACT_TAG"');
       expect(source).toContain(
@@ -325,10 +341,8 @@ SPEC CHECKSUMS:
         expect(failFastIndex).toBeLessThan(buildStepIndex);
       }
 
-      const workflowConfig = yaml.parse(source);
-      const pathPatterns = workflowConfig.on.push.paths;
-      const matchesWorkflowPath = (filePath) =>
-        pathPatterns.some((pattern) => {
+      const matchesPatterns = (patterns, filePath) =>
+        patterns.some((pattern) => {
           const escaped = pattern
             .replace(/[.+^${}()|[\]\\]/gu, '\\$&')
             .replaceAll('**', '::DOUBLE_STAR::')
@@ -370,10 +384,14 @@ SPEC CHECKSUMS:
           ...requiredRuntimeScripts,
         ]),
       ];
-      const uncoveredInputs = allExpectedInputs.filter(
-        (filePath) => !matchesWorkflowPath(filePath),
+      const uncoveredTargetInputs = allExpectedInputs.filter(
+        (filePath) => !matchesPatterns(targetPaths, filePath),
       );
-      expect(uncoveredInputs).toEqual([]);
+      expect(uncoveredTargetInputs).toEqual([]);
+      const uncoveredDispatchInputs = allExpectedInputs.filter(
+        (filePath) => !matchesPatterns(dispatchConfig.on.push.paths, filePath),
+      );
+      expect(uncoveredDispatchInputs).toEqual([]);
     }
 
     const action = fs.readFileSync(

@@ -1,26 +1,20 @@
 # cspell:words prebundle
 name: Web Embed Prebundle
 
+# Design intent (post-merge CI performance):
+# Push and schedule triggers are centralized in `.github/workflows/dev-artifacts-dispatch.yml`,
+# which runs one fast path pre-filter and one shared SquashFS snapshot lookup before
+# calling this workflow via `workflow_call` only when the OCI tag is missing from GHCR.
+# Keep this workflow filename intact because clients verify Sigstore `--signer-workflow`
+# against `OneKeyHQ/app-monorepo/.github/workflows/web-embed-prebundle.yml`.
 on:
-  push:
-    branches:
-      - x
-    paths:
-      - '.env.version'
-      - '.github/workflows/web-embed-prebundle.yml'
-      - 'apps/ext/src/assets/preload-html-head.js'
-      - 'apps/web-embed/**'
-      - 'development/**'
-      - 'package.json'
-      - 'packages/components/**'
-      - 'packages/core/**'
-      - 'packages/kit/**'
-      - 'packages/kit-bg/**'
-      - 'packages/shared/**'
-      - 'patches/**'
-      - 'yarn.lock'
-  schedule:
-    - cron: '30 18 * * 0'
+  workflow_call:
+    inputs:
+      resolved_tag:
+        description: Pre-resolved immutable OCI tag verified missing by dev-artifacts-dispatch.yml
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
 
 concurrency:
@@ -43,7 +37,8 @@ jobs:
     name: Resolve public OCI prebundle
     if: >-
       github.repository == 'OneKeyHQ/app-monorepo' &&
-      (github.ref == 'refs/heads/x' || github.event_name == 'workflow_dispatch')
+      ((github.event_name != 'workflow_call' && (github.ref == 'refs/heads/x' || github.event_name == 'workflow_dispatch')) ||
+      (github.event_name == 'workflow_call' && inputs.resolved_tag == ''))
     permissions:
       contents: read
       packages: read
@@ -55,6 +50,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          lfs: false
 
       - name: Use Node.js 24
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -98,6 +95,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: --max_old_space_size=8192
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
 
       - name: Verify OCI configuration
         run: |
@@ -153,7 +152,10 @@ jobs:
   build:
     name: Build web-embed prebundle
     needs: resolve
-    if: needs.resolve.outputs.exists != 'true'
+    if: >-
+      always() && !cancelled() &&
+      ((github.event_name == 'workflow_call' && inputs.resolved_tag != '') ||
+      (needs.resolve.result == 'success' && needs.resolve.outputs.exists != 'true'))
     permissions:
       contents: read
       packages: read
@@ -219,7 +221,7 @@ jobs:
 
       - name: Verify resolved release tag
         env:
-          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_TAG: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
         run: |
           node <<'NODE'
           const fs = require('fs');
@@ -251,9 +253,11 @@ jobs:
       - resolve
       - build
     if: >-
+      always() && !cancelled() &&
       github.ref == 'refs/heads/x' &&
       needs.build.result == 'success' &&
-      needs.resolve.outputs.exists != 'true'
+      ((github.event_name == 'workflow_call' && inputs.resolved_tag != '') ||
+      (needs.resolve.result == 'success' && needs.resolve.outputs.exists != 'true'))
     permissions:
       attestations: write
       contents: read
@@ -312,7 +316,7 @@ jobs:
 
       - name: Publish immutable OCI artifact
         env:
-          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_TAG: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
           release_dir="apps/web-embed/out-dir-bundle/web-embed-prebundle-release"
@@ -345,7 +349,7 @@ jobs:
 
       - name: Verify public anonymous access
         env:
-          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_TAG: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
           reference="$OCI_REGISTRY/$OCI_REPOSITORY:$RELEASE_TAG"
@@ -358,7 +362,7 @@ jobs:
 
       - name: Write summary
         env:
-          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_TAG: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
         run: |
           {
             echo "### Web-embed prebundle"

@@ -1,43 +1,24 @@
 name: Mobile Dev Shell iOS Simulator
 
+# Design intent (post-merge CI performance):
+# Push and schedule triggers are centralized in `.github/workflows/dev-artifacts-dispatch.yml`,
+# which runs one fast path pre-filter and one shared SquashFS snapshot lookup before
+# calling this workflow via `workflow_call` only when the OCI tag is missing from GHCR.
+# Keep this workflow filename intact because clients verify Sigstore `--signer-workflow`
+# against `OneKeyHQ/app-monorepo/.github/workflows/mobile-dev-shell-ios-simulator.yml`.
 on:
-  push:
-    branches:
-      - x
-    paths:
-      - '.env.version'
-      - '.github/actions/publish-mobile-dev-shell/**'
-      - '.github/workflows/mobile-dev-shell-ios-simulator.yml'
-      - 'apps/mobile/dev-vendor.config.js'
-      - 'apps/mobile/native/mmkv/**'
-      - 'apps/mobile/ios/**'
-      - 'apps/mobile/package.json'
-      - 'apps/mobile/plugins/devVendor.js'
-      - 'apps/mobile/plugins/moduleIdRegistry.js'
-      - 'apps/mobile/react-native.config.js'
-      - 'apps/mobile/scripts/build-mobile-dev-shell.js'
-      - 'apps/mobile/scripts/dev-cache-paths.js'
-      - 'apps/mobile/scripts/inject-sentry-native-config.sh'
-      - 'apps/mobile/scripts/ios-simulator-signing.js'
-      - 'apps/mobile/scripts/local-dev-shell-cache.js'
-      - 'apps/mobile/scripts/metro-dev-prebundle.js'
-      - 'apps/mobile/scripts/mobile-dev-shell-resource.js'
-      - 'apps/mobile/scripts/native-dev-shell.js'
-      - 'apps/mobile/scripts/oci-concurrent-download.js'
-      - 'development/onekey-icons/**'
-      - 'development/scripts/copy-injected.js'
-      - 'development/scripts/font-file-utils.js'
-      - 'development/scripts/fonts-sync.js'
-      - 'development/scripts/postinstall.js'
-      - 'development/scripts/prepare-mmkv-source.js'
-      - 'package.json'
-      - 'packages/components/src/hocs/Provider/fonts/GeistMono-*.ttf'
-      - 'packages/components/src/hocs/Provider/fonts/fallback/**'
-      - 'packages/components/svg/**'
-      - 'patches/**'
-      - 'yarn.lock'
-  schedule:
-    - cron: '0 19 * * 0'
+  workflow_call:
+    inputs:
+      resolved_tag:
+        description: Pre-resolved immutable OCI tag verified missing by dev-artifacts-dispatch.yml
+        required: false
+        type: string
+        default: ''
+      ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:
+        description: "Allow skipping GPG verification for bundle updates (default: false)"
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:
@@ -50,15 +31,16 @@ env:
   NODE_ENV: production
   ONEKEY_FONTS_FORCE_FALLBACK: '1'
   YARN_ENABLE_GLOBAL_CACHE: true
-  ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
+  ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
 
 concurrency:
   group: mobile-dev-shell-ios-simulator-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   resolve:
     name: Resolve public iOS Simulator dev shell
+    if: github.event_name != 'workflow_call' || inputs.resolved_tag == ''
     permissions:
       contents: read
       packages: read
@@ -71,7 +53,7 @@ jobs:
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          lfs: true
+          lfs: false
 
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -114,6 +96,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
 
       - name: Resolve exact OCI shell
         id: shell
@@ -142,7 +126,10 @@ jobs:
   build-ios-simulator-dev-shell:
     name: Build iOS Simulator arm64 dev shell
     needs: resolve
-    if: needs.resolve.outputs.exists != 'true'
+    if: >-
+      always() && !cancelled() &&
+      ((github.event_name == 'workflow_call' && inputs.resolved_tag != '') ||
+      (needs.resolve.result == 'success' && needs.resolve.outputs.exists != 'true'))
     permissions:
       attestations: write
       contents: read
@@ -279,7 +266,7 @@ jobs:
 
       - name: Verify iOS shell inputs unchanged after pod install
         env:
-          EXPECTED_EXACT_TAG: ${{ needs.resolve.outputs.tag }}
+          EXPECTED_EXACT_TAG: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
           actual_tag="$(node -e "const { getShellCompatibility } = require('./apps/mobile/scripts/native-dev-shell'); console.log(getShellCompatibility({ platform: 'ios' }).exactTag);")"
@@ -302,7 +289,7 @@ jobs:
       - name: Create arm64 Simulator app manifest
         id: artifact
         env:
-          EXPECTED_EXACT_TAG: ${{ needs.resolve.outputs.tag }}
+          EXPECTED_EXACT_TAG: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
           shell_artifact_key="$(node apps/mobile/scripts/native-dev-shell.js artifact-manifest \
@@ -332,7 +319,7 @@ jobs:
           artifact_tag: ${{ steps.artifact.outputs.artifact_tag }}
           compatibility_key: ${{ steps.artifact.outputs.compatibility_key }}
           compatibility_tag: ${{ steps.artifact.outputs.compatibility_tag }}
-          exact_tag: ${{ needs.resolve.outputs.tag }}
+          exact_tag: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
           input_key: ${{ steps.artifact.outputs.input_key }}
           manifest: apps/mobile/out-dir-bundle/dev-shell/OneKeyWallet-DevShell-ios-simulator-arm64.json
           native_contract_key: ${{ steps.artifact.outputs.native_contract_key }}
