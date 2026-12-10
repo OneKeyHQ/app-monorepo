@@ -135,6 +135,7 @@ import {
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
+  isSwapSelectorAssetSnapshotReady,
   isSwapStockMetadataPending,
   isSwapStockTokenSearchMatch,
   isSwapTokenSelectorFromNetworkBridgeOnly,
@@ -489,15 +490,14 @@ const SwapTokenSelectPage = ({
     swapAllNetworkTokenListMap[selectorAllNetworkTokenListCacheKey];
   const selectorAllNetworkStatus =
     swapAllNetworkTokenListStatus[selectorAllNetworkTokenListCacheKey];
-  const selectorAssetSnapshotReady =
-    selectorAllNetworkTokens !== undefined &&
-    (platformEnv.isExtension
-      ? selectorAllNetworkStatus?.dataReady === true
-      : selectorAllNetworkStatus?.dataReady !== false) &&
-    (selectorAllNetworkStatus
-      ? selectorAllNetworkStatus.identityVersion ===
-        tokenSelectorCacheEpoch.identity
-      : tokenSelectorCacheEpoch.identity === 0);
+  const selectorAssetSnapshotReady = isSwapSelectorAssetSnapshotReady({
+    hasTokens: selectorAllNetworkTokens !== undefined,
+    status: selectorAllNetworkStatus,
+    identityVersion: tokenSelectorCacheEpoch.identity,
+    restoresCompleteHoldings: Boolean(
+      platformEnv.isDesktop || platformEnv.isWeb,
+    ),
+  });
   const desktopSessionScopeKey = `${selectorAllNetworkTokenListCacheKey}__${tokenSelectorCacheEpoch.identity}`;
   const selectorNetworksReady = useMemo(
     () => isSwapNetworkCacheReadyForBasicList(rawSwapNetworks),

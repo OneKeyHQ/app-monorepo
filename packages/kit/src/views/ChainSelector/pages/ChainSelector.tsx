@@ -43,6 +43,7 @@ export default function ChainSelectorPage({
     highlightSelected,
     featuredNetwork,
   } = route.params ?? {};
+  const featuredNetworkId = featuredNetwork?.networkId;
   const { result } = usePromiseResult(
     async () => {
       const resp = await backgroundApiProxy.serviceNetwork.getAllNetworks({
@@ -50,10 +51,13 @@ export default function ChainSelectorPage({
       });
       let networks: IServerNetwork[] = resp.networks;
       let disableNetwork: IServerNetwork[] | undefined;
-      if (disableNetworkIds && disableNetworkIds.length > 0) {
-        disableNetwork = networks.filter((o) =>
-          disableNetworkIds.includes(o.id),
-        );
+      // The featured network stays in the list even when disabled; its row
+      // is dimmed through `featuredNetwork.disabled` instead.
+      const disabledIds = disableNetworkIds?.filter(
+        (id) => id !== featuredNetworkId,
+      );
+      if (disabledIds && disabledIds.length > 0) {
+        disableNetwork = networks.filter((o) => disabledIds.includes(o.id));
       }
       if (networkIds && networkIds.length > 0) {
         const networkIdIndex = networkIds.reduce(
@@ -65,8 +69,8 @@ export default function ChainSelectorPage({
         );
         networks = networks.filter((o) => {
           let isOK = networkIds.includes(o.id);
-          if (disableNetworkIds && disableNetworkIds?.length > 0) {
-            isOK = isOK && !disableNetworkIds.includes(o.id);
+          if (disabledIds && disabledIds.length > 0) {
+            isOK = isOK && !disabledIds.includes(o.id);
           }
           return isOK;
         });
@@ -146,6 +150,7 @@ export default function ChainSelectorPage({
     [
       networkIds,
       disableNetworkIds,
+      featuredNetworkId,
       excludeAllNetworkItem,
       showNetworkValues,
       indexedAccountId,

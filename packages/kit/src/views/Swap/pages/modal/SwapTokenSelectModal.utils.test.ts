@@ -12,6 +12,7 @@ import {
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
+  isSwapSelectorAssetSnapshotReady,
   isSwapStockMetadataPending,
   isSwapStockTokenSearchMatch,
   isSwapTokenSelectorFromNetworkBridgeOnly,
@@ -395,5 +396,76 @@ describe('groupSwapSearchTokensBySelectedNetwork', () => {
     });
     expect(result.tokens).toBe(tokens);
     expect(result.otherNetworkStartIndex).toBe(-1);
+  });
+});
+
+describe('isSwapSelectorAssetSnapshotReady', () => {
+  const loaded = { dataReady: true, identityVersion: 0 };
+
+  it('does not trust a restored snapshot where it is capped per account', () => {
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: true,
+        status: undefined,
+        identityVersion: 0,
+        restoresCompleteHoldings: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('uses a restored snapshot where it is complete', () => {
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: true,
+        status: undefined,
+        identityVersion: 0,
+        restoresCompleteHoldings: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('is ready once a load has finished in this launch', () => {
+    for (const restoresCompleteHoldings of [false, true]) {
+      expect(
+        isSwapSelectorAssetSnapshotReady({
+          hasTokens: true,
+          status: loaded,
+          identityVersion: 0,
+          restoresCompleteHoldings,
+        }),
+      ).toBe(true);
+    }
+  });
+
+  it('waits while a first load is still publishing progress', () => {
+    for (const restoresCompleteHoldings of [false, true]) {
+      expect(
+        isSwapSelectorAssetSnapshotReady({
+          hasTokens: true,
+          status: { dataReady: false, identityVersion: 0 },
+          identityVersion: 0,
+          restoresCompleteHoldings,
+        }),
+      ).toBe(false);
+    }
+  });
+
+  it('rejects holdings from another account identity or no holdings', () => {
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: true,
+        status: loaded,
+        identityVersion: 1,
+        restoresCompleteHoldings: false,
+      }),
+    ).toBe(false);
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: false,
+        status: loaded,
+        identityVersion: 0,
+        restoresCompleteHoldings: true,
+      }),
+    ).toBe(false);
   });
 });
