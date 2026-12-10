@@ -5,6 +5,9 @@ on:
     branches: [x, onekey, 'hotfix/*', 'release/*']
   push:
     branches: [x]
+  schedule:
+    # Daily full 4-platform verification at 03:00 UTC+8 (19:00 UTC)
+    - cron: '0 19 * * *'
   workflow_dispatch:
 
 permissions:
@@ -12,11 +15,84 @@ permissions:
   packages: read
 
 concurrency:
-  group: lavamoat-supply-chain-${{ github.event.pull_request.number || github.ref }}
+  group: lavamoat-supply-chain-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: true
 
 jobs:
+  detect-changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_full: ${{ steps.filter.outputs.run_full }}
+    steps:
+      - name: Checkout repository for diff detection
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+          lfs: false
+          persist-credentials: false
+      - name: Detect supply-chain relevant changes
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "run_full=true" >> "$GITHUB_OUTPUT"
+            echo "Full 4-platform supply-chain check enabled for event: $EVENT_NAME" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          CHANGED_FILES=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            # On pull_request, checkout HEAD is the synthetic merge commit (HEAD^1 is base).
+            if ! CHANGED_FILES=$(git diff --name-only HEAD^1 HEAD 2>/dev/null); then
+              echo "::warning::Failed to compute PR diff; falling back to full 4-platform check."
+              echo "run_full=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -z "$PUSH_BEFORE_SHA" ] || [ "$PUSH_BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+              echo "run_full=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if ! git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$PUSH_BEFORE_SHA" 2>/dev/null || true
+            fi
+            if ! CHANGED_FILES=$(git diff --name-only "$PUSH_BEFORE_SHA" "$PUSH_AFTER_SHA" 2>/dev/null); then
+              echo "::warning::Failed to compute push diff; falling back to full 4-platform check."
+              echo "run_full=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "run_full=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          SUPPLY_CHAIN_REGEX='(^|/)package\.json$|(^|/)yarn\.lock$|(^|/)\.yarnrc\.yml$|^\.yarn/|(^|/)patches/|^development/lavamoat/|(^|/)lavamoat/supply-chain/|^development/scripts/(postinstall|copy-injected|web-embed)\.js$|^\.github/scripts/ci-dependencies\.py$|^\.github/actions/install-dependencies/|^\.github/tools/eas-cli/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
+          MATCHED=$(printf '%s\n' "$CHANGED_FILES" | grep -E "$SUPPLY_CHAIN_REGEX" || true)
+
+          if [ -n "$MATCHED" ]; then
+            echo "run_full=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Supply-chain check: full 4-platform run triggered"
+              echo ""
+              echo "Matched dependency/policy files:"
+              printf '%s\n' "$MATCHED" | head -n 20 | sed 's/^/- `/' | sed 's/$/`/'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run_full=false" >> "$GITHUB_OUTPUT"
+            echo "### Supply-chain check: skipped (no dependency, patch, or install-policy changes)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   install-policy:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.run_full == 'true'
     strategy:
       fail-fast: false
       matrix:
