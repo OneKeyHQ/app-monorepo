@@ -3032,15 +3032,22 @@ export default class ServiceHyperliquid extends ServiceBase {
         activeAddress
     )
       return;
-    await perpsSpotBalancesAtom.set((prev) =>
-      sequence !== this.spotBalanceSequence
-        ? prev
-        : {
-            accountAddress: activeAddress as IHex,
-            balances: holdings,
-            ...this.getMarkedSpotTotals(holdings),
-          },
-    );
+    await perpsSpotBalancesAtom.set((prev) => {
+      if (sequence !== this.spotBalanceSequence) return prev;
+      const { spotTotalUsd, spotTokenTotalUsd } =
+        this.getMarkedSpotTotals(holdings);
+      return {
+        accountAddress: activeAddress as IHex,
+        balances: holdings,
+        spotTotalUsd:
+          spotTotalUsd === undefined &&
+          spotTokenTotalUsd !== undefined &&
+          prev?.accountAddress?.toLowerCase() === activeAddress
+            ? prev.spotTotalUsd
+            : spotTotalUsd,
+        spotTokenTotalUsd,
+      };
+    });
     await this.recalculateSpotTotalUsd({ force: true, balancesChanged: true });
   }
 
