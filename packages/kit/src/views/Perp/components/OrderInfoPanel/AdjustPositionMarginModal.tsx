@@ -15,6 +15,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
   usePerpsActiveAccountAtom,
   usePerpsComputedAccountValueAtom,
@@ -61,6 +62,7 @@ const AdjustPositionMarginForm = memo(
     onClose = () => {},
   }: IAdjustPositionMarginFormProps) => {
     const intl = useIntl();
+    const isPositionSessionCurrent = usePerpsPositionSessionGuard();
     const dialogButtonSize = usePerpDialogButtonSize();
     const hyperliquidActions = useHyperliquidActions();
     const { activePositions, accountAddress: positionsOwner } =
@@ -70,6 +72,7 @@ const AdjustPositionMarginForm = memo(
 
     const currentPosition = useMemo(() => {
       if (
+        !isPositionSessionCurrent() ||
         activeAccount?.accountAddress?.toLowerCase() !==
           expectedAccountAddress.toLowerCase() ||
         positionsOwner?.toLowerCase() !== expectedAccountAddress.toLowerCase()
@@ -78,6 +81,7 @@ const AdjustPositionMarginForm = memo(
       }
       return activePositions.find((p) => p.position.coin === coin)?.position;
     }, [
+      isPositionSessionCurrent,
       activeAccount?.accountAddress,
       activePositions,
       positionsOwner,
@@ -208,7 +212,13 @@ const AdjustPositionMarginForm = memo(
     }, [amount, action, maxAdd, maxRemove]);
 
     const handleSubmit = useCallback(async () => {
-      if (!isValidAmount || assetId === null || !currentPosition) return;
+      if (
+        !isPositionSessionCurrent() ||
+        !isValidAmount ||
+        assetId === null ||
+        !currentPosition
+      )
+        return;
 
       setIsSubmitting(true);
       try {
@@ -232,6 +242,7 @@ const AdjustPositionMarginForm = memo(
         setIsSubmitting(false);
       }
     }, [
+      isPositionSessionCurrent,
       tradingUiMode,
       expectedAccountAddress,
       isValidAmount,
