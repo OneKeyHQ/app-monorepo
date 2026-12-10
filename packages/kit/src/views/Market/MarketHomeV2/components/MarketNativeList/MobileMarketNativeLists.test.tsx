@@ -1233,11 +1233,17 @@ describe('native market listing favorites', () => {
         volumeSubtitle?: boolean;
       };
       expect(row.volumeSubtitle).toBeUndefined();
-      expect(row.subtitlePrefix?.text).toBe('Apple');
       if (expectedMode === 'three') {
+        expect(row.subtitlePrefix?.text).toBe('Apple');
         expect(row.subtitle).toBeUndefined();
+      } else if (expectedMode === 'two') {
+        // The list header names the volume, so the figure stays bare.
+        expect(row.subtitlePrefix?.text).toBe('Apple');
+        expect(row.subtitle).toMatch(/^\$/);
       } else {
-        expect(row.subtitle).toBeDefined();
+        // Compact rows have no column header: the company name alone.
+        expect(row.subtitle).toBe('Apple');
+        expect(row.subtitlePrefix).toBeUndefined();
       }
     });
     expect(mockNativeListMounts).toBe(mountCount + 1);

@@ -450,6 +450,47 @@ describe('market native list rows', () => {
     expect(withoutName.subtitlePrefix).toBeUndefined();
   });
 
+  it('labels a volume subtitle when the list asks for it', () => {
+    const labeled: IMarketNativeListPresentation = {
+      ...presentation,
+      volumeSubtitleLabel: (volume) => `Vol ${volume}`,
+    };
+    expect(
+      buildTokenMarketRow({ item: token, presentation: labeled }),
+    ).toMatchObject({
+      subtitle: 'Vol $123.46K',
+      subtitlePrefix: { text: 'Tiny Corp' },
+    });
+    // The Perps tab leads with the asset name and leaves its volume bare.
+    expect(
+      buildPerpsMarketRow({ item: perp, presentation: labeled }).subtitle,
+    ).toBe('$123.46M');
+    const listing: IMarketToken = {
+      ...token,
+      id: 'stock:AAPL',
+      stockId: 'AAPL',
+      name: 'Apple',
+      address: '',
+      networkId: '',
+      stock: undefined,
+    };
+    // A favorited stock listing shows its company name, not a volume.
+    expect(
+      buildTokenMarketRow({
+        item: listing,
+        presentation: labeled,
+        watchlist: true,
+      }).subtitle,
+    ).toBe('Apple');
+    // No volume, no label.
+    expect(
+      buildTokenMarketRow({
+        item: { ...token, turnover: 0 },
+        presentation: labeled,
+      }).subtitle,
+    ).toBeUndefined();
+  });
+
   it('names a favorited stock listing by its company alone, without a volume', () => {
     const listing: IMarketToken = {
       ...token,
@@ -593,18 +634,24 @@ describe('market native list rows', () => {
         volume24h: '45000000000',
       },
       presentation,
+      responsive: true,
     });
     const tokenRow = buildTokenMarketRow({ item: token, presentation });
 
-    // The second line is the watchlist stock row's: the capped name, then the
-    // volume.
-    expect(stock.subtitlePrefix).toEqual({
-      text: 'SPDR S&P 500 ETF Trust',
-      gap: 6,
-      maxWidth: 66,
-      style: { fontSize: 12, fontWeight: 'regular', lineHeight: 16 },
+    // Compact rows show the company name alone; the volume is the shares' own
+    // trading, not the tokenized variants traded in the app.
+    expect(stock.subtitle).toBe('SPDR S&P 500 ETF Trust');
+    expect(stock.subtitlePrefix).toBeUndefined();
+    // Wide rows, under a Name / Volume header, keep the capped name and volume.
+    expect(stock.wideSubtitle).toEqual({
+      subtitle: '$45B',
+      subtitlePrefix: {
+        text: 'SPDR S&P 500 ETF Trust',
+        gap: 6,
+        maxWidth: 66,
+        style: { fontSize: 12, fontWeight: 'regular', lineHeight: 16 },
+      },
     });
-    expect(stock.subtitle).toBe('$45B');
 
     expect(stock.leading).toMatchObject({
       kind: 'token',

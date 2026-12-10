@@ -7,6 +7,7 @@ import {
   buildQuoteMetrics,
   formatNumber,
   formatVolume,
+  labelVolumeSubtitle,
   marketImage,
   marketTokenFallback,
   perpsBadges,
@@ -74,10 +75,12 @@ function tokenBadges(
 function resolveTokenRowSubtitle(
   item: IMarketToken,
   watchlist: boolean,
+  presentation: IMarketNativeListPresentation,
 ): Pick<MarketRow, 'subtitle' | 'subtitlePrefix'> {
+  const volume = labelVolumeSubtitle(formatVolume(item.turnover), presentation);
   if (!watchlist) {
     return {
-      subtitle: formatVolume(item.turnover),
+      subtitle: volume,
       subtitlePrefix: buildNameSubtitlePrefix(
         item.stock?.subtitle ?? item.perpsSubtitle ?? getStockListingName(item),
       ),
@@ -86,7 +89,7 @@ function resolveTokenRowSubtitle(
   if (getMarketWatchlistRowKind(item) === 'stock') {
     return { subtitle: getStockListingName(item) };
   }
-  return { subtitle: formatVolume(item.turnover) };
+  return { subtitle: volume };
 }
 
 // Long press opens the Favorites menu (move to top / remove) on watchlist
@@ -148,7 +151,7 @@ export function buildTokenMarketRow({
       borderColor: presentation.tokenBorderColor,
     },
     title: item.symbol,
-    ...resolveTokenRowSubtitle(item, watchlist),
+    ...resolveTokenRowSubtitle(item, watchlist, presentation),
     price: price.text,
     priceSegments: price.textSegments,
     change,
@@ -161,6 +164,10 @@ export function buildTokenMarketRow({
           ),
           volumeSubtitle:
             !watchlist || getMarketWatchlistRowKind(item) !== 'stock',
+          wideSubtitle:
+            !watchlist || getMarketWatchlistRowKind(item) !== 'stock'
+              ? { subtitle: formatVolume(item.turnover) }
+              : undefined,
         }
       : {}),
     badges: isPerp
@@ -229,8 +236,9 @@ export function buildStockMarketRow({
       borderColor: presentation.tokenBorderColor,
     },
     title: item.symbol,
-    subtitle: formatVolume(item.volume24h),
-    subtitlePrefix: buildNameSubtitlePrefix(item.name),
+    // Compact rows name the company only: the volume is the shares' own
+    // trading, not the tokenized variants traded in the app.
+    subtitle: item.name.trim() || undefined,
     price: price.text,
     priceSegments: price.textSegments,
     change,
@@ -242,6 +250,10 @@ export function buildStockMarketRow({
             formatVolume(item.volume24h),
           ),
           volumeSubtitle: true,
+          wideSubtitle: {
+            subtitle: formatVolume(item.volume24h),
+            subtitlePrefix: buildNameSubtitlePrefix(item.name),
+          },
         }
       : {}),
     pressActionKey: 'open-detail',
@@ -302,7 +314,7 @@ export function buildTopCoinMarketRow({
       borderColor: presentation.tokenBorderColor,
     },
     title: symbol,
-    subtitle: formatVolume(item.volume24h),
+    subtitle: labelVolumeSubtitle(formatVolume(item.volume24h), presentation),
     price: price.text,
     priceSegments: price.textSegments,
     change,
@@ -314,6 +326,7 @@ export function buildTopCoinMarketRow({
             formatVolume(item.volume24h),
           ),
           volumeSubtitle: true,
+          wideSubtitle: { subtitle: formatVolume(item.volume24h) },
         }
       : {}),
     pressActionKey: 'open-detail',
