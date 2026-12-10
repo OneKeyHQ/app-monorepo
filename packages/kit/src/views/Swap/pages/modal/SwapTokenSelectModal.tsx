@@ -131,7 +131,6 @@ import {
   buildSwapStockSelectableNetworks,
   buildSwapTokenSelectorDisableNetworks,
   buildSwapTokenSelectorMoreNetworkIds,
-  buildSwapTokenSelectorNetworkValues,
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
@@ -465,7 +464,8 @@ const SwapTokenSelectPage = ({
     ? (selectorAddressInfo.accountInfo?.account?.id ??
       selectorAddressInfo.accountInfo?.dbAccount?.id)
     : undefined;
-  // The sidebar summarizes wallet holdings independently of the token filter.
+  // The desktop sidebar and the compact "more networks" page summarize
+  // wallet holdings independently of the token filter.
   const selectorAllNetworkTokenListCacheKey = useMemo(
     () =>
       buildSwapAllNetworkTokenListCacheKey({
@@ -498,7 +498,7 @@ const SwapTokenSelectPage = ({
         tokenSelectorCacheEpoch.identity
       : tokenSelectorCacheEpoch.identity === 0);
   const desktopSessionScopeKey = `${selectorAllNetworkTokenListCacheKey}__${tokenSelectorCacheEpoch.identity}`;
-  const selectorAllNetworkTokenListReady = useMemo(
+  const selectorNetworksReady = useMemo(
     () => isSwapNetworkCacheReadyForBasicList(rawSwapNetworks),
     [rawSwapNetworks],
   );
@@ -507,44 +507,52 @@ const SwapTokenSelectPage = ({
     selectorAddressInfo.accountInfo?.ready &&
     (selectorIndexedAccountId || selectorOtherWalletTypeAccountId),
   );
-  const isSingleNetworkSelected = Boolean(
-    currentSelectNetwork && !currentSelectNetwork.isAllNetworks,
-  );
-  // The compact selector has no preload: load the account's all-network
-  // holdings once it opens so the "more networks" page can group networks
-  // like the desktop column. Without a policy the action returns early while
-  // its snapshot is current, so this only loads again after a refresh event
-  // (e.g. a finished swap) or an account change. The All Networks view runs
-  // its own revalidating load, so it is left alone.
+  // Desktop, web and the wide extension already keep this snapshot loaded:
+  // the main page preloads it and every selector opening revalidates it.
+  const hasFullChainListLoader =
+    platformEnv.isDesktop ||
+    platformEnv.isWeb ||
+    (platformEnv.isExtension && gtMd);
+  const allNetworkLoadScopeRef = useRef<string | undefined>(undefined);
+  // Elsewhere the holdings are only loaded while All Networks is selected.
+  // Load them once per opening so the "more networks" page can group networks
+  // like the desktop column, and again after a refresh event (e.g. a finished
+  // swap) or an account change. The action itself returns early while its
+  // snapshot is current.
   useEffect(() => {
     if (
-      useDesktopTokenSelector ||
+      hasFullChainListLoader ||
       isSwapStockSelectTarget ||
       swapTypeSwitch === ESwapTabSwitchType.STOCK ||
-      !isSingleNetworkSelected ||
       !selectorAccountReady ||
-      !selectorAllNetworkTokenListReady
+      !selectorNetworksReady
     ) {
       return;
     }
+    const loadScope = `${selectorAllNetworkTokenListCacheKey}__${tokenSelectorCacheEpoch.refresh}__${tokenSelectorCacheEpoch.identity}`;
+    if (allNetworkLoadScopeRef.current === loadScope) {
+      return;
+    }
+    allNetworkLoadScopeRef.current = loadScope;
     void swapLoadAllNetworkTokenList(
       selectorIndexedAccountId,
       selectorOtherWalletTypeAccountId,
       false,
       settingsPersistAtom.currencyInfo.id,
+      { background: true },
     ).catch(() => undefined);
   }, [
-    isSingleNetworkSelected,
+    hasFullChainListLoader,
     isSwapStockSelectTarget,
     selectorAccountReady,
-    selectorAllNetworkTokenListReady,
+    selectorAllNetworkTokenListCacheKey,
     selectorIndexedAccountId,
+    selectorNetworksReady,
     selectorOtherWalletTypeAccountId,
     settingsPersistAtom.currencyInfo.id,
     swapLoadAllNetworkTokenList,
     swapTypeSwitch,
     tokenSelectorCacheEpoch,
-    useDesktopTokenSelector,
   ]);
   const fromTokenRef = useRef<ISwapToken | undefined>(fromToken);
   const toTokenRef = useRef<ISwapToken | undefined>(toToken);
@@ -1512,7 +1520,7 @@ const SwapTokenSelectPage = ({
           <SwapTokenSelectorDesktop
             key={desktopSessionScopeKey}
             sessionScopeKey={desktopSessionScopeKey}
-            networksReady={selectorAllNetworkTokenListReady}
+            networksReady={selectorNetworksReady}
             allNetwork={allNetwork}
             networks={networkFilterData.networks}
             sameChainNetwork={networkFilterData.sameChainNetwork}
@@ -1601,11 +1609,7 @@ const SwapTokenSelectPage = ({
               onMoreNetwork={() => {
                 // Same three layers as the desktop network column: the
                 // same-chain network, networks with assets by value, then
-                // every other network A-Z. Values come from the same
-                // all-network holdings the desktop column sums up; until that
-                // snapshot is ready the page lists no asset section. The page
-                // counts a network as holding assets above 1 unit of the
-                // display currency, the desktop column above zero.
+                // every other network A-Z.
                 const moreNetworkIds = buildSwapTokenSelectorMoreNetworkIds({
                   networks: networkFilterData.networks,
                   sameChainNetwork: networkFilterData.sameChainNetwork,
@@ -1616,9 +1620,18 @@ const SwapTokenSelectPage = ({
                 if (moreNetworkIds.length === 0) return;
                 openChainSelector({
                   networkIds: moreNetworkIds,
-                  networkValues: selectorAssetNetworks
-                    ? buildSwapTokenSelectorNetworkValues(selectorAssetNetworks)
-                    : undefined,
+                  // The holdings the desktop column sums up. Until that
+                  // snapshot is ready the page lists no asset section. The
+                  // page counts a network as holding assets above 1 unit of
+                  // the display currency, the desktop column above zero.
+                  networkValues:
+                    selectorAssetNetworks &&
+                    Object.fromEntries(
+                      selectorAssetNetworks.map(({ network, fiatValue }) => [
+                        network.networkId,
+                        fiatValue,
+                      ]),
+                    ),
                   networkValueCurrency: settingsPersistAtom.currencyInfo.id,
                   hideLowValueNetworkValue: true,
                   groupByNetworkValue: true,

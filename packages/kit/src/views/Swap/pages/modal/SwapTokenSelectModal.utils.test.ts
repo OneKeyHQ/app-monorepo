@@ -9,7 +9,6 @@ import {
   buildSwapStockSelectableNetworks,
   buildSwapTokenSelectorDisableNetworks,
   buildSwapTokenSelectorMoreNetworkIds,
-  buildSwapTokenSelectorNetworkValues,
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
@@ -347,27 +346,6 @@ describe('buildSwapTokenSelectorMoreNetworkIds', () => {
         disableNetworks: ['sol--101', 'evm--8453'],
       }),
     ).toEqual(['evm--42161', 'evm--56', 'sol--101']);
-  });
-});
-
-describe('buildSwapTokenSelectorNetworkValues', () => {
-  it('keys each network total by its network id', () => {
-    expect(
-      buildSwapTokenSelectorNetworkValues([
-        {
-          network: { networkId: 'evm--1', name: 'Ethereum' } as ISwapNetwork,
-          fiatValue: '120.5',
-        },
-        {
-          network: { networkId: 'sol--101', name: 'Solana' } as ISwapNetwork,
-          fiatValue: '3',
-        },
-      ]),
-    ).toEqual({ 'evm--1': '120.5', 'sol--101': '3' });
-  });
-
-  it('returns an empty map when the account holds nothing', () => {
-    expect(buildSwapTokenSelectorNetworkValues([])).toEqual({});
   });
 });
 

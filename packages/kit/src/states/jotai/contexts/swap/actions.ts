@@ -4783,6 +4783,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         lpToken,
         currency,
         throwOnError: true,
+        ...(options?.background ? { isTokenListPrefetch: true } : {}),
         ...(isStockProtocol(protocol)
           ? { limit: swapStockTokenListMaxCount }
           : {}),
