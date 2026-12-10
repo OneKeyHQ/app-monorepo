@@ -557,6 +557,8 @@ export function SwapStockMarketPanel({
   const {
     stockDetail,
     stockId,
+    stockQuoteFetchedAt,
+    stockEnteredAt,
     isStockDetailReady,
     isStockDetailStatusError,
     selectedTokenVariant,
@@ -572,10 +574,14 @@ export function SwapStockMarketPanel({
     selectSession,
     showsSessions,
     chartRanges,
+    tradingHours,
   } = useStockSimpleChartSelection(
     priceMode,
     stockDetail?.marketStatus?.session,
     hasStockSimpleChartSessions(stockDetail),
+    stockId,
+    stockQuoteFetchedAt,
+    stockEnteredAt,
   );
   const { displayStockTokenDetail: tokenDetail, currentStockToken } =
     useSwapStockTradeContext();
@@ -747,6 +753,7 @@ export function SwapStockMarketPanel({
               height={32}
               capsuleSession={capsuleSession}
               session={session}
+              tradingHours={tradingHours}
               onSessionChange={selectSession}
             />
           ) : null}
@@ -791,6 +798,7 @@ export function SwapStockMarketPanel({
               height={32}
               capsuleSession={capsuleSession}
               session={session}
+              tradingHours={tradingHours}
               onSessionChange={selectSession}
             />
           ) : null}
@@ -847,6 +855,7 @@ export function SwapStockMarketPanel({
           onRangeChange={handleChartRangeChange}
           range={range}
           session={session}
+          tradingHours={tradingHours}
           stockId={stockId}
           stockDetail={stockDetail}
           tokenDetail={tokenDetail}
