@@ -52,12 +52,16 @@ export type IChainSelectorParams = {
   networkValues?: Record<string, string>;
   networkValueCurrency?: string;
   // Grouped list only: lift valued networks into a top "Networks with assets"
-  // section like the wallet network selector, instead of A-Z only.
+  // section like the wallet network selector, instead of A-Z only. Rows in
+  // the A-Z sections keep the order of `networkIds`.
   groupByNetworkValue?: boolean;
   recentNetworksEnabled?: boolean;
   // Grouped list only: mark the current network with a row background, like
   // the wallet network selector, instead of a check mark.
   highlightSelected?: boolean;
+  // Grouped list only: listed first with a badge (Swap's same-chain network)
+  // and left out of the sections below. It stays listed even when it is in
+  // `disableNetworkIds`; set `disabled` to dim its row.
   featuredNetwork?: {
     networkId: string;
     badgeText: string;
