@@ -45,7 +45,10 @@ import { buildSoftwareUpdateParams } from './updateAnalytics';
 // applied via a pending install task on restart instead of a "ready" dialog.
 import { showUpdateDialogUI } from './updateDialogs';
 import { isAutoUpdateStrategy, isForceUpdateStrategy } from './updateStrategy';
-import { useDownloadPackage } from './useDownloadPackage';
+import {
+  runWithInstallPackageLock,
+  useDownloadPackage,
+} from './useDownloadPackage';
 
 // Module-level guard so the first-launch dispatch effect fires exactly
 // once across the lifetime of the app, even if AppUpdateForeground is
@@ -189,7 +192,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     [holdDeferredGuides],
   );
   const {
-    downloadPackage,
+    downloadPackage: downloadUpdatePackage,
     verifyPackage,
     verifyASC,
     downloadASC,
@@ -245,6 +248,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       }, 0);
     },
     [appUpdateInfo.updateStrategy, navigation, scheduleUpdateUi],
+  );
+
+  const downloadPackage = useCallback(
+    () =>
+      downloadUpdatePackage({
+        onForceUpdate: (latestVersion) =>
+          toUpdatePreviewPage(true, { latestVersion, isForceUpdate: true }),
+      }),
+    [downloadUpdatePackage, toUpdatePreviewPage],
   );
 
   // OK-55397: silent updates no longer show a "ready" dialog. The downloaded
@@ -600,8 +612,12 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               info.downloadedEvent?.signature &&
               info.downloadedEvent?.sha256
             ) {
-              void BundleUpdate.installBundle(info.downloadedEvent).catch(
-                async (error: unknown) => {
+              const bundleEvent = info.downloadedEvent;
+              void runWithInstallPackageLock(async () => {
+                try {
+                  await BundleUpdate.installBundle(bundleEvent);
+                  return { lockUntilRestart: true };
+                } catch (error: unknown) {
                   const installError = getUpdateError(error, 'install');
                   defaultLogger.app.appUpdate.endInstallPackage(
                     false,
@@ -624,8 +640,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                       .invalidateCorruptedReadyPackage?.(installError, info)
                       .catch(() => undefined);
                   }
-                },
-              );
+                  return { lockUntilRestart: false };
+                }
+              });
             } else {
               defaultLogger.app.appUpdate.endInstallPackage(
                 false,

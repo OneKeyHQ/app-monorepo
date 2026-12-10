@@ -113,6 +113,8 @@ export interface IHostSecurityCheckSources {
 export interface IHostSecurity {
   host: string;
   level: EHostSecurityLevel;
+  // The check itself failed: the level is then only a stand-in, and says nothing about the site.
+  isCheckFailed?: boolean;
   attackTypes: IAttackType[];
   phishingSite: boolean;
   checkSources: IHostSecurityCheckSources[];

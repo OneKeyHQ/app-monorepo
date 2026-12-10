@@ -122,7 +122,10 @@ const mockSwapActions = {
   },
 };
 
-jest.mock('@onekeyhq/components', () => ({ useIsOverlayPage: () => false }));
+jest.mock('@onekeyhq/components', () => ({
+  useIsOverlayPage: () => false,
+  useIsWebHorizontalLayout: () => false,
+}));
 jest.mock('../../../hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => mockIsFocused,
 }));
@@ -2410,6 +2413,172 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     jest.useRealTimers();
+  });
+
+  describe('Home moves to another account', () => {
+    const ownerKey = 'bootstrap-wallet|bootstrap-account|default';
+    const chosenFrom: ISwapToken = {
+      ...marketToken,
+      contractAddress: '0xchosen',
+      symbol: 'CHOSEN',
+    };
+    const defaultPair = configuredNetwork.defaultSelectTokenDetail;
+    async function switchHomeAccount({
+      automatic,
+      networkId,
+    }: {
+      automatic: boolean;
+      networkId: string;
+    }) {
+      const fromToken = automatic ? defaultPair?.from : chosenFrom;
+      const toToken = automatic ? defaultPair?.to : marketToken;
+      mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      mockStore.set(swapSelectFromTokenAtom(), fromToken);
+      mockStore.set(swapSelectToTokenAtom(), toToken);
+      mockStore.set(swapSelectedTokensColdStartContextAtom(), {
+        accountKey: ownerKey,
+        networkId: 'evm--1',
+        swapType: ESwapTabSwitchType.SWAP,
+        updatedAt: 1,
+        defaultTokenSeed:
+          automatic && fromToken && toToken
+            ? {
+                fromToken: {
+                  networkId: fromToken.networkId,
+                  contractAddress: fromToken.contractAddress,
+                },
+                toToken: {
+                  networkId: toToken.networkId,
+                  contractAddress: toToken.contractAddress,
+                },
+              }
+            : undefined,
+      });
+      mockStore.set(swapInitialSelectedTokensSyncedAtom(), true);
+      const anotherHome = {
+        ...homeInfo,
+        selectedAccount: {
+          ...homeSelectedAccount,
+          indexedAccountId: 'another-account',
+          networkId,
+        },
+        selectedAccountUpdatedAt: 300,
+      };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(anotherHome);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(anotherHome);
+      mockFetchNetworks.mockResolvedValue([configuredNetwork]);
+      const view = renderMarket({});
+      await waitFor(() =>
+        expect(selectedAccount.indexedAccountId).toBe('another-account'),
+      );
+      await waitFor(() =>
+        expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('success'),
+      );
+      // The Swap account has followed Home; let every later pass settle.
+      view.rerender({});
+      await act(async () => {});
+      return { fromToken, toToken };
+    }
+
+    it.each([
+      { label: 'the pair the user chose', automatic: false },
+      { label: 'an automatic default pair', automatic: true },
+    ])('keeps $label on the same network', async ({ automatic }) => {
+      const { fromToken, toToken } = await switchHomeAccount({
+        automatic,
+        networkId: 'evm--1',
+      });
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(toToken);
+      const context = mockStore.get(swapSelectedTokensColdStartContextAtom());
+      expect(context?.accountKey).toBe(
+        'bootstrap-wallet|another-account|default',
+      );
+      expect(Boolean(context?.defaultTokenSeed)).toBe(automatic);
+      expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
+    });
+
+    it('keeps the pair the user chose on another network', async () => {
+      const { fromToken, toToken } = await switchHomeAccount({
+        automatic: false,
+        networkId: sol.networkId,
+      });
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(toToken);
+    });
+
+    it('moves an automatic default pair to the new account network', async () => {
+      await switchHomeAccount({ automatic: true, networkId: sol.networkId });
+      expect(mockStore.get(swapSelectFromTokenAtom())?.networkId).toBe(
+        sol.networkId,
+      );
+      expect(
+        mockStore.get(swapSelectedTokensColdStartContextAtom())?.accountKey,
+      ).toBe('bootstrap-wallet|another-account|default');
+    });
+
+    it('leaves a pair that was replaced while its Home sync was pending', async () => {
+      mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      mockStore.set(swapSelectFromTokenAtom(), chosenFrom);
+      mockStore.set(swapSelectToTokenAtom(), marketToken);
+      mockStore.set(swapSelectedTokensColdStartContextAtom(), {
+        accountKey: ownerKey,
+        networkId: 'evm--1',
+        swapType: ESwapTabSwitchType.SWAP,
+        updatedAt: 1,
+      });
+      mockStore.set(swapInitialSelectedTokensSyncedAtom(), true);
+      const anotherHome = {
+        ...homeInfo,
+        selectedAccount: {
+          ...homeSelectedAccount,
+          indexedAccountId: 'another-account',
+          networkId: sol.networkId,
+        },
+        selectedAccountUpdatedAt: 300,
+      };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(anotherHome);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(anotherHome);
+      mockFetchNetworks.mockResolvedValue([configuredNetwork]);
+      const updateGate = deferred<void>();
+      mockUpdateSelectedAccount.mockImplementationOnce(async (update) => {
+        await updateGate.promise;
+        selectedAccount = update.builder(selectedAccount);
+        return { outcome: 'commit' };
+      });
+      const view = renderMarket({});
+      await waitFor(() => expect(mockUpdateSelectedAccount).toHaveBeenCalled());
+      // The form that started the sync is replaced by one that loads another
+      // pair, as the Home trade column does for another Home network.
+      view.unmount();
+      const replacementContext = {
+        accountKey: 'bootstrap-wallet|another-account|default',
+        networkId: sol.networkId,
+        swapType: ESwapTabSwitchType.SWAP,
+        updatedAt: 2,
+      };
+      act(() => {
+        mockStore.set(swapSelectFromTokenAtom(), marketToken);
+        mockStore.set(swapSelectToTokenAtom(), chosenFrom);
+        mockStore.set(
+          swapSelectedTokensColdStartContextAtom(),
+          replacementContext,
+        );
+      });
+      await act(async () => updateGate.resolve());
+      await act(async () => {});
+      expect(mockStore.get(swapSelectedTokensColdStartContextAtom())).toBe(
+        replacementContext,
+      );
+    });
   });
 
   it('retries one cancelled Home sync for an untouched empty entry', async () => {

@@ -8,6 +8,7 @@ on:
     paths:
       - '.env.version'
       - '.github/workflows/web-embed-prebundle.yml'
+      - 'apps/ext/src/assets/preload-html-head.js'
       - 'apps/web-embed/**'
       - 'development/**'
       - 'package.json'
@@ -47,7 +48,7 @@ jobs:
       contents: read
       packages: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     outputs:
       exists: ${{ steps.artifact.outputs.exists }}
       tag: ${{ steps.artifact.outputs.tag }}
@@ -92,14 +93,11 @@ jobs:
             node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-
 
       - name: Install dependency graph
+        id: dependencies
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: yarn install --immutable --mode=skip-build
-
-      # skip-build skips postinstall; the tag tracer reads the generated
-      # brand font manifest, so generate it (forced fallback, see env).
-      - name: Generate brand font slot
-        run: node development/scripts/fonts-sync.js
+          NODE_OPTIONS: --max_old_space_size=8192
+        uses: ./.github/actions/install-dependencies
 
       - name: Verify OCI configuration
         run: |
@@ -147,6 +145,10 @@ jobs:
             printf '%s\n' "$descriptor" >&2
             exit 1
           fi
+
+      - name: Unmount dependency image
+        if: always() && steps.dependencies.outcome != 'skipped'
+        run: python3 .github/scripts/ci-dependencies.py cleanup
 
   build:
     name: Build web-embed prebundle

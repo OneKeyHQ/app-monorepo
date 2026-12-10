@@ -34,14 +34,15 @@ const SwapInputActions = ({
   fromToken,
   accountInfo,
   activeAccount,
+  preserveAccountForNetwork,
 }: {
   // Web and desktop only: phones carry the stages on the bar above the
   // keyboard.
   showPercentageInput: boolean;
   percentageInputDisabled?: boolean;
   showActionBuy: boolean;
-  // Green when the chip is the recovery action (partial balance); subdued
-  // when the main button already reads "Deposit to Trade" (zero balance).
+  // Green when the chip is the only recovery action; subdued when the main
+  // button is already the top-up entry (zero or short balance).
   actionBuyHighlighted?: boolean;
   // Runs when the deposit modal closes so the surface can reload its own
   // balance; surfaces that never show the chip may leave it out.
@@ -52,6 +53,7 @@ const SwapInputActions = ({
   // lookup is pending, in which case the chip resolves it from activeAccount.
   accountInfo?: IAccountSelectorActiveAccountInfo;
   activeAccount?: IAccountSelectorActiveAccountInfo;
+  preserveAccountForNetwork?: boolean;
 }) => {
   const intl = useIntl();
   const { gtSm } = useMedia();
@@ -64,6 +66,7 @@ const SwapInputActions = ({
     token: fromToken,
     accountInfo,
     activeAccount,
+    preserveAccountForNetwork,
     onClose: onDepositClose,
   });
   const actionBuyColor = actionBuyHighlighted

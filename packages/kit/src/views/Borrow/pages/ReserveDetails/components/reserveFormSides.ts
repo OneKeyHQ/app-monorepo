@@ -1,151 +1,176 @@
-import type { IBorrowReserveFormTab } from '@onekeyhq/shared/src/routes';
+import BigNumber from 'bignumber.js';
+
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IBorrowReserveSide } from '@onekeyhq/shared/src/routes';
 import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
-// The reserve page's form (demo 11-03): one switch over the four sides of a
-// lending market reserve, each side the Borrow manage window's own form
+// What the reserve page's buttons do (12-04). The page only reads: each
+// button opens its own window, one action per window
+export type IReserveAction = 'supply' | 'withdraw' | 'borrow' | 'repay';
 
-// The order the switch reads in
-export const RESERVE_FORM_SIDE_ORDER: IBorrowReserveFormTab[] = [
+// The narrow page's tabs (P290-P296)
+export type IReserveInfoTab = IBorrowReserveSide | 'more';
+
+export type IReserveActionButton = {
+  action: IReserveAction;
+  // Filled: the page's own side (the wide rail), or the open tab's (the foot)
+  isPrimary: boolean;
+  isDisabled: boolean;
+};
+
+export type IReserveSideButtons = {
+  side: IBorrowReserveSide;
+  // Withdraw or Repay beside the side's own action, only where the account
+  // holds some
+  exit?: IReserveActionButton;
+  main: IReserveActionButton;
+};
+
+export type IReserveHolding = {
+  hasSupplied: boolean;
+  hasBorrowed: boolean;
+  // Whether the reserve lends: Borrow is off where it doesn't
+  canBorrow: boolean;
+  // An Aave native reserve without gateway support: a window would resolve
+  // it to the wrong token, so every button is off
+  isNativeActionUnsupported: boolean;
+};
+
+export const RESERVE_ACTION_LABEL: Record<IReserveAction, ETranslations> = {
+  supply: ETranslations.defi_supply,
+  withdraw: ETranslations.global_withdraw,
+  borrow: ETranslations.global_borrow,
+  repay: ETranslations.defi_repay,
+};
+
+/** A side's rate over its buttons, as the charts write it: "2.69%" */
+export function formatReserveRate(apy?: string) {
+  const rate = new BigNumber(apy?.replace(/%$/, '') ?? '');
+  return rate.isFinite() ? `${rate.toFixed(2)}%` : '–';
+}
+
+const EXIT_OF: Record<IBorrowReserveSide, IReserveAction> = {
+  supply: 'withdraw',
+  borrow: 'repay',
+};
+
+export const RESERVE_SIDES: readonly IBorrowReserveSide[] = [
   'supply',
-  'withdraw',
   'borrow',
-  'repay',
 ];
 
 /**
- * The sides that apply to the account and the reserve: Supply always,
- * Withdraw once something is supplied, Borrow where the reserve lends, Repay
- * once something is borrowed
+ * One side's buttons (12-04): Supply, with Withdraw beside it when something
+ * is supplied; Borrow, with Repay beside it when there is a loan
  */
-export function getReserveFormSides({
+export function getReserveSideButtons({
+  side,
+  primarySide,
   hasSupplied,
-  canBorrow,
   hasBorrowed,
-}: {
-  hasSupplied: boolean;
-  canBorrow: boolean;
-  hasBorrowed: boolean;
-}): IBorrowReserveFormTab[] {
-  const applies: Record<IBorrowReserveFormTab, boolean> = {
-    supply: true,
-    withdraw: hasSupplied,
-    borrow: canBorrow,
-    repay: hasBorrowed,
+  canBorrow,
+  isNativeActionUnsupported,
+}: IReserveHolding & {
+  side: IBorrowReserveSide;
+  primarySide: IBorrowReserveSide;
+}): IReserveSideButtons {
+  const holds = side === 'supply' ? hasSupplied : hasBorrowed;
+  return {
+    side,
+    exit: holds
+      ? {
+          action: EXIT_OF[side],
+          isPrimary: false,
+          isDisabled: isNativeActionUnsupported,
+        }
+      : undefined,
+    main: {
+      action: side,
+      isPrimary: side === primarySide,
+      isDisabled:
+        isNativeActionUnsupported || (side === 'borrow' && !canBorrow),
+    },
   };
-  return RESERVE_FORM_SIDE_ORDER.filter((side) => applies[side]);
-}
-
-// The side the page opens on: the one asked for where it applies, else Supply
-export function resolveReserveFormSide({
-  requested,
-  sides,
-}: {
-  requested?: IBorrowReserveFormTab;
-  sides: IBorrowReserveFormTab[];
-}): IBorrowReserveFormTab {
-  return requested && sides.includes(requested) ? requested : 'supply';
 }
 
 /**
- * The sides the switch shows: those that apply, and the one in use even
- * once it no longer does (a repayment that cleared the loan stays on Repay
- * until the user leaves it)
+ * The wide page's rail (D340, D360): both sides at once, each side's rate
+ * over its buttons; the side the page was opened for has the filled button
  */
-export function withSideInUse({
-  sides,
-  side,
-}: {
-  sides: IBorrowReserveFormTab[];
-  side: IBorrowReserveFormTab;
-}): IBorrowReserveFormTab[] {
-  if (sides.includes(side)) {
-    return sides;
-  }
-  return RESERVE_FORM_SIDE_ORDER.filter(
-    (item) => item === side || sides.includes(item),
+export function getReserveRailSides(
+  holding: IReserveHolding & { primarySide: IBorrowReserveSide },
+): IReserveSideButtons[] {
+  return RESERVE_SIDES.map((side) =>
+    getReserveSideButtons({ ...holding, side }),
   );
 }
 
-export type IReserveSideForm = {
-  // The manage window's form behind the side: its supply pair or its borrow
-  // pair, one side of it shown
-  type: EManagePositionType.Supply | EManagePositionType.Borrow;
-  depositOnly: boolean;
-  withdrawOnly: boolean;
-};
-
-export function getReserveSideForm(
-  side: IBorrowReserveFormTab,
-): IReserveSideForm {
-  const isBorrowPair = side === 'borrow' || side === 'repay';
-  const isSecondSide = side === 'withdraw' || side === 'repay';
-  return {
-    type: isBorrowPair
-      ? EManagePositionType.Borrow
-      : EManagePositionType.Supply,
-    depositOnly: !isSecondSide,
-    withdrawOnly: isSecondSide,
-  };
-}
-
-// The amount a route brings goes to the side it was typed for, and only
-// while that side is the one shown
-export function getReserveSideStartAmount({
-  side,
-  requested,
-  amount,
-}: {
-  side: IBorrowReserveFormTab;
-  requested?: IBorrowReserveFormTab;
-  amount?: string;
-}): string | undefined {
-  // Withdraw and Repay take no start amount in their forms
-  const takesAmount = side === 'supply' || side === 'borrow';
-  return takesAmount && side === requested && amount ? amount : undefined;
-}
-
-export type IReserveFooterActions = {
-  supply: { disabled: boolean };
-  // Only where the reserve lends
-  borrow?: { disabled: boolean };
-};
-
 /**
- * The narrow page's footer: Supply, and Borrow where the reserve lends. Each
- * opens the manage window, which says itself what an amount can't do; only a
- * native reserve the market can't build for is off here
+ * The side the narrow page's foot holds (P293, P295, P296): the open info
+ * tab's. More draws no foot of its own: it keeps the last info tab's, so the
+ * foot does not jump
  */
-export function getReserveFooterActions({
-  canBorrow,
-  isNativeActionUnsupported,
+export function getReserveFootSide({
+  tab,
+  lastSide,
 }: {
-  canBorrow: boolean;
-  isNativeActionUnsupported: boolean;
-}): IReserveFooterActions {
-  return {
-    supply: { disabled: isNativeActionUnsupported },
-    ...(canBorrow ? { borrow: { disabled: isNativeActionUnsupported } } : {}),
-  };
+  tab: IReserveInfoTab;
+  lastSide: IBorrowReserveSide;
+}): IBorrowReserveSide {
+  return tab === 'more' ? lastSide : tab;
+}
+
+/** The narrow page's foot: the foot side's buttons, its own action filled */
+export function getReserveFootButtons({
+  tab,
+  lastSide,
+  ...holding
+}: IReserveHolding & {
+  tab: IReserveInfoTab;
+  lastSide: IBorrowReserveSide;
+}): IReserveSideButtons {
+  const side = getReserveFootSide({ tab, lastSide });
+  return getReserveSideButtons({ ...holding, side, primarySide: side });
 }
 
 /**
- * Whether History gives up its word for an icon: three or four sides can
- * leave the line no room for it. Until every width is known it keeps it
+ * The window each action opens (12-04): Supply alone (D341), Withdraw alone
+ * (D473), Repay alone (D470). Borrow opens the Loans window instead
  */
-export function isHistoryCrowded({
-  lineWidth,
-  switchWidth,
-  historyWidth,
-  gap,
-}: {
-  lineWidth: number;
-  switchWidth: number;
-  // History with its word, as last measured
-  historyWidth: number;
-  gap: number;
-}): boolean {
-  if (lineWidth <= 0 || switchWidth <= 0 || historyWidth <= 0) {
-    return false;
+export function getReserveActionWindow(
+  action: Exclude<IReserveAction, 'borrow'>,
+): {
+  type: EManagePositionType;
+  depositOnly?: boolean;
+  withdrawOnly?: boolean;
+} {
+  switch (action) {
+    case 'withdraw':
+      return { type: EManagePositionType.Withdraw, withdrawOnly: true };
+    case 'repay':
+      return { type: EManagePositionType.Repay, withdrawOnly: true };
+    case 'supply':
+    default:
+      return { type: EManagePositionType.Supply, depositOnly: true };
   }
-  return switchWidth + gap + historyWidth > lineWidth;
+}
+
+/**
+ * Where the page's buttons stand (12-04): nowhere until the reserve is in,
+ * nor where the page is pushed inside a window or a sheet, which only reads
+ * it (P290 to P292: Back is the way out). The narrow page the Loans window
+ * opened has no foot either; the wide one keeps its column, Borrow going
+ * back to the window (D360)
+ */
+export function getReserveActionPlacement({
+  hasDetails,
+  isModalPage,
+  isFromLoans,
+}: {
+  hasDetails: boolean;
+  isModalPage: boolean;
+  isFromLoans: boolean;
+}): { showsRail: boolean; showsFoot: boolean } {
+  const showsRail = hasDetails && !isModalPage;
+  return { showsRail, showsFoot: showsRail && !isFromLoans };
 }

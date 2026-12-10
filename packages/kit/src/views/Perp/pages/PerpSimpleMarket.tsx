@@ -346,6 +346,8 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
       positionAccountAddress.toLowerCase()
       ? positionAccountAddress
       : undefined;
+  const positionPending =
+    !currentPosition && Boolean(activeAccount.accountAddress) && !owner;
   const order = (targetCoin: string, side: 'long' | 'short') =>
     navigation.push(EModalPerpRoutes.MobilePerpSimpleOrder, {
       coin: targetCoin,
@@ -366,6 +368,12 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
           </YStack>
         ) : null}
         <XStack px="$5" pb="$5" pt={currentPosition ? '$2.5' : '$5'} gap="$3">
+          {positionPending ? (
+            <>
+              <Skeleton flex={1} height={48} borderRadius="$full" />
+              <Skeleton flex={1} height={48} borderRadius="$full" />
+            </>
+          ) : null}
           {currentPosition ? (
             <>
               <Button
@@ -415,7 +423,8 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 })}
               </Button>
             </>
-          ) : (
+          ) : null}
+          {!currentPosition && !positionPending ? (
             <>
               <PerpActionButton
                 testID="PerpSimpleMarket-3"
@@ -424,7 +433,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 minHeight={48}
                 borderRadius="$full"
                 variant="accent"
-                disabled={!valid || submitting}
+                disabled={submitting}
                 onPress={() => order(coin, 'long')}
               >
                 {intl.formatMessage({ id: ETranslations.perp_trade_long })}
@@ -436,13 +445,13 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
                 minHeight={48}
                 borderRadius="$full"
                 variant="destructive"
-                disabled={!valid || submitting}
+                disabled={submitting}
                 onPress={() => order(coin, 'short')}
               >
                 {intl.formatMessage({ id: ETranslations.perp_trade_short })}
               </PerpActionButton>
             </>
-          )}
+          ) : null}
         </XStack>
       </YStack>
     </Page.Footer>
@@ -668,16 +677,14 @@ function SimpleMarketQuotes({
           hasMarketData={hasMarketData}
         />
       </YStack>
-      {valid ? (
-        <MemoSimpleMarketChart
-          key={`chart-${coin}`}
-          coin={coin}
-          active={focused}
-          assetId={assetId}
-          onPerformanceChange={setChartPerformance}
-          onScrubChange={handleScrubChange}
-        />
-      ) : null}
+      <MemoSimpleMarketChart
+        key={`chart-${coin}`}
+        coin={coin}
+        active={focused}
+        assetId={valid ? assetId : undefined}
+        onPerformanceChange={setChartPerformance}
+        onScrubChange={handleScrubChange}
+      />
     </>
   );
 }

@@ -5,8 +5,13 @@ import {
   logOneKeyIdLoginFailureReason,
 } from '@onekeyhq/kit/src/views/Prime/components/oneKeyIdLoginToastUtils';
 import { usePrimeFreeTrialPendingActionRunner } from '@onekeyhq/kit/src/views/Prime/hooks/usePrimeFreeTrialPendingAction';
+import { usePrimeFreeTrialUpgrade } from '@onekeyhq/kit/src/views/Prime/hooks/usePrimeFreeTrialUpgrade';
 import { EExtOneKeyIdAuthFlow } from '@onekeyhq/shared/src/consts/authConsts';
-import { PrimeLoginDialogCancelError } from '@onekeyhq/shared/src/errors';
+import {
+  PrimeLoginDialogCancelError,
+  PrimeLoginDialogViewPrimeError,
+} from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
@@ -43,6 +48,9 @@ function ExtOneKeyIdAuthOnMountCmp() {
     runPrimeFreeTrialPendingAction,
   );
   runPrimeFreeTrialPendingActionRef.current = runPrimeFreeTrialPendingAction;
+  const { openPrimeDashboard } = usePrimeFreeTrialUpgrade();
+  const openPrimeDashboardRef = useRef(openPrimeDashboard);
+  openPrimeDashboardRef.current = openPrimeDashboard;
 
   useEffect(() => {
     if (!platformEnv.isExtensionUiExpandTab) {
@@ -68,22 +76,50 @@ function ExtOneKeyIdAuthOnMountCmp() {
         const loginStartedAt = Date.now();
         try {
           if (flowInfo.flow === EExtOneKeyIdAuthFlow.Login) {
+            const featureId = flowInfo.freeTrialFeatureId;
+            // The popup hands the free-trial login off without a result, so
+            // this tab reports it.
+            const logLoginResult = (
+              result: 'success' | 'cancelled' | 'failed' | 'viewPrime',
+            ) => {
+              if (featureId) {
+                defaultLogger.prime.subscription.primeFreeTrialLoginResult({
+                  featureName: featureId,
+                  featureId,
+                  result,
+                });
+              }
+            };
             try {
               await loginOneKeyId({
                 toOneKeyIdPageOnLoginSuccess:
                   flowInfo.toOneKeyIdPageOnLoginSuccess,
-                freeTrialFeatureId: flowInfo.freeTrialFeatureId,
+                freeTrialFeatureId: featureId,
               });
             } catch (loginError) {
               if (loginError instanceof PrimeLoginDialogCancelError) {
                 // Only drop the free-trial action this login was started
                 // for; one saved by the popup meanwhile is kept.
-                await backgroundApiProxy.servicePrimeFreeTrial.clearPendingActionCreatedBefore(
-                  { timestamp: loginStartedAt },
-                );
+                const droppedAction =
+                  await backgroundApiProxy.servicePrimeFreeTrial.clearPendingActionCreatedBefore(
+                    { timestamp: loginStartedAt },
+                  );
+                const isViewPrime =
+                  loginError instanceof PrimeLoginDialogViewPrimeError;
+                logLoginResult(isViewPrime ? 'viewPrime' : 'cancelled');
+                if (isViewPrime && featureId) {
+                  openPrimeDashboardRef.current({
+                    featureId,
+                    networkId: droppedAction?.networkId,
+                    freeTrialReason: 'loginDialog',
+                  });
+                }
+              } else {
+                logLoginResult('failed');
               }
               throw loginError;
             }
+            logLoginResult('success');
             // Continue the free-trial action the popup saved before the
             // hand-off, if any. LegacyOAuthBind never consumes the slot.
             await runPrimeFreeTrialPendingActionRef.current();

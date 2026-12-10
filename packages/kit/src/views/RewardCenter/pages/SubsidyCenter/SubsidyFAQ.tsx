@@ -22,7 +22,11 @@ const subsidyFAQs = [
   },
 ];
 
-export function SubsidyFAQ() {
+export function SubsidyFAQ({
+  alignChevronToEdge,
+}: {
+  alignChevronToEdge: boolean;
+}) {
   const intl = useIntl();
   return (
     <Accordion type="single" collapsible>
@@ -63,6 +67,7 @@ export function SubsidyFAQ() {
                 </SizableText>
                 <Stack
                   flexShrink={0}
+                  mr={alignChevronToEdge ? '$-1' : undefined}
                   transition="quick"
                   rotate={open ? '-180deg' : '0deg'}
                 >

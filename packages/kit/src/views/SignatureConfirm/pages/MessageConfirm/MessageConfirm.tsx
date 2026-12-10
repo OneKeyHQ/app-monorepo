@@ -3,10 +3,16 @@ import { memo, useCallback, useEffect, useMemo } from 'react';
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-import { Page, YStack } from '@onekeyhq/components';
+import {
+  HeaderIconButton,
+  Page,
+  YStack,
+  useClipboard,
+} from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -25,8 +31,10 @@ import {
   convertNetworkToSignatureConfirmNetwork,
 } from '@onekeyhq/shared/src/utils/txActionUtils';
 import { EDAppModalPageStatus } from '@onekeyhq/shared/types/dappConnection';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import {
   EParseTxComponentType,
+  EParseTxType,
   type IParseMessageResp,
   type ISignatureConfirmDisplay,
 } from '@onekeyhq/shared/types/signatureConfirm';
@@ -37,21 +45,70 @@ import {
 } from '../../../DAppConnection/components/DAppRequestLayout';
 import { useRiskDetection } from '../../../DAppConnection/hooks/useRiskDetection';
 import {
+  ConfirmFooterProvider,
+  ConfirmFooterRoom,
+} from '../../components/ConfirmSheet/ConfirmFooterRoom';
+import {
+  ConfirmModalSizeProvider,
+  useConfirmModalSize,
+} from '../../components/ConfirmSheet/ConfirmModalSize';
+import {
+  useConfirmSheetHardwareCap,
+  useConfirmSheetScrollProps,
+} from '../../components/ConfirmSheet/ConfirmSheetHeight';
+import {
   SecurityCheckCard,
   buildSecurityCheckModel,
 } from '../../components/SecurityCheckCard';
 import { MessageConfirmActions } from '../../components/SignatureConfirmActions';
 import { MessageAdvancedSettings } from '../../components/SignatureConfirmAdvanced';
-import { MessageDataViewer } from '../../components/SignatureConfirmDataViewer';
+import {
+  WalletBackupNote,
+  useSiteRequestBackupBlock,
+} from '../../components/SignatureConfirmAlert';
+import {
+  DataViewerPage,
+  MessageDataViewer,
+} from '../../components/SignatureConfirmDataViewer';
 import { MessageConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { MessageConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import { SignatureConfirmLoading } from '../../components/SignatureConfirmLoading';
+import {
+  SignatureConfirmMessage,
+  SignatureConfirmPageBody,
+  getSignatureConfirmPageTitle,
+} from '../../components/SignatureConfirmPage';
+import {
+  SIGNATURE_CONFIRM_LOADING_HEADER,
+  SignatureConfirmHeaderTitle,
+  getSignatureConfirmSiteHost,
+  getSignatureConfirmSiteState,
+} from '../../components/SignatureConfirmPage/SignatureConfirmHeaderTitle';
+import { SignatureConfirmRow } from '../../components/SignatureConfirmPage/SignatureConfirmRow';
+import { useSignGuardFindingDetails } from '../../components/SignatureConfirmPage/SignGuardFindingDetails';
+import { SignGuardFindingsProvider } from '../../components/SignatureConfirmPage/signGuardFindings';
+import {
+  SignGuardPush,
+  useInPlacePageWithHeaderButton,
+} from '../../components/SignatureConfirmPage/SignGuardPush';
+import { useInPlaceHeader } from '../../components/SignatureConfirmPage/useInPlaceHeader';
+import { useSignGuardVerdict } from '../../components/SignatureConfirmPage/useSignGuardVerdict';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import SwapInfo from '../../components/SwapInfo';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
+import {
+  getMessagePageText,
+  getSignatureConfirmMessageContent,
+} from '../../pageModel/signatureConfirmMessage';
+import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { isSafeTxDelegateCall } from '../../utils/safeTransaction';
 
+import type { ISignatureConfirmPageInput } from '../../pageModel/signatureConfirmPageModel';
 import type { RouteProp } from '@react-navigation/core';
+
+// The wallet's own signature has nothing to warn of, as today.
+const NOTHING_FOUND = { lines: [], isTickNeeded: false, hasFlaggedRow: false };
 
 export function useDappCloseHandler(
   dappApprove: ReturnType<typeof useDappApproveAction>,
@@ -120,12 +177,13 @@ function MessageConfirm() {
     closeWindowAfterResolved: true,
   });
 
-  const { urlSecurityInfo, isRiskSignMethod } = useRiskDetection({
-    origin: sourceInfo?.origin ?? '',
-    unsignedMessage,
-    walletConnectVerifyContext: sourceInfo?.walletConnectVerifyContext,
-    isWalletConnectRequest: sourceInfo?.isWalletConnectRequest,
-  });
+  const { urlSecurityInfo, isRiskSignMethod, isRiskCheckFailed, riskDetail } =
+    useRiskDetection({
+      origin: sourceInfo?.origin ?? '',
+      unsignedMessage,
+      walletConnectVerifyContext: sourceInfo?.walletConnectVerifyContext,
+      isWalletConnectRequest: sourceInfo?.isWalletConnectRequest,
+    });
 
   const { result, isLoading } = usePromiseResult(
     async () => {
@@ -184,6 +242,8 @@ function MessageConfirm() {
         p,
         isConfirmationRequired: m?.isConfirmationRequired,
         isMessageParseFallback,
+        parseType: isMessageParseFallback ? undefined : m.type,
+        accountAddress,
       };
     },
     [
@@ -215,6 +275,82 @@ function MessageConfirm() {
     isConfirmationRequired,
     isMessageParseFallback,
   } = messageParseResult ?? {};
+
+  const [devSettings] = useDevSettingsPersistAtom();
+  const isNewConfirmLayout = Boolean(
+    devSettings.enabled && devSettings.settings?.newConfirmLayout,
+  );
+  // A site's message waits for the wallet's backup, as its transaction does (S5.2).
+  const backupBlock = useSiteRequestBackupBlock({
+    accountId,
+    isSiteRequest:
+      isNewConfirmLayout &&
+      Boolean(sourceInfo?.origin) &&
+      !walletInternalSign &&
+      !skipBackupCheck,
+  });
+  const messageContent = useMemo(
+    () => getSignatureConfirmMessageContent(unsignedMessage),
+    [unsignedMessage],
+  );
+  const typedData = useMemo(() => {
+    const isTypedData = [
+      EMessageTypesEth.TYPED_DATA_V1,
+      EMessageTypesEth.TYPED_DATA_V3,
+      EMessageTypesEth.TYPED_DATA_V4,
+    ].includes(unsignedMessage.type as EMessageTypesEth);
+    if (!isTypedData) {
+      return undefined;
+    }
+    try {
+      const parsed: unknown = JSON.parse(unsignedMessage.message);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as ISignatureConfirmPageInput['typedData'];
+      }
+    } catch {
+      // Not JSON: the page shows the message as it came.
+    }
+    return undefined;
+  }, [unsignedMessage.message, unsignedMessage.type]);
+  const pageModel = useMemo(() => {
+    if (!isNewConfirmLayout || isMessageParserPending) {
+      return undefined;
+    }
+    const messageFormat: ISignatureConfirmPageInput['messageFormat'] =
+      messageContent.kind === 'raw' ? 'hex' : messageContent.kind;
+    // What is signed goes beyond the text the page shows (an Aptos message's prefix, address, app, chain and nonce).
+    const isMessageInPart =
+      messageContent.kind === 'text' &&
+      getMessagePageText(unsignedMessage) !== messageContent.text;
+    return buildSignatureConfirmPageModel({
+      kind: 'message',
+      // A fallback display is the app's own placeholder: the page shows the message instead.
+      display: !result || result.isMessageParseFallback ? undefined : result.p,
+      parseType: result && 'parseType' in result ? result.parseType : undefined,
+      networkId,
+      accountAddress:
+        (result && 'accountAddress' in result
+          ? result.accountAddress
+          : undefined) ?? '',
+      origin: sourceInfo?.origin,
+      typedData,
+      messageFormat,
+      isMessageInPart,
+      isDeviceSigned:
+        accountUtils.isHwAccount({ accountId }) ||
+        accountUtils.isQrAccount({ accountId }),
+    });
+  }, [
+    accountId,
+    isNewConfirmLayout,
+    isMessageParserPending,
+    result,
+    networkId,
+    sourceInfo?.origin,
+    typedData,
+    messageContent,
+    unsignedMessage,
+  ]);
 
   const showMessageHeaderInfo = useMemo(
     () => !walletInternalSign,
@@ -249,6 +385,14 @@ function MessageConfirm() {
     jsonRpc: transactionSecurityJsonRpc,
   });
 
+  // The new page confirms a Permit the server reads as a revoke, and raises nothing about, as usual (6.10d); the old
+  // layout keeps today's tick.
+  const isRevoke =
+    isNewConfirmLayout &&
+    (result && 'parseType' in result ? result.parseType : undefined) ===
+      EParseTxType.RevokeApproval &&
+    !isConfirmationRequired &&
+    !parsedMessage?.alerts?.length;
   const securityCheckModel = useMemo(
     () =>
       buildSecurityCheckModel({
@@ -266,10 +410,14 @@ function MessageConfirm() {
         isTransactionSecurityPending,
         isTransactionSecurityApplicable,
         isPrimeUser,
+        isRevoke,
+        checksRequestRisks: isNewConfirmLayout,
         intl,
       }),
     [
       intl,
+      isNewConfirmLayout,
+      isRevoke,
       isConfirmationRequired,
       isMessageParseFallback,
       isMessageParserPending,
@@ -285,21 +433,136 @@ function MessageConfirm() {
       urlSecurityInfo,
     ],
   );
+  const pageTitle = pageModel
+    ? getSignatureConfirmPageTitle({
+        intl,
+        title: pageModel.title,
+        fallback:
+          parsedMessage?.title ||
+          intl.formatMessage({
+            id: ETranslations.sig_signature_request_label,
+          }),
+      })
+    : parsedMessage?.title ||
+      intl.formatMessage({
+        id: ETranslations.sig_signature_request_label,
+      });
+  const siteHost = showDAppSiteMark
+    ? getSignatureConfirmSiteHost({ sourceInfo, origin: sourceInfo?.origin })
+    : '';
+  const requestKey = String(sourceInfo?.id ?? '');
+  const verdict = useSignGuardVerdict({
+    isEnabled: Boolean(pageModel),
+    requestKey,
+    model: securityCheckModel,
+    host: siteHost,
+    siteDetail: riskDetail,
+    isSiteCheckFailed: isRiskCheckFailed,
+    components: parsedMessage?.components,
+    alerts: parsedMessage?.alerts,
+    unsignedMessage,
+    isPlainText: messageContent.kind === 'text',
+    accountAddress:
+      result && 'accountAddress' in result ? result.accountAddress : undefined,
+    alertTitle: isSafeTxDelegateCall(typedData)
+      ? intl.formatMessage({
+          id: ETranslations.sign_guard_risky_operation__title,
+        })
+      : undefined,
+  });
+  const signGuardVerdict =
+    verdict && walletInternalSign ? { ...verdict, ...NOTHING_FOUND } : verdict;
+  // The site's mark arrives with what was found about it.
+  const siteState = signGuardVerdict
+    ? getSignatureConfirmSiteState({
+        origin: sourceInfo?.origin,
+        urlSecurityInfo,
+      })
+    : 'none';
+  const confirmModal = useConfirmModalSize(
+    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
+  );
+  const isWide = confirmModal.isWide;
+  const renderRequestTitle = useCallback(
+    () => (
+      <SignatureConfirmHeaderTitle
+        title={pageTitle}
+        host={siteHost}
+        siteState={siteState}
+        isWide={isWide}
+      />
+    ),
+    [isWide, pageTitle, siteHost, siteState],
+  );
+  // Show more's Message › opens the message as it is signed, in place (S7.3), its copy in the header a frame ahead.
+  const {
+    isOpen: isMessageOpen,
+    isHeaderButtonShown: isMessageCopyShown,
+    open: openMessage,
+    close: closeMessage,
+  } = useInPlacePageWithHeaderButton();
+  const messageTitle = intl.formatMessage({
+    id: ETranslations.dapp_connect_message,
+  });
+  const findingDetails = useSignGuardFindingDetails({
+    host: siteHost,
+    verdict: signGuardVerdict,
+    urlSecurityInfo,
+    transactionSecurityInfo,
+    onRetry: retryTransactionSecurityCheck,
+    isRetrying: isTransactionSecurityPending,
+  });
+  const inPlaceHeaderProps = useInPlaceHeader({
+    isEnabled: Boolean(pageModel),
+    renderRequestTitle,
+    pushedPage: isMessageOpen
+      ? { title: messageTitle, onBack: closeMessage }
+      : findingDetails.pushedPage,
+  });
+  const messageDataGroup = useMemo(
+    () => [{ title: 'DATA', data: getMessagePageText(unsignedMessage) }],
+    [unsignedMessage],
+  );
+  const inPlaceDetails = useMemo(
+    () =>
+      isMessageOpen ? <DataViewerPage dataGroup={messageDataGroup} /> : null,
+    [isMessageOpen, messageDataGroup],
+  );
+  // The page's header holds the copy, across from its ‹, as it does for a transaction's data.
+  const { copyText } = useClipboard();
+  const messageText = messageDataGroup[0].data;
+  const renderMessageCopy = useCallback(
+    () => (
+      <HeaderIconButton
+        testID={SignatureConfirmTestIDs.DataViewerCopy}
+        aria-label={intl.formatMessage({ id: ETranslations.global_copy })}
+        icon="Copy3Outline"
+        disabled={!messageText}
+        onPress={() => copyText(messageText)}
+      />
+    ),
+    [copyText, intl, messageText],
+  );
 
   const renderMessageConfirmContent = useCallback(() => {
-    if (isMessageParserPending) {
+    if (isMessageParserPending && !isNewConfirmLayout) {
       return <SignatureConfirmLoading />;
     }
 
-    if (!parsedMessage) {
+    if (!parsedMessage && !isNewConfirmLayout) {
       return null;
     }
+    // The new page is one tree from its skeleton to the message it reads.
+    const isRead =
+      Boolean(parsedMessage) && Boolean(pageModel || !isNewConfirmLayout);
 
-    return (
-      <YStack gap="$5">
-        {showMessageHeaderInfo ? (
+    // The new page keeps 16 under its header (S1.1).
+    const content = (
+      <YStack gap="$5" pt={isNewConfirmLayout ? '$4' : '$0'}>
+        {isRead && showMessageHeaderInfo ? (
           <>
-            {showDAppSiteMark ? (
+            {/* The new page carries the site in its header. */}
+            {showDAppSiteMark && !pageModel ? (
               <DAppSiteMark
                 sourceInfo={sourceInfo}
                 origin={sourceInfo?.origin ?? ''}
@@ -307,29 +570,81 @@ function MessageConfirm() {
                 hideRiskStyle={shouldHideDAppSiteRiskStyle(urlSecurityInfo)}
               />
             ) : null}
-            <SecurityCheckCard
-              model={securityCheckModel}
-              onRetry={retryTransactionSecurityCheck}
-            />
+            {pageModel ? null : (
+              <SecurityCheckCard
+                model={securityCheckModel}
+                onRetry={retryTransactionSecurityCheck}
+              />
+            )}
           </>
         ) : null}
 
-        <MessageConfirmDetails
-          accountId={accountId}
-          networkId={networkId}
-          displayComponents={parsedMessage.components}
-        />
-        <MessageDataViewer unsignedMessage={unsignedMessage} />
-        <MessageConfirmExtraInfo
-          accountId={accountId}
-          networkId={networkId}
-          unsignedMessage={unsignedMessage}
-        />
-        {swapInfo ? <SwapInfo data={swapInfo} /> : null}
-        <MessageAdvancedSettings unsignedMessage={unsignedMessage} />
+        {isNewConfirmLayout ? (
+          <SignatureConfirmPageBody
+            model={pageModel}
+            kind="message"
+            accountId={accountId}
+            networkId={networkId}
+            renderFromNote={
+              backupBlock.isNotBackedUp
+                ? () => <WalletBackupNote wallet={backupBlock.wallet} />
+                : undefined
+            }
+            renderMessage={() => (
+              <SignatureConfirmMessage content={messageContent} />
+            )}
+            renderDetails={() => (
+              <SignatureConfirmRow label={messageTitle} onPress={openMessage}>
+                {null}
+              </SignatureConfirmRow>
+            )}
+          />
+        ) : (
+          <>
+            <MessageConfirmDetails
+              accountId={accountId}
+              networkId={networkId}
+              displayComponents={parsedMessage?.components ?? []}
+            />
+            <MessageDataViewer unsignedMessage={unsignedMessage} />
+          </>
+        )}
+        {isRead ? (
+          <MessageConfirmExtraInfo
+            accountId={accountId}
+            networkId={networkId}
+            unsignedMessage={unsignedMessage}
+          />
+        ) : null}
+        {isRead && swapInfo ? <SwapInfo data={swapInfo} /> : null}
+        {/* The new page opens the message from Show more instead (S7.3). */}
+        {isRead && !isNewConfirmLayout ? (
+          <MessageAdvancedSettings unsignedMessage={unsignedMessage} />
+        ) : null}
       </YStack>
     );
+    // The new page: the message, or a finding's own page, opens over the request, in the same sheet.
+    let roomPage = 'request';
+    if (inPlaceDetails) {
+      roomPage = 'message';
+    } else if (findingDetails.page) {
+      roomPage = 'finding';
+    }
+    return isNewConfirmLayout ? (
+      <>
+        <SignGuardPush
+          page={content}
+          details={inPlaceDetails ?? findingDetails.page}
+        />
+        <ConfirmFooterRoom page={roomPage} />
+      </>
+    ) : (
+      content
+    );
   }, [
+    backupBlock.isNotBackedUp,
+    backupBlock.wallet,
+    isNewConfirmLayout,
     isMessageParserPending,
     parsedMessage,
     showMessageHeaderInfo,
@@ -342,6 +657,12 @@ function MessageConfirm() {
     swapInfo,
     securityCheckModel,
     retryTransactionSecurityCheck,
+    pageModel,
+    messageContent,
+    messageTitle,
+    openMessage,
+    inPlaceDetails,
+    findingDetails.page,
   ]);
 
   const handleOnClose = useCallback(
@@ -372,8 +693,9 @@ function MessageConfirm() {
     });
   }, [accountId]);
 
+  // Today's page asks for the backup in a dialog as it opens; the new one says it on the page instead (S5.2).
   useEffect(() => {
-    if (sourceInfo) {
+    if (sourceInfo && !isNewConfirmLayout) {
       const walletId = accountUtils.getWalletIdFromAccountId({
         accountId,
       });
@@ -383,38 +705,63 @@ function MessageConfirm() {
         });
       }
     }
-  }, [sourceInfo, accountId, skipBackupCheck]);
+  }, [sourceInfo, accountId, skipBackupCheck, isNewConfirmLayout]);
+
+  const isHeaderLoading = isNewConfirmLayout && !pageModel;
+  const confirmSheetScrollProps = useConfirmSheetScrollProps({
+    isHeaderLoading,
+  });
+  useConfirmSheetHardwareCap(accountId);
 
   return (
-    <Page
-      scrollEnabled
-      onClose={handleOnClose}
-      safeAreaEnabled
-      testID={SignatureConfirmTestIDs.MessageConfirmPage}
-    >
-      <Page.Header
-        title={
-          parsedMessage?.title ||
-          intl.formatMessage({ id: ETranslations.sig_signature_request_label })
-        }
-      />
-      <Page.Body testID={SignatureConfirmTestIDs.MessageConfirmBody} px="$5">
-        {renderMessageConfirmContent()}
-      </Page.Body>
-      <MessageConfirmActions
-        accountId={accountId}
-        networkId={networkId}
-        unsignedMessage={unsignedMessage}
-        securityCheckConfirmation={securityCheckModel.confirmation}
-        securityCheckAcknowledgementKey={securityCheckModel.acknowledgementKey}
-        sourceInfo={sourceInfo}
-        walletInternalSign={walletInternalSign}
-        skipBackupCheck={skipBackupCheck}
-        onSuccess={onSuccess}
-        onFail={onFail}
-        onCancel={onCancel}
-      />
-    </Page>
+    <ConfirmModalSizeProvider value={confirmModal.contextValue}>
+      <ConfirmFooterProvider isEnabled={isNewConfirmLayout}>
+        <SignGuardFindingsProvider value={findingDetails.renderLines}>
+          <Page
+            scrollEnabled
+            scrollProps={confirmSheetScrollProps}
+            onClose={handleOnClose}
+            safeAreaEnabled
+            testID={SignatureConfirmTestIDs.MessageConfirmPage}
+          >
+            <Page.Header
+              title={pageTitle}
+              headerRight={isMessageCopyShown ? renderMessageCopy : undefined}
+              {...(isHeaderLoading
+                ? SIGNATURE_CONFIRM_LOADING_HEADER
+                : inPlaceHeaderProps)}
+              {...confirmModal.headerProps}
+            />
+            <Page.Body
+              testID={SignatureConfirmTestIDs.MessageConfirmBody}
+              px="$5"
+            >
+              {renderMessageConfirmContent()}
+            </Page.Body>
+            <MessageConfirmActions
+              accountId={accountId}
+              networkId={networkId}
+              unsignedMessage={unsignedMessage}
+              securityCheckConfirmation={securityCheckModel.confirmation}
+              securityCheckAcknowledgementKey={
+                securityCheckModel.acknowledgementKey
+              }
+              isNewLayout={isNewConfirmLayout}
+              isWalletNotBackedUp={backupBlock.isNotBackedUp}
+              isPageLoading={!pageModel}
+              isInPlacePageOpen={isMessageOpen || findingDetails.isOpen}
+              signGuardVerdict={signGuardVerdict}
+              sourceInfo={sourceInfo}
+              walletInternalSign={walletInternalSign}
+              skipBackupCheck={skipBackupCheck}
+              onSuccess={onSuccess}
+              onFail={onFail}
+              onCancel={onCancel}
+            />
+          </Page>
+        </SignGuardFindingsProvider>
+      </ConfirmFooterProvider>
+    </ConfirmModalSizeProvider>
   );
 }
 

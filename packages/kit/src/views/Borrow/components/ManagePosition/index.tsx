@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,7 +13,8 @@ import { useIntl } from 'react-intl';
 
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
-import { NativeFeeTopUp } from '@onekeyhq/kit/src/views/Staking/components/EstimateNetworkFee/NativeFeeTopUp';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
+import { useReportEarnFormRunning } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFormRunning';
 import StakingFormWrapper from '@onekeyhq/kit/src/views/Staking/components/StakingFormWrapper';
 import {
   EarnFormCompactContext,
@@ -21,7 +23,6 @@ import {
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { getTypedAmountValue } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useUniversalBorrowAction } from '../UniversalBorrowAction';
 
@@ -245,13 +246,46 @@ export function ManagePosition(props: IManagePositionProps) {
     setIsInitialAmountApplied(true);
   }, [decimals, initialAmount, onChangeAmountValue]);
 
+  // Read as the submit runs: new figures, a new price or a new handler from
+  // the parent must not give submitBorrowAction a new identity, which
+  // useBorrowApproval takes for a new request and so drops a running
+  // approval (MANAGE-15)
+  const submitInputs = useMemo(
+    () => ({
+      onConfirm,
+      intl,
+      transactionConfirmation: actionResult.transactionConfirmation,
+      transactionConfirmationLoading:
+        actionResult.transactionConfirmationLoading,
+      price: baseState.price,
+      symbol: tokenSymbol ?? baseState.token?.symbol,
+      currencySymbol: baseState.currencySymbol,
+    }),
+    [
+      onConfirm,
+      intl,
+      actionResult.transactionConfirmation,
+      actionResult.transactionConfirmationLoading,
+      baseState.price,
+      tokenSymbol,
+      baseState.token?.symbol,
+      baseState.currencySymbol,
+    ],
+  );
+  const submitInputsRef = useRef(submitInputs);
+  // Committed values only: a render that never commits (one that suspends)
+  // must not hand the submit its handler
+  useLayoutEffect(() => {
+    submitInputsRef.current = submitInputs;
+  }, [submitInputs]);
+
   // Submit handler
   const submitBorrowAction = useCallback(
     async (
       accountAddress?: string,
       workflowHandoff?: IBorrowWorkflowHandoff,
     ) => {
-      if (!onConfirm) return;
+      if (!submitInputsRef.current.onConfirm) return;
 
       const revision = inputRevisionRef.current;
       const isScopeCurrent = submitScope.capture();
@@ -270,37 +304,39 @@ export function ManagePosition(props: IManagePositionProps) {
         return;
       }
 
+      const latest = submitInputsRef.current;
+      if (!latest.onConfirm) return;
       const amount = getTypedAmountValue(amountValue);
       const supplied = new BigNumber(amount);
       const apy = new BigNumber(
-        actionResult.transactionConfirmation?.apyDetail?.apy ?? '',
+        latest.transactionConfirmation?.apyDetail?.apy ?? '',
       );
       const receiptOutcome =
-        platformEnv.isDesktop &&
+        isEarnDesktopDesignPlatform() &&
         props.isEarnForm &&
         action === 'supply' &&
         supplied.isFinite() &&
         supplied.gt(0) &&
         apy.isFinite() &&
         apy.gt(0) &&
-        !actionResult.transactionConfirmationLoading
+        !latest.transactionConfirmationLoading
           ? {
-              label: intl.formatMessage({
+              label: latest.intl.formatMessage({
                 id: ETranslations.earn_est_annual_rewards__title,
               }),
               values: [
                 getAnnualSupplyValue({
                   amount: supplied,
                   apy,
-                  price: baseState.price,
-                  symbol: tokenSymbol ?? baseState.token?.symbol,
-                  currencySymbol: baseState.currencySymbol,
+                  price: latest.price,
+                  symbol: latest.symbol,
+                  currencySymbol: latest.currencySymbol,
                 }),
               ],
               isEarning: true,
             }
           : undefined;
-      const started = await onConfirm({
+      const started = await latest.onConfirm({
         amount,
         receiptOutcome,
         withdrawAll: baseState.isWithdrawAll,
@@ -319,17 +355,9 @@ export function ManagePosition(props: IManagePositionProps) {
       }
     },
     [
-      onConfirm,
       amountValue,
       baseState.isWithdrawAll,
       baseState.isRepayAll,
-      baseState.price,
-      baseState.token?.symbol,
-      baseState.currencySymbol,
-      tokenSymbol,
-      actionResult.transactionConfirmation,
-      actionResult.transactionConfirmationLoading,
-      intl,
       action,
       props.isEarnForm,
       setAmountValue,
@@ -354,6 +382,8 @@ export function ManagePosition(props: IManagePositionProps) {
     onApprovedSubmit: submitBorrowAction,
     onApprovedTaskSubmit: submitBorrowAction,
   });
+  // The Earn window keeps its cards still while the press runs (EARN-09)
+  useReportEarnFormRunning(submitting || approval.approving);
 
   const {
     onTokenSelectorPress,
@@ -511,12 +541,6 @@ export function ManagePosition(props: IManagePositionProps) {
         ) : (
           <InfoDisplaySection showSwapOrBridge={props.showSwapOrBridge} />
         )}
-        <NativeFeeTopUp
-          accountId={accountId}
-          networkId={networkId}
-          feePayerAddress={actionResult.feePayerAddress}
-          feeFiatValue={actionResult.estimateFeeResp?.feeFiatValue}
-        />
         <ActionFooter
           autoSubmitKey={props.autoSubmitKey}
           autoSubmitAmount={props.autoSubmitAmount}
