@@ -17,7 +17,10 @@ import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
 export function usePerpsNativeChartLines(
   enableTradingUi: boolean,
   target?: IPerpsChartInstrument,
-  compactLabels = false,
+  {
+    compactLabels = false,
+    flushLeft = compactLabels,
+  }: { compactLabels?: boolean; flushLeft?: boolean } = {},
 ) {
   const theme = useTheme();
   const labelBackground = theme.bgApp.val;
@@ -82,18 +85,17 @@ export function usePerpsNativeChartLines(
 
         const labelStyle = compactLabels
           ? {
-              offset: 0,
               backgroundColor: color,
               color: '#FFFFFF',
               priceBadgeBackgroundColor: labelBackground,
             }
           : {
-              offset: isLimitOrder
-                ? { type: 'chartWidthPercentage' as const, value: 70 }
-                : labelOffset,
               backgroundColor: labelBackground,
               color: isLimitOrder ? color : labelColor,
             };
+        const offset = isLimitOrder
+          ? { type: 'chartWidthPercentage' as const, value: 70 }
+          : labelOffset;
         return [
           {
             id,
@@ -109,6 +111,7 @@ export function usePerpsNativeChartLines(
               title: line.label?.left ?? '',
               label: {
                 variant: isLimitOrder ? 'order' : undefined,
+                offset: flushLeft ? 0 : offset,
                 ...labelStyle,
                 quantity: line.qty
                   ? {
@@ -134,6 +137,7 @@ export function usePerpsNativeChartLines(
       lines,
       themeColors,
       compactLabels,
+      flushLeft,
       labelBackground,
       labelColor,
       quantityBackground,

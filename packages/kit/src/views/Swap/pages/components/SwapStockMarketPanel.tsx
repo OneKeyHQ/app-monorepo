@@ -1026,6 +1026,11 @@ export function SwapStockMarketPanel({
             tokenDetail={tokenDetail}
             networkId={currentStockToken?.networkId}
             loading={Boolean(selection?.stockSelectionPending) || !tokenDetail}
+            corporateActionToken={
+              stockId && selectedTokenVariant?.contractAddress
+                ? { ...selectedTokenVariant, stockId }
+                : undefined
+            }
           />
           <XStack justifyContent="center">
             <Button
