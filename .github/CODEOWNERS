@@ -30,6 +30,9 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/scripts/unionBuildHelpers.js  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/scripts/build-release-background-bundle.js  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/scripts/check-split-bundle-integrity.js  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/scripts/native-storage-metro-policy.js  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/scripts/module-id-registry.js  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/build/installer.nsh  @OneKeyHQ/big-fe-reviewer
 /apps/desktop/electron-builder*.config.js  @OneKeyHQ/big-fe-reviewer
 /apps/desktop/electron-dll.config.js  @OneKeyHQ/big-fe-reviewer
 /apps/desktop/entitlements.*.plist  @OneKeyHQ/big-fe-reviewer
@@ -39,6 +42,12 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 /apps/desktop/scripts/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/rspack.config.ts  @OneKeyHQ/big-fe-reviewer
 /apps/ext/scripts/  @OneKeyHQ/big-fe-reviewer
+/apps/web/rspack.config.ts  @OneKeyHQ/big-fe-reviewer
+/apps/web-embed/rspack.config.ts  @OneKeyHQ/big-fe-reviewer
+/apps/web-embed/scripts/web-embed-prebundle.js  @OneKeyHQ/big-fe-reviewer
+/apps/cli/esbuild.config.js  @OneKeyHQ/big-fe-reviewer
+/apps/cli/entitlements.macos-standalone.plist  @OneKeyHQ/big-fe-reviewer
+/apps/cli/scripts/package-macos-standalone.js  @OneKeyHQ/big-fe-reviewer
 /development/rspack/  @OneKeyHQ/big-fe-reviewer
 /development/scripts/postinstall.js  @OneKeyHQ/big-fe-reviewer
 /development/scripts/build-desktop-webview-preload.js  @OneKeyHQ/big-fe-reviewer
