@@ -66,10 +66,7 @@ export default function ChainSelectorPage({
         networks = networks.filter((o) => {
           let isOK = networkIds.includes(o.id);
           if (disableNetworkIds && disableNetworkIds?.length > 0) {
-            isOK =
-              isOK &&
-              (!disableNetworkIds.includes(o.id) ||
-                o.id === featuredNetwork?.networkId);
+            isOK = isOK && !disableNetworkIds.includes(o.id);
           }
           return isOK;
         });
@@ -139,18 +136,6 @@ export default function ChainSelectorPage({
         );
       }
 
-      if (featuredNetwork) {
-        const featuredNetworkIndex = networks.findIndex(
-          (network) => network.id === featuredNetwork.networkId,
-        );
-        if (featuredNetworkIndex > 0) {
-          const [network] = networks.splice(featuredNetworkIndex, 1);
-          if (network) {
-            networks.unshift(network);
-          }
-        }
-      }
-
       return {
         networks,
         disableNetwork,
@@ -167,7 +152,6 @@ export default function ChainSelectorPage({
       accountId,
       networkValues,
       networkValueCurrency,
-      featuredNetwork,
       grouped,
       groupByNetworkValue,
     ],

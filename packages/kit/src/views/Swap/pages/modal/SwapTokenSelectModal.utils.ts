@@ -6,6 +6,8 @@ import {
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { compareNetworkName } from '../../components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils';
+
 export const TOKENIZED_STOCK_SOURCE_NAME_PATTERN = /\s*\(Ondo Tokenized\)\s*$/i;
 
 export function buildSwapStockMetadataKey({
@@ -266,14 +268,7 @@ export function buildSwapTokenSelectorMoreNetworkIds({
         (network.networkId === sameChainNetwork?.networkId ||
           !disableNetworks.includes(network.networkId)),
     )
-    .toSorted((a, b) => {
-      const aName = a.name.toLowerCase();
-      const bName = b.name.toLowerCase();
-      if (aName === bName) {
-        return 0;
-      }
-      return aName < bName ? -1 : 1;
-    })
+    .toSorted(compareNetworkName)
     .map((network) => network.networkId);
 }
 

@@ -73,7 +73,6 @@ export const PureChainSelector: FC<IPureChainSelectorProps> = ({
             accountNetworkValues={accountNetworkValues}
             accountNetworkValueCurrency={accountNetworkValueCurrency}
             hideLowValueNetworkValue={hideLowValueNetworkValue}
-            featuredNetwork={featuredNetwork}
           />
         )}
       </Page.Body>

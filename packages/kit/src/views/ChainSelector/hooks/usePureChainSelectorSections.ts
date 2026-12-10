@@ -76,15 +76,13 @@ export function usePureChainSelectorSections({
     const networksWithoutValue: IServerNetworkMatch[] = [];
     let totalValue = new BigNumber(0);
 
-    const featuredNetwork = featuredNetworkId
-      ? mainnetItems.find((network) => network.id === featuredNetworkId)
-      : undefined;
+    let featuredNetwork: IServerNetworkMatch | undefined;
 
-    for (const network of mainnetItems.filter(
-      (item) => item !== featuredNetwork,
-    )) {
+    for (const network of mainnetItems) {
       const value = getNetworkValue(network.id);
-      if (new BigNumber(value).gt(NETWORK_SHOW_VALUE_THRESHOLD_USD)) {
+      if (network.id === featuredNetworkId) {
+        featuredNetwork = network;
+      } else if (new BigNumber(value).gt(NETWORK_SHOW_VALUE_THRESHOLD_USD)) {
         networksWithValue.push(network);
         totalValue = totalValue.plus(value);
       } else {

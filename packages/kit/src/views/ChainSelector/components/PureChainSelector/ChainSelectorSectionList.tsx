@@ -15,7 +15,6 @@ import {
   Empty,
   SearchBar,
   SectionList,
-  SizableText,
   Spinner,
   Stack,
   XStack,
@@ -135,8 +134,9 @@ const ChainSelectorSectionListContent = ({
             ));
         const isSelected = networkId === item.id;
         const isFeaturedNetwork = item.id === featuredNetwork?.networkId;
-        const isFeaturedDisabled = Boolean(
-          isFeaturedNetwork && featuredNetwork.disabled,
+        const isUnavailable = Boolean(
+          section.isUnavailable ||
+          (isFeaturedNetwork && featuredNetwork.disabled),
         );
 
         return (
@@ -160,30 +160,25 @@ const ChainSelectorSectionListContent = ({
                 : item.name
             }
             bg={isSelected && highlightSelected ? '$bgActive' : undefined}
-            opacity={section.isUnavailable ? 0.7 : 1}
+            opacity={isUnavailable ? 0.7 : 1}
             titleMatch={item.titleMatch}
             renderItemText={
               isFeaturedNetwork ? (
                 <XStack flex={1} minWidth={0} alignItems="center" gap="$2">
-                  <SizableText
-                    size="$bodyLgMedium"
-                    numberOfLines={1}
+                  <ListItem.Text
                     flexShrink={1}
-                  >
-                    {item.name}
-                  </SizableText>
+                    minWidth={0}
+                    primary={item.name}
+                    primaryMatch={item.titleMatch}
+                    primaryTextProps={{ numberOfLines: 1 }}
+                  />
                   <Badge badgeSize="sm" px="$1.5" flexShrink={0}>
                     <Badge.Text>{featuredNetwork.badgeText}</Badge.Text>
                   </Badge>
                 </XStack>
               ) : undefined
             }
-            disabled={isFeaturedDisabled}
-            onPress={
-              !section.isUnavailable && !isFeaturedDisabled
-                ? () => onPressItem?.(item)
-                : undefined
-            }
+            onPress={!isUnavailable ? () => onPressItem?.(item) : undefined}
             testID={`select-item-${item.id}`}
           >
             {/* eslint-disable no-nested-ternary */}
@@ -398,16 +393,6 @@ export const ChainSelectorSectionList: FC<IChainSelectorSectionListProps> = ({
       });
     });
 
-    // Nothing is selected: open at the very top, so the first section title
-    // is not scrolled out of view.
-    if (_initialScrollIndex === undefined) {
-      return {
-        sectionIndex: 0,
-        itemIndex: undefined,
-        initialScrollIndexNumber: 0,
-      };
-    }
-
     const initialScrollIndexNumber =
       sections
         .slice(0, _initialScrollIndex?.sectionIndex ?? 0)
@@ -415,8 +400,10 @@ export const ChainSelectorSectionList: FC<IChainSelectorSectionListProps> = ({
       (_initialScrollIndex?.itemIndex ?? 0) +
       1;
 
+    // Nothing is selected, or the selected row is on the first screen: open
+    // at the very top so the first section title is not scrolled out of view.
     if (
-      _initialScrollIndex?.sectionIndex !== undefined &&
+      _initialScrollIndex === undefined ||
       sections
         .slice(0, _initialScrollIndex.sectionIndex)
         .reduce((prev, section) => prev + section.data.length, 0) +

@@ -455,29 +455,29 @@ const SwapTokenSelectPage = ({
     (platformEnv.isDesktop || platformEnv.isWeb || platformEnv.isExtension) &&
     gtMd &&
     !isSwapStockSelectTarget;
-  const desktopAddressInfo =
+  const selectorAddressInfo =
     type === ESwapDirectionType.FROM ? swapFromAddressInfo : swapToAddressInfo;
-  const desktopIndexedAccountId =
-    desktopAddressInfo.accountInfo?.indexedAccount?.id;
-  const desktopOtherWalletTypeAccountId = !desktopIndexedAccountId
-    ? (desktopAddressInfo.accountInfo?.account?.id ??
-      desktopAddressInfo.accountInfo?.dbAccount?.id)
+  const selectorIndexedAccountId =
+    selectorAddressInfo.accountInfo?.indexedAccount?.id;
+  const selectorOtherWalletTypeAccountId = !selectorIndexedAccountId
+    ? (selectorAddressInfo.accountInfo?.account?.id ??
+      selectorAddressInfo.accountInfo?.dbAccount?.id)
     : undefined;
   // The sidebar summarizes wallet holdings independently of the token filter.
   const desktopAllNetworkTokenListCacheKey = useMemo(
     () =>
       buildSwapAllNetworkTokenListCacheKey({
         accountId:
-          desktopIndexedAccountId ??
-          desktopOtherWalletTypeAccountId ??
+          selectorIndexedAccountId ??
+          selectorOtherWalletTypeAccountId ??
           'noAccountId',
         lpToken: false,
         currency: settingsPersistAtom.currencyInfo.id,
         protocol: swapTypeSwitch,
       }),
     [
-      desktopIndexedAccountId,
-      desktopOtherWalletTypeAccountId,
+      selectorIndexedAccountId,
+      selectorOtherWalletTypeAccountId,
       settingsPersistAtom.currencyInfo.id,
       swapTypeSwitch,
     ],
@@ -1557,21 +1557,26 @@ const SwapTokenSelectPage = ({
                 // same-chain network, networks with assets by value, then
                 // every other network A-Z. Values are the wallet's cached
                 // per-network totals; mobile does not preload the selector's
-                // all-network token list the desktop column sums up. No
-                // default network is passed, so the page opens at the top
-                // with no row marked as selected.
+                // all-network token list the desktop column sums up.
+                const moreNetworkIds = buildSwapTokenSelectorMoreNetworkIds({
+                  networks: networkFilterData.networks,
+                  sameChainNetwork: networkFilterData.sameChainNetwork,
+                  disableNetworks,
+                });
+                // The page treats an empty id list as "no filter" and would
+                // list every app network.
+                if (moreNetworkIds.length === 0) return;
                 openChainSelector({
-                  networkIds: buildSwapTokenSelectorMoreNetworkIds({
-                    networks: networkFilterData.networks,
-                    sameChainNetwork: networkFilterData.sameChainNetwork,
-                    disableNetworks,
-                  }),
+                  networkIds: moreNetworkIds,
                   showNetworkValues: true,
                   hideLowValueNetworkValue: true,
                   groupByNetworkValue: true,
-                  indexedAccountId: desktopIndexedAccountId,
-                  accountId: desktopOtherWalletTypeAccountId,
+                  indexedAccountId: selectorIndexedAccountId,
+                  accountId: selectorOtherWalletTypeAccountId,
                   recentNetworksEnabled: false,
+                  // No default network is passed, so the page opens at the
+                  // top with no row marked. The flag only drops the check
+                  // mark column the list otherwise reserves beside values.
                   highlightSelected: true,
                   featuredNetwork: networkFilterData.sameChainNetwork
                     ? {
