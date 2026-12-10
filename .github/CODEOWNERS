@@ -10,50 +10,85 @@ pnpm-lock.yaml  @OneKeyHQ/big-fe-reviewer
 package-lock.json  @OneKeyHQ/big-fe-reviewer
 Podfile.lock  @OneKeyHQ/big-fe-reviewer
 gradle.lockfile  @OneKeyHQ/big-fe-reviewer
+Cargo.lock  @OneKeyHQ/big-fe-reviewer
 /.yarnrc.yml  @OneKeyHQ/big-fe-reviewer
 /.yarn/  @OneKeyHQ/big-fe-reviewer
 /patches/  @OneKeyHQ/big-fe-reviewer
 /.github/  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/ios/  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/android/  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/native/mmkv/source.lock.json  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/app.json  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/eas.json  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/metro.config.js  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/bundle-groups.config.js  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/plugins/  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/build-bundle*.js  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/build-ios-bundle.js  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/build-android-bundle.js  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/scripts/unionBuild.js  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/scripts/unionBuildHelpers.js  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/scripts/build-release-background-bundle.js  @OneKeyHQ/big-fe-reviewer
 /apps/mobile/scripts/check-split-bundle-integrity.js  @OneKeyHQ/big-fe-reviewer
 /apps/desktop/electron-builder*.config.js  @OneKeyHQ/big-fe-reviewer
 /apps/desktop/electron-dll.config.js  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/entitlements.*.plist  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/native-modules/  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/rendererPreload/  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/rspack.config.ts  @OneKeyHQ/big-fe-reviewer
 /apps/desktop/scripts/  @OneKeyHQ/big-fe-reviewer
-/development/rspack/rspack.ext.config.ts  @OneKeyHQ/big-fe-reviewer
+/apps/ext/rspack.config.ts  @OneKeyHQ/big-fe-reviewer
+/apps/ext/scripts/  @OneKeyHQ/big-fe-reviewer
+/development/rspack/  @OneKeyHQ/big-fe-reviewer
+/development/scripts/postinstall.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/build-desktop-webview-preload.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/copy-injected.js  @OneKeyHQ/big-fe-reviewer
 
 # M: schema and migrations
 db  @OneKeyHQ/big-fe-reviewer
+DB  @OneKeyHQ/big-fe-reviewer
 dbs  @OneKeyHQ/big-fe-reviewer
 database  @OneKeyHQ/big-fe-reviewer
+Database  @OneKeyHQ/big-fe-reviewer
 migration  @OneKeyHQ/big-fe-reviewer
+Migration  @OneKeyHQ/big-fe-reviewer
 migrations  @OneKeyHQ/big-fe-reviewer
+Migrations  @OneKeyHQ/big-fe-reviewer
 dbsimple*  @OneKeyHQ/big-fe-reviewer
 dbSimple*  @OneKeyHQ/big-fe-reviewer
+DbSimple*  @OneKeyHQ/big-fe-reviewer
 *Migration.*  @OneKeyHQ/big-fe-reviewer
 *migration.*  @OneKeyHQ/big-fe-reviewer
 *.sql  @OneKeyHQ/big-fe-reviewer
+*.SQL  @OneKeyHQ/big-fe-reviewer
 *schema.ts  @OneKeyHQ/big-fe-reviewer
+*Schema.ts  @OneKeyHQ/big-fe-reviewer
 *schema.tsx  @OneKeyHQ/big-fe-reviewer
+*Schema.tsx  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceV4Migration/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/storage/  @OneKeyHQ/big-fe-reviewer
 
 # Shared UI foundations
 /packages/components/  @OneKeyHQ/big-fe-reviewer
 
 # F: funds and signing
 /packages/core/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/appCrypto/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/keylessWallet/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/cloudBackup/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/signMessage/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/walletConnect/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/vaults/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/connectors/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServicePassword/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceMasterPassword/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceHardware/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceHardwareUI/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceKeylessWallet/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceKeylessCloudSync/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceCloudBackup/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceCloudBackupV2/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServicePrimeCloudSync/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceDBBackup/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceAccount/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceBatchCreateAccount/  @OneKeyHQ/big-fe-reviewer
@@ -88,18 +123,33 @@ dbSimple*  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/SignAndVerifyMessage/  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/ManualBackup/  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/CloudBackup/  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/signer/  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/commands/sign.ts  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/commands/transfer.ts  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/commands/swap/  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/commands/device/  @OneKeyHQ/big-fe-reviewer
 
 # A: auth and access
 # CODEOWNERS is case-sensitive. Keep the repository's spelling variants explicit.
 auth/  @OneKeyHQ/big-fe-reviewer
+Auth/  @OneKeyHQ/big-fe-reviewer
 crypto/  @OneKeyHQ/big-fe-reviewer
+Crypto/  @OneKeyHQ/big-fe-reviewer
 keystore/  @OneKeyHQ/big-fe-reviewer
+Keystore/  @OneKeyHQ/big-fe-reviewer
+KeyStore/  @OneKeyHQ/big-fe-reviewer
 webview/  @OneKeyHQ/big-fe-reviewer
 WebView/  @OneKeyHQ/big-fe-reviewer
 electron/  @OneKeyHQ/big-fe-reviewer
+Electron/  @OneKeyHQ/big-fe-reviewer
 ota/  @OneKeyHQ/big-fe-reviewer
+Ota/  @OneKeyHQ/big-fe-reviewer
+OTA/  @OneKeyHQ/big-fe-reviewer
 deeplink/  @OneKeyHQ/big-fe-reviewer
+Deeplink/  @OneKeyHQ/big-fe-reviewer
+DeepLink/  @OneKeyHQ/big-fe-reviewer
 secure/  @OneKeyHQ/big-fe-reviewer
+Secure/  @OneKeyHQ/big-fe-reviewer
 *hardware/  @OneKeyHQ/big-fe-reviewer
 *Hardware/  @OneKeyHQ/big-fe-reviewer
 *passphrase*  @OneKeyHQ/big-fe-reviewer
@@ -107,8 +157,14 @@ secure/  @OneKeyHQ/big-fe-reviewer
 *privatekey*  @OneKeyHQ/big-fe-reviewer
 *privateKey*  @OneKeyHQ/big-fe-reviewer
 *PrivateKey*  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/security/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/biologyAuth/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/webAuth/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/travelMode/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceOneKeyID/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServicePrime/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceIdentityExit/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceTravelMode*  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceDApp*  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/services/ServiceDappSide/  @OneKeyHQ/big-fe-reviewer
 /packages/kit-bg/src/providers/  @OneKeyHQ/big-fe-reviewer
@@ -118,6 +174,7 @@ secure/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/src/offscreen/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/src/manifest/  @OneKeyHQ/big-fe-reviewer
 /apps/ext/src/entry/  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/commands/security/  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/DAppConnection/  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/config/oneKeyIdAuth*  @OneKeyHQ/big-fe-reviewer
 
