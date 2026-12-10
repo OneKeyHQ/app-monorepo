@@ -29,7 +29,6 @@ const {
   defineProperty,
   defineProperties,
   getOwnPropertyDescriptors,
-  fromEntries,
   entries,
   values,
 } = Object;
@@ -236,6 +235,33 @@ const globalAliases = [
   (alias) =>
     alias === 'globalThis' || alias === 'global' || alias in theRealGlobalThis,
 );
+const isHostTopWindow = (() => {
+  try {
+    return (
+      'top' in theRealGlobalThis &&
+      'self' in theRealGlobalThis &&
+      theRealGlobalThis.top === theRealGlobalThis.self
+    );
+  } catch {
+    return false;
+  }
+})();
+const isHostSelfParent = (() => {
+  try {
+    return (
+      'parent' in theRealGlobalThis &&
+      'self' in theRealGlobalThis &&
+      theRealGlobalThis.parent === theRealGlobalThis.self
+    );
+  } catch {
+    return false;
+  }
+})();
+const rootGlobalAliases = [
+  ...globalAliases,
+  ...(isHostTopWindow ? ['top'] : []),
+  ...(isHostSelfParent ? ['parent'] : []),
+];
 const repairsAvailable = keys(LAVAMOAT.repairs || {});
 
 const installGlobalsForPolicy = (resourceId, packageCompartmentGlobal) => {
@@ -245,7 +271,7 @@ const installGlobalsForPolicy = (resourceId, packageCompartmentGlobal) => {
     copyWrappedGlobals(
       theRealGlobalThis,
       rootCompartmentGlobalThis,
-      globalAliases,
+      rootGlobalAliases,
     );
   } else {
     if (!rootCompartmentGlobalThis) {
@@ -276,15 +302,20 @@ const installGlobalsForPolicy = (resourceId, packageCompartmentGlobal) => {
       });
     }
 
-    defineProperties(packageCompartmentGlobal, {
-      ...getOwnPropertyDescriptors(endowments),
-      ...fromEntries(
-        globalAliases.map((alias) => [
-          alias,
-          { value: packageCompartmentGlobal },
-        ]),
-      ),
-    });
+    const descriptors = assign(
+      create(null),
+      getOwnPropertyDescriptors(endowments),
+    );
+    for (let i = 0; i < globalAliases.length; i += 1) {
+      descriptors[globalAliases[i]] = { value: packageCompartmentGlobal };
+    }
+    if (isHostTopWindow && 'top' in descriptors) {
+      descriptors.top = { value: packageCompartmentGlobal };
+    }
+    if (isHostSelfParent && 'parent' in descriptors) {
+      descriptors.parent = { value: packageCompartmentGlobal };
+    }
+    defineProperties(packageCompartmentGlobal, descriptors);
   }
 };
 

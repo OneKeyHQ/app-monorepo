@@ -48,6 +48,8 @@ export interface IApplyLavaMoatOptions {
   lockdown?: ILavaMoatLockdownOptions;
   /** Optional custom HtmlWebpackPluginInterop flag. */
   HtmlWebpackPluginInterop?: boolean;
+  /** Optional SWC ECMAScript target (e.g. 'es2017') for transpiling the injected SES prelude. */
+  swcTarget?: string;
 }
 
 export const DEFAULT_LAVAMOAT_LOCKDOWN_OPTIONS: ILavaMoatLockdownOptions = {
@@ -87,6 +89,7 @@ export function applyLavaMoatToRspackConfig(
       HtmlWebpackPluginInterop: options.HtmlWebpackPluginInterop ?? false,
       lockdownWorkerChildCompilations:
         options.lockdownWorkerChildCompilations ?? false,
+      ...(options.swcTarget ? { swcTarget: options.swcTarget } : {}),
       lockdown: {
         ...DEFAULT_LAVAMOAT_LOCKDOWN_OPTIONS,
         ...options.lockdown,

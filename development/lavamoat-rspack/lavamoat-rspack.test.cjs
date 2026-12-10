@@ -1,4 +1,4 @@
-/* eslint-disable no-new-func, no-new -- node:test runtime execution assertions */
+/* eslint-disable no-new-func, no-new, max-classes-per-file -- node:test runtime execution assertions */
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -200,4 +200,210 @@ test('SES source transforms preserve function eval in strings and member .eval()
   assert.doesNotMatch(out, /\.\(0,eval\)/);
   // Must parse without SyntaxError
   new Function('self', out);
+});
+
+test('message listener repair supports removeEventListener, deduplication, and capture separation', () => {
+  const repairSrc = buildRepairs({
+    resources: {
+      pkgA: { globals: { addEventListener: true, removeEventListener: true } },
+    },
+  });
+  const exportsObj = {};
+  const fakeWindow = new EventTarget();
+  fakeWindow.window = fakeWindow;
+  fakeWindow.MessageEvent = function MockMessageEvent(type, init) {
+    const ev = new Event(type);
+    ev.data = init?.data;
+    return ev;
+  };
+  fakeWindow.Compartment = class MockCompartment {
+    constructor() {
+      this.globalThis = {};
+    }
+  };
+  new Function(
+    'exports',
+    'globalThis',
+    'MessageEvent',
+    'Compartment',
+    repairSrc,
+  )(exportsObj, fakeWindow, fakeWindow.MessageEvent, fakeWindow.Compartment);
+
+  const compGlobal = {};
+  const endowments = {
+    addEventListener: EventTarget.prototype.addEventListener,
+    removeEventListener: EventTarget.prototype.removeEventListener,
+  };
+  exportsObj.addEventListener(endowments, fakeWindow, compGlobal);
+  exportsObj.removeEventListener(endowments, fakeWindow, compGlobal);
+
+  let bubbleHits = 0;
+  let captureHits = 0;
+  const onBubble = () => {
+    bubbleHits += 1;
+  };
+  const onCapture = () => {
+    captureHits += 1;
+  };
+
+  // Duplicate add with same capture flag must deduplicate
+  endowments.addEventListener('message', onBubble, { capture: false });
+  endowments.addEventListener('message', onBubble, { capture: false });
+  endowments.addEventListener('message', onCapture, { capture: true });
+
+  fakeWindow.dispatchEvent(new Event('message'));
+  assert.equal(bubbleHits, 1);
+  assert.equal(captureHits, 1);
+
+  // Removing bubble listener must not remove capture listener
+  endowments.removeEventListener('message', onBubble, { capture: false });
+  fakeWindow.dispatchEvent(new Event('message'));
+  assert.equal(bubbleHits, 1);
+  assert.equal(captureHits, 2);
+
+  // Removing capture listener must stop further invocations
+  endowments.removeEventListener('message', onCapture, { capture: true });
+  fakeWindow.dispatchEvent(new Event('message'));
+  assert.equal(captureHits, 2);
+});
+
+test('getSesPreludeSource transpiles optional chaining when swcTarget is es2017', () => {
+  const { getSesPreludeSource } = require('./runtime.cjs');
+  const transpiled = getSesPreludeSource('es2017');
+  assert.ok(transpiled.length > 1000);
+  // ES2017 target must transpile away optional chaining (?.) and nullish coalescing (??)
+  assert.doesNotMatch(transpiled, /\?\./);
+  assert.doesNotMatch(transpiled, /\?\?/);
+  // Parse with acorn (ES2020 allows BigInt literals like 0n which Chromium 67 natively supports)
+  const acorn = require('acorn');
+  const ast = acorn.parse(transpiled, { ecmaVersion: 2020 });
+  assert.equal(ast.type, 'Program');
+});
+
+test('runtime-kernel works without Object.fromEntries and preserves top/parent window identity', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const vm = require('vm');
+  const kernelSrc = fs.readFileSync(
+    path.join(__dirname, 'runtime-kernel.js'),
+    'utf8',
+  );
+
+  const runScenario = ({ isTop }) => {
+    const outerTop = { name: 'outer-top' };
+    const hostGlobal = {
+      console,
+      Map,
+      Set,
+      WeakMap,
+      Proxy,
+      Math,
+      Date,
+      Array,
+      Object: Object.assign(Object.create(null), {
+        keys: Object.keys,
+        create: Object.create,
+        freeze: Object.freeze,
+        assign: Object.assign,
+        defineProperty: Object.defineProperty,
+        defineProperties: Object.defineProperties,
+        getOwnPropertyDescriptors: Object.getOwnPropertyDescriptors,
+        entries: Object.entries,
+        values: Object.values,
+        // Intentionally omit fromEntries to emulate Chromium 67
+      }),
+      Error,
+      TypeError,
+      String,
+      Number,
+      Boolean,
+      Symbol,
+      Reflect,
+      repairIntrinsics: () => {},
+      hardenIntrinsics: () => {},
+      harden: (x) => x,
+      Compartment: class TestCompartment {
+        constructor(endowments) {
+          this.globalThis = Object.assign({}, endowments);
+        }
+      },
+      LAVAMOAT: {
+        root: '$root$',
+        idmap: { pkgA: ['1'] },
+        unenforceable: [],
+        ctxm: [],
+        kch: [],
+        externals: {},
+        options: { lockdown: {} },
+        policy: {
+          resources: {
+            pkgA: { globals: { top: true, parent: true } },
+            pkgNoTop: { globals: {} },
+          },
+        },
+        ENUM: {
+          NAME_scopeTerminator: 'sc',
+          NAME_runtimeHandler: 'rh',
+          NAME_globalThis: 'gt',
+        },
+        endowmentsToolkit: () => ({
+          copyWrappedGlobals: (src, dst, aliases) => {
+            Object.defineProperties(dst, {
+              top: { value: src.top, configurable: true },
+              parent: { value: src.parent, configurable: true },
+            });
+            for (const alias of aliases) {
+              Object.defineProperty(dst, alias, {
+                value: dst,
+                configurable: true,
+              });
+            }
+          },
+          getEndowmentsForConfig: (rootGlobal, pkgPolicy) => {
+            const out = {};
+            if (pkgPolicy.globals && pkgPolicy.globals.top) {
+              out.top = rootGlobal.top;
+            }
+            if (pkgPolicy.globals && pkgPolicy.globals.parent) {
+              out.parent = rootGlobal.parent;
+            }
+            return out;
+          },
+        }),
+        repairs: {},
+      },
+    };
+    hostGlobal.globalThis = hostGlobal;
+    hostGlobal.self = hostGlobal;
+    hostGlobal.window = hostGlobal;
+    hostGlobal.top = isTop ? hostGlobal : outerTop;
+    hostGlobal.parent = isTop ? hostGlobal : outerTop;
+
+    vm.runInNewContext(kernelSrc, hostGlobal);
+    const runtimeFn = hostGlobal.LAVAMOAT.defaultExport;
+    const rootCtx = runtimeFn('$root$', {});
+    const pkgACtx = runtimeFn('pkgA', {});
+    const pkgNoTopCtx = runtimeFn('pkgNoTop', {});
+    return {
+      rootGlobal: rootCtx.gt,
+      pkgAGlobal: pkgACtx.gt,
+      pkgNoTopGlobal: pkgNoTopCtx.gt,
+      outerTop,
+    };
+  };
+
+  // Top-level window: top === self and parent === self for root & authorized package
+  const topRes = runScenario({ isTop: true });
+  assert.equal(topRes.rootGlobal.top, topRes.rootGlobal.self);
+  assert.equal(topRes.rootGlobal.parent, topRes.rootGlobal.self);
+  assert.equal(topRes.pkgAGlobal.top, topRes.pkgAGlobal.self);
+  assert.equal(topRes.pkgAGlobal.parent, topRes.pkgAGlobal.self);
+  assert.equal('top' in topRes.pkgNoTopGlobal, false);
+
+  // Embedded iframe: top !== self and parent !== self
+  const iframeRes = runScenario({ isTop: false });
+  assert.notEqual(iframeRes.rootGlobal.top, iframeRes.rootGlobal.self);
+  assert.equal(iframeRes.rootGlobal.top, iframeRes.outerTop);
+  assert.notEqual(iframeRes.pkgAGlobal.top, iframeRes.pkgAGlobal.self);
+  assert.equal(iframeRes.pkgAGlobal.top, iframeRes.outerTop);
 });

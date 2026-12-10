@@ -32,6 +32,7 @@ class LavaMoatRspackPlugin {
         options.lockdownWorkerChildCompilations,
       ),
       staticShims: options.staticShims || [],
+      swcTarget: options.swcTarget || null,
       excludeMatchers: options.excludeMatchers || [],
       isBuiltin: options.isBuiltin || (() => false),
       onMetrics: options.onMetrics || null,
@@ -224,7 +225,7 @@ class LavaMoatRspackPlugin {
         (assets) => {
           if (compilation.compiler !== compiler) return;
           const tSes = performance.now();
-          const sesSource = getSesPreludeSource();
+          const sesSource = getSesPreludeSource(this.options.swcTarget);
           const runtimeChunks = [...compilation.chunks].filter((c) =>
             c.hasRuntime(),
           );

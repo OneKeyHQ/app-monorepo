@@ -88,7 +88,11 @@ export function createWebEmbedConfig({
       return applyLavaMoatToRspackConfig(config, {
         target: 'web-embed',
         context: basePath,
-        enableSri: true,
+        // Keep SRI disabled for web-embed: native mobile release builds run
+        // `sentry-cli sourcemaps inject` after Rspack emits assets, which
+        // modifies JS bytes and would invalidate precomputed SRI hashes.
+        enableSri: false,
+        swcTarget: 'es2017',
         lockdownWorkerChildCompilations: true,
       });
     }

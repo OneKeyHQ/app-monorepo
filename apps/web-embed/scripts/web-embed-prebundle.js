@@ -65,6 +65,9 @@ const INPUT_PATHS = [
   'apps/web-embed/rspack.config.ts',
   'apps/web-embed/scripts/finalize-production-assets.js',
   'apps/web-embed/sentry.js',
+  'development/lavamoat-rspack/runtime-kernel.js',
+  'lavamoat/rspack/web-embed/policy-override.json',
+  'lavamoat/rspack/web-embed/policy.json',
   'packages/shared/src/web/index.html.ejs',
 ];
 const BINARY_EXTENSIONS = new Set([
@@ -346,8 +349,17 @@ function resolveWebEmbedSpecifier({ fallback, resolve }, context, specifier) {
   // Generated icon URLs are fully determined by the canonical/compiler inputs above.
   // Do not require ignored build output when computing a fresh checkout's key.
   if (specifier === '#onekey-icon-assets') return false;
-  // Optional platform/WASM bindings inside oxc-parser are not installed on all hosts.
-  if (specifier.startsWith('@oxc-parser/binding-')) return false;
+  // Optional platform/WASM/native bindings inside build-time tools (oxc-parser, @swc/core)
+  // are not installed on all hosts and never bundled into the browser output.
+  if (
+    specifier.startsWith('@oxc-parser/binding-') ||
+    specifier === '@swc/wasm' ||
+    specifier.startsWith('@swc/core-') ||
+    specifier.endsWith('.node') ||
+    (specifier.startsWith('./swc.') && context.endsWith('/@swc/core'))
+  ) {
+    return false;
+  }
   if (BUILTIN_MODULES.has(specifier)) {
     const builtinName = specifier.startsWith('node:')
       ? specifier.slice('node:'.length)
@@ -644,6 +656,7 @@ function getInputKey(options = {}) {
           'apps/web-embed/out-dir-bundle/web-embed-input-cache.json',
         )
       : undefined;
+  const lavaMoatEnv = process.env.ONEKEY_LAVAMOAT || '';
   const cacheKey = cachePath
     ? getInputCacheKey({
         root,
@@ -651,6 +664,7 @@ function getInputKey(options = {}) {
         resolveOptions: resolvedOptions,
         platform: process.platform,
         nodeVersion: process.versions.node,
+        lavaMoatEnv,
         scanner: sha256(fs.readFileSync(__filename)),
         parserVersion: require('@babel/parser/package.json').version,
         resolverVersion: require('enhanced-resolve/package.json').version,
@@ -664,6 +678,9 @@ function getInputKey(options = {}) {
   const snapshot = cacheKey ? createInputSnapshot() : undefined;
   const hash = crypto.createHash('sha256');
   hash.update(`schema:${SCHEMA_VERSION}\0`);
+  if (lavaMoatEnv) {
+    hash.update(`lavamoat:${lavaMoatEnv}\0`);
+  }
   if (traceDependencies) {
     const descriptor = getWebEmbedInputDescriptor({
       inputPaths,

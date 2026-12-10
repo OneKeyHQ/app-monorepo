@@ -228,30 +228,48 @@ function createLavaMoatRuntimeModules(params) {
 
 const minifiedCache = new Map();
 
-function minifyJsSource(cacheKey, rawSource) {
-  if (minifiedCache.has(cacheKey)) {
-    return minifiedCache.get(cacheKey);
+function minifyJsSource(cacheKey, rawSource, swcTarget) {
+  const fullKey = swcTarget ? `${cacheKey}:${swcTarget}` : cacheKey;
+  if (minifiedCache.has(fullKey)) {
+    return minifiedCache.get(fullKey);
   }
   let output = rawSource;
   try {
     const swc = require('@swc/core');
-    const minified = swc.minifySync(rawSource, {
-      compress: true,
-      mangle: true,
-    });
-    if (minified.code) {
-      output = minified.code;
+    if (swcTarget) {
+      const transformed = swc.transformSync(rawSource, {
+        jsc: {
+          parser: { syntax: 'ecmascript' },
+          target: swcTarget,
+          minify: {
+            compress: true,
+            mangle: true,
+          },
+        },
+        minify: true,
+      });
+      if (transformed.code) {
+        output = transformed.code;
+      }
+    } else {
+      const minified = swc.minifySync(rawSource, {
+        compress: true,
+        mangle: true,
+      });
+      if (minified.code) {
+        output = minified.code;
+      }
     }
   } catch {
     output = rawSource;
   }
-  minifiedCache.set(cacheKey, output);
+  minifiedCache.set(fullKey, output);
   return output;
 }
 
-function getSesPreludeSource() {
+function getSesPreludeSource(swcTarget) {
   const rawSes = fs.readFileSync(require.resolve('ses'), 'utf8');
-  return minifyJsSource('ses-prelude', rawSes);
+  return minifyJsSource('ses-prelude', rawSes, swcTarget);
 }
 
 module.exports = {
