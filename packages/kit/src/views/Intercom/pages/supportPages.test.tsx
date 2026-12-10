@@ -1266,6 +1266,26 @@ it('keeps the suggestions while a web IME candidate is composed', async () => {
   );
 });
 
+it('opens a new conversation on the team greeting', async () => {
+  const original = mockRequest.getMockImplementation();
+  mockRequest.mockImplementation(async (path, parameters) =>
+    path === 'new_conversation_content'
+      ? {
+          new_conversation: {
+            cta: { text: 'Start a conversation' },
+            team_intro: 'Ask us anything, or share your feedback.',
+          },
+          request_id: 'open-1',
+        }
+      : original?.(path, parameters),
+  );
+  render(<SupportScreen />);
+  const intro = await screen.findByTestId('support-chat-intro');
+  expect(intro.textContent).toContain(
+    'Ask us anything, or share your feedback.',
+  );
+});
+
 it('switches support tabs from the keyboard on web', async () => {
   mockRoute.name = 'IntercomHome';
   render(<SupportScreen />);

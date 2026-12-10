@@ -292,7 +292,7 @@ function SupportComposer({
         <XStack alignItems="flex-end" p="$1.5" gap="$1">
           <IconButton
             testID="support-add-image"
-            icon="ImageMountainsOutline"
+            icon="ImageSquare2MountainsOutline"
             accessibilityLabel={addImageLabel}
             aria-label={addImageLabel}
             variant="tertiary"
@@ -481,6 +481,8 @@ function SupportConversationContent({
   // A conversation just created already has its header from the receipt, even
   // though its first read is still pending.
   const headerLoading = initialLoading && !header;
+  // A new conversation shows the team's faces in its greeting, not twice.
+  const headerAvatars = conversationId ? header?.avatars : undefined;
   const renderHeaderTitle = useCallback(
     () =>
       headerLoading ? (
@@ -489,7 +491,7 @@ function SupportConversationContent({
           gap="$1.5"
           alignItems="center"
         >
-          <Skeleton w={20} h={20} radius="round" />
+          {conversationId ? <Skeleton w={20} h={20} radius="round" /> : null}
           <Skeleton.HeadingMd />
         </XStack>
       ) : (
@@ -497,8 +499,8 @@ function SupportConversationContent({
         // avatars on one line, the subtitle centered under it.
         <YStack alignItems="center" maxWidth={240}>
           <XStack gap="$1.5" alignItems="center" maxWidth="100%">
-            {header?.avatars.length ? (
-              <SupportAvatars avatars={header.avatars} size={20} />
+            {headerAvatars?.length ? (
+              <SupportAvatars avatars={headerAvatars} size={20} />
             ) : null}
             <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
               {header?.title || 'OneKey'}
@@ -516,7 +518,7 @@ function SupportConversationContent({
           ) : null}
         </YStack>
       ),
-    [header, headerLoading],
+    [conversationId, header, headerAvatars, headerLoading],
   );
   const send = useCallback(
     async (outgoing: IOutgoing) => {
@@ -757,8 +759,11 @@ function SupportConversationContent({
             <MessagePartSkeleton key={index} {...placeholder} />
           ))
         ) : (
-          // A new conversation opens with a line of welcome text, not a bubble.
-          <Skeleton.BodyMd w={240} maxWidth="100%" />
+          // The same box as the welcome below.
+          <YStack alignItems="center" gap="$3" pt="$4" pb="$8">
+            <Skeleton w={44} h={44} radius="round" />
+            <Skeleton.BodyLg w={240} maxWidth="100%" />
+          </YStack>
         )}
       </YStack>
     );
@@ -779,27 +784,49 @@ function SupportConversationContent({
             ref={list}
             data={parts}
             ListHeaderComponent={
-              !conversationId && (isPrime || open?.welcome || open?.notice) ? (
-                <YStack gap="$2" pb="$4">
-                  {/* Above the welcome text: it is known before the open
-                      response, so nothing moves when that arrives. */}
-                  {isPrime ? (
-                    <YStack pb="$3">
-                      <SupportPrimeNote
-                        testID="support-chat-prime-note"
-                        variant="chip"
-                      />
+              !conversationId &&
+              open &&
+              (isPrime ||
+                open.header.avatars.length ||
+                open.welcome ||
+                open.notice) ? (
+                // A new conversation opens on the team greeting you: their
+                // faces, the welcome and any notice, centered above the
+                // composer's first message.
+                <YStack
+                  testID="support-chat-intro"
+                  alignItems="center"
+                  gap="$3"
+                  pt="$4"
+                  pb="$8"
+                  px="$4"
+                >
+                  {open?.header.avatars.length ? (
+                    <SupportAvatars avatars={open.header.avatars} size={40} />
+                  ) : null}
+                  {open?.welcome || open?.notice ? (
+                    <YStack alignItems="center" gap="$1" maxWidth={320}>
+                      {open.welcome ? (
+                        <SizableText size="$bodyLg" textAlign="center">
+                          {open.welcome}
+                        </SizableText>
+                      ) : null}
+                      {open.notice ? (
+                        <SizableText
+                          size="$bodyMd"
+                          color="$textSubdued"
+                          textAlign="center"
+                        >
+                          {open.notice}
+                        </SizableText>
+                      ) : null}
                     </YStack>
                   ) : null}
-                  {open?.welcome ? (
-                    <SizableText color="$textSubdued">
-                      {open.welcome}
-                    </SizableText>
-                  ) : null}
-                  {open?.notice ? (
-                    <SizableText color="$textSubdued">
-                      {open.notice}
-                    </SizableText>
+                  {isPrime ? (
+                    <SupportPrimeNote
+                      testID="support-chat-prime-note"
+                      variant="chip"
+                    />
                   ) : null}
                 </YStack>
               ) : undefined

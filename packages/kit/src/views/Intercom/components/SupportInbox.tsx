@@ -56,21 +56,16 @@ import { SupportError } from './SupportError';
 
 const ARTICLE_PLACEHOLDER_WIDTHS = ['80%', '60%', '70%', '50%'] as const;
 // One surface for every home card: a hairline edge that carries dark mode and
-// a soft, wide shadow that lifts the card in light mode.
+// a soft, wide shadow that lifts the card in light mode. The same box shadow
+// on every platform: Android's elevation draws a hard grey band under the card
+// instead.
 const CARD_STYLE = {
   bg: '$bgApp',
   borderWidth: 1,
   borderColor: '$borderSubdued',
   borderRadius: '$4',
   borderCurve: 'continuous',
-  boxShadow: platformEnv.isNative
-    ? undefined
-    : '0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.04)',
-  shadowColor: '$shadowColor',
-  shadowOpacity: 0.05,
-  shadowRadius: 16,
-  shadowOffset: { width: 0, height: 6 },
-  elevation: platformEnv.isNativeAndroid ? 1 : undefined,
+  boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.04)',
 } as const;
 // A pressable card highlights as a whole and shows a keyboard focus ring.
 const CARD_PRESS_STYLE = {
