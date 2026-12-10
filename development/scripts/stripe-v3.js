@@ -25,23 +25,23 @@ const PATCHED_ENSURE_STRIPE_HOSTED_PATTERN =
 
 function extractStripeIframeHtmlPaths(source) {
   const matches = source.match(CRITICAL_IFRAME_HTML_PATTERN) || [];
-  return [...new Set(matches)].sort();
+  return [...new Set(matches)].toSorted();
 }
 
 function extractStripeScriptUrls(html) {
   const matches = html.match(STRIPE_SCRIPT_URL_PATTERN) || [];
-  return [...new Set(matches)].sort();
+  return [...new Set(matches)].toSorted();
 }
 
 function applyEnsureStripeHostedPatch(source) {
   const matches = [...source.matchAll(ENSURE_STRIPE_HOSTED_PATTERN)];
   if (matches.length === 1) {
-    return source.replace(
-      ENSURE_STRIPE_HOSTED_PATTERN,
-      '$1if(false)$3',
-    );
+    return source.replace(ENSURE_STRIPE_HOSTED_PATTERN, '$1if(false)$3');
   }
-  if (matches.length === 0 && PATCHED_ENSURE_STRIPE_HOSTED_PATTERN.test(source)) {
+  if (
+    matches.length === 0 &&
+    PATCHED_ENSURE_STRIPE_HOSTED_PATTERN.test(source)
+  ) {
     return source;
   }
   throw new Error(
@@ -49,7 +49,10 @@ function applyEnsureStripeHostedPatch(source) {
   );
 }
 
-function evaluateResourceChecks(results, { maxAgeDays = DEFAULT_MAX_AGE_DAYS, now = Date.now() } = {}) {
+function evaluateResourceChecks(
+  results,
+  { maxAgeDays = DEFAULT_MAX_AGE_DAYS, now = Date.now() } = {},
+) {
   const failed = results.filter((item) => item.status !== 200);
 
   let oldestTimestamp = Number.POSITIVE_INFINITY;
@@ -69,8 +72,7 @@ function evaluateResourceChecks(results, { maxAgeDays = DEFAULT_MAX_AGE_DAYS, no
   const ageDays = hasLastModified
     ? Number(((now - oldestTimestamp) / (1000 * 60 * 60 * 24)).toFixed(1))
     : null;
-  const stale =
-    maxAgeDays !== null && ageDays !== null && ageDays > maxAgeDays;
+  const stale = maxAgeDays !== null && ageDays !== null && ageDays > maxAgeDays;
 
   return {
     ok: failed.length === 0 && !stale,
@@ -111,10 +113,15 @@ async function fetchWithTimeout(url, options = {}) {
   }
 }
 
-async function checkStripeSource(source, { maxAgeDays = DEFAULT_MAX_AGE_DAYS } = {}) {
+async function checkStripeSource(
+  source,
+  { maxAgeDays = DEFAULT_MAX_AGE_DAYS } = {},
+) {
   const iframeHtmlPaths = extractStripeIframeHtmlPaths(source);
   if (iframeHtmlPaths.length === 0) {
-    throw new Error('No critical Stripe iframe HTML paths found in vendored Stripe.js.');
+    throw new Error(
+      'No critical Stripe iframe HTML paths found in vendored Stripe.js.',
+    );
   }
 
   const htmlResults = await runWithConcurrency(
@@ -129,14 +136,15 @@ async function checkStripeSource(source, { maxAgeDays = DEFAULT_MAX_AGE_DAYS } =
         url,
         status: response.status,
         lastModified: response.headers.get('last-modified'),
-        scriptUrls: response.status === 200 ? extractStripeScriptUrls(html) : [],
+        scriptUrls:
+          response.status === 200 ? extractStripeScriptUrls(html) : [],
       };
     },
   );
 
   const scriptUrls = [
     ...new Set(htmlResults.flatMap((result) => result.scriptUrls)),
-  ].sort();
+  ].toSorted();
 
   const scriptResults = await runWithConcurrency(
     scriptUrls,
@@ -207,7 +215,9 @@ function printSummary(label, summary, maxAgeDays) {
     );
   }
   if (summary.failed.length > 0) {
-    console.error(`[stripe-v3] ${summary.failed.length} resource(s) failed HTTP 200 check:`);
+    console.error(
+      `[stripe-v3] ${summary.failed.length} resource(s) failed HTTP 200 check:`,
+    );
     for (const item of summary.failed) {
       console.error(`  - [${item.status}] (${item.kind}) ${item.url}`);
     }
@@ -223,10 +233,14 @@ async function runCli(argv = process.argv.slice(2)) {
   const { mode, maxAgeDays } = parseArgs(argv);
 
   if (mode === 'update') {
-    console.log(`[stripe-v3] Downloading latest Stripe.js from ${STRIPE_V3_BASE_URL} ...`);
+    console.log(
+      `[stripe-v3] Downloading latest Stripe.js from ${STRIPE_V3_BASE_URL} ...`,
+    );
     const response = await fetchWithTimeout(STRIPE_V3_BASE_URL);
     if (response.status !== 200) {
-      throw new Error(`Failed to fetch ${STRIPE_V3_BASE_URL}: HTTP ${response.status}`);
+      throw new Error(
+        `Failed to fetch ${STRIPE_V3_BASE_URL}: HTTP ${response.status}`,
+      );
     }
     const rawSource = await response.text();
     const patchedSource = applyEnsureStripeHostedPatch(rawSource);
@@ -234,7 +248,9 @@ async function runCli(argv = process.argv.slice(2)) {
     const summary = await checkStripeSource(patchedSource, { maxAgeDays });
     printSummary('verify-upstream', summary, maxAgeDays);
     if (!summary.ok) {
-      throw new Error('Upstream Stripe.js verification failed; aborting write.');
+      throw new Error(
+        'Upstream Stripe.js verification failed; aborting write.',
+      );
     }
 
     fs.writeFileSync(STRIPE_V3_PATH, patchedSource, 'utf8');

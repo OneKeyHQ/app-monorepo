@@ -138,21 +138,18 @@ describe('Firefox background entrypoint budget', () => {
     );
   });
 
-  it('validates both the current and historical vendored Stripe runtimes', () => {
+  it('validates the vendored Stripe runtime', () => {
     const { sources, baselineBytes, extraBytes } = createOutput();
     expect(() => runCheck(sources, baselineBytes + extraBytes)).not.toThrow();
   });
 
-  it.each(['stripe.js', 'stripe-faulty.js'])(
-    'requires the supported runtime %s to be present',
-    (filename) => {
-      const { sources } = createOutput();
-      sources.delete(filename);
-      expect(() => runCheck(sources, Number.MAX_SAFE_INTEGER)).toThrow(
-        'Missing vendored Stripe v3 runtime',
-      );
-    },
-  );
+  it('requires the supported runtime stripe.js to be present', () => {
+    const { sources } = createOutput();
+    sources.delete('stripe.js');
+    expect(() => runCheck(sources, Number.MAX_SAFE_INTEGER)).toThrow(
+      'Missing vendored Stripe v3 runtime',
+    );
+  });
 
   it('rejects duplicate runtimes instead of accepting an arbitrary runtime count', () => {
     const { sources } = createOutput();
@@ -165,9 +162,9 @@ describe('Firefox background entrypoint budget', () => {
   it('rejects an unknown runtime version', () => {
     const { sources } = createOutput();
     sources.set(
-      'stripe-faulty.js',
+      'stripe.js',
       sources
-        .get('stripe-faulty.js')
+        .get('stripe.js')
         .replaceAll(
           /elements-inner-payment-[a-f0-9]+\.html/g,
           'elements-inner-payment-bad.html',
@@ -178,28 +175,27 @@ describe('Firefox background entrypoint budget', () => {
     );
   });
 
-  it.each(['stripe.js', 'stripe-faulty.js'])(
-    'rejects a remote webpack public path in %s',
-    (filename) => {
-      const { sources } = createOutput();
-      sources.set(
-        filename,
-        sources
-          .get(filename)
-          .replace(/\.p\s*=\s*(["'])\1/, '.p="https://js.stripe.com/v3/"'),
-      );
-      expect(() => runCheck(sources, Number.MAX_SAFE_INTEGER)).toThrow(
-        'Stripe v3 webpack public path must be empty',
-      );
-    },
-  );
-
-  it('rejects a locally emitted payment iframe for the historical runtime', () => {
+  it('rejects a remote webpack public path in stripe.js', () => {
     const { sources } = createOutput();
     sources.set(
-      'elements-inner-payment-0eb8f51ef43e813487d91f6e011d427f.html',
-      '<html></html>',
+      'stripe.js',
+      sources
+        .get('stripe.js')
+        .replace(/\.p\s*=\s*(["'])\1/, '.p="https://js.stripe.com/v3/"'),
     );
+    expect(() => runCheck(sources, Number.MAX_SAFE_INTEGER)).toThrow(
+      'Stripe v3 webpack public path must be empty',
+    );
+  });
+
+  it('rejects a locally emitted payment iframe for the vendored runtime', () => {
+    const { sources } = createOutput();
+    const [paymentIframe] =
+      sources
+        .get('stripe.js')
+        .match(/elements-inner-payment-[a-f0-9]+\.html/) || [];
+    expect(paymentIframe).toBeDefined();
+    sources.set(paymentIframe, '<html></html>');
     expect(() => runCheck(sources, Number.MAX_SAFE_INTEGER)).toThrow(
       'Stripe v3 payment iframe must remain remote',
     );
@@ -213,17 +209,14 @@ describe('Firefox background entrypoint budget', () => {
     );
   });
 
-  it.each(['stripe.js', 'stripe-faulty.js'])(
-    'still rejects forbidden remote-code references in %s',
-    (filename) => {
-      const { sources } = createOutput();
-      sources.set(
-        filename,
-        `${sources.get(filename)};"https://maps.googleapis.com/maps/api/js"`,
-      );
-      expect(() => runCheck(sources, Number.MAX_SAFE_INTEGER)).toThrow(
-        'Forbidden remote-code reference',
-      );
-    },
-  );
+  it('still rejects forbidden remote-code references in stripe.js', () => {
+    const { sources } = createOutput();
+    sources.set(
+      'stripe.js',
+      `${sources.get('stripe.js')};"https://maps.googleapis.com/maps/api/js"`,
+    );
+    expect(() => runCheck(sources, Number.MAX_SAFE_INTEGER)).toThrow(
+      'Forbidden remote-code reference',
+    );
+  });
 });

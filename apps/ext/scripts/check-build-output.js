@@ -13,13 +13,12 @@ const forbiddenRemoteCode = [
   '/js/telegram-login.js',
 ];
 const stripeV3BaseUrl = 'https://js.stripe.com/v3/';
-const stripeV3SourcePaths = ['index.js'].map(
-  (filename) =>
-    path.resolve(
-      __dirname,
-      '../../../packages/shared/src/modules3rdParty/stripe-v3',
-      filename,
-    ),
+const stripeV3SourcePaths = ['index.js'].map((filename) =>
+  path.resolve(
+    __dirname,
+    '../../../packages/shared/src/modules3rdParty/stripe-v3',
+    filename,
+  ),
 );
 const stripeV3RuntimeStartMarker = 'stripe-js-v3:';
 const stripeV3RuntimeMarker = 'webpackChunkStripeJSouter';
