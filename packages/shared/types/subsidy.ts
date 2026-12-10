@@ -46,6 +46,24 @@ export type ISubsidyUsdAmount = {
   basis: string;
 };
 
+// The USD cost in the currency of the request (`x-onekey-request-currency`),
+// converted at the rate of the response, so it moves with the rate while the
+// USD cost does not.
+export type ISubsidyFiatAmount = {
+  // Decimal string of up to 12 significant digits; rounding is the App's.
+  value: string;
+  // The currency `value` is in, lowercase. Not always the one asked for: the
+  // server answers in `usd` when it cannot convert, so the symbol must follow
+  // this field and never the App's own setting.
+  currency: string;
+  // 1 USD in `currency`.
+  rate: string;
+  rateUpdatedAt: string | null;
+  basis: string;
+  // Present only when the server fell back to USD.
+  fallback?: { requested: string; reason: string };
+};
+
 type ISubsidyRecordBase = {
   id: string;
   kind: string;
@@ -67,6 +85,9 @@ export type ISubsidyGaRecord = ISubsidyRecordBase & {
     fundingTxFee: ISubsidyFeeAmount | null;
     // null means "no evidenced amount"; it must never be displayed as 0.
     sponsorCostUsd: ISubsidyUsdAmount | null;
+    // null whenever `sponsorCostUsd` is. Absent on a server that does not
+    // convert yet.
+    sponsorCostFiat?: ISubsidyFiatAmount | null;
     netSubsidy: null;
     // Gas Account scenario of the sponsored transaction. Agreed with the
     // backend but not returned yet; absent on every record until it ships.
@@ -145,6 +166,10 @@ export type ISubsidySummary = {
     // Covers `coveredCount` settled records only, which can be fewer than
     // `sponsoredCount`.
     sponsorCostUsd: (ISubsidyUsdAmount & { coveredCount: number }) | null;
+    // The USD total converted once, not the sum of the converted records.
+    // null whenever `sponsorCostUsd` is; absent on a server that does not
+    // convert yet.
+    sponsorCostFiat?: (ISubsidyFiatAmount & { coveredCount: number }) | null;
   };
   tron?: {
     attempts: number;

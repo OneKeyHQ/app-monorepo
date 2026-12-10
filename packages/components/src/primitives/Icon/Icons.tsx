@@ -516,6 +516,7 @@ const icons = {
   CirclePlaceholderOnSolid: 'CirclePlaceholderOnSolid',
   ClipboardOutline: 'ClipboardOutline',
   ClipboardSolid: 'ClipboardSolid',
+  Clock247Outline: 'Clock247Outline',
   ClockAlertOutline: 'ClockAlertOutline',
   ClockAlertSolid: 'ClockAlertSolid',
   ClockSnoozeOutline: 'ClockSnoozeOutline',

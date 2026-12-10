@@ -37,16 +37,13 @@ import {
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu';
 import {
   useMarketWatchListV2Atom,
+  useRefreshWatchListV2OnEvents,
   useWatchListV2Actions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -429,17 +426,7 @@ function MobileMarketNativeWatchlistImpl({
   const portalRef = useRef<IPortalManager | null>(null);
   const menuAnchorRef = useRef<NativeListActionAnchor | undefined>(undefined);
 
-  useEffect(() => {
-    const refresh = async () => {
-      await actions.current.refreshWatchListV2();
-    };
-    appEventBus.on(EAppEventBusNames.RefreshMarketWatchList, refresh);
-    appEventBus.on(EAppEventBusNames.MarketWatchListV2Changed, refresh);
-    return () => {
-      appEventBus.off(EAppEventBusNames.RefreshMarketWatchList, refresh);
-      appEventBus.off(EAppEventBusNames.MarketWatchListV2Changed, refresh);
-    };
-  }, [actions]);
+  useRefreshWatchListV2OnEvents(actions);
 
   useEffect(() => {
     void backgroundApiProxy.serviceMarketV2.reconcilePerpsFavorites();
