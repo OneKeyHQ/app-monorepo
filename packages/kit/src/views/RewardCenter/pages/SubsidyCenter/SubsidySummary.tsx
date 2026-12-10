@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
 
 import {
-  NumberSizeableText,
   SizableText,
   Skeleton,
   Stack,
@@ -15,7 +14,7 @@ import {
 import type { ISizableTextProps } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { SubsidySummaryIssue } from './SubsidyRecords';
+import { SubsidyAmount, SubsidySummaryIssue } from './SubsidyRecords';
 import { formatSubsidyCount } from './subsidyRecordUtils';
 
 import type { ISubsidySummaryView } from './subsidyRecordUtils';
@@ -59,19 +58,11 @@ export function SubsidyTotalAmount({
       </Stack>
     );
   }
-  const amount = query.data?.sponsorCostUsd;
+  const amount = query.data?.sponsorCost;
   if (!amount) {
     return <SizableText {...textProps}>--</SizableText>;
   }
-  return (
-    <NumberSizeableText
-      {...textProps}
-      formatter="value"
-      formatterOptions={{ currency: '$' }}
-    >
-      {amount}
-    </NumberSizeableText>
-  );
+  return <SubsidyAmount amount={amount} {...textProps} />;
 }
 
 // Settled Gas Account sponsorships and accepted TRON energy requests are
