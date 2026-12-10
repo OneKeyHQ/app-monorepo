@@ -75,7 +75,10 @@ import {
   runAccountSelectorPersistenceExclusive,
 } from '../dbs/simple/entity/accountSelectorPersistenceGuard';
 import { providerApiLoaders } from '../providers/backgroundProviders';
-import { settingsPersistAtom } from '../states/jotai/atoms';
+import {
+  devSettingsPersistAtom,
+  settingsPersistAtom,
+} from '../states/jotai/atoms';
 import { vaultFactory } from '../vaults/factory';
 
 import ServiceBase from './ServiceBase';
@@ -202,11 +205,14 @@ class ServiceDApp extends ServiceBase {
     screens = [],
     params = {},
     fullScreen,
+    inConfirmSheet,
   }: {
     request: IJsBridgeMessagePayload;
     screens: any[];
     params?: any;
     fullScreen?: boolean;
+    // iPhone: the confirmation's own floating sheet instead of the modal.
+    inConfirmSheet?: boolean;
   }) {
     defaultLogger.discovery.dapp.dappOpenModal({
       request,
@@ -232,7 +238,9 @@ class ServiceDApp extends ServiceBase {
           let rootRoute: ERootRoutes = fullScreen
             ? ERootRoutes.iOSFullScreen
             : ERootRoutes.Modal;
-          if (
+          if (inConfirmSheet) {
+            rootRoute = ERootRoutes.ConfirmSheet;
+          } else if (
             platformEnv.isNativeIOS &&
             screens[0] === EModalRoutes.DAppConnectionModal &&
             screens[1] ===
@@ -397,11 +405,19 @@ class ServiceDApp extends ServiceBase {
           )
           .catch(() => undefined);
       }
-      const doOpenModal = () =>
-        appGlobals.$navigationRef.current?.navigate(
-          modalParams.screen,
-          modalParams.params,
-        );
+      const doOpenModal = () => {
+        const navigation = appGlobals.$navigationRef.current;
+        // A request in a confirmation sheet gets a sheet of its own: navigating would reuse the sheet on top, such as
+        // the wallet's own confirmation, and push the site's request into it.
+        if (modalParams.screen === ERootRoutes.ConfirmSheet) {
+          navigation?.dispatch({
+            type: 'PUSH',
+            payload: { name: modalParams.screen, params: modalParams.params },
+          });
+          return;
+        }
+        navigation?.navigate(modalParams.screen, modalParams.params);
+      };
       console.log('modalParams: ', modalParams);
       // TODO remove timeout after dapp request queue implemented.
       doOpenModal();
@@ -666,8 +682,23 @@ class ServiceDApp extends ServiceBase {
     return result;
   }
 
+  // The new confirm page opens in its own sheet on iPhone and Android, behind the dev setting for now. Android tablets
+  // keep the modal: the main runtime moves the request back (navigateModalFromBackground), as only it can tell them.
+  async shouldOpenInConfirmSheet() {
+    const hasConfirmSheet =
+      (platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) ||
+      platformEnv.isNativeAndroid;
+    if (!hasConfirmSheet) {
+      return false;
+    }
+    const devSettings = await devSettingsPersistAtom.get();
+    return Boolean(
+      devSettings.enabled && devSettings.settings?.newConfirmLayout,
+    );
+  }
+
   @backgroundMethod()
-  openSignMessageModal({
+  async openSignMessageModal({
     request,
     unsignedMessage,
     accountId,
@@ -701,6 +732,7 @@ class ServiceDApp extends ServiceBase {
         skipBackupCheck,
       },
       fullScreen: !platformEnv.isNativeIOS,
+      inConfirmSheet: await this.shouldOpenInConfirmSheet(),
     });
   }
 
@@ -734,6 +766,7 @@ class ServiceDApp extends ServiceBase {
         signOnly,
       },
       fullScreen: true,
+      inConfirmSheet: await this.shouldOpenInConfirmSheet(),
     }) as Promise<ISignedTxPro>;
   }
 
@@ -761,6 +794,8 @@ class ServiceDApp extends ServiceBase {
         batchId,
       },
       fullScreen: true,
+      // On a phone with the new layout, in the confirm sheet as a site's other requests (T2.10).
+      inConfirmSheet: await this.shouldOpenInConfirmSheet(),
     }) as Promise<string[]>;
   }
 

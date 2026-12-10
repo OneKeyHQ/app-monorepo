@@ -75,7 +75,10 @@ const settings: IVaultSettings = {
 
   payWithTokenEnabled: true,
 
-  bulkSendMaxTransfersPerTx: 200,
+  // A tx may run for 80 ms (chain parameter getMaxCpuTimeOfOneTx) and one
+  // that runs out burns its whole fee limit. A USDT batch starts to time
+  // out near 100 recipients that hold no USDT yet (OK-68314).
+  bulkSendMaxTransfersPerTx: 50,
 };
 
 export default Object.freeze(settings);

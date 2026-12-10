@@ -229,6 +229,33 @@ describe('xmr hardware send: building', () => {
     expect(runtime.prepareDeviceTransaction).toHaveBeenCalledTimes(1);
   });
 
+  it('previews Swap Max without contacting the device or returning a plan', async () => {
+    const { vault, runtime, getWalletDeviceParams } = createHardwareVault({
+      outputsWithoutKeyImage: 1,
+    });
+    jest.spyOn(vault, 'xmrHasPendingSend').mockResolvedValue(false);
+    runtime.prepareDeviceTransaction.mockResolvedValueOnce(
+      JSON.stringify({
+        devicePlan: DEVICE_PLAN,
+        feeAtomic: '30000000',
+        amountAtomic: '970000000',
+        changeAtomic: '0',
+        inputCount: 1,
+      }),
+    );
+
+    await expect(vault.previewSwapMaxAmount(PRIMARY)).resolves.toBe('0.00097');
+    expect(getWalletDeviceParams).not.toHaveBeenCalled();
+    expect(runtime.importDeviceKeyImages).not.toHaveBeenCalled();
+    expect(runtime.prepareDeviceTransaction).toHaveBeenCalledWith(
+      '7',
+      stringUtils.stableStringify([{ address: PRIMARY, amountAtomic: '0' }]),
+      true,
+      String(LIVE_TIP),
+      'normal',
+    );
+  });
+
   it('prepares nothing when the device key image sync fails', async () => {
     const { vault, runtime, withHardwareProcessing } = createHardwareVault({
       outputsWithoutKeyImage: 1,

@@ -157,28 +157,14 @@ export function useInterestRateModelLabels() {
 // Shared Components
 // ============================================================================
 
-interface IInterestRateModelHeaderProps {
-  utilizationPercentage: string;
-  utilizationRatioLabel: string;
-}
-
-export function InterestRateModelHeader({
-  utilizationPercentage,
-  utilizationRatioLabel,
-}: IInterestRateModelHeaderProps) {
-  return (
-    <SizableText size="$headingXl">
-      {utilizationPercentage} {utilizationRatioLabel}
-    </SizableText>
-  );
-}
-
 interface IInterestRateModelLegendProps {
   borrowApyLabel: string;
   supplyApyLabel: string;
   currentUtilizationLabel: string;
 }
 
+// In the page's order, supply first (12-04). The model carries no
+// utilization headline: the page's head gives the figure already
 export function InterestRateModelLegend({
   borrowApyLabel,
   supplyApyLabel,
@@ -190,20 +176,20 @@ export function InterestRateModelLegend({
         <Icon
           name="CirclePlaceholderOnSolid"
           size="$1.5"
-          color={INTEREST_RATE_CHART_COLORS.borrow.line as ColorTokens}
+          color={INTEREST_RATE_CHART_COLORS.supply.line as ColorTokens}
         />
         <SizableText size="$bodySm" color="$textSubdued">
-          {borrowApyLabel}
+          {supplyApyLabel}
         </SizableText>
       </XStack>
       <XStack ai="center" gap="$1">
         <Icon
           name="CirclePlaceholderOnSolid"
           size="$1.5"
-          color={INTEREST_RATE_CHART_COLORS.supply.line as ColorTokens}
+          color={INTEREST_RATE_CHART_COLORS.borrow.line as ColorTokens}
         />
         <SizableText size="$bodySm" color="$textSubdued">
-          {supplyApyLabel}
+          {borrowApyLabel}
         </SizableText>
       </XStack>
       <XStack ai="center" gap="$1">
@@ -266,18 +252,18 @@ export function InterestRateModelTooltip({
         </XStack>
         <XStack jc="space-between" ai="center" gap="$1.5">
           <SizableText size="$bodySm" color="$textSubdued" whiteSpace="nowrap">
-            {borrowApyLabel}
-          </SizableText>
-          <SizableText size="$bodySmMedium" color="$text" whiteSpace="nowrap">
-            {hoverData.borrowApy.toFixed(2)}%
-          </SizableText>
-        </XStack>
-        <XStack jc="space-between" ai="center" gap="$1.5">
-          <SizableText size="$bodySm" color="$textSubdued" whiteSpace="nowrap">
             {supplyApyLabel}
           </SizableText>
           <SizableText size="$bodySmMedium" color="$text" whiteSpace="nowrap">
             {hoverData.supplyApy.toFixed(2)}%
+          </SizableText>
+        </XStack>
+        <XStack jc="space-between" ai="center" gap="$1.5">
+          <SizableText size="$bodySm" color="$textSubdued" whiteSpace="nowrap">
+            {borrowApyLabel}
+          </SizableText>
+          <SizableText size="$bodySmMedium" color="$text" whiteSpace="nowrap">
+            {hoverData.borrowApy.toFixed(2)}%
           </SizableText>
         </XStack>
       </YStack>

@@ -1,9 +1,10 @@
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
-import type {
-  IFeeInfoUnit,
-  IFeeStarknet,
-  IGasEIP1559,
-  IGasLegacy,
+import {
+  EFeeType,
+  type IFeeInfoUnit,
+  type IFeeStarknet,
+  type IGasEIP1559,
+  type IGasLegacy,
 } from '@onekeyhq/shared/types/fee';
 
 type IPresetMultiTxFee = {
@@ -11,6 +12,16 @@ type IPresetMultiTxFee = {
   gasEIP1559?: IGasEIP1559[];
   feeStarknet?: IFeeStarknet[];
 };
+
+// The preset a pick stands for: the one picked, or the first where the estimate doesn't offer it. A network's default pick
+// can be its second level while the estimate gives only one, and the custom fee then takes the second place.
+export function getPickedPresetIndex(
+  items: { type: EFeeType }[],
+  presetIndex: number,
+) {
+  const item = items[presetIndex];
+  return item && item.type !== EFeeType.Custom ? presetIndex : 0;
+}
 
 export function buildPresetMultiTxsFee(unsignedTxs: IUnsignedTxPro[]) {
   if (unsignedTxs.length <= 1) {

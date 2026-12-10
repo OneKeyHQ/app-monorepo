@@ -61,6 +61,7 @@ import {
   getCurrentVisibilityState,
   onVisibilityStateChange,
 } from '@onekeyhq/shared/src/utils/appVisibility';
+import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
   getDexIndexByAssetId,
   toCtxIndex,
@@ -103,6 +104,58 @@ type ISimpleMarketChartHistory = {
   error: boolean;
 };
 
+// Public history lives in the UI runtime. Live quotes and positions have their
+// own freshness and instrument checks.
+const historyCache = new LRUCache<string, ISimpleMarketChartHistory>({
+  max: 20,
+});
+const pendingHistory = new Map<string, Promise<ISimpleMarketChartHistory>>();
+
+function getFreshHistory(
+  coin: string,
+  range: IMobileSimpleChartRange,
+  local?: ISimpleMarketChartHistory,
+) {
+  const history = historyCache.get(`${coin}:${range}`) ?? local;
+  if (history?.coin !== coin || history.range !== range) return undefined;
+  const age = Date.now() - history.fetchedAt;
+  return age >= 0 && age < resolveStockSimpleChartMinRefreshMs({ range })
+    ? history
+    : undefined;
+}
+
+function fetchHistory(coin: string, range: IMobileSimpleChartRange) {
+  const key = `${coin}:${range}`;
+  const pending = pendingHistory.get(key);
+  if (pending) return pending;
+
+  const request = getSimpleChartRequest(range, Math.floor(Date.now() / 1000));
+  const promise = tradingViewNativeHyperliquidGateway
+    .fetchCandles({
+      coin,
+      environment: 'mainnet',
+      interval: request.interval,
+      timeFrom: request.timeFrom,
+      timeTo: request.timeTo,
+    })
+    .then(({ points }) => {
+      const history = {
+        coin,
+        range,
+        data: getSimpleChartPoints({ points, ...request }),
+        intervalSeconds: request.intervalSeconds,
+        fetchedAt: Date.now(),
+        error: false,
+      };
+      if (history.data.length) historyCache.set(key, history);
+      else historyCache.delete(key);
+      return history;
+    })
+    .finally(() => pendingHistory.delete(key));
+  pendingHistory.set(key, promise);
+  return promise;
+}
+
 function SimpleMarketLineChart({
   backgroundColor,
   coin,
@@ -125,7 +178,8 @@ function SimpleMarketLineChart({
   ) => void;
 }) {
   const intl = useIntl();
-  const lastSuccessfulHistory = useRef<ISimpleMarketChartHistory>(undefined);
+  const [initialHistory] = useState(() => getFreshHistory(coin, range));
+  const lastSuccessfulHistory = useRef(initialHistory);
   const requestId = useRef(0);
   const forceRefresh = useRef(false);
   const refreshFailed = useRef(false);
@@ -140,43 +194,23 @@ function SimpleMarketLineChart({
     ISimpleMarketChartHistory | undefined
   >(
     async () => {
-      const cached = lastSuccessfulHistory.current;
-      const currentCache =
-        cached?.coin === coin && cached.range === range ? cached : undefined;
       const force = forceRefresh.current;
       forceRefresh.current = false;
-      if (
-        !force &&
-        !refreshFailed.current &&
-        currentCache &&
-        Date.now() - currentCache.fetchedAt <
-          resolveStockSimpleChartMinRefreshMs({ range })
-      ) {
-        return currentCache;
+      if (!force && !refreshFailed.current) {
+        const cached = getFreshHistory(
+          coin,
+          range,
+          lastSuccessfulHistory.current,
+        );
+        if (cached) {
+          lastSuccessfulHistory.current = cached;
+          return cached;
+        }
       }
       requestId.current += 1;
       const currentRequestId = requestId.current;
-      const request = getSimpleChartRequest(
-        range,
-        Math.floor(Date.now() / 1000),
-      );
       try {
-        const { points } =
-          await tradingViewNativeHyperliquidGateway.fetchCandles({
-            coin,
-            environment: 'mainnet',
-            interval: request.interval,
-            timeFrom: request.timeFrom,
-            timeTo: request.timeTo,
-          });
-        const history = {
-          coin,
-          range,
-          data: getSimpleChartPoints({ points, ...request }),
-          intervalSeconds: request.intervalSeconds,
-          fetchedAt: Date.now(),
-          error: false,
-        };
+        const history = await fetchHistory(coin, range);
         if (requestId.current === currentRequestId) {
           lastSuccessfulHistory.current = history;
           refreshFailed.current = false;
@@ -194,7 +228,7 @@ function SimpleMarketLineChart({
           coin,
           range,
           data: [],
-          intervalSeconds: request.intervalSeconds,
+          intervalSeconds: getSimpleChartRequest(range, 0).intervalSeconds,
           fetchedAt: 0,
           error: true,
         };
@@ -202,6 +236,7 @@ function SimpleMarketLineChart({
     },
     [coin, range],
     {
+      initResult: initialHistory,
       watchLoading: true,
       // Keep the timer stable; changing it delays range switches in usePromiseResult.
       pollingInterval: STOCK_SIMPLE_CHART_POLLING_MS,
@@ -225,13 +260,13 @@ function SimpleMarketLineChart({
     (current?.data?.at(-1)?.[0] ?? 0) * 1000,
   );
   useEffect(() => {
-    if (!active || !isReady) {
+    if (!active || !isReady || assetId === undefined) {
       setQuote(undefined);
       return;
     }
-    const dexIndex = assetId === undefined ? -1 : getDexIndexByAssetId(assetId);
+    const dexIndex = getDexIndexByAssetId(assetId);
     const dex = dexIndex > 0 ? SUB_DEX_LIST[dexIndex - 1]?.prefix : '';
-    const ctxIndex = assetId === undefined ? -1 : toCtxIndex(assetId, dexIndex);
+    const ctxIndex = toCtxIndex(assetId, dexIndex);
     let latestReceivedAt = latestHistoryAt;
     const onQuote = (
       event: IAppEventBusPayload[EAppEventBusNames.HyperliquidDataUpdate],
@@ -458,15 +493,19 @@ export function SimpleMarketChart({
       mx="$-5"
       my="$-4"
     >
-      {showCandles ? (
+      {showCandles && assetId === undefined ? (
+        <TradingViewChartLoadingMask
+          backgroundColor={chartBackground}
+          testID="perps-simple-chart-loading"
+        />
+      ) : null}
+      {showCandles && assetId !== undefined ? (
         <PerpsNativeChart
           active={candleActive}
           testID="perps-simple-native-chart"
           defaultBackgroundColor={chartBackground}
           source={source}
           storageNamespace="perps"
-          initialZoomScale={0.45}
-          defaultPriceRangeScale={1.25}
           nativeChartDisplayMode={fullscreen ? 'default' : 'marketDetail'}
           nativeChartFullscreenHeader={
             <TradingViewNativeTokenHeader
@@ -491,8 +530,8 @@ export function SimpleMarketChart({
           enableNativeChartSettings
           nativeChartSettingsInToolbar
           showNativeIndicatorQuickBar={!fullscreen || platformEnv.isNative}
+          nativeChartGrowsWithSubIndicators
           maxSelectableSubIndicatorCount={4}
-          enableDrawings={!platformEnv.isNative}
           prioritizePageScroll
           isNativeChartFullscreen={fullscreen}
           onNativeChartFullscreenChange={setFullscreen}

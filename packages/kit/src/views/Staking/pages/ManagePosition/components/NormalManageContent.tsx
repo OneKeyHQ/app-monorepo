@@ -28,6 +28,7 @@ import type { IElement } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import SlippageSettingDialog from '@onekeyhq/kit/src/components/SlippageSettingDialog';
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -50,8 +51,9 @@ import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.
 import type { ISwapSlippageSegmentItem } from '@onekeyhq/shared/types/swap/types';
 import { ESwapSlippageSegmentKey } from '@onekeyhq/shared/types/swap/types';
 
-import { readConfirmWordId } from '../../../components/UniversalStake/earnConfirmWord';
-import { warmWithdrawWaysOut } from '../../../components/UniversalWithdraw/warmWithdrawWaysOut';
+import { useWithdrawOrderInWindow } from '../../../components/EarnWithdrawOrderForm.utils';
+import { EARN_PHONE_SMALL_BUTTON_HIT_SLOP } from '../../../components/UniversalWithdraw/phone/EarnWithdrawPhoneLayout';
+import { useIsEarnPhoneWithdraw } from '../../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
 import { useQuoteCountdown } from '../../../hooks/useQuoteCountdown';
 import { EManagePositionType } from '../hooks/useManagePage';
 import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
@@ -249,6 +251,7 @@ function TabContentFade({
           return (
             <YStack
               key={index}
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
               {...(isShown ? null : TAB_CONTENT_OVERLAY_STYLE)}
               // The prepared side mounts invisible (a first value doesn't
               // animate); the other two cross-fade. The transition is there
@@ -292,9 +295,6 @@ interface INormalManageContentProps {
   onIndicatorRefresh?: () => void;
   onRefreshPendingRef?: React.MutableRefObject<(() => Promise<void>) | null>;
   onSuccess?: (info?: IWithdrawSuccessInfo) => void;
-  onGuideDepositSubmitted?: (
-    event: import('@onekeyhq/kit/src/views/Earn/utils/guideDepositSubmitted').IEarnDepositSubmitted,
-  ) => void;
   defaultTab?: 'deposit' | 'withdraw';
   onTabChange?: (tab: 'deposit' | 'withdraw') => void;
   isInModalContext: boolean;
@@ -352,7 +352,6 @@ export function NormalManageContent({
   onIndicatorRefresh,
   onRefreshPendingRef,
   onSuccess,
-  onGuideDepositSubmitted,
   defaultTab,
   onTabChange,
   isInModalContext,
@@ -575,7 +574,7 @@ export function NormalManageContent({
         networkId,
         provider,
         vault: _vault,
-        accountId: platformEnv.isDesktop
+        accountId: isEarnDesktopDesignPlatform()
           ? earnAccount?.accountId || tokenInfo?.accountId || ''
           : (tokenInfo?.accountId ?? earnAccount?.accountId ?? ''),
         indexedAccountId: tokenInfo?.indexedAccountId,
@@ -883,54 +882,35 @@ export function NormalManageContent({
     return tabNames;
   }, [depositOnly, withdrawOnly, tabNames]);
 
-  // The Withdraw side's rows and ways out, read while Deposit is on screen:
-  // it fades in with them in place rather than settling after it shows
-  const withdrawSymbol = protocolInfo?.symbol || tokenInfo?.token?.symbol;
-  const withdrawTokenAddress = tokenInfo?.token?.isNative
-    ? ''
-    : tokenInfo?.token?.address;
-  const canWarmWithdraw =
-    !isInModalContext &&
-    visibleTabNames.length > 1 &&
-    !withdrawDisabled &&
-    !useBorrowApi;
-  useEffect(() => {
-    if (!canWarmWithdraw || !earnAccount?.accountId || !withdrawSymbol) {
-      return;
-    }
-    void warmWithdrawWaysOut({
-      accountId: earnAccount.accountId,
-      networkId,
-      providerName: provider,
-      symbol: withdrawSymbol,
-      vault: protocolInfo?.vault,
-      inputTokenAddress: withdrawTokenAddress,
-    });
-  }, [
-    canWarmWithdraw,
-    earnAccount?.accountId,
-    networkId,
-    protocolInfo?.vault,
-    provider,
-    withdrawSymbol,
-    withdrawTokenAddress,
-  ]);
+  // An order provider whose stakes the form does not list opens the
+  // two-page order picker (STAKE-03)
+  const isOrderInWindow = useWithdrawOrderInWindow();
+  const isPhoneWithdraw = useIsEarnPhoneWithdraw();
+  const opensOrderPicker = useMemo(() => {
+    return (
+      protocolInfo?.withdrawAction?.type === EStakingActionType.WithdrawOrder &&
+      !isOrderInWindow(provider)
+    );
+  }, [isOrderInWindow, protocolInfo?.withdrawAction?.type, provider]);
 
   useEffect(() => {
-    if (depositOnly) {
+    // An order provider has no amount for the withdraw side: its Withdraw
+    // tab and Redeem open the order list. Switching to it would also loop
+    // through the page's remembered tab into opening that list (G2.4)
+    if (depositOnly || opensOrderPicker) {
       return;
     }
     if (depositDisabled && selectedTabIndex === 0) {
       setSelectedTabIndex(1);
       onTabChange?.('withdraw');
     }
-  }, [depositOnly, depositDisabled, selectedTabIndex, onTabChange]);
-
-  const isWithdrawOrder = useMemo(() => {
-    return (
-      protocolInfo?.withdrawAction?.type === EStakingActionType.WithdrawOrder
-    );
-  }, [protocolInfo?.withdrawAction?.type]);
+  }, [
+    depositOnly,
+    depositDisabled,
+    opensOrderPicker,
+    selectedTabIndex,
+    onTabChange,
+  ]);
 
   // A provider that redeems per order (Stakefish SOL/ETH, Everstake SOL,
   // Babylon) has no amount for the withdraw tab to take: Redeem is picking
@@ -981,7 +961,7 @@ export function NormalManageContent({
     tabContextKey,
     selectedTabIndex,
     shouldDisablePrimaryTab,
-    isWithdrawOrder,
+    opensOrderPicker,
     tabData,
     onTabChange,
   });
@@ -989,7 +969,7 @@ export function NormalManageContent({
     tabContextKey,
     selectedTabIndex,
     shouldDisablePrimaryTab,
-    isWithdrawOrder,
+    opensOrderPicker,
     tabData,
     onTabChange,
   };
@@ -1001,7 +981,7 @@ export function NormalManageContent({
         if (index === 0 && shouldDisablePrimaryTab) {
           return;
         }
-        if (index === 1 && isWithdrawOrder) {
+        if (index === 1 && opensOrderPicker) {
           pendingKeyboardHandoffRef.current?.cleanup();
           openWithdrawOptions();
           return;
@@ -1045,7 +1025,7 @@ export function NormalManageContent({
               pending.index === latest.selectedTabIndex ||
               latest.tabData[pending.index]?.title !== pending.name ||
               (pending.index === 0 && latest.shouldDisablePrimaryTab) ||
-              (pending.index === 1 && latest.isWithdrawOrder)
+              (pending.index === 1 && latest.opensOrderPicker)
             ) {
               return;
             }
@@ -1073,7 +1053,7 @@ export function NormalManageContent({
                 pending.index !== latest.selectedTabIndex &&
                 latest.tabData[pending.index]?.title === pending.name &&
                 !(pending.index === 0 && latest.shouldDisablePrimaryTab) &&
-                !(pending.index === 1 && latest.isWithdrawOrder)
+                !(pending.index === 1 && latest.opensOrderPicker)
               ) {
                 Toast.error({
                   title: intl.formatMessage({
@@ -1096,7 +1076,7 @@ export function NormalManageContent({
       }
     },
     [
-      isWithdrawOrder,
+      opensOrderPicker,
       shouldDisablePrimaryTab,
       tabData,
       onTabChange,
@@ -1118,7 +1098,7 @@ export function NormalManageContent({
   useEffect(() => {
     if (
       defaultTab !== 'withdraw' ||
-      !isWithdrawOrder ||
+      !opensOrderPicker ||
       !earnAccount?.accountId ||
       withdrawOrderHandoffRef.current
     ) {
@@ -1133,7 +1113,7 @@ export function NormalManageContent({
     openWithdrawOptions();
   }, [
     defaultTab,
-    isWithdrawOrder,
+    opensOrderPicker,
     earnAccount?.accountId,
     depositDisabled,
     withdrawOnly,
@@ -1171,12 +1151,16 @@ export function NormalManageContent({
       refreshCooldownTrigger={refreshCooldownTrigger}
       onOpenSlippage={handleOpenSlippage}
       onLift={liftsHeaderControls ? onHeaderRightChange : undefined}
+      alwaysShowHistory={
+        useBorrowApi &&
+        Boolean(withdrawOnly || depositOnly) &&
+        liftsHeaderControls
+      }
     />
   );
 
   const stakeSection = withdrawOnly ? null : (
     <StakeSection
-      onGuideDepositSubmitted={onGuideDepositSubmitted}
       onLegacyApprovalCleared={onIndicatorRefresh}
       onTaskRecoveryComplete={() => {
         onIndicatorRefresh?.();
@@ -1192,12 +1176,6 @@ export function NormalManageContent({
       onSuccess={onSuccess}
       beforeFooter={stakeBeforeFooter}
       footerActionOverride={footerActionOverride}
-      confirmWordIdWhileLoading={readConfirmWordId({
-        networkId,
-        providerName: provider,
-        symbol,
-        vault: _vault,
-      })}
       showApyDetail={showApyDetail}
       suppressPlatformBonus={suppressPlatformBonus}
       isInModalContext={isInModalContext}
@@ -1220,6 +1198,7 @@ export function NormalManageContent({
       refreshKey={stakeRefreshKey}
       onQuoteRefreshingChange={handleStakeQuoteRefreshingChange}
       onRefreshTokenInfo={onIndicatorRefresh}
+      isEarnLending={isEarnLending}
     />
   );
 
@@ -1233,6 +1212,9 @@ export function NormalManageContent({
           <Button
             testID="earn-withdraw-approval-retry"
             size="small"
+            hitSlop={
+              isPhoneWithdraw ? EARN_PHONE_SMALL_BUTTON_HIT_SLOP : undefined
+            }
             onPress={onIndicatorRefresh}
           >
             {intl.formatMessage({ id: ETranslations.global_retry })}
@@ -1241,6 +1223,8 @@ export function NormalManageContent({
       ) : null}
       <WithdrawSection
         onLegacyApprovalCleared={onIndicatorRefresh}
+        // A Recheck of an unknown withdrawal reads the position again too
+        onRefreshTokenInfo={onIndicatorRefresh}
         isLegacyApprovalBlocked={actionsBlocked}
         utm={utm}
         accountId={earnAccount?.accountId || ''}

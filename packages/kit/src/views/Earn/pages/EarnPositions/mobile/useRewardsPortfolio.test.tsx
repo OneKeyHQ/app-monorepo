@@ -58,12 +58,19 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
-    usePromiseResult: (method: () => Promise<unknown>, deps: unknown[]) => {
+    usePromiseResult: (
+      method: () => Promise<unknown>,
+      deps: unknown[],
+      options?: { overrideIsFocused?: (focused: boolean) => boolean },
+    ) => {
       const [result, setResult] = React.useState<unknown>(undefined);
       const latestRunRef = React.useRef(0);
       const methodRef = React.useRef(method);
       methodRef.current = method;
+      const focusRef = React.useRef(true);
+      focusRef.current = options?.overrideIsFocused?.(true) ?? true;
       const run = React.useCallback(async () => {
+        if (!focusRef.current) return;
         latestRunRef.current += 1;
         const thisRun = latestRunRef.current;
         const value = await methodRef.current();
