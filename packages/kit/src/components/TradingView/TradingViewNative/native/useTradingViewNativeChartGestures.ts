@@ -35,12 +35,13 @@ import {
   getTradingViewNativeSubIndicatorLegendHitRegions,
   getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 } from '../utils/subIndicatorRender';
+import { getTradingViewNativeSubIndicatorPaneStackLayout } from '../utils/subIndicatorRender/layout';
 import {
   getTradingViewNativeTimeAxisZoomScaleAfterDrag,
   isTradingViewNativeTimeAxisTouch,
 } from '../utils/timeAxisScale';
 
-import { getTradingViewNativeSkiaTextFont } from './chartSkiaText';
+import { measureChartTextWidth } from './chartSkiaText';
 
 import type { ITradingViewNativeChartRuntime } from './chartRuntime';
 import type { ITradingViewNativeSkiaResources } from './chartSkiaRenderer';
@@ -142,7 +143,7 @@ export function useTradingViewNativeChartGestures({
 
       const runtime = chartRuntime.value;
       return isTradingViewNativePriceAxisTouch({
-        priceAxisHeight: runtime.size.height - timeAxisHeight,
+        priceAxisHeight: runtime.size.height,
         priceAxisWidth: priceAxisWidth.value,
         width: runtime.size.width,
         x,
@@ -155,7 +156,13 @@ export function useTradingViewNativeChartGestures({
 
       const runtime = chartRuntime.value;
       return isTradingViewNativeTimeAxisTouch({
-        height: runtime.size.height,
+        height: getTradingViewNativeSubIndicatorPaneStackLayout({
+          height: runtime.size.height,
+          timeAxisAboveIndicators: true,
+          paneCount: runtime.subIndicatorPanes.length,
+          panes: runtime.subIndicatorPanes,
+          timeAxisHeight,
+        }).top,
         priceAxisWidth: priceAxisWidth.value,
         timeAxisHeight,
         width: runtime.size.width,
@@ -179,7 +186,7 @@ export function useTradingViewNativeChartGestures({
         ),
         height: runtime.size.height,
         pointCount: runtime.points.length,
-        timeAxisHeight,
+        timeAxisHeight: 0,
         type: 'crosshairMoved',
         x,
         y,
@@ -274,12 +281,9 @@ export function useTradingViewNativeChartGestures({
       const regions = getTradingViewNativeSubIndicatorLegendHitRegions({
         height: runtime.size.height,
         measureTextWidth: (text) =>
-          getTradingViewNativeSkiaTextFont(
-            text,
-            resources.value.fonts.legend,
-            resources.value.legendSubscriptFont,
-          ).measureText(text).width,
+          measureChartTextWidth(text, 'legend', resources.value),
         panes: runtime.subIndicatorPanes,
+        timeAxisAboveIndicators: true,
         pointIndex,
         priceAxisX,
         timeAxisHeight,

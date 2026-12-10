@@ -36,6 +36,7 @@ import {
   getTradingViewNativeSubIndicatorLegendHitRegions,
   getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 } from '../utils/subIndicatorRender';
+import { createTradingViewNativeSubIndicatorRenderSnapshots } from '../utils/subIndicatorRender/pipeline';
 
 import {
   createTradingViewNativeChartRuntime,
@@ -459,6 +460,25 @@ describe('useTradingViewNativeChartGestures', () => {
 
     timeAxisScaleGesture.handlers.onFinalize?.();
     expect(chartRuntime.value.timeAxisScaleGesture.isActive).toBe(false);
+  });
+
+  it('moves the time-scale gesture above the visible indicator', () => {
+    const { chartRuntime, timeAxisScaleGesture } = renderChartGestures();
+    chartRuntime.value.subIndicatorPanes =
+      createTradingViewNativeSubIndicatorRenderSnapshots({
+        configs: [{ id: 'kst', indicator: 'KST' }],
+        points: chartRuntime.value.points,
+      }).map(({ pane }) => ({ ...pane, preferredHeight: 60 }));
+    const fail = jest.fn();
+    const touch = (y: number) =>
+      timeAxisScaleGesture.handlers.onTouchesDown?.(
+        { changedTouches: [{ x: 100, y }] },
+        { fail },
+      );
+    touch(230);
+    expect(fail).not.toHaveBeenCalled();
+    touch(290);
+    expect(fail).toHaveBeenCalledTimes(1);
   });
 
   it('keeps crosshair gestures from claiming time-axis touches', () => {

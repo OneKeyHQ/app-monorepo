@@ -385,6 +385,7 @@ describe('useTradingViewNativePriceScale', () => {
     };
     const viewport = chartRuntime.value.viewport;
     const [rsi, macd] = getTradingViewNativeSubIndicatorPriceAxisLayouts({
+      timeAxisAboveIndicators: true,
       height: 300,
       panes,
       timeAxisHeight: 20,
@@ -541,7 +542,7 @@ describe('useTradingViewNativePriceScale', () => {
     const fail = jest.fn();
     act(() => {
       pan.onTouchesDown({ changedTouches: [{ x: 100, y: 260 }] }, { fail });
-      pan.onTouchesDown({ changedTouches: [{ x: 340, y: 290 }] }, { fail });
+      pan.onTouchesDown({ changedTouches: [{ x: 340, y: 234 }] }, { fail });
     });
     expect(fail).toHaveBeenCalledTimes(2);
     act(() => {

@@ -126,6 +126,7 @@ export function useChartDrawings(
       context: CanvasRenderingContext2D,
       projection: IDrawingProjection,
       background: string,
+      fontFamily: string,
     ) => {
       const state = getRenderState();
       drawChartDrawings(
@@ -135,6 +136,7 @@ export function useChartDrawings(
         state.selectedId,
         background,
         state.selectedIds,
+        fontFamily,
       );
     },
     [getRenderState],

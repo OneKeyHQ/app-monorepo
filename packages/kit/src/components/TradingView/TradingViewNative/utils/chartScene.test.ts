@@ -296,6 +296,98 @@ describe('TradingViewNative shared chart scene', () => {
     expect(fullPrecisionText?.split('.')[1]?.length).toBe(3);
   });
 
+  it('slides mobile candles, trade marks and indicators beneath fixed compact axis ticks', () => {
+    const points = buildLinearPoints(180).map((point, index) => ({
+      ...POINTS[index % POINTS.length],
+      t: point.t,
+    }));
+    const { pane } = createTradingViewNativeSubIndicatorRenderSnapshot({
+      config: { id: 'obv', indicator: 'OBV' },
+      points,
+    });
+    const width = 320;
+    const priceAxisWidth = 60;
+    const axisX = width - priceAxisWidth;
+    const scene = buildTradingViewNativeChartScene({
+      candleIntervalSeconds: 3600,
+      candleLabels: CANDLE_LABELS,
+      chartType: 'candlestick',
+      compactPriceLabels: true,
+      isMobileLayout: true,
+      chartComponents: [
+        {
+          id: 'trades',
+          type: 'tradeMarks',
+          props: {
+            marks: points.map(({ t }, index) => ({
+              id: String(t),
+              time: t,
+              label: index % 2 === 0 ? 'B' : 'S',
+              text: 'Fill',
+            })),
+          },
+        },
+      ],
+      crosshair: { visible: false, x: 0, y: 0 },
+      hasVolume: true,
+      height: 360,
+      measureTextWidth: (text) => text.length * 6,
+      points,
+      priceAxisWidth,
+      subIndicatorPanes: [pane],
+      viewport: { offset: 140, zoomScale: 1 },
+      watermarkOpacity: 0,
+      width,
+    });
+    let lastSeries = -1;
+    const clips: number[] = [];
+    const underAxis = new Set<string>();
+    scene.commands.forEach((command, index) => {
+      if (command.kind === 'clip')
+        clips.push(command.rect.x + command.rect.width);
+      if (command.kind === 'restore') clips.pop();
+      if (
+        command.kind === 'tradeMarkLabel' &&
+        command.cx > axisX &&
+        command.cx < width - 7
+      ) {
+        expect(clips.at(-1)).toBe(width);
+        underAxis.add(command.label);
+        lastSeries = index;
+      }
+      if (
+        command.kind === 'rect' &&
+        (command.paint === 'up' || command.paint === 'upVolume') &&
+        command.x > axisX + priceAxisWidth / 2 &&
+        command.x < width
+      ) {
+        expect(clips.at(-1)).toBe(width);
+        underAxis.add(command.paint);
+        lastSeries = index;
+      }
+      if (
+        command.kind === 'polyline' &&
+        command.points.some((point) => point.x > axisX + priceAxisWidth / 2)
+      ) {
+        expect(clips.at(-1)).toBe(width);
+        underAxis.add('indicator');
+        lastSeries = index;
+      }
+    });
+    expect(underAxis).toEqual(
+      new Set(['up', 'upVolume', 'indicator', 'B', 'S']),
+    );
+    const ticks = scene.commands.flatMap((command, index) =>
+      command.kind === 'text' &&
+      command.font === 'priceAxis' &&
+      command.paint === 'axisText'
+        ? [index]
+        : [],
+    );
+    expect(ticks.length).toBeGreaterThan(0);
+    expect(Math.min(...ticks)).toBeGreaterThan(lastSeries);
+  });
+
   it('describes the complete chart without a Canvas or Skia dependency', () => {
     const scene = buildTradingViewNativeChartScene({
       candleIntervalSeconds: 3600,
@@ -1570,39 +1662,143 @@ describe('TradingViewNative shared chart scene', () => {
     });
   });
 
-  it('extends sub-indicator dividers to the canvas edge when time-axis border extends', () => {
-    const subIndicatorPanes =
-      createTradingViewNativeSubIndicatorRenderSnapshots({
-        configs: [{ id: 'RSI', indicator: 'RSI' }],
+  it.each(['RSI', 'VOL'] as const)(
+    'extends the %s pane and time-axis dividers to the canvas edge',
+    (indicator) => {
+      const subIndicatorPanes =
+        createTradingViewNativeSubIndicatorRenderSnapshots({
+          configs: [{ id: indicator, indicator }],
+          points: POINTS,
+        }).map(({ pane }) => pane);
+      const scene = buildTradingViewNativeChartScene({
+        candleIntervalSeconds: 3600,
+        chartType: 'candlestick',
+        crosshair: { visible: false, x: 0, y: 0 },
+        extendTimeAxisBorderToCanvasEdge: true,
+        hasVolume: false,
+        height: 360,
+        measureTextWidth: (text) => text.length * 6,
+        candleLabels: CANDLE_LABELS,
         points: POINTS,
-      }).map(({ pane }) => pane);
-    const scene = buildTradingViewNativeChartScene({
-      candleIntervalSeconds: 3600,
-      chartType: 'candlestick',
-      crosshair: { visible: false, x: 0, y: 0 },
-      extendTimeAxisBorderToCanvasEdge: true,
-      hasVolume: false,
-      height: 360,
-      measureTextWidth: (text) => text.length * 6,
-      candleLabels: CANDLE_LABELS,
-      points: POINTS,
-      subIndicatorPanes,
-      viewport: { offset: 0, zoomScale: 1 },
-      watermarkOpacity: 0.16,
-      width: 480,
-    });
-    const solidLines = scene.commands.filter(
-      (command) => command.kind === 'line' && command.paint === 'gridSolidLine',
-    );
-
-    expect(solidLines.length).toBeGreaterThanOrEqual(2);
-    for (const divider of solidLines) {
-      expect(divider).toMatchObject({
-        x1: 0,
-        x2: 480,
+        subIndicatorPanes,
+        viewport: { offset: 0, zoomScale: 1 },
+        watermarkOpacity: 0.16,
+        width: 480,
       });
-    }
-  });
+      const solidLines = scene.commands.filter(
+        (command) =>
+          command.kind === 'line' && command.paint === 'gridSolidLine',
+      );
+
+      expect(scene.layout?.timeAxisY).toBe(336);
+      expect(solidLines.length).toBeGreaterThanOrEqual(2);
+      for (const divider of solidLines) {
+        expect(divider).toMatchObject({
+          x1: 0,
+          x2: 480,
+        });
+      }
+    },
+  );
+
+  it.each([
+    [0, 1, true],
+    [0, 3, true],
+    [0, 3, false],
+    [1, 2, true],
+    [2, 3, true],
+  ] as const)(
+    'positions the time axis with %i visible panes at %ix (canvas borders: %s)',
+    (count, pixelRatio, drawTimeAxisBorders) => {
+      const points = buildLinearPoints(96);
+      const subIndicatorPanes =
+        createTradingViewNativeSubIndicatorRenderSnapshots({
+          configs: [
+            { id: 'kst', indicator: 'KST' },
+            { id: 'vol', indicator: 'VOL' },
+          ],
+          points,
+        }).map(({ pane }, index) => ({
+          ...pane,
+          isVisible: index < count,
+          preferredHeight: 60,
+        }));
+      const scene = buildTradingViewNativeChartScene({
+        candleIntervalSeconds: 3600,
+        candleLabels: CANDLE_LABELS,
+        chartType: 'candlestick',
+        crosshair: { visible: true, x: 220, y: 345 },
+        extendTimeAxisBorderToCanvasEdge: true,
+        hasVolume: false,
+        height: 360,
+        measureTextWidth: (text) => text.length * 6,
+        points,
+        subIndicatorPanes,
+        timeAxisAboveIndicators: true,
+        drawTimeAxisBorders,
+        pixelRatio,
+        timeAxisHeight: 24,
+        viewport: { offset: 0, zoomScale: 1 },
+        watermarkOpacity: 0.16,
+        width: 480,
+      });
+      const bottom = 360 - count * 60;
+      const top = bottom - 24;
+      expect(scene.layout?.timeAxisY).toBe(top);
+      const borders = scene.commands.filter(
+        (command) =>
+          command.kind === 'rect' && command.paint === 'gridSolidLine',
+      );
+      expect(borders).toEqual(
+        (drawTimeAxisBorders ? [top, bottom - 1 / pixelRatio] : []).map(
+          (y) => ({
+            kind: 'rect',
+            paint: 'gridSolidLine',
+            x: 0,
+            y,
+            width: 480,
+            height: 1 / pixelRatio,
+          }),
+        ),
+      );
+      expect(scene.commands).not.toContainEqual(
+        expect.objectContaining({
+          kind: 'line',
+          paint: 'gridSolidLine',
+          y1: bottom,
+        }),
+      );
+      for (const paint of ['axisText', 'crosshairLabelText']) {
+        const labels = scene.commands.filter(
+          (command) =>
+            command.kind === 'text' &&
+            command.font === 'axis' &&
+            command.paint === paint,
+        );
+        expect(labels.length).toBeGreaterThan(0);
+        for (const label of labels) {
+          if (label.kind === 'text') {
+            expect(label.centerInk).toBe('vertical');
+            expect(label.y).toBeCloseTo((top + bottom) / 2);
+          }
+        }
+      }
+      expect(scene.subIndicatorLegendHitRegions).toHaveLength(count);
+      scene.subIndicatorLegendHitRegions.forEach(({ rect }, index) => {
+        expect(rect.y).toBeGreaterThanOrEqual(bottom + index * 60);
+      });
+      if (count) {
+        expect(scene.commands).toContainEqual(
+          expect.objectContaining({
+            kind: 'line',
+            paint: 'crosshairLine',
+            y1: bottom,
+            y2: 360,
+          }),
+        );
+      }
+    },
+  );
 
   it('clips price extrema markers at the sub-indicator boundary', () => {
     const subIndicatorPanes =

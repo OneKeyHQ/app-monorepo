@@ -90,6 +90,7 @@ export interface ITradingViewNativeChartProps {
   locale: string;
   priceAxisFontSize?: number;
   priceAxisTickCount?: number;
+  compactPriceLabels?: boolean;
   marketDetailLayout?: boolean;
   showLegend?: boolean;
   /**

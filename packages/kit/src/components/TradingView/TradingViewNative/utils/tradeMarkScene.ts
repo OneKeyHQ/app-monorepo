@@ -245,6 +245,7 @@ export function appendTradingViewNativeTradeMarkCommands({
   minPrice,
   points,
   priceAxisX,
+  plotRight = priceAxisX,
   priceChartHeight,
   priceScaleMode,
   priceSource,
@@ -268,6 +269,8 @@ export function appendTradingViewNativeTradeMarkCommands({
   minPrice: number;
   points: readonly IMarketTokenKLineDataPoint[];
   priceAxisX: number;
+  /** The visible candles can extend beneath a floating price axis. */
+  plotRight?: number;
   priceChartHeight: number;
   priceScaleMode: ITradingViewNativePriceScaleMode;
   priceSource: ITradingViewNativePrimarySeriesPriceSource;
@@ -329,7 +332,7 @@ export function appendTradingViewNativeTradeMarkCommands({
       if (
         order >= MAX_MARKS_PER_BAR ||
         candleX + MARK_RADIUS < TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING ||
-        candleX - MARK_RADIUS > priceAxisX
+        candleX - MARK_RADIUS > plotRight
       ) {
         return;
       }
@@ -348,7 +351,7 @@ export function appendTradingViewNativeTradeMarkCommands({
               priceLayout,
             ),
             mark.label === 'B',
-            priceAxisX,
+            plotRight,
             plotTop,
             chartBottom,
           )
@@ -377,7 +380,7 @@ export function appendTradingViewNativeTradeMarkCommands({
       const clipRect = {
         x: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
         y: tag ? plotTop : 0,
-        width: priceAxisX - TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+        width: plotRight - TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
         height: tag ? chartBottom - plotTop : chartBottom,
       };
       const radius = tag ? COMPACT_MARK_SIZE / 2 : MARK_RADIUS;

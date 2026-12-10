@@ -29,9 +29,9 @@ type IChartButtonAppearance = Pick<
 >;
 
 export interface ITradingViewMobileControlsAppearance {
-  renderIntervals: (props: ITradingViewIntervalSegmentsProps) => ReactElement;
-  settingsButton: IChartButtonAppearance;
-  fullscreenButton: IChartButtonAppearance;
+  renderIntervals?: (props: ITradingViewIntervalSegmentsProps) => ReactElement;
+  settingsButton?: IChartButtonAppearance;
+  fullscreenButton?: IChartButtonAppearance;
   denseIndicators: boolean;
 }
 
@@ -237,6 +237,9 @@ export interface ITradingViewNativeProps {
   initialRightOffset?: ITradingViewNativeInitialRightOffset;
   initialZoomScale?: number;
   defaultPriceRangeScale?: number;
+  compactPriceLabels?: boolean;
+  extendTimeAxisBorderToCanvasEdge?: boolean;
+  timeAxisBorderWidth?: number;
   nativeChartDisplayMode?: ITradingViewNativeChartDisplayMode;
   /**
    * Draws the namespace's saved main-chart overlays (MA, EMA, BOLL, ...) on a

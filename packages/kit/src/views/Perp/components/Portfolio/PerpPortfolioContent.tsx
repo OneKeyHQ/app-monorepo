@@ -1102,7 +1102,12 @@ function PerpPortfolioContentComponent({
             referenceLine={isFunding ? fundingZeroReferenceLine : undefined}
             showLastValue={isPnl}
             showLastPointMarker={isPnl ? undefined : false}
-            pulseLastPoint={!isPnl && !isFunding}
+            pulseLastPoint={chartType === 'accountValue'}
+            timeScaleRightOffsetPixels={
+              platformEnv.isNative && chartType === 'accountValue'
+                ? 16
+                : undefined
+            }
             priceScaleMinimumWidth={isFunding && !isMobile ? 64 : undefined}
             hideCrosshairPriceLabel={isFunding}
             timeZone={timeZone}
