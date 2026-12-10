@@ -190,9 +190,6 @@ describe('stock top-up source selection', () => {
     expect(select([bnb, ethUsdt], { neededUsd: '25' })).toEqual(bnb);
     // Nothing covers it: back to the plain order.
     expect(select([bnb, arbUsdc], { neededUsd: '500' })).toEqual(bnb);
-    expect(
-      select([bnb, ethUsdt], { neededUsd: '45.78', preferCovering: false }),
-    ).toEqual(bnb);
   });
 
   it('counts a native token without what it keeps back for fees', () => {

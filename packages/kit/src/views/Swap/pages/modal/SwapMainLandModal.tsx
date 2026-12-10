@@ -35,7 +35,7 @@ const SwapMainLandModalPage = () => {
   const {
     stockFunding,
     stockFundingTopUp,
-    hideStockAndProTabs,
+    swapBridgeOnly,
     importAccountKey,
     importFromAccount,
     importFromToken,
@@ -98,7 +98,7 @@ const SwapMainLandModalPage = () => {
         clearInputAmounts={clearInputAmounts}
         marketStockTrade={marketStockTrade}
         marketNonStockTrade={marketNonStockTrade}
-        hideStockAndProTabs={hideStockAndProTabs}
+        swapBridgeOnly={swapBridgeOnly}
         swapInitParams={{
           stockFunding,
           stockFundingTopUp,

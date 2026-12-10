@@ -290,9 +290,8 @@ function SwapStockSelectionProvider({
     enabled: isBuySide && isAutoVariantCandidate,
   });
   const fundedLookup = isBuySide ? fundedNetworks.lookup : undefined;
-  const autoVariantFundedNetworkIds = isBuySide
-    ? fundedNetworks.fundedNetworkIds
-    : undefined;
+  // Undefined off the buy side, where the lookup above is not enabled.
+  const autoVariantFundedNetworkIds = fundedNetworks.fundedNetworkIds;
   // The balance answer, or the end of its wait: decide once, with whichever.
   const isAutoVariantFundingReady = fundedNetworks.isSettled;
   // Nothing more will arrive to decide with: keep the token as it is.

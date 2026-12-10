@@ -88,7 +88,7 @@ export function resolveSwapStockFundingPrefill({
 
 // What the deposit page needs to offer a swap into the pay token: only a
 // stock buy paid with a stable coin, from an account the funding lookup can
-// scan. Anything else opens the deposit page as it always was.
+// scan. Anything else opens the plain deposit page.
 export function buildSwapStockTopUpRequest({
   account,
   swapType,
@@ -141,15 +141,15 @@ export function buildSwapStockTopUpRoute({
       params: {
         stockFunding: request.stockFunding,
         stockFundingTopUp: true,
-        importAccountKey: request.stockFunding.accountKey || undefined,
+        importAccountKey: request.stockFunding.accountKey,
         importToToken: request.payToken,
         swapTabSwitchType: ESwapTabSwitchType.SWAP,
         swapSource: ESwapSource.MARKET,
         clearInputAmounts: true,
-        hideStockAndProTabs: true,
+        swapBridgeOnly: true,
         closeModalAfterSwapBroadcast: true,
-        ...(request.fromAmount ? { fromAmount: request.fromAmount } : {}),
-        ...(onSwapBroadcast ? { onSwapBroadcast } : {}),
+        fromAmount: request.fromAmount,
+        onSwapBroadcast,
       },
     },
   ] as const;

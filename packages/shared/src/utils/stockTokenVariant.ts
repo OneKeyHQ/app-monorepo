@@ -59,8 +59,8 @@ function pickStockTokenVariantByIssuerOrder(
  * Order: the issuer the user last picked by hand, then bStocks, then the
  * backend default or list order. Variants that cannot trade are skipped.
  *
- * `fundedNetworkIds` names the networks where the account can already pay
- * for a stock (see `isStockPayNetworkFunded`). When any tradable variant
+ * `fundedNetworkIds` names the networks where the account already holds
+ * enough of a pay token to buy a stock. When any tradable variant
  * lives on one, the same order is applied to those variants alone, so the
  * default lands where the user can buy without bridging first. Leave it out
  * for identities that must not depend on the account, such as a watchlist
@@ -94,11 +94,6 @@ const STOCK_PAY_TOKEN_SYMBOLS = new Set(['USDC', 'USDT']);
 export function isStockPayTokenSymbol(symbol: string | undefined) {
   return STOCK_PAY_TOKEN_SYMBOLS.has(symbol?.toUpperCase() ?? '');
 }
-
-// Below this a balance is change left behind by an earlier trade, not money
-// set aside to buy with, and must not pull the default away from the issuer
-// order.
-export const STOCK_FUNDED_PAY_NETWORK_MIN_USD = 20;
 
 export function isPreferredStockTokenVariant(
   variant: IMarketStockTokenVariant,

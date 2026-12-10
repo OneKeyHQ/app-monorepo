@@ -52,7 +52,7 @@ function swapParams() {
     stockFundingTopUp?: boolean;
     importToToken?: ISwapToken;
     fromAmount?: string;
-    hideStockAndProTabs?: boolean;
+    swapBridgeOnly?: boolean;
     onSwapBroadcast?: () => void;
   };
 }
@@ -101,7 +101,7 @@ it.each([
       stockFundingTopUp: true,
       importToToken: request.payToken,
       fromAmount: '45.78',
-      hideStockAndProTabs: true,
+      swapBridgeOnly: true,
     }),
   );
 });

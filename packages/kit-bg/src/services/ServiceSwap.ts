@@ -2512,13 +2512,18 @@ export default class ServiceSwap extends ServiceBase {
         otherWalletTypeAccountId,
         targetNetworkId,
       );
-    const nativeNetworkIds = Array.from(
-      new Set(
-        tokens
-          .filter((token) => token.isNative)
-          .map((token) => token.networkId),
-      ),
-    );
+    // Fee reserves only weigh in when the buy says how much it is short of.
+    const needed = new BigNumber(neededUsd ?? '');
+    const hasShortfall = needed.isFinite() && needed.gt(0);
+    const nativeNetworkIds = hasShortfall
+      ? Array.from(
+          new Set(
+            tokens
+              .filter((token) => token.isNative)
+              .map((token) => token.networkId),
+          ),
+        )
+      : [];
     // Resolves with no reserve when a network's config cannot be read.
     const reserves = await Promise.all(
       nativeNetworkIds.map((networkId) =>
@@ -2545,17 +2550,11 @@ export default class ServiceSwap extends ServiceBase {
     if (heldNative) return heldNative;
     try {
       // A native token the account holds none of is not among its holdings.
-      const account = await this.backgroundApi.serviceAccount.getNetworkAccount(
-        {
-          deriveType:
-            await this.backgroundApi.serviceNetwork.getGlobalDeriveTypeOfNetwork(
-              { networkId: targetNetworkId },
-            ),
-          indexedAccountId,
-          accountId: indexedAccountId ? undefined : otherWalletTypeAccountId,
-          networkId: targetNetworkId,
-        },
-      );
+      const account = await this.getStockFundingNetworkAccount({
+        indexedAccountId,
+        otherWalletTypeAccountId,
+        networkId: targetNetworkId,
+      });
       const details = await this.fetchSwapTokenDetails({
         networkId: targetNetworkId,
         contractAddress: '',
@@ -2567,6 +2566,28 @@ export default class ServiceSwap extends ServiceBase {
     } catch {
       return undefined;
     }
+  }
+
+  // The account the Pay row itself resolves for a network.
+  private async getStockFundingNetworkAccount({
+    indexedAccountId,
+    otherWalletTypeAccountId,
+    networkId,
+  }: {
+    indexedAccountId?: string;
+    otherWalletTypeAccountId?: string;
+    networkId: string;
+  }) {
+    const deriveType =
+      await this.backgroundApi.serviceNetwork.getGlobalDeriveTypeOfNetwork({
+        networkId,
+      });
+    return this.backgroundApi.serviceAccount.getNetworkAccount({
+      deriveType,
+      indexedAccountId,
+      accountId: indexedAccountId ? undefined : otherWalletTypeAccountId,
+      networkId,
+    });
   }
 
   private getStockFundingTokensMemo = memoizee(
@@ -2743,19 +2764,11 @@ export default class ServiceSwap extends ServiceBase {
     ): Promise<boolean> => {
       const [config, account] = await Promise.all([
         this.fetchSpeedSwapConfig({ networkId }),
-        // The account the Pay row itself resolves for this network.
-        this.backgroundApi.serviceNetwork
-          .getGlobalDeriveTypeOfNetwork({ networkId })
-          .then((deriveType) =>
-            this.backgroundApi.serviceAccount.getNetworkAccount({
-              deriveType,
-              indexedAccountId,
-              accountId: indexedAccountId
-                ? undefined
-                : otherWalletTypeAccountId,
-              networkId,
-            }),
-          ),
+        this.getStockFundingNetworkAccount({
+          indexedAccountId,
+          otherWalletTypeAccountId,
+          networkId,
+        }),
       ]);
       if (config.unavailable) {
         throw new OneKeyLocalError('Stock pay tokens are unavailable');

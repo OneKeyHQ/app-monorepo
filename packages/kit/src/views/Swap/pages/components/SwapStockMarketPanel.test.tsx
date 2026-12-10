@@ -133,7 +133,6 @@ jest.mock(
     return {
       useSwapStockFundingAccount: () => account,
       useSwapStockFundedNetworks: () => ({
-        account,
         fundedNetworkIds: new Set<string>(),
         isSettled: true,
       }),

@@ -1,5 +1,6 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { isStockTokenVariantTradable } from '@onekeyhq/shared/src/utils/stockTokenVariant';
+import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IMarketStockTokenVariant } from '@onekeyhq/shared/types/marketV2';
 import type { ISwapInitParams } from '@onekeyhq/shared/types/swap/types';
 
@@ -33,7 +34,7 @@ const fundedNetworksByAccount = new Map<
 >();
 const pendingRequests = new Map<string, Promise<void>>();
 
-function hasStockFundingAccount(account: ISwapStockFundingAccount) {
+export function hasStockFundingAccount(account: ISwapStockFundingAccount) {
   return Boolean(
     account.accountKey &&
     (account.indexedAccountId || account.otherWalletTypeAccountId),
@@ -149,23 +150,14 @@ export function refreshStockFundedNetworkIds({
 export async function resolveStockFundedNetworkIds({
   account,
   networkIds,
-  waitMs = STOCK_FUNDED_NETWORKS_WAIT_MS,
 }: {
   account: ISwapStockFundingAccount;
   networkIds: string[];
-  waitMs?: number;
 }): Promise<ReadonlySet<string> | undefined> {
   const refresh = refreshStockFundedNetworkIds({ account, networkIds });
   const known = peekStockFundedNetworkIds({ account, networkIds });
   if (known) return known;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    refresh,
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, waitMs);
-    }),
-  ]);
-  clearTimeout(timer);
+  await resolveBeforeTimeout(refresh, STOCK_FUNDED_NETWORKS_WAIT_MS);
   return peekStockFundedNetworkIds({ account, networkIds });
 }
 

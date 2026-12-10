@@ -1,14 +1,16 @@
 import BigNumber from 'bignumber.js';
 
-import {
-  STOCK_FUNDED_PAY_NETWORK_MIN_USD,
-  isStockPayTokenSymbol,
-} from '@onekeyhq/shared/src/utils/stockTokenVariant';
+import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 // Holdings worth less than this are change, not something to fund a buy from.
 export const STOCK_FUNDING_SOURCE_MIN_USD = 5;
+
+// Below this a balance is change left behind by an earlier trade, not money
+// set aside to buy with, and must not pull the default away from the issuer
+// order.
+const STOCK_FUNDED_PAY_NETWORK_MIN_USD = 20;
 
 export function getStockFundingStablecoinFamily(symbol: string) {
   switch (symbol.toUpperCase()) {
@@ -103,15 +105,17 @@ export function selectStockFundingToken({
   return selected;
 }
 
-export type IStockTopUpSourceKind =
+type IStockTopUpSourceKind =
   | 'sameChainNative'
   | 'otherChainStable'
   | 'otherChainNative';
 
 // Where the swap offered on a stock buy's deposit page starts from, in the
-// order tried; within a kind the holding worth the most wins. This list is the
-// whole rule: reorder, add or drop a line here to change it.
-export const STOCK_TOP_UP_SOURCE_ORDER: ReadonlyArray<{
+// order tried; within a kind the holding worth the most wins. Reorder, add or
+// drop a line here to change it. When nothing here qualifies,
+// ServiceSwap.getStockTopUpSourceToken falls back to the pay network's own
+// native token.
+const STOCK_TOP_UP_SOURCE_ORDER: ReadonlyArray<{
   kind: IStockTopUpSourceKind;
   minUsd: number;
 }> = [
@@ -120,11 +124,6 @@ export const STOCK_TOP_UP_SOURCE_ORDER: ReadonlyArray<{
   { kind: 'otherChainStable', minUsd: STOCK_FUNDING_SOURCE_MIN_USD },
   { kind: 'otherChainNative', minUsd: STOCK_FUNDING_SOURCE_MIN_USD },
 ];
-
-// When the buy says how much it is short of, a holding that covers it wins
-// over an earlier kind that does not. Turn off to always take the first kind
-// that meets its minimum.
-export const STOCK_TOP_UP_PREFER_COVERING_SOURCE = true;
 
 function getStockTopUpSourceKind({
   token,
@@ -154,7 +153,6 @@ export function selectStockTopUpSource({
   stableTokenKeys,
   neededUsd,
   reserveGasByNetwork,
-  preferCovering = STOCK_TOP_UP_PREFER_COVERING_SOURCE,
 }: {
   tokens: ISwapToken[];
   targetNetworkId: string;
@@ -164,7 +162,6 @@ export function selectStockTopUpSource({
   neededUsd?: string;
   // What each network keeps back of its native token for fees.
   reserveGasByNetwork?: Readonly<Record<string, number | undefined>>;
-  preferCovering?: boolean;
 }) {
   const candidates = tokens.flatMap((token) => {
     const kind = getStockTopUpSourceKind({
@@ -203,8 +200,10 @@ export function selectStockTopUpSource({
     }
     return undefined;
   };
+  // When the buy says how much it is short of, a holding that covers it wins
+  // over an earlier kind that does not.
   const needed = new BigNumber(neededUsd ?? '');
-  if (preferCovering && needed.isFinite() && needed.gt(0)) {
+  if (needed.isFinite() && needed.gt(0)) {
     const covering = pick(
       candidates.filter((candidate) => candidate.spendable.gte(needed)),
     );

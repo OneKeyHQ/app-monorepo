@@ -468,6 +468,9 @@ describe('stock top-up source', () => {
     expect(checkStable).toHaveBeenCalledWith({
       list: [{ networkId: 'evm--1', contractAddressList: ['0xusdc'] }],
     });
+    // No shortfall named, so no fee reserve is needed to choose.
+    expect(reserve).not.toHaveBeenCalled();
+    await service.getStockTopUpSourceToken({ ...params, neededUsd: '10' });
     expect(reserve).toHaveBeenCalledWith({ networkId: 'evm--56' });
     // The pay token list's own swap entry still only looks elsewhere.
     await expect(service.getStockFundingFromToken(params)).resolves.toEqual(

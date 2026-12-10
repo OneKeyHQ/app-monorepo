@@ -53,22 +53,22 @@ export function useSwapStockFundedNetworks({
     [account],
   );
   // Bumped when the answer for `scope` lands or its wait runs out.
-  const [settled, setSettled] = useState<{ scope: string; waited: boolean }>({
-    scope: '',
-    waited: false,
-  });
-  const active = enabled && networkIds.length > 0;
+  const [settled, setSettled] = useState({ scope: '' });
+  // Variants on a single network leave nothing for balances to decide.
+  const active = enabled && networkIds.length > 1;
 
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-    const settle = (waited: boolean) => {
-      if (!cancelled) setSettled({ scope, waited });
+    // A new object each time: the identity re-reads the cache below.
+    const settle = () => {
+      if (!cancelled) setSettled({ scope });
     };
-    void refreshStockFundedNetworkIds({ account, networkIds }).then(() =>
-      settle(false),
-    );
-    const timer = setTimeout(() => settle(true), STOCK_FUNDED_NETWORKS_WAIT_MS);
+    const timer = setTimeout(settle, STOCK_FUNDED_NETWORKS_WAIT_MS);
+    void refreshStockFundedNetworkIds({ account, networkIds }).then(() => {
+      clearTimeout(timer);
+      settle();
+    });
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -86,7 +86,6 @@ export function useSwapStockFundedNetworks({
   );
 
   return {
-    account,
     lookup,
     fundedNetworkIds,
     isSettled: !active || Boolean(fundedNetworkIds) || settled.scope === scope,

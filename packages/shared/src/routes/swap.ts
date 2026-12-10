@@ -52,7 +52,7 @@ export type IModalSwapParamList = {
     stockFunding?: ISwapInitParams['stockFunding'];
     stockFundingTopUp?: boolean;
     // A single-purpose swap: no way out to the Stocks, Pro or Limit tabs.
-    hideStockAndProTabs?: boolean;
+    swapBridgeOnly?: boolean;
     marketSwapDirection?: 'from' | 'to';
     marketStockTrade?: boolean;
     marketNonStockTrade?: boolean;

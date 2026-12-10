@@ -99,8 +99,8 @@ describe('useSwapStockTopUpSourcePrewarm', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
-  it('asks once the top-up is on offer and keeps the answer warm', () => {
-    const { rerender, unmount } = renderHook(
+  it('asks once when the top-up comes on offer', () => {
+    const { rerender } = renderHook(
       (props: { enabled: boolean }) =>
         useSwapStockTopUpSourcePrewarm({ ...props, payToken }),
       { initialProps: { enabled: false } },
@@ -114,12 +114,9 @@ describe('useSwapStockTopUpSourcePrewarm', () => {
       toToken: payToken,
     });
 
-    jest.advanceTimersByTime(50 * 1000);
-    expect(mockFetch).toHaveBeenCalledTimes(2);
-
-    unmount();
+    // No polling while the button stays as it is.
     jest.advanceTimersByTime(120 * 1000);
-    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
   it('does not ask again for the same pay token on re-render', () => {

@@ -131,6 +131,7 @@ it('starts over for another list of networks', async () => {
 it.each([
   ['disabled', { networkIds, enabled: false }],
   ['there is no network to ask about', { networkIds: [] }],
+  ['one network leaves nothing to decide', { networkIds: ['evm--1'] }],
 ])('asks nothing and is settled when %s', async (_name, props) => {
   const { result } = renderNetworks(props);
   await act(async () => {

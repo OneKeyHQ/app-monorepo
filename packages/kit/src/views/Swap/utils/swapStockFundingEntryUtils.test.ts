@@ -198,7 +198,7 @@ describe('stock top-up swap route', () => {
     swapTabSwitchType: ESwapTabSwitchType.SWAP,
     swapSource: ESwapSource.MARKET,
     clearInputAmounts: true,
-    hideStockAndProTabs: true,
+    swapBridgeOnly: true,
     closeModalAfterSwapBroadcast: true,
   };
 
