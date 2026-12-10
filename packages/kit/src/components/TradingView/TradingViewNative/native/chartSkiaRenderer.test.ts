@@ -70,6 +70,7 @@ const mockMakeBuilderFromPath = jest.fn((source: { svg: string }) => {
 });
 const mockScaleMatrix = jest.fn((x: number, y: number) => ({ x, y }));
 const mockGradientShader = { dispose: jest.fn() };
+const mockSetFontHinting = jest.fn<void, [string, number]>();
 let mockFontGlyphsByFamily: Record<string, string> = {};
 let mockFontDisposeByFamily: Record<string, jest.Mock> = {};
 let mockFallbackFontFamilyByRequest: Record<string, string> = {};
@@ -108,7 +109,10 @@ const mockSkiaFont = jest.fn<SkFont, [{ fontFamily: string }, number]>(
       fontFamily: typeface.fontFamily,
       fontSize,
       setEmbolden: jest.fn(),
+      setHinting: (hinting: number) =>
+        mockSetFontHinting(typeface.fontFamily, hinting),
       getSize: () => fontSize,
+      getMetrics: () => ({ ascent: -8, descent: 8 }),
       getTypeface: () => typeface,
       getGlyphIDs: (text: string) =>
         Array.from(text).map((character) =>
@@ -117,6 +121,7 @@ const mockSkiaFont = jest.fn<SkFont, [{ fontFamily: string }, number]>(
             ? 1
             : 0,
         ),
+      getGlyphWidths: (glyphs: number[]) => glyphs.map(() => 7),
       measureText: (text: string) => ({
         width: text.length * (typeface.fontFamily === 'Inter' ? 2 : 1),
       }),
@@ -124,6 +129,7 @@ const mockSkiaFont = jest.fn<SkFont, [{ fontFamily: string }, number]>(
   },
 );
 const mockCanvas = {
+  drawGlyphs: jest.fn(),
   clipRect: jest.fn(),
   drawCircle: jest.fn(),
   drawLine: jest.fn(),
@@ -150,6 +156,7 @@ jest.mock('../utils/chartScene', () => ({
 
 jest.mock('@shopify/react-native-skia', () => ({
   ClipOp: { Intersect: 0 },
+  FontHinting: { None: 0 },
   FontSlant: { Upright: 0 },
   FontWeight: { Normal: 0 },
   FontWidth: { Normal: 0 },
@@ -240,9 +247,11 @@ function createScene(
 function createResources({
   legendFont = mockSkiaFont({ fontFamily: 'System' }, 11),
   priceAxisTypeface = null,
+  tabularFigures,
 }: {
   legendFont?: ReturnType<typeof mockSkiaFont>;
   priceAxisTypeface?: SkTypeface | null;
+  tabularFigures?: boolean;
 } = {}) {
   return createTradingViewNativeSkiaResources({
     colors: {
@@ -254,6 +263,7 @@ function createResources({
     fontFamily: 'System',
     legendFont,
     priceAxisTypeface,
+    tabularFigures,
     priceAxisFontSize: 12,
     timeAxisFontSize: 12,
     tradingLineLabelFont: mockSkiaFont({ fontFamily: 'System' }, 12),
@@ -263,8 +273,10 @@ function createResources({
 
 function createPicture(
   resources: ReturnType<typeof createTradingViewNativeSkiaResources>,
+  compactPriceLabels = false,
 ) {
   return createTradingViewNativeSkiaPicture({
+    compactPriceLabels,
     candleIntervalSeconds: 60,
     candleLabels: {
       close: 'C',
@@ -575,6 +587,56 @@ describe('TradingViewNative Skia scene renderer', () => {
     );
   });
 
+  it('covers the crosshair data panel labels with the legend font', () => {
+    const requiredText = getTradingViewNativeSkiaLegendText({
+      candleLabels: {
+        open: 'O',
+        high: 'H',
+        low: 'L',
+        close: 'C',
+        dataPanel: {
+          amplitude: '振幅',
+          change: '涨跌',
+          changePercent: '涨跌幅 %',
+          close: '收盘价',
+          high: '最高价',
+          low: '最低价',
+          open: '开盘价',
+          price: '价格',
+          time: '时间',
+          volume: '成交量',
+        },
+      },
+    });
+
+    for (const character of '振幅涨跌收盘价最高低开格时间成交量%') {
+      expect(requiredText).toContain(character);
+    }
+    expect(requiredText).not.toContain(' ');
+  });
+
+  it.each([
+    ['the requested family', 'System', 'OHLC'],
+    ['a fallback family', 'PingFang SC', '开高低收'],
+  ])('draws words unhinted with %s', (_name, expectedFamily, requiredText) => {
+    mockFontGlyphsByFamily['PingFang SC'] = '开高低收';
+    for (const character of '开高低收') {
+      mockFallbackFontFamilyByRequest[`zh-CN:${character}`] = 'PingFang SC';
+    }
+
+    const font = createTradingViewNativeSkiaFontForText({
+      fontFamily: 'System',
+      fontSize: 11,
+      locale: 'zh-CN',
+      requiredText,
+    });
+
+    expect(font).toEqual(
+      expect.objectContaining({ fontFamily: expectedFamily }),
+    );
+    expect(mockSetFontHinting).toHaveBeenLastCalledWith(expectedFamily, 0);
+  });
+
   it('scans system fonts when the native fallback API is unavailable', () => {
     const legendText = '开高低收';
     mockHasMatchFamilyStyleCharacter = false;
@@ -801,6 +863,103 @@ describe('TradingViewNative Skia scene renderer', () => {
       expect(mockMatchFamilyStyleCharacter).not.toHaveBeenCalled();
     },
   );
+
+  it('measures and draws compact prices with the regular Inter tabular digits', () => {
+    const resources = createResources({
+      priceAxisTypeface: { fontFamily: 'Inter' } as unknown as SkTypeface,
+      tabularFigures: true,
+    });
+    const font = resources.fonts.priceAxis;
+    jest
+      .spyOn(font, 'getGlyphIDs')
+      .mockImplementation((text) =>
+        Array.from(text, (character) => character.charCodeAt(0)),
+      );
+    jest
+      .spyOn(font, 'getGlyphWidths')
+      .mockImplementation((glyphs) =>
+        glyphs.map((glyph) => (glyph >= 0xe0_71 && glyph <= 0xe0_7a ? 7 : 3)),
+      );
+    mockBuildTradingViewNativeChartScene.mockImplementation((options) => {
+      const { measureTextWidth } =
+        options as IBuildTradingViewNativeChartSceneOptions;
+      for (const label of ['11111', '48888']) {
+        expect(measureTextWidth(label, 'priceAxis')).toBe(35);
+      }
+      expect(measureTextWidth('50.51', 'priceAxis')).toBe(31);
+      return createScene({
+        commands: [
+          {
+            kind: 'text',
+            text: '50.51',
+            font: 'priceAxis',
+            paint: 'axisText',
+            x: 20,
+            y: 40,
+          },
+        ],
+      });
+    });
+    createPicture(resources, true);
+    expect(mockCanvas.drawGlyphs).toHaveBeenCalledWith(
+      [0xe0_76, 0xe0_71, 46, 0xe0_76, 0xe0_72],
+      [0, 7, 14, 17, 24].map((x) => ({ x, y: 0 })),
+      20,
+      40,
+      font,
+      resources.paints.axisText,
+    );
+  });
+
+  it('keeps numeric slots equal across chart labels with localized text', () => {
+    const resources = createResources({ tabularFigures: true });
+    const roles = [
+      'axis',
+      'legend',
+      'legendBadge',
+      'tradingLineLabel',
+      'referenceLineLabel',
+      'orderLineLabel',
+    ] as const;
+    for (const role of roles) {
+      const font = resources.fonts[role];
+      jest
+        .spyOn(font, 'getGlyphIDs')
+        .mockImplementation((text) => Array.from(text, (c) => c.charCodeAt(0)));
+      jest
+        .spyOn(font, 'getGlyphWidths')
+        .mockImplementation((ids) => ids.map((id) => (id === 56 ? 8 : 4)));
+    }
+    mockBuildTradingViewNativeChartScene.mockImplementation((options) => {
+      const { measureTextWidth } =
+        options as IBuildTradingViewNativeChartSceneOptions;
+      for (const role of roles) {
+        expect(measureTextWidth('价1.1', role)).toBe(24);
+        expect(measureTextWidth('价8.8', role)).toBe(24);
+      }
+      return createScene({
+        commands: roles.map((font) => ({
+          kind: 'text',
+          text: '价1.8',
+          font,
+          paint: 'axisText',
+          x: 20,
+          y: 40,
+        })),
+      });
+    });
+    createPicture(resources);
+    for (const role of roles) {
+      expect(mockCanvas.drawGlyphs).toHaveBeenCalledWith(
+        ['价'.charCodeAt(0), 49, 46, 56],
+        [0, 6, 12, 16].map((x) => ({ x, y: 0 })),
+        20,
+        40,
+        resources.fonts[role],
+        resources.paints.axisText,
+      );
+    }
+  });
 
   it.each([false, true])(
     'measures and draws compact indicator values with Inter when system coverage is %s',

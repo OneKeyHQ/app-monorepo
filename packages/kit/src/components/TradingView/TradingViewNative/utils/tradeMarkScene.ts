@@ -14,6 +14,7 @@ import type {
   ITradingViewNativeChartSceneCommand,
   ITradingViewNativeChartSceneFont,
   ITradingViewNativeChartScenePaintStyle,
+  ITradingViewNativeChartSceneRect,
   ITradingViewNativeSceneComponents,
 } from './chartScene';
 import type { ITradingViewNativePrimarySeriesPriceSource } from './chartType';
@@ -156,7 +157,7 @@ function appendTradeMarkTooltip({
   priceAxisX: number;
   priceChartTop?: number;
   priceChartHeight: number;
-}) {
+}): ITradingViewNativeChartSceneRect | undefined {
   'worklet';
 
   const padding = 8;
@@ -169,7 +170,7 @@ function appendTradeMarkTooltip({
     Math.floor((chartBottom - padding * 2) / lineHeight),
   );
   if (maxWidth <= padding * 2 || maxLines < 1) {
-    return;
+    return undefined;
   }
   const lines: string[] = [];
   let line = '';
@@ -227,25 +228,34 @@ function appendTradeMarkTooltip({
       paint: 'crosshairLabelText',
     });
   }
+  return { height, width, x, y };
 }
 
 export function appendTradingViewNativeTradeMarkCommands({
   candleIntervalSeconds,
   candleTimeMode,
   commands,
-  components: { nodes: components, marketDetailLayout = false, priceChartTop },
+  components: {
+    nodes: components,
+    marketDetailLayout = false,
+    compactPriceLabels,
+    priceChartTop,
+  },
   crosshair,
   customPaintStyles,
   getPointX,
+  markRects,
   maxPrice,
   measureTextWidth,
   minPrice,
   points,
   priceAxisX,
+  plotRight = priceAxisX,
   priceChartHeight,
   priceScaleMode,
   priceSource,
   tooltipCommands,
+  tooltipRects,
 }: {
   candleIntervalSeconds: number;
   candleTimeMode?: ITradingViewNativeCandleTimeMode;
@@ -254,6 +264,8 @@ export function appendTradingViewNativeTradeMarkCommands({
   crosshair: ITradingViewNativeChartRuntimeCrosshair;
   customPaintStyles: Record<string, ITradingViewNativeChartScenePaintStyle>;
   getPointX: (index: number) => number;
+  /** Takes the box around each mark, as far as the mark is drawn. */
+  markRects?: ITradingViewNativeChartSceneRect[];
   maxPrice: number;
   measureTextWidth: (
     text: string,
@@ -262,10 +274,14 @@ export function appendTradingViewNativeTradeMarkCommands({
   minPrice: number;
   points: readonly IMarketTokenKLineDataPoint[];
   priceAxisX: number;
+  /** The visible candles can extend beneath a floating price axis. */
+  plotRight?: number;
   priceChartHeight: number;
   priceScaleMode: ITradingViewNativePriceScaleMode;
   priceSource: ITradingViewNativePrimarySeriesPriceSource;
   tooltipCommands?: ITradingViewNativeChartSceneCommand[];
+  /** Takes where the tooltip is drawn. */
+  tooltipRects?: ITradingViewNativeChartSceneRect[];
 }): ITradingViewNativeTradeMarkLayout[] {
   'worklet';
 
@@ -273,7 +289,8 @@ export function appendTradingViewNativeTradeMarkCommands({
   const chartBottom =
     (priceChartTop ?? TRADING_VIEW_NATIVE_CHART_TOP_PADDING) + priceChartHeight;
   const plotTop = priceChartTop ?? TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
-  const occupied = marketDetailLayout
+  const groupBySide = marketDetailLayout || compactPriceLabels;
+  const occupied = groupBySide
     ? new Map<number, { x: number; y: number }[]>()
     : undefined;
   const priceLayout = {
@@ -283,7 +300,7 @@ export function appendTradingViewNativeTradeMarkCommands({
     priceChartHeight,
     priceScaleMode,
   };
-  const candleGroups = marketDetailLayout
+  const candleGroups = groupBySide
     ? new Map<number, ITradingViewNativeTradeMarkLayout>()
     : undefined;
   const barCounts: Record<number, number> = {};
@@ -317,11 +334,11 @@ export function appendTradingViewNativeTradeMarkCommands({
         return;
       }
       const order = barCounts[index] ?? 0;
-      if (!marketDetailLayout) barCounts[index] = order + 1;
+      if (!groupBySide) barCounts[index] = order + 1;
       if (
         order >= MAX_MARKS_PER_BAR ||
         candleX + MARK_RADIUS < TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING ||
-        candleX - MARK_RADIUS > priceAxisX
+        candleX - MARK_RADIUS > plotRight
       ) {
         return;
       }
@@ -340,7 +357,7 @@ export function appendTradingViewNativeTradeMarkCommands({
               priceLayout,
             ),
             mark.label === 'B',
-            priceAxisX,
+            plotRight,
             plotTop,
             chartBottom,
           )
@@ -366,20 +383,33 @@ export function appendTradingViewNativeTradeMarkCommands({
         };
       }
       customPaintStyles[TEXT_PAINT_ID] = { color: '#FFFFFF', opacity: 1 };
-      commands.push({
-        kind: 'clip',
-        rect: {
-          x: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
-          y: tag ? plotTop : 0,
-          width: priceAxisX - TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
-          height: tag ? chartBottom - plotTop : chartBottom,
-        },
-      });
+      const clipRect = {
+        x: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+        y: tag ? plotTop : 0,
+        width: plotRight - TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+        height: tag ? chartBottom - plotTop : chartBottom,
+      };
+      const radius = tag ? COMPACT_MARK_SIZE / 2 : MARK_RADIUS;
+      const markLeft = Math.max(x - radius, clipRect.x);
+      const markTop = Math.max(y - radius, clipRect.y);
+      const markWidth =
+        Math.min(x + radius, clipRect.x + clipRect.width) - markLeft;
+      const markHeight =
+        Math.min(y + radius, clipRect.y + clipRect.height) - markTop;
+      if (markWidth > 0 && markHeight > 0) {
+        markRects?.push({
+          height: markHeight,
+          width: markWidth,
+          x: markLeft,
+          y: markTop,
+        });
+      }
+      commands.push({ kind: 'clip', rect: clipRect });
       commands.push({
         kind: 'circle',
         cx: x,
         cy: y,
-        radius: tag ? COMPACT_MARK_SIZE / 2 : MARK_RADIUS,
+        radius,
         customPaintId: marketDetailLayout ? undefined : paintId,
         paint: isBuy ? 'up' : 'down',
       });
@@ -412,7 +442,7 @@ export function appendTradingViewNativeTradeMarkCommands({
     });
   });
   if (hoveredMark?.text) {
-    appendTradeMarkTooltip({
+    const tooltipRect = appendTradeMarkTooltip({
       commands: tooltipCommands ?? commands,
       mark: hoveredMark,
       measureTextWidth,
@@ -420,6 +450,7 @@ export function appendTradingViewNativeTradeMarkCommands({
       priceChartTop,
       priceChartHeight,
     });
+    if (tooltipRect) tooltipRects?.push(tooltipRect);
   }
   return layouts;
 }

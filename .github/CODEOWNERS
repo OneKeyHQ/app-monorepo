@@ -1,1 +1,99 @@
-* @ezailWang @revan-zhang @sidmorizon @originalix @huhuanming
+# Default owner: @OneKeyHQ/big-fe.
+# The paths after it need an approval from @OneKeyHQ/big-fe-reviewer.
+# The last matching line wins, so the default line comes first.
+*  @OneKeyHQ/big-fe
+
+# B: build and dependencies
+package.json  @OneKeyHQ/big-fe-reviewer
+/yarn.lock  @OneKeyHQ/big-fe-reviewer
+/.yarnrc.yml  @OneKeyHQ/big-fe-reviewer
+/.yarn/  @OneKeyHQ/big-fe-reviewer
+/patches/  @OneKeyHQ/big-fe-reviewer
+/.github/  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/ios/  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/android/  @OneKeyHQ/big-fe-reviewer
+/apps/mobile/build-bundle*.js  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/electron-builder*.config.js  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/scripts/  @OneKeyHQ/big-fe-reviewer
+/development/rspack/rspack.ext.config.ts  @OneKeyHQ/big-fe-reviewer
+
+# M: schema and migrations
+/packages/kit-bg/src/dbs/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/migrations/  @OneKeyHQ/big-fe-reviewer
+
+# F: funds and signing
+/packages/core/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/vaults/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/connectors/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServicePassword/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceMasterPassword/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceHardware/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceKeylessWallet/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceKeylessCloudSync/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceCloudBackup/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceCloudBackupV2/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceDBBackup/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceAccount/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceBatchCreateAccount/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceFirmwareUpdate/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServicePrimeTransfer/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceLiteCardMnemonic/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceQrWallet/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceThirdPartyHardware/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceWalletConnect/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceWalletConnectPay/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceStarknetPrivacy/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceTransaction/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceSend*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceSwap*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceStaking*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceLightning*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceGas*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceInternalSignAndVerify*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceBatchTxSign*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceBulkSend*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceSignature*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceApproval*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServicePrivacyChain*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceHyperLiquid/ServiceHyperliquidWallet*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceHyperLiquid/ServiceHyperliquidExchange*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceHyperLiquid/ServiceHyperliquidReferral*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceNostr*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceReferralCode*  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/SignatureConfirm/  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/Send/  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/BulkSend/  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/SignAndVerifyMessage/  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/ManualBackup/  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/CloudBackup/  @OneKeyHQ/big-fe-reviewer
+
+# A: auth and access
+/packages/kit-bg/src/services/ServiceOneKeyID/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServicePrime/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceDApp*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceDappSide/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/providers/  @OneKeyHQ/big-fe-reviewer
+/apps/desktop/app/  @OneKeyHQ/big-fe-reviewer
+/apps/ext/src/background/  @OneKeyHQ/big-fe-reviewer
+/apps/ext/src/content-script/  @OneKeyHQ/big-fe-reviewer
+/apps/ext/src/offscreen/  @OneKeyHQ/big-fe-reviewer
+/apps/ext/src/manifest/  @OneKeyHQ/big-fe-reviewer
+/apps/ext/src/entry/  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/views/DAppConnection/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/config/oneKeyIdAuth*  @OneKeyHQ/big-fe-reviewer
+
+# D: server data and endpoints
+/packages/kit-bg/src/services/ServiceAppUpdate*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceIpTable*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceAddressRiskCheck*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceSignatureConfirm*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceDiscovery*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceCustomRpc*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceUnifoldDeposit*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceBinanceDeposit*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceFiatCrypto*  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/appUpdate/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/request/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/config/endpointsMap*  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/endpoints/  @OneKeyHQ/big-fe-reviewer
+/packages/kit-bg/src/services/ServiceBase.ts  @OneKeyHQ/big-fe-reviewer

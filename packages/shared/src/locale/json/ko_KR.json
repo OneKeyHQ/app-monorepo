@@ -5394,6 +5394,8 @@
   "receive_from_another_wallet_desc": "지갑 주소로 받기",
   "receive_from_exchange": "거래소에서 받기",
   "receive_other_exchanges": "다른 거래소",
+  "receive_swap_to_token__title": "{token}(으)로 스왑",
+  "receive_swap_use_other_tokens__desc": "보유 중인 다른 토큰 사용",
   "receive_token__title": "{token} 받기",
   "receive_token_list_footer_text": "자산을 찾을 수 없나요? 검색해 보세요",
   "receive_token_tab__title": "토큰",

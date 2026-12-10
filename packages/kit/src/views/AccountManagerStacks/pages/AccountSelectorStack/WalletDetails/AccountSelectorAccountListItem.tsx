@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import type { IButtonProps } from '@onekeyhq/components';
 import {
+  Badge,
   Icon,
   IconButton,
   SizableText,
@@ -40,6 +41,7 @@ import type {
 import {
   useAccountSelectorDeFiMapAtom,
   useAccountSelectorValuesMapAtom,
+  useExternalWalletDisconnectedAccountIdsAtom,
   useIndexedAccountAddressCreationStateAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -144,6 +146,8 @@ export function AccountSelectorAccountListItem({
   const [valuesMapAll] = useAccountSelectorValuesMapAtom();
   const [{ currencyInfo }] = useSettingsPersistAtom();
   const [deFiMapAll] = useAccountSelectorDeFiMapAtom();
+  const [disconnectedExternalAccountIds] =
+    useExternalWalletDisconnectedAccountIdsAtom();
   const valuesMap = useMemo(() => valuesMapAll[num], [valuesMapAll, num]);
   const deFiMap = useMemo(() => deFiMapAll[num], [deFiMapAll, num]);
 
@@ -154,6 +158,17 @@ export function AccountSelectorAccountListItem({
   const indexedAccount = useMemo(
     () => (isOthersUniversal ? undefined : (item as IDBIndexedAccount)),
     [isOthersUniversal, item],
+  );
+  const isDisconnectedExternalAccount = useMemo(
+    () =>
+      Boolean(
+        !platformEnv.isWebDappMode &&
+        isOthersUniversal &&
+        account?.id &&
+        accountUtils.isExternalAccount({ accountId: account.id }) &&
+        disconnectedExternalAccountIds[account.id],
+      ),
+    [account?.id, disconnectedExternalAccountIds, isOthersUniversal],
   );
 
   const isCreatingAddress = useMemo(
@@ -417,6 +432,12 @@ export function AccountSelectorAccountListItem({
     subTitleInfo.linkedNetworkId,
   ]);
 
+  const disconnectedLabel = isDisconnectedExternalAccount
+    ? intl.formatMessage({
+        id: ETranslations.browser_dapp_not_connected__title,
+      })
+    : undefined;
+
   // ListItem renders this prop as a component, so an inline arrow would be a
   // new element type on every render and React would remount the whole text
   // subtree instead of updating it in place.
@@ -436,9 +457,29 @@ export function AccountSelectorAccountListItem({
         overflow="hidden"
         pr={compact ? '$0' : '$8'}
         primary={
-          <SizableText size={compact ? '$bodyMd' : '$bodyLg'} numberOfLines={1}>
-            {item.name}
-          </SizableText>
+          disconnectedLabel ? (
+            <XStack alignItems="center" gap="$1.5" minWidth={0}>
+              <SizableText
+                size={compact ? '$bodyMd' : '$bodyLg'}
+                maxWidth={compact ? '$40' : undefined}
+                numberOfLines={1}
+                flexShrink={1}
+              >
+                {item.name}
+              </SizableText>
+              <Badge badgeSize="sm" badgeType="warning" flexShrink={0}>
+                {disconnectedLabel}
+              </Badge>
+            </XStack>
+          ) : (
+            <SizableText
+              size={compact ? '$bodyMd' : '$bodyLg'}
+              maxWidth={compact ? '$40' : undefined}
+              numberOfLines={1}
+            >
+              {item.name}
+            </SizableText>
+          )
         }
         secondary={
           <XStack
@@ -455,6 +496,7 @@ export function AccountSelectorAccountListItem({
     ),
     [
       compact,
+      disconnectedLabel,
       focusedWalletInfo?.wallet?.id,
       item.id,
       item.name,

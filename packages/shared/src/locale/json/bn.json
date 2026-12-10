@@ -5394,6 +5394,8 @@
   "receive_from_another_wallet_desc": "আপনার ওয়ালেট ঠিকানা ব্যবহার করে গ্রহণ করুন",
   "receive_from_exchange": "এক্সচেঞ্জ থেকে গ্রহণ করুন",
   "receive_other_exchanges": "অন্যান্য এক্সচেঞ্জ",
+  "receive_swap_to_token__title": "{token}-এ সোয়াপ করুন",
+  "receive_swap_use_other_tokens__desc": "আপনার অন্যান্য টোকেন ব্যবহার করুন",
   "receive_token__title": "{token} গ্রহণ করুন",
   "receive_token_list_footer_text": "টোকেন খুঁজে পাচ্ছেন না? খোঁজার চেষ্টা করুন",
   "receive_token_tab__title": "টোকেন",

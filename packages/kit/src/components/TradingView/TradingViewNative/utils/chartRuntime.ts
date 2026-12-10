@@ -12,6 +12,7 @@ import {
   type ITradingViewNativeViewportRequest,
   clampTradingViewNativePanOffset,
   clampTradingViewNativeZoomScale,
+  getTradingViewNativeCenterPointIndex,
   getTradingViewNativePanOffsetAfterDataUpdate,
   getTradingViewNativePanPosition,
   getTradingViewNativeViewportForPointRange,
@@ -321,10 +322,12 @@ export function getTradingViewNativeViewportRequestEvent({
 export function getTradingViewNativeChartRuntimeVisiblePointRange({
   chartWidth,
   pointCount,
+  rightOverlayWidth,
   state,
 }: {
   chartWidth: number;
   pointCount: number;
+  rightOverlayWidth?: number;
   state: ITradingViewNativeChartRuntimeState;
 }) {
   'worklet';
@@ -337,7 +340,11 @@ export function getTradingViewNativeChartRuntimeVisiblePointRange({
     zoomScale: state.viewport.zoomScale,
   };
   return {
-    ...getTradingViewNativeVisiblePointRange(viewport),
+    ...getTradingViewNativeVisiblePointRange({
+      ...viewport,
+      rightOverlayWidth,
+    }),
+    centerIndex: getTradingViewNativeCenterPointIndex(viewport),
     followsLive: getTradingViewNativePanPosition(viewport).followsLive,
   };
 }

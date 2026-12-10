@@ -5394,6 +5394,8 @@
   "receive_from_another_wallet_desc": "Отримати, використовуючи адресу вашого гаманця",
   "receive_from_exchange": "Отримати з біржі",
   "receive_other_exchanges": "Інші біржі",
+  "receive_swap_to_token__title": "Обміняти на {token}",
+  "receive_swap_use_other_tokens__desc": "Використовуйте свої інші токени",
   "receive_token__title": "Отримати {token}",
   "receive_token_list_footer_text": "Не можете знайти токен? Спробуйте пошукати",
   "receive_token_tab__title": "Токен",

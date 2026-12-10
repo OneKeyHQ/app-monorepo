@@ -17,8 +17,13 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { INumberSizeableTextProps } from '@onekeyhq/components';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { TxHistorySectionHeader } from '@onekeyhq/kit/src/components/TxHistoryListView/TxHistorySectionHeader';
+import {
+  useCurrencyPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
@@ -27,6 +32,7 @@ import {
   desktopRecordHeight,
   getDesktopRecordPages,
   getRecordDay,
+  getSubsidyCurrencyUnit,
   getSubsidyPageCount,
   getSubsidyPageSize,
   isSubsidyPagePastEnd,
@@ -38,7 +44,7 @@ import {
   useSubsidyRecordsRefresh,
 } from './useSubsidyRecords';
 
-import type { ISubsidyRecordRow } from './subsidyRecordUtils';
+import type { ISubsidyAmount, ISubsidyRecordRow } from './subsidyRecordUtils';
 import type { ISubsidyHistoryView, ISubsidyQuery } from './useSubsidyRecords';
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -55,6 +61,35 @@ const desktopRowSize = {
   avatarSize: '$8',
 } as const;
 type IRecordRowSize = typeof mobileRowSize | typeof desktopRowSize;
+
+// An amount the server already converted, with the symbol of the currency it
+// answered in. Nothing is converted here: the value is shown as received.
+export function SubsidyAmount({
+  amount,
+  ...textProps
+}: { amount: ISubsidyAmount } & Omit<
+  INumberSizeableTextProps,
+  'children' | 'formatter' | 'formatterOptions'
+>) {
+  const [{ currencyMap }] = useCurrencyPersistAtom();
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  return (
+    <NumberSizeableText
+      {...textProps}
+      // Amounts under 0.01 read as "< 0.01", never as zero.
+      formatter="value"
+      formatterOptions={{
+        currency: getSubsidyCurrencyUnit({
+          currency: amount.currency,
+          currencyMap,
+          userCurrency: currencyInfo,
+        }),
+      }}
+    >
+      {amount.value}
+    </NumberSizeableText>
+  );
+}
 
 function SubsidyRecordRow({
   record,
@@ -91,16 +126,13 @@ function SubsidyRecordRow({
           </SizableText>
         ) : null}
       </YStack>
-      {record.amountUsd ? (
-        <NumberSizeableText
+      {record.amount ? (
+        <SubsidyAmount
+          amount={record.amount}
           size="$bodyMdMedium"
           color="$textSuccess"
           flexShrink={0}
-          formatter="value"
-          formatterOptions={{ currency: '$' }}
-        >
-          {record.amountUsd}
-        </NumberSizeableText>
+        />
       ) : (
         <SizableText size="$bodyMdMedium" color="$textSubdued" flexShrink={0}>
           {record.statusId ? intl.formatMessage({ id: record.statusId }) : '—'}
@@ -531,6 +563,7 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
     isFetching,
     isRefreshError,
     needsManualLoad,
+    setPageRows,
   } = query;
   const issue = getSubsidyRecordsIssue(query);
   const pages = useMemo(() => {
@@ -543,6 +576,11 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
     return getDesktopRecordPages(data.items, height - pagerHeight - pagerGap);
   }, [data, height]);
   const current = Math.min(page, Math.max(1, pages.length));
+  // The poll follows the rows on screen, not the whole buffer.
+  const pageRows = pages[current - 1];
+  useEffect(() => {
+    setPageRows(pageRows);
+  }, [pageRows, setPageRows]);
   const reset = useCallback(() => {
     setPage(1);
     restart();
@@ -583,7 +621,7 @@ function DesktopSubsidyRecords({ identity }: { identity: string | undefined }) {
     data && height > 0
       ? {
           ...data,
-          items: pages[current - 1] ?? [],
+          items: pageRows ?? [],
           isPartial: data.isPartial || needsManualLoad,
         }
       : undefined;

@@ -5394,6 +5394,8 @@
   "receive_from_another_wallet_desc": "รับโดยใช้ที่อยู่กระเป๋าเงินของคุณ",
   "receive_from_exchange": "รับจากแพลตฟอร์มซื้อขาย",
   "receive_other_exchanges": "แพลตฟอร์มซื้อขายอื่น ๆ",
+  "receive_swap_to_token__title": "แลกเปลี่ยนเป็น {token}",
+  "receive_swap_use_other_tokens__desc": "ใช้โทเคนอื่นของคุณ",
   "receive_token__title": "รับ {token}",
   "receive_token_list_footer_text": "ไม่พบโทเค็นใช่ไหม ลองค้นหาดู",
   "receive_token_tab__title": "โทเค็น",

@@ -67,7 +67,7 @@ export function getDrawingAxisGeometry(
     !drawing.points.length
   )
     return result;
-  const { width, height } = projection.size;
+  const { width } = projection.size;
   const { priceAxisX, mainChartBottom, timeAxisY } = projection.layout;
   const anchors =
     drawing.points.length <= 8
@@ -122,7 +122,7 @@ export function getDrawingAxisGeometry(
       labels.push({ x: x + 4, y: item.position + 14, text: item.text });
     }
   }
-  const axisHeight = Math.min(24, height - timeAxisY);
+  const axisHeight = Math.min(24, projection.layout.timeAxisHeight);
   if (axisHeight > 0) {
     const left = Math.max(0, Math.min(...points.map((point) => point.x)));
     const right = Math.min(

@@ -190,7 +190,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: unittest
-    if: always()
+    # Skip cancelled PR/manual runs (e.g. concurrency cancel-in-progress) so a
+    # superseded run does not leave a false FAILURE on the PR, while keeping
+    # schedule (nightly) runs on `always()` so 30-minute shard timeouts still
+    # fail coverage and trigger notify-failure.
+    if: ${{ always() && (github.event_name == 'schedule' || (!cancelled() && needs.unittest.result != 'cancelled')) }}
 
     steps:
       - uses: actions/checkout@v4

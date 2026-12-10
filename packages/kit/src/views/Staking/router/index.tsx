@@ -1,7 +1,6 @@
 import type { IModalFlowNavigatorConfig } from '@onekeyhq/components/src/layouts/Navigation/Navigator';
 import { EarnPayWithTokenSelect } from '@onekeyhq/kit/src/routes/lazyEarnPayWithTokenSelect';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
 import type {
@@ -10,14 +9,11 @@ import type {
 } from '@onekeyhq/shared/src/routes/assetDetails';
 
 import { ModalAssetDetailsStack } from '../../AssetDetails/router';
-import { EARN_GUIDE_MODAL_SIZE } from '../../Earn/components/desktopHome/earnGuide.utils';
 import { EARN_ASSET_SELECT_SIZE } from '../../Earn/pages/EarnAssetSelect/earnAssetSelectSize';
-import { EARN_LOAN_MODAL_SIZE } from '../../Earn/pages/EarnLoanRouter/loanRouterModal';
 import {
-  EARN_DESKTOP_OFFERS_MODAL_WIDTH,
-  EARN_OFFERS_MODAL_WIDTH,
   EARN_PAY_WITH_PICKER_SIZE,
-  EARN_ROUTER_MODAL_HEIGHT,
+  getEarnLoanModalSize,
+  getEarnManagePositionModalSize,
   getEarnPayWithRiskModalSize,
 } from '../../Earn/pages/EarnRouter/earnRouterModalSize';
 
@@ -49,17 +45,25 @@ const BorrowManagePosition = LazyLoad(
   () => import('@onekeyhq/kit/src/views/Borrow/pages/BorrowManagePosition'),
 );
 
-const EarnGuide = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Earn/pages/EarnGuide'),
-);
-
-// Loaded while the desktop Earn home shows the guide's card, through the lazy
-// route itself: its first open then renders at once instead of suspending,
-// which holds the modal back a few hundred ms more
-export const preloadEarnGuide = () => EarnGuide.preload();
-
 const EarnLoanRouter = LazyLoad(
   () => import('@onekeyhq/kit/src/views/Earn/pages/EarnLoanRouter'),
+);
+
+// The Earn panel's pages in the phone design (P412, P490)
+const EarnOffersPage = LazyLoad(
+  () =>
+    import('@onekeyhq/kit/src/views/Earn/pages/EarnRouter/phone/EarnOffersPage'),
+);
+
+const EarnSheetVaultPage = LazyLoad(
+  () =>
+    import('@onekeyhq/kit/src/views/Earn/pages/EarnRouter/phone/EarnSheetVaultPage'),
+);
+
+// The Loans panel's markets in the phone design (P432)
+const LoanMarketsPage = LazyLoad(
+  () =>
+    import('@onekeyhq/kit/src/views/Earn/pages/EarnLoanRouter/phone/LoanMarketsPage'),
 );
 // Loaded as a Loans row is pointed at, so the modal's first open doesn't
 // suspend
@@ -186,27 +190,12 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     exact: true,
     // The full Earn router takes the routers' fixed size, wide for the
     // offers beside the form where the window holds them, as the route says
-    options: ({ route }) => {
-      const params = route.params as
-        | IModalStakingParamList[EModalStakingRoutes.ManagePosition]
-        | undefined;
-      const { earnOffers, tab } = params ?? {};
-      const isDesktopEarnWindow =
-        platformEnv.isDesktop && Boolean(earnOffers || tab === 'withdraw');
-      let modalContentMaxWidth = isDesktopEarnWindow ? 640 : undefined;
-      if (earnOffers?.wide && !earnOffers.narrow) {
-        modalContentMaxWidth = platformEnv.isDesktop
-          ? EARN_DESKTOP_OFFERS_MODAL_WIDTH
-          : EARN_OFFERS_MODAL_WIDTH;
-      }
-      return {
-        modalContentMaxWidth,
-        modalContentMaxHeight:
-          earnOffers?.wide || isDesktopEarnWindow
-            ? EARN_ROUTER_MODAL_HEIGHT
-            : undefined,
-      };
-    },
+    options: ({ route }) =>
+      getEarnManagePositionModalSize(
+        route.params as
+          | IModalStakingParamList[EModalStakingRoutes.ManagePosition]
+          | undefined,
+      ),
   },
   {
     name: EModalStakingRoutes.BorrowManagePosition,
@@ -216,39 +205,14 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
   {
     name: EModalStakingRoutes.EarnLoanRouter,
     component: EarnLoanRouter,
-    // Taller than the usual 640: the page fits its height to what it holds
-    // up to this. The size goes here, as the navigator sets it over the
-    // options
-    modalContentMaxHeight: EARN_LOAN_MODAL_SIZE.height,
-    // Wide with the markets beside the form; the done view's one column at
-    // the usual width
-    options: ({ route }) => ({
-      modalContentMaxWidth:
-        (
-          route.params as
-            | IModalStakingParamList[EModalStakingRoutes.EarnLoanRouter]
-            | undefined
-        )?.wide === false
-          ? undefined
-          : EARN_LOAN_MODAL_SIZE.width,
-    }),
-  },
-  {
-    name: EModalStakingRoutes.EarnGuide,
-    component: EarnGuide,
-    // The guide draws its own green header
-    options: {
-      headerShown: false,
-    },
-    // Tall enough for step 1's receive card without scrolling. The size goes
-    // here: the navigator sets it over the options
-    modalContentMaxWidth: EARN_GUIDE_MODAL_SIZE.width,
-    modalContentMaxHeight: EARN_GUIDE_MODAL_SIZE.height,
-    // The guide grows out of its card on the home and goes back into it:
-    // the card's ghost draws the way in and out, the modal and its backdrop
-    // show and hide at once under it
-    disableEnterScaleAnimation: true,
-    disableEnterExitAnimation: true,
+    // The Earn window's frame: wide with the markets beside the form, the
+    // usual width for one column and the done view, 640 high either way
+    options: ({ route }) =>
+      getEarnLoanModalSize(
+        route.params as
+          | IModalStakingParamList[EModalStakingRoutes.EarnLoanRouter]
+          | undefined,
+      ),
   },
   {
     name: EModalStakingRoutes.EarnPayWithTokenSelect,
@@ -261,17 +225,8 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     // opens. The size goes here, as the navigator sets it over the options.
     // Narrow windows keep it full screen
     modalContentMaxWidth: EARN_PAY_WITH_PICKER_SIZE.width,
-    // Over a taller modal (the guide) it takes that one's height: a stacked
-    // modal of the same size shows only the edge of the one under it, a
-    // shorter one would leave its title row showing above. The options'
-    // own value, as it reads the route
-    options: ({ route }) => ({
-      modalContentMaxHeight:
-        (
-          route.params as
-            | IModalStakingParamList[EModalStakingRoutes.EarnPayWithTokenSelect]
-            | undefined
-        )?.modalHeight ?? EARN_PAY_WITH_PICKER_SIZE.height,
+    options: () => ({
+      modalContentMaxHeight: EARN_PAY_WITH_PICKER_SIZE.height,
     }),
   },
   {
@@ -282,29 +237,22 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     // under it still. Narrow windows keep it full screen
     stackBackdrop: 'separate',
     modalContentMaxWidth: EARN_ASSET_SELECT_SIZE.width,
-    options: ({ route }) => ({
-      modalContentMaxHeight:
-        (
-          route.params as
-            | IModalStakingParamList[EModalStakingRoutes.EarnRouterAssetSelect]
-            | undefined
-        )?.modalHeight ?? EARN_ASSET_SELECT_SIZE.height,
+    options: () => ({
+      modalContentMaxHeight: EARN_ASSET_SELECT_SIZE.height,
     }),
   },
   {
     name: EModalStakingRoutes.EarnPayWithTokenRisk,
     component: EarnPayWithTokenRisk,
     // Pushed in the picker's modal, it keeps the picker's size: the modal
-    // stays one size, and over the guide only the guide's edge shows
+    // stays one size
     modalContentMaxWidth: EARN_PAY_WITH_PICKER_SIZE.width,
     options: ({ route }) => {
       const params = route.params as
         | IModalStakingParamList[EModalStakingRoutes.EarnPayWithTokenRisk]
         | undefined;
       return getEarnPayWithRiskModalSize({
-        isDesktop: Boolean(platformEnv.isDesktop),
         wideDesktopPicker: params?.wideDesktopPicker,
-        modalHeight: params?.modalHeight,
       });
     },
   },
@@ -329,6 +277,18 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
   {
     name: EModalStakingRoutes.BorrowReserveDetails,
     component: BorrowReserveDetails,
+  },
+  {
+    name: EModalStakingRoutes.EarnOffers,
+    component: EarnOffersPage,
+  },
+  {
+    name: EModalStakingRoutes.EarnSheetVaultDetails,
+    component: EarnSheetVaultPage,
+  },
+  {
+    name: EModalStakingRoutes.EarnLoanMarkets,
+    component: LoanMarketsPage,
   },
   {
     name: EModalStakingRoutes.Stake,

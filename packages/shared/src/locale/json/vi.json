@@ -5394,6 +5394,8 @@
   "receive_from_another_wallet_desc": "Nhận bằng địa chỉ ví của bạn",
   "receive_from_exchange": "Nhận từ sàn giao dịch",
   "receive_other_exchanges": "Các sàn giao dịch khác",
+  "receive_swap_to_token__title": "Đổi sang {token}",
+  "receive_swap_use_other_tokens__desc": "Dùng các token khác của bạn",
   "receive_token__title": "Nhận {token}",
   "receive_token_list_footer_text": "Không tìm thấy token? Hãy thử tìm kiếm",
   "receive_token_tab__title": "Token",

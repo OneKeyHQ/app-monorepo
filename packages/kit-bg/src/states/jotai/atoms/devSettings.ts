@@ -44,6 +44,16 @@ export type IPrimeFetchPackagesFault =
   | 'emptyOffering'
   | 'chinaStorefront';
 
+// The Earn phone design's phases (PHONE-BUILD-PLAN §4.6), the same names as
+// EARN_PHONE_ROLLOUT in the kit
+export type IEarnPhonePhaseName =
+  | 'earnSheet'
+  | 'sheets'
+  | 'portfolio'
+  | 'home'
+  | 'loans'
+  | 'guide';
+
 export interface IDevSettings {
   // Resume the isolated storage recovery scenario from Home after a restart.
   nativeStorageRecoveryTestOnHome?: boolean;
@@ -88,6 +98,8 @@ export interface IDevSettings {
   showWebviewDevTools?: boolean;
   // strict signature alert display
   strictSignatureAlert?: boolean;
+  // the redesigned confirm page body
+  newConfirmLayout?: boolean;
   // enable analytics requests in dev environment
   enableAnalyticsRequest?: boolean;
   autoNavigation?: {
@@ -138,6 +150,14 @@ export interface IDevSettings {
   // Submission remains blocked; this only lets QA walk through the UI flow
   // (e.g. BTC 200+ split cases that need high balances) without a signer.
   allowBulkSendWatchingAccount?: boolean;
+  // Let the tx confirm page go on to signing while the account cannot pay
+  // the fee or the amount, so QA can check what a device signs (e.g. a TRON
+  // bulk send of 50 recipients) without funding the test account. Only
+  // honored together with alwaysSignOnlySendTx: nothing signed this way is
+  // broadcast. Not honored for external accounts, whose connected wallet
+  // sends the tx while signing it, nor for a request from a site, which
+  // gets the signed tx back.
+  skipInsufficientBalanceCheckWhenSignOnly?: boolean;
   // Disable custom User-Agent injection (debug only).
   // When true, buildCustomUA() returns null, all call sites fall back to
   // the runtime default UA.
@@ -158,6 +178,15 @@ export interface IDevSettings {
   // regardless of its value. Default off; only honored while dev mode is
   // enabled.
   ignoreReviewControl?: boolean;
+  // Turn on every EARN_CLIENT_FEATURES capability (Total earned, sponsor
+  // eligibility, APY ranges, withdraw ways) whatever the remote value and the
+  // session breaker say, to test against an environment before its key is
+  // set. Only honored while dev mode is enabled.
+  forceEarnClientFeatures?: boolean;
+  // Turn an Earn phone design phase on or off ahead of the release that ships
+  // it; an unset phase follows the release. Only honored while dev mode is
+  // enabled.
+  earnPhonePhases?: Partial<Record<IEarnPhonePhaseName, boolean>>;
   // Dev builds only: turning on hardware Cloud sync signs with a fixed test
   // key instead of a device, so end-to-end runs need no hardware.
   hardwareCloudSyncSoftwareKey?: boolean;
@@ -191,6 +220,27 @@ export function getDevSettingsIgnoreReviewControl(
   }
   return Boolean(devSettings.settings?.ignoreReviewControl);
 }
+
+export function getDevSettingsForceEarnClientFeatures(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  if (!devSettings.enabled) {
+    return false;
+  }
+  return devSettings.settings?.forceEarnClientFeatures === true;
+}
+
+export function getDevSettingsSkipInsufficientBalanceCheck(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  if (!devSettings.enabled) {
+    return false;
+  }
+  return Boolean(
+    devSettings.settings?.alwaysSignOnlySendTx &&
+    devSettings.settings?.skipInsufficientBalanceCheckWhenSignOnly,
+  );
+}
 export const {
   target: devSettingsPersistAtom,
   use: useDevSettingsPersistAtom,
@@ -207,6 +257,7 @@ export const {
       disableAllShortcuts: false,
       webviewDebuggingEnabled: false,
       strictSignatureAlert: false,
+      newConfirmLayout: false,
       enableAnalyticsRequest: false,
       enableKeylessDebugInfo: false,
       enableBotWalletFeature: false,

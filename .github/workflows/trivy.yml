@@ -120,6 +120,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 2
           persist-credentials: false
       # Candidate tests are untrusted and run in their own job, with no secrets
       # or write permissions. They cannot supply data to the trusted gate.
@@ -131,6 +132,31 @@ jobs:
         run: python3 -I .github/scripts/install_trivy.py --bin-dir "$RUNNER_TEMP/trivy-bin"
       - name: Run real-scanner coverage regressions
         run: python3 -I .github/scripts/trivy_gate_integration_test.py
+      # Changes to the gate need a real repository scan before the trusted
+      # workflow can run the revised policy. This job has read-only access.
+      - name: Scan the exact PR merge with the candidate gate
+        id: candidate-gate
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          MERGE_SHA="$(git rev-parse HEAD)"
+          BASE_SHA="$(git rev-parse HEAD^1)"
+          if git diff --quiet "$BASE_SHA" "$MERGE_SHA" -- .github/scripts/trivy_gate.py; then
+            exit 0
+          fi
+          echo "scanned=true" >> "$GITHUB_OUTPUT"
+          python3 -I .github/scripts/trivy_gate.py \
+            --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$MERGE_SHA" \
+            --policy-repo . --policy "$BASE_SHA" \
+            --output "$RUNNER_TEMP/trivy-candidate-evidence"
+      - name: Retain sanitized candidate gate evidence
+        if: always() && steps.candidate-gate.outputs.scanned == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-candidate-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trivy-candidate-evidence/
+          retention-days: 14
+          if-no-files-found: error
 
   notify-failure:
     needs: trivy-security-scan

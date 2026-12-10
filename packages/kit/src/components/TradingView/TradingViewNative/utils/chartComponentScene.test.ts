@@ -23,6 +23,7 @@ import {
   type IBuildTradingViewNativeChartSceneOptions,
   buildTradingViewNativeChartScene,
 } from './chartScene';
+import { createTradingViewNativeSubIndicatorRenderSnapshots } from './subIndicatorRender';
 
 import type { IDrawing } from '../drawings/model';
 import type { ITradingViewNativeReferenceLineComponent } from '../types';
@@ -716,6 +717,75 @@ describe('TradingViewNative trading line labels', () => {
   };
   const paintId = 'chart.component.referenceLine.limit-order.label.trading';
 
+  it('right-aligns price badges, main ticks and sub-indicator ticks without moving price levels', () => {
+    const chartComponents: ITradingViewNativeReferenceLineComponent[] = [
+      {
+        id: 'position',
+        type: 'referenceLine',
+        props: {
+          anchor: { type: 'price', price: 104 },
+          interactive: false,
+          color: orderLabel.color,
+          style: 'dashed',
+          title: 'PnL',
+          label: { ...orderLabel, priceBadgeBackgroundColor: '#FFFFFF' },
+        },
+      },
+    ];
+    const options = {
+      chartComponents,
+      subIndicatorPanes: createTradingViewNativeSubIndicatorRenderSnapshots({
+        configs: [{ id: 'volume', indicator: 'VOL' }],
+        points: POINTS,
+      }).map(({ pane }) => pane),
+    };
+    const baseline = buildPreviousCloseScene(104, options);
+    const scene = buildPreviousCloseScene(104, {
+      ...options,
+      compactPriceLabels: true,
+    });
+    const horizontalLevels = (commands: typeof scene.commands) =>
+      commands.flatMap((command) =>
+        command.kind === 'line' && command.x1 !== command.x2
+          ? [[command.y1, command.y2]]
+          : [],
+      );
+    expect(horizontalLevels(scene.commands)).toEqual(
+      horizontalLevels(baseline.commands),
+    );
+    const labels = scene.commands.flatMap((command) =>
+      command.kind === 'text' &&
+      command.font === 'priceAxis' &&
+      (command.paint === 'axisText' ||
+        command.paint === 'currentPriceLabelText')
+        ? [command]
+        : [],
+    );
+    expect(
+      labels.filter((label) => label.paint === 'currentPriceLabelText'),
+    ).toHaveLength(2);
+    expect(
+      new Set(labels.map((label) => label.text.length)).size,
+    ).toBeGreaterThan(1);
+    expect(
+      new Set(labels.map((label) => label.x + label.text.length * 6)).size,
+    ).toBe(1);
+    const labelPaint = 'chart.component.referenceLine.position.label';
+    for (const customPaintId of [
+      labelPaint,
+      `${labelPaint}.trading.body`,
+      `${labelPaint}.trading.quantity`,
+      `${labelPaint}.trading.border`,
+    ]) {
+      expect(scene.commands).toContainEqual(
+        expect.objectContaining({ kind: 'roundRect', customPaintId }),
+      );
+    }
+    expect(scene.commands).toContainEqual(
+      expect.objectContaining({ kind: 'roundRect', paint: 'up' }),
+    );
+  });
+
   function buildTradingLineScene(
     width: number,
     label = orderLabel,
@@ -962,6 +1032,133 @@ describe('TradingViewNative trading line labels', () => {
     },
   );
 
+  it('tells the line of an order from its label', () => {
+    const scene = buildTradingLineScene(700);
+    const regions = (scene.referenceLineHitRegions ?? []).filter(
+      (region) => region.id === 'limit-order',
+    );
+    const lines = regions.filter((region) => region.isLine);
+
+    expect(regions).toHaveLength(3);
+    expect(lines).toEqual([
+      expect.objectContaining({
+        action: 'drag',
+        rect: expect.objectContaining({ height: 8 }),
+      }),
+    ]);
+  });
+
+  it.each([
+    { name: 'a position label', label: { ...orderLabel, variant: undefined } },
+    { name: 'a title', label: undefined },
+  ])('lets $name that takes no press cover the lines under it', ({ label }) => {
+    const scene = buildPreviousCloseScene(101, {
+      width: 700,
+      chartComponents: [
+        {
+          id: 'position',
+          type: 'referenceLine',
+          props: {
+            anchor: { type: 'price', price: 101 },
+            color: '#30A46C',
+            interactive: false,
+            style: 'dashed',
+            title: 'PnL +1.20',
+            label,
+          },
+        },
+      ],
+    });
+    const [line, region, ...others] = (
+      scene.referenceLineHitRegions ?? []
+    ).filter((hit) => hit.id === 'position');
+
+    expect(others).toEqual([]);
+    expect(region).toEqual(
+      expect.objectContaining({
+        id: 'position',
+        disabled: true,
+        rect: expect.objectContaining({ width: expect.any(Number) }),
+      }),
+    );
+    expect(region?.isLine).toBeUndefined();
+    // The whole label, which the line rects list as well.
+    expect(scene.referenceLineRects).toContainEqual(region?.rect);
+    // Its line takes no press either, and is still there for the nearest
+    // line to be told.
+    expect(line).toEqual(
+      expect.objectContaining({ id: 'position', disabled: true, isLine: true }),
+    );
+  });
+
+  it('keeps the line of a pending order among the lines a press can be nearest', () => {
+    const order = (id: string, price: number, pending?: 'priceChange') => ({
+      id,
+      type: 'referenceLine' as const,
+      props: {
+        anchor: { type: 'price' as const, price },
+        color: '#30A46C',
+        interactive: true,
+        cancelable: true,
+        draggable: true,
+        pending,
+        style: 'dotted' as const,
+        title: id,
+      },
+    });
+    const scene = buildPreviousCloseScene(101, {
+      width: 700,
+      chartComponents: [
+        order('pending', 101, 'priceChange'),
+        order('editable', 100.9),
+      ],
+    });
+    const lines = (scene.referenceLineHitRegions ?? []).filter(
+      (region) => region.isLine,
+    );
+
+    expect(lines).toEqual([
+      // The latest price's line takes no press either.
+      expect.objectContaining({ id: 'chart.latestPrice.line', disabled: true }),
+      expect.objectContaining({ id: 'pending', disabled: true }),
+      expect.objectContaining({ id: 'editable', disabled: false }),
+    ]);
+  });
+
+  it.each([true, false])(
+    'keeps the latest price line among the lines a press can be nearest: %s',
+    (latestPrice) => {
+      const chartSettings = createTradingViewNativeChartSettings();
+      chartSettings.options.latestPrice = latestPrice;
+      const scene = buildPreviousCloseScene(101, { chartSettings, width: 700 });
+      const line = scene.referenceLineHitRegions?.find(
+        (region) => region.id === 'chart.latestPrice.line',
+      );
+      const stroke = scene.commands.find(
+        (command) =>
+          command.kind === 'line' &&
+          (command.paint === 'upCurrentPriceLine' ||
+            command.paint === 'downCurrentPriceLine'),
+      );
+
+      if (!latestPrice) {
+        expect(line).toBeUndefined();
+        return;
+      }
+      expect(stroke?.kind).toBe('line');
+      expect(line).toEqual(
+        expect.objectContaining({
+          disabled: true,
+          isLine: true,
+          rect: expect.objectContaining({
+            y: stroke?.kind === 'line' ? stroke.y1 - 4 : undefined,
+            height: 8,
+          }),
+        }),
+      );
+    },
+  );
+
   // The chart tells a press on a line from one on the plot by the line rects
   // alone, so they must hold every place a line takes a press.
   it.each([
@@ -988,7 +1185,9 @@ describe('TradingViewNative trading line labels', () => {
         },
       ],
     });
-    const hitRegions = scene.referenceLineHitRegions ?? [];
+    const hitRegions = (scene.referenceLineHitRegions ?? []).filter(
+      (hit) => hit.id === 'limit-order',
+    );
     expect(hitRegions.map((hit) => hit.action)).toEqual(
       expect.arrayContaining(['cancel', 'drag']),
     );

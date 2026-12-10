@@ -5394,6 +5394,8 @@
   "receive_from_another_wallet_desc": "Получайте с помощью адреса вашего кошелька",
   "receive_from_exchange": "Получить с биржи",
   "receive_other_exchanges": "Другие биржи",
+  "receive_swap_to_token__title": "Обменять на {token}",
+  "receive_swap_use_other_tokens__desc": "Используйте свои другие токены",
   "receive_token__title": "Получить {token}",
   "receive_token_list_footer_text": "Не можете найти токен? Попробуйте поискать",
   "receive_token_tab__title": "Токен",
