@@ -170,17 +170,29 @@ export function getTokenIdentityKey(token?: Partial<ISwapTokenBase>) {
 }
 
 // Stock token keys this app run has already settled against the default
-// issuer rule: checked once, picked by the user, or brought in by an explicit
+// variant rule: checked once, picked by the user, or brought in by an explicit
 // entry such as Market's Buy/Sell. In memory only, so a cold start checks a
 // restored token again while tab switches keep the user's own picks.
-const settledSwapStockTokenKeys = new Set<string>();
+//
+// A buy default depends on where the account can pay, so a key is settled for
+// the funding account it was decided with and another account decides again.
+// An explicit entry settles without an account: that exact token was asked
+// for, whoever pays.
+const settledSwapStockTokenKeys = new Map<string, string | undefined>();
 
-export function settleSwapStockTokenKey(key: string) {
-  if (key) settledSwapStockTokenKeys.add(key);
+export function settleSwapStockTokenKey(key: string, accountKey?: string) {
+  if (key) settledSwapStockTokenKeys.set(key, accountKey);
 }
 
-export function isSwapStockTokenKeySettled(key: string) {
-  return settledSwapStockTokenKeys.has(key);
+// Without `accountKey` the question is whether any account settled the key.
+export function isSwapStockTokenKeySettled(key: string, accountKey?: string) {
+  if (!settledSwapStockTokenKeys.has(key)) return false;
+  const settledFor = settledSwapStockTokenKeys.get(key);
+  return (
+    accountKey === undefined ||
+    settledFor === undefined ||
+    settledFor === accountKey
+  );
 }
 
 export function resolveDisplayedStockToken({

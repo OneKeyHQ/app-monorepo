@@ -287,6 +287,84 @@ describe('StockDetailProvider', () => {
       });
     });
 
+    it("picks the default again once another account's balances are known", async () => {
+      mockFundedNetworks = { fundedNetworkIds: new Set(), isSettled: true };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider stockId="AAPL">{children}</StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      });
+      // A hand pick belongs to the account it was made with.
+      act(() => {
+        result.current.setSelectedTokenId('aapl-ondo');
+      });
+
+      // The next account's balances are still loading: nothing moves yet.
+      mockFundingAccount = {
+        accountKey: 'wallet|other',
+        indexedAccountId: 'other',
+      };
+      mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
+      rerender();
+      await flushTaskQueues();
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe(
+          'aapl-xstock',
+        );
+      });
+
+      // Decided for this account: its later balances change nothing.
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['evm--1']),
+        isSettled: true,
+      };
+      rerender();
+      await flushTaskQueues();
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-xstock');
+    });
+
+    it('keeps the token the route names when the account changes', async () => {
+      mockFundedNetworks = { fundedNetworkIds: new Set(), isSettled: true };
+      const wrapper = ({ children }: PropsWithChildren) => (
+        <StockDetailProvider
+          stockId="AAPL"
+          initialNetworkId="evm--1"
+          initialTokenAddress="0xaapl"
+        >
+          {children}
+        </StockDetailProvider>
+      );
+      const { result, rerender } = renderHook(() => useStockDetail(), {
+        wrapper,
+      });
+      await waitFor(() => {
+        expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      });
+
+      mockFundingAccount = {
+        accountKey: 'wallet|other',
+        indexedAccountId: 'other',
+      };
+      mockFundedNetworks = {
+        fundedNetworkIds: new Set(['sol--101']),
+        isSettled: true,
+      };
+      rerender();
+      await flushTaskQueues();
+      expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+    });
+
     it('shows the token a trading page keeps without waiting for balances', async () => {
       mockFundedNetworks = { fundedNetworkIds: undefined, isSettled: false };
       const wrapper = ({ children }: PropsWithChildren) => (

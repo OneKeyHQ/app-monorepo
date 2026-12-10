@@ -45,7 +45,10 @@ import {
   settleSwapStockTokenKey,
 } from '../../hooks/swapStockChannelUtils';
 import { ESwapStockChannelAsyncStatus } from '../../hooks/useSwapStockChannel';
-import { useSwapStockFundedNetworks } from '../../hooks/useSwapStockFundedNetworks';
+import {
+  useSwapStockFundedNetworks,
+  useSwapStockFundingAccount,
+} from '../../hooks/useSwapStockFundedNetworks';
 import { useSwapTokenRiskCheck } from '../../hooks/useSwapTokenRiskCheck';
 import { getTradableStockVariantNetworkIds } from '../../utils/swapStockFundedNetworks';
 import {
@@ -249,13 +252,29 @@ function SwapStockSelectionProvider({
   // is held in the loading state until it is decided, so one about to move is
   // never shown. Decide only from a fetched list: a persisted cache can still
   // carry an issuer that has since been retired, and the decision is final.
+  //
+  // Final for the account that pays, that is: a buy default follows where the
+  // account holds pay tokens, so the token on screen when the account changes
+  // counts as a first token again and is decided for the new account. Selling
+  // spends the stock token itself and keeps one decision across accounts.
   const [, setSettledVersion] = useState(0);
-  const firstTokenKeyRef = useRef<string | undefined>(undefined);
+  const { accountKey: fundingAccountKey } = useSwapStockFundingAccount();
+  const decisionAccountKey = isBuySide ? fundingAccountKey : undefined;
+  const fundingAccountKeyRef = useRef(fundingAccountKey);
+  fundingAccountKeyRef.current = fundingAccountKey;
+  const firstTokenRef = useRef<
+    { accountKey: string | undefined; tokenKey: string } | undefined
+  >(undefined);
+  const firstToken = firstTokenRef.current;
+  const firstTokenKey =
+    firstToken && firstToken.accountKey === decisionAccountKey
+      ? firstToken.tokenKey
+      : undefined;
   // Tokens an explicit entry brought in (Market's Buy/Sell) arrive settled.
   const isAutoVariantCandidate = Boolean(
     identity &&
-    (firstTokenKeyRef.current ?? identity) === identity &&
-    !isSwapStockTokenKeySettled(identity),
+    (firstTokenKey ?? identity) === identity &&
+    !isSwapStockTokenKeySettled(identity, decisionAccountKey),
   );
   const isAutoVariantListReady =
     isTokenVariantsFresh && !isTokenVariantPending && !!selectedVariant;
@@ -438,7 +457,7 @@ function SwapStockSelectionProvider({
       // A user's own pick ends the implicit correction of the first token, so
       // a variant list landing during its risk prompt cannot replace it.
       if (!silent && initialIdentity) {
-        settleSwapStockTokenKey(initialIdentity);
+        settleSwapStockTokenKey(initialIdentity, fundingAccountKeyRef.current);
         setSettledVersion((version) => version + 1);
       }
       // Cached data needs only the risk check. Keep the committed display
@@ -641,17 +660,28 @@ function SwapStockSelectionProvider({
   );
 
   const markSettled = useCallback((key: string) => {
-    settleSwapStockTokenKey(key);
+    settleSwapStockTokenKey(key, fundingAccountKeyRef.current);
     setSettledVersion((version) => version + 1);
   }, []);
   useEffect(() => {
     if (!identity) return;
-    firstTokenKeyRef.current ??= identity;
-    if (identity !== firstTokenKeyRef.current) {
-      settleSwapStockTokenKey(identity);
+    if (
+      !firstTokenRef.current ||
+      firstTokenRef.current.accountKey !== decisionAccountKey
+    ) {
+      firstTokenRef.current = {
+        accountKey: decisionAccountKey,
+        tokenKey: identity,
+      };
+    }
+    if (identity !== firstTokenRef.current.tokenKey) {
+      settleSwapStockTokenKey(identity, fundingAccountKeyRef.current);
       return;
     }
-    if (isSwapStockTokenKeySettled(identity) || operation.phase !== 'idle') {
+    if (
+      isSwapStockTokenKeySettled(identity, decisionAccountKey) ||
+      operation.phase !== 'idle'
+    ) {
       return;
     }
     if (autoVariantTarget && stockId) {
@@ -681,6 +711,7 @@ function SwapStockSelectionProvider({
     }
   }, [
     autoVariantTarget,
+    decisionAccountKey,
     identity,
     isAutoVariantFundingReady,
     isAutoVariantListBlocked,

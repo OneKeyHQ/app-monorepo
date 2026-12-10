@@ -463,6 +463,11 @@ export function StockDetailProvider({
   const fundedDecisionRef = useRef<
     { routeKey: string; fundedNetworkIds?: ReadonlySet<string> } | undefined
   >(undefined);
+  // The account a default was last picked for. Another account pays from
+  // other networks, so its default is picked again; a token the route names
+  // is no default and stays.
+  const fundingAccountKey = fundingAccount.accountKey;
+  const decidedAccountKeyRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (preserveInitialToken) return;
@@ -478,20 +483,28 @@ export function StockDetailProvider({
     const hasCurrentToken = tokenVariants.some(
       (item) => item.tokenId === selectedTokenId,
     );
-    if (!routeChanged && hasCurrentToken) return;
-
-    // A default needs to know where the account can pay. Until that answer or
-    // the end of its wait, keep what is shown (the pending state, when nothing
-    // is) instead of picking a variant that is about to change.
     const routeToken = findStockRouteTokenVariant({
       variants: tokenVariants,
       routeNetworkId: initialNetworkId,
       routeTokenAddress: initialTokenAddress,
     });
+    const accountChanged =
+      !routeToken &&
+      decidedAccountKeyRef.current !== undefined &&
+      decidedAccountKeyRef.current !== fundingAccountKey;
+    if (!routeChanged && !accountChanged && hasCurrentToken) return;
+
+    // A default needs to know where the account can pay. Until that answer or
+    // the end of its wait, keep what is shown (the pending state, when nothing
+    // is) instead of picking a variant that is about to change.
     if (!routeToken && !isFundedNetworksSettled) return;
-    if (fundedDecisionRef.current?.routeKey !== tokenRouteKey) {
+    if (
+      accountChanged ||
+      fundedDecisionRef.current?.routeKey !== tokenRouteKey
+    ) {
       fundedDecisionRef.current = { routeKey: tokenRouteKey, fundedNetworkIds };
     }
+    decidedAccountKeyRef.current = fundingAccountKey;
 
     // Resolving against a cached list only picks something to render. Until a
     // fetched list has been resolved against, the route stays outstanding so a
@@ -511,6 +524,7 @@ export function StockDetailProvider({
     );
   }, [
     fundedNetworkIds,
+    fundingAccountKey,
     hasCurrentTokenVariants,
     initialNetworkId,
     initialTokenAddress,
