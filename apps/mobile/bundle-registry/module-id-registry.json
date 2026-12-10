@@ -25799,6 +25799,7 @@
     "packages/kit/src/views/Intercom/components/SupportHomeHeader.tsx": 9652,
     "packages/kit/src/views/Intercom/components/SupportInbox.tsx": 15419,
     "packages/kit/src/views/Intercom/components/SupportNavigation.tsx": 2501,
+    "packages/kit/src/views/Intercom/components/SupportPrimeNote.tsx": 5913,
     "packages/kit/src/views/Intercom/components/SupportSessionBoundary.tsx": 13084,
     "packages/kit/src/views/Intercom/hooks/useSupportAutoScroll.ts": 614,
     "packages/kit/src/views/Intercom/hooks/useSupportResource.ts": 10076,

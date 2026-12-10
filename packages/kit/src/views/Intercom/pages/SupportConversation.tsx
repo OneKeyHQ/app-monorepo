@@ -52,6 +52,10 @@ import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { MessagePart, MessagePartSkeleton } from '../components/MessagePart';
 import { SupportAvatars } from '../components/SupportAvatar';
 import { SupportError } from '../components/SupportError';
+import {
+  SupportPrimeNote,
+  useSupportIsPrime,
+} from '../components/SupportPrimeNote';
 import { SupportSessionBoundary } from '../components/SupportSessionBoundary';
 import { useSupportAutoScroll } from '../hooks/useSupportAutoScroll';
 import { useSupportResource } from '../hooks/useSupportResource';
@@ -308,6 +312,7 @@ function SupportConversationContent({
   const intl = useIntl();
   const navigation =
     useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
+  const isPrime = useSupportIsPrime();
   const [conversationId, setConversationId] = useState(route.conversationId);
   const load = useCallback(async () => {
     if (!session) throw new OneKeyLocalError('Support session is unavailable');
@@ -695,14 +700,17 @@ function SupportConversationContent({
             ref={list}
             data={parts}
             ListHeaderComponent={
-              !conversationId && (open?.welcome || open?.notice) ? (
+              !conversationId && (isPrime || open?.welcome || open?.notice) ? (
                 <YStack gap="$2" pb="$4">
-                  {open.welcome ? (
+                  {/* Above the welcome text: it is known before the open
+                      response, so nothing moves when that arrives. */}
+                  <SupportPrimeNote testID="support-chat-prime-note" />
+                  {open?.welcome ? (
                     <SizableText color="$textSubdued">
                       {open.welcome}
                     </SizableText>
                   ) : null}
-                  {open.notice ? (
+                  {open?.notice ? (
                     <SizableText color="$textSubdued">
                       {open.notice}
                     </SizableText>

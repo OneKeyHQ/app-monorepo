@@ -46,6 +46,7 @@ import {
 } from '../components/ConversationRow';
 import { SupportHomeHeader } from '../components/SupportHomeHeader';
 import { SupportNavigation } from '../components/SupportNavigation';
+import { SupportPrimeNote } from '../components/SupportPrimeNote';
 import { useSupportResource } from '../hooks/useSupportResource';
 
 import { SupportError } from './SupportError';
@@ -394,6 +395,9 @@ export function SupportInbox({
                   {newConversationLabel}
                 </SizableText>
               )}
+              {/* Prime state is local, so it renders with the placeholders
+                  and the card keeps its height when the label loads. */}
+              <SupportPrimeNote testID="support-home-prime-note" />
             </YStack>
             {!homeLoading && open.loading && !open.data ? (
               <Spinner />
