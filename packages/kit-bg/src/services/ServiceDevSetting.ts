@@ -982,6 +982,10 @@ class ServiceDevSetting extends ServiceBase {
       });
       await backupTx.done;
 
+      // Clear saved dapp approvals before clearing primary wallet records so a
+      // cleanup failure cannot leave stale approvals paired with a reset nextHD.
+      await this.backgroundApi.simpleDb.dappConnection.clearRawData();
+
       const clearTx = await accountBucket.transactionAsync(
         storeNames,
         'readwrite',
@@ -1038,7 +1042,6 @@ class ServiceDevSetting extends ServiceBase {
       ]);
       await clearTx.done;
 
-      await this.backgroundApi.simpleDb.dappConnection.clearRawData();
       await writeWalletMigrationBlock(
         'dev-simulate-local-backup-manual-restore',
       );
