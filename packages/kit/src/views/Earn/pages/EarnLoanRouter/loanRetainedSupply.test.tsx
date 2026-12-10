@@ -2593,15 +2593,23 @@ it.each([
   { phase: 'supplying', isRunning: true, funded: undefined },
   { phase: 'borrowReady', isRunning: false, funded: '10' },
 ])(
-  'titles the box Pay with in every state ($phase, LOANS-13)',
+  'titles the box by the pick in every state ($phase, LOANS-13)',
   ({ phase, isRunning, funded }) => {
     mockRun.phase = phase;
     mockRun.isRunning = isRunning;
     mockRun.fundedSupplyAmount = funded;
+    // The collateral itself is supplied
+    const { unmount } = render(<EarnLoanRouter />);
+    expect(
+      screen.getByTestId('earn-loan-collateral-input-title').textContent,
+    ).toBe(ETranslations.defi_supply);
+    unmount();
+    // Another token is paid
+    mockPayWith.isSwapping = true;
     render(<EarnLoanRouter />);
     expect(
       screen.getByTestId('earn-loan-collateral-input-title').textContent,
-    ).toBe('Pay with');
+    ).toBe(ETranslations.global_pay);
   },
 );
 

@@ -2574,9 +2574,14 @@ function EarnLoanRouterPage() {
     <YStack>
       <StakingAmountInput
         boxTestID="earn-loan-collateral"
-        // What leaves the wallet, the collateral itself or another token,
-        // in every state (LOANS-13)
-        title={earnCopy.payWith}
+        // What the box takes, as the deposit window says it: the collateral
+        // itself is supplied, another token paid. Keyed on the pick, so a
+        // run's states keep it (LOANS-13)
+        title={intl.formatMessage({
+          id: payWith.isSwapping
+            ? ETranslations.global_pay
+            : ETranslations.defi_supply,
+        })}
         disabled={
           isLocked ||
           isTransferHeld ||
