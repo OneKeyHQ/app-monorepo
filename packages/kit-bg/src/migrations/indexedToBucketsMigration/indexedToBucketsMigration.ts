@@ -367,6 +367,9 @@ function reconcileBackupAndLegacyAccountRecords({
     };
   });
 
+  const filteredBackupCredentials = backupRecords.credential.filter(
+    (c) => !keptLegacyHdWalletIds.has(c.id),
+  );
   const filteredBackupIndexedAccounts = backupRecords.indexedAccount.filter(
     (ia) => !keptLegacyHdWalletIds.has(ia.walletId),
   );
@@ -382,7 +385,7 @@ function reconcileBackupAndLegacyAccountRecords({
     context: mergedContexts,
     credential: mergeRecordsById(
       [...keptLegacyHdCredentials, ...keptLegacyImportedCredentials],
-      backupRecords.credential,
+      filteredBackupCredentials,
     ),
     device: backupRecords.device,
     indexedAccount: mergeRecordsById(
