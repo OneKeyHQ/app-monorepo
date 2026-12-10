@@ -14,6 +14,7 @@ import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 import {
   EARN_ROUTER_SWAP_IDLE,
   canFundEarnDepositOnNetwork,
+  canPayEarnDepositWithOtherTokens,
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
   earnRouterSwapReducer,
@@ -1723,15 +1724,48 @@ describe('Pay with across networks (11-05)', () => {
     );
     // The largest holding there that a swap can turn into the deposit
     expect([start?.token.symbol, start?.networkId]).toEqual(['USDC', 'evm--1']);
-    // Where the protocol takes no swapped funds, the 10-21 rule stands
+    // Where the protocol takes no swapped or bridged funds, only what pays
+    // here can start the form, and nothing held does: it starts on the
+    // deposit token itself (Pay with has no picker there to leave a dead end)
     const unswappable = pickDefaultPayTokenAcrossNetworks(tokens, 'WBTC', {
       ...wbtcFunding,
       supportsSwapFunding: false,
     });
-    expect([unswappable?.token.symbol, unswappable?.networkId]).toEqual([
-      'ETH',
-      'evm--42161',
-    ]);
+    expect(unswappable).toBeUndefined();
+  });
+
+  it('lets Pay with pick other tokens across networks unless the provider takes its own token alone', () => {
+    const solFunding = {
+      depositNetworkId: 'sol--101',
+      depositToken: {
+        address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        decimals: 6,
+      },
+    };
+    // One network: no swap there whose output the form can check
+    expect(canPayEarnDepositWithOtherTokens(solFunding)).toBe(false);
+    // Across networks another network's token is bridged over first
+    expect(canPayEarnDepositWithOtherTokens(solFunding, true)).toBe(true);
+    expect(
+      canPayEarnDepositWithOtherTokens(
+        { ...solFunding, supportsSwapFunding: false },
+        true,
+      ),
+    ).toBe(false);
+    // A token the provider takes in itself still pays
+    expect(
+      canPayEarnDepositWithOtherTokens(
+        {
+          ...solFunding,
+          supportsSwapFunding: false,
+          zapInputs: [
+            { address: 'So11111111111111111111111111111111111111112' },
+          ],
+        },
+        true,
+      ),
+    ).toBe(true);
+    expect(canPayEarnDepositWithOtherTokens(funding)).toBe(true);
   });
 
   it('tells which holdings pay for the deposit on its own network', () => {

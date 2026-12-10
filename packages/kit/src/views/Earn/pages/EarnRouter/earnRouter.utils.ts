@@ -389,19 +389,21 @@ export function canFundEarnDepositOnNetwork(
 }
 
 /**
- * Whether anything but the deposit's own token pays on its network: a token
- * the provider takes in itself, or a swap whose output the form can check.
- * Without either, Pay with has nothing to pick
+ * Whether anything but the deposit's own token pays: a token the provider
+ * takes in itself, a token on another network (the form bridges it over
+ * first), or a swap on the deposit's network whose output the form can
+ * check. Without any, Pay with has nothing to pick
  */
-export function canPayEarnDepositWithOtherTokens(funding: IEarnDepositFunding) {
+export function canPayEarnDepositWithOtherTokens(
+  funding: IEarnDepositFunding,
+  acrossNetworks = false,
+) {
   const { depositNetworkId, depositToken, zapInputs } = funding;
   if (zapInputs?.length) return true;
-  if (
-    funding.supportsSwapFunding === false ||
-    depositToken?.decimals === undefined
-  ) {
-    return false;
-  }
+  // The provider takes its own token alone: no swap or bridge before it
+  if (funding.supportsSwapFunding === false) return false;
+  if (acrossNetworks) return true;
+  if (depositToken?.decimals === undefined) return false;
   return canVerifyEarnSwapOutput({
     payNetworkId: depositNetworkId,
     token: {
@@ -441,6 +443,11 @@ export function pickDefaultPayTokenAcrossNetworks(
       local.find((item) => canFundEarnDepositOnNetwork(item, funding))
     );
   };
+  // A provider that takes its own token alone: no bridge or swap can come
+  // before it, so the form starts only on what pays here
+  if (funding && !canPayEarnDepositWithOtherTokens(funding, true)) {
+    return paysHere(tokens);
+  }
   const same = tokens
     .filter((item) => item.token.symbol.toLowerCase() === symbolKey)
     .toSorted(byValue);

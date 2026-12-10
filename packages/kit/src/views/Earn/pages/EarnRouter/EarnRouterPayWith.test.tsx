@@ -646,7 +646,7 @@ it('starts Pay with on a token Swap can bridge, never on a chain Swap does not l
   ]);
 });
 
-it('keeps Pay with on what pays on the deposit network and leaves the rest to the ways row', async () => {
+it('lists every network in Pay with and fixes it only where the provider takes its own token alone', async () => {
   const solNetworkId = 'sol--101';
   const solUsdc = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
   const usdt = '0xdac17f958d2ee523a2206206994597c13d831ec7';
@@ -709,7 +709,8 @@ it('keeps Pay with on what pays on the deposit network and leaves the rest to th
       map: { 'sol-usdc': holding('3'), sol: holding('40') },
     },
   ];
-  // Solana: no swap output the form can check, so only USDC there pays
+  // Solana: no swap there whose output the form can check, yet every other
+  // network's token stays a pick, bridged over first
   const solana = renderHook(() =>
     usePayTokens({
       accountId: 'hd-1--sol',
@@ -717,34 +718,26 @@ it('keeps Pay with on what pays on the deposit network and leaves the rest to th
       depositSymbol: 'USDC',
       depositToken: { address: solUsdc, isNative: false, decimals: 6 },
       acrossNetworks: true,
-      payOnDepositNetwork: true,
     }),
   );
-  await waitFor(() =>
-    expect(solana.result.current.sourceTokens).toHaveLength(4),
-  );
-  expect(solana.result.current.heldTokens.map((item) => item.key)).toEqual([
-    'sol-usdc',
-  ]);
+  await waitFor(() => expect(solana.result.current.heldTokens).toHaveLength(4));
   expect(solana.result.current.defaultToken?.key).toBe('sol-usdc');
-  expect(solana.result.current.canPickOtherTokens).toBe(false);
-  // Ethereum: a swap there pays too, the largest holding first after USDC
-  const ethereum = renderHook(() =>
+  expect(solana.result.current.canPickOtherTokens).toBe(true);
+  // A provider that takes its own token alone: no picker, and the form
+  // starts on the token here, not the same token on another network
+  const ownTokenOnly = renderHook(() =>
     usePayTokens({
       accountId: 'hd-1--evm',
       networkId,
       depositSymbol: 'USDC',
       depositToken: { address: contractAddress, isNative: false, decimals: 6 },
       acrossNetworks: true,
-      payOnDepositNetwork: true,
+      supportsSwapFunding: false,
     }),
   );
   await waitFor(() =>
-    expect(ethereum.result.current.heldTokens.map((item) => item.key)).toEqual([
-      'usdc',
-      'usdt',
-    ]),
+    expect(ownTokenOnly.result.current.heldTokens).toHaveLength(4),
   );
-  expect(ethereum.result.current.defaultToken?.key).toBe('usdc');
-  expect(ethereum.result.current.canPickOtherTokens).toBe(true);
+  expect(ownTokenOnly.result.current.defaultToken?.key).toBe('usdc');
+  expect(ownTokenOnly.result.current.canPickOtherTokens).toBe(false);
 });

@@ -96,7 +96,6 @@ jest.mock(
     usePayTokens: () => ({
       tokens: mockAvailablePayTokens ?? (mockPayToken ? [mockPayToken] : []),
       heldTokens: mockPayHeldTokens,
-      sourceTokens: mockPayHeldTokens,
       canPickOtherTokens: mockPayCanPickOther,
       defaultToken: mockPayToken,
       isLoaded: mockPayLoaded,

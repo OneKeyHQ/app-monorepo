@@ -19,7 +19,6 @@ import { useEarnDesktopWalletHoldings } from '../../components/desktopHome/useEa
 import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 
 import {
-  canFundEarnDepositOnNetwork,
   canPayEarnDepositWithOtherTokens,
   filterPayTokensBySwapNetworks,
   listEarnNetworkIds,
@@ -251,7 +250,6 @@ export function usePayTokens({
   supportsSwapFunding,
   enabled = true,
   acrossNetworks = false,
-  payOnDepositNetwork = false,
 }: {
   accountId: string;
   indexedAccountId?: string;
@@ -264,10 +262,6 @@ export function usePayTokens({
   supportsSwapFunding?: boolean;
   enabled?: boolean;
   acrossNetworks?: boolean;
-  // The Earn deposit window (12-10): Pay with takes only what completes on
-  // the deposit's network; every network's holdings stay the ways row's
-  // sources (sourceTokens), bridged over as a step of their own
-  payOnDepositNetwork?: boolean;
 }) {
   const [{ availableAssetsByType = {} }] = useEarnAtom();
   // Fetched again after the cache: the deposit's network; across networks,
@@ -345,7 +339,7 @@ export function usePayTokens({
         : undefined,
     [networkId, ownerMatchesForm, wallet.networkGroups],
   );
-  const sourceTokens = useMemo(() => {
+  const heldTokens = useMemo(() => {
     if (!ownerMatchesForm) return NO_PICKED_PAY_TOKENS;
     // Before Earn's lists are in, nothing is filtered out
     const payable = payableSymbols.size ? payableSymbols : undefined;
@@ -390,26 +384,14 @@ export function usePayTokens({
     }),
     [depositToken, networkId, supportsSwapFunding, zapInputs],
   );
-  const isPayAcrossNetworks = acrossNetworks && !payOnDepositNetwork;
+  // Whether Pay with has anything to pick but the deposit's own token
   const canPickOtherTokens = useMemo(
-    () => canPayEarnDepositWithOtherTokens(funding),
-    [funding],
-  );
-  const heldTokens = useMemo(
-    () =>
-      payOnDepositNetwork
-        ? sourceTokens.filter(
-            (item) =>
-              item.networkId === networkId &&
-              (item.isDepositToken ||
-                canFundEarnDepositOnNetwork(item, funding)),
-          )
-        : sourceTokens,
-    [funding, networkId, payOnDepositNetwork, sourceTokens],
+    () => canPayEarnDepositWithOtherTokens(funding, acrossNetworks),
+    [acrossNetworks, funding],
   );
   const picked = usePickedPayTokens(
     picksKey,
-    isPayAcrossNetworks ? undefined : networkId,
+    acrossNetworks ? undefined : networkId,
   );
   const tokens = useMemo(
     () =>
@@ -431,10 +413,10 @@ export function usePayTokens({
   );
   const defaultToken = useMemo(
     () =>
-      isPayAcrossNetworks
+      acrossNetworks
         ? pickDefaultPayTokenAcrossNetworks(heldTokens, depositSymbol, funding)
         : pickDefaultPayToken(heldTokens),
-    [depositSymbol, funding, heldTokens, isPayAcrossNetworks],
+    [acrossNetworks, depositSymbol, funding, heldTokens],
   );
   // The wallet holds nothing at all on the network, of any token; across
   // networks, nothing anywhere
@@ -521,9 +503,6 @@ export function usePayTokens({
     // The wallet's, then the picks
     tokens,
     heldTokens,
-    // Every network's, for the ways row: heldTokens unless Pay with stays on
-    // the deposit's network
-    sourceTokens,
     // False where the deposit's own token is the only one that pays
     canPickOtherTokens,
     defaultToken,

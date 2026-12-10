@@ -72,6 +72,7 @@ import {
   normalizeEarnPayTokenAddress,
   pickDefaultPayTokenAcrossNetworks,
   resolvePayMode,
+  toPayTokenSwapToken,
   toPickedPayToken,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils';
 import { useEarnRouterOffers } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnRouterOffer';
@@ -506,13 +507,11 @@ const StakeSectionContent = ({
     acrossNetworks: isPayAcrossNetworks,
     zapInputs: payZapInputs,
     supportsSwapFunding: !protocolExecutesStake,
-    // Pay with takes only what completes on the deposit's network; the
-    // other networks' holdings are the ways row's (12-10)
-    payOnDepositNetwork: true,
   });
   // Where the deposit's own token is the only one that pays (a protocol that
-  // runs the stake itself, a chain whose swap output the form can't check),
-  // Pay with shows it with no picker to open
+  // runs the stake itself; on one network, a swap whose output the form
+  // can't check), Pay with shows it with no picker to open. Across networks
+  // every other token stays a pick: the form bridges it over first
   const canPickPayToken = pay.canPickOtherTokens;
   const payPickerScope = useCommittedEarnScopeGuard(
     JSON.stringify([
@@ -1133,11 +1132,26 @@ const StakeSectionContent = ({
               address: payToken.token.address,
               isNative: Boolean(payToken.token.isNative),
               networkId: payToken.networkId || networkId,
+              ...(isPayAcrossNetworks
+                ? { payWithAccountId: payToken.accountId }
+                : undefined),
             }
           : undefined,
-        // The deposit's network alone: a token elsewhere is the ways row's
-        // to bridge over (12-10)
+        acrossNetworks: isPayAcrossNetworks,
         externalOwner: pay.owner,
+        ...(isPayAcrossNetworks
+          ? {
+              heldTokens: pay.heldTokens.map((item) => ({
+                ...toPayTokenSwapToken(item),
+                payWithAccountId: item.accountId,
+              })),
+              accountIdByNetwork: Object.fromEntries(
+                pay.heldTokens.flatMap((item) =>
+                  item.accountId ? [[item.networkId, item.accountId]] : [],
+                ),
+              ),
+            }
+          : {}),
         onSelect: (token: IEarnPayWithToken) => {
           if (
             payPickerRevision.current !== pickerRevision ||
@@ -1185,8 +1199,10 @@ const StakeSectionContent = ({
     handlePickPayToken,
     intl,
     isExternalForm,
+    isPayAcrossNetworks,
     navigation,
     networkId,
+    pay.heldTokens,
     pay.isExternalOwner,
     pay.owner,
     payPickerScope,
@@ -2831,7 +2847,7 @@ const StakeSectionContent = ({
         isPaymentIntentCurrent={isPaymentIntentCurrent}
         apr={payOfferApr}
         payToken={payToken}
-        payTokens={pay.sourceTokens}
+        payTokens={pay.heldTokens}
         depositToken={{
           // Pendle's buy side's token is not the page's
           symbol: isPendleProvider ? depositTokenToBuy.symbol : depositSymbol,
