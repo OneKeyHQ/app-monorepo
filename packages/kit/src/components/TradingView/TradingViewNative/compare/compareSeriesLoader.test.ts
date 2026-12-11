@@ -1,14 +1,22 @@
 import { logTradingViewNativeDataError } from '../data/tradingViewNativeDataLogger';
 import { getTradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
+import {
+  alignTradingViewNativeCompareCloses,
+  getTradingViewNativeCompareUnloadedBars,
+} from '../utils/chartCompare';
+import { buildTradingViewNativeChartScene } from '../utils/chartScene';
 
 import {
   TradingViewNativeCompareSeriesLoader,
   getTradingViewNativeCompareMissingRanges,
   getTradingViewNativeCompareTimeBlocks,
 } from './compareSeriesLoader';
+import { buildTradingViewNativeComparePane } from './useTradingViewNativeCompareRenderData';
 
 import type { ITradingViewNativeDataProvider } from '../data/providers/types';
 import type { ITradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
+import type { ITradingViewNativeCompareRenderSeries } from '../utils/chartCompare';
+import type { ITradingViewNativeVisiblePointRange } from '../utils/chartViewport';
 
 const mockProvider: { current: ITradingViewNativeDataProvider | null } = {
   current: null,
@@ -38,6 +46,98 @@ function flushPromises() {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
+}
+
+function hourlyCandles(from: number, to: number) {
+  const points: ReturnType<typeof candle>[] = [];
+  for (let t = from; t <= to; t += HOUR) {
+    points.push(candle(t, 100));
+  }
+  return points;
+}
+
+/** History only the latest read gets, a candle an hour; pages fail. */
+function readLatestOnly(latest: number, earlier: ReturnType<typeof candle>[]) {
+  return async ({
+    followsLatest,
+    timeFrom,
+    timeTo,
+  }: {
+    followsLatest?: boolean;
+    timeFrom: number;
+    timeTo: number;
+  }) => {
+    if (!followsLatest) {
+      return Promise.reject(new Error('offline'));
+    }
+    const points = [...earlier];
+    for (let t = Math.ceil(timeFrom / HOUR) * HOUR; t <= timeTo; t += HOUR) {
+      points.push(candle(t, 90 + (t - latest) / HOUR));
+    }
+    return { points, total: points.length };
+  };
+}
+
+/** Points of each line and dot of the symbol, on the main chart and in a pane. */
+function drawCompareLines({
+  mainPoints,
+  unloadedBars,
+  values,
+}: {
+  mainPoints: ReturnType<typeof candle>[];
+  unloadedBars: ITradingViewNativeVisiblePointRange[];
+  values: (number | null)[];
+}) {
+  const bars = unloadedBars.length ? { unloadedBars } : {};
+  const series: ITradingViewNativeCompareRenderSeries = {
+    color: '#3179F5',
+    key: 'eth',
+    label: 'ETH',
+    mode: 'percent',
+    title: 'ETH',
+    values,
+    ...bars,
+  };
+  const scene = buildTradingViewNativeChartScene({
+    candleIntervalSeconds: HOUR,
+    candleLabels: { close: 'C', high: 'H', low: 'L', open: 'O' },
+    chartType: 'candlestick',
+    compareSeries: [series],
+    crosshair: { visible: false, x: 0, y: 0 },
+    hasVolume: false,
+    height: 400,
+    measureTextWidth: (text: string) => text.length * 6,
+    points: mainPoints,
+    priceAxisWidth: 60,
+    subIndicatorPanes: [
+      buildTradingViewNativeComparePane({
+        color: '#3179F5',
+        symbol: {
+          color: '#3179F5',
+          key: 'btc',
+          mode: 'pane',
+          source: { coin: 'BTC', environment: 'mainnet', kind: 'hyperliquid' },
+          symbol: 'BTCUSDC',
+        },
+        title: 'BTCUSDC',
+        values,
+        ...bars,
+      }),
+    ],
+    viewport: { offset: 0, zoomScale: 1 },
+    watermarkOpacity: 0,
+    width: 800,
+  });
+  return (['chart.compare.eth', 'btc'] as const).map((id) =>
+    scene.commands.flatMap((command): (number | 'dot')[] => {
+      if (command.kind === 'polyline' && command.customPaintId?.includes(id)) {
+        return [command.points.length];
+      }
+      return command.kind === 'circle' && command.customPaintId?.includes(id)
+        ? ['dot']
+        : [];
+    }),
+  );
 }
 
 describe('TradingViewNative compare series loader', () => {
@@ -369,6 +469,151 @@ describe('TradingViewNative compare series loader', () => {
       );
       onPoint?.(candle(latest, 51));
       expect(loader.getSnapshot('60').points).toEqual([candle(latest, 51)]);
+      loader.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('leaves the time from live candles shown while the first read failed unloaded', async () => {
+    const latest = 1_800_000_000 - (1_800_000_000 % HOUR);
+    jest.useFakeTimers({ now: (latest + 600) * 1000 });
+    try {
+      let onPoint: ((point: unknown) => void) | undefined;
+      const fetchHistory = jest.fn().mockRejectedValue(new Error('offline'));
+      mockProvider.current = {
+        fetchHistory,
+        getHistoryRequestCandleCount: () => 100,
+        getInitialHistoryRequestCandleCount: () => 4,
+        hasMoreHistory: () => false,
+        isReady: true,
+        key: 'test',
+        subscribeRealtime: jest.fn(async (request) => {
+          onPoint = request.onPoint as (point: unknown) => void;
+          return {
+            ensure: async () => undefined,
+            unsubscribe: async () => undefined,
+          };
+        }),
+        supportsRealtime: true,
+      };
+      const loader = new TradingViewNativeCompareSeriesLoader(
+        { coin: 'ETH', environment: 'mainnet', kind: 'hyperliquid' },
+        'hyperliquid:mainnet:ETH',
+      );
+      loader.sync({ blocks: [], interval: HOUR_INTERVAL });
+      loader.setRealtimeInterval(HOUR_INTERVAL);
+      await jest.advanceTimersByTimeAsync(0);
+      onPoint?.(candle(latest, 50));
+      await jest.advanceTimersByTimeAsync(5000);
+      onPoint?.(candle(latest + HOUR, 51));
+      onPoint?.(candle(latest + 2 * HOUR, 52));
+      expect(loader.getSnapshot('60').points.map(({ c }) => c)).toEqual([
+        50, 51, 52,
+      ]);
+
+      // Hidden for longer than the latest read reaches back. Back, that read
+      // gets through; pages for the older bars of the main series fail.
+      loader.setRealtimeInterval(null);
+      jest.setSystemTime((latest + 12 * HOUR + 600) * 1000);
+      fetchHistory.mockImplementation(readLatestOnly(latest, []));
+      const mainPoints = hourlyCandles(latest - 2 * HOUR, latest + 12 * HOUR);
+      loader.sync({
+        blocks: getTradingViewNativeCompareTimeBlocks({
+          candleIntervalSeconds: HOUR,
+          points: mainPoints,
+        }),
+        interval: HOUR_INTERVAL,
+      });
+      loader.setRealtimeInterval(HOUR_INTERVAL);
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(logTradingViewNativeDataError).toHaveBeenLastCalledWith(
+        'compare history page',
+        expect.any(Error),
+      );
+      const snapshot = loader.getSnapshot('60');
+      expect(snapshot.status).toBe('ready');
+      expect(snapshot.points.map(({ t }) => (t - latest) / HOUR)).toEqual([
+        0, 1, 2, 9, 10, 11, 12,
+      ]);
+      // What the symbol did from the live candles to that read is not known.
+      expect(snapshot.unloadedRanges).toEqual([
+        { from: latest, to: latest + 8 * HOUR + 600 },
+      ]);
+      const values = alignTradingViewNativeCompareCloses({
+        candleIntervalSeconds: HOUR,
+        comparePoints: snapshot.points,
+        mainPoints,
+      });
+      const unloadedBars = getTradingViewNativeCompareUnloadedBars({
+        mainPoints,
+        unloadedRanges: snapshot.unloadedRanges,
+        values,
+      });
+      // The main series' bars from 3h to 8h.
+      expect(unloadedBars).toEqual([{ endIndex: 11, startIndex: 5 }]);
+      // Both lines break there rather than join the 2h candle to the 9h one.
+      expect(drawCompareLines({ mainPoints, unloadedBars, values })).toEqual([
+        [3, 4],
+        [3, 4],
+      ]);
+      loader.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('joins the older candle a sparse symbol sends with its latest ones', async () => {
+    const latest = 1_800_000_000 - (1_800_000_000 % HOUR);
+    jest.useFakeTimers({ now: (latest + 12 * HOUR + 600) * 1000 });
+    try {
+      mockProvider.current = {
+        // The latest read also sends the last candle before its window.
+        fetchHistory: jest.fn(
+          readLatestOnly(latest, [candle(latest + 2 * HOUR, 52)]),
+        ),
+        getHistoryRequestCandleCount: () => 100,
+        getInitialHistoryRequestCandleCount: () => 4,
+        hasMoreHistory: () => false,
+        isReady: true,
+        key: 'test',
+        subscribeRealtime: jest.fn(),
+        supportsRealtime: false,
+      };
+      const loader = new TradingViewNativeCompareSeriesLoader(
+        { coin: 'ETH', environment: 'mainnet', kind: 'hyperliquid' },
+        'hyperliquid:mainnet:ETH',
+      );
+      const mainPoints = hourlyCandles(latest - 2 * HOUR, latest + 12 * HOUR);
+      loader.sync({
+        blocks: getTradingViewNativeCompareTimeBlocks({
+          candleIntervalSeconds: HOUR,
+          points: mainPoints,
+        }),
+        interval: HOUR_INTERVAL,
+      });
+      await jest.advanceTimersByTimeAsync(5000);
+      const snapshot = loader.getSnapshot('60');
+      expect(snapshot.points.map(({ t }) => (t - latest) / HOUR)).toEqual([
+        2, 9, 10, 11, 12,
+      ]);
+      // Nothing traded in between, as the feed tells.
+      expect(snapshot.unloadedRanges).toEqual([]);
+      const values = alignTradingViewNativeCompareCloses({
+        candleIntervalSeconds: HOUR,
+        comparePoints: snapshot.points,
+        mainPoints,
+      });
+      const unloadedBars = getTradingViewNativeCompareUnloadedBars({
+        mainPoints,
+        unloadedRanges: snapshot.unloadedRanges,
+        values,
+      });
+      expect(unloadedBars).toEqual([]);
+      expect(drawCompareLines({ mainPoints, unloadedBars, values })).toEqual([
+        [5],
+        [5],
+      ]);
       loader.dispose();
     } finally {
       jest.useRealTimers();

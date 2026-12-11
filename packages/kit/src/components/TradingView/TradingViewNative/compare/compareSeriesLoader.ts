@@ -72,6 +72,9 @@ interface IIntervalState {
   fillFailed: boolean;
   isFilling: boolean;
   latest: 'idle' | 'loading' | 'loaded' | 'failed';
+  // Start of the live candles shown before a read first got through; no read
+  // has covered the time from there.
+  liveFrom: number | null;
   points: IMarketTokenKLineDataPoint[];
   // Live candles by start time, laid over history read before they came.
   realtimeBuffer: Map<number, IBufferedRealtimePoint>;
@@ -259,7 +262,7 @@ export class TradingViewNativeCompareSeriesLoader {
     } else if (state.latest !== 'loaded') {
       status = 'loading';
     }
-    const { covered, points } = state;
+    const { covered, liveFrom, points } = state;
     return {
       points,
       status,
@@ -267,8 +270,15 @@ export class TradingViewNativeCompareSeriesLoader {
         points.length > 1
           ? getTradingViewNativeCompareMissingRanges(covered, {
               // A feed can send a candle from before the time asked for, e.g.
-              // a sparse token's last one, and nothing between the two.
-              from: Math.max(points[0].t, covered[0]?.from ?? points[0].t),
+              // a sparse token's last one, and nothing between the two. Live
+              // candles shown while the first read failed are no such candle.
+              from: Math.max(
+                points[0].t,
+                Math.min(
+                  covered[0]?.from ?? points[0].t,
+                  liveFrom ?? Number.POSITIVE_INFINITY,
+                ),
+              ),
               to: points[points.length - 1].t,
             })
           : [],
@@ -440,6 +450,7 @@ export class TradingViewNativeCompareSeriesLoader {
         interval,
         isFilling: false,
         latest: 'idle',
+        liveFrom: null,
         points: [],
         realtimeBuffer: new Map(),
       };
@@ -534,6 +545,10 @@ export class TradingViewNativeCompareSeriesLoader {
       });
       if (signal.aborted || this.disposed) {
         return;
+      }
+      if (!state.covered.length && state.points.length) {
+        // The first read to get through; all shown so far is live candles.
+        state.liveFrom = state.points[0].t;
       }
       this.mergePoints(
         state,
