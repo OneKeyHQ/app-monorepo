@@ -256,6 +256,37 @@ describe('useHistoryServerQuery', () => {
     );
   });
 
+  it('asks again as deep as Load more went when the list refreshes', async () => {
+    let incoming: IAccountHistoryTx[] = [];
+    // Every page has one row and points at the next, up to page 10.
+    mockFetch.mockImplementation(async (params) => {
+      const n = (params as { page?: number }).page ?? 1;
+      return {
+        txs: [...(n === 1 ? incoming : []), tx(`p${n}`, 1000 - n)],
+        hasMoreOnChainHistory: n < 10,
+        next: n < 10 ? `c${n}` : undefined,
+      };
+    });
+    const { result, rerender } = renderQuery({
+      tokenIdOnNetwork: 'usdc',
+      refreshKey: 'r1',
+    });
+    await waitFor(() => expect(result.current.txs).toHaveLength(8));
+    act(() => result.current.more());
+    await waitFor(() => expect(result.current.txs).toHaveLength(10));
+
+    // A new transaction comes in and the list refreshes.
+    incoming = [tx('new', 2000)];
+    mockFetch.mockClear();
+    rerender({ tokenIdOnNetwork: 'usdc', refreshKey: 'r2' });
+    await waitFor(() => expect(result.current.txs).toHaveLength(11));
+    expect(result.current.txs.map((t) => t.id)).toEqual([
+      'new',
+      ...Array.from({ length: 10 }, (_, i) => `p${i + 1}`),
+    ]);
+    expect(mockFetch).toHaveBeenCalledTimes(10);
+  });
+
   it('ignores an answer that arrives after the question changed', async () => {
     const stale = deferred<IPage>();
     mockFetch.mockReturnValueOnce(stale.promise);

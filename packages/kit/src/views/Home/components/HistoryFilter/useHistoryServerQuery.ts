@@ -113,7 +113,7 @@ export function useHistoryServerQuery({
     latestRef.current = { currencyMap, result, key };
   }, [currencyMap, result, key]);
 
-  // Asks for up to MAX_PAGES pages from `from` on, adding them to its rows.
+  // Asks for up to `pages` pages from `from` on, adding them to its rows.
   // Undefined when the question changed meanwhile.
   const fetchBatch = useCallback(
     async (
@@ -123,13 +123,14 @@ export function useHistoryServerQuery({
         rows: Map<string, IAccountHistoryTx>;
       },
       isCurrent: () => boolean,
+      pages = MAX_PAGES,
     ): Promise<IBatch | undefined> => {
       const { rows } = from;
       let { page, cursor } = from;
       let hasMore = true;
       let reached = page;
       try {
-        for (let n = 0; n < MAX_PAGES && hasMore; n += 1, page += 1) {
+        for (let n = 0; n < pages && hasMore; n += 1, page += 1) {
           reached = page;
           const common = {
             networkId: networkId ?? '',
@@ -197,7 +198,13 @@ export function useHistoryServerQuery({
   useEffect(() => {
     if (!key || !accountId || !networkId) return;
     let cancelled = false;
-    void fetchBatch({ page: 1, rows: new Map() }, () => !cancelled).then(
+    const last = latestRef.current.result;
+    // The same question asked again because the list moved on.
+    const refresh = !!last && !last.failed && last.queryKey === queryKey;
+    // A refresh asks as deep as the last answer went, so the pages Load more
+    // added stay when a new transaction comes in.
+    const pages = refresh ? Math.max(MAX_PAGES, last.page - 1) : MAX_PAGES;
+    void fetchBatch({ page: 1, rows: new Map() }, () => !cancelled, pages).then(
       (batch) => {
         if (!batch || cancelled) return;
         if (batch.ok) {
@@ -212,17 +219,15 @@ export function useHistoryServerQuery({
           });
           return;
         }
-        const last = latestRef.current.result;
         // A refresh that fails keeps the last answer to the same question up.
-        const keepLast = !!last && !last.failed && last.queryKey === queryKey;
         defaultLogger.transaction.history.filterQueryFailed({
           networkId,
-          stage: keepLast ? 'refresh' : 'initial',
+          stage: refresh ? 'refresh' : 'initial',
           page: batch.page,
           error: historyErrorKind(batch.error),
-          fallback: keepLast ? 'lastAnswer' : 'loadedPages',
+          fallback: refresh ? 'lastAnswer' : 'loadedPages',
         });
-        if (!keepLast) {
+        if (!refresh) {
           setResult({
             key,
             queryKey,
