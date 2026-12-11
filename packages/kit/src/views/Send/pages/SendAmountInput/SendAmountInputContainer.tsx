@@ -4992,10 +4992,11 @@ function SendAmountInputContainer({
       : linkedAmount.linkedAmount;
   }
 
-  // On phones the in-app keypad replaces the system keyboard. NFT counts
-  // and amounts fixed by an invoice keep the system field.
+  // On phones and tablets the in-app keypad replaces the system keyboard,
+  // whatever the width (as on the other amount pages). NFT counts and
+  // amounts fixed by an invoice keep the system field.
   const isInAppKeypad = Boolean(
-    platformEnv.isNative && !media.gtMd && !isNFT && !isInvoiceAmountLocked,
+    platformEnv.isNative && !isNFT && !isInvoiceAmountLocked,
   );
   isInAppKeypadRef.current = isInAppKeypad;
   const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({

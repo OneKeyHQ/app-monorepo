@@ -756,8 +756,12 @@ const SwapInputContainer = ({
             swapAddressInfo.isAddressInfoReady ? accountInfo : undefined
           }
           activeAccount={activeAccount}
+          // As in the From row: Receive keeps the address type being paid
+          // from, and the chip stays subdued but for a stock token
+          preserveAccountForNetwork={isScopedSource}
           showPercentageInput={false}
           showActionBuy
+          actionBuyHighlighted={Boolean(fromToken?.isStock)}
           onDepositClose={refreshTokenBalance}
         />
       ) : null}
