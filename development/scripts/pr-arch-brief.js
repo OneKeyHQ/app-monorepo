@@ -167,6 +167,7 @@ function computeInputDigest(facts, triggeredRules) {
   return sha256(
     stableStringify({
       schema: SCHEMA_VERSION,
+      diffAnchors: 1,
       baseSha: facts.baseSha || null,
       headSha: facts.headSha || null,
       title: facts.title || '',
@@ -182,6 +183,7 @@ function parsePrDiff(diffText) {
   if (!diffText || typeof diffText !== 'string') return files;
   const lines = diffText.split(/\r?\n/);
   let current = null;
+  let leftLine = 0;
   let rightLine = 0;
   let inHunk = false;
 
@@ -211,12 +213,15 @@ function parsePrDiff(diffText) {
           current.path = rightPath;
         }
       } else if (line.startsWith('@@ ')) {
-        inHunk = true;
         const hunkMatch = line.match(
-          /^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/,
+          /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/,
         );
-        rightLine = hunkMatch ? Number(hunkMatch[1]) : 1;
-        current.hunkLines.push(line);
+        inHunk = Boolean(hunkMatch);
+        if (inHunk) {
+          leftLine = Number(hunkMatch[1]);
+          rightLine = Number(hunkMatch[2]);
+          current.hunkLines.push(line);
+        }
       } else if (inHunk) {
         if (line.startsWith('+')) {
           const text = line.slice(1);
@@ -226,9 +231,11 @@ function parsePrDiff(diffText) {
           rightLine += 1;
         } else if (line.startsWith('-')) {
           current.deleted += 1;
-          current.hunkLines.push(line);
+          current.hunkLines.push(`[base:${leftLine}] ${line}`);
+          leftLine += 1;
         } else if (line.startsWith(' ')) {
           current.hunkLines.push(`[head:${rightLine}] ${line}`);
+          leftLine += 1;
           rightLine += 1;
         }
       }
@@ -369,7 +376,7 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
   const rawConsoleHits = [];
   const sensitiveLogHits = [];
   const restrictedImportHits = [];
-  const silentCatchFiles = [];
+  const silentCatchHits = [];
   const asyncErrorFiles = [];
   const uiThrowFiles = [];
   const deadStubFiles = [];
@@ -432,7 +439,7 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
           });
         }
         if (SILENT_CATCH_RE.test(text)) {
-          silentCatchFiles.push(filePath);
+          silentCatchHits.push({ file: filePath, line });
         }
         if (ASYNC_ERROR_RE.test(text)) {
           asyncErrorFiles.push(filePath);
@@ -505,7 +512,8 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
       sensitiveLogFiles: uniq(sensitiveLogHits.map((hit) => hit.file)),
       restrictedImportHits,
       restrictedImportFiles: uniq(restrictedImportHits.map((hit) => hit.file)),
-      silentCatchFiles: uniq(silentCatchFiles),
+      silentCatchHits,
+      silentCatchFiles: uniq(silentCatchHits.map((hit) => hit.file)),
       asyncErrorFiles: uniq(asyncErrorFiles),
       uiThrowFiles: uniq(uiThrowFiles),
       deadStubFiles: uniq(deadStubFiles),
@@ -840,6 +848,16 @@ const BRIEF_FORMAT = {
         severity: { type: 'string', enum: ['P0', 'P1', 'P2'] },
         owner: { type: 'string', enum: ['fixer', 'finder', 'architect'] },
         files: { type: 'array', items: { type: 'string' } },
+        diffAnchor: {
+          anyOf: [
+            schemaObject({
+              path: { type: 'string' },
+              line: { type: 'integer' },
+              side: { type: 'string', enum: ['LEFT', 'RIGHT'] },
+            }),
+            { type: 'null' },
+          ],
+        },
         finding: { type: 'string' },
         directive: { type: ['string', 'null'] },
         questionForFinder: { type: ['string', 'null'] },
@@ -903,6 +921,7 @@ EVALUATION RULES:
 - Use status="NEEDS_VERIFY" (owner="finder") for risks needing deeper call-graph or cross-platform verification and provide a concrete "questionForFinder".
 - Use status="NEEDS_DECISION" (owner="architect") for product/scope/migration/container boundary tradeoffs (split PR?, drop cache?, dedicated window/webview?) and provide a concrete "decisionQuestion".
 - Use status="PASS" when the triggered rule was checked and clearly satisfied.
+- For each non-PASS item with a concrete location in the supplied diff, include one diffAnchor on the line most directly tied to the finding or question, and include its path in files. Use RIGHT with a [head:N] addition or context line, or LEFT with a [base:N] deletion. Use null for PASS, PR-wide findings without a specific line, or findings outside the visible diff. Never guess a line.
 - Write finding/directive/question fields in concise Chinese (keep code identifiers, file paths, and rule IDs in English).`;
 
 function buildPrioritizedDiffExcerpt(facts, triggeredRules) {
@@ -983,6 +1002,12 @@ function buildLayerAFallbackBrief(facts, triggeredRules, reason) {
     }
 
     const reasonDetail = rule.reasons.join(', ');
+    const diffHit = {
+      'XPLAT-04': facts.signals.restrictedImportHits[0],
+      'OBS-01': facts.signals.silentCatchHits[0],
+      'OBS-02': facts.signals.rawConsoleHits[0],
+      'OBS-03': facts.signals.sensitiveLogHits[0],
+    }[rule.id];
     let finding = `${rule.title}（触发信号：${reasonDetail || 'diff_match'}）`;
     if (
       rule.id === 'XPLAT-04' &&
@@ -1018,6 +1043,9 @@ function buildLayerAFallbackBrief(facts, triggeredRules, reason) {
       severity: rule.defaultSeverity,
       owner,
       files: rule.files,
+      diffAnchor: diffHit
+        ? { path: diffHit.file, line: diffHit.line, side: 'RIGHT' }
+        : null,
       finding,
       directive: status === 'FAIL' ? `${rule.verifyHint}` : null,
       questionForFinder: status === 'NEEDS_VERIFY' ? rule.question : null,
@@ -1257,6 +1285,7 @@ async function analyzeArchWithModel(
               severity: item.severity,
               owner: item.owner,
               files: uniq(item.files || rule.files).slice(0, 10),
+              diffAnchor: item.diffAnchor ?? null,
               finding: String(item.finding || '').trim(),
               directive: item.directive || null,
               questionForFinder: item.questionForFinder || null,
@@ -1368,6 +1397,7 @@ function compactBriefForEmbedding(brief, maxTextLen, maxFiles) {
       severity: item.severity,
       owner: item.owner,
       files: (item.files || []).slice(0, maxFiles),
+      diffAnchor: item.diffAnchor || null,
       finding: clip(item.finding, maxTextLen) || '',
       directive:
         item.status === 'FAIL' ? clip(item.directive, maxTextLen) : null,
@@ -1418,6 +1448,50 @@ function parseArchBriefComment(markdown) {
   } catch {
     return null;
   }
+}
+
+function buildInlineReviewComments(brief, diffFiles) {
+  const filesByPath = new Map(diffFiles.map((file) => [file.path, file]));
+  return brief.items.flatMap((item) => {
+    const { diffAnchor, ruleId, status } = item;
+    if (status === 'PASS' || !diffAnchor) return [];
+
+    const { path: filePath, line, side } = diffAnchor;
+    const file = filesByPath.get(filePath);
+    if (!file || !Number.isSafeInteger(line) || line < 1) return [];
+
+    const prefix = side === 'LEFT' ? `[base:${line}] -` : `[head:${line}] `;
+    if (
+      (side !== 'LEFT' && side !== 'RIGHT') ||
+      !file.hunkLines.some((entry) => entry.startsWith(prefix))
+    ) {
+      return [];
+    }
+
+    const [label, action] =
+      {
+        FAIL: ['修复', item.directive],
+        NEEDS_VERIFY: ['待核查', item.questionForFinder],
+        NEEDS_DECISION: ['待决策', item.decisionQuestion],
+      }[status] || [];
+    const finding = escapeCell(item.finding);
+    const nextStep = escapeCell(action);
+    if (!finding || !nextStep) return [];
+
+    const verifyHint = escapeCell(item.verifyHint);
+    const body = [
+      `<!-- onekey-pr-arch-brief-inline:${ruleId}:${status} -->`,
+      `**[${escapeCell(ruleId)}] ${escapeCell(item.severity)} · ${escapeCell(item.title)}** (${escapeCell(item.owner)})`,
+      '',
+      finding,
+      '',
+      `**${label}** ${nextStep}`,
+    ];
+    if (verifyHint && verifyHint !== nextStep) {
+      body.push('', `**验证** ${verifyHint}`);
+    }
+    return [{ path: filePath, line, side, body: body.join('\n') }];
+  });
 }
 
 const INLINE_CODE_ESCAPE_MAP = {
@@ -1762,7 +1836,11 @@ async function runCli(argv) {
   const markdown = renderArchBriefComment(brief);
 
   if (typeof args['out-json'] === 'string' && args['out-json']) {
-    fs.writeFileSync(args['out-json'], JSON.stringify(brief, null, 2), 'utf8');
+    const report = {
+      ...brief,
+      inlineComments: buildInlineReviewComments(brief, facts.diffFiles),
+    };
+    fs.writeFileSync(args['out-json'], JSON.stringify(report, null, 2), 'utf8');
   }
   if (typeof args['out-md'] === 'string' && args['out-md']) {
     fs.writeFileSync(args['out-md'], markdown, 'utf8');
@@ -1791,6 +1869,7 @@ module.exports = {
   shouldRunLlm,
   createRepoTools,
   analyzeArchWithModel,
+  buildInlineReviewComments,
   encodeBriefPayload,
   renderArchBriefComment,
   parseArchBriefComment,

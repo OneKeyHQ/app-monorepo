@@ -144,7 +144,7 @@ jobs:
           name: pr-arch-brief-report
           path: /tmp
 
-      - name: Upsert read-only sticky architecture brief comment
+      - name: Publish architecture brief summary and inline review comments
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           SHOULD_POST: ${{ needs.analyze.outputs.should_post }}
@@ -155,6 +155,7 @@ jobs:
             const pullRequest = context.payload.pull_request;
             const prNumber = pullRequest.number;
             const { owner, repo } = context.repo;
+            const pull = { owner, repo, pull_number: prNumber };
 
             const brief = JSON.parse(
               fs.readFileSync('/tmp/pr-arch-brief.json', 'utf8'),
@@ -182,34 +183,74 @@ jobs:
               return;
             }
 
-            const { data: currentPr } = await github.rest.pulls.get({
-              owner,
-              repo,
-              pull_number: prNumber,
-            });
-            const eventHeadSha = pullRequest.head.sha;
-            if (
-              brief.stale ||
-              !brief.headSha ||
-              brief.headSha !== eventHeadSha ||
-              currentPr.head.sha !== brief.headSha
-            ) {
-              core.info('Skipping sticky comment update because the PR head commit changed or the run is stale.');
+            const isCurrent = async () => {
+              if (brief.stale || !brief.headSha || brief.headSha !== pullRequest.head.sha) {
+                return false;
+              }
+              const { data: currentPr } = await github.rest.pulls.get(pull);
+              return currentPr.state === 'open' && !currentPr.draft &&
+                currentPr.head.sha === brief.headSha;
+            };
+            if (!(await isCurrent())) {
+              core.info('Skipping architecture brief publication because the PR changed or the run is stale.');
               return;
             }
 
-            if (existing) {
+            let summary = existing;
+            if (summary) {
               await github.rest.issues.updateComment({
                 owner,
                 repo,
-                comment_id: existing.id,
+                comment_id: summary.id,
                 body,
               });
             } else {
-              await github.rest.issues.createComment({
+              const { data } = await github.rest.issues.createComment({
                 owner,
                 repo,
                 issue_number: prNumber,
                 body,
               });
+              summary = data;
+            }
+
+            if (!brief.inlineComments?.length) return;
+
+            const reviewComments = await github.paginate(
+              github.rest.pulls.listReviewComments,
+              { ...pull, per_page: 100 },
+            );
+            const inlineMarker = '<!-- onekey-pr-arch-brief-inline:';
+            const key = (comment) => JSON.stringify([
+              comment.body.split('\n', 1)[0], comment.path, comment.line, comment.side,
+            ]);
+            const posted = new Set(reviewComments.filter((comment) =>
+              comment.user?.login === 'github-actions[bot]' &&
+              !comment.in_reply_to_id &&
+              comment.body?.startsWith(inlineMarker) &&
+              comment.line != null,
+            ).map(key));
+            const pending = brief.inlineComments.filter((comment) => !posted.has(key(comment)));
+            if (!pending.length || !(await isCurrent())) return;
+
+            const review = { ...pull, commit_id: brief.headSha };
+            try {
+              await github.rest.pulls.createReview({
+                ...review,
+                event: 'COMMENT',
+                body: `[OneKey PR 架构体检简报](${summary.html_url})`,
+                comments: pending,
+              });
+            } catch (error) {
+              if (error.status !== 422) throw error;
+              // If GitHub rejects one anchor, still try publishing the remaining findings.
+              for (const comment of pending) {
+                if (!(await isCurrent())) return;
+                try {
+                  await github.rest.pulls.createReviewComment({ ...review, ...comment });
+                } catch (commentError) {
+                  if (commentError.status !== 422) throw commentError;
+                  core.warning(`GitHub rejected the inline comment at ${comment.path}:${comment.line}; the finding is in the summary.`);
+                }
+              }
             }

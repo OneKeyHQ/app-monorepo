@@ -13,6 +13,7 @@ const {
   DEFAULT_REASONING_EFFORT,
   SCHEMA_VERSION,
   analyzeArchWithModel,
+  buildInlineReviewComments,
   createRepoTools,
   encodeBriefPayload,
   extractArchFacts,
@@ -22,6 +23,82 @@ const {
   shouldRunLlm,
   stableStringify,
 } = require('./pr-arch-brief');
+
+test('builds inline review comments only for actionable items anchored in the diff', () => {
+  const filePath = 'packages/kit/src/example.ts';
+  const diffFiles = parsePrDiff(
+    [
+      `diff --git a/${filePath} b/${filePath}`,
+      `--- a/${filePath}`,
+      `+++ b/${filePath}`,
+      '@@ -4,3 +4,4 @@',
+      ' const keep = true;',
+      '-const old = true;',
+      '+const updated = true;',
+      '+const added = true;',
+      ' run();',
+      '@@ -25 +26 @@',
+      '-runAgain();',
+      '+runLater();',
+    ].join('\n'),
+  );
+  const item = {
+    ruleId: 'ROOT-02',
+    status: 'FAIL',
+    severity: 'P2',
+    title: '状态检查',
+    owner: 'fixer',
+    finding: '重试状态不一致',
+    directive: '恢复重试入口',
+  };
+  const comments = buildInlineReviewComments(
+    {
+      items: [
+        { ...item, diffAnchor: { path: filePath, line: 6, side: 'RIGHT' } },
+        { ...item, diffAnchor: { path: filePath, line: 25, side: 'LEFT' } },
+        {
+          ...item,
+          status: 'NEEDS_VERIFY',
+          questionForFinder: '确认重试时机',
+          diffAnchor: { path: filePath, line: 7, side: 'RIGHT' },
+        },
+        {
+          ...item,
+          status: 'NEEDS_DECISION',
+          decisionQuestion: '是否拆分改动？',
+          diffAnchor: { path: filePath, line: 26, side: 'RIGHT' },
+        },
+        { ...item, diffAnchor: { path: filePath, line: 25, side: 'RIGHT' } },
+        { ...item, diffAnchor: { path: filePath, line: 4, side: 'LEFT' } },
+        { ...item, diffAnchor: { path: 'other.ts', line: 6, side: 'RIGHT' } },
+        { ...item, diffAnchor: null },
+        {
+          ...item,
+          status: 'PASS',
+          diffAnchor: { path: filePath, line: 4, side: 'RIGHT' },
+        },
+      ],
+    },
+    diffFiles,
+  );
+
+  assert.deepEqual(
+    comments.map(({ path: commentPath, line, side }) => [
+      commentPath,
+      line,
+      side,
+    ]),
+    [
+      [filePath, 6, 'RIGHT'],
+      [filePath, 25, 'LEFT'],
+      [filePath, 7, 'RIGHT'],
+      [filePath, 26, 'RIGHT'],
+    ],
+  );
+  assert.match(comments[0].body, /ROOT-02:FAIL.*\n[\s\S]+恢复重试入口/);
+  assert.match(comments[2].body, /待核查.*确认重试时机/);
+  assert.match(comments[3].body, /待决策.*是否拆分改动/);
+});
 
 function createFixtureRepo(t, { initGit = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-arch-brief-'));
@@ -281,6 +358,11 @@ test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixe
                           files: [
                             'packages/components/src/actions/SegmentControl/index.tsx',
                           ],
+                          diffAnchor: {
+                            path: 'packages/components/src/actions/SegmentControl/index.tsx',
+                            line: 2,
+                            side: 'RIGHT',
+                          },
                           finding: '修改了公共 SegmentControl 样式。',
                           directive: null,
                           questionForFinder:
@@ -369,6 +451,13 @@ test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixe
   assert.equal(cachedBrief.cached, true);
   assert.equal(cachedBrief.headSha, brief.headSha);
   assert.equal(cachedBrief.mode, 'full_llm');
+  const inlineComments = buildInlineReviewComments(
+    cachedBrief,
+    facts.diffFiles,
+  );
+  assert.equal(inlineComments.length, 1);
+  assert.equal(inlineComments[0].line, 2);
+  assert.match(inlineComments[0].body, /XPLAT-03:NEEDS_VERIFY/);
 });
 
 test('falls back cleanly to Layer A brief when API key is missing or rate-limited', async (t) => {
