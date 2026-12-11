@@ -533,7 +533,6 @@ export class TradingViewNativeCompareSeriesLoader {
       if (signal.aborted || this.disposed || isAbortError(error)) {
         return;
       }
-      logTradingViewNativeDataError('compare latest history', error);
       state.latest = 'failed';
       if (!state.points.length) {
         // The live candles held back for this read are all there is.
@@ -541,6 +540,13 @@ export class TradingViewNativeCompareSeriesLoader {
           Array.from(state.realtimeBuffer.values(), ({ point }) => point),
         );
       }
+      // Logged after that, so the log tells what the chart was left with:
+      // a reload keeps its history; a first read shows live candles or none.
+      const stage = state.covered.length ? 'reload' : 'first read';
+      logTradingViewNativeDataError(
+        `compare latest history (${stage}, points: ${state.points.length})`,
+        error,
+      );
       this.emit();
     }
   }

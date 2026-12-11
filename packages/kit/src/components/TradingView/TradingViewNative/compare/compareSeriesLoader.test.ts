@@ -1,3 +1,5 @@
+import { logTradingViewNativeDataError } from '../data/tradingViewNativeDataLogger';
+
 import {
   TradingViewNativeCompareSeriesLoader,
   getTradingViewNativeCompareMissingRanges,
@@ -273,6 +275,11 @@ describe('TradingViewNative compare series loader', () => {
       });
       await jest.advanceTimersByTimeAsync(5000);
       expect(loader.getSnapshot('60').status).toBe('error');
+      // The log tells the line kept its history.
+      expect(logTradingViewNativeDataError).toHaveBeenLastCalledWith(
+        'compare latest history (reload, points: 3)',
+        expect.any(Error),
+      );
       onPoint?.(candle(latest + 5 * HOUR, 103));
       loader.heal(HOUR_INTERVAL);
       await jest.advanceTimersByTimeAsync(0);
@@ -354,6 +361,11 @@ describe('TradingViewNative compare series loader', () => {
         points: [candle(latest, 50)],
         status: 'error',
       });
+      // The log tells live candles took over.
+      expect(logTradingViewNativeDataError).toHaveBeenLastCalledWith(
+        'compare latest history (first read, points: 1)',
+        expect.any(Error),
+      );
       onPoint?.(candle(latest, 51));
       expect(loader.getSnapshot('60').points).toEqual([candle(latest, 51)]);
       loader.dispose();
@@ -418,6 +430,11 @@ describe('TradingViewNative compare series loader', () => {
       await jest.advanceTimersByTimeAsync(5000);
       expect(fetchHistory).toHaveBeenCalledTimes(3);
       expect(loader.getSnapshot('60').status).toBe('error');
+      // With no live candles either, the log tells the line has no points.
+      expect(logTradingViewNativeDataError).toHaveBeenLastCalledWith(
+        'compare latest history (first read, points: 0)',
+        expect.any(Error),
+      );
       fetchHistory.mockResolvedValue({
         points: [candle(latest, 50)],
         total: 1,
