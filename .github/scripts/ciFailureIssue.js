@@ -165,10 +165,10 @@ const ciFailureConfigs = {
       'Refresh the vendored Stripe.js runtime before Stripe retires its iframe scripts and breaks in-app Prime card checkout.',
     diagnostics: [
       'Inspect the failed check-stripe-v3 workflow log to see whether iframe scripts already returned non-200 or crossed the max-age threshold.',
-      'Run yarn stripe:update locally to fetch the latest https://js.stripe.com/v3/, re-apply the _ensureStripeHosted adaptation, and verify all iframe HTML and fingerprinted JS URLs return HTTP 200.',
+      'Run node development/scripts/stripe-v3.js --update locally to fetch the latest https://js.stripe.com/v3/, re-apply the _ensureStripeHosted adaptation, and verify all iframe HTML and fingerprinted JS URLs return HTTP 200.',
     ],
     commands: [
-      'yarn stripe:update',
+      'node development/scripts/stripe-v3.js --update',
       'yarn jest apps/ext/scripts/__tests__/check-build-output.test.js',
       'yarn agent:check --profile commit',
     ],

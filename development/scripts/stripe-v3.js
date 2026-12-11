@@ -16,7 +16,7 @@ const MAX_CONCURRENCY = 8;
 const MAX_REDIRECTS = 3;
 
 const CRITICAL_IFRAME_HTML_PATTERN =
-  /(?:controller(?:-[a-z0-9-]+)?|elements-inner-(?:payment|card)(?:-[a-z0-9-]+)?)-[a-f0-9]{32}\.html/g;
+  /(?:controller(?:-[a-z0-9-]+)?|elements-inner-(?:payment|card|authentication)(?:-[a-z0-9-]+)?|three-ds-2-(?:challenge|fingerprint)|standalone-3ds-(?:challenge|fingerprinting))-[a-f0-9]{32}\.html/g;
 const STRIPE_SCRIPT_URL_PATTERN =
   /https:\/\/js\.stripe\.com\/v3\/fingerprinted\/js\/[^"'`\s<>]+\.js/g;
 const ENSURE_STRIPE_HOSTED_PATTERN =
@@ -39,13 +39,22 @@ function extractStripeScriptUrls(html) {
 // when the inline script is actually present.
 const INLINE_SCRIPT_IFRAME_PATTERN =
   /^elements-inner-payment-api-[a-f0-9]{32}\.html$/;
-const NON_EMPTY_INLINE_SCRIPT_PATTERN = /<script>\s*[^\s<]/;
 
 function hasExpectedInlineScript(relativePath, html) {
-  return (
-    INLINE_SCRIPT_IFRAME_PATTERN.test(relativePath) &&
-    NON_EMPTY_INLINE_SCRIPT_PATTERN.test(html)
-  );
+  if (!INLINE_SCRIPT_IFRAME_PATTERN.test(relativePath)) {
+    return false;
+  }
+  const lower = html.toLowerCase();
+  const start = lower.indexOf('<script>');
+  if (start === -1) {
+    return false;
+  }
+  const contentStart = start + '<script>'.length;
+  const end = lower.indexOf('</script>', contentStart);
+  if (end === -1) {
+    return false;
+  }
+  return html.slice(contentStart, end).trim().length > 0;
 }
 
 function applyEnsureStripeHostedPatch(source) {
@@ -168,33 +177,32 @@ async function fetchStripeResource(
         signal: controller.signal,
       });
 
-      if (REDIRECT_STATUSES.has(response.status)) {
-        const location = response.headers.get('location');
-        if (!location) {
-          throw new Error(
-            `Stripe redirect (${response.status}) missing Location header for ${currentUrl}`,
-          );
+      if (!REDIRECT_STATUSES.has(response.status)) {
+        if (response.url) {
+          assertStripeOrigin(response.url);
         }
-        if (redirectCount === MAX_REDIRECTS) {
-          throw new Error(
-            `Exceeded maximum Stripe redirects (${MAX_REDIRECTS}) for ${url}`,
-          );
-        }
-        currentUrl = new URL(location, currentUrl).toString();
-        assertStripeOrigin(currentUrl);
-        continue;
+        const body =
+          readBody && response.status === 200 ? await response.text() : '';
+        return {
+          status: response.status,
+          lastModified: response.headers.get('last-modified'),
+          body,
+        };
       }
 
-      if (response.url) {
-        assertStripeOrigin(response.url);
+      const location = response.headers.get('location');
+      if (!location) {
+        throw new Error(
+          `Stripe redirect (${response.status}) missing Location header for ${currentUrl}`,
+        );
       }
-      const body =
-        readBody && response.status === 200 ? await response.text() : '';
-      return {
-        status: response.status,
-        lastModified: response.headers.get('last-modified'),
-        body,
-      };
+      if (redirectCount === MAX_REDIRECTS) {
+        throw new Error(
+          `Exceeded maximum Stripe redirects (${MAX_REDIRECTS}) for ${url}`,
+        );
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      assertStripeOrigin(currentUrl);
     }
     throw new Error(`Unexpected redirect termination for ${url}`);
   } finally {
@@ -255,16 +263,14 @@ async function checkStripeSource(
   );
 
   const allResults = [
-    ...htmlResults.map(
-      ({ kind, url, status, lastModified, scriptUrls, inlineScript }) => ({
-        kind,
-        url,
-        status,
-        lastModified,
-        scriptCount: scriptUrls.length,
-        inlineScript,
-      }),
-    ),
+    ...htmlResults.map((item) => ({
+      kind: item.kind,
+      url: item.url,
+      status: item.status,
+      lastModified: item.lastModified,
+      scriptCount: item.scriptUrls.length,
+      inlineScript: item.inlineScript,
+    })),
     ...scriptResults,
   ];
   const evaluation = evaluateResourceChecks(allResults, { maxAgeDays });
@@ -335,7 +341,7 @@ function printSummary(label, summary, maxAgeDays) {
   }
   if (summary.stale) {
     console.error(
-      `[stripe-v3] Vendored Stripe.js is ${summary.ageDays} days old (threshold: ${maxAgeDays} days). Run "yarn stripe:update" before Stripe retires its iframe scripts.`,
+      `[stripe-v3] Vendored Stripe.js is ${summary.ageDays} days old (threshold: ${maxAgeDays} days). Run "node development/scripts/stripe-v3.js --update" before Stripe retires its iframe scripts.`,
     );
   }
 }

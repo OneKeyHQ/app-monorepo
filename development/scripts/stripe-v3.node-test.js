@@ -18,6 +18,9 @@ test('extractStripeIframeHtmlPaths extracts and deduplicates critical iframe HTM
     'b="controller-e918a9e9c4be729d2967e88959575925.html"',
     'c="controller-with-preconnect-a6d330085987639a6b5d3db83393fa56.html"',
     'd="elements-inner-card-7dd106d4fad55709e8a152edd3d4cb09.html"',
+    'e="elements-inner-authentication-c330a64fc2f17a13909120c467c65322.html"',
+    'f="three-ds-2-challenge-193f37f35ca3325417223b649331c25c.html"',
+    'g="three-ds-2-fingerprint-bf5f3ef4390331e46255f2fbc7486503.html"',
     'dup="elements-inner-payment-4a403ccb6ce52db4df181d4fb6cb6f63.html"',
     'ignored="elements-inner-habanero.html"',
   ].join(';');
@@ -25,8 +28,11 @@ test('extractStripeIframeHtmlPaths extracts and deduplicates critical iframe HTM
   assert.deepEqual(extractStripeIframeHtmlPaths(sample), [
     'controller-e918a9e9c4be729d2967e88959575925.html',
     'controller-with-preconnect-a6d330085987639a6b5d3db83393fa56.html',
+    'elements-inner-authentication-c330a64fc2f17a13909120c467c65322.html',
     'elements-inner-card-7dd106d4fad55709e8a152edd3d4cb09.html',
     'elements-inner-payment-4a403ccb6ce52db4df181d4fb6cb6f63.html',
+    'three-ds-2-challenge-193f37f35ca3325417223b649331c25c.html',
+    'three-ds-2-fingerprint-bf5f3ef4390331e46255f2fbc7486503.html',
   ]);
 });
 
@@ -173,6 +179,10 @@ test('hasExpectedInlineScript only exempts known inline iframes with real script
     'elements-inner-payment-api-000e714fa751d1cb35998be8750cfc5d.html';
   assert.equal(
     hasExpectedInlineScript(name, '<html><script>!function(){}()</script>'),
+    true,
+  );
+  assert.equal(
+    hasExpectedInlineScript(name, '<html><SCRIPT>!function(){}()</SCRIPT>'),
     true,
   );
   assert.equal(hasExpectedInlineScript(name, '<html></html>'), false);

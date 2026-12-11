@@ -147,7 +147,7 @@ it('retries an early HTTP 403 after the SDK enables its close control', async ()
 
 // Android web-embed calls purchase() without an app-owned session, so the SDK
 // mounts its own root and the guard must locate that root at failure time.
-function startSessionlessCheckout({ ready }: { ready: boolean }) {
+function startCheckoutWithoutSession({ ready }: { ready: boolean }) {
   const onClose = jest.fn();
   let failure: unknown;
   let resolvePurchase: (() => void) | undefined;
@@ -189,15 +189,15 @@ function startSessionlessCheckout({ ready }: { ready: boolean }) {
   };
 }
 
-it('times out a later sessionless attempt after an earlier one became ready', async () => {
-  const first = startSessionlessCheckout({ ready: true });
+it('times out a later attempt without a session after an earlier one became ready', async () => {
+  const first = startCheckoutWithoutSession({ ready: true });
   await first.finish();
   expect(first.onClose).not.toHaveBeenCalled();
   expect(first.getFailure()).toBeUndefined();
 
   // PageWebEmbedPrimePurchase begins a new attempt before every purchase.
   beginStripePaymentElementAttempt();
-  const second = startSessionlessCheckout({ ready: false });
+  const second = startCheckoutWithoutSession({ ready: false });
   await jest.advanceTimersByTimeAsync(29_999);
   expect(second.onClose).not.toHaveBeenCalled();
   await jest.advanceTimersByTimeAsync(1);
