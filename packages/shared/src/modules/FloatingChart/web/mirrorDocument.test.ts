@@ -167,6 +167,38 @@ describe('mirroring the page into another of its windows', () => {
     expect(links).toHaveLength(1);
     expect(links[0].rel).toBe('stylesheet');
     expect(links[0].href).toBe('https://app.test/static/css/main.css');
+    expect(links[0].hasAttribute('integrity')).toBe(false);
+    expect(links[0].hasAttribute('crossorigin')).toBe(false);
+  });
+
+  it('has the window check a sheet from a file as the page does', () => {
+    const owner = document.createElement('link');
+    owner.rel = 'stylesheet';
+    owner.setAttribute('integrity', 'sha384-pageSheetHash');
+    owner.setAttribute('crossorigin', 'anonymous');
+    owner.setAttribute('referrerpolicy', 'no-referrer');
+    const sheet = {
+      href: 'https://static.test/css/main.css',
+      media: { mediaText: '' },
+      ownerNode: owner,
+      get cssRules(): CSSRuleList {
+        throw new DOMException('Not allowed', 'SecurityError');
+      },
+    };
+    const source = {
+      styleSheets: [sheet],
+      defaultView: globalThis,
+      documentElement: document.documentElement,
+      body: document.body,
+    } as unknown as Document;
+    const { targetWindow, targetDocument } = createTargetWindow();
+    mirrorDocument(source, targetWindow);
+    const [link] = Array.from(targetDocument.head.querySelectorAll('link'));
+    expect(link.href).toBe('https://static.test/css/main.css');
+    // Without the hash the window would take whatever the file holds by then.
+    expect(link.getAttribute('integrity')).toBe('sha384-pageSheetHash');
+    expect(link.getAttribute('crossorigin')).toBe('anonymous');
+    expect(link.getAttribute('referrerpolicy')).toBe('no-referrer');
   });
 
   it('follows the theme and language of the page', async () => {

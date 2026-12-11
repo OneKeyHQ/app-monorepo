@@ -53,6 +53,22 @@ function createPageMedia(pageWindow: Window) {
 
 type IPageMedia = ReturnType<typeof createPageMedia>;
 
+// How the page asks for a sheet's file and checks what it gets: a build's
+// sheets carry the hash their content must have.
+const SHEET_LOAD_ATTRIBUTES = ['integrity', 'crossorigin', 'referrerpolicy'];
+
+/** The window's copy of a file is asked for and checked as the page's is. */
+function copySheetLoadAttributes(
+  owner: CSSStyleSheet['ownerNode'],
+  link: HTMLLinkElement,
+) {
+  if (!owner || !('getAttribute' in owner)) return;
+  for (const name of SHEET_LOAD_ATTRIBUTES) {
+    const value = owner.getAttribute(name);
+    if (value !== null) link.setAttribute(name, value);
+  }
+}
+
 function serializeRules(rules: CSSRuleList, pageMedia: IPageMedia): string {
   let text = '';
   for (let index = 0; index < rules.length; index += 1) {
@@ -94,6 +110,7 @@ function mirrorStyleSheets(source: Document, targetWindow: Window) {
       if (existing || !sheet.href) return existing;
       const link = target.createElement('link');
       link.rel = 'stylesheet';
+      copySheetLoadAttributes(sheet.ownerNode, link);
       link.href = sheet.href;
       if (media) link.media = media;
       const mirrored = { element: link, ruleCount: LOADED_FROM_FILE };
