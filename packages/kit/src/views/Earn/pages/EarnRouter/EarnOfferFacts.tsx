@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import {
-  HeightTransition,
   Icon,
   Image,
   SizableText,
@@ -13,12 +12,14 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type {
   IEarnDetailFact,
@@ -28,29 +29,32 @@ import type {
 import { EarnText } from '../../../Staking/components/ProtocolDetails/EarnText';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
+import {
+  PROTOCOL_TIP_WEB_LINK_PROPS,
+  ProtocolTipsFold,
+  getProtocolTips,
+  pickLeadProtocolTip,
+  useProtocolTipsExpansion,
+} from '../../components/ProtocolTipsFold';
 import { formatEarnMaturity } from '../../utils/earnMaturity';
 import {
   buildHeadlineApyParts,
   isYieldSheetAvailable,
 } from '../EarnProtocolDetails/mobile/yieldSegments.utils';
 
-import {
-  readEarnUnstakingPeriod,
-  useEarnExitRows,
-  warmEarnExitRows,
-} from './earnExitWays';
 import { getOfferSymbol } from './EarnRouterOffer';
 
-import type { IEarnExitRow } from './earnExitWays';
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
+import type { IProtocolTipItem } from '../../components/ProtocolTipsFold';
+import type { LayoutChangeEvent } from 'react-native';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Every line in the facts' panel, a figure's and a way out's
+// A figure's line in the card's first row
 const FACT_ROW_HEIGHT = 24;
 // The card's first row stands as high with the offer's name alone as with
 // its figures (a 16 px name over a 24 px line, 4 between, 8 over and under):
 // the row keeps its height while a pick's figures are read, and from one
-// offer to the next, so the ways out under it never move
+// offer to the next, so the tip under it never moves
 const FACT_STRIP_MIN_HEIGHT = 60;
 
 // What a vault's details page says, read once an offer is picked and kept
@@ -108,29 +112,22 @@ const readOfferDetail = (
 
 /**
  * Reads an offer's card ahead, for the one under the pointer: its figures
- * and its ways out, so a pick shows the card whole at once, with nothing
- * growing in a moment later
+ * and its tips, so a pick shows the card whole at once, with nothing growing
+ * in a moment later
  */
 export function warmEarnOfferFacts({
   offer,
   symbol,
-  accountId,
-  indexedAccountId,
-  locale,
 }: {
   offer: IEarnDesktopHoldOffer;
   symbol: string;
-  accountId?: string;
-  indexedAccountId?: string;
-  locale: string;
 }) {
-  const params = offer.isFixedRate ? undefined : getDetailParams(offer, symbol);
+  const params = getDetailParams(offer, symbol);
   if (!params) return;
   const key = getDetailKey(params);
   if (!detailCache.has(key)) {
     void readOfferDetail(params, key);
   }
-  warmEarnExitRows({ params, accountId, indexedAccountId, locale });
 }
 
 /** For tests: every offer's page is read again */
@@ -139,9 +136,9 @@ export function resetEarnOfferDetails() {
   detailRequests.clear();
 }
 
-// A vault's details, for the card the window's form is on. Pendle's facts
-// are on its list row and a market's are in the form, so neither reads them.
-// A card no longer picked keeps what it read while it folds
+// An offer's details page, for the card the window's form is on: a vault's
+// figures, and any offer's tips. A market has no such page, and its facts are
+// in the form. A card no longer picked keeps what it read while it folds
 function useOfferDetail({
   offer,
   symbol,
@@ -151,7 +148,7 @@ function useOfferDetail({
   symbol: string;
   enabled: boolean;
 }) {
-  const params = offer.isFixedRate ? undefined : getDetailParams(offer, symbol);
+  const params = getDetailParams(offer, symbol);
   const key = params ? getDetailKey(params) : undefined;
   const [, setReadKey] = useState<string>();
   useEffect(() => {
@@ -197,43 +194,161 @@ function FactCell({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-// How the money comes back out (12-11): under its name, a line for each
-// way, when it arrives and what it costs, in the server's own words and
-// colors, as the withdraw window lists them. It is read where it is, and
-// presses nothing
-function ExitWays({ label, rows }: { label: string; rows: IEarnExitRow[] }) {
+// The offer's lead tip, as its details page shows it shut (12-11): its title
+// on a line and its text on two, cut there. Where the text runs longer, a
+// press opens it whole in place and a press on its title shuts it again: no
+// window over the form, and no leaving it. The offer's other tips are on its
+// page, the card's first row away
+function OfferTips({
+  tips,
+  isWhole,
+  isExpanded,
+  onToggle,
+}: {
+  tips: IProtocolTipItem[];
+  // Whole while opened, and still as the zone shuts over it
+  isWhole: boolean;
+  isExpanded: boolean;
+  onToggle: () => void;
+}) {
+  const contentId = useId();
+  const isWeb = !platformEnv.isNative;
+  const lead = pickLeadProtocolTip(tips);
+  const textKey = lead?.description.text ?? '';
+  // How high the text stands cut and whole, as laid out: there is something
+  // to open only where they differ
+  const [heights, setHeights] = useState<{
+    key: string;
+    cut?: number;
+    whole?: number;
+  }>({ key: textKey });
+  const measure = useCallback(
+    (part: 'cut' | 'whole') => (event: LayoutChangeEvent) => {
+      const { height } = event.nativeEvent.layout;
+      setHeights((current) => {
+        const own = current.key === textKey ? current : { key: textKey };
+        return own === current && current[part] === height
+          ? current
+          : { ...own, [part]: height };
+      });
+    },
+    [textKey],
+  );
+  if (!lead) return null;
+  const sizes = heights.key === textKey ? heights : undefined;
+  const hasMore =
+    sizes?.cut === undefined ||
+    sizes.whole === undefined ||
+    sizes.whole - sizes.cut > 1;
+  const linkProps = isWeb ? PROTOCOL_TIP_WEB_LINK_PROPS : undefined;
+  // Shut with more to read, all of it is one thing to press
+  const isOneTarget = hasMore && !isExpanded;
+  // The card under it is already the one picked
+  const press = {
+    cursor: 'pointer',
+    hoverStyle: { bg: '$bgHover' },
+    pressStyle: { bg: '$bgActive' },
+    onPress: (event: { stopPropagation: () => void }) => {
+      event.stopPropagation();
+      onToggle();
+    },
+  } as const;
   return (
-    <YStack testID="earn-offer-exit" px="$3.5" pt="$2" pb="$3" gap="$1">
-      <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-        {label}
-      </SizableText>
-      {rows.map((row) => (
-        <XStack
-          key={row.key}
-          testID={`earn-offer-exit-${row.key}`}
-          minHeight={FACT_ROW_HEIGHT}
-          ai="center"
-          jc="space-between"
-          gap="$4"
+    // Shut, all of it takes the press; opened, its title's row alone, so the
+    // text under it is read, selected, and its links followed. What takes
+    // the press changes as it opens, so each part stays a view of its own on
+    // Android (collapsable, set after the spreads so none takes it back): a
+    // view that comes and goes with such a change can crash the screen there
+    // (REACT-NATIVE-3RP)
+    <YStack
+      testID="earn-offer-tips"
+      pb="$3"
+      {...(isOneTarget ? press : undefined)}
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
+    >
+      <XStack
+        testID="earn-offer-tips-toggle"
+        ai="center"
+        gap="$2"
+        // The title on the card's 14 px inset, the mark under the first
+        // row's own
+        pl="$3.5"
+        pr="$2"
+        pt="$2"
+        pb="$1"
+        userSelect="none"
+        {...(hasMore
+          ? {
+              role: 'button' as const,
+              'aria-expanded': isWeb ? isExpanded : undefined,
+              'aria-controls': isWeb ? contentId : undefined,
+              ...(isExpanded ? press : undefined),
+              ...buildKeyboardPressProps(onToggle, 2),
+            }
+          : undefined)}
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+      >
+        <EarnText
+          text={lead.title}
+          size="$bodyMdMedium"
+          numberOfLines={1}
+          flex={1}
+          minWidth={0}
+        />
+        {/* The mark's room stays with nothing to open, so the title's line
+            is as high either way */}
+        <Stack
+          w="$5"
+          h="$5"
+          flexShrink={0}
+          transition="quick"
+          animateOnly={ANIMATE_ONLY_TRANSFORM}
+          rotate={isExpanded ? '180deg' : '0deg'}
         >
-          <EarnText
-            text={{ text: row.lead.text.trim(), color: row.lead.color }}
-            size="$bodyMdMedium"
-            flexShrink={1}
-            minWidth={0}
-          />
-          {row.trail ? (
-            <EarnText
-              text={{ text: row.trail.text.trim(), color: row.trail.color }}
-              size="$bodyMd"
-              color={row.trail.color ?? '$textSubdued'}
-              textAlign="right"
-              flexShrink={1}
-              minWidth={0}
+          {hasMore ? (
+            <Icon
+              name="ChevronDownSmallOutline"
+              size="$5"
+              color="$iconSubdued"
             />
           ) : null}
-        </XStack>
-      ))}
+        </Stack>
+      </XStack>
+      <YStack
+        id={isWeb ? contentId : undefined}
+        px="$3.5"
+        pointerEvents={isOneTarget ? 'none' : undefined}
+        userSelect={isOneTarget ? 'none' : undefined}
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+      >
+        <YStack onLayout={isWhole ? undefined : measure('cut')}>
+          <EarnText
+            text={lead.description}
+            size="$bodyMd"
+            color="$textSubdued"
+            numberOfLines={isWhole ? undefined : 2}
+            urlTextProps={linkProps}
+          />
+        </YStack>
+        {/* The same text whole and out of sight, over the same width: how
+            high it would stand opened */}
+        <YStack
+          position="absolute"
+          top={0}
+          left="$3.5"
+          right="$3.5"
+          opacity={0}
+          pointerEvents="none"
+          aria-hidden
+          onLayout={measure('whole')}
+        >
+          <EarnText
+            text={lead.description}
+            size="$bodyMd"
+            color="$textSubdued"
+          />
+        </YStack>
+      </YStack>
     </YStack>
   );
 }
@@ -243,8 +358,8 @@ function ExitWays({ label, rows }: { label: string; rows: IEarnExitRow[] }) {
  * depositing, so the details page is a choice and not a step. Its first row
  * is the way to the offer's page, with the amount and the Pay with token:
  * what is already in it, a vault's bonus and how long it has left, a fixed
- * rate's maturity. Under it, how the money comes back out, each way with
- * its time and its cost (12-11), read in place
+ * rate's maturity. Under it, the offer's lead tip as its page words it, cut
+ * to two lines, and opened whole in place (12-11)
  */
 export function EarnOfferFacts({
   offer,
@@ -254,17 +369,11 @@ export function EarnOfferFacts({
   onDetails,
   logoURI,
   name,
-  accountId,
-  indexedAccountId,
   disabled = false,
   isPhoneStrip = false,
 }: {
   offer: IEarnDesktopHoldOffer;
   symbol: string;
-  // The account the window acts for: the ways out are asked for with its
-  // address on the offer's network
-  accountId?: string;
-  indexedAccountId?: string;
   // Away from its card (under the form, beside the cards), the strip opens
   // with the offer's logo: whose facts they are, without a word. With no
   // fact to show, its name stands for them
@@ -285,7 +394,13 @@ export function EarnOfferFacts({
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   const [settings] = useSettingsPersistAtom();
-  const detail = useOfferDetail({ offer, symbol, enabled: isShown });
+  const page = useOfferDetail({ offer, symbol, enabled: isShown });
+  // A fixed rate's figures are on its list row: its page is read for its
+  // tips alone
+  const detail = offer.isFixedRate ? undefined : page;
+  const tips = getProtocolTips(page?.protocolTips);
+  const { isExpanded: isTipsExpanded, toggle: toggleTips } =
+    useProtocolTipsExpansion(tips);
   const handleDetails = useCallback(() => onDetails(offer), [offer, onDetails]);
   const detailsLabel = intl.formatMessage({ id: ETranslations.global_details });
 
@@ -314,27 +429,7 @@ export function EarnOfferFacts({
     });
   const [bonusToken] = bonusTokens.size === 1 ? [...bonusTokens] : [];
   // The server's own way out, where it words one for the strip, is a cell
-  const withdrawFact = offer.isFixedRate ? undefined : pickWithdrawFact(detail);
-  // Else the ways the withdraw window itself lists, each with its time and
-  // its cost; a staking protocol with one way names its wait in its rules
-  const exitParams =
-    offer.isFixedRate || withdrawFact
-      ? undefined
-      : getDetailParams(offer, symbol);
-  const exitRows = useEarnExitRows({
-    params: exitParams,
-    accountId,
-    indexedAccountId,
-    locale: intl.locale,
-    enabled: isShown,
-  });
-  const unstakingPeriod =
-    exitParams && exitRows && !exitRows.length
-      ? readEarnUnstakingPeriod(
-          detail,
-          intl.formatMessage({ id: ETranslations.earn_unstaking_period }),
-        )
-      : undefined;
+  const withdrawFact = pickWithdrawFact(detail);
   const maturity =
     offer.kind === 'protocol' &&
     offer.isFixedRate &&
@@ -444,40 +539,6 @@ export function EarnOfferFacts({
       </FactCell>,
     );
   }
-  // Getting the money back out, under the strip's row: each way a line, or
-  // a staking protocol's wait; a fixed rate is held to maturity, and leaving
-  // it early is at the market's price
-  const withdrawLabel = intl.formatMessage({
-    id: ETranslations.global_withdraw,
-  });
-  let exit: { label: string; rows: IEarnExitRow[] } | undefined;
-  if (maturity) {
-    exit = {
-      label: withdrawLabel,
-      rows: [{ key: 'early-sale', lead: { text: copy.fixedRateEarlySale } }],
-    };
-  } else if (exitRows?.length) {
-    exit = { label: withdrawLabel, rows: exitRows };
-  } else if (unstakingPeriod) {
-    exit = { label: unstakingPeriod.label, rows: [unstakingPeriod.row] };
-  }
-  // There as the card mounts, they show at once (decided once: the height
-  // transition lays its content out by it)
-  const [hadExitAtFirst] = useState(Boolean(exit));
-  // What it last showed stays while the zone folds, so the lines leave with
-  // the card's edge and not ahead of it; shut, it is let go
-  const heldExit = useRef(exit);
-  if (exit) heldExit.current = exit;
-  const isExitOpen = useRef(Boolean(exit));
-  isExitOpen.current = Boolean(exit);
-  const [, setFoldCount] = useState(0);
-  const handleExitFolded = useCallback(() => {
-    if (!isExitOpen.current && heldExit.current) {
-      heldExit.current = undefined;
-      setFoldCount((count) => count + 1);
-    }
-  }, []);
-  const shownExit = exit ?? heldExit.current;
   let lead: ReactNode = cells;
   if (!cells.length) {
     lead = name ? (
@@ -491,8 +552,8 @@ export function EarnOfferFacts({
   }
 
   // The card's first row, and the way to the offer's page: its figures a
-  // cell each, and a chevron at its end. It takes the press alone, so what
-  // is under it is read without leaving
+  // cell each, and a chevron at its end. It takes that press alone: the tip
+  // under it opens where it is
   const strip = (
     <XStack
       testID="earn-offer-details"
@@ -547,8 +608,8 @@ export function EarnOfferFacts({
     </XStack>
   );
   // One card: a layer of its own, a gray on the white picked card in the
-  // light theme, darker than it in the dark one. The ways out grow in under
-  // its row once they are read, and are there at once the next time
+  // light theme, darker than it in the dark one. The tip grows in under its
+  // row once it is read, and is there at once the next time
   return (
     <YStack
       testID="earn-offer-card"
@@ -559,15 +620,16 @@ export function EarnOfferFacts({
       overflow="hidden"
     >
       {strip}
-      <HeightTransition
-        hide={!exit}
-        skipInitialAnimation={hadExitAtFirst}
-        onHeightDidAnimate={handleExitFolded}
-      >
-        {shownExit ? (
-          <ExitWays label={shownExit.label} rows={shownExit.rows} />
-        ) : null}
-      </HeightTransition>
+      <ProtocolTipsFold tips={tips} isExpanded={isTipsExpanded}>
+        {(shown) => (
+          <OfferTips
+            tips={shown.tips}
+            isWhole={shown.isWhole}
+            isExpanded={isTipsExpanded}
+            onToggle={toggleTips}
+          />
+        )}
+      </ProtocolTipsFold>
     </YStack>
   );
 }

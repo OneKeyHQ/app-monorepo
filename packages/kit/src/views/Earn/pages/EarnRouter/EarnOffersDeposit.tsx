@@ -1171,28 +1171,14 @@ function EarnOffersDepositContent({
     logoOf,
   });
   // The card under the pointer is read ahead whole: its form, and the
-  // figures and ways out of the card under it, so a pick shows nothing
+  // figures and the tip of the card under it, so a pick shows nothing
   // arriving a moment late
-  const factsIndexedAccountId = activeAccount.indexedAccount?.id;
-  const factsLocale = intl.locale;
   const warmOffer = useCallback(
     (offer: IEarnDesktopHoldOffer) => {
       warmOfferForm(offer);
-      warmEarnOfferFacts({
-        offer,
-        symbol: tokenSymbol,
-        accountId: activeAccountId,
-        indexedAccountId: factsIndexedAccountId,
-        locale: factsLocale,
-      });
+      warmEarnOfferFacts({ offer, symbol: tokenSymbol });
     },
-    [
-      activeAccountId,
-      factsIndexedAccountId,
-      factsLocale,
-      tokenSymbol,
-      warmOfferForm,
-    ],
+    [tokenSymbol, warmOfferForm],
   );
 
   // One token's offers end on its whole kind (D200, D212): every token of
@@ -1492,8 +1478,6 @@ function EarnOffersDepositContent({
           offer={offer}
           symbol={tokenSymbol}
           isShown={isSelected}
-          accountId={activeAccount.account?.id}
-          indexedAccountId={activeAccount.indexedAccount?.id}
           logoURI={face?.logoURI}
           name={face ? face.subtitle || face.name : undefined}
           depositedFiatValue={
@@ -1525,8 +1509,6 @@ function EarnOffersDepositContent({
       );
     },
     [
-      activeAccount.account?.id,
-      activeAccount.indexedAccount?.id,
       guideStripCard,
       handleGuideStripDetails,
       handleOpenDetails,

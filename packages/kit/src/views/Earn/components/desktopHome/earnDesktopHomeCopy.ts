@@ -178,9 +178,6 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
     get maturity() {
       return format(ETranslations.earn_pendle_sell_row_titles_1__desc);
     },
-    get fixedRateEarlySale() {
-      return format(ETranslations.earn_fixed_rate_early_sale__desc);
-    },
     loanNotLent: (symbol: string, eMode?: string) =>
       eMode
         ? format(ETranslations.earn_loan_emode_asset_unavailable__msg, {
