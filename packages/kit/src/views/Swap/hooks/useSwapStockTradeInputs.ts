@@ -27,7 +27,6 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { parseNetworkId } from '@onekeyhq/shared/src/utils/networkIdUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { shouldReserveSwapGas } from '@onekeyhq/shared/src/utils/swapEntryUtils';
@@ -81,6 +80,7 @@ import {
   runStockPayTokenDetailsRequest,
 } from './swapStockPayTokenUtils';
 import { isQuoteResultForStockTrade } from './swapStockQuoteUtils';
+import { useSwapNetworkDeriveTypeRevision } from './useSwapAccount';
 import {
   ESwapStockChannelAsyncStatus,
   ESwapStockChannelStage,
@@ -195,34 +195,7 @@ function useStockInputTokenBalance({
   const lookupAccountId = indexedAccountId
     ? undefined
     : activeAccount?.account?.id;
-  const tokenNetworkImpl = tokenNetworkId
-    ? parseNetworkId({ networkId: tokenNetworkId }).impl
-    : '';
-  const [deriveTypeRevision, setDeriveTypeRevision] = useState(0);
-  useEffect(() => {
-    if (!tokenNetworkImpl) {
-      return;
-    }
-    const onGlobalDeriveTypeUpdate = ({
-      networkImpl,
-    }: {
-      networkImpl: string;
-    }) => {
-      if (networkImpl === tokenNetworkImpl) {
-        setDeriveTypeRevision((value) => value + 1);
-      }
-    };
-    appEventBus.on(
-      EAppEventBusNames.GlobalDeriveTypeUpdate,
-      onGlobalDeriveTypeUpdate,
-    );
-    return () => {
-      appEventBus.off(
-        EAppEventBusNames.GlobalDeriveTypeUpdate,
-        onGlobalDeriveTypeUpdate,
-      );
-    };
-  }, [tokenNetworkImpl]);
+  const deriveTypeRevision = useSwapNetworkDeriveTypeRevision(tokenNetworkId);
   const balanceAccountOwner = `${activeAccount?.wallet?.id ?? ''}|${indexedAccountId}|${
     lookupAccountId ?? ''
   }|${deriveTypeRevision}`;

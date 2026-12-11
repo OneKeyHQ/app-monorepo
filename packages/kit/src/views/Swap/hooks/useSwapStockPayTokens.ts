@@ -44,7 +44,10 @@ import {
   shouldRefreshStockPayTokensForHistoryEvent,
   shouldSyncStockPayTokenDetail,
 } from './swapStockPayTokenUtils';
-import { resolveSwapNetworkAccount } from './useSwapAccount';
+import {
+  resolveSwapNetworkAccount,
+  useSwapNetworkDeriveTypeRevision,
+} from './useSwapAccount';
 import { resolveSwapBalanceAccount } from './useSwapAccount.utils';
 import { getSwapStockPayTokenDisplayFromGlobalSnapshot } from './useSwapColdStartDisplayTokens';
 
@@ -338,13 +341,17 @@ export function useSwapStockPayTokens({
   const shouldLoadPayTokenDetails = Boolean(
     speedConfigReady && rawPayTokens.length > 0,
   );
+  // The pay network's derived account can change while the shared selector
+  // sits on another chain, so its derive type changes key both scopes below.
+  const payNetworkDeriveTypeRevision =
+    useSwapNetworkDeriveTypeRevision(stockNetworkId);
   const payTokenDetailsScope = `${
     shouldLoadPayTokenDetails ? '1' : '0'
   }:${rawPayTokenKeys}:${activeAccount?.indexedAccount?.id ?? ''}:${
     activeAccount?.account?.id ?? ''
   }:${activeAccount?.deriveType ?? ''}:${activeAccount.network?.id ?? ''}:${
     activeAccount.account?.addressDetail?.address ?? ''
-  }:${activeAccount.ready ? '1' : '0'}:${stockNetworkId}`;
+  }:${activeAccount.ready ? '1' : '0'}:${stockNetworkId}:${payNetworkDeriveTypeRevision}`;
   const successfulPayTokenDetailsRef = useRef<{
     scope: string;
     details: Map<string, ISwapToken>;
@@ -567,7 +574,7 @@ export function useSwapStockPayTokens({
     shouldLoadPayTokenDetails ? '1' : '0'
   }:${rawPayTokenKeys}:${
     activeAccount?.indexedAccount?.id || activeAccount?.account?.id || ''
-  }:${stockNetworkId}`;
+  }:${stockNetworkId}:${payNetworkDeriveTypeRevision}`;
   const lastPayTokenDetailsRef = useRef<{
     ownerScope: string;
     result: IStockPayTokenDetailsResult;
