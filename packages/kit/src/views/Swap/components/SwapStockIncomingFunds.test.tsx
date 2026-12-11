@@ -15,6 +15,8 @@ import { useSwapStockIncomingFunds } from './SwapStockIncomingFunds';
 
 let mockPendingList: ISwapTxHistory[] = [];
 let mockIsFocused = true;
+let mockAppVisible = true;
+const mockVisibilityListeners = new Set<(visible: boolean) => void>();
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   filterSwapHistoryPendingList: (list: (ISwapTxHistory | null)[]) =>
@@ -24,6 +26,13 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 jest.mock('@onekeyhq/components', () => ({}));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocusedWhenEnabled: () => mockIsFocused,
+}));
+jest.mock('@onekeyhq/shared/src/utils/appVisibility', () => ({
+  getCurrentVisibilityState: () => mockAppVisible,
+  onVisibilityStateChange: (listener: (visible: boolean) => void) => {
+    mockVisibilityListeners.add(listener);
+    return () => mockVisibilityListeners.delete(listener);
+  },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -76,6 +85,7 @@ describe('useSwapStockIncomingFunds', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     mockIsFocused = true;
+    mockAppVisible = true;
   });
 
   afterEach(() => {
@@ -196,6 +206,67 @@ describe('useSwapStockIncomingFunds', () => {
 
     act(() => {
       result.current.onOpen();
+    });
+    expect(result.current.funds).toBeUndefined();
+  });
+
+  it('gives each arrival its own 3s', () => {
+    mockPendingList = [
+      createOrder('a', PENDING, usdt, '10'),
+      createOrder('b', PENDING, usdt, '20'),
+    ];
+    const { result, rerender } = renderIncomingFunds();
+    mockPendingList = [
+      createOrder('a', SUCCESS, usdt, '10'),
+      createOrder('b', PENDING, usdt, '20'),
+    ];
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    mockPendingList = [
+      createOrder('a', SUCCESS, usdt, '10'),
+      createOrder('b', SUCCESS, usdt, '20'),
+    ];
+    rerender();
+    expect(result.current.funds).toMatchObject({
+      phase: 'arrived',
+      totalAmount: '30',
+    });
+
+    act(() => {
+      jest.advanceTimersByTime(1100);
+    });
+    expect(result.current.funds).toMatchObject({
+      phase: 'arrived',
+      totalAmount: '20',
+    });
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(result.current.funds).toBeUndefined();
+  });
+
+  it('holds an arrival while the app is in the background', () => {
+    mockPendingList = [createOrder('mine', PENDING)];
+    const { result, rerender } = renderIncomingFunds();
+    act(() => {
+      mockAppVisible = false;
+      mockVisibilityListeners.forEach((listener) => listener(false));
+    });
+    mockPendingList = [createOrder('mine', SUCCESS)];
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(60_000);
+    });
+    expect(result.current.funds?.phase).toBe('arrived');
+
+    act(() => {
+      mockAppVisible = true;
+      mockVisibilityListeners.forEach((listener) => listener(true));
+    });
+    act(() => {
+      jest.advanceTimersByTime(3000);
     });
     expect(result.current.funds).toBeUndefined();
   });

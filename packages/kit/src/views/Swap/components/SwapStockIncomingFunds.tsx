@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -16,6 +16,10 @@ import { useInAppNotificationAtom } from '@onekeyhq/kit-bg/src/states/jotai/atom
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  getCurrentVisibilityState,
+  onVisibilityStateChange,
+} from '@onekeyhq/shared/src/utils/appVisibility';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
@@ -97,18 +101,46 @@ export function useSwapStockIncomingFunds({
       );
     }
   }, [funds]);
-  // The arrival window opens once this screen is in front, so funds landing
-  // under the top-up modal or on another tab still get seen.
+  const [isAppVisible, setIsAppVisible] = useState(getCurrentVisibilityState);
   useEffect(() => {
-    if (!arrivedKeys || !isFocused) {
-      return;
-    }
-    const timer = setTimeout(
-      () => setDismissedKeys((prev) => addKeys(prev, arrivedKeys.split('|'))),
-      ARRIVED_VISIBLE_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [arrivedKeys, isFocused]);
+    setIsAppVisible(getCurrentVisibilityState());
+    return onVisibilityStateChange(setIsAppVisible);
+  }, []);
+  // Each arrival gets its own window, which runs only while this screen is
+  // in front and the app is visible, so funds landing under the top-up modal,
+  // on another tab or in the background still get seen.
+  const isSeen = isFocused && isAppVisible;
+  const arrivalTimersRef = useRef(
+    new Map<string, ReturnType<typeof setTimeout>>(),
+  );
+  useEffect(() => {
+    const timers = arrivalTimersRef.current;
+    const keys = new Set(isSeen && arrivedKeys ? arrivedKeys.split('|') : []);
+    timers.forEach((timer, key) => {
+      if (!keys.has(key)) {
+        clearTimeout(timer);
+        timers.delete(key);
+      }
+    });
+    keys.forEach((key) => {
+      if (!timers.has(key)) {
+        timers.set(
+          key,
+          setTimeout(() => {
+            timers.delete(key);
+            setDismissedKeys((prev) => addKeys(prev, [key]));
+          }, ARRIVED_VISIBLE_MS),
+        );
+      }
+    });
+  }, [arrivedKeys, isSeen]);
+  useEffect(() => {
+    const timers = arrivalTimersRef.current;
+    return () => {
+      timers.forEach(clearTimeout);
+      timers.clear();
+    };
+  }, []);
   return { funds, onOpen };
 }
 
