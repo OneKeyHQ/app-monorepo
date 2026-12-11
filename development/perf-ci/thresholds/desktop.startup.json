@@ -7,8 +7,8 @@
     "initialScriptRawBytes": 15728640,
     "initialScriptGzipBytes": 3984589,
     "initialScriptBrotliBytes": 3145728,
-    "_allScriptRawBytes_note": "Raised from 122 MiB for the release/v6.7.0 #5 sync (#14805). x measured 121.96 MiB, and the sync adds 58.6 KB, about 35 KB of it small modules copied into several async chunks (psbtAuthorization x5, swapStockMarketData x3). 123 MiB leaves about 1 MiB of headroom.",
-    "allScriptRawBytes": 128974848,
+    "_allScriptRawBytes_note": "Raised from 123 MiB for the @mysten/sui@3.0.1 gRPC-Web migration (#15090). release/v6.8.0 measured 122.81 MiB before this PR, and switching Sui lazy chunks from JSON-RPC to gRPC-Web/Protobuf plus legacy receipt compatibility adds ~245 KiB to 123.05 MiB (129023753 bytes) with zero startup/initial-script growth. 124 MiB leaves ~0.95 MiB of headroom (x is already at 125 MiB).",
+    "allScriptRawBytes": 130023424,
     "largestModuleBytes": 665600,
     "forbiddenSources": ["@sentry/", "@sentry-internal/"]
   },

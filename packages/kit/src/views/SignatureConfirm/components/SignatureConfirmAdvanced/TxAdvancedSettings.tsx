@@ -301,7 +301,8 @@ function TxAdvancedSettings(props: IProps) {
     ],
   );
 
-  if (!canEditNonce && !vaultSettings?.canEditData) {
+  const showReadOnlyData = decodedTxs.some((tx) => tx.showRawTxOnConfirm);
+  if (!canEditNonce && !vaultSettings?.canEditData && !showReadOnlyData) {
     return null;
   }
 
