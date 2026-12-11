@@ -10,6 +10,7 @@ import type { RefObject } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapHistoryTradeAgainHandler } from '@onekeyhq/shared/src/routes/swap';
+import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   swrCacheUtils,
   swrKeys,
@@ -112,6 +113,7 @@ function getHistoryStockToken(params?: ISwapInitParams) {
 type IMarketHistoryTradeAgainSource = {
   marketStockTrade?: boolean;
   marketNonStockTrade?: boolean;
+  swapBridgeOnly?: boolean;
   swapInitParams?: ISwapInitParams;
   locale: string;
 };
@@ -141,17 +143,22 @@ export function isTradeAgainAllowedInMarketModal(
   {
     marketStockTrade,
     marketNonStockTrade,
+    swapBridgeOnly,
     swapInitParams,
     locale,
   }: IMarketHistoryTradeAgainSource,
 ) {
+  // The header shows no other tab to replay an order on.
+  if (swapBridgeOnly) {
+    return (
+      params.swapTabSwitchType === ESwapTabSwitchType.SWAP ||
+      params.swapTabSwitchType === ESwapTabSwitchType.BRIDGE
+    );
+  }
   if (marketNonStockTrade) {
     return (
       params.swapTabSwitchType !== ESwapTabSwitchType.STOCK &&
-      !(
-        platformEnv.isNative &&
-        params.swapTabSwitchType === ESwapTabSwitchType.LIMIT
-      )
+      !isSwapProModeActive(params.swapTabSwitchType, platformEnv.isNative)
     );
   }
   if (!marketStockTrade) return true;

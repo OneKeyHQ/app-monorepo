@@ -25,7 +25,6 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { useFuse } from '@onekeyhq/shared/src/modules3rdParty/fuse';
 import type { IFuseResult } from '@onekeyhq/shared/src/modules3rdParty/fuse';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -77,6 +76,7 @@ import {
   getSwapTokenSelectorCacheEpoch,
   isSwapTokenSelectorAccountRemoved,
   subscribeSwapTokenSelectorCache,
+  supportsSwapFullChainLists,
 } from '../utils/swapTokenSelectorCacheUtils';
 import { createSwapTokenSelectorSession } from '../utils/swapTokenSelectorSession';
 
@@ -407,11 +407,7 @@ export function useSwapTokenList(
     networkId: tokenFetchParams.networkId,
   });
   const refreshFullChainLists =
-    Boolean(
-      platformEnv.isDesktop ||
-      platformEnv.isWeb ||
-      (platformEnv.isExtension && gtMd),
-    ) && from !== ESwapTabSwitchType.STOCK;
+    supportsSwapFullChainLists(gtMd) && from !== ESwapTabSwitchType.STOCK;
   const queryCoveredByWalletRefresh =
     refreshFullChainLists &&
     swapSupportAllAccounts.some(

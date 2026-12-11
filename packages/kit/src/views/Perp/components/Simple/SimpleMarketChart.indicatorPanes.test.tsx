@@ -65,6 +65,7 @@ it('keeps Easy candles synchronized with the space added and removed by the indi
       (container.firstElementChild as HTMLDivElement).style.height,
     );
   const startingHeight = chartHeight();
+  expect(mockChart.mock.lastCall?.[0].defaultBackgroundColor).toBe('#eee');
   for (const [indicator, active, addedPanes] of [
     ['MACD', true, 1],
     ['KDJ', true, 2],
