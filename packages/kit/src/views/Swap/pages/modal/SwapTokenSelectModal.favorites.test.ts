@@ -12,6 +12,7 @@ import {
   buildSwapFavoriteSuggestionItem,
   buildSwapFavoriteWatchlistItem,
   filterSwapFavoriteEntries,
+  findSwapFavoriteEntryFavorite,
   findSwapFavoriteToken,
   findSwapTokenFavorite,
   findSwapTokenFavorites,
@@ -796,6 +797,23 @@ describe('Swap token selector favorites', () => {
       expect(pendingLookups).toEqual(
         googlListing.tokens.slice(0, 2).map((token) => token.favorite),
       );
+    });
+
+    it('names the stock whose row a chosen token comes from', () => {
+      const { entries } = resolveRows({
+        favorites: [googlFavorite, ethFavorite],
+        networks,
+        walletTokens: [{ ...eth, balanceParsed: '2' }],
+        listings,
+        tokenDetails: googlDetails,
+      });
+
+      // A group member and a token row each answer the favorite of their row.
+      expect(findSwapFavoriteEntryFavorite(entries, googlX)).toBe(
+        googlFavorite,
+      );
+      expect(findSwapFavoriteEntryFavorite(entries, eth)).toBe(ethFavorite);
+      expect(findSwapFavoriteEntryFavorite(entries, usdc)).toBeUndefined();
     });
 
     describe('the favorites a token stands for', () => {

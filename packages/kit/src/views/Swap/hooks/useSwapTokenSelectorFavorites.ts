@@ -21,6 +21,7 @@ import type {
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useMarketWatchListV2Atom } from '../../../states/jotai/contexts/marketV2';
 import { useWatchListV2Action } from '../../Market/components/watchListHooksV2';
+import { resolveMarketStockId } from '../../Market/MarketDetailV2/utils/resolveIsStockToken';
 import {
   buildSwapFavoriteAssetListing,
   buildSwapFavoriteListItems,
@@ -28,6 +29,7 @@ import {
   buildSwapFavoriteSuggestionItem,
   buildSwapFavoriteWatchlistItem,
   filterSwapFavoriteEntries,
+  findSwapFavoriteEntryFavorite,
   findSwapFavoriteToken,
   findSwapTokenFavorites,
   findSwapTokenListingFavorites,
@@ -38,6 +40,9 @@ import {
   resolveSwapFavoriteEntries,
   stripSwapTokenAccountFields,
 } from '../pages/modal/SwapTokenSelectModal.favorites';
+import { fetchSwapStockTokenIdentity } from '../utils/swapStockMarketData';
+
+import { mergeSwapSearchTokenBalance } from './useSwapTokens.utils';
 
 import type { ISwapFavoriteListing } from '../pages/modal/SwapTokenSelectModal.favorites';
 
@@ -445,6 +450,45 @@ export function useSwapTokenSelectorFavorites({
     [favorites, findTokenFavorites, intl, toggleFavorite, toggleTokenFavorite],
   );
 
+  // The token a Favorites row is chosen as. Its row can be built from cached
+  // metadata, so the risk check gets the current one, and a stock's token must
+  // be confirmed as that stock's. Rejects when either cannot be confirmed.
+  const resolveSelection = useCallback(
+    async (token: ISwapToken) => {
+      const stockId = findSwapFavoriteEntryFavorite(entries, token)?.stockId;
+      const [tokens] = await Promise.all([
+        // No `direction`: it would abort the selected token's own detail request.
+        backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
+          networkId: token.networkId,
+          contractAddress: token.contractAddress,
+          currency,
+          throwOnError: true,
+        }),
+        stockId
+          ? fetchSwapStockTokenIdentity(token).then((stock) => {
+              if (
+                resolveMarketStockId(stock) !==
+                resolveMarketStockId({ stockId })
+              ) {
+                throw new OneKeyLocalError(
+                  'The token is not of the saved stock',
+                );
+              }
+            })
+          : undefined,
+      ]);
+      const current = findSwapFavoriteToken(
+        tokens ?? [],
+        buildSwapFavoriteWatchlistItem(token),
+      );
+      if (!current) {
+        throw new OneKeyLocalError('Swap has no token for the favorite');
+      }
+      return mergeSwapSearchTokenBalance(current, token);
+    },
+    [currency, entries],
+  );
+
   const removeGroup = useCallback(
     (groupKey: string) => {
       const favorite = entries.find(
@@ -503,6 +547,7 @@ export function useSwapTokenSelectorFavorites({
     suggestions,
     addSuggestions,
     toggleTokenFavorite,
+    resolveSelection,
     getMenuItem,
     removeGroup,
     toggleGroup,

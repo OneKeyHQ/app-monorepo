@@ -423,6 +423,21 @@ export function resolveSwapFavoriteEntries({
   };
 }
 
+/** The favorite whose Favorites row lists this token, alone or in its group. */
+export function findSwapFavoriteEntryFavorite(
+  entries: ISwapFavoriteEntry[],
+  token: ISwapTokenIdentity,
+) {
+  const tokenKey = getSwapTokenFavoriteKey(token);
+  return entries.find((entry) =>
+    entry.kind === 'token'
+      ? getSwapTokenFavoriteKey(entry.token) === tokenKey
+      : entry.members.some(
+          (member) => getSwapTokenFavoriteKey(member.token) === tokenKey,
+        ),
+  )?.favorite;
+}
+
 /**
  * The asset and stock favorites a token stands for on its own: it is the one
  * row they give in Favorites, or the only token they are traded as. A

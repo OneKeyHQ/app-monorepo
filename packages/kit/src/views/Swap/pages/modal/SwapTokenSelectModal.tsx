@@ -533,10 +533,27 @@ const SwapTokenSelectPage = ({
     ),
   });
   const desktopSessionScopeKey = `${selectorAllNetworkTokenListCacheKey}__${tokenSelectorCacheEpoch.identity}`;
+  const disableNetworks = useMemo(() => {
+    return buildSwapTokenSelectorDisableNetworks({
+      type,
+      swapTypeSwitch,
+      fromToken,
+      swapNetworksIncludeAllNetwork,
+    });
+  }, [fromToken, swapNetworksIncludeAllNetwork, swapTypeSwitch, type]);
+  // Favorites list only what this side can choose: a favorite on a network
+  // the side does not allow could not be selected.
+  const favoriteNetworks = useMemo(
+    () =>
+      swapAllSupportNetworks.filter(
+        (network) => !disableNetworks.includes(network.networkId),
+      ),
+    [disableNetworks, swapAllSupportNetworks],
+  );
   const favoriteView = useSwapTokenSelectorFavorites({
     watchlist: favoritesEnabled ? favoriteWatchlist : undefined,
     active: showFavoritesView,
-    networks: swapAllSupportNetworks,
+    networks: favoriteNetworks,
     // Only the loaded snapshot of the selector's own account: another
     // account's balances never reach the rows.
     walletTokens: selectorAssetSnapshotReady
@@ -1105,14 +1122,6 @@ const SwapTokenSelectPage = ({
     });
   }, [intl, swapTypeSwitch]);
 
-  const disableNetworks = useMemo(() => {
-    return buildSwapTokenSelectorDisableNetworks({
-      type,
-      swapTypeSwitch,
-      fromToken,
-      swapNetworksIncludeAllNetwork,
-    });
-  }, [fromToken, swapNetworksIncludeAllNetwork, swapTypeSwitch, type]);
   const getFavoriteMenuItem = favoriteView.getMenuItem;
   const renderItem = useCallback(
     ({
@@ -1416,6 +1425,9 @@ const SwapTokenSelectPage = ({
   );
   const removeFavoriteGroup = favoriteView.removeGroup;
   const toggleTokenFavorite = favoriteView.toggleTokenFavorite;
+  const resolveFavoriteSelection = favoriteView.resolveSelection;
+  // One Favorites selection is checked at a time.
+  const favoriteSelectionRef = useRef(false);
   const handleNativeRowAction = useCallback(
     (event: RowActionEvent) => {
       const rowKey = event.rowKey ?? '';
@@ -1433,6 +1445,21 @@ const SwapTokenSelectPage = ({
       if (event.actionKey === 'press') {
         if (disableNetworks.includes(token.networkId)) {
           disableNetworksOnClick();
+        } else if (showFavoritesView) {
+          if (favoriteSelectionRef.current) return;
+          favoriteSelectionRef.current = true;
+          // The picker stays open when the token cannot be confirmed.
+          void resolveFavoriteSelection(token)
+            .then(onSelectToken, () => {
+              Toast.error({
+                title: intl.formatMessage({
+                  id: ETranslations.global_an_error_occurred,
+                }),
+              });
+            })
+            .finally(() => {
+              favoriteSelectionRef.current = false;
+            });
         } else {
           void onSelectToken(token);
         }
@@ -1508,6 +1535,7 @@ const SwapTokenSelectPage = ({
       nativeTokensByKey,
       onSelectToken,
       removeFavoriteGroup,
+      resolveFavoriteSelection,
       showFavoritesView,
       toggleFavoriteGroup,
       toggleTokenFavorite,
