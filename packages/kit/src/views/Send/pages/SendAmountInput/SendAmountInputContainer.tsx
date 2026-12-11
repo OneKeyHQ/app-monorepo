@@ -2172,7 +2172,9 @@ function SendAmountInputContainer({
 
   // The in-app keypad takes 2 fiat decimals, so the fiat value is floored to
   // cents on the way in. An untouched round trip
-  // restores the exact token amount (no 0.01 → $0.67 → 0.0099 drift).
+  // restores the exact token amount (no 0.01 → $0.67 → 0.0099 drift). Any
+  // other change to the amount drops it, so a figure that happens to match,
+  // say 50% after a price change, can't bring back the earlier token amount.
   const isInAppKeypadRef = useRef(false);
   const fiatRoundTripRef = useRef<{ token: string; fiat: string } | null>(null);
   const handleToggleFiatMode = useCallback(() => {
@@ -2889,6 +2891,7 @@ function SendAmountInputContainer({
   const onSelectPercentageStage = useCallback(
     (stage: number) => {
       if (!canUseMax) return;
+      fiatRoundTripRef.current = null;
       if (stage === 100 && isPrivateSendNativeToken) {
         if (privateSendMaxInputAmount === undefined) {
           return;
@@ -3016,6 +3019,7 @@ function SendAmountInputContainer({
   const handleAmountInputChange = useCallback(
     (e: { target: { name: string; value: string } }) => {
       setIsMaxSend(false);
+      fiatRoundTripRef.current = null;
       const rawInputValue = e.target?.value ?? '';
       const normalizedInputValue = normalizeAmountInputValue(rawInputValue);
       if (normalizedInputValue !== rawInputValue) {
@@ -5074,6 +5078,7 @@ function SendAmountInputContainer({
   const handleKeypadAmountChange = useCallback(
     (next: string) => {
       setIsMaxSend(false);
+      fiatRoundTripRef.current = null;
       setIsAmountTyped(true);
       // An emptied amount isn't an error while editing. Validating it adds
       // the blank hint row that pushes the centered amount up (as OK-63409).
@@ -5115,6 +5120,7 @@ function SendAmountInputContainer({
         return;
       }
       setIsMaxSend(false);
+      fiatRoundTripRef.current = null;
       setIsAmountTyped(false);
       form.setValue('amount', pasted, {
         shouldValidate: true,
@@ -5142,6 +5148,7 @@ function SendAmountInputContainer({
     if (maxInputAmount === undefined) {
       return;
     }
+    fiatRoundTripRef.current = null;
     form.setValue('amount', maxInputAmount, {
       shouldValidate: true,
     });
