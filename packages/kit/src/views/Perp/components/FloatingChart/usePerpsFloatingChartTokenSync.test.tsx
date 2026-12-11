@@ -10,7 +10,10 @@ import type {
 } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { usePerpsFloatingChartTokenSync } from './usePerpsFloatingChartTokenSync';
+import {
+  openPerpsFloatingChart,
+  usePerpsFloatingChartTokenSync,
+} from './usePerpsFloatingChartTokenSync';
 
 type ITradeInstrument = {
   mode: 'perp' | 'spot';
@@ -273,6 +276,49 @@ describe('floating chart on the token the page trades', () => {
       await waitFor(() => expect(mockClose).toHaveBeenCalledTimes(1));
       await settle();
       expect(mockOpen).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  // As above, and the user opens the window again with the floating button
+  // before the move's new window is there: both opens get the one window.
+  it.each([
+    ['Android', false],
+    ['iOS', true],
+  ])(
+    'keeps a window the user opens again while a move after a close is on its way (%s order)',
+    async (_platform, isToldLater) => {
+      mockState = { isOpen: true, coin: 'BTC' };
+      let finishMove = () => {};
+      mockOpen.mockImplementationOnce(
+        (instrument) =>
+          new Promise<void>((resolve) => {
+            publish({ isOpen: false });
+            finishMove = () => {
+              const tellOpen = () =>
+                publish({ isOpen: true, coin: instrument.coin });
+              if (isToldLater) {
+                resolve();
+                setTimeout(tellOpen, 0);
+              } else {
+                tellOpen();
+                resolve();
+              }
+            };
+          }),
+      );
+      const { rerender } = render(<TokenSync />);
+      trade(rerender, { mode: 'perp', coin: 'ETH' });
+      await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(1));
+
+      mockOpen.mockImplementationOnce(async () => undefined);
+      const [instrument, appearance] = mockOpen.mock.calls[0];
+      const reopening = openPerpsFloatingChart(instrument, appearance);
+      act(() => finishMove());
+      await act(() => reopening);
+      await settle();
+      expect(mockClose).not.toHaveBeenCalled();
+      expect(mockOpen).toHaveBeenCalledTimes(2);
+      expect(mockState).toEqual({ isOpen: true, coin: 'ETH' });
     },
   );
 

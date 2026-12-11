@@ -11,6 +11,7 @@ import floatingChart from '@onekeyhq/shared/src/modules/FloatingChart';
 import type {
   IFloatingChartAppearance,
   IFloatingChartInstrument,
+  IFloatingChartModule,
 } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
@@ -19,6 +20,21 @@ import { useActiveTradeDisplay } from '../../hooks/useActiveTradeDisplay';
 
 import { buildPerpsFloatingChartInstrument } from './perpsFloatingChartInstrument';
 import { usePerpsFloatingChartAppearance } from './usePerpsFloatingChartAppearance';
+
+// The opens asked for so far, the floating button's and the moves'.
+let openRequestCount = 0;
+
+/**
+ * Opens the window, or moves the open one. The floating button opens it
+ * through here, so that a move on its way leaves a window the user opens
+ * alone.
+ */
+export function openPerpsFloatingChart(
+  ...args: Parameters<IFloatingChartModule['open']>
+): ReturnType<IFloatingChartModule['open']> {
+  openRequestCount += 1;
+  return floatingChart.open(...args);
+}
 
 /** Moves the open window to the instrument. A closed window stays closed. */
 async function moveFloatingChart(
@@ -34,10 +50,13 @@ async function moveFloatingChart(
     if (!floatingChart.getState().isOpen) hasClosed = true;
   });
   try {
-    await floatingChart.open(instrument, appearance);
+    const openRequest = openRequestCount + 1;
+    await openPerpsFloatingChart(instrument, appearance);
     // The new window may not have told its state yet: iOS answers the open
-    // first.
-    if (hasClosed) await floatingChart.close();
+    // first. A window opened again since then is not the move's to close.
+    if (hasClosed && openRequest === openRequestCount) {
+      await floatingChart.close();
+    }
   } catch (error) {
     // The kind of error only: its text can quote what it failed on.
     const { name, className, code } = toPlainErrorObject(error);

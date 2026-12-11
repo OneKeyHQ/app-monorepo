@@ -163,7 +163,7 @@ describe('floating chart window of the web and the desktop app', () => {
     expect(mockStopMirror).toHaveBeenCalledTimes(1);
   });
 
-  it('follows the token the page trades', () => {
+  it('runs the trade token sync and shows the chart of the coin it is given', () => {
     const host = createHost(true);
     const { rerender } = render(
       <PerpsFloatingChartWindow coin="BTC" host={host} />,
