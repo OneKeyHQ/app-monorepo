@@ -6,30 +6,34 @@ import { render, screen, within } from '@testing-library/react';
 
 import { SurfaceNetworkLogos } from './earnDesktopPressable';
 
-jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
+let mockReduceMotion = true;
+jest.mock('react-native-reanimated', () => ({
+  useReducedMotion: () => mockReduceMotion,
+}));
 jest.mock('@onekeyhq/components', () => {
-  const Box = ({
-    children,
-    testID,
-    gap,
-    ml,
-    p,
-  }: {
+  const Box = (props: {
     children?: ReactNode;
     testID?: string;
     gap?: string;
     ml?: string;
     p?: string | number;
-  }) => (
-    <div
-      data-testid={testID}
-      data-gap={gap}
-      data-margin-left={ml}
-      data-padding={p}
-    >
-      {children}
-    </div>
-  );
+    transition?: string;
+  }) => {
+    const { children, testID, gap, ml, p, transition } = props;
+    return (
+      <div
+        data-testid={testID}
+        data-gap={gap}
+        data-margin-left={ml}
+        data-padding={p}
+        // Given at all, whatever its value: what the view's hooks turn on
+        data-has-transition={String('transition' in props)}
+        data-transition={transition}
+      >
+        {children}
+      </div>
+    );
+  };
   return { XStack: Box, Stack: Box, SizableText: Box };
 });
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
@@ -74,4 +78,24 @@ it('preserves the overlapping layout by default', () => {
     '$-1.5',
   );
   expect(logos[1].parentElement?.getAttribute('data-padding')).toBe('$0.5');
+});
+
+// A view that takes its first transition after it has drawn adds hooks, and
+// React takes the whole screen down ("Rendered more hooks"). Narrowing the
+// window past 1024 px did it: the list stopped spreading its logos out
+it('gives each logo its transition prop from the first render, eased or not', () => {
+  mockReduceMotion = false;
+  const ring = () => screen.getAllByTestId('network-logo')[1].parentElement;
+  const view = render(
+    <SurfaceNetworkLogos networkIds={['one', 'two']} spread />,
+  );
+  expect(ring()?.getAttribute('data-has-transition')).toBe('true');
+  expect(ring()?.getAttribute('data-transition')).toBeNull();
+  view.rerender(<SurfaceNetworkLogos networkIds={['one', 'two']} />);
+  expect(ring()?.getAttribute('data-has-transition')).toBe('true');
+  expect(ring()?.getAttribute('data-transition')).toBe('quick');
+  mockReduceMotion = true;
+  view.rerender(<SurfaceNetworkLogos networkIds={['one', 'two']} />);
+  expect(ring()?.getAttribute('data-has-transition')).toBe('true');
+  expect(ring()?.getAttribute('data-transition')).toBeNull();
 });
