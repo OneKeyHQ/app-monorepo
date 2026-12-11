@@ -27,6 +27,7 @@ import {
 } from '@onekeyhq/shared/types/signatureConfirm';
 
 import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
+import { formatHeroAmount } from '../../utils/exactAmount';
 import { useConfirmFlaggedRowRef } from '../ConfirmSheet/ConfirmFooterRoom';
 import {
   CONFIRM_HAIRLINE_WIDTH,
@@ -43,7 +44,6 @@ import {
   Assets,
   HERO_AMOUNT_LAST_STEP,
   HeroAmountFitContext,
-  formatHeroAmount,
   formatSignatureDateTime,
   formatSignatureTimeAsDate,
 } from '../SignatureConfirmComponents';

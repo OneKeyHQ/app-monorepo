@@ -2,7 +2,13 @@ import { useEffect } from 'react';
 
 import BigNumber from 'bignumber.js';
 
-import { Badge, SizableText, XStack, YStack } from '@onekeyhq/components';
+import {
+  Badge,
+  NumberSizeableText,
+  SizableText,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import type { IBadgeType, ISizableTextProps } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
@@ -11,8 +17,10 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
-import { formatExactAmount } from '../../utils/exactAmount';
-import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
+import {
+  useConfirmValueSize,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
 
 import {
   SignatureConfirmValueText,
@@ -123,17 +131,26 @@ export function NativeAmountValue({
   value: string;
 }) {
   const { network } = useAccountData({ networkId });
+  const valueSize = useConfirmValueSize();
   if (!network) {
     return null;
   }
   const amount = new BigNumber(value);
-  // A value that isn't a number is shown as it was written, never left out. One that is shows in full, as the page's
-  // leading amount does: it is what the signature commits to.
-  const shown = amount.isFinite()
-    ? formatExactAmount(amount.shiftedBy(-network.decimals).toFixed())
-    : value;
+  // A value that isn't a number is shown as it was written, never left out.
+  if (!amount.isFinite()) {
+    return (
+      <SignatureConfirmValueText>{`${value} ${network.symbol}`}</SignatureConfirmValueText>
+    );
+  }
+  // One that is reads as a balance does, as the page's leading amount does.
   return (
-    <SignatureConfirmValueText>{`${shown} ${network.symbol}`}</SignatureConfirmValueText>
+    <NumberSizeableText
+      size={valueSize}
+      formatter="balance"
+      formatterOptions={{ tokenSymbol: network.symbol, keepLeadingZero: true }}
+    >
+      {amount.shiftedBy(-network.decimals).toFixed()}
+    </NumberSizeableText>
   );
 }
 

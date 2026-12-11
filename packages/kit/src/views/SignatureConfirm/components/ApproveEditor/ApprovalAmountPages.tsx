@@ -60,7 +60,7 @@ function isIncreaseApproval(approval: IDisplayComponentApprove) {
   );
 }
 
-// In full, as the page's leading amount is: a choice names the allowance it sets, so none is rounded or shortened.
+// In full, as an approval's leading amount is: a choice names the allowance it sets, so none is rounded or shortened.
 function formatTokenAmount(amount: string, symbol: string) {
   return `${formatExactAmount(amount)} ${symbol}`;
 }
