@@ -1,9 +1,11 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { swrKeys } from '@onekeyhq/shared/src/utils/swrCacheUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { getDeviceTimeZone } from '@onekeyhq/shared/src/utils/timeZoneUtils';
 import type {
   IMarketAssetCategory,
   IMarketBasicConfigHomeTab,
@@ -35,14 +37,21 @@ const EMPTY_HOME_TABS: IMarketBasicConfigHomeTab[] = [];
  * Hook to fetch and manage market basic configuration
  * Provides default network, recommended tokens, and other market settings
  */
-export function useMarketBasicConfig() {
+export function useMarketBasicConfig({
+  enabled = true,
+}: { enabled?: boolean } = {}) {
   const locale = useLocaleVariant();
-  const requestScope = useMemo(() => ({ locale }), [locale]);
+  const timeZone = getDeviceTimeZone();
+  const requestScope = useMemo(
+    () => ({ locale, timeZone }),
+    [locale, timeZone],
+  );
   const currentScopeRef = useRef(requestScope);
   currentScopeRef.current = requestScope;
   const [settledScope, setSettledScope] = useState<typeof requestScope>();
-  const { result, isLoading } = usePromiseResult(
+  const { result, isLoading, run } = usePromiseResult(
     async () => {
+      if (!enabled) return null;
       try {
         const response = await fetchMarketBasicConfigForPlatform();
         const configData = response?.data;
@@ -87,21 +96,50 @@ export function useMarketBasicConfig() {
     },
     // Locale changes invalidate both the cached display data and the request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [locale, requestScope],
+    [locale, timeZone, requestScope, enabled],
     {
       checkIsFocused: !platformEnv.isWeb,
-      swrKey: swrKeys.marketHomeConfig(locale),
+      swrKey: enabled
+        ? `${swrKeys.marketHomeConfig(locale)}:${timeZone}`
+        : undefined,
       swrShouldPersist: (data) => Boolean(data),
       watchLoading: true,
       revalidateOnReconnect: true,
+      revalidateOnFocus: true,
       // Keep the last configuration (or defaults) while the server recovers.
       keepResultIfError: true,
     },
   );
 
+  const validUntil = result?.basicConfig.stockTradingHours?.US.validUntil;
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const remaining =
+        validUntil === undefined ? 0 : validUntil * 1000 - Date.now();
+      const delay =
+        remaining > 0
+          ? Math.min(remaining, timerUtils.getTimeDurationMs({ hour: 1 }))
+          : timerUtils.getTimeDurationMs({ minute: 1 });
+      timer = setTimeout(async () => {
+        await run();
+        // Retry missing or expired hours even when the initial request failed.
+        if (!disposed) schedule();
+      }, delay);
+    };
+    schedule();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [run, validUntil, enabled]);
+
   return {
     // Loading states
     isLoading:
+      enabled &&
       platformEnv.isNative &&
       result === undefined &&
       settledScope !== requestScope

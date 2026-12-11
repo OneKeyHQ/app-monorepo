@@ -158,7 +158,7 @@ function InlineActionBar({
           }}
         >
           {isInWatchlist ? (
-            <Icon name="StarSolid" size="$5" style={{ color: '#F8E71C' }} />
+            <Icon name="StarSolid" size="$5" color="$iconActive" />
           ) : (
             <Icon name="StarOutline" size="$5" color="$whiteA12" />
           )}

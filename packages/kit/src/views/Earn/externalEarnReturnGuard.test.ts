@@ -17,7 +17,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 
-import { createExternalEarnReturnGuard } from './externalEarnReturnGuard.desktop';
+import { createExternalEarnReturnGuard } from './externalEarnReturnGuard';
 import {
   getExternalAccountIdentity,
   getExternalWalletRevision,
@@ -151,4 +151,12 @@ it('keeps the same owner when only the selector network epoch changes', () => {
   mockStore.set(activeAccountEpochAtom(), { 0: 2 });
   expect(guard?.isCurrent()).toBe(true);
   guard?.dispose();
+});
+
+// Native reaches this module too now: with no home account selector store
+// (none registered yet) there is no guard, as the native stub answered
+it('gives no guard while the home selector store is missing', () => {
+  mockStoreCurrent = false;
+  expect(createExternalEarnReturnGuard(createOwner())).toBeUndefined();
+  mockStoreCurrent = true;
 });

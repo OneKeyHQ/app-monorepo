@@ -18,7 +18,10 @@ import type {
 import { getTradingViewNativeSourceKey } from '../data/getTradingViewNativeSource';
 import { useChartViewportSync } from '../web/useChartViewportSync';
 
-import { TradingViewNativeMultiChart } from './TradingViewNativeMultiChart';
+import {
+  TradingViewNativeMultiChart,
+  replaceTradingViewNativeMultiChartLayout,
+} from './TradingViewNativeMultiChart';
 import { TradingViewNativeMultiChartControlsContext } from './TradingViewNativeMultiChartPanelContext';
 import { useMultiChartIntervalSync } from './useMultiChartIntervalSync';
 
@@ -290,8 +293,9 @@ interface IHarness {
   // Another writer, e.g. another window, saves a layout.
   replaceLayout: (layout: ITradingViewNativeMultiChartLayout) => void;
   unmount: () => void;
-  // Mounts a new grid over the same saved layout and host source.
-  remount: () => void;
+  // Mounts a new grid over the same saved layout and host source, after
+  // another page replaced the split view when the generation moves on.
+  remount: (layoutGeneration?: number) => void;
 }
 
 function renderGrid({
@@ -362,6 +366,7 @@ function renderGrid({
   // The saved layout, the host's source and its selected panel outlive a
   // mounted grid.
   let hostSource = initialActiveSource;
+  let hostGeneration = 0;
   let hostPanelId: string | undefined;
   let setHostLayout:
     | ((layout: ITradingViewNativeMultiChartLayout) => void)
@@ -404,6 +409,7 @@ function renderGrid({
       <TradingViewNativeMultiChart
         layout={layout}
         layoutKey={layoutKey}
+        layoutGeneration={hostGeneration}
         onLayoutChange={onLayoutChange}
         activeSource={activeSource}
         {...(keepsSelectedPanel
@@ -419,7 +425,8 @@ function renderGrid({
       />
     );
   }
-  harness.remount = () => {
+  harness.remount = (layoutGeneration = hostGeneration) => {
+    hostGeneration = layoutGeneration;
     const { unmount } = render(<Host />);
     harness.unmount = () => {
       setHostLayout = undefined;
@@ -605,6 +612,73 @@ it('saves a selection the host follows after the grid is gone', async () => {
     activePanelId: 'panel-2',
     panels: { main: { source: coin('BTC') } },
   });
+});
+
+it('saves no selection answered after a chart layout replaced the split view', async () => {
+  let finish: (switched: boolean) => void = () => {};
+  const harness = renderGrid({
+    layoutKey: 'replaced-split-view',
+    onSelectPanel: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  });
+
+  act(() => press('panel-2'));
+  // A chart layout opens with a split view of its own, its charts gone
+  // while the host still switches for the replaced one.
+  harness.unmount();
+  const opened: ITradingViewNativeMultiChartLayout = {
+    preset: '2h',
+    activePanelId: 'main',
+    panels: { 'panel-2': { source: coin('SOL'), indicatorSettings } },
+  };
+  act(() => {
+    replaceTradingViewNativeMultiChartLayout({
+      layout: opened,
+      layoutKey: 'replaced-split-view',
+      onLayoutChange: (update) => {
+        harness.replaceLayout(update(harness.layout));
+      },
+    });
+  });
+  await act(async () => finish(true));
+
+  expect(harness.layout).toMatchObject({
+    activePanelId: 'main',
+    panels: { 'panel-2': { source: coin('SOL') } },
+  });
+  expect(harness.layout.panels.main).toBeUndefined();
+});
+
+it('saves no selection answered after another page replaced the split view', async () => {
+  let finish: (switched: boolean) => void = () => {};
+  const harness = renderGrid({
+    layoutKey: 'replaced-on-another-page',
+    onSelectPanel: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  });
+
+  act(() => press('panel-2'));
+  // Another page opens a chart layout: its split view arrives as the saved
+  // layout and the grid remounts on it, while the host still switches for
+  // the one replaced.
+  harness.unmount();
+  harness.layout = {
+    preset: '2h',
+    activePanelId: 'main',
+    panels: { 'panel-2': { source: coin('SOL'), indicatorSettings } },
+  };
+  act(() => harness.remount(1));
+  await act(async () => finish(true));
+
+  expect(harness.layout).toMatchObject({
+    activePanelId: 'main',
+    panels: { 'panel-2': { source: coin('SOL') } },
+  });
+  expect(harness.layout.panels.main).toBeUndefined();
 });
 
 it('ignores a rejection that lands after a newer selection', async () => {

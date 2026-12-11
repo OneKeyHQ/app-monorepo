@@ -30,7 +30,6 @@ import {
 import {
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
-  useSettingsAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
@@ -140,6 +139,7 @@ import {
   useSwapRecentTokenPairAttribution,
   useSwapStepNetFeeLevelAtom,
   useSwapStepsAtom,
+  useSwapToAnotherAccountSwitch,
   useSwapToTokenAmountAtom,
   useSwapTypeSwitchAtom,
 } from '../../../states/jotai/contexts/swap';
@@ -199,7 +199,10 @@ import {
   getSwapAnalyticsCategoryFromSwapType,
   getSwapTradeSource,
 } from '../utils/swapStockAnalytics';
-import { getSwapExecutionTypeFromQuoteResult } from '../utils/swapTypeUtils';
+import {
+  getSwapExecutionTypeFromQuoteResult,
+  isSwapProModeActive,
+} from '../utils/swapTypeUtils';
 import {
   XmrSwapPreflightError,
   assertXmrSwapBalance,
@@ -392,9 +395,7 @@ export function useSwapBuildTx({
   const swapToAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const swapProAccount = useSwapProAccount();
   const focusSwapPro = useMemo(() => {
-    return Boolean(
-      platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT,
-    );
+    return isSwapProModeActive(swapTypeSwitch, platformEnv.isNative);
   }, [swapTypeSwitch]);
   const fromUserAddress = useMemo(() => {
     if (focusSwapPro) {
@@ -481,7 +482,7 @@ export function useSwapBuildTx({
   const [, setSwapQuoteResultList] = useSwapQuoteListAtom();
   const [proInput, setSwapProFromAmount] = useSwapProInputAmountAtom();
   const [, setSwapQuoteEventTotalCount] = useSwapQuoteEventTotalCountAtom();
-  const [, setSettings] = useSettingsAtom();
+  const [, setRecipientEnabled] = useSwapToAnotherAccountSwitch();
   const { navigationToMessageConfirm, navigationToTxConfirm } =
     useSignatureConfirm({
       accountId: fromAccountId ?? '',
@@ -644,13 +645,9 @@ export function useSwapBuildTx({
     setSwapQuoteEventTotalCount({
       count: 0,
     });
-    setSettings((v) => ({
-      // reset account switch for reset swap receive address
-      ...v,
-      swapToAnotherAccountSwitchOn: false,
-    }));
+    setRecipientEnabled(false);
   }, [
-    setSettings,
+    setRecipientEnabled,
     setSwapFromTokenAmount,
     setSwapQuoteEventTotalCount,
     setSwapQuoteResultList,

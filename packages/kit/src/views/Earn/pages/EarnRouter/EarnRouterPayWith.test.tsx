@@ -113,60 +113,72 @@ beforeEach(() => {
 });
 
 it('does not use the selected wallet owner for a different external form account', () => {
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = true;
-  try {
-    mockExternalOwner = true;
-    mockOwnerAccountId = 'external--wc--another--0';
-    mockOwnerToken = 'owner-b';
-    mockWalletGroups = [
-      {
-        accountId: mockOwnerAccountId,
-        networkId,
-        tokens: [
-          {
-            $key: 'usdc',
-            address: contractAddress,
-            symbol: 'USDC',
-            name: 'USDC',
-            decimals: 6,
-            isNative: false,
-          },
-        ],
-        map: {
-          usdc: {
-            balance: '10',
-            balanceParsed: '10',
-            fiatValue: '10',
-            price: 1,
-            currency: 'usd',
-          },
+  mockExternalOwner = true;
+  mockOwnerAccountId = 'external--wc--another--0';
+  mockOwnerToken = 'owner-b';
+  mockWalletGroups = [
+    {
+      accountId: mockOwnerAccountId,
+      networkId,
+      tokens: [
+        {
+          $key: 'usdc',
+          address: contractAddress,
+          symbol: 'USDC',
+          name: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+      ],
+      map: {
+        usdc: {
+          balance: '10',
+          balanceParsed: '10',
+          fiatValue: '10',
+          price: 1,
+          currency: 'usd',
         },
       },
-    ];
-    const { result } = renderHook(() =>
-      usePayTokens({
-        accountId: 'external--wc--pay-owner--0',
-        networkId,
-        depositSymbol: 'ETH',
-      }),
-    );
-    expect(result.current.owner).toBeUndefined();
-    expect(result.current.tokens).toEqual([]);
-    expect(result.current.heldTokens).toEqual([]);
-    expect(result.current.defaultToken).toBeUndefined();
-    expect(result.current.isLoaded).toBe(false);
-    expect(result.current.isNetworkEmpty).toBe(false);
-  } finally {
-    platformEnv.isDesktop = wasDesktop;
-  }
+    },
+  ];
+  const { result } = renderHook(() =>
+    usePayTokens({
+      accountId: 'external--wc--pay-owner--0',
+      networkId,
+      depositSymbol: 'ETH',
+    }),
+  );
+  expect(result.current.owner).toBeUndefined();
+  expect(result.current.tokens).toEqual([]);
+  expect(result.current.heldTokens).toEqual([]);
+  expect(result.current.defaultToken).toBeUndefined();
+  expect(result.current.isLoaded).toBe(false);
+  expect(result.current.isNetworkEmpty).toBe(false);
 });
 
 it('does not expose legacy picks when an external form outlives its selected wallet', async () => {
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = true;
+  rememberPickedPayToken(networkId, pick('wallet-b', '10'));
+  const { result } = renderHook(() =>
+    usePayTokens({
+      accountId: 'external--wc--pay-owner--0',
+      networkId,
+      depositSymbol: 'ETH',
+    }),
+  );
+  expect(result.current.isExternalOwner).toBe(true);
+  expect(result.current.owner).toBeUndefined();
+  expect(result.current.tokens).toEqual([]);
+  expect(result.current.isLoaded).toBe(false);
+  await act(async () => result.current.refresh());
+  expect(mockRefreshWallet).not.toHaveBeenCalled();
+});
+
+// Native has no external owner verification yet: an external account's
+// Pay with keeps the account's own list there
+it('keeps the account list for an external account on native', async () => {
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = true;
   try {
-    rememberPickedPayToken(networkId, pick('wallet-b', '10'));
     const { result } = renderHook(() =>
       usePayTokens({
         accountId: 'external--wc--pay-owner--0',
@@ -174,14 +186,12 @@ it('does not expose legacy picks when an external form outlives its selected wal
         depositSymbol: 'ETH',
       }),
     );
-    expect(result.current.isExternalOwner).toBe(true);
-    expect(result.current.owner).toBeUndefined();
-    expect(result.current.tokens).toEqual([]);
-    expect(result.current.isLoaded).toBe(false);
+    expect(result.current.isExternalOwner).toBe(false);
+    expect(result.current.isLoaded).toBe(true);
     await act(async () => result.current.refresh());
-    expect(mockRefreshWallet).not.toHaveBeenCalled();
+    expect(mockRefreshWallet).toHaveBeenCalledTimes(1);
   } finally {
-    platformEnv.isDesktop = wasDesktop;
+    platformEnv.isNative = wasNative;
   }
 });
 

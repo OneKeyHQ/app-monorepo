@@ -155,7 +155,7 @@ function DustSweepReasonBreakdown({
         {...(canToggle
           ? {
               role: 'button',
-              cursor: 'pointer',
+              cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
               hitSlop: 8,
               accessibilityState: { expanded: open },
               onPress: () => setOpen((value) => !value),

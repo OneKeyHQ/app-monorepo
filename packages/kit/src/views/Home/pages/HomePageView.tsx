@@ -90,6 +90,11 @@ import {
 } from '../../../states/jotai/contexts/accountSelector';
 import { deferHeavyWorkUntilUIIdle } from '../../../utils/deferHeavyWork';
 import { NetworkUnsupportedWarning } from '../../Staking/components/ProtocolDetails/NetworkUnsupportedWarning';
+import {
+  HistoryFilterAppliedRow,
+  HistoryFilterBar,
+  HistoryFilterProvider,
+} from '../components/HistoryFilter';
 import { HomeHeaderGesture } from '../components/HomeHeaderGesture';
 import { HomeStickyHeaderContext } from '../components/HomeStickyHeaderContext';
 import { HomeSupportedWallet } from '../components/HomeSupportedWallet';
@@ -206,7 +211,13 @@ function HistoryTabNotificationAlertSlot() {
   if (focusedTab !== historyTabName) {
     return null;
   }
-  return <NotificationEnableAlert scene="txHistory" />;
+  return (
+    <>
+      <NotificationEnableAlert scene="txHistory" />
+      <HistoryFilterBar />
+      <HistoryFilterAppliedRow />
+    </>
+  );
 }
 
 function NoWalletContent({ tabBarHeight = 0 }: { tabBarHeight?: number }) {
@@ -807,15 +818,21 @@ function BaseHomePageView({
       fixedHeaderKey,
     ],
   );
+  const updateHeaderHeightRef = useRef(updateHeaderHeight);
+  updateHeaderHeightRef.current = updateHeaderHeight;
+  // Subscribed once: the motion usually ends in the commit that changes the
+  // header variant, after a re-subscription's cleanup and before its setup,
+  // and the held height would be lost.
   useEffect(
     () =>
       subscribeHomeHeaderMotion(() => {
         if (isHomeHeaderInMotion()) return;
         const height = pendingSharedHeight.current;
         pendingSharedHeight.current = undefined;
-        if (height !== undefined) updateHeaderHeight('shared', height);
+        if (height !== undefined)
+          updateHeaderHeightRef.current('shared', height);
       }),
-    [updateHeaderHeight],
+    [],
   );
   const handleFullHeaderLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -2037,13 +2054,15 @@ function BaseHomePageView({
     return (
       <HomeTradeColumnDockedContext.Provider value={showTradeColumn}>
         <HomeStickyHeaderContext.Provider value={stickyHeaderCtx}>
-          <Page fullPage testID={HomeTestIDs.page}>
-            {homePage}
-          </Page>
+          <HistoryFilterProvider sceneName={sceneName}>
+            <Page fullPage testID={HomeTestIDs.page}>
+              {homePage}
+            </Page>
+          </HistoryFilterProvider>
         </HomeStickyHeaderContext.Provider>
       </HomeTradeColumnDockedContext.Provider>
     );
-  }, [homePage, stickyHeaderCtx, showTradeColumn]);
+  }, [homePage, stickyHeaderCtx, showTradeColumn, sceneName]);
 }
 
 // The layout decision and the rendered header read the same token-list context.

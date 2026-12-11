@@ -9,6 +9,7 @@ import {
   SizableText,
   Stack,
   XStack,
+  closeAllTooltips,
   useShortcuts,
 } from '@onekeyhq/components';
 import type { IActionListSection } from '@onekeyhq/components';
@@ -17,6 +18,7 @@ import { useBrowserSubmenu } from '@onekeyhq/components/src/layouts/Navigation/T
 import { DesktopTabItem } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/DesktopTabItem';
 import { SortableListView } from '@onekeyhq/components/src/layouts/SortableListView';
 import type { ISortableListViewRef } from '@onekeyhq/components/src/layouts/SortableListView';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
@@ -52,6 +54,8 @@ import { DiscoveryTestIDs } from '../../testIDs';
 import { withBrowserProvider } from '../Browser/WithBrowserProvider';
 
 const TIMESTAMP_DIFF_MULTIPLIER = 2;
+const gearFadeStyle = { transition: 'opacity 150ms ease' };
+const gearVisibleStyle = { opacity: 1 };
 
 // Persist the last active tab ID across component mount/unmount cycles
 // so that returning to MultiTabBrowser restores the previously viewed dApp.
@@ -84,13 +88,17 @@ function DesktopCustomTabBar({ isExpanded }: { isExpanded?: boolean }) {
   // Without this, a duplicate open / missing close would leak the popover
   // count in BrowserSubmenuColumn and the sidebar would never collapse again.
   const newTabMenuOpenRef = useRef(false);
+  // Keeps the hover-only gear visible while its menu is open.
+  const [isBrowserMenuOpen, setIsBrowserMenuOpen] = useState(false);
   const handleNewTabMenuOpenChange = useCallback(
     (isOpen: boolean) => {
       if (isOpen && !newTabMenuOpenRef.current) {
         newTabMenuOpenRef.current = true;
+        setIsBrowserMenuOpen(true);
         reportPopoverOpen(true);
       } else if (!isOpen && newTabMenuOpenRef.current) {
         newTabMenuOpenRef.current = false;
+        setIsBrowserMenuOpen(false);
         reportPopoverOpen(false);
       }
     },
@@ -105,9 +113,11 @@ function DesktopCustomTabBar({ isExpanded }: { isExpanded?: boolean }) {
     },
     [reportPopoverOpen],
   );
-  const [{ newBrowserTabPosition }] = useSettingsPersistAtom();
+  const [{ newBrowserTabPosition, browserTabsExpandOnHover }] =
+    useSettingsPersistAtom();
   const currentTabPosition = newBrowserTabPosition ?? 'bottom';
-  const newTabPositionSections = useMemo<IActionListSection[]>(() => {
+  const expandOnHover = browserTabsExpandOnHover !== false;
+  const browserMenuSections = useMemo<IActionListSection[]>(() => {
     const options = [
       {
         value: 'top' as INewBrowserTabPosition,
@@ -121,6 +131,26 @@ function DesktopCustomTabBar({ isExpanded }: { isExpanded?: boolean }) {
       },
     ];
     return [
+      {
+        items: [
+          {
+            label: intl.formatMessage({
+              id: ETranslations.settings_browser_expand_tabs_on_hover__title,
+            }),
+            icon: 'CursorBoxOutline',
+            // A check mark like the sidebar's own menu; the row toggles it.
+            extra: expandOnHover ? (
+              <Icon name="CheckLargeOutline" size="$4" color="$icon" />
+            ) : null,
+            onPress: () => {
+              void backgroundApiProxy.serviceSetting.setBrowserTabsExpandOnHover(
+                !expandOnHover,
+              );
+            },
+            testID: 'browser-sidebar-expand-on-hover',
+          },
+        ],
+      },
       {
         title: intl.formatMessage({
           id: 'settings_browser_new_tab_position' as ETranslations,
@@ -141,7 +171,32 @@ function DesktopCustomTabBar({ isExpanded }: { isExpanded?: boolean }) {
         })),
       },
     ];
-  }, [currentTabPosition, intl]);
+  }, [currentTabPosition, expandOnHover, intl]);
+
+  // Right click on the column's empty space opens the same menu as the gear.
+  // Rows with their own menu stop the event first (DesktopTabItem).
+  const sectionRef = useRef<TamaguiElement>(null);
+  const browserMenuSectionsRef = useRef(browserMenuSections);
+  browserMenuSectionsRef.current = browserMenuSections;
+  useEffect(() => {
+    const section = sectionRef.current as HTMLElement | null;
+    if (!platformEnv.isDesktop || !section?.addEventListener) {
+      return undefined;
+    }
+    const handleContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      closeAllTooltips();
+      handleNewTabMenuOpenChange(true);
+      ActionList.show({
+        title: '',
+        triggerPosition: { x: event.clientX, y: event.clientY },
+        sections: browserMenuSectionsRef.current,
+        onOpenChange: handleNewTabMenuOpenChange,
+      });
+    };
+    section.addEventListener('contextmenu', handleContextMenu);
+    return () => section.removeEventListener('contextmenu', handleContextMenu);
+  }, [handleNewTabMenuOpenChange]);
 
   const { pinnedTabs, unpinnedTabs } = useMemo(() => {
     const allTabs = tabs ?? [];
@@ -358,7 +413,12 @@ function DesktopCustomTabBar({ isExpanded }: { isExpanded?: boolean }) {
   );
 
   return (
-    <Stack testID="sidebar-browser-section" flex={1}>
+    <Stack
+      ref={sectionRef}
+      testID="sidebar-browser-section"
+      flex={1}
+      group="browserTabColumn"
+    >
       <HandleRebuildBrowserData />
       {/* Fixed top area: buttons + pinned tabs + divider */}
       <Stack flexShrink={0}>
@@ -427,6 +487,7 @@ function DesktopCustomTabBar({ isExpanded }: { isExpanded?: boolean }) {
                     key={t.id}
                     onPress={onTabPress}
                     isCollapse={isCollapsed}
+                    stayCollapsed={!expandOnHover}
                     onBookmarkPress={handleBookmarkPress}
                     onPinnedPress={handlePinnedPress}
                     onClose={handleCloseTab}
@@ -516,6 +577,7 @@ function DesktopCustomTabBar({ isExpanded }: { isExpanded?: boolean }) {
               key={t.id}
               onPress={onTabPress}
               isCollapse={isCollapsed}
+              stayCollapsed={!expandOnHover}
               onBookmarkPress={handleBookmarkPress}
               onPinnedPress={handlePinnedPress}
               onClose={handleCloseTab}
@@ -533,12 +595,24 @@ function DesktopCustomTabBar({ isExpanded }: { isExpanded?: boolean }) {
         onDragEnd={onDragEnd}
         contentContainerStyle={{ pb: '$2' }}
       />
-      {!isCollapsed ? (
-        <XStack flexShrink={0} justifyContent="flex-end" px="$2" pb="$3">
+      {/* A column that stays collapsed shows its gear while hovered; the
+          space stays reserved so the tab list does not jump. */}
+      {!isCollapsed || !expandOnHover ? (
+        <XStack
+          flexShrink={0}
+          justifyContent={isCollapsed ? 'center' : 'flex-end'}
+          px={isCollapsed ? '$0' : '$2'}
+          pb="$3"
+          {...(isCollapsed && {
+            opacity: isBrowserMenuOpen ? 1 : 0,
+            style: gearFadeStyle,
+            '$group-browserTabColumn-hover': gearVisibleStyle,
+          })}
+        >
           <ActionList
             title=""
-            placement="top-end"
-            sections={newTabPositionSections}
+            placement={isCollapsed ? 'top-start' : 'top-end'}
+            sections={browserMenuSections}
             onOpenChange={handleNewTabMenuOpenChange}
             renderTrigger={
               <Stack

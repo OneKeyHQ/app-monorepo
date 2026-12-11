@@ -1,8 +1,8 @@
-import type { EDeviceCpuTier } from '../performance/devicePerformanceTierTypes';
+import type { TDeviceCpuTier } from '../performance/devicePerformanceTierTypes';
 
 export type TAnalyticsTier = 1 | 2 | 3;
 
-export function getAnalyticsTier(cpuTier: EDeviceCpuTier): TAnalyticsTier {
+export function getAnalyticsTier(cpuTier: TDeviceCpuTier): TAnalyticsTier {
   if (cpuTier === 'low') {
     return 1;
   }

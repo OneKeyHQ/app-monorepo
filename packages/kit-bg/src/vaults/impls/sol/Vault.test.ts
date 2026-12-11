@@ -10,12 +10,18 @@ priority fee they already carry. Also covers the token account rent a transfer
 funds (OK-66906): read from the chain when the tx is built, legacy constant only
 as a fallback.
 */
-import { createAssociatedTokenAccountInstruction } from '@solana/spl-token';
+import {
+  AuthorityType,
+  TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountInstruction,
+  createSetAuthorityInstruction,
+} from '@solana/spl-token';
 import {
   ComputeBudgetProgram,
   Keypair,
   SystemProgram,
   Transaction,
+  TransactionInstruction,
   TransactionMessage,
   VersionedTransaction,
 } from '@solana/web3.js';
@@ -57,7 +63,7 @@ import { ESignedTxBroadcastStatus } from '../../types';
 // eslint-disable-next-line import/first
 import { ClientCustomRpcSol } from './sdkSol/ClientCustomRpcSol';
 // eslint-disable-next-line import/first
-import SolVault from './Vault';
+import SolVault, { isAccountHandoverInstruction } from './Vault';
 
 // eslint-disable-next-line import/first
 import type ClientSol from './sdkSol/ClientSol';
@@ -1210,5 +1216,88 @@ describe('SolVault token account rent (OK-66906)', () => {
 
       expect(decodedTx.extraInfo).toBeNull();
     });
+  });
+});
+
+describe('isAccountHandoverInstruction', () => {
+  const owner = Keypair.generate().publicKey;
+  const other = Keypair.generate().publicKey;
+  const tokenAccount = Keypair.generate().publicKey;
+  const mint = Keypair.generate().publicKey;
+
+  it('flags an assign and a token account handed to another owner', () => {
+    expect(
+      isAccountHandoverInstruction(
+        SystemProgram.assign({ accountPubkey: owner, programId: other }),
+      ),
+    ).toBe(true);
+    expect(
+      isAccountHandoverInstruction(
+        createSetAuthorityInstruction(
+          tokenAccount,
+          owner,
+          AuthorityType.AccountOwner,
+          other,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('flags an owner change padded past its length, which the token program still runs', () => {
+    const exact = createSetAuthorityInstruction(
+      tokenAccount,
+      owner,
+      AuthorityType.AccountOwner,
+      other,
+    );
+    const padded = new TransactionInstruction({
+      programId: exact.programId,
+      keys: exact.keys,
+      data: Buffer.concat([exact.data, Buffer.from([0])]),
+    });
+    expect(isAccountHandoverInstruction(padded)).toBe(true);
+  });
+
+  it('flags a token batch, whose own instructions it does not read', () => {
+    expect(
+      isAccountHandoverInstruction(
+        new TransactionInstruction({
+          programId: TOKEN_PROGRAM_ID,
+          keys: [],
+          data: Buffer.from([255, 1, 2]),
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('leaves a transfer, a mint authority change and an unreadable instruction alone', () => {
+    expect(
+      isAccountHandoverInstruction(
+        SystemProgram.transfer({
+          fromPubkey: owner,
+          toPubkey: other,
+          lamports: 1,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isAccountHandoverInstruction(
+        createSetAuthorityInstruction(
+          mint,
+          owner,
+          AuthorityType.MintTokens,
+          other,
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      isAccountHandoverInstruction(
+        new TransactionInstruction({
+          programId: SystemProgram.programId,
+          keys: [],
+          data: Buffer.from([255]),
+        }),
+      ),
+    ).toBe(false);
   });
 });

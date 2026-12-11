@@ -76,6 +76,7 @@ import SwapSlippageTriggerContainer from './SwapSlippageTriggerContainer';
 interface ISwapQuoteResultProps {
   quoteResult?: IFetchQuoteResult;
   fixedReverseRate?: boolean;
+  hasXmrQuoteAddresses?: boolean;
   onOpenProviderList?: () => void;
   refreshAction: (manual?: boolean) => void;
 }
@@ -148,6 +149,7 @@ function SwapQuoteResultAccordion({
 
 const SwapQuoteResult = ({
   fixedReverseRate,
+  hasXmrQuoteAddresses = true,
   onOpenProviderList,
   quoteResult,
   refreshAction,
@@ -290,6 +292,9 @@ const SwapQuoteResult = ({
         }}
       />
     );
+  }
+  if (!hasXmrQuoteAddresses) {
+    return null;
   }
   if (isWaitingForQuote) {
     return (

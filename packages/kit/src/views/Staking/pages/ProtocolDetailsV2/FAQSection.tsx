@@ -16,8 +16,8 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes/modal';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import { getImportFromToken } from '@onekeyhq/shared/types/earn/earnProvider.constants';
@@ -42,10 +42,9 @@ export function FAQSection({
   desktopEarnLayout?: boolean;
 }) {
   const media = useMedia();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const faqContentId = useId();
-  const isDesktopEarn = Boolean(
-    desktopEarnLayout && platformEnv.isDesktop && media.gtMd,
-  );
+  const isDesktopEarn = Boolean(desktopEarnLayout && isEarnDesktopDesign);
   const navigation = useAppNavigation();
   const {
     activeAccount: { wallet },

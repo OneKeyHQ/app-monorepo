@@ -337,13 +337,17 @@ function PerpSettingsMainContent({
   showActivityCenterEntry = false,
   showChartPositionSetting = false,
   showGuideEntry = false,
+  showSigningManagementEntry = false,
   onOpenActivityCenter,
   onOpenLayoutSettings,
+  onOpenSigningManagement,
   referralContent,
   showDevSettings = true,
   onOpenGuide,
 }: Omit<IPerpSettingsPopoverContentProps, 'closePopover'> & {
+  showSigningManagementEntry?: boolean;
   onOpenLayoutSettings?: () => void;
+  onOpenSigningManagement?: () => void;
   referralContent?: ReactNode;
   showDevSettings?: boolean;
 }) {
@@ -393,54 +397,72 @@ function PerpSettingsMainContent({
         />
       </ListItem>
 
+      {showSigningManagementEntry && onOpenSigningManagement ? (
+        <ListItem
+          mx="$0"
+          px="$3"
+          title={intl.formatMessage({
+            id: ETranslations.perp_trade_signing__title,
+          })}
+          titleProps={{ size: '$bodyMdMedium' }}
+          onPress={onOpenSigningManagement}
+          testID="perp-signing-management"
+        >
+          <Icon name="ChevronRightOutline" size="$4" color="$iconSubdued" />
+        </ListItem>
+      ) : null}
+
       <SpotDustingOptOutSetting />
 
-      <ListItem
-        mx="$0"
-        px="$3"
-        titleProps={{ size: '$bodyMdMedium' }}
-        subtitleProps={{ size: '$bodySm' }}
-        title={intl.formatMessage({
-          id: ETranslations.perps_settings_shows_buy_sell_title,
-        })}
-        cursor="default"
-      >
-        <Switch
-          testID="perp-switch"
-          size={ESwitchSize.small}
-          value={perpsCustomSettings.showTradeMarks ?? true}
-          onChange={(value) => {
-            setPerpsCustomSettings((prev) => ({
-              ...prev,
-              showTradeMarks: value,
-            }));
-          }}
-        />
-      </ListItem>
+      {/* The desktop chart has these switches in its own menu. */}
+      {isDesktopLayout ? null : (
+        <>
+          <ListItem
+            mx="$0"
+            px="$3"
+            titleProps={{ size: '$bodyMdMedium' }}
+            subtitleProps={{ size: '$bodySm' }}
+            title={intl.formatMessage({
+              id: ETranslations.perps_settings_shows_buy_sell_title,
+            })}
+            cursor="default"
+          >
+            <Switch
+              testID="perp-switch"
+              size={ESwitchSize.small}
+              value={perpsCustomSettings.showTradeMarks ?? true}
+              onChange={(value) => {
+                setPerpsCustomSettings((prev) => ({
+                  ...prev,
+                  showTradeMarks: value,
+                }));
+              }}
+            />
+          </ListItem>
 
-      <ListItem
-        mx="$0"
-        px="$3"
-        titleProps={{ size: '$bodyMdMedium' }}
-        subtitleProps={{ size: '$bodySm' }}
-        title={intl.formatMessage({
-          id: ETranslations.perps_settings_shows_positions_title,
-        })}
-        cursor="default"
-      >
-        <Switch
-          testID="perp-switch"
-          size={ESwitchSize.small}
-          value={perpsCustomSettings.showChartLines ?? true}
-          onChange={(value) => {
-            setPerpsCustomSettings((prev) =>
-              setPerpsChartLinesSetting(prev, value, {
-                hasLiquidationLineSwitch: isDesktopLayout,
-              }),
-            );
-          }}
-        />
-      </ListItem>
+          <ListItem
+            mx="$0"
+            px="$3"
+            titleProps={{ size: '$bodyMdMedium' }}
+            subtitleProps={{ size: '$bodySm' }}
+            title={intl.formatMessage({
+              id: ETranslations.perps_settings_shows_positions_title,
+            })}
+            cursor="default"
+          >
+            <Switch
+              testID="perp-switch"
+              size={ESwitchSize.small}
+              value={perpsCustomSettings.showChartLines ?? true}
+              onChange={(value) => {
+                setPerpsCustomSettings((prev) =>
+                  setPerpsChartLinesSetting(prev, value),
+                );
+              }}
+            />
+          </ListItem>
+        </>
+      )}
 
       {isDesktopLayout ? (
         <ListItem
@@ -557,13 +579,22 @@ function PerpSettingsMenuContent({
     });
   };
 
+  const openSigningManagement = () =>
+    closeThenOpen(async () => {
+      const { showPerpSigningManagementDialog } =
+        await import('./PerpSigningManagement');
+      showPerpSigningManagementDialog(intl);
+    });
+
   const renderSettingsContent = (referralContent?: ReactNode) => (
     <PerpSettingsMainContent
       referralContent={referralContent}
       showDevSettings={!isPopover}
       showGuideEntry={isPopover && showGuideEntry}
       showChartPositionSetting={isPopover && showChartPositionSetting}
+      showSigningManagementEntry={isPopover}
       onOpenGuide={() => closeThenOpen(onOpenGuide ?? showGuide)}
+      onOpenSigningManagement={openSigningManagement}
       onOpenLayoutSettings={() =>
         closeThenOpen(() => {
           showPerpLayoutSettingsDialog({
@@ -634,6 +665,7 @@ function PerpSettingsMenuContent({
       onOpenPortfolio={
         onOpenPortfolio ? () => closeThenOpen(onOpenPortfolio) : undefined
       }
+      onOpenSigningManagement={!isPopover ? openSigningManagement : undefined}
       renderActivityCenter={
         showActivityCenterEntry
           ? (menuShortcuts) => (

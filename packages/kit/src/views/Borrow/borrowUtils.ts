@@ -10,7 +10,7 @@ import {
   ETabEarnRoutes,
 } from '@onekeyhq/shared/src/routes';
 import type {
-  IBorrowReserveFormTab,
+  IBorrowReserveSide,
   IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
@@ -40,10 +40,6 @@ export const BorrowNavigation = {
           }
         : undefined,
     );
-  },
-
-  popToBorrowHome(navigation: IAppNavigation) {
-    void safePushToEarnRoute(navigation, ETabEarnRoutes.BorrowHome);
   },
 
   // Navigate from deep link (when user clicks a borrow share link)
@@ -80,7 +76,12 @@ export const BorrowNavigation = {
       isModal?: boolean;
       accountId?: string;
       indexedAccountId?: string;
-      tab?: IBorrowReserveFormTab;
+      // The side the page opens on (12-04)
+      tab?: IBorrowReserveSide;
+      /**
+       * @deprecated Ignored: the reserve page holds no form (12-04), so no
+       * amount is carried to it (G4.5)
+       */
       amount?: string;
     },
   ) {
@@ -94,7 +95,6 @@ export const BorrowNavigation = {
       accountId: params.accountId,
       indexedAccountId: params.indexedAccountId,
       tab: params.tab,
-      amount: params.amount,
     };
 
     if (params.isModal) {
@@ -185,6 +185,7 @@ export const BorrowNavigation = {
       providerLogoURI?: string;
       type: EManagePositionType;
       withdrawOnly?: boolean;
+      depositOnly?: boolean;
     },
   ) {
     navigation.pushModal(EModalRoutes.StakingModal, {
@@ -202,6 +203,7 @@ export const BorrowNavigation = {
         providerLogoURI: params.providerLogoURI,
         type: params.type,
         withdrawOnly: params.withdrawOnly,
+        depositOnly: params.depositOnly,
       },
     });
   },

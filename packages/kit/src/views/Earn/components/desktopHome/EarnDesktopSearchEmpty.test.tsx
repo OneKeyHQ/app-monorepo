@@ -23,9 +23,14 @@ jest.mock('@onekeyhq/components', () => {
       </button>
     ),
     SizableText: Box,
+    Stack: Box,
+    XStack: Box,
     YStack: Box,
   };
 });
+jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
+  ListItem: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
 
 it.each([
   {

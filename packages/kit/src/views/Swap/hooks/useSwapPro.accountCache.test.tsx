@@ -343,8 +343,8 @@ jest.mock('../../../hooks/useDebounce', () => ({
 
 import {
   useSwapProAccount,
-  useSwapProTokenInit,
   useSwapProActionsQuote,
+  useSwapProTokenInit,
 } from './useSwapPro';
 
 const accountServices = (

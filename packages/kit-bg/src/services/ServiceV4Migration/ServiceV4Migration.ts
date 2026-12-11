@@ -40,11 +40,6 @@ import { v4PresetNetworkIds } from '../../migrations/v4ToV5Migration/v4data/netw
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import v4dbHubs from '../../migrations/v4ToV5Migration/v4dbHubs';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
-import {
-  V4_INDEXED_DB_NAME,
-  V4_REALM_DB_NAME,
-} from '../../migrations/v4ToV5Migration/v4local/v4localDBConsts';
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import v4localDbExists from '../../migrations/v4ToV5Migration/v4local/v4localDbExists';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { EV4LocalDBStoreNames } from '../../migrations/v4ToV5Migration/v4local/v4localDBStoreNames';
@@ -210,7 +205,7 @@ class ServiceV4Migration extends ServiceBase {
         return count > value;
       },
       {
-        name: `check db records count: ${name}`,
+        stage: 'eligibility',
         errorResultFn: () => false,
       },
     );
@@ -219,13 +214,7 @@ class ServiceV4Migration extends ServiceBase {
   async checkV5HasUserData(): Promise<boolean> {
     return v4dbHubs.logger.runAsyncWithCatch(
       async () => {
-        // Check if V5 password is set (similar to V4 password check)
-        // If password is set, consider migration as completed
-        const isV5PasswordSet = await localDb.isPasswordSet();
-        if (isV5PasswordSet) {
-          return true;
-        }
-
+        // Onboarding can set the app password before importing any wallet.
         // Check if V5 has user-created wallets (HD, HW, Imported, Watching)
         // Exclude system default wallets (imported, watching, external)
         const { wallets } = await localDb.getAllWallets();
@@ -260,7 +249,7 @@ class ServiceV4Migration extends ServiceBase {
         return false;
       },
       {
-        name: 'check v5 has user data',
+        stage: 'eligibility',
         errorResultFn: () => false,
       },
     );
@@ -288,7 +277,7 @@ class ServiceV4Migration extends ServiceBase {
         return hasMigratedWallets || hasMigratedAccounts;
       },
       {
-        name: 'check migration completed',
+        stage: 'eligibility',
         errorResultFn: () => false,
       },
     );
@@ -377,9 +366,7 @@ class ServiceV4Migration extends ServiceBase {
     v4dbExist = await v4dbHubs.logger.runAsyncWithCatch(
       async () => this.checkIfV4DbExist(),
       {
-        name: `check v4 db exist: ${
-          platformEnv.isNative ? V4_REALM_DB_NAME : V4_INDEXED_DB_NAME
-        }`,
+        stage: 'eligibility',
         errorResultFn: () => false,
       },
     );
@@ -397,7 +384,7 @@ class ServiceV4Migration extends ServiceBase {
           return false;
         },
         {
-          name: 'check v4 password set',
+          stage: 'eligibility',
           errorResultFn: () => false,
         },
       );
@@ -555,7 +542,7 @@ class ServiceV4Migration extends ServiceBase {
         };
       },
       {
-        name: 'should migrate password check',
+        stage: 'password',
         errorResultFn: () => ({
           isV4AddressBookAvailable: false,
           isV4PasswordSet: true,
@@ -575,24 +562,26 @@ class ServiceV4Migration extends ServiceBase {
     this.migrationPayload = undefined;
     await this.clearV4MigrationPayload();
 
-    let migrateV4PasswordOk = false;
     let migrateV4SecurePasswordOk = false;
 
-    migrateV4PasswordOk = await v4dbHubs.logger.runAsyncWithCatch(
+    const passwordAdoption = await v4dbHubs.logger.runAsyncWithCatch(
       async () => this.migrationAccount.migrateV4PasswordToV5(),
       {
-        name: 'migrate v4 password to v5',
-        errorResultFn: () => false,
+        stage: 'password',
+        errorResultFn: 'throwError',
       },
     );
 
-    migrateV4SecurePasswordOk = await v4dbHubs.logger.runAsyncWithCatch(
-      async () => this.migrationSecurePassword.convertV4SecurePasswordToV5(),
-      {
-        name: 'migrate v4 secure password to v5',
-        errorResultFn: () => false,
-      },
-    );
+    if (passwordAdoption === 'adopted') {
+      // V4 and V5 use the same secure-storage key. Convert the old value once.
+      migrateV4SecurePasswordOk = await v4dbHubs.logger.runAsyncWithCatch(
+        async () => this.migrationSecurePassword.convertV4SecurePasswordToV5(),
+        {
+          stage: 'password',
+          errorResultFn: () => false,
+        },
+      );
+    }
 
     const { shouldMigratePassword } = await this.shouldMigratePassword();
 
@@ -613,7 +602,7 @@ class ServiceV4Migration extends ServiceBase {
           return passwordRes?.password || '';
         },
         {
-          name: 'prompt password verify',
+          stage: 'password',
           errorResultFn: 'throwError',
         },
       );
@@ -626,8 +615,7 @@ class ServiceV4Migration extends ServiceBase {
     const wallets = await v4dbHubs.logger.runAsyncWithCatch(
       async () => this.migrationAccount.getV4Wallets(),
       {
-        name: 'get v4 wallets',
-        logResultFn: (result) => `wallets count: ${result.length}`,
+        stage: 'prepareMigration',
         errorResultFn: () => [],
       },
     );
@@ -638,8 +626,7 @@ class ServiceV4Migration extends ServiceBase {
           v4wallets: wallets,
         }),
       {
-        name: 'build v4 wallets for backup',
-        logResultFn: (result) => `wallets for backup count: ${result.length}`,
+        stage: 'backup',
         errorResultFn: () => [],
       },
     );
@@ -659,7 +646,8 @@ class ServiceV4Migration extends ServiceBase {
           v5password,
           v4password: isV4PasswordEqualToV5 === true ? v5password : '',
           isV4PasswordEqualToV5,
-          migrateV4PasswordOk,
+          migrateV4PasswordOk:
+            passwordAdoption !== 'unchanged' && isV4PasswordEqualToV5 === true,
           migrateV4SecurePasswordOk,
           shouldBackup: walletsForBackup.length > 0,
           wallets,
@@ -677,16 +665,7 @@ class ServiceV4Migration extends ServiceBase {
         return migrationPayload;
       },
       {
-        name: 'prepare migration payload',
-        logResultFn: (result) =>
-          JSON.stringify({
-            migrateV4PasswordOk: result?.migrateV4PasswordOk,
-            migrateV4SecurePasswordOk: result?.migrateV4SecurePasswordOk,
-            shouldBackup: result?.shouldBackup,
-            walletsCount: result?.wallets?.length,
-            walletsForBackupCount: result?.walletsForBackup?.length,
-            totalWalletsAndAccounts: result?.totalWalletsAndAccounts,
-          }),
+        stage: 'prepareMigration',
         errorResultFn: 'throwError',
       },
     );
@@ -712,8 +691,7 @@ class ServiceV4Migration extends ServiceBase {
     const walletsForBackup = await v4dbHubs.logger.runAsyncWithCatch(
       async () => this?.migrationPayload?.walletsForBackup || [],
       {
-        name: 'get walletsForBackup from migrationPayload',
-        logResultFn: (result) => `walletsForBackup count: ${result.length}`,
+        stage: 'backup',
         errorResultFn: () => [],
       },
     );
@@ -735,15 +713,6 @@ class ServiceV4Migration extends ServiceBase {
     };
 
     for (const w of walletsForBackup) {
-      v4dbHubs.logger.log({
-        name: 'loop walletsForBackup',
-        type: 'info',
-        payload: JSON.stringify({
-          id: w?.wallet?.id,
-          name: w?.wallet?.name,
-          accountsCount: w?.wallet?.accounts?.length,
-        }),
-      });
       if (w.isHD) {
         const accountsCount = w?.wallet?.accounts?.length || 0;
         hdWalletSectionData.data.push({
@@ -757,27 +726,10 @@ class ServiceV4Migration extends ServiceBase {
             },
           ),
         });
-        v4dbHubs.logger.log({
-          name: 'push hd wallet for backup',
-          type: 'info',
-          payload: JSON.stringify({
-            id: w?.wallet?.id,
-            name: w?.wallet?.name,
-            count: accountsCount,
-          }),
-        });
       }
       if (w?.isImported) {
         if (w?.wallet?.accounts?.length) {
           for (const accountId of w.wallet.accounts) {
-            v4dbHubs.logger.log({
-              name: 'loop importedAccountsForBackup',
-              type: 'info',
-              payload: JSON.stringify({
-                walletId: w?.wallet?.id,
-                accountId,
-              }),
-            });
             await v4dbHubs.logger.runAsyncWithCatch(
               async () => {
                 const v4account = await v4dbHubs.v4localDb.getRecordById({
@@ -851,18 +803,7 @@ class ServiceV4Migration extends ServiceBase {
                 }
               },
               {
-                name: 'push imported account for backup',
-                logResultFn: (result) =>
-                  JSON.stringify({
-                    walletId: w?.wallet?.id,
-                    accountId: result?.accountId,
-                    accountName: result?.account?.name,
-                    coinType: result?.account?.coinType,
-                    networkId: result?.networkId,
-                    networkName: result?.network?.name,
-                    address: result?.account?.address,
-                    pub: result?.account?.pub,
-                  }),
+                stage: 'backup',
                 errorResultFn: () => undefined,
               },
             );
@@ -890,7 +831,7 @@ class ServiceV4Migration extends ServiceBase {
     return v4dbHubs.logger.runAsyncWithCatch(
       async () => this.migrationAccount.revealV4HdMnemonic({ hdWalletId }),
       {
-        name: `reveal v4 hd mnemonic: ${hdWalletId}`,
+        stage: 'backup',
         errorResultFn: 'throwError',
       },
     );
@@ -912,7 +853,7 @@ class ServiceV4Migration extends ServiceBase {
           password,
         }),
       {
-        name: `reveal v4 imported private key: ${accountId}`,
+        stage: 'backup',
         errorResultFn: 'throwError',
       },
     );
@@ -968,16 +909,8 @@ class ServiceV4Migration extends ServiceBase {
       for (const v4walletInfo of v4wallets) {
         await v4dbHubs.logger.runAsyncWithCatch(
           async () => {
-            v4dbHubs.logger.saveWalletDetailsV4({
-              v4walletId: v4walletInfo?.wallet?.id,
-              v4wallet: v4walletInfo?.wallet,
-            });
             const onWalletMigrated: IV4OnWalletMigrated = async (v5wallet) => {
               try {
-                v4dbHubs.logger.saveWalletDetailsV5({
-                  v4walletId: v4walletInfo?.wallet?.id,
-                  v5wallet,
-                });
                 await increaseProgressOfAccount();
                 await simpleDb.v4MigrationResult.saveMigratedWalletId({
                   v4walletId: v4walletInfo?.wallet?.id,
@@ -992,10 +925,6 @@ class ServiceV4Migration extends ServiceBase {
               v4account,
             ) => {
               try {
-                v4dbHubs.logger.saveAccountDetailsV5({
-                  v4accountId: v4account?.id,
-                  v5account,
-                });
                 await increaseProgressOfAccount();
                 await simpleDb.v4MigrationResult.saveMigratedAccountId({
                   v4accountId: v4account?.id,
@@ -1022,7 +951,7 @@ class ServiceV4Migration extends ServiceBase {
                   await timerUtils.wait(300);
                 },
                 {
-                  name: `migrate hw wallet: ${v4walletInfo?.wallet?.id}`,
+                  stage: 'hardwareWallets',
                   errorResultFn: () => undefined,
                 },
               );
@@ -1040,7 +969,7 @@ class ServiceV4Migration extends ServiceBase {
                   await timerUtils.wait(300);
                 },
                 {
-                  name: `migrate hd wallet: ${v4walletInfo?.wallet?.id}`,
+                  stage: 'hdWallets',
                   errorResultFn: () => undefined,
                 },
               );
@@ -1058,7 +987,7 @@ class ServiceV4Migration extends ServiceBase {
                   await timerUtils.wait(300);
                 },
                 {
-                  name: `migrate imported accounts: ${v4walletInfo?.wallet?.id}`,
+                  stage: 'importedAccounts',
                   errorResultFn: () => undefined,
                 },
               );
@@ -1076,7 +1005,7 @@ class ServiceV4Migration extends ServiceBase {
                   await timerUtils.wait(300);
                 },
                 {
-                  name: `migrate watching accounts: ${v4walletInfo?.wallet?.id}`,
+                  stage: 'watchingAccounts',
                   errorResultFn: () => undefined,
                 },
               );
@@ -1085,13 +1014,7 @@ class ServiceV4Migration extends ServiceBase {
             return v4walletInfo;
           },
           {
-            name: `migrate each wallet: ${v4walletInfo?.wallet?.id}`,
-            logResultFn: (result) =>
-              JSON.stringify({
-                id: result?.wallet?.id,
-                name: result?.wallet?.name,
-                accountsCount: result?.wallet?.accounts?.length,
-              }),
+            stage: 'wallets',
             errorResultFn: () => undefined,
           },
         );
@@ -1107,7 +1030,7 @@ class ServiceV4Migration extends ServiceBase {
       await v4dbHubs.logger.runAsyncWithCatch(
         async () => this.migrationAddressBook.convertV4ContactsToV5(),
         {
-          name: 'convert v4 contacts to v5',
+          stage: 'addressBook',
           errorResultFn: () => undefined,
         },
       );
@@ -1121,7 +1044,7 @@ class ServiceV4Migration extends ServiceBase {
       await v4dbHubs.logger.runAsyncWithCatch(
         async () => this.migrationDiscover.convertV4DiscoverToV5(),
         {
-          name: 'convert v4 discover to v5',
+          stage: 'discover',
           errorResultFn: () => undefined,
         },
       );
@@ -1135,7 +1058,7 @@ class ServiceV4Migration extends ServiceBase {
       await v4dbHubs.logger.runAsyncWithCatch(
         async () => this.migrationHistory.migrateLocalPendingTxs(),
         {
-          name: 'migrate v4 local pending txs',
+          stage: 'history',
           errorResultFn: () => undefined,
         },
       );
@@ -1145,12 +1068,17 @@ class ServiceV4Migration extends ServiceBase {
       }));
 
       if (isFirstTimeMigration) {
+        const migrateBiometricSettings =
+          this.migrationPayload?.migrateV4PasswordOk === true;
         // **** migrate settings
         await timerUtils.wait(600);
         await v4dbHubs.logger.runAsyncWithCatch(
-          async () => this.migrationSettings.migrateSettings(),
+          async () =>
+            this.migrationSettings.migrateSettings({
+              migrateBiometricSettings,
+            }),
           {
-            name: 'migrate v4 settings',
+            stage: 'settings',
             errorResultFn: () => undefined,
           },
         );
@@ -1160,13 +1088,15 @@ class ServiceV4Migration extends ServiceBase {
         }));
 
         // **** migrate secure password for desktop
-        await v4dbHubs.logger.runAsyncWithCatch(
-          async () => this.migrationSecurePassword.writeSecurePasswordToV5(),
-          {
-            name: 'migrate secure password for desktop',
-            errorResultFn: () => undefined,
-          },
-        );
+        if (migrateBiometricSettings) {
+          await v4dbHubs.logger.runAsyncWithCatch(
+            async () => this.migrationSecurePassword.writeSecurePasswordToV5(),
+            {
+              stage: 'password',
+              errorResultFn: () => undefined,
+            },
+          );
+        }
       }
 
       // ----------------------------------------------
@@ -1181,6 +1111,7 @@ class ServiceV4Migration extends ServiceBase {
       await v4migrationPersistAtom.set((v) => ({
         ...v,
         v4migrationAutoStartDisabled: true,
+        v4PasswordAdopted: false,
       }));
 
       return {

@@ -6,6 +6,8 @@ import { LOAN_BAR_SURFACES, useLoanToneColors } from './loanToneColors';
 
 import type { ILoanLtvTone } from './loanLtvBar.types';
 
+const WALL_WIDTH = 2;
+
 const clamp = (share: number) => Math.min(1, Math.max(0, share));
 const toPercent = (share: number) => `${clamp(share) * 100}%` as const;
 
@@ -102,8 +104,9 @@ export function LoanLtvMiniBar({
           top={1}
           bottom={1}
           left={toPercent(cap)}
-          w={2}
-          ml={-1}
+          w={WALL_WIDTH}
+          // Centered on the cap, as the thumb is on its value
+          ml={-WALL_WIDTH / 2}
           borderRadius="$full"
           backgroundColor={surfaces.wall}
         />

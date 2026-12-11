@@ -96,6 +96,7 @@ import type ServiceSwap from '../services/ServiceSwap';
 import type ServiceThirdPartyHardware from '../services/ServiceThirdPartyHardware';
 import type ServiceToken from '../services/ServiceToken';
 import type ServiceTokenViewModel from '../services/ServiceTokenViewModel';
+import type ServiceTradingViewNativeLayouts from '../services/ServiceTradingViewNativeLayouts';
 import type ServiceTransaction from '../services/ServiceTransaction';
 import type ServiceTravelMode from '../services/ServiceTravelMode';
 import type ServiceUnifoldDeposit from '../services/ServiceUnifoldDeposit';
@@ -503,6 +504,12 @@ class BackgroundApiProxy
 
   get servicePrimeTransfer(): ServicePrimeTransfer {
     return this.getProxyService<ServicePrimeTransfer>('servicePrimeTransfer');
+  }
+
+  get serviceTradingViewNativeLayouts(): ServiceTradingViewNativeLayouts {
+    return this.getProxyService<ServiceTradingViewNativeLayouts>(
+      'serviceTradingViewNativeLayouts',
+    );
   }
 
   get serviceWalletBanner(): ServiceWalletBanner {

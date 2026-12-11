@@ -468,3 +468,51 @@ test('spellchecks changed files that still exist and skips deleted ones (real gi
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test('checks Android Fabric props in local TSX spreads using oxlint scopes', () => {
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-fabric-'));
+  const configPath = path.join(fixtureDir, 'oxlintrc.json');
+  const fixturePath = path.join(fixtureDir, 'Transition.tsx');
+  const pluginPath = require.resolve('../plugins/eslint-plugin-onekey');
+  const oxlint = resolvePackageBinary(
+    'oxlint',
+    path.resolve(__dirname, '../..'),
+  );
+  const lint = () =>
+    execFileSync(
+      process.execPath,
+      [oxlint, '--config', configPath, '--format', 'unix', fixturePath],
+      { encoding: 'utf8' },
+    );
+  const write = (guard) =>
+    fs.writeFileSync(
+      fixturePath,
+      `
+      const transitionProps = {
+        pointerEvents: shown ? ('auto' as const) : ('none' as const),
+        ...(!platformEnv.isNative && { transition: 'quick' as const }),
+      } as const;
+      const props = { ...transitionProps, ...${guard} } as const;
+      function Panel(transitionProps: object) {
+        return <View {...(props as typeof props)} />;
+      }
+    `,
+    );
+
+  try {
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        jsPlugins: [pluginPath],
+        categories: { correctness: 'off' },
+        rules: { 'onekey/no-unsafe-android-fabric-flattening': 'error' },
+      }),
+    );
+    write('{ collapsable: platformEnv.isNativeAndroid ? false : undefined }');
+    assert.doesNotThrow(lint);
+    write('{ collapsable: platformEnv.isNativeIOS ? false : undefined }');
+    assert.throws(lint, { stdout: /Dynamic `pointerEvents` on <View>/ });
+  } finally {
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
+  }
+});

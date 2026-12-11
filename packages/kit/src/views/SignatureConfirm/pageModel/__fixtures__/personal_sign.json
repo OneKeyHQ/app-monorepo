@@ -1,0 +1,1 @@
+{"name":"personal_sign","about":"T1.9 SignText","request":{"path":"parse-signature","networkId":"evm--42161","accountAddress":"0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266","origin":"https://app.example.net","data":"Sign in to app.example.net\nNonce: 8F3a"},"reply":{"code":0,"message":"Success","data":{}}}

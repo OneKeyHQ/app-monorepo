@@ -137,6 +137,17 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 
+// Any description line drawn with HyperlinkText shows its copy key here
+jest.mock('@onekeyhq/kit/src/components/HyperlinkText', () => ({
+  HyperlinkText: ({
+    testID,
+    translationId,
+  }: {
+    testID?: string;
+    translationId?: string;
+  }) => <div data-testid={testID}>{translationId}</div>,
+}));
+
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({ children }: { children?: ReactNode }) =>
     children,
@@ -293,10 +304,6 @@ jest.mock('./EModeCategorySelect', () => ({
   },
 }));
 
-jest.mock('./EModeDescription', () => ({
-  EModeDescription: () => <div data-testid="e-mode-description" />,
-}));
-
 jest.mock('./EModeImpactSection', () => ({
   EModeImpactSection: () => <div data-testid="e-mode-impact" />,
 }));
@@ -332,6 +339,14 @@ describe('BorrowEModeSwitch status rendering', () => {
       isError: false,
       refresh: mockRefresh,
     };
+  });
+
+  // The design has no text under the title (MANAGE-07)
+  it('shows the category picker with no description or Learn more', () => {
+    render(<BorrowEModeSwitch />);
+    expect(screen.getByTestId('e-mode-selector')).toBeTruthy();
+    expect(screen.queryByTestId('borrow-e-mode-description')).toBeNull();
+    expect(screen.queryByText('manage_e_mode__desc')).toBeNull();
   });
 
   it('passes the selected market logo to the required-action flow', () => {

@@ -1,10 +1,9 @@
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import {
   Button,
-  Empty,
   SizableText,
   Spinner,
   Stack,
@@ -14,10 +13,12 @@ import {
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { ProtocolValueCell } from '@onekeyhq/kit/src/components/DeFi/ProtocolValueCell';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { EarnListEmptyState } from '../../../components/EarnListEmptyState';
+import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
 import { EarnTestIDs } from '../../../testIDs';
 import { GroupRow, useGroupExpansion } from '../mobile/GroupRow';
+import { withSentDepositCards } from '../mobile/sentDeposits.utils';
 import { useRepeatedProtocolNetworkNames } from '../mobile/useRepeatedProtocolNetworkNames';
 import { useCardFocus, useFocusRequestOnce } from '../useCardFocus';
 
@@ -26,7 +27,9 @@ import { EarnPositionDesktopBlock } from './EarnPositionDesktopBlock';
 
 import type { IEarnPositionCardHandlers } from '../mobile/EarnPositionCard';
 import type { IEarnProtocolView } from '../mobile/earnPositionModel';
+import type { IEarnCardLanding } from '../mobile/useSentDepositCards';
 
+const NO_CARDS: IEarnProtocolView[] = [];
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
 function EmptyDesktopPortfolio({
@@ -130,7 +133,9 @@ function EmptyDesktopPortfolio({
 function BasicDeFiAssetsDesktopTab({
   focusRequest,
   focusCardRequest,
+  landingCardRequest,
   protocols,
+  sentDepositCards = NO_CARDS,
   isLoading,
   isUnavailable = false,
   isNetworkFiltered = false,
@@ -144,7 +149,14 @@ function BasicDeFiAssetsDesktopTab({
   focusRequest?: { protocols: string[]; at: number };
   /** A Your loans card: its market's one card, once it is in */
   focusCardRequest?: { cardKeys: string[]; at: number };
+  /** A first deposit's holding just read: its card flashes once (D173) */
+  landingCardRequest?: IEarnCardLanding;
   protocols: IEarnProtocolView[];
+  /**
+   * Deposits sent and not read yet, on Pending cards (D174): drawn with the
+   * cards, out of the overview's split
+   */
+  sentDepositCards?: IEarnProtocolView[];
   isLoading: boolean;
   isUnavailable?: boolean;
   isNetworkFiltered?: boolean;
@@ -154,15 +166,18 @@ function BasicDeFiAssetsDesktopTab({
   const intl = useIntl();
   const currencyInfo = useCurrency();
   const expansion = useGroupExpansion();
-  const networkNames = useRepeatedProtocolNetworkNames(protocols);
   // The cards a share of the bar or a request scrolls to
-  const { flashKeys, registerAnchor, scrollToCards } = useCardFocus({
-    isOpen: expansion.isExpanded,
-    open: expansion.open,
-  });
-  const positionsLabel = intl.formatMessage({
-    id: ETranslations.earn_positions,
-  });
+  const { flashKeys, registerAnchor, scrollToCards, flashCards } = useCardFocus(
+    {
+      isOpen: expansion.isExpanded,
+      open: expansion.open,
+    },
+  );
+  const cards = useMemo(
+    () => withSentDepositCards(protocols, sentDepositCards),
+    [protocols, sentDepositCards],
+  );
+  const networkNames = useRepeatedProtocolNetworkNames(cards);
   const priceUnavailableLabel = intl.formatMessage({
     id: ETranslations.wallet_price_unavailable,
   });
@@ -197,16 +212,28 @@ function BasicDeFiAssetsDesktopTab({
       [scrollToCards],
     ),
   );
+  // A first deposit landed: its card flashes where it is
+  useFocusRequestOnce(
+    landingCardRequest,
+    useCallback(
+      (request: IEarnCardLanding) => flashCards(request.cardKeys),
+      [flashCards],
+    ),
+  );
 
   let placeholder: React.ReactNode = null;
-  if (protocols.length === 0 && (isLoading || !isUnavailable)) {
+  if (cards.length === 0 && (isLoading || !isUnavailable)) {
     if (isLoading) {
       placeholder = (
-        <Stack ai="center" pt={platformEnv.isDesktop ? 28 : '$8'} pb="$8">
+        <Stack
+          ai="center"
+          pt={isEarnDesktopDesignPlatform() ? 28 : '$8'}
+          pb="$8"
+        >
           <Spinner size="large" />
         </Stack>
       );
-    } else if (platformEnv.isDesktop) {
+    } else if (isEarnDesktopDesignPlatform()) {
       placeholder = (
         <EmptyDesktopPortfolio
           isFiltered={isNetworkFiltered}
@@ -214,11 +241,17 @@ function BasicDeFiAssetsDesktopTab({
         />
       );
     } else {
+      // The list's ghost rows and one line, as every Earn list's empty
+      // state (GLOBAL-09), not the old illustration
       placeholder = (
-        <Empty
-          illustration="BlockPercentage"
+        <EarnListEmptyState
+          isFiltered={isNetworkFiltered}
+          onReset={onClearNetworkFilter}
+          resetTestID="earn-desktop-portfolio-clear-network"
           title={intl.formatMessage({
-            id: ETranslations.earn_no_assets_deposited,
+            id: isNetworkFiltered
+              ? ETranslations.market_no_positions
+              : ETranslations.earn_no_assets_deposited,
           })}
         />
       );
@@ -234,17 +267,20 @@ function BasicDeFiAssetsDesktopTab({
         />
       ) : null}
       {placeholder}
-      {protocols.length > 0 ? (
+      {cards.length > 0 ? (
         <YStack gap="$4">
-          {protocols.map((protocol) => (
+          {cards.map((protocol) => (
             <GroupRow
               key={protocol.key}
               name={protocol.name}
               logoURI={protocol.logoURI}
               networkId={protocol.networkId}
               networkName={networkNames.get(protocol.key)}
-              subtitle={`${protocol.positions.length} ${positionsLabel}`}
-              pendingCount={pendingCountByProvider[protocol.protocol] ?? 0}
+              subtitle={intl.formatMessage(
+                { id: ETranslations.perp_liquidation_map_positions__desc },
+                { count: protocol.positions.length },
+              )}
+              pendingCount={pendingCountByProvider[protocol.key] ?? 0}
               expanded={expansion.isExpanded(protocol.key)}
               onToggle={() => expansion.toggle(protocol.key)}
               anchorRef={(node) => registerAnchor(protocol.key, node)}
@@ -277,7 +313,7 @@ function BasicDeFiAssetsDesktopTab({
         </YStack>
       ) : null}
       {/* scopes still landing behind the cards already shown */}
-      {isLoading && protocols.length > 0 ? (
+      {isLoading && cards.length > 0 ? (
         <Stack ai="center" py="$4">
           <Spinner size="small" />
         </Stack>

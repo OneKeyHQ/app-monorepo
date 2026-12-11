@@ -21,6 +21,8 @@ import { ContextJotaiActionsBase } from '../../utils/ContextJotaiActionsBase';
 
 import {
   type ICustomRpcStatusAtomValue,
+  type ITxFeeChoices,
+  type ITxFeeCustomSave,
   contextAtomMethod,
   customFeeAtom,
   customRpcStatusAtom,
@@ -35,6 +37,8 @@ import {
   defaultTronResourceRentalInfo,
   effectiveFeePayerAtom,
   extraFeeInfoAtom,
+  feeChoicesAtom,
+  feeCustomSaveAtom,
   gasAccountSubmitResultUnknownAtom,
   gasAccountTemporarilyDisabledAtom,
   gasAccountUiStateAtom,
@@ -178,6 +182,7 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         balance: string;
         isLoading: boolean;
         info: IToken | undefined;
+        price?: number;
       },
     ) => {
       set(nativeTokenInfoAtom(), payload);
@@ -193,16 +198,30 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         isInsufficientTokenBalance?: boolean;
         fillUpTokenBalance?: string;
         isSubmitting?: boolean;
+        isSubsidyLoginPending?: boolean;
         isSendNativeTokenOnly?: boolean;
         fillUpNativeBalance?: string;
         maxFeeNative?: string;
         isBaseOnEstimateMaxFee?: boolean;
+        sponsorFallbackReason?: string;
       },
     ) => {
       set(sendTxStatusAtom(), {
         ...get(sendTxStatusAtom()),
         ...status,
       });
+    },
+  );
+
+  updateFeeChoices = contextAtomMethod(
+    (_, set, feeChoices: ITxFeeChoices | undefined) => {
+      set(feeChoicesAtom(), feeChoices);
+    },
+  );
+
+  updateFeeCustomSave = contextAtomMethod(
+    (_, set, feeCustomSave: ITxFeeCustomSave | undefined) => {
+      set(feeCustomSaveAtom(), feeCustomSave);
     },
   );
 
@@ -450,6 +469,8 @@ export function useSignatureConfirmActions() {
   const updateNativeTokenInfo = actions.updateNativeTokenInfo.use();
   const updateIsSinglePreset = actions.updateIsSinglePreset.use();
   const updatePreCheckTxStatus = actions.updatePreCheckTxStatus.use();
+  const updateFeeChoices = actions.updateFeeChoices.use();
+  const updateFeeCustomSave = actions.updateFeeCustomSave.use();
   const updateTokenApproveInfo = actions.updateTokenApproveInfo.use();
   const updateTxAdvancedSettings = actions.updateTxAdvancedSettings.use();
   const updateDecodedTxs = actions.updateDecodedTxs.use();
@@ -492,6 +513,8 @@ export function useSignatureConfirmActions() {
     updateNativeTokenInfo,
     updateIsSinglePreset,
     updatePreCheckTxStatus,
+    updateFeeChoices,
+    updateFeeCustomSave,
     updateTokenApproveInfo,
     updateTxAdvancedSettings,
     updateDecodedTxs,

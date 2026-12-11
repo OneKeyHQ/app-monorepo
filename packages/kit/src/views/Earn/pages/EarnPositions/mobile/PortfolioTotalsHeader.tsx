@@ -17,7 +17,11 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnTextTooltip } from '@onekeyhq/shared/types/staking';
 
+import { EarnAccountTotalEarnedLine } from '../../../components/EarnTotalEarned/EarnAccountTotalEarned';
+
 import { usePortfolioTableLayout } from './portfolioTableLayout';
+
+import type { IEarnAccountTotalEarned } from '../../../hooks/usePortfolioEarnings';
 
 /**
  * One figure with its label. A label that carries an explanation is marked
@@ -32,6 +36,8 @@ function TotalCell({
   action,
   fill,
   isLoading,
+  skeletonTestID,
+  below,
 }: {
   label: string;
   value?: string;
@@ -40,6 +46,9 @@ function TotalCell({
   /** the phone splits the row in half; the wide layout keeps the pair together */
   fill: boolean;
   isLoading: boolean;
+  skeletonTestID?: string;
+  /** a line under the figure */
+  below?: React.ReactNode;
 }) {
   const currencyInfo = useCurrency();
   let figure: React.ReactNode;
@@ -49,7 +58,7 @@ function TotalCell({
     figure = (
       // In the figure's own box ($heading2xl's line), so nothing moves
       // when the figure comes in
-      <YStack h={32} jc="center">
+      <YStack h={32} jc="center" testID={skeletonTestID}>
         <Skeleton w={112} h={20} borderRadius="$2" />
       </YStack>
     );
@@ -97,6 +106,7 @@ function TotalCell({
       ) : (
         figure
       )}
+      {below}
     </YStack>
   );
 }
@@ -104,20 +114,32 @@ function TotalCell({
 /**
  * The two figures at the top of the page: what the user holds in OneKey DeFi
  * and what is owed to them (claimable + pending), plus the scope footnote.
+ * Once the server counts every position, Total earned sits under the first
+ * figure (P150).
  */
 export function PortfolioTotalsHeader({
   defiAssetsFiatValue,
   rewardsFiatValue,
   isLoading = false,
+  isRewardsLoading = false,
   refreshButton,
+  totalEarned,
+  isTotalEarnedPaused,
 }: {
   defiAssetsFiatValue?: string;
   rewardsFiatValue?: string;
-  /** a first load: both figures wait for every protocol */
+  /** a first load: the DeFi Assets figure waits for every protocol */
   isLoading?: boolean;
+  /** the Rewards figure waits for the ledger's first read and the positions */
+  isRewardsLoading?: boolean;
   refreshButton?: React.ReactNode;
+  /** the filtered networks' Total earned, once every position is counted (state C) */
+  totalEarned?: IEarnAccountTotalEarned;
+  /** Total earned stands still while the page is off screen */
+  isTotalEarnedPaused?: boolean;
 }) {
   const intl = useIntl();
+  const currencyInfo = useCurrency();
   const isTableLayout = usePortfolioTableLayout();
   // Product (OK-64463): Rewards alone explains what it counts; DeFi Assets
   // has the footnote below and no tooltip.
@@ -148,13 +170,23 @@ export function PortfolioTotalsHeader({
           action={refreshButton}
           fill={!isTableLayout}
           isLoading={isLoading}
+          below={
+            totalEarned && !isLoading ? (
+              <EarnAccountTotalEarnedLine
+                totalEarned={totalEarned}
+                currency={currencyInfo.symbol}
+                paused={isTotalEarnedPaused}
+              />
+            ) : undefined
+          }
         />
         <TotalCell
           label={intl.formatMessage({ id: ETranslations.earn_rewards })}
           value={rewardsFiatValue}
           tooltip={rewardsTooltip}
           fill={!isTableLayout}
-          isLoading={isLoading && !platformEnv.isDesktop}
+          isLoading={isRewardsLoading}
+          skeletonTestID="earn-my-portfolio-rewards-skeleton"
         />
       </XStack>
       <SizableText size="$bodySm" color="$textSubdued">

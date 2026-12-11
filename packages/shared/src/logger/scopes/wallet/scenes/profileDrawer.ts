@@ -11,6 +11,7 @@ export type IProfileDrawerItem =
   | 'devices'
   | 'prime'
   | 'referral'
+  | 'subsidyCenter'
   | 'redeem'
   | 'settings'
   | 'support';

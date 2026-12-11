@@ -910,6 +910,19 @@ function getProtocolActionBadgeLabelIds({
   );
 }
 
+export type IHealthFactorRisk = 'critical' | 'warning' | 'success';
+
+// Risk band on the bare health factor. The portfolio list only carries the
+// raw number (metrics.healthFactor), not the Borrow page's backend-driven risk
+// detail, so the number maps to the bands the backend colors with (read off
+// its borrow quotes 10-28: 1.50 and up, 1.10 to 1.49, under 1.10).
+// 1.0 is the liquidation threshold; the closer to it, the worse.
+function getHealthFactorRisk(healthFactor: number): IHealthFactorRisk {
+  if (healthFactor < 1.1) return 'critical';
+  if (healthFactor < 1.5) return 'warning';
+  return 'success';
+}
+
 export {
   buildLocalizedProtocolCategoryGroups,
   buildLocalizedProtocolPositionItems,
@@ -917,6 +930,7 @@ export {
   buildProtocolDisplayInfo,
   buildProtocolPositionItems,
   collectDeFiImagePreloadSources,
+  getHealthFactorRisk,
   getProtocolActionBadgeLabelIds,
   getProtocolPositionDisplayName,
   getPositionModuleLabel,

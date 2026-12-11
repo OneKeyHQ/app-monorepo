@@ -20,10 +20,9 @@ import {
   useClipboard,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { showClaimWithKycDialog } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/showKYCDialog';
-import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
+import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import {
@@ -44,14 +43,20 @@ import type {
   IProtocolInfo,
 } from '@onekeyhq/shared/types/staking';
 
+import {
+  getWithdrawSendKey,
+  useWithdrawSendBlocked,
+} from '../../earnWithdrawTask/withdrawSendRegistry';
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import { useEarnSignMessage } from '../../hooks/useEarnSignMessage';
 import { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
 import { useHandleClaim } from '../../pages/ProtocolDetails/useHandleClaim';
 
+import { getDirectCancelWithdrawalPosition } from './directCancelWithdrawal';
 import { EarnAmountText } from './EarnAmountText';
 import { EarnIcon } from './EarnIcon';
 import { EarnText } from './EarnText';
+import { useOpenStakingModalRoute } from './useOpenStakingModalRoute';
 
 type IActionTrigger = ({
   onPress,
@@ -278,17 +283,22 @@ function BasicPortfolioActionIcon({
   actionIcon: IEarnPortfolioActionIcon;
   trigger?: IActionTrigger;
 }) {
-  const appNavigation = useAppNavigation();
+  // A plain push lands only inside the staking modal: the vault page on the
+  // Earn tab opens the modal (Babylon's stakes)
+  const openStakingRoute = useOpenStakingModalRoute();
 
   const onPortfolioDetails = useCallback(() => {
-    appNavigation.push(EModalStakingRoutes.PortfolioDetails, {
-      accountId: protocolInfo?.earnAccount?.accountId || '',
-      networkId: tokenInfo?.networkId || '',
-      symbol: protocolInfo?.symbol || '',
-      provider: protocolInfo?.provider || '',
+    openStakingRoute({
+      screen: EModalStakingRoutes.PortfolioDetails,
+      params: {
+        accountId: protocolInfo?.earnAccount?.accountId || '',
+        networkId: tokenInfo?.networkId || '',
+        symbol: protocolInfo?.symbol || '',
+        provider: protocolInfo?.provider || '',
+      },
     });
   }, [
-    appNavigation,
+    openStakingRoute,
     protocolInfo?.earnAccount?.accountId,
     protocolInfo?.provider,
     protocolInfo?.symbol,
@@ -591,12 +601,23 @@ function BasicEarnActionIcon({
   onActionSuccess?: () => void;
 }) {
   const [cancelLoading, setCancelLoading] = useState(false);
-  const appNavigation = useAppNavigation();
+  const openStakingRoute = useOpenStakingModalRoute();
   const { copyText } = useClipboard();
   const handleUniversalWithdraw = useUniversalWithdraw({
     accountId: protocolInfo?.earnAccount?.accountId || '',
     networkId: protocolInfo?.networkId || tokenInfo?.networkId || '',
   });
+  // A withdrawal of this position whose send may be out holds a direct
+  // cancellation (WD-FOREIGN-3); the request picker holds its own requests
+  const heldCancelPosition = getDirectCancelWithdrawalPosition({
+    actionIcon,
+    protocolInfo,
+    tokenInfo,
+  });
+  const blockedCancel = useWithdrawSendBlocked(
+    heldCancelPosition ? getWithdrawSendKey(heldCancelPosition) : undefined,
+  );
+  const isCancelHeld = Boolean(blockedCancel);
   const handleCancelWithdrawal = useCallback(
     // Keep the button's vault when opening the picker or canceling a single request.
     async () => {
@@ -616,7 +637,7 @@ function BasicEarnActionIcon({
         getEarnProtocol(provider).getCancelWithdrawalRoute() ===
         'withdraw-options'
       ) {
-        appNavigation.pushModal(EModalRoutes.StakingModal, {
+        openStakingRoute({
           screen: EModalStakingRoutes.WithdrawOptions,
           params: {
             accountId: protocolInfo.earnAccount.accountId,
@@ -631,6 +652,7 @@ function BasicEarnActionIcon({
         });
         return;
       }
+      if (isCancelHeld) return;
       setCancelLoading(true);
       try {
         await handleUniversalWithdraw({
@@ -663,9 +685,10 @@ function BasicEarnActionIcon({
     },
     [
       actionIcon,
-      appNavigation,
       handleUniversalWithdraw,
+      isCancelHeld,
       onActionSuccess,
+      openStakingRoute,
       protocolInfo,
       token,
       tokenInfo,
@@ -714,7 +737,7 @@ function BasicEarnActionIcon({
             void handleCancelWithdrawal();
           },
           loading: cancelLoading,
-          disabled: cancelLoading || actionIcon.disabled,
+          disabled: cancelLoading || actionIcon.disabled || isCancelHeld,
         });
       }
       return (
@@ -723,7 +746,7 @@ function BasicEarnActionIcon({
           size="small"
           variant="secondary"
           loading={cancelLoading}
-          disabled={cancelLoading || actionIcon.disabled}
+          disabled={cancelLoading || actionIcon.disabled || isCancelHeld}
           onPress={() => {
             void handleCancelWithdrawal();
           }}

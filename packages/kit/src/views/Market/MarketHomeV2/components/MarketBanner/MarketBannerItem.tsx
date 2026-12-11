@@ -228,6 +228,11 @@ function BannerQuoteRow({
   }
   const indexConfig = isIndex ? getMarketIndexDisplayConfig(token) : undefined;
   let label = token.symbol || token.name;
+  if (token.stockId) {
+    // Stock rows read better by company name; fall back to the ticker when
+    // fallback data has no usable name.
+    label = token.name?.trim() || label;
+  }
   if (isIndex) {
     label = indexConfig
       ? intl.formatMessage({ id: indexConfig.labelId })
@@ -251,7 +256,12 @@ function BannerQuoteRow({
         placeholder={platformEnv.isNative ? undefined : null}
       />
       <XStack flex={1} minWidth={0} alignItems="center" gap="$1">
-        <SizableText size="$bodyMdMedium" width={80} numberOfLines={1}>
+        <SizableText
+          size="$bodyMdMedium"
+          width={80}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
           {label}
         </SizableText>
         {/* A zero basis splits the space evenly regardless of the text, so the
