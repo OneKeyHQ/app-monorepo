@@ -581,8 +581,14 @@ function MobileLayoutComponent({
 
   const tabBarHeight = useTabBarHeight();
   const [watchlistState] = useMarketWatchListV2Atom();
+  // The list also shows its empty state when favorites resolve to no rows,
+  // so it reports that state here for the sub-header.
+  const [watchlistShowsEmptyState, setWatchlistShowsEmptyState] =
+    useState(false);
   const isWatchlistEmpty =
-    !watchlistState.data || watchlistState.data.length === 0;
+    !watchlistState.data ||
+    watchlistState.data.length === 0 ||
+    watchlistShowsEmptyState;
   const [watchlistFilter, setWatchlistFilter] = useMarketHomeSelection(
     'watchlistFilter',
     DEFAULT_WATCHLIST_FILTER,
@@ -1030,6 +1036,7 @@ function MobileLayoutComponent({
                 }
                 dataCacheRef={marketWatchlistDataCacheRef}
                 selectedFilter={watchlistFilter}
+                onEmptyStateChange={setWatchlistShowsEmptyState}
                 listContainerProps={getListContainerProps(watchlistTabName)}
                 shouldSuppressItemPress={shouldSuppressItemPress}
               />
