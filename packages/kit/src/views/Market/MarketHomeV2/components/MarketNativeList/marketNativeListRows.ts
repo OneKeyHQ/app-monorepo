@@ -13,6 +13,7 @@ import {
   resolveLongPressActionKey,
   rowStyleForChange,
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IMarketAssetListItem } from '@onekeyhq/shared/types/market';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
@@ -20,7 +21,7 @@ import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 import { parseMarketStockNumber } from '../MarketStockList/utils';
 import {
   getMarketWatchlistRowKind,
-  getStockListingName,
+  getStockListingLines,
 } from '../MarketTokenList/utils/marketWatchlistRowKind';
 import {
   marketTokenKey,
@@ -75,16 +76,17 @@ function resolveTokenRowSubtitle(
   item: IMarketToken,
   watchlist: boolean,
 ): Pick<MarketRow, 'subtitle' | 'subtitlePrefix'> {
+  const stockLines = getStockListingLines(item);
   if (!watchlist) {
     return {
       subtitle: formatVolume(item.turnover),
       subtitlePrefix: buildNameSubtitlePrefix(
-        item.stock?.subtitle ?? item.perpsSubtitle ?? getStockListingName(item),
+        item.stock?.subtitle ?? item.perpsSubtitle ?? stockLines?.subtitle,
       ),
     };
   }
-  if (getMarketWatchlistRowKind(item) === 'stock') {
-    return { subtitle: getStockListingName(item) };
+  if (stockLines) {
+    return { subtitle: stockLines.subtitle };
   }
   return { subtitle: formatVolume(item.turnover) };
 }
@@ -147,7 +149,8 @@ export function buildTokenMarketRow({
       backgroundColor: presentation.tokenBackground,
       borderColor: presentation.tokenBorderColor,
     },
-    title: item.symbol,
+    // Stock listings lead with the company name, like the Stocks list rows.
+    title: getStockListingLines(item)?.title ?? item.symbol,
     ...resolveTokenRowSubtitle(item, watchlist),
     price: price.text,
     priceSegments: price.textSegments,
@@ -200,6 +203,10 @@ export function buildStockMarketRow({
   const changeValue = parseMarketStockNumber(item.priceChange24hPercent);
   const price = formatNumber(priceValue, 'price', { currency: '$' });
   const change = buildChange(changeValue, presentation);
+  const lines = formatMarketStockListingLines({
+    name: item.name,
+    ticker: item.symbol,
+  });
   return {
     key: item.stockId,
     type: 'market',
@@ -228,9 +235,11 @@ export function buildStockMarketRow({
       backgroundColor: presentation.tokenBackground,
       borderColor: presentation.tokenBorderColor,
     },
-    title: item.symbol,
+    // Stock rows lead with the company name; the ticker moves under it,
+    // before the volume.
+    title: lines.title,
     subtitle: formatVolume(item.volume24h),
-    subtitlePrefix: buildNameSubtitlePrefix(item.name),
+    subtitlePrefix: buildNameSubtitlePrefix(lines.subtitle),
     price: price.text,
     priceSegments: price.textSegments,
     change,

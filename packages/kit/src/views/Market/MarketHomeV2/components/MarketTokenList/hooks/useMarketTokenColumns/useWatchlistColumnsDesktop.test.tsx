@@ -246,8 +246,9 @@ describe('useWatchlistColumnsDesktop', () => {
     expect(renderCell('name', spotToken).type).toBe(WatchlistTokenIdentity);
   });
 
-  test('stock listings show the company name and reveal the variant count on hover', () => {
+  test('stock listings lead with the company name over the ticker and reveal the variant count on hover', () => {
     const identity = expand<{
+      primary: ReactElement<{ children: string }>;
       subtitle: ReactElement<{
         resting: ReactElement<{ children: string }>;
         revealed?: ReactElement;
@@ -256,11 +257,12 @@ describe('useWatchlistColumnsDesktop', () => {
     const line = identity.props.subtitle;
 
     expect(line.type).toBe(MarketHoverRevealLine);
-    expect(line.props.resting.props.children).toBe('Apple Inc.');
+    expect(identity.props.primary.props.children).toBe('Apple Inc.');
+    expect(line.props.resting.props.children).toBe('AAPL');
     expect(line.props.revealed).toBeDefined();
   });
 
-  test('stock listings without variants keep the company name alone', () => {
+  test('stock listings without variants keep the ticker alone', () => {
     const identity = expand<{
       subtitle: ReactElement<{ revealed?: ReactElement }>;
     }>(renderCell('name', { ...stockListing, stockVariants: undefined }));
