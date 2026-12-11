@@ -3958,17 +3958,8 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       const missingAddressSides = getSwapMissingAddressSides({
         fromToken,
         toToken,
-        from: {
-          isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
-          address: swapFromAddressInfo.address,
-          walletId: swapFromAddressInfo.accountInfo?.wallet?.id,
-        },
-        to: {
-          isAddressInfoReady: swapToAddressInfo.isAddressInfoReady,
-          address: swapToAddressInfo.address,
-          walletId: swapToAddressInfo.accountInfo?.wallet?.id,
-          usesCustomRecipient: swapToAddressInfo.usesCustomRecipient,
-        },
+        from: swapFromAddressInfo,
+        to: swapToAddressInfo,
       });
       if (fromToken && missingAddressSides.from) {
         const alertAction: ISwapAlertState = this.checkAddressNeedCreate(

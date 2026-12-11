@@ -98,11 +98,8 @@ import {
 } from '../utils/swapBalanceOwnerUtils';
 import {
   getSwapCreateAddressAction,
-  getSwapMissingAddressSides,
-  isSwapCreateAddressActionLoading,
   isSwapCreateAddressMarkerPending,
   isSwapReceiveAddressLookupPending,
-  shouldHoldSwapDepositOffer,
 } from '../utils/swapCreateAddressActionUtils';
 import {
   shouldOfferSwapDepositAction,
@@ -226,27 +223,13 @@ function useSwapWarningCheck() {
     [checkSwapWarning],
   );
 
-  const missingAddressSides = getSwapMissingAddressSides({
-    fromToken,
-    toToken,
-    from: {
-      isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
-      address: swapFromAddressInfo.address,
-      walletId: swapFromAddressInfo.accountInfo?.wallet?.id,
-    },
-    to: {
-      isAddressInfoReady: swapToAddressInfo.isAddressInfoReady,
-      address: swapToAddressInfo.address,
-      walletId: swapToAddressInfo.accountInfo?.wallet?.id,
-      usesCustomRecipient: swapToAddressInfo.usesCustomRecipient,
-    },
-  });
   // A side lacks an address and the check below has not left its marker yet.
   const isCreateAddressMarkerPending = isSwapCreateAddressMarkerPending({
     alerts: alerts.states,
-    missing: missingAddressSides,
-    fromNetworkId: swapFromAddressInfo.networkId || fromToken?.networkId,
-    toNetworkId: swapToAddressInfo.networkId || toToken?.networkId,
+    fromToken,
+    toToken,
+    from: swapFromAddressInfo,
+    to: swapToAddressInfo,
   });
   // Read by the check effect without being one of its triggers: a marker that
   // arrives must not start another check.
@@ -844,44 +827,34 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       getSwapCreateAddressAction({
         alerts: alerts.states,
         manualCreating: accountManualCreating,
-        from: {
-          networkId: swapFromAddressInfo.networkId || fromToken?.networkId,
-          hasAddress: Boolean(swapFromAddressInfo.address),
-        },
-        to: {
-          networkId: swapToAddressInfo.networkId || toToken?.networkId,
-          hasAddress: Boolean(swapToAddressInfo.address),
-          usesCustomRecipient: swapToAddressInfo.usesCustomRecipient,
-        },
+        fromToken,
+        toToken,
+        from: swapFromAddressInfo,
+        to: swapToAddressInfo,
       }),
     [
       accountManualCreating,
       alerts.states,
-      fromToken?.networkId,
-      swapFromAddressInfo.address,
-      swapFromAddressInfo.networkId,
-      swapToAddressInfo.address,
-      swapToAddressInfo.networkId,
-      swapToAddressInfo.usesCustomRecipient,
-      toToken?.networkId,
+      fromToken,
+      swapFromAddressInfo,
+      swapToAddressInfo,
+      toToken,
     ],
   );
-  const isCreatingAddress = isSwapCreateAddressActionLoading(
-    createAddressAction,
-    accountManualCreating,
+  const isCreatingAddress = Boolean(
+    createAddressAction?.key &&
+    accountManualCreating.isLoading &&
+    accountManualCreating.key === createAddressAction.key,
   );
+  // A missing address may still turn up: its marker is pending or the
+  // receive-side lookup is running.
   const isMissingAddressUndecided =
     isCreateAddressMarkerPending ||
     isSwapReceiveAddressLookupPending({
       fromToken,
       toToken,
-      to: {
-        isAddressInfoReady: swapToAddressInfo.isAddressInfoReady,
-        isLookupSettled: swapToAddressInfo.isRecipientValidationReady,
-        address: swapToAddressInfo.address,
-        walletId: swapToAddressInfo.accountInfo?.wallet?.id,
-        usesCustomRecipient: swapToAddressInfo.usesCustomRecipient,
-      },
+      from: swapFromAddressInfo,
+      to: swapToAddressInfo,
     });
   const depositOfferKey = [
     fromToken?.networkId,
@@ -1108,14 +1081,14 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       !swapFromAddressInfo.isImportedSourceAccountUnresolved;
     // While a missing address may still turn up, a new top-up entry waits:
     // it would show for a moment and then give way to "Enable trading"
-    // below. One already on the button stays until that is known.
+    // below. One already on the button stays while only the receive token
+    // changes, so it does not blink off and on either.
     const canOfferDeposit =
       canDecideBalanceVerdict &&
-      !shouldHoldSwapDepositOffer({
-        isMissingAddressUndecided,
-        offerKey: depositOfferKey,
-        shownOfferKey: shownDepositOfferKeyRef.current,
-      });
+      !(
+        isMissingAddressUndecided &&
+        depositOfferKey !== shownDepositOfferKeyRef.current
+      );
     const balanceVerdictParams = {
       // The stock balance comes from its own store with its own owner
       // checks. The Swap store figure counts only when it is verified and
@@ -1178,7 +1151,6 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
         { id: ETranslations.swap_enable_network_trading__action },
         { network: createAddressAction.networkName || token?.symbol || '' },
       );
-      infoRes.disable = false;
       infoRes.shouldEnterRecipient = false;
       infoRes.shouldDepositToTrade = false;
       infoRes.isBalanceInsufficient = false;

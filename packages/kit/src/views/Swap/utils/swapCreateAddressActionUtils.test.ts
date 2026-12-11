@@ -8,11 +8,9 @@ import {
 import {
   getSwapCreateAddressAction,
   getSwapMissingAddressSides,
-  isSwapCreateAddressActionLoading,
   isSwapCreateAddressMarkerPending,
   isSwapReceiveAddressLookupPending,
   resolveSwapActionGate,
-  shouldHoldSwapDepositOffer,
 } from './swapCreateAddressActionUtils';
 
 const idle = { isLoading: false };
@@ -42,33 +40,59 @@ function buildMarker(
   };
 }
 
+// One side's address info: the lookup is done and found no address.
+function buildSide(
+  networkId: string,
+  overrides: {
+    address?: string;
+    isAddressInfoReady?: boolean;
+    isRecipientValidationReady?: boolean;
+    usesCustomRecipient?: boolean;
+    walletId?: string;
+  } = {},
+) {
+  const { walletId = 'hd-1', address, ...rest } = overrides;
+  return {
+    networkId,
+    address,
+    isAddressInfoReady: true,
+    isRecipientValidationReady: true,
+    usesCustomRecipient: false,
+    accountInfo: { wallet: { id: walletId } },
+    ...rest,
+  };
+}
+
 const fromMarker = buildMarker(ESwapDirectionType.FROM, 'evm--1', 'Ethereum');
 const toMarker = buildMarker(ESwapDirectionType.TO, 'btc--0', 'Bitcoin');
-const fromSide = { networkId: 'evm--1', hasAddress: false };
-const toSide = {
-  networkId: 'btc--0',
-  hasAddress: false,
-  usesCustomRecipient: false,
-};
+const ethToken = { networkId: 'evm--1' };
+const btcToken = { networkId: 'btc--0' };
+const pair = { fromToken: ethToken, toToken: btcToken };
+const fromMissing = buildSide('evm--1');
+const fromReady = buildSide('evm--1', { address: '0xabc' });
+const toMissing = buildSide('btc--0');
+const toReady = buildSide('btc--0', { address: 'bc1q' });
 
 describe('getSwapCreateAddressAction', () => {
   it('returns nothing without a missing-address marker', () => {
     expect(
       getSwapCreateAddressAction({
+        ...pair,
         alerts: [{ message: 'Provider error' }, { noConnectWallet: true }],
         manualCreating: idle,
-        from: fromSide,
-        to: toSide,
+        from: fromMissing,
+        to: toMissing,
       }),
     ).toBeUndefined();
   });
 
   it('offers the receive side when only its address is missing', () => {
     const action = getSwapCreateAddressAction({
+      ...pair,
       alerts: [toMarker],
       manualCreating: idle,
-      from: { networkId: 'evm--1', hasAddress: true },
-      to: toSide,
+      from: fromReady,
+      to: toMissing,
     });
     expect(action?.directionType).toBe(ESwapDirectionType.TO);
     expect(action?.account.networkId).toBe('btc--0');
@@ -78,10 +102,11 @@ describe('getSwapCreateAddressAction', () => {
 
   it('resolves the pay side first when both addresses are missing', () => {
     const action = getSwapCreateAddressAction({
+      ...pair,
       alerts: [toMarker, fromMarker],
       manualCreating: idle,
-      from: fromSide,
-      to: toSide,
+      from: fromMissing,
+      to: toMissing,
     });
     expect(action?.directionType).toBe(ESwapDirectionType.FROM);
   });
@@ -89,31 +114,38 @@ describe('getSwapCreateAddressAction', () => {
   it('ignores a marker left over from another network', () => {
     expect(
       getSwapCreateAddressAction({
+        fromToken: ethToken,
+        toToken: { networkId: 'sol--101' },
         alerts: [toMarker],
         manualCreating: idle,
-        from: { networkId: 'evm--1', hasAddress: true },
-        to: { ...toSide, networkId: 'sol--101' },
+        from: fromReady,
+        to: buildSide('sol--101'),
       }),
     ).toBeUndefined();
   });
 
   it('ignores a receive-side marker when the user enters the recipient', () => {
     // The marker is from before "send to another address" was turned on.
+    const toCustomRecipient = buildSide('btc--0', {
+      usesCustomRecipient: true,
+    });
     expect(
       getSwapCreateAddressAction({
+        ...pair,
         alerts: [toMarker],
         manualCreating: idle,
-        from: { networkId: 'evm--1', hasAddress: true },
-        to: { ...toSide, usesCustomRecipient: true },
+        from: fromReady,
+        to: toCustomRecipient,
       }),
     ).toBeUndefined();
     // The pay side still needs this wallet's own address.
     expect(
       getSwapCreateAddressAction({
+        ...pair,
         alerts: [fromMarker, toMarker],
         manualCreating: idle,
-        from: fromSide,
-        to: { ...toSide, usesCustomRecipient: true },
+        from: fromMissing,
+        to: toCustomRecipient,
       })?.directionType,
     ).toBe(ESwapDirectionType.FROM);
   });
@@ -121,97 +153,78 @@ describe('getSwapCreateAddressAction', () => {
   it('ignores a marker once the address exists', () => {
     expect(
       getSwapCreateAddressAction({
+        ...pair,
         alerts: [toMarker],
         manualCreating: idle,
-        from: { networkId: 'evm--1', hasAddress: true },
-        to: { ...toSide, hasAddress: true },
+        from: fromReady,
+        to: toReady,
       }),
     ).toBeUndefined();
   });
 
   it('keeps offering the address while it is being created', () => {
-    const manualCreating = {
-      isLoading: true,
-      key: toMarker.action?.actionData?.key,
-    };
     const action = getSwapCreateAddressAction({
+      ...pair,
       alerts: [toMarker],
-      manualCreating,
-      from: { networkId: 'evm--1', hasAddress: true },
-      to: toSide,
+      manualCreating: {
+        isLoading: true,
+        key: toMarker.action?.actionData?.key,
+      },
+      from: fromReady,
+      to: toMissing,
     });
     expect(action?.directionType).toBe(ESwapDirectionType.TO);
-    expect(isSwapCreateAddressActionLoading(action, manualCreating)).toBe(true);
   });
 
   it('stops offering an address that was just created', () => {
     expect(
       getSwapCreateAddressAction({
+        ...pair,
         alerts: [toMarker],
         manualCreating: {
           isLoading: false,
           key: toMarker.action?.actionData?.key,
         },
-        from: { networkId: 'evm--1', hasAddress: true },
-        to: toSide,
+        from: fromReady,
+        to: toMissing,
       }),
     ).toBeUndefined();
   });
 
   it('moves on to the receive side after the pay side was created', () => {
     const action = getSwapCreateAddressAction({
+      ...pair,
       alerts: [fromMarker, toMarker],
       manualCreating: {
         isLoading: false,
         key: fromMarker.action?.actionData?.key,
       },
-      from: fromSide,
-      to: toSide,
+      from: fromMissing,
+      to: toMissing,
     });
     expect(action?.directionType).toBe(ESwapDirectionType.TO);
   });
 });
 
 describe('getSwapMissingAddressSides', () => {
-  const ethToken = { networkId: 'evm--1' };
-  const btcToken = { networkId: 'btc--0' };
-  const ready = {
-    isAddressInfoReady: true,
-    address: '0xabc',
-    walletId: 'hd-1',
-    usesCustomRecipient: false,
-  };
-  const missing = { ...ready, address: undefined };
-
   it('reports neither side when both have an address', () => {
     expect(
-      getSwapMissingAddressSides({
-        fromToken: ethToken,
-        toToken: btcToken,
-        from: ready,
-        to: ready,
-      }),
+      getSwapMissingAddressSides({ ...pair, from: fromReady, to: toReady }),
     ).toEqual({ from: false, to: false });
   });
 
   it('reports each side that lacks an address', () => {
     expect(
-      getSwapMissingAddressSides({
-        fromToken: ethToken,
-        toToken: btcToken,
-        from: missing,
-        to: missing,
-      }),
+      getSwapMissingAddressSides({ ...pair, from: fromMissing, to: toMissing }),
     ).toEqual({ from: true, to: true });
   });
 
   it('waits for the address lookup to finish', () => {
     expect(
       getSwapMissingAddressSides({
-        fromToken: ethToken,
-        toToken: btcToken,
-        from: ready,
-        to: { ...missing, isAddressInfoReady: false },
+        ...pair,
+        from: fromReady,
+        to: buildSide('btc--0', { isAddressInfoReady: false }),
       }),
     ).toEqual({ from: false, to: false });
   });
@@ -221,8 +234,8 @@ describe('getSwapMissingAddressSides', () => {
       getSwapMissingAddressSides({
         fromToken: ethToken,
         toToken: ethToken,
-        from: missing,
-        to: missing,
+        from: fromMissing,
+        to: fromMissing,
       }),
     ).toEqual({ from: true, to: false });
   });
@@ -232,8 +245,8 @@ describe('getSwapMissingAddressSides', () => {
       getSwapMissingAddressSides({
         fromToken: undefined,
         toToken: btcToken,
-        from: missing,
-        to: { ...missing, walletId: 'watching' },
+        from: fromMissing,
+        to: buildSide('btc--0', { walletId: 'watching' }),
       }),
     ).toEqual({ from: false, to: false });
   });
@@ -243,38 +256,36 @@ describe('getSwapMissingAddressSides', () => {
     // address is the user's to give, not this wallet's to create.
     expect(
       getSwapMissingAddressSides({
-        fromToken: ethToken,
-        toToken: btcToken,
-        from: missing,
-        to: { ...missing, usesCustomRecipient: true },
+        ...pair,
+        from: fromMissing,
+        to: buildSide('btc--0', { usesCustomRecipient: true }),
       }),
     ).toEqual({ from: true, to: false });
   });
 });
 
 describe('isSwapCreateAddressMarkerPending', () => {
-  const networks = { fromNetworkId: 'evm--1', toNetworkId: 'btc--0' };
+  const receiveMissing = { ...pair, from: fromReady, to: toMissing };
 
   it('is not pending when no address is missing', () => {
     expect(
       isSwapCreateAddressMarkerPending({
+        ...pair,
         alerts: [],
-        missing: { from: false, to: false },
-        ...networks,
+        from: fromReady,
+        to: toReady,
       }),
     ).toBe(false);
   });
 
   it('is pending until the missing side has its marker', () => {
-    const missing = { from: false, to: true };
     expect(
-      isSwapCreateAddressMarkerPending({ alerts: [], missing, ...networks }),
+      isSwapCreateAddressMarkerPending({ ...receiveMissing, alerts: [] }),
     ).toBe(true);
     expect(
       isSwapCreateAddressMarkerPending({
+        ...receiveMissing,
         alerts: [toMarker],
-        missing,
-        ...networks,
       }),
     ).toBe(false);
   });
@@ -282,38 +293,34 @@ describe('isSwapCreateAddressMarkerPending', () => {
   it('does not accept a marker for the other side or another network', () => {
     expect(
       isSwapCreateAddressMarkerPending({
+        ...receiveMissing,
         alerts: [fromMarker],
-        missing: { from: false, to: true },
-        ...networks,
       }),
     ).toBe(true);
     expect(
       isSwapCreateAddressMarkerPending({
+        fromToken: ethToken,
+        toToken: { networkId: 'ltc--0' },
         alerts: [toMarker],
-        missing: { from: false, to: true },
-        fromNetworkId: 'evm--1',
-        toNetworkId: 'ltc--0',
+        from: fromReady,
+        to: buildSide('ltc--0'),
       }),
     ).toBe(true);
   });
 });
 
 describe('isSwapReceiveAddressLookupPending', () => {
-  const ethToken = { networkId: 'evm--1' };
-  const btcToken = { networkId: 'btc--0' };
-  const pending = {
+  const lookingUp = {
     isAddressInfoReady: false,
-    isLookupSettled: false,
-    address: undefined,
-    walletId: 'hd-1',
-    usesCustomRecipient: false,
+    isRecipientValidationReady: false,
   };
+  const pending = buildSide('btc--0', lookingUp);
 
   it('is pending while a cross-network receive address is looked up', () => {
     expect(
       isSwapReceiveAddressLookupPending({
-        fromToken: ethToken,
-        toToken: btcToken,
+        ...pair,
+        from: fromReady,
         to: pending,
       }),
     ).toBe(true);
@@ -322,9 +329,9 @@ describe('isSwapReceiveAddressLookupPending', () => {
   it('is settled once the lookup is done', () => {
     expect(
       isSwapReceiveAddressLookupPending({
-        fromToken: ethToken,
-        toToken: btcToken,
-        to: { ...pending, isAddressInfoReady: true, isLookupSettled: true },
+        ...pair,
+        from: fromReady,
+        to: toMissing,
       }),
     ).toBe(false);
   });
@@ -333,9 +340,9 @@ describe('isSwapReceiveAddressLookupPending', () => {
     // A failed lookup never becomes ready.
     expect(
       isSwapReceiveAddressLookupPending({
-        fromToken: ethToken,
-        toToken: btcToken,
-        to: { ...pending, isLookupSettled: true },
+        ...pair,
+        from: fromReady,
+        to: buildSide('btc--0', { isAddressInfoReady: false }),
       }),
     ).toBe(false);
   });
@@ -345,6 +352,7 @@ describe('isSwapReceiveAddressLookupPending', () => {
       isSwapReceiveAddressLookupPending({
         fromToken: ethToken,
         toToken: ethToken,
+        from: fromReady,
         to: pending,
       }),
     ).toBe(false);
@@ -352,14 +360,15 @@ describe('isSwapReceiveAddressLookupPending', () => {
       isSwapReceiveAddressLookupPending({
         fromToken: ethToken,
         toToken: undefined,
+        from: fromReady,
         to: pending,
       }),
     ).toBe(false);
     expect(
       isSwapReceiveAddressLookupPending({
-        fromToken: ethToken,
-        toToken: btcToken,
-        to: { ...pending, walletId: 'watching' },
+        ...pair,
+        from: fromReady,
+        to: buildSide('btc--0', { ...lookingUp, walletId: 'watching' }),
       }),
     ).toBe(false);
   });
@@ -367,68 +376,11 @@ describe('isSwapReceiveAddressLookupPending', () => {
   it('does not wait when the user enters the recipient', () => {
     expect(
       isSwapReceiveAddressLookupPending({
-        fromToken: ethToken,
-        toToken: btcToken,
-        to: { ...pending, usesCustomRecipient: true },
+        ...pair,
+        from: fromReady,
+        to: buildSide('btc--0', { ...lookingUp, usesCustomRecipient: true }),
       }),
     ).toBe(false);
-  });
-});
-
-describe('shouldHoldSwapDepositOffer', () => {
-  it('holds a new top-up entry while a missing address is undecided', () => {
-    expect(
-      shouldHoldSwapDepositOffer({
-        isMissingAddressUndecided: true,
-        offerKey: 'evm--1||0xabc',
-        shownOfferKey: undefined,
-      }),
-    ).toBe(true);
-    expect(
-      shouldHoldSwapDepositOffer({
-        isMissingAddressUndecided: true,
-        offerKey: 'evm--1||0xabc',
-        shownOfferKey: 'evm--56||0xabc',
-      }),
-    ).toBe(true);
-  });
-
-  it('keeps an entry that is already on the button', () => {
-    expect(
-      shouldHoldSwapDepositOffer({
-        isMissingAddressUndecided: true,
-        offerKey: 'evm--1||0xabc',
-        shownOfferKey: 'evm--1||0xabc',
-      }),
-    ).toBe(false);
-  });
-
-  it('offers the entry once nothing is undecided', () => {
-    expect(
-      shouldHoldSwapDepositOffer({
-        isMissingAddressUndecided: false,
-        offerKey: 'evm--1||0xabc',
-        shownOfferKey: undefined,
-      }),
-    ).toBe(false);
-  });
-});
-
-describe('isSwapCreateAddressActionLoading', () => {
-  it('is not loading for another address', () => {
-    const action = getSwapCreateAddressAction({
-      alerts: [toMarker],
-      manualCreating: idle,
-      from: { networkId: 'evm--1', hasAddress: true },
-      to: toSide,
-    });
-    expect(
-      isSwapCreateAddressActionLoading(action, {
-        isLoading: true,
-        key: 'another-key',
-      }),
-    ).toBe(false);
-    expect(isSwapCreateAddressActionLoading(undefined, idle)).toBe(false);
   });
 });
 

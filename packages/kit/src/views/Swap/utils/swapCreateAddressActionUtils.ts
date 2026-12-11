@@ -1,3 +1,4 @@
+import type { IAccountManualCreatingAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   ESwapAlertActionType,
@@ -8,43 +9,41 @@ import type {
   ISwapCreateAddressAction,
 } from '@onekeyhq/shared/types/swap/types';
 
-// Progress of a manually started address creation (accountManualCreatingAtom).
-export interface ISwapManualCreatingState {
-  isLoading: boolean;
-  key?: string;
-}
-
-export interface ISwapCreateAddressSide {
-  // Network the side currently trades on.
+// What these helpers read of one side's useSwapAddressInfo().
+interface ISwapSideAddressInfo {
   networkId: string | undefined;
-  hasAddress: boolean;
-}
-
-export interface ISwapCreateAddressReceiveSide extends ISwapCreateAddressSide {
+  address: string | undefined;
+  isAddressInfoReady: boolean;
+  // The address lookup has ended, a failed one included. A failed lookup
+  // never becomes ready, and nothing may wait on it.
+  isRecipientValidationReady: boolean;
   // The user enters the receive address ("send to another address"): the
   // wallet's own address on that network is not needed, so never created.
   usesCustomRecipient: boolean;
+  accountInfo: { wallet?: { id: string } } | undefined;
 }
 
-export interface IGetSwapCreateAddressActionParams {
-  alerts: ISwapAlertState[];
-  manualCreating: ISwapManualCreatingState;
-  from: ISwapCreateAddressSide;
-  to: ISwapCreateAddressReceiveSide;
+interface ISwapTradeSides {
+  fromToken: { networkId: string } | undefined;
+  toToken: { networkId: string } | undefined;
+  from: ISwapSideAddressInfo;
+  to: ISwapSideAddressInfo;
 }
 
-// A missing address is created from the action button ("Enable trading on
-// {network}") instead of a notice below it (OK-69130). The warning check leaves
-// one marker per side that lacks an address; this picks the one the button
-// offers next, the pay side first because nothing can be quoted without it.
-export function getSwapCreateAddressAction({
-  alerts,
-  manualCreating,
-  from,
-  to,
-}: IGetSwapCreateAddressActionParams): ISwapCreateAddressAction | undefined {
-  const actions = alerts.flatMap((item): ISwapCreateAddressAction[] => {
-    const { action } = item;
+// Network a side trades on, as the warning check names it in a marker.
+function getSideNetworkId(
+  side: ISwapSideAddressInfo,
+  token: { networkId: string } | undefined,
+): string | undefined {
+  return side.networkId || token?.networkId;
+}
+
+// The warning check leaves one copy-less marker per side that lacks an
+// address.
+function readCreateAddressMarkers(
+  alerts: ISwapAlertState[],
+): ISwapCreateAddressAction[] {
+  return alerts.flatMap(({ action }): ISwapCreateAddressAction[] => {
     const account = action?.actionData?.account;
     if (
       action?.actionType !== ESwapAlertActionType.CREATE_ADDRESS ||
@@ -52,32 +51,54 @@ export function getSwapCreateAddressAction({
     ) {
       return [];
     }
-    const directionType = action.directionType ?? ESwapDirectionType.FROM;
-    // Markers are refreshed by an async check, so one can outlive a token or
-    // account switch: it counts only while its side still lacks an address on
-    // the same network.
-    const side = directionType === ESwapDirectionType.TO ? to : from;
-    if (side.hasAddress || side.networkId !== account.networkId) {
-      return [];
-    }
-    if (directionType === ESwapDirectionType.TO && to.usesCustomRecipient) {
-      return [];
-    }
-    const key = action.actionData?.key;
-    // A finished creation keeps its key until the next check drops the
-    // marker; the same address is not offered again in that window.
-    if (key && key === manualCreating.key && !manualCreating.isLoading) {
-      return [];
-    }
     return [
       {
-        directionType,
-        key,
+        directionType: action.directionType ?? ESwapDirectionType.FROM,
+        key: action.actionData?.key,
         num: action.actionData?.num ?? 0,
         networkName: action.actionData?.networkName,
         account,
       },
     ];
+  });
+}
+
+// A missing address is created from the action button ("Enable trading on
+// {network}") instead of a notice below it (OK-69130). This picks the marker
+// the button offers next, the pay side first because nothing can be quoted
+// without it.
+export function getSwapCreateAddressAction({
+  alerts,
+  manualCreating,
+  fromToken,
+  toToken,
+  from,
+  to,
+}: ISwapTradeSides & {
+  alerts: ISwapAlertState[];
+  manualCreating: IAccountManualCreatingAtom;
+}): ISwapCreateAddressAction | undefined {
+  const actions = readCreateAddressMarkers(alerts).filter((marker) => {
+    const isReceiveSide = marker.directionType === ESwapDirectionType.TO;
+    const side = isReceiveSide ? to : from;
+    const token = isReceiveSide ? toToken : fromToken;
+    // Markers are refreshed by an async check, so one can outlive a token,
+    // account or recipient switch: it counts only while its side still lacks
+    // an address of its own on the same network.
+    if (
+      side.address ||
+      side.usesCustomRecipient ||
+      getSideNetworkId(side, token) !== marker.account.networkId
+    ) {
+      return false;
+    }
+    // A finished creation keeps its key until the next check drops the
+    // marker; the same address is not offered again in that window.
+    return !(
+      marker.key &&
+      marker.key === manualCreating.key &&
+      !manualCreating.isLoading
+    );
   });
   return (
     actions.find((item) => item.directionType === ESwapDirectionType.FROM) ??
@@ -85,117 +106,59 @@ export function getSwapCreateAddressAction({
   );
 }
 
-export interface ISwapMissingAddressSide {
-  isAddressInfoReady: boolean;
-  address: string | undefined;
-  walletId: string | undefined;
-}
-
-export interface ISwapMissingAddressReceiveSide extends ISwapMissingAddressSide {
-  // See ISwapCreateAddressReceiveSide.
-  usesCustomRecipient: boolean;
-}
-
-export interface IGetSwapMissingAddressSidesParams {
-  fromToken: { networkId: string } | undefined;
-  toToken: { networkId: string } | undefined;
-  from: ISwapMissingAddressSide;
-  to: ISwapMissingAddressReceiveSide;
-}
-
 // Only these wallets derive their own addresses; a watched or imported
 // account that lacks one is reported as unsupported instead.
-function canSwapWalletCreateAddress(walletId: string | undefined): boolean {
-  return (
-    accountUtils.isHdWallet({ walletId }) ||
-    accountUtils.isHwWallet({ walletId }) ||
-    accountUtils.isQrWallet({ walletId })
-  );
+function canCreateAddress(side: ISwapSideAddressInfo): boolean {
+  return accountUtils.isIndexedAccountWallet({
+    walletId: side.accountInfo?.wallet?.id,
+  });
 }
 
-function isSwapAddressMissing({
-  isAddressInfoReady,
-  address,
-  walletId,
-}: ISwapMissingAddressSide): boolean {
-  return isAddressInfoReady && !address && canSwapWalletCreateAddress(walletId);
+// On one network the receive side uses the pay side's address.
+function receiveSideNeedsOwnAddress({
+  fromToken,
+  toToken,
+  to,
+}: ISwapTradeSides): boolean {
+  return (
+    Boolean(toToken) &&
+    !to.usesCustomRecipient &&
+    canCreateAddress(to) &&
+    fromToken?.networkId !== toToken?.networkId
+  );
 }
 
 // Which sides lack an address this wallet can create. The warning check turns
 // each one into a marker; the action button uses the same answer to know a
 // marker is on its way before that check has run.
-export function getSwapMissingAddressSides({
-  fromToken,
-  toToken,
-  from,
-  to,
-}: IGetSwapMissingAddressSidesParams): { from: boolean; to: boolean } {
+export function getSwapMissingAddressSides(sides: ISwapTradeSides): {
+  from: boolean;
+  to: boolean;
+} {
+  const { fromToken, from, to } = sides;
   return {
-    from: Boolean(fromToken) && isSwapAddressMissing(from),
-    // On one network the receive side uses the pay side's address.
+    from:
+      Boolean(fromToken) &&
+      from.isAddressInfoReady &&
+      !from.address &&
+      canCreateAddress(from),
     to:
-      Boolean(toToken) &&
-      !to.usesCustomRecipient &&
-      isSwapAddressMissing(to) &&
-      fromToken?.networkId !== toToken?.networkId,
-  };
-}
-
-export interface IIsSwapReceiveAddressLookupPendingParams {
-  fromToken: { networkId: string } | undefined;
-  toToken: { networkId: string } | undefined;
-  to: ISwapMissingAddressReceiveSide & {
-    // The lookup has ended, a failed one included. A failed lookup never
-    // becomes ready, and nothing may wait on it.
-    isLookupSettled: boolean;
+      receiveSideNeedsOwnAddress(sides) && to.isAddressInfoReady && !to.address,
   };
 }
 
 // Whether the receive side's address lookup is still running and could end
 // in a missing address. The pay side needs no such answer: its balance cannot
 // be verified, and so no top-up entry offered, before its own lookup is done.
-export function isSwapReceiveAddressLookupPending({
-  fromToken,
-  toToken,
-  to,
-}: IIsSwapReceiveAddressLookupPendingParams): boolean {
+export function isSwapReceiveAddressLookupPending(
+  sides: ISwapTradeSides,
+): boolean {
+  const { to } = sides;
   return (
-    Boolean(toToken) &&
-    !to.usesCustomRecipient &&
+    receiveSideNeedsOwnAddress(sides) &&
     !to.isAddressInfoReady &&
-    !to.isLookupSettled &&
-    canSwapWalletCreateAddress(to.walletId) &&
-    fromToken?.networkId !== toToken?.networkId
+    !to.isRecipientValidationReady
   );
-}
-
-export interface IShouldHoldSwapDepositOfferParams {
-  // A missing address may still turn up: the receive-side lookup is running
-  // or a marker is pending.
-  isMissingAddressUndecided: boolean;
-  // Pay token and account the top-up entry would be offered for.
-  offerKey: string;
-  // Pay token and account whose top-up entry is on the button right now.
-  shownOfferKey: string | undefined;
-}
-
-// Arriving on a pair (tab switch, screen open, new pay token) the button must
-// not show the top-up entry and then swap it for "Enable trading" once the
-// missing address is known. An entry already on the button stays while only
-// the receive token changes, so it does not blink off and on either.
-export function shouldHoldSwapDepositOffer({
-  isMissingAddressUndecided,
-  offerKey,
-  shownOfferKey,
-}: IShouldHoldSwapDepositOfferParams): boolean {
-  return isMissingAddressUndecided && offerKey !== shownOfferKey;
-}
-
-export interface IIsSwapCreateAddressMarkerPendingParams {
-  alerts: ISwapAlertState[];
-  missing: { from: boolean; to: boolean };
-  fromNetworkId: string | undefined;
-  toNetworkId: string | undefined;
 }
 
 // The warning check is debounced and async, so after a token, tab or account
@@ -204,42 +167,34 @@ export interface IIsSwapCreateAddressMarkerPendingParams {
 // entry would show for a moment and then give way to "Enable trading".
 export function isSwapCreateAddressMarkerPending({
   alerts,
-  missing,
-  fromNetworkId,
-  toNetworkId,
-}: IIsSwapCreateAddressMarkerPendingParams): boolean {
+  ...sides
+}: ISwapTradeSides & { alerts: ISwapAlertState[] }): boolean {
+  const missing = getSwapMissingAddressSides(sides);
+  if (!missing.from && !missing.to) {
+    return false;
+  }
+  const markers = readCreateAddressMarkers(alerts);
   const hasMarker = (
     directionType: ESwapDirectionType,
     networkId: string | undefined,
   ) =>
-    alerts.some(
-      ({ action }) =>
-        action?.actionType === ESwapAlertActionType.CREATE_ADDRESS &&
-        (action.directionType ?? ESwapDirectionType.FROM) === directionType &&
-        action.actionData?.account?.networkId === networkId,
+    markers.some(
+      (marker) =>
+        marker.directionType === directionType &&
+        marker.account.networkId === networkId,
     );
   return (
-    (missing.from && !hasMarker(ESwapDirectionType.FROM, fromNetworkId)) ||
-    (missing.to && !hasMarker(ESwapDirectionType.TO, toNetworkId))
+    (missing.from &&
+      !hasMarker(
+        ESwapDirectionType.FROM,
+        getSideNetworkId(sides.from, sides.fromToken),
+      )) ||
+    (missing.to &&
+      !hasMarker(
+        ESwapDirectionType.TO,
+        getSideNetworkId(sides.to, sides.toToken),
+      ))
   );
-}
-
-export function isSwapCreateAddressActionLoading(
-  action: ISwapCreateAddressAction | undefined,
-  manualCreating: ISwapManualCreatingState,
-): boolean {
-  return Boolean(
-    action?.key &&
-    manualCreating.isLoading &&
-    manualCreating.key === action.key,
-  );
-}
-
-export interface IResolveSwapActionGateParams {
-  hasCreateAddressAction: boolean;
-  isCreatingAddress: boolean;
-  isTradeActionDisabled: boolean;
-  isTradeActionLoading: boolean;
 }
 
 // Creating an address is not a trade: the quote, the token check and whatever
@@ -250,7 +205,12 @@ export function resolveSwapActionGate({
   isCreatingAddress,
   isTradeActionDisabled,
   isTradeActionLoading,
-}: IResolveSwapActionGateParams): { disabled: boolean; loading: boolean } {
+}: {
+  hasCreateAddressAction: boolean;
+  isCreatingAddress: boolean;
+  isTradeActionDisabled: boolean;
+  isTradeActionLoading: boolean;
+}): { disabled: boolean; loading: boolean } {
   if (hasCreateAddressAction) {
     return { disabled: isCreatingAddress, loading: isCreatingAddress };
   }
