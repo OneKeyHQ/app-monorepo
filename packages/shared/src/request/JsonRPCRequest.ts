@@ -1,6 +1,10 @@
 import axios from 'axios';
 import timeoutSignal from 'timeout-signal';
 
+import {
+  getDemoMockServerUrl,
+  isDemoMockEnabled,
+} from '@onekeyhq/shared/src/config/demoMockConfig';
 import type { IJsonRpcResponsePro } from '@onekeyhq/shared/types/request';
 
 import {
@@ -77,6 +81,29 @@ class JsonRPCRequest {
     return Promise.resolve(response.result as T);
   }
 
+  private resolveRequestTarget(headers?: Record<string, string>): {
+    url: string;
+    headers: Record<string, string>;
+  } {
+    const assembled = this.assembleHeaders(headers);
+    if (isDemoMockEnabled()) {
+      const mockBase = getDemoMockServerUrl();
+      if (!this.url.startsWith(mockBase)) {
+        return {
+          url: `${mockBase}/rpc`,
+          headers: {
+            ...assembled,
+            'X-OneKey-Mock-Target-Url': this.url,
+          },
+        };
+      }
+    }
+    return {
+      url: this.url,
+      headers: assembled,
+    };
+  }
+
   async call<T>(
     method: string,
     params?: IJsonRpcParams,
@@ -84,11 +111,12 @@ class JsonRPCRequest {
     timeout?: number,
   ): Promise<T> {
     const signal = timeoutSignal(timeout || this.timeout) as any;
+    const target = this.resolveRequestTarget(headers);
     try {
       const response = await axios({
-        url: this.url,
+        url: target.url,
         method: 'POST',
-        headers: this.assembleHeaders(headers),
+        headers: target.headers,
         data: JSON.stringify(normalizePayload(method, params)),
         signal,
       });
@@ -119,11 +147,12 @@ class JsonRPCRequest {
       const payload = calls.map(([method, params], index) =>
         normalizePayload(method, params, index),
       );
+      const target = this.resolveRequestTarget(headers);
       try {
         const response = await axios({
-          url: this.url,
+          url: target.url,
           method: 'POST',
-          headers: this.assembleHeaders(headers),
+          headers: target.headers,
           data: JSON.stringify(payload),
           signal: timeoutSignal(timeout || this.timeout) as any,
         });

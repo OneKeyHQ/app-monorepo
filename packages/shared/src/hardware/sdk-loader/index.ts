@@ -1,4 +1,7 @@
 import { EHardwareTransportType } from '../../../types';
+import { isMockHardwareEnabled } from '../../config/demoMockConfig';
+
+import { getMockHardwareSDKFactory } from './mockRegistry';
 
 import type {
   CoreApi,
@@ -18,6 +21,12 @@ export const importHardwareSDK = async ({
 }: {
   hardwareTransportType?: EHardwareTransportType;
 }): Promise<CoreApi> => {
+  if (isMockHardwareEnabled()) {
+    const factory = getMockHardwareSDKFactory();
+    if (factory) {
+      return factory();
+    }
+  }
   // Use hd-common-connect-sdk for both DesktopWebBle and WEBUSB
   // This allows direct WebUSB connection without needing bridge
   if (

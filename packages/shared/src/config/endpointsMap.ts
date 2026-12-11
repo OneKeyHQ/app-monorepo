@@ -8,6 +8,11 @@ import platformEnv from '../platformEnv';
 import requestHelper from '../request/requestHelper';
 
 import { buildServiceEndpoint } from './appConfig';
+import {
+  getDemoMockServerUrl,
+  getDemoMockWsUrl,
+  isDemoMockEnabled,
+} from './demoMockConfig';
 
 // Only OneKey endpoints are allowed here.
 export const endpointsMap: Record<IEndpointEnv, IServiceEndpoint> = {
@@ -113,7 +118,28 @@ export const getEndpointsMapByDevSettings = (devSettings: {
   return endpointsMap[env];
 };
 
+export function getDemoMockEndpointsMap(): IServiceEndpoint {
+  const baseUrl = getDemoMockServerUrl();
+  const wsUrl = getDemoMockWsUrl();
+  return {
+    [EServiceEndpointEnum.Wallet]: baseUrl,
+    [EServiceEndpointEnum.Swap]: baseUrl,
+    [EServiceEndpointEnum.Utility]: baseUrl,
+    [EServiceEndpointEnum.Lightning]: baseUrl,
+    [EServiceEndpointEnum.Earn]: baseUrl,
+    [EServiceEndpointEnum.Notification]: baseUrl,
+    [EServiceEndpointEnum.NotificationWebSocket]: wsUrl,
+    [EServiceEndpointEnum.Prime]: baseUrl,
+    [EServiceEndpointEnum.Rebate]: baseUrl,
+    [EServiceEndpointEnum.Transfer]: baseUrl,
+  };
+}
+
 export async function getEndpointsMap() {
+  if (isDemoMockEnabled()) {
+    return getDemoMockEndpointsMap();
+  }
+
   let settings: {
     enabled: boolean;
     settings?: { enableTestEndpoint?: boolean };
@@ -136,6 +162,10 @@ export async function getEndpointsMap() {
 export async function getEndpointByServiceName(
   serviceName: EServiceEndpointEnum,
 ) {
+  if (isDemoMockEnabled()) {
+    return getDemoMockEndpointsMap()[serviceName];
+  }
+
   if (!platformEnv.isWebEmbed && platformEnv.isDev) {
     // First try to get custom API endpoint from dev settings
     const devSettings = await requestHelper.getDevSettingsPersistAtom();

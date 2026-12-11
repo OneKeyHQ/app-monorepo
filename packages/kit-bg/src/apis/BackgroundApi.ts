@@ -1,7 +1,9 @@
 /* eslint-disable new-cap */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
 
+import { isMockHardwareEnabled } from '@onekeyhq/shared/src/config/demoMockConfig';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { registerMockHardwareSDKFactory } from '@onekeyhq/shared/src/hardware/sdk-loader/mockRegistry';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import externalWalletFactory from '../connectors/externalWalletFactory';
@@ -42,6 +44,13 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     vaultFactory.setBackgroundApi(this);
     externalWalletFactory.setBackgroundApi(this);
     localDb.setBackgroundApi(this);
+    if (isMockHardwareEnabled()) {
+      registerMockHardwareSDKFactory(async () => {
+        const { createMockOneKeyHardwareSDK } =
+          await import('../services/ServiceHardware/mock/MockOneKeyHardwareSDK');
+        return createMockOneKeyHardwareSDK();
+      });
+    }
     void initializeBackgroundApiAfterRuntimeLaunchGate(
       () => this.serviceBootstrap,
     );

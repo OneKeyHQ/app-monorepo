@@ -43,6 +43,10 @@ function buildEnvExposedToClientDangerously({ platform }) {
     'SUPABASE_PUBLIC_API_KEY',
     // Native background thread split-bundle feature flag
     'ENABLE_NATIVE_BACKGROUND_THREAD',
+    // Dev-only demo mock mode flags
+    'ONEKEY_DEMO_MOCK',
+    'ONEKEY_MOCK_SERVER_URL',
+    'ONEKEY_MOCK_HARDWARE',
   ];
   // ***        also update Inject Environment Variables at release-ios.yml, release-android      ***
 

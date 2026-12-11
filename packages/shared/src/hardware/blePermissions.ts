@@ -1,5 +1,6 @@
 import { Linking, Platform } from 'react-native';
 
+import { isMockHardwareEnabled } from '../config/demoMockConfig';
 import {
   PERMISSIONS,
   RESULTS,
@@ -29,6 +30,9 @@ export async function openBLEPermissionsSettings() {
 }
 
 export async function checkBLEState() {
+  if (isMockHardwareEnabled()) {
+    return true;
+  }
   if (!platformEnv.isNative) {
     return true;
   }
@@ -37,6 +41,9 @@ export async function checkBLEState() {
 }
 
 export async function checkBLEPermissions() {
+  if (isMockHardwareEnabled()) {
+    return true;
+  }
   if (platformEnv.isNativeIOS) {
     // If you only call the `request` function to check if Bluetooth permission is enabled,
     //  it will still return false in scenarios where the Bluetooth switch is turned off

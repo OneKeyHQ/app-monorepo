@@ -1,5 +1,6 @@
 import { filter, forEach } from 'lodash';
 
+import { isDemoMockEnabled } from '@onekeyhq/shared/src/config/demoMockConfig';
 import { getEndpointsMap } from '@onekeyhq/shared/src/config/endpointsMap';
 import { OneKeyError } from '@onekeyhq/shared/src/errors';
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
@@ -58,7 +59,7 @@ export async function getEndpointInfo({
   name: EServiceEndpointEnum;
 }): Promise<IEndpointInfo> {
   let endpoint = (await getEndpoints())[name];
-  if (!platformEnv.isWebEmbed && platformEnv.isDev) {
+  if (!isDemoMockEnabled() && !platformEnv.isWebEmbed && platformEnv.isDev) {
     // Check if dev settings are enabled before using custom config
     const devSettings = await devSettingsPersistAtom.get();
     endpoint = devSettings.enabled
@@ -76,7 +77,7 @@ export async function getEndpointDomainWhitelist() {
 
   let endpoints = await getEndpoints();
 
-  if (!platformEnv.isWebEmbed && platformEnv.isDev) {
+  if (!isDemoMockEnabled() && !platformEnv.isWebEmbed && platformEnv.isDev) {
     // Check if dev settings are enabled
     const devSettings = await devSettingsPersistAtom.get();
     endpoints = devSettings.enabled

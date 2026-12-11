@@ -1,5 +1,9 @@
 import axios from 'axios';
 
+import {
+  isDemoMockEnabled,
+  isMockHardwareEnabled,
+} from '../config/demoMockConfig';
 import { defaultLogger } from '../logger/logger';
 import platformEnv from '../platformEnv';
 import {
@@ -264,6 +268,23 @@ export async function fetchFirmwareConfig({
 }: {
   preRelease: boolean;
 }): Promise<RemoteConfigResponse | null> {
+  if (isDemoMockEnabled() || isMockHardwareEnabled()) {
+    return {
+      bridge: {
+        version: [2, 0, 33],
+        minVersion: [2, 0, 19],
+        changelog: {},
+      },
+      classic: { ...EMPTY_DEVICE_CONFIG },
+      classic1s: { ...EMPTY_DEVICE_CONFIG },
+      classicpure: { ...EMPTY_DEVICE_CONFIG },
+      mini: { ...EMPTY_DEVICE_CONFIG },
+      touch: { ...EMPTY_DEVICE_CONFIG },
+      pro: { ...EMPTY_DEVICE_CONFIG },
+      pro2: { ...EMPTY_DEVICE_CONFIG },
+    } as unknown as RemoteConfigResponse;
+  }
+
   const startedAt = Date.now();
   const controller = new AbortController();
   let timeoutId: ReturnType<typeof setTimeout> | undefined;

@@ -844,6 +844,10 @@ config.cacheVersion = [
   process.env.ONEKEY_DEV_VENDOR_EXCLUDE_HARDWARE === 'true'
     ? 'no-hw-vendor'
     : null,
+  process.env.ONEKEY_DEMO_MOCK === 'true'
+    ? `demo-mock-${process.env.ONEKEY_MOCK_SERVER_URL || 'default'}`
+    : null,
+  process.env.ONEKEY_MOCK_HARDWARE === 'true' ? 'mock-hw' : null,
 ]
   .filter(Boolean)
   .join('-');
