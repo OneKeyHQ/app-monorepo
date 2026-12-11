@@ -1,6 +1,31 @@
 import BigNumber from 'bignumber.js';
 
-import type { IEarnPortfolioInvestment } from '@onekeyhq/shared/types/staking';
+import type {
+  IEarnInvestmentItemV2,
+  IEarnPortfolioInvestment,
+} from '@onekeyhq/shared/types/staking';
+
+export function hasUnpricedInvestmentPrincipal(
+  investment: Pick<IEarnInvestmentItemV2, 'totalFiatValue' | 'assets'>,
+) {
+  const total = new BigNumber(investment.totalFiatValue ?? '');
+  if (total.isFinite() && !total.isZero()) return false;
+  return investment.assets.some((asset) =>
+    [...(asset.assetsStatus ?? []), ...(asset.rewardAssets ?? [])].some(
+      (row) => {
+        if (
+          row.kind !== 'active' &&
+          row.kind !== 'pendingActivation' &&
+          row.kind !== 'unstaking' &&
+          row.kind !== 'claimablePrincipal'
+        )
+          return false;
+        const amount = new BigNumber(row.amount ?? '');
+        return amount.isFinite() && amount.gt(0);
+      },
+    ),
+  );
+}
 
 export type IEarnPortfolioInvestmentSource = 'normal' | 'airdrop';
 
@@ -31,6 +56,10 @@ export const mergeEarnPortfolioInvestments = (
   assets: [...existing.assets, ...incoming.assets],
   airdropAssets: [...existing.airdropAssets, ...incoming.airdropAssets],
   totalFiatValue: addValue(existing.totalFiatValue, incoming.totalFiatValue),
+  earnings24hFiatValue: addValue(
+    existing.earnings24hFiatValue,
+    incoming.earnings24hFiatValue,
+  ),
   totalFiatValueUsd: addValue(
     existing.totalFiatValueUsd,
     incoming.totalFiatValueUsd,
@@ -75,9 +104,14 @@ const clearAirdropInvestment = (
   return { ...rest, airdropAssets: [] };
 };
 
-const hasEarnPortfolioNormalAssets = (
-  investment: IEarnPortfolioInvestment | undefined,
-) => Boolean(investment?.assets.length);
+const hasEarnPortfolioNormalPosition = (
+  investment: IEarnPortfolioInvestment,
+) => {
+  const principal = new BigNumber(investment.totalFiatValue);
+  return (
+    investment.assets.length > 0 || (principal.isFinite() && principal.gt(0))
+  );
+};
 
 export const removeEarnPortfolioInvestmentSource = ({
   requestMap,
@@ -99,7 +133,7 @@ export const removeEarnPortfolioInvestmentSource = ({
       : clearAirdropInvestment(existing);
 
   if (
-    hasEarnPortfolioNormalAssets(nextInvestment) ||
+    hasEarnPortfolioNormalPosition(nextInvestment) ||
     hasEarnPortfolioAirdropAssets(nextInvestment)
   ) {
     requestMap.set(key, nextInvestment);
@@ -135,6 +169,9 @@ const mergeNormalInvestment = ({
   return {
     ...incoming,
     airdropAssets: existing.airdropAssets,
+    ...(existing.airdropFiatValue !== undefined
+      ? { airdropFiatValue: existing.airdropFiatValue }
+      : undefined),
   };
 };
 
@@ -157,6 +194,9 @@ const mergeAirdropInvestment = ({
       ...(hasUpdatedAirdrop ? existing.airdropAssets : []),
       ...incoming.airdropAssets,
     ],
+    airdropFiatValue: hasUpdatedAirdrop
+      ? addValue(existing.airdropFiatValue, incoming.airdropFiatValue)
+      : incoming.airdropFiatValue,
   };
 };
 
@@ -185,8 +225,13 @@ export const applyEarnPortfolioFetchResult = ({
   if (result.remove) {
     sourceUpdatedKeys.add(result.key);
 
-    if (
-      result.source === 'normal' &&
+    if (result.source === 'airdrop') {
+      removeEarnPortfolioInvestmentSource({
+        requestMap,
+        key: result.key,
+        source: result.source,
+      });
+    } else if (
       preserveAirdropOnNormalRemove &&
       existing &&
       hasEarnPortfolioAirdropAssets(existing)

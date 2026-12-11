@@ -7,7 +7,9 @@ import {
   Checkbox,
   Dialog,
   YStack,
+  resetAboveMainRoute,
   rootNavigationRef,
+  useSplitMainView,
 } from '@onekeyhq/components';
 import {
   isOnboardingFromExtensionUrl,
@@ -20,18 +22,73 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { ERootRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalRoutes,
+  EOnboardingPagesV2,
+  ERootRoutes,
+  ETabHomeRoutes,
+  ETabMarketRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
+import {
+  isColdStartOnboardingRoute,
+  useColdStart,
+} from '../../../routes/config/coldStartOnboardingState';
+import { EModalMarketRoutes } from '../../Market/router/types';
 import { useV4MigrationActions } from '../pages/V4Migration/hooks/useV4MigrationActions';
 
 let lastAutoStartV4MigrationTime = 0;
 let isBaseSettingsMigrated = false;
 let downgradeConfirmDialogShown = false;
 let isAutoStartV4MigrationShown = false;
+
+function isOnboardingRouteOnTop() {
+  const rootState = rootNavigationRef.current?.getRootState();
+  return (
+    rootState?.routes[rootState.index ?? 0]?.name === ERootRoutes.Onboarding
+  );
+}
+function isNativeBackgroundReady() {
+  const runtime = globalThis as typeof globalThis & {
+    __onekeyBackgroundThreadReadyPayload?: unknown;
+  };
+  return Boolean(runtime.__onekeyBackgroundThreadReadyPayload);
+}
+
+function getInitialWalletScreenKey() {
+  const navigation = rootNavigationRef.current;
+  const state = navigation?.getRootState();
+  const root = state?.routes[state.index ?? 0];
+  const screen = navigation?.getCurrentRoute();
+  return root?.name === ERootRoutes.Main &&
+    screen?.name === ETabHomeRoutes.TabHome
+    ? screen.key
+    : undefined;
+}
+
+function getUntouchedColdStartOnboardingKey() {
+  const navigation = rootNavigationRef.current;
+  const state = navigation?.getRootState();
+  const root = state?.routes[state.index ?? 0];
+  const screen = navigation?.getCurrentRoute();
+  return isColdStartOnboardingRoute(root) &&
+    screen?.name === EOnboardingPagesV2.GetStarted
+    ? screen.key
+    : undefined;
+}
+
+const publicMarketRoutes = new Set<string>([
+  EModalMarketRoutes.MarketWidgetEditor,
+  EModalMarketRoutes.MarketWidgetList,
+  ETabMarketRoutes.TabMarket,
+  ETabMarketRoutes.MarketDetailV2,
+  ETabMarketRoutes.MarketStockDetail,
+  ETabMarketRoutes.MarketNativeDetail,
+]);
 
 function DowngradeWarningDialogContent({
   onConfirm,
@@ -88,6 +145,12 @@ function DowngradeWarningDialogContent({
 function OnboardingOnMountCmp() {
   const toOnBoardingPage = useToOnBoardingPage();
   const navigation = useAppNavigation();
+  const isSplitMainView = useSplitMainView();
+  const startup = useColdStart();
+  const coldStart = startup?.state;
+  const claimReconciliation = startup?.claimReconciliation;
+  const coldStartEntry =
+    coldStart?.phase === 'ready' ? coldStart.entry : undefined;
   const v4migrationActions = useV4MigrationActions();
   const [v4migrationPersistData, setV4MigrationPersistAtom] =
     useV4migrationPersistAtom();
@@ -108,7 +171,15 @@ function OnboardingOnMountCmp() {
   }, []);
 
   const checkOnboardingState = useCallback(
-    async ({ checkingV4Migration }: { checkingV4Migration?: boolean } = {}) => {
+    async ({
+      checkingV4Migration,
+      coldStartOnboardingKey,
+      initialWalletScreenKey,
+    }: {
+      checkingV4Migration?: boolean;
+      coldStartOnboardingKey?: string;
+      initialWalletScreenKey?: string;
+    } = {}) => {
       // if (!isFocused) {
       //   return;
       // }
@@ -120,15 +191,19 @@ function OnboardingOnMountCmp() {
         return;
       }
 
-      // console.log('OnboardingOnMount: call checkOnboardingState');
+      const canApplyLateStartupResult = () =>
+        !initialWalletScreenKey ||
+        getInitialWalletScreenKey() === initialWalletScreenKey;
 
       try {
         if (checkingV4Migration) {
           const shouldMigrateFromV4: boolean =
             await backgroundApiProxy.serviceV4Migration.checkShouldMigrateV4OnMount();
           if (shouldMigrateFromV4) {
+            if (!canApplyLateStartupResult()) return;
             await migrateBaseSettings();
             await timerUtils.wait(600);
+            if (!canApplyLateStartupResult()) return;
             if (!isAutoStartV4MigrationShown) {
               isAutoStartV4MigrationShown = true;
               await v4migrationActions.navigateToV4MigrationPage({
@@ -148,10 +223,10 @@ function OnboardingOnMountCmp() {
           }
         }
       } catch (_error) {
-        //
+        // Continue with the usual onboarding check if migration did not start.
       }
 
-      if (isOnboardingFromExtensionUrl()) {
+      if (!canApplyLateStartupResult() || isOnboardingFromExtensionUrl()) {
         return;
       }
       if (
@@ -160,26 +235,71 @@ function OnboardingOnMountCmp() {
       ) {
         return;
       }
+      if (
+        coldStartOnboardingKey &&
+        getUntouchedColdStartOnboardingKey() !== coldStartOnboardingKey
+      ) {
+        return;
+      }
       const { isOnboardingDone } =
         await backgroundApiProxy.serviceOnboarding.isOnboardingDone();
+      if (!canApplyLateStartupResult()) return;
+      if (coldStartOnboardingKey) {
+        if (
+          isOnboardingDone &&
+          getUntouchedColdStartOnboardingKey() === coldStartOnboardingKey
+        ) {
+          resetAboveMainRoute();
+        }
+        return;
+      }
+
       // dapp mode auto onboarding is conflict with url account landing page
       if (
         !isOnboardingDone &&
         !platformEnv.isWebDappMode &&
         !platformEnv.isExtensionUiSidePanel
       ) {
-        if (platformEnv.isWeb) {
-          // Read the active route after the check: the browser may restore
-          // onboarding, while wallet clear may leave an inactive entry.
-          const rootState = rootNavigationRef.current?.getRootState();
+        if (platformEnv.isNative && checkingV4Migration) {
+          // A cold widget link may navigate while the startup status is pending.
+          const route = rootNavigationRef.current?.getCurrentRoute();
+          let pendingMarketParams: unknown;
           if (
-            rootState?.routes[rootState.index ?? 0]?.name ===
-            ERootRoutes.Onboarding
+            route?.name === ERootRoutes.Modal &&
+            route.params &&
+            'screen' in route.params &&
+            route.params.screen === EModalRoutes.MarketModal &&
+            'params' in route.params
+          ) {
+            pendingMarketParams = route.params.params;
+          } else if (route?.name === EModalRoutes.MarketModal) {
+            pendingMarketParams = route.params;
+          }
+          // The focused modal's lazy child may not have mounted a route yet.
+          const pendingWidgetEditor =
+            pendingMarketParams !== null &&
+            typeof pendingMarketParams === 'object' &&
+            'screen' in pendingMarketParams &&
+            (pendingMarketParams.screen ===
+              EModalMarketRoutes.MarketWidgetEditor ||
+              pendingMarketParams.screen ===
+                EModalMarketRoutes.MarketWidgetList);
+          if (
+            (route && publicMarketRoutes.has(route.name)) ||
+            pendingWidgetEditor
           ) {
             return;
           }
         }
-        void toOnBoardingPage();
+        // Read the active route after the check: native may have cold-started
+        // on GetStarted and the browser may restore onboarding, while wallet
+        // clear may leave an inactive entry.
+        if (isOnboardingRouteOnTop()) {
+          return;
+        }
+        // Automatic entry replaces Main without the slide-in, so the Wallet
+        // page is not shown sliding away (OK-46368).
+        void toOnBoardingPage({ disableAnimation: true });
       }
     },
     [
@@ -243,9 +363,68 @@ function OnboardingOnMountCmp() {
   }, [v4migrationActions]);
 
   useEffect(() => {
-    // console.log('OnboardingOnMount: checkStateOnMount on mount');
-    void checkStateOnMount();
-  }, [checkStateOnMount]);
+    if (!platformEnv.isNative || !coldStart) {
+      void checkStateOnMount();
+      return;
+    }
+    if (
+      isSplitMainView ||
+      (coldStartEntry !== 'wallet' && coldStartEntry !== 'onboarding')
+    ) {
+      return;
+    }
+
+    const run = () => {
+      if (!claimReconciliation?.()) {
+        return;
+      }
+      const coldStartOnboardingKey =
+        coldStartEntry === 'onboarding'
+          ? getUntouchedColdStartOnboardingKey()
+          : undefined;
+      if (coldStartEntry === 'onboarding' && !coldStartOnboardingKey) {
+        return;
+      }
+
+      const isLateOrdinaryLaunch =
+        coldStart.phase === 'ready' && coldStart.lateOrdinaryLaunch;
+      const initialWalletScreenKey = isLateOrdinaryLaunch
+        ? getInitialWalletScreenKey()
+        : undefined;
+      if (isLateOrdinaryLaunch && !initialWalletScreenKey) return;
+
+      // Preserve migration-first behavior inside onboarding, after reveal.
+      void checkOnboardingState({
+        checkingV4Migration: true,
+        coldStartOnboardingKey,
+        initialWalletScreenKey,
+      }).catch(() => undefined);
+    };
+
+    if (!platformEnv.enableNativeBackgroundThread) {
+      run();
+      return;
+    }
+
+    // Neither the first frame nor the background runtime waits on this check.
+    const afterReveal = requestAnimationFrame(() => {
+      appEventBus.on(EAppEventBusNames.BackgroundThreadReady, run);
+      if (isNativeBackgroundReady()) {
+        run();
+      }
+    });
+    return () => {
+      cancelAnimationFrame(afterReveal);
+      appEventBus.off(EAppEventBusNames.BackgroundThreadReady, run);
+    };
+  }, [
+    checkOnboardingState,
+    checkStateOnMount,
+    claimReconciliation,
+    coldStart,
+    coldStartEntry,
+    isSplitMainView,
+  ]);
 
   useEffect(() => {
     // console.log('OnboardingOnMount: checkOnboardingState on appEventBus');

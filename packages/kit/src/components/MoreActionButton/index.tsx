@@ -25,6 +25,7 @@ import {
   Popover,
   ScrollView,
   SizableText,
+  Spinner,
   Stack,
   Tooltip,
   XStack,
@@ -48,6 +49,7 @@ import { useShowAddressBook } from '@onekeyhq/kit/src/hooks/useShowAddressBook';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms';
 import { useHomeTokenListSnapshot } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList/cells';
 import { HomeTokenListProviderMirror } from '@onekeyhq/kit/src/views/Home/components/HomeTokenListProvider/HomeTokenListProviderMirror';
+import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
   useHardwareWalletXfpStatusAtom,
   useNotificationsAtom,
@@ -59,9 +61,9 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import { showIntercom } from '@onekeyhq/shared/src/modules3rdParty/intercom';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
+  EModalRewardCenterRoutes,
   EModalRoutes,
   EModalSettingRoutes,
   ERootRoutes,
@@ -134,7 +136,7 @@ const LazyPrimeUserBadge = lazy(async () => {
   return { default: PrimeUserBadge };
 });
 
-function MoreActionProvider({ children }: PropsWithChildren) {
+export function MoreActionProvider({ children }: PropsWithChildren) {
   return (
     <AccountSelectorProviderMirror
       enabledNum={[0]}
@@ -532,6 +534,9 @@ interface IMoreActionContentGridItemProps {
   lottieSrc?: any;
   isPrimeFeature?: boolean;
   hidePrimeBadge?: boolean;
+  keepOpenOnPress?: boolean;
+  disabled?: boolean;
+  isLoading?: boolean;
 }
 
 function MoreActionContentGridItem({
@@ -548,6 +553,9 @@ function MoreActionContentGridItem({
   lottieSrc,
   isPrimeFeature,
   hidePrimeBadge,
+  keepOpenOnPress,
+  disabled,
+  isLoading,
   isDesktopMode,
   isDarkTheme,
 }: IMoreActionContentGridItemProps & {
@@ -557,16 +565,17 @@ function MoreActionContentGridItem({
   const { closePopover } = usePopoverContext();
 
   const handlePress = useCallback(() => {
-    if (ignorePress) {
+    if (ignorePress || disabled) {
       return;
     }
     defaultLogger.ui.button.click({
       trackId: trackID,
     });
+    if (keepOpenOnPress) return onPress();
     return runAfterActionListClose(() => closePopover?.(), onPress, {
       waitForAnimation: false,
     });
-  }, [closePopover, ignorePress, onPress, trackID]);
+  }, [closePopover, disabled, ignorePress, keepOpenOnPress, onPress, trackID]);
 
   const { user, isPrimeActive } = useOneKeyAuth();
   const isPrimeUser = isPrimeActive && user?.onekeyUserId;
@@ -610,7 +619,8 @@ function MoreActionContentGridItem({
   return (
     <YStack
       testID={testID}
-      onPress={handlePress}
+      onPress={disabled ? undefined : handlePress}
+      accessibilityState={{ disabled: !!disabled, busy: !!isLoading }}
       group
       w="$20"
       flexShrink={1}
@@ -636,8 +646,11 @@ function MoreActionContentGridItem({
         position="relative"
       >
         <YStack>
-          {icon ? <Icon size="$6" color="$icon" name={icon} /> : null}
-          {lottieSrc ? (
+          {isLoading ? <Spinner size="small" /> : null}
+          {!isLoading && icon ? (
+            <Icon size="$6" color="$icon" name={icon} />
+          ) : null}
+          {!isLoading && lottieSrc ? (
             <Stack w="$8" h="$8" ai="center" jc="center">
               <LottieView width={32} height={32} source={lottieSrc} />
             </Stack>
@@ -660,7 +673,7 @@ function MoreActionContentGridItem({
                 <Stack
                   px="$1"
                   borderRadius="$full"
-                  bg="$bgCriticalStrong"
+                  bg="$bgCriticalEmphasis"
                   minWidth="$4"
                   height="$4"
                   alignItems="center"
@@ -919,7 +932,7 @@ function MoreActionOneKeyId() {
   );
 }
 
-const useIsShowRedDot = () => {
+export const useIsShowRedDot = () => {
   const isHorizontal = useIsWebHorizontalLayout();
   const [{ firstTimeGuideOpened, badge: notificationBadges }] =
     useNotificationsAtom();
@@ -962,11 +975,18 @@ const useIsShowWalletXfpStatus = () => {
   );
 };
 
+// The phone home avatar no longer reads the update dot; this keeps the silent
+// wallet-metadata repair that dot used to start, and says whether a hardware
+// wallet still needs its legacy data updated by the user.
+export function useWalletMetaSilentRepair() {
+  return !!useIsShowWalletXfpStatus();
+}
+
 // TODO: Handle potential duplicate update detection requests
 // This component may trigger multiple update checks simultaneously
 // Deduplicate or throttle API requests.
 // to prevent unnecessary API calls and improve performance
-const useIsShowAppUpdateDot = () => {
+export const useIsShowAppUpdateDot = () => {
   const appUpdateInfo = useAppUpdateInfo(true);
   const isAppNeedUpdate = appUpdateInfo.isNeedUpdate;
   const isShowAppUpdateUI = useMemo(() => {
@@ -997,7 +1017,7 @@ const useIsShowAppUpdateDot = () => {
   );
 };
 
-function UpdateReminders() {
+export function UpdateReminders() {
   const isShowUpgradeComponents = useIsShowAppUpdateDot();
   return isShowUpgradeComponents ? (
     <YStack gap="$2">
@@ -1515,12 +1535,16 @@ const MoreActionMoreGrid = () => {
   const hasUnreadSupportMessages = useIntercomUnreadCount() > 0;
   const showReviewControlledFeatures = useReviewControl();
   const navigation = useAppNavigation();
-  const { closePopover } = usePopoverContext();
+  const { closePopover, open } = usePopoverContext();
   const handleHelpAndSupport = useCallback(() => {
     void showIntercom();
   }, []);
   const themeVariant = useThemeVariant();
-  const { toReferFriendsPage } = useReferFriends();
+  const { toReferFriendsPage, isReferralEntryPending, isReferralEntryLoading } =
+    useReferFriends({
+      isEntryActive: open !== false,
+      beforeNavigate: closePopover,
+    });
   const handleReferFriends = useCallback(() => {
     void toReferFriendsPage();
   }, [toReferFriendsPage]);
@@ -1536,6 +1560,15 @@ const MoreActionMoreGrid = () => {
       { waitForAnimation: false },
     );
   }, [closePopover]);
+
+  // The grid item has already closed the popover and waited for its exit. A
+  // second close here would wait for an exit that never comes and hold the
+  // navigation back until the close fallback fires.
+  const handleSubsidyCenter = useCallback(() => {
+    navigation.pushModal(EModalRoutes.MainModal, {
+      screen: EModalRewardCenterRoutes.RewardCenter,
+    });
+  }, [navigation]);
 
   const handleDevMode = useCallback(() => {
     return runAfterActionListClose(
@@ -1554,6 +1587,7 @@ const MoreActionMoreGrid = () => {
       {
         title: intl.formatMessage({ id: ETranslations.settings_contact_us }),
         icon: 'HelpSupportOutline' as const,
+        testID: 'more-action-support' as const,
         onPress: handleHelpAndSupport,
         trackID: 'wallet-customer-support',
         showUnreadDot: hasUnreadSupportMessages,
@@ -1566,6 +1600,16 @@ const MoreActionMoreGrid = () => {
         testID: 'referral' as const,
         onPress: handleReferFriends,
         trackID: 'wallet-referral',
+        keepOpenOnPress: true,
+        disabled: isReferralEntryPending,
+        isLoading: isReferralEntryLoading,
+      },
+      {
+        title: intl.formatMessage({ id: ETranslations.subsidy_center__title }),
+        icon: 'FlashOutline' as const,
+        testID: 'more-action-subsidy-center' as const,
+        onPress: handleSubsidyCenter,
+        trackID: 'wallet-subsidy-center',
       },
       ...(showReviewControlledFeatures
         ? [
@@ -1596,6 +1640,9 @@ const MoreActionMoreGrid = () => {
     intl,
     themeVariant,
     handleReferFriends,
+    isReferralEntryPending,
+    isReferralEntryLoading,
+    handleSubsidyCenter,
     handleDevMode,
     showReviewControlledFeatures,
   ]);
@@ -1679,8 +1726,10 @@ function MoreActionDevice() {
       void refreshHwQrWalletList({ alwaysSetState: true });
     };
     appEventBus.on(EAppEventBusNames.WalletUpdate, refreshWallets);
+    appEventBus.on(EAppEventBusNames.WalletRemove, refreshWallets);
     return () => {
       appEventBus.off(EAppEventBusNames.WalletUpdate, refreshWallets);
+      appEventBus.off(EAppEventBusNames.WalletRemove, refreshWallets);
     };
   }, [refreshHwQrWalletList]);
 
@@ -1876,12 +1925,8 @@ const NAVIGATION_ACTION_TYPES = new Set([
   'REPLACE',
   'JUMP_TO',
 ]);
-function MoreActionContent({
-  containerStyle,
-}: {
-  containerStyle?: IYStackProps;
-}) {
-  const isDesktopMode = useIsDesktopModeUIInTabPages();
+// A menu in a popover closes as soon as the app navigates.
+export function useClosePopoverOnNavigate() {
   const { closePopover } = usePopoverContext();
 
   useEffect(() => {
@@ -1897,6 +1942,15 @@ function MoreActionContent({
       unsubscribe?.();
     };
   }, [closePopover]);
+}
+
+function MoreActionContent({
+  containerStyle,
+}: {
+  containerStyle?: IYStackProps;
+}) {
+  const isDesktopMode = useIsDesktopModeUIInTabPages();
+  useClosePopoverOnNavigate();
   return (
     <MoreActionProvider>
       <YStack
@@ -2087,14 +2141,20 @@ function MoreActionButtonCmp() {
   );
 }
 
+// Firmware update detection rides on the More button; the native profile
+// avatar that replaces it on the phone wallet home mounts it instead.
+export function HomeFirmwareUpdateDetectHost() {
+  return platformEnv.isWebDappMode ? null : (
+    <Suspense fallback={null}>
+      <LazyHomeFirmwareUpdateDetect />
+    </Suspense>
+  );
+}
+
 export function MoreActionButton() {
   return (
     <MoreActionProvider>
-      {platformEnv.isWebDappMode ? null : (
-        <Suspense fallback={null}>
-          <LazyHomeFirmwareUpdateDetect />
-        </Suspense>
-      )}
+      <HomeFirmwareUpdateDetectHost />
       <MoreActionButtonCmp />
     </MoreActionProvider>
   );

@@ -85,75 +85,68 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: ({ children }: { children?: ReactNode }) => (
       <span>{children}</span>
     ),
-    Tabs: {
-      Container: ({
-        children,
-        renderTabBar,
-      }: {
-        children?: ReactNode;
-        renderTabBar: (props: {
-          tabNames: string[];
-          focusedTab: { value: string };
-          onTabPress: (name: string) => void;
-        }) => ReactNode;
-      }) => {
-        const tabNames = React.Children.toArray(children).flatMap((child) =>
-          React.isValidElement<{ name?: string }>(child) && child.props.name
-            ? [child.props.name]
-            : [],
-        );
-        return (
-          <div>
-            {renderTabBar({
-              tabNames,
-              focusedTab: { value: tabNames[0] ?? '' },
-              onTabPress: jest.fn(),
-            })}
-            {children}
-          </div>
-        );
-      },
-      Tab: ({ children }: { children?: ReactNode; name: string }) => (
-        <div>{children}</div>
-      ),
-      TabBar: ({
-        renderItem,
-        tabNames,
-      }: {
-        renderItem: (props: {
-          name: string;
-          isFocused: boolean;
-          onPress: (name: string) => void;
-        }) => ReactNode;
-        tabNames: string[];
-      }) => (
-        <div data-testid="tab-bar">
-          {tabNames.map((name, index) =>
-            React.createElement(
-              React.Fragment,
-              { key: name },
-              renderItem({
-                name,
-                isFocused: index === 0,
-                onPress: jest.fn(),
-              }),
-            ),
-          )}
-        </div>
-      ),
-      TabBarItem: ({ label, name }: { label?: string; name: string }) => (
-        <span data-testid={`tab-bar-item-${name}`} data-name={name}>
-          {label ?? name}
-        </span>
-      ),
-      ScrollView: ({ children }: { children?: ReactNode }) => (
-        <div>{children}</div>
-      ),
-    },
+    Tab: ({ children }: { children?: ReactNode; name: string }) => (
+      <div>{children}</div>
+    ),
+    TabBar: ({
+      renderItem,
+      tabNames,
+    }: {
+      renderItem: (props: {
+        name: string;
+        isFocused: boolean;
+        onPress: (name: string) => void;
+      }) => ReactNode;
+      tabNames: string[];
+    }) => (
+      <div data-testid="tab-bar">
+        {tabNames.map((name, index) =>
+          React.createElement(
+            React.Fragment,
+            { key: name },
+            renderItem({
+              name,
+              isFocused: index === 0,
+              onPress: jest.fn(),
+            }),
+          ),
+        )}
+      </div>
+    ),
+    TabBarItem: ({ label, name }: { label?: string; name: string }) => (
+      <span data-testid={`tab-bar-item-${name}`} data-name={name}>
+        {label ?? name}
+      </span>
+    ),
     XStack: Box,
     YStack: Box,
   };
 });
+
+jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({
+  AppPager: ({
+    pages,
+    renderTabBar,
+  }: import('@onekeyhq/kit/src/components/AppPager/types').IAppPagerProps) => (
+    <div>
+      {renderTabBar?.({
+        tabNames: pages.map((page) => page.name),
+        focusedTab: {
+          value: pages[0]?.name ?? '',
+        } as import('react-native-reanimated').SharedValue<string>,
+        onTabPress: jest.fn(),
+      })}
+      {pages.map((page) => (
+        <div key={page.key}>{page.children}</div>
+      ))}
+    </div>
+  ),
+}));
+jest.mock('./MarketDetailScrollView', () => ({
+  MarketDetailScrollView: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/marketV2', () => ({
   useMarketTransactionsRealtimePauseAtom: () => [mockRealtimePauseState],
@@ -220,12 +213,6 @@ jest.mock('../hooks/useBottomTabAnalytics', () => ({
   }),
 }));
 
-jest.mock('../hooks/useNetworkAccountAddress', () => ({
-  useNetworkAccountAddress: () => ({
-    accountAddress: '0xwallet',
-  }),
-}));
-
 jest.mock('./StickyHeader', () => ({
   StickyHeader: () => <div>sticky-header</div>,
 }));
@@ -254,7 +241,9 @@ describe('DesktopInformationTabs', () => {
   });
 
   it('resumes realtime updates and scrolls to top when the updates pill is clicked', () => {
-    render(<DesktopInformationTabs portfolioData={[]} />);
+    render(
+      <DesktopInformationTabs accountAddress="0xwallet" portfolioData={[]} />,
+    );
 
     fireEvent.click(screen.getByText('marketdex.new_updates:2'));
 
@@ -263,7 +252,9 @@ describe('DesktopInformationTabs', () => {
   });
 
   it('uses the inverse icon color for the updates arrow', () => {
-    render(<DesktopInformationTabs portfolioData={[]} />);
+    render(
+      <DesktopInformationTabs accountAddress="0xwallet" portfolioData={[]} />,
+    );
 
     expect(
       screen.getByTestId('icon-ArrowTopSolid').getAttribute('data-color'),
@@ -273,7 +264,9 @@ describe('DesktopInformationTabs', () => {
   it('uses the shared max buffer size in the overflow updates label', () => {
     mockRealtimePauseState.hasBufferOverflow = true;
 
-    render(<DesktopInformationTabs portfolioData={[]} />);
+    render(
+      <DesktopInformationTabs accountAddress="0xwallet" portfolioData={[]} />,
+    );
 
     expect(
       screen.getByText(new RegExp(`${MAX_BUFFERED_TRANSACTIONS}\\+$`)),
@@ -283,7 +276,9 @@ describe('DesktopInformationTabs', () => {
   it('does not render liquidity pools for native tokens', () => {
     mockTokenDetailState.isNative = true;
 
-    render(<DesktopInformationTabs portfolioData={[]} />);
+    render(
+      <DesktopInformationTabs accountAddress="0xwallet" portfolioData={[]} />,
+    );
 
     expect(screen.queryByText('liquidity-pools')).toBeNull();
   });
@@ -292,7 +287,9 @@ describe('DesktopInformationTabs', () => {
     mockHoldersTabSupported = true;
     Object.assign(mockTokenDetailState, { tokenDetail: { holders: 123 } });
 
-    render(<DesktopInformationTabs portfolioData={[]} />);
+    render(
+      <DesktopInformationTabs accountAddress="0xwallet" portfolioData={[]} />,
+    );
 
     const holdersTab = screen.getByTestId('tab-bar-item-dexmarket.holders');
     expect(holdersTab.getAttribute('data-name')).toBe('dexmarket.holders');

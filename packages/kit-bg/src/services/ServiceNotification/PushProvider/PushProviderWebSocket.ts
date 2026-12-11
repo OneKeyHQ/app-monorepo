@@ -1,11 +1,16 @@
 import { cloneDeep } from 'lodash';
 import { io } from 'socket.io-client';
 
+import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type {
+  ICloudSyncPushDisposition,
+  ICloudSyncPushLog,
+} from '@onekeyhq/shared/src/logger/scopes/notification/scenes/websocket';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type {
@@ -55,6 +60,51 @@ export class PushProviderWebSocket extends PushProviderBase {
     string,
     Promise<void>
   >();
+
+  private cloudSyncPushLogWindow = {
+    start: 0,
+    logged: 0,
+    suppressed: 0,
+  };
+
+  private startCloudSyncPushLog(
+    payload: IPrimeConfigChangedInfo,
+    environment: 'test' | 'prod',
+  ) {
+    const window = this.cloudSyncPushLogWindow;
+    const now = Date.now();
+    if (now < window.start || now - window.start >= 60_000) {
+      window.start = now;
+      window.logged = 0;
+    }
+    if (window.logged >= 10) {
+      window.suppressed += 1;
+      return undefined;
+    }
+    window.logged += 1;
+    const messageId =
+      typeof payload?.msgId === 'string' &&
+      /^[A-Za-z0-9_-]{1,64}$/.test(payload.msgId)
+        ? payload.msgId
+        : undefined;
+    // Log fixed outcomes and counts only, never the push payload or errors.
+    const log = (entry: ICloudSyncPushLog) =>
+      defaultLogger.notification.websocket.cloudSyncPush({
+        ...entry,
+        messageId,
+        environment,
+      });
+    const suppressedBatches = window.suppressed;
+    window.suppressed = 0;
+    log({
+      stage: 'received',
+      itemCount: Array.isArray(payload?.serverData)
+        ? payload.serverData.length
+        : 0,
+      ...(suppressedBatches ? { suppressedBatches } : {}),
+    });
+    return log;
+  }
 
   private logRemoteDeviceLogoutFlow(params: IRemoteLogoutFlowLogParams): void {
     defaultLogger.prime.subscription.onekeyIdRemoteLogoutFlow(params);
@@ -462,34 +512,66 @@ export class PushProviderWebSocket extends PushProviderBase {
     this.socket.on(
       EAppSocketEventNames.primeConfigChanged,
       async (payload: IPrimeConfigChangedInfo) => {
+        const log = this.startCloudSyncPushLog(payload, env);
         if (!payload?.pwdHash) {
-          console.error(
-            'EAppSocketEventNames.primeConfigChanged ERROR:  payload pwdHash is missing',
-            payload,
-          );
+          log?.({ stage: 'processed', result: 'missingKeyHash' });
           return;
         }
-        defaultLogger.notification.websocket.consoleLog(
-          'WebSocket 收到 primeConfigChanged 消息:',
-          payload,
-        );
-        void this.backgroundApi.serviceNotification.ackNotificationMessage({
-          msgId: payload.msgId,
-          action: ENotificationPushMessageAckAction.arrived,
-        });
-        const syncCredential =
-          await this.backgroundApi.servicePrimeCloudSync.getSyncCredentialSafe();
-        await this.backgroundApi.servicePrimeCloudSync.saveServerSyncItemsToLocal(
-          {
-            // A hardware Cloud key's wrapped data key is not App data.
-            serverItems: (payload.serverData ?? []).filter(
-              (item) => !isHardwareCloudSyncKeyEnvelopeItem(item),
+        void this.backgroundApi.serviceNotification
+          .ackNotificationMessage({
+            msgId: payload.msgId,
+            action: ENotificationPushMessageAckAction.arrived,
+          })
+          .then(
+            () => {
+              if (payload.msgId) log?.({ stage: 'ack', result: 'completed' });
+            },
+            () => log?.({ stage: 'ack', result: 'failed' }),
+          );
+        let phase: 'credentialLookupFailed' | 'reconcileFailed' =
+          'credentialLookupFailed';
+        let disposition: ICloudSyncPushDisposition | undefined;
+        try {
+          const syncCredential =
+            await this.backgroundApi.servicePrimeCloudSync.getSyncCredentialSafe();
+          phase = 'reconcileFailed';
+          // A hardware Cloud key's wrapped data key is not App data.
+          const serverItems = (payload.serverData ?? []).filter(
+            (item) => !isHardwareCloudSyncKeyEnvelopeItem(item),
+          );
+          await this.backgroundApi.servicePrimeCloudSync.saveServerSyncItemsToLocal(
+            {
+              serverItems,
+              shouldSyncToScene: true,
+              syncCredential,
+              serverPwdHash: payload.pwdHash,
+              deferPushBatchLastSyncTime: true,
+              ...(log
+                ? {
+                    onPushDisposition: (value: ICloudSyncPushDisposition) => {
+                      disposition = value;
+                    },
+                  }
+                : {}),
+            },
+          );
+          log?.({
+            stage: 'processed',
+            result: disposition ?? 'returnedWithoutDisposition',
+            qrDeletionCount: serverItems.reduce(
+              (count, item) =>
+                count +
+                Number(
+                  item.dataType === EPrimeCloudSyncDataType.QrWallet &&
+                    item.isDeleted === true,
+                ),
+              0,
             ),
-            shouldSyncToScene: true,
-            syncCredential,
-            serverPwdHash: payload?.pwdHash,
-          },
-        );
+          });
+        } catch (error) {
+          log?.({ stage: 'processed', result: phase });
+          throw error;
+        }
       },
     );
 
@@ -564,7 +646,7 @@ export class PushProviderWebSocket extends PushProviderBase {
           msgId: payload.msgId,
           action: ENotificationPushMessageAckAction.arrived,
         });
-        void this.backgroundApi.servicePrime.apiFetchPrimeUserInfo();
+        void this.backgroundApi.servicePrime.refreshPrimeUserInfoAfterChange();
       },
     );
 

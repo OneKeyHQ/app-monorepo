@@ -16,6 +16,10 @@ import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
 import { usePerpTabConfig } from '../../hooks/usePerpTabConfig';
 import { useDeviceManagerModalStyle } from '../../views/DeviceManagement/hooks/useDeviceManagerModalStyle';
+import {
+  isCurrentlyInUrlAccountPage,
+  urlAccountNavigation,
+} from '../../views/Home/pages/urlAccount/urlAccountUtils';
 import { homeRouters } from '../../views/Home/router';
 import { perpRouters } from '../../views/Perp/router';
 import { perpTradeRouters as perpWebviewRouters } from '../../views/PerpTrade/router';
@@ -100,6 +104,12 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
   );
 
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
+  const handleHomeTabPress = useCallback(() => {
+    const nav = rootNavigationRef.current;
+    if (nav && isCurrentlyInUrlAccountPage()) {
+      urlAccountNavigation.goBack(nav);
+    }
+  }, []);
   const handleMarketTabPress = useCallback(() => {
     const nav = rootNavigationRef.current;
     if (nav) {
@@ -144,6 +154,11 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
         children: homeRouters,
         trackId: 'global-wallet',
         hiddenIcon: isWebDappMode,
+        ...(platformEnv.isDesktop ||
+        platformEnv.isWeb ||
+        platformEnv.isExtension
+          ? { onPressWhenSelected: handleHomeTabPress }
+          : {}),
       },
       shouldShowMarketTab
         ? {
@@ -266,6 +281,7 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
     params,
     isWebDappMode,
     shouldShowMarketTab,
+    handleHomeTabPress,
     handleMarketTabPress,
     perpTabShowWeb,
     perpDisabled,

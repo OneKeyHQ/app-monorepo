@@ -7,6 +7,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
@@ -33,6 +37,7 @@ const ClaimOptions = () => {
     EModalStakingRoutes.ClaimOptions
   >();
   const appNavigation = useAppNavigation();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const {
     accountId,
     networkId,
@@ -71,6 +76,13 @@ const ClaimOptions = () => {
         provider: finalProvider,
         protocolVault: protocolInfo?.vault || '',
         vault: protocolInfo?.vault || '',
+        claimApprove: result?.claimApprove,
+        claimFollowUp: result?.claimFollowUp,
+        taskAccountAddress:
+          protocolInfo?.earnAccount?.accountId === accountId &&
+          protocolInfo.earnAccount.networkId === networkId
+            ? protocolInfo.earnAccount.accountAddress
+            : undefined,
         stakingInfo: {
           label: EEarnLabels.Claim,
           protocol: earnUtils.getEarnProviderName({
@@ -82,43 +94,55 @@ const ClaimOptions = () => {
             : undefined,
           tags: protocolInfo?.stakeTag ? [protocolInfo.stakeTag] : [],
         },
-        onSuccess: async (txs) => {
-          const tx = txs[0];
-          if (tx) {
-            await backgroundApiProxy.serviceStaking.addBabylonTrackingItem({
-              txId: item.id,
-              action: 'claim',
-              createAt: Date.now(),
-              accountId,
-              networkId,
-              amount: item.amount,
-            });
+        onSubmitted: async (_txid, accountAddress, accountPublicKey) => {
+          await backgroundApiProxy.serviceStaking.addBabylonTrackingItem({
+            txId: item.id,
+            action: 'claim',
+            createAt: Date.now(),
+            accountId,
+            networkId,
+            amount: item.amount,
+          });
+          if (finalProvider === 'babylon') {
+            void backgroundApiProxy.serviceStaking
+              .babylonClaimRecord({
+                accountId,
+                networkId,
+                provider: finalProvider,
+                symbol: finalSymbol,
+                identity: item.id,
+                expectedAccountAddress: accountAddress,
+                ...(accountPublicKey
+                  ? { expectedAccountPublicKey: accountPublicKey }
+                  : undefined),
+              })
+              .catch(() => {
+                defaultLogger.staking.page.workflowDiagnostic({
+                  flow: 'earn',
+                  step: 'recordBabylonClaim',
+                });
+              });
           }
+        },
+        onSuccess: () => {
           appNavigation.pop();
           defaultLogger.staking.page.unstaking({
             token: tokenInfo?.token,
             stakingProtocol: finalProvider,
+            layout: getEarnAnalyticsLayout(isEarnDesktopDesign),
           });
-          if (finalProvider === 'babylon') {
-            void backgroundApiProxy.serviceStaking.babylonClaimRecord({
-              accountId,
-              networkId,
-              provider: finalProvider,
-              symbol: finalSymbol,
-              identity: item.id,
-            });
-          }
-          // Trigger external onSuccess callback (from ManagePositionContent)
-          // This ensures the entire modal stack is closed when in modal context
           externalOnSuccess?.();
         },
       });
     },
     [
       handleClaim,
+      result?.claimApprove,
+      result?.claimFollowUp,
       finalSymbol,
       finalProvider,
       protocolInfo?.vault,
+      protocolInfo?.earnAccount,
       protocolInfo?.providerDetail.logoURI,
       protocolInfo?.stakeTag,
       tokenInfo?.token,
@@ -126,6 +150,7 @@ const ClaimOptions = () => {
       accountId,
       networkId,
       externalOnSuccess,
+      isEarnDesktopDesign,
     ],
   );
 
@@ -150,6 +175,8 @@ const ClaimOptions = () => {
               items={result.items}
               token={result.token}
               network={result.network}
+              description={result.description}
+              showDescription
               onPress={onPress}
               onConfirmText={intl.formatMessage({
                 id: ETranslations.earn_claim,

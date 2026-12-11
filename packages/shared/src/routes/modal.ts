@@ -1,5 +1,3 @@
-import type { IModalMarketParamList } from '@onekeyhq/kit/src/views/Market/router';
-
 import type { IAccountManagerStacksParamList } from './accountManagerStacks';
 import type { IModalAddressBookParamList } from './addressBook';
 import type { IModalAddressRiskCheckParamList } from './addressRiskCheck';
@@ -18,9 +16,11 @@ import type { IModalDeviceManagementParamList } from './deviceManagement';
 import type { IDiscoveryModalParamList } from './discovery';
 import type { IModalFiatCryptoParamList } from './fiatCrypto';
 import type { IModalFirmwareUpdateParamList } from './firmwareUpdate';
+import type { IIntercomParamList } from './intercom';
 import type { IModalKeyTagParamList } from './keyTag';
 import type { ILiteCardParamList } from './liteCard';
 import type { IManualBackupParamList } from './manualBackup';
+import type { IModalMarketParamList } from './market';
 import type { IModalNetworkDoctorParamList } from './networkDoctor';
 import type { IModalNotificationsParamList } from './notifications';
 import type { IOnboardingParamList } from './onboarding';
@@ -89,9 +89,11 @@ export enum EModalRoutes {
   SignAndVerifyModal = 'SignAndVerifyModal',
   NetworkDoctorModal = 'NetworkDoctorModal',
   AddressRiskCheckModal = 'AddressRiskCheckModal',
+  IntercomModal = 'IntercomModal',
 }
 
 export type IModalParamList = {
+  [EModalRoutes.IntercomModal]: IIntercomParamList;
   [EModalRoutes.AccountManagerStacks]: IAccountManagerStacksParamList;
   [EModalRoutes.AddressBookModal]: IModalAddressBookParamList;
   [EModalRoutes.AppUpdateModal]: IAppUpdatePagesParamList;

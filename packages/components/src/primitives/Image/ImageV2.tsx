@@ -137,6 +137,7 @@ export function ImageV2({ style: defaultStyle, ...props }: IImageV2Props) {
     contentFit,
     resizeMode,
     recyclingKey,
+    fadeDuration = IMAGE_FADE_DURATION_MS,
     retryTimes = 1,
     canRetry = true,
     blurRadius: _blurRadius,
@@ -462,13 +463,14 @@ export function ImageV2({ style: defaultStyle, ...props }: IImageV2Props) {
         globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const imageElement = event.currentTarget as unknown as HTMLElement;
       if (
+        fadeDuration > 0 &&
         !reduceMotion &&
         loadStartedAtRef.current > 0 &&
         now - loadStartedAtRef.current >= IMAGE_LOADING_DELAY_MS &&
         typeof imageElement?.animate === 'function'
       ) {
         imageElement.animate([{ opacity: 0 }, { opacity: 1 }], {
-          duration: IMAGE_FADE_DURATION_MS,
+          duration: fadeDuration,
           easing: 'ease-out',
         });
       }
@@ -477,6 +479,7 @@ export function ImageV2({ style: defaultStyle, ...props }: IImageV2Props) {
     },
     [
       clearPlaceholderTimer,
+      fadeDuration,
       imageRequest,
       onDisplay,
       onLoad,

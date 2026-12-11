@@ -26,6 +26,11 @@ on:
         required: false
         type: string
         default: ''
+      checkout_ref:
+        description: "Commit SHA to pin checkout and metadata to an upstream CI commit."
+        required: false
+        type: string
+        default: ''
     outputs:
       build_number:
         description: "Build number generated during renderer build"
@@ -96,9 +101,10 @@ jobs:
           echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
 
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
+          ref: ${{ inputs.checkout_ref || '' }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
@@ -142,6 +148,9 @@ jobs:
         with:
           env_file_name: '.env'
           source_ref_name: ${{ inputs.source_ref_name }}
+          source_sha: ${{ inputs.checkout_ref || '' }}
+          build_number: ${{ inputs.build_number }}
+          build_bundle_version: ${{ inputs.build_bundle_version }}
           sentry_project: 'desktop'
           covalent_key: ${{ secrets.COVALENT_KEY }}
           sentry_token: ${{ secrets.SENTRY_TOKEN }}
@@ -153,20 +162,64 @@ jobs:
           sentry_dsn_winms: ${{ secrets.SENTRY_DSN_WINMS }}
           sentry_dsn_ext: ${{ secrets.SENTRY_DSN_EXT }}
 
-      - name: Override build_number from caller
-        if: ${{ inputs.build_number != '' }}
+      # Keep workflow-level overrides so pinning an older commit (with an older
+      # shared-env action) still preserves upstream build metadata and commit SHA.
+      - name: Apply pinned caller build metadata
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_BUILD_BUNDLE_VERSION: ${{ inputs.build_bundle_version }}
+          INPUT_SOURCE_REF_NAME: ${{ inputs.source_ref_name }}
+          PINNED_SHA: ${{ inputs.checkout_ref || github.sha }}
         run: |
-          echo "BUILD_NUMBER=${{ inputs.build_number }}" >> $GITHUB_ENV
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ inputs.build_number }}/" .env
+          set -euo pipefail
 
-      - name: Override build_bundle_version from caller
-        if: ${{ inputs.build_bundle_version != '' }}
-        run: |
-          echo "BUILD_BUNDLE_VERSION=${{ inputs.build_bundle_version }}" >> $GITHUB_ENV
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ inputs.build_bundle_version }}/" .env
+          if [[ ! "$PINNED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid checkout_ref SHA: $PINNED_SHA"
+            exit 1
+          fi
+          if [[ -n "$INPUT_SOURCE_REF_NAME" && ! "$INPUT_SOURCE_REF_NAME" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid source_ref_name: $INPUT_SOURCE_REF_NAME"
+            exit 1
+          fi
+          if [[ -n "$INPUT_BUILD_NUMBER" && ! "$INPUT_BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid build_number: $INPUT_BUILD_NUMBER"
+            exit 1
+          fi
+          if [[ -n "$INPUT_BUILD_BUNDLE_VERSION" && ! "$INPUT_BUILD_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid build_bundle_version: $INPUT_BUILD_BUNDLE_VERSION"
+            exit 1
+          fi
+
+          echo "WORKFLOW_GITHUB_SHA=${PINNED_SHA}" >> "$GITHUB_ENV"
+          if [[ -n "$INPUT_BUILD_NUMBER" ]]; then
+            echo "BUILD_NUMBER=${INPUT_BUILD_NUMBER}" >> "$GITHUB_ENV"
+          fi
+          if [[ -n "$INPUT_BUILD_BUNDLE_VERSION" ]]; then
+            echo "BUILD_BUNDLE_VERSION=${INPUT_BUILD_BUNDLE_VERSION}" >> "$GITHUB_ENV"
+          fi
+
+          node -e '
+            const fs = require("node:fs");
+            const updates = new Map([["GITHUB_SHA", process.env.PINNED_SHA]]);
+            const tag = process.env.INPUT_SOURCE_REF_NAME || process.env.GITHUB_TAG || "";
+            if (process.env.INPUT_BUILD_NUMBER) {
+              updates.set("CI_BUILD_NUMBER", process.env.INPUT_BUILD_NUMBER);
+              updates.set("SENTRY_RELEASE_NAME", `${tag}-${process.env.INPUT_BUILD_NUMBER}`);
+            }
+            if (process.env.INPUT_BUILD_BUNDLE_VERSION) {
+              updates.set("BUNDLE_VERSION", process.env.INPUT_BUILD_BUNDLE_VERSION);
+            }
+            const lines = fs.readFileSync(".env", "utf8").split("\n").map((line) => {
+              const eq = line.indexOf("=");
+              if (eq <= 0) return line;
+              const key = line.slice(0, eq);
+              return updates.has(key) ? `${key}=${updates.get(key)}` : line;
+            });
+            fs.writeFileSync(".env", lines.join("\n"));
+          '
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node-version }}
           package-manager-cache: false
@@ -193,7 +246,7 @@ jobs:
           NODE
 
       - name: Restore Yarn cache from x
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.yarn-cache.outputs.path }}
           key: node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-${{ hashFiles('yarn.lock') }}
@@ -217,7 +270,7 @@ jobs:
           SENTRY_UPLOAD_BY_CLI: 'true'
         run: |
           cd apps/desktop
-          npx cross-env NODE_ENV=production yarn clean:build
+          yarn exec cross-env NODE_ENV=production yarn clean:build
           yarn run -T cross-env NODE_ENV=production NODE_OPTIONS=--max-old-space-size=8192 yarn run -T rspack build --config-loader jiti
 
       # Desktop Rspack builds with SRI enabled, so upload sourcemaps after the
@@ -241,9 +294,9 @@ jobs:
           fi
 
           RELEASE="$BUILD_APP_VERSION ($BUILD_NUMBER)"
-          npx sentry-cli releases new "$RELEASE" || true
-          if npx sentry-cli sourcemaps upload --release "$RELEASE" --url-prefix "~/" ./apps/desktop/web-build; then
-            npx sentry-cli releases finalize "$RELEASE" || true
+          node_modules/.bin/sentry-cli releases new "$RELEASE" || true
+          if node_modules/.bin/sentry-cli sourcemaps upload --release "$RELEASE" --url-prefix "~/" ./apps/desktop/web-build; then
+            node_modules/.bin/sentry-cli releases finalize "$RELEASE" || true
             echo "uploaded=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::Desktop Sentry sourcemap upload failed; archiving sourcemaps before stripping them from renderer artifact."
@@ -253,9 +306,9 @@ jobs:
       - name: Upload Desktop Sourcemap Diagnostic Artifact
         if: always() && steps.upload_desktop_sourcemaps.outputs.uploaded != 'true'
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: desktop-sourcemaps-${{ github.sha }}
+          name: desktop-sourcemaps-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/web-build/**/*.js.map
             ./apps/desktop/web-build/**/*.css.map
@@ -279,9 +332,9 @@ jobs:
           echo "build_app_version=$BUILD_APP_VERSION" >> $GITHUB_OUTPUT
 
       - name: Upload Renderer Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: desktop-renderer-${{ github.sha }}
+          name: desktop-renderer-${{ env.WORKFLOW_GITHUB_SHA }}
           path: |
             ./apps/desktop/app/build/
           retention-days: 1

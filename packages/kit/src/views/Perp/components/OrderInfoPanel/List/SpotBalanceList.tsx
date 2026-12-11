@@ -35,7 +35,6 @@ import { useShowDepositWithdrawModal } from '../../../hooks/useShowDepositWithdr
 import { useSpotMetaMaps } from '../../../hooks/useSpotMetaMaps';
 import { PerpTestIDs } from '../../../testIDs';
 import { isHyperLiquidUnifiedAccountMode } from '../../../utils';
-import { PerpsPartialAccountValueWarning } from '../../TradingPanel/components/PerpsAccountNumberValue';
 import { BalanceRow } from '../Components/BalanceRow';
 import { HideSmallSpotHoldingsCheckbox } from '../Components/HideSmallSpotHoldingsCheckbox';
 import { PerpHoldingsEmptyState } from '../Components/PerpHoldingsEmptyState';
@@ -87,7 +86,6 @@ const ZERO_USDC_BALANCES = [ZERO_USDC_BALANCE];
 
 interface ISpotBalanceListProps {
   isMobile?: boolean;
-  useTabsList?: boolean;
   disableListScroll?: boolean;
   ListHeaderComponent?: ReactElement | null;
 }
@@ -102,7 +100,6 @@ function getBalanceSortPriority(item: IBalanceDisplayItem): number {
 
 function SpotBalanceList({
   isMobile,
-  useTabsList,
   disableListScroll,
   ListHeaderComponent,
 }: ISpotBalanceListProps) {
@@ -398,9 +395,6 @@ function SpotBalanceList({
               >
                 {accountValue}
               </NumberSizeableText>
-              {computedValue.isAccountValuePartial ? (
-                <PerpsPartialAccountValueWarning />
-              ) : null}
             </XStack>
             <XStack gap="$1" alignItems="center">
               <SizableText size="$bodyXs" color="$textSubdued">
@@ -454,7 +448,6 @@ function SpotBalanceList({
     ListHeaderComponent,
     canDeposit,
     computedValue.accountValue,
-    computedValue.isAccountValuePartial,
     computedValue.withdrawable,
     intl,
     isMobile,
@@ -481,9 +474,6 @@ function SpotBalanceList({
 
   return (
     <CommonTableListView
-      onPullToRefresh={async () => {
-        await actions.current.refreshAllPerpsData();
-      }}
       listViewDebugRenderTrackerProps={useMemo(
         (): IDebugRenderTrackerProps => ({
           name: 'SpotBalanceList',
@@ -491,7 +481,6 @@ function SpotBalanceList({
         }),
         [],
       )}
-      useTabsList={useTabsList}
       disableListScroll={disableListScroll}
       currentListPage={currentListPage}
       setCurrentListPage={setCurrentListPage}

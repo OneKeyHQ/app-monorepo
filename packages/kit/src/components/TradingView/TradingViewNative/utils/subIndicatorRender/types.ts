@@ -4,6 +4,13 @@ import type {
   ITradingViewNativeSubIndicator,
 } from '../chartIndicators';
 
+/** The indicator of a pane that shows a compared symbol, not an indicator. */
+export const TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR = 'COMPARE';
+
+export type ITradingViewNativeSubIndicatorPaneIndicator =
+  | ITradingViewNativeSubIndicator
+  | typeof TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR;
+
 export type ITradingViewNativeSubIndicatorInputValue =
   | boolean
   | number
@@ -40,9 +47,9 @@ export type ITradingViewNativeSubIndicatorInputDefinition =
   | ITradingViewNativeSubIndicatorNumberInputDefinition;
 
 export type ITradingViewNativeSubIndicatorPlotType =
-  | 'columns'
-  | 'histogram'
-  | 'line';
+  // A dot on the baseline for every bar that has a value. The value is not
+  // drawn: it only picks the palette color and shows in the legend.
+  'circles' | 'columns' | 'histogram' | 'line';
 
 export type ITradingViewNativeSubIndicatorLineStyle =
   | 'dashed'
@@ -238,9 +245,12 @@ export interface ITradingViewNativeSubIndicatorRenderPane {
   priceScaleMode?: ITradingViewNativePriceScaleMode;
   preferredHeight?: number;
   bands: ITradingViewNativeSubIndicatorRenderBand[];
+  /** Set on the pane of a symbol compared in a pane of its own. */
+  compareKey?: string;
+  legendLabels?: readonly string[];
   fills: ITradingViewNativeSubIndicatorRenderFill[];
   format: ITradingViewNativeSubIndicatorFormat;
-  indicator: ITradingViewNativeSubIndicator;
+  indicator: ITradingViewNativeSubIndicatorPaneIndicator;
   inputValues: Record<string, ITradingViewNativeSubIndicatorInputValue>;
   instanceId: string;
   isVisible: boolean;

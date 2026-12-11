@@ -124,6 +124,21 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useLocaleVariant', () => ({
   useLocaleVariant: () => 'en-US',
 }));
+// The real provider below asks where the account can pay; these cases have
+// no account, so nothing is funded and no default waits.
+jest.mock(
+  '@onekeyhq/kit/src/views/Swap/hooks/useSwapStockFundedNetworks',
+  () => {
+    const account = { accountKey: '' };
+    return {
+      useSwapStockFundingAccount: () => account,
+      useSwapStockFundedNetworks: () => ({
+        fundedNetworkIds: new Set<string>(),
+        isSettled: true,
+      }),
+    };
+  },
+);
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocusedWhenEnabled: () => true,
 }));
@@ -145,6 +160,7 @@ jest.mock('@onekeyhq/components', () => {
     </div>
   );
   return {
+    Select: () => null,
     Button: ({
       children,
       testID,
@@ -202,9 +218,15 @@ jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({
   StockMarketStatusBadge: ({
     stock,
     showLastUpdate = true,
+    tokenTrading,
   }: {
     stock?: IMarketStockInfo;
     showLastUpdate?: boolean;
+    tokenTrading?: {
+      tradingHours?: { days?: string };
+      isTradable: boolean;
+      isStale: boolean;
+    };
   }) => (
     <div
       data-testid="stock-status"
@@ -212,6 +234,9 @@ jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({
       data-is-open={String(stock?.isOpen)}
       data-updated-at={stock?.priceUpdatedAt}
       data-show-last-update={String(showLastUpdate)}
+      data-token-days={tokenTrading?.tradingHours?.days ?? 'none'}
+      data-token-tradable={String(tokenTrading?.isTradable)}
+      data-token-stale={String(tokenTrading?.isStale)}
     />
   ),
 }));
@@ -279,6 +304,9 @@ jest.mock(
     };
   },
 );
+jest.mock('@onekeyhq/kit/src/views/Market/hooks/useMarketBasicConfig', () => ({
+  useMarketBasicConfig: () => ({}),
+}));
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketDetailV2/layouts/components/StockChartModeControl',
   () => ({ StockChartModeControl: () => null }),
@@ -288,10 +316,6 @@ jest.mock(
   () => ({ useToMarketStockDetailPage: () => jest.fn() }),
 );
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  useMarketPriceSourceAtom: () => {
-    const { useState } = jest.requireActual<typeof import('react')>('react');
-    return useState({ source: 'token' });
-  },
   useMarketDetailChartDisplayModePersistAtom: () => [
     { mode: mockChartMode },
     jest.fn(),
@@ -491,7 +515,7 @@ describe('Swap Stock chart and headline price ownership', () => {
   it('keeps the drawn range while loading and rejects stale range, asset and mode updates', () => {
     mockProSourceAvailable = true;
     const { rerender } = render(<SwapStockMarketPanel />);
-    fireEvent.click(screen.getByTestId('swap-stock-chart-range-1H'));
+    fireEvent.click(screen.getByTestId('swap-stock-chart-range-1M'));
     expect(mockSimpleChart.mock.calls.at(-1)?.[0].retainPreviousRange).toBe(
       true,
     );
@@ -499,7 +523,7 @@ describe('Swap Stock chart and headline price ownership', () => {
     act(() =>
       hourUpdate?.({
         priceMode: 'share',
-        range: '1H',
+        range: '1M',
         baseline: 100,
         latest: 90,
       }),
@@ -507,13 +531,13 @@ describe('Swap Stock chart and headline price ownership', () => {
     expect(screen.getByTestId('swap-stock-price').textContent).toContain('-10');
     expect(
       screen.getByTestId('swap-stock-price-change-label').textContent,
-    ).toBe(ETranslations.market_range_change_past_hour);
+    ).toBe(ETranslations.market_range_change_past_month);
 
     fireEvent.click(screen.getByTestId('swap-stock-chart-range-1D'));
     act(() =>
       hourUpdate?.({
         priceMode: 'share',
-        range: '1H',
+        range: '1M',
         baseline: 100,
         latest: 10,
       }),
@@ -526,7 +550,7 @@ describe('Swap Stock chart and headline price ownership', () => {
     act(() =>
       dayUpdate?.({
         priceMode: 'share',
-        range: '1H',
+        range: '1M',
         baseline: 100,
         latest: 95,
       }),
@@ -534,7 +558,21 @@ describe('Swap Stock chart and headline price ownership', () => {
     expect(screen.getByTestId('swap-stock-price').textContent).toContain('-5');
     expect(
       screen.getByTestId('swap-stock-price-change-label').textContent,
-    ).toBe(ETranslations.market_range_change_past_hour);
+    ).toBe(ETranslations.market_range_change_past_month);
+    act(() =>
+      dayUpdate?.({
+        priceMode: 'share',
+        range: '1D',
+        session: 'fullHours',
+        baseline: 100,
+        latest: 110,
+      }),
+    );
+    expect(screen.getByTestId('swap-stock-price').textContent).toContain('10');
+    // A session is measured from the previous close, so it reads as today.
+    expect(
+      screen.getByTestId('swap-stock-price-change-label').textContent,
+    ).toBe(ETranslations.date_today);
     act(() =>
       dayUpdate?.({
         priceMode: 'share',
@@ -543,10 +581,10 @@ describe('Swap Stock chart and headline price ownership', () => {
         latest: 110,
       }),
     );
-    expect(screen.getByTestId('swap-stock-price').textContent).toContain('10');
+    // The rolling 1D is measured from its own first point.
     expect(
       screen.getByTestId('swap-stock-price-change-label').textContent,
-    ).toBe(ETranslations.date_today);
+    ).toBe(ETranslations.market_range_change_past_24h);
 
     mockCurrentStockToken = {
       ...mockCurrentStockToken,
@@ -623,14 +661,14 @@ describe('Swap Stock chart and headline price ownership', () => {
         latest: 110,
       }),
     );
-    fireEvent.click(screen.getByTestId('swap-stock-chart-range-1H'));
+    fireEvent.click(screen.getByTestId('swap-stock-chart-range-1M'));
     const hour = mockSimpleChart.mock.calls.at(-1)?.[0].onRangeChange;
     fireEvent.click(screen.getByTestId('swap-stock-chart-range-1W'));
     fireEvent.click(screen.getByTestId('swap-stock-chart-range-1D'));
     const current = mockSimpleChart.mock.calls.at(-1)?.[0].onRangeChange;
     act(() => {
       initial?.({ priceMode: 'share', range: '1D', baseline: 100, latest: 1 });
-      hour?.({ priceMode: 'share', range: '1H', baseline: 100, latest: 2 });
+      hour?.({ priceMode: 'share', range: '1M', baseline: 100, latest: 2 });
     });
     expect(screen.getByTestId('swap-stock-price').textContent).toContain('10');
     expect(screen.getByTestId('swap-stock-price').textContent).not.toContain(
@@ -760,6 +798,38 @@ describe.each(['mobile', 'desktop', 'web', 'extension'] as const)(
           .getByTestId('stock-status')
           .getAttribute('data-show-last-update'),
       ).toBe(surface === 'mobile' ? 'false' : 'true');
+    });
+
+    it("follows the traded token's status only where the token price shows", () => {
+      mockStockDetailState.isStockDetailReady = true;
+      mockStockDetailState.selectedTokenVariant = {
+        tradingHours: { days: '7 × 24', isMarketOpen: true },
+        isPaused: false,
+        tradingEnabled: true,
+        status: 'active',
+      } as NonNullable<
+        ReturnType<typeof useStockDetail>['selectedTokenVariant']
+      >;
+      renderSurface();
+      const tokenDays = () =>
+        screen.getByTestId('stock-status').getAttribute('data-token-days');
+
+      // Mobile trade quotes the token only; desktop opens on the share price.
+      expect(tokenDays()).toBe(surface === 'mobile' ? '7 × 24' : 'none');
+      if (surface !== 'mobile') {
+        fireEvent.click(screen.getByTestId('swap-stock-price-mode-token'));
+        expect(tokenDays()).toBe('7 × 24');
+        expect(
+          screen
+            .getByTestId('stock-status')
+            .getAttribute('data-token-tradable'),
+        ).toBe('true');
+        expect(
+          screen.getByTestId('stock-status').getAttribute('data-token-stale'),
+        ).toBe('false');
+        fireEvent.click(screen.getByTestId('swap-stock-price-mode-share'));
+        expect(tokenDays()).toBe('none');
+      }
     });
 
     it('shows the settled public status on every surface', () => {

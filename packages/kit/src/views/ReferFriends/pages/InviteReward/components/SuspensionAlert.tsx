@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 
-import { Alert, YStack } from '@onekeyhq/components';
-import { showIntercom } from '@onekeyhq/shared/src/modules3rdParty/intercom';
+import { Notice, YStack } from '@onekeyhq/components';
+import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 
 type ISuspensionAlertProps = {
   suspensionNotice?: string;
@@ -32,7 +32,7 @@ function SuspensionAlert({
 
   return (
     <YStack px="$pagePadding" pt="$5">
-      <Alert type="critical" title={suspensionNotice} action={alertAction} />
+      <Notice type="critical" title={suspensionNotice} action={alertAction} />
     </YStack>
   );
 }

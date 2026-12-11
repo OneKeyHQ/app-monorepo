@@ -95,6 +95,8 @@ interface IBasicDialogProps {
   /** Centers and bounds native dialogs on phone screens. */
   nativeCentered?: boolean;
   onOpen?: () => void;
+  /** Runs once per opening after presentation completes on a visible owning page. */
+  onVisible?: () => void;
   /** Controls initial focus for both the floating panel and sheet on web. */
   onOpenAutoFocus?: IDialogAutoFocusHandler;
   onHeaderCloseButtonPress?: () => void;
@@ -146,6 +148,12 @@ interface IBasicDialogProps {
    * the close button fixed. No effect on web, desktop, or extension.
    */
   boundedSheetLayout?: boolean;
+  /**
+   * Native bounded-layout opt-in: keep the header and footer outside the
+   * scrolling body. A number keeps the frame at its preferred height, while
+   * 'auto' fits short content. Both are capped to the available viewport.
+   */
+  fixedHeaderFooterHeight?: number | 'auto';
   /**
    * Binds the dialog to the page it was opened from: it renders in that
    * page's root-route overlay host and hides while the page is covered.

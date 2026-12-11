@@ -58,26 +58,117 @@ import { isShowToastError } from './updateStrategy';
 
 const MIN_EXECUTION_DURATION = 3000; // 3 seconds minimum execution time
 
+const BUNDLE_RESTART_LOCK_TIMEOUT_MS = 15_000;
+const FOREGROUND_VERIFY_STAGE_TIMEOUT_MS = timerUtils.getTimeDurationMs({
+  minute: 60,
+});
+
+function withForegroundStageTimeout<T>(
+  operation: Promise<T>,
+  step: 'downloadASC' | 'verifyASC' | 'verifyPackage',
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(
+        createUpdateError({
+          code: EUpdateErrorCode.timeout,
+          step,
+        }),
+      );
+    }, FOREGROUND_VERIFY_STAGE_TIMEOUT_MS);
+    (timer as { unref?: () => void })?.unref?.();
+    operation.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 enum EInstallPackageState {
   installing = 'installing',
   awaitingBundleRestart = 'awaitingBundleRestart',
 }
 
 let installPackageState: EInstallPackageState | undefined;
+let bundleRestartLockTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearBundleRestartLockTimer() {
+  if (bundleRestartLockTimer) {
+    clearTimeout(bundleRestartLockTimer);
+    bundleRestartLockTimer = undefined;
+  }
+}
+
+function setAwaitingBundleRestartLock() {
+  installPackageState = EInstallPackageState.awaitingBundleRestart;
+  clearBundleRestartLockTimer();
+  // Auto-release if the restart event is lost across split runtimes or fails silently (V7).
+  bundleRestartLockTimer = setTimeout(() => {
+    bundleRestartLockTimer = undefined;
+    if (installPackageState === EInstallPackageState.awaitingBundleRestart) {
+      installPackageState = undefined;
+    }
+  }, BUNDLE_RESTART_LOCK_TIMEOUT_MS);
+  (bundleRestartLockTimer as { unref?: () => void })?.unref?.();
+}
+
+export async function runWithInstallPackageLock(
+  run: () => Promise<{ lockUntilRestart?: boolean } | void>,
+): Promise<boolean> {
+  if (installPackageState) return false;
+  installPackageState = EInstallPackageState.installing;
+  let lockUntilRestart = false;
+  try {
+    const result = await run();
+    if (result?.lockUntilRestart) {
+      setAwaitingBundleRestartLock();
+      lockUntilRestart = true;
+    }
+    return true;
+  } finally {
+    if (!lockUntilRestart) {
+      clearBundleRestartLockTimer();
+      installPackageState = undefined;
+    }
+  }
+}
 
 // Release the lock even if its initiating screen has unmounted.
 appEventBus.on(EAppEventBusNames.BundleUpdateRestartFailed, () => {
   if (installPackageState === EInstallPackageState.awaitingBundleRestart) {
+    clearBundleRestartLockTimer();
     installPackageState = undefined;
   }
 });
 
 export function resetInstallPackageLockForTest() {
+  clearBundleRestartLockTimer();
   installPackageState = undefined;
 }
 
 function getFailure(error: unknown, step: TUpdateErrorStep): IUpdateErrorDTO {
   return getUpdateError(error, step);
+}
+
+function isCorruptedPackageError(error: IUpdateErrorDTO): boolean {
+  return (
+    error.code === EUpdateErrorCode.integrityFailed ||
+    error.code === EUpdateErrorCode.securityRejected ||
+    error.code === EUpdateErrorCode.incompatible
+  );
 }
 
 export const useDownloadPackage = () => {
@@ -128,12 +219,23 @@ export const useDownloadPackage = () => {
         return undefined;
       }
       try {
-        const info =
+        let info =
           await backgroundApiProxy.serviceAppUpdate.reconcileAppShellPackage(
             isNativeMissingFile
               ? { forceMissing: true, allowJsBundle: true }
               : undefined,
           );
+        if (
+          isDesktopAppShellInvalid &&
+          (info?.status === EAppUpdateStatus.ready ||
+            info?.status === EAppUpdateStatus.manualInstall)
+        ) {
+          info =
+            await backgroundApiProxy.serviceAppUpdate.reconcileAppShellPackage({
+              forceMissing: true,
+              allowJsBundle: true,
+            });
+        }
         const recoveredStatus =
           info?.status === EAppUpdateStatus.updateIncomplete ||
           info?.status === EAppUpdateStatus.notify
@@ -159,6 +261,40 @@ export const useDownloadPackage = () => {
     [],
   );
 
+  const recoverCorruptedReadyPackage = useCallback(
+    async ({
+      error,
+      expectedSnapshot,
+    }: {
+      error: IUpdateErrorDTO;
+      expectedSnapshot?: IAppUpdateInfo;
+    }): Promise<EAppUpdateStatus | undefined> => {
+      if (!isCorruptedPackageError(error)) {
+        return undefined;
+      }
+      try {
+        const info = expectedSnapshot
+          ? await backgroundApiProxy.serviceAppUpdate.invalidateCorruptedReadyPackage?.(
+              error,
+              expectedSnapshot,
+            )
+          : await backgroundApiProxy.serviceAppUpdate.invalidateCorruptedReadyPackage?.(
+              error,
+            );
+        return info?.status === EAppUpdateStatus.verifyPackageFailed ||
+          info?.status === EAppUpdateStatus.notify
+          ? info.status
+          : undefined;
+      } catch {
+        defaultLogger.app.appUpdate.log(
+          'recoverCorruptedReadyPackage: invalidation failed',
+        );
+        return undefined;
+      }
+    },
+    [],
+  );
+
   const installPackage = useCallback(
     async (
       onSuccess: () => void,
@@ -168,122 +304,136 @@ export const useDownloadPackage = () => {
         installSource?: 'capsule' | 'legacy';
       },
     ) => {
-      if (installPackageState) return;
-      installPackageState = EInstallPackageState.installing;
-      let lockUntilRestart = false;
-      let nativeInstallStarted = false;
-      let recordedInstallSource = false;
-      let installSourceSnapshot: IAppUpdateInfo | undefined;
-      try {
-        const data = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        const fileType = await getFileTypeFromUpdateInfo();
-        const showToastError = isShowToastError(data.updateStrategy);
-        if (
-          platformEnv.isDesktop &&
-          data.updateStrategy !== EUpdateStrategy.force &&
-          !(await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate())
-        ) {
-          return;
-        }
-        ensureUpdateAttemptId();
+      await runWithInstallPackageLock(async () => {
+        let lockUntilRestart = false;
+        let nativeInstallStarted = false;
+        let recordedInstallSource = false;
+        let installSourceSnapshot: IAppUpdateInfo | undefined;
         try {
+          const data =
+            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          const fileType = await getFileTypeFromUpdateInfo();
+          const showToastError = isShowToastError(data.updateStrategy);
           if (
             platformEnv.isDesktop &&
-            fileType === EUpdateFileType.appShell &&
-            options?.installSource &&
-            data.latestVersion &&
-            data.downloadUrl
+            data.updateStrategy !== EUpdateStrategy.force &&
+            !(await backgroundApiProxy.serviceAppUpdate.canRestartForUpdate())
           ) {
-            installSourceSnapshot = data;
-            await backgroundApiProxy.serviceAppUpdate.recordInstallSource(
-              options.installSource,
-              data.latestVersion,
-              data.downloadUrl,
-            );
-            recordedInstallSource = true;
+            return { lockUntilRestart: false };
           }
-          defaultLogger.app.appUpdate.startInstallPackage({
-            fileType,
-            data,
-            installSource: options?.installSource,
-            readyWaitMs: data.readyAt
-              ? Math.max(0, Date.now() - data.readyAt)
-              : undefined,
-          });
-          if (fileType === EUpdateFileType.jsBundle) {
-            if (!data.downloadedEvent) {
-              throw createUpdateError({
-                code: EUpdateErrorCode.packageMissing,
-                step: 'install',
-              });
+          ensureUpdateAttemptId();
+          try {
+            if (
+              platformEnv.isDesktop &&
+              fileType === EUpdateFileType.appShell &&
+              options?.installSource &&
+              data.latestVersion &&
+              data.downloadUrl
+            ) {
+              installSourceSnapshot = data;
+              await backgroundApiProxy.serviceAppUpdate.recordInstallSource(
+                options.installSource,
+                data.latestVersion,
+                data.downloadUrl,
+              );
+              recordedInstallSource = true;
             }
-            await BundleUpdate.installBundle(data.downloadedEvent);
-            installPackageState = EInstallPackageState.awaitingBundleRestart;
-            lockUntilRestart = true;
-          } else {
-            const installStarted = await AppUpdate.installPackage({
-              ...data,
-              ...options,
+            defaultLogger.app.appUpdate.startInstallPackage({
+              fileType,
+              data,
+              installSource: options?.installSource,
+              readyWaitMs: data.readyAt
+                ? Math.max(0, Date.now() - data.readyAt)
+                : undefined,
             });
-            if (!installStarted) {
-              return;
+            if (fileType === EUpdateFileType.jsBundle) {
+              if (!data.downloadedEvent) {
+                throw createUpdateError({
+                  code: EUpdateErrorCode.packageMissing,
+                  step: 'install',
+                });
+              }
+              await BundleUpdate.installBundle(data.downloadedEvent);
+              lockUntilRestart = true;
+            } else {
+              const installStarted = await AppUpdate.installPackage({
+                ...data,
+                ...options,
+              });
+              if (!installStarted) {
+                return { lockUntilRestart: false };
+              }
+              nativeInstallStarted = true;
             }
-            nativeInstallStarted = true;
-          }
-          defaultLogger.app.appUpdate.endInstallPackage(true);
-          onSuccess();
-        } catch (e: unknown) {
-          const error = getFailure(e, 'install');
-          if (error.code === EUpdateErrorCode.cancelled) return;
-          if (error.code === EUpdateErrorCode.installLocation) {
-            await backgroundApiProxy.serviceAppUpdate.installLocationFailed(
+            defaultLogger.app.appUpdate.endInstallPackage(true);
+            onSuccess();
+          } catch (e: unknown) {
+            const error = getFailure(e, 'install');
+            if (error.code === EUpdateErrorCode.cancelled) {
+              return { lockUntilRestart: false };
+            }
+            if (error.code === EUpdateErrorCode.installLocation) {
+              await backgroundApiProxy.serviceAppUpdate.installLocationFailed(
+                error,
+              );
+            }
+            defaultLogger.app.appUpdate.endInstallPackage(
+              false,
+              createUpdateError(error),
+            );
+            defaultLogger.app.appUpdate.softwareUpdateResult({
+              ...buildSoftwareUpdateParams(
+                fileType,
+                data,
+                getUpdateAttemptId(),
+              ),
+              installSource: options?.installSource ?? data.installSource,
+              status: 'failed',
+              failedStep: 'install',
+              errorCode: error.code,
+              httpStatus: error.httpStatus,
+            });
+            void backgroundApiProxy.serviceAppUpdate.reportOtaInstallFailure?.(
+              data,
               error,
             );
-          }
-          defaultLogger.app.appUpdate.endInstallPackage(
-            false,
-            createUpdateError(error),
-          );
-          defaultLogger.app.appUpdate.softwareUpdateResult({
-            ...buildSoftwareUpdateParams(fileType, data, getUpdateAttemptId()),
-            installSource: options?.installSource ?? data.installSource,
-            status: 'failed',
-            failedStep: 'install',
-            errorCode: error.code,
-            httpStatus: error.httpStatus,
-          });
-          void backgroundApiProxy.serviceAppUpdate.reportOtaInstallFailure?.(
-            data,
-            error,
-          );
-          const recoveredStatus = await recoverAppShellPackage({
-            fileType,
-            error,
-            showIncompleteDialog: false,
-          });
-          if (recoveredStatus) {
-            if (recoveredStatus === EAppUpdateStatus.updateIncomplete) {
-              onFail();
-            }
-          } else if (error.code === EUpdateErrorCode.packageMissing) {
-            onFail();
-          } else if (
-            showToastError ||
-            (platformEnv.isDesktop &&
-              fileType === EUpdateFileType.appShell &&
-              options?.userInitiated)
-          ) {
-            Toast.error({
-              title: intl.formatMessage({
-                id:
-                  getUpdateErrorI18nKey(error) ??
-                  ETranslations.global_update_failed,
-              }),
+            const recoveredStatus = await recoverAppShellPackage({
+              fileType,
+              error,
+              showIncompleteDialog: false,
             });
+            if (recoveredStatus) {
+              if (recoveredStatus === EAppUpdateStatus.updateIncomplete) {
+                onFail();
+              } else if (showToastError && options?.userInitiated) {
+                Toast.error({
+                  title: intl.formatMessage({
+                    id:
+                      getUpdateErrorI18nKey(error) ??
+                      ETranslations.global_update_failed,
+                  }),
+                });
+              }
+            } else if (error.code === EUpdateErrorCode.packageMissing) {
+              onFail();
+            } else {
+              await recoverCorruptedReadyPackage({
+                error,
+                expectedSnapshot: data,
+              });
+              if (showToastError) {
+                Toast.error({
+                  title: intl.formatMessage({
+                    id:
+                      getUpdateErrorI18nKey(error) ??
+                      ETranslations.global_update_failed,
+                  }),
+                });
+              }
+            }
           }
-        }
-      } finally {
-        try {
+          return { lockUntilRestart };
+        } finally {
           if (
             recordedInstallSource &&
             !nativeInstallStarted &&
@@ -298,15 +448,18 @@ export const useDownloadPackage = () => {
               installSourceSnapshot.downloadUrl,
             );
           }
-        } finally {
-          if (!lockUntilRestart) installPackageState = undefined;
         }
-      }
+      });
     },
-    [getFileTypeFromUpdateInfo, intl, recoverAppShellPackage],
+    [
+      getFileTypeFromUpdateInfo,
+      intl,
+      recoverAppShellPackage,
+      recoverCorruptedReadyPackage,
+    ],
   );
 
-  const verifyPackage = useCallback(async () => {
+  const verifyPackageInternal = useCallback(async () => {
     const appUpdateInfo =
       await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
 
@@ -346,15 +499,18 @@ export const useDownloadPackage = () => {
       );
       defaultLogger.app.appUpdate.startVerifyPackage(params);
       await backgroundApiProxy.serviceAppUpdate.verifyPackage();
-      await Promise.all([
-        fileType === EUpdateFileType.jsBundle
-          ? BundleUpdate.verifyBundle({
-              ...params,
-              skipGPGVerification,
-            })
-          : AppUpdate.verifyPackage(params),
-        timerUtils.wait(MIN_EXECUTION_DURATION),
-      ]);
+      await withForegroundStageTimeout(
+        Promise.all([
+          fileType === EUpdateFileType.jsBundle
+            ? BundleUpdate.verifyBundle({
+                ...params,
+                skipGPGVerification,
+              })
+            : AppUpdate.verifyPackage(params),
+          timerUtils.wait(MIN_EXECUTION_DURATION),
+        ]),
+        'verifyPackage',
+      );
       packageVerified = true;
       if (isDesktopPackage) defaultLogger.app.appUpdate.endVerifyPackage(true);
       await backgroundApiProxy.serviceAppUpdate.readyToInstall();
@@ -365,7 +521,13 @@ export const useDownloadPackage = () => {
         e,
         installStageFailure ? 'install' : 'verifyPackage',
       );
-      if (error.code === EUpdateErrorCode.cancelled) return;
+      if (error.code === EUpdateErrorCode.cancelled) {
+        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate?.({
+          latestVersion: appUpdateInfo.latestVersion,
+          jsBundleVersion: appUpdateInfo.jsBundleVersion,
+        });
+        return;
+      }
       if (!installStageFailure) {
         defaultLogger.app.appUpdate.endVerifyPackage(
           false,
@@ -399,7 +561,12 @@ export const useDownloadPackage = () => {
     }
   }, [getSkipGPGVerification, recoverAppShellPackage]);
 
-  const verifyASC = useCallback(async () => {
+  const verifyPackage = useCallback(
+    () => withDownloadMutex(() => verifyPackageInternal()),
+    [verifyPackageInternal],
+  );
+
+  const verifyASCInternal = useCallback(async () => {
     const fileType = await getFileTypeFromUpdateInfo();
     ensureUpdateAttemptId();
     try {
@@ -428,22 +595,31 @@ export const useDownloadPackage = () => {
       );
       defaultLogger.app.appUpdate.startVerifyASC(params);
       await backgroundApiProxy.serviceAppUpdate.verifyASC();
-      await Promise.all([
-        fileType === EUpdateFileType.jsBundle
-          ? BundleUpdate.verifyBundleASC({
-              ...params,
-              skipGPGVerification,
-            })
-          : AppUpdate.verifyASC(params),
-        timerUtils.wait(MIN_EXECUTION_DURATION),
-      ]);
+      await withForegroundStageTimeout(
+        Promise.all([
+          fileType === EUpdateFileType.jsBundle
+            ? BundleUpdate.verifyBundleASC({
+                ...params,
+                skipGPGVerification,
+              })
+            : AppUpdate.verifyASC(params),
+          timerUtils.wait(MIN_EXECUTION_DURATION),
+        ]),
+        'verifyASC',
+      );
       defaultLogger.app.appUpdate.endVerifyASC(true);
-      await verifyPackage();
+      await verifyPackageInternal();
     } catch (e) {
       const appUpdateInfo =
         await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
       const error = getFailure(e, 'verifyASC');
-      if (error.code === EUpdateErrorCode.cancelled) return;
+      if (error.code === EUpdateErrorCode.cancelled) {
+        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate?.({
+          latestVersion: appUpdateInfo.latestVersion,
+          jsBundleVersion: appUpdateInfo.jsBundleVersion,
+        });
+        return;
+      }
       defaultLogger.app.appUpdate.endVerifyASC(false, createUpdateError(error));
       defaultLogger.app.appUpdate.softwareUpdateResult({
         ...buildSoftwareUpdateParams(
@@ -470,10 +646,15 @@ export const useDownloadPackage = () => {
     getFileTypeFromUpdateInfo,
     getSkipGPGVerification,
     recoverAppShellPackage,
-    verifyPackage,
+    verifyPackageInternal,
   ]);
 
-  const downloadASC = useCallback(async () => {
+  const verifyASC = useCallback(
+    () => withDownloadMutex(() => verifyASCInternal()),
+    [verifyASCInternal],
+  );
+
+  const downloadASCInternal = useCallback(async () => {
     const fileType = await getFileTypeFromUpdateInfo();
     ensureUpdateAttemptId();
     try {
@@ -502,22 +683,31 @@ export const useDownloadPackage = () => {
       );
       defaultLogger.app.appUpdate.startDownloadASC(params);
       await backgroundApiProxy.serviceAppUpdate.downloadASC();
-      await Promise.all([
-        fileType === EUpdateFileType.jsBundle
-          ? BundleUpdate.downloadBundleASC({
-              ...params,
-              skipGPGVerification,
-            })
-          : AppUpdate.downloadASC(params),
-        timerUtils.wait(MIN_EXECUTION_DURATION),
-      ]);
+      await withForegroundStageTimeout(
+        Promise.all([
+          fileType === EUpdateFileType.jsBundle
+            ? BundleUpdate.downloadBundleASC({
+                ...params,
+                skipGPGVerification,
+              })
+            : AppUpdate.downloadASC(params),
+          timerUtils.wait(MIN_EXECUTION_DURATION),
+        ]),
+        'downloadASC',
+      );
       defaultLogger.app.appUpdate.endDownloadASC(true);
-      await verifyASC();
+      await verifyASCInternal();
     } catch (e) {
       const appUpdateInfo =
         await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
       const error = getFailure(e, 'downloadASC');
-      if (error.code === EUpdateErrorCode.cancelled) return;
+      if (error.code === EUpdateErrorCode.cancelled) {
+        await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate?.({
+          latestVersion: appUpdateInfo.latestVersion,
+          jsBundleVersion: appUpdateInfo.jsBundleVersion,
+        });
+        return;
+      }
       defaultLogger.app.appUpdate.endDownloadASC(
         false,
         createUpdateError(error),
@@ -547,169 +737,240 @@ export const useDownloadPackage = () => {
     getFileTypeFromUpdateInfo,
     getSkipGPGVerification,
     recoverAppShellPackage,
-    verifyASC,
+    verifyASCInternal,
   ]);
 
-  const downloadPackage = useCallback(async () => {
-    return withDownloadMutex(async () => {
-      const fileType = await getFileTypeFromUpdateInfo();
-      const params = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-      // Fresh attempt → rotate the attempt id so this download (and any
-      // chained downloadASC / verifyASC / verifyPackage / install steps)
-      // get a stable id distinct from prior attempts. Also persist it so
-      // the post-install / post-relaunch success event (fired in
-      // AppUpdateForeground after JS memory is gone) re-emits the same id.
-      const attemptId = rotateUpdateAttemptId();
-      void backgroundApiProxy.serviceAppUpdate.setCurrentUpdateAttemptId(
-        attemptId,
-      );
-      const softwareUpdateParams = buildSoftwareUpdateParams(
-        fileType,
-        params,
-        attemptId,
-      );
-      defaultLogger.app.appUpdate.softwareUpdateStarted(softwareUpdateParams);
-      defaultLogger.app.appUpdate.startCheckForUpdates(
-        fileType,
-        params.updateStrategy,
-      );
-      const showToastError = isShowToastError(params.updateStrategy);
-      try {
-        const updateEvent =
-          await backgroundApiProxy.serviceAppUpdate.getDownloadEvent();
-        const canStart =
-          await backgroundApiProxy.serviceAppUpdate.downloadPackage();
-        if (canStart === false) {
-          return;
+  const downloadASC = useCallback(
+    () => withDownloadMutex(() => downloadASCInternal()),
+    [downloadASCInternal],
+  );
+
+  const downloadPackage = useCallback(
+    async (options?: {
+      userInitiated?: boolean;
+      onForceUpdate?: (version: string) => void;
+    }) => {
+      return withDownloadMutex(async () => {
+        let params = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        const targetVersion = params.latestVersion;
+        const isDesktopAppShell =
+          platformEnv.isDesktop &&
+          getUpdateFileType(params) === EUpdateFileType.appShell;
+        if (options?.userInitiated) {
+          const prepared = await backgroundApiProxy.serviceAppUpdate
+            .prepareUserUpdateRetry?.(
+              isDesktopAppShell ? { refreshRelease: false } : undefined,
+            )
+            .catch(() => undefined);
+          params =
+            prepared ??
+            (await backgroundApiProxy.serviceAppUpdate.getUpdateInfo());
         }
-        const { latestVersion, jsBundleVersion, jsBundle, downloadUrl } =
-          params;
-        const isJsBundle = fileType === EUpdateFileType.jsBundle;
-        const skipGPGVerification = await getSkipGPGVerification(isJsBundle);
-        const headers = await getRequestHeaders();
-        const downloadParams: IDownloadPackageParams = {
-          ...updateEvent,
-          signature: isJsBundle
-            ? asOptionalString(jsBundle?.signature)
-            : undefined,
-          latestVersion: asOptionalString(latestVersion),
-          bundleVersion: isJsBundle
-            ? asOptionalString(jsBundleVersion)
-            : undefined,
-          downloadUrl: isJsBundle
-            ? asOptionalString(jsBundle?.downloadUrl)
-            : asOptionalString(downloadUrl),
-          fileSize: isJsBundle ? jsBundle?.fileSize : (params.fileSize ?? 0),
-          sha256: isJsBundle ? asOptionalString(jsBundle?.sha256) : undefined,
-          skipGPGVerification: isJsBundle ? skipGPGVerification : undefined,
-          headers,
-        };
-        defaultLogger.app.appUpdate.startDownload(downloadParams);
-        // Retry transient failures up to 5x with reachability-aware backoff.
-        // While NetInfo reports offline we camp on its listener (capped at
-        // 5 min); when online we use exp backoff capped at 60s. Each retry
-        // reuses the on-disk resume artifact (iOS .resume / Android & Desktop
-        // .partial), so attempts after the first are real range-resumes.
-        // Bails immediately on SHA256_MISMATCH / HTTP 4xx-permanent.
-        // OCDS §5.11 — ServiceAppUpdate owns the bg service instance's attempt
-        // budget, so a permanently failing target eventually gives up within
-        // that instance. A cold restart creates a fresh budget; success resets
-        // it, and a new target version also starts fresh.
-        // `activeDownloadParams` is mutable so a 401/403 URL refresh can swap in
-        // a freshly-signed URL for the next attempt (OCDS §4).
-        const targetKey = `${asOptionalString(latestVersion) ?? ''}:${
-          downloadParams.bundleVersion ?? fileType
-        }`;
-        let activeDownloadParams = downloadParams;
-        const result = await runDownloadWithRetry(
-          () =>
-            fileType === EUpdateFileType.jsBundle
-              ? BundleUpdate.downloadBundle(activeDownloadParams)
-              : AppUpdate.downloadPackage(activeDownloadParams),
-          'downloadPackage',
-          {
-            getBudget: () =>
-              backgroundApiProxy.serviceAppUpdate.getDownloadAttemptBudget({
-                targetKey,
-              }),
-            recordAttempt: () =>
-              backgroundApiProxy.serviceAppUpdate.recordDownloadAttempt({
-                targetKey,
-              }),
-            resetBudget: () =>
-              backgroundApiProxy.serviceAppUpdate.resetDownloadAttemptBudget({
-                targetKey,
-              }),
-            refreshUrl: async () => {
-              const refreshed =
-                await backgroundApiProxy.serviceAppUpdate.refreshDownloadUrlForRetry();
-              if (!refreshed.refreshed) return false;
-              const freshUrl = isJsBundle
-                ? refreshed.jsBundleDownloadUrl
-                : refreshed.downloadUrl;
-              if (!freshUrl) return false;
-              activeDownloadParams = {
-                ...activeDownloadParams,
-                downloadUrl: freshUrl,
-              };
-              return true;
-            },
-          },
+        if (isDesktopAppShell) {
+          const checkResult =
+            await backgroundApiProxy.serviceAppUpdate.verifyDesktopAppShellBeforeDownload?.(
+              {
+                latestVersion: targetVersion,
+                isManualCheck: options?.userInitiated,
+              },
+            );
+          if (checkResult && !checkResult.allowed) {
+            if (checkResult.forceUpdateVersion) {
+              options?.onForceUpdate?.(checkResult.forceUpdateVersion);
+            }
+            return;
+          }
+          params = checkResult?.updateInfo ?? params;
+        }
+        const fileType = getUpdateFileType(params);
+        // Fresh attempt → rotate the attempt id so this download (and any
+        // chained downloadASC / verifyASC / verifyPackage / install steps)
+        // get a stable id distinct from prior attempts. Also persist it so
+        // the post-install / post-relaunch success event (fired in
+        // AppUpdateForeground after JS memory is gone) re-emits the same id.
+        const attemptId = rotateUpdateAttemptId();
+        void backgroundApiProxy.serviceAppUpdate.setCurrentUpdateAttemptId(
+          attemptId,
         );
-        defaultLogger.app.appUpdate.endDownload(result || {});
-        if (!result) {
-          await backgroundApiProxy.serviceAppUpdate.downloadPackageFailed({
-            code: EUpdateErrorCode.unknown,
-            step: 'download',
-          });
-          return;
-        }
-        await backgroundApiProxy.serviceAppUpdate.updateDownloadedEvent({
-          ...activeDownloadParams,
-          ...result,
-        });
-        await downloadASC();
-      } catch (e) {
-        const failureSource =
-          e instanceof DownloadGaveUpError &&
-          (e.reason === 'maxAttempts' || e.reason === 'deadline') &&
-          e.downloadCause === undefined &&
-          params.status === EAppUpdateStatus.downloadPackageFailed &&
-          params.updateError?.step === 'download'
-            ? createUpdateError(params.updateError)
-            : e;
-        const error = getFailure(failureSource, 'download');
-        if (error.code === EUpdateErrorCode.cancelled) return;
-        defaultLogger.app.appUpdate.softwareUpdateResult({
-          ...softwareUpdateParams,
-          status: 'failed',
-          failedStep: 'download',
-          errorCode: error.code,
-          httpStatus: error.httpStatus,
-        });
-        if (e instanceof DownloadGaveUpError) {
-          // §5.11 definitive give-up: the service-instance budget is spent (or
-          // the single-stream fallback itself failed). Surface a terminal
-          // failure for this bg service instance; a cold restart starts fresh.
-          defaultLogger.app.appUpdate.log(
-            `downloadPackage: OCDS §5.11 terminal give-up reason=${e.reason}`,
+        const softwareUpdateParams = buildSoftwareUpdateParams(
+          fileType,
+          params,
+          attemptId,
+        );
+        defaultLogger.app.appUpdate.softwareUpdateStarted(softwareUpdateParams);
+        defaultLogger.app.appUpdate.startCheckForUpdates(
+          fileType,
+          params.updateStrategy,
+        );
+        const showToastError = isShowToastError(params.updateStrategy);
+        try {
+          const updateEvent =
+            await backgroundApiProxy.serviceAppUpdate.getDownloadEvent();
+          const canStart =
+            await backgroundApiProxy.serviceAppUpdate.downloadPackage(
+              isDesktopAppShell
+                ? {
+                    latestVersion: params.latestVersion,
+                    updateStrategy: params.updateStrategy,
+                    downloadUrl: params.downloadUrl,
+                    sha256: params.sha256,
+                    sha512: params.sha512,
+                    fileSize: params.fileSize,
+                  }
+                : undefined,
+            );
+          if (canStart === false) {
+            return;
+          }
+          const { latestVersion, jsBundleVersion, jsBundle, downloadUrl } =
+            params;
+          const isJsBundle = fileType === EUpdateFileType.jsBundle;
+          const skipGPGVerification = await getSkipGPGVerification(isJsBundle);
+          const headers = await getRequestHeaders();
+          const downloadParams: IDownloadPackageParams = {
+            ...updateEvent,
+            signature: isJsBundle
+              ? asOptionalString(jsBundle?.signature)
+              : undefined,
+            latestVersion: asOptionalString(latestVersion),
+            bundleVersion: isJsBundle
+              ? asOptionalString(jsBundleVersion)
+              : undefined,
+            downloadUrl: isJsBundle
+              ? asOptionalString(jsBundle?.downloadUrl)
+              : asOptionalString(downloadUrl),
+            fileSize: isJsBundle ? jsBundle?.fileSize : (params.fileSize ?? 0),
+            sha256: isJsBundle
+              ? asOptionalString(jsBundle?.sha256)
+              : asOptionalString(params.sha256),
+            sha512: isJsBundle ? undefined : asOptionalString(params.sha512),
+            skipGPGVerification: isJsBundle ? skipGPGVerification : undefined,
+            headers,
+          };
+          defaultLogger.app.appUpdate.startDownload(downloadParams);
+          // Retry transient failures up to 5x with reachability-aware backoff.
+          // While NetInfo reports offline we camp on its listener (capped at
+          // 5 min); when online we use exp backoff capped at 60s. Each retry
+          // reuses the on-disk resume artifact (iOS .resume / Android & Desktop
+          // .partial), so attempts after the first are real range-resumes.
+          // Bails immediately on SHA256_MISMATCH / HTTP 4xx-permanent.
+          // OCDS §5.11 — ServiceAppUpdate owns the bg service instance's attempt
+          // budget, so a permanently failing target eventually gives up within
+          // that instance. A cold restart creates a fresh budget; success resets
+          // it, and a new target version also starts fresh.
+          // `activeDownloadParams` is mutable so a 401/403 URL refresh can swap in
+          // a freshly-signed URL for the next attempt (OCDS §4).
+          const targetKey = `${asOptionalString(latestVersion) ?? ''}:${
+            downloadParams.bundleVersion ?? fileType
+          }`;
+          let activeDownloadParams = downloadParams;
+          const result = await runDownloadWithRetry(
+            () =>
+              fileType === EUpdateFileType.jsBundle
+                ? BundleUpdate.downloadBundle(activeDownloadParams)
+                : AppUpdate.downloadPackage(activeDownloadParams),
+            'downloadPackage',
+            {
+              getBudget: () =>
+                backgroundApiProxy.serviceAppUpdate.getDownloadAttemptBudget({
+                  targetKey,
+                }),
+              recordAttempt: () =>
+                backgroundApiProxy.serviceAppUpdate.recordDownloadAttempt({
+                  targetKey,
+                }),
+              resetBudget: () =>
+                backgroundApiProxy.serviceAppUpdate.resetDownloadAttemptBudget({
+                  targetKey,
+                }),
+              refreshUrl: async () => {
+                const refreshed =
+                  await backgroundApiProxy.serviceAppUpdate.refreshDownloadUrlForRetry();
+                if (!refreshed.refreshed) return false;
+                const freshUrl = isJsBundle
+                  ? refreshed.jsBundleDownloadUrl
+                  : refreshed.downloadUrl;
+                if (!freshUrl) return false;
+                activeDownloadParams = {
+                  ...activeDownloadParams,
+                  downloadUrl: freshUrl,
+                  ...(!isJsBundle
+                    ? {
+                        sha256: refreshed.sha256,
+                        sha512: refreshed.sha512,
+                        fileSize: refreshed.fileSize ?? 0,
+                      }
+                    : {}),
+                };
+                return true;
+              },
+            },
           );
-        }
-        await backgroundApiProxy.serviceAppUpdate.downloadPackageFailed(error, {
-          terminal: e instanceof DownloadGaveUpError,
-        });
-        if (showToastError) {
-          Toast.error({
-            title: intl.formatMessage({
-              id:
-                getUpdateErrorI18nKey(error) ??
-                ETranslations.global_update_failed,
-            }),
+          defaultLogger.app.appUpdate.endDownload(result || {});
+          if (!result) {
+            await backgroundApiProxy.serviceAppUpdate.downloadPackageFailed({
+              code: EUpdateErrorCode.unknown,
+              step: 'download',
+            });
+            return;
+          }
+          await backgroundApiProxy.serviceAppUpdate.updateDownloadedEvent({
+            ...activeDownloadParams,
+            ...result,
           });
+          await downloadASCInternal();
+        } catch (e) {
+          const failureSource =
+            e instanceof DownloadGaveUpError &&
+            (e.reason === 'maxAttempts' || e.reason === 'deadline') &&
+            e.downloadCause === undefined &&
+            params.status === EAppUpdateStatus.downloadPackageFailed &&
+            params.updateError?.step === 'download'
+              ? createUpdateError(params.updateError)
+              : e;
+          const error = getFailure(failureSource, 'download');
+          if (error.code === EUpdateErrorCode.cancelled) {
+            await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate?.({
+              latestVersion: params.latestVersion,
+              jsBundleVersion: params.jsBundleVersion,
+            });
+            return;
+          }
+          defaultLogger.app.appUpdate.softwareUpdateResult({
+            ...softwareUpdateParams,
+            status: 'failed',
+            failedStep: 'download',
+            errorCode: error.code,
+            httpStatus: error.httpStatus,
+          });
+          if (e instanceof DownloadGaveUpError) {
+            // §5.11 definitive give-up: the service-instance budget is spent (or
+            // the single-stream fallback itself failed). Surface a terminal
+            // failure for this bg service instance; a cold restart starts fresh.
+            defaultLogger.app.appUpdate.log(
+              `downloadPackage: OCDS §5.11 terminal give-up reason=${e.reason}`,
+            );
+          }
+          await backgroundApiProxy.serviceAppUpdate.downloadPackageFailed(
+            error,
+            {
+              terminal: e instanceof DownloadGaveUpError,
+            },
+          );
+          if (showToastError) {
+            Toast.error({
+              title: intl.formatMessage({
+                id:
+                  getUpdateErrorI18nKey(error) ??
+                  ETranslations.global_update_failed,
+              }),
+            });
+          }
         }
-      }
-    });
-  }, [downloadASC, getFileTypeFromUpdateInfo, getSkipGPGVerification, intl]);
+      });
+    },
+    [downloadASCInternal, getSkipGPGVerification, intl],
+  );
 
   const resetToInComplete = useCallback(async () => {
     await backgroundApiProxy.serviceAppUpdate.resetToInComplete();
@@ -735,7 +996,7 @@ export const useDownloadPackage = () => {
           id: ETranslations.update_update_now,
         }),
         onConfirm: () => {
-          void downloadPackage();
+          void downloadPackage({ userInitiated: true });
           onConfirm?.();
         },
         onCancelText: intl.formatMessage({
@@ -751,13 +1012,13 @@ export const useDownloadPackage = () => {
   );
 
   const manualInstallPackage = useCallback(async () => {
-    if (installPackageState) return;
-    installPackageState = EInstallPackageState.installing;
-    let lockUntilRestart = false;
-    try {
+    await runWithInstallPackageLock(async () => {
+      let lockUntilRestart = false;
+      const initialUpdateInfo =
+        await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
       const params =
         await backgroundApiProxy.serviceAppUpdate.getDownloadEvent();
-      const fileType = await getFileTypeFromUpdateInfo();
+      const fileType = getUpdateFileType(initialUpdateInfo);
       try {
         defaultLogger.app.appUpdate.startManualInstallPackage(params);
         if (!params) {
@@ -768,7 +1029,6 @@ export const useDownloadPackage = () => {
         }
         if (fileType === EUpdateFileType.jsBundle) {
           await BundleUpdate.installBundle(params);
-          installPackageState = EInstallPackageState.awaitingBundleRestart;
           lockUntilRestart = true;
         } else {
           await AppUpdate.manualInstallPackage({
@@ -779,7 +1039,9 @@ export const useDownloadPackage = () => {
         defaultLogger.app.appUpdate.endManualInstallPackage(true);
       } catch (e) {
         const error = getFailure(e, 'install');
-        if (error.code === EUpdateErrorCode.cancelled) return;
+        if (error.code === EUpdateErrorCode.cancelled) {
+          return { lockUntilRestart: false };
+        }
         defaultLogger.app.appUpdate.endManualInstallPackage(
           false,
           createUpdateError(error),
@@ -803,7 +1065,14 @@ export const useDownloadPackage = () => {
               },
             });
           }
-          return;
+          return { lockUntilRestart: false };
+        }
+        const corruptedStatus = await recoverCorruptedReadyPackage({
+          error,
+          expectedSnapshot: initialUpdateInfo,
+        });
+        if (corruptedStatus === EAppUpdateStatus.notify) {
+          return { lockUntilRestart: false };
         }
         Toast.error({
           title: intl.formatMessage({
@@ -812,21 +1081,22 @@ export const useDownloadPackage = () => {
               ETranslations.global_update_failed,
           }),
         });
-        await backgroundApiProxy.serviceAppUpdate.resetToInComplete();
+        if (!corruptedStatus) {
+          await backgroundApiProxy.serviceAppUpdate.resetToInComplete();
+        }
         showUpdateInCompleteDialog({
           onConfirm: () => {
             navigation.popStack();
           },
         });
       }
-    } finally {
-      if (!lockUntilRestart) installPackageState = undefined;
-    }
+      return { lockUntilRestart };
+    });
   }, [
-    getFileTypeFromUpdateInfo,
     intl,
     navigation,
     recoverAppShellPackage,
+    recoverCorruptedReadyPackage,
     showUpdateInCompleteDialog,
   ]);
 

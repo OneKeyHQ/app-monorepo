@@ -1,9 +1,54 @@
+import { aggregateLevels } from './useAggregatedBook';
 import {
   getOrderBookDistanceFromMid,
   getOrderBookHoverSummary,
   getOrderBookLiveMidPrice,
   getOrderBookMidPrice,
 } from './utils';
+
+describe('aggregateLevels', () => {
+  it('includes the rest of the final visible price group before stopping', () => {
+    expect(
+      aggregateLevels(
+        [
+          { price: '105', size: '1', cumSize: '1' },
+          { price: '104', size: '2', cumSize: '3' },
+          { price: '101', size: '3', cumSize: '6' },
+          { price: '99', size: '8', cumSize: '14' },
+        ],
+        1,
+        10,
+        'floor',
+        0,
+        0,
+      ),
+    ).toEqual({
+      aggregatedLevels: [{ price: '100', size: '6', cumSize: '6' }],
+      maxSize: '3',
+    });
+  });
+  it('tracks rounded prices outside the visible rows without counting their sizes', () => {
+    const prices = new Set<string>();
+    const result = aggregateLevels(
+      [
+        { price: '101', size: '2', cumSize: '2' },
+        { price: '109', size: '3', cumSize: '5' },
+        { price: '111', size: '8', cumSize: '13' },
+      ],
+      1,
+      10,
+      'ceil',
+      0,
+      0,
+      prices,
+    );
+    expect(prices).toEqual(new Set(['110', '120']));
+    expect(result).toEqual({
+      aggregatedLevels: [{ price: '110', size: '5', cumSize: '5' }],
+      maxSize: '3',
+    });
+  });
+});
 
 describe('getOrderBookMidPrice', () => {
   it('keeps the live mid price independent from aggregated order book ticks', () => {

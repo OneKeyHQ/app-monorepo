@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import {
   useSwapDefaultConfigStatusAtom,
   useSwapNetworkConfigStatusAtom,
   useSwapNetworksAtom,
 } from '../../../states/jotai/contexts/swap/atoms';
+import { SWAP_DEFAULT_CONFIG_WAIT_MS } from '../utils/swapColdStartTokenCacheUtils';
 import {
   canUseSwapNetworkCacheAsSortSource,
   isSwapNetworkCacheCompatible,
@@ -14,7 +20,6 @@ import {
 } from '../utils/swapNetworkCacheUtils';
 
 const SWAP_NETWORK_RETRY_DELAY = 30_000;
-const SWAP_DEFAULT_CONFIG_WAIT_MS = 2000;
 
 export function useSwapNetworks() {
   const [swapNetworks, setSwapNetworks] = useSwapNetworksAtom();
@@ -139,6 +144,10 @@ export function useSwapNetworks() {
             await backgroundApiProxy.simpleDb.swapNetworksSort.setRawData({
               data: networks,
             });
+            appEventBus.emit(
+              EAppEventBusNames.SwapNetworksCatalogUpdated,
+              undefined,
+            );
           }
         } catch {
           // Keep cached networks usable; automatic retries suppress their error toast.

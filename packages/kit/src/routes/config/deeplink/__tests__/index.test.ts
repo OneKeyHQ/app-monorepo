@@ -11,6 +11,11 @@ import { perpsCommonConfigPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { EOneKeyDeepLinkPath } from '@onekeyhq/shared/src/consts/deeplinkConsts';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import {
+  EMarketHomeEntrySource,
+  resetMarketHomeEntryState,
+  takeMarketHomeEntry,
+} from '@onekeyhq/shared/src/logger/scopes/market/marketHomeEntry';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
@@ -21,7 +26,8 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 
-import { handleDeepLinkUrl } from '..';
+import { handleDeepLinkUrl, isSupportedColdStartDeepLinkUrl } from '..';
+import { handleMarketWidgetLink } from '../marketWidgetLink';
 import {
   handleReferralLandingUrl,
   navigateToReferralLanding,
@@ -40,7 +46,13 @@ jest.mock('expo-linking', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/utils/cacheUtils', () => ({
+  // presetNetworks (reached through earnUtils) wraps its lists in memoFn
+  memoFn: (fn: unknown) => fn,
   memoizee: (fn: unknown) => fn,
+}));
+
+jest.mock('../marketWidgetLink', () => ({
+  handleMarketWidgetLink: jest.fn(async () => undefined),
 }));
 
 jest.mock(
@@ -71,9 +83,13 @@ jest.mock('../../../../background/instance/backgroundApiProxy', () => ({
 
 // keep the components package out of this suite's import graph; only Toast
 // is consumed by the deeplink module (explicit pay refusal)
+let mockRootNavigationState: unknown;
 jest.mock('@onekeyhq/components', () => ({
   Toast: {
     error: jest.fn(),
+  },
+  rootNavigationRef: {
+    current: { getRootState: () => mockRootNavigationState },
   },
 }));
 
@@ -125,6 +141,7 @@ jest.mock('../referralLandingLink', () => ({
       typeof code === 'string' && /^[a-zA-Z0-9_-]{1,32}$/u.test(code),
   ),
   navigateToReferralLanding: jest.fn(async () => true),
+  parseReferralLandingUrl: jest.fn(() => undefined),
 }));
 
 const mockedHandleReferralLandingUrl =
@@ -149,6 +166,70 @@ async function flushAsyncTasks() {
 describe('handleDeepLinkUrl', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('routes a widget editor link through the same unlock and request guard', async () => {
+    const originalIsNative = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      handleDeepLinkUrl({
+        url: 'onekey-wallet://market_widget_config?profileId=4bdfeb88-a55d-4a91-bedb-df13acfaea39',
+      });
+      await flushAsyncTasks();
+      expect(handleMarketWidgetLink).toHaveBeenCalledWith({
+        target: {
+          kind: 'editor',
+          profileId: '4bdfeb88-a55d-4a91-bedb-df13acfaea39',
+        },
+        shouldContinue: expect.any(Function),
+      });
+      const [{ shouldContinue }] = jest.mocked(handleMarketWidgetLink).mock
+        .calls[0];
+      handleDeepLinkUrl({
+        url: 'onekey-wallet://market_widget?assetId=bitcoin',
+      });
+      expect(shouldContinue()).toBe(false);
+      await flushAsyncTasks();
+    } finally {
+      platformEnv.isNative = originalIsNative;
+    }
+  });
+
+  it('routes native widget links to their typed handler before legacy parsing', async () => {
+    const originalIsNative = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      handleDeepLinkUrl({
+        url: 'onekey-wallet://market_widget?assetId=bitcoin',
+      });
+      await flushAsyncTasks();
+      expect(handleMarketWidgetLink).toHaveBeenCalledWith({
+        target: { kind: 'asset', assetId: 'bitcoin' },
+        shouldContinue: expect.any(Function),
+      });
+      const [{ shouldContinue }] = jest.mocked(handleMarketWidgetLink).mock
+        .calls[0];
+      expect(shouldContinue()).toBe(true);
+      handleDeepLinkUrl({ url: 'https://app.onekey.so/market' });
+      expect(shouldContinue()).toBe(false);
+      await flushAsyncTasks();
+    } finally {
+      platformEnv.isNative = originalIsNative;
+    }
+  });
+
+  it('ignores duplicate widget identity parameters instead of accepting the last value', async () => {
+    const originalIsNative = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      handleDeepLinkUrl({
+        url: 'onekey-wallet://market_widget?assetId=bitcoin&assetId=ethereum',
+      });
+      await flushAsyncTasks();
+      expect(handleMarketWidgetLink).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isNative = originalIsNative;
+    }
   });
 
   it('routes invited_by_friend app deep links through the referral request guard immediately', async () => {
@@ -334,6 +415,8 @@ describe('stocks / perps universal links', () => {
         screen: ETabSwapRoutes.TabSwap,
         params: {
           tab: 'stock',
+          swapPrefill: undefined,
+          swapTabNavigationId: expect.any(String),
         },
       },
     });
@@ -365,6 +448,8 @@ describe('stocks / perps universal links', () => {
           screen: ETabSwapRoutes.TabSwap,
           params: {
             tab: 'swap',
+            swapPrefill: undefined,
+            swapTabNavigationId: expect.any(String),
           },
         },
       });
@@ -377,8 +462,11 @@ describe('stocks / perps universal links', () => {
     'https://app.onekeytest.com/market/',
     'https://app.onekey.so/clip/market?click_id=0123456789ABCDEFGHIJKL',
   ])('routes market universal link to the Market tab home: %s', async (url) => {
+    resetMarketHomeEntryState();
     handleDeepLinkUrl({ url });
     await flushAsyncTasks();
+
+    expect(takeMarketHomeEntry()).toBe(EMarketHomeEntrySource.Deeplink);
 
     expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
       screen: ETabRoutes.Market,
@@ -387,6 +475,42 @@ describe('stocks / perps universal links', () => {
       },
     });
     expect(switchTabAsync).not.toHaveBeenCalled();
+  });
+
+  it('does not mark a deep link entry when the Market home is already focused', async () => {
+    resetMarketHomeEntryState();
+    mockRootNavigationState = {
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: {
+            index: 0,
+            routes: [
+              {
+                name: ETabRoutes.Market,
+                state: {
+                  index: 0,
+                  routes: [{ name: ETabMarketRoutes.TabMarket }],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+    try {
+      handleDeepLinkUrl({ url: 'https://app.onekey.so/market' });
+      await flushAsyncTasks();
+
+      expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+        screen: ETabRoutes.Market,
+        params: { screen: ETabMarketRoutes.TabMarket },
+      });
+      expect(takeMarketHomeEntry()).toBeUndefined();
+    } finally {
+      mockRootNavigationState = undefined;
+    }
   });
 
   it('routes market universal link to the standalone Market tab on native', async () => {
@@ -629,6 +753,50 @@ describe('stocks / perps universal links', () => {
     );
   });
 
+  it('carries campaign attribution from the earn universal link', async () => {
+    const { EarnNavigation } = jest.requireMock(
+      '../../../../views/Earn/earnUtils',
+    );
+    handleDeepLinkUrl({
+      url: 'https://app.onekey.so/earn/bsc/USDT/unitas?vault=0xe9e8573bb351da16c6ee7ddac0cbc70b7f9784ae&utm_source=twitter&utm_medium=kol&utm_campaign=unitas_launch_1103',
+    });
+    await flushAsyncTasks();
+
+    expect(EarnNavigation.pushToEarnProtocolDetailsShare).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        network: 'bsc',
+        symbol: 'USDT',
+        provider: 'unitas',
+        vault: '0xe9e8573bb351da16c6ee7ddac0cbc70b7f9784ae',
+        utmSource: 'twitter',
+        utmMedium: 'kol',
+        utmCampaign: 'unitas_launch_1103',
+      },
+    );
+  });
+
+  it('drops malformed campaign params from the earn universal link', async () => {
+    const { EarnNavigation } = jest.requireMock(
+      '../../../../views/Earn/earnUtils',
+    );
+    handleDeepLinkUrl({
+      url: 'https://app.onekey.so/earn/bsc/USDT/unitas?utm_source=onekey_app&utm_medium=with%20space&utm_campaign=',
+    });
+    await flushAsyncTasks();
+
+    expect(EarnNavigation.pushToEarnProtocolDetailsShare).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        network: 'bsc',
+        symbol: 'USDT',
+        provider: 'unitas',
+        vault: undefined,
+        utmSource: 'onekey_app',
+      },
+    );
+  });
+
   it('routes earn detail universal link without vault', async () => {
     const { EarnNavigation } = jest.requireMock(
       '../../../../views/Earn/earnUtils',
@@ -778,6 +946,104 @@ describe('prime_subscription deep link', () => {
     expect(pushModal).toHaveBeenCalledWith(EModalRoutes.PrimeModal, {
       screen: EPrimePages.PrimeInfiniSubscription,
     });
+  });
+});
+
+describe('prime_dashboard deep link', () => {
+  const pushModal = jest.fn();
+  const pushFullModal = jest.fn();
+  const originalRootAppNavigation = appGlobals.$rootAppNavigation;
+  const backgroundApiProxy = jest.requireMock(
+    '../../../../background/instance/backgroundApiProxy',
+  ).default as {
+    servicePrime: { isLoggedIn: jest.Mock };
+  };
+  const mockedWhenAppUnlocked = (
+    jest.requireMock('../../../../utils/passwordUtils') as {
+      whenAppUnlocked: jest.Mock;
+    }
+  ).whenAppUnlocked;
+  const primeDashboardDeepLink = `onekey-wallet://${EOneKeyDeepLinkPath.prime_dashboard}`;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedWhenAppUnlocked.mockImplementation(async () => {});
+    appGlobals.$rootAppNavigation = {
+      pushModal,
+      pushFullModal,
+    } as unknown as typeof appGlobals.$rootAppNavigation;
+  });
+
+  afterEach(() => {
+    mockedWhenAppUnlocked.mockImplementation(async () => {});
+    appGlobals.$rootAppNavigation = originalRootAppNavigation;
+  });
+
+  it.each([false, true])(
+    'opens the plain Prime dashboard as a modal (logged in: %s)',
+    async (isLoggedIn) => {
+      backgroundApiProxy.servicePrime.isLoggedIn.mockResolvedValue(isLoggedIn);
+
+      handleDeepLinkUrl({ url: primeDashboardDeepLink });
+      await flushAsyncTasks();
+      await flushAsyncTasks();
+
+      expect(pushModal).toHaveBeenCalledTimes(1);
+      // No fromDeepLink: that flag hands logged-out users on to Infini.
+      expect(pushModal).toHaveBeenCalledWith(EModalRoutes.PrimeModal, {
+        screen: EPrimePages.PrimeDashboard,
+      });
+      // A full-screen modal would open under an already open modal on iOS.
+      expect(pushFullModal).not.toHaveBeenCalled();
+    },
+  );
+
+  it('waits for app unlock before opening the dashboard', async () => {
+    let resolveUnlock: () => void = () => {};
+    mockedWhenAppUnlocked.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveUnlock = resolve;
+        }),
+    );
+
+    handleDeepLinkUrl({ url: primeDashboardDeepLink });
+    await flushAsyncTasks();
+    await flushAsyncTasks();
+    expect(pushModal).not.toHaveBeenCalled();
+
+    resolveUnlock();
+    await flushAsyncTasks();
+    expect(pushModal).toHaveBeenCalledWith(EModalRoutes.PrimeModal, {
+      screen: EPrimePages.PrimeDashboard,
+    });
+  });
+
+  it.each([
+    'https://app.onekey.so/prime/dashboard',
+    'https://app.onekeytest.com/prime/dashboard',
+  ])(
+    'does not treat the web landing URL as an app deep link: %s',
+    async (url) => {
+      handleDeepLinkUrl({ url });
+      await flushAsyncTasks();
+      await flushAsyncTasks();
+
+      expect(pushFullModal).not.toHaveBeenCalled();
+      expect(pushModal).not.toHaveBeenCalled();
+    },
+  );
+
+  it('claims a cold-start launch for the app deep link only', () => {
+    expect(isSupportedColdStartDeepLinkUrl(primeDashboardDeepLink)).toBe(true);
+    expect(
+      isSupportedColdStartDeepLinkUrl('https://app.onekey.so/prime/dashboard'),
+    ).toBe(false);
+    expect(
+      isSupportedColdStartDeepLinkUrl(
+        'https://app.onekeytest.com/prime/dashboard',
+      ),
+    ).toBe(false);
   });
 });
 

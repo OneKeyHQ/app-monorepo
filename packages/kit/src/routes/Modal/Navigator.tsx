@@ -26,10 +26,13 @@ import {
 import type { EFullScreenPushRoutes } from '@onekeyhq/shared/src/routes/fullScreenPush';
 
 import useAppNavigation from '../../hooks/useAppNavigation';
+import { useSetSplitViewDetailFullscreen } from '../../provider/Container/TableSplitViewContainer/SplitViewDetailFullscreenContext';
 import {
   openTravelModeSettingsWithAdmission,
   shouldRedirectOnboardingToTravelMode,
 } from '../../utils/onboardingEntryGate';
+import { AndroidConfirmSheet } from '../../views/SignatureConfirm/components/ConfirmSheet/AndroidConfirmSheet';
+import { ConfirmSheetHeightProvider } from '../../views/SignatureConfirm/components/ConfirmSheet/ConfirmSheetHeight';
 
 import {
   fullScreenPushRouterConfig,
@@ -37,12 +40,19 @@ import {
   onboardingRouterV2Config,
 } from './router';
 
-export function ModalNavigator({ pageType }: { pageType?: EPageType }) {
+export function ModalNavigator({
+  pageType,
+  isJsStack,
+}: {
+  pageType?: EPageType;
+  isJsStack?: boolean;
+}) {
   const { params } = useRoute();
   const navigator = (
     <RootModalNavigator<EModalRoutes>
       config={modalRouter}
       pageType={pageType}
+      isJsStack={isJsStack}
     />
   );
   if (
@@ -66,6 +76,24 @@ export function ModalNavigator({ pageType }: { pageType?: EPageType }) {
 
 export function IOSFullScreenNavigator() {
   return <ModalNavigator pageType={EPageType.fullScreen} />;
+}
+
+// A confirmation's own sheet: iPhone floats it natively, Android draws one attached to the bottom; the page inside sets
+// how tall it is. Android's pages there use the JS stack, laid out together with the sheet as it changes height.
+export function ConfirmSheetNavigator() {
+  const sheet = (
+    <ConfirmSheetHeightProvider>
+      <ModalNavigator
+        pageType={EPageType.modal}
+        isJsStack={platformEnv.isNativeAndroid}
+      />
+    </ConfirmSheetHeightProvider>
+  );
+  return platformEnv.isNativeAndroid ? (
+    <AndroidConfirmSheet>{sheet}</AndroidConfirmSheet>
+  ) : (
+    sheet
+  );
 }
 
 export function FullScreenPushNavigator() {
@@ -113,6 +141,14 @@ const ONBOARDING_SYSTEM_BARS = { variant: 'dark' } as const;
 
 function StandardOnboardingNavigator() {
   const isFocused = useIsFocused();
+  const setDetailFullscreen = useSetSplitViewDetailFullscreen();
+  useLayoutEffect(() => {
+    if (!platformEnv.isNativeAndroid || !isFocused) {
+      return undefined;
+    }
+    setDetailFullscreen(true);
+    return () => setDetailFullscreen(false);
+  }, [isFocused, setDetailFullscreen]);
   // Tamagui's native useMedia subscribes in a passive effect, so screens that
   // mount in the same commit as the real-width hold miss its refresh and keep
   // the clamped breakpoints. Mount them only once the hold is in place; the

@@ -4,9 +4,11 @@ import { ELocalDBStoreNames } from '../localDBStoreNames';
 
 import { LocalDbIndexedBase } from './LocalDbIndexedBase';
 
+import type { ILocalDBResetOptions } from '../types';
+
 export class LocalDbIndexed extends LocalDbIndexedBase {
-  async reset(): Promise<void> {
+  async reset(options?: ILocalDBResetOptions): Promise<void> {
     this.clearStoreCachedData();
-    return this.deleteIndexedDb();
+    return this.deleteIndexedDb(options);
   }
 }

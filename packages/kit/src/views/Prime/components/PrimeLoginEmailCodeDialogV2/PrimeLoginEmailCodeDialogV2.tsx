@@ -12,11 +12,11 @@ import { useIntl } from 'react-intl';
 import { Keyboard } from 'react-native';
 
 import {
-  Alert,
   Button,
   Dialog,
   Icon,
   Input,
+  Notice,
   SizableText,
   Stack,
   Toast,
@@ -566,11 +566,8 @@ export function PrimeLoginEmailCodeDialogV2(props: {
       </Dialog.Header>
 
       <YStack gap="$2">
-        <Alert
+        <Notice
           type="info"
-          icon="InfoCircleOutline"
-          borderWidth={0}
-          alignItems="flex-start"
           descriptionComponent={
             <SizableText size="$bodyMd" color="$textSubdued">
               {intl.formatMessage(
@@ -587,6 +584,9 @@ export function PrimeLoginEmailCodeDialogV2(props: {
                       hoverStyle={{ opacity: 0.8 }}
                       pressStyle={{ opacity: 0.6 }}
                       role="button"
+                      // Copies the sender's address it names; it goes nowhere,
+                      // and this alert has no action of its own.
+                      // oxlint-disable-next-line onekey/notice-content-no-press
                       onPress={handleCopyEmailSender}
                     >
                       {chunks}
@@ -716,11 +716,11 @@ export function PrimeLoginEmailCodeDialogV2(props: {
               ) : null}
               {captchaErrorMessage ? (
                 <YStack px="$5" pb="$5" gap="$2">
-                  <Alert
+                  <Notice
                     testID="email-otp-captcha-error"
                     type="critical"
-                    icon="ErrorOutline"
-                    description={captchaErrorMessage}
+                    announce
+                    title={captchaErrorMessage}
                     action={{
                       primary: intl.formatMessage({
                         id: ETranslations.global_retry,

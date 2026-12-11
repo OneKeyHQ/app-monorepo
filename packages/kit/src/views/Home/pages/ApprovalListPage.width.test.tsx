@@ -2,20 +2,44 @@
 
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import ApprovalListPage from './ApprovalListPage';
 
 import type { LayoutChangeEvent } from 'react-native';
 
+let mockHeaderRight: () => ReactNode;
+let mockHeaderShown = false;
+let mockFetchList: () => Promise<void>;
+let mockNetworkId = 'evm--1';
+const mockMarkReviewed = jest
+  .fn<Promise<void>, unknown[]>()
+  .mockResolvedValue(undefined);
+const mockFetchAccountApprovals = jest.fn<Promise<object>, unknown[]>();
 let mockIsNative = true;
+let mockDelegations: { riskReason?: string }[] = [];
+let mockSetDelegations: Dispatch<SetStateAction<typeof mockDelegations>>;
 let mockGtLg = false;
 let mockInitialized = false;
 let mockSetInitialized: Dispatch<SetStateAction<boolean>> | undefined;
 let mockNativeLayout: ((event: LayoutChangeEvent) => void) | undefined;
 const mockApprovalProps: Array<{ tableLayout?: boolean }> = [];
 const mockRun = () => {};
+const mockActions = {
+  current: {
+    updateApprovalList: jest.fn(),
+    updateApprovalListState: jest.fn(),
+    updateTokenMap: jest.fn(),
+    updateContractMap: jest.fn(),
+  },
+};
 
+jest.mock('@react-navigation/core', () => ({
+  useFocusEffect: (fn: () => void) => {
+    const React = jest.requireActual<typeof import('react')>('react');
+    React.useEffect(fn, [fn]);
+  },
+}));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -40,16 +64,47 @@ jest.mock('@onekeyhq/components', () => {
   };
   return {
     Empty: () => null,
+    Icon: () => null,
     IconButton: () => null,
     NavBackButton: () => null,
-    Page: Object.assign(Box, { Body: Box, Container, Header: () => null }),
+    Page: Object.assign(Box, {
+      Body: Box,
+      Container,
+      Header: ({
+        headerRight,
+        headerShown,
+      }: {
+        headerRight: () => ReactNode;
+        headerShown?: boolean;
+      }) => {
+        mockHeaderShown = headerShown ?? mockHeaderShown;
+        mockHeaderRight = headerRight;
+        return null;
+      },
+    }),
+    ScrollView: Box,
     SizableText: Box,
     Skeleton: Object.assign(() => null, {
       BodyLg: () => null,
       BodyMd: () => null,
     }),
     Stack: Box,
-    XStack: Box,
+    XStack: ({
+      children,
+      onPress,
+      testID,
+    }: {
+      children?: ReactNode;
+      onPress?: () => void;
+      testID?: string;
+    }) =>
+      onPress ? (
+        <button type="button" data-testid={testID} onClick={onPress}>
+          {children}
+        </button>
+      ) : (
+        <Box>{children}</Box>
+      ),
     YStack: Box,
     useMedia: () => ({ gtMd: mockGtLg, gtLg: mockGtLg }),
     useScrollContentTabBarOffset: () => 0,
@@ -69,7 +124,7 @@ jest.mock('@onekeyhq/shared/src/config/presetNetworks', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   EAppEventBusNames: { RefreshApprovalList: 'RefreshApprovalList' },
-  appEventBus: { on: () => {}, off: () => {} },
+  appEventBus: { on: () => {}, off: () => {}, emit: jest.fn() },
 }));
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   __esModule: true,
@@ -81,7 +136,14 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
 }));
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: {},
+  default: {
+    serviceApproval: {
+      markRiskApprovalsDotSeen: (...args: unknown[]) =>
+        mockMarkReviewed(...args),
+      fetchAccountApprovals: (...args: unknown[]) =>
+        mockFetchAccountApprovals(...args),
+    },
+  },
 }));
 jest.mock('../../../components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({ children }: { children: ReactNode }) =>
@@ -94,13 +156,32 @@ jest.mock('../../../components/ApprovalListView', () => ({
     return <div data-testid="approval-list" />;
   },
 }));
+jest.mock('../../../components/ApprovalListView/Eip7702DelegationList', () => ({
+  __esModule: true,
+  EApprovalListType: { TokenApprovals: 'token', Eip7702: 'eip7702' },
+  ApprovalTypeSegment: ({
+    onChange,
+  }: {
+    onChange: (value: string) => void;
+  }) => (
+    <button type="button" onClick={() => onChange('eip7702')}>
+      EIP-7702
+    </button>
+  ),
+  default: ({ tableLayout }: { tableLayout?: boolean }) => (
+    <div data-testid="delegation-list" data-table={String(tableLayout)} />
+  ),
+}));
 jest.mock('../../../components/ListItem', () => ({
   ListItem: ({ children }: { children: ReactNode }) => (
     <div data-testid="approval-skeleton-row">{children}</div>
   ),
 }));
 jest.mock('../../../components/TabPageHeader', () => ({
-  TabPageHeader: () => null,
+  TabPageHeader: ({ headerRight }: { headerRight: () => ReactNode }) => {
+    mockHeaderRight = headerRight;
+    return null;
+  },
 }));
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -110,31 +191,64 @@ jest.mock('../../../hooks/useAppRoute', () => ({
   useAppRoute: () => ({ params: {} }),
 }));
 jest.mock('../../../hooks/usePromiseResult', () => ({
-  usePromiseResult: () => ({ result: true, run: mockRun }),
+  usePromiseResult: (
+    fn: () => Promise<void>,
+    _deps: unknown[],
+    options?: { pollingInterval?: number },
+  ) => {
+    if (options?.pollingInterval) mockFetchList = fn;
+    return { result: true, run: mockRun };
+  },
 }));
 jest.mock('../../../states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({
     activeAccount: {
       account: { id: 'account' },
-      network: { id: 'evm--1' },
+      network: { id: mockNetworkId },
       wallet: { id: 'wallet' },
     },
   }),
 }));
 jest.mock('../../../states/jotai/contexts/approvalList', () => {
   const React = jest.requireActual<typeof import('react')>('react');
+  type IStore = { delegations: typeof mockDelegations; initialized: boolean };
+  const { OneKeyLocalError } = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/errors')
+  >('@onekeyhq/shared/src/errors');
+  const Context = React.createContext<IStore | undefined>(undefined);
+  const useStore = () => {
+    const store = React.useContext(Context);
+    if (!store) throw new OneKeyLocalError('Missing approval list store');
+    return store;
+  };
   return {
-    ProviderJotaiContextApprovalList: ({ children }: { children: ReactNode }) =>
+    ProviderJotaiContextApprovalList: ({
       children,
-    useApprovalListActions: () => ({}),
-    useApprovalListAtom: () => [{ approvals: [] }],
+      store,
+    }: {
+      children: ReactNode;
+      store?: IStore;
+    }) => {
+      const [delegations, setDelegations] = React.useState(mockDelegations);
+      const [initialized, setInitialized] = React.useState(mockInitialized);
+      if (!store) {
+        mockSetDelegations = setDelegations;
+        mockSetInitialized = setInitialized;
+      }
+      const value = React.useMemo(
+        () => store ?? { delegations, initialized },
+        [store, delegations, initialized],
+      );
+      return <Context.Provider value={value}>{children}</Context.Provider>;
+    },
+    useApprovalListContextData: () => ({ store: useStore() }),
+    useApprovalListActions: () => mockActions,
+    useApprovalListAtom: () => [
+      { approvals: [], delegations: useStore().delegations },
+    ],
     useTokenMapAtom: () => [{ tokenMap: {} }],
     useContractMapAtom: () => [{ contractMap: {} }],
-    useApprovalListStateAtom: () => {
-      const [initialized, setInitialized] = React.useState(mockInitialized);
-      mockSetInitialized = setInitialized;
-      return [{ initialized }];
-    },
+    useApprovalListStateAtom: () => [{ initialized: useStore().initialized }],
   };
 });
 
@@ -151,8 +265,12 @@ function setPageInitialized(initialized: boolean) {
 }
 
 beforeEach(() => {
+  jest.clearAllMocks();
+  mockNetworkId = 'evm--1';
+  mockHeaderShown = false;
   mockIsNative = true;
   mockGtLg = false;
+  mockDelegations = [];
   mockInitialized = false;
   mockSetInitialized = undefined;
   mockNativeLayout = undefined;
@@ -212,5 +330,108 @@ it.each([false, true])(
     );
     setPageInitialized(true);
     expect(mockApprovalProps.at(-1)?.tableLayout).toBe(gtLg);
+  },
+);
+
+it('shows the segment only with delegations and switches the active list', () => {
+  mockIsNative = false;
+  mockGtLg = true;
+  mockInitialized = true;
+  render(<ApprovalListPage />);
+  expect(screen.queryByRole('button', { name: 'EIP-7702' })).toBeNull();
+  act(() => mockSetDelegations([{ riskReason: 'Flagged' }]));
+  fireEvent.click(screen.getByRole('button', { name: 'EIP-7702' }));
+  expect(screen.getByTestId('delegation-list').getAttribute('data-table')).toBe(
+    'true',
+  );
+  expect(screen.queryByTestId('approval-list')).toBeNull();
+  act(() => mockSetDelegations([]));
+  expect(screen.getByTestId('approval-list')).toBeTruthy();
+  expect(screen.queryByTestId('delegation-list')).toBeNull();
+});
+
+it('marks a direct visit reviewed while the list is still loading', () => {
+  render(<ApprovalListPage />);
+  expect(mockMarkReviewed).toHaveBeenCalledWith({
+    accountId: 'account',
+    networkId: 'evm--1',
+  });
+  expect(screen.getAllByTestId('approval-skeleton-row')).toHaveLength(5);
+});
+
+it('opens the delegation list from an independently mounted compact header', () => {
+  mockIsNative = false;
+  mockInitialized = true;
+  mockGtLg = true;
+  render(<ApprovalListPage />);
+  mockGtLg = false;
+  act(() => mockSetDelegations([{ riskReason: 'Flagged' }]));
+  expect(mockHeaderShown).toBe(true);
+  const header = render(mockHeaderRight());
+  const pill = header.getByTestId('approval-list-revoke-suggestion-pill');
+  expect(pill.textContent).toContain('approval__risky_count__msg');
+  fireEvent.click(pill);
+  expect(screen.getByTestId('delegation-list')).toBeTruthy();
+  header.rerender(mockHeaderRight());
+  expect(
+    screen.queryByTestId('approval-list-revoke-suggestion-pill'),
+  ).toBeNull();
+});
+
+it.each([true, false])(
+  'ignores stale data and loading updates across a network switch (old finishes first: %s)',
+  async (oldFirst) => {
+    let finishOld!: (data: object) => void;
+    let finishNew!: (data: object) => void;
+    mockFetchAccountApprovals
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishOld = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishNew = resolve;
+          }),
+      );
+    render(<ApprovalListPage />);
+    const oldRequest = mockFetchList();
+    mockNetworkId = 'evm--10';
+    setWidth(600);
+    const newRequest = mockFetchList();
+    const oldData = {
+      contractApprovals: ['old'],
+      delegations: ['old'],
+      tokenMap: {},
+      contractMap: {},
+    };
+    const newData = {
+      contractApprovals: ['new'],
+      delegations: ['new'],
+      tokenMap: {},
+      contractMap: {},
+    };
+    const actions = mockActions.current;
+    actions.updateApprovalList.mockClear();
+    actions.updateApprovalListState.mockClear();
+    if (oldFirst) {
+      finishOld(oldData);
+      await oldRequest;
+      expect(actions.updateApprovalListState).not.toHaveBeenCalled();
+    }
+    finishNew(newData);
+    await newRequest;
+    if (!oldFirst) {
+      finishOld(oldData);
+      await oldRequest;
+    }
+    expect(actions.updateApprovalList.mock.calls).toEqual([
+      [{ data: ['new'], delegations: ['new'] }],
+    ]);
+    expect(actions.updateApprovalListState.mock.calls).toEqual([
+      [{ isRefreshing: false, initialized: true }],
+    ]);
   },
 );

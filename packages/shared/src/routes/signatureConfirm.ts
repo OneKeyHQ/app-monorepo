@@ -3,6 +3,7 @@ import type {
   IUnsignedMessage,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
+// oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IHasId, LinkedDeck } from '@onekeyhq/kit/src/hooks/useLinkedList';
 import type {
   IAccountDeriveInfo,
@@ -18,6 +19,7 @@ import type {
 } from './assetSelector';
 import type { INetworkAccount } from '../../types/account';
 import type { EDeriveAddressActionType } from '../../types/address';
+import type { IBinanceDepositSendContext } from '../../types/binanceDeposit';
 import type { IGasAccountScenario } from '../../types/fee';
 import type { IAccountHistoryTx } from '../../types/history';
 import type {
@@ -28,11 +30,21 @@ import type {
 import type { IAccountNFT } from '../../types/nft';
 import type { IPrimeFreeTrialBroadcastUsage } from '../../types/prime/primeFreeTrialTypes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '../../types/prime/primeTypes';
+import type { IStrk20TransferKind } from '../../types/starknetPrivacy';
 import type { ISwapTxInfo } from '../../types/swap/types';
 import type { IToken, ITokenFiat } from '../../types/token';
-import type { EReplaceTxType, ISendTxOnSuccessData } from '../../types/tx';
+import type {
+  EReplaceTxType,
+  IBroadcastAcceptedFact,
+  ISendTxOnSuccessData,
+} from '../../types/tx';
 import type { IZcashMemoEncoding } from '../utils/zcashMemo';
 import type { IWcPayPreBroadcastRecord } from '../walletConnect/payTypes';
+
+export type IPreActionsLifecycleEvent = {
+  attemptId: string;
+  status: 'started' | 'noSideEffect' | 'sideEffect' | 'unknown';
+};
 
 export enum EModalSignatureConfirmRoutes {
   TxDataInput = 'TxDataInput',
@@ -57,10 +69,35 @@ export enum EModalSignatureConfirmRoutes {
   WeblnSendPayment = 'WeblnSendPayment',
 }
 
+// The confirmation opens at once while its request is built, and the built request fills the same page in: the wallet's
+// own send on a phone, on what its form knew (S1.3), and a site's request on its skeleton (S1.1).
+export type ISignatureConfirmOpening = {
+  preview?: {
+    tokenInfo: IToken;
+    amount: string;
+    toAddress: string;
+    // The token's price as the form showed it, for the amount's worth.
+    price?: string;
+  };
+  // The built request's params, or undefined when it couldn't be built or no longer applies: the page closes. A site's
+  // request that couldn't be prepared rejects instead, and the page stays until it is closed, which declines the request.
+  request: Promise<
+    | IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm]
+    | undefined
+  >;
+  // The page was left before the built request took it over.
+  onLeave: () => void;
+};
+
+export type IPreSendActionContext = {
+  mayPayForPreSend?: boolean;
+};
+
 export type IModalSignatureConfirmParamList = {
   [EModalSignatureConfirmRoutes.TxSelectToken]: ITokenSelectorParamList;
   [EModalSignatureConfirmRoutes.TxSelectAggregateToken]: IAggregateTokenSelectorParams;
   [EModalSignatureConfirmRoutes.TxDataInput]: {
+    starknetPrivacyKind?: IStrk20TransferKind;
     networkId: string;
     accountId: string;
     activeAccountId?: string;
@@ -79,6 +116,7 @@ export type IModalSignatureConfirmParamList = {
     localWalletSourcePool?: ITransferInfo['localWalletSourcePool'];
   };
   [EModalSignatureConfirmRoutes.TxAmountInput]: {
+    starknetPrivacyKind?: IStrk20TransferKind;
     networkId: string;
     accountId: string;
     isNFT: boolean;
@@ -95,6 +133,8 @@ export type IModalSignatureConfirmParamList = {
     isAllNetworks?: boolean;
     hasAcknowledgedCexDepositWarning?: boolean;
     localWalletSourcePool?: ITransferInfo['localWalletSourcePool'];
+    // Set when the recipient is the user's Binance deposit address.
+    binanceDeposit?: IBinanceDepositSendContext;
     onSuccess?: (txs: ISendTxOnSuccessData[]) => void;
     onFail?: (error: Error) => void;
     onCancel?: () => void;
@@ -109,9 +149,25 @@ export type IModalSignatureConfirmParamList = {
     useFeeInTx?: boolean;
     feeInfoEditable?: boolean;
     onSuccess?: (txs: ISendTxOnSuccessData[]) => void;
+    onLateBroadcastAccepted?: (
+      fact: IBroadcastAcceptedFact,
+    ) => void | Promise<void>;
     onFail?: (error: Error) => void;
+    onSafePreSendFail?: (error: Error) => void;
     onCancel?: () => void;
-    onBeforeSend?: () => void | Promise<void>;
+    onBeforeSend?: (params?: {
+      preSendTx?: { txid: string; orderId?: string };
+      // The native amount a Max send carries once its fee is taken out here.
+      nativeMaxSendAmount?: string;
+      // The transactions as they are about to be signed.
+      unsignedTxs?: readonly IUnsignedTxPro[];
+    }) => void | Promise<void>;
+    preserveBatchTxIds?: boolean;
+    onBeforePreActions?: (
+      context?: IPreSendActionContext,
+    ) => void | Promise<void>;
+    onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
+    reviewQuoteValidUntil?: number;
     broadcastDeadline?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
     // WalletConnect Pay only: durable pre-broadcast txid record identity
@@ -119,6 +175,7 @@ export type IModalSignatureConfirmParamList = {
     wcPayPreBroadcastRecord?: IWcPayPreBroadcastRecord;
     transferPayload?: ITransferPayload;
     popStack?: boolean;
+    transactionStep?: { step: number; total: number };
     // Review-only page: no confirm action is rendered, the footer offers
     // only the (Back-labeled) cancel. Used by the batch psbt drill-down for
     // already-signed items.
@@ -132,6 +189,11 @@ export type IModalSignatureConfirmParamList = {
     // Free-trial usage of a bulk tool confirmed tx by tx (Tron bulk send);
     // ServiceSend marks it consumed at the broadcast point.
     freeTrialUsage?: IPrimeFreeTrialBroadcastUsage;
+    // iPhone: the wallet's own send floats in the confirm sheet over the form
+    // it was filled in; once it is sent, the sheet and the form close together.
+    isOverSendForm?: boolean;
+    // Set while the request is still being built (S1.3).
+    opening?: ISignatureConfirmOpening;
   };
   [EModalSignatureConfirmRoutes.BatchTxConfirm]: {
     batchId: string;
@@ -163,9 +225,25 @@ export type IModalSignatureConfirmParamList = {
     useFeeInTx?: boolean;
     feeInfoEditable?: boolean;
     onSuccess?: (txs: ISendTxOnSuccessData[]) => void;
+    onLateBroadcastAccepted?: (
+      fact: IBroadcastAcceptedFact,
+    ) => void | Promise<void>;
     onFail?: (error: Error) => void;
+    onSafePreSendFail?: (error: Error) => void;
     onCancel?: () => void;
-    onBeforeSend?: () => void | Promise<void>;
+    onBeforeSend?: (params?: {
+      preSendTx?: { txid: string; orderId?: string };
+      // The native amount a Max send carries once its fee is taken out here.
+      nativeMaxSendAmount?: string;
+      // The transactions as they are about to be signed.
+      unsignedTxs?: readonly IUnsignedTxPro[];
+    }) => void | Promise<void>;
+    preserveBatchTxIds?: boolean;
+    onBeforePreActions?: (
+      context?: IPreSendActionContext,
+    ) => void | Promise<void>;
+    onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
+    reviewQuoteValidUntil?: number;
     broadcastDeadline?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
     transferPayload?: ITransferPayload;

@@ -26,6 +26,7 @@ import type { IEncodedTxNeoN3 } from '../chains/neo/types';
 import type { IEncodedTxNexa } from '../chains/nexa/types';
 import type { IEncodedTxNostr } from '../chains/nostr/types';
 import type { IEncodedTxScdo } from '../chains/scdo/types';
+import type { IEncodedTxStarknet } from '../chains/starknet/types';
 import type { IEncodedTxStellar } from '../chains/stellar/types';
 import type { IEncodedTxSui } from '../chains/sui/types';
 import type { IEncodedTxTon } from '../chains/ton/types';
@@ -59,7 +60,8 @@ export type IEncodedTx =
   | IEncodedTxGroupAlgo
   | IEncodedTxCkb
   | IEncodedTxNeoN3
-  | IEncodedTxStellar;
+  | IEncodedTxStellar
+  | IEncodedTxStarknet;
 //   | IEncodedTxBtc
 //   | IEncodedTxDot
 //   | IEncodedTxSTC
@@ -106,9 +108,20 @@ export type IUnsignedTx = {
 };
 
 export type IUnsignedTxPro = IUnsignedTx & {
+  revokeDelegation?: {
+    delegateAddress: string;
+    riskReason?: string;
+    title: string;
+  };
   solanaTxDiagnostic?: ISolanaTxDiagnosticContext;
+  // Set when a short-lived field was re-stamped just before signing (the Solana blockhash): when the tx stops being
+  // valid (epoch ms).
+  signValidUntil?: number;
   // Additional SOL funded by this wallet for ATA creation, outside network fees.
   solanaRent?: string;
+  // On-chain rent of the token accounts a transfer creates, shown as the
+  // account rent. Unset when the lookup failed; '0' when none is funded.
+  solanaCreateTokenAccountRent?: string;
   encodedTx: IEncodedTx;
   feeInfo?: IFeeInfoUnit | undefined;
   feesInfo?: IFeesInfoUnit | undefined;
@@ -159,6 +172,10 @@ export type ISignedTxResult = ISignedTx & {
 export type ISignedTxPro = ISignedTxResult & {
   solanaTxDiagnostic?: ISolanaTxDiagnosticContext;
   encodedTx: IEncodedTx | null;
+  // Set on a send result that is the stored payload of an earlier attempt,
+  // not a signature of the unsigned tx the caller passed in. The caller's
+  // bookkeeping must describe this payload instead of its own tx.
+  isReplayedPayload?: boolean;
 };
 export type ISignedMessageItemPro = string;
 export type ISignedMessagePro = ISignedMessageItemPro[];

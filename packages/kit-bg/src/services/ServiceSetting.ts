@@ -6,6 +6,7 @@ import {
   isTaprootAddress,
   isTaprootPath,
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
+// oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { IAccountSelectorAvailableNetworksMap } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import {
   EAppUpdateStatus,
@@ -71,6 +72,8 @@ import {
 } from '@onekeyhq/shared/types/linkConfig';
 import type {
   IClearCacheOnAppState,
+  IEarnClientFeature,
+  IEarnClientFeatures,
   IFetchWalletConfigResp,
   ITermsConsentPrompt,
   ITermsConsentSource,
@@ -101,6 +104,7 @@ import { KytIntroPromptClaimManager } from './ServiceSetting/kytIntroPromptClaim
 import {
   TERMS_CONSENT_ACCEPT_PATH,
   TERMS_CONSENT_SETTING_KEY,
+  hasTermsConsentDialogAsked,
   resolveTermsConsentPrompt,
 } from './ServiceSetting/termsConsent';
 
@@ -117,6 +121,13 @@ export type IAccountDerivationConfigItem = {
 };
 
 const INSCRIPTION_PROTECTION_SETTING_KEY = 'BTC_INSCRIPTION_PROTECTION_ENABLED';
+const EARN_CLIENT_FEATURES_SETTING_KEY = 'EARN_CLIENT_FEATURES';
+const EARN_CLIENT_FEATURE_KEYS: IEarnClientFeature[] = [
+  'portfolioEarnings',
+  'sponsorEligibility',
+  'apyHistoryRange',
+  'withdrawWaysPreview',
+];
 
 function parseInscriptionProtectionServerEnabled(
   value: string,
@@ -127,6 +138,56 @@ function parseInscriptionProtectionServerEnabled(
   } catch {
     return undefined;
   }
+}
+
+// Strict: only a JSON object whose flag is exactly `true` turns that feature
+// on, since a feature switched on too early calls an endpoint that may not
+// exist yet. Unknown keys are ignored.
+function parseEarnClientFeatures(
+  value: string | undefined,
+): IEarnClientFeatures {
+  const features: IEarnClientFeatures = {
+    portfolioEarnings: false,
+    sponsorEligibility: false,
+    apyHistoryRange: false,
+    withdrawWaysPreview: false,
+  };
+  if (!value) {
+    return features;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch (error) {
+    defaultLogger.staking.page.workflowDiagnostic(
+      {
+        flow: 'earn',
+        step: 'parseEarnClientFeatures',
+        reason: 'invalidJson',
+      },
+      error,
+    );
+    return features;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    let valueType: string = typeof parsed;
+    if (parsed === null) {
+      valueType = 'null';
+    } else if (Array.isArray(parsed)) {
+      valueType = 'array';
+    }
+    defaultLogger.staking.page.workflowDiagnostic({
+      flow: 'earn',
+      step: 'parseEarnClientFeatures',
+      reason: `invalidShape:${valueType}`,
+    });
+    return features;
+  }
+  const flags = parsed as Partial<Record<IEarnClientFeature, unknown>>;
+  for (const key of EARN_CLIENT_FEATURE_KEYS) {
+    features[key] = flags[key] === true;
+  }
+  return features;
 }
 
 @backgroundClass()
@@ -146,6 +207,16 @@ class ServiceSetting extends ServiceBase {
     const locale = await this.getCurrentLocale();
     const messages = await getLocaleMessages(locale);
     appLocale.setLocale(locale, messages as any);
+    void this.backgroundApi.serviceLiveActivity
+      .refreshLanguage()
+      .catch((error: unknown) => {
+        defaultLogger.setting.page.consoleError(
+          'Live Activity language refresh failed',
+          {
+            errorType: error instanceof Error ? error.name : 'UnknownError',
+          },
+        );
+      });
   }
 
   @backgroundMethod()
@@ -165,7 +236,6 @@ class ServiceSetting extends ServiceBase {
     }
     await settingsPersistAtom.set((prev) => ({ ...prev, locale }));
     await this.refreshLocaleMessages();
-
     // clear i18nText cache
     await this.backgroundApi.serviceReferralCode.resetPostConfig();
   }
@@ -222,6 +292,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateTransaction: value,
+      isProtectCreateTransactionConfigured: true,
     }));
   }
 
@@ -233,6 +304,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       protectCreateOrRemoveWallet: value,
+      isProtectCreateOrRemoveWalletConfigured: true,
     }));
   }
 
@@ -241,6 +313,7 @@ class ServiceSetting extends ServiceBase {
     await settingsPersistAtom.set((prev) => ({
       ...prev,
       isBiologyAuthSwitchOn: value,
+      isBiologyAuthConfigured: true,
     }));
   }
 
@@ -314,6 +387,17 @@ class ServiceSetting extends ServiceBase {
     if (isEqual(currentSettings.currencyInfo, currencyInfo)) {
       return;
     }
+    if (currentSettings.currencyInfo.id !== currencyInfo.id) {
+      // Cached history rows carry fiat values in the currency being left;
+      // record it before the switch so they are converted, not relabelled.
+      try {
+        await this.backgroundApi.simpleDb.localHistory.stampUnknownFiatCurrency(
+          { fiatCurrency: currentSettings.currencyInfo.id },
+        );
+      } catch {
+        // best-effort
+      }
+    }
     await settingsPersistAtom.set((prev) => ({ ...prev, currencyInfo }));
     // Refresh the rate map before the token-list refresh — otherwise the
     // resulting fetchAccountTokens may see the new currency missing from
@@ -334,6 +418,8 @@ class ServiceSetting extends ServiceBase {
       // clear token and nft
       await this.backgroundApi.simpleDb.localTokens.clearRawData();
       await this.backgroundApi.simpleDb.localNFTs.clearRawData();
+      await this.backgroundApi.serviceStaking.resetEarnCache();
+      await this.backgroundApi.simpleDb.earnExtra.clearPageBannerListCache();
     }
     if (values.transactionHistory) {
       // clear transaction history
@@ -615,6 +701,33 @@ class ServiceSetting extends ServiceBase {
     }
   }
 
+  private _fetchEarnClientFeatures = memoizee(
+    async () =>
+      parseEarnClientFeatures(
+        await this.fetchUtilitySettingValue(EARN_CLIENT_FEATURES_SETTING_KEY),
+      ),
+    {
+      promise: true,
+      maxAge: timerUtils.getTimeDurationMs({ minute: 5 }),
+    },
+  );
+
+  // Kept in this runtime's memory only: background services gate requests on
+  // it, and a failed read answers "all off" and is retried on the next call.
+  @backgroundMethod()
+  public async getEarnClientFeatures(): Promise<IEarnClientFeatures> {
+    try {
+      return await this._fetchEarnClientFeatures();
+    } catch (error) {
+      void this._fetchEarnClientFeatures.clear();
+      defaultLogger.setting.page.consoleError(
+        'getEarnClientFeatures error',
+        error instanceof Error ? error.message : 'Unknown error',
+      );
+      return parseEarnClientFeatures(undefined);
+    }
+  }
+
   private _fetchTermsConsentVersion = memoizee(
     async () => {
       const value = await this.fetchUtilitySettingValue(
@@ -651,12 +764,20 @@ class ServiceSetting extends ServiceBase {
   private termsConsentAccepting: Promise<void> = Promise.resolve();
 
   // The version this install still has to accept, for the ready page's notice.
+  // None once the dialog has asked about it: the dialog takes that answer.
   @backgroundMethod()
   public async getTermsConsentPendingVersion() {
     await this.termsConsentAccepting;
     const requiredVersion = await this.getTermsConsentRequiredVersion();
-    const { acceptedVersion } = await termsConsentPersistAtom.get();
-    return requiredVersion !== acceptedVersion ? requiredVersion : undefined;
+    const state = await termsConsentPersistAtom.get();
+    if (
+      !requiredVersion ||
+      requiredVersion === state.acceptedVersion ||
+      hasTermsConsentDialogAsked(state, requiredVersion)
+    ) {
+      return undefined;
+    }
+    return requiredVersion;
   }
 
   @backgroundMethod()
@@ -698,6 +819,17 @@ class ServiceSetting extends ServiceBase {
     );
   }
 
+  // Called by the dialog once it is on screen, which is what hands the answer
+  // to the dialog alone (see hasTermsConsentDialogAsked).
+  @backgroundMethod()
+  public async markTermsConsentShown({ version }: { version: string }) {
+    await termsConsentPersistAtom.set((prev) =>
+      prev.round?.version === version && prev.round.shownAt === undefined
+        ? { ...prev, round: { ...prev.round, shownAt: Date.now() } }
+        : prev,
+    );
+  }
+
   @backgroundMethod()
   public async acceptTermsConsent(params: {
     source: ITermsConsentSource;
@@ -731,8 +863,15 @@ class ServiceSetting extends ServiceBase {
     if (!version) {
       return;
     }
-    const { acceptedVersion } = await termsConsentPersistAtom.get();
-    if (acceptedVersion === version) {
+    const state = await termsConsentPersistAtom.get();
+    if (
+      state.acceptedVersion === version ||
+      // Only the notices that share the app with the dialog defer to it. The
+      // web dApp mode has no dialog, even after a wallet-mode visit left one
+      // shown on the same site.
+      ((source === 'onboarding' || source === 'wallet_ready') &&
+        hasTermsConsentDialogAsked(state, version))
+    ) {
       return;
     }
     try {
@@ -1066,6 +1205,14 @@ class ServiceSetting extends ServiceBase {
   }
 
   @backgroundMethod()
+  public async setSidebarShowLabels(value: boolean) {
+    await settingsPersistAtom.set((prev) => ({
+      ...prev,
+      sidebarShowLabels: value,
+    }));
+  }
+
+  @backgroundMethod()
   public async setEnableAutoDownloadAppUpdate(value: boolean) {
     const wasEnabled =
       (await settingsPersistAtom.get()).enableAutoDownloadAppUpdate !== false;
@@ -1124,6 +1271,15 @@ class ServiceSetting extends ServiceBase {
       prev.newBrowserTabPosition === value
         ? prev
         : { ...prev, newBrowserTabPosition: value },
+    );
+  }
+
+  @backgroundMethod()
+  public async setBrowserTabsExpandOnHover(value: boolean) {
+    await settingsPersistAtom.set((prev) =>
+      prev.browserTabsExpandOnHover === value
+        ? prev
+        : { ...prev, browserTabsExpandOnHover: value },
     );
   }
 

@@ -22,13 +22,12 @@ test('preserves every existing name and all RTL partners without SVG JavaScript'
     );
   assert.equal(names.length, sourceCount);
   const source = await generateRegistry(names);
-  assert.equal(
-    source
-      .split('const rtlIcons:')[1]
-      .split('export const resolveIconName')[0]
-      .match(/: '/g).length,
-    76,
-  );
+  const rtlIcons = source
+    .split('const rtlIcons:')[1]
+    .split('export const resolveIconName')[0];
+  assert.equal(rtlIcons.match(/: '/g).length, 78);
+  assert.match(rtlIcons, /SidebarLeftArrowCustom: 'SidebarRightArrowCustom'/);
+  assert.match(rtlIcons, /SidebarRightArrowCustom: 'SidebarLeftArrowCustom'/);
   assert.equal(source.includes('import('), false);
   assert.equal(source.includes('<path'), false);
   const file = path.join(__dirname, 'Icons.tsx');

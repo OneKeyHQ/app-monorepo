@@ -7,6 +7,14 @@ import cacheUtils, { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import cloudSyncUtils from '@onekeyhq/shared/src/utils/cloudSyncUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
+import {
+  fromScopedCloudSyncItemId,
+  isCloudSyncItemIdInScope,
+  runScopedCloudSyncRecordUpdater,
+  toScopedCloudSyncItemId,
+  unwrapCloudSyncRecordId,
+  wrapCloudSyncRecordIdForWrite,
+} from './cloudSyncItemStorageScope';
 import indexedUtils from './indexed/indexedDBUtils';
 import { ELocalDBStoreNames } from './localDBStoreNames';
 import { maskedLocalDbAgent } from './MaskedLocalDbAgent';
@@ -29,6 +37,7 @@ import type {
   ILocalDBGetRecordsCountParams,
   ILocalDBGetRecordsCountResult,
   ILocalDBRemoveRecordsParams,
+  ILocalDBResetOptions,
   ILocalDBTxAddRecordsParams,
   ILocalDBTxAddRecordsResult,
   ILocalDBTxGetAllRecordsParams,
@@ -50,6 +59,35 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
   abstract get readyDb(): Promise<ILocalDBAgent>;
 
   private transactionAgents = new WeakMap<object, ILocalDBAgent>();
+
+  private deviceWriteTransactions = new Set<object>();
+
+  private cloudSyncWriteTransactions?: Set<object>;
+
+  protected cloudSyncPoolRevision?: number;
+
+  private getCloudSyncWriteTransactions(): Set<object> {
+    if (!this.cloudSyncWriteTransactions) {
+      this.cloudSyncWriteTransactions = new Set<object>();
+    }
+    return this.cloudSyncWriteTransactions;
+  }
+
+  protected recordCloudSyncPoolWrite(tx?: object) {
+    this.cloudSyncPoolRevision = (this.cloudSyncPoolRevision ?? 0) + 1;
+    if (tx && this.transactionAgents?.has(tx)) {
+      this.getCloudSyncWriteTransactions().add(tx);
+    }
+  }
+
+  protected captureCloudSyncPoolReadGuard(): () => boolean {
+    const revision = this.cloudSyncPoolRevision ?? 0;
+    const clean = (this.cloudSyncWriteTransactions?.size ?? 0) === 0;
+    return () =>
+      clean &&
+      (this.cloudSyncWriteTransactions?.size ?? 0) === 0 &&
+      (this.cloudSyncPoolRevision ?? 0) === revision;
+  }
 
   protected getReadyDbForAdmittedOperation(): Promise<ILocalDBAgent> {
     return this.readyDb;
@@ -82,15 +120,18 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
     return recordWithDataTime;
   }
 
+  private normalizeCloudSyncReadRecord<TRecord>(record: TRecord): TRecord {
+    return this.normalizeCloudSyncRecordDataTime(
+      unwrapCloudSyncRecordId(record),
+    );
+  }
+
   private normalizeCloudSyncRecordPairDataTime<TPair>(pair: TPair): TPair {
     if (!Array.isArray(pair)) {
       return pair;
     }
     const [record, schemaRecord] = pair as [unknown, unknown];
-    return [
-      this.normalizeCloudSyncRecordDataTime(record),
-      schemaRecord,
-    ] as TPair;
+    return [this.normalizeCloudSyncReadRecord(record), schemaRecord] as TPair;
   }
 
   private normalizeCloudSyncGetResult<
@@ -99,18 +140,56 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
       records?: unknown[];
       recordPairs?: unknown[];
     },
-  >({ name, result }: { name: T; result: TResult }): TResult {
+  >({
+    name,
+    result,
+    filterByScope = false,
+  }: {
+    name: T;
+    result: TResult;
+    filterByScope?: boolean;
+  }): TResult {
     if (name !== ELocalDBStoreNames.CloudSyncItem) {
       return result;
     }
+    if (!filterByScope) {
+      return {
+        ...result,
+        records: result.records?.map((record) =>
+          this.normalizeCloudSyncReadRecord(record),
+        ),
+        recordPairs: result.recordPairs?.map((pair) =>
+          this.normalizeCloudSyncRecordPairDataTime(pair),
+        ),
+      };
+    }
+
+    const isRecordInScope = (record: unknown) => {
+      if (!record || typeof record !== 'object') {
+        return false;
+      }
+      const id = (record as { id?: unknown }).id;
+      return typeof id === 'string' && isCloudSyncItemIdInScope(id);
+    };
+
+    const inScopeRecords = result.records?.filter((record) =>
+      isRecordInScope(record),
+    );
+    const inScopeRecordPairs = result.recordPairs?.filter(
+      (pair) => Array.isArray(pair) && isRecordInScope(pair[0]),
+    );
+
+    const filteredRecords = inScopeRecords?.map((record) =>
+      this.normalizeCloudSyncReadRecord(record),
+    );
+    const filteredRecordPairs = inScopeRecordPairs?.map((pair) =>
+      this.normalizeCloudSyncRecordPairDataTime(pair),
+    );
+
     return {
       ...result,
-      records: result.records?.map((record) =>
-        this.normalizeCloudSyncRecordDataTime(record),
-      ),
-      recordPairs: result.recordPairs?.map((pair) =>
-        this.normalizeCloudSyncRecordPairDataTime(pair),
-      ),
+      records: filteredRecords,
+      recordPairs: filteredRecordPairs,
     };
   }
 
@@ -130,13 +209,15 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
     const runTransaction = async (db: ILocalDBAgent) => {
       if (
         db !== maskedLocalDbAgent &&
-        bucketName === EIndexedDBBucketNames.account
+        bucketName === EIndexedDBBucketNames.account &&
+        !options?.skipCloudCredentialWarmup
       ) {
         // best-effort cache warm-up, must never block or fail the transaction.
         // Cap the wait so a hung hydration can't stall account-bucket writes,
         // and clear the timer when hydration wins so we don't leak a pending
         // timeout per transaction.
         let warmupTimer: ReturnType<typeof setTimeout> | undefined;
+        options?.observeIndexedTransaction?.('credential_warmup_start');
         try {
           const hydrationPromise =
             appGlobals.$backgroundApiProxy.serviceKeylessCloudSync.hydrateKeylessSyncCredentialFromStorageIfNeeded(
@@ -148,34 +229,63 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
           // guard it so a later rejection can't surface as an unhandled rejection.
           void hydrationPromise.catch(() => undefined);
           const warmupTimeout = new Promise<void>((resolve) => {
-            warmupTimer = setTimeout(resolve, 5000);
+            warmupTimer = setTimeout(() => {
+              options?.observeIndexedTransaction?.('credential_warmup_timeout');
+              resolve();
+            }, 5000);
           });
           await Promise.race([hydrationPromise, warmupTimeout]);
         } catch (error) {
-          console.error(
-            'hydrateKeylessSyncCredentialFromStorageIfNeeded error',
+          options?.observeIndexedTransaction?.(
+            'credential_warmup_failed',
             error,
           );
+          if (!options?.observeIndexedTransaction)
+            console.error(
+              'hydrateKeylessSyncCredentialFromStorageIfNeeded error',
+              error,
+            );
         } finally {
+          options?.observeIndexedTransaction?.('credential_warmup_end');
           if (warmupTimer) {
             clearTimeout(warmupTimer);
           }
         }
       }
 
-      // TODO default to readOnly: true
-      return await db.withTransaction(
-        bucketName,
-        async (tx) => {
-          this.transactionAgents.set(tx, db);
-          try {
-            return await task(tx);
-          } finally {
-            this.transactionAgents.delete(tx);
-          }
-        },
-        options,
-      );
+      let deviceWriteTransaction: object | undefined;
+      let cloudSyncWriteTransaction: object | undefined;
+      try {
+        // TODO default to readOnly: true
+        return await db.withTransaction(
+          bucketName,
+          async (tx) => {
+            this.transactionAgents.set(tx, db);
+            try {
+              return await task(tx);
+            } finally {
+              if (this.deviceWriteTransactions.has(tx)) {
+                deviceWriteTransaction = tx;
+              }
+              if (this.cloudSyncWriteTransactions?.has(tx)) {
+                cloudSyncWriteTransaction = tx;
+              }
+              this.transactionAgents.delete(tx);
+            }
+          },
+          options,
+        );
+      } finally {
+        if (deviceWriteTransaction) {
+          this.deviceWriteTransactions.delete(deviceWriteTransaction);
+          // Reads during a pending write must not survive its commit or rollback.
+          this.clearDeviceRecordsCache();
+        }
+        if (cloudSyncWriteTransaction) {
+          this.cloudSyncWriteTransactions?.delete(cloudSyncWriteTransaction);
+          this.cloudSyncPoolRevision = (this.cloudSyncPoolRevision ?? 0) + 1;
+        }
+      }
     };
     const environment = await travelModeManager.getRuntimeEnvironment();
     return environment.persistence.run({
@@ -200,8 +310,13 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
   async withSpaceFreeingTransaction<T>(
     bucketName: EIndexedDBBucketNames,
     task: ILocalDBWithTransactionTask<T>,
+    options?: Pick<
+      ILocalDBWithTransactionOptions,
+      'skipCloudCredentialWarmup' | 'confirmRollbackOnError' | 'assertCanCommit'
+    >,
   ): Promise<T> {
     return this.withTransaction(bucketName, task, {
+      ...options,
       allowWhenStorageFull: true,
     });
   }
@@ -209,12 +324,34 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
   async getRecordsCount<T extends ELocalDBStoreNames>(
     params: ILocalDBGetRecordsCountParams<T>,
   ): Promise<ILocalDBGetRecordsCountResult> {
+    if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      const ids = await this.getRecordIds({ name: params.name });
+      return { count: ids.length };
+    }
     return this.runWithProtectedAgent((db) => db.getRecordsCount(params));
   }
 
   async txGetRecordsCount<T extends ELocalDBStoreNames>(
     params: ILocalDBTxGetRecordsCountParams<T>,
   ): Promise<ILocalDBGetRecordsCountResult> {
+    if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      const { id } = params;
+      if (id !== undefined) {
+        return this.runWithProtectedAgent(
+          (db) =>
+            db.txGetRecordsCount({
+              ...params,
+              id: toScopedCloudSyncItemId(id),
+            }),
+          params.tx,
+        );
+      }
+      const ids = await this.txGetRecordIds({
+        tx: params.tx,
+        name: params.name,
+      });
+      return { count: ids.length };
+    }
     return this.runWithProtectedAgent(
       (db) => db.txGetRecordsCount(params),
       params.tx,
@@ -230,14 +367,22 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
     return this.normalizeCloudSyncGetResult({
       name: params.name,
       result,
+      filterByScope: true,
     });
   }
 
   async getRecordsByIds<T extends ELocalDBStoreNames>(
     params: ILocalDBGetRecordsByIdsParams<T>,
   ): Promise<ILocalDBGetRecordsByIdsResult<T>> {
+    const scopedParams =
+      params.name === ELocalDBStoreNames.CloudSyncItem
+        ? {
+            ...params,
+            ids: params.ids.map((id) => toScopedCloudSyncItemId(id)),
+          }
+        : params;
     const result = await this.runWithProtectedAgent((db) =>
-      db.getRecordsByIds(params),
+      db.getRecordsByIds(scopedParams),
     );
     return this.normalizeCloudSyncGetResult({
       name: params.name,
@@ -265,9 +410,16 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
         }
 
         const db = await this.getReadyDbForAdmittedOperation();
-        const record = await db.getRecordById(params);
+        const scopedParams =
+          params.name === ELocalDBStoreNames.CloudSyncItem
+            ? {
+                ...params,
+                id: toScopedCloudSyncItemId(params.id),
+              }
+            : params;
+        const record = await db.getRecordById(scopedParams);
         if (params.name === ELocalDBStoreNames.CloudSyncItem) {
-          return this.normalizeCloudSyncRecordDataTime(record);
+          return this.normalizeCloudSyncReadRecord(record);
         }
         return record;
       },
@@ -278,7 +430,15 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
   async getRecordIds<T extends ELocalDBStoreNames>(
     params: ILocalDBGetRecordIdsParams<T>,
   ): Promise<ILocalDBGetRecordIdsResult> {
-    return this.runWithProtectedAgent((db) => db.getRecordIds(params));
+    const result = await this.runWithProtectedAgent((db) =>
+      db.getRecordIds(params),
+    );
+    if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      return result
+        .filter((id) => isCloudSyncItemIdInScope(id))
+        .map((id) => fromScopedCloudSyncItemId(id));
+    }
+    return result;
   }
 
   private getRecordByIdWithCache = memoizee(
@@ -328,11 +488,12 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
       | 'allDbIndexedAccounts'
       | 'allDbWallets'
       | 'allDbDevices',
+    { includeEmpty = false }: { includeEmpty?: boolean } = {},
   ) {
     return travelModeManager.getRuntimeEnvironmentSync().persistence.runSync({
       operation: () => {
         const allItemsInCache = this.dbAllRecordsCache.get(cacheKey) as T[];
-        if (allItemsInCache && allItemsInCache.length) {
+        if (allItemsInCache && (includeEmpty || allItemsInCache.length)) {
           return cloneDeep(allItemsInCache);
         }
         return undefined;
@@ -354,6 +515,15 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
     'allDbAccounts' | 'allDbIndexedAccounts' | 'allDbWallets' | 'allDbDevices',
     Promise<unknown>
   >();
+
+  protected hasPendingDeviceWrites() {
+    return this.deviceWriteTransactions.size > 0;
+  }
+
+  private clearDeviceRecordsCache() {
+    this.dbAllRecordsCache.delete('allDbDevices');
+    this.dbAllRecordsInflight.delete('allDbDevices');
+  }
 
   clearStoreCachedData() {
     this.getRecordByIdWithCache.clear();
@@ -390,14 +560,22 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
     return this.normalizeCloudSyncGetResult({
       name: params.name,
       result,
+      filterByScope: true,
     });
   }
 
   async txGetRecordsByIds<T extends ELocalDBStoreNames>(
     params: ILocalDBTxGetRecordsByIdsParams<T>,
   ): Promise<ILocalDBTxGetRecordsByIdsResult<T>> {
+    const scopedParams =
+      params.name === ELocalDBStoreNames.CloudSyncItem
+        ? {
+            ...params,
+            ids: params.ids.map((id) => toScopedCloudSyncItemId(id)),
+          }
+        : params;
     const result = await this.runWithProtectedAgent(
-      (db) => db.txGetRecordsByIds(params),
+      (db) => db.txGetRecordsByIds(scopedParams),
       params.tx,
     );
     return this.normalizeCloudSyncGetResult({
@@ -409,8 +587,15 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
   async txGetRecordById<T extends ELocalDBStoreNames>(
     params: ILocalDBTxGetRecordByIdParams<T>,
   ): Promise<ILocalDBTxGetRecordByIdResult<T>> {
+    const scopedParams =
+      params.name === ELocalDBStoreNames.CloudSyncItem
+        ? {
+            ...params,
+            id: toScopedCloudSyncItemId(params.id),
+          }
+        : params;
     const pair = await this.runWithProtectedAgent(
-      (db) => db.txGetRecordById(params),
+      (db) => db.txGetRecordById(scopedParams),
       params.tx,
     );
     if (params.name === ELocalDBStoreNames.CloudSyncItem) {
@@ -422,15 +607,30 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
   async txGetRecordIds<T extends ELocalDBStoreNames>(
     params: ILocalDBTxGetRecordIdsParams<T>,
   ): Promise<ILocalDBTxGetRecordIdsResult> {
-    return this.runWithProtectedAgent(
+    const result = await this.runWithProtectedAgent(
       (db) => db.txGetRecordIds(params),
       params.tx,
     );
+    if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      return result
+        .filter((id) => isCloudSyncItemIdInScope(id))
+        .map((id) => fromScopedCloudSyncItemId(id));
+    }
+    return result;
   }
 
   async txUpdateRecords<T extends ELocalDBStoreNames>(
     params: ILocalDBTxUpdateRecordsParams<T>,
   ): Promise<void> {
+    if (
+      params.name === ELocalDBStoreNames.Device &&
+      this.transactionAgents.has(params.tx)
+    ) {
+      this.deviceWriteTransactions.add(params.tx);
+    }
+    if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      this.recordCloudSyncPoolWrite(params.tx);
+    }
     this.clearStoreCachedDataIfMatch(params.name);
     const dbTask = async (db: ILocalDBAgent) => {
       // const a = db.txAddRecords['hello-world-test-error-stack-8889273']['name'];
@@ -438,8 +638,12 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
         const { updater } = params;
         return db.txUpdateRecords({
           ...params,
+          ids: params.ids?.map((id) => toScopedCloudSyncItemId(id)),
           updater: async (record) => {
-            const updatedRecord = await updater(record);
+            const updatedRecord = await runScopedCloudSyncRecordUpdater(
+              record,
+              updater,
+            );
             return this.normalizeCloudSyncRecordDataTime(updatedRecord);
           },
         });
@@ -452,15 +656,32 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
   async txAddRecords<T extends ELocalDBStoreNames>(
     params: ILocalDBTxAddRecordsParams<T>,
   ): Promise<ILocalDBTxAddRecordsResult> {
+    if (
+      params.name === ELocalDBStoreNames.Device &&
+      this.transactionAgents.has(params.tx)
+    ) {
+      this.deviceWriteTransactions.add(params.tx);
+    }
+    if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      this.recordCloudSyncPoolWrite(params.tx);
+    }
     this.clearStoreCachedDataIfMatch(params.name);
     return this.runWithProtectedAgent(async (db) => {
       if (params.name === ELocalDBStoreNames.CloudSyncItem) {
-        return db.txAddRecords({
+        const addedResult = await db.txAddRecords({
           ...params,
           records: params.records.map((record) =>
-            this.normalizeCloudSyncRecordDataTime({ ...record }),
+            this.normalizeCloudSyncRecordDataTime(
+              wrapCloudSyncRecordIdForWrite({ ...record }),
+            ),
           ),
         });
+        return {
+          ...addedResult,
+          addedIds: addedResult.addedIds.map((id) =>
+            fromScopedCloudSyncItemId(id),
+          ),
+        };
       }
       return db.txAddRecords(params);
     }, params.tx);
@@ -469,17 +690,64 @@ export abstract class LocalDbBaseContainer implements ILocalDBAgent {
   async txRemoveRecords<T extends ELocalDBStoreNames>(
     params: ILocalDBTxRemoveRecordsParams<T>,
   ): Promise<void> {
+    if (
+      params.name === ELocalDBStoreNames.Device &&
+      this.transactionAgents.has(params.tx)
+    ) {
+      this.deviceWriteTransactions.add(params.tx);
+    }
+    if (params.name === ELocalDBStoreNames.CloudSyncItem) {
+      this.recordCloudSyncPoolWrite(params.tx);
+    }
     this.clearStoreCachedDataIfMatch(params.name);
+    const scopedParams =
+      params.name === ELocalDBStoreNames.CloudSyncItem
+        ? {
+            ...params,
+            ids: params.ids?.map((id) => toScopedCloudSyncItemId(id)),
+            recordPairs: params.recordPairs?.map((pair) => {
+              if (!Array.isArray(pair)) {
+                return pair;
+              }
+              const [record, schemaRecord] = pair;
+              const scopedRecord =
+                record && typeof record === 'object'
+                  ? wrapCloudSyncRecordIdForWrite({ ...record })
+                  : record;
+              return [scopedRecord, schemaRecord] as typeof pair;
+            }),
+          }
+        : params;
     return this.runWithProtectedAgent(
-      (db) => db.txRemoveRecords(params),
+      (db) => db.txRemoveRecords(scopedParams),
       params.tx,
     );
   }
 
-  abstract reset(): Promise<void>;
+  abstract reset(options?: ILocalDBResetOptions): Promise<void>;
 
   async clearRecords(params: { name: ELocalDBStoreNames }) {
+    const deviceWrite =
+      params.name === ELocalDBStoreNames.Device ? {} : undefined;
+    const cloudSyncWrite =
+      params.name === ELocalDBStoreNames.CloudSyncItem ? {} : undefined;
+    if (deviceWrite) this.deviceWriteTransactions.add(deviceWrite);
+    if (cloudSyncWrite) {
+      this.getCloudSyncWriteTransactions().add(cloudSyncWrite);
+      this.cloudSyncPoolRevision = (this.cloudSyncPoolRevision ?? 0) + 1;
+    }
     this.clearStoreCachedDataIfMatch(params.name);
-    return this.runWithProtectedAgent((db) => db.clearRecords(params));
+    try {
+      return await this.runWithProtectedAgent((db) => db.clearRecords(params));
+    } finally {
+      if (deviceWrite) {
+        this.deviceWriteTransactions.delete(deviceWrite);
+        this.clearDeviceRecordsCache();
+      }
+      if (cloudSyncWrite) {
+        this.cloudSyncWriteTransactions?.delete(cloudSyncWrite);
+        this.cloudSyncPoolRevision = (this.cloudSyncPoolRevision ?? 0) + 1;
+      }
+    }
   }
 }

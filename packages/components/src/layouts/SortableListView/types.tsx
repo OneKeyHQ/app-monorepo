@@ -1,34 +1,38 @@
 import type { StackStyle } from '@onekeyhq/components/src/shared/tamagui';
 
 import type { IListSlotComponent } from '../ListView/types';
-import type {
-  DragEndParams,
-  DraggableFlatListProps,
-  RenderItemParams,
-} from 'react-native-draggable-flatlist';
-import type { FlatList } from 'react-native-gesture-handler';
+import type { FlatList, FlatListProps } from 'react-native';
 
-export type IDragEndParams<T> = DragEndParams<T>;
+export type IDragEndParams<T> = {
+  data: T[];
+  from: number;
+  to: number;
+};
+
 export type IDragEndParamsWithItem<T> = IDragEndParams<T> & {
   dragItem: T;
   prevItem: T | undefined;
   nextItem: T | undefined;
 };
+
 export type ISortableListViewRef<T> = FlatList<T>;
 
-export type IRenderItemParams<T> = RenderItemParams<T> & {
+export type IRenderItemParams<T> = {
+  item: T;
+  getIndex: () => number | undefined;
+  drag: () => void;
+  isActive: boolean;
   dragProps: Record<string, any> | undefined;
   index: number;
 };
 
 export type ISortableListViewProps<T> = Omit<
-  DraggableFlatListProps<T>,
+  FlatListProps<T>,
   | 'data'
   | 'renderItem'
   | 'CellRendererComponent'
   | 'keyExtractor'
   | 'getItemLayout'
-  | 'containerStyle'
   | 'contentContainerStyle'
   | 'columnWrapperStyle'
   | 'ListHeaderComponentStyle'
@@ -36,7 +40,6 @@ export type ISortableListViewProps<T> = Omit<
   | 'ListHeaderComponent'
   | 'ListFooterComponent'
   | 'ListEmptyComponent'
-  | 'onDragEnd'
 > &
   StackStyle & {
     ref?: any;
@@ -61,7 +64,10 @@ export type ISortableListViewProps<T> = Omit<
     ListHeaderComponent?: IListSlotComponent;
     ListFooterComponent?: IListSlotComponent;
     ListEmptyComponent?: IListSlotComponent;
+    onDragBegin?: (index: number) => void;
     onDragEnd?: (params: IDragEndParamsWithItem<T>) => void;
+    onScrollOffsetChange?: (scrollOffset: number) => void;
+    renderPlaceholder?: (params: { item: T; index: number }) => React.ReactNode;
     getItemDragDisabled?: (item: T, index: number) => boolean;
     // Whether this list is integrated inside a collapsible tab container (native only)
     tabIntegrated?: boolean;

@@ -12,6 +12,8 @@ import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
 import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { getBulkSendContractAddress } from '@onekeyhq/shared/src/consts/bulkSendContractAddress';
 import {
+  TRON_DEFAULT_FEE_LIMIT,
+  TRON_FALLBACK_ENERGY_PRICE,
   TRON_SOURCE_FLAG_MAINNET,
   TRON_SOURCE_FLAG_TESTNET,
   TRON_TX_EXPIRATION_TIME,
@@ -24,13 +26,24 @@ import {
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import bulkSendUtils from '@onekeyhq/shared/src/utils/bulkSendUtils';
 import chainResourceUtils from '@onekeyhq/shared/src/utils/chainResourceUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
 import contractUtils from '@onekeyhq/shared/src/utils/contractUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
+import { isProtocolV2ProductType } from '@onekeyhq/shared/src/utils/hardwareDeviceTypes';
 import { toBigIntHex } from '@onekeyhq/shared/src/utils/numberUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
+import timerUtils, {
+  resolveBeforeTimeout,
+} from '@onekeyhq/shared/src/utils/timerUtils';
+import {
+  buildTronInventoryRequest,
+  isTronFreeEnergyClaimable,
+} from '@onekeyhq/shared/src/utils/tronResourceUtils';
+import type { ITronFreeEnergyInventory } from '@onekeyhq/shared/src/utils/tronResourceUtils';
 import type {
   IAddressValidation,
   IGeneralInputValidation,
@@ -51,6 +64,7 @@ import {
 import { type IOnChainHistoryTx } from '@onekeyhq/shared/types/history';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import type { ITronAccountResourcesRaw } from '@onekeyhq/shared/types/tron';
 import {
   EDecodedTxActionType,
   EDecodedTxStatus,
@@ -62,8 +76,16 @@ import type {
 } from '@onekeyhq/shared/types/tx';
 
 import { VaultBase } from '../../base/VaultBase';
+import { EEarlierBroadcastAttempt } from '../../types';
 import { EErc20MethodSelectors } from '../evm/decoder/abi';
 
+import {
+  assertTronContractCallTx,
+  assertTronTransferTx,
+  getTronBulkSendFeeLimit,
+  getTronBulkSendMaxTransfersPerTx,
+  isTronBulkSendLimitPerLink,
+} from './bulkSendUtils';
 import { KeyringExternal } from './KeyringExternal';
 import { KeyringHardware } from './KeyringHardware';
 import { KeyringHardwareKeystone } from './KeyringHardwareKeystone';
@@ -74,8 +96,10 @@ import { KeyringImported } from './KeyringImported';
 import { KeyringWatching } from './KeyringWatching';
 import { KeyringQr } from './KeytringQr';
 
+import type { IDBDevice } from '../../../dbs/local/types';
 import type { IKeyringMap } from '../../base/VaultBase';
 import type {
+  ESignedTxBroadcastStatus,
   IApproveInfo,
   IBroadcastTransactionByCustomRpcParams,
   IBuildAccountAddressDetailParams,
@@ -87,6 +111,7 @@ import type {
   IGetPrivateKeyFromImportedParams,
   IGetPrivateKeyFromImportedResult,
   INativeAmountInfo,
+  IPreActionsBeforeSendingParams,
   ITokenApproveInfo,
   ITransferInfo,
   IUpdateUnsignedTxParams,
@@ -94,8 +119,55 @@ import type {
 } from '../../types';
 import type { Types } from 'tronweb';
 
+// How long the confirm page waits to learn whether a TRX recipient still needs activating.
+const TRON_RECIPIENT_LOOKUP_TIMEOUT_MS = 3000;
+// How long the confirm page waits to learn whether a guest can still be offered free energy.
+const TRON_FREE_ENERGY_INVENTORY_TIMEOUT_MS = 3000;
+
 const INFINITE_AMOUNT_HEX =
   '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
+
+// What a TRON tx does, apart from when it was built: a rebuild keeps the
+// contract and only moves the ref block, the expiration and the timestamp.
+function getTronTxContract(
+  tx: Pick<IEncodedTxTron, 'raw_data'> | null | undefined,
+): string | undefined {
+  const contract = tx?.raw_data?.contract;
+  return contract?.length ? stringUtils.stableStringify(contract) : undefined;
+}
+
+// The contract of the payload that went on the wire, read from the payload
+// itself: a TRON rawTx is the signed tx as JSON.
+function getSignedTronTxContract(signedTx: ISignedTxPro): string | undefined {
+  try {
+    return getTronTxContract(
+      JSON.parse(signedTx.rawTx) as Pick<IEncodedTxTron, 'raw_data'> | null,
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+// A permission update that lets a key other than the account's own sign for it: the account is someone else's from then
+// on. Drainers ask for it; the wallet's own multisig setup isn't made from a site.
+export function isAccountHandover(
+  contract: Types.Transaction['raw_data']['contract'][number],
+) {
+  if (contract.type !== 'AccountPermissionUpdateContract') {
+    return false;
+  }
+  const {
+    owner_address: ownerAddress,
+    owner,
+    actives,
+  } = contract.parameter.value as Types.AccountPermissionUpdateContract;
+  const own = String(ownerAddress ?? '').toLowerCase();
+  return [owner, ...(actives ?? [])].some((permission) =>
+    (permission?.keys ?? []).some(
+      (key) => String(key.address ?? '').toLowerCase() !== own,
+    ),
+  );
+}
 
 export default class Vault extends VaultBase {
   override coreApi = coreChainApi.tron.hd;
@@ -258,7 +330,24 @@ export default class Vault extends VaultBase {
         );
       }
 
+      // Both transfers are checked against this request before they are
+      // returned: the tx comes built from the wallet proxy and a software
+      // wallet signs its txID as it comes. A rebuild after the user
+      // confirmed (energy rental) passes through here as well.
       if (!tokenInfo.isNative) {
+        const methodSignature = 'transfer(address,uint256)';
+        // What TronWeb gives a call that names none, named here so that the
+        // limit of the tx can be checked against it
+        const feeLimit = TRON_DEFAULT_FEE_LIMIT;
+        const parameters = [
+          { type: 'address', value: to },
+          {
+            type: 'uint256',
+            value: new BigNumber(amount)
+              .shiftedBy(tokenInfo.decimals)
+              .toFixed(0),
+          },
+        ];
         const [
           {
             result: { result },
@@ -276,17 +365,9 @@ export default class Vault extends VaultBase {
                 method: 'transactionBuilder.triggerSmartContract',
                 params: [
                   tokenInfo.address,
-                  'transfer(address,uint256)',
-                  {},
-                  [
-                    { type: 'address', value: to },
-                    {
-                      type: 'uint256',
-                      value: new BigNumber(amount)
-                        .shiftedBy(tokenInfo.decimals)
-                        .toFixed(0),
-                    },
-                  ],
+                  methodSignature,
+                  { feeLimit },
+                  parameters,
                   from,
                 ],
               },
@@ -298,13 +379,26 @@ export default class Vault extends VaultBase {
             'Unable to build token transfer transaction',
           );
         }
-        return this._extendTxExpiration({
+        const tokenTransferTx = await this._extendTxExpiration({
           transaction,
           expiration: TRON_TX_EXPIRATION_TIME,
         });
+        assertTronContractCallTx({
+          transaction: tokenTransferTx,
+          from,
+          contractAddress: tokenInfo.address,
+          methodSignature,
+          parameters,
+          feeLimit,
+        });
+        return tokenTransferTx;
       }
 
       try {
+        const amountOnChain = chainValueUtils.convertAmountToChainValue({
+          network: await this.getNetwork(),
+          value: amount,
+        });
         const [transaction] =
           await this.backgroundApi.serviceAccountProfile.sendProxyRequest<Types.Transaction>(
             {
@@ -314,23 +408,23 @@ export default class Vault extends VaultBase {
                   route: 'tronweb',
                   params: {
                     method: 'transactionBuilder.sendTrx',
-                    params: [
-                      to,
-                      chainValueUtils.convertAmountToChainValue({
-                        network: await this.getNetwork(),
-                        value: amount,
-                      }),
-                      from,
-                    ],
+                    params: [to, amountOnChain, from],
                   },
                 },
               ],
             },
           );
-        return await this._extendTxExpiration({
+        const transferTx = await this._extendTxExpiration({
           transaction,
           expiration: TRON_TX_EXPIRATION_TIME,
         });
+        assertTronTransferTx({
+          transaction: transferTx,
+          from,
+          to,
+          amount: amountOnChain,
+        });
+        return transferTx;
       } catch (e) {
         if (typeof e === 'string' && e.endsWith('balance is not sufficient.')) {
           throw new InsufficientBalance({
@@ -366,7 +460,6 @@ export default class Vault extends VaultBase {
       );
     }
 
-    const network = await this.getNetwork();
     const firstTransfer = transfersInfo[0];
     const { from, tokenInfo } = firstTransfer;
 
@@ -376,9 +469,7 @@ export default class Vault extends VaultBase {
       );
     }
 
-    // Check if all amounts are the same
-    const firstAmount = firstTransfer.amount;
-    const isSameAmount = transfersInfo.every((t) => t.amount === firstAmount);
+    const isSameAmount = bulkSendUtils.isSameAmountTransfers(transfersInfo);
 
     if (tokenInfo.isNative) {
       return this._buildNativeBatchTransfer({
@@ -398,28 +489,154 @@ export default class Vault extends VaultBase {
     });
   }
 
-  private async _buildNativeBatchTransfer(params: {
-    transfersInfo: ITransferInfo[];
-    from: string;
-    contractAddress: string;
+  override async getBulkSendMaxTransfersPerTx(params: {
+    isNativeToken: boolean;
     isSameAmount: boolean;
+  }): Promise<number | undefined> {
+    const { bulkSendMaxTransfersPerTx } = await this.getVaultSettings();
+    const device = accountUtils.isHwAccount({ accountId: this.accountId })
+      ? await this.backgroundApi.serviceAccount.getAccountDeviceSafe({
+          accountId: this.accountId,
+        })
+      : null;
+    return getTronBulkSendMaxTransfersPerTx({
+      maxTransfersPerTx: bulkSendMaxTransfersPerTx,
+      deviceType: device?.deviceType,
+      vendor: device?.vendor,
+      isDeviceOnUsb:
+        device && isTronBulkSendLimitPerLink(device.deviceType)
+          ? await this._isDeviceOnUsb(device)
+          : false,
+      ...params,
+    });
+  }
+
+  // The link a device signs over decides how large a tx it takes: a Pro 2 or
+  // Neo takes less in over Bluetooth, a Pro, Touch or Classic answers with
+  // less. Mobile only has Bluetooth; the extension, the web app and Linux
+  // desktop only USB. Desktop on macOS and Windows picks per hardware call:
+  // USB when the device is plugged in, Bluetooth otherwise. This asks what
+  // that pick asks, and counts a device it cannot find on USB as on
+  // Bluetooth.
+  private async _isDeviceOnUsb(device: IDBDevice): Promise<boolean> {
+    if (platformEnv.isNative) {
+      return false;
+    }
+    if (!platformEnv.isSupportDesktopBle) {
+      return true;
+    }
+    try {
+      return await this.backgroundApi.serviceHardware.connectionManager.detectUSBDeviceAvailability(
+        device.connectId,
+        isProtocolV2ProductType(device.deviceType) ? 'V2' : 'V1',
+      );
+    } catch (e) {
+      console.error('detect device on USB ERROR:', e);
+      return false;
+    }
+  }
+
+  private _energyPriceCache:
+    | { price: Promise<number | undefined>; fetchedAt: number }
+    | undefined;
+
+  // sun per energy. A large list builds its txs in parallel, so they share
+  // one lookup.
+  private async _getEnergyPrice(): Promise<number> {
+    let cache = this._energyPriceCache;
+    if (
+      !cache ||
+      Date.now() - cache.fetchedAt >=
+        timerUtils.getTimeDurationMs({ minute: 1 })
+    ) {
+      cache = { price: this._fetchEnergyPrice(), fetchedAt: Date.now() };
+      this._energyPriceCache = cache;
+    }
+    const price = await cache.price;
+    if (price === undefined && this._energyPriceCache === cache) {
+      // A failed lookup is not kept: the next tx asks the node again
+      this._energyPriceCache = undefined;
+    }
+    return price ?? TRON_FALLBACK_ENERGY_PRICE;
+  }
+
+  private async _fetchEnergyPrice(): Promise<number | undefined> {
+    try {
+      const [price] =
+        await this.backgroundApi.serviceAccountProfile.sendProxyRequest<string>(
+          {
+            networkId: this.networkId,
+            body: [
+              {
+                route: 'rpc',
+                params: { method: 'eth_gasPrice', params: [] },
+              },
+            ],
+          },
+        );
+      const energyPrice = new BigNumber(price);
+      if (energyPrice.isFinite() && energyPrice.gt(0)) {
+        return energyPrice.toNumber();
+      }
+    } catch (e) {
+      console.error('fetchEnergyPrice ERROR:', e);
+    }
+    return undefined;
+  }
+
+  private async _getBatchTransferFeeLimit(params: {
+    encodedTx: IEncodedTxTron;
+    from: string;
+    transferCount: number;
+  }): Promise<number> {
+    const { encodedTx, from, transferCount } = params;
+    const [energyPrice, requiredEnergy] = await Promise.all([
+      this._getEnergyPrice(),
+      // The simulation behind the estimate fails while the approval this
+      // call spends is not on chain yet; the limit then assumes the most a
+      // transfer is known to cost.
+      this.estimateFee({
+        accountId: this.accountId,
+        networkId: this.networkId,
+        accountAddress: from,
+        encodedTx,
+      }).then(
+        (resp) => resp.data.data.feeTron?.[0]?.requiredEnergy,
+        () => undefined,
+      ),
+    ]);
+    return getTronBulkSendFeeLimit({
+      requiredEnergy,
+      transferCount,
+      energyPrice,
+    });
+  }
+
+  // Builds a call of the bulk send contract whose fee limit follows the
+  // batch. The limit caps the energy of the whole tx, staked and rented
+  // energy included, so under the 150 TRX TronWeb gives by default a larger
+  // batch ends in OUT_OF_ENERGY however much energy the account holds
+  // (OK-68314).
+  private async _buildBatchTransferTx(params: {
+    contractAddress: string;
+    methodSignature: string;
+    callValue?: string;
+    parameters: { type: string; value: unknown }[];
+    from: string;
+    transferCount: number;
+    errorMessage: string;
   }): Promise<IEncodedTxTron> {
-    const { transfersInfo, from, contractAddress, isSameAmount } = params;
+    const {
+      contractAddress,
+      methodSignature,
+      callValue,
+      parameters,
+      from,
+      transferCount,
+      errorMessage,
+    } = params;
 
-    const network = await this.getNetwork();
-
-    const recipients = transfersInfo.map((t) => t.to);
-
-    if (isSameAmount) {
-      // Use sendTRXSameAmount for better energy efficiency
-      const amountOnChain = chainValueUtils.convertAmountToChainValue({
-        network,
-        value: transfersInfo[0].amount,
-      });
-      const totalValue = new BigNumber(amountOnChain)
-        .times(transfersInfo.length)
-        .toFixed();
-
+    const build = async (feeLimit?: number) => {
       const [
         {
           result: { result },
@@ -437,28 +654,89 @@ export default class Vault extends VaultBase {
               method: 'transactionBuilder.triggerSmartContract',
               params: [
                 contractAddress,
-                'sendTRXSameAmount(address[],uint256)',
-                { callValue: totalValue },
-                [
-                  { type: 'address[]', value: recipients },
-                  { type: 'uint256', value: amountOnChain },
-                ],
+                methodSignature,
+                {
+                  ...(callValue ? { callValue } : null),
+                  ...(feeLimit ? { feeLimit } : null),
+                },
+                parameters,
                 from,
               ],
             },
           },
         ],
       });
-
       if (!result) {
-        throw new OneKeyInternalError(
-          'Unable to build native batch transfer transaction',
-        );
+        throw new OneKeyInternalError(errorMessage);
       }
+      return transaction;
+    };
 
-      return this._extendTxExpiration({
-        transaction,
-        expiration: TRON_TX_EXPIRATION_TIME,
+    // The fee limit is no input of the simulation, so the call is built
+    // first and built again when it did not come with the limit computed
+    // here.
+    let transaction = await build();
+    const feeLimit = await this._getBatchTransferFeeLimit({
+      encodedTx: transaction,
+      from,
+      transferCount,
+    });
+    if (Number(transaction.raw_data.fee_limit ?? 0) !== feeLimit) {
+      transaction = await build(feeLimit);
+    }
+
+    const finalTransaction = await this._extendTxExpiration({
+      transaction,
+      expiration: TRON_TX_EXPIRATION_TIME,
+    });
+    // Checked last, on the tx that goes to the signer. A rebuild after the
+    // user confirmed (energy rental) passes through here as well.
+    assertTronContractCallTx({
+      transaction: finalTransaction,
+      from,
+      contractAddress,
+      methodSignature,
+      parameters,
+      callValue,
+      feeLimit,
+    });
+    return finalTransaction;
+  }
+
+  private async _buildNativeBatchTransfer(params: {
+    transfersInfo: ITransferInfo[];
+    from: string;
+    contractAddress: string;
+    isSameAmount: boolean;
+  }): Promise<IEncodedTxTron> {
+    const { transfersInfo, from, contractAddress, isSameAmount } = params;
+
+    const network = await this.getNetwork();
+
+    const recipients = transfersInfo.map((t) => t.to);
+    const errorMessage = 'Unable to build native batch transfer transaction';
+
+    if (isSameAmount) {
+      // Use sendTRXSameAmount for better energy efficiency
+      const amountOnChain = chainValueUtils.convertAmountToChainValue({
+        network,
+        value: transfersInfo[0].amount,
+      });
+      const totalValue = new BigNumber(amountOnChain)
+        .times(transfersInfo.length)
+        .toFixed();
+
+      return this._buildBatchTransferTx({
+        contractAddress,
+        methodSignature: 'sendTRXSameAmount(address[],uint256)',
+        callValue: totalValue,
+        parameters: [
+          { type: 'address[]', value: recipients },
+          { type: 'uint256', value: amountOnChain },
+        ],
+        from,
+        transferCount: transfersInfo.length,
+        errorMessage,
       });
     }
 
@@ -483,42 +761,14 @@ export default class Vault extends VaultBase {
       t.amount,
     ]);
 
-    const [
-      {
-        result: { result },
-        transaction,
-      },
-    ] = await this.backgroundApi.serviceAccountProfile.sendProxyRequest<{
-      result: { result: boolean };
-      transaction: Types.Transaction;
-    }>({
-      networkId: this.networkId,
-      body: [
-        {
-          route: 'tronweb',
-          params: {
-            method: 'transactionBuilder.triggerSmartContract',
-            params: [
-              contractAddress,
-              'sendTRX((address,uint256)[])',
-              { callValue: totalValue },
-              [{ type: '(address,uint256)[]', value: transferTuples }],
-              from,
-            ],
-          },
-        },
-      ],
-    });
-
-    if (!result) {
-      throw new OneKeyInternalError(
-        'Unable to build native batch transfer transaction',
-      );
-    }
-
-    return this._extendTxExpiration({
-      transaction,
-      expiration: TRON_TX_EXPIRATION_TIME,
+    return this._buildBatchTransferTx({
+      contractAddress,
+      methodSignature: 'sendTRX((address,uint256)[])',
+      callValue: totalValue,
+      parameters: [{ type: '(address,uint256)[]', value: transferTuples }],
+      from,
+      transferCount: transfersInfo.length,
+      errorMessage,
     });
   }
 
@@ -551,6 +801,7 @@ export default class Vault extends VaultBase {
     const isUSDT = tokenInfo.address === USDTAddress;
 
     const recipients = transfersInfo.map((t) => t.to);
+    const errorMessage = 'Unable to build token batch transfer transaction';
 
     // Use ViaContract by default (fewer notifications for sender).
     // Fall back to direct transferFrom for fee-on-transfer tokens.
@@ -562,51 +813,20 @@ export default class Vault extends VaultBase {
         value: transfersInfo[0].amount,
       });
 
-      const methodSignature =
-        isFeeOnTransfer || isUSDT
-          ? 'sendTRC20SameAmount(address,address[],uint256)'
-          : 'sendTRC20SameAmountViaContract(address,address[],uint256)';
-
-      const [
-        {
-          result: { result },
-          transaction,
-        },
-      ] = await this.backgroundApi.serviceAccountProfile.sendProxyRequest<{
-        result: { result: boolean };
-        transaction: Types.Transaction;
-      }>({
-        networkId: this.networkId,
-        body: [
-          {
-            route: 'tronweb',
-            params: {
-              method: 'transactionBuilder.triggerSmartContract',
-              params: [
-                contractAddress,
-                methodSignature,
-                {},
-                [
-                  { type: 'address', value: tokenInfo.address },
-                  { type: 'address[]', value: recipients },
-                  { type: 'uint256', value: amountOnChain },
-                ],
-                from,
-              ],
-            },
-          },
+      return this._buildBatchTransferTx({
+        contractAddress,
+        methodSignature:
+          isFeeOnTransfer || isUSDT
+            ? 'sendTRC20SameAmount(address,address[],uint256)'
+            : 'sendTRC20SameAmountViaContract(address,address[],uint256)',
+        parameters: [
+          { type: 'address', value: tokenInfo.address },
+          { type: 'address[]', value: recipients },
+          { type: 'uint256', value: amountOnChain },
         ],
-      });
-
-      if (!result) {
-        throw new OneKeyInternalError(
-          'Unable to build token batch transfer transaction',
-        );
-      }
-
-      return this._extendTxExpiration({
-        transaction,
-        expiration: TRON_TX_EXPIRATION_TIME,
+        from,
+        transferCount: transfersInfo.length,
+        errorMessage,
       });
     }
 
@@ -626,51 +846,36 @@ export default class Vault extends VaultBase {
       t.amount,
     ]);
 
-    const methodSignature =
-      isFeeOnTransfer || isUSDT
-        ? 'sendTRC20(address,(address,uint256)[])'
-        : 'sendTRC20ViaContract(address,(address,uint256)[])';
-
-    const [
-      {
-        result: { result },
-        transaction,
-      },
-    ] = await this.backgroundApi.serviceAccountProfile.sendProxyRequest<{
-      result: { result: boolean };
-      transaction: Types.Transaction;
-    }>({
-      networkId: this.networkId,
-      body: [
-        {
-          route: 'tronweb',
-          params: {
-            method: 'transactionBuilder.triggerSmartContract',
-            params: [
-              contractAddress,
-              methodSignature,
-              {},
-              [
-                { type: 'address', value: tokenInfo.address },
-                { type: '(address,uint256)[]', value: transferTuples },
-              ],
-              from,
-            ],
-          },
-        },
+    return this._buildBatchTransferTx({
+      contractAddress,
+      methodSignature:
+        isFeeOnTransfer || isUSDT
+          ? 'sendTRC20(address,(address,uint256)[])'
+          : 'sendTRC20ViaContract(address,(address,uint256)[])',
+      parameters: [
+        { type: 'address', value: tokenInfo.address },
+        { type: '(address,uint256)[]', value: transferTuples },
       ],
+      from,
+      transferCount: transfersInfo.length,
+      errorMessage,
     });
+  }
 
-    if (!result) {
-      throw new OneKeyInternalError(
-        'Unable to build token batch transfer transaction',
+  // The signer signs `txID`, and the decode reads `raw_data`: the wallet RPC
+  // sends both. Re-encodes `raw_data` and holds the result against `txID`
+  // and `raw_data_hex`.
+  override async verifyUnsignedTxDigest(
+    unsignedTx: IUnsignedTxPro,
+  ): Promise<boolean> {
+    try {
+      return TronWeb.utils.transaction.txCheck(
+        unsignedTx.encodedTx as IEncodedTxTron,
       );
+    } catch {
+      // A contract the library cannot re-encode is not confirmed.
+      return false;
     }
-
-    return this._extendTxExpiration({
-      transaction,
-      expiration: TRON_TX_EXPIRATION_TIME,
-    });
   }
 
   override async buildDecodedTx(
@@ -718,6 +923,20 @@ export default class Vault extends VaultBase {
       });
     }
 
+    // A plain TRX transfer to an address the chain has never seen activates it, and its network fee is what that costs.
+    // Not with a memo, which TRON charges for on top. Only the new confirm page asks: it is a network round trip.
+    const isRecipientInactive =
+      Boolean(params.withRecipientActivation) &&
+      !swapInfo &&
+      Boolean(toAddress) &&
+      encodedTx.raw_data.contract.length === 1 &&
+      encodedTx.raw_data.contract[0].type === 'TransferContract' &&
+      !encodedTx.raw_data.data &&
+      (await this._isTronAddressUnseen(toAddress));
+    const extraInfo: IDecodedTxExtraTron | null = isRecipientInactive
+      ? { isRecipientInactive }
+      : null;
+
     const owner = await this.getAccountAddress();
     return {
       txid: encodedTx.txID,
@@ -730,9 +949,47 @@ export default class Vault extends VaultBase {
       networkId: this.networkId,
       accountId: this.accountId,
 
-      extraInfo: null,
+      extraInfo,
       encodedTx,
+      handsOverAccount: encodedTx.raw_data.contract.some(isAccountHandover),
     };
+  }
+
+  // Every account the chain knows comes back with at least its free bandwidth; one it has never seen comes back empty.
+  // A lookup that fails says nothing either way.
+  async _isTronAddressUnseen(address: string): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // The confirm page waits on this, so a slow answer counts as no answer: the note is left out.
+      const response = await Promise.race([
+        this.backgroundApi.serviceAccountProfile.sendProxyRequest<ITronAccountResourcesRaw>(
+          {
+            networkId: this.networkId,
+            body: [
+              {
+                route: 'tronweb',
+                params: {
+                  method: 'trx.getAccountResources',
+                  params: [address],
+                },
+              },
+            ],
+          },
+        ),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(
+            () => resolve(undefined),
+            TRON_RECIPIENT_LOOKUP_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      const resources = response?.[0];
+      return Boolean(resources) && isEmpty(resources);
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async _buildTxTransferNativeTokenAction({
@@ -1029,6 +1286,10 @@ export default class Vault extends VaultBase {
       const { owner_address: fromAddressHex, to_address: toAddressHex } =
         encodedTx.raw_data.contract[0].parameter
           .value as Types.TransferContract;
+      const amountOnChain = chainValueUtils.convertAmountToChainValue({
+        network,
+        value: nativeAmountInfo.maxSendAmount,
+      });
 
       const [transaction] =
         await this.backgroundApi.serviceAccountProfile.sendProxyRequest<Types.Transaction>(
@@ -1041,10 +1302,7 @@ export default class Vault extends VaultBase {
                   method: 'transactionBuilder.sendTrx',
                   params: [
                     TronWeb.utils.address.fromHex(toAddressHex),
-                    chainValueUtils.convertAmountToChainValue({
-                      network,
-                      value: nativeAmountInfo.maxSendAmount,
-                    }),
+                    amountOnChain,
                     TronWeb.utils.address.fromHex(fromAddressHex),
                   ],
                 },
@@ -1052,10 +1310,19 @@ export default class Vault extends VaultBase {
             ],
           },
         );
-      return this._extendTxExpiration({
+      const transferTx = await this._extendTxExpiration({
         transaction,
         expiration: TRON_TX_EXPIRATION_TIME,
       });
+      // Built again after the user confirmed: it has to be the transfer it
+      // replaces, with the max amount worked out here.
+      assertTronTransferTx({
+        transaction: transferTx,
+        from: fromAddressHex,
+        to: toAddressHex,
+        amount: amountOnChain,
+      });
+      return transferTx;
     }
 
     return Promise.resolve(encodedTx);
@@ -1166,6 +1433,58 @@ export default class Vault extends VaultBase {
       responseTime: Math.floor(performance.now() - start),
       bestBlockNumber,
     };
+  }
+
+  // A TRON tx has no nonce and spends no inputs: the chain refuses a second
+  // tx only when it is the same one, i.e. has the same txID. A tx built
+  // again for the retry (energy rental and a max TRX send both build a new
+  // one, on a later ref block and expiration) would execute next to the
+  // first, so it is not signed: the stored payload is sent again instead,
+  // and the chain takes that one at most once (OK-67168).
+  // That stands only while the stored payload still does what the page
+  // shows. A tx edited since (an approve with another allowance) can be
+  // neither: signing it lets the earlier payload land next to it, and the
+  // stored payload would carry out what the user changed away from. The
+  // retry stops, and the record stays until the earlier attempt is settled.
+  override async isUnsignedTxConflictingWithSignedTx({
+    unsignedTx,
+    signedTx,
+  }: {
+    unsignedTx: IUnsignedTxPro;
+    signedTx: ISignedTxPro;
+  }): Promise<boolean> {
+    const encodedTx = unsignedTx.encodedTx as IEncodedTxTron | null;
+    const txid = encodedTx?.txID;
+    if (Boolean(txid) && txid?.toLowerCase() === signedTx.txid?.toLowerCase()) {
+      return true;
+    }
+    const contract = getTronTxContract(encodedTx);
+    if (!contract || contract !== getSignedTronTxContract(signedTx)) {
+      throw new OneKeyLocalError(
+        'An earlier attempt of this transaction may still go through, and it differs from what is shown now. Check your transaction history before sending again.',
+      );
+    }
+    return false;
+  }
+
+  // Only the positive verdict is taken here. A lookup that cannot find the
+  // tx answers with a pending placeholder, so nothing tells a payload that
+  // never arrived from one still in flight; it stays on record and is the
+  // one a retry sends again (`isUnsignedTxConflictingWithSignedTx`). Once
+  // it is past its expiration (TRON_TX_EXPIRATION_TIME) the node refuses it
+  // and the send has to be started over.
+  override async checkSignedTxBroadcastStatus({
+    signedTx,
+    isAcceptedByNode,
+  }: {
+    signedTx: ISignedTxPro;
+    attemptedAt: number;
+    isAcceptedByNode?: boolean;
+  }): Promise<ESignedTxBroadcastStatus> {
+    return this.checkSignedTxBroadcastStatusByTxDetails({
+      signedTx,
+      isAcceptedByNode,
+    });
   }
 
   override async broadcastTransactionFromCustomRpc(
@@ -1419,16 +1738,33 @@ export default class Vault extends VaultBase {
     return resp;
   }
 
-  async _signRentalTx(params: { unsignedTx: IUnsignedTxPro }) {
-    const { unsignedTx } = params;
+  async _signRentalTx(params: {
+    unsignedTx: IUnsignedTxPro;
+    reviewQuoteValidUntil?: number;
+  }) {
+    const { unsignedTx, reviewQuoteValidUntil } = params;
     const { password, deviceParams } =
       await this.backgroundApi.servicePassword.promptPasswordVerifyByAccount({
         accountId: this.accountId,
         reason: EReasonForNeedPassword.CreateTransaction,
       });
+    if (
+      reviewQuoteValidUntil !== undefined &&
+      (!Number.isFinite(reviewQuoteValidUntil) ||
+        Date.now() >= reviewQuoteValidUntil)
+    ) {
+      return undefined;
+    }
     const tx =
       await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
         async () => {
+          if (
+            reviewQuoteValidUntil !== undefined &&
+            (!Number.isFinite(reviewQuoteValidUntil) ||
+              Date.now() >= reviewQuoteValidUntil)
+          ) {
+            return undefined;
+          }
           const signedTx = await this.signTransaction({
             unsignedTx,
             password,
@@ -1445,12 +1781,63 @@ export default class Vault extends VaultBase {
     return tx;
   }
 
-  override async preActionsBeforeSending(params: {
-    unsignedTxs: IUnsignedTxPro[];
-    tronResourceRentalInfo?: ITronResourceRentalInfo;
-    feeInfo?: IFeeInfoUnit;
-  }) {
-    const { tronResourceRentalInfo } = params;
+  // Whether no tx of the send that follows waits for energy from a new
+  // order (OK-67168). A tx signed as new does. One a node already took is
+  // only replayed, so a rental ordered now would pay for a tx that is never
+  // sent. One that left the device with no verdict is sent again as it was
+  // signed (`isUnsignedTxConflictingWithSignedTx`) and still needs energy:
+  // an earlier attempt's order covers it, and without one (the rental was
+  // switched on since) it is ordered now.
+  async _isRentalSettledByEarlierAttempts({
+    unsignedTxs,
+    signOnly,
+    beforeBroadcastAction,
+    wcPayPreBroadcastRecord,
+  }: IPreActionsBeforeSendingParams): Promise<boolean> {
+    if (!unsignedTxs.length) {
+      return false;
+    }
+    const { serviceSend, simpleDb } = this.backgroundApi;
+    for (const unsignedTx of unsignedTxs) {
+      const hasRentalOrder = unsignedTx.uuid
+        ? await simpleDb.chainResource.hasTronRentalOrder({
+            uuid: unsignedTx.uuid,
+          })
+        : false;
+      const attempt = await serviceSend.getEarlierBroadcastAttempt({
+        accountId: this.accountId,
+        networkId: this.networkId,
+        unsignedTx,
+        signOnly,
+        beforeBroadcastAction,
+        wcPayPreBroadcastRecord,
+        // With an order on record the answer is the same whether or not the
+        // payload landed, and a TRON lookup never rules a payload out
+        // (`checkSignedTxBroadcastStatus`), so the record on the device is
+        // enough and the send's own lookup stays the only request. Without
+        // one the chain decides whether an order is still worth paying for.
+        askChain: !hasRentalOrder,
+      });
+      const isSettled =
+        attempt === EEarlierBroadcastAttempt.OnNetwork ||
+        (attempt === EEarlierBroadcastAttempt.NoVerdict && hasRentalOrder);
+      if (!isSettled) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  override async preActionsBeforeSending(
+    params: IPreActionsBeforeSendingParams & { feeInfo?: IFeeInfoUnit },
+  ) {
+    const { unsignedTxs, tronResourceRentalInfo, reviewQuoteValidUntil } =
+      params;
+
+    const isReviewQuoteExpired = () =>
+      reviewQuoteValidUntil !== undefined &&
+      (!Number.isFinite(reviewQuoteValidUntil) ||
+        Date.now() >= reviewQuoteValidUntil);
 
     if (!tronResourceRentalInfo) {
       return;
@@ -1463,24 +1850,58 @@ export default class Vault extends VaultBase {
       return;
     }
 
+    if (await this._isRentalSettledByEarlierAttempts(params)) {
+      return { preActionsOutcome: 'unknown' as const };
+    }
+
+    if (isReviewQuoteExpired()) {
+      return { reviewQuoteExpiredBeforeSubmit: true };
+    }
+
     const rentalOrder = await this._createResourceRentalOrder({
       tronResourceRentalInfo,
     });
+
+    if (isReviewQuoteExpired()) {
+      return {
+        reviewQuoteExpiredBeforeSubmit: true,
+        preActionsOutcome: 'sideEffect' as const,
+      };
+    }
 
     const signedRentalTx = await this._signRentalTx({
       unsignedTx: {
         encodedTx: rentalOrder.transaction,
       },
+      reviewQuoteValidUntil,
     });
+
+    if (!signedRentalTx || isReviewQuoteExpired()) {
+      return {
+        reviewQuoteExpiredBeforeSubmit: true,
+        preActionsOutcome: 'sideEffect' as const,
+      };
+    }
 
     const uploadResult = await this._uploadResourceRentalOrder({
       orderId: rentalOrder.orderId,
       signedTx: signedRentalTx,
     });
 
+    // The order is paid for from here on. A failure to note it must not
+    // stop the send it was paid for; a retry would then order once more.
+    try {
+      await this.backgroundApi.simpleDb.chainResource.addTronRentalOrders({
+        uuids: unsignedTxs.flatMap(({ uuid }) => (uuid ? [uuid] : [])),
+      });
+    } catch (error) {
+      console.error('addTronRentalOrders ERROR:', error);
+    }
+
     return {
       preSendTx: {
-        txid: uploadResult?.tx_ids?.[0] ?? '',
+        txid: uploadResult?.tx_ids?.[0] || signedRentalTx.txid,
+        orderId: rentalOrder.orderId,
       },
     };
   }
@@ -1525,7 +1946,9 @@ export default class Vault extends VaultBase {
       feeInfo.feeTron.accountInfo?.energyTotal ?? 0,
     ).minus(feeInfo.feeTron.accountInfo?.energyUsed ?? 0);
 
-    if (availableEnergy.gt(feeInfo.feeTron.requiredEnergy)) {
+    // Energy that exactly covers the tx is enough: a claim would spend the
+    // address's daily allowance for nothing.
+    if (availableEnergy.gte(feeInfo.feeTron.requiredEnergy)) {
       return;
     }
 
@@ -1549,6 +1972,37 @@ export default class Vault extends VaultBase {
       return;
     }
 
+    // A guest can sign in on the confirm page. Only an authenticated claim
+    // should send the request and start the address cooldown. The offer is
+    // made only while a claim for this address could still go through, so a
+    // sign-in is never asked for a claim the server would turn down.
+    const member = await this.backgroundApi.servicePrime.getLocalUserInfo();
+    if (
+      !member.isLoggedIn ||
+      !member.isLoggedInOnServer ||
+      !member.onekeyUserId
+    ) {
+      const { isTestnet } = await this.getNetwork();
+      // The confirm page waits for this read before it opens: an answer that
+      // is slow to come counts as no offer rather than holding the page back.
+      const inventory = await resolveBeforeTimeout(
+        this.backgroundApi.serviceAccountProfile
+          .sendProxyRequestWithTrxRes<ITronFreeEnergyInventory>({
+            networkId: this.networkId,
+            body: buildTronInventoryRequest(
+              accountAddress,
+              isTestnet ? TRON_SOURCE_FLAG_TESTNET : TRON_SOURCE_FLAG_MAINNET,
+            ),
+          })
+          .catch(() => undefined),
+        TRON_FREE_ENERGY_INVENTORY_TIMEOUT_MS,
+      );
+      if (isTronFreeEnergyClaimable(inventory)) {
+        return { tronResourceLoginTxUuid: unsignedTx.uuid };
+      }
+      return;
+    }
+
     // 3. If more than 24 hours have passed since the last attempt, try to claim the subsidy again
     const { timestamp, signed, claimSource } =
       chainResourceUtils.buildTronClaimResourceParams({
@@ -1561,8 +2015,7 @@ export default class Vault extends VaultBase {
         await this.backgroundApi.serviceAccountProfile.sendProxyRequestWithTrxRes<{
           code: number;
           message: string;
-          success: boolean;
-          error?: string;
+          data?: { success?: boolean } | null;
         }>({
           networkId: this.networkId,
           body: {
@@ -1577,6 +2030,7 @@ export default class Vault extends VaultBase {
             params: {},
           },
           returnRawData: true,
+          issuedTo: { onekeyUserId: member.onekeyUserId },
         });
 
       // 4. Update the local tron claim resource state
@@ -1587,22 +2041,27 @@ export default class Vault extends VaultBase {
         },
       );
 
+      // A delivered claim comes back with an empty body, and the proxy turns
+      // a supplier rejection into a thrown error. A body that says so
+      // explicitly is still a rejection, as the manual claim reads it.
+      const isClaimed = resp.code === 0 && resp.data?.success !== false;
+
       defaultLogger.reward.tronReward.claimResource({
         networkId: this.networkId,
         address: accountAddress,
         sourceFlag: claimSource ?? '',
-        isSuccess: true,
+        isSuccess: isClaimed,
         resourceType: 'energy',
         isAutoClaimed: true,
       });
 
-      if (resp.code === 0) {
+      if (isClaimed) {
         await timerUtils.wait(1000);
       }
 
       // 5. Return the claim flag, which will be used for special status display at the transaction confirm page
       return {
-        isTronResourceAutoClaimed: resp.code === 0,
+        isTronResourceAutoClaimed: isClaimed,
         txOriginalFee: {
           totalNative: feeResult.totalNative,
           totalFiat: feeResult.totalFiat,

@@ -44,7 +44,6 @@ export const ipcMessageKeys = {
 
   // Updater
   UPDATE_AVAILABLE: 'update/available',
-  UPDATE_DOWNLOAD_FILE_INFO: 'update/download-file-info',
   UPDATE_NOT_AVAILABLE: 'update/not-available',
   UPDATE_ERROR: 'update/error',
   UPDATE_DOWNLOADING: 'update/downloading',
@@ -52,7 +51,7 @@ export const ipcMessageKeys = {
   CHECK_FOR_UPDATES: 'update/checkForUpdates',
   TOUCH_UPDATE_RES_SUCCESS: 'touch/update-res-success',
   TOUCH_UPDATE_PROGRESS: 'touch/update-progress',
-  CLIENT_LOG_UPLOAD_PROGRESS: 'client-log/upload-progress',
+  CLIENT_LOG_UPLOAD_PROGRESS: EDesktopIpcChannel.CLIENT_LOG_UPLOAD_PROGRESS,
   // OneKey Touch
   TOUCH_RES: 'touch/res',
   TOUCH_OPEN_PRIVACY_PANEL: 'touch/openPrivacyPanel',

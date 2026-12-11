@@ -21,6 +21,7 @@ import {
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { getPrivateSendHistoryDisplaySends } from '@onekeyhq/shared/src/utils/historyUtils';
 import {
   collectPrivacyChainOwnAddresses,
   getPrivacyChainPublicDisplayAddress,
@@ -129,13 +130,20 @@ function hasPrivateSendCreateTokenAccountFeeTransfer({
 
 function buildPrivateSendDisplaySends({
   decodedTx,
-  sends,
+  sends: historySends,
+  isIndexedHistory,
   networkLogoURI,
 }: {
   decodedTx: IDecodedTx;
   sends: IDecodedTxTransferInfo[];
+  isIndexedHistory?: boolean;
   networkLogoURI?: string;
 }) {
+  const sends = getPrivateSendHistoryDisplaySends({
+    decodedTx,
+    sends: historySends,
+    isIndexedHistory,
+  });
   const createTokenAccountFee = getPrivateSendCreateTokenAccountFee(decodedTx);
   if (!createTokenAccountFee) {
     return sends;
@@ -295,6 +303,8 @@ function getTxActionTransferInfo(
     receiveNFTIcon: receivesWithNFT[0]?.icon,
     sendTokenIcon: sendsWithToken[0]?.icon,
     receiveTokenIcon: receivesWithToken[0]?.icon,
+    sendTokenSymbol: sendsWithToken[0]?.symbol,
+    receiveTokenSymbol: receivesWithToken[0]?.symbol,
     application,
     isInternalStaking,
     internalStakingLabel,
@@ -482,7 +492,12 @@ function buildExpandedTransferView({
         alignItems="center"
         gap="$1"
       >
-        <Token size="xs" isNFT={transfer.isNFT} tokenImageUri={transfer.icon} />
+        <Token
+          size="xs"
+          isNFT={transfer.isNFT}
+          tokenImageUri={transfer.icon}
+          symbol={transfer.symbol}
+        />
         <NumberSizeableTextWrapper
           hideValue={hideValue}
           formatter="balance"
@@ -622,6 +637,7 @@ function TxActionTransferListView(props: ITxActionProps) {
     ? buildPrivateSendDisplaySends({
         decodedTx,
         sends,
+        isIndexedHistory: props.isIndexedHistory,
         networkLogoURI,
       })
     : sends;
@@ -1080,6 +1096,7 @@ function TxActionTransferDetailView(props: ITxActionProps) {
                 showNetworkIcon
                 networkId={swapInfo.sender.accountInfo.networkId}
                 tokenImageUri={approve.icon}
+                symbol={approve.symbol}
               />
               <Stack flex={1}>
                 <SizableText size="$bodyLgMedium">{approveContent}</SizableText>
@@ -1096,6 +1113,7 @@ function TxActionTransferDetailView(props: ITxActionProps) {
               <Token
                 isNFT={transfer.isNFT}
                 tokenImageUri={transfer.icon}
+                symbol={transfer.symbol}
                 showNetworkIcon
                 networkId={transfer.networkId}
               />

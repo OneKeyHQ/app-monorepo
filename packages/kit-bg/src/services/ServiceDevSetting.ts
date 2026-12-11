@@ -7,6 +7,7 @@ import {
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { buildServiceEndpoint } from '@onekeyhq/shared/src/config/appConfig';
+import { getEndpointsMapByDevSettings } from '@onekeyhq/shared/src/config/endpointsMap';
 import { getOneKeyIdAuthConfigByDevSettings } from '@onekeyhq/shared/src/config/oneKeyIdAuth';
 import type { IHardwarePathTestRequest } from '@onekeyhq/shared/src/consts/hardwareDerivationPathTest';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -28,6 +29,8 @@ import {
   EDevSettingSyncStorageKeys,
 } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
+import systemTimeUtils from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import type { IPro2FirmwareUpdateTarget } from '@onekeyhq/shared/types/device';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
@@ -39,12 +42,15 @@ import {
   getGatedFirmwareUpdateDevSetting,
 } from '../states/jotai/atoms/devSettings';
 
+import { armAppRecoveryTestFaults } from './appResetState';
 import ServiceBase from './ServiceBase';
 import {
   identityLifecycleMutex,
   markIdentityRecoveryFailed,
 } from './ServiceIdentityExit/identityLifecycleMutex';
+import { isStandardLiveActivityTestEndpoint } from './ServiceLiveActivity/testEndpoint';
 
+import type { IHardwareEip712TestParams } from './hardwareEip712Test';
 import type { IPro2FirmwareForceTargetMode } from '../states/jotai/atoms/applyPro2FirmwareForceTargetChange';
 import type {
   IDevSettings,
@@ -113,6 +119,23 @@ class ServiceDevSetting extends ServiceBase {
     next: IDevSettingsPersistAtom,
     update: () => Promise<T>,
   ) {
+    const updateWithLiveActivity = async () => {
+      if (!platformEnv.isNativeIOS) return update();
+      const wasTracking = isStandardLiveActivityTestEndpoint(previous);
+      const willTrack = isStandardLiveActivityTestEndpoint(next);
+      if (wasTracking && !willTrack) {
+        return this.backgroundApi.serviceLiveActivity.withTestEndpointDisabled(
+          update,
+        );
+      }
+      const result = await update();
+      if (!wasTracking && willTrack) {
+        void this.backgroundApi.serviceLiveActivity
+          .resumeRemoteSubscriptions()
+          .catch(() => undefined);
+      }
+      return result;
+    };
     if (this.environmentRestartRequired) {
       // A failed restart must remain retryable even when the requested node
       // is already committed and no further environment change is needed.
@@ -122,7 +145,7 @@ class ServiceDevSetting extends ServiceBase {
       getOneKeyIdAuthConfigByDevSettings(previous).projectUrl ===
       getOneKeyIdAuthConfigByDevSettings(next).projectUrl
     ) {
-      return update();
+      return updateWithLiveActivity();
     }
     // Resolve and execute logout while every service still uses the old node.
     const plan =
@@ -176,7 +199,7 @@ class ServiceDevSetting extends ServiceBase {
         await this.backgroundApi.serviceNotification
           .unregisterClient()
           .catch(() => undefined);
-        const updated = await update();
+        const updated = await updateWithLiveActivity();
         // Invalidate login work that began after logout but before the node
         // switch. Identity commits serialize on this same lifecycle mutex.
         await this.backgroundApi.simpleDb.prime.bumpIdentityLifecycleRevision();
@@ -203,21 +226,6 @@ class ServiceDevSetting extends ServiceBase {
           if (this.environmentRestartTimer !== restartTimer) return;
           this.environmentRestartTimer = undefined;
           try {
-            if (platformEnv.isDesktop) {
-              try {
-                const current = await devSettingsPersistAtom.get();
-                await globalThis.desktopApiProxy?.appUpdate?.useTestUpdateFeedUrl?.(
-                  Boolean(
-                    current.enabled && current.settings?.enableTestEndpoint,
-                  ),
-                );
-              } catch (error) {
-                console.error(
-                  'Failed to sync the desktop update feed before node restart',
-                  error,
-                );
-              }
-            }
             await this.backgroundApi.serviceApp.restartApp();
             this.environmentRestartRequired = false;
           } catch (error) {
@@ -409,10 +417,44 @@ class ServiceDevSetting extends ServiceBase {
     });
   }
 
+  private setDevSettingsWithCloudClockScope(
+    update: (previous: IDevSettingsPersistAtom) => IDevSettingsPersistAtom,
+  ) {
+    return devSettingsPersistAtom.set((previous) => {
+      const next = update(previous);
+      // Web Embed selects endpoints from its startup configuration, not
+      // the developer-settings atom.
+      if (platformEnv.isWebEmbed) return next;
+      const getScope = (settings: IDevSettingsPersistAtom) => {
+        const endpoints = getEndpointsMapByDevSettings(settings);
+        const getCustomEndpoint = (serviceName: EServiceEndpointEnum) =>
+          platformEnv.isDev && settings.enabled
+            ? settings.settings?.customApiEndpoints?.find(
+                (row) => row.enabled && row.serviceModule === serviceName,
+              )?.api
+            : undefined;
+        return {
+          wallet:
+            getCustomEndpoint(EServiceEndpointEnum.Wallet) ?? endpoints.wallet,
+          prime:
+            getCustomEndpoint(EServiceEndpointEnum.Prime) ?? endpoints.prime,
+        };
+      };
+      const before = getScope(previous);
+      const after = getScope(next);
+      if (before.wallet !== after.wallet || before.prime !== after.prime) {
+        // Invalidate at the setting mutation, not at the next health response
+        // or at the runtime restart scheduled after this RPC completes.
+        systemTimeUtils.invalidateColdCloudActionTime();
+      }
+      return next;
+    });
+  }
+
   private async switchDevModeInternal(isOpen: boolean) {
     const previousDevSettings = await devSettingsPersistAtom.get();
     if (isOpen) {
-      await devSettingsPersistAtom.set((prev) => ({
+      await this.setDevSettingsWithCloudClockScope((prev) => ({
         enabled: true,
         settings: {
           ...prev.settings,
@@ -421,35 +463,43 @@ class ServiceDevSetting extends ServiceBase {
             : undefined),
         },
       }));
-      await this.saveDevModeToSyncStorage();
-      await this.syncCryptoSettings();
       try {
+        await this.saveDevModeToSyncStorage();
+        await this.syncCryptoSettings();
         await this.applyNetworkThrottleAfterEnableDevMode();
       } catch (error) {
-        await devSettingsPersistAtom.set(() => previousDevSettings);
-        await this.saveDevModeToSyncStorage();
+        await this.setDevSettingsWithCloudClockScope(() => previousDevSettings);
+        await this.saveDevModeToSyncStorage().catch(() => undefined);
         await this.syncCryptoSettings();
         throw error;
       }
       return;
     }
 
-    await devSettingsPersistAtom.set(() => ({
+    await this.setDevSettingsWithCloudClockScope(() => ({
       enabled: false,
       settings: {},
     }));
-    await firmwareUpdateDevSettingsPersistAtom.set((prev) => ({
-      ...prev,
-      usePreReleaseConfig: false,
-    }));
-    await this.saveDevModeToSyncStorage();
-    await this.syncCryptoSettings();
+    let previousUsePreReleaseConfig = false;
+    await this.enqueueFirmwareUpdateDevSettingsWrite((prev) => {
+      previousUsePreReleaseConfig = prev.usePreReleaseConfig;
+      return {
+        ...prev,
+        usePreReleaseConfig: false,
+      };
+    });
 
     try {
+      await this.saveDevModeToSyncStorage();
+      await this.syncCryptoSettings();
       await this.clearNetworkThrottleAfterDisableDevMode();
     } catch (error) {
-      await devSettingsPersistAtom.set(() => previousDevSettings);
-      await this.saveDevModeToSyncStorage();
+      await this.setDevSettingsWithCloudClockScope(() => previousDevSettings);
+      await this.enqueueFirmwareUpdateDevSettingsWrite((prev) => ({
+        ...prev,
+        usePreReleaseConfig: previousUsePreReleaseConfig,
+      }));
+      await this.saveDevModeToSyncStorage().catch(() => undefined);
       await this.syncCryptoSettings();
       throw error;
     }
@@ -488,7 +538,7 @@ class ServiceDevSetting extends ServiceBase {
     const updatePersistedDevSetting = async (
       nextValue: IDevSettings[IDevSettingsKeys],
     ) => {
-      await devSettingsPersistAtom.set((prev) => ({
+      await this.setDevSettingsWithCloudClockScope((prev) => ({
         enabled: true,
         settings: {
           ...prev.settings,
@@ -678,6 +728,28 @@ class ServiceDevSetting extends ServiceBase {
     return testHardwareCipherKeyValue(this.backgroundApi, params);
   }
 
+  @backgroundMethod()
+  public async testHardwareEip712(params: IHardwareEip712TestParams) {
+    if (!(await devSettingsPersistAtom.get()).enabled) {
+      throw new OneKeyLocalError('Developer mode is required.');
+    }
+    const { testHardwareEip712 } = await import('./hardwareEip712Test');
+    return testHardwareEip712(this.backgroundApi, params);
+  }
+
+  @backgroundMethod()
+  public async runSesHardenRuntimeChecks() {
+    if (
+      !platformEnv.isNative ||
+      !(await devSettingsPersistAtom.get()).enabled
+    ) {
+      throw new OneKeyLocalError('Native developer mode is required.');
+    }
+    const { buildSesRuntimeCheckReport } =
+      await import('@onekeyhq/shared/src/security/sesHarden/runtimeCheck');
+    return buildSesRuntimeCheckReport();
+  }
+
   // ---- AsyncStorage dual-runtime write-clobber test helpers (dev only) ----
   //
   // Runtime model: in native production the app runs two isolated JS runtimes
@@ -733,6 +805,18 @@ class ServiceDevSetting extends ServiceBase {
   public async demoAsyncStorageBgMultiRemove(keys: string[]): Promise<void> {
     this.assertAsyncStorageTestKeys(keys);
     await appStorage.multiRemove(keys);
+  }
+
+  @backgroundMethod()
+  async armRecoveryFaultSimulation(): Promise<void> {
+    if (!(await this.isDevModeEnabled())) {
+      throw new OneKeyLocalError('Fault simulation requires developer mode');
+    }
+    resetUtils.checkNotInResetting();
+    await armAppRecoveryTestFaults([
+      'hdWalletIdOccupied',
+      'resetRemoteTimeout',
+    ]);
   }
 
   @backgroundMethod()

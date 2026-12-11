@@ -10,8 +10,14 @@ import {
 } from '../../hooks/useKeyboardController';
 import { Stack } from '../../primitives';
 
-import { getBoundedDialogScrollMaxHeight } from './boundedDialogLayout';
+import {
+  DIALOG_CARD_MAX_HEIGHT_PERCENT,
+  getBoundedDialogScrollMaxHeight,
+} from './boundedDialogLayout';
 import { DialogScrollView } from './DialogScrollView';
+import { useDialogSheetLayout } from './hooks';
+
+import type { IDialogProps } from './type';
 
 /**
  * Native-only opt-in body for a Dialog that must stay below the status bar
@@ -25,6 +31,8 @@ import { DialogScrollView } from './DialogScrollView';
  * is reached by scrolling the scroll view; there is no auto-reveal.
  * Native centered dialogs place this offset outside the card and supply
  * centeredInset for equal clearance above and below the available viewport.
+ * A caller-provided fixed height pins header/footer slots and lets only the
+ * body shrink; the native overlay remains responsible for keyboard movement.
  */
 export function BoundedDialogScrollLayout({
   chrome,
@@ -33,6 +41,9 @@ export function BoundedDialogScrollLayout({
   keyboardPaddingBottom,
   isCentered = false,
   centeredInset,
+  fixedHeaderFooterHeight,
+  header,
+  footer,
 }: {
   chrome?: ReactNode;
   closeButton?: ReactNode;
@@ -40,9 +51,13 @@ export function BoundedDialogScrollLayout({
   keyboardPaddingBottom: number;
   isCentered?: boolean;
   centeredInset?: number;
+  fixedHeaderFooterHeight?: IDialogProps['fixedHeaderFooterHeight'];
+  header?: ReactNode;
+  footer?: ReactNode;
 }) {
   const { height: windowHeight } = useWindowDimensions();
   const { top: topInset } = useSafeAreaInsets();
+  const { maxHeight: sheetMaxHeight } = useDialogSheetLayout();
   // Android adjustPan would lift the window on top of Dialog's own keyboard
   // padding. Adjust-nothing while this layout is mounted; restore on leave.
   useEffect(() => {
@@ -57,19 +72,45 @@ export function BoundedDialogScrollLayout({
     keyboardPaddingBottom,
     isCentered,
   });
+  const hasFixedChrome = fixedHeaderFooterHeight !== undefined;
+  const fitsContent = fixedHeaderFooterHeight === 'auto';
+  // The overlay can clip the sheet or card below the safe-area viewport.
+  const fitMaxHeight = fitsContent
+    ? Math.min(
+        scrollMaxHeight,
+        isCentered
+          ? (windowHeight * DIALOG_CARD_MAX_HEIGHT_PERCENT) / 100
+          : (sheetMaxHeight ?? scrollMaxHeight),
+      )
+    : undefined;
+  const frameHeight =
+    typeof fixedHeaderFooterHeight === 'number'
+      ? Math.min(fixedHeaderFooterHeight, scrollMaxHeight)
+      : undefined;
+  const scrollFlex = frameHeight === undefined ? 0 : 1;
 
   return (
-    <Stack position="relative">
+    <Stack
+      testID={hasFixedChrome ? 'dialog-bounded-frame' : undefined}
+      position="relative"
+      height={frameHeight}
+      maxHeight={fitMaxHeight}
+    >
+      {header ? <Stack flexShrink={0}>{header}</Stack> : null}
       <DialogScrollView
         testID="dialog-bounded-scroll"
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
         bounces={false}
-        flex={0}
-        maxHeight={scrollMaxHeight}
+        flex={fitsContent ? undefined : scrollFlex}
+        flexGrow={fitsContent ? 0 : undefined}
+        flexShrink={fitsContent ? 1 : undefined}
+        minHeight={hasFixedChrome ? 0 : undefined}
+        maxHeight={hasFixedChrome ? undefined : scrollMaxHeight}
       >
         {children}
       </DialogScrollView>
+      {footer ? <Stack flexShrink={0}>{footer}</Stack> : null}
       {chrome || closeButton ? (
         <Stack
           testID="dialog-bounded-chrome"

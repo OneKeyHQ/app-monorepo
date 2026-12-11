@@ -197,6 +197,39 @@ describe('ServiceStaking.getAllProtocolList gating', () => {
     expect(result).toEqual([]);
   });
 
+  it('propagates strict per-symbol read errors while legacy reads keep their fallback', async () => {
+    const { service, post } = createServiceHarness({
+      protocols: [],
+      enabledByProvider: {},
+    });
+    const error = new OneKeyLocalError('offline');
+    post.mockRejectedValue(error);
+    await expect(
+      service.getProtocolList({ symbol: 'ETH', throwOnReadError: true }),
+    ).rejects.toBe(error);
+    await expect(service.getProtocolList({ symbol: 'USDC' })).resolves.toEqual(
+      [],
+    );
+    post.mockResolvedValue({ data: { data: { protocols: [] } } });
+    await expect(
+      service.getProtocolList({ symbol: 'BTC', throwOnReadError: true }),
+    ).resolves.toEqual([]);
+  });
+
+  it('rejects incomplete eligibility reads while keeping unsupported providers filtered', async () => {
+    const { service, getStakingConfigs } = createServiceHarness({
+      protocols: [
+        createProtocolItem({ symbol: 'ETH', provider: 'unsupported' }),
+      ],
+      enabledByProvider: {},
+    });
+    const error = new OneKeyLocalError('vault settings unavailable');
+    getStakingConfigs.mockRejectedValueOnce(error);
+    const query = { symbol: 'ETH', throwOnReadError: true };
+    await expect(service.getProtocolList(query)).rejects.toBe(error);
+    await expect(service.getProtocolList(query)).resolves.toEqual([]);
+  });
+
   it('checks the config with each row own symbol/network/provider', async () => {
     const { service, getStakingConfigs } = createServiceHarness({
       protocols: [

@@ -91,6 +91,7 @@ function generatedHashes(root = ROOT) {
     [
       ...fs
         .readdirSync(path.join(root, LOCALES_PATH))
+        .filter((name) => !name.endsWith('.d.json.ts'))
         .map((name) => `${LOCALES_PATH}/${name}`),
       ...GENERATED_PATHS.slice(1),
     ].filter((file) => fs.existsSync(path.join(root, file))),
@@ -277,7 +278,7 @@ function mapLanguages(locales, languages, overrides = {}) {
     );
     if (matches.length !== 1)
       throw new Error(
-        `No unique Lokalise language for ${locale}; specify localeMap.${locale} using the configured lang_iso.`,
+        `No unique project language for ${locale}; specify localeMap.${locale} using the configured lang_iso.`,
       );
     mapped[locale] = matches[0].lang_iso;
   }

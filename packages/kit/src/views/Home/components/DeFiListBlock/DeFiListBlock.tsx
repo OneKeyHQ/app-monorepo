@@ -13,10 +13,10 @@ import { useIntl } from 'react-intl';
 import { useThrottledCallback } from 'use-debounce';
 
 import {
-  Alert,
   Button,
   Divider,
   Empty,
+  Notice,
   SizableText,
   Skeleton,
   Toast,
@@ -75,6 +75,7 @@ import type {
 } from '@onekeyhq/shared/types/defi';
 
 import { useTabIsRefreshingFocused } from '../../hooks/useHomeTab';
+import { useHomeTradeColumnDocked } from '../../pages/homePageContentMaxWidth';
 import { RichBlock } from '../RichBlock/RichBlock';
 
 import {
@@ -353,13 +354,15 @@ function DeFiListBlock({
   const initDeFiOwnerKeyRef = useRef<string | undefined>(undefined);
 
   const [isSliced, setIsSliced] = useDeFiListSlicedAtom();
+  const tradeColumnDocked = useHomeTradeColumnDocked();
   const overviewCols = useMemo(
     () =>
       resolveOverviewCols({
         gtXl: media.gtXl,
         gtLg: media.gtLg,
+        docked: tradeColumnDocked,
       }),
-    [media.gtXl, media.gtLg],
+    [media.gtXl, media.gtLg, tradeColumnDocked],
   );
   const maxProtocolsOnLargeScreen = useMemo(
     () =>
@@ -429,8 +432,7 @@ function DeFiListBlock({
     );
   }, []);
 
-  // The DeFi list provider lives inside `Tabs.Container`, which no longer
-  // remounts on an account switch (OK-63873), so `protocols` would keep the
+  // When the DeFi provider survives an account switch, `protocols` would keep the
   // previous owner's positions until the debounced fetch (>= 1 s) replaces
   // them. Drop them in the same commit the owner changes (layout effect,
   // before paint): the block then shows its skeleton, and `loadedOwnerKey`
@@ -503,8 +505,8 @@ function DeFiListBlock({
     isDeFiEnabledProp === undefined,
   );
   const isDeFiEnabled = isDeFiEnabledProp ?? computedIsDeFiEnabled;
-  // Held per owner, not as a plain flag: `Tabs.Container` no longer remounts
-  // on an account switch (OK-63873), so a boolean would still read `true`
+  // Held per owner: when the provider survives an account switch, a boolean
+  // would still read `true`
   // from the previous owner in the switch render and let the new owner's
   // fan-out start before the gate below closes it. The closing render then
   // starts a skipped run that invalidates the in-flight one, and the
@@ -2526,9 +2528,11 @@ function DeFiListBlock({
         {hasError &&
         !isRefreshing &&
         confirmedSnapshotOwnerKey !== currentOwnerKey ? (
-          <Alert
-            type="warning"
-            mx="$pagePadding"
+          <Notice
+            type="critical"
+            // The table layout's container already insets its content.
+            mx={tableLayout ? undefined : '$pagePadding'}
+            mb={tableLayout ? '$5' : '$2'}
             title={intl.formatMessage({
               id: ETranslations.global_an_error_occurred,
             })}
@@ -2545,6 +2549,7 @@ function DeFiListBlock({
           />
         ) : null}
         <YStack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           gap={tableLayout ? '$5' : '$0'}
           pt={tableLayout ? '$0' : '$1'}
           flex={platformEnv.isNative ? 1 : undefined}

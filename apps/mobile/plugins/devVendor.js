@@ -127,7 +127,308 @@ function stableJsonStringify(value) {
   return JSON.stringify(stableJsonValue(value));
 }
 
-function getFingerprintInputPaths(repoRoot = REPO_ROOT) {
+const METRO_DEV_TOOL_DEPENDENCY_PATTERN =
+  /^(?:@babel\/|babel-|@metro\/|metro(?:-|$)|@react-native\/|@expo\/|expo(?:-|$)|@tamagui\/|tamagui$|@rozenite\/|@lavamoat\/react-native-lockdown$|@storybook\/(?:react-native|addon-ondevice-)|hermes-compiler$|react-native-svg-transformer$|patch-package$)/u;
+
+function unquoteYarnLockToken(rawToken) {
+  const trimmed = rawToken.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed.slice(1, -1);
+    }
+  }
+  return trimmed;
+}
+
+function extractYarnPackageName(descriptor) {
+  const clean = unquoteYarnLockToken(descriptor);
+  const atIndex = clean.startsWith('@')
+    ? clean.indexOf('@', 1)
+    : clean.indexOf('@');
+  return atIndex > 0 ? clean.slice(0, atIndex) : clean;
+}
+
+function splitYarnLockDescriptors(rawKey) {
+  const descriptors = [];
+  let buffer = '';
+  let inQuotes = false;
+  for (let index = 0; index < rawKey.length; index += 1) {
+    const char = rawKey[index];
+    if (char === '"' && rawKey[index - 1] !== '\\') {
+      inQuotes = !inQuotes;
+    }
+    if (!inQuotes && char === ',' && rawKey[index + 1] === ' ') {
+      descriptors.push(unquoteYarnLockToken(buffer));
+      buffer = '';
+      index += 1;
+    } else {
+      buffer += char;
+    }
+  }
+  if (buffer.trim()) {
+    descriptors.push(unquoteYarnLockToken(buffer));
+  }
+  return descriptors;
+}
+
+function parseYarnLockEntries(lockContent) {
+  const entries = [];
+  let current = null;
+  let activeSection = null;
+
+  for (const rawLine of lockContent.split(/\r?\n/u)) {
+    if (rawLine && !rawLine.startsWith('#')) {
+      if (!rawLine.startsWith(' ')) {
+        if (rawLine.endsWith(':')) {
+          const keyString = rawLine.slice(0, -1);
+          if (keyString === '__metadata') {
+            current = null;
+            activeSection = null;
+          } else {
+            const descriptors = splitYarnLockDescriptors(keyString);
+            current = {
+              checksum: null,
+              dependencies: [],
+              descriptors,
+              names: new Set(descriptors.map(extractYarnPackageName)),
+              optionalDependencies: [],
+              resolution: null,
+              version: null,
+            };
+            entries.push(current);
+            activeSection = null;
+          }
+        }
+      } else if (current) {
+        if (rawLine.startsWith('  ') && !rawLine.startsWith('    ')) {
+          const match = rawLine.match(/^  ([a-zA-Z0-9_-]+):(.*)$/u);
+          if (match) {
+            const [, field, rest] = match;
+            const value = rest.trim();
+            if (!value) {
+              activeSection = field;
+            } else {
+              activeSection = null;
+              if (
+                field === 'version' ||
+                field === 'resolution' ||
+                field === 'checksum'
+              ) {
+                current[field] = unquoteYarnLockToken(value);
+                if (field === 'resolution') {
+                  current.names.add(extractYarnPackageName(current.resolution));
+                }
+              }
+            }
+          }
+        } else if (
+          rawLine.startsWith('    ') &&
+          (activeSection === 'dependencies' ||
+            activeSection === 'optionalDependencies')
+        ) {
+          const colonIndex = rawLine.indexOf(':');
+          if (colonIndex > 4) {
+            const dependencyName = unquoteYarnLockToken(
+              rawLine.slice(4, colonIndex),
+            );
+            const dependencyRange = unquoteYarnLockToken(
+              rawLine.slice(colonIndex + 1),
+            );
+            if (dependencyName) {
+              current[activeSection].push([dependencyName, dependencyRange]);
+            }
+          }
+        }
+      }
+    }
+  }
+  return entries;
+}
+
+function expandYarnLockClosure(entries, seedNames) {
+  const entriesByName = new Map();
+  for (const entry of entries) {
+    for (const name of entry.names) {
+      let list = entriesByName.get(name);
+      if (!list) {
+        list = [];
+        entriesByName.set(name, list);
+      }
+      list.push(entry);
+    }
+  }
+
+  const visitedNames = new Set();
+  const visitedEntries = new Set();
+  const pending = [...seedNames];
+  while (pending.length > 0) {
+    const name = pending.pop();
+    if (name && !visitedNames.has(name)) {
+      visitedNames.add(name);
+      for (const entry of entriesByName.get(name) || []) {
+        if (!visitedEntries.has(entry)) {
+          visitedEntries.add(entry);
+          for (const [depName] of entry.dependencies) {
+            if (!visitedNames.has(depName)) {
+              pending.push(depName);
+            }
+          }
+          for (const [depName] of entry.optionalDependencies) {
+            if (!visitedNames.has(depName)) {
+              pending.push(depName);
+            }
+          }
+          for (const aliasName of entry.names) {
+            if (!visitedNames.has(aliasName)) {
+              pending.push(aliasName);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    entries: [...visitedEntries],
+    names: visitedNames,
+  };
+}
+
+function hashYarnLockEntries(entries) {
+  const canonical = entries
+    .map((entry) => ({
+      checksum: entry.checksum,
+      dependencies: [...entry.dependencies].toSorted(([left], [right]) =>
+        compareStrings(left, right),
+      ),
+      descriptors: [...entry.descriptors].toSorted(compareStrings),
+      optionalDependencies: [...entry.optionalDependencies].toSorted(
+        ([left], [right]) => compareStrings(left, right),
+      ),
+      resolution: entry.resolution,
+      version: entry.version,
+    }))
+    .toSorted((left, right) => {
+      const leftKey = `${left.resolution || ''}\0${left.version || ''}\0${left.descriptors.join(',')}`;
+      const rightKey = `${right.resolution || ''}\0${right.version || ''}\0${right.descriptors.join(',')}`;
+      return compareStrings(leftKey, rightKey);
+    });
+  return sha256(stableJsonStringify(canonical));
+}
+
+function readPackageJson(relativePath, repoRoot) {
+  const absolutePath = path.resolve(repoRoot, relativePath);
+  if (!fs.existsSync(absolutePath)) {
+    throw new Error(
+      `[devVendor] Required manifest is missing: ${relativePath}`,
+    );
+  }
+  return JSON.parse(fs.readFileSync(absolutePath, 'utf8'));
+}
+
+function readYarnLockEntries(repoRoot = REPO_ROOT) {
+  const lockPath = path.resolve(repoRoot, 'yarn.lock');
+  if (!fs.existsSync(lockPath)) {
+    throw new Error('[devVendor] Required lockfile is missing: yarn.lock');
+  }
+  return parseYarnLockEntries(fs.readFileSync(lockPath, 'utf8'));
+}
+
+function parsePatchPackageName(relativePath) {
+  const baseName = path.posix.basename(relativePath);
+  if (!baseName.endsWith('.patch')) {
+    return undefined;
+  }
+  const stem = baseName.slice(0, -'.patch'.length);
+  const parts = stem.split('+');
+  const nameSegmentCount = parts[0]?.startsWith('@') ? 2 : 1;
+  if (parts.length <= nameSegmentCount) {
+    return undefined;
+  }
+  return parts.slice(0, nameSegmentCount).join('/');
+}
+
+function computeNativeShellYarnLockDigest(platform, repoRoot = REPO_ROOT) {
+  if (!SUPPORTED_PLATFORMS.has(platform)) {
+    throw new Error(`[devVendor] Unsupported native platform: ${platform}`);
+  }
+  const mobilePackageJson = readPackageJson(
+    'apps/mobile/package.json',
+    repoRoot,
+  );
+  const mobileDependencies = Object.keys(
+    mobilePackageJson.dependencies || {},
+  ).filter((name) => !name.startsWith('@onekeyhq/'));
+  const seeds = new Set([
+    ...devVendorConfig.nativeContractDependencies.shared,
+    ...devVendorConfig.nativeContractDependencies[platform],
+    ...mobileDependencies,
+    ...devVendorConfig.nativeShellLockfileBuildSeeds,
+  ]);
+  const closure = expandYarnLockClosure(readYarnLockEntries(repoRoot), seeds);
+  return hashYarnLockEntries(closure.entries);
+}
+
+function getMetroLockfileClosure(repoRoot = REPO_ROOT) {
+  const seeds = new Set([
+    ...devVendorConfig.nativeContractDependencies.shared,
+    ...devVendorConfig.nativeContractDependencies.android,
+    ...devVendorConfig.nativeContractDependencies.ios,
+    ...devVendorConfig.nativeShellLockfileBuildSeeds,
+    ...devVendorConfig.metroLockfileExtraSeeds,
+  ]);
+
+  const rootPackageJson = readPackageJson('package.json', repoRoot);
+  for (const name of Object.keys(rootPackageJson.dependencies || {})) {
+    if (!name.startsWith('@onekeyhq/')) {
+      seeds.add(name);
+    }
+  }
+  for (const name of Object.keys(rootPackageJson.devDependencies || {})) {
+    if (METRO_DEV_TOOL_DEPENDENCY_PATTERN.test(name)) {
+      seeds.add(name);
+    }
+  }
+  for (const manifestPath of devVendorConfig.metroLockfileWorkspaceManifests) {
+    const manifest = readPackageJson(manifestPath, repoRoot);
+    for (const name of Object.keys(manifest.dependencies || {})) {
+      if (!name.startsWith('@onekeyhq/')) {
+        seeds.add(name);
+      }
+    }
+    if (manifestPath === 'apps/mobile/package.json') {
+      for (const name of Object.keys(manifest.devDependencies || {})) {
+        if (METRO_DEV_TOOL_DEPENDENCY_PATTERN.test(name)) {
+          seeds.add(name);
+        }
+      }
+    }
+  }
+  return expandYarnLockClosure(readYarnLockEntries(repoRoot), seeds);
+}
+
+function getMetroPatchInputPaths(
+  repoRoot = REPO_ROOT,
+  closure = getMetroLockfileClosure(repoRoot),
+) {
+  return listDirectoryFiles(repoRoot, 'patches').filter((relativePath) => {
+    if (!relativePath.endsWith('.patch')) {
+      return false;
+    }
+    const packageName = parsePatchPackageName(relativePath);
+    // Keep unparseable patch names conservatively so unknown patches cannot silently miss.
+    return !packageName || closure.names.has(packageName);
+  });
+}
+
+function getFingerprintInputPaths(
+  repoRoot = REPO_ROOT,
+  _registry = loadRegistry(),
+  metroClosure,
+) {
+  const resolvedClosure = metroClosure || getMetroLockfileClosure(repoRoot);
   return [
     ...devVendorConfig.fingerprintFiles,
     ...devVendorConfig.fingerprintOptionalFiles.filter((relativePath) =>
@@ -136,6 +437,7 @@ function getFingerprintInputPaths(repoRoot = REPO_ROOT) {
     ...devVendorConfig.fingerprintDirectories.flatMap((relativeDirectory) =>
       listDirectoryFiles(repoRoot, relativeDirectory),
     ),
+    ...getMetroPatchInputPaths(repoRoot, resolvedClosure),
   ].toSorted();
 }
 
@@ -160,7 +462,31 @@ function listShellInputRepoFiles(repoRoot, inputScopes) {
       `[devVendor] Unable to list shell inputs: ${result.stderr || result.error?.message || 'unknown error'}`,
     );
   }
-  return [...new Set(result.stdout.split('\0').filter(Boolean))].toSorted();
+  return [
+    ...new Set(
+      result.stdout
+        .split('\0')
+        .filter(
+          (relativePath) =>
+            relativePath && fs.existsSync(path.join(repoRoot, relativePath)),
+        ),
+    ),
+  ].toSorted();
+}
+
+function isIgnoredShellInputFile(relativePath) {
+  const baseName = path.posix.basename(relativePath);
+  return (
+    baseName.toLowerCase() === 'readme.md' || /\.test\.[^/]+$/iu.test(baseName)
+  );
+}
+
+function isOtherPlatformNativePath(patchPath, platform) {
+  return platform === 'android'
+    ? /(?:^|\/)(?:apple|ios|React\/Fabric|ReactApple)(?:\/|$)|(?:^|\/)RCT[^/]+\.h$|\.(?:m|mm|podspec|swift)$/iu.test(
+        patchPath,
+      )
+    : /(?:^|\/)android(?:\/|$)|\.(?:gradle|java|kt|kts)$/iu.test(patchPath);
 }
 
 function getNativePatchInputPaths(
@@ -181,13 +507,14 @@ function getNativePatchInputPaths(
       path.resolve(repoRoot, relativePath),
       'utf8',
     );
-    return source.split('\n').some((line) => {
+    return source.split(/\r?\n/u).some((line) => {
       const match = line.match(/^diff --git a\/(.+) b\/(.+)$/u);
       return match
         ? [match[1], match[2]].some(
             (patchPath) =>
               platformPathPattern.test(patchPath) ||
-              sharedNativePathPattern.test(patchPath),
+              (!isOtherPlatformNativePath(patchPath, platform) &&
+                sharedNativePathPattern.test(patchPath)),
           )
         : false;
     });
@@ -211,10 +538,11 @@ function getNativeContractPatchInputPaths(platform, repoRoot, repoFiles) {
       path.resolve(repoRoot, relativePath),
       'utf8',
     );
-    return source.split('\n').some((line) => {
+    return source.split(/\r?\n/u).some((line) => {
       const match = line.match(/^diff --git a\/(.+) b\/(.+)$/u);
       return match
         ? [match[1], match[2]].some((patchPath) => {
+            if (isOtherPlatformNativePath(patchPath, platform)) return false;
             const extension = path.extname(patchPath).toLowerCase();
             return (
               sourceExtensions.has(extension) ||
@@ -319,6 +647,7 @@ function getShellInputPaths(platform, repoRoot = REPO_ROOT) {
     )
     .filter(
       (relativePath) =>
+        !isIgnoredShellInputFile(relativePath) &&
         !ignoredDirectories.some((ignoredDirectory) =>
           relativePath.startsWith(ignoredDirectory),
         ),
@@ -367,7 +696,7 @@ function readCocoaPodsLockScalar(rawValue) {
 function getCocoaPodsLockSections(source) {
   const sections = new Map();
   let activeSection;
-  for (const line of source.split('\n')) {
+  for (const line of source.split(/\r?\n/u)) {
     const section = line.match(/^([A-Z][A-Z ]+):$/u);
     if (section) {
       activeSection = section[1];
@@ -475,7 +804,7 @@ function getPackageSourceFiles(packageRoot, platform) {
       (filePath) =>
         NATIVE_ABI_SOURCE_EXTENSIONS.has(
           path.extname(filePath).toLowerCase(),
-        ) && isFileForPlatform(filePath, platform),
+        ) && isFileForPlatform(path.relative(packageRoot, filePath), platform),
     )
     .toSorted(compareStrings);
 }
@@ -989,10 +1318,10 @@ function getNativeContractDescriptor(platform, repoRoot = REPO_ROOT) {
   return {
     app: getAppNativeAbiDescriptor(platform, repoRoot),
     iconResources: hashRepoFiles(
-      listShellInputRepoFiles(repoRoot, [
-        'packages/components/svg',
-        'development/onekey-icons',
-      ]),
+      listShellInputRepoFiles(
+        repoRoot,
+        devVendorConfig.nativeIconResourceDirectories,
+      ).filter((relativePath) => !isIgnoredShellInputFile(relativePath)),
       repoRoot,
     ),
     dependencies: dependencyNames.map((name) =>
@@ -1088,12 +1417,17 @@ function computeConfigInputsDigest(
   env = process.env,
   registry = loadRegistry(),
 ) {
+  const metroClosure = getMetroLockfileClosure(repoRoot);
   return sha256(
-    JSON.stringify({
-      files: hashRepoFiles(getFingerprintInputPaths(repoRoot), repoRoot),
+    stableJsonStringify({
+      files: hashRepoFiles(
+        getFingerprintInputPaths(repoRoot, registry, metroClosure),
+        repoRoot,
+      ),
       registry: computeRegistryInputsDigest(registry),
       transformationEnvironment:
         devVendorConfig.getTransformationEnvironment(env),
+      yarnLock: hashYarnLockEntries(metroClosure.entries),
     }),
   );
 }
@@ -1155,6 +1489,9 @@ function computeShellInputKey({
     [
       'onekey-mobile-dev-shell-input-v3',
       `compatibility=${shellCompatibilityKey}`,
+      ...(devVendorConfig.SHELL_BUILD_RULES_VERSION > 1
+        ? [`build-rules=${String(devVendorConfig.SHELL_BUILD_RULES_VERSION)}`]
+        : []),
       // Rebuild the exact iOS artifact when packaging requirements change without an ABI change.
       ...(platform === 'ios' ? ['simulator-signing=1'] : []),
       ...(nativeBuildDigest ? [`native-build=${nativeBuildDigest}`] : []),
@@ -1261,7 +1598,7 @@ function getStubPath(projectRoot, platform, moduleId) {
 }
 
 function getRuntimeCacheKey(projectRoot, platform, repoRoot = REPO_ROOT) {
-  return `${path.resolve(projectRoot)}:${platform}:${path.resolve(repoRoot)}`;
+  return `${path.resolve(projectRoot)}:${platform}:${path.resolve(repoRoot)}:${devVendorConfig.outputRoot(projectRoot)}`;
 }
 
 function getFileIdentity(filePath) {
@@ -1496,13 +1833,17 @@ function loadRuntime(
   const runtime = {
     artifactFileIdentities: captureFileIdentities(artifactPaths),
     artifactPaths: new Set(artifactPaths),
-    fingerprintDirectories: devVendorConfig.fingerprintDirectories.map(
-      (relativeDirectory) => path.resolve(repoRoot, relativeDirectory),
-    ),
+    fingerprintDirectories: [
+      ...devVendorConfig.fingerprintDirectories,
+      'patches',
+    ].map((relativeDirectory) => path.resolve(repoRoot, relativeDirectory)),
     fingerprintFiles: new Set(
-      devVendorConfig.fingerprintFiles.map((relativePath) =>
-        path.resolve(repoRoot, relativePath),
-      ),
+      [
+        ...devVendorConfig.fingerprintFiles,
+        ...devVendorConfig.metroLockfileWorkspaceManifests,
+        'package.json',
+        'yarn.lock',
+      ].map((relativePath) => path.resolve(repoRoot, relativePath)),
     ),
     manifest,
     moduleByAbsolutePath,
@@ -1856,6 +2197,7 @@ module.exports = {
   assertSortedUniqueModules,
   computeConfigInputsDigest,
   computeNativeContractKey,
+  computeNativeShellYarnLockDigest,
   computeShellCompatibilityKey,
   computeShellInputKey,
   computeFingerprint,
@@ -1865,6 +2207,9 @@ module.exports = {
   composeDevVendorBundle,
   getDevVendorStubModuleId,
   getFingerprintInputPaths,
+  getHermesCompilerExecutable,
+  getMetroLockfileClosure,
+  getMetroPatchInputPaths,
   getNativeContractInputPaths,
   getNativeContractDescriptor,
   getNativePackageAbiInputPaths,
@@ -1879,6 +2224,8 @@ module.exports = {
   isDevVendorRequest,
   inspectDevVendorGraph,
   loadRuntime,
+  parsePatchPackageName,
+  parseYarnLockEntries,
   refreshRuntimeCacheForChanges,
   resetRuntimeCacheForTests,
   sha256,

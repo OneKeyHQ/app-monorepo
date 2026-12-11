@@ -16,6 +16,7 @@ import {
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import { DesktopTabItem } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/DesktopTabItem';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { CHART_TYPE_ICONS } from '../utils/NativeChartControlsShared';
@@ -83,6 +84,13 @@ const PRICE_COLOR_MODE_OPTIONS = ['greenUpRedDown', 'redUpGreenDown'] as const;
 const LINE_STYLE_OPTIONS = ['solid', 'dashed'] as const;
 const BACKGROUND_STYLE_OPTIONS = ['solid', 'gradient'] as const;
 const GRID_STYLE_OPTIONS = ['both', 'horizontal', 'vertical', 'none'] as const;
+const DATA_PANEL_STYLE_OPTIONS = ['window', 'top', 'none'] as const;
+const DATA_PANEL_TITLE_TRANSLATION_ID =
+  ETranslations.market_chart_settings_candle_summary__title;
+const DATA_PANEL_STYLE_TRANSLATION_IDS = {
+  window: ETranslations.market_chart_settings_floating_window__title,
+  top: ETranslations.global_top,
+};
 const BACKGROUND_STYLE_TRANSLATION_IDS = {
   solid: ETranslations.market_chart_settings__solid_color,
   gradient: ETranslations.market_chart_settings__gradient,
@@ -169,6 +177,7 @@ function SettingsColorPair({
       onChange={(enabled) => onToggle(item.id, enabled)}
     >
       <XStack
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
         gap="$4"
         alignItems="center"
         opacity={item.enabled ? 1 : 0.5}
@@ -348,7 +357,7 @@ export type ITradingViewChartSettingsProps = {
   onChange?: (value: ITradingViewChartSettingsValue) => void;
   /** Receives the complete value after the user confirms the draft. */
   onConfirm?: (value: ITradingViewChartSettingsValue) => void | Promise<void>;
-  /** Called after the confirmed draft has been committed locally. */
+  /** Called after a confirmation or dialog reset has been committed locally. */
   onConfirmSuccess?: () => void | Promise<void>;
   /** Called when the external confirmation fails. */
   onConfirmError?: (error: unknown) => void;
@@ -508,11 +517,10 @@ export function TradingViewChartSettings({
   const persistValue = async (nextValue: ITradingViewChartSettingsValue) => {
     try {
       await onConfirm?.(nextValue);
-      commitSettingsValue(nextValue);
-      return true;
+      return { isCurrentDraft: commitSettingsValue(nextValue) };
     } catch (error) {
       onConfirmError?.(error);
-      return false;
+      return null;
     }
   };
 
@@ -532,13 +540,14 @@ export function TradingViewChartSettings({
     isResettingRef.current = true;
     const resetValue = createTradingViewChartSettingsValue();
     updateSettingsValue(() => resetValue);
-    // Reset is a sibling action of Confirm rather than a pending edit, so the
-    // defaults are applied right away while the settings stay open. The draft
-    // already shows them and persisting resolves within a frame or two, so
-    // skip the submitting state: toggling every control disabled for that
-    // long makes the whole dialog flash.
+    // Keep controls enabled during the short save to avoid flashing the dialog.
     try {
-      await persistValue(resetValue);
+      const result = await persistValue(resetValue);
+      if (result?.isCurrentDraft && !usePageFooter) {
+        await onConfirmSuccess?.();
+      }
+    } catch (error) {
+      onConfirmError?.(error);
     } finally {
       isResettingRef.current = false;
     }
@@ -967,6 +976,31 @@ export function TradingViewChartSettings({
               />
             </XStack>
           </SettingsCheckboxRow>
+        ) : null}
+
+        {/* How the candle under the crosshair is described. */}
+        {isOptionVisible('crossLine') ? (
+          <SettingsRow
+            label={intl.formatMessage({ id: DATA_PANEL_TITLE_TRANSLATION_ID })}
+          >
+            <SettingsSelect
+              testID="data-panel"
+              width={176}
+              title={intl.formatMessage({
+                id: DATA_PANEL_TITLE_TRANSLATION_ID,
+              })}
+              value={settingsValue.dataPanel}
+              options={DATA_PANEL_STYLE_OPTIONS}
+              disabled={submitInProgress || !settingsValue.options.crossLine}
+              optionTranslationIds={DATA_PANEL_STYLE_TRANSLATION_IDS}
+              onChange={(dataPanel) => {
+                updateSettingsValue((currentValue) => ({
+                  ...currentValue,
+                  dataPanel,
+                }));
+              }}
+            />
+          </SettingsRow>
         ) : null}
       </SettingsGroup>
     </YStack>

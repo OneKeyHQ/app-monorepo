@@ -415,8 +415,7 @@ function FundingHistoryRow({
     <XStack
       flex={1}
       py="$1.5"
-      pl="$5"
-      pr="$3"
+      px="$4"
       alignItems="center"
       minHeight={48}
       minWidth={renderMode === 'full' ? cellMinWidth : undefined}
@@ -441,7 +440,6 @@ function FundingHistoryRow({
 interface IPerpFundingHistoryListProps {
   isActive?: boolean;
   isMobile?: boolean;
-  useTabsList?: boolean;
   sideFilter?: IFundingHistorySideFilter;
   marketFilter?: string;
   onMarketOptionsChange?: (options: IFundingHistoryMarketOption[]) => void;
@@ -451,7 +449,6 @@ interface IPerpFundingHistoryListProps {
 function PerpFundingHistoryList({
   isActive = true,
   isMobile,
-  useTabsList,
   sideFilter = 'all',
   marketFilter,
   onMarketOptionsChange,
@@ -593,7 +590,6 @@ function PerpFundingHistoryList({
   return (
     <YStack flex={1}>
       <CommonTableListView
-        onPullToRefresh={refresh}
         listViewDebugRenderTrackerProps={useMemo(
           (): IDebugRenderTrackerProps => ({
             name: 'PerpFundingHistoryList',
@@ -601,7 +597,6 @@ function PerpFundingHistoryList({
           }),
           [],
         )}
-        useTabsList={useTabsList}
         currentListPage={currentListPage}
         setCurrentListPage={setCurrentListPage}
         enablePagination

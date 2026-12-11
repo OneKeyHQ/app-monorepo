@@ -104,10 +104,14 @@ export function getSwapHistoryTransactionIdRows(
     item.swapInfo.provider.provider === privateSendProvider;
 
   if (!isStandardSwapHistory || isPrivateSendHistory) {
+    const paymentTransactionId = isPrivateSendHistory
+      ? (getTransactionId(item.txInfo.txId) ?? sourceTransactionId)
+      : sourceTransactionId;
     return buildSingleTransactionIdRow({
-      transactionId: sourceTransactionId ?? targetTransactionId,
-      networkId: sourceTransactionId ? fromNetworkId : toNetworkId,
-      showExplorer: false,
+      transactionId: paymentTransactionId ?? targetTransactionId,
+      networkId: paymentTransactionId ? fromNetworkId : toNetworkId,
+      showExplorer:
+        item.protocol === EProtocolOfExchange.STOCK && !isPrivateSendHistory,
     });
   }
 

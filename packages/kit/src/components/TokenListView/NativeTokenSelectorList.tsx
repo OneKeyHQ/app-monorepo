@@ -8,10 +8,7 @@ import {
 } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
-import {
-  NativeList,
-  planNativeListPatches,
-} from '@onekeyfe/react-native-native-list';
+import { NativeList } from '@onekeyfe/react-native-native-list';
 import { useIntl } from 'react-intl';
 
 import {
@@ -19,6 +16,7 @@ import {
   SizableText,
   Stack,
   useMedia,
+  useTheme,
 } from '@onekeyhq/components';
 import {
   useCurrencyPersistAtom,
@@ -46,6 +44,7 @@ import {
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
+import { useNativeListSnapshot } from '../../hooks/useNativeListSnapshot';
 import {
   useCreateAccountStateAtom,
   useProcessingTokenStateAtom,
@@ -62,8 +61,12 @@ import { useTokenFiat } from '../../states/jotai/contexts/tokenList/cells/useTok
 import { convertFiat } from '../../utils/fiatConvert';
 import { useHomeNativeListTheme } from '../../views/Home/hooks/useHomeNativeListTheme';
 import { ListLoading } from '../Loading';
+import { getNativeListTokenFallback } from '../Token/nativeListTokenFallback';
 
-import { formatNativeSelectorAmount } from './nativeSelectorFormat';
+import {
+  formatNativeSelectorAmount,
+  formatNativeSelectorPriceChange,
+} from './nativeSelectorFormat';
 import { resolveMapTokenFiat } from './resolveMapTokenFiat';
 import TokenActionsView from './TokenActionsView';
 import { TOKEN_ROW_CONTAINER_STYLE } from './tokenListRowLayout';
@@ -73,8 +76,10 @@ import {
   getTokenTableColumnWeights,
 } from './tokenListRowLayoutShared';
 
+import type { ITokenSwapActionState } from './TokenActionsView';
 import type { IJotaiContextStore } from '../../states/jotai/utils/createJotaiContext';
 import type {
+  DataColumn,
   DataRow,
   IdentityRow,
   NativeListActionAnchor,
@@ -91,6 +96,10 @@ type IHomeCellValue = {
   fiat: ITokenFiat | undefined;
   memberFiatMap: Record<string, ITokenFiat>;
 };
+// Native retains its existing passive verification icon.
+type IWebLeadingBadge = NonNullable<
+  DataRow['columns'][number]['webLeadingBadge']
+>;
 const EMPTY_HOME_CELL_VALUES: Record<string, IHomeCellValue> = {};
 
 // Synchronous, non-reactive read of a row's cells (same resolution as
@@ -119,6 +128,17 @@ function readHomeCellValue(
 }
 const EMPTY_SWAP_DISABLED: Record<string, boolean> = {};
 
+export type INativeTokenStatus = {
+  networkId: string;
+  label: string;
+  loading: boolean;
+};
+
+export type INativeTokenVerification = {
+  networkId: string;
+  label: string;
+};
+
 function HomeTokenCellMirror({
   token,
   members,
@@ -141,6 +161,9 @@ function HomeTokenCellMirror({
   return null;
 }
 
+// A disabled Swap button's hover asks for the reason Swap gave.
+const SWAP_DISABLED_REASON_ACTION_KEY = 'swap-disabled-reason';
+
 function TokenSwapMirror({
   token,
   onSwapActionChange,
@@ -148,11 +171,11 @@ function TokenSwapMirror({
   token: IAccountToken;
   onSwapActionChange: (
     key: string,
-    state: { disabled: boolean; onPress: () => void } | null,
+    state: ITokenSwapActionState | null,
   ) => void;
 }) {
   const publishSwapAction = useCallback(
-    (state: { disabled: boolean; onPress: () => void }) => {
+    (state: ITokenSwapActionState) => {
       onSwapActionChange(token.$key, state);
     },
     [onSwapActionChange, token.$key],
@@ -217,6 +240,8 @@ export function NativeTokenSelectorList({
   webScrollHost,
   useExternalWebScrollHost,
   ownerKey,
+  nativeTokenStatus,
+  nativeTokenVerification,
 }: {
   rows: ITokenSelectorListRow[];
   networkId: string;
@@ -262,9 +287,45 @@ export function NativeTokenSelectorList({
   webScrollHost?: HTMLElement | null;
   useExternalWebScrollHost?: boolean;
   ownerKey?: string;
+  nativeTokenStatus?: INativeTokenStatus;
+  nativeTokenVerification?: INativeTokenVerification;
 }) {
   const intl = useIntl();
   const theme = useHomeNativeListTheme();
+  const uiTheme = useTheme();
+  const strongHoverColor = uiTheme.bgStrongHover.val;
+  const strongActiveColor = uiTheme.bgStrongActive.val;
+  // The web Swap shows on a hovered row, so it takes the Send / Receive fill
+  // (a translucent step above the row) rather than the opaque subdued one,
+  // which sits darker than the hover and reads as plain text.
+  const swapButtonColors = useMemo(
+    () =>
+      platformEnv.isNative
+        ? { backgroundColor: theme.subduedBackground }
+        : {
+            backgroundColor: theme.strongBackground,
+            hoverBackgroundColor: strongHoverColor,
+            pressedBackgroundColor: strongActiveColor,
+          },
+    [
+      strongActiveColor,
+      strongHoverColor,
+      theme.strongBackground,
+      theme.subduedBackground,
+    ],
+  );
+  const verificationIconColor = uiTheme.iconCaution.val;
+  const verificationBadgeTextColor = uiTheme.textCaution.val;
+  const verificationBadgeBackgroundColor = uiTheme.bgCautionSubdued.val;
+  // The iOS table renderer keeps title icons on the primary line. Keep this
+  // network-scoped so sync state changes do not switch the list's layout.
+  const useIOSPrivacyTableLayout =
+    platformEnv.isNativeIOS &&
+    !isAllNetworks &&
+    !isTokenSelector &&
+    !crossNetworkGroupingActive &&
+    !!networkId &&
+    networkUtils.isLocalWalletNetwork({ networkId });
   const { gtMd } = useMedia();
   const [settings] = useSettingsPersistAtom();
   const [settingsValue] = useSettingsValuePersistAtom();
@@ -303,10 +364,7 @@ export function NativeTokenSelectorList({
       ? homeCellState.values
       : EMPTY_HOME_CELL_VALUES;
   const swapActions = useRef(
-    new Map<
-      string,
-      { disabled: boolean; onPress: () => void; ownerKey?: string }
-    >(),
+    new Map<string, ITokenSwapActionState & { ownerKey?: string }>(),
   );
   const [swapDisabledState, setSwapDisabled] = useState<{
     ownerKey?: string;
@@ -333,7 +391,7 @@ export function NativeTokenSelectorList({
     [ownerKey],
   );
   const onSwapActionChange = useCallback(
-    (key: string, state: { disabled: boolean; onPress: () => void } | null) => {
+    (key: string, state: ITokenSwapActionState | null) => {
       if (state) {
         swapActions.current.set(key, { ...state, ownerKey });
       } else if (swapActions.current.get(key)?.ownerKey === ownerKey) {
@@ -398,12 +456,19 @@ export function NativeTokenSelectorList({
       withPrice,
       withSwapAction,
       withAggregateBadge,
+      nativeTokenStatus,
+      nativeTokenVerification,
+      verificationIconColor,
+      verificationBadgeTextColor,
+      verificationBadgeBackgroundColor,
       intl,
       settings.currencyInfo?.id,
       settingsValue.hideValue,
       gtMd,
       currencyMap,
       theme,
+      swapButtonColors,
+      useIOSPrivacyTableLayout,
     ];
     const previousCache = rowCacheRef.current;
     const canReuseRows =
@@ -427,6 +492,12 @@ export function NativeTokenSelectorList({
     const targetCurrency = settings.currencyInfo?.id ?? '';
     const iconSize = getTokenRowIconSize(gtMd);
     const columnWeights = getTokenTableColumnWeights(withSwapAction);
+    const dataRowContainerStyle = useIOSPrivacyTableLayout
+      ? {
+          ...TOKEN_ROW_CONTAINER_STYLE,
+          backgroundColor: theme.rowBackground ?? theme.background,
+        }
+      : TOKEN_ROW_CONTAINER_STYLE;
     for (const item of rows) {
       if (isTokenSelectorSyntheticRow(item)) {
         switch (item.syntheticRowType) {
@@ -645,21 +716,15 @@ export function NativeTokenSelectorList({
             const priceChangeValue = priceChangeValid
               ? Number(fiat?.price24h)
               : undefined;
-            const priceChangeText = formatNativeSelectorAmount(
+            const priceChange =
               priceChangeValue === undefined
-                ? UNAVAILABLE_DISPLAY
-                : String(priceChangeValue),
-              'priceChange',
-              undefined,
-              priceChangeValue !== undefined && priceChangeValue !== 0,
-            );
-            let priceChangeTone: 'secondary' | 'positive' | 'negative' =
-              'secondary';
-            if (priceChangeValue !== undefined && priceChangeValue > 0) {
-              priceChangeTone = 'positive';
-            } else if (priceChangeValue !== undefined && priceChangeValue < 0) {
-              priceChangeTone = 'negative';
-            }
+                ? undefined
+                : formatNativeSelectorPriceChange(priceChangeValue);
+            const priceChangeText = priceChange ?? {
+              text: UNAVAILABLE_DISPLAY,
+              segments: undefined,
+            };
+            const priceChangeTone = priceChange?.tone ?? 'secondary';
             const amount = fiat
               ? displayFiatValueOrUnavailable(fiat.fiatValue, balance)
               : '';
@@ -737,7 +802,49 @@ export function NativeTokenSelectorList({
                 : undefined;
             const titleIcon = receiptIcon ?? gasIcon;
             const secondaryTitleIcon = receiptIcon ? gasIcon : undefined;
+            const tokenStatus =
+              !isTokenSelector &&
+              !isAllNetworks &&
+              token.isNative &&
+              token.networkId === networkId &&
+              nativeTokenStatus?.networkId === networkId
+                ? nativeTokenStatus
+                : undefined;
+            const needsVerification =
+              !isTokenSelector &&
+              !isAllNetworks &&
+              !hideBalanceAndValue &&
+              token.isNative &&
+              token.networkId === networkId &&
+              nativeTokenVerification?.networkId === networkId;
+            const isCompactVerification =
+              needsVerification && !platformEnv.isNative && !gtMd;
+            const verificationIcon: IdentityRow['titleIcon'] =
+              needsVerification && (platformEnv.isNative || !gtMd)
+                ? {
+                    name: 'InfoCircleOutline',
+                    tintColor: verificationIconColor,
+                    accessibilityLabel: nativeTokenVerification?.label,
+                  }
+                : undefined;
+            const verificationBadge: IWebLeadingBadge | undefined =
+              needsVerification && !platformEnv.isNative && gtMd
+                ? {
+                    text: intl.formatMessage({
+                      id: ETranslations.global_unverified,
+                    }),
+                    textColor: verificationBadgeTextColor,
+                    backgroundColor: verificationBadgeBackgroundColor,
+                  }
+                : undefined;
             const trailing: TrailingAccessory[] = [];
+            if (
+              tokenStatus?.loading &&
+              !creatingAddress &&
+              !currentProcessing
+            ) {
+              trailing.push({ kind: 'spinner' });
+            }
             if (!creatingAddress && !hideBalanceAndValue && fiat) {
               trailing.push({
                 kind: 'valuePair',
@@ -770,11 +877,18 @@ export function NativeTokenSelectorList({
                   }
                 : undefined,
               overlays,
-              fallbackIcon: {
-                name: 'CryptoCoinOutline',
-                tintColor: theme.iconSubdued,
-                size: gtMd ? 24 : 28,
-              },
+              ...getNativeListTokenFallback({
+                symbol: token.isAggregateToken
+                  ? (token.commonSymbol ?? token.symbol)
+                  : token.symbol,
+                size: iconSize,
+                theme,
+                fallbackIcon: {
+                  name: 'CryptoCoinOutline',
+                  tintColor: theme.iconSubdued,
+                  size: gtMd ? 24 : 28,
+                },
+              }),
             };
             const nativeRow: IdentityRow = {
               type: 'identity',
@@ -812,6 +926,9 @@ export function NativeTokenSelectorList({
               titleIcon,
               secondaryTitleIcon,
               badges: [
+                ...(tokenStatus
+                  ? [{ key: 'sync-status', text: tokenStatus.label }]
+                  : []),
                 ...(isAllNetworks &&
                 (withAggregateBadge || isTokenSelector) &&
                 token.isAggregateToken &&
@@ -839,6 +956,12 @@ export function NativeTokenSelectorList({
                 horizontalPadding: 12,
                 verticalPadding: 8,
                 leadingGap: 12,
+                // Native stacks these accessories by default, and the
+                // two-line balance already fills the row height, so the
+                // processing spinner landed on the fiat line (OK-68429).
+                ...(currentProcessing
+                  ? { trailingDirection: 'horizontal' as const }
+                  : undefined),
                 image: { width: iconSize, height: iconSize, shape: 'circle' },
                 title: { token: '$bodyLg', fontWeight: 'medium', lines: 1 },
                 subtitle: {
@@ -847,7 +970,118 @@ export function NativeTokenSelectorList({
                 },
               },
             };
-            if (tableLayout && !isTokenSelector) {
+            if (
+              !tableLayout &&
+              ((platformEnv.isNative && tokenStatus) || needsVerification) &&
+              !creatingAddress &&
+              !currentProcessing
+            ) {
+              const balanceAccessory = trailing.find(
+                (accessory) => accessory.kind === 'valuePair',
+              );
+              const nativeSyncStatus = platformEnv.isNative
+                ? tokenStatus
+                : undefined;
+              // Native identity accessories stack vertically. Keep the balance
+              // in a column so the spinner remains beside the two-line row.
+              const statusRow: DataRow = {
+                type: 'dataRow',
+                key: rowKey,
+                height: nativeRow.height,
+                heightRounding: nativeRow.heightRounding,
+                testID: nativeRow.testID,
+                accessibilityLabel: [
+                  nativeRow.title,
+                  tokenStatus?.label,
+                  verificationBadge?.text ??
+                    verificationIcon?.accessibilityLabel,
+                  nativeSyncStatus ? undefined : nativeRow.subtitle,
+                  balanceAccessory?.primary,
+                  balanceAccessory?.secondary,
+                ]
+                  .filter(Boolean)
+                  .join(', '),
+                leading,
+                badges: nativeSyncStatus
+                  ? nativeRow.badges?.filter(
+                      (badge) => badge.key !== 'sync-status',
+                    )
+                  : nativeRow.badges,
+                columns: [
+                  {
+                    key: 'asset',
+                    text: nativeRow.title,
+                    secondaryText:
+                      nativeSyncStatus?.label ?? nativeRow.subtitle,
+                    secondaryTextSegments:
+                      !nativeSyncStatus && withPrice
+                        ? [
+                            ...(priceText.segments ?? [
+                              { text: priceText.text },
+                            ]),
+                            { text: ' ' },
+                            ...(priceChangeText.segments ?? [
+                              { text: priceChangeText.text },
+                            ]),
+                          ]
+                        : undefined,
+                    titleIcon,
+                    weight: isCompactVerification ? 1 : 2,
+                  },
+                  ...(balanceAccessory || needsVerification
+                    ? [
+                        {
+                          key: 'balance',
+                          text: balanceText.text,
+                          titleIcon: verificationIcon,
+                          ...(verificationBadge
+                            ? { webLeadingBadge: verificationBadge }
+                            : {}),
+                          textSegments: balanceText.segments,
+                          secondaryText: valueText.text,
+                          secondaryTextSegments: valueText.segments,
+                          alignment: 'end' as const,
+                          weight: isCompactVerification
+                            ? (2 as const)
+                            : (1 as const),
+                        },
+                      ]
+                    : []),
+                ],
+                trailing: tokenStatus?.loading ? [{ kind: 'spinner' }] : [],
+                disabled: nativeRow.disabled,
+                opacity: nativeRow.opacity,
+                style: {
+                  container: dataRowContainerStyle,
+                  horizontalPadding: 12,
+                  verticalPadding: 8,
+                  leadingGap: 12,
+                  lineGap: 0,
+                  columns: {
+                    token: '$bodyLg',
+                    fontWeight: 'medium',
+                    lines: 1,
+                  },
+                  columnSecondary: {
+                    token: '$bodyMd',
+                    lines: 1,
+                  },
+                  image: { width: iconSize, height: iconSize, shape: 'circle' },
+                },
+              };
+              nativeRows.push(statusRow);
+              nextRows.set(rowKey, {
+                token,
+                cellValue: homeCellValues[key],
+                swapDisabled: swapDisabled[key],
+                fiat,
+                members,
+                allMembers,
+                memberFiatValues,
+                row: statusRow,
+              });
+            } else if (tableLayout && !isTokenSelector) {
+              const isSwapDisabled = swapDisabled[key] ?? true;
               const swapAction: TrailingAccessory[] = withSwapAction
                 ? [
                     {
@@ -856,62 +1090,114 @@ export function NativeTokenSelectorList({
                         id: ETranslations.global_swap,
                       }),
                       actionKey: 'swap',
-                      disabled: swapDisabled[key] ?? true,
+                      disabled: isSwapDisabled,
+                      // Hover has no meaning on touch; the reason itself is
+                      // read on hover, so a row needs no rebuild for it.
+                      ...(!platformEnv.isNative && isSwapDisabled
+                        ? { hoverActionKey: SWAP_DISABLED_REASON_ACTION_KEY }
+                        : undefined),
                       testID: 'token-actions-swap-btn',
+                      // Says which token it swaps; every row has one. The
+                      // string orders verb and symbol per language.
+                      accessibilityLabel: intl.formatMessage(
+                        { id: ETranslations.defi_emode_swap_symbol__action },
+                        { symbol: nativeRow.title },
+                      ),
                       textColor: theme.primaryText,
-                      backgroundColor: theme.subduedBackground,
+                      ...swapButtonColors,
                     },
                   ]
                 : [];
+              const assetColumn: DataColumn = {
+                key: 'asset',
+                text: nativeRow.title,
+                secondaryText: tokenStatus?.label ?? token.name,
+                titleIcon,
+                secondaryTitleIcon,
+                weight: columnWeights.asset,
+              };
+              const priceColumn: DataColumn = {
+                key: 'price',
+                text: priceText.text,
+                textSegments: priceText.segments,
+                secondaryText: priceChangeText.text,
+                secondaryTextSegments: priceChangeText.segments,
+                secondaryTone: priceChangeTone,
+                alignment: 'end',
+                weight: columnWeights.price,
+              };
+              // Desktop and web end the row on the holdings, value over
+              // amount (amount alone while there is no value); web index.css
+              // sets the price, the second cell, in regular weight and gives
+              // the four columns, Swap's included, a quarter each. Native
+              // tablets keep balance | price | Swap. An unpriced balance
+              // formats its value as '--', which is no value; a zero balance
+              // without a price still formats a fiat zero, which is not one
+              // either. A grouped row sums its networks' values but takes its
+              // price from one of them, so a value above zero counts even
+              // without that price.
+              const hasValue =
+                !!valueText.text &&
+                amount !== UNAVAILABLE_DISPLAY &&
+                (rawPrice !== UNAVAILABLE_DISPLAY || Number(amount) > 0);
+              let holdingsPrimary = balanceText;
+              let holdingsSecondary = valueText;
+              if (!platformEnv.isNative) {
+                holdingsPrimary = hasValue ? valueText : balanceText;
+                holdingsSecondary = hasValue ? balanceText : { text: '' };
+              }
+              const holdingsColumn: DataColumn = {
+                key: 'balance',
+                text: holdingsPrimary.text,
+                titleIcon: verificationIcon,
+                ...(verificationBadge
+                  ? { webLeadingBadge: verificationBadge }
+                  : {}),
+                textSegments: holdingsPrimary.segments,
+                secondaryText: holdingsSecondary.text,
+                secondaryTextSegments: holdingsSecondary.segments,
+                alignment: 'end',
+                weight: columnWeights.balance,
+              };
+              const tableColumns: DataColumn[] = platformEnv.isNative
+                ? [
+                    assetColumn,
+                    holdingsColumn,
+                    priceColumn,
+                    ...(columnWeights.swapSpacer
+                      ? [
+                          {
+                            key: 'swapSpacer',
+                            text: '',
+                            weight: columnWeights.swapSpacer,
+                          },
+                        ]
+                      : []),
+                  ]
+                : [assetColumn, priceColumn, holdingsColumn];
               const tableRow: DataRow = {
                 type: 'dataRow',
                 key: rowKey,
                 height: 60,
                 heightRounding: 'nearest',
                 testID: nativeRow.testID,
+                // Web: names the token, where the row would read "dataRow". It
+                // leaves the numbers out: a price or value update may only
+                // patch cells, and a changed label would rebuild the list.
+                // Native rows read their cells, which a label would replace.
+                accessibilityLabel: platformEnv.isNative
+                  ? undefined
+                  : [nativeRow.title, token.name].filter(Boolean).join(', '),
                 leading,
-                badges: nativeRow.badges,
-                columns: [
-                  {
-                    key: 'asset',
-                    text: nativeRow.title,
-                    secondaryText: token.name,
-                    titleIcon,
-                    secondaryTitleIcon,
-                    weight: columnWeights.asset,
-                  },
-                  {
-                    key: 'balance',
-                    text: balanceText.text,
-                    textSegments: balanceText.segments,
-                    secondaryText: valueText.text,
-                    secondaryTextSegments: valueText.segments,
-                    alignment: 'end',
-                    weight: columnWeights.balance,
-                  },
-                  {
-                    key: 'price',
-                    text: priceText.text,
-                    textSegments: priceText.segments,
-                    secondaryText: priceChangeText.text,
-                    secondaryTextSegments: priceChangeText.segments,
-                    secondaryTone: priceChangeTone,
-                    alignment: 'end',
-                    weight: columnWeights.price,
-                  },
-                  ...(columnWeights.swapSpacer
-                    ? [
-                        {
-                          key: 'swapSpacer',
-                          text: '',
-                          weight: columnWeights.swapSpacer,
-                        },
-                      ]
-                    : []),
-                ],
-                trailing: swapAction,
+                badges: nativeRow.badges?.filter(
+                  (badge) => badge.key !== 'sync-status',
+                ),
+                columns: tableColumns,
+                trailing: tokenStatus?.loading
+                  ? [{ kind: 'spinner' }, ...swapAction]
+                  : swapAction,
                 style: {
-                  container: TOKEN_ROW_CONTAINER_STYLE,
+                  container: dataRowContainerStyle,
                   horizontalPadding: 12,
                   verticalPadding: 8,
                   leadingGap: 12,
@@ -959,7 +1245,7 @@ export function NativeTokenSelectorList({
       schemaVersion: 1,
       generation: 1,
       layout: {
-        kind: 'linear',
+        kind: useIOSPrivacyTableLayout ? 'table' : 'linear',
         contentPaddingHorizontal: TOKEN_LIST_CONTENT_PADDING_HORIZONTAL,
       },
       rows: nativeRows,
@@ -1012,6 +1298,11 @@ export function NativeTokenSelectorList({
     withPrice,
     withSwapAction,
     withAggregateBadge,
+    nativeTokenStatus,
+    nativeTokenVerification,
+    verificationIconColor,
+    verificationBadgeTextColor,
+    verificationBadgeBackgroundColor,
     swapDisabled,
     structuralTransition,
     disclosure,
@@ -1023,31 +1314,19 @@ export function NativeTokenSelectorList({
     gtMd,
     currencyMap,
     theme,
+    swapButtonColors,
+    useIOSPrivacyTableLayout,
   ]);
 
   useLayoutEffect(() => {
     rowCacheRef.current = rowCache;
   }, [rowCache]);
 
-  const appliedSnapshotRef = useRef<NativeListSnapshot | undefined>(undefined);
-  const propSnapshotRef = useRef<NativeListSnapshot | undefined>(undefined);
-  const appliedOwnerKeyRef = useRef<string | undefined>(undefined);
-  const rowPatches =
-    appliedSnapshotRef.current && appliedOwnerKeyRef.current === ownerKey
-      ? planNativeListPatches(appliedSnapshotRef.current, snapshot)
-      : undefined;
-  const snapshotForList =
-    rowPatches !== undefined ? (propSnapshotRef.current ?? snapshot) : snapshot;
-  useLayoutEffect(() => {
-    if (rowPatches?.length) {
-      listRef.current?.applyPatches(rowPatches);
-    }
-    appliedSnapshotRef.current = snapshot;
-    if (rowPatches === undefined) {
-      propSnapshotRef.current = snapshot;
-    }
-    appliedOwnerKeyRef.current = ownerKey;
-  }, [rowPatches, ownerKey, snapshot]);
+  const snapshotForList = useNativeListSnapshot({
+    snapshot,
+    listRef,
+    ownerKey,
+  });
 
   const closeIconTooltip = useCallback(() => {
     const token = activeTooltipToken.current;
@@ -1065,6 +1344,26 @@ export function NativeTokenSelectorList({
       }
     },
     [],
+  );
+
+  const openIconTooltip = useCallback(
+    (anchor: NativeListActionAnchor, content: string) => {
+      const rootRect = hostAnchorRef.current?.getBoundingClientRect();
+      if (!rootRect) return;
+      closeIconTooltip();
+      activeTooltipToken.current = anchor.token;
+      listRef.current?.setActionAnchorState({
+        token: anchor.token,
+        open: true,
+      });
+      setIconTooltip({
+        anchor,
+        left: anchor.windowRect.x - rootRect.x,
+        top: anchor.windowRect.y - rootRect.y,
+        content,
+      });
+    },
+    [closeIconTooltip],
   );
 
   const onRowAction = useCallback(
@@ -1097,30 +1396,28 @@ export function NativeTokenSelectorList({
         ) {
           return;
         }
-        const anchor = event.anchor;
-        const rootRect = hostAnchorRef.current?.getBoundingClientRect();
-        if (!rootRect) return;
-        closeIconTooltip();
-        activeTooltipToken.current = anchor.token;
-        listRef.current?.setActionAnchorState({
-          token: anchor.token,
-          open: true,
-        });
-        setIconTooltip({
-          anchor,
-          left: anchor.windowRect.x - rootRect.x,
-          top: anchor.windowRect.y - rootRect.y,
-          content: intl.formatMessage({
+        openIconTooltip(
+          event.anchor,
+          intl.formatMessage({
             id:
               event.actionKey === 'receipt-info'
                 ? ETranslations.wallet_defi_receipt_token__desc
                 : ETranslations.native_token_tooltip,
           }),
-        });
+        );
+      } else if (
+        event.actionKey === SWAP_DISABLED_REASON_ACTION_KEY &&
+        event.anchor?.source === 'trailingAccessory'
+      ) {
+        const token = tokenByKey.get(event.rowKey ?? '');
+        const action = token ? swapActions.current.get(token.$key) : undefined;
+        if (action && action.ownerKey === ownerKey && action.disabledReason) {
+          openIconTooltip(event.anchor, action.disabledReason);
+        }
       }
     },
     [
-      closeIconTooltip,
+      openIconTooltip,
       intl,
       isAllNetworks,
       onPressToken,

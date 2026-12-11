@@ -2,8 +2,10 @@ import {
   buildPerpTokenSelectorCategoryTabs,
   buildPerpTokenSelectorTabs,
   buildPrimaryTabs,
+  buildSimplePerpMarketTabs,
   comparePerpTokenSelectorSortValues,
   filterPerpTokenSelectorSpotItemsBySearch,
+  filterPerpTokenSelectorSpotItemsByVolume,
   getNextPerpTokenSelectorActiveTabConfig,
   getNextPerpTokenSelectorSortConfig,
   getPerpTokenSelectorDynamicTabItems,
@@ -11,6 +13,7 @@ import {
   getPerpTokenSelectorHotTab,
   getPerpTokenSelectorPrimaryTabId,
   getPerpTokenSelectorSortAssetCtxsByDex,
+  getSpotTokenSelectorVolume24h,
   isPerpTokenSelectorAllTab,
   isPerpTokenSelectorDynamicTabUserSort,
   isPerpTokenSelectorFavoritesTab,
@@ -33,6 +36,49 @@ const fixedTabNames = {
 };
 
 describe('tokenSelectorTabs', () => {
+  it('hides empty simple categories and matches available markets by full coin identity', () => {
+    const serverTabs = [
+      { tabId: 'pre-launch', name: 'Pre-launch', tokens: [] },
+      { tabId: 'hot', name: 'Hot', tokens: [' BTC '] },
+      { tabId: 'stocks', name: 'Stocks', tokens: ['xyz:SKHX'] },
+      { tabId: 'other-dex', name: 'Other dex', tokens: ['abc:SKHX'] },
+      { tabId: 'blank', name: 'Blank', tokens: [' '] },
+    ];
+    const ids = (availableTokenNames?: string[]) =>
+      buildSimplePerpMarketTabs({
+        serverTabs,
+        fixedTabNames,
+        availableTokenNames,
+      }).map((tab) => tab.tabId);
+    expect(ids()).toEqual(['favorites', 'hot', 'perps', 'stocks', 'other-dex']);
+    expect(ids(['BTC', 'xyz:SKHX'])).toEqual([
+      'favorites',
+      'hot',
+      'perps',
+      'stocks',
+    ]);
+    expect(ids([])).toEqual(['favorites', 'perps']);
+    expect(ids(['abc:SKHX'])).toEqual(['favorites', 'perps', 'other-dex']);
+  });
+
+  it('keeps contract categories and falls back from a saved spot tab in simple mode', () => {
+    const tabs = buildPerpTokenSelectorTabs({
+      fixedTabNames,
+      includeSpot: false,
+      serverTabs: [
+        { tabId: 'spot', name: 'Spot', tokens: ['@1'] },
+        { tabId: 'stocks', name: 'Stocks', tokens: ['xyz:SKHX'] },
+      ],
+    });
+    expect(tabs.map((tab) => tab.tabId)).toEqual([
+      'favorites',
+      'perps',
+      'perps',
+      'stocks',
+    ]);
+    expect(getPerpTokenSelectorFallbackTabId(tabs)).toBe('perps');
+  });
+
   it('builds the fixed primary tabs without an all tab', () => {
     expect(buildPrimaryTabs(fixedTabNames)).toEqual([
       { tabId: 'favorites', name: 'Favorites', tokens: [] },
@@ -679,6 +725,54 @@ describe('tokenSelectorTabs', () => {
           },
         }).map((item) => item.id),
       ).toEqual(['spot-btc']);
+    });
+  });
+
+  it.each([
+    [{ dayNtlVlm: '1234.5' }, 1234.5],
+    [{ dayNtlVlm: 42 }, 42],
+    // Mids fill a context with a price only.
+    [{ dayNtlVlm: undefined }, 0],
+    [{ dayNtlVlm: '' }, 0],
+    [undefined, 0],
+  ])('reads the 24h volume of the spot context %j', (ctx, expected) => {
+    expect(getSpotTokenSelectorVolume24h(ctx)).toBe(expected);
+  });
+
+  describe('filterPerpTokenSelectorSpotItemsByVolume', () => {
+    const getVolume24h = (item: { volume24h: number }) => item.volume24h;
+
+    it('keeps the pairs trading at least the minimum a day', () => {
+      expect(
+        filterPerpTokenSelectorSpotItemsByVolume({
+          items: [
+            { id: 'busy', volume24h: 25_000 },
+            { id: 'at-minimum', volume24h: 1000 },
+            { id: 'quiet', volume24h: 999.99 },
+            { id: 'idle', volume24h: 0 },
+          ],
+          getVolume24h,
+        }).map((item) => item.id),
+      ).toEqual(['busy', 'at-minimum']);
+    });
+
+    it('keeps every pair while no volume has arrived', () => {
+      const items = [
+        { id: 'purr', volume24h: 0 },
+        { id: 'hype', volume24h: 0 },
+      ];
+      expect(
+        filterPerpTokenSelectorSpotItemsByVolume({ items, getVolume24h }),
+      ).toBe(items);
+    });
+
+    it('lists nothing once volumes arrive with every pair under the minimum', () => {
+      expect(
+        filterPerpTokenSelectorSpotItemsByVolume({
+          items: [{ id: 'quiet', volume24h: 12 }],
+          getVolume24h,
+        }),
+      ).toEqual([]);
     });
   });
 });

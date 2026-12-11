@@ -2,36 +2,55 @@ import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
+import { useMedia } from '@onekeyhq/components';
 import type { ITVLine } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/types';
 import { buildAllLinesForSymbol } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/utils/lineBuilder';
-import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import {
+  filterPerpsChartLines,
+  getPerpsChartLineVisibility,
+} from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import {
   usePerpsCustomSettingsAtom,
   useSpotActiveOpenOrdersAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { normalizePerpsAccountAddress } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { SPOT_ASSET_ID_OFFSET } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import { usePerpsAccountScopedActivePositions } from './usePerpsAccountScopedActivePositions';
 import { usePerpsAccountScopedOpenOrdersByCoin } from './usePerpsAccountScopedOpenOrdersByCoin';
+import { useActivePerpsChartInstrument } from './usePerpsChartInstrument';
+
+import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
 
 export function usePerpsChartLines({
+  instrument,
   symbol,
   szDecimals,
   userAddress,
 }: {
+  // The instrument `symbol` belongs to. Defaults to the active trade
+  // instrument; a split-view panel passes its own.
+  instrument?: IPerpsChartInstrument;
   symbol: string;
   szDecimals: number;
   userAddress: string | undefined | null;
 }): ITVLine[] {
   const intl = useIntl();
-  const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
+  const activeInstrument = useActivePerpsChartInstrument();
+  const activeTradeInstrument = instrument ?? activeInstrument;
   const perpsPositions = usePerpsAccountScopedActivePositions();
   const perpsOpenOrders = usePerpsAccountScopedOpenOrdersByCoin(symbol);
   const [
     { openOrders: spotOpenOrders, accountAddress: spotOrdersAccountAddress },
   ] = useSpotActiveOpenOrdersAtom();
-  const [{ showChartLines }] = usePerpsCustomSettingsAtom();
+  const { gtMd } = useMedia();
+  const [customSettings] = usePerpsCustomSettingsAtom();
+  const { showChartLines, showLiquidationLine } = getPerpsChartLineVisibility(
+    customSettings,
+    // Only the desktop layout's chart controls have the switch.
+    { hasLiquidationLineSwitch: gtMd && !platformEnv.isNative },
+  );
   const normalizedUserAddress = normalizePerpsAccountAddress(userAddress);
 
   const currentOrders = useMemo(() => {
@@ -50,8 +69,8 @@ export function usePerpsChartLines({
       // instrument only while it still matches the chart's raw symbol.
       const aliases = new Set<string>([symbol]);
       if (activeTradeInstrument.coin === symbol) {
-        if (activeTradeInstrument.universe?.name) {
-          aliases.add(activeTradeInstrument.universe.name);
+        if (activeTradeInstrument.spotName) {
+          aliases.add(activeTradeInstrument.spotName);
         }
         if (typeof activeTradeInstrument.assetId === 'number') {
           aliases.add(
@@ -67,7 +86,7 @@ export function usePerpsChartLines({
     activeTradeInstrument.mode,
     activeTradeInstrument.coin,
     activeTradeInstrument.assetId,
-    activeTradeInstrument.universe,
+    activeTradeInstrument.spotName,
     normalizedUserAddress,
     perpsOpenOrders,
     spotOpenOrders,
@@ -76,15 +95,18 @@ export function usePerpsChartLines({
   ]);
 
   return useMemo(() => {
-    if (!normalizedUserAddress || showChartLines === false) {
+    if (!normalizedUserAddress || (!showChartLines && !showLiquidationLine)) {
       return [];
     }
-    return buildAllLinesForSymbol(
-      perpsPositions,
-      currentOrders,
-      symbol,
-      szDecimals,
-      intl,
+    return filterPerpsChartLines(
+      buildAllLinesForSymbol(
+        perpsPositions,
+        currentOrders,
+        symbol,
+        szDecimals,
+        intl,
+      ),
+      { showChartLines, showLiquidationLine },
     );
   }, [
     perpsPositions,
@@ -93,6 +115,7 @@ export function usePerpsChartLines({
     symbol,
     szDecimals,
     showChartLines,
+    showLiquidationLine,
     intl,
   ]);
 }

@@ -1,8 +1,8 @@
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { getNetworkIdsMap } from '../config/networkIds';
+import { NETWORK_ID_SEPARATOR as SEPERATOR } from '../utils/networkIdUtils';
 
-const SEPERATOR = '--';
 const INDEX_PLACEHOLDER = '$$INDEX$$';
 
 const IMPL_EVM = 'evm';
@@ -121,6 +121,9 @@ const COINTYPE_NEO = '888';
 const IMPL_STELLAR = 'stellar';
 const COINTYPE_STELLAR = '148';
 
+const IMPL_STARKNET = 'starknet';
+const COINTYPE_STARKNET = '9004';
+
 const IMPL_ALLNETWORKS = 'onekeyall';
 const COINTYPE_ALLNETWORKS = '0000';
 
@@ -160,6 +163,7 @@ const SUPPORTED_IMPLS = new Set([
   IMPL_NEO,
   IMPL_STELLAR,
   IMPL_ZCASH,
+  IMPL_STARKNET,
   IMPL_ALLNETWORKS,
 ]);
 
@@ -196,6 +200,7 @@ const PRODUCTION_IMPLS = new Set([
   IMPL_NEO,
   IMPL_STELLAR,
   IMPL_ZCASH,
+  IMPL_STARKNET,
   IMPL_ALLNETWORKS,
 ]);
 
@@ -287,6 +292,7 @@ export {
   COINTYPE_NEO,
   COINTYPE_STELLAR,
   COINTYPE_ZCASH,
+  COINTYPE_STARKNET,
   COINTYPE_AGGREGATE,
   IMPL_ADA,
   IMPL_ALGO,
@@ -324,6 +330,7 @@ export {
   IMPL_NEO,
   IMPL_STELLAR,
   IMPL_ZCASH,
+  IMPL_STARKNET,
   IMPL_AGGREGATE,
   INDEX_PLACEHOLDER,
   SEPERATOR,

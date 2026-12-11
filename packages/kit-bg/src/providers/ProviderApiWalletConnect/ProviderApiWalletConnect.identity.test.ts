@@ -28,33 +28,32 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   },
 }));
 jest.mock('../../dbs/simple/base/SimpleDbEntityBase', () => ({
-  SimpleDbEntityBase: class {
-    async getRawData(): Promise<IDappConnectionData | undefined> {
-      return mockStored
-        ? (JSON.parse(mockStored) as IDappConnectionData)
-        : undefined;
-    }
-
-    async setRawData(
-      update: (data?: IDappConnectionData) => IDappConnectionData,
-    ) {
-      // Match SimpleDB's serialized read-modify-write boundary.
-      mockWriteQueue = mockWriteQueue.then(async () => {
-        mockStored = JSON.stringify(update(await this.getRawData()));
-      });
-      await mockWriteQueue;
-    }
+  SimpleDbEntityBase: function SimpleDbEntityBaseMock(this: object) {
+    Object.assign(this, {
+      async getRawData(): Promise<IDappConnectionData | undefined> {
+        return mockStored
+          ? (JSON.parse(mockStored) as IDappConnectionData)
+          : undefined;
+      },
+      async setRawData(
+        update: (data?: IDappConnectionData) => IDappConnectionData,
+      ) {
+        // Match SimpleDB's serialized read-modify-write boundary.
+        mockWriteQueue = mockWriteQueue.then(async () => {
+          mockStored = JSON.stringify(update(await this.getRawData()));
+        });
+        await mockWriteQueue;
+      },
+    });
   },
 }));
 jest.mock('../../services/ServiceBase', () => ({
   __esModule: true,
-  // oxlint-disable-next-line max-classes-per-file -- Service and storage boundaries use separate test doubles.
-  default: class {
-    backgroundApi: IBackgroundApi;
-
-    constructor({ backgroundApi }: { backgroundApi: IBackgroundApi }) {
-      this.backgroundApi = backgroundApi;
-    }
+  default: function ServiceBaseMock(
+    this: { backgroundApi: IBackgroundApi },
+    { backgroundApi }: { backgroundApi: IBackgroundApi },
+  ) {
+    this.backgroundApi = backgroundApi;
   },
 }));
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
@@ -85,6 +84,10 @@ jest.mock('./WalletConnectRequestProxyCosmos', () => ({
 jest.mock('./WalletConnectRequestProxyEth', () => ({
   WalletConnectRequestProxyEth: jest.fn(),
 }));
+
+class TestRequestProxy extends WalletConnectRequestProxy {
+  override providerName = IInjectedProviderNames.ethereum;
+}
 
 describe('WalletConnect persisted display identity', () => {
   beforeEach(() => {
@@ -117,7 +120,9 @@ describe('WalletConnect persisted display identity', () => {
         serviceDiscovery: { buildWebsiteIconUrl },
         serviceSignature: { addConnectedSite: jest.fn() },
         serviceWalletConnect: {
-          getNotSupportedChains: jest.fn(async () => []),
+          getSessionProposalSupport: jest.fn(async () => ({
+            canApprove: true,
+          })),
           batchEmitNetworkChangedEvent: jest.fn(),
           getActiveSessions: jest.fn(async () => ({ 'session-topic': {} })),
         },
@@ -521,9 +526,6 @@ describe('WalletConnect topic isolation', () => {
     const provider = new ProviderApiWalletConnect({
       backgroundApi: { handleProviderMethods },
     });
-    class TestRequestProxy extends WalletConnectRequestProxy {
-      override providerName = IInjectedProviderNames.ethereum;
-    }
     const proxy = new TestRequestProxy({ client: provider });
     const request: WalletKitTypes.SessionRequest = {
       id: 1,
@@ -624,10 +626,7 @@ describe('WalletConnect signing prompt identity', () => {
           },
         }),
       } as unknown as IWalletKit;
-      class SigningRequestProxy extends WalletConnectRequestProxy {
-        override providerName = IInjectedProviderNames.ethereum;
-      }
-      const proxy = new SigningRequestProxy({ client: provider });
+      const proxy = new TestRequestProxy({ client: provider });
       const request = {
         id: 1,
         topic: 'sdk-topic',

@@ -19,10 +19,15 @@ import {
 import type { IShowOnboardingInviteCodeDialog } from '../../../Onboardingv2/components/OnboardingInviteCodeDialog';
 
 const zhTranslations: Record<string, string> = zhMessages;
-const mockNavigation = { pop: jest.fn(), switchTabAsync: jest.fn() };
+const mockNavigation = {
+  pop: jest.fn(),
+  popStack: jest.fn(),
+  switchTabAsync: jest.fn(),
+};
 const mockClearTransport = jest.fn();
 const mockFlushToast = jest.fn();
-let mockSource: 'onboarding' | 'deviceDetails' = 'onboarding';
+let mockSource: 'onboarding' | 'deviceDetails' | 'primeDashboard' =
+  'onboarding';
 let mockClaimState: 'success' | 'redeemed' = 'success';
 let mockClaimOverride:
   | {
@@ -46,8 +51,25 @@ jest.mock('@onekeyhq/components', () => {
   const Container = ({ children }: { children?: ReactNode }) =>
     React.createElement('div', null, children);
   return {
-    Page: Object.assign(Container, { Header: () => null, Body: Container }),
-    NavCloseButton: () => null,
+    Page: Object.assign(Container, {
+      Header: ({
+        headerShown,
+        headerLeft,
+      }: {
+        headerShown?: boolean;
+        headerLeft?: () => ReactNode;
+      }) =>
+        headerShown === false
+          ? null
+          : React.createElement(React.Fragment, null, headerLeft?.()),
+      Body: Container,
+    }),
+    NavCloseButton: ({ onPress }: { onPress?: () => void }) =>
+      React.createElement('button', {
+        'data-testid': 'prime-gift-close',
+        onClick: onPress,
+        type: 'button',
+      }),
     XStack: Container,
     useSafeAreaInsets: () => ({ top: 0 }),
   };
@@ -117,6 +139,27 @@ jest.mock('../../hooks/usePrimeGiftClaim', () => ({
         };
   },
 }));
+let mockClaimSource: {
+  isQuestionVisible: boolean;
+  isAnswered: boolean;
+  submitResult: { ok: true; discoveryChannel?: string } | { ok: false };
+} = { isQuestionVisible: false, isAnswered: true, submitResult: { ok: true } };
+const mockClaimSourceSubmit = jest.fn();
+jest.mock('../../hooks/usePrimeGiftClaimSource', () => ({
+  usePrimeGiftClaimSource: () => ({
+    optionSet: 'zh-CN',
+    options: ['friend', 'other'],
+    isQuestionVisible: mockClaimSource.isQuestionVisible,
+    isAnswered: mockClaimSource.isAnswered,
+    selectedChannel: undefined,
+    select: jest.fn(),
+    hasStoredAnswer: false,
+    submit: () => {
+      mockClaimSourceSubmit();
+      return mockClaimSource.submitResult;
+    },
+  }),
+}));
 jest.mock('../../hooks/usePrimeGiftMessages', () => ({
   usePrimeGiftReasonMessage: () => (message?: string) => message,
 }));
@@ -134,6 +177,8 @@ jest.mock('../../components/PrimeGiftViews', () => {
   return {
     PrimeGiftClaimView: ({
       error,
+      hint,
+      isPrimaryDisabled,
       isAccountReady,
       isProcessing,
       onLogout,
@@ -142,6 +187,8 @@ jest.mock('../../components/PrimeGiftViews', () => {
       redemptionCode,
     }: {
       error?: string;
+      hint?: string;
+      isPrimaryDisabled?: boolean;
       isAccountReady?: boolean;
       isProcessing?: boolean;
       onLogout?: () => void;
@@ -152,7 +199,21 @@ jest.mock('../../components/PrimeGiftViews', () => {
       React.createElement(
         'div',
         null,
-        React.createElement('button', { onClick: onSubmit }, primaryLabel),
+        React.createElement(
+          'button',
+          {
+            disabled: isPrimaryDisabled,
+            onClick: isPrimaryDisabled ? undefined : onSubmit,
+          },
+          primaryLabel,
+        ),
+        hint
+          ? React.createElement(
+              'span',
+              { 'data-testid': 'prime-gift-claim-hint' },
+              hint,
+            )
+          : null,
         redemptionCode
           ? React.createElement(
               'span',
@@ -218,6 +279,11 @@ beforeEach(() => {
   mockSource = 'onboarding';
   mockClaimState = 'success';
   mockClaimOverride = undefined;
+  mockClaimSource = {
+    isQuestionVisible: false,
+    isAnswered: true,
+    submitResult: { ok: true },
+  };
   mockLogoutReason = '';
   getCreatedWallet.mockReturnValue(wallet);
   getReferralCheck.mockResolvedValue({ data: false, bindable: true });
@@ -331,11 +397,35 @@ it('closes an already redeemed claim with Done and does not verify or redeem', (
     </IntlProvider>,
   );
   expect(screen.queryByText(zhTranslations.enter_wallet)).toBeNull();
+  // The verify step states the reason; no duplicate alert.
+  expect(screen.queryByTestId('prime-gift-error')).toBeNull();
   fireEvent.click(screen.getByText(zhTranslations['global.done']));
   expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
   expect(mockNavigation.switchTabAsync).not.toHaveBeenCalled();
   expect(mockVerify).not.toHaveBeenCalled();
   expect(mockRedeem).not.toHaveBeenCalled();
+});
+
+it('returns a Prime-page claim to the dashboard', () => {
+  mockSource = 'primeDashboard';
+  const view = render(
+    <IntlProvider locale="zh-CN" messages={zhTranslations}>
+      <PrimeGiftPage />
+    </IntlProvider>,
+  );
+  fireEvent.click(screen.getByText(zhTranslations['global.done']));
+  expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
+  expect(mockNavigation.pop).not.toHaveBeenCalled();
+
+  mockClaimState = 'redeemed';
+  view.rerender(
+    <IntlProvider locale="zh-CN" messages={zhTranslations}>
+      <PrimeGiftPage />
+    </IntlProvider>,
+  );
+  fireEvent.click(screen.getByTestId('prime-gift-close'));
+  expect(mockNavigation.popStack).toHaveBeenCalledTimes(2);
+  expect(mockNavigation.pop).not.toHaveBeenCalled();
 });
 
 it('closes device-details success back to the caller', () => {
@@ -411,4 +501,50 @@ it('returns to sign in after logout and drops the previous account code', () => 
   expect(screen.queryByTestId('prime-gift-redemption-code')).toBeNull();
   expect(screen.queryByTestId('prime-gift-error')).toBeNull();
   expect(screen.queryByTestId('prime-gift-logout')).toBeNull();
+});
+
+it('disables claiming until a source is chosen and attaches the answer to the claim', () => {
+  mockSource = 'deviceDetails';
+  mockClaimOverride = {
+    isLoggedIn: true,
+    user: { displayEmail: 'ada@example.com' },
+    code: 'OKP-NEW',
+    isQuerying: false,
+    isSubmitting: false,
+    verification: { hasCode: true, status: 'available' },
+  };
+  mockClaimSource = {
+    isQuestionVisible: true,
+    isAnswered: false,
+    submitResult: { ok: false },
+  };
+  const view = render(
+    <IntlProvider locale="zh-CN" messages={zhTranslations}>
+      <PrimeGiftPage />
+    </IntlProvider>,
+  );
+  expect(screen.getByTestId('prime-gift-claim-hint').textContent).toBe(
+    zhTranslations.prime_gift_claim_source_required__msg,
+  );
+  const primaryButton = screen.getByText(
+    zhTranslations.prime_gift__title,
+  ) as HTMLButtonElement;
+  expect(primaryButton.disabled).toBe(true);
+  fireEvent.click(primaryButton);
+  expect(mockRedeem).not.toHaveBeenCalled();
+
+  mockClaimSource = {
+    isQuestionVisible: true,
+    isAnswered: true,
+    submitResult: { ok: true, discoveryChannel: 'friend' },
+  };
+  view.rerender(
+    <IntlProvider locale="zh-CN" messages={zhTranslations}>
+      <PrimeGiftPage />
+    </IntlProvider>,
+  );
+  expect(screen.queryByTestId('prime-gift-claim-hint')).toBeNull();
+  fireEvent.click(screen.getByText(zhTranslations.prime_gift__title));
+  expect(mockRedeem).toHaveBeenCalledWith({ discoveryChannel: 'friend' });
+  expect(mockClaimSourceSubmit).toHaveBeenCalledTimes(1);
 });

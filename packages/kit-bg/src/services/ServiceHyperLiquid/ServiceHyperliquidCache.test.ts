@@ -1,3 +1,4 @@
+import { PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import {
   swrCacheUtils,
   swrKeys,
@@ -5,7 +6,9 @@ import {
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
 import type { IBook } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
+import { SimpleDbEntityPerp } from '../../dbs/simple/entity/SimpleDbEntityPerp';
 import {
+  perpsAbstractionModeAtom,
   perpsAccountDisplaySnapshotAtom,
   perpsActiveAccountAtom,
   perpsActiveAccountStatusInfoAtom,
@@ -26,6 +29,7 @@ import ServiceHyperliquidCache, {
 import type {
   IPerpsAccountDisplayCacheSpotBalances,
   IPerpsL2BookSnapshotCacheEntry,
+  ISimpleDbPerpData,
 } from '../../dbs/simple/entity/SimpleDbEntityPerp';
 
 function buildBook({
@@ -436,116 +440,230 @@ describe('ServiceHyperliquidCache account display hydration', () => {
     await expect(perpsSpotBalancesAtom.get()).resolves.toEqual(previousSpot);
   });
 
-  it.each([true, false, undefined])(
-    'persists completeness changes (%s) inside the throttle window through both display caches',
-    async (hasUnsupportedBalances) => {
-      jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
-      let stored: IPerpsAccountDisplayCacheSpotBalances | undefined;
-      const service = new ServiceHyperliquidCache({
-        backgroundApi: {
-          simpleDb: {
-            perp: {
-              setPerpsAccountDisplaySpotBalances: jest.fn(
-                async ({
-                  data,
-                }: {
-                  data: IPerpsAccountDisplayCacheSpotBalances;
-                }) => {
-                  stored = data;
-                },
-              ),
-              getUserAbstractionMode: jest
-                .fn()
-                .mockResolvedValue(EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT),
-              getPerpsAccountDisplayCache: jest.fn(async () => ({
-                spotBalances: { data: stored, updatedAt: Date.now() },
-              })),
-            },
-          },
-        },
+  it.each([
+    EHyperLiquidAbstractionMode.DISABLED,
+    EHyperLiquidAbstractionMode.DEX_ABSTRACTION,
+  ])(
+    'hydrates current totals and clears unknown USDC for the selected %s account',
+    async (mode) => {
+      const time = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      let data: ISimpleDbPerpData = {};
+      const perp = new SimpleDbEntityPerp();
+      jest.spyOn(perp, 'getPerpData').mockImplementation(async () => data);
+      jest.spyOn(perp, 'setPerpData').mockImplementation(async (update) => {
+        data = update(data);
       });
-      await perpsActiveAccountAtom.set({
+      jest.spyOn(perp, 'getUserAbstractionMode').mockResolvedValue(mode);
+      const service = new ServiceHyperliquidCache({
+        backgroundApi: { simpleDb: { perp } },
+      });
+      const account = {
         accountAddress: '0xabc',
         accountId: null,
         indexedAccountId: null,
         deriveType: 'default',
-      });
-      await perpsActiveAccountStatusInfoAtom.set(undefined);
-      await perpsAccountDisplaySnapshotAtom.set({ entries: {} });
-      await service.writePerpsAccountDisplaySpotBalances({
-        accountAddress: '0xabc',
-        balances: [
-          { coin: 'USDC', token: 0, total: '100', hold: '25', entryNtl: '0' },
-        ],
-        spotTotalUsd: '100',
-        hasUnsupportedBalances,
-      });
-      await perpsSpotBalancesAtom.set(undefined);
-      await service.hydratePerpsAccountDisplayCache('0xabc');
-      await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      } as const;
+      const legacySummary = {
+        accountAddress: account.accountAddress,
         accountValue: '100',
-        withdrawable: '75',
-        isLoading: false,
-        isAccountValuePartial: hasUnsupportedBalances,
-      });
-      await service.writePerpsAccountDisplaySnapshot({
-        accountAddress: '0xabc',
-      });
-      await expect(
-        perpsAccountDisplaySnapshotAtom.get(),
-      ).resolves.toMatchObject({
-        entries: {
-          '0xabc': {
-            accountValue: '100',
-            isAccountValuePartial: hasUnsupportedBalances,
-          },
-        },
-      });
-
-      // Value-only updates remain throttled, including legacy undefined -> false.
-      const nextData = {
-        accountAddress: '0xabc' as const,
-        balances: [],
-        spotTotalUsd: '150',
-        hasUnsupportedBalances: Boolean(hasUnsupportedBalances),
+        totalMarginUsed: undefined,
+        crossAccountValue: undefined,
+        crossMaintenanceMarginUsed: undefined,
+        isolatedMarginUsed: undefined,
+        totalNtlPos: undefined,
+        totalRawUsd: undefined,
+        withdrawable: '95',
+        totalUnrealizedPnl: undefined,
       };
-      await perpsSpotBalancesAtom.set(nextData);
-      await service.writePerpsAccountDisplaySpotBalances(nextData);
-      await service.writePerpsAccountDisplaySnapshot({
-        accountAddress: '0xabc',
-      });
-      expect(stored?.spotTotalUsd).toBe('100');
-      expect(
-        (await perpsAccountDisplaySnapshotAtom.get()).entries['0xabc']
-          .accountValue,
-      ).toBe('100');
-
-      // Both transitions bypass the same 5-second window and survive hydration.
-      const changedData = {
-        ...nextData,
-        hasUnsupportedBalances: !hasUnsupportedBalances,
-      };
-      await perpsSpotBalancesAtom.set(changedData);
-      await service.writePerpsAccountDisplaySpotBalances(changedData);
-      await service.writePerpsAccountDisplaySnapshot({
-        accountAddress: '0xabc',
-      });
+      await perpsActiveAccountAtom.set(account);
+      await perpsActiveAccountStatusInfoAtom.set(undefined);
       await perpsSpotBalancesAtom.set(undefined);
-      await service.hydratePerpsAccountDisplayCache('0xabc');
+      await perpsActiveAccountSummaryAtom.set(undefined);
+
+      await perp.setPerpsAccountDisplaySummary({
+        accountAddress: account.accountAddress,
+        data: legacySummary,
+      });
+      await service.hydratePerpsAccountDisplayCache(account.accountAddress);
       await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
-        accountValue: '150',
-        isAccountValuePartial: !hasUnsupportedBalances,
+        availableUsdc: undefined,
       });
+
+      await service.writePerpsAccountDisplaySummary({
+        ...legacySummary,
+        usdcWithdrawable: '75',
+      });
+      await perpsActiveAccountSummaryAtom.set(undefined);
+      await service.hydratePerpsAccountDisplayCache(account.accountAddress);
+      await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+        availableUsdc: '75',
+      });
+      await perpsActiveAccountAtom.set({ ...account, accountAddress: '0xdef' });
+      await service.hydratePerpsAccountDisplayCache('0xdef');
+      await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+        availableUsdc: undefined,
+      });
+      await perpsActiveAccountAtom.set(account);
+      time.mockReturnValue(1_000_001);
+      await service.writePerpsAccountDisplaySummary({
+        ...legacySummary,
+        accountValue: '20',
+        withdrawable: '11',
+      });
+      await perpsActiveAccountSummaryAtom.set(undefined);
+      await service.hydratePerpsAccountDisplayCache(account.accountAddress);
+      await expect(perpsActiveAccountSummaryAtom.get()).resolves.toMatchObject({
+        accountValue: '20',
+        withdrawable: '11',
+      });
+      await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+        availableUsdc: undefined,
+      });
+
+      time.mockReturnValue(1_000_002 + PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS);
+      await perpsActiveAccountSummaryAtom.set(undefined);
+      await service.hydratePerpsAccountDisplayCache(account.accountAddress);
       await expect(
-        perpsAccountDisplaySnapshotAtom.get(),
-      ).resolves.toMatchObject({
-        entries: {
-          '0xabc': {
-            accountValue: '150',
-            isAccountValuePartial: !hasUnsupportedBalances,
-          },
-        },
-      });
+        perpsActiveAccountSummaryAtom.get(),
+      ).resolves.toBeUndefined();
     },
   );
+
+  it('discards a display snapshot when the account switches during the equity read', async () => {
+    const service = new ServiceHyperliquidCache({ backgroundApi: {} });
+    const firstAccount = {
+      accountAddress: '0xabc',
+      accountId: null,
+      indexedAccountId: null,
+      deriveType: 'default',
+    } as const;
+    await perpsActiveAccountAtom.set(firstAccount);
+    await perpsAccountDisplaySnapshotAtom.set({ entries: {} });
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const getValue = perpsComputedAccountValueAtom.get;
+    jest
+      .spyOn(perpsComputedAccountValueAtom, 'get')
+      .mockImplementationOnce(async () => {
+        started.resolve();
+        await resume.promise;
+        return getValue();
+      });
+    const writing = service.writePerpsAccountDisplaySnapshot({
+      accountAddress: firstAccount.accountAddress,
+    });
+    await started.promise;
+    const nextAddress = '0xdef';
+    await perpsActiveAccountAtom.set({
+      ...firstAccount,
+      accountAddress: nextAddress,
+    });
+    await perpsAbstractionModeAtom.set({
+      accountAddress: nextAddress,
+      mode: EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT,
+      source: 'live',
+    });
+    await perpsSpotBalancesAtom.set({
+      accountAddress: nextAddress,
+      balances: [],
+      spotTotalUsd: '87',
+    });
+    resume.resolve();
+    await writing;
+    await expect(perpsAccountDisplaySnapshotAtom.get()).resolves.toEqual({
+      entries: {},
+    });
+  });
+
+  it('rejects legacy totals and restores marked holdings from the new cache', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    let stored: IPerpsAccountDisplayCacheSpotBalances | undefined;
+    const service = new ServiceHyperliquidCache({
+      backgroundApi: {
+        simpleDb: {
+          perp: {
+            setPerpsAccountDisplaySpotBalances: jest.fn(
+              async ({
+                data,
+              }: {
+                data: IPerpsAccountDisplayCacheSpotBalances;
+              }) => {
+                stored = data;
+              },
+            ),
+            getUserAbstractionMode: jest
+              .fn()
+              .mockResolvedValue(EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT),
+            getPerpsAccountDisplayCache: jest.fn(async () => ({
+              spotBalances: { data: stored, updatedAt: Date.now() },
+            })),
+          },
+        },
+      },
+    });
+    await perpsActiveAccountAtom.set({
+      accountAddress: '0xabc',
+      accountId: null,
+      indexedAccountId: null,
+      deriveType: 'default',
+    });
+    await perpsActiveAccountStatusInfoAtom.set(undefined);
+    await perpsAccountDisplaySnapshotAtom.set({ entries: {} });
+    stored = { accountAddress: '0xabc', balances: [], spotTotalUsd: '100' };
+    await perpsSpotBalancesAtom.set(undefined);
+    await service.hydratePerpsAccountDisplayCache('0xabc');
+    await expect(perpsSpotBalancesAtom.get()).resolves.toBeUndefined();
+    stored = { ...stored, usesSpotMarks: true };
+    await service.hydratePerpsAccountDisplayCache('0xabc');
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '100',
+      accountHealthEquityUsd: '100',
+    });
+    const holding = { coin: '+1', total: '10', hold: '0', entryNtl: '1' };
+    // A legacy mixed total can still be displayed, but cannot stand in for health equity.
+    stored = {
+      accountAddress: '0xabc',
+      balances: [holding],
+      spotTotalUsd: '2.5',
+      usesSpotMarks: true,
+    };
+    await service.hydratePerpsAccountDisplayCache('0xabc');
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '2.5',
+      accountHealthEquityUsd: undefined,
+    });
+    await service.writePerpsAccountDisplaySpotBalances({
+      accountAddress: '0xabc',
+      balances: [holding],
+      spotTotalUsd: '2.5',
+      spotTokenTotalUsd: '0',
+    });
+    await service.hydratePerpsAccountDisplayCache('0xabc');
+    await expect(perpsSpotBalancesAtom.get()).resolves.toMatchObject({
+      balances: [holding],
+      spotTotalUsd: '2.5',
+      spotTokenTotalUsd: '0',
+    });
+    await service.writePerpsAccountDisplaySnapshot({ accountAddress: '0xabc' });
+    await expect(perpsAccountDisplaySnapshotAtom.get()).resolves.toMatchObject({
+      entries: { '0xabc': { accountValue: '2.5', hasOutcomeBalances: true } },
+    });
+    const ordinary = { ...holding, coin: 'HYPE', token: 1 };
+    await perpsSpotBalancesAtom.set({
+      accountAddress: '0xabc',
+      balances: [ordinary],
+      spotTotalUsd: '0',
+    });
+    await service.writePerpsAccountDisplaySpotBalances({
+      accountAddress: '0xabc',
+      balances: [ordinary],
+      spotTotalUsd: '0',
+      spotTokenTotalUsd: '0',
+    });
+    await service.writePerpsAccountDisplaySnapshot({ accountAddress: '0xabc' });
+    expect(stored?.balances).toEqual([ordinary]);
+    await expect(perpsAccountDisplaySnapshotAtom.get()).resolves.toMatchObject({
+      entries: { '0xabc': { accountValue: '0', hasOutcomeBalances: false } },
+    });
+  });
 });

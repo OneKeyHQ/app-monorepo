@@ -55,8 +55,11 @@ import {
   getBundleIndexHtmlPath,
   getMetadata,
   lastSHA256FailureReason,
+  parseMetadataBuffer,
   readMetadataFileSha256,
+  readVerifiedBundleFile,
   testExtractedSha256FromVerifyAscFile,
+  verifyBundleDirectoryStructure,
   verifyMetadataFileSha256,
   verifySha256,
 } from './bundle';
@@ -66,6 +69,7 @@ import {
   getSkipGPGVerification,
   setNativeVersion,
 } from './libs/store';
+import { createVerifiedFileCache } from './libs/verifiedFileCache';
 
 // --- Helpers ---
 
@@ -416,6 +420,68 @@ test('checkFileHash normalizes Windows drive letters and backslashes', () => {
   }
 });
 
+describe('checkFileHash Windows file URL regression (#13329)', () => {
+  const assets = [
+    'main.123.bundle.js',
+    'vendor.456.bundle.js',
+    'static/js/789.chunk.js',
+  ];
+
+  test.each(['C:', 'D:', 'E:', 'e:'])(
+    'resolves root assets on %s to bundle files instead of index.html',
+    (drive) => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-drive-'));
+      try {
+        const indexContent = '<html>fallback</html>';
+        fs.writeFileSync(path.join(tmpDir, 'index.html'), indexContent);
+        const metadata: Record<string, string> = {
+          'index.html': computeSha512(indexContent),
+        };
+        const baseUrl = `file:///${drive}/Users/RDS%20User/AppData/Roaming/desktop/onekey-bundle/6.5.2-1/build/index.html`;
+        for (const asset of assets) {
+          const assetPath = path.resolve(tmpDir, asset);
+          const content = `console.log('${asset}');`;
+          fs.mkdirSync(path.dirname(assetPath), { recursive: true });
+          fs.writeFileSync(assetPath, content);
+          metadata[asset] = computeSha512(content);
+          const requestUrl = new URL(`/${asset}`, baseUrl).href;
+          const resolved = checkFileHash({
+            bundleDirPath: tmpDir,
+            metadata,
+            driveLetter: 'C:\\',
+            url: decodeURIComponent(requestUrl.substring('file:'.length)),
+          });
+          expect(resolved).toBe(assetPath);
+        }
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test('rejects a tampered non-C drive script even when index.html is valid', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-tampered-'));
+    try {
+      const indexContent = '<html>fallback</html>';
+      fs.writeFileSync(path.join(tmpDir, 'index.html'), indexContent);
+      fs.writeFileSync(path.join(tmpDir, 'main.123.bundle.js'), 'tampered');
+      expect(() =>
+        checkFileHash({
+          bundleDirPath: tmpDir,
+          metadata: {
+            'index.html': computeSha512(indexContent),
+            'main.123.bundle.js': computeSha512('original script'),
+          },
+          driveLetter: 'C:\\',
+          url: '///D:/main.123.bundle.js',
+        }),
+      ).toThrow('sha512 mismatch');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
 test('getBundleIndexHtmlPath clears bundle data when appVersion mismatches currentAppVersion', () => {
   jest.mocked(clearUpdateBundleData).mockClear();
   jest.mocked(setNativeVersion).mockClear();
@@ -472,6 +538,213 @@ test('getMetadata enforces GPG verification unless both build env and devSetting
     jest.mocked(getSkipGPGVerification).mockReturnValue(false);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('getMetadata reads metadata.json once and parses the verified buffer without TOCTOU re-read', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-meta-once-'));
+  const readSpy = jest.spyOn(openpgp, 'readCleartextMessage');
+  const fsOpenSpy = jest.spyOn(fs, 'openSync');
+  const fsReadSpy = jest.spyOn(fs, 'readFileSync');
+  try {
+    const buildDir = path.join(tmpDir, 'build');
+    fs.mkdirSync(buildDir, { recursive: true });
+    const metadataPath = path.join(tmpDir, 'metadata.json');
+    const content = JSON.stringify({ 'index.html': 'verified_sha512' });
+    fs.writeFileSync(metadataPath, content, 'utf8');
+    const expectedSha256 = crypto
+      .createHash('sha256')
+      .update(Buffer.from(content, 'utf8'))
+      .digest('hex');
+
+    readSpy.mockResolvedValueOnce({
+      verify: async () => [{ verified: Promise.resolve(true) }],
+      getText: () =>
+        JSON.stringify({
+          fileName: 'metadata.json',
+          sha256: expectedSha256,
+          appVersion: '1.0.0',
+          bundleVersion: '7701116',
+          appType: 'electron',
+        }),
+    } as unknown as openpgp.CleartextMessage);
+
+    fsOpenSpy.mockClear();
+    fsReadSpy.mockClear();
+    const metadata = await getMetadata({
+      bundleDir: buildDir,
+      appVersion: '1.0.0',
+      bundleVersion: '7701116',
+      signature: 'signed-msg',
+    });
+
+    expect(metadata).toEqual({ 'index.html': 'verified_sha512' });
+    expect(Object.isFrozen(metadata)).toBe(true);
+    const metadataOpens = fsOpenSpy.mock.calls.filter(
+      ([target]) => target === metadataPath,
+    );
+    expect(metadataOpens).toHaveLength(1);
+    expect(fsReadSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    fsOpenSpy.mockRestore();
+    fsReadSpy.mockRestore();
+    readSpy.mockRestore();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('readVerifiedBundleFile reads file once and returns the verified buffer', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-read-once-'));
+  const fsOpenSpy = jest.spyOn(fs, 'openSync');
+  const fsReadSpy = jest.spyOn(fs, 'readFileSync');
+  try {
+    const content = Buffer.from('console.log("trusted");', 'utf8');
+    const filePath = path.join(tmpDir, 'index.js');
+    fs.writeFileSync(filePath, content);
+    const sha512 = crypto.createHash('sha512').update(content).digest('hex');
+
+    fsOpenSpy.mockClear();
+    fsReadSpy.mockClear();
+    const result = readVerifiedBundleFile({
+      bundleDirPath: tmpDir,
+      metadata: { 'index.js': sha512 },
+      driveLetter: '',
+      url: '/index.js',
+    });
+
+    expect(result.filePath).toBe(path.resolve(tmpDir, 'index.js'));
+    expect(result.buffer.equals(content)).toBe(true);
+    const fileOpens = fsOpenSpy.mock.calls.filter(
+      ([target]) => target === result.filePath,
+    );
+    expect(fileOpens).toHaveLength(1);
+    expect(fsReadSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    fsOpenSpy.mockRestore();
+    fsReadSpy.mockRestore();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('readVerifiedBundleFile reuses a verified buffer from the cache without re-reading or re-hashing', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-read-cache-'));
+  const fsOpenSpy = jest.spyOn(fs, 'openSync');
+  const hashSpy = jest.spyOn(crypto, 'createHash');
+  try {
+    const content = Buffer.from('fake-mp4-bytes', 'utf8');
+    const filePath = path.join(tmpDir, 'static', 'media', 'clip.mp4');
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, content);
+    const sha512 = crypto.createHash('sha512').update(content).digest('hex');
+    const params = {
+      bundleDirPath: tmpDir,
+      metadata: { 'static/media/clip.mp4': sha512 },
+      driveLetter: '',
+      url: '/static/media/clip.mp4',
+    };
+    const verifiedCache = createVerifiedFileCache();
+
+    fsOpenSpy.mockClear();
+    hashSpy.mockClear();
+    const first = readVerifiedBundleFile({ ...params, verifiedCache });
+    expect(first.buffer.equals(content)).toBe(true);
+    expect(hashSpy).toHaveBeenCalledTimes(1);
+
+    // Tamper on disk after verification: cached bytes are the verified ones.
+    fs.writeFileSync(filePath, 'tampered');
+    fsOpenSpy.mockClear();
+    hashSpy.mockClear();
+    const second = readVerifiedBundleFile({ ...params, verifiedCache });
+    expect(second.buffer).toBe(first.buffer);
+    expect(second.buffer.equals(content)).toBe(true);
+    expect(fsOpenSpy).not.toHaveBeenCalled();
+    expect(hashSpy).not.toHaveBeenCalled();
+
+    // Without the cache the tampered file is still rejected.
+    expect(() => readVerifiedBundleFile(params)).toThrow('sha512 mismatch');
+  } finally {
+    fsOpenSpy.mockRestore();
+    hashSpy.mockRestore();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('readVerifiedBundleFile does not cache files that fail sha512 verification', () => {
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'bundle-read-cache-bad-'),
+  );
+  try {
+    const filePath = path.join(tmpDir, 'clip.mp4');
+    fs.writeFileSync(filePath, 'untrusted');
+    const verifiedCache = createVerifiedFileCache();
+    const params = {
+      bundleDirPath: tmpDir,
+      metadata: { 'clip.mp4': 'f'.repeat(128) },
+      driveLetter: '',
+      url: '/clip.mp4',
+      verifiedCache,
+    };
+    expect(() => readVerifiedBundleFile(params)).toThrow('sha512 mismatch');
+    expect(verifiedCache.size).toBe(0);
+    expect(() => readVerifiedBundleFile(params)).toThrow('sha512 mismatch');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('verifyBundleDirectoryStructure rejects injected files including nested build/metadata.json', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-dir-scan-'));
+  try {
+    const buildDir = path.join(tmpDir, 'build');
+    fs.mkdirSync(buildDir, { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'metadata.json'), '{}');
+    fs.writeFileSync(path.join(buildDir, 'index.html'), '<html></html>');
+
+    expect(() =>
+      verifyBundleDirectoryStructure(tmpDir, { 'index.html': 'hash' }),
+    ).not.toThrow();
+
+    // Nested build/metadata.json must NOT be silently skipped
+    fs.writeFileSync(path.join(buildDir, 'metadata.json'), '{}');
+    expect(() =>
+      verifyBundleDirectoryStructure(tmpDir, { 'index.html': 'hash' }),
+    ).toThrow('Unexpected file detected in bundle directory');
+    fs.unlinkSync(path.join(buildDir, 'metadata.json'));
+
+    // Inject an unexpected file into build/
+    fs.writeFileSync(path.join(buildDir, 'injected.js'), 'alert(1)');
+    expect(() =>
+      verifyBundleDirectoryStructure(tmpDir, { 'index.html': 'hash' }),
+    ).toThrow('Unexpected file detected in bundle directory');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('parseMetadataBuffer rejects prototype keys and non-string values', () => {
+  expect(() =>
+    parseMetadataBuffer(Buffer.from('{"constructor":"bad"}', 'utf8')),
+  ).toThrow('Invalid metadata.json format');
+  expect(() =>
+    parseMetadataBuffer(Buffer.from('{"index.html":123}', 'utf8')),
+  ).toThrow('Invalid metadata.json format');
+  expect(() =>
+    parseMetadataBuffer(Buffer.from('{"index.html":""}', 'utf8')),
+  ).toThrow('Invalid metadata.json format');
+});
+
+test('readMetadataFileSha256 rejects empty expected appVersion or bundleVersion', async () => {
+  await expect(
+    readMetadataFileSha256(TEST_SIGNATURE, {
+      appVersion: '',
+      bundleVersion: '7701116',
+    }),
+  ).rejects.toThrow('Signed metadata appVersion mismatch');
+  await expect(
+    readMetadataFileSha256(TEST_SIGNATURE, {
+      appVersion: '6.1.0',
+      bundleVersion: '',
+    }),
+  ).rejects.toThrow('Signed metadata bundleVersion mismatch');
 });
 
 test.each(['../outside', 'bad/version', 'a..b'])(

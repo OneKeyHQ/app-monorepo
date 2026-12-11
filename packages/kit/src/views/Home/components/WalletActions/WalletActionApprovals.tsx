@@ -15,11 +15,9 @@ import { RiskApprovalsDot } from './RiskApprovalsDot';
 export function WalletActionApprovals({
   onClose,
   showRiskDot = false,
-  onRiskSeen,
 }: {
   onClose: () => void;
   showRiskDot?: boolean;
-  onRiskSeen?: () => void;
 }) {
   const intl = useIntl();
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -33,9 +31,6 @@ export function WalletActionApprovals({
       networkId: network?.id ?? '',
       source: 'homePage',
     });
-    if (showRiskDot) {
-      onRiskSeen?.();
-    }
     onClose();
     await timerUtils.wait(150);
     void navigateToApprovalList({
@@ -52,8 +47,6 @@ export function WalletActionApprovals({
     wallet?.id,
     wallet?.type,
     account?.indexedAccountId,
-    showRiskDot,
-    onRiskSeen,
   ]);
 
   return (

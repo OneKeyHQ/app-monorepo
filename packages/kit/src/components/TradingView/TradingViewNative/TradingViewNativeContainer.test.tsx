@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+// cspell:ignore MACD
 
 import type { ReactElement, ReactNode, SetStateAction } from 'react';
 import {
@@ -12,7 +13,13 @@ import {
   useState,
 } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import { getMarketDetailTradingViewNativeSource } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/getMarketDetailTradingViewNativeSource';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -20,7 +27,10 @@ import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2
 import {
   type ITradingViewNativeChartSettings,
   type ITradingViewNativeIndicatorSettings,
+  type ITradingViewNativeLayouts,
   createTradingViewNativeChartSettings,
+  createTradingViewNativeIndicatorSettings,
+  createTradingViewNativeLayouts,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { fetchAccountTransactionMarks } from '../utils/accountTransactionMarks';
@@ -29,7 +39,14 @@ import { TRADING_VIEW_NATIVE_KLINE_INTERVALS } from './data/tradingViewNativeInt
 import {
   createTradingViewNativeIndicatorSettingsValue,
   getTradingViewNativeIndicatorSettings,
+  getTradingViewNativeIndicatorSettingsValue,
+  getTradingViewNativeVisibleSubIndicatorCount,
 } from './indicatorSettingsAdapter';
+import { TradingViewNativeLayoutsContext } from './layouts/TradingViewNativeLayoutsContext';
+import {
+  TradingViewNativeMultiChartControlsContext,
+  TradingViewNativeMultiChartPanelContext,
+} from './multiChart/TradingViewNativeMultiChartPanelContext';
 import { TradingViewNativeChartActiveContext } from './TradingViewNativeChartActiveContext';
 import {
   TradingViewNativeChartArea,
@@ -38,7 +55,13 @@ import {
 } from './TradingViewNativeContainer';
 import { TRADING_VIEW_NATIVE_SUB_INDICATORS } from './utils/chartIndicators';
 
+import type { ITradingViewNativeLayoutsController } from './layouts/TradingViewNativeLayoutsContext';
+import type {
+  ITradingViewNativeMultiChartControlsSlot,
+  ITradingViewNativeMultiChartPanelScope,
+} from './multiChart/TradingViewNativeMultiChartPanelContext';
 import type { ITradingViewNativeChartProps } from './TradingViewNativeChart.types';
+import type { ITradingViewNativeFullscreenIndicatorPanelProps } from './TradingViewNativeFullscreenIndicatorPanel';
 import type {
   ITradingViewNativeChartType,
   ITradingViewNativeDataState,
@@ -87,6 +110,14 @@ let mockChartAreaOnLayout:
 const mockTradingViewNativeChartControlsContainer = jest.fn<null, [unknown]>(
   () => null,
 );
+interface IMockIntervalDropdownProps {
+  intervalConfig: { activeInterval: string } | null;
+  onIntervalChange: (interval: string) => void;
+}
+const mockTradingViewNativeIntervalDropdown = jest.fn<
+  null,
+  [IMockIntervalDropdownProps]
+>(() => null);
 const mockTradingViewNativeChart = jest.fn<null, [unknown]>(() => null);
 const mockTradingViewNativeChartSettingsButton = jest.fn<
   null,
@@ -103,6 +134,10 @@ const mockShowTradingViewNativeIndicatorSettingsDialog = jest.fn<
   void,
   [unknown]
 >();
+const mockTradingViewNativeFullscreenIndicatorPanel = jest.fn<
+  ReactNode,
+  [ITradingViewNativeFullscreenIndicatorPanelProps]
+>(() => <div data-testid="fullscreen-indicator-panel" />);
 const mockTradingViewNativeFullscreenButton = jest.fn<
   ReactNode,
   [{ onPress: () => void }]
@@ -117,10 +152,15 @@ const mockTradingViewNativeFullscreenButton = jest.fn<
 let mockDataProviderKey = 'market:evm--1:0xabc:TOKEN';
 let mockDataState: ITradingViewNativeDataState;
 let mockActiveInterval = '60';
+// The interval of the candles on screen, the picked one's until they load.
+let mockDisplayedInterval: string | undefined;
 let mockCandleIntervalSeconds = 3600;
 let mockChartType: 'candlestick' | 'line' = 'candlestick';
 let mockPoints: IMarketTokenKLineDataPoint[];
 let mockVisibleTimeRange: { from: number; to: number } | undefined;
+const mockGetVisibleTimeRange = jest.fn(
+  (_options?: { requireCandleInView?: boolean }) => mockVisibleTimeRange,
+);
 let mockViewportRequest: unknown;
 let mockInitialChartSettings: ITradingViewNativeChartSettings | undefined;
 let mockPersistedChartSettings: ITradingViewNativeChartSettings | undefined;
@@ -135,6 +175,8 @@ let mockPersistedIndicatorSettings:
   | ITradingViewNativeIndicatorSettings
   | undefined;
 let mockIndicatorSettingsPersistence: Promise<void> | undefined;
+// The saved chart layouts every namespace reads; the open one scopes drawings.
+let mockLayouts: ITradingViewNativeLayouts | undefined;
 let mockRealtimePointListener:
   | ((point: IMarketTokenKLineDataPoint) => void)
   | undefined;
@@ -152,7 +194,12 @@ const mockUseTradingViewNativeKLine = jest.fn(
       chartPictureVersion: 0,
       dataProviderKey: mockDataProviderKey,
       dataState: mockDataState,
-      getVisibleTimeRange: () => mockVisibleTimeRange,
+      displayedInterval:
+        TRADING_VIEW_NATIVE_KLINE_INTERVALS.find(
+          (interval) =>
+            interval.value === (mockDisplayedInterval ?? mockActiveInterval),
+        ) ?? TRADING_VIEW_NATIVE_KLINE_INTERVALS[4],
+      getVisibleTimeRange: mockGetVisibleTimeRange,
       handleHistoryBoundaryPrefetch: mockHandleHistoryBoundaryPrefetch,
       handleIntervalChange: mockHandleIntervalChange,
       handleRetry: mockHandleRetry,
@@ -179,7 +226,19 @@ jest.mock('react-intl', () => ({
   useIntl: () => mockIntl,
 }));
 
+const mockSaveChartDataCsv = jest.fn(async (_csv: string, _fileName: string) =>
+  Promise.resolve(true),
+);
+jest.mock('./layouts/chartDataExport', () => ({
+  ...jest.requireActual<Record<string, unknown>>('./layouts/chartDataExport'),
+  saveTradingViewNativeChartDataCsv: (csv: string, fileName: string) =>
+    mockSaveChartDataCsv(csv, fileName),
+}));
+
 jest.mock('@onekeyhq/components', () => ({
+  getFontSize: (size: '$bodyXs' | '$bodySm' | '$bodyMd') =>
+    ({ $bodyXs: 11, $bodySm: 12, $bodyMd: 14 })[size],
+  useMedia: () => ({ gtMd: true }),
   IconButton: ({
     onPress,
     testID,
@@ -280,6 +339,7 @@ jest.mock('@onekeyhq/components', () => ({
     textDisabled: { val: '#textDisabled' },
     textSubdued: { val: '#textSubdued' },
   }),
+  Toast: { success: jest.fn(), error: jest.fn() },
   YStack: ({ children, testID }: { children?: ReactNode; testID?: string }) => (
     <div data-testid={testID}>{children}</div>
   ),
@@ -291,7 +351,14 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
     typeof import('@onekeyhq/shared/types/tradingViewNative')
   >('@onekeyhq/shared/types/tradingViewNative');
 
+  const useLayouts = () =>
+    [
+      mockLayouts ?? tradingViewNative.createTradingViewNativeLayouts(),
+      () => Promise.resolve(),
+    ] as const;
   return {
+    usePerpsTradingViewLayoutsAtom: useLayouts,
+    useMarketTradingViewLayoutsAtom: useLayouts,
     usePerpsTradingViewChartSettingsPersistAtom: () =>
       React.useState(tradingViewNative.createTradingViewNativeChartSettings),
     usePerpsTradingViewIndicatorSettingsPersistAtom: () =>
@@ -387,6 +454,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   };
 });
 
+jest.mock('./compare/useTradingViewNativeCompareSeries', () => ({
+  useTradingViewNativeCompareSeries: () => new Map(),
+}));
 jest.mock('./data/useTradingViewNativeKLine', () => ({
   useTradingViewNativeKLine: (params: {
     onRealtimePoint?: (point: IMarketTokenKLineDataPoint) => void;
@@ -402,6 +472,14 @@ jest.mock('./TradingViewNativeChartControlsContainer', () => ({
     mockTradingViewNativeChartControlsContainer(props),
 }));
 
+jest.mock(
+  '../TradingViewChartControls/intervalSelector/NativeIntervalDropdown',
+  () => ({
+    TradingViewNativeIntervalDropdown: (props: IMockIntervalDropdownProps) =>
+      mockTradingViewNativeIntervalDropdown(props),
+  }),
+);
+
 jest.mock('./TradingViewNativeChartSettingsButton', () => ({
   TradingViewNativeChartSettingsButton: (props: {
     priceAxisWidth: number;
@@ -416,10 +494,62 @@ jest.mock('./showTradingViewNativeIndicatorSettingsDialog', () => ({
     mockShowTradingViewNativeIndicatorSettingsDialog(options),
 }));
 
+jest.mock('./TradingViewNativeFullscreenIndicatorPanel', () => ({
+  TradingViewNativeFullscreenIndicatorPanel: (
+    props: ITradingViewNativeFullscreenIndicatorPanelProps,
+  ) => mockTradingViewNativeFullscreenIndicatorPanel(props),
+}));
+
 jest.mock('./TradingViewNativeFullscreenButton', () => ({
   TradingViewNativeFullscreenButton: (props: { onPress: () => void }) =>
     mockTradingViewNativeFullscreenButton(props),
 }));
+
+const mockPanelScope: ITradingViewNativeMultiChartPanelScope = {
+  panelId: 'panel-2',
+  indicatorSettingsState: [
+    createTradingViewNativeIndicatorSettings(),
+    jest.fn(),
+  ],
+};
+const mockPlacedControls: ReactNode[] = [];
+const mockDrawingTools: ITradingViewNativeMultiChartControlsSlot['drawingTools'] =
+  {
+    container: null,
+    isCollapsed: false,
+    onCollapsedChange: () => {},
+    getCollapseGain: () => 0,
+  };
+const mockShownControlsSlot: ITradingViewNativeMultiChartControlsSlot = {
+  renderControls: (controls) => {
+    mockPlacedControls.push(controls);
+    return controls;
+  },
+  renderIntervalControl: () => null,
+  drawingTools: mockDrawingTools,
+};
+const mockHiddenControlsSlot: ITradingViewNativeMultiChartControlsSlot = {
+  renderControls: () => null,
+  renderIntervalControl: () => null,
+  drawingTools: mockDrawingTools,
+};
+// A panel that is not selected, whose host shows its interval, e.g. in a
+// header: the controls row is the selected panel's.
+const mockIntervalOnlySlot: ITradingViewNativeMultiChartControlsSlot = {
+  ...mockHiddenControlsSlot,
+  renderIntervalControl: (control) => control,
+};
+
+// The layouts of a page that names its symbols, for an exported file.
+const mockExportController = {
+  namespace: 'perps',
+  getSourceLabel: () => Promise.resolve('BTC'),
+} as unknown as ITradingViewNativeLayoutsController;
+// The same for a Market chart, whose layouts are a namespace of their own.
+const mockMarketExportController: ITradingViewNativeLayoutsController = {
+  ...mockExportController,
+  namespace: 'market',
+};
 
 describe('TradingViewNativeContainer', () => {
   beforeEach(() => {
@@ -427,6 +557,7 @@ describe('TradingViewNativeContainer', () => {
     mockFetchAccountTransactionMarks.mockResolvedValue([]);
     mockDataProviderKey = 'market:evm--1:0xabc:TOKEN';
     mockActiveInterval = '60';
+    mockDisplayedInterval = undefined;
     mockCandleIntervalSeconds = 3600;
     mockChartType = 'candlestick';
     mockDataState = {
@@ -445,6 +576,7 @@ describe('TradingViewNativeContainer', () => {
     mockInitialIndicatorSettings = undefined;
     mockPersistedIndicatorSettings = undefined;
     mockIndicatorSettingsPersistence = undefined;
+    mockLayouts = undefined;
   });
 
   afterEach(() => {
@@ -508,6 +640,26 @@ describe('TradingViewNativeContainer', () => {
     expect(mockTradingViewNativeChart.mock.lastCall?.[0]).toMatchObject({
       priceAxisDecimalPlaces: 1,
       currentPriceLabel: '1278.5',
+    });
+  });
+
+  it('tells the chart that a stock feed sends zero for a volume it lacks', () => {
+    const view = render(
+      <TradingViewNativeContainer
+        source={{ kind: 'stock', stockId: 'NVDA' }}
+      />,
+    );
+    expect(mockTradingViewNativeChart.mock.lastCall?.[0]).toMatchObject({
+      zeroVolumeIsMissing: true,
+    });
+
+    view.rerender(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'ZEC', environment: 'mainnet' }}
+      />,
+    );
+    expect(mockTradingViewNativeChart.mock.lastCall?.[0]).toMatchObject({
+      zeroVolumeIsMissing: false,
     });
   });
 
@@ -643,6 +795,196 @@ describe('TradingViewNativeContainer', () => {
     );
   });
 
+  it('shares the drawings of a token with split-view panels while panes stay per panel', () => {
+    const chart = (
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+        storageNamespace="perps"
+        enableDrawings
+      />
+    );
+    render(chart);
+    expect(mockTradingViewNativeChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enableDrawings: true,
+        drawingStorageKey: `perps:${mockDataProviderKey}`,
+        indicatorPanesStorageKey: 'perps',
+      }),
+    );
+
+    render(
+      <TradingViewNativeMultiChartPanelContext.Provider value={mockPanelScope}>
+        {chart}
+      </TradingViewNativeMultiChartPanelContext.Provider>,
+    );
+    expect(mockTradingViewNativeChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enableDrawings: true,
+        drawingStorageKey: `perps:${mockDataProviderKey}`,
+        indicatorPanesStorageKey: 'perps:panel:panel-2',
+      }),
+    );
+  });
+
+  it('keeps the drawings of a token in the open chart layout', () => {
+    mockLayouts = {
+      ...createTradingViewNativeLayouts(),
+      activeLayoutId: 'l1',
+      layouts: [{ id: 'l1', name: 'Swing', createdAt: 1, updatedAt: 1 }],
+    };
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+        storageNamespace="perps"
+        enableDrawings
+      />,
+    );
+    expect(mockTradingViewNativeChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        drawingStorageKey: `layout:perps:l1:${mockDataProviderKey}`,
+        // Pane heights go with the layout's state, not with its key.
+        indicatorPanesStorageKey: 'perps',
+      }),
+    );
+  });
+
+  it('shows the layouts menu in the desktop row of a page that keeps layouts', () => {
+    const controller = {
+      namespace: 'perps',
+    } as ITradingViewNativeLayoutsController;
+    const getLayoutsControl = () =>
+      (
+        mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0] as {
+          layoutsControl?: ReactElement | null;
+        }
+      ).layoutsControl;
+    const renderChart = (
+      layoutMode: 'desktop' | 'mobile',
+      value: ITradingViewNativeLayoutsController | null,
+    ) =>
+      render(
+        <TradingViewNativeLayoutsContext.Provider value={value}>
+          <TradingViewNativeContainer
+            source={{
+              kind: 'hyperliquid',
+              coin: 'BTC',
+              environment: 'mainnet',
+            }}
+            storageNamespace="perps"
+            nativeControlsLayoutMode={layoutMode}
+          />
+        </TradingViewNativeLayoutsContext.Provider>,
+      );
+    renderChart('desktop', controller);
+    expect(getLayoutsControl()).toBeTruthy();
+    // The mobile row has no room for it, and a page without layouts none.
+    renderChart('mobile', controller);
+    expect(getLayoutsControl()).toBeNull();
+    renderChart('desktop', null);
+    expect(getLayoutsControl()).toBeNull();
+    // Layouts of another namespace are not this chart's.
+    renderChart('desktop', { ...controller, namespace: 'market' });
+    expect(getLayoutsControl()).toBeNull();
+  });
+
+  it('names exported data by the interval of the candles it holds', async () => {
+    // 5m is picked, and the 1H candles stay on screen until its history loads.
+    mockActiveInterval = '5';
+    mockDisplayedInterval = '60';
+    mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
+    render(
+      <TradingViewNativeLayoutsContext.Provider value={mockExportController}>
+        <TradingViewNativeContainer
+          source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+          storageNamespace="perps"
+          nativeControlsLayoutMode="desktop"
+        />
+      </TradingViewNativeLayoutsContext.Provider>,
+    );
+    const layoutsControl = (
+      mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0] as {
+        layoutsControl?: ReactElement<{ onExportChartData: () => void }>;
+      }
+    ).layoutsControl;
+    await act(async () => {
+      layoutsControl?.props.onExportChartData();
+    });
+    // The export module loads on the first export.
+    await waitFor(() => expect(mockSaveChartDataCsv).toHaveBeenCalledTimes(1));
+    expect(mockSaveChartDataCsv.mock.calls[0]?.[1]).toMatch(/^BTC_1H_/);
+  });
+
+  it('hands its controls row to the split view that places it', () => {
+    const chart = (
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+        storageNamespace="perps"
+      />
+    );
+    render(
+      <TradingViewNativeMultiChartControlsContext.Provider
+        value={mockHiddenControlsSlot}
+      >
+        {chart}
+      </TradingViewNativeMultiChartControlsContext.Provider>,
+    );
+    // A panel that is not selected leaves its controls to the selected one.
+    expect(mockTradingViewNativeChartControlsContainer).not.toHaveBeenCalled();
+    expect(mockTradingViewNativeChart).toHaveBeenCalled();
+
+    mockPlacedControls.length = 0;
+    render(
+      <TradingViewNativeMultiChartControlsContext.Provider
+        value={mockShownControlsSlot}
+      >
+        {chart}
+      </TradingViewNativeMultiChartControlsContext.Provider>,
+    );
+    expect(mockPlacedControls.length).toBeGreaterThan(0);
+    expect(mockTradingViewNativeChartControlsContainer).toHaveBeenCalled();
+  });
+
+  it('hands its own interval picker to the split view, selected or not', () => {
+    const handleIntervalChange = jest.fn();
+    const handleIntervalSelect = jest.fn();
+    render(
+      <TradingViewNativeMultiChartControlsContext.Provider
+        value={mockIntervalOnlySlot}
+      >
+        <TradingViewNativeContainer
+          source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+          storageNamespace="perps"
+          onIntervalChange={handleIntervalChange}
+          onIntervalSelect={handleIntervalSelect}
+        />
+      </TradingViewNativeMultiChartControlsContext.Provider>,
+    );
+    expect(mockTradingViewNativeChartControlsContainer).not.toHaveBeenCalled();
+    const picker = mockTradingViewNativeIntervalDropdown.mock.calls.at(-1)?.[0];
+    expect(picker?.intervalConfig?.activeInterval).toBe('60');
+
+    // A pick there is the chart's own, as one in its controls row.
+    act(() => picker?.onIntervalChange('15'));
+    expect(mockHandleIntervalChange).toHaveBeenCalledWith('15', undefined);
+    expect(handleIntervalChange).toHaveBeenCalledWith({
+      fromInterval: '60',
+      toInterval: '15',
+    });
+    expect(handleIntervalSelect).toHaveBeenCalledWith('15');
+  });
+
+  it('keeps its interval in its controls row outside a split view', () => {
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+        storageNamespace="perps"
+      />,
+    );
+
+    expect(mockTradingViewNativeChartControlsContainer).toHaveBeenCalled();
+    expect(mockTradingViewNativeIntervalDropdown).not.toHaveBeenCalled();
+  });
+
   it('passes account trade marks to the renderer alongside custom chart components', async () => {
     const mark = {
       id: 'test-buy',
@@ -702,6 +1044,20 @@ describe('TradingViewNativeContainer', () => {
         ],
       }),
     );
+  });
+
+  it('passes the market detail inset to the mobile toolbar', () => {
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'ETH', environment: 'mainnet' }}
+        nativeChartDisplayMode="marketDetail"
+        nativeControlsLayoutMode="mobile"
+        mobileControlsPaddingHorizontal={20}
+      />,
+    );
+    expect(
+      mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0],
+    ).toMatchObject({ mobileControlsPaddingHorizontal: 20 });
   });
 
   it('only shows the quick bar when opted into a mobile layout, including fullscreen', () => {
@@ -864,6 +1220,140 @@ describe('TradingViewNativeContainer', () => {
       });
     },
   );
+
+  it.each([
+    ['list', undefined],
+    ['RSI', 'RSI'],
+  ] as const)(
+    'edits %s settings in a native fullscreen panel without leaving fullscreen',
+    (_label, indicatorId) => {
+      const platform = jest.replaceProperty(platformEnv, 'isNative', true);
+      try {
+        const onFullscreenChange = jest.fn();
+        const chart = (fullscreen: boolean) => (
+          <TradingViewNativeContainer
+            source={{
+              kind: 'hyperliquid',
+              coin: 'ETH',
+              environment: 'mainnet',
+            }}
+            nativeControlsLayoutMode="mobile"
+            showNativeIndicatorQuickBar
+            isNativeChartFullscreen={fullscreen}
+            onNativeChartFullscreenChange={onFullscreenChange}
+          />
+        );
+        const { rerender } = render(chart(true));
+        expect(screen.queryByTestId('fullscreen-indicator-panel')).toBeNull();
+        // The bottom quick bar moves into the rail beside the price axis.
+        expect(
+          screen.queryByTestId(
+            'trading-view-native-indicator-settings-trigger',
+          ),
+        ).toBeNull();
+        expect(
+          screen.getByTestId('trading-view-native-fullscreen-indicator-rail'),
+        ).toBeTruthy();
+        if (indicatorId) {
+          const chartProps = mockTradingViewNativeChart.mock.calls.at(
+            -1,
+          )?.[0] as {
+            onSubIndicatorSettingsPress: (indicator: 'RSI') => void;
+          };
+          act(() => chartProps.onSubIndicatorSettingsPress(indicatorId));
+        } else {
+          fireEvent.click(
+            screen.getByTestId(
+              'trading-view-native-fullscreen-indicator-rail-panel-trigger',
+            ),
+          );
+        }
+        expect(screen.getByTestId('fullscreen-indicator-panel')).toBeTruthy();
+        expect(
+          mockTradingViewNativeFullscreenIndicatorPanel.mock.lastCall?.[0],
+        ).toMatchObject({ initialIndicatorId: indicatorId });
+        expect(onFullscreenChange).not.toHaveBeenCalled();
+        expect(mockPushModal).not.toHaveBeenCalled();
+
+        rerender(chart(false));
+        expect(screen.queryByTestId('fullscreen-indicator-panel')).toBeNull();
+        expect(
+          screen.queryByTestId('trading-view-native-fullscreen-indicator-rail'),
+        ).toBeNull();
+        expect(
+          screen.getByTestId('trading-view-native-indicator-settings-trigger'),
+        ).toBeTruthy();
+        rerender(chart(true));
+        expect(screen.queryByTestId('fullscreen-indicator-panel')).toBeNull();
+        expect(mockPushModal).not.toHaveBeenCalled();
+      } finally {
+        platform.restore();
+      }
+    },
+  );
+
+  it('persists native fullscreen panel toggles and edits, then closes on request', async () => {
+    const platform = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      render(
+        <TradingViewNativeContainer
+          source={{ kind: 'hyperliquid', coin: 'ETH', environment: 'mainnet' }}
+          nativeControlsLayoutMode="mobile"
+          showNativeIndicatorQuickBar
+          isNativeChartFullscreen
+          onNativeChartFullscreenChange={jest.fn()}
+        />,
+      );
+      fireEvent.click(
+        screen.getByTestId(
+          'trading-view-native-fullscreen-indicator-rail-panel-trigger',
+        ),
+      );
+      const panelProps =
+        mockTradingViewNativeFullscreenIndicatorPanel.mock.lastCall?.[0];
+      expect(panelProps?.activeIndicatorValues.has('EMA')).toBe(false);
+      act(() => panelProps?.onIndicatorToggle({ label: 'EMA', value: 'EMA' }));
+      expect(
+        mockPersistedIndicatorSettings?.mainIndicators.find(
+          ({ id }) => id === 'EMA',
+        )?.active,
+      ).toBe(true);
+      expect(
+        mockTradingViewNativeFullscreenIndicatorPanel.mock.lastCall?.[0].activeIndicatorValues.has(
+          'EMA',
+        ),
+      ).toBe(true);
+      const movingAverage = panelProps?.value.indicators.find(
+        ({ id }) => id === 'MA',
+      );
+      expect(movingAverage).toBeDefined();
+      if (!panelProps || !movingAverage) {
+        return;
+      }
+      await act(async () => {
+        await panelProps.onSave({
+          ...movingAverage,
+          lines: movingAverage.lines.map((line, index) =>
+            index === 0 ? { ...line, period: 27 } : line,
+          ),
+        });
+      });
+      expect(mockPersistedIndicatorSettings).toBeDefined();
+      if (!mockPersistedIndicatorSettings) {
+        return;
+      }
+      const savedMovingAverage = getTradingViewNativeIndicatorSettingsValue(
+        mockPersistedIndicatorSettings,
+      ).indicators.find(({ id }) => id === 'MA');
+      expect(savedMovingAverage?.lines[0]?.period).toBe(27);
+      expect(savedMovingAverage?.active).toBe(movingAverage.active);
+
+      act(() => panelProps.onClose());
+      expect(screen.queryByTestId('fullscreen-indicator-panel')).toBeNull();
+    } finally {
+      platform.restore();
+    }
+  });
 
   it.each(['unmount', 'source change'] as const)(
     'cancels pending indicator navigation after %s',
@@ -1172,6 +1662,24 @@ describe('TradingViewNativeContainer', () => {
     expect(layer.firstElementChild).toBe(chartTree);
   });
 
+  it('clears the loading mask when the native chart displays its unavailable state', () => {
+    mockDataState = { status: 'idle' };
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'ZEC', environment: 'mainnet' }}
+        testID="chart"
+      />,
+    );
+    expect(screen.getByTestId('chart-loading')).toBeTruthy();
+
+    const chartProps = mockTradingViewNativeChart.mock.lastCall?.[0] as
+      | { onChartUnavailable: () => void }
+      | undefined;
+    act(() => chartProps?.onChartUnavailable());
+
+    expect(screen.queryByTestId('chart-loading')).toBeNull();
+  });
+
   it('shows the loading animation until the initial K-line points arrive', () => {
     mockDataState = { status: 'idle' };
     const source = {
@@ -1292,6 +1800,18 @@ describe('TradingViewNativeContainer', () => {
           high: 'market.high_abbr',
           low: 'market.low_abbr',
           open: 'market.open_abbr',
+          dataPanel: {
+            amplitude: 'market_chart_amplitude__title',
+            change: 'market.stock_change__title',
+            changePercent: 'market.drawing_change_percent__title',
+            close: 'market.chart_indicator_source_close__option',
+            high: 'market.drawing_high__title',
+            low: 'market.drawing_low__title',
+            open: 'market.chart_indicator_source_open__option',
+            price: 'global.price',
+            time: 'global.time',
+            volume: 'market.chart_indicator_vol__title',
+          },
         },
         locale: 'zh-CN',
       }),
@@ -1560,6 +2080,229 @@ describe('TradingViewNativeContainer', () => {
       }),
     );
   });
+
+  describe('a sub-indicator shown in two panes', () => {
+    const marketSource = {
+      kind: 'market',
+      networkId: 'evm--1',
+      tokenAddress: '0xabc',
+      symbol: 'TOKEN',
+      realtime: 'disabled',
+    } as const;
+
+    beforeEach(() => {
+      mockInitialIndicatorSettings = {
+        ...createTradingViewNativeIndicatorSettings(),
+        subIndicators: [
+          {
+            active: true,
+            id: 'MACD',
+            lines: {},
+            parameters: {},
+            transparency: 0,
+          },
+          {
+            active: true,
+            id: 'MACD',
+            instanceId: 'MACD#2',
+            lines: {},
+            parameters: { fastPeriod: 5 },
+            transparency: 0,
+          },
+        ],
+      };
+    });
+
+    it('draws each pane with its own settings and opens the pressed one on desktop', () => {
+      render(
+        <TradingViewNativeContainer
+          source={marketSource}
+          nativeControlsLayoutMode="desktop"
+        />,
+      );
+
+      const chartProps = mockTradingViewNativeChart.mock.calls.at(
+        -1,
+      )?.[0] as ITradingViewNativeChartProps;
+      expect(
+        chartProps.subIndicatorPanes?.map(
+          ({ indicator, inputValues, instanceId }) => [
+            indicator,
+            instanceId,
+            inputValues.fastPeriod,
+          ],
+        ),
+      ).toEqual([
+        ['MACD', 'MACD', 12],
+        ['MACD', 'MACD#2', 5],
+      ]);
+
+      act(() => chartProps.onSubIndicatorSettingsPress('MACD', 'MACD#2'));
+
+      const dialogOptions = mockShowTradingViewNativeIndicatorSettingsDialog
+        .mock.lastCall?.[0] as {
+        displayMode: string;
+        initialIndicatorId?: string;
+        value: { indicators: { id: string; instanceOf?: string }[] };
+      };
+      expect(dialogOptions.displayMode).toBe('full');
+      expect(dialogOptions.initialIndicatorId).toBe('MACD#2');
+      expect(
+        dialogOptions.value.indicators.find(({ id }) => id === 'MACD#2'),
+      ).toMatchObject({ instanceOf: 'MACD' });
+    });
+
+    it('exports the data of each pane under its own column names', async () => {
+      // Enough candles for both MACDs to have values.
+      mockPoints = Array.from({ length: 60 }, (_, index) => {
+        const close = 100 + index + Math.sin(index / 3) * 10;
+        return {
+          c: close,
+          h: close + 1,
+          l: close - 1,
+          o: close,
+          t: 1000 + index * 3600,
+          v: 10,
+        };
+      });
+      render(
+        <TradingViewNativeLayoutsContext.Provider
+          value={mockMarketExportController}
+        >
+          <TradingViewNativeContainer
+            source={marketSource}
+            nativeControlsLayoutMode="desktop"
+          />
+        </TradingViewNativeLayoutsContext.Provider>,
+      );
+      const layoutsControl = (
+        mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0] as {
+          layoutsControl?: ReactElement<{ onExportChartData: () => void }>;
+        }
+      ).layoutsControl;
+      await act(async () => {
+        layoutsControl?.props.onExportChartData();
+      });
+      await waitFor(() =>
+        expect(mockSaveChartDataCsv).toHaveBeenCalledTimes(1),
+      );
+
+      const [header, ...rows] = (mockSaveChartDataCsv.mock.calls[0]?.[0] ?? '')
+        .split('\n')
+        .map((row) => row.split(','));
+      // The second pane goes by the name the indicator settings give it.
+      expect(header.slice(6)).toEqual([
+        'MACD DIF',
+        'MACD DEA',
+        'MACD',
+        'MACD 2 DIF',
+        'MACD 2 DEA',
+        'MACD 2',
+      ]);
+      // Read by column name, both panes keep their own values: the fast
+      // period is 12 in one and 5 in the other.
+      const lastRow = Object.fromEntries(
+        header.map((name, index) => [name, Number(rows.at(-1)?.[index])]),
+      );
+      expect(Number.isFinite(lastRow['MACD DIF'])).toBe(true);
+      expect(Number.isFinite(lastRow['MACD 2 DIF'])).toBe(true);
+      expect(lastRow['MACD 2 DIF']).not.toBe(lastRow['MACD DIF']);
+    });
+
+    it('counts panes saved in a desktop layout against a mobile limit', () => {
+      // VOL and three MACD panes, as a desktop layout can save them, then
+      // the same settings in a mobile layout that allows four panes.
+      const subIndicator = (
+        id: 'VOL' | 'MACD',
+        instanceId?: string,
+      ): ITradingViewNativeIndicatorSettings['subIndicators'][number] => ({
+        active: true,
+        id,
+        ...(instanceId ? { instanceId } : {}),
+        lines: {},
+        parameters: {},
+        transparency: 0,
+      });
+      mockInitialIndicatorSettings = {
+        ...createTradingViewNativeIndicatorSettings(),
+        subIndicators: [
+          subIndicator('VOL'),
+          subIndicator('MACD'),
+          subIndicator('MACD', 'MACD#2'),
+          subIndicator('MACD', 'MACD#3'),
+        ],
+      };
+      render(
+        <TradingViewNativeContainer
+          source={marketSource}
+          nativeControlsLayoutMode="mobile"
+          showNativeIndicatorQuickBar
+          maxSelectableSubIndicatorCount={4}
+        />,
+      );
+      const paneIds = () =>
+        (
+          mockTradingViewNativeChart.mock.calls.at(
+            -1,
+          )?.[0] as ITradingViewNativeChartProps
+        ).subIndicatorPanes?.map(({ instanceId }) => instanceId);
+      const chip = (indicator: string) =>
+        screen.getByTestId<HTMLButtonElement>(
+          `trading-view-native-indicator-quick-bar-item-${indicator}`,
+        );
+      const controlsProps = () =>
+        mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0] as {
+          subIndicatorPaneCounts?: Record<string, number>;
+        };
+
+      expect(paneIds()).toEqual(['VOL', 'MACD', 'MACD#2', 'MACD#3']);
+      // The selection controls get the same count the quick bar uses.
+      expect(controlsProps().subIndicatorPaneCounts).toEqual({
+        MACD: 3,
+        VOL: 1,
+      });
+      // All four panes are taken: the quick bar offers no fifth one, and the
+      // indicators on show can still be turned off.
+      expect(chip('RSI').disabled).toBe(true);
+      expect(chip('MACD').disabled).toBe(false);
+      fireEvent.click(chip('RSI'));
+      expect(paneIds()).toEqual(['VOL', 'MACD', 'MACD#2', 'MACD#3']);
+
+      // Turning MACD off frees its three panes.
+      fireEvent.click(chip('MACD'));
+      expect(paneIds()).toEqual(['VOL']);
+      expect(controlsProps().subIndicatorPaneCounts).toBeUndefined();
+      expect(chip('RSI').disabled).toBe(false);
+      fireEvent.click(chip('RSI'));
+      expect(paneIds()).toEqual(['VOL', 'RSI']);
+    });
+
+    it('counts both panes and edits the indicator itself on mobile', () => {
+      const onSubIndicatorCountChange = jest.fn();
+      render(
+        <TradingViewNativeContainer
+          source={marketSource}
+          nativeControlsLayoutMode="mobile"
+          onNativeSubIndicatorCountChange={onSubIndicatorCountChange}
+        />,
+      );
+      expect(onSubIndicatorCountChange).toHaveBeenLastCalledWith(2);
+
+      const chartProps = mockTradingViewNativeChart.mock.calls.at(
+        -1,
+      )?.[0] as ITradingViewNativeChartProps;
+      act(() => chartProps.onSubIndicatorSettingsPress('MACD', 'MACD#2'));
+
+      // The mobile editor has one entry per indicator.
+      expect(mockPushModal).toHaveBeenCalledWith('MarketModal', {
+        screen: 'MarketIndicatorSettings',
+        params: { storageNamespace: 'market', indicatorId: 'MACD' },
+      });
+      expect(
+        mockShowTradingViewNativeIndicatorSettingsDialog,
+      ).not.toHaveBeenCalled();
+    });
+  });
   it('starts without indicators and updates series from indicator controls', () => {
     mockDataState = { status: 'live' };
     mockPoints = Array.from({ length: 25 }, (_, index) => ({
@@ -1603,6 +2346,94 @@ describe('TradingViewNativeContainer', () => {
       'ema-2',
       'ema-3',
     ]);
+  });
+
+  it.each([false, true])(
+    'lays out VOL beside KST only when a volume plot is visible (MA enabled: %s)',
+    (showVolumeMA) => {
+      const settings = createTradingViewNativeIndicatorSettingsValue();
+      for (const item of settings.indicators) {
+        item.active = item.id === 'VOL' || item.id === 'KST';
+        if (item.id === 'VOL') {
+          for (const line of item.lines) {
+            line.enabled = showVolumeMA && line.id === 'plot:movingAverage';
+          }
+        }
+      }
+      mockInitialIndicatorSettings =
+        getTradingViewNativeIndicatorSettings(settings);
+      const expected = showVolumeMA ? ['VOL', 'KST'] : ['KST'];
+      expect(
+        getTradingViewNativeVisibleSubIndicatorCount(
+          mockInitialIndicatorSettings,
+        ),
+      ).toBe(expected.length);
+      const onCountChange = jest.fn();
+      render(
+        <TradingViewNativeContainer
+          source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+          onNativeSubIndicatorCountChange={onCountChange}
+        />,
+      );
+      const chart = mockTradingViewNativeChart.mock
+        .lastCall?.[0] as ITradingViewNativeChartProps;
+      expect(chart.subIndicatorPanes?.map((pane) => pane.indicator)).toEqual(
+        expected,
+      );
+      expect(onCountChange).toHaveBeenLastCalledWith(expected.length);
+    },
+  );
+
+  it('restores volume bars on the first mobile tap when saved VOL plots are all hidden', () => {
+    const platform = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      const settings = createTradingViewNativeIndicatorSettingsValue();
+      for (const item of settings.indicators) {
+        item.active = item.id === 'VOL';
+        if (item.active)
+          item.lines.forEach((line) => {
+            line.enabled = false;
+          });
+      }
+      mockInitialIndicatorSettings =
+        getTradingViewNativeIndicatorSettings(settings);
+      mockPoints = [{ c: 12, h: 13, l: 10, o: 11, t: 1000, v: 25 }];
+      const onCountChange = jest.fn();
+      render(
+        <TradingViewNativeContainer
+          source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+          showNativeIndicatorQuickBar
+          maxSelectableSubIndicatorCount={1}
+          onNativeSubIndicatorCountChange={onCountChange}
+        />,
+      );
+      const chip = screen.getByTestId(
+        'trading-view-native-indicator-quick-bar-item-VOL',
+      );
+      expect(chip.getAttribute('aria-pressed')).toBe('false');
+      expect(onCountChange).toHaveBeenLastCalledWith(0);
+      fireEvent.click(chip);
+      expect(chip.getAttribute('aria-pressed')).toBe('true');
+      expect(onCountChange).toHaveBeenLastCalledWith(1);
+      const chart = mockTradingViewNativeChart.mock
+        .lastCall?.[0] as ITradingViewNativeChartProps;
+      expect(chart.subIndicatorPanes?.[0]).toMatchObject({
+        indicator: 'VOL',
+        series: expect.arrayContaining([
+          expect.objectContaining({ values: [25] }),
+        ]),
+      });
+      const saved = mockPersistedIndicatorSettings?.subIndicators.find(
+        ({ id }) => id === 'VOL',
+      );
+      expect(saved?.lines['plot:volume'].enabled).toBe(true);
+      expect(saved?.lines['plot:movingAverage'].enabled).toBe(false);
+      fireEvent.click(chip);
+      expect(chip.getAttribute('aria-pressed')).toBe('false');
+      expect(onCountChange).toHaveBeenLastCalledWith(0);
+    } finally {
+      platform.restore();
+    }
   });
 
   it('tracks visible sub-indicators without rebuilding main-chart series', () => {
@@ -2132,6 +2963,42 @@ describe('TradingViewNativeContainer', () => {
     expect(handleFullscreenChange).toHaveBeenCalledWith(true);
   });
 
+  it('hides the mobile fullscreen control while the chart shows its crosshair', () => {
+    mockDataState = { status: 'live' };
+    mockPoints = [{ c: 100, h: 101, l: 99, o: 100, t: 1, v: 10 }];
+    render(
+      <TradingViewNativeContainer
+        source={{
+          kind: 'market',
+          networkId: 'evm--1',
+          tokenAddress: '0xabc',
+          symbol: 'TOKEN',
+          realtime: 'disabled',
+        }}
+        nativeControlsLayoutMode="mobile"
+        onNativeChartFullscreenChange={jest.fn()}
+      />,
+    );
+    const reportCrosshair = (isVisible: boolean) =>
+      act(() =>
+        (
+          mockTradingViewNativeChart.mock.calls.at(
+            -1,
+          )?.[0] as ITradingViewNativeChartProps
+        ).onCrosshairVisibleChange?.(isVisible),
+      );
+    const queryFullscreenToggle = () =>
+      screen.queryByTestId('trading-view-native-fullscreen-toggle');
+    expect(queryFullscreenToggle()).not.toBeNull();
+
+    // The crosshair data panel can reach the corner the control sits in.
+    reportCrosshair(true);
+    expect(queryFullscreenToggle()).toBeNull();
+
+    reportCrosshair(false);
+    expect(queryFullscreenToggle()).not.toBeNull();
+  });
+
   it('reuses the native runtime across fullscreen and resets it for another data provider', () => {
     const source = {
       kind: 'market' as const,
@@ -2177,27 +3044,50 @@ describe('TradingViewNativeContainer', () => {
     expect(getRuntimeRef()).not.toBe(inlineRuntimeRef);
   });
 
-  it.each([true, false])(
-    'preserves the perps canvas on interval changes only for native=%s',
-    (isNative) => {
+  it.each([
+    { isNative: true, storageNamespace: 'perps' as const },
+    { isNative: true, storageNamespace: 'swap' as const },
+    { isNative: true, storageNamespace: undefined },
+    { isNative: false, storageNamespace: 'perps' as const },
+    { isNative: false, storageNamespace: 'swap' as const },
+    { isNative: false, storageNamespace: undefined },
+  ])(
+    'preserves the canvas on interval changes only on native (native=$isNative, namespace=$storageNamespace)',
+    ({ isNative, storageNamespace }) => {
       const platform = jest.replaceProperty(platformEnv, 'isNative', isNative);
       const mounted = jest.fn(() => null);
       mockTradingViewNativeChart.mockImplementation(function Chart() {
         useState(mounted);
         return null;
       });
+      const getRuntimeRef = () =>
+        (
+          mockTradingViewNativeChart.mock.calls.at(
+            -1,
+          )?.[0] as ITradingViewNativeChartProps
+        ).runtimeRef;
       const chart = () => (
         <TradingViewNativeContainer
           source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
-          storageNamespace="perps"
+          storageNamespace={storageNamespace}
         />
       );
       try {
         const { rerender } = render(chart());
         expect(mounted).toHaveBeenCalledTimes(1);
+        const runtimeRef = getRuntimeRef();
         mockCandleIntervalSeconds = 60;
         rerender(chart());
         expect(mounted).toHaveBeenCalledTimes(isNative ? 1 : 2);
+        expect(getRuntimeRef() === runtimeRef).toBe(isNative);
+
+        // Another symbol always owns a fresh canvas and viewport.
+        const mountCount = mounted.mock.calls.length;
+        const intervalRuntimeRef = getRuntimeRef();
+        mockDataProviderKey = 'hyperliquid:ETH:mainnet';
+        rerender(chart());
+        expect(mounted).toHaveBeenCalledTimes(mountCount + 1);
+        expect(getRuntimeRef()).not.toBe(intervalRuntimeRef);
       } finally {
         platform.restore();
         mockTradingViewNativeChart.mockImplementation(() => null);
@@ -2356,6 +3246,47 @@ describe('TradingViewNativeContainer', () => {
     );
   });
 
+  it('opens the calendar time range on the candles in view', () => {
+    const daySeconds = 24 * 60 * 60;
+    mockActiveInterval = '1D';
+    mockDataState = { status: 'stale' };
+    mockPoints = [{ o: 100, h: 101, l: 99, c: 100, v: 10, t: 1000 }];
+
+    render(
+      <TradingViewNativeContainer
+        source={{
+          kind: 'market',
+          networkId: 'evm--1',
+          tokenAddress: '0xabc',
+          symbol: 'TOKEN',
+          realtime: 'disabled',
+        }}
+      />,
+    );
+
+    const getCalendarInitialTimeRange = () =>
+      (
+        mockTradingViewNativeChartControlsContainer.mock.calls.at(-1)?.[0] as {
+          getCalendarInitialTimeRange: () =>
+            | { from: number; to: number }
+            | undefined;
+        }
+      ).getCalendarInitialTimeRange();
+
+    expect(getCalendarInitialTimeRange()).toBeUndefined();
+    // A plot with no candle in view must not open on the nearest loaded one.
+    expect(mockGetVisibleTimeRange).toHaveBeenLastCalledWith({
+      requireCandleInView: true,
+    });
+
+    // The range in view ends at the last candle's close.
+    mockVisibleTimeRange = { from: 1000, to: 1000 + 30 * daySeconds };
+    expect(getCalendarInitialTimeRange()).toEqual({
+      from: 1000,
+      to: 1000 + 29 * daySeconds,
+    });
+  });
+
   it('switches to the V2 adaptive interval before navigating to a date', () => {
     const timestamp = 1_751_328_000;
     const halfSevenDays = (7 * 24 * 60 * 60) / 2;
@@ -2418,6 +3349,54 @@ describe('TradingViewNativeContainer', () => {
       from: timestamp - halfSevenDays,
       to: timestamp + halfSevenDays,
     });
+  });
+
+  it('reports only interval picks from the chart controls as selections', () => {
+    const timestamp = 1_751_328_000;
+    const handleIntervalSelect = jest.fn();
+    mockActiveInterval = '1';
+    mockDataState = { status: 'stale' };
+    mockPoints = [{ o: 100, h: 101, l: 99, c: 100, v: 10, t: timestamp }];
+
+    render(
+      <TradingViewNativeContainer
+        source={{
+          kind: 'market' as const,
+          networkId: 'evm--1',
+          tokenAddress: '0xabc',
+          symbol: 'TOKEN',
+          realtime: 'disabled' as const,
+        }}
+        onIntervalSelect={handleIntervalSelect}
+      />,
+    );
+    const controlsProps = mockTradingViewNativeChartControlsContainer.mock
+      .calls[0][0] as {
+      onIntervalChange: (interval: string) => void;
+      onCalendarPanelSubmit: (payload: {
+        panel: 'goToDate';
+        timestamp: number;
+      }) => void;
+    };
+
+    // The calendar picks its own interval; that is not a user selection.
+    act(() => {
+      controlsProps.onCalendarPanelSubmit({ panel: 'goToDate', timestamp });
+    });
+    expect(mockHandleIntervalChange).toHaveBeenCalledTimes(1);
+    expect(handleIntervalSelect).not.toHaveBeenCalled();
+
+    // Re-picking the active interval changes nothing.
+    act(() => {
+      controlsProps.onIntervalChange('1');
+    });
+    expect(handleIntervalSelect).not.toHaveBeenCalled();
+
+    act(() => {
+      controlsProps.onIntervalChange('15');
+    });
+    expect(handleIntervalSelect).toHaveBeenCalledTimes(1);
+    expect(handleIntervalSelect).toHaveBeenCalledWith('15');
   });
 
   it('switches to the V2 adaptive interval before navigating a large time range', () => {
@@ -2848,6 +3827,88 @@ describe('TradingViewNativeContainer', () => {
     ).not.toBeNull();
     expect(mockPersistedIndicatorSettings).toBeUndefined();
   });
+  it('draws saved main indicators on opted-in compact charts without sub panes', () => {
+    mockDataState = { status: 'live' };
+    mockPoints = Array.from({ length: 25 }, (_, index) => ({
+      c: 100 + index,
+      h: 101 + index,
+      l: 99 + index,
+      o: 100 + index,
+      t: 1000 + index,
+      v: 10,
+    }));
+    const settings = createTradingViewNativeIndicatorSettingsValue();
+    settings.indicators.forEach((indicator) => {
+      indicator.active = ['EMA', 'RSI', 'VOL'].includes(indicator.id);
+    });
+    mockInitialIndicatorSettings =
+      getTradingViewNativeIndicatorSettings(settings);
+    const onNativeSubIndicatorCountChange = jest.fn();
+
+    render(
+      <TradingViewNativeContainer
+        nativeChartDisplayMode="compact"
+        showCompactMainIndicators
+        nativeControlsLayoutMode="mobile"
+        source={{
+          kind: 'hyperliquid',
+          coin: 'ETH',
+          environment: 'mainnet',
+        }}
+        showNativeIndicatorQuickBar
+        onNativeSubIndicatorCountChange={onNativeSubIndicatorCountChange}
+      />,
+    );
+
+    const chartProps = mockTradingViewNativeChart.mock.calls.at(
+      -1,
+    )?.[0] as ITradingViewNativeChartProps;
+    expect(chartProps.indicatorSeries?.map(({ key }) => key)).toEqual([
+      'ema-1',
+      'ema-2',
+      'ema-3',
+    ]);
+    expect(chartProps.subIndicatorPanes).toEqual([]);
+    // Only the indicators' legend rows, without the candle's price row.
+    expect(chartProps.showLegend).toBe(true);
+    expect(chartProps.showPriceLegend).toBe(false);
+    expect(onNativeSubIndicatorCountChange).toHaveBeenLastCalledWith(0);
+    expect(
+      screen.queryByTestId('trading-view-native-indicator-quick-bar'),
+    ).toBeNull();
+    expect(mockPersistedIndicatorSettings).toBeUndefined();
+  });
+  it.each([true, false])(
+    'uses the price axis font size for mobile time ticks (dense indicators: %s)',
+    (denseIndicators) => {
+      const platform = jest.replaceProperty(platformEnv, 'isNative', true);
+      try {
+        render(
+          <TradingViewNativeContainer
+            source={{
+              kind: 'hyperliquid',
+              coin: 'ETH',
+              environment: 'mainnet',
+            }}
+            mobileControlsAppearance={{
+              denseIndicators,
+              settingsButton: {},
+              fullscreenButton: {},
+              renderIntervals: () => <div />,
+            }}
+          />,
+        );
+        expect(mockTradingViewNativeChart).toHaveBeenCalledWith(
+          expect.objectContaining({
+            priceAxisFontSize: 11,
+            timeAxisFontSize: 11,
+          }),
+        );
+      } finally {
+        platform.restore();
+      }
+    },
+  );
   it('keeps shared chart defaults outside compact mode', () => {
     render(
       <TradingViewNativeContainer
@@ -2867,6 +3928,7 @@ describe('TradingViewNativeContainer', () => {
         priceAxisFontSize: undefined,
         priceAxisTickCount: undefined,
         showLegend: true,
+        showPriceLegend: true,
         timeAxisFontSize: undefined,
         timeAxisHeight: 24,
         timeAxisBorderWidth: undefined,
@@ -2876,6 +3938,34 @@ describe('TradingViewNativeContainer', () => {
       expect.objectContaining({ compactMobileLayout: false }),
     );
   });
+  it.each([['isWeb'], ['isDesktop']] as const)(
+    'extends time axis border to canvas edge on %s without compact width',
+    (platformFlag) => {
+      const platform = jest.replaceProperty(platformEnv, platformFlag, true);
+      try {
+        render(
+          <TradingViewNativeContainer
+            source={{
+              kind: 'market',
+              networkId: 'evm--1',
+              tokenAddress: '0xabc',
+              symbol: 'TOKEN',
+              realtime: 'disabled',
+            }}
+          />,
+        );
+
+        expect(mockTradingViewNativeChart).toHaveBeenCalledWith(
+          expect.objectContaining({
+            extendTimeAxisBorderToCanvasEdge: true,
+            timeAxisBorderWidth: undefined,
+          }),
+        );
+      } finally {
+        platform.restore();
+      }
+    },
+  );
   it('forwards the native close action to chart controls', () => {
     const handleChartClose = jest.fn();
 

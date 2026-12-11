@@ -224,6 +224,7 @@ function EarnProtocolTokensContent({ route }: { route: IRouteProps }) {
         networkId: row.item.network.networkId,
         symbol: row.symbol,
         provider: row.item.provider.name,
+        vaultName: row.item.provider.vaultName,
         vault: row.item.provider.vault,
         logoURI: tokenLogoURI,
       });
@@ -245,6 +246,7 @@ function EarnProtocolTokensContent({ route }: { route: IRouteProps }) {
           <Token
             size="md"
             tokenImageUri={assetLogoMap.get(row.symbol.toLowerCase())}
+            symbol={earnUtils.getDisplaySymbol(row)}
             // Walkthrough r3: chain shown as a corner badge on the token logo
             // instead of a subtitle text line
             networkImageUri={row.item.network.logoURI}

@@ -3,14 +3,25 @@ import { useMemo } from 'react';
 import { useTheme } from '@onekeyhq/components';
 import { useTradingViewSettingsThemeColors } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors';
 import type { ITradingViewNativeReferenceLineComponent } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
-import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
+import { useActivePerpsChartInstrument } from './usePerpsChartInstrument';
 import { usePerpsChartLineActions } from './usePerpsChartLineActions';
 import { usePerpsChartLines } from './usePerpsChartLines';
 
-export function usePerpsNativeChartLines(enableTradingUi: boolean) {
+import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
+
+// Defaults to the active trade instrument; a split-view panel passes its own
+// and keeps `enableTradingUi` off, so its lines are informational.
+export function usePerpsNativeChartLines(
+  enableTradingUi: boolean,
+  target?: IPerpsChartInstrument,
+  {
+    compactLabels = false,
+    flushLeft = compactLabels,
+  }: { compactLabels?: boolean; flushLeft?: boolean } = {},
+) {
   const theme = useTheme();
   const labelBackground = theme.bgApp.val;
   const labelColor = theme.text.val;
@@ -18,13 +29,12 @@ export function usePerpsNativeChartLines(enableTradingUi: boolean) {
   const quantityColor = theme.textInverse.val;
   const orderQuantityColor = theme.textOnColor.val;
   const themeColors = useTradingViewSettingsThemeColors();
-  const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
+  const activeInstrument = useActivePerpsChartInstrument();
+  const activeTradeInstrument = target ?? activeInstrument;
   const [currentAccount] = usePerpsActiveAccountAtom();
-  const szDecimals =
-    activeTradeInstrument.mode === 'spot'
-      ? activeTradeInstrument.universe?.baseSzDecimals
-      : activeTradeInstrument.universe?.szDecimals;
+  const { szDecimals } = activeTradeInstrument;
   const lines = usePerpsChartLines({
+    instrument: activeTradeInstrument,
     symbol: activeTradeInstrument.coin,
     szDecimals: szDecimals ?? 2,
     userAddress: currentAccount?.accountAddress,
@@ -73,6 +83,19 @@ export function usePerpsNativeChartLines(enableTradingUi: boolean) {
           color = themeColors[TRADING_VIEW_NATIVE_THEME_COLORS.negative];
         }
 
+        const labelStyle = compactLabels
+          ? {
+              backgroundColor: color,
+              color: '#FFFFFF',
+              priceBadgeBackgroundColor: labelBackground,
+            }
+          : {
+              backgroundColor: labelBackground,
+              color: isLimitOrder ? color : labelColor,
+            };
+        const offset = isLimitOrder
+          ? { type: 'chartWidthPercentage' as const, value: 70 }
+          : labelOffset;
         return [
           {
             id,
@@ -88,18 +111,21 @@ export function usePerpsNativeChartLines(enableTradingUi: boolean) {
               title: line.label?.left ?? '',
               label: {
                 variant: isLimitOrder ? 'order' : undefined,
-                offset: isLimitOrder
-                  ? { type: 'chartWidthPercentage', value: 70 }
-                  : labelOffset,
-                backgroundColor: labelBackground,
-                color: isLimitOrder ? color : labelColor,
+                offset: flushLeft ? 0 : offset,
+                ...labelStyle,
                 quantity: line.qty
                   ? {
                       text: line.qty,
-                      backgroundColor: isLimitOrder
-                        ? color
-                        : quantityBackground,
-                      color: isLimitOrder ? orderQuantityColor : quantityColor,
+                      ...(compactLabels
+                        ? { backgroundColor: labelBackground, color }
+                        : {
+                            backgroundColor: isLimitOrder
+                              ? color
+                              : quantityBackground,
+                            color: isLimitOrder
+                              ? orderQuantityColor
+                              : quantityColor,
+                          }),
                     }
                   : undefined,
               },
@@ -110,6 +136,8 @@ export function usePerpsNativeChartLines(enableTradingUi: boolean) {
     [
       lines,
       themeColors,
+      compactLabels,
+      flushLeft,
       labelBackground,
       labelColor,
       quantityBackground,

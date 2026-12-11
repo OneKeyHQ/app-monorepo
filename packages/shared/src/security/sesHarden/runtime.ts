@@ -1,7 +1,9 @@
 import { OneKeyLocalError } from '../../errors';
 
 import { getConfiguredSesHardenLevel } from './config';
+import defaultLoadSes from './loadSes';
 import { getSesLockdownOptions } from './options';
+import { SES_INTRINSIC_ROOT_NAMES } from './runtimeCheckIntrinsics';
 
 import type {
   ISesHardenGlobal,
@@ -63,7 +65,29 @@ export function normalizeSesHardenLevel(
 export function getSesHardenLevelFromRuntime(
   runtime?: ISesHardenRuntime,
 ): ISesHardenLevel {
+  const state = getSesHardenRuntimeState();
+  if (
+    state?.runtime.startsWith('mobile-') &&
+    (runtime === undefined || runtime === state.runtime)
+  ) {
+    return state.level;
+  }
   return getConfiguredSesHardenLevel(runtime);
+}
+
+export function getSesHardenRuntimeState(): ISesHardenRuntimeState | undefined {
+  const g = getSesGlobal();
+  const mobile = g.__ONEKEY_MOBILE_LOCKDOWN_STATE__;
+  if (mobile) {
+    return {
+      level: mobile.enabled ? 'L1' : 'L0',
+      runtime: mobile.runtime === 'main' ? 'mobile-main' : 'mobile-background',
+      lockdownApplied: mobile.lockdownApplied,
+      evalTaming: mobile.evalTaming,
+      objectPrototypeFrozen: Object.isFrozen(Object.prototype),
+    };
+  }
+  return g.__ONEKEY_SES_HARDEN_STATE__;
 }
 
 function setSesHardenRuntimeState(state: ISesHardenRuntimeState): void {
@@ -358,13 +382,6 @@ export function getSesHardenPatchWarnings(): readonly ISesHardenPatchWarning[] {
   return [...(getSesGlobal().__ONEKEY_SES_HARDEN_PATCH_WARNINGS__ ?? [])];
 }
 
-function defaultLoadSes(): void {
-  // Loading SES installs globalThis.lockdown synchronously. Keep it out of the
-  // module top level so L0 remains a true no-lockdown path.
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  require('ses');
-}
-
 function warmUpLitSymbolMetadata(): void {
   try {
     // Lit's @lit/reactive-element does this at module init because TypeScript
@@ -462,6 +479,24 @@ export function maybeLockdownOneKeyRuntime(options: {
     typeof getSesHardenFromGlobal() === 'function' &&
     Object.isFrozen(Object.prototype)
   ) {
+    // When LavaMoat's embedded SES (1.x) performed lockdown before app startup,
+    // harden SES 2.3 intrinsic roots (e.g. TextEncoder, TextDecoder,
+    // AggregateError) that 1.x may leave unfrozen so tamper-resistance checks
+    // stay consistent across all protected runtimes.
+    const hardenFn = getSesHardenFromGlobal();
+    if (hardenFn) {
+      const globalRecord = getSesGlobal() as unknown as Record<string, unknown>;
+      for (const name of SES_INTRINSIC_ROOT_NAMES) {
+        try {
+          const value = globalRecord[name];
+          if (value !== undefined) {
+            hardenFn(value);
+          }
+        } catch {
+          // Best-effort alignment if a scuttled global getter throws or a host object refuses hardening.
+        }
+      }
+    }
     const state: ISesHardenRuntimeState = {
       level,
       runtime: options.runtime,

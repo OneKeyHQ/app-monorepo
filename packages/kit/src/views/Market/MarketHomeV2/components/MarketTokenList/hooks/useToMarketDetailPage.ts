@@ -54,6 +54,8 @@ interface IMarketToken extends Partial<IMarketHomeToken> {
   disableTrade?: boolean;
   showFavoriteButton?: boolean;
   tokenDetailPreview?: IMarketTokenDetailPreview;
+  // Symbol a stock route keeps for its preview and analytics.
+  stockPreviewSymbol?: string;
 }
 
 interface IUseToDetailPageOptions {
@@ -76,6 +78,12 @@ interface IUseToDetailPageOptions {
    * matching information architecture (for example Top Coins vs Trending).
    */
   marketTokenCategory?: string;
+  /**
+   * Analytics-only list context (for example the watchlist) for rows that
+   * carry no `marketTokenCategory`. Stock rows fall back to
+   * `marketTokenCategory`, which their route does not keep.
+   */
+  entryCategory?: string;
   /**
    * Avoid stacking another detail page when switching assets from Market detail.
    * A different detail route is replaced, while the same route is updated in place.
@@ -135,7 +143,13 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
       let item = selectedItem;
       const navigationGeneration = navigationGenerationRef.current + 1;
       navigationGenerationRef.current = navigationGeneration;
-      if (item.assetId) {
+      const stockId = resolveMarketStockId({
+        stockId: item.stockId,
+        stock: item.stock,
+      });
+      const pendingMarketAssetId =
+        platformEnv.isNative && !stockId ? item.assetId : undefined;
+      if (item.assetId && !pendingMarketAssetId && !stockId) {
         let assetDetailFetched = false;
         try {
           const { default: backgroundApiProxy } =
@@ -184,20 +198,24 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
           }
         }
       }
-      const stockId = resolveMarketStockId({
-        stockId: item.stockId,
-        stock: item.stock,
-      });
       const resolvedItem = item;
       const marketTokenCategory = item.assetId
         ? MARKET_TOP_COINS_CATEGORY_ID
         : options?.marketTokenCategory;
-      const marketDetailShellPreloadPromise = preloadMarketDetailV2Page({
-        includeBodyModules: true,
-        includeHeavyModules: true,
-        isStockRoute: Boolean(stockId),
-        layout: preloadLayout,
-      });
+      const shouldSkipListDetailPreload =
+        platformEnv.isNative &&
+        !platformEnv.isNativeIOSPad &&
+        options?.from === EEnterWay.MarketList &&
+        !options?.replaceCurrentDetail &&
+        !options?.switchToMarketTabFirst;
+      const marketDetailShellPreloadPromise = shouldSkipListDetailPreload
+        ? undefined
+        : preloadMarketDetailV2Page({
+            includeBodyModules: !pendingMarketAssetId,
+            includeHeavyModules: true,
+            isStockRoute: Boolean(stockId),
+            layout: preloadLayout,
+          });
       const shortCode = networkUtils.getNetworkShortCode({
         networkId: resolvedItem.networkId,
       });
@@ -205,14 +223,32 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
         typeof resolvedItem.showFavoriteButton === 'boolean'
           ? resolvedItem.showFavoriteButton
           : options?.showFavoriteButton;
+      const marketTokenId = pendingMarketAssetId ?? resolvedItem.marketTokenId;
 
       const tokenParams = {
         tokenAddress: resolvedItem.tokenAddress,
-        network: shortCode || resolvedItem.networkId,
+        network: pendingMarketAssetId
+          ? resolvedItem.networkId
+          : shortCode || resolvedItem.networkId,
         isNative: resolvedItem.isNative,
         from: options?.from,
-        ...(resolvedItem.marketTokenId
-          ? { marketTokenId: resolvedItem.marketTokenId }
+        ...(marketTokenId ? { marketTokenId } : undefined),
+        ...(pendingMarketAssetId
+          ? {
+              pendingMarketAsset: {
+                symbol: resolvedItem.symbol || pendingMarketAssetId,
+                name:
+                  resolvedItem.name ?? resolvedItem.tokenDetailPreview?.name,
+                logoUrl:
+                  resolvedItem.tokenImageUri ??
+                  resolvedItem.tokenDetailPreview?.tokenImageUri,
+                price:
+                  resolvedItem.price ?? resolvedItem.tokenDetailPreview?.price,
+                change24h:
+                  resolvedItem.change24h ??
+                  resolvedItem.tokenDetailPreview?.change24h,
+              },
+            }
           : undefined),
         ...(resolvedItem.marketVariantId
           ? { marketVariantId: resolvedItem.marketVariantId }
@@ -224,10 +260,15 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
           ? { disableTrade: resolvedItem.disableTrade }
           : undefined),
         ...(marketTokenCategory ? { marketTokenCategory } : undefined),
+        ...(options?.entryCategory
+          ? { entryCategory: options.entryCategory }
+          : undefined),
         ...(typeof showFavoriteButton === 'boolean'
           ? { showFavoriteButton }
           : undefined),
       };
+      const stockEntryCategory =
+        options?.entryCategory ?? options?.marketTokenCategory;
       const stockParams = stockId
         ? {
             stockId,
@@ -235,6 +276,12 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
             network: tokenParams.network,
             isNative: tokenParams.isNative,
             from: options?.from,
+            ...(resolvedItem.stockPreviewSymbol
+              ? { stockPreviewSymbol: resolvedItem.stockPreviewSymbol }
+              : undefined),
+            ...(stockEntryCategory
+              ? { entryCategory: stockEntryCategory }
+              : undefined),
             ...(typeof tokenParams.disableTrade === 'boolean'
               ? { disableTrade: tokenParams.disableTrade }
               : undefined),
@@ -243,9 +290,10 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
               : undefined),
           }
         : undefined;
-      const navigationPreview = stockId
-        ? undefined
-        : buildPreviewTokenDetail(resolvedItem);
+      const navigationPreview =
+        stockId || pendingMarketAssetId
+          ? undefined
+          : buildPreviewTokenDetail(resolvedItem);
       if (navigationPreview) {
         prewarmMarketTokenImages(navigationPreview);
       }
@@ -291,12 +339,18 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
         if (stockId) {
           await backgroundApiProxy.serviceApp.openExtensionMarketStockDetail({
             stockId,
+            ...(resolvedItem.stockPreviewSymbol
+              ? { stockPreviewSymbol: resolvedItem.stockPreviewSymbol }
+              : undefined),
             tokenAddress: tokenParams.tokenAddress,
             network: tokenParams.network,
             isNative: tokenParams.isNative,
             disableTrade: tokenParams.disableTrade,
             showFavoriteButton: tokenParams.showFavoriteButton,
             from: tokenParams.from || enterSource,
+            ...(stockEntryCategory
+              ? { entryCategory: stockEntryCategory }
+              : undefined),
           });
         } else {
           try {
@@ -339,9 +393,11 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
 
         const targetTab = ETabRoutes.Market;
 
-        await marketDetailShellPreloadPromise;
-        if (navigationGenerationRef.current !== navigationGeneration) {
-          return;
+        if (marketDetailShellPreloadPromise && !pendingMarketAssetId) {
+          await marketDetailShellPreloadPromise;
+          if (navigationGenerationRef.current !== navigationGeneration) {
+            return;
+          }
         }
         // Select the tab and detail together. Desktop preview state is initialized
         // by the destination route, never by the still-visible previous detail.
@@ -382,7 +438,11 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
           );
         }
 
-        if (platformEnv.isNative) {
+        if (
+          platformEnv.isNative &&
+          marketDetailShellPreloadPromise &&
+          !pendingMarketAssetId
+        ) {
           await marketDetailShellPreloadPromise;
           if (navigationGenerationRef.current !== navigationGeneration) {
             return;
@@ -426,6 +486,7 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
       options?.switchToMarketTabFirst,
       options?.from,
       options?.marketTokenCategory,
+      options?.entryCategory,
       options?.replaceCurrentDetail,
       options?.showFavoriteButton,
       preloadLayout,

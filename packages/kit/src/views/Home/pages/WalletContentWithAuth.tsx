@@ -12,13 +12,18 @@ function WalletContentWithAuth({
   networkId: string;
   accountId: string;
 }>) {
-  // Process only hardware accounts for the Lightning Network
+  // Hardware wallets need the device to sign, so they authorize explicitly.
+  // Software wallets only need the local password and authorize on demand.
   if (
     networkUtils.isLightningNetworkByNetworkId(networkId) &&
     accountUtils.isHwAccount({ accountId })
   ) {
     return (
-      <LNHardwareWalletAuth networkId={networkId} accountId={accountId}>
+      <LNHardwareWalletAuth
+        key={`${networkId}:${accountId}`}
+        networkId={networkId}
+        accountId={accountId}
+      >
         {children}
       </LNHardwareWalletAuth>
     );

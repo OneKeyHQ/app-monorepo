@@ -59,6 +59,27 @@
     // noop
   }
 
+  // firstLaunchLegacyProbe start ----------------------------------------------
+  // Sample legacy install evidence before app JS writes to localStorage.
+  try {
+    if (localStorage.getItem('1k_fl_launched') === null) {
+      let legacy = localStorage.getItem('ONEKEY_THEME_PRELOAD') !== null;
+      if (!legacy) {
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith('onekey-app-setting\\')) {
+            legacy = true;
+            break;
+          }
+        }
+      }
+      window.__ONEKEY_LEGACY_INSTALL__ = legacy;
+    }
+  } catch (_error) {
+    // Private browsing / disabled storage / sandboxed iframe: fail closed.
+  }
+  // firstLaunchLegacyProbe end ----------------------------------------------
+
   // themePreload start ----------------------------------------------
   const theme = localStorage.getItem('ONEKEY_THEME_PRELOAD');
   // packages/components/tamagui.config.ts
@@ -109,28 +130,30 @@ window.removeEventListener('resize',handler);
     // @ts-ignore
     window.addEventListenerOld = window.addEventListener;
     window.removeEventListenerOld = window.removeEventListener;
-    window.addEventListener = (eventName, handler) => {
+    // Native listeners, including Electron webview setup, require capture/options
+    // to survive this wrapper so removal matches the original registration.
+    window.addEventListener = (eventName, handler, options) => {
       if (eventName === 'resize') {
         const debouncedHandler = debounce(handler, 300);
         resizeEventMap.set(handler, debouncedHandler);
-        window.addEventListenerOld(eventName, debouncedHandler);
+        window.addEventListenerOld(eventName, debouncedHandler, options);
       } else {
         // @ts-ignore
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        window.addEventListenerOld(eventName, handler);
+        window.addEventListenerOld(eventName, handler, options);
       }
     };
-    window.removeEventListener = (eventName, handler) => {
+    window.removeEventListener = (eventName, handler, options) => {
       if (eventName === 'resize') {
         const debouncedHandler = resizeEventMap.get(handler);
         if (debouncedHandler) {
           resizeEventMap.delete(handler);
-          window.removeEventListenerOld(eventName, debouncedHandler);
+          window.removeEventListenerOld(eventName, debouncedHandler, options);
         }
       } else {
         // @ts-ignore
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        window.removeEventListenerOld(eventName, handler);
+        window.removeEventListenerOld(eventName, handler, options);
       }
     };
   }

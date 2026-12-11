@@ -18,6 +18,8 @@ export const XMR_HEIGHT_CHECKPOINT = {
 export const XMR_OUTPUT_LOCK_BLOCKS = 10;
 
 export const XMR_DECIMALS = 12;
+/** CoinGecko identity used by Market pages and chart history. */
+export const XMR_COINGECKO_ID = 'monero';
 
 /** How far behind the tip we start warning the user. */
 export const XMR_TIP_LAG_WARNING_BLOCKS = 30;
@@ -27,6 +29,8 @@ export const XMR_TIP_LAG_WARNING_BLOCKS = 30;
  * unscanned block may already spend the outputs a send would pick.
  */
 export const XMR_SEND_MAX_BLOCKS_LEFT = 100;
+
+export const XMR_NOT_SYNCED_ERROR_CODE = 'XMR_NOT_SYNCED';
 
 /**
  * Ring size, including the real spend; current consensus value, pinned in

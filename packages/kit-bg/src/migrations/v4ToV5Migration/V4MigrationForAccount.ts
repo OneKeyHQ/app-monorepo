@@ -1,4 +1,4 @@
-import { isEqual, isNil, isObject, isString } from 'lodash';
+import { isNil, isObject, isString } from 'lodash';
 import natsort from 'natsort';
 
 import {
@@ -17,7 +17,10 @@ import {
   ECoreApiExportedSecretKeyType,
   type ICoreCredentialsInfo,
 } from '@onekeyhq/core/src/types';
-import { WALLET_TYPE_HD } from '@onekeyhq/shared/src/consts/dbConsts';
+import {
+  DEFAULT_VERIFY_STRING,
+  WALLET_TYPE_HD,
+} from '@onekeyhq/shared/src/consts/dbConsts';
 import { v4CoinTypeToNetworkId } from '@onekeyhq/shared/src/consts/v4CoinTypeToNetworkId';
 import {
   COINTYPE_ADA,
@@ -44,6 +47,7 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EDBAccountType } from '../../dbs/local/consts';
 import v5localDb from '../../dbs/local/localDb';
 import simpleDb from '../../dbs/simple/simpleDb';
+import { v4migrationPersistAtom } from '../../states/jotai/atoms/v4migration';
 import { vaultFactory } from '../../vaults/factory';
 
 import v4dbHubs from './v4dbHubs';
@@ -278,83 +282,59 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
   }
 
   async migrateV4PasswordToV5() {
-    const isPasswordSet = await v5localDb.isPasswordSet();
-    if (!isPasswordSet) {
-      const v4context = await this.getV4LocalDbContext();
-      if (v4context?.verifyString) {
-        await v5localDb.updateContextVerifyString({
-          verifyString: fixV4VerifyStringToV5({
-            verifyString: v4context.verifyString,
-          }),
-        });
-        await this.backgroundApi.servicePassword.unLockApp();
-      }
-      // TODO migrate backupUUID?
-      // v4context?.backupUUID;
-
-      // TODO migrate settings.instanceId
-      return true;
+    const v4context = await this.getV4LocalDbContext();
+    if (
+      !v4context?.verifyString ||
+      v4context.verifyString === DEFAULT_VERIFY_STRING
+    ) {
+      return 'unchanged';
     }
-    return false;
+    const { v4PasswordAdopted } = await v4migrationPersistAtom.get();
+    const status = await v5localDb.adoptV4PasswordVerifier(
+      fixV4VerifyStringToV5({ verifyString: v4context.verifyString }),
+    );
+    if (status === 'unchanged') {
+      return v4PasswordAdopted ? 'resumed' : status;
+    }
+    if (!v4PasswordAdopted) {
+      await v4migrationPersistAtom.set((prev) => ({
+        ...prev,
+        v4PasswordAdopted: true,
+      }));
+    }
+    if (status === 'adopted') {
+      await this.backgroundApi.servicePassword.unLockApp();
+    }
+    return status;
   }
 
   async fixV4AccountMissingFields({ v4account }: { v4account: IV4DBAccount }) {
-    const old = v4dbHubs.logger.saveAccountDetailsV4({
-      v4accountId: v4account.id,
-      v4account,
-    });
-
     const v4accountUtxo = v4account as IV4DBUtxoAccount;
     const networkId: string | undefined = v4account.coinType
       ? v4CoinTypeToNetworkId[v4account.coinType]
       : undefined;
 
-    const logErrorFn = (error: Error | undefined) =>
-      `${error?.message || 'error'}  ${JSON.stringify({
-        id: v4account?.id,
-        address: v4account?.address,
-        path: v4account?.path,
-      })}`;
-
     await v4dbHubs.logger.runAsyncWithCatch(
       async () => this.fixV4AccountTemplate({ v4account }),
       {
-        name: 'fixV4AccountTemplate',
+        stage: 'repairAccounts',
         errorResultFn: () => undefined,
-        logErrorFn,
-        logErrorOnly: true,
       },
     );
 
     await v4dbHubs.logger.runAsyncWithCatch(
       async () => this.fixV4AccountBtcPub({ v4account }),
       {
-        name: 'fixV4AccountBtcPub',
+        stage: 'repairAccounts',
         errorResultFn: () => undefined,
-        logErrorFn,
-        logErrorOnly: true,
       },
     );
 
     await v4dbHubs.logger.runAsyncWithCatch(
       async () => this.fixV4AccountLightningType({ v4account }),
       {
-        name: 'fixV4AccountLightningType',
+        stage: 'repairAccounts',
         errorResultFn: () => undefined,
-        logErrorFn,
-        logErrorOnly: true,
-      },
-    );
-
-    await v4dbHubs.logger.runAsyncWithCatch(
-      async () => {
-        //
-      },
-      {
-        name: 'fixV4AccountMissingFields TODO',
-        errorResultFn: () => undefined,
-        logErrorFn,
-        logErrorOnly: true,
       },
     );
 
@@ -383,10 +363,8 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'fixV4AccountMissingFields hw Lightning',
+          stage: 'repairAccounts',
           errorResultFn: () => undefined,
-          logErrorFn,
-          logErrorOnly: true,
         },
       );
 
@@ -400,10 +378,8 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'fixV4AccountMissingFields hw SOL',
+          stage: 'repairAccounts',
           errorResultFn: () => undefined,
-          logErrorFn,
-          logErrorOnly: true,
         },
       );
 
@@ -423,10 +399,8 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'fixV4AccountMissingFields hw Nexa,ADA path',
+          stage: 'repairAccounts',
           errorResultFn: () => undefined,
-          logErrorFn,
-          logErrorOnly: true,
         },
       );
 
@@ -439,10 +413,8 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'fixV4AccountMissingFields hw DNX',
+          stage: 'repairAccounts',
           errorResultFn: () => undefined,
-          logErrorFn,
-          logErrorOnly: true,
         },
       );
 
@@ -453,10 +425,8 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'fixV4AccountMissingFields hw SUI',
+          stage: 'repairAccounts',
           errorResultFn: () => undefined,
-          logErrorFn,
-          logErrorOnly: true,
         },
       );
 
@@ -483,10 +453,8 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'fixV4AccountMissingFields hw COSMOS/DOT',
+          stage: 'repairAccounts',
           errorResultFn: () => undefined,
-          logErrorFn,
-          logErrorOnly: true,
         },
       );
 
@@ -519,19 +487,10 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'fixV4AccountMissingFields hw NEXA',
+          stage: 'repairAccounts',
           errorResultFn: () => undefined,
-          logErrorFn,
-          logErrorOnly: true,
         },
       );
-    }
-
-    if (!isEqual(old, v4account)) {
-      v4dbHubs.logger.saveAccountDetailsV4({
-        v4accountId: v4account.id,
-        v4accountFixed: v4account,
-      });
     }
   }
 
@@ -728,16 +687,8 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
         return undefined;
       },
       {
-        name: 'prepareAddHdOrHwAccounts',
+        stage: 'prepareAccounts',
         errorResultFn: () => undefined,
-        logResultFn: (result) =>
-          result
-            ? `addIndexedAccount: ${JSON.stringify({
-                networkId: result.networkId,
-                deriveType: result.deriveType,
-                indexedAccountId: result.indexedAccountId,
-              })}`
-            : `skipped`,
       },
     );
   }
@@ -807,14 +758,6 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
 
     const addedV5Accounts: IDBAccount[] = [];
     for (const deriveType of deriveTypes) {
-      v4dbHubs.logger.log({
-        name: 'loop each deriveType',
-        type: 'info',
-        payload: JSON.stringify({
-          deriveType,
-          networkId,
-        }),
-      });
       const v5accountAdded: IDBAccount | undefined =
         await v4dbHubs.logger.runAsyncWithCatch(
           async () => {
@@ -833,16 +776,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
             return v5account;
           },
           {
-            name: 'migrateWatchingAccounts addWatchingAccount',
-            logResultFn: (result) =>
-              JSON.stringify({
-                deriveType,
-                id: result?.id,
-                name: result?.name,
-                type: result?.type,
-                address: result?.address,
-                coinType: result?.coinType,
-              }),
+            stage: 'watchingAccounts',
             errorResultFn: () => undefined,
           },
         );
@@ -865,23 +799,13 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           v4wallet,
         }),
       {
-        name: 'migrateWatchingAccounts getV4AccountsOfWallet',
-        logResultFn: (result) => `accountsCount: ${result.length}`,
+        stage: 'watchingAccounts',
         errorResultFn: () => [],
       },
     );
 
     for (const v4account of v4accounts) {
       const networkId = v4CoinTypeToNetworkId[v4account.coinType];
-      v4dbHubs.logger.log({
-        name: 'migrateWatchingAccounts loop each v4account',
-        type: 'info',
-        payload: JSON.stringify({
-          id: v4account.id,
-          name: v4account.name,
-          networkId,
-        }),
-      });
 
       let v5dbAccount: IDBAccount | undefined;
       const v5accountMigrated = await this.getV5AccountInResumeMode({
@@ -908,10 +832,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
               //   debugger;
               // }
 
-              const addWatchingAccountByInput = async (
-                input: string,
-                type: string,
-              ) => {
+              const addWatchingAccountByInput = async (input: string) => {
                 const result = await v4dbHubs.logger.runAsyncWithCatch(
                   async () => {
                     const added = await this.addV5WatchingAccount({
@@ -923,11 +844,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                     return added;
                   },
                   {
-                    name: `migrateWatchingAccounts by input: ${JSON.stringify([
-                      v4account.id,
-                      type,
-                      input,
-                    ])}`,
+                    stage: 'watchingAccounts',
                     errorResultFn: () => undefined,
                   },
                 );
@@ -939,17 +856,14 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
               if (v4account?.pub) {
                 addedV5Accounts = [
                   ...addedV5Accounts,
-                  ...(await addWatchingAccountByInput(v4account.pub, 'pub')),
+                  ...(await addWatchingAccountByInput(v4account.pub)),
                 ];
               }
 
               if (v4accountUtxo?.xpub) {
                 addedV5Accounts = [
                   ...addedV5Accounts,
-                  ...(await addWatchingAccountByInput(
-                    v4accountUtxo.xpub,
-                    'xpub',
-                  )),
+                  ...(await addWatchingAccountByInput(v4accountUtxo.xpub)),
                 ];
               }
 
@@ -958,7 +872,6 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                   ...addedV5Accounts,
                   ...(await addWatchingAccountByInput(
                     v4accountUtxo.xpubSegwit,
-                    'xpubSegwit',
                   )),
                 ];
               }
@@ -969,10 +882,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
               ) {
                 addedV5Accounts = [
                   ...addedV5Accounts,
-                  ...(await addWatchingAccountByInput(
-                    v4account.address,
-                    'address',
-                  )),
+                  ...(await addWatchingAccountByInput(v4account.address)),
                 ];
               }
 
@@ -1011,9 +921,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                       });
                     },
                     {
-                      name: `migrateWatchingAccounts by account.addresses: ${JSON.stringify(
-                        [v4account.id, mapNetworkId, mapAddress],
-                      )}`,
+                      stage: 'watchingAccounts',
                       errorResultFn: () => undefined,
                     },
                   );
@@ -1022,7 +930,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
             }
           },
           {
-            name: 'migrateWatchingAccounts each v4account',
+            stage: 'watchingAccounts',
             errorResultFn: () => undefined,
           },
         );
@@ -1045,23 +953,13 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
             v4wallet,
           }),
         {
-          name: 'migrateImportedAccounts getV4AccountsOfWallet',
-          logResultFn: (result) => `accountsCount: ${result.length}`,
+          stage: 'importedAccounts',
           errorResultFn: () => [],
         },
       );
 
     for (const v4account of v4ImportedAccounts) {
       const networkId = v4CoinTypeToNetworkId[v4account.coinType];
-      v4dbHubs.logger.log({
-        name: 'migrateImportedAccounts loop each v4account',
-        type: 'info',
-        payload: JSON.stringify({
-          id: v4account.id,
-          name: v4account.name,
-          networkId,
-        }),
-      });
 
       let v5dbAccount: IDBAccount | undefined;
       const v5accountMigrated = await this.getV5AccountInResumeMode({
@@ -1089,7 +987,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                   return { exportedPrivateKey, v4privateKey: v4privateKeyText };
                 },
                 {
-                  name: 'migrateImportedAccounts revealV4ImportedPrivateKey',
+                  stage: 'importedAccounts',
                   errorResultFn: 'throwError',
                 },
               );
@@ -1118,14 +1016,6 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                   template: v4accountTemplate,
                 });
               for (const deriveType of deriveTypes) {
-                v4dbHubs.logger.log({
-                  name: 'loop each deriveType',
-                  type: 'info',
-                  payload: JSON.stringify({
-                    deriveType,
-                    networkId,
-                  }),
-                });
                 await v4dbHubs.logger.runAsyncWithCatch(
                   async () => {
                     const result =
@@ -1145,16 +1035,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                     return v5account;
                   },
                   {
-                    name: 'migrateImportedAccounts addImportedAccountWithCredential',
-                    logResultFn: (result) =>
-                      JSON.stringify({
-                        deriveType,
-                        id: result?.id,
-                        name: result?.name,
-                        type: result?.type,
-                        address: result?.address,
-                        coinType: result?.coinType,
-                      }),
+                    stage: 'importedAccounts',
                     errorResultFn: () => undefined,
                   },
                 );
@@ -1162,7 +1043,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
             }
           },
           {
-            name: 'migrateImportedAccounts each v4account',
+            stage: 'importedAccounts',
             errorResultFn: () => undefined,
           },
         );
@@ -1194,9 +1075,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'Resume account migration',
-          logResultFn: (result) =>
-            `result: ${v4accountId}===>${result?.id || ''}`,
+          stage: 'resumeMigration',
           errorResultFn: () => undefined,
         },
       );
@@ -1228,9 +1107,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'Resume wallet migration',
-          logResultFn: (result) =>
-            `result: ${v4walletId}===>${result?.id || ''}`,
+          stage: 'resumeMigration',
           errorResultFn: () => undefined,
         },
       );
@@ -1256,15 +1133,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
             id: v4wallet.associatedDevice || '',
           }),
         {
-          name: 'migrateHwWallet getDeviceV4',
-          logResultFn: (result) =>
-            JSON.stringify({
-              name: result?.name,
-              deviceId: result?.deviceId,
-              uuid: result?.uuid,
-              mac: result?.mac,
-              deviceType: result?.deviceType,
-            }),
+          stage: 'hardwareWallets',
           errorResultFn: () => undefined,
         },
       );
@@ -1275,10 +1144,6 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           if (!v4device) {
             return undefined;
           }
-          v4dbHubs.logger.saveWalletDeviceDetailsV4({
-            v4walletId: v4wallet.id,
-            v4device,
-          });
           let v4devicePayloadJson: IV4DBDevicePayloadJson | undefined;
           if (v4device?.payloadJson) {
             if (isString(v4device?.payloadJson)) {
@@ -1328,22 +1193,10 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
             skipIfExists: true,
           });
           const v5dbDeviceSaved = await v5localDb.getDevice(v5device.id);
-          v4dbHubs.logger.saveWalletDeviceDetailsV5({
-            v4walletId: v4wallet.id,
-            v5device: v5dbDeviceSaved,
-          });
           return v5dbDeviceSaved;
         },
         {
-          name: 'migrateHwWallet saveDeviceV5',
-          logResultFn: (result) =>
-            JSON.stringify({
-              name: result?.name,
-              deviceId: result?.deviceId,
-              uuid: result?.uuid,
-              connectId: result?.connectId,
-              deviceType: result?.deviceType,
-            }),
+          stage: 'hardwareWallets',
           errorResultFn: () => undefined,
         },
       );
@@ -1406,15 +1259,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                 return v5walletSaved;
               },
               {
-                name: 'migrateHwWallet createHWWalletV5 (hidden)',
-                logResultFn: (result) =>
-                  JSON.stringify({
-                    id: result?.id,
-                    name: result?.name,
-                    type: result?.type,
-                    associatedDevice: result?.associatedDevice,
-                    isPassphraseState: Boolean(result?.passphraseState),
-                  }),
+                stage: 'hardwareWallets',
                 errorResultFn: () => undefined,
               },
             );
@@ -1436,15 +1281,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                 return v5walletSaved;
               },
               {
-                name: 'migrateHwWallet createHWWalletV5 (normal)',
-                logResultFn: (result) =>
-                  JSON.stringify({
-                    id: result?.id,
-                    name: result?.name,
-                    type: result?.type,
-                    associatedDevice: result?.associatedDevice,
-                    isPassphraseState: Boolean(result?.passphraseState),
-                  }),
+                stage: 'hardwareWallets',
                 errorResultFn: () => undefined,
               },
             );
@@ -1453,10 +1290,6 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
 
         if (v5wallet) {
           await onWalletMigrated(v5wallet);
-          v4dbHubs.logger.saveWalletDetailsV5({
-            v4walletId: v4wallet.id,
-            v5wallet,
-          });
         }
 
         const v4accounts: IV4DBAccount[] =
@@ -1466,21 +1299,12 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                 v4wallet,
               }),
             {
-              name: 'migrateHwWallet getV4AccountsOfWallet',
-              logResultFn: (result) => `accountsCount: ${result.length}`,
+              stage: 'hardwareWallets',
               errorResultFn: () => [],
             },
           );
 
         for (const v4account of v4accounts) {
-          v4dbHubs.logger.log({
-            name: 'loop each v4account',
-            type: 'info',
-            payload: JSON.stringify({
-              id: v4account.id,
-              name: v4account.name,
-            }),
-          });
           await v4dbHubs.logger.runAsyncWithCatch(
             // oxlint-disable-next-line no-loop-func
             async () => {
@@ -1556,10 +1380,6 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                         const v5accountUtxo = v5account as IDBUtxoAccount;
                         v5accountUtxo.xpub = v4accountUtxo.xpub;
                         v5accountUtxo.xpubSegwit = v4accountUtxo.xpubSegwit;
-                        v4dbHubs.logger.saveAccountDetailsV5({
-                          v4accountId: v4account.id,
-                          v5account,
-                        });
                         // lightening account requires login token which is not migrated
                         // so skip adding lightening account, let user add it manually
                         if (!isLightning) {
@@ -1577,28 +1397,15 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
                       return v5dbAccount;
                     },
                     {
-                      name: 'migrateHwWallet saveAccountV5',
+                      stage: 'hardwareWallets',
                       errorResultFn: () => undefined,
-                      logResultFn: (result) =>
-                        JSON.stringify({
-                          id: result?.id,
-                          name: result?.name,
-                          type: result?.type,
-                          pathIndex: result?.pathIndex,
-                          template: result?.template,
-                        }),
                     },
                   );
                 }
               }
             },
             {
-              name: 'migrateHwWallet each account',
-              logResultFn: () =>
-                JSON.stringify({
-                  id: v4account.id,
-                  name: v4account.name,
-                }),
+              stage: 'hardwareWallets',
               errorResultFn: () => undefined,
             },
           );
@@ -1622,7 +1429,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
         return mnemonicText;
       },
       {
-        name: 'migrateHdWallet getMnemonic',
+        stage: 'hdWallets',
         errorResultFn: 'throwError',
       },
     );
@@ -1656,13 +1463,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           return v5dbWallet;
         },
         {
-          name: 'migrateHdWallet createHDWallet',
-          logResultFn: (result) =>
-            JSON.stringify({
-              id: result?.id,
-              name: result?.name,
-              type: result?.type,
-            }),
+          stage: 'hdWallets',
           errorResultFn: () => undefined,
         },
       );
@@ -1673,8 +1474,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           v4wallet,
         }),
       {
-        name: 'migrateHdWallet getV4AccountsOfWallet',
-        logResultFn: (result) => `accountsCount: ${result.length}`,
+        stage: 'hdWallets',
         errorResultFn: () => [],
       },
     );
@@ -1687,15 +1487,6 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
     // ) as number[];
 
     for (const v4account of v4accounts) {
-      v4dbHubs.logger.log({
-        name: 'loop each v4account',
-        type: 'info',
-        payload: JSON.stringify({
-          id: v4account.id,
-          name: v4account.name,
-        }),
-      });
-
       await v4dbHubs.logger.runAsyncWithCatch(
         async () => {
           let v5dbAccount: IDBAccount | undefined;
@@ -1739,12 +1530,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
           }
         },
         {
-          name: 'migrateHdWallet each account',
-          logResultFn: () =>
-            JSON.stringify({
-              id: v4account.id,
-              name: v4account.name,
-            }),
+          stage: 'hdWallets',
           errorResultFn: () => undefined,
         },
       );

@@ -1,7 +1,11 @@
 /* cspell:ignore Infini */
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports
-import type { ISubscriptionPeriod } from '@onekeyhq/kit/src/views/Prime/hooks/usePrimePaymentTypes';
-import type { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
+import type { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
+import type {
+  EPrimeFeatures,
+  IPrimeDashboardFreeTrialReason,
+  ISubscriptionPeriod,
+} from '@onekeyhq/shared/src/routes/prime';
 import { sanitizeCaptchaDiagnostic } from '@onekeyhq/shared/src/utils/captchaDiagnostics';
 import type { ICaptchaDiagnostic } from '@onekeyhq/shared/src/utils/captchaDiagnostics';
 import type {
@@ -9,6 +13,10 @@ import type {
   IPrimeFreeTrialResultParams,
 } from '@onekeyhq/shared/src/utils/primeFreeTrialAnalytics';
 import { getPrimeInfiniPaymentSafeLogParams } from '@onekeyhq/shared/src/utils/primeInfiniPaymentDiagnostics';
+import type {
+  IPrimePackagesFailureKind,
+  IPrimePurchaseErrorAnalytics,
+} from '@onekeyhq/shared/src/utils/primePurchaseErrorAnalytics';
 import {
   getOneKeyIdAuthFailureServerParams,
   getOneKeyIdAuthFailureSite,
@@ -19,6 +27,10 @@ import type {
   IOneKeyIdAuthFailureStep,
   IOneKeyIdAuthFailureTrigger,
 } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
+import type {
+  IPrimeGiftDiscoveryChannel,
+  IPrimeGiftDiscoveryOptionSet,
+} from '@onekeyhq/shared/types/prime/primeGiftTypes';
 import type { IPrimeInfiniPaymentSource } from '@onekeyhq/shared/types/prime/primeTypes';
 
 import { BaseScene } from '../../../base/baseScene';
@@ -92,6 +104,10 @@ export type IPrimeManageSubscriptionTarget =
   | 'infiniPage'
   | 'externalUrl'
   | 'unresolved';
+
+export type IPrimeManageSubscriptionEntryPoint =
+  | 'userMenu'
+  | 'billingIssueAlert';
 
 // Strip query string and hash before a request URL reaches the analytics
 // server: they may carry tokens or other request-scoped material.
@@ -220,7 +236,10 @@ export type IOneKeyIdAuthStateRepairParams = {
     | 'incompleteLogoutProjection';
 };
 
-export type IPrimeGiftAnalyticsSource = 'onboarding' | 'deviceDetails';
+export type IPrimeGiftAnalyticsSource =
+  | 'onboarding'
+  | 'deviceDetails'
+  | 'primeDashboard';
 
 export type IPrimeGiftStageParams =
   | {
@@ -320,7 +339,7 @@ export class PrimeSubscriptionScene extends BaseScene {
     isPrimeActive: boolean;
     // Set when the dashboard is opened by the free-trial flow
     entitlementSource?: IPrimeEntitlementSource;
-    freeTrialReason?: 'exhausted' | 'notOpen';
+    freeTrialReason?: IPrimeDashboardFreeTrialReason;
   }) {
     return {
       featureName,
@@ -424,6 +443,7 @@ export class PrimeSubscriptionScene extends BaseScene {
     errorCode,
     source,
     entry,
+    claimSource,
   }: {
     result: 'success' | 'failed' | 'unknown';
     isPrimeActiveBeforeRedeem: boolean;
@@ -431,6 +451,9 @@ export class PrimeSubscriptionScene extends BaseScene {
     errorCode?: number;
     source?: IPrimeGiftAnalyticsSource;
     entry?: 'primeGift';
+    // Claim-source option id, so every gift claim can be joined to its answer.
+    // `source` here is already the entry, hence the different name.
+    claimSource?: IPrimeGiftDiscoveryChannel;
   }) {
     return {
       result,
@@ -438,27 +461,70 @@ export class PrimeSubscriptionScene extends BaseScene {
       addedDays,
       errorCode,
       ...(source && entry ? { source, entry } : {}),
+      ...(source && entry && claimSource ? { claimSource } : {}),
     };
+  }
+
+  /** The claim-source question became visible after device verification. */
+  @LogToServer()
+  public primeClaimSourceShown({
+    entry,
+    optionSet,
+  }: {
+    entry: IPrimeGiftAnalyticsSource;
+    optionSet: IPrimeGiftDiscoveryOptionSet;
+  }) {
+    return { entry, optionSet };
+  }
+
+  /**
+   * User pressed claim with an answer selected. `source` is the option id,
+   * never localized text. `position` is the 1-based slot of the answer in
+   * the shuffled list, used to check order bias.
+   */
+  @LogToServer()
+  public primeClaimSourceSubmitted({
+    source,
+    position,
+    optionSet,
+    entry,
+  }: {
+    source: IPrimeGiftDiscoveryChannel;
+    position: number;
+    optionSet: IPrimeGiftDiscoveryOptionSet;
+    entry: IPrimeGiftAnalyticsSource;
+  }) {
+    return { source, position, optionSet, entry };
   }
 
   /** Banner became actually visible for an eligible unclaimed gift. */
   @LogToServer()
   public primeGiftOfferShown({
     source,
+    deviceCount,
   }: {
     source: IPrimeGiftAnalyticsSource;
+    deviceCount?: number;
   }) {
-    return { source };
+    return {
+      source,
+      ...(typeof deviceCount === 'number' ? { deviceCount } : {}),
+    };
   }
 
   /** User tapped a visible Prime gift banner. */
   @LogToServer()
   public primeGiftOfferClick({
     source,
+    deviceCount,
   }: {
     source: IPrimeGiftAnalyticsSource;
+    deviceCount?: number;
   }) {
-    return { source };
+    return {
+      source,
+      ...(typeof deviceCount === 'number' ? { deviceCount } : {}),
+    };
   }
 
   /** Campaign banner on the Prime gift claim-success page became visible. */
@@ -507,17 +573,21 @@ export class PrimeSubscriptionScene extends BaseScene {
     featureName,
     isLoggedIn,
     paymentMethod,
+    freeTrialReason,
   }: {
     subscriptionPeriod: ISubscriptionPeriod;
     featureName?: EPrimeFeatures;
     isLoggedIn: boolean;
     paymentMethod?: IPrimePaymentMethod;
+    // Set when a free-trial entry opened the dashboard
+    freeTrialReason?: IPrimeDashboardFreeTrialReason;
   }) {
     return {
       subscriptionPeriod,
       featureName,
       isLoggedIn,
       paymentMethod,
+      freeTrialReason,
     };
   }
 
@@ -744,19 +814,84 @@ export class PrimeSubscriptionScene extends BaseScene {
   @LogToServer()
   public primeManageSubscriptionClick({
     target,
+    entryPoint,
   }: {
     target: IPrimeManageSubscriptionTarget;
+    entryPoint: IPrimeManageSubscriptionEntryPoint;
   }) {
-    return { target };
+    return { target, entryPoint };
+  }
+
+  /**
+   * Prime billing issue alert shown (renewal charge failed).
+   * Deduplicated by the caller to once per session.
+   */
+  @LogToServer()
+  public primeBillingIssueAlertShow() {
+    return {};
   }
 
   @LogToLocal()
   @LogToServer()
-  public fetchPackagesFailed({ errorMessage }: { errorMessage: string }) {
+  public fetchPackagesFailed({
+    errorMessage,
+    errorCode,
+    errorName,
+    underlyingErrorCategory,
+    failureKind,
+    storefrontCountryCode,
+  }: {
+    errorMessage: string;
+    errorCode?: string;
+    errorName?: string;
+    underlyingErrorCategory?: IPrimePurchaseErrorAnalytics['underlyingErrorCategory'];
+    // Fail state shown on the paywall for this error.
+    failureKind?: IPrimePackagesFailureKind;
+    // Purchase account Storefront country, not the device region or IP:
+    // ISO 3166-1 alpha-3 on Apple stores, alpha-2 on Google Play.
+    storefrontCountryCode?: string;
+  }) {
     return {
       // Store SDK errors are free text; scrub before they leave the device.
       errorMessage: scrubSensitiveErrorMessageText(errorMessage),
+      errorCode,
+      errorName,
+      underlyingErrorCategory,
+      failureKind,
+      storefrontCountryCode,
     };
+  }
+
+  /**
+   * Paywall fail state shown because no subscription plans could be loaded.
+   * Pairs with fetchPackagesFailed (cause) and primePackagesFailStateAction
+   * (recovery attempt). Fired each time the fail state appears, including
+   * after a failed retry.
+   */
+  @LogToServer()
+  public primePackagesFailStateShow({
+    failureKind,
+    storefrontCountryCode,
+  }: {
+    failureKind: IPrimePackagesFailureKind;
+    storefrontCountryCode?: string;
+  }) {
+    return { failureKind, storefrontCountryCode };
+  }
+
+  /**
+   * Retry pressed on the plans fail state. Whether it recovered shows up as
+   * a later primeSubscribeButtonClick.
+   */
+  @LogToServer()
+  public primePackagesFailStateAction({
+    failureKind,
+    action,
+  }: {
+    failureKind: IPrimePackagesFailureKind;
+    action: 'retry';
+  }) {
+    return { failureKind, action };
   }
 
   /**
@@ -769,6 +904,38 @@ export class PrimeSubscriptionScene extends BaseScene {
   @LogToServer()
   public onekeyIdLoginSuccess({ method }: { method: IOneKeyIdLoginMethod }) {
     return { method };
+  }
+
+  /**
+   * Google / Apple button pressed in the OneKey ID login dialog.
+   * With onekeyIdOAuthLoginExited, tells a login dialog closed untouched
+   * from a provider sign-in abandoned midway. `featureId` is set when a
+   * Prime free trial asked for the login.
+   * Both events carry their own time ($timestamp): in a fresh extension expand
+   * tab they can happen before analytics is initialized, and the events cached
+   * until then are sent later and in reverse order.
+   */
+  @LogToServer()
+  public onekeyIdOAuthLoginClick(params: {
+    method: EOAuthSocialLoginProvider;
+    featureId?: EPrimeFeatures;
+  }) {
+    return { ...params, $timestamp: Date.now() };
+  }
+
+  /**
+   * The Google / Apple sign-in ended without signing in and without an error.
+   * `cancelled`: the user certainly cancelled (a native sheet, or the
+   * extension). `unknown`: a web sign-in page that failed to load ends the
+   * same way, so it may not be the user's choice.
+   */
+  @LogToServer()
+  public onekeyIdOAuthLoginExited(params: {
+    method: EOAuthSocialLoginProvider;
+    featureId?: EPrimeFeatures;
+    reason: 'cancelled' | 'unknown';
+  }) {
+    return { ...params, $timestamp: Date.now() };
   }
 
   /**

@@ -67,7 +67,7 @@ jest.mock('@onekeyhq/components', () => {
       }
       return <div>{children}</div>;
     },
-    Tabs: { TabBar: () => null },
+    TabBar: () => null,
     Skeleton: Stack,
     HeaderScrollGestureContext: React.createContext({
       excludeStartEdgeWidth: 0,
@@ -126,7 +126,6 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/marketV2', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useMarketDetailChartDisplayModePersistAtom: () => [{ mode: mockChartMode }],
-  useMarketPriceSourceAtom: () => [{ source: 'token' }, jest.fn()],
   useMarketTradingViewIndicatorSettingsPersistAtom: () => [{}],
   useMarketTradingViewSubIndicatorCountPersistAtom: () => [{}, jest.fn()],
 }));
@@ -161,11 +160,6 @@ jest.mock(
 jest.mock('../components/InformationTabs/hooks/useNetworkAccount', () => ({
   useNetworkAccount: () => ({}),
 }));
-jest.mock('../components/InformationTabs/layout/MarketDetailScroll', () => ({
-  MarketDetailHeaderGesture: ({ children }: { children?: ReactNode }) => (
-    <>{children}</>
-  ),
-}));
 jest.mock('../components/InformationTabs/layout/MobileInformationTabs', () => ({
   MobileInformationTabs: ({
     renderHeader,
@@ -173,12 +167,6 @@ jest.mock('../components/InformationTabs/layout/MobileInformationTabs', () => ({
     renderHeader: () => ReactNode;
   }) => <>{renderHeader()}</>,
 }));
-jest.mock(
-  '../components/InformationTabs/layout/legacyMobileInformationTabs',
-  () => ({
-    MobileInformationTabs: () => null,
-  }),
-);
 jest.mock(
   '../components/PerpetualTradingBanner/PerpetualTradingBanner',
   () => ({
@@ -288,6 +276,29 @@ it('resizes both read-only extension pages to their measured viewport', () => {
     isNative.restore();
     isNativeIOS.restore();
     mockViewportLayout = undefined;
+  }
+});
+
+it('leaves the drawing tools to the desktop layout in a small web window', () => {
+  const isNative = jest.replaceProperty(platformEnv, 'isNative', false);
+  const isNativeIOS = jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+  jest.clearAllMocks();
+  mockChartMode = 'pro';
+  mockPreferNative = true;
+  mockStockDetail = { marketStatus: { isOpen: true } };
+  mockStockDetailError = false;
+  try {
+    render(renderLayout());
+
+    expect(mockNativeChart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ nativeControlsLayoutMode: 'mobile' }),
+    );
+    expect(mockNativeChart).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ enableDrawings: true }),
+    );
+  } finally {
+    isNative.restore();
+    isNativeIOS.restore();
   }
 });
 

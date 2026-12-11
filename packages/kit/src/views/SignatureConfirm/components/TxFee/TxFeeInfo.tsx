@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { RefObject } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { isEmpty, isNil } from 'lodash';
@@ -18,19 +19,23 @@ import {
   DashText,
   Dialog,
   Icon,
+  Notice,
   NumberSizeableText,
   SizableText,
   Skeleton,
   Stack,
   Toast,
   XStack,
+  YStack,
   useTheme,
   useThemeName,
 } from '@onekeyhq/components';
+import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import type { IEncodedTxAptos } from '@onekeyhq/core/src/chains/aptos/types';
 import type { IEncodedTxBtc } from '@onekeyhq/core/src/chains/btc/types';
 import type { IEncodedTxDot } from '@onekeyhq/core/src/chains/dot/types';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
+import type { IDecodedTxExtraTron } from '@onekeyhq/core/src/chains/tron/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
@@ -56,7 +61,9 @@ import {
   useTxFeeInfoInitAtom,
   useUnsignedTxsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import type { ITxFeeChoice } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { SignatureConfirmTestIDs } from '@onekeyhq/kit/src/views/SignatureConfirm/testIDs';
+import { getStarknetPrivacyFeeDisplay } from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
 import {
   applyEvmThorSwapGasLimit,
   getEvmThorSwapGasLimit,
@@ -73,7 +80,12 @@ import {
   BATCH_SEND_TXS_FEE_UP_RATIO_FOR_APPROVE,
   BATCH_SEND_TXS_FEE_UP_RATIO_FOR_SWAP,
 } from '@onekeyhq/shared/src/consts/walletConsts';
-import { IMPL_APTOS, IMPL_SOL } from '@onekeyhq/shared/src/engine/engineConsts';
+import {
+  IMPL_APTOS,
+  IMPL_SOL,
+  IMPL_STARKNET,
+} from '@onekeyhq/shared/src/engine/engineConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IOneKeyError,
   IOneKeyRpcError,
@@ -122,10 +134,25 @@ import {
   isGasAccountQuoteEligible,
   resolveSponsorPayerState,
 } from '../../utils/gasAccountPayerSelection';
+import { useConfirmValueSize } from '../ConfirmSheet/ConfirmModalSize';
+import { useFeeTokenTopUp } from '../SignatureConfirmAlert/TxConfirmAlert';
+import {
+  SignatureConfirmRow,
+  SignatureConfirmSkeletonRow,
+  SignatureConfirmValueText,
+  useSignatureConfirmValueAlign,
+} from '../SignatureConfirmPage/SignatureConfirmRow';
 
-import { buildPresetMultiTxsFee } from './presetFeeInfoUtils';
+import {
+  buildPresetMultiTxsFee,
+  getPickedPresetIndex,
+} from './presetFeeInfoUtils';
+import { TxFeeMenu } from './TxFeeChoices';
 import { TxFeeEditor } from './TxFeeEditor';
 import { TxFeeSelectorTrigger } from './TxFeeSelectorTrigger';
+import { TxFeeSubsidyLoginNotice } from './TxFeeSubsidyLoginNotice';
+
+import type { ITxFeeEditorProps } from './TxFeeEditor';
 
 type IProps = {
   accountId: string;
@@ -136,14 +163,34 @@ type IProps = {
   feeInfoWrapperProps?: React.ComponentProps<typeof Stack>;
   transferPayload?: ITransferPayload;
   gasAccountScenario?: IGasAccountScenario;
+  // The new confirm page shows the fee as one of its rows; a tap on it opens the choices.
+  layout?: 'row';
+  // The request itself is still being read: the row is a skeleton, like the rest of the page.
+  isPageLoading?: boolean;
+  // The new page lists the choices in place (T3.2) instead of today's dialog.
+  onOpenChoices?: () => void;
 };
 
+// The fee refreshes in place: its digits keep one width so the row doesn't jiggle.
+const ROW_TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 const SPONSORED_COUPON_INFO_WIDTH = 56;
 const SPONSORED_COUPON_SEPARATOR_STROKE = 2;
 const SPONSORED_COUPON_CUTOUT_SIZE = 18;
 const SPONSORED_COUPON_CUTOUT_OFFSET = SPONSORED_COUPON_CUTOUT_SIZE / 2;
 const SPONSORED_FEES_HELP_CENTER_URL =
   'https://help.onekey.so/articles/14994693';
+
+// A fee is read in its decimals: an estimate without them can't be shown or totalled. It fails as an estimate does (the
+// fee row says so and offers Retry, the button waits) rather than throwing while the row renders, which takes the whole
+// app down.
+function hasFeeDecimals(
+  common: { feeDecimals?: number; nativeDecimals?: number } | undefined,
+) {
+  return (
+    typeof common?.feeDecimals === 'number' &&
+    typeof common?.nativeDecimals === 'number'
+  );
+}
 
 function buildGasAccountIdempotencyKey(quoteId?: string) {
   return quoteId ? `gas-account:${quoteId}` : '';
@@ -166,10 +213,15 @@ function TxFeeInfo(props: IProps) {
     feeInfoWrapperProps,
     transferPayload,
     gasAccountScenario,
+    layout,
+    isPageLoading,
+    onOpenChoices,
   } = props;
   const gasAccountDisabledByScenario =
     isGasAccountDisabledScenario(gasAccountScenario);
   const intl = useIntl();
+  const valueSize = useConfirmValueSize();
+  const valueAlign = useSignatureConfirmValueAlign();
   const theme = useTheme();
   const themeName = useThemeName();
   const feeInTxUpdated = useRef(false);
@@ -225,6 +277,8 @@ function TxFeeInfo(props: IProps) {
     updateSendSelectedFeeInfo,
     updateSendFeeStatus,
     updateSendTxStatus,
+    updateFeeChoices,
+    updateFeeCustomSave,
     updateCustomFee,
     updateSendSelectedFee,
     updateIsSinglePreset,
@@ -485,6 +539,13 @@ function TxFeeInfo(props: IProps) {
               if (getStaleResult()) {
                 return staleResult;
               }
+              if (!hasFeeDecimals(multiTxsFeeResult?.common)) {
+                throw new OneKeyLocalError(
+                  intl.formatMessage({
+                    id: ETranslations.send_estimated_gas_failure,
+                  }),
+                );
+              }
               updateSendFeeStatus({
                 status: ESendFeeStatus.Success,
                 errMessage: '',
@@ -526,6 +587,13 @@ function TxFeeInfo(props: IProps) {
           if (getStaleResult()) {
             return staleResult;
           }
+          if (!hasFeeDecimals(r?.common)) {
+            throw new OneKeyLocalError(
+              intl.formatMessage({
+                id: ETranslations.send_estimated_gas_failure,
+              }),
+            );
+          }
           updateSendFeeStatus({
             status: ESendFeeStatus.Success,
             errMessage: '',
@@ -547,6 +615,13 @@ function TxFeeInfo(props: IProps) {
           if (getStaleResult()) {
             return staleResult;
           }
+          if (!hasFeeDecimals(r.common)) {
+            throw new OneKeyLocalError(
+              intl.formatMessage({
+                id: ETranslations.send_estimated_gas_failure,
+              }),
+            );
+          }
           updateSendFeeStatus({
             status: ESendFeeStatus.Success,
             errMessage: '',
@@ -566,6 +641,7 @@ function TxFeeInfo(props: IProps) {
               feeDot: r.feeDot ? [r.feeDot] : undefined,
               feeBudget: r.feeBudget ? [r.feeBudget] : undefined,
               feeNeoN3: r.feeNeoN3 ? [r.feeNeoN3] : undefined,
+              feeStarknet: r.feeStarknet ? [r.feeStarknet] : undefined,
             },
             e,
           };
@@ -647,6 +723,13 @@ function TxFeeInfo(props: IProps) {
         }
         if (getStaleResult()) {
           return staleResult;
+        }
+        if (!hasFeeDecimals(r?.common)) {
+          throw new OneKeyLocalError(
+            intl.formatMessage({
+              id: ETranslations.send_estimated_gas_failure,
+            }),
+          );
         }
 
         const customRpcInfo =
@@ -931,14 +1014,18 @@ function TxFeeInfo(props: IProps) {
             discountPercent: 0,
           });
           if (!gasAccountEntry.suppressToast) {
-            Toast.warning({
-              title: intl.formatMessage({
-                id: getGasAccountErrorMessageKey(
-                  gasAccountEntry,
-                  EGasAccountRequestStage.Estimate,
-                ),
-              }),
+            const message = intl.formatMessage({
+              id: getGasAccountErrorMessageKey(
+                gasAccountEntry,
+                EGasAccountRequestStage.Estimate,
+              ),
             });
+            // The new page says why under the fee it now shows (T3.7).
+            if (layout === 'row') {
+              updateSendTxStatus({ sponsorFallbackReason: message });
+            } else {
+              Toast.warning({ title: message });
+            }
           }
           appEventBus.emit(EAppEventBusNames.EstimateTxFeeRetry, undefined);
           return staleResult;
@@ -958,7 +1045,8 @@ function TxFeeInfo(props: IProps) {
             errMessage: '',
             discountPercent: 0,
           });
-          if (!gasAccountEntry.suppressToast) {
+          // The new page refreshes the fee in place, and its button says so (T3.6).
+          if (!gasAccountEntry.suppressToast && layout !== 'row') {
             Toast.warning({
               title: intl.formatMessage({
                 id: getGasAccountErrorMessageKey(
@@ -973,6 +1061,10 @@ function TxFeeInfo(props: IProps) {
         }
 
         const apiError = e as IOneKeyError;
+        // The new page says a fee it can't estimate, and why, under its fee row (T3.8): no toast on top of it.
+        if (layout === 'row' && apiError) {
+          apiError.autoToast = false;
+        }
         // Server-driven stop: when the backend marks an error with
         // `stopPolling: true` (e.g. allowance shortage, expired swap quote),
         // retrying with the same input will keep failing. Pause future ticks
@@ -1051,6 +1143,8 @@ function TxFeeInfo(props: IProps) {
       vaultSettings?.nonceRequired,
       gasAccountScenario,
       intl,
+      layout,
+      updateSendTxStatus,
     ],
     {
       watchLoading: true,
@@ -1138,6 +1232,7 @@ function TxFeeInfo(props: IProps) {
         txFee.feeDot?.length ||
         txFee.feeBudget?.length ||
         txFee.feeNeoN3?.length ||
+        txFee.feeStarknet?.length ||
         0;
 
       for (let i = 0; i < feeLength; i += 1) {
@@ -1153,6 +1248,7 @@ function TxFeeInfo(props: IProps) {
           feeDot: txFee.feeDot?.[i],
           feeBudget: txFee.feeBudget?.[i],
           feeNeoN3: txFee.feeNeoN3?.[i],
+          feeStarknet: txFee.feeStarknet?.[i],
         };
 
         if (useDappFeeAndNotEditFee && network) {
@@ -1305,11 +1401,26 @@ function TxFeeInfo(props: IProps) {
           };
         }
 
+        const estimatedStarknetFee =
+          txFee.feeStarknet?.[sendSelectedFee.presetIndex] ??
+          txFee.feeStarknet?.[0];
+        if (estimatedStarknetFee) {
+          const bounds = customFee?.feeStarknet ?? estimatedStarknetFee;
+          customFeeInfo.feeStarknet = {
+            ...estimatedStarknetFee,
+            l1Gas: bounds.l1Gas,
+            l2Gas: bounds.l2Gas,
+            l1DataGas: bounds.l1DataGas,
+          };
+        }
+
         if (network && !feeInTxUpdated.current) {
           let originalFeeChanged = false;
 
           const defaultCustomFeeEnabled =
-            defaultCustomFeeInfo?.enabled && defaultCustomFeeInfo?.feeInfo;
+            !estimatedStarknetFee &&
+            defaultCustomFeeInfo?.enabled &&
+            defaultCustomFeeInfo?.feeInfo;
 
           // Saved custom fee has the highest priority
           if (defaultCustomFeeEnabled) {
@@ -1553,6 +1664,7 @@ function TxFeeInfo(props: IProps) {
     customFee?.feeDot,
     customFee?.feeBudget,
     customFee?.feeNeoN3,
+    customFee?.feeStarknet,
     defaultCustomFeeInfo?.enabled,
     defaultCustomFeeInfo?.feeInfo,
     estimateFeeParams,
@@ -1565,13 +1677,18 @@ function TxFeeInfo(props: IProps) {
 
     if (multiTxsFee) {
       const feeItem = multiTxsFee.txFees[0];
-      const feeLength = feeItem.gasEIP1559?.length || feeItem.gas?.length || 0;
+      const feeLength =
+        feeItem.gasEIP1559?.length ||
+        feeItem.gas?.length ||
+        feeItem.feeStarknet?.length ||
+        0;
 
       for (let i = 0; i < feeLength; i += 1) {
         const feeInfos: IFeeInfoUnit[] = multiTxsFee.txFees.map((fee) => ({
           common: multiTxsFee.common,
           gas: fee.gas?.[i],
           gasEIP1559: fee.gasEIP1559?.[i],
+          feeStarknet: fee.feeStarknet?.[i],
         }));
 
         items.push({
@@ -1601,227 +1718,200 @@ function TxFeeInfo(props: IProps) {
     return [];
   }, [multiTxsFee, updateIsSinglePreset, intl, isSinglePreset]);
 
-  const { selectedFee } = useMemo(() => {
-    let selectedFeeInfos: IFeeInfoUnit[] = [];
+  // What a fee costs across the request's transactions. The selected fee and each of the new page's choices are
+  // counted the same way.
+  const computeFeeTotals = useCallback(
+    (selectedFeeInfos: IFeeInfoUnit[]) => {
+      const feeInfos: {
+        feeInfo: IFeeInfoUnit;
+        total: string;
+        totalMin: string;
+        totalNative: string;
+        totalNativeMin: string;
+        totalFiat: string;
+        totalFiatMin: string;
+        totalNativeForDisplay: string;
+        totalFiatForDisplay: string;
+        totalNativeMinForDisplay: string;
+        totalFiatMinForDisplay: string;
+        originalTotalNative?: string;
+        originalTotalFiat?: string;
+      }[] = [];
 
-    if (isEmpty(feeSelectorItems) && isEmpty(multiTxsFeeSelectorItems))
-      return {};
+      let baseGasLimit =
+        selectedFeeInfos[0].gas?.gasLimit ??
+        selectedFeeInfos[0].gasEIP1559?.gasLimit;
 
-    if (!isEmpty(multiTxsFeeSelectorItems)) {
-      if (sendSelectedFee.feeType === EFeeType.Custom) {
-        selectedFeeInfos =
-          multiTxsFeeSelectorItems[multiTxsFeeSelectorItems.length - 1]
-            .feeInfos;
-      } else {
-        let feeSelectorItem =
-          multiTxsFeeSelectorItems[sendSelectedFee.presetIndex] ??
-          multiTxsFeeSelectorItems[0];
-        if (feeSelectorItem.type === EFeeType.Custom) {
-          feeSelectorItem = multiTxsFeeSelectorItems[0];
+      let total = new BigNumber(0);
+      let totalMin = new BigNumber(0);
+      let totalNative = new BigNumber(0);
+      let totalNativeMin = new BigNumber(0);
+      let totalFiat = new BigNumber(0);
+      let totalFiatMin = new BigNumber(0);
+      let totalNativeForDisplay = new BigNumber(0);
+      let totalNativeMinForDisplay = new BigNumber(0);
+      let totalFiatForDisplay = new BigNumber(0);
+      let totalFiatMinForDisplay = new BigNumber(0);
+      let originalTotalNative: BigNumber | undefined;
+      let originalTotalFiat: BigNumber | undefined;
+
+      for (let i = 0; i < unsignedTxs.length; i += 1) {
+        const selectedFeeInfo = selectedFeeInfos[i];
+
+        const unsignedTx = unsignedTxs[i];
+        let specialGasLimit: string | undefined;
+
+        // build second approve tx fee info base on first approve fee info
+        if (
+          !selectedFeeInfo &&
+          ((isMultiTxs && unsignedTx.approveInfo && i !== 0) ||
+            isSecondApproveTxWithFeeInfo)
+        ) {
+          specialGasLimit = new BigNumber(baseGasLimit ?? 0)
+            .times(BATCH_SEND_TXS_FEE_UP_RATIO_FOR_APPROVE)
+            .toFixed();
+          baseGasLimit = specialGasLimit;
         }
-        selectedFeeInfos = feeSelectorItem.feeInfos;
-      }
-    } else if (sendSelectedFee.feeType === EFeeType.Custom) {
-      selectedFeeInfos = [
-        feeSelectorItems[feeSelectorItems.length - 1].feeInfo,
-      ];
-    } else {
-      let feeSelectorItem =
-        feeSelectorItems[sendSelectedFee.presetIndex] ?? feeSelectorItems[0];
-      if (feeSelectorItem.type === EFeeType.Custom) {
-        feeSelectorItem = feeSelectorItems[0];
-      }
-      selectedFeeInfos = [feeSelectorItem.feeInfo];
-    }
+        // build swap tx fee info base on first approve fee info
+        else if (
+          (isLastSwapTxWithFeeInfo || !selectedFeeInfo) &&
+          (isLastSwapTxWithFeeInfo || isMultiTxs) &&
+          unsignedTx.swapInfo &&
+          (selectedFeeInfos[0].gas || selectedFeeInfos[0].gasEIP1559)
+        ) {
+          const swapInfo = unsignedTx.swapInfo;
+          const internalSwapGasLimit =
+            swapInfo.swapBuildResData.result.gasLimit;
+          const internalSwapRoutes =
+            swapInfo.swapBuildResData.result.routesData;
 
-    const feeInfos: {
-      feeInfo: IFeeInfoUnit;
-      total: string;
-      totalMin: string;
-      totalNative: string;
-      totalNativeMin: string;
-      totalFiat: string;
-      totalFiatMin: string;
-      totalNativeForDisplay: string;
-      totalFiatForDisplay: string;
-      totalNativeMinForDisplay: string;
-      totalFiatMinForDisplay: string;
-      originalTotalNative?: string;
-      originalTotalFiat?: string;
-    }[] = [];
+          if (!isNil(internalSwapGasLimit)) {
+            specialGasLimit = new BigNumber(internalSwapGasLimit).toFixed();
+          } else if (internalSwapRoutes && internalSwapRoutes.length > 0) {
+            const allRoutesLength = internalSwapRoutes.reduce(
+              (acc, cur) => acc.plus(cur.subRoutes?.flat().length ?? 1),
+              new BigNumber(0),
+            );
+            specialGasLimit = new BigNumber(baseGasLimit ?? 0)
+              .times(
+                allRoutesLength
+                  .plus(BATCH_SEND_TXS_FEE_UP_RATIO_FOR_SWAP)
+                  .plus(BATCH_APPROVE_GAS_FEE_RATIO_FOR_SWAP),
+              )
+              .toFixed();
+          } else {
+            specialGasLimit = new BigNumber(baseGasLimit ?? 0)
+              .times(BATCH_SEND_TXS_FEE_UP_RATIO_FOR_SWAP)
+              .plus(BATCH_APPROVE_GAS_FEE_RATIO_FOR_SWAP)
+              .toFixed();
+          }
+        }
 
-    let baseGasLimit =
-      selectedFeeInfos[0].gas?.gasLimit ??
-      selectedFeeInfos[0].gasEIP1559?.gasLimit;
+        const baseSelectedFeeInfo = selectedFeeInfo ?? selectedFeeInfos[0];
 
-    let total = new BigNumber(0);
-    let totalMin = new BigNumber(0);
-    let totalNative = new BigNumber(0);
-    let totalNativeMin = new BigNumber(0);
-    let totalFiat = new BigNumber(0);
-    let totalFiatMin = new BigNumber(0);
-    let totalNativeForDisplay = new BigNumber(0);
-    let totalNativeMinForDisplay = new BigNumber(0);
-    let totalFiatForDisplay = new BigNumber(0);
-    let totalFiatMinForDisplay = new BigNumber(0);
-    let originalTotalNative: BigNumber | undefined;
-    let originalTotalFiat: BigNumber | undefined;
+        let txFeeInfo = {
+          ...baseSelectedFeeInfo,
+          gas: baseSelectedFeeInfo.gas
+            ? {
+                ...baseSelectedFeeInfo.gas,
+                gasLimit: specialGasLimit ?? baseSelectedFeeInfo.gas?.gasLimit,
+                gasLimitForDisplay:
+                  specialGasLimit ??
+                  baseSelectedFeeInfo.gas?.gasLimitForDisplay,
+              }
+            : undefined,
+          gasEIP1559: baseSelectedFeeInfo.gasEIP1559
+            ? {
+                ...baseSelectedFeeInfo.gasEIP1559,
+                gasLimit:
+                  specialGasLimit ?? baseSelectedFeeInfo.gasEIP1559?.gasLimit,
+                gasLimitForDisplay:
+                  specialGasLimit ??
+                  baseSelectedFeeInfo.gasEIP1559?.gasLimitForDisplay,
+              }
+            : undefined,
+        };
+        if (!isMultiTxs) {
+          txFeeInfo = applyEvmThorSwapGasLimit({
+            networkId,
+            buildTx: unsignedTx.swapInfo?.swapBuildResData,
+            gasInfo: txFeeInfo,
+            isSponsored: isPayerManagedByService,
+          });
+        }
 
-    for (let i = 0; i < unsignedTxs.length; i += 1) {
-      const selectedFeeInfo = selectedFeeInfos[i];
+        const feeResult = calculateFeeForSend({
+          feeInfo: txFeeInfo,
+          nativeTokenPrice: txFeeCommon?.nativeTokenPrice ?? 0,
+          txSize: unsignedTx.txSize,
+          estimateFeeParams,
+        });
 
-      const unsignedTx = unsignedTxs[i];
-      let specialGasLimit: string | undefined;
+        total = total.plus(feeResult.total);
+        totalMin = totalMin.plus(feeResult.totalMin);
+        totalNative = totalNative.plus(feeResult.totalNative);
+        totalNativeMin = totalNativeMin.plus(feeResult.totalNativeMin);
+        totalFiat = totalFiat.plus(feeResult.totalFiat);
+        totalFiatMin = totalFiatMin.plus(feeResult.totalFiatMin);
+        totalNativeForDisplay = totalNativeForDisplay.plus(
+          feeResult.totalNativeForDisplay,
+        );
+        totalNativeMinForDisplay = totalNativeMinForDisplay.plus(
+          feeResult.totalNativeMinForDisplay,
+        );
+        totalFiatForDisplay = totalFiatForDisplay.plus(
+          feeResult.totalFiatForDisplay,
+        );
+        totalFiatMinForDisplay = totalFiatMinForDisplay.plus(
+          feeResult.totalFiatMinForDisplay,
+        );
 
-      // build second approve tx fee info base on first approve fee info
-      if (
-        !selectedFeeInfo &&
-        ((isMultiTxs && unsignedTx.approveInfo && i !== 0) ||
-          isSecondApproveTxWithFeeInfo)
-      ) {
-        specialGasLimit = new BigNumber(baseGasLimit ?? 0)
-          .times(BATCH_SEND_TXS_FEE_UP_RATIO_FOR_APPROVE)
-          .toFixed();
-        baseGasLimit = specialGasLimit;
-      }
-      // build swap tx fee info base on first approve fee info
-      else if (
-        (isLastSwapTxWithFeeInfo || !selectedFeeInfo) &&
-        (isLastSwapTxWithFeeInfo || isMultiTxs) &&
-        unsignedTx.swapInfo &&
-        (selectedFeeInfos[0].gas || selectedFeeInfos[0].gasEIP1559)
-      ) {
-        const swapInfo = unsignedTx.swapInfo;
-        const internalSwapGasLimit = swapInfo.swapBuildResData.result.gasLimit;
-        const internalSwapRoutes = swapInfo.swapBuildResData.result.routesData;
-
-        if (!isNil(internalSwapGasLimit)) {
-          specialGasLimit = new BigNumber(internalSwapGasLimit).toFixed();
-        } else if (internalSwapRoutes && internalSwapRoutes.length > 0) {
-          const allRoutesLength = internalSwapRoutes.reduce(
-            (acc, cur) => acc.plus(cur.subRoutes?.flat().length ?? 1),
-            new BigNumber(0),
+        if (!isNil(feeResult.originalTotalNative)) {
+          originalTotalNative = (originalTotalNative ?? new BigNumber(0)).plus(
+            feeResult.originalTotalNative,
           );
-          specialGasLimit = new BigNumber(baseGasLimit ?? 0)
-            .times(
-              allRoutesLength
-                .plus(BATCH_SEND_TXS_FEE_UP_RATIO_FOR_SWAP)
-                .plus(BATCH_APPROVE_GAS_FEE_RATIO_FOR_SWAP),
-            )
-            .toFixed();
-        } else {
-          specialGasLimit = new BigNumber(baseGasLimit ?? 0)
-            .times(BATCH_SEND_TXS_FEE_UP_RATIO_FOR_SWAP)
-            .plus(BATCH_APPROVE_GAS_FEE_RATIO_FOR_SWAP)
-            .toFixed();
         }
-      }
 
-      const baseSelectedFeeInfo = selectedFeeInfo ?? selectedFeeInfos[0];
+        if (!isNil(feeResult.originalTotalFiat)) {
+          originalTotalFiat = (originalTotalFiat ?? new BigNumber(0)).plus(
+            feeResult.originalTotalFiat,
+          );
+        }
 
-      let txFeeInfo = {
-        ...baseSelectedFeeInfo,
-        gas: baseSelectedFeeInfo.gas
-          ? {
-              ...baseSelectedFeeInfo.gas,
-              gasLimit: specialGasLimit ?? baseSelectedFeeInfo.gas?.gasLimit,
-              gasLimitForDisplay:
-                specialGasLimit ?? baseSelectedFeeInfo.gas?.gasLimitForDisplay,
-            }
-          : undefined,
-        gasEIP1559: baseSelectedFeeInfo.gasEIP1559
-          ? {
-              ...baseSelectedFeeInfo.gasEIP1559,
-              gasLimit:
-                specialGasLimit ?? baseSelectedFeeInfo.gasEIP1559?.gasLimit,
-              gasLimitForDisplay:
-                specialGasLimit ??
-                baseSelectedFeeInfo.gasEIP1559?.gasLimitForDisplay,
-            }
-          : undefined,
-      };
-      if (!isMultiTxs) {
-        txFeeInfo = applyEvmThorSwapGasLimit({
-          networkId,
-          buildTx: unsignedTx.swapInfo?.swapBuildResData,
-          gasInfo: txFeeInfo,
-          isSponsored: isPayerManagedByService,
+        feeInfos.push({
+          feeInfo: txFeeInfo,
+          total: feeResult.total,
+          totalMin: feeResult.totalMin,
+          totalNative: feeResult.totalNative,
+          totalNativeMin: feeResult.totalNativeMin,
+          totalNativeMinForDisplay: feeResult.totalNativeMinForDisplay,
+          totalFiat: feeResult.totalFiat,
+          totalFiatMin: feeResult.totalFiatMin,
+          totalFiatMinForDisplay: feeResult.totalFiatMinForDisplay,
+          totalNativeForDisplay: feeResult.totalNativeForDisplay,
+          totalFiatForDisplay: feeResult.totalFiatForDisplay,
+          originalTotalNative: feeResult.originalTotalNative,
+          originalTotalFiat: feeResult.originalTotalFiat,
         });
       }
 
-      const feeResult = calculateFeeForSend({
-        feeInfo: txFeeInfo,
-        nativeTokenPrice: txFeeCommon?.nativeTokenPrice ?? 0,
-        txSize: unsignedTx.txSize,
-        estimateFeeParams,
-      });
-
-      total = total.plus(feeResult.total);
-      totalMin = totalMin.plus(feeResult.totalMin);
-      totalNative = totalNative.plus(feeResult.totalNative);
-      totalNativeMin = totalNativeMin.plus(feeResult.totalNativeMin);
-      totalFiat = totalFiat.plus(feeResult.totalFiat);
-      totalFiatMin = totalFiatMin.plus(feeResult.totalFiatMin);
-      totalNativeForDisplay = totalNativeForDisplay.plus(
-        feeResult.totalNativeForDisplay,
-      );
-      totalNativeMinForDisplay = totalNativeMinForDisplay.plus(
-        feeResult.totalNativeMinForDisplay,
-      );
-      totalFiatForDisplay = totalFiatForDisplay.plus(
-        feeResult.totalFiatForDisplay,
-      );
-      totalFiatMinForDisplay = totalFiatMinForDisplay.plus(
-        feeResult.totalFiatMinForDisplay,
-      );
-
-      if (!isNil(feeResult.originalTotalNative)) {
-        originalTotalNative = (originalTotalNative ?? new BigNumber(0)).plus(
-          feeResult.originalTotalNative,
+      // Due to the tendency to use higher fee estimates for approve&swap multi-txs to ensure success,
+      // we adjust the displayed fee to be closer to the actual on-chain cost for the user
+      if (
+        isEmpty(multiTxsFeeSelectorItems) &&
+        isMultiTxs &&
+        unsignedTxs.some((tx) => tx.approveInfo) &&
+        unsignedTxs.some((tx) => tx.swapInfo)
+      ) {
+        totalNativeForDisplay = totalNativeForDisplay.times(
+          BATCH_SEND_TXS_FEE_DOWN_RATIO_FOR_TOTAL,
+        );
+        totalFiatForDisplay = totalFiatForDisplay.times(
+          BATCH_SEND_TXS_FEE_DOWN_RATIO_FOR_TOTAL,
         );
       }
 
-      if (!isNil(feeResult.originalTotalFiat)) {
-        originalTotalFiat = (originalTotalFiat ?? new BigNumber(0)).plus(
-          feeResult.originalTotalFiat,
-        );
-      }
-
-      feeInfos.push({
-        feeInfo: txFeeInfo,
-        total: feeResult.total,
-        totalMin: feeResult.totalMin,
-        totalNative: feeResult.totalNative,
-        totalNativeMin: feeResult.totalNativeMin,
-        totalNativeMinForDisplay: feeResult.totalNativeMinForDisplay,
-        totalFiat: feeResult.totalFiat,
-        totalFiatMin: feeResult.totalFiatMin,
-        totalFiatMinForDisplay: feeResult.totalFiatMinForDisplay,
-        totalNativeForDisplay: feeResult.totalNativeForDisplay,
-        totalFiatForDisplay: feeResult.totalFiatForDisplay,
-        originalTotalNative: feeResult.originalTotalNative,
-        originalTotalFiat: feeResult.originalTotalFiat,
-      });
-    }
-
-    // Due to the tendency to use higher fee estimates for approve&swap multi-txs to ensure success,
-    // we adjust the displayed fee to be closer to the actual on-chain cost for the user
-    if (
-      isEmpty(multiTxsFeeSelectorItems) &&
-      isMultiTxs &&
-      unsignedTxs.some((tx) => tx.approveInfo) &&
-      unsignedTxs.some((tx) => tx.swapInfo)
-    ) {
-      totalNativeForDisplay = totalNativeForDisplay.times(
-        BATCH_SEND_TXS_FEE_DOWN_RATIO_FOR_TOTAL,
-      );
-      totalFiatForDisplay = totalFiatForDisplay.times(
-        BATCH_SEND_TXS_FEE_DOWN_RATIO_FOR_TOTAL,
-      );
-    }
-
-    return {
-      selectedFee: {
+      return {
         feeInfos,
         total: total.toFixed(),
         totalMin: totalMin.toFixed(),
@@ -1835,21 +1925,60 @@ function TxFeeInfo(props: IProps) {
         totalFiatMinForDisplay: totalFiatMinForDisplay.toFixed(),
         originalTotalNative: originalTotalNative?.toFixed(),
         originalTotalFiat: originalTotalFiat?.toFixed(),
-      },
-    };
+      };
+    },
+    [
+      estimateFeeParams,
+      isLastSwapTxWithFeeInfo,
+      isMultiTxs,
+      isPayerManagedByService,
+      isSecondApproveTxWithFeeInfo,
+      multiTxsFeeSelectorItems,
+      networkId,
+      txFeeCommon?.nativeTokenPrice,
+      unsignedTxs,
+    ],
+  );
+
+  const { selectedFee } = useMemo(() => {
+    let selectedFeeInfos: IFeeInfoUnit[] = [];
+
+    if (isEmpty(feeSelectorItems) && isEmpty(multiTxsFeeSelectorItems))
+      return {};
+
+    if (!isEmpty(multiTxsFeeSelectorItems)) {
+      if (sendSelectedFee.feeType === EFeeType.Custom) {
+        selectedFeeInfos =
+          multiTxsFeeSelectorItems[multiTxsFeeSelectorItems.length - 1]
+            .feeInfos;
+      } else {
+        selectedFeeInfos =
+          multiTxsFeeSelectorItems[
+            getPickedPresetIndex(
+              multiTxsFeeSelectorItems,
+              sendSelectedFee.presetIndex,
+            )
+          ].feeInfos;
+      }
+    } else if (sendSelectedFee.feeType === EFeeType.Custom) {
+      selectedFeeInfos = [
+        feeSelectorItems[feeSelectorItems.length - 1].feeInfo,
+      ];
+    } else {
+      selectedFeeInfos = [
+        feeSelectorItems[
+          getPickedPresetIndex(feeSelectorItems, sendSelectedFee.presetIndex)
+        ].feeInfo,
+      ];
+    }
+
+    return { selectedFee: computeFeeTotals(selectedFeeInfos) };
   }, [
-    estimateFeeParams,
+    computeFeeTotals,
     feeSelectorItems,
-    isLastSwapTxWithFeeInfo,
-    isMultiTxs,
-    isPayerManagedByService,
-    isSecondApproveTxWithFeeInfo,
     multiTxsFeeSelectorItems,
-    networkId,
     sendSelectedFee.feeType,
     sendSelectedFee.presetIndex,
-    txFeeCommon?.nativeTokenPrice,
-    unsignedTxs,
   ]);
 
   const handleApplyFeeInfo = useCallback(
@@ -2114,7 +2243,7 @@ function TxFeeInfo(props: IProps) {
     return (
       <XStack alignItems="center" gap="$2" flexWrap="wrap">
         <NumberSizeableText
-          size="$bodyMd"
+          size={valueSize}
           color="$text"
           formatter="balance"
           formatterOptions={{
@@ -2149,6 +2278,7 @@ function TxFeeInfo(props: IProps) {
     isGasAccountSelected,
     settings.currencyInfo.symbol,
     txFeeCommon?.nativeSymbol,
+    valueSize,
   ]);
 
   const shouldShowFreeBadge = isMegafuelSponsored || isGasAccountSponsored;
@@ -2394,6 +2524,41 @@ function TxFeeInfo(props: IProps) {
     ],
   );
 
+  // What the fee editor works on: today's dialog, and the new page's custom fields.
+  const feeEditorProps = useMemo<ITxFeeEditorProps>(
+    () => ({
+      networkId,
+      minimumGasLimit,
+      feeSelectorItems: isEmpty(feeSelectorItems)
+        ? multiTxsFeeSelectorItems.map((item) => ({
+            ...item,
+            feeInfo: item.feeInfos[0],
+          }))
+        : feeSelectorItems,
+      selectedFee: selectedFee?.feeInfos?.[0],
+      sendSelectedFee,
+      unsignedTxs,
+      originalCustomFee:
+        minimumGasLimit && customFee
+          ? (feeSelectorItems.find((item) => item.type === EFeeType.Custom)
+              ?.feeInfo ?? customFee)
+          : customFee,
+      onApplyFeeInfo: handleApplyFeeInfo,
+      estimateFeeParams,
+    }),
+    [
+      customFee,
+      estimateFeeParams,
+      feeSelectorItems,
+      handleApplyFeeInfo,
+      multiTxsFeeSelectorItems,
+      minimumGasLimit,
+      networkId,
+      selectedFee?.feeInfos,
+      sendSelectedFee,
+      unsignedTxs,
+    ],
+  );
   const handlePress = useCallback(() => {
     Dialog.show({
       title: intl.formatMessage({
@@ -2403,52 +2568,30 @@ function TxFeeInfo(props: IProps) {
       showFooter: false,
       disableDrag: platformEnv.isNative,
       dismissOnOverlayPress: !platformEnv.isNative,
-      renderContent: (
-        <TxFeeEditor
-          networkId={networkId}
-          minimumGasLimit={minimumGasLimit}
-          feeSelectorItems={
-            isEmpty(feeSelectorItems)
-              ? multiTxsFeeSelectorItems.map((item) => ({
-                  ...item,
-                  feeInfo: item.feeInfos[0],
-                }))
-              : feeSelectorItems
-          }
-          selectedFee={selectedFee?.feeInfos?.[0]}
-          sendSelectedFee={sendSelectedFee}
-          unsignedTxs={unsignedTxs}
-          originalCustomFee={
-            minimumGasLimit && customFee
-              ? (feeSelectorItems.find((item) => item.type === EFeeType.Custom)
-                  ?.feeInfo ?? customFee)
-              : customFee
-          }
-          onApplyFeeInfo={handleApplyFeeInfo}
-          estimateFeeParams={estimateFeeParams}
-        />
-      ),
+      renderContent: <TxFeeEditor {...feeEditorProps} />,
     });
-  }, [
-    customFee,
-    estimateFeeParams,
-    feeSelectorItems,
-    handleApplyFeeInfo,
-    intl,
-    multiTxsFeeSelectorItems,
-    minimumGasLimit,
-    networkId,
-    selectedFee?.feeInfos,
-    sendSelectedFee,
-    unsignedTxs,
-  ]);
+  }, [feeEditorProps, intl]);
+  const renderCustomFee = useCallback(
+    (onSaved: () => void) => (
+      <TxFeeEditor
+        {...feeEditorProps}
+        sendSelectedFee={{ ...sendSelectedFee, feeType: EFeeType.Custom }}
+        layout="rows"
+        onSaveChange={updateFeeCustomSave}
+        onSaved={onSaved}
+      />
+    ),
+    [feeEditorProps, sendSelectedFee, updateFeeCustomSave],
+  );
+
+  const showFeeEditor =
+    vaultSettings?.editFeeEnabled &&
+    feeInfoEditable &&
+    !isPayerManagedByService &&
+    !(isMultiTxs && vaultSettings.impl === IMPL_STARKNET);
 
   const renderFeeEditor = useCallback(() => {
-    if (
-      !vaultSettings?.editFeeEnabled ||
-      !feeInfoEditable ||
-      isPayerManagedByService
-    ) {
+    if (!showFeeEditor) {
       return null;
     }
 
@@ -2485,19 +2628,51 @@ function TxFeeInfo(props: IProps) {
       />
     );
   }, [
-    feeInfoEditable,
     handlePress,
     intl,
-    isPayerManagedByService,
     isSinglePreset,
     openFeeEditorEnabled,
     sendFeeStatus.errMessage,
     sendFeeStatus.status,
     sendSelectedFee.feeType,
     sendSelectedFee.presetIndex,
+    showFeeEditor,
     txFeeInfoInit,
-    vaultSettings?.editFeeEnabled,
   ]);
+
+  // Protocol fees are already part of decoded native spending. Add them only
+  // to the displayed fee total, leaving gas estimates and balance checks intact.
+  const starknetNetworkFee =
+    txFeeInfoInit &&
+    sendFeeStatus.status !== ESendFeeStatus.Error &&
+    selectedFee?.feeInfos.length &&
+    selectedFee.feeInfos.every(({ feeInfo }) => !!feeInfo.feeStarknet)
+      ? selectedFee.totalNativeMinForDisplay
+      : undefined;
+  const privacyFeeDisplay = useMemo(
+    () =>
+      network?.impl === IMPL_STARKNET
+        ? getStarknetPrivacyFeeDisplay({
+            extraInfos: decodedTxs.map((tx) => tx.extraInfo),
+            decimals: network.feeMeta.decimals,
+            networkFeeNative: starknetNetworkFee,
+            nativeTokenPrice: txFeeCommon?.nativeTokenPrice,
+          })
+        : undefined,
+    [
+      decodedTxs,
+      network?.impl,
+      network?.feeMeta.decimals,
+      starknetNetworkFee,
+      txFeeCommon?.nativeTokenPrice,
+    ],
+  );
+  const displayedTotalNative = privacyFeeDisplay
+    ? privacyFeeDisplay.totalNative
+    : selectedFee?.totalNativeMinForDisplay;
+  const displayedTotalFiat = privacyFeeDisplay
+    ? privacyFeeDisplay.totalFiat
+    : selectedFee?.totalFiatMinForDisplay;
 
   const renderTotalNative = useCallback(() => {
     if (isPayerManagedByService) {
@@ -2536,7 +2711,7 @@ function TxFeeInfo(props: IProps) {
           keepLeadingZero: true,
         }}
       >
-        {selectedFee?.totalNativeMinForDisplay ?? '-'}
+        {displayedTotalNative ?? '-'}
       </NumberSizeableText>
     );
   }, [
@@ -2546,7 +2721,7 @@ function TxFeeInfo(props: IProps) {
     isSwapTrxEnabled,
     payTokenInfo,
     payType,
-    selectedFee?.totalNativeMinForDisplay,
+    displayedTotalNative,
     txFeeCommon?.nativeSymbol,
   ]);
 
@@ -2595,14 +2770,14 @@ function TxFeeInfo(props: IProps) {
             currency: settings.currencyInfo.symbol,
           }}
         >
-          {selectedFee?.totalFiatMinForDisplay ?? '-'}
+          {displayedTotalFiat ?? '-'}
         </NumberSizeableText>
         )
       </SizableText>
     );
   }, [
     isPayerManagedByService,
-    selectedFee?.totalFiatMinForDisplay,
+    displayedTotalFiat,
     isResourceRentalNeeded,
     isResourceRentalEnabled,
     payTokenInfo,
@@ -2643,6 +2818,33 @@ function TxFeeInfo(props: IProps) {
       totalFiat = transferPayload?.txOriginalFee.totalFiat;
     }
 
+    const nativeText = (
+      <NumberSizeableText
+        size="$bodyMd"
+        color={textColor}
+        formatter="balance"
+        formatterOptions={{
+          tokenSymbol: txFeeCommon?.nativeSymbol,
+          keepLeadingZero: true,
+        }}
+      >
+        {totalNative ?? '-'}
+      </NumberSizeableText>
+    );
+    const fiatText = (
+      <NumberSizeableText
+        size="$bodyMd"
+        color={textColor}
+        formatter="value"
+        formatterOptions={{
+          currency: settings.currencyInfo.symbol,
+        }}
+      >
+        {totalFiat ?? '-'}
+      </NumberSizeableText>
+    );
+    // The new page's row puts the money first, as it does for the fee itself.
+    const isMoneyFirst = layout === 'row';
     return (
       <XStack alignItems="center">
         <SizableText
@@ -2652,29 +2854,15 @@ function TxFeeInfo(props: IProps) {
           textDecorationColor={textColor}
           textDecorationStyle="solid"
         >
-          <NumberSizeableText
-            size="$bodyMd"
-            color={textColor}
-            formatter="balance"
-            formatterOptions={{
-              tokenSymbol: txFeeCommon?.nativeSymbol,
-              keepLeadingZero: true,
-            }}
-          >
-            {totalNative ?? '-'}
-          </NumberSizeableText>
-          (
-          <NumberSizeableText
-            size="$bodyMd"
-            color={textColor}
-            formatter="value"
-            formatterOptions={{
-              currency: settings.currencyInfo.symbol,
-            }}
-          >
-            {totalFiat ?? '-'}
-          </NumberSizeableText>
-          )
+          {isMoneyFirst ? (
+            <>
+              {fiatText} ({nativeText})
+            </>
+          ) : (
+            <>
+              {nativeText}({fiatText})
+            </>
+          )}
         </SizableText>
         {sendFeeStatus.discountPercent &&
         sendFeeStatus.discountPercent > 0 &&
@@ -2697,6 +2885,7 @@ function TxFeeInfo(props: IProps) {
       </XStack>
     );
   }, [
+    layout,
     isResourceRentalNeeded,
     isResourceRentalEnabled,
     transferPayload?.isTronResourceAutoClaimed,
@@ -2803,9 +2992,7 @@ function TxFeeInfo(props: IProps) {
             <Skeleton height="$3" width="$24" />
           </Stack>
         )}
-        {txFeeInfoInit && !isNil(selectedFee?.totalFiatMinForDisplay)
-          ? renderTotalFiat()
-          : null}
+        {txFeeInfoInit && !isNil(displayedTotalFiat) ? renderTotalFiat() : null}
       </XStack>
     );
   }, [
@@ -2813,10 +3000,663 @@ function TxFeeInfo(props: IProps) {
     renderGasAccountSummary,
     renderTotalFiat,
     renderTotalNative,
-    selectedFee?.totalFiatMinForDisplay,
+    displayedTotalFiat,
     shouldShowFreeBadge,
     txFeeInfoInit,
   ]);
+
+  // The new page's fee row puts the money first, as its choices do, on one line: the coin follows it in brackets.
+  const renderRowFeeSummary = useCallback(() => {
+    if (shouldShowFreeBadge) {
+      return null;
+    }
+    if (isGasAccountSelected) {
+      return renderGasAccountSummary();
+    }
+    if (isPayerManagedByService) {
+      return null;
+    }
+    let native = displayedTotalNative;
+    let symbol = txFeeCommon?.nativeSymbol;
+    let fiat = displayedTotalFiat;
+    if (isResourceRentalNeeded && isResourceRentalEnabled && payTokenInfo) {
+      native =
+        payType === ETronResourceRentalPayType.Token && !isSwapTrxEnabled
+          ? payTokenInfo.payTxFeeAmount
+          : payTokenInfo.totalAmount;
+      symbol = payTokenInfo.symbol;
+      fiat = new BigNumber(native ?? 0)
+        .times(payTokenInfo.price ?? 0)
+        .toFixed();
+    }
+    // Worth nothing in money while it costs some coin: no price behind it, so the coin alone, never "$0.00".
+    const hasPrice =
+      !isNil(fiat) &&
+      !(new BigNumber(fiat).isZero() && new BigNumber(native ?? 0).gt(0));
+    const nativeText = (
+      <NumberSizeableText
+        size={hasPrice ? '$bodyMd' : valueSize}
+        color={hasPrice ? '$textSubdued' : '$text'}
+        formatter="balance"
+        formatterOptions={{ tokenSymbol: symbol, keepLeadingZero: true }}
+        fontVariant={ROW_TABULAR_NUMS}
+      >
+        {native ?? '-'}
+      </NumberSizeableText>
+    );
+    if (!hasPrice) {
+      return nativeText;
+    }
+    return (
+      <XStack alignItems="center" gap="$1">
+        <NumberSizeableText
+          size={valueSize}
+          formatter="value"
+          formatterOptions={{ currency: settings.currencyInfo.symbol }}
+          fontVariant={ROW_TABULAR_NUMS}
+        >
+          {fiat}
+        </NumberSizeableText>
+        <SizableText size="$bodyMd" color="$textSubdued">
+          ({nativeText})
+        </SizableText>
+      </XStack>
+    );
+  }, [
+    isGasAccountSelected,
+    isPayerManagedByService,
+    isResourceRentalEnabled,
+    isResourceRentalNeeded,
+    isSwapTrxEnabled,
+    payTokenInfo,
+    payType,
+    renderGasAccountSummary,
+    displayedTotalFiat,
+    displayedTotalNative,
+    settings.currencyInfo.symbol,
+    shouldShowFreeBadge,
+    txFeeCommon?.nativeSymbol,
+    valueSize,
+  ]);
+
+  // The new page's fee row says what stands in the fee's way under it, in place of today's alerts over the page.
+  const isRowLayout = layout === 'row';
+  // The site's own fee, kept from when it is the one picked, so the choices list it first even after another is picked.
+  const customSelectorItem = feeSelectorItems.find(
+    (item) => item.type === EFeeType.Custom,
+  );
+  const [dappSuggestedFee, setDappSuggestedFee] = useState<IFeeInfoUnit>();
+  useEffect(() => {
+    if (
+      isRowLayout &&
+      sendSelectedFee.feeType === EFeeType.Custom &&
+      sendSelectedFee.source === 'dapp' &&
+      customSelectorItem?.feeInfo
+    ) {
+      setDappSuggestedFee(customSelectorItem.feeInfo);
+    }
+  }, [
+    customSelectorItem?.feeInfo,
+    isRowLayout,
+    sendSelectedFee.feeType,
+    sendSelectedFee.source,
+  ]);
+  const feeChoices = useMemo<ITxFeeChoice[]>(() => {
+    if (!isRowLayout) {
+      return [];
+    }
+    const totalsOf = (feeInfos: IFeeInfoUnit[]) => {
+      const totals = computeFeeTotals(feeInfos);
+      return {
+        totalNative: totals.totalNativeMinForDisplay,
+        totalFiat: totals.totalFiatMinForDisplay,
+      };
+    };
+    const isCustomPicked = sendSelectedFee.feeType === EFeeType.Custom;
+    // The choices come from where the fee in use does. Several transactions estimated together share one speed: each
+    // choice is what all of them cost at it, as today's editor offers them. A network that estimates them one by one
+    // (outside batch estimation) gives the single fee's presets, as for one transaction.
+    if (!isEmpty(multiTxsFeeSelectorItems)) {
+      const pickedIndex = getPickedPresetIndex(
+        multiTxsFeeSelectorItems,
+        sendSelectedFee.presetIndex,
+      );
+      return multiTxsFeeSelectorItems.map((item, index) => ({
+        key: String(index),
+        label: item.label,
+        isSelected: !isCustomPicked && pickedIndex === index,
+        ...totalsOf(item.feeInfos),
+      }));
+    }
+    const isDappPicked = isCustomPicked && sendSelectedFee.source === 'dapp';
+    const pickedPresetIndex = getPickedPresetIndex(
+      feeSelectorItems,
+      sendSelectedFee.presetIndex,
+    );
+    const choices: ITxFeeChoice[] = [];
+    if (dappSuggestedFee) {
+      choices.push({
+        key: 'dapp',
+        label: intl.formatMessage({
+          id: ETranslations.network_fee_suggested_by_dapp_label,
+        }),
+        isSelected: isDappPicked,
+        ...totalsOf([dappSuggestedFee]),
+      });
+    }
+    feeSelectorItems.forEach((item, index) => {
+      if (item.type === EFeeType.Custom) {
+        return;
+      }
+      choices.push({
+        key: String(index),
+        label: item.label,
+        isSelected: !isCustomPicked && pickedPresetIndex === index,
+        ...totalsOf([item.feeInfo]),
+      });
+    });
+    if (customSelectorItem) {
+      const isOwnCustomPicked = isCustomPicked && !isDappPicked;
+      choices.push({
+        key: 'custom',
+        label: intl.formatMessage({ id: ETranslations.content__custom }),
+        isSelected: isOwnCustomPicked,
+        isCustom: true,
+        // In use, Custom says what it costs like the others; otherwise it only opens its fields.
+        ...(isOwnCustomPicked ? totalsOf([customSelectorItem.feeInfo]) : null),
+      });
+    }
+    return choices;
+  }, [
+    computeFeeTotals,
+    customSelectorItem,
+    dappSuggestedFee,
+    feeSelectorItems,
+    intl,
+    isRowLayout,
+    multiTxsFeeSelectorItems,
+    sendSelectedFee.feeType,
+    sendSelectedFee.presetIndex,
+    sendSelectedFee.source,
+  ]);
+  const pickFeeChoice = useCallback(
+    (key: string) => {
+      if (key === 'dapp') {
+        if (dappSuggestedFee) {
+          handleApplyFeeInfo({
+            feeType: EFeeType.Custom,
+            presetIndex: 0,
+            customFeeInfo: dappSuggestedFee,
+            source: 'dapp',
+          });
+        }
+        return;
+      }
+      const index = Number(key);
+      if (!isEmpty(multiTxsFeeSelectorItems)) {
+        const multiItem = multiTxsFeeSelectorItems[index];
+        if (multiItem) {
+          handleApplyFeeInfo({
+            feeType: multiItem.type,
+            presetIndex: index,
+            customFeeInfo: multiItem.feeInfos[0],
+          });
+        }
+        return;
+      }
+      const item = feeSelectorItems[index];
+      if (item) {
+        handleApplyFeeInfo({
+          feeType: item.type,
+          presetIndex: index,
+          customFeeInfo: item.feeInfo,
+        });
+      }
+    },
+    [
+      dappSuggestedFee,
+      feeSelectorItems,
+      handleApplyFeeInfo,
+      multiTxsFeeSelectorItems,
+    ],
+  );
+  useEffect(() => {
+    if (!isRowLayout) {
+      return;
+    }
+    updateFeeChoices(
+      feeChoices.length
+        ? {
+            choices: feeChoices,
+            nativeSymbol: txFeeCommon?.nativeSymbol ?? '',
+            onPick: pickFeeChoice,
+            renderCustom: renderCustomFee,
+          }
+        : undefined,
+    );
+  }, [
+    feeChoices,
+    isRowLayout,
+    pickFeeChoice,
+    renderCustomFee,
+    txFeeCommon?.nativeSymbol,
+    updateFeeChoices,
+  ]);
+  const [stickyFeeError, setStickyFeeError] = useState('');
+  useEffect(() => {
+    if (!isRowLayout) {
+      return;
+    }
+    // A retry clears the message while it runs; the row keeps it until an estimate lands.
+    if (
+      sendFeeStatus.status === ESendFeeStatus.Error &&
+      sendFeeStatus.errMessage
+    ) {
+      setStickyFeeError(sendFeeStatus.errMessage);
+    } else if (
+      sendFeeStatus.status === ESendFeeStatus.Success ||
+      sendFeeStatus.status === ESendFeeStatus.Idle
+    ) {
+      setStickyFeeError('');
+    }
+  }, [isRowLayout, sendFeeStatus.errMessage, sendFeeStatus.status]);
+  // A sponsored fee that refreshes keeps its two lines while it does (T3.6).
+  const [wasSponsored, setWasSponsored] = useState(false);
+  useEffect(() => {
+    if (shouldShowFreeBadge) {
+      setWasSponsored(true);
+    } else if (txFeeInfoInit) {
+      setWasSponsored(false);
+    }
+  }, [shouldShowFreeBadge, txFeeInfoInit]);
+  // Sponsored again, the reason it was paid no longer stands.
+  useEffect(() => {
+    if (shouldShowFreeBadge && sendTxStatus.sponsorFallbackReason) {
+      updateSendTxStatus({ sponsorFallbackReason: '' });
+    }
+  }, [
+    sendTxStatus.sponsorFallbackReason,
+    shouldShowFreeBadge,
+    updateSendTxStatus,
+  ]);
+  const topUpFeeToken = useFeeTokenTopUp({
+    accountId,
+    networkId,
+    transferPayload,
+  });
+  if (isRowLayout) {
+    if (isPageLoading) {
+      return <SignatureConfirmSkeletonRow labelWidth={80} valueWidth={120} />;
+    }
+    const isRowEditable = Boolean(
+      showFeeEditor &&
+      !sendFeeStatus.errMessage &&
+      openFeeEditorEnabled &&
+      txFeeInfoInit &&
+      sendFeeStatus.status !== ESendFeeStatus.Error,
+    );
+    const nativeSymbol =
+      txFeeCommon?.nativeSymbol ?? nativeTokenInfo.info?.symbol ?? '';
+    let value;
+    let estimateErrorNotice = null;
+    let balanceNotice;
+    if (stickyFeeError) {
+      // Couldn't be estimated: no number, and Retry under it (T3.8).
+      value = (
+        <SizableText size="$bodyMd" color="$textSubdued">
+          —
+        </SizableText>
+      );
+      estimateErrorNotice = (
+        <Notice
+          type="critical"
+          title={intl.formatMessage({
+            id: ETranslations.tx_confirm_fee_could_not_estimate__title,
+          })}
+          description={stickyFeeError}
+          action={{
+            primary: intl.formatMessage({ id: ETranslations.global_retry }),
+            primaryTestID: SignatureConfirmTestIDs.TxFeeRowRetry,
+            isPrimaryLoading: sendFeeStatus.status === ESendFeeStatus.Loading,
+            onPrimaryPress: () =>
+              appEventBus.emit(EAppEventBusNames.EstimateTxFeeRetry, undefined),
+          }}
+        />
+      );
+    } else if (shouldShowFreeBadge) {
+      // Sponsored: the fee it would have been (in money, as the row writes fees), struck through, Free, and who pays
+      // (T3.5).
+      const sponsoredFiat =
+        selectedFee?.originalTotalFiat ?? selectedFee?.totalFiatMinForDisplay;
+      value = (
+        <YStack alignItems={valueAlign.items} gap="$0.5">
+          <XStack alignItems="baseline" gap="$1.5">
+            <SizableText
+              size="$bodyMd"
+              color="$textSubdued"
+              textDecorationLine="line-through"
+              textDecorationColor="$textSubdued"
+            >
+              {isNil(sponsoredFiat) ? (
+                <NumberSizeableText
+                  size="$bodyMd"
+                  color="$textSubdued"
+                  formatter="balance"
+                  formatterOptions={{
+                    tokenSymbol: nativeSymbol,
+                    keepLeadingZero: true,
+                  }}
+                >
+                  {selectedFee?.originalTotalNative ??
+                    selectedFee?.totalNativeMinForDisplay ??
+                    '0'}
+                </NumberSizeableText>
+              ) : (
+                <NumberSizeableText
+                  size="$bodyMd"
+                  color="$textSubdued"
+                  formatter="value"
+                  formatterOptions={{ currency: settings.currencyInfo.symbol }}
+                >
+                  {sponsoredFiat}
+                </NumberSizeableText>
+              )}
+            </SizableText>
+            <SignatureConfirmValueText>
+              {intl.formatMessage({
+                id: ETranslations.tx_confirm_fee_free__title,
+              })}
+            </SignatureConfirmValueText>
+          </XStack>
+          <SizableText size="$bodySm" color="$textSuccess">
+            {sponsoredCouponSubtitle}
+          </SizableText>
+        </YStack>
+      );
+    } else if (txFeeInfoInit) {
+      // A Tron fee that renting energy, or resources the account had, brought down: what it is, with how much less it is
+      // in a green badge before it, then what it would have been, struck, under it.
+      const isRentalCut = Boolean(
+        isResourceRentalNeeded && isResourceRentalEnabled && payTokenInfo,
+      );
+      // Rent paid in a token is offered only when the account lacks the coin, and costs more than the coin would: the
+      // coin fee is no price the user could pay, so it is neither struck nor called a saving. The fee alone, in the token.
+      const isRentPaidInToken =
+        isRentalCut && payType === ETronResourceRentalPayType.Token;
+      const isClaimedCut = Boolean(
+        transferPayload?.isTronResourceAutoClaimed &&
+        transferPayload?.txOriginalFee,
+      );
+      // The free energy lasts some ten minutes from the page's opening. Once it has run out, the fee polled again is back
+      // to what it was before: nothing is saved, so the row rolls to the fee the user pays, nothing struck through (T3.7).
+      const isClaimedEnergySpent =
+        isClaimedCut &&
+        !isRentalCut &&
+        !isPayerManagedByService &&
+        !new BigNumber(selectedFee?.totalNativeMinForDisplay ?? 0).lt(
+          transferPayload?.txOriginalFee?.totalNative ?? 0,
+        );
+      let feeCut: JSX.Element | null = null;
+      if (isRentPaidInToken || isClaimedEnergySpent) {
+        feeCut = renderRowFeeSummary();
+      } else if ((isRentalCut || isClaimedCut) && !isPayerManagedByService) {
+        const originalFiat = isClaimedCut
+          ? transferPayload?.txOriginalFee?.totalFiat
+          : selectedFee?.totalFiatMinForDisplay;
+        const originalNative = isClaimedCut
+          ? transferPayload?.txOriginalFee?.totalNative
+          : selectedFee?.totalNativeMinForDisplay;
+        const hasOriginalPrice =
+          !isNil(originalFiat) && !new BigNumber(originalFiat).isZero();
+        const discount = sendFeeStatus.discountPercent ?? 0;
+        const originalNativeText = (
+          <NumberSizeableText
+            size="$bodyMd"
+            color="$textSubdued"
+            formatter="balance"
+            formatterOptions={{
+              tokenSymbol: nativeSymbol,
+              keepLeadingZero: true,
+            }}
+          >
+            {originalNative ?? '0'}
+          </NumberSizeableText>
+        );
+        feeCut = (
+          <YStack alignItems={valueAlign.items} gap="$0.5">
+            <XStack alignItems="center" gap="$1.5">
+              {discount > 0 ? (
+                // Solid green with white words, not the pale tint: the saving is the news on this line. In capitals, as a
+                // price tag's "39% OFF" reads; the words stay as written for a screen reader.
+                <Badge badgeSize="sm" badgeType="success" bg="$bgSuccessStrong">
+                  <Badge.Text color="$textOnColor" textTransform="uppercase">
+                    {discount === 100
+                      ? intl.formatMessage({
+                          id: ETranslations.prime_status_free,
+                        })
+                      : intl.formatMessage(
+                          { id: ETranslations.wallet_discount_number },
+                          { number: `${discount}%` },
+                        )}
+                  </Badge.Text>
+                </Badge>
+              ) : null}
+              {renderRowFeeSummary()}
+            </XStack>
+            <SizableText
+              size="$bodyMd"
+              color="$textSubdued"
+              textDecorationLine="line-through"
+              textDecorationColor="$textSubdued"
+            >
+              {hasOriginalPrice ? (
+                <>
+                  <NumberSizeableText
+                    size="$bodyMd"
+                    color="$textSubdued"
+                    formatter="value"
+                    formatterOptions={{
+                      currency: settings.currencyInfo.symbol,
+                    }}
+                  >
+                    {originalFiat}
+                  </NumberSizeableText>{' '}
+                  ({originalNativeText})
+                </>
+              ) : (
+                originalNativeText
+              )}
+            </SizableText>
+          </YStack>
+        );
+      }
+      value = (
+        <>
+          {feeCut ?? (
+            <>
+              {renderRowFeeSummary()}
+              {renderOriginalFeeInfo()}
+            </>
+          )}
+          {/* Not sponsored after all: the fee to pay, and why (T3.7). */}
+          {sendTxStatus.sponsorFallbackReason ? (
+            <SizableText
+              size="$bodySm"
+              color="$textSubdued"
+              textAlign={valueAlign.text}
+            >
+              {sendTxStatus.sponsorFallbackReason}
+            </SizableText>
+          ) : null}
+        </>
+      );
+      // Not enough to pay it: how much more, and the top-up a tap away (T3.1).
+      if (
+        sendTxStatus.isInsufficientNativeBalance ||
+        sendTxStatus.isInsufficientTokenBalance
+      ) {
+        const isTokenFee =
+          payWithTokenInfo.enabled && sendTxStatus.isInsufficientTokenBalance;
+        // Written out as the fee above it is (0.00000178, not 0.0₅178).
+        const formatAmount = (amountValue: string | undefined) =>
+          numberFormat(amountValue ?? '0', {
+            formatter: 'balance',
+            formatterOptions: { keepLeadingZero: true },
+          });
+        const symbol = isTokenFee ? payWithTokenInfo.symbol : nativeSymbol;
+        const amount = formatAmount(
+          isTokenFee
+            ? sendTxStatus.fillUpTokenBalance
+            : sendTxStatus.fillUpNativeBalance,
+        );
+        balanceNotice = {
+          title: intl.formatMessage(
+            { id: ETranslations.tx_confirm_fee_add_at_least__title },
+            { amount: symbol ? `${amount} ${symbol}` : amount },
+          ),
+          description:
+            !isTokenFee && sendTxStatus.isBaseOnEstimateMaxFee
+              ? intl.formatMessage(
+                  { id: ETranslations.tx_confirm_fee_covers_up_to__desc },
+                  {
+                    amount: `${formatAmount(sendTxStatus.maxFeeNative)} ${nativeSymbol}`,
+                  },
+                )
+              : undefined,
+          onTopUp: topUpFeeToken,
+        };
+      }
+    } else if (wasSponsored) {
+      // A sponsored fee refreshing in place (T3.6).
+      value = (
+        <YStack alignItems={valueAlign.items} gap="$2.5" pt="$1" pb="$0.5">
+          <Skeleton width={120} height="$3" radius={8} />
+          <Skeleton width={96} height={10} radius={8} />
+        </YStack>
+      );
+    } else {
+      // The rest of the page is read; the fee fills in place (S1.2).
+      value = <Skeleton width={120} height="$3" radius={8} />;
+    }
+    const isTronClaim = Boolean(
+      currentTxUuid &&
+      transferPayload?.tronResourceLoginTxUuid === currentTxUuid,
+    );
+    const showSubsidyLogin =
+      txFeeInfoInit &&
+      !!selectedFee &&
+      !nativeTokenInfo.isLoading &&
+      // OAuth opens another tab and destroys an extension action popup.
+      !platformEnv.isExtensionUiPopup &&
+      !stickyFeeError &&
+      !shouldShowFreeBadge &&
+      !gasAccountSubmitResultUnknown &&
+      !isCustomFeeSelected &&
+      !isSingleTxWithFeesInfo &&
+      !isSecondApproveTxWithFeeInfo &&
+      !isLastSwapTxWithFeeInfo &&
+      !(useFeeInTx && !feeInfoEditable) &&
+      !isMultiTxs &&
+      !isExternalAccount &&
+      (isTronClaim ||
+        gasAccountUiState.gasAccountSkipReason === 'member_required');
+    const networkFeeLabel = intl.formatMessage({
+      id: privacyFeeDisplay
+        ? ETranslations.fee_expected_fee
+        : ETranslations.swap_history_detail_network_fee,
+    });
+    // A TRX send to an address TRON has never seen: the whole fee is what activating it costs, said under the dashed
+    // label as the page's other words that explain themselves. Only for a fee paid in TRX as it stands.
+    const rowFeeNative = selectedFee?.totalNativeMinForDisplay;
+    const activationNote =
+      !isRowEditable &&
+      !stickyFeeError &&
+      !shouldShowFreeBadge &&
+      !isGasAccountSelected &&
+      !isPayerManagedByService &&
+      !(isResourceRentalNeeded && isResourceRentalEnabled) &&
+      decodedTxs.length === 1 &&
+      (decodedTxs[0]?.extraInfo as IDecodedTxExtraTron | null | undefined)
+        ?.isRecipientInactive &&
+      new BigNumber(rowFeeNative ?? 0).gt(0)
+        ? intl.formatMessage(
+            { id: ETranslations.tx_confirm_tron_activation_fee__desc },
+            {
+              amount: `${numberFormat(rowFeeNative ?? '0', {
+                formatter: 'balance',
+                formatterOptions: { keepLeadingZero: true },
+              })} ${nativeSymbol}`,
+            },
+          )
+        : undefined;
+    // In the desktop modal, the fee's choices drop down under its value; elsewhere they are pushed in place.
+    const renderRow = (
+      rowOnPress: (() => void) | undefined,
+      valueRef?: RefObject<TamaguiElement | null>,
+    ) => (
+      <SignatureConfirmRow
+        label={
+          activationNote ? (
+            <DashText
+              size="$bodyMd"
+              color="$textSubdued"
+              dashOverlay
+              tooltip={activationNote}
+            >
+              {networkFeeLabel}
+            </DashText>
+          ) : (
+            networkFeeLabel
+          )
+        }
+        onPress={rowOnPress}
+        valueRef={valueRef}
+        trailingIcon="ChevronGrabberVerOutline"
+        // The label reads with the money, the fee's first line, as To's does with its address.
+        alignTop
+      >
+        {value}
+        {showExternalSponsorPromoHint ? (
+          <SizableText
+            size="$bodySm"
+            color="$textInteractive"
+            textAlign={valueAlign.text}
+          >
+            {intl.formatMessage({
+              id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,
+            })}
+          </SizableText>
+        ) : null}
+      </SignatureConfirmRow>
+    );
+    return (
+      <YStack>
+        {isRowEditable && onOpenChoices ? (
+          <TxFeeMenu onOpenPage={onOpenChoices}>{renderRow}</TxFeeMenu>
+        ) : (
+          renderRow(isRowEditable ? handlePress : undefined)
+        )}
+        {estimateErrorNotice ? (
+          <YStack pb="$3">{estimateErrorNotice}</YStack>
+        ) : null}
+        {balanceNotice ||
+        showSubsidyLogin ||
+        sendTxStatus.isSubsidyLoginPending ? (
+          <TxFeeSubsidyLoginNotice
+            key={currentTxUuid}
+            accountId={accountId}
+            networkId={networkId}
+            unsignedTxs={unsignedTxs}
+            transferPayload={transferPayload}
+            isTronClaim={isTronClaim}
+            loginAvailable={showSubsidyLogin}
+            balanceNotice={balanceNotice}
+            refreshFee={run}
+          />
+        ) : null}
+      </YStack>
+    );
+  }
 
   return (
     <Stack {...feeInfoWrapperProps}>
@@ -2827,13 +3667,12 @@ function TxFeeInfo(props: IProps) {
           <XStack gap="$2" alignItems="center" flexWrap="wrap" pb="$1">
             <SizableText size="$bodyMd" color="$textSubdued">
               {intl.formatMessage({
-                id: ETranslations.global_est_network_fee,
+                id: privacyFeeDisplay
+                  ? ETranslations.fee_expected_fee
+                  : ETranslations.global_est_network_fee,
               })}
             </SizableText>
-            {vaultSettings?.editFeeEnabled &&
-            feeInfoEditable &&
-            !sendFeeStatus.errMessage &&
-            !isPayerManagedByService ? (
+            {showFeeEditor && !sendFeeStatus.errMessage ? (
               <SizableText size="$bodyMd" color="$textSubdued">
                 •
               </SizableText>

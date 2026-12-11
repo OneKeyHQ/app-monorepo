@@ -1,4 +1,4 @@
-import { memo, useCallback, useState } from 'react';
+import { type ReactElement, memo, useCallback, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -17,11 +17,13 @@ import { IntervalsDialogContent } from './NativeIntervalsDialogContent';
 import {
   COMPACT_MOBILE_MAX_PREFERRED_INTERVAL_COUNT,
   MAX_PREFERRED_INTERVAL_COUNT,
+  WIDE_MOBILE_MAX_PREFERRED_INTERVAL_COUNT,
   isIntervalOptionDisabled,
 } from './NativeIntervalUtils';
 
 import type {
   ITradingViewIntervalConfigData,
+  ITradingViewIntervalSegmentsProps,
   ITradingViewNativeIntervalControlMode,
 } from '../types';
 
@@ -31,6 +33,12 @@ const FULL_WIDTH_MORE_CONTROL_FLEX = 1.2;
 
 interface ITradingViewNativeIntervalSelectorProps {
   compactMobileLayout?: boolean;
+  // The regular toolbar has room for as many preferred intervals as the
+  // compact chart, e.g. a tablet split-view pane or a full-width tablet window.
+  wideMobileLayout?: boolean;
+  renderMobileIntervals?: (
+    props: ITradingViewIntervalSegmentsProps,
+  ) => ReactElement;
   fullWidth?: boolean;
   intervalConfig: ITradingViewIntervalConfigData | null;
   intervalControlMode?: ITradingViewNativeIntervalControlMode;
@@ -119,6 +127,8 @@ function IntervalMoreTrigger({
 export const TradingViewNativeIntervalSelector = memo(
   ({
     compactMobileLayout = false,
+    wideMobileLayout = false,
+    renderMobileIntervals,
     fullWidth = false,
     intervalConfig,
     intervalControlMode = 'dialog',
@@ -133,9 +143,14 @@ export const TradingViewNativeIntervalSelector = memo(
     });
     const shouldCompressIntervalItems = compactMobileLayout || fullWidth;
     const shouldShrinkToSiblings = compactMobileLayout && !fullWidth;
-    const toolbarMaxPreferredIntervalCount = compactMobileLayout
-      ? COMPACT_MOBILE_MAX_PREFERRED_INTERVAL_COUNT
-      : MAX_PREFERRED_INTERVAL_COUNT;
+    let toolbarMaxPreferredIntervalCount = MAX_PREFERRED_INTERVAL_COUNT;
+    if (compactMobileLayout) {
+      toolbarMaxPreferredIntervalCount =
+        COMPACT_MOBILE_MAX_PREFERRED_INTERVAL_COUNT;
+    } else if (wideMobileLayout) {
+      toolbarMaxPreferredIntervalCount =
+        WIDE_MOBILE_MAX_PREFERRED_INTERVAL_COUNT;
+    }
     const maxPreferredIntervalCount =
       intervalControlMode === 'popover'
         ? null
@@ -247,6 +262,29 @@ export const TradingViewNativeIntervalSelector = memo(
       intervalControlMode === 'popover' ||
       options.length > segmentOptions.length;
 
+    const selectInterval = (value: string | number) => {
+      onControlInteraction?.();
+      const nextOption = options.find((option) => option.value === value);
+      if (
+        typeof value === 'string' &&
+        nextOption &&
+        !isIntervalOptionDisabled(nextOption)
+      ) {
+        onIntervalChange(value);
+      }
+    };
+
+    if (renderMobileIntervals && intervalControlMode === 'dialog') {
+      return renderMobileIntervals({
+        options: segmentOptions,
+        activeInterval,
+        moreLabel: shouldRenderMoreControl ? moreTriggerLabel : undefined,
+        moreActive: isMoreTriggerActive,
+        onMorePress: showIntervalsDialog,
+        onSelect: selectInterval,
+      });
+    }
+
     let moreControl = null;
     if (shouldRenderMoreControl) {
       if (intervalControlMode === 'popover') {
@@ -327,19 +365,7 @@ export const TradingViewNativeIntervalSelector = memo(
                 option.label
               ),
             }))}
-            onChange={(value) => {
-              onControlInteraction?.();
-              const nextOption = options.find(
-                (option) => option.value === value,
-              );
-              if (
-                typeof value === 'string' &&
-                nextOption &&
-                !isIntervalOptionDisabled(nextOption)
-              ) {
-                onIntervalChange(value);
-              }
-            }}
+            onChange={selectInterval}
             slotBackgroundColor="$transparent"
             activeBackgroundColor={
               showActiveBackground ? '$bgStrong' : '$transparent'

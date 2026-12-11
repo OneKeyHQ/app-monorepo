@@ -3,14 +3,11 @@ name: 01-lint
 on:
   pull_request:
     branches:
-      - onekey
       - x
       - hotfix/*
       - release/*
-  push:
-    branches:
-      - onekey
-      - x
+  schedule:
+    - cron: '17 17 * * *'
 
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered
@@ -42,12 +39,16 @@ jobs:
         node-version: [24.x]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          lfs: true
+          # Repo .gitattributes defines no Git LFS filters; keep lfs: false.
+          lfs: false
+          # Pull requests check out a test merge commit; its first parent is the
+          # base, which the spellchecker and scoped checks diff against.
+          fetch-depth: 2
 
       - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node-version }}
           package-manager-cache: false
@@ -61,12 +62,56 @@ jobs:
           node .github/scripts/ciFailureIssue.js prompt lint > ci-ai/lint-ai-prompt.md || \
             echo "AI prompt generation failed; inspect the failed step log and lint-output.log." > ci-ai/lint-ai-prompt.md
 
+      # Design intent (CI performance):
+      # This workflow holds read-only permissions (no release/signing secrets), so
+      # it opts into the x-verified read-only SquashFS snapshot ('mode: snapshot')
+      # to keep dependency setup at ~1 min instead of ~7 min. Privileged release
+      # workflows default to 'mode: strict' and are statically blocked from using
+      # snapshot mode by .github/scripts/check-release-supply-chain.js.
       - name: Install Dependency
         id: dependencies
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=4096'
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
+
+      # Design intent (CI performance):
+      # Keep core repo lint (yarn lint, release supply-chain check, native storage
+      # check) unconditional on every PR, while scoping auxiliary build/script checks
+      # to PRs that touch their relevant paths. Scheduled nightly runs execute all
+      # auxiliary checks unconditionally.
+      - name: Determine scoped auxiliary lint checks
+        id: lint-scope
+        run: |
+          set -euo pipefail
+          set_all() {
+            echo "run_eas_cli=true" >> "$GITHUB_OUTPUT"
+            echo "run_ci_deps_test=true" >> "$GITHUB_OUTPUT"
+            echo "run_icon_check=true" >> "$GITHUB_OUTPUT"
+            echo "run_dev_script_tests=true" >> "$GITHUB_OUTPUT"
+            echo "run_cli_build=true" >> "$GITHUB_OUTPUT"
+            echo "run_app_update_formal=true" >> "$GITHUB_OUTPUT"
+          }
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            set_all
+            exit 0
+          fi
+          if ! changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null)"; then
+            echo "::warning::Failed to compute PR diff; running all auxiliary lint checks."
+            set_all
+            exit 0
+          fi
+          match() {
+            if printf '%s\n' "$changed" | grep -Eq "$1"; then echo "true"; else echo "false"; fi
+          }
+          echo "run_eas_cli=$(match '^(\.github/tools/eas-cli/|\.yarnrc\.yml$|\.yarn/releases/|\.yarn/plugins/|development/lavamoat/|lavamoat/supply-chain/|\.github/workflows/lint\.yml$|\.github/scripts/check-release-supply-chain|\.github/scripts/eas-cli-compat\.node-test\.js$|apps/mobile/eas\.json$)')" >> "$GITHUB_OUTPUT"
+          echo "run_ci_deps_test=$(match '^(\.github/scripts/ci-dependencies|\.github/actions/install-dependencies/|lavamoat/supply-chain/|development/lavamoat/|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "run_icon_check=$(match '^(development/onekey-icons/|development/generated/onekey-icons/|packages/components/svg/|packages/components/src/primitives/Icon/|packages/components/package\.json$|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "run_dev_script_tests=$(match '^(development/|apps/cli/|apps/mobile/scripts/|\.github/|package\.json$|yarn\.lock$)')" >> "$GITHUB_OUTPUT"
+          echo "run_cli_build=$(match '^(apps/cli/|packages/shared/|packages/core/|package\.json$|yarn\.lock$|\.github/workflows/lint\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "run_app_update_formal=$(match '^(packages/shared/src/appUpdate/|packages/shared/src/modules3rdParty/auto-update/|packages/kit-bg/src/services/ServiceAppUpdate\.ts$|packages/kit-bg/src/services/servicePendingInstallTask\.ts$|packages/kit-bg/src/desktopApis/DesktopApiAppUpdate\.ts$|packages/kit-bg/src/desktopApis/DesktopApiBundleUpdate\.ts$|packages/kit/src/components/AppUpdate/|apps/desktop/app/libs/appQuitHandlers\.ts$)')" >> "$GITHUB_OUTPUT"
 
       # development/lint/ts.js writes the tsgo incremental build info into the
       # Yarn cache folder; restore the latest copy so tsc only rechecks changes.
@@ -75,7 +120,7 @@ jobs:
         run: echo "path=$(yarn config get cacheFolder)/.app-mono-ts-cache" >> "$GITHUB_OUTPUT"
 
       - name: Restore TypeScript build info
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         continue-on-error: true
         with:
           path: ${{ steps.tsc-cache.outputs.path }}
@@ -84,12 +129,39 @@ jobs:
             tsc-buildinfo-${{ runner.os }}-${{ hashFiles('yarn.lock') }}-
             tsc-buildinfo-${{ runner.os }}-
 
+      # eas-cli-compat.node-test.js loads @expo/eas-json and node-forge from
+      # .github/tools/eas-cli/node_modules, so keep it paired with this install step.
+      - name: Verify locked EAS CLI
+        if: steps.lint-scope.outputs.run_eas_cli == 'true'
+        run: |
+          (
+            cd .github/tools/eas-cli
+            node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
+            node node_modules/eas-cli/bin/run --version
+          )
+          node --test .github/scripts/eas-cli-compat.node-test.js
+
+      - name: Check release supply chain and CI budget policy
+        run: |
+          node .github/scripts/check-release-supply-chain.js
+          node .github/scripts/check-ci-budget.js
+          node --test \
+            .github/scripts/check-release-supply-chain.node-test.js \
+            .github/scripts/check-ci-budget.node-test.js \
+            .github/scripts/ci-budget-gate.node-test.js \
+            .github/scripts/mobile-release.node-test.js \
+            .github/scripts/detect-dev-artifacts.node-test.js
+          node_modules/.bin/sentry-cli --version
+          yarn workspace @onekeyhq/desktop exec electron-builder --version
+
       - name: Test dependency snapshot lifecycle
+        if: steps.lint-scope.outputs.run_ci_deps_test == 'true'
         env:
           CI_DEPENDENCY_INTEGRATION: 'true'
         run: python3 .github/scripts/ci-dependencies-test.py
 
       - name: Verify App-owned icon resources
+        if: steps.lint-scope.outputs.run_icon_check == 'true'
         run: |
           yarn icon:build
           yarn workspace @onekeyhq/components icon:check
@@ -99,12 +171,26 @@ jobs:
       - name: Check third-party native storage compatibility
         run: yarn check:third-party-native-storage
 
+      - name: Cache TLA+ TLC jar
+        if: steps.lint-scope.outputs.run_app_update_formal == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.cache/tla
+          key: tla2tools-${{ runner.os }}-v1.8.0
+
+      - name: Verify app-update TLA+ formal model
+        if: steps.lint-scope.outputs.run_app_update_formal == 'true'
+        run: bash packages/shared/src/appUpdate/formal/verify-tla.sh
+
       # Runs, in order: tsc (tsgo) -> standard oxlint pass + oxfmt -> type-aware
       # oxlint pass -> lightweight concurrent checks. No ONEKEY_OXLINT_PASS or
       # ONEKEY_LINT_SKIP_TSC override, so this is the full local `yarn lint`.
       - name: Run lint
         env:
           NODE_OPTIONS: '--max_old_space_size=4096'
+          # Pull requests spellcheck only the files they change (or everything
+          # when cspell inputs change); branch runs spellcheck every file.
+          ONEKEY_CSPELL_DIFF_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: |
           mkdir -p ci-ai
           set +e
@@ -113,41 +199,44 @@ jobs:
           set -e
           exit "$status"
 
-      # Save even when lint fails: tsc validates every file by content hash
-      # before reusing cached results, so partial build info stays valid.
+      # Design intent (10 GB cache hygiene):
+      # Only publish tsc-buildinfo from non-PR runs (e.g. nightly on x), because
+      # GitHub Actions scopes PR caches to their own branch and other PRs cannot
+      # reuse them. PRs restore the latest shared x buildinfo instead.
       - name: Save TypeScript build info
-        if: always() && steps.tsc-cache.outputs.path != ''
-        uses: actions/cache/save@v4
+        if: always() && github.event_name != 'pull_request' && steps.tsc-cache.outputs.path != ''
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         continue-on-error: true
         with:
           path: ${{ steps.tsc-cache.outputs.path }}
           key: tsc-buildinfo-${{ runner.os }}-${{ hashFiles('yarn.lock') }}-${{ github.sha }}
 
       - name: Test developer scripts
+        if: steps.lint-scope.outputs.run_dev_script_tests == 'true'
         run: >-
           node --test
           development/scripts/command-batches.node-test.js
           development/scripts/fonts-sync.node-test.js
+          development/scripts/review-score-gate.node-test.js
           development/scripts/run-ios-account-switch-heating-repro.node-test.js
           development/scripts/tamagui-animation-initial-style.node-test.js
           development/lint/eslint.node-test.js
           development/lint/background-api-contract.node-test.js
           development/lint/test-integrity.node-test.js
           development/lint/onekeyfe-patches.node-test.js
+          development/lint/patch-line-endings-and-syntax.node-test.js
           development/lint/external-sdk.node-test.js
           apps/cli/esbuild.config.node-test.js
           apps/mobile/scripts/check-third-party-async-storage.node-test.js
           apps/mobile/scripts/native-storage-metro-policy.node-test.js
 
-      - name: Test JPush native SDK patchers
-        run: python3 -B apps/mobile/scripts/__tests__/patch-jpush-sdks.test.py
-
       - name: Build CLI
+        if: steps.lint-scope.outputs.run_cli_build == 'true'
         run: yarn workspace @onekeyfe/cli build
 
       - name: Upload lint AI diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ci-ai-lint-diagnostics
           path: |
@@ -169,3 +258,13 @@ jobs:
       - name: Unmount dependency image
         if: always() && steps.dependencies.outcome != 'skipped'
         run: python3 .github/scripts/ci-dependencies.py cleanup
+
+  notify-failure:
+    needs: lint
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      check: lint

@@ -88,6 +88,8 @@ export function createProductionConfig({
         chunks: 'all',
         minSize: isWeb ? 153_600 : 102_400,
         maxSize: isWeb ? 614_400 : 4_194_304,
+        // Keep initial requests coarser while retaining smaller async route chunks.
+        ...(isWeb ? { maxInitialSize: 768_000 } : {}),
         hidePathInfo: true,
         automaticNameDelimiter: '.',
         name: false,
@@ -139,6 +141,21 @@ export function createProductionConfig({
                 priority: 30,
                 reuseExistingChunk: true,
               },
+              ...(isWeb
+                ? {
+                    dateFnsVendor: {
+                      // Keep eager date utilities in one stable package group.
+                      // Otherwise small dependency updates can split the generic
+                      // vendor group into an additional initial request.
+                      // Initial-only keeps async-only locales out of startup.
+                      test: /[\\/]node_modules[\\/]date-fns[\\/]/,
+                      name: 'vendor-date-fns',
+                      chunks: 'initial' as const,
+                      priority: 20,
+                      reuseExistingChunk: true,
+                    },
+                  }
+                : {}),
               cryptoVendor: {
                 // 'initial' for the same reason as lodashVendor: with 'all',
                 // crypto copies used solely by async SDK chunks (e.g. the
@@ -149,6 +166,19 @@ export function createProductionConfig({
                 name: 'vendor-crypto',
                 chunks: 'initial' as const,
                 priority: 20,
+                reuseExistingChunk: true,
+              },
+              // ethers' ABI and hashing helpers are shared by several async SDK
+              // chunks. Grouped by the chunks that share them they can fall
+              // under splitChunks.minSize, and then get inlined into each of
+              // them instead: a cold swap page loaded the ABI coder twice.
+              // Extract shared ones down to 10 KiB.
+              ethersprojectShared: {
+                test: /[\\/]node_modules[\\/](@ethersproject|js-sha3)[\\/]/,
+                chunks: 'async' as const,
+                minChunks: 2,
+                minSize: 10_240,
+                priority: 15,
                 reuseExistingChunk: true,
               },
               // These UI primitives sit below splitChunks.minSize, so once no

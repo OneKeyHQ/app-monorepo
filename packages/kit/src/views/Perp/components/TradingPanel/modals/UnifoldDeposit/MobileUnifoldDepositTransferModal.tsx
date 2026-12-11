@@ -1,15 +1,18 @@
 // cspell: words unifold Unifold
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import {
+  GlassButtonCapsule,
+  HeaderNotificationButton,
   type IPageNavigationProp,
   NavBackButton,
   Page,
   Stack,
   glassBarItem,
+  toNoGlassHeaderItems,
   useBackHandler,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -42,6 +45,27 @@ export default function MobileUnifoldDepositTransferModal() {
   const intl = useIntl();
   const navigation = useNavigation<IPageNavigationProp<IModalPerpParamList>>();
   const transferContentRef = useRef<IUnifoldTransferContentRef>(null);
+  const [pendingExecutionCount, setPendingExecutionCount] = useState(0);
+  // The tracker's Deposit action returns here with goBack(), so a session that
+  // ended in a veto (for example the account mode changed) would greet the
+  // user with the same error again. Remount the transfer content on that
+  // return instead: the new instance runs a fresh session, and the old one
+  // hands its tracking back to the background loop as it unmounts.
+  const [sessionKey, setSessionKey] = useState(0);
+  const sessionEndedRef = useRef(false);
+  const handleSessionEnded = useCallback(() => {
+    sessionEndedRef.current = true;
+  }, []);
+  useEffect(
+    () =>
+      navigation.addListener('focus', () => {
+        if (sessionEndedRef.current) {
+          sessionEndedRef.current = false;
+          setSessionKey((key) => key + 1);
+        }
+      }),
+    [navigation],
+  );
   const route =
     useRoute<
       RouteProp<
@@ -66,6 +90,8 @@ export default function MobileUnifoldDepositTransferModal() {
     IUnifoldSupportedAssetChain | undefined
   >(undefined);
   const expectedRecipient = route.params?.expectedRecipient;
+  const tradingUiMode = route.params?.tradingUiMode;
+  const analyticsEntrySource = route.params?.analyticsEntrySource;
   const goBack = useCallback(() => {
     if (flowHistory.length > 1) {
       setFlowHistory((current) => current.slice(0, -1));
@@ -123,8 +149,10 @@ export default function MobileUnifoldDepositTransferModal() {
     navigation.push(EModalPerpRoutes.MobileUnifoldDepositTracker, {
       expectedRecipient,
       openedFromTransfer: true,
+      tradingUiMode,
+      analyticsEntrySource,
     });
-  }, [expectedRecipient, navigation]);
+  }, [expectedRecipient, navigation, tradingUiMode, analyticsEntrySource]);
   const prepareInitialSourceSelector = useCallback(
     ({
       assets,
@@ -158,6 +186,34 @@ export default function MobileUnifoldDepositTransferModal() {
     () => [glassBarItem(headerLeft())],
     [headerLeft],
   );
+  const renderHeaderRight = useCallback(
+    () =>
+      !isInitialSelectorVisible && expectedRecipient ? (
+        <GlassButtonCapsule circular>
+          <HeaderNotificationButton
+            testID="perps-unifold-deposit-history"
+            icon="ClockTimeHistoryOutline"
+            title={intl.formatMessage({ id: ETranslations.global_history })}
+            accessibilityLabel={intl.formatMessage({
+              id: ETranslations.global_history,
+            })}
+            showBadge={pendingExecutionCount > 0}
+            badgeCount={pendingExecutionCount}
+            badgeBg="$bgSuccessStrong"
+            onPress={openTracker}
+          />
+        </GlassButtonCapsule>
+      ) : null,
+    [
+      expectedRecipient,
+      intl,
+      isInitialSelectorVisible,
+      openTracker,
+      pendingExecutionCount,
+    ],
+  );
+  // The button owns its glass so the badge is not clipped by UIKit's mask.
+  const buildNativeHeaderRightItems = toNoGlassHeaderItems(renderHeaderRight);
 
   return (
     <Page scrollEnabled scrollProps={MOBILE_PAGE_SCROLL_PROPS} safeAreaEnabled>
@@ -167,8 +223,9 @@ export default function MobileUnifoldDepositTransferModal() {
           ? {
               scrollEdgeEffects: { top: 'hidden' },
               unstable_headerLeftItems: buildNativeHeaderLeftItems,
+              unstable_headerRightItems: buildNativeHeaderRightItems,
             }
-          : { headerLeft })}
+          : { headerLeft, headerRight: renderHeaderRight })}
       />
       <Page.Body
         flex={1}
@@ -178,10 +235,15 @@ export default function MobileUnifoldDepositTransferModal() {
       >
         <Stack px="$4">
           <UnifoldTransferContent
+            key={sessionKey}
             ref={transferContentRef}
             expectedRecipient={expectedRecipient}
             onOpenTracker={openTracker}
+            onSessionEnded={handleSessionEnded}
+            onPendingExecutionCountChange={setPendingExecutionCount}
+            historyCardPlacement="hidden"
             analyticsEntrySource={route.params?.analyticsEntrySource}
+            tradingUiMode={route.params?.tradingUiMode}
             trackDefaultSourceSelection={
               !route.params?.openSourceSelectorOnReady
             }

@@ -4,14 +4,38 @@
 
 import type { ComponentProps, ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { TradingViewChartControls } from './TradingViewChartControls';
+import {
+  TradingViewChartControls,
+  TradingViewChartModeSelect,
+  TradingViewChartModeSelectContext,
+} from './TradingViewChartControls';
+import { TradingViewDesktopChartToolsContext } from './TradingViewDesktopChartToolsContext';
+import { TradingViewDesktopToolbarContext } from './TradingViewDesktopToolbarContext';
 
+const mockWorkspaceSelect = {
+  value: 'depth',
+  items: [
+    { value: 'native', label: 'Original' },
+    { value: 'tradingView', label: 'TradingView' },
+    { value: 'depth', label: 'Depth' },
+  ],
+  onChange: jest.fn(),
+};
 const mockSelectTriggerPress = jest.fn();
+const HOST_CHART_TOOLS = (
+  <button data-testid="host-chart-tools" type="button">
+    Host tools
+  </button>
+);
 const mockTradingViewNativeIntervalSelector = jest.fn<null, [unknown]>(
   () => null,
 );
+const mockLayoutHandlers = new Map<
+  string,
+  (event: { nativeEvent: { layout: { width: number } } }) => void
+>();
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -87,6 +111,7 @@ jest.mock('@onekeyhq/components', () => ({
     h,
     justifyContent,
     minHeight,
+    mr,
     pb,
     pt,
     py,
@@ -101,6 +126,7 @@ jest.mock('@onekeyhq/components', () => ({
     h?: number | string;
     justifyContent?: string;
     minHeight?: number;
+    mr?: number;
     pb?: string;
     pt?: string;
     py?: string;
@@ -109,6 +135,7 @@ jest.mock('@onekeyhq/components', () => ({
   }) => (
     <div
       data-bg={bg}
+      data-mr={mr}
       data-border-bottom-color={borderBottomColor}
       data-border-bottom-width={borderBottomWidth}
       data-flex-shrink={flexShrink}
@@ -130,6 +157,7 @@ jest.mock('@onekeyhq/components', () => ({
     children,
     flex,
     flexShrink,
+    onLayout,
     onPress,
     gap,
     pl,
@@ -143,13 +171,21 @@ jest.mock('@onekeyhq/components', () => ({
     flex?: number;
     flexShrink?: number;
     gap?: string;
+    onLayout?: (event: { nativeEvent: { layout: { width: number } } }) => void;
     onPress?: (event: unknown) => void;
     pl?: string;
     pr?: string;
     testID?: string;
     transform?: { translateY: number }[];
-  }) =>
-    onPress ? (
+  }) => {
+    if (testID) {
+      if (onLayout) {
+        mockLayoutHandlers.set(testID, onLayout);
+      } else {
+        mockLayoutHandlers.delete(testID);
+      }
+    }
+    return onPress ? (
       <button
         aria-label={accessibilityLabel}
         data-align-self={alignSelf}
@@ -179,9 +215,23 @@ jest.mock('@onekeyhq/components', () => ({
       >
         {children}
       </div>
-    ),
+    );
+  },
 }));
 
+jest.mock('@onekeyhq/kit/src/components/EdgeArrowScrollView', () => ({
+  EdgeArrowScrollView: ({
+    children,
+    testID,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+  }) => (
+    <div data-edge-arrows="true" data-testid={testID}>
+      {children}
+    </div>
+  ),
+}));
 jest.mock('./calendarControls/CalendarPanelPopover', () => ({
   CalendarPanelPopover: () => null,
 }));
@@ -285,6 +335,7 @@ function renderChartControls(
 describe('TradingView chart controls', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockLayoutHandlers.clear();
   });
 
   it('renders a chart mode select and switches to the other chart', () => {
@@ -309,6 +360,35 @@ describe('TradingView chart controls', () => {
     fireEvent.click(screen.getByTestId('chart-mode-option-tradingView'));
 
     expect(handleChartSwitch).toHaveBeenCalledTimes(1);
+  });
+
+  it('selects workspace views and returns to the current candle engine', () => {
+    const onChange = mockWorkspaceSelect.onChange;
+    const onChartSwitch = jest.fn();
+    const { rerender } = render(
+      <TradingViewChartModeSelectContext.Provider value={mockWorkspaceSelect}>
+        <TradingViewChartModeSelect
+          chartMode="native"
+          onChartSwitch={onChartSwitch}
+        />
+      </TradingViewChartModeSelectContext.Provider>,
+    );
+    expect(
+      screen.getByTestId('trading-view-chart-switch-trigger').textContent,
+    ).toBe('Depth');
+    fireEvent.click(screen.getByTestId('chart-mode-option-depth'));
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('chart-mode-option-native'));
+    expect(onChange).toHaveBeenCalledWith('native');
+    expect(onChartSwitch).not.toHaveBeenCalled();
+
+    rerender(
+      <TradingViewChartModeSelect
+        chartMode="native"
+        onChartSwitch={onChartSwitch}
+      />,
+    );
+    expect(screen.queryByTestId('chart-mode-option-depth')).toBeNull();
   });
 
   it('disables switching to TradingView until its parameters are ready', () => {
@@ -400,6 +480,94 @@ describe('TradingView chart controls', () => {
     expect(
       screen.queryByTestId('trading-view-mobile-fullscreen-toolbar'),
     ).toBeNull();
+  });
+
+  it('extends only the mobile fullscreen row into a clear trailing inset', () => {
+    const { rerender } = render(
+      <TradingViewChartControls
+        {...BASE_PROPS}
+        fullscreenHeader={<span>Token</span>}
+        isFullscreen
+        clearTrailingInset={62}
+        onFullscreenToggle={jest.fn()}
+      />,
+    );
+    const row = () => screen.getByTestId('trading-view-chart-controls');
+    // The exit control at the row's end moves with the indicator rail.
+    expect(row().getAttribute('data-mr')).toBe('-62');
+
+    rerender(
+      <TradingViewChartControls
+        {...BASE_PROPS}
+        clearTrailingInset={62}
+        onFullscreenToggle={jest.fn()}
+      />,
+    );
+    expect(row().hasAttribute('data-mr')).toBe(false);
+  });
+
+  it('widens regular mobile interval preferences once the interval area fits six', () => {
+    render(<TradingViewChartControls {...BASE_PROPS} />);
+    expect(mockTradingViewNativeIntervalSelector).toHaveBeenLastCalledWith(
+      expect.objectContaining({ wideMobileLayout: false }),
+    );
+
+    const layoutIntervalArea = (width: number) => {
+      const handler = mockLayoutHandlers.get(
+        'trading-view-chart-interval-area',
+      );
+      expect(handler).toBeDefined();
+      act(() => {
+        handler?.({ nativeEvent: { layout: { width } } });
+      });
+    };
+
+    // A tablet split-view pane leaves room beside the trailing tools.
+    layoutIntervalArea(480);
+    expect(mockTradingViewNativeIntervalSelector).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        compactMobileLayout: false,
+        wideMobileLayout: true,
+      }),
+    );
+
+    // A phone-width toolbar keeps the regular four slots.
+    layoutIntervalArea(336);
+    expect(mockTradingViewNativeIntervalSelector).toHaveBeenLastCalledWith(
+      expect.objectContaining({ wideMobileLayout: false }),
+    );
+  });
+
+  it('keeps compact and desktop interval limits independent of the interval area width', () => {
+    const { rerender } = render(
+      <TradingViewChartControls {...BASE_PROPS} compactMobileLayout />,
+    );
+    expect(mockLayoutHandlers.has('trading-view-chart-interval-area')).toBe(
+      false,
+    );
+    expect(mockTradingViewNativeIntervalSelector).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        compactMobileLayout: true,
+        wideMobileLayout: false,
+      }),
+    );
+
+    rerender(<TradingViewChartControls {...BASE_PROPS} />);
+    act(() => {
+      mockLayoutHandlers.get('trading-view-chart-interval-area')?.({
+        nativeEvent: { layout: { width: 480 } },
+      });
+    });
+    rerender(
+      <TradingViewChartControls
+        {...BASE_PROPS}
+        intervalControlMode="popover"
+        layoutMode="desktop"
+      />,
+    );
+    expect(mockTradingViewNativeIntervalSelector).toHaveBeenLastCalledWith(
+      expect.objectContaining({ wideMobileLayout: false }),
+    );
   });
 
   it('uses text-only active intervals in compact mode', () => {
@@ -541,5 +709,109 @@ describe('TradingView chart controls', () => {
     expect(closeArea.getAttribute('data-pr')).toBe('$2');
     fireEvent.click(closeArea);
     expect(handleClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows host chart tools after the indicators in the desktop row only', () => {
+    const { unmount } = render(
+      <TradingViewDesktopChartToolsContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls
+          {...BASE_PROPS}
+          layoutMode="desktop"
+          hasVisibleIndicators
+          settingsEnabled
+        />
+      </TradingViewDesktopChartToolsContext.Provider>,
+    );
+
+    const tools = screen.getByTestId('host-chart-tools');
+    expect(
+      screen.getByTestId('trading-view-chart-ready-controls').contains(tools),
+    ).toBe(true);
+    expect(
+      Array.from(tools.parentElement?.children ?? []).map((item) =>
+        item.getAttribute('data-testid'),
+      ),
+    ).toEqual([
+      'trading-view-native-indicators-trigger',
+      'host-chart-tools',
+      'trading-view-native-chart-settings-trigger',
+    ]);
+    unmount();
+
+    render(
+      <TradingViewDesktopChartToolsContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls {...BASE_PROPS} layoutMode="mobile" />
+      </TradingViewDesktopChartToolsContext.Provider>,
+    );
+    expect(screen.queryByTestId('host-chart-tools')).toBeNull();
+  });
+
+  it('puts the edge arrows on the part of the desktop row that scrolls', () => {
+    const desktopProps: ComponentProps<typeof TradingViewChartControls> = {
+      ...BASE_PROPS,
+      chartMode: 'native',
+      layoutMode: 'desktop',
+      onChartSwitch: jest.fn(),
+      onFullscreenToggle: jest.fn(),
+    };
+    const { unmount } = render(<TradingViewChartControls {...desktopProps} />);
+
+    // The intervals and tools scroll; the trailing controls stay in view.
+    const toolGroup = screen.getByTestId('trading-view-desktop-tool-group');
+    expect(toolGroup.getAttribute('data-edge-arrows')).toBe('true');
+    expect(
+      screen
+        .getByTestId('trading-view-desktop-toolbar')
+        .getAttribute('data-edge-arrows'),
+    ).toBeNull();
+    expect(toolGroup.contains(screen.getByTestId('interval-selector'))).toBe(
+      true,
+    );
+    expect(
+      toolGroup.contains(
+        screen.getByTestId('trading-view-chart-switch-trigger'),
+      ),
+    ).toBe(false);
+    expect(
+      toolGroup.contains(
+        screen.getByTestId('trading-view-native-fullscreen-toggle'),
+      ),
+    ).toBe(false);
+    unmount();
+
+    // A host toolbar makes the whole row scroll instead.
+    render(
+      <TradingViewDesktopToolbarContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls {...desktopProps} />
+      </TradingViewDesktopToolbarContext.Provider>,
+    );
+    const toolbar = screen.getByTestId('trading-view-desktop-toolbar');
+    expect(toolbar.getAttribute('data-edge-arrows')).toBe('true');
+    expect(
+      screen
+        .getByTestId('trading-view-desktop-tool-group')
+        .getAttribute('data-edge-arrows'),
+    ).toBeNull();
+    expect(
+      toolbar.contains(screen.getByTestId('trading-view-chart-switch-trigger')),
+    ).toBe(true);
+    expect(toolbar.contains(screen.getByTestId('host-chart-tools'))).toBe(true);
+  });
+
+  it('keeps a desktop row that only has host chart tools', () => {
+    renderChartControls({ layoutMode: 'desktop' });
+    expect(screen.queryByTestId('trading-view-chart-controls')).toBeNull();
+
+    render(
+      <TradingViewDesktopChartToolsContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls
+          {...BASE_PROPS}
+          layoutMode="desktop"
+          hasVisibleControls={false}
+          hasVisibleIntervalSelector={false}
+        />
+      </TradingViewDesktopChartToolsContext.Provider>,
+    );
+    expect(screen.getByTestId('host-chart-tools')).toBeTruthy();
   });
 });

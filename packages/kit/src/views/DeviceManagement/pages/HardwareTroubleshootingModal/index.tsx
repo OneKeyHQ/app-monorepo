@@ -6,12 +6,12 @@ import { StyleSheet } from 'react-native';
 
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Divider,
   Icon,
   IconButton,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -22,12 +22,12 @@ import {
 } from '@onekeyhq/components';
 import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
   HELP_CENTER_HARDWARE_FAQ_URL,
   HELP_CENTER_URL,
 } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { showIntercom } from '@onekeyhq/shared/src/modules3rdParty/intercom';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   EModalDeviceManagementRoutes,
@@ -280,7 +280,7 @@ function HardwareTroubleshootingModal() {
             ))}
           </XStack>
 
-          <Alert
+          <Notice
             my="$5"
             type="info"
             icon="ShieldCheckDoneOutline"

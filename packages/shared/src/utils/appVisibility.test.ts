@@ -172,3 +172,94 @@ describe('getCurrentVisibilityState in browser runtimes', () => {
     expect(getCurrentVisibilityState()).toBe(false);
   });
 });
+
+describe('onVisibilityStateChange in the desktop renderer', () => {
+  const originalDesktopApi = globalThis.desktopApi;
+  afterEach(() => {
+    globalThis.desktopApi = originalDesktopApi;
+  });
+
+  function installDesktopAppState() {
+    mockPlatformEnv.isDesktop = true;
+    let emit: (state: unknown) => void = () => undefined;
+    globalThis.desktopApi = {
+      onAppState: (cb: (state: unknown) => void) => {
+        emit = cb;
+        return () => undefined;
+      },
+    } as unknown as typeof globalThis.desktopApi;
+    return { emit: (state: unknown) => emit(state) };
+  }
+
+  it('reports an unknown app state as hidden by default', () => {
+    const { emit } = installDesktopAppState();
+    const callback = jest.fn();
+    onVisibilityStateChange(callback);
+    emit(undefined);
+    expect(callback).toHaveBeenCalledWith(false);
+  });
+
+  it('skips an unknown app state when asked to', () => {
+    const { emit } = installDesktopAppState();
+    const callback = jest.fn();
+    onVisibilityStateChange(callback, { ignoreUnknownDesktopState: true });
+    emit(undefined);
+    expect(callback).not.toHaveBeenCalled();
+    emit('blur');
+    emit('active');
+    expect(callback.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('follows the window visibility instead of its focus when asked to', () => {
+    const { emit } = installDesktopAppState();
+    const { documentTarget, testDocument } = installBrowserEventTargets();
+    const callback = jest.fn();
+    const unsubscribe = onVisibilityStateChange(callback, {
+      ignoreDesktopFocus: true,
+    });
+
+    emit('blur');
+    emit(undefined);
+    emit('active');
+    expect(callback).not.toHaveBeenCalled();
+
+    testDocument.visibilityState = 'hidden';
+    documentTarget.dispatchEvent(new Event('visibilitychange'));
+    expect(callback).toHaveBeenLastCalledWith(false);
+
+    testDocument.visibilityState = 'visible';
+    documentTarget.dispatchEvent(new Event('visibilitychange'));
+    expect(callback).toHaveBeenLastCalledWith(true);
+
+    unsubscribe();
+    documentTarget.dispatchEvent(new Event('visibilitychange'));
+    expect(callback).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('getCurrentVisibilityState in the desktop renderer', () => {
+  const originalDesktopApi = globalThis.desktopApi;
+  afterEach(() => {
+    globalThis.desktopApi = originalDesktopApi;
+  });
+
+  function installUnfocusedDesktopWindow() {
+    mockPlatformEnv.isDesktop = true;
+    globalThis.desktopApi = {
+      isFocused: () => false,
+    } as unknown as typeof globalThis.desktopApi;
+    return installBrowserEventTargets();
+  }
+
+  it('reports an unfocused window as hidden by default', () => {
+    installUnfocusedDesktopWindow();
+    expect(getCurrentVisibilityState()).toBe(false);
+  });
+
+  it('reports a shown window as visible without focus when asked to', () => {
+    const { testDocument } = installUnfocusedDesktopWindow();
+    expect(getCurrentVisibilityState({ ignoreDesktopFocus: true })).toBe(true);
+    testDocument.visibilityState = 'hidden';
+    expect(getCurrentVisibilityState({ ignoreDesktopFocus: true })).toBe(false);
+  });
+});

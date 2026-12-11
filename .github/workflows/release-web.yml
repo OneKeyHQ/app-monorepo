@@ -77,7 +77,11 @@ jobs:
   # Fetches the licensed brand font without running repository code; build
   # jobs below restore it from an encrypted artifact.
   private-fonts:
-    if: ${{ !github.event.workflow_run || github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository))
+      }}
     uses: ./.github/workflows/private-fonts.yml
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
@@ -89,22 +93,21 @@ jobs:
     env:
       TEST_ENDPOINT: ${{ inputs.test_endpoint || 'app.onekeytest.com' }}
 
-    if: ${{ !github.event.workflow_run || (github.event.workflow_run && github.event.workflow_run.conclusion == 'success') }}
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository)) &&
+        (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
+          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
+            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/')))))
+      }}
     steps:
       - name: Show executed time
         run: |
           echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
 
-      - name: Validate workflow_run source
-        if: github.event_name == 'workflow_run'
-        run: |
-          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error::Rejecting workflow_run from fork repository"
-            exit 1
-          fi
-
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
           ref: ${{ inputs.checkout_ref || '' }}
@@ -163,7 +166,7 @@ jobs:
           sentry_dsn_ext: ${{ secrets.SENTRY_DSN_EXT }}
 
       - name: Setup Environment
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           registry-url: 'https://npm.pkg.github.com'
           scope: '@onekeyhq'
@@ -190,7 +193,7 @@ jobs:
           NODE
 
       - name: Restore Yarn cache from x
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.yarn-cache.outputs.path }}
           key: node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-${{ hashFiles('yarn.lock') }}
@@ -320,7 +323,7 @@ jobs:
             exit 0
           fi
           RELEASE="${{ env.BUILD_APP_VERSION }} (${{ env.BUILD_NUMBER }})"
-          npx sentry-cli releases new "$RELEASE" || true
+          node_modules/.bin/sentry-cli releases new "$RELEASE" || true
           # IMPORTANT: do NOT run `sourcemaps inject` here. inject rewrites the
           # built .js files in place (prepends a _sentryDebugIds IIFE + appends
           # //# debugId), which would invalidate the sha384 Subresource
@@ -338,8 +341,8 @@ jobs:
           # Without this the maps upload as `~/static/js/*.js` while events report
           # `~/<commit>-<build>/static/js/*.js` -> orphaned maps, minified stacks.
           URL_PREFIX="~$(printf '%s' "$PUBLIC_URL" | sed -E 's#^https?://[^/]+##')"
-          npx sentry-cli sourcemaps upload --release "$RELEASE" --url-prefix "$URL_PREFIX" ./apps/web/web-build
-          npx sentry-cli releases finalize "$RELEASE" || true
+          node_modules/.bin/sentry-cli sourcemaps upload --release "$RELEASE" --url-prefix "$URL_PREFIX" ./apps/web/web-build
+          node_modules/.bin/sentry-cli releases finalize "$RELEASE" || true
           # Upload succeeded (set -e would have aborted before here otherwise):
           # authorize the cleanup step to strip the now-redundant .map files.
           echo "uploaded=true" >> "$GITHUB_OUTPUT"
@@ -363,7 +366,7 @@ jobs:
           fi
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-monorepo-test-${{ env.COMMIT }}-${{ env.BUILD_NUMBER }}
           path: |
@@ -386,18 +389,17 @@ jobs:
     needs: private-fonts
     runs-on: ubuntu-24.04
 
-    if: ${{ !github.event.workflow_run || (github.event.workflow_run && github.event.workflow_run.conclusion == 'success') }}
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository)) &&
+        (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
+          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
+            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/')))))
+      }}
     steps:
-      - name: Validate workflow_run source
-        if: github.event_name == 'workflow_run'
-        run: |
-          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error::Rejecting workflow_run from fork repository"
-            exit 1
-          fi
-
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
           ref: ${{ inputs.checkout_ref || '' }}
@@ -456,7 +458,7 @@ jobs:
           sentry_dsn_ext: ${{ secrets.SENTRY_DSN_EXT }}
 
       - name: Setup Environment
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           registry-url: 'https://npm.pkg.github.com'
           scope: '@onekeyhq'
@@ -483,7 +485,7 @@ jobs:
           NODE
 
       - name: Restore Yarn cache from x
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.yarn-cache.outputs.path }}
           key: node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-${{ hashFiles('yarn.lock') }}
@@ -612,7 +614,7 @@ jobs:
             exit 0
           fi
           RELEASE="${{ env.BUILD_APP_VERSION }} (${{ env.BUILD_NUMBER }})"
-          npx sentry-cli releases new "$RELEASE" || true
+          node_modules/.bin/sentry-cli releases new "$RELEASE" || true
           # IMPORTANT: do NOT run `sourcemaps inject` here. inject rewrites the
           # built .js files in place (prepends a _sentryDebugIds IIFE + appends
           # //# debugId), which would invalidate the sha384 Subresource
@@ -630,8 +632,8 @@ jobs:
           # Without this the maps upload as `~/static/js/*.js` while events report
           # `~/<commit>-<build>/static/js/*.js` -> orphaned maps, minified stacks.
           URL_PREFIX="~$(printf '%s' "$PUBLIC_URL" | sed -E 's#^https?://[^/]+##')"
-          npx sentry-cli sourcemaps upload --release "$RELEASE" --url-prefix "$URL_PREFIX" ./apps/web/web-build
-          npx sentry-cli releases finalize "$RELEASE" || true
+          node_modules/.bin/sentry-cli sourcemaps upload --release "$RELEASE" --url-prefix "$URL_PREFIX" ./apps/web/web-build
+          node_modules/.bin/sentry-cli releases finalize "$RELEASE" || true
           # Upload succeeded (set -e would have aborted before here otherwise):
           # authorize the cleanup step to strip the now-redundant .map files.
           echo "uploaded=true" >> "$GITHUB_OUTPUT"
@@ -655,7 +657,7 @@ jobs:
           fi
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-monorepo-${{ env.COMMIT }}-${{ env.BUILD_NUMBER }}
           # Hidden files are allowed only at the two exact association paths below.
@@ -697,10 +699,17 @@ jobs:
   notify:
     runs-on: ubuntu-24.04
     needs: [test-web, build-production]
-    if: ${{ always() && (github.event.workflow_run || inputs.build_number) }}
+    if: >-
+      ${{
+        always() && (github.event.workflow_run || inputs.build_number) &&
+        (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) &&
+        (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
+          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
+            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/')))))
+      }}
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.checkout_ref || '' }}
 

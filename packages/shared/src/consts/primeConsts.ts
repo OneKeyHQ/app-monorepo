@@ -54,6 +54,7 @@ export const PRIME_WEB_CHECKOUT_PENDING_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export enum EPrimeCloudSyncDataType {
   Lock = 'Lock', // cloud only for password verification
   Wallet = 'Wallet',
+  QrWallet = 'QrWallet',
   BotWallet = 'BotWallet',
   IndexedAccount = 'IndexedAccount',
   Account = 'Account',
@@ -89,3 +90,6 @@ export const TRANSFER_PAIRING_CODE_LENGTH = 59;
 export const TRANSFER_ROOM_ID_LENGTH = 11;
 export const TRANSFER_VERIFY_STRING = 'OneKeyPrimeTransfer';
 export const TRANSFER_DEEPLINK_URL = `${ONEKEY_APP_DEEP_LINK}${EOneKeyDeepLinkPath.cross_device_transfer}/?`;
+
+export const ONEKEY_ID_OAUTH_BIND_PATH =
+  '/prime/v1/account/identities/oauth/bind';

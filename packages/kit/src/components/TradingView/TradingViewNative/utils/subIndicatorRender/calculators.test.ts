@@ -1,20 +1,40 @@
-// cspell:ignore MACD StochRSI TRIX trix
+// cspell:ignore bollinger BRAR KDJ keltner MACD MAEMV MAMTM MAROC SKDJ StochRSI TRIX trix
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 
 import {
   TRADING_VIEW_NATIVE_SUB_INDICATORS,
+  calculateTradingViewNativeAverageTrueRange,
+  calculateTradingViewNativeBrar,
+  calculateTradingViewNativeBullBearPower,
   calculateTradingViewNativeCommodityChannelIndex,
   calculateTradingViewNativeDirectionalMovementIndex,
+  calculateTradingViewNativeDma,
   calculateTradingViewNativeEaseOfMovement,
+  calculateTradingViewNativeKdj,
+  calculateTradingViewNativeKst,
+  calculateTradingViewNativeMaSlope,
   calculateTradingViewNativeMacd,
+  calculateTradingViewNativeMassIndex,
   calculateTradingViewNativeMomentum,
   calculateTradingViewNativeMoneyFlowIndex,
+  calculateTradingViewNativeNegativeVolumeIndex,
   calculateTradingViewNativeOnBalanceVolume,
+  calculateTradingViewNativePriceMomentumOscillator,
+  calculateTradingViewNativePriceVolumeTrend,
+  calculateTradingViewNativePsychologicalLine,
+  calculateTradingViewNativeQqe,
+  calculateTradingViewNativeRankCorrelationIndex,
   calculateTradingViewNativeRateOfChange,
   calculateTradingViewNativeRelativeStrengthIndex,
+  calculateTradingViewNativeRelativeVolatilityIndex,
+  calculateTradingViewNativeSimpleMovingAverage,
+  calculateTradingViewNativeSkdj,
+  calculateTradingViewNativeSqueezeMomentum,
   calculateTradingViewNativeStochasticRsi,
+  calculateTradingViewNativeTrendStrengthIndex,
   calculateTradingViewNativeTrix,
   calculateTradingViewNativeVolume,
+  calculateTradingViewNativeVolumeRatio,
   calculateTradingViewNativeWilliamsR,
 } from '../chartIndicators';
 
@@ -29,18 +49,37 @@ import type {
 import type { ITradingViewNativeSubIndicator } from '../chartIndicators';
 
 const EXPECTED_PLOT_IDS = {
+  ATR: ['atr'],
+  BBP: ['bbp'],
+  BRAR: ['br', 'ar'],
   CCI: ['cci', 'movingAverage'],
+  DMA: ['dif', 'movingAverage'],
   DMI: ['plusDi', 'minusDi', 'dx', 'adx', 'adxr'],
-  EMV: ['emv'],
+  EMV: ['emv', 'movingAverage'],
+  KDJ: ['k', 'd', 'j'],
+  KST: ['kst', 'signal'],
   MACD: ['macd', 'signal', 'histogram'],
+  MASS: ['mass'],
   MFI: ['mfi'],
-  MTM: ['momentum'],
+  MTM: ['momentum', 'movingAverage'],
+  NVI: ['nvi', 'movingAverage'],
   OBV: ['obv', 'movingAverage'],
-  ROC: ['roc'],
+  PMO: ['pmo', 'signal'],
+  PSY: ['psy', 'movingAverage'],
+  PVT: ['pvt'],
+  QQE: ['rsi', 'fast', 'slow'],
+  RCI: ['short', 'middle', 'long'],
+  ROC: ['roc', 'movingAverage'],
   RSI: ['rsi', 'movingAverage'],
+  RVI: ['rvi', 'signal'],
+  SKDJ: ['k', 'd'],
+  SLOPE: ['slope'],
+  SMI: ['momentum', 'squeeze'],
   StochRSI: ['k', 'd'],
-  TRIX: ['trix'],
+  TRIX: ['trix', 'movingAverage'],
+  TSI: ['tsi'],
   VOL: ['volume', 'movingAverage', 'smoothedMovingAverage'],
+  VR: ['vr', 'movingAverage'],
   WR: ['williamsR'],
 } as const satisfies Record<ITradingViewNativeSubIndicator, readonly string[]>;
 
@@ -190,27 +229,47 @@ describe('TradingViewNative sub-indicator calculators adapter', () => {
     expect(calculate('MFI', points, { period: 4 }).plots).toEqual({
       mfi: calculateTradingViewNativeMoneyFlowIndex(points, 4),
     });
-    expect(calculate('TRIX', points, { period: 3 }).plots).toEqual({
-      trix: calculateTradingViewNativeTrix(closes, 3),
+    const trix = calculateTradingViewNativeTrix(closes, 3);
+    expect(
+      calculate('TRIX', points, { movingAveragePeriod: 2, period: 3 }).plots,
+    ).toEqual({
+      movingAverage: calculateTradingViewNativeSimpleMovingAverage(trix, 2),
+      trix,
     });
-    expect(calculate('EMV', points, { divisor: 500, period: 3 }).plots).toEqual(
-      {
-        emv: calculateTradingViewNativeEaseOfMovement(points, {
-          divisor: 500,
-          period: 3,
-        }),
-      },
-    );
+    const emv = calculateTradingViewNativeEaseOfMovement(points, {
+      divisor: 500,
+      period: 3,
+    });
+    expect(
+      calculate('EMV', points, {
+        divisor: 500,
+        movingAveragePeriod: 2,
+        period: 3,
+      }).plots,
+    ).toEqual({
+      emv,
+      movingAverage: calculateTradingViewNativeSimpleMovingAverage(emv, 2),
+    });
     expect(calculate('WR', points, { period: 4 }).plots).toEqual({
       williamsR: calculateTradingViewNativeWilliamsR(points, 4),
     });
-    expect(calculate('ROC', points, { period: 3 }).plots).toEqual({
-      roc: calculateTradingViewNativeRateOfChange(closes, 3),
-    });
+    const roc = calculateTradingViewNativeRateOfChange(closes, 3);
     expect(
-      calculate('MTM', points, { period: 3, source: 'high' }).plots,
+      calculate('ROC', points, { movingAveragePeriod: 2, period: 3 }).plots,
     ).toEqual({
-      momentum: calculateTradingViewNativeMomentum(highs, 3),
+      movingAverage: calculateTradingViewNativeSimpleMovingAverage(roc, 2),
+      roc,
+    });
+    const momentum = calculateTradingViewNativeMomentum(highs, 3);
+    expect(
+      calculate('MTM', points, {
+        movingAveragePeriod: 2,
+        period: 3,
+        source: 'high',
+      }).plots,
+    ).toEqual({
+      momentum,
+      movingAverage: calculateTradingViewNativeSimpleMovingAverage(momentum, 2),
     });
     expect(
       calculate('DMI', points, {
@@ -235,6 +294,49 @@ describe('TradingViewNative sub-indicator calculators adapter', () => {
       }),
     );
   });
+
+  it('averages the ROC and MTM lines into MAROC and MAMTM', () => {
+    const points = [10, 12, 15, 18, 24].map((close, index) => ({
+      c: close,
+      h: close,
+      l: close,
+      o: close,
+      t: index + 1,
+      v: 10,
+    }));
+
+    expect(
+      calculate('ROC', points, { movingAveragePeriod: 2, period: 2 }).plots,
+    ).toEqual({
+      movingAverage: [null, null, null, 50, 55],
+      roc: [null, null, 50, 50, 60],
+    });
+    expect(
+      calculate('MTM', points, { movingAveragePeriod: 2, period: 2 }).plots,
+    ).toEqual({
+      momentum: [null, null, 5, 6, 9],
+      movingAverage: [null, null, null, 5.5, 7.5],
+    });
+  });
+
+  it.each([
+    ['TRIX', 'trix', 9],
+    ['EMV', 'emv', 9],
+    ['ROC', 'roc', 6],
+    ['MTM', 'momentum', 6],
+  ] as const)(
+    'starts the %s moving average once its line fills the default window',
+    (indicator, plotId, movingAveragePeriod) => {
+      const { plots } = calculate(indicator, buildTestPoints());
+      const firstValueIndex = (values: readonly (number | null)[]) =>
+        values.findIndex((value) => value !== null);
+
+      expect(firstValueIndex(plots[plotId])).toBeGreaterThan(0);
+      expect(firstValueIndex(plots.movingAverage)).toBe(
+        firstValueIndex(plots[plotId]) + movingAveragePeriod - 1,
+      );
+    },
+  );
 
   it('tells OBV whether zero volume means nothing was reported', () => {
     const points = buildPointsWithoutVolume();
@@ -373,6 +475,250 @@ describe('TradingViewNative sub-indicator calculators adapter', () => {
     ]);
   });
 
+  it('passes every input of the extended indicators to its algorithm', () => {
+    const points = buildTestPoints(60);
+    const closes = points.map((point) => point.c);
+
+    expect(
+      calculate('KDJ', points, { dPeriod: 2, kPeriod: 4, period: 5 }).plots,
+    ).toEqual(
+      calculateTradingViewNativeKdj(points, {
+        dPeriod: 2,
+        kPeriod: 4,
+        period: 5,
+      }),
+    );
+    expect(
+      calculate('SKDJ', points, { period: 5, smoothingPeriod: 2 }).plots,
+    ).toEqual(
+      calculateTradingViewNativeSkdj(points, { period: 5, smoothingPeriod: 2 }),
+    );
+    expect(
+      calculate('DMA', points, {
+        longPeriod: 7,
+        movingAveragePeriod: 2,
+        shortPeriod: 3,
+      }).plots,
+    ).toEqual(
+      calculateTradingViewNativeDma(closes, {
+        longPeriod: 7,
+        movingAveragePeriod: 2,
+        shortPeriod: 3,
+      }),
+    );
+    expect(
+      calculate('VR', points, { movingAveragePeriod: 2, period: 5 }).plots,
+    ).toEqual(
+      calculateTradingViewNativeVolumeRatio(points, {
+        movingAveragePeriod: 2,
+        period: 5,
+      }),
+    );
+    expect(calculate('BRAR', points, { period: 5 }).plots).toEqual(
+      calculateTradingViewNativeBrar(points, 5),
+    );
+    expect(
+      calculate('PSY', points, { movingAveragePeriod: 2, period: 5 }).plots,
+    ).toEqual(
+      calculateTradingViewNativePsychologicalLine(closes, {
+        movingAveragePeriod: 2,
+        period: 5,
+      }),
+    );
+    expect(calculate('PVT', points).plots).toEqual({
+      pvt: calculateTradingViewNativePriceVolumeTrend(points),
+    });
+    expect(calculate('ATR', points, { period: 5 }).plots).toEqual({
+      atr: calculateTradingViewNativeAverageTrueRange(points, 5),
+    });
+    expect(
+      calculate('SMI', points, {
+        bollingerMultiplier: 1.5,
+        bollingerPeriod: 6,
+        keltnerMultiplier: 1.2,
+        keltnerPeriod: 7,
+        momentumPeriod: 4,
+      }).plots,
+    ).toEqual(
+      calculateTradingViewNativeSqueezeMomentum(points, {
+        bollingerMultiplier: 1.5,
+        bollingerPeriod: 6,
+        keltnerMultiplier: 1.2,
+        keltnerPeriod: 7,
+        momentumPeriod: 4,
+      }),
+    );
+    expect(calculate('TSI', points, { period: 5 }).plots).toEqual({
+      tsi: calculateTradingViewNativeTrendStrengthIndex(closes, 5),
+    });
+    expect(
+      calculate('RVI', points, { period: 5, signalPeriod: 3 }).plots,
+    ).toEqual(
+      calculateTradingViewNativeRelativeVolatilityIndex(closes, {
+        period: 5,
+        signalPeriod: 3,
+      }),
+    );
+    expect(
+      calculate('QQE', points, {
+        fastFactor: 1.5,
+        rsiPeriod: 5,
+        slowFactor: 3.5,
+        smoothingPeriod: 3,
+      }).plots,
+    ).toEqual(
+      calculateTradingViewNativeQqe(closes, {
+        fastFactor: 1.5,
+        rsiPeriod: 5,
+        slowFactor: 3.5,
+        smoothingPeriod: 3,
+      }),
+    );
+    expect(calculate('MASS', points, { period: 5 }).plots).toEqual({
+      mass: calculateTradingViewNativeMassIndex(points, 5),
+    });
+    expect(
+      calculate('KST', points, {
+        rocPeriod1: 2,
+        rocPeriod2: 3,
+        rocPeriod3: 4,
+        rocPeriod4: 5,
+        signalPeriod: 3,
+        smoothingPeriod1: 2,
+        smoothingPeriod2: 3,
+        smoothingPeriod3: 4,
+        smoothingPeriod4: 5,
+      }).plots,
+    ).toEqual(
+      calculateTradingViewNativeKst(closes, {
+        rocPeriods: [2, 3, 4, 5],
+        signalPeriod: 3,
+        smoothingPeriods: [2, 3, 4, 5],
+      }),
+    );
+    expect(calculate('BBP', points, { period: 5 }).plots).toEqual({
+      bbp: calculateTradingViewNativeBullBearPower(points, 5),
+    });
+    expect(calculate('NVI', points, { movingAveragePeriod: 5 }).plots).toEqual(
+      calculateTradingViewNativeNegativeVolumeIndex(points, 5),
+    );
+    expect(
+      calculate('PMO', points, {
+        firstPeriod: 5,
+        secondPeriod: 4,
+        signalPeriod: 3,
+      }).plots,
+    ).toEqual(
+      calculateTradingViewNativePriceMomentumOscillator(closes, {
+        firstPeriod: 5,
+        secondPeriod: 4,
+        signalPeriod: 3,
+      }),
+    );
+    expect(
+      calculate('RCI', points, {
+        longPeriod: 9,
+        middlePeriod: 6,
+        shortPeriod: 3,
+      }).plots,
+    ).toEqual({
+      long: calculateTradingViewNativeRankCorrelationIndex(closes, 9),
+      middle: calculateTradingViewNativeRankCorrelationIndex(closes, 6),
+      short: calculateTradingViewNativeRankCorrelationIndex(closes, 3),
+    });
+    expect(
+      calculate('SLOPE', points, { lookback: 2, period: 5 }).plots,
+    ).toEqual({
+      slope: calculateTradingViewNativeMaSlope(closes, {
+        lookback: 2,
+        period: 5,
+      }),
+    });
+  });
+
+  it('colors BBP by sign, SLOPE by direction and SMI dots by squeeze state', () => {
+    const points = buildTestPoints(60);
+    const bbp = calculate('BBP', points);
+    const slope = calculate('SLOPE', points);
+    const smi = calculate('SMI', points);
+
+    bbp.plots.bbp.forEach((value, index) => {
+      let expected: number | null = null;
+      if (value !== null) {
+        expected = value >= 0 ? 1 : 0;
+      }
+      expect(bbp.paletteIndexes.power[index]).toBe(expected);
+    });
+    slope.plots.slope.forEach((value, index) => {
+      let expected: number | null = null;
+      if (value !== null) {
+        expected = value >= (slope.plots.slope[index - 1] ?? 0) ? 1 : 0;
+      }
+      expect(slope.paletteIndexes.direction[index]).toBe(expected);
+    });
+    // Falling negative, rising positive, rising negative, falling positive.
+    smi.plots.momentum.forEach((value, index) => {
+      let expected: number | null = null;
+      if (value !== null) {
+        const previousValue = smi.plots.momentum[index - 1];
+        const isRising = previousValue === null || value > previousValue;
+        if (value > 0) {
+          expected = isRising ? 1 : 3;
+        } else {
+          expected = isRising ? 2 : 0;
+        }
+      }
+      expect(smi.paletteIndexes.momentum[index]).toBe(expected);
+    });
+    expect(
+      new Set(smi.paletteIndexes.momentum.filter((value) => value !== null)),
+    ).toEqual(new Set([0, 1, 2, 3]));
+    smi.plots.squeeze.forEach((value, index) => {
+      let expected: number | null = null;
+      if (value !== null) {
+        expected = [1, 2, 0][value + 1] ?? null;
+      }
+      expect(smi.paletteIndexes.squeeze[index]).toBe(expected);
+    });
+    expect(
+      new Set(slope.paletteIndexes.direction.filter((value) => value !== null)),
+    ).toEqual(new Set([0, 1]));
+  });
+
+  it('passes the missing-volume contract to the indicators that compare volumes', () => {
+    const points = buildTestPoints(30).map((point, index) =>
+      index % 7 === 3 ? { ...point, v: 0 } : point,
+    );
+
+    for (const zeroVolumeIsMissing of [false, true]) {
+      const options = { zeroVolumeIsMissing };
+      expect(
+        calculateTradingViewNativeSubIndicator(
+          createResolvedInstance('NVI'),
+          points,
+          options,
+        ).plots,
+      ).toEqual(
+        calculateTradingViewNativeNegativeVolumeIndex(points, 255, options),
+      );
+      expect(
+        calculateTradingViewNativeSubIndicator(
+          createResolvedInstance('PVT'),
+          points,
+          options,
+        ).plots,
+      ).toEqual({
+        pvt: calculateTradingViewNativePriceVolumeTrend(points, options),
+      });
+    }
+    // The two contracts give different results for these points.
+    expect(
+      calculateTradingViewNativePriceVolumeTrend(points, {
+        zeroVolumeIsMissing: true,
+      }),
+    ).not.toEqual(calculateTradingViewNativePriceVolumeTrend(points));
+  });
+
   it('falls back to definition defaults for malformed resolved settings', () => {
     const points = buildTestPoints(20);
     const validInstance = createResolvedInstance('MTM');
@@ -380,7 +726,11 @@ describe('TradingViewNative sub-indicator calculators adapter', () => {
       ...validInstance,
       settings: {
         ...validInstance.settings,
-        inputs: { period: 'invalid', source: 'median' },
+        inputs: {
+          movingAveragePeriod: Number.NaN,
+          period: 'invalid',
+          source: 'median',
+        },
       },
     } as unknown as ITradingViewNativeSubIndicatorResolvedInstance;
 
@@ -393,7 +743,11 @@ describe('TradingViewNative sub-indicator calculators adapter', () => {
       points,
     );
 
-    expect(result.inputValues).toEqual({ period: 10, source: 'close' });
+    expect(result.inputValues).toEqual({
+      movingAveragePeriod: 6,
+      period: 10,
+      source: 'close',
+    });
     expect(result.plots).toEqual(defaultResult.plots);
   });
 

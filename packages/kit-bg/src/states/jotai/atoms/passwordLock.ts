@@ -80,6 +80,7 @@ export type IPasswordPersistAtom = {
   isPasswordSet: boolean;
   webAuthCredentialId: string;
   appLockDuration: number; // ELockDuration
+  isAppLockDurationConfigured?: boolean;
   enableSystemIdleLock: boolean;
   passwordMode: EPasswordMode;
   isPasscodeModeFixed?: boolean;

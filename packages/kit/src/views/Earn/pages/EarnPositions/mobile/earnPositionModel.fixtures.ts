@@ -1,3 +1,4 @@
+// cspell:words SUSDE
 import BigNumber from 'bignumber.js';
 
 import type { IDeFiAsset, IProtocolSummary } from '@onekeyhq/shared/types/defi';
@@ -196,7 +197,12 @@ export function position({
     groupId,
     name,
     earn: {
-      manage: { networkId, provider: protocol, symbol },
+      manage: {
+        networkId,
+        provider: protocol,
+        symbol,
+        ...(earn.vault ? { vault: earn.vault } : {}),
+      },
       action: 'manage',
       symbol,
       network: { networkId, name: networkId, logoURI: '' },

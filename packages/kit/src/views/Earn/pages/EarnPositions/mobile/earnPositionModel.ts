@@ -14,15 +14,16 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import defiUtils from '@onekeyhq/shared/src/utils/defiUtils';
 import type {
-  IDeFiAsset,
   IDeFiProtocol,
   IProtocolSummary,
 } from '@onekeyhq/shared/types/defi';
 import type {
   IEarnPortfolioPosition,
   IEarnPortfolioPositionsResponse,
+  IEarnPositionAsset,
   IEarnPositionCategory,
   IEarnPositionEffectiveDeposit,
+  IEarnPositionExtension,
   IEarnPositionManageTarget,
   IEarnPositionRewardAsset,
   IEarnPositionRewardClaim,
@@ -31,6 +32,8 @@ import type {
   IEarnActionIcon,
   IEarnTooltip,
 } from '@onekeyhq/shared/types/staking';
+
+import type { IEarnLendingReserveRef } from './earnLendingPositions';
 
 /**
  * View model of the phone "My portfolio" DeFi Assets tab (OK-61377).
@@ -56,15 +59,18 @@ type ITranslate = (id: ETranslations) => string;
 
 export type IEarnPositionSectionKind =
   | 'deposited'
+  /** principal still activating: in the holding, not earning yet (Everstake) */
+  | 'pendingActivation'
   | 'supplied'
   | 'borrowed'
   | 'rewards'
   | 'pendingWithdrawal'
   | 'claimable';
 
-export type IEarnPositionSectionAsset = IDeFiAsset & {
+export type IEarnPositionSectionAsset = IEarnPositionAsset & {
   /** the server position the row came from: its claim, cancel and identity */
   origin: IEarnPortfolioPosition;
+  isReadOnly?: boolean;
   /**
    * the first row its server position put in the section: a claim or a
    * cancel acts on the whole position, so only that row carries the button
@@ -72,12 +78,24 @@ export type IEarnPositionSectionAsset = IDeFiAsset & {
   isOriginLead: boolean;
   /** ms; pending withdrawal rows whose provider knows when the funds free up */
   unlockAt?: number;
+  /** ms; Pending activation rows whose provider knows when the stake starts earning */
+  activatesAt?: number;
   /** reward rows: the claim the card runs, when the server attached one */
   claim?: IEarnPositionRewardClaim;
-  /** reward rows: `pending` when the user cannot claim the reward by itself yet */
+  /**
+   * reward rows: `pending` when the user cannot claim the reward by itself
+   * yet; a sent deposit's row (sentDeposits.utils): not read yet (D174)
+   */
   status?: 'pending';
   /** reward rows: the detail row's explanation, opened from the Pending badge */
   tooltip?: IEarnTooltip;
+  /**
+   * Supplied and Borrowed rows the client read from a lending market (web,
+   * demo 11-03): the row's reserve, what its Withdraw or Repay and its
+   * collateral switch act on. It comes in with the token itself
+   * (withLendingMarketPositions); the API's rows have none
+   */
+  lending?: IEarnLendingReserveRef;
 };
 
 /** A reward the card can collect: the reward row with the claim the server attached. */
@@ -94,7 +112,12 @@ export type IEarnPositionSectionView = {
   assets: IEarnPositionSectionAsset[];
 };
 
-export type IEarnPositionMeta = { kind: 'healthFactor'; healthFactor: number };
+export type IEarnPositionMeta = {
+  kind: 'healthFactor';
+  healthFactor: number;
+  /** the Borrow page's reading, where the position carries it */
+  detail?: IEarnPositionExtension['healthFactorDetail'];
+};
 
 /** Manage, or Unstake where leaving is the only move, into the detail page. */
 export type IEarnPositionAction = {
@@ -105,7 +128,13 @@ export type IEarnPositionAction = {
 export type IEarnPositionView = {
   /** the holding's main server position's groupId */
   key: string;
-  badgeLabel: string;
+  isReadOnly?: boolean;
+  /**
+   * A lending market's card whose account read failed this time: its rows
+   * are the last ones read, so they stand read-only and the card says so
+   * with a Retry of its own (PORT-06)
+   */
+  isLoadFailed?: boolean;
   name?: string;
   /** assets + rewards - debts, the wallet position value */
   value: IProtocolValueState;
@@ -129,7 +158,7 @@ export type IEarnPositionView = {
    * only on that part (Spark); the Deposited panel shows it under the tokens.
    */
   effectiveDeposit?: IEarnPositionEffectiveDeposit;
-  /** what the holding holds, for the badge and the PnL line */
+  /** what the holding holds, for the PnL line and the row actions */
   hasDeposit: boolean;
   hasRewards: boolean;
   hasPendingWithdrawal: boolean;
@@ -165,6 +194,7 @@ const EARN_CATEGORIES: ReadonlySet<string> = new Set<IEarnPositionCategory>([
 // clashed with the deposit's Redeem, and Claimable with the rewards.
 const SECTION_TITLE_IDS: Record<IEarnPositionSectionKind, ETranslations> = {
   deposited: ETranslations.earn_deposited,
+  pendingActivation: ETranslations.earn_pending_activation,
   supplied: ETranslations.wallet_defi_asset_type_supplied,
   borrowed: ETranslations.wallet_defi_asset_type_borrowed,
   rewards: ETranslations.wallet_defi_position_module_rewards,
@@ -177,6 +207,7 @@ const SECTION_ASSET_TYPES: Record<
   IProtocolPositionSectionAssetType
 > = {
   deposited: 'supplied',
+  pendingActivation: 'supplied',
   supplied: 'supplied',
   borrowed: 'borrowed',
   rewards: 'rewards',
@@ -185,9 +216,11 @@ const SECTION_ASSET_TYPES: Record<
 };
 
 // Product (10-12): what sits in the vault first, its debt with it, then what
-// it has earned, then what is on its way out and what is ready to take.
+// it has earned, then what is on its way out and what is ready to take. A
+// stake still activating sits right under what earns (D394).
 const SECTION_ORDER: IEarnPositionSectionKind[] = [
   'deposited',
+  'pendingActivation',
   'supplied',
   'borrowed',
   'rewards',
@@ -249,19 +282,192 @@ function hasEnabledClaim(
   );
 }
 
+/** A stake still activating inside a position's deposit asset. */
+type IEarnActivation = {
+  /** token units */
+  amount: BigNumber;
+  /** request currency, when the server priced it */
+  fiatValue?: number;
+  /** ms */
+  activatesAt?: number;
+  /** the server's own count of what earns (B2), preferred over the remainder */
+  activeAmount?: BigNumber;
+  activeFiatValue?: number;
+};
+
+function finiteNumberOf(text: string | undefined): number | undefined {
+  if (!text) {
+    return undefined;
+  }
+  const value = Number(text);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+function nonNegativeAmountOf(text: string | undefined): BigNumber | undefined {
+  if (text === undefined) {
+    return undefined;
+  }
+  const amount = new BigNumber(text);
+  return amount.isFinite() && amount.gte(0) ? amount : undefined;
+}
+
+// Server payloads are untyped at runtime: only a positive finite date counts
+function activatesAtOf(facts: { activatesAt?: unknown }): number | undefined {
+  const value = facts.activatesAt;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
+}
+
+/**
+ * The stake a position still has activating (Everstake; dev-doc 4.8):
+ * `earn.pendingActivation`, else the investment's Pending activation rows,
+ * the ones the detail page lists. Either is already inside the deposit
+ * asset. Nothing when the stake earns in full or the amount is unreadable.
+ */
+function activationOf(
+  source: IEarnPortfolioPosition,
+): IEarnActivation | undefined {
+  const { pendingActivation, investment } = source.earn;
+  if (pendingActivation) {
+    const amount = nonNegativeAmountOf(pendingActivation.amount);
+    if (!amount?.gt(0)) {
+      return undefined;
+    }
+    const activeAmount = nonNegativeAmountOf(pendingActivation.activeAmount);
+    return {
+      amount,
+      fiatValue: finiteNumberOf(pendingActivation.fiatValue),
+      activatesAt: activatesAtOf(pendingActivation),
+      activeAmount,
+      activeFiatValue: activeAmount
+        ? finiteNumberOf(pendingActivation.activeFiatValue)
+        : undefined,
+    };
+  }
+  const rows = (investment.assetsStatus ?? []).filter(
+    (row) => row.kind === 'pendingActivation',
+  );
+  const amounts = rows.map((row) => nonNegativeAmountOf(row.amount));
+  if (rows.length === 0 || amounts.some((amount) => amount === undefined)) {
+    return undefined;
+  }
+  const amount = amounts.reduce<BigNumber>(
+    (sum, item) => (item ? sum.plus(item) : sum),
+    new BigNumber(0),
+  );
+  if (!amount.gt(0)) {
+    return undefined;
+  }
+  const fiatValues = rows.map((row) => finiteNumberOf(row.fiatValue));
+  const dates = rows
+    .map((row) => activatesAtOf(row))
+    .filter((date): date is number => date !== undefined);
+  return {
+    amount,
+    fiatValue: fiatValues.every((value) => value !== undefined)
+      ? fiatValues.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+      : undefined,
+    // One row for all of it: dated when the last of it starts earning
+    activatesAt: dates.length > 0 ? Math.max(...dates) : undefined,
+  };
+}
+
+/** The deposit asset holding the activating stake: the protocol's token, else the only deposit asset. */
+function activatingAssetOf(
+  source: IEarnPortfolioPosition,
+): IEarnPositionAsset | undefined {
+  const deposits = source.assets.filter(
+    (asset) => asset.category !== 'claimable' && asset.category !== 'unstaking',
+  );
+  const symbol = source.earn.symbol.toUpperCase();
+  return (
+    deposits.find((asset) => asset.symbol.toUpperCase() === symbol) ??
+    (deposits.length === 1 ? deposits[0] : undefined)
+  );
+}
+
+/**
+ * The deposit asset cut in two (D392, D394): what earns, Deposited, and the
+ * stake still activating, Pending activation. The two values add up to the
+ * asset's, so the card, its protocol row and the header keep their totals;
+ * an unpriced asset leaves both unpriced. Nothing earns yet when the
+ * activating stake is all of it.
+ */
+function splitActivation(
+  asset: IEarnPositionAsset,
+  activation: IEarnActivation,
+):
+  | {
+      active?: IEarnPositionAsset;
+      pending: IEarnPositionAsset & { activatesAt?: number };
+    }
+  | undefined {
+  const total = nonNegativeAmountOf(asset.amount);
+  if (!total?.gt(0)) {
+    return undefined;
+  }
+  // Rounding can put the activating stake a hair over the deposit
+  const pendingAmount = BigNumber.min(activation.amount, total);
+  const activeAmount = activation.activeAmount
+    ? BigNumber.min(activation.activeAmount, total)
+    : total.minus(pendingAmount);
+  const { value } = asset;
+  let activeValue = value;
+  let pendingValue = value;
+  if (Number.isFinite(value)) {
+    const clamp = (part: number) => Math.min(Math.max(part, 0), value);
+    if (activation.activeAmount && activation.activeFiatValue !== undefined) {
+      activeValue = clamp(activation.activeFiatValue);
+      pendingValue = value - activeValue;
+    } else {
+      pendingValue = clamp(
+        activation.fiatValue ??
+          new BigNumber(value).times(pendingAmount).div(total).toNumber(),
+      );
+      activeValue = value - pendingValue;
+    }
+  }
+  const { note, ...base } = asset;
+  const active = activeAmount.gt(0)
+    ? {
+        ...base,
+        ...(note ? { note } : {}),
+        amount: activeAmount.toFixed(),
+        value: activeValue,
+      }
+    : undefined;
+  return {
+    active,
+    pending: {
+      ...base,
+      // The row's line stays with what earns, else moves with the stake
+      ...(note && !active ? { note } : {}),
+      amount: pendingAmount.toFixed(),
+      value: pendingValue,
+      ...(activation.activatesAt
+        ? { activatesAt: activation.activatesAt }
+        : {}),
+    },
+  };
+}
+
 /**
  * The card's sections, from every state of the holding: the staked
- * principal (Supplied on a loan) with its debts, the rewards (Lista's Check
- * row included, its button being the way to the amount), each withdrawal in
- * progress dated when the provider knows (soonest first), and the principal
- * out of its cooldown, ready to claim. Each row keeps its server position
- * so the shared sections can act on it.
+ * principal (Supplied on a loan) with its debts, the stake still activating
+ * apart from what earns, the rewards (Lista's Check row included, its
+ * button being the way to the amount), each withdrawal in progress dated
+ * when the provider knows (soonest first), and the principal out of its
+ * cooldown, ready to claim. Each row keeps its server position so the
+ * shared sections can act on it.
  */
 function buildSections({
   sources,
   category,
   translate,
+  readOnlyPositions,
 }: {
+  readOnlyPositions?: ReadonlySet<IEarnPortfolioPosition>;
   sources: IEarnPortfolioPosition[];
   category: IEarnPositionCategory;
   translate: ITranslate;
@@ -282,6 +488,7 @@ function buildSections({
     const row: IEarnPositionSectionAsset = {
       ...asset,
       origin: source,
+      isReadOnly: readOnlyPositions?.has(source),
       isOriginLead,
     };
     const list = byKind.get(kind);
@@ -294,6 +501,8 @@ function buildSections({
   const principalKind: IEarnPositionSectionKind =
     category === 'lending' ? 'supplied' : 'deposited';
   sources.forEach((source) => {
+    const activation = activationOf(source);
+    const activatingAsset = activation ? activatingAssetOf(source) : undefined;
     source.assets.forEach((asset) => {
       switch (asset.category) {
         case 'claimable':
@@ -305,8 +514,20 @@ function buildSections({
             unlockAt: source.earn.unstaking?.unlockAt,
           });
           break;
-        default:
-          push(principalKind, source, asset);
+        default: {
+          const split =
+            activation && asset === activatingAsset
+              ? splitActivation(asset, activation)
+              : undefined;
+          if (!split) {
+            push(principalKind, source, asset);
+            break;
+          }
+          if (split.active) {
+            push(principalKind, source, split.active);
+          }
+          push('pendingActivation', source, split.pending);
+        }
       }
     });
     source.debts.forEach((asset) => push('borrowed', source, asset));
@@ -353,7 +574,9 @@ function buildPositionView({
   item,
   sourcesByHolding,
   translate,
+  readOnlyPositions,
 }: {
+  readOnlyPositions?: ReadonlySet<IEarnPortfolioPosition>;
   item: ILocalizedProtocolPositionItem;
   sourcesByHolding: ISourcesByHolding;
   translate: ITranslate;
@@ -365,54 +588,48 @@ function buildPositionView({
     return undefined;
   }
   const source = primaryOf(sources);
+  const isReadOnly = readOnlyPositions?.has(source);
   const category = isEarnCategory(source.category)
     ? source.category
     : undefined;
   const sections = buildSections({
     sources,
+    readOnlyPositions,
     category: category ?? 'yield',
     translate,
   });
   const has = (kind: IEarnPositionSectionKind) =>
     sections.some((section) => section.kind === kind);
-  const hasDeposit = has('deposited') || has('supplied');
+  // A stake still activating is principal in the protocol too
+  const hasDeposit =
+    has('deposited') || has('supplied') || has('pendingActivation');
   const hasRewards = has('rewards');
   const hasPendingWithdrawal = has('pendingWithdrawal');
   const hasClaimable = has('claimable');
-  // Product (10-13): a holding reads as what the user put in, Deposit for
-  // every protocol, the label the wallet DeFi page gives deposit positions;
-  // a loan reads Lending, and a holding that is nothing but withdrawals in
-  // progress reads Locked, a state. One color for every badge.
-  let badgeId: ETranslations;
-  if (category === 'lending') {
-    badgeId = ETranslations.wallet_defi_position_module_lending;
-  } else if (
-    hasPendingWithdrawal &&
-    !hasDeposit &&
-    !hasClaimable &&
-    !hasRewards
-  ) {
-    badgeId = ETranslations.wallet_defi_position_module_locked;
-  } else {
-    badgeId = ETranslations.wallet_defi_position_module_deposit;
-  }
-  const badgeLabel = translate(badgeId);
   return {
     key: source.groupId,
-    badgeLabel,
+    isReadOnly,
     name: source.name || undefined,
-    value: getProtocolPositionSectionsValueState(sections),
+    value: getProtocolPositionSectionsValueState(countedSections(sections)),
     meta:
       typeof item.healthFactor === 'number'
-        ? { kind: 'healthFactor', healthFactor: item.healthFactor }
+        ? {
+            kind: 'healthFactor',
+            healthFactor: item.healthFactor,
+            detail: source.earn.healthFactorDetail,
+          }
         : undefined,
     sections,
-    action: {
-      kind: source.earn.action === 'unstake' ? 'unstake' : 'manage',
-      target: source.earn.manage,
-    },
-    principalClaims: sources.filter((entry) => entry.earn.claim),
-    claimableRewards: source.rewards.filter(hasEnabledClaim),
+    action: isReadOnly
+      ? undefined
+      : {
+          kind: source.earn.action === 'unstake' ? 'unstake' : 'manage',
+          target: source.earn.manage,
+        },
+    principalClaims: sources.filter(
+      (entry) => entry.earn.claim && !readOnlyPositions?.has(entry),
+    ),
+    claimableRewards: isReadOnly ? [] : source.rewards.filter(hasEnabledClaim),
     ...(source.earn.effectiveDeposit
       ? { effectiveDeposit: source.earn.effectiveDeposit }
       : {}),
@@ -430,7 +647,9 @@ function buildProtocolView({
   summary,
   sourcesByHolding,
   translate,
+  readOnlyPositions,
 }: {
+  readOnlyPositions?: ReadonlySet<IEarnPortfolioPosition>;
   protocol: IDeFiProtocol;
   summary: IProtocolSummary | undefined;
   sourcesByHolding: ISourcesByHolding;
@@ -438,7 +657,14 @@ function buildProtocolView({
 }): IEarnProtocolView {
   // Wallet order inside a protocol: value, highest first.
   const positions = buildLocalizedProtocolPositionItems({ protocol, translate })
-    .map((item) => buildPositionView({ item, sourcesByHolding, translate }))
+    .map((item) =>
+      buildPositionView({
+        item,
+        sourcesByHolding,
+        translate,
+        readOnlyPositions,
+      }),
+    )
     .filter((view): view is IEarnPositionView => Boolean(view));
   return {
     key: defiUtils.buildProtocolMapKey({
@@ -465,27 +691,75 @@ function byValueDesc(a: IEarnProtocolView, b: IEarnProtocolView) {
 }
 
 /**
+ * The sections as the totals count them: a row the server marked as left out
+ * (OK-61790, the USDu Unitas is converting back to USDT) stays on the card
+ * with its own value and adds to no figure, since the amount has already
+ * left the position.
+ */
+function countedSections<T extends { assets: IEarnPositionSectionAsset[] }>(
+  sections: T[],
+): T[] {
+  return sections.map((section) =>
+    section.assets.some((asset) => asset.excludedFromTotals)
+      ? {
+          ...section,
+          assets: section.assets.filter((asset) => !asset.excludedFromTotals),
+        }
+      : section,
+  );
+}
+
+/**
  * Header "DeFi Assets": what the user holds, debts subtracted and rewards
  * left out (figma 30490-21882: the cards and protocol rows include their
  * rewards, the header figure does not — $58.28 = $68.90 − $10.62).
  */
-export function sumEarnDefiAssets(protocols: IEarnProtocolView[]): number {
+function getEarnDefiAssetsValue(protocols: IEarnProtocolView[]) {
   return getProtocolPositionSectionsValueState(
-    protocols
-      .flatMap((protocol) => protocol.positions)
-      .flatMap((position) => position.sections)
-      .filter((section) => section.kind !== 'rewards'),
-  ).value;
+    countedSections(
+      protocols
+        .flatMap((protocol) => protocol.positions)
+        .flatMap((position) => position.sections)
+        .filter((section) => section.kind !== 'rewards')
+        .map((section) => ({
+          ...section,
+          // An empty leg does not establish a priced holding for a partial
+          // subtotal. Keep unpriced legs so the price error remains visible.
+          assets: section.assets.filter(
+            (asset) =>
+              !asset.isReadOnly &&
+              (asset.value !== 0 || isProtocolAssetValueUnavailable(asset)),
+          ),
+        })),
+    ),
+  );
 }
 
-/** DeFi Assets tab: protocol rows (one per protocol per network) and the header total. */
+export function sumEarnDefiAssets(protocols: IEarnProtocolView[]): number {
+  return getEarnDefiAssetsValue(protocols).value;
+}
+
+/**
+ * DeFi Assets tab: protocol rows (one per protocol per network) and the
+ * header total. The wallet protocols behind the rows, in the rows' order,
+ * and their summaries come along for the wide layout's allocation overview,
+ * the wallet DeFi Portfolio's own.
+ */
 export function buildEarnPortfolioView({
   response,
   translate,
+  readOnlyPositions,
 }: {
+  readOnlyPositions?: ReadonlySet<IEarnPortfolioPosition>;
   response: IEarnPortfolioPositionsResponse;
   translate: ITranslate;
-}): { protocols: IEarnProtocolView[]; totalValue: number } {
+}): {
+  protocols: IEarnProtocolView[];
+  totalValue: number;
+  principalValue: ReturnType<typeof getEarnDefiAssetsValue>;
+  deFiProtocols: IDeFiProtocol[];
+  protocolMap: Record<string, IProtocolSummary>;
+} {
   // One holding is one card: the server's per-state positions take the
   // holding as their groupId, and the wallet grouping folds them together.
   const sourcesByHolding: ISourcesByHolding = new Map();
@@ -500,7 +774,16 @@ export function buildEarnPortfolioView({
         } else {
           sourcesByHolding.set(groupId, [position]);
         }
-        return { ...position, groupId };
+        // The wallet grouping values a protocol from these copies: a row left
+        // out of the totals goes in at zero, so the protocol line agrees
+        // with the card. The card's rows read the untouched server position.
+        return {
+          ...position,
+          groupId,
+          assets: position.assets.map((asset) =>
+            asset.excludedFromTotals ? { ...asset, value: 0 } : asset,
+          ),
+        };
       }),
     ]),
   );
@@ -508,9 +791,10 @@ export function buildEarnPortfolioView({
     positions,
     protocolSummaries: response.protocolSummaries,
   });
-  const views = protocols
-    .map((protocol) =>
-      buildProtocolView({
+  const rows = protocols
+    .map((protocol) => ({
+      protocol,
+      view: buildProtocolView({
         protocol,
         summary:
           protocolMap[
@@ -521,11 +805,20 @@ export function buildEarnPortfolioView({
           ],
         sourcesByHolding,
         translate,
+        readOnlyPositions,
       }),
-    )
-    .filter((view) => view.positions.length > 0)
-    .toSorted(byValueDesc);
-  return { protocols: views, totalValue: sumEarnDefiAssets(views) };
+    }))
+    .filter(({ view }) => view.positions.length > 0)
+    .toSorted((a, b) => byValueDesc(a.view, b.view));
+  const views = rows.map(({ view }) => view);
+  const principalValue = getEarnDefiAssetsValue(views);
+  return {
+    protocols: views,
+    totalValue: principalValue.value,
+    principalValue,
+    deFiProtocols: rows.map(({ protocol }) => protocol),
+    protocolMap,
+  };
 }
 
 /**
@@ -674,7 +967,12 @@ export function buildEarnPendingRewardGroups(
 
 function sumGroups(groups: IEarnPositionRewardGroup[]): number {
   return groups
-    .reduce((sum, group) => sum.plus(group.value.value), new BigNumber(0))
+    .flatMap((group) => group.rows)
+    .filter(
+      (row) =>
+        !row.position.isReadOnly && !isProtocolAssetValueUnavailable(row.asset),
+    )
+    .reduce((sum, row) => sum.plus(row.asset.value), new BigNumber(0))
     .toNumber();
 }
 

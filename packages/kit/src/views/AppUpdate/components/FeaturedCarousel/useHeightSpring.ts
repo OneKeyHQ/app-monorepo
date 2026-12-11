@@ -16,6 +16,15 @@ const PROGRESS_SNAP_TOLERANCE = 0.01;
 interface IUseHeightSpringParams {
   progress: SharedValue<number>;
   measuredHeights: SharedValue<number[]>;
+  /**
+   * Hold the tallest measured slide's height instead of following the active
+   * slide. A native overlay sheet only resizes after its content settles, so a
+   * per-frame height change shifts the footer inside a frame that has not
+   * moved yet; a constant height keeps the sheet still while swiping.
+   */
+  lockToTallest?: boolean;
+  /** Upper bound for the locked height; taller slides scroll inside it. */
+  lockedMaxHeight?: number;
 }
 
 /**
@@ -39,12 +48,34 @@ interface IUseHeightSpringParams {
 export function useHeightSpring({
   progress,
   measuredHeights,
+  lockToTallest = false,
+  lockedMaxHeight,
 }: IUseHeightSpringParams) {
   const heightSpring = useSharedValue(ESTIMATED_FALLBACK_HEIGHT);
   const lastSnappedRounded = useSharedValue(0);
   // Cleared only on natural spring completion; cancelled springs keep this
   // true so a chained re-target stays in spring mode end to end.
   const isSpringing = useSharedValue(false);
+
+  useAnimatedReaction(
+    () => {
+      if (!lockToTallest) return 0;
+      let tallest = 0;
+      for (const height of measuredHeights.value) {
+        if (height > tallest) tallest = height;
+      }
+      const height = tallest || ESTIMATED_FALLBACK_HEIGHT;
+      return lockedMaxHeight === undefined
+        ? height
+        : Math.max(0, Math.min(height, lockedMaxHeight));
+    },
+    (tallest) => {
+      if (lockToTallest && heightSpring.value !== tallest) {
+        heightSpring.value = tallest;
+      }
+    },
+    [lockToTallest, lockedMaxHeight],
+  );
 
   useAnimatedReaction(
     () =>
@@ -54,6 +85,7 @@ export function useHeightSpring({
         fallback: ESTIMATED_FALLBACK_HEIGHT,
       }),
     (target, prev) => {
+      if (lockToTallest) return;
       const rounded = Math.round(progress.value);
       const isStable =
         Math.abs(progress.value - rounded) < PROGRESS_SNAP_TOLERANCE;
@@ -80,6 +112,7 @@ export function useHeightSpring({
         }),
       );
     },
+    [lockToTallest],
   );
 
   return heightSpring;

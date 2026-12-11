@@ -4,8 +4,10 @@ const os = require('os');
 const path = require('path');
 
 const devVendorConfig = require('../../dev-vendor.config');
+const { getShellInputPaths } = require('../../plugins/devVendor');
 const {
   cacheLocalShellBuild,
+  getBuildDigest,
   getIosSigningCacheOptions,
   readLocalShellCache,
 } = require('../local-dev-shell-cache');
@@ -42,8 +44,22 @@ describe('local shell artifact cache', () => {
     for (const relativePath of files) {
       const file = path.join(directory, relativePath);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, 'native build input');
+      if (relativePath === 'apps/mobile/package.json') {
+        fs.writeFileSync(
+          file,
+          JSON.stringify({
+            name: '@onekeyhq/mobile',
+            dependencies: { 'react-native': '0.88.0' },
+          }),
+        );
+      } else {
+        fs.writeFileSync(file, 'native build input');
+      }
     }
+    fs.writeFileSync(
+      path.join(directory, 'yarn.lock'),
+      '"react-native@npm:0.88.0":\n  version: 0.88.0\n  resolution: "react-native@npm:0.88.0"\n  checksum: 10/deadbeef\n',
+    );
   }
 
   it('keeps a complete validated package independent of the build output', async () => {
@@ -81,6 +97,57 @@ describe('local shell artifact cache', () => {
   });
 
   it.each([
+    'LiveActivity.swift',
+    'LiveActivityAttributes.swift',
+    'Info.plist',
+    'LiveActivity.entitlements',
+  ])('changes the iOS shell key after editing LiveActivity/%s', (name) => {
+    writeShellInputFixture('ios');
+    const file = path.join(directory, 'apps/mobile/ios/LiveActivity', name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'original widget input');
+    const inputs = {
+      nativeContractKey: 'a'.repeat(64),
+      platform: 'ios',
+      repoRoot: directory,
+    };
+    const before = getShellCompatibility(inputs);
+    fs.appendFileSync(file, '\nchanged widget input');
+    const after = getShellCompatibility(inputs);
+    expect(after.nativeContractKey).toBe(before.nativeContractKey);
+    expect(after.shellInputKey).not.toBe(before.shellInputKey);
+  });
+
+  it.each([
+    'apps/mobile/ios/OneKeyMarketWidget/OneKeyMarketWidget.swift',
+    'apps/mobile/ios/OneKeyMarketWidget/MarketWidgetProvider.swift',
+    'apps/mobile/ios/SharedMarketWidget/MarketWidgetData.swift',
+    'apps/mobile/ios/SharedMarketWidget/MarketWidgetService.swift',
+    'apps/mobile/ios/OneKeyAppClip/AppClipRootView.swift',
+    'apps/mobile/ios/SharedAppClipAttribution/AppClipAttributionStore.swift',
+  ])('invalidates the iOS shell after editing untracked %s', (relativePath) => {
+    writeShellInputFixture('ios');
+    const file = path.join(directory, relativePath);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'original widget implementation');
+    const inputs = {
+      nativeContractKey: 'a'.repeat(64),
+      platform: 'ios',
+      repoRoot: directory,
+    };
+    expect(getShellInputPaths('ios', directory)).toContain(relativePath);
+    const before = getShellCompatibility(inputs);
+    const beforeDigest = getBuildDigest('ios', { repoRoot: directory });
+    fs.appendFileSync(file, '\nchanged widget implementation');
+    expect(getBuildDigest('ios', { repoRoot: directory })).not.toBe(
+      beforeDigest,
+    );
+    const after = getShellCompatibility(inputs);
+    expect(after.nativeContractKey).toBe(before.nativeContractKey);
+    expect(after.shellInputKey).not.toBe(before.shellInputKey);
+  });
+
+  it.each([
     'apps/mobile/android/app/build.gradle',
     'apps/mobile/android/app/src/main/AndroidManifest.xml',
     'apps/mobile/android/app/src/main/res/values/strings.xml',
@@ -98,6 +165,62 @@ describe('local shell artifact cache', () => {
     const after = getShellCompatibility(inputs);
     expect(after.nativeContractKey).toBe(before.nativeContractKey);
     expect(after.shellInputKey).not.toBe(before.shellInputKey);
+  });
+
+  it.each([
+    ['ios', 'apps/mobile/ios/Podfile'],
+    ['android', 'apps/mobile/android/app/build.gradle'],
+  ])(
+    'keeps the %s shell key stable across checkout line endings',
+    (platform, relativePath) => {
+      writeShellInputFixture(platform);
+      const file = path.join(directory, relativePath);
+      fs.writeFileSync(file, 'first line\nsecond line\n');
+      const inputs = {
+        nativeContractKey: 'a'.repeat(64),
+        platform,
+        repoRoot: directory,
+      };
+      const before = getShellCompatibility(inputs);
+      fs.writeFileSync(file, 'first line\r\nsecond line\r\n');
+      expect(getShellCompatibility(inputs).exactTag).toBe(before.exactTag);
+    },
+  );
+
+  it.each([
+    'apps/mobile/android/app/src/androidTest/FooTest.java',
+    'apps/mobile/android/app/src/detox/AndroidManifest.xml',
+    'apps/mobile/android/app/src/google/AndroidManifest.xml',
+    'apps/mobile/android/app/src/huawei/AndroidManifest.xml',
+    'apps/mobile/android/app/src/release/java/MainApplication.java',
+    'development/onekey-icons/README.md',
+    'development/onekey-icons/generate-icons.test.mjs',
+  ])('excludes %s from the Android APK input key', (relativePath) => {
+    writeShellInputFixture('android');
+    const file = path.join(directory, relativePath);
+    const before = getBuildDigest('android', { repoRoot: directory });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'ignored non-prodDebug input');
+    expect(getBuildDigest('android', { repoRoot: directory })).toBe(before);
+  });
+
+  it('excludes iOS-only Objective-C header patches from the Android APK input key', () => {
+    writeShellInputFixture('android');
+    const before = getBuildDigest('android', { repoRoot: directory });
+    const patchFile = path.join(
+      directory,
+      'patches/react-native+0.88.0+ios-only.patch',
+    );
+    fs.mkdirSync(path.dirname(patchFile), { recursive: true });
+    fs.writeFileSync(
+      patchFile,
+      [
+        'diff --git a/node_modules/react-native/Libraries/Text/TextInput/RCTBackedTextInputDelegateAdapter.h b/node_modules/react-native/Libraries/Text/TextInput/RCTBackedTextInputDelegateAdapter.h',
+        '--- a/node_modules/react-native/Libraries/Text/TextInput/RCTBackedTextInputDelegateAdapter.h',
+        '+++ b/node_modules/react-native/Libraries/Text/TextInput/RCTBackedTextInputDelegateAdapter.h',
+      ].join('\n'),
+    );
+    expect(getBuildDigest('android', { repoRoot: directory })).toBe(before);
   });
 
   it.each([

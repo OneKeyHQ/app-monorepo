@@ -5,8 +5,8 @@ import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   LottieView,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -107,7 +107,7 @@ function BulkExportHistoryTaskCreated() {
         </YStack>
         {isNotificationReady ? null : (
           <Stack px="$5" pt="$5">
-            <Alert
+            <Notice
               type="info"
               icon="BellOutline"
               title={intl.formatMessage({

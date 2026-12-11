@@ -2,10 +2,14 @@
  * @jest-environment jsdom
  */
 
+import type { ContextType } from 'react';
+
 import { act, render, waitFor } from '@testing-library/react';
 
+import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
+import { isTransientWindowRotationActive } from '@onekeyhq/shared/src/utils/transientWindowRotation';
 
 import { TradingViewNative } from './TradingViewNative.native';
 
@@ -14,6 +18,7 @@ import type {
   ITradingViewNativeProps,
   ITradingViewNativeSource,
 } from './types';
+import type { GestureType } from 'react-native-gesture-handler';
 
 const mockLockAsync = jest.fn<Promise<void>, [string]>(async () => undefined);
 const mockAppStateSubscriptionRemove = jest.fn();
@@ -32,16 +37,26 @@ const mockRootState: { index: number; routes: { name: ERootRoutes }[] } = {
 const mockInsets = { top: 24, right: 0, bottom: 24, left: 0 };
 const mockContainer = jest.fn<null, [ITradingViewNativeProps]>(() => null);
 let mockTransition: ITradingViewNativeFullscreenTransition | undefined;
+let mockBackSwipeEdgeWidth = 0;
+let mockGestureContext:
+  | ContextType<typeof HeaderScrollGestureContext>
+  | undefined;
 let mockAppStateChangeHandler:
   | ((nextState: 'active' | 'background' | 'inactive') => void)
   | undefined;
 
+// Jest maps every components import to one module, the context's own path
+// included, so the mock carries the context as well.
 jest.mock('@onekeyhq/components', () => ({
+  HeaderScrollGestureContext: jest
+    .requireActual<typeof import('react')>('react')
+    .createContext({ gestures: [], excludeStartEdgeWidth: 0 }),
   rootNavigationRef: {
     current: {
       getState: () => mockRootState,
     },
   },
+  useBackSwipeEdgeWidth: () => mockBackSwipeEdgeWidth,
 }));
 
 jest.mock('expo-screen-orientation', () => ({
@@ -104,11 +119,15 @@ jest.mock('./TradingViewNativeContainer', () => {
   const { TradingViewNativeFullscreenTransitionContext } = jest.requireActual<
     typeof import('./TradingViewNativeFullscreenTransitionContext')
   >('./TradingViewNativeFullscreenTransitionContext');
+  const { HeaderScrollGestureContext: GestureContext } = jest.requireMock<
+    typeof import('@onekeyhq/components/src/composite/HeaderScrollGestureContext')
+  >('@onekeyhq/components/src/composite/HeaderScrollGestureContext');
   return {
     TradingViewNativeContainer: (props: ITradingViewNativeProps) => {
       mockTransition = react.useContext(
         TradingViewNativeFullscreenTransitionContext,
       );
+      mockGestureContext = react.useContext(GestureContext);
       return mockContainer(props);
     },
   };
@@ -148,6 +167,8 @@ describe('TradingViewNative screen orientation', () => {
     mockInsets.top = 24;
     mockAppStateChangeHandler = undefined;
     mockTransition = undefined;
+    mockBackSwipeEdgeWidth = 0;
+    mockGestureContext = undefined;
     mockLockAsync.mockResolvedValue(undefined);
   });
 
@@ -602,15 +623,13 @@ describe('TradingViewNative screen orientation', () => {
     expect(mockPopStatusBarEntry).toHaveBeenCalledWith(mockStatusBarEntry);
   });
 
-  it('reports the window rotation until the window settles in portrait', async () => {
+  it('holds the window rotation until the window settles in portrait', async () => {
     const handleFullscreenChange = jest.fn();
-    const handleWindowRotationChange = jest.fn();
     const chart = (isNativeChartFullscreen: boolean) => (
       <TradingViewNative
         source={source}
         isNativeChartFullscreen={isNativeChartFullscreen}
         onNativeChartFullscreenChange={handleFullscreenChange}
-        onNativeChartWindowRotationChange={handleWindowRotationChange}
       />
     );
     mockLockAsync.mockImplementation(async (orientationLock) => {
@@ -619,47 +638,43 @@ describe('TradingViewNative screen orientation', () => {
       mockWindowDimensions.width = isLandscape ? 844 : 390;
     });
     const { rerender } = render(chart(false));
+    expect(isTransientWindowRotationActive()).toBe(false);
 
     // The page lays out in landscape from the moment the window rotates.
     requestFullscreen(true);
-    expect(handleWindowRotationChange).toHaveBeenLastCalledWith(true);
+    expect(isTransientWindowRotationActive()).toBe(true);
     reportLayerReady();
     await waitFor(() => {
       expect(handleFullscreenChange).toHaveBeenCalledWith(true);
     });
     rerender(chart(true));
-    expect(getContainerProps()).not.toHaveProperty(
-      'onNativeChartWindowRotationChange',
-    );
 
     requestFullscreen(false);
     rerender(chart(false));
     await waitFor(() => {
       expect(getContainerProps()?.isNativeChartFullscreen).toBe(false);
     });
-    // Layouts queued in landscape can still arrive once the window is portrait.
-    expect(handleWindowRotationChange).toHaveBeenCalledTimes(1);
+    // Layouts and insets from landscape can still arrive once the window is
+    // portrait.
+    expect(isTransientWindowRotationActive()).toBe(true);
 
     await waitFor(() => {
-      expect(handleWindowRotationChange).toHaveBeenLastCalledWith(false);
+      expect(isTransientWindowRotationActive()).toBe(false);
     });
-    expect(handleWindowRotationChange).toHaveBeenCalledTimes(2);
   });
 
-  it('stops reporting the rotation when the window stays landscape', () => {
-    const handleWindowRotationChange = jest.fn();
+  it('releases the window rotation when the window stays landscape', () => {
     const chart = () => (
       <TradingViewNative
         source={source}
         onNativeChartFullscreenChange={jest.fn()}
-        onNativeChartWindowRotationChange={handleWindowRotationChange}
       />
     );
     jest.useFakeTimers();
     try {
       const { rerender } = render(chart());
       requestFullscreen(true);
-      expect(handleWindowRotationChange).toHaveBeenLastCalledWith(true);
+      expect(isTransientWindowRotationActive()).toBe(true);
 
       // The session ends in a landscape window that ignores the portrait lock.
       mockWindowDimensions.height = 390;
@@ -669,40 +684,54 @@ describe('TradingViewNative screen orientation', () => {
       act(() => {
         jest.advanceTimersByTime(1999);
       });
-      expect(handleWindowRotationChange).toHaveBeenCalledTimes(1);
+      expect(isTransientWindowRotationActive()).toBe(true);
 
       act(() => {
         jest.advanceTimersByTime(1);
       });
-      expect(handleWindowRotationChange).toHaveBeenLastCalledWith(false);
+      expect(isTransientWindowRotationActive()).toBe(false);
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('reports no rotation for an Android window that is already landscape', async () => {
+  it('releases the window rotation when the chart unmounts in fullscreen', () => {
+    const { unmount } = render(
+      <TradingViewNative
+        source={source}
+        onNativeChartFullscreenChange={jest.fn()}
+      />,
+    );
+    requestFullscreen(true);
+    expect(isTransientWindowRotationActive()).toBe(true);
+
+    unmount();
+    expect(isTransientWindowRotationActive()).toBe(false);
+  });
+
+  it('holds no rotation for an Android window that is already landscape', async () => {
     mockWindowDimensions.height = 390;
     mockWindowDimensions.width = 844;
-    const handleWindowRotationChange = jest.fn();
     const chart = (isNativeChartFullscreen: boolean) => (
       <TradingViewNative
         source={source}
         isNativeChartFullscreen={isNativeChartFullscreen}
         onNativeChartFullscreenChange={jest.fn()}
-        onNativeChartWindowRotationChange={handleWindowRotationChange}
       />
     );
 
     const { rerender } = render(chart(true));
+    expect(isTransientWindowRotationActive()).toBe(false);
     reportLayerReady();
     await waitFor(() => {
       expect(mockTransition?.isRevealed).toBe(true);
     });
+    expect(isTransientWindowRotationActive()).toBe(false);
     requestFullscreen(false);
     rerender(chart(false));
 
     expect(getContainerProps()?.isNativeChartFullscreen).toBe(false);
-    expect(handleWindowRotationChange).not.toHaveBeenCalled();
+    expect(isTransientWindowRotationActive()).toBe(false);
   });
 
   it('locks a folded Android portrait window to landscape', async () => {
@@ -723,6 +752,56 @@ describe('TradingViewNative screen orientation', () => {
     expect(mockLockAsync).toHaveBeenCalledWith('LANDSCAPE');
     await waitFor(() => {
       expect(mockPushStatusBarEntry).toHaveBeenCalledWith({ hidden: true });
+    });
+  });
+});
+
+const pageGestures = [{}] as unknown as GestureType[];
+const narrowPageEdge = { gestures: pageGestures, excludeStartEdgeWidth: 0 };
+const widePageEdge = { gestures: pageGestures, excludeStartEdgeWidth: 48 };
+
+describe('TradingViewNative swipe-back edge', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    platformEnv.isNativeAndroid = false;
+    platformEnv.isNativeIOS = true;
+    mockBackSwipeEdgeWidth = 0;
+    mockGestureContext = undefined;
+  });
+
+  it("leaves the start edge to the swipe-back of the chart's screen", () => {
+    mockBackSwipeEdgeWidth = 32;
+    render(<TradingViewNative source={source} />);
+
+    expect(mockGestureContext?.excludeStartEdgeWidth).toBe(32);
+  });
+
+  it('leaves no edge on a screen without a swipe-back', () => {
+    render(<TradingViewNative source={source} />);
+
+    expect(mockGestureContext?.excludeStartEdgeWidth).toBe(0);
+  });
+
+  it('keeps the page gestures and a wider page reservation', () => {
+    mockBackSwipeEdgeWidth = 32;
+    const { rerender } = render(
+      <HeaderScrollGestureContext.Provider value={narrowPageEdge}>
+        <TradingViewNative source={source} />
+      </HeaderScrollGestureContext.Provider>,
+    );
+    expect(mockGestureContext).toEqual({
+      gestures: pageGestures,
+      excludeStartEdgeWidth: 32,
+    });
+
+    rerender(
+      <HeaderScrollGestureContext.Provider value={widePageEdge}>
+        <TradingViewNative source={source} />
+      </HeaderScrollGestureContext.Provider>,
+    );
+    expect(mockGestureContext).toEqual({
+      gestures: pageGestures,
+      excludeStartEdgeWidth: 48,
     });
   });
 });

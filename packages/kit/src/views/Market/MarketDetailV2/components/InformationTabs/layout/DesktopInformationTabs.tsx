@@ -6,14 +6,16 @@ import {
   Badge,
   Icon,
   SizableText,
-  Tabs,
+  Tab,
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { TabBar, TabBarItem } from '@onekeyhq/components/src/composite/TabBar';
+import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
+import type { IAppPagerTabBarProps } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useMarketTransactionsRealtimePauseAtom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { isHoldersTabSupported } from '@onekeyhq/shared/src/consts/marketConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   NUMBER_FORMATTER,
   formatDisplayNumber,
@@ -24,15 +26,14 @@ import { useMarketDetailPositionTab } from '../../../hooks/useMarketDetailPositi
 import { useTokenDetail } from '../../../hooks/useTokenDetail';
 import { TokenLiquidityPools } from '../../TokenLiquidityPools';
 import { Holders } from '../components/Holders';
+import { HoldersLayoutProvider } from '../components/Holders/HoldersLayoutContext';
 import { Portfolio } from '../components/Portfolio';
 import { TransactionsHistory } from '../components/TransactionsHistory';
 import { MAX_BUFFERED_TRANSACTIONS } from '../components/TransactionsHistory/hooks/transactionBufferUtils';
 import { useBottomTabAnalytics } from '../hooks/useBottomTabAnalytics';
-import { useNetworkAccountAddress } from '../hooks/useNetworkAccountAddress';
 
+import { MarketDetailScrollView } from './MarketDetailScrollView';
 import { StickyHeader } from './StickyHeader';
-
-import type { TabBarProps } from 'react-native-collapsible-tab-view';
 
 function UpdatesArrowIcon() {
   return <Icon name="ArrowTopSolid" size="$3.5" color="$iconInverse" />;
@@ -42,7 +43,7 @@ function DesktopInformationTabsHeader({
   holdersTabLabel,
   holdersTabName,
   ...props
-}: TabBarProps<string> & {
+}: IAppPagerTabBarProps & {
   holdersTabLabel: string;
   holdersTabName: string;
 }) {
@@ -63,10 +64,11 @@ function DesktopInformationTabsHeader({
     scrollTransactionsToTop?.();
   }, [resumeRealtimeUpdates, scrollTransactionsToTop]);
   const renderTabBarItem = useCallback(
-    (itemProps: React.ComponentProps<typeof Tabs.TabBarItem>) => (
-      <Tabs.TabBarItem
+    (itemProps: React.ComponentProps<typeof TabBarItem>, index: number) => (
+      <TabBarItem
         key={itemProps.name}
         {...itemProps}
+        testID={`market-detail-information-tab-${index}`}
         label={
           itemProps.name === holdersTabName ? holdersTabLabel : itemProps.name
         }
@@ -88,7 +90,7 @@ function DesktopInformationTabsHeader({
       {/* Figma 25593:18628: the TabBar's defaults already match the redesigned
           tabs ($bodyLgMedium text, 2px active indicator on the item) — only the
           full-width divider under the row is off spec. */}
-      <Tabs.TabBar {...props} divider={false} renderItem={renderTabBarItem} />
+      <TabBar {...props} divider={false} renderItem={renderTabBarItem} />
       {realtimePauseState.isPaused ? (
         <Badge
           position="absolute"
@@ -150,7 +152,9 @@ function DesktopInformationTabsHeader({
 }
 
 interface IDesktopInformationTabsProps {
+  scrollHost?: HTMLElement | null;
   portfolioData: IMarketAccountPortfolioItem[];
+  accountAddress?: string;
   isRefreshing?: boolean;
   // The first holdings result for this token is not back yet.
   isPortfolioPending?: boolean;
@@ -160,7 +164,9 @@ interface IDesktopInformationTabsProps {
 }
 
 export function DesktopInformationTabs({
+  scrollHost,
   portfolioData,
+  accountAddress,
   isRefreshing,
   isPortfolioPending,
   isPortfolioFailed,
@@ -170,7 +176,6 @@ export function DesktopInformationTabs({
   const intl = useIntl();
   const { tokenAddress, networkId, tokenDetail, isNative, isStockToken } =
     useTokenDetail();
-  const { accountAddress } = useNetworkAccountAddress(networkId);
 
   const holdersTabName = intl.formatMessage({
     id: ETranslations.dexmarket_holders,
@@ -196,7 +201,7 @@ export function DesktopInformationTabs({
 
     const items = [
       shouldShowTransactionsTab && (
-        <Tabs.Tab
+        <Tab
           key="transactions"
           name={intl.formatMessage({
             id: ETranslations.dexmarket_details_transactions,
@@ -206,9 +211,9 @@ export function DesktopInformationTabs({
             tokenAddress={tokenAddress}
             networkId={networkId}
           />
-        </Tabs.Tab>
+        </Tab>
       ),
-      <Tabs.Tab
+      <Tab
         key="portfolio"
         name={intl.formatMessage({
           id: ETranslations.dexmarket_details_myposition,
@@ -224,15 +229,15 @@ export function DesktopInformationTabs({
           tokenLogoUrl={tokenLogoUrl}
           isMarketDetail
         />
-      </Tabs.Tab>,
+      </Tab>,
       shouldShowLiquidityPoolsTab && (
-        <Tabs.Tab
+        <Tab
           key="liquidityPools"
           name={intl.formatMessage({
             id: ETranslations.global_liquidity,
           })}
         >
-          <Tabs.ScrollView>
+          <MarketDetailScrollView>
             <TokenLiquidityPools
               showTitle={false}
               variant="desktop"
@@ -240,13 +245,13 @@ export function DesktopInformationTabs({
               pt="$0"
               pb="$4"
             />
-          </Tabs.ScrollView>
-        </Tabs.Tab>
+          </MarketDetailScrollView>
+        </Tab>
       ),
       shouldShowHoldersTab && (
-        <Tabs.Tab key="holders" name={holdersTabName}>
+        <Tab key="holders" name={holdersTabName}>
           <Holders tokenAddress={tokenAddress} networkId={networkId} />
-        </Tabs.Tab>
+        </Tab>
       ),
     ].filter(Boolean);
     return items;
@@ -281,7 +286,7 @@ export function DesktopInformationTabs({
   );
 
   const renderTabBar = useCallback(
-    ({ ...props }: any) => (
+    (props: IAppPagerTabBarProps) => (
       <DesktopInformationTabsHeader
         {...props}
         holdersTabName={holdersTabName}
@@ -289,6 +294,16 @@ export function DesktopInformationTabs({
       />
     ),
     [holdersTabLabel, holdersTabName],
+  );
+
+  const pages = useMemo(
+    () =>
+      tabs.map((tab) => ({
+        key: String(tab.key),
+        name: tab.props.name,
+        children: tab.props.children,
+      })),
+    [tabs],
   );
 
   // Generate unique key based on tabs composition
@@ -300,16 +315,19 @@ export function DesktopInformationTabs({
   }
 
   return (
-    <Tabs.Container
-      key={tabsKey}
-      renderTabBar={renderTabBar}
-      // Opens on My position when that was the last tab picked on any detail
-      // page; read once when the tabs mount.
-      initialTabName={preferPosition ? positionTabName : undefined}
-      onTabChange={handleTabChange}
-      disableScroll={!platformEnv.isNative}
-    >
-      {tabs}
-    </Tabs.Container>
+    <HoldersLayoutProvider>
+      <AppPager
+        testID="market-detail-information-pager"
+        key={tabsKey}
+        renderTabBar={renderTabBar}
+        // Opens on My position when that was the last tab picked on any detail
+        // page; read once when the tabs mount.
+        initialTabName={preferPosition ? positionTabName : undefined}
+        onTabChange={handleTabChange}
+        pages={pages}
+        externalScrollHost={scrollHost}
+        animationEnabled={false}
+      />
+    </HoldersLayoutProvider>
   );
 }

@@ -8,11 +8,14 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import { getOrderBookSizeDisplaySymbol } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import type { IOrderBookVariant } from './types';
+
+const loadingNumberFont = platformEnv.isNative ? '$monoRegular' : '$body';
 
 const MOBILE_HORIZONTAL_ROW_HEIGHT = 24;
 const MOBILE_VERTICAL_ROW_HEIGHT = 20;
@@ -35,7 +38,7 @@ function MobileVerticalEmptyRow({
       <SizableText
         fontSize={11}
         lineHeight={14}
-        fontFamily="$monoRegular"
+        fontFamily={loadingNumberFont}
         fontVariant={['tabular-nums']}
         color={priceColor}
       >
@@ -44,7 +47,7 @@ function MobileVerticalEmptyRow({
       <SizableText
         fontSize={11}
         lineHeight={14}
-        fontFamily="$monoRegular"
+        fontFamily={loadingNumberFont}
         fontVariant={['tabular-nums']}
         color="$textSubdued"
       >
@@ -61,7 +64,7 @@ function MobileHorizontalEmptyRow() {
         <SizableText
           fontSize={12}
           lineHeight={16}
-          fontFamily="$monoRegular"
+          fontFamily={loadingNumberFont}
           fontVariant={['tabular-nums']}
           color="$textSubdued"
         >
@@ -70,7 +73,7 @@ function MobileHorizontalEmptyRow() {
         <SizableText
           fontSize={12}
           lineHeight={16}
-          fontFamily="$monoRegular"
+          fontFamily={loadingNumberFont}
           fontVariant={['tabular-nums']}
           color="$bgAccent"
         >
@@ -81,7 +84,7 @@ function MobileHorizontalEmptyRow() {
         <SizableText
           fontSize={12}
           lineHeight={16}
-          fontFamily="$monoRegular"
+          fontFamily={loadingNumberFont}
           fontVariant={['tabular-nums']}
           color="$bgCriticalStrong"
         >
@@ -90,7 +93,7 @@ function MobileHorizontalEmptyRow() {
         <SizableText
           fontSize={12}
           lineHeight={16}
-          fontFamily="$monoRegular"
+          fontFamily={loadingNumberFont}
           fontVariant={['tabular-nums']}
           color="$textSubdued"
         >
@@ -203,7 +206,7 @@ export function DefaultLoadingNode({
               fontSize={20}
               lineHeight={24}
               fontWeight="600"
-              fontFamily="$monoRegular"
+              fontFamily={loadingNumberFont}
               fontVariant={['tabular-nums']}
               color="$text"
             >
@@ -212,7 +215,7 @@ export function DefaultLoadingNode({
             <SizableText
               fontSize={10}
               lineHeight={14}
-              fontFamily="$monoRegular"
+              fontFamily={loadingNumberFont}
               fontVariant={['tabular-nums']}
               color="$textSubdued"
             >

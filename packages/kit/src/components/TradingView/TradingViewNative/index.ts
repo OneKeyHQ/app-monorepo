@@ -1,5 +1,13 @@
 export { TradingViewNative } from './TradingViewNative';
 export {
+  TradingViewNativeMultiChart,
+  replaceTradingViewNativeMultiChartLayout,
+} from './multiChart/TradingViewNativeMultiChart';
+export type {
+  ITradingViewNativeMultiChartPanel,
+  ITradingViewNativeMultiChartProps,
+} from './multiChart/TradingViewNativeMultiChart.types';
+export {
   getTradingViewNativeSource,
   getTradingViewNativeSourceKey,
 } from './data/getTradingViewNativeSource';

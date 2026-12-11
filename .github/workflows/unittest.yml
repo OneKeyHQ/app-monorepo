@@ -17,14 +17,11 @@ on:
           - '100%'
   pull_request:
     branches:
-      - onekey
       - x
       - hotfix/*
       - release/*
-  push:
-    branches:
-      - onekey
-      - x
+  schedule:
+    - cron: '47 17 * * *'
 
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered
@@ -35,6 +32,7 @@ concurrency:
 env:
   YARN_ENABLE_GLOBAL_CACHE: true
   JEST_SHARD_TOTAL: 3
+  COLLECT_JEST_COVERAGE: ${{ github.event_name == 'schedule' }}
   JEST_COVERAGE_THRESHOLD_JSON: '{"statements":10,"branches":35,"functions":10}'
 
 permissions:
@@ -57,7 +55,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          lfs: true
+          # Repo .gitattributes defines no Git LFS filters; keep lfs: false.
+          lfs: false
 
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v6
@@ -74,16 +73,18 @@ jobs:
           node .github/scripts/ciFailureIssue.js prompt unittest > ci-ai/unittest-ai-prompt.md || \
             echo "AI prompt generation failed; inspect the failed step log and jest shard log." > ci-ai/unittest-ai-prompt.md
 
-      - name: Get yarn cache directory path
-        id: yarn-cache-dir-path
-        run: echo "dir=${{ github.workspace }}/.yarn" >> "$GITHUB_OUTPUT"
-
+      # Design intent (CI performance):
+      # Unprivileged read-only PR test shards opt into the x-verified SquashFS
+      # snapshot ('mode: snapshot') so 3 parallel shards do not burn ~24 runner-min
+      # cold-unpacking node_modules and compiling 18 native addons on every PR.
       - name: Install Dependency
         id: dependencies
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=4096'
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
 
       - name: Run Tests
         env:
@@ -112,10 +113,10 @@ jobs:
               --cacheDirectory="$RUNNER_TEMP/jest-worker-benchmark"
               --json --outputFile=ci-ai/test-results.json)
           fi
-          # Pushes collect coverage for the merged threshold check; PR runs
+          # Branch runs collect coverage for the merged threshold check; PR runs
           # skip the instrumentation cost.
           coverage_args=()
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [[ "$COLLECT_JEST_COVERAGE" == true ]]; then
             coverage_args=(
               --coverage
               --coverageDirectory=coverage/shard-${{ matrix.shard }}
@@ -155,7 +156,7 @@ jobs:
 
       - name: Upload Coverage Shard
         uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'push'
+        if: always() && env.COLLECT_JEST_COVERAGE == 'true'
         with:
           name: coverage-report-${{ github.sha }}-shard-${{ matrix.shard }}-of-${{ env.JEST_SHARD_TOTAL }}
           path: coverage/shard-${{ matrix.shard }}/
@@ -192,10 +193,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: unittest
-    if: always()
+    # Skip cancelled PR/manual runs (e.g. concurrency cancel-in-progress) so a
+    # superseded run does not leave a false FAILURE on the PR, while keeping
+    # schedule (nightly) runs on `always()` so 30-minute shard timeouts still
+    # fail coverage and trigger notify-failure.
+    if: ${{ always() && (github.event_name == 'schedule' || (!cancelled() && needs.unittest.result != 'cancelled')) }}
 
     steps:
+      # Design intent (CI performance):
+      # PR runs only gate on shard status and skip coverage merging; avoid
+      # checking out the repository unless coverage scripts are actually needed.
       - uses: actions/checkout@v4
+        if: env.COLLECT_JEST_COVERAGE == 'true'
+        with:
+          lfs: false
 
       - name: Check unit test shards
         run: |
@@ -204,30 +215,40 @@ jobs:
             exit 1
           fi
 
-      # PR runs gate on the shard results only; pushes also merge coverage
+      # PR runs gate on the shard results only; branch runs also merge coverage
       # and check its thresholds.
       - name: Use Node.js 24.x
-        if: github.event_name == 'push'
+        if: env.COLLECT_JEST_COVERAGE == 'true'
         uses: actions/setup-node@v6
         with:
           node-version: 24.x
           check-latest: true
 
       - name: Download Coverage Shards
-        if: github.event_name == 'push'
+        if: env.COLLECT_JEST_COVERAGE == 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: coverage-report-${{ github.sha }}-shard-*
           path: coverage-shards
 
       - name: Merge Coverage Reports
-        if: github.event_name == 'push'
+        if: env.COLLECT_JEST_COVERAGE == 'true'
         run: |
           node development/scripts/merge-jest-coverage.js coverage-shards coverage "${JEST_SHARD_TOTAL}"
 
       - name: Upload Coverage Report
         uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'push'
+        if: always() && env.COLLECT_JEST_COVERAGE == 'true'
         with:
           name: coverage-report-${{ github.sha }}
           path: coverage/
+
+  notify-failure:
+    needs: coverage
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      check: unittest

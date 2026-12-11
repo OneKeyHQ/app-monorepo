@@ -43,6 +43,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
 import { ListItem } from '../../../components/ListItem';
+import { blockIfWalletLocalSecretEnvelopeUnavailable } from '../../../components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import { useReviewControl } from '../../../components/ReviewControl';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useExchangeAppDetection } from '../../../hooks/useExchangeAppDetection';
@@ -52,7 +53,9 @@ import { tryOpenHeadlessBuy } from '../../FiatCrypto/utils/openFiatCryptoOrHeadl
 import { HomeTokenListProviderMirror } from '../../Home/components/HomeTokenListProvider/HomeTokenListProviderMirror';
 import { WalletActionBuy } from '../../Home/components/WalletActions/WalletActionBuy';
 import { WalletActionReceive } from '../../Home/components/WalletActions/WalletActionReceive';
+import { useReceiveStockTopUpSwap } from '../hooks/useReceiveStockTopUpSwap';
 import { ReceiveTestIDs } from '../testIDs';
+import { resolveReceiveExchangeDestination } from '../utils/receiveNetworkSwitchUtils';
 
 import type { IListItemProps } from '../../../components/ListItem';
 import type { RouteProp } from '@react-navigation/core';
@@ -131,7 +134,19 @@ function ReceiveSelectorContent() {
   const networkId = route.params?.networkId ?? network?.id;
   const walletId = route.params?.walletId ?? wallet?.id;
   const indexedAccountId = route.params?.indexedAccountId ?? indexedAccount?.id;
-  const { token, onClose, showSwapEntry, showDoneButton } = route.params ?? {};
+  const {
+    accountId: routeAccountId,
+    networkId: routeNetworkId,
+    preserveAccountForNetwork,
+    token,
+    onClose,
+    showSwapEntry,
+    stockTopUp,
+    showDoneButton,
+  } = route.params ?? {};
+  const { onPress: handleStockTopUpSwapPress } =
+    useReceiveStockTopUpSwap(stockTopUp);
+  const hasExtraOption = Boolean(showSwapEntry || stockTopUp);
 
   // Exchanges cannot withdraw to Lightning invoices, so the
   // "receive from exchange" section is hidden on Lightning networks
@@ -211,7 +226,15 @@ function ReceiveSelectorContent() {
   const { isSupported, url } = result ?? {};
 
   const handleReceiveOnPress = useCallback(
-    ({ onPress }: { onPress: () => void }) => {
+    async ({ onPress }: { onPress: () => void }) => {
+      if (
+        await blockIfWalletLocalSecretEnvelopeUnavailable({
+          walletId,
+          accountId,
+        })
+      ) {
+        return;
+      }
       if (token) {
         navigation.push(EModalReceiveRoutes.ReceiveToken, {
           networkId,
@@ -287,6 +310,30 @@ function ReceiveSelectorContent() {
     });
   }, [navigation, token]);
 
+  const resolveExchangeDestination = useCallback(
+    (selectedToken: IToken) =>
+      resolveReceiveExchangeDestination({
+        selectedToken,
+        networkId,
+        accountId,
+        indexedAccountId,
+        pinnedAccount:
+          preserveAccountForNetwork && routeNetworkId && routeAccountId
+            ? { networkId: routeNetworkId, accountId: routeAccountId }
+            : undefined,
+        resolveDefaultAccount: (params) =>
+          backgroundApiProxy.serviceToken.getDefaultDeriveTypeAccountId(params),
+      }),
+    [
+      accountId,
+      indexedAccountId,
+      networkId,
+      preserveAccountForNetwork,
+      routeAccountId,
+      routeNetworkId,
+    ],
+  );
+
   const handleBinancePress = useCallback(async () => {
     try {
       const supportedAssets =
@@ -307,15 +354,8 @@ function ReceiveSelectorContent() {
         },
         onSelect: async (selectedToken: IToken) => {
           try {
-            const tokenNetworkId = selectedToken.networkId ?? networkId ?? '';
-            const tokenAccountId =
-              await backgroundApiProxy.serviceToken.getDefaultDeriveTypeAccountId(
-                {
-                  networkId: tokenNetworkId,
-                  indexedAccountId,
-                  accountId: selectedToken.accountId ?? accountId ?? '',
-                },
-              );
+            const { networkId: tokenNetworkId, accountId: tokenAccountId } =
+              await resolveExchangeDestination(selectedToken);
             const accountAddress =
               await backgroundApiProxy.serviceAccount.getAccountAddressForApi({
                 accountId: tokenAccountId,
@@ -371,10 +411,25 @@ function ReceiveSelectorContent() {
     } catch (error) {
       console.error('[BinanceConnect] Error fetching supported assets:', error);
     }
-  }, [navigation, intl, networkId, accountId, indexedAccountId]);
+  }, [
+    navigation,
+    intl,
+    networkId,
+    accountId,
+    indexedAccountId,
+    resolveExchangeDestination,
+  ]);
 
   const handleExchangePress = useCallback(
     async (config: IExchangeConfig) => {
+      if (
+        await blockIfWalletLocalSecretEnvelopeUnavailable({
+          walletId,
+          accountId,
+        })
+      ) {
+        return;
+      }
       defaultLogger.transaction.receive.clickExchangeEntry({
         exchangeSource: config.id,
         walletType: wallet?.type,
@@ -401,15 +456,11 @@ function ReceiveSelectorContent() {
           aggregateTokenSelectorScreen:
             EModalReceiveRoutes.ReceiveSelectAggregateToken,
           onSelect: async (selectedToken: IToken) => {
-            const tokenNetworkId = selectedToken.networkId ?? networkId ?? '';
-            const tokenAccountId =
-              await backgroundApiProxy.serviceToken.getDefaultDeriveTypeAccountId(
-                {
-                  networkId: tokenNetworkId,
-                  indexedAccountId,
-                  accountId: selectedToken.accountId ?? accountId ?? '',
-                },
-              );
+            const {
+              networkId: tokenNetworkId,
+              accountId: tokenAccountId,
+              isAccountPinned,
+            } = await resolveExchangeDestination(selectedToken);
             const isHardware =
               accountUtils.isHwWallet({ walletId }) ||
               accountUtils.isQrWallet({ walletId });
@@ -423,6 +474,7 @@ function ReceiveSelectorContent() {
                 indexedAccountId,
                 exchangeSource: config.id,
                 source: 'exchange',
+                disableSelector: isAccountPinned || undefined,
                 showDoneButton,
               });
             } else {
@@ -470,6 +522,7 @@ function ReceiveSelectorContent() {
       walletId,
       wallet?.type,
       showDoneButton,
+      resolveExchangeDestination,
     ],
   );
 
@@ -478,9 +531,9 @@ function ReceiveSelectorContent() {
   return (
     <Page
       testID={ReceiveTestIDs.ReceiveSelectorPage}
-      scrollEnabled={!!showSwapEntry}
+      scrollEnabled={hasExtraOption}
       scrollProps={
-        showSwapEntry
+        hasExtraOption
           ? {
               keyboardShouldPersistTaps: 'handled',
             }
@@ -488,7 +541,7 @@ function ReceiveSelectorContent() {
       }
     >
       <Page.Header title={pageTitle} />
-      <Page.Body pb={showSwapEntry ? '$5' : undefined}>
+      <Page.Body pb={hasExtraOption ? '$5' : undefined}>
         <YStack gap="$5" px="$5" pt="$px">
           {showBuyAction ? (
             <WalletActionBuy
@@ -598,6 +651,20 @@ function ReceiveSelectorContent() {
               />
             )}
           />
+          {stockTopUp ? (
+            <ReceiveOptions
+              testID={ReceiveTestIDs.StockTopUpSwapOption}
+              icon="SwitchHorOutline"
+              title={intl.formatMessage(
+                { id: ETranslations.receive_swap_to_token__title },
+                { token: stockTopUp.payToken.symbol },
+              )}
+              subtitle={intl.formatMessage({
+                id: ETranslations.receive_swap_use_other_tokens__desc,
+              })}
+              onPress={handleStockTopUpSwapPress}
+            />
+          ) : null}
           {showSwapEntry && token?.networkId ? (
             <ReceiveOptions
               icon="SwitchHorOutline"
@@ -676,7 +743,7 @@ function ReceiveSelectorContent() {
                         exchangeSource: 'others',
                         walletType: wallet?.type,
                       });
-                      handleReceiveOnPress({ onPress });
+                      void handleReceiveOnPress({ onPress });
                     }}
                     disabled={disabled}
                     gap="$4"

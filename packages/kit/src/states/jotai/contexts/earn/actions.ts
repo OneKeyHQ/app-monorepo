@@ -1,9 +1,12 @@
 import { useCallback, useRef } from 'react';
 
+import { isEqual } from 'lodash';
+
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ContextJotaiActionsBase } from '@onekeyhq/kit/src/states/jotai/utils/ContextJotaiActionsBase';
 import { memoFn } from '@onekeyhq/shared/src/utils/cacheUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type {
   EAvailableAssetsTypeEnum,
   IEarnPermitCache,
@@ -18,6 +21,7 @@ import type {
 
 import {
   contextAtomMethod,
+  earnAssetRequestsAtom,
   earnAtom,
   earnLoadingStatesAtom,
   earnPermitCacheAtom,
@@ -62,12 +66,62 @@ class ContextJotaiActionsEarn extends ContextJotaiActionsBase {
       availableAssets: IAvailableAsset[],
     ) => {
       const earnData = get(earnAtom());
+      // A refetch usually answers with the list already stored. Writing it
+      // again would hand every reader of the atom a new object and re-render
+      // the Earn pages, and save the same data
+      if (isEqual(earnData.availableAssetsByType?.[type], availableAssets)) {
+        return;
+      }
       this.syncToDb.call(set, {
         availableAssetsByType: {
           ...earnData.availableAssetsByType,
           [type]: availableAssets,
         },
       });
+    },
+  );
+
+  readDesktopAssetCategory = contextAtomMethod(
+    (
+      get,
+      set,
+      type: EAvailableAssetsTypeEnum,
+      mode: 'initial' | 'refresh' | 'retry',
+    ) => {
+      const data = get(earnAtom());
+      const requests = earnAssetRequestsAtom();
+      const old = get(requests)[type];
+      if (old?.pending) return old.pending;
+      const firstRead = data.availableAssetsByType?.[type] === undefined;
+      if (
+        !data.isMounted ||
+        (mode === 'initial' && old && (old.failed || !firstRead)) ||
+        (mode === 'retry' && !old?.failed)
+      ) {
+        return Promise.resolve();
+      }
+      const loadingKey = `availableAssets-${type}`;
+      const pending = Promise.resolve().then(async () => {
+        let assets: IAvailableAsset[];
+        try {
+          assets = await backgroundApiProxy.serviceStaking.getAvailableAssets({
+            type,
+          });
+        } catch {
+          set(requests, { ...get(requests), [type]: { failed: true } });
+          if (firstRead) this.setLoadingState.call(set, loadingKey, false);
+          return;
+        }
+        this.updateAvailableAssetsByType.call(set, type, assets);
+        set(requests, { ...get(requests), [type]: { failed: false } });
+        if (firstRead) this.setLoadingState.call(set, loadingKey, false);
+      });
+      set(requests, {
+        ...get(requests),
+        [type]: { pending, failed: old?.failed ?? false },
+      });
+      if (firstRead) this.setLoadingState.call(set, loadingKey, true);
+      return pending;
     },
   );
 
@@ -100,6 +154,13 @@ class ContextJotaiActionsEarn extends ContextJotaiActionsBase {
 
   getPermitCache = contextAtomMethod(
     (get, set, keyPayload: IEarnPermitCacheKey) => {
+      // EtherFi uses token-level EIP-2612 nonces, which can change in another
+      // flow even when this amount and spender are unchanged.
+      if (
+        earnUtils.isEtherFiProvider({ providerName: keyPayload.providerName })
+      ) {
+        return null;
+      }
       const permitCaches = get(earnPermitCacheAtom());
       const key = earnUtils.getEarnPermitCacheKey(keyPayload);
 
@@ -124,6 +185,9 @@ class ContextJotaiActionsEarn extends ContextJotaiActionsBase {
   );
 
   updatePermitCache = contextAtomMethod((_, set, payload: IEarnPermitCache) => {
+    if (earnUtils.isEtherFiProvider({ providerName: payload.providerName })) {
+      return;
+    }
     const key = earnUtils.getEarnPermitCacheKey(payload);
     set(earnPermitCacheAtom(), (prev: Record<string, IEarnPermitCache>) => ({
       ...prev,
@@ -132,9 +196,32 @@ class ContextJotaiActionsEarn extends ContextJotaiActionsBase {
   });
 
   removePermitCache = contextAtomMethod(
-    (_, set, keyPayload: IEarnPermitCacheKey) => {
+    (
+      _,
+      set,
+      keyPayload: IEarnPermitCacheKey & {
+        expectedSignature?: string;
+        expectedAccountAddress?: string;
+      },
+    ) => {
       const key = earnUtils.getEarnPermitCacheKey(keyPayload);
       set(earnPermitCacheAtom(), (prev: Record<string, IEarnPermitCache>) => {
+        const current = prev[key];
+        if (
+          keyPayload.expectedSignature !== undefined &&
+          current?.signature !== keyPayload.expectedSignature
+        )
+          return prev;
+        if (keyPayload.expectedAccountAddress !== undefined) {
+          if (!current?.accountAddress) return prev;
+          const same = networkUtils.isEvmNetwork({
+            networkId: keyPayload.networkId,
+          })
+            ? current.accountAddress.toLowerCase() ===
+              keyPayload.expectedAccountAddress.toLowerCase()
+            : current.accountAddress === keyPayload.expectedAccountAddress;
+          if (!same) return prev;
+        }
         const newCache = { ...prev };
         delete newCache[key];
         return newCache;
@@ -182,9 +269,10 @@ class ContextJotaiActionsEarn extends ContextJotaiActionsBase {
   });
 
   updateRecommendedTokens = contextAtomMethod(
-    (get, set, tokens: IRecommendAsset[]) => {
+    (get, set, tokens: IRecommendAsset[], scope: string) => {
       this.syncToDb.call(set, {
         recommendedTokens: tokens,
+        recommendedTokensScope: scope,
       });
     },
   );
@@ -195,6 +283,7 @@ const createActions = memoFn(() => new ContextJotaiActionsEarn());
 export function useEarnActions() {
   const actions = createActions();
   const getAvailableAssetsByType = actions.getAvailableAssetsByType.use();
+  const readDesktopAssetCategory = actions.readDesktopAssetCategory.use();
   const updateAvailableAssetsByType = actions.updateAvailableAssetsByType.use();
   const updateEarnAccounts = actions.updateEarnAccounts.use();
   const getEarnAccount = actions.getEarnAccount.use();
@@ -220,6 +309,7 @@ export function useEarnActions() {
 
   return useRef({
     getAvailableAssetsByType,
+    readDesktopAssetCategory,
     updateAvailableAssetsByType,
     buildEarnAccountsKey,
     updateEarnAccounts,

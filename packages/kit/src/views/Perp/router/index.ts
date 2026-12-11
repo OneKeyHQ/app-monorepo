@@ -13,16 +13,21 @@ import {
   LazyLoadRootTabPage,
 } from '../../../components/LazyLoadPage';
 import { RootTabLoadingFallback } from '../../../routes/Tab/RootTabLoadingFallback';
+import { MobilePerpMarketRoute } from '../pages/MobilePerpMarketRoute';
 import {
   getLoadedPerpsDepositSelectTokenModal,
   loadPerpsDepositSelectTokenModal,
 } from '../utils/preloadPerpsDepositSelectTokenModal';
 import { loadPerpsDepositWithdrawModal } from '../utils/preloadPerpsDepositWithdrawModal';
-import { loadPerpsMobileMarketPage } from '../utils/preloadPerpsMobileMarketPage';
 import {
   getLoadedPerpsMobileTokenSelectorPage,
   loadPerpsMobileTokenSelectorPage,
 } from '../utils/preloadPerpsTokenSelector';
+
+import {
+  MobilePerpSimpleMarketPage,
+  MobilePerpSimpleOrderPage,
+} from './simplePerpPages';
 
 const PerpTradersHistoryList = LazyLoadPage(
   () => import('../components/OrderInfoPanel/PerpTradersHistoryListModal'),
@@ -36,7 +41,6 @@ const PagePerp = LazyLoadRootTabPage(
   () => import('../pages/Perp'),
   createElement(RootTabLoadingFallback, { tabRoute: ETabRoutes.Perp }),
 );
-const MobilePerpMarketPage = LazyLoadPage(loadPerpsMobileMarketPage);
 
 const MobileTokenSelectorLazyPage = LazyLoadPage(
   loadPerpsMobileTokenSelectorPage,
@@ -97,8 +101,16 @@ export const perpRouters: ITabSubNavigatorConfig<any, any>[] = [
     component: PagePerp,
   },
   {
+    name: EModalPerpRoutes.MobilePerpSimpleMarket,
+    component: MobilePerpSimpleMarketPage,
+  },
+  {
+    name: EModalPerpRoutes.MobilePerpSimpleOrder,
+    component: MobilePerpSimpleOrderPage,
+  },
+  {
     name: EModalPerpRoutes.MobilePerpMarket,
-    component: MobilePerpMarketPage,
+    component: MobilePerpMarketRoute,
   },
   {
     name: EModalPerpRoutes.MobileTokenSelector,
@@ -143,6 +155,15 @@ export const ModalPerpStack: IModalFlowNavigatorConfig<
   IModalPerpParamList
 >[] = [
   {
+    name: EModalPerpRoutes.MobilePerpSimpleMarket,
+    component: MobilePerpSimpleMarketPage,
+  },
+  {
+    name: EModalPerpRoutes.MobilePerpSimpleOrder,
+    component: MobilePerpSimpleOrderPage,
+    options: { gestureEnabled: false },
+  },
+  {
     name: EModalPerpRoutes.PerpTradersHistoryList,
     component: PerpTradersHistoryList,
   },
@@ -152,7 +173,7 @@ export const ModalPerpStack: IModalFlowNavigatorConfig<
   },
   {
     name: EModalPerpRoutes.MobilePerpMarket,
-    component: MobilePerpMarketPage,
+    component: MobilePerpMarketRoute,
   },
   {
     name: EModalPerpRoutes.MobileTokenSelector,

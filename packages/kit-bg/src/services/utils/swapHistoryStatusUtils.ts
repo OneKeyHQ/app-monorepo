@@ -138,6 +138,7 @@ export function shouldUpdateSwapHistoryAfterTxState({
   return (
     txStatusRes.state !== swapTxHistory.status ||
     txStatusRes.crossChainStatus !== swapTxHistory.crossChainStatus ||
+    (!!txStatusRes.txId && txStatusRes.txId !== swapTxHistory.txInfo.txId) ||
     shouldTrackPrivateSendStatusChange({ swapTxHistory, txStatusRes }) ||
     shouldTrackHoudiniStateDetailChange({ swapTxHistory, txStatusRes }) ||
     shouldTrackSwapOrderHashChange({ swapTxHistory, txStatusRes }) ||
@@ -168,6 +169,7 @@ export function shouldEmitSwapHistoryBalanceUpdate({
   previousSwapTxHistory: ISwapTxHistory;
   txStatusRes: IFetchSwapTxHistoryStatusResponse;
 }) {
+  if (swapTxHistory.sourceTxFailed) return false;
   const reachedBalanceChangingTerminalState =
     previousSwapTxHistory.status !== swapTxHistory.status &&
     (txStatusRes.state === ESwapTxHistoryStatus.SUCCESS ||

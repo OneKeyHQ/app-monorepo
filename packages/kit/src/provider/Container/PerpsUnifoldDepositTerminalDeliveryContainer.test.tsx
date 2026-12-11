@@ -8,15 +8,33 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 
 import { PerpsUnifoldDepositTerminalDeliveryContainer } from './PerpsUnifoldDepositTerminalDeliveryContainer';
 
+const mockToastLock: {
+  suppressed: boolean;
+  listeners: Set<(suppressed: boolean) => void>;
+} = { suppressed: false, listeners: new Set() };
+
+function setMockToastsSuppressed(suppressed: boolean) {
+  mockToastLock.suppressed = suppressed;
+  mockToastLock.listeners.forEach((listener) => listener(suppressed));
+}
+
 jest.mock('@onekeyhq/components', () => ({
   Toast: {
     error: jest.fn(),
     success: jest.fn(),
+  },
+  areToastsSuppressed: () => mockToastLock.suppressed,
+  subscribeToastsSuppressed: (listener: (suppressed: boolean) => void) => {
+    mockToastLock.listeners.add(listener);
+    return () => {
+      mockToastLock.listeners.delete(listener);
+    };
   },
 }));
 
@@ -66,6 +84,7 @@ const mockService = backgroundApiProxy.serviceUnifoldDeposit as unknown as {
   getPendingTerminalDeliveries: jest.Mock;
   tryClaimTerminalDelivery: jest.Mock;
 };
+const mockGenerateUUID = generateUUID as jest.Mock;
 const mockToast = Toast as unknown as {
   error: jest.Mock;
   success: jest.Mock;
@@ -82,6 +101,9 @@ describe('PerpsUnifoldDepositTerminalDeliveryContainer', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    mockGenerateUUID.mockReturnValue('claim-1');
+    mockToastLock.suppressed = false;
+    mockToastLock.listeners.clear();
     mockService.getPendingTerminalDeliveries.mockResolvedValue([]);
     mockService.tryClaimTerminalDelivery.mockResolvedValue({
       status: 'claimed',
@@ -101,6 +123,105 @@ describe('PerpsUnifoldDepositTerminalDeliveryContainer', () => {
   afterEach(() => {
     jest.clearAllTimers();
     jest.useRealTimers();
+  });
+
+  it('holds a result that arrives while locked and shows it after unlocking', async () => {
+    mockService.acknowledgeTerminalDelivery.mockResolvedValue({
+      updated: true,
+    });
+    setMockToastsSuppressed(true);
+    const { unmount } = render(
+      <PerpsUnifoldDepositTerminalDeliveryContainer />,
+    );
+    await flushPromises();
+
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.PerpsUnifoldDepositTerminalDelivery, {
+        deliveryId: 'delivery-1',
+      });
+    });
+    await flushPromises();
+
+    // Nothing is claimed, shown or acknowledged behind the lock.
+    expect(mockService.tryClaimTerminalDelivery).not.toHaveBeenCalled();
+    expect(mockToast.success).not.toHaveBeenCalled();
+    expect(mockService.acknowledgeTerminalDelivery).not.toHaveBeenCalled();
+
+    mockService.getPendingTerminalDeliveries.mockResolvedValue([
+      { deliveryId: 'delivery-1' },
+    ]);
+    act(() => {
+      setMockToastsSuppressed(false);
+    });
+    await flushPromises();
+    await flushPromises();
+
+    expect(mockToast.success).toHaveBeenCalledTimes(1);
+    expect(mockService.acknowledgeTerminalDelivery).toHaveBeenCalledWith({
+      deliveryId: 'delivery-1',
+      claimId: 'claim-1',
+    });
+
+    unmount();
+  });
+
+  it('keeps the claim of a result the lock interrupted and shows it after unlocking', async () => {
+    mockService.acknowledgeTerminalDelivery.mockResolvedValue({
+      updated: true,
+    });
+    mockService.tryClaimTerminalDelivery.mockImplementationOnce(
+      async (params: { deliveryId: string; claimId: string }) => {
+        // The app locks while the claim is in flight.
+        setMockToastsSuppressed(true);
+        return {
+          status: 'claimed',
+          delivery: {
+            deliveryId: params.deliveryId,
+            sessionId: 'session-1',
+            execution: { status: 'failed' },
+          },
+          expiresAt: Date.now() + 30_000,
+        };
+      },
+    );
+    const { unmount } = render(
+      <PerpsUnifoldDepositTerminalDeliveryContainer />,
+    );
+    await flushPromises();
+
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.PerpsUnifoldDepositTerminalDelivery, {
+        deliveryId: 'delivery-1',
+      });
+    });
+    await flushPromises();
+
+    expect(mockService.tryClaimTerminalDelivery).toHaveBeenCalledTimes(1);
+    expect(mockToast.error).not.toHaveBeenCalled();
+    expect(mockService.acknowledgeTerminalDelivery).not.toHaveBeenCalled();
+
+    mockGenerateUUID.mockReturnValue('claim-2');
+    mockService.getPendingTerminalDeliveries.mockResolvedValue([
+      { deliveryId: 'delivery-1' },
+    ]);
+    act(() => {
+      setMockToastsSuppressed(false);
+    });
+    await flushPromises();
+    await flushPromises();
+
+    // The held claim is renewed, not replaced by a new one.
+    expect(mockService.tryClaimTerminalDelivery).toHaveBeenLastCalledWith({
+      deliveryId: 'delivery-1',
+      claimId: 'claim-1',
+    });
+    expect(mockToast.success).toHaveBeenCalledTimes(1);
+    expect(mockService.acknowledgeTerminalDelivery).toHaveBeenCalledWith({
+      deliveryId: 'delivery-1',
+      claimId: 'claim-1',
+    });
+
+    unmount();
   });
 
   it('renews the original claim before retrying ACK', async () => {

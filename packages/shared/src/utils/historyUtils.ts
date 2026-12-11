@@ -14,6 +14,7 @@ import { ETranslations } from '../locale';
 import { TX_RISKY_LEVEL_SPAM } from '../walletConnect/constant';
 
 import { formatDate } from './dateUtils';
+import networkUtils from './networkUtils';
 
 import type { ICurrencyItem } from '../../types/currency';
 import type {
@@ -24,6 +25,7 @@ import type {
   IOnChainHistoryTxToken,
   IOnChainHistoryTxTransfer,
 } from '../../types/history';
+import type { IDecodedTx, IDecodedTxTransferInfo } from '../../types/tx';
 
 // usd
 const LOW_VALUE_RECEIVE_TX_THRESHOLD = 0.01;
@@ -56,6 +58,26 @@ export function getOnChainHistoryTxStatus(
   return EDecodedTxStatus.Pending;
 }
 
+// Indexer-decoded transfers carry the multiplier used for their displayed amount.
+export function hasIndexedTokenTransfers(
+  tx?: IAccountHistoryTx,
+  legacyOnly = false,
+) {
+  const transfer = tx?.decodedTx.actions?.[0]?.assetTransfer;
+  return (
+    tx?.isLocalCreated === false &&
+    tx.decodedTx.isFinal &&
+    !!transfer &&
+    [...transfer.sends, ...transfer.receives].some(
+      (asset) =>
+        asset.tokenIdOnNetwork &&
+        !asset.isNative &&
+        !asset.isNFT &&
+        (!legacyOnly || asset.balanceMultiplier === undefined),
+    )
+  );
+}
+
 export function getOnChainHistoryTxAssetInfo({
   key,
   tokenAddress,
@@ -77,6 +99,7 @@ export function getOnChainHistoryTxAssetInfo({
   let isNative = false;
   let price = '0';
   let decimals = 0;
+  let balanceMultiplier: string | undefined;
   nft = nfts[key] ?? nfts[tokenAddress];
   if (tokenAddress === '') {
     token = tokens[key] ?? tokens[tokenAddress] ?? tokens.native;
@@ -101,6 +124,7 @@ export function getOnChainHistoryTxAssetInfo({
     isNative = !!info.isNative;
     price = token.price ?? '0';
     decimals = info.decimals;
+    balanceMultiplier = info.balanceMultiplier;
   }
   return {
     name,
@@ -111,6 +135,7 @@ export function getOnChainHistoryTxAssetInfo({
     isNative,
     price,
     decimals,
+    balanceMultiplier,
   };
 }
 
@@ -197,9 +222,25 @@ export function getHistoryTxDetailInfo({
 
   const gasFee = txDetails?.gasFee ?? decodedTx?.totalFeeInNative;
   const gasFeeFiatValue =
-    txDetails?.gasFeeFiatValue ?? decodedTx?.totalFeeFiatValue;
+    txDetails?.gasFeeFiatValue ??
+    scaleFeeFiatValueToNativeFee({
+      feeFiatValue: decodedTx?.totalFeeFiatValue,
+      feeInNative: decodedTx?.totalFeeInNative,
+      nextFeeInNative: gasFee,
+    });
   const confirmations = txDetails?.confirmations ?? decodedTx?.confirmations;
   const blockHeight = txDetails?.block ?? decodedTx?.block;
+  const protocolFeeInNative =
+    txDetails?.protocolFeeInNative ?? decodedTx?.protocolFeeInNative;
+  const feeInNative =
+    protocolFeeInNative !== undefined && gasFee !== undefined
+      ? new BigNumber(gasFee).plus(protocolFeeInNative).toFixed()
+      : gasFee;
+  const feeFiatValue = scaleFeeFiatValueToNativeFee({
+    feeFiatValue: gasFeeFiatValue,
+    feeInNative: gasFee,
+    nextFeeInNative: feeInNative,
+  });
 
   return {
     date,
@@ -210,6 +251,9 @@ export function getHistoryTxDetailInfo({
     swapInfo,
     gasFee,
     gasFeeFiatValue,
+    protocolFeeInNative,
+    feeInNative,
+    feeFiatValue,
   };
 }
 
@@ -253,6 +297,7 @@ export function isHistoryCursorAdvanced(
 
 export function convertToSectionGroups(params: {
   formatDate: (date: number) => string;
+  hideUndatedHeaders?: boolean;
   items: IAccountHistoryTx[];
 }): IHistoryListSectionGroup[] {
   const { items, formatDate: formatDateFn } = params;
@@ -266,9 +311,12 @@ export function convertToSectionGroups(params: {
     if (getHistoryTxDisplayStatus(item) === EDecodedTxStatus.Pending) {
       pendingGroup?.data.push(item);
     } else {
-      const dateKey = formatDateFn(
-        item.decodedTx.updatedAt || item.decodedTx.createdAt || 0,
-      );
+      const timestamp =
+        item.decodedTx.updatedAt || item.decodedTx.createdAt || 0;
+      const dateKey =
+        !timestamp && params.hideUndatedHeaders
+          ? undefined
+          : formatDateFn(timestamp);
       if (!currentDateGroup || currentDateGroup.title !== dateKey) {
         if (currentDateGroup) {
           dateGroups.push(currentDateGroup);
@@ -365,16 +413,15 @@ export function checkIsLowValueReceiveTx({
   let totalFiatValue = new BigNumber(0);
   let hasNonZeroPrice = false;
 
-  filteredReceives.forEach((receive) => {
-    const { amount, price } = receive;
-
-    if (new BigNumber(price ?? 0).gt(0)) {
+  for (const receive of filteredReceives) {
+    const price = new BigNumber(receive.price ?? NaN);
+    if (price.isFinite() && price.gt(0)) {
       hasNonZeroPrice = true;
-      totalFiatValue = totalFiatValue.plus(
-        new BigNumber(amount ?? 0).multipliedBy(price ?? 0),
-      );
+      totalFiatValue = totalFiatValue.plus(price.times(receive.amount));
+    } else if (!receive.isNFT) {
+      return false;
     }
-  });
+  }
 
   if (!hasNonZeroPrice) {
     return false;
@@ -398,6 +445,161 @@ export function checkIsLowValueReceiveTx({
   }
 
   return totalFiatValue.lt(LOW_VALUE_RECEIVE_TX_THRESHOLD);
+}
+
+// Apply a display transform without mutating the cached history row.
+export function mapHistoryTransfers(
+  tx: IAccountHistoryTx,
+  update: (
+    asset: IDecodedTxTransferInfo,
+    side: 'sends' | 'receives',
+    index: number,
+  ) => IDecodedTxTransferInfo,
+) {
+  const mapActions = (actions: IAccountHistoryTx['decodedTx']['actions']) =>
+    actions.map((action) => {
+      const group = action.assetTransfer;
+      if (!group) return action;
+      const sends = group.sends.map((asset, i) => update(asset, 'sends', i));
+      const receives = group.receives.map((asset, i) =>
+        update(asset, 'receives', i),
+      );
+      if (
+        sends.every((a, i) => a === group.sends[i]) &&
+        receives.every((a, i) => a === group.receives[i])
+      )
+        return action;
+      return { ...action, assetTransfer: { ...group, sends, receives } };
+    });
+  const { decodedTx } = tx;
+  const actions = mapActions(decodedTx.actions);
+  const outputActions =
+    decodedTx.outputActions && mapActions(decodedTx.outputActions);
+  if (
+    actions.every((a, i) => a === decodedTx.actions[i]) &&
+    !outputActions?.some((a, i) => a !== decodedTx.outputActions?.[i])
+  )
+    return tx;
+  return {
+    ...tx,
+    decodedTx: {
+      ...decodedTx,
+      actions,
+      ...(outputActions && { outputActions }),
+    },
+  };
+}
+
+export function convertHistoryTxFiatCurrency({
+  tx,
+  targetCurrency,
+  currencyMap,
+  hideUnconvertible,
+}: {
+  tx: IAccountHistoryTx;
+  targetCurrency: string;
+  currencyMap?: Record<string, ICurrencyItem>;
+  hideUnconvertible?: boolean;
+}): IAccountHistoryTx {
+  const sourceCurrency = tx.fiatCurrency;
+  if (sourceCurrency === targetCurrency) {
+    return tx;
+  }
+  const sourceRate = new BigNumber(
+    (sourceCurrency && currencyMap?.[sourceCurrency]?.value) || NaN,
+  );
+  const targetRate = new BigNumber(currencyMap?.[targetCurrency]?.value ?? NaN);
+  const rate =
+    sourceRate.gt(0) && targetRate.gt(0)
+      ? targetRate.div(sourceRate)
+      : undefined;
+  // Without both rates the snapshot cannot be converted. The row is returned
+  // as stored, so its values and currency are still there to convert once the
+  // rates are back. Only a copy made for display drops them, because showing
+  // no fiat value is better than showing one in the wrong currency.
+  if (!rate && !hideUnconvertible) {
+    return tx;
+  }
+  const convert = (value: string | undefined) => {
+    if (isNil(value) || !rate) {
+      return undefined;
+    }
+    const converted = new BigNumber(value).times(rate);
+    return converted.isNaN() ? undefined : converted.toFixed();
+  };
+  const converted = mapHistoryTransfers(tx, (asset) => ({
+    ...asset,
+    price: convert(asset.price),
+  }));
+  return {
+    ...converted,
+    fiatCurrency: rate ? targetCurrency : undefined,
+    decodedTx: {
+      ...converted.decodedTx,
+      totalFeeFiatValue: convert(tx.decodedTx.totalFeeFiatValue),
+    },
+  };
+}
+
+// The server prices history rows in the currency of the request, and rows are
+// cached with that snapshot. Rows fetched under another display currency are
+// converted here, so they are never shown with the new currency's symbol on
+// the old currency's numbers (OK-67171).
+// `hideUnconvertible` is for copies that are only displayed: a row whose rate
+// is missing loses its fiat values there. Never set it for rows that are saved.
+export function convertHistoryTxsFiatCurrency({
+  txs,
+  targetCurrency,
+  currencyMap,
+  hideUnconvertible,
+}: {
+  txs: IAccountHistoryTx[];
+  targetCurrency?: string;
+  currencyMap?: Record<string, ICurrencyItem>;
+  hideUnconvertible?: boolean;
+}): IAccountHistoryTx[] {
+  if (
+    !targetCurrency ||
+    txs.every((tx) => !tx.fiatCurrency || tx.fiatCurrency === targetCurrency)
+  ) {
+    return txs;
+  }
+  return txs.map((tx) =>
+    tx.fiatCurrency
+      ? convertHistoryTxFiatCurrency({
+          tx,
+          targetCurrency,
+          currencyMap,
+          hideUnconvertible,
+        })
+      : tx,
+  );
+}
+
+// A fee's fiat value belongs to the native fee it was priced with. When that
+// native fee is replaced (a pending row's estimate by the fee actually paid),
+// the fiat value is scaled by the same ratio and stays in its currency.
+// Without a usable ratio it is dropped: showing no fiat fee is better than
+// showing the fiat value of another fee.
+export function scaleFeeFiatValueToNativeFee({
+  feeFiatValue,
+  feeInNative,
+  nextFeeInNative,
+}: {
+  feeFiatValue: string | undefined;
+  feeInNative: string | undefined;
+  nextFeeInNative: string | undefined;
+}): string | undefined {
+  if (isNil(feeFiatValue) || feeInNative === nextFeeInNative) {
+    return feeFiatValue;
+  }
+  const fee = new BigNumber(feeInNative ?? NaN);
+  const nextFee = new BigNumber(nextFeeInNative ?? NaN);
+  if (fee.eq(nextFee)) {
+    return feeFiatValue;
+  }
+  const scaled = new BigNumber(feeFiatValue).times(nextFee).div(fee);
+  return fee.gt(0) && scaled.isFinite() ? scaled.toFixed() : undefined;
 }
 
 export function checkIsScamTx({ tx }: { tx: IAccountHistoryTx }) {
@@ -481,4 +683,76 @@ export function getUtxoHistoryDisplayValue({
     return value;
   }
   return moved.toFixed();
+}
+
+function sumBtcHistoryTransfers(transfers: IDecodedTxTransferInfo[]) {
+  return transfers.reduce(
+    (total, transfer) => total.plus(transfer.rawAmount ?? transfer.amount),
+    new BigNumber(0),
+  );
+}
+
+function getLegacyIndexedBtcNetDebit(
+  decodedTx: IDecodedTx,
+  sends: IDecodedTxTransferInfo[],
+) {
+  const amount = decodedTx.nativeAmount;
+  if (!amount) return undefined;
+
+  const receives = decodedTx.actions.flatMap(
+    (action) => action.assetTransfer?.receives ?? [],
+  );
+  if (!receives.length || receives.some((receive) => receive.isOwn !== true)) {
+    return amount;
+  }
+
+  // Legacy UTXO history could project a self-transfer into a positive amount.
+  // When only owned outputs are recorded, independently check input minus change.
+  const debit = new BigNumber(amount);
+  if (debit.isNegative()) return amount;
+  const ownedNet = sumBtcHistoryTransfers(sends).minus(
+    sumBtcHistoryTransfers(receives),
+  );
+  return ownedNet.eq(debit) ? amount : undefined;
+}
+
+export function getPrivateSendHistoryDisplaySends({
+  decodedTx,
+  sends,
+  isIndexedHistory,
+}: {
+  decodedTx: IDecodedTx;
+  sends: IDecodedTxTransferInfo[];
+  isIndexedHistory?: boolean;
+}): IDecodedTxTransferInfo[] {
+  const [firstSend] = sends;
+  if (
+    !firstSend ||
+    !networkUtils.isBTCNetwork(decodedTx.networkId) ||
+    !decodedTx.isFinal ||
+    decodedTx.status !== EDecodedTxStatus.Confirmed ||
+    !sends.every((send) => send.isNative && send.isOwn)
+  ) {
+    return sends;
+  }
+
+  // Indexed BTC sends are per-address debits. The account net debit already
+  // excludes change and includes the network fee, which is shown separately.
+  const indexedAmount =
+    decodedTx.utxoNetAmount === undefined && isIndexedHistory
+      ? getLegacyIndexedBtcNetDebit(decodedTx, sends)
+      : decodedTx.utxoNetAmount;
+  const netDebit = new BigNumber(indexedAmount ?? '').abs();
+  const fee = new BigNumber(decodedTx.totalFeeInNative ?? '');
+  const payment = netDebit.minus(fee);
+  if (
+    !fee.isFinite() ||
+    fee.isNegative() ||
+    !payment.isFinite() ||
+    !payment.gt(0)
+  ) {
+    return sends;
+  }
+
+  return [{ ...firstSend, amount: payment.toFixed(), rawAmount: undefined }];
 }

@@ -3,6 +3,7 @@ import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
 import { IInjectedProviderNames } from '@onekeyfe/cross-inpage-provider-types';
 import { Semaphore } from 'async-mutex';
+import { bech32 } from 'bech32';
 import BigNumber from 'bignumber.js';
 import { PubKey } from 'cosmjs-types/cosmos/crypto/ed25519/keys';
 import { AuthInfo, TxBody } from 'cosmjs-types/cosmos/tx/v1beta1/tx';
@@ -13,6 +14,7 @@ import {
   deserializeTx,
   encodeSecp256k1Pubkey,
   getAminoSignDoc,
+  isValidAddress,
 } from '@onekeyhq/core/src/chains/cosmos/sdkCosmos';
 import {
   backgroundClass,
@@ -38,6 +40,7 @@ import type { IConnectionAccountInfo } from '@onekeyhq/shared/types/dappConnecti
 import { EMessageTypesCommon } from '@onekeyhq/shared/types/message';
 
 import { vaultFactory } from '../vaults/factory';
+import { getVaultSettingsNetworkInfo } from '../vaults/settings';
 
 import ProviderApiBase from './ProviderApiBase';
 
@@ -51,6 +54,23 @@ interface ISignOptions {
   readonly preferNoSetMemo?: boolean;
 
   readonly disableBalanceCheck?: boolean;
+}
+
+// HD accounts store the 20-byte pubkey hash. Transaction requests may send
+// that account as bech32 with any prefix, or as 40-character hex.
+const COSMOS_ACCOUNT_ADDRESS_BYTES = 20;
+
+function normalizeCosmosSigningAddress(value: string): string {
+  const stripped = hexUtils.stripHexPrefix(value);
+  if (hexUtils.isHexString(stripped, COSMOS_ACCOUNT_ADDRESS_BYTES)) {
+    return stripped.toLowerCase();
+  }
+  const { words } = bech32.decode(value);
+  const data = bech32.fromWords(words);
+  if (data.length !== COSMOS_ACCOUNT_ADDRESS_BYTES) {
+    throw new OneKeyLocalError('Invalid Cosmos account address');
+  }
+  return bytesToHex(Uint8Array.from(data));
 }
 
 @backgroundClass()
@@ -354,7 +374,11 @@ class ProviderApiCosmos extends ProviderApiBase {
 
     const account = await this._getAccount(request, networkId);
 
-    this.assertAccountAddress(account.account, params.signer);
+    this.assertAccountAddress(
+      account.account,
+      params.signer,
+      normalizeCosmosSigningAddress,
+    );
     const result =
       await this.backgroundApi.serviceDApp.openSignAndSendTransactionModal({
         request,
@@ -417,7 +441,11 @@ class ProviderApiCosmos extends ProviderApiBase {
     if (!networkId) throw new OneKeyLocalError('Invalid chainId');
 
     const account = await this._getAccount(request, networkId);
-    this.assertAccountAddress(account.account, params.signer);
+    this.assertAccountAddress(
+      account.account,
+      params.signer,
+      normalizeCosmosSigningAddress,
+    );
 
     const encodedTx = params.signDoc;
     const accountNumberBN = new BigNumber(encodedTx.accountNumber || '0');
@@ -552,7 +580,19 @@ class ProviderApiCosmos extends ProviderApiBase {
       if (!networkId) throw new OneKeyLocalError('Invalid chainId');
 
       const account = await this._getAccount(request, networkId);
-      this.assertAccountAddress(account.account, params.signer);
+      this.assertAccountAddress(
+        account.account,
+        params.signer,
+        normalizeCosmosSigningAddress,
+      );
+      // ADR-36 stores this signer string and leaves chain id empty. The
+      // confirmation shows the requested network, so the prefix must match it.
+      const { addressPrefix } = await getVaultSettingsNetworkInfo({
+        networkId,
+      });
+      if (!addressPrefix || !isValidAddress(params.signer, addressPrefix)) {
+        throw web3Errors.provider.unauthorized();
+      }
 
       await this._switchNetwork(request, networkId);
 

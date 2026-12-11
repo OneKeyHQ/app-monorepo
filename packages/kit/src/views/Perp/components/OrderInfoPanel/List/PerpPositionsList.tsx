@@ -13,7 +13,6 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsActivePositionAtom,
   usePositionFilterByCurrentTokenAtom,
@@ -44,7 +43,10 @@ import { MobilePositionsListHeader } from '../Components/MobilePositionsListHead
 import { PerpPositionsEmptyState } from '../Components/PerpPositionsEmptyState';
 import { type IPositionRowItem, PositionRow } from '../Components/PositionsRow';
 import { calcCellAlign, getColumnStyle } from '../utils';
-import { PERP_DESKTOP_EMPTY_STATE_TOP_INSET } from '../utils/tableLayout';
+import {
+  PERP_DESKTOP_EMPTY_STATE_TOP_INSET,
+  PERP_DESKTOP_TABLE_ROW_HORIZONTAL_PADDING,
+} from '../utils/tableLayout';
 
 import { CommonTableListView, type IColumnConfig } from './CommonTableListView';
 
@@ -53,7 +55,6 @@ import type { LayoutChangeEvent } from 'react-native';
 interface IPerpPositionsListProps {
   handleViewTpslOrders: () => void;
   isMobile?: boolean;
-  useTabsList?: boolean;
   disableListScroll?: boolean;
 }
 
@@ -64,7 +65,6 @@ type IPositionSymbolMetaMap = Awaited<
 function PerpPositionsList({
   handleViewTpslOrders,
   isMobile,
-  useTabsList,
   disableListScroll,
 }: IPerpPositionsListProps) {
   const intl = useIntl();
@@ -72,6 +72,7 @@ function PerpPositionsList({
     locale: '',
     width: 160,
   });
+  const [headerWidths, setHeaderWidths] = useState<Record<string, number>>({});
   const actionColumnWidth =
     actionMeasurement.locale === intl.locale ? actionMeasurement.width : 160;
   const actionLabels = [
@@ -141,7 +142,7 @@ function PerpPositionsList({
     setCurrentListPage(1);
   }, [currentUser?.accountAddress]);
 
-  const columnsConfig: IColumnConfig[] = useMemo(() => {
+  const baseColumns: IColumnConfig[] = useMemo(() => {
     return [
       {
         key: 'asset',
@@ -253,11 +254,24 @@ function PerpPositionsList({
     positionsLength,
     actionColumnWidth,
   ]);
+  const columnsConfig = useMemo(
+    () =>
+      baseColumns.map((column) => {
+        const measuredWidth = headerWidths[column.title];
+        if (!measuredWidth) return column;
+        // Leave a gutter after the label when adjacent columns reach their minima.
+        const minWidth = measuredWidth + 12;
+        return column.width
+          ? { ...column, width: Math.max(column.width, minWidth) }
+          : { ...column, minWidth: Math.max(column.minWidth ?? 0, minWidth) };
+      }),
+    [baseColumns, headerWidths],
+  );
   const totalMinWidth = useMemo(
     () =>
       columnsConfig.reduce(
         (sum, col) => sum + (col.width || col.minWidth || 0),
-        0,
+        PERP_DESKTOP_TABLE_ROW_HORIZONTAL_PADDING,
       ),
     [columnsConfig],
   );
@@ -268,6 +282,7 @@ function PerpPositionsList({
       return scopedActivePositions.map((activePosition, index) => ({
         index,
         activePosition,
+        accountAddress: positions.accountAddress,
         assetId: positionSymbolMetaMap?.[activePosition.position.coin]?.assetId,
       }));
     }
@@ -275,11 +290,13 @@ function PerpPositionsList({
       .map((activePosition, originalIndex) => ({
         index: originalIndex,
         activePosition,
+        accountAddress: positions.accountAddress,
         assetId: positionSymbolMetaMap?.[activePosition.position.coin]?.assetId,
       }))
       .filter((item) => item.activePosition.position.coin === activeAsset.coin);
   }, [
     scopedActivePositions,
+    positions.accountAddress,
     isMobile,
     filterByCurrentToken,
     activeAsset?.coin,
@@ -302,7 +319,6 @@ function PerpPositionsList({
           filterByCurrentToken,
           activeCoin: activeAsset?.coin,
           hasAccountAddress: Boolean(accountScopedAddress),
-          useTabsList,
           disableListScroll,
           positionsReady,
         });
@@ -318,7 +334,6 @@ function PerpPositionsList({
       mockedPositions.length,
       positionsReady,
       scopedActivePositions.length,
-      useTabsList,
     ],
   );
 
@@ -333,7 +348,6 @@ function PerpPositionsList({
       filterByCurrentToken,
       activeCoin: activeAsset?.coin,
       hasAccountAddress: Boolean(accountScopedAddress),
-      useTabsList,
       disableListScroll,
       positionsReady,
     });
@@ -347,7 +361,6 @@ function PerpPositionsList({
     positionsReady,
     positionsLength,
     scopedActivePositions.length,
-    useTabsList,
   ]);
 
   const renderPositionRow = (
@@ -374,7 +387,6 @@ function PerpPositionsList({
   const keyExtractor = useCallback((item: IPositionRowItem) => {
     return item.activePosition.position.coin;
   }, []);
-  const actions = useHyperliquidActions();
   const listViewDebugRenderTrackerProps = useMemo(
     (): IDebugRenderTrackerProps => ({
       name: 'PerpPositionsList',
@@ -396,6 +408,7 @@ function PerpPositionsList({
           renderTrigger={
             <SizableText
               size="$bodySmMedium"
+              numberOfLines={1}
               borderBottomWidth="$px"
               borderTopWidth={0}
               borderLeftWidth={0}
@@ -414,6 +427,7 @@ function PerpPositionsList({
       ) : (
         <SizableText
           size="$bodySmMedium"
+          numberOfLines={1}
           borderBottomWidth="$px"
           borderBottomColor="transparent"
           color="$textSubdued"
@@ -425,63 +439,19 @@ function PerpPositionsList({
     </XStack>
   );
 
-  if (!isMobile && positionsReady && mockedPositions.length === 0) {
-    return (
-      <YStack flex={1} width="100%">
-        {/* Row wrapper keeps the ScrollView's flexGrow horizontal; in a column
-            parent it would split the pane height with the empty state. */}
-        <XStack
-          width="100%"
-          borderBottomWidth="$px"
-          borderBottomColor="$borderSubdued"
-          bg="$bgApp"
-        >
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            nestedScrollEnabled
-            style={{ flex: 1 }}
-            contentContainerStyle={{
-              minWidth: totalMinWidth,
-              flexGrow: 1,
-            }}
-          >
-            <XStack
-              flex={1}
-              py="$2"
-              pl="$5"
-              pr="$3"
-              display="flex"
-              minWidth={totalMinWidth}
-              width="100%"
-            >
-              {columnsConfig.map(renderDesktopHeaderCell)}
-            </XStack>
-          </ScrollView>
-        </XStack>
+  const columnMeasurement =
+    !isMobile && platformEnv.isRuntimeBrowser ? (
+      <YStack
+        key={intl.locale}
+        position="absolute"
+        opacity={0}
+        pointerEvents="none"
+        aria-hidden
+        alignItems="flex-start"
+        $platform-web={{ width: 'max-content' }}
+      >
         <YStack
-          flex={1}
-          width="100%"
-          minHeight={0}
-          pt={PERP_DESKTOP_EMPTY_STATE_TOP_INSET}
-        >
-          <PerpPositionsEmptyState />
-        </YStack>
-      </YStack>
-    );
-  }
-
-  return (
-    <YStack flex={1} onLayout={(event) => handleTraceLayout('root', event)}>
-      {!isMobile && platformEnv.isRuntimeBrowser ? (
-        <YStack
-          key={intl.locale}
-          position="absolute"
-          opacity={0}
-          pointerEvents="none"
-          aria-hidden
           alignItems="flex-start"
-          $platform-web={{ width: 'max-content' }}
           onLayout={(event) => {
             const width = Math.ceil(event.nativeEvent.layout.width);
             if (width > 0) {
@@ -505,13 +475,80 @@ function PerpPositionsList({
             {intl.formatMessage({ id: ETranslations.perp_position_close })}
           </SizableText>
         </YStack>
-      ) : null}
+        {baseColumns
+          .filter((column) => column.key !== 'closeAll')
+          .map(({ key, title }) => (
+            <SizableText
+              key={key}
+              size="$bodySmMedium"
+              numberOfLines={1}
+              onLayout={(event) => {
+                const width = Math.ceil(event.nativeEvent.layout.width);
+                if (width > 0) {
+                  setHeaderWidths((prev) =>
+                    prev[title] === width ? prev : { ...prev, [title]: width },
+                  );
+                }
+              }}
+            >
+              {title}
+            </SizableText>
+          ))}
+      </YStack>
+    ) : null;
+
+  if (!isMobile && positionsReady && mockedPositions.length === 0) {
+    return (
+      <YStack flex={1} width="100%">
+        {columnMeasurement}
+        {/* Row wrapper keeps the ScrollView's flexGrow horizontal; in a column
+            parent it would split the pane height with the empty state. */}
+        <XStack
+          width="100%"
+          borderBottomWidth="$px"
+          borderBottomColor="$borderSubdued"
+          bg="$bgApp"
+        >
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            nestedScrollEnabled
+            style={{ flex: 1 }}
+            contentContainerStyle={{
+              minWidth: totalMinWidth,
+              flexGrow: 1,
+            }}
+          >
+            <XStack
+              flex={1}
+              py="$2"
+              px="$4"
+              display="flex"
+              minWidth={totalMinWidth}
+              width="100%"
+            >
+              {columnsConfig.map(renderDesktopHeaderCell)}
+            </XStack>
+          </ScrollView>
+        </XStack>
+        <YStack
+          flex={1}
+          width="100%"
+          minHeight={0}
+          pt={PERP_DESKTOP_EMPTY_STATE_TOP_INSET}
+        >
+          <PerpPositionsEmptyState />
+        </YStack>
+      </YStack>
+    );
+  }
+
+  return (
+    <YStack flex={1} onLayout={(event) => handleTraceLayout('root', event)}>
+      {columnMeasurement}
       <CommonTableListView
-        onPullToRefresh={async () => {
-          await actions.current.refreshAllPerpsData();
-        }}
+        singleLineHeaders
         listViewDebugRenderTrackerProps={listViewDebugRenderTrackerProps}
-        useTabsList={useTabsList}
         disableListScroll={disableListScroll}
         currentListPage={currentListPage}
         setCurrentListPage={setCurrentListPage}

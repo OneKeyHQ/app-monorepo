@@ -4,21 +4,51 @@ import type { ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { ManagePositionContext } from '../ManagePositionContext';
 
 import { AmountInputSection } from './AmountInputSection';
 
 import type { IManagePositionContextValue } from '../types';
 
+let mockGtMd = false;
+
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 
+// The real rule on a mocked width: each row sets the platform and the width,
+// so a placement that came to depend on either would show
+jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => {
+  const actual = jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout')
+  >('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout');
+  return {
+    ...actual,
+    useIsEarnDesktopDesign: () =>
+      actual.isEarnDesktopDesignPlatform() && mockGtMd,
+  };
+});
+
 jest.mock('@onekeyhq/components', () => {
-  function Container({ children }: { children?: ReactNode }) {
-    return <div>{children}</div>;
+  function Container({
+    children,
+    testID,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+  }) {
+    return <div data-testid={testID}>{children}</div>;
   }
-  return { Alert: Container, Stack: Container, YStack: Container };
+  return {
+    Notice: Container,
+    NoticeGroup: Container,
+    HeightTransition: Container,
+    SizableText: Container,
+    Stack: Container,
+    YStack: Container,
+  };
 });
 
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
@@ -30,12 +60,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
   useBrowserAction: () => ({ current: { handleOpenWebSite: jest.fn() } }),
 }));
 
-jest.mock(
-  '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText',
-  () => ({
-    EarnText: () => null,
-  }),
-);
+jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
+  EarnText: () => null,
+}));
 
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput',
@@ -69,7 +96,131 @@ jest.mock(
   }),
 );
 
+const earnErrorContext = {
+  state: {
+    action: 'supply',
+    amountValue: '500',
+    balance: '1',
+    isDisabled: false,
+    isEarnForm: true,
+    isInsufficientBalance: true,
+  },
+  actions: {
+    onChangeAmountValue: jest.fn(),
+    onMax: jest.fn(),
+    onSelectPercentageStage: jest.fn(),
+    onBlurAmountValue: jest.fn(),
+  },
+  actionResult: { checkAmountAlerts: [] },
+  approval: { isFormInteractionLocked: false },
+} as unknown as IManagePositionContextValue;
+
+const earnReadyContext = {
+  ...earnErrorContext,
+  state: {
+    ...earnErrorContext.state,
+    amountValue: '1',
+    isInsufficientBalance: false,
+  },
+} as IManagePositionContextValue;
+
+const initialIsNative = platformEnv.isNative;
+
+afterEach(() => {
+  mockGtMd = false;
+  platformEnv.isNative = initialIsNative;
+});
+
 describe('Borrow percentage input', () => {
+  it.each([
+    ['the desktop design width', false, true],
+    ['a narrow web window', false, false],
+    ['a wide native screen', true, true],
+    ['a phone', true, false],
+  ])(
+    'puts the Earn amount error under the offer at %s',
+    (_layout, isNative, gtMd) => {
+      platformEnv.isNative = isNative;
+      mockGtMd = gtMd;
+      render(
+        <ManagePositionContext.Provider value={earnErrorContext}>
+          <AmountInputSection
+            onAmountFocusChange={jest.fn()}
+            afterInput={<div data-testid="offer-card" />}
+          />
+        </ManagePositionContext.Provider>,
+      );
+      const error = screen.getByTestId('earn-amount-error');
+      const offer = screen.getByTestId('offer-card');
+      expect(
+        Boolean(
+          offer.compareDocumentPosition(error) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it('keeps the Earn amount error under the box when nothing follows it', () => {
+    render(
+      <ManagePositionContext.Provider value={earnErrorContext}>
+        <AmountInputSection onAmountFocusChange={jest.fn()} />
+      </ManagePositionContext.Provider>,
+    );
+    const amount = screen.getByRole('textbox', { name: 'Amount' });
+    const error = screen.getByTestId('earn-amount-error');
+    expect(
+      Boolean(
+        amount.compareDocumentPosition(error) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+  });
+
+  it('keeps the desktop offer interactive while an amount error appears and clears', () => {
+    mockGtMd = true;
+    const selectOffer = jest.fn();
+    const offer = (
+      <button type="button" onClick={selectOffer}>
+        Select offer
+      </button>
+    );
+    const view = render(
+      <ManagePositionContext.Provider value={earnReadyContext}>
+        <AmountInputSection
+          onAmountFocusChange={jest.fn()}
+          afterInput={offer}
+        />
+      </ManagePositionContext.Provider>,
+    );
+    const button = screen.getByRole('button', { name: 'Select offer' });
+    expect(screen.queryByTestId('earn-amount-error')).toBeNull();
+    view.rerender(
+      <ManagePositionContext.Provider value={earnErrorContext}>
+        <AmountInputSection
+          onAmountFocusChange={jest.fn()}
+          afterInput={offer}
+        />
+      </ManagePositionContext.Provider>,
+    );
+    expect(screen.getByTestId('earn-amount-error')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Select offer' })).toBe(button);
+    fireEvent.click(button);
+    expect(selectOffer).toHaveBeenCalledTimes(1);
+    view.rerender(
+      <ManagePositionContext.Provider value={earnReadyContext}>
+        <AmountInputSection
+          onAmountFocusChange={jest.fn()}
+          afterInput={offer}
+        />
+      </ManagePositionContext.Provider>,
+    );
+    expect(screen.queryByTestId('earn-amount-error')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Select offer' })).toBe(button);
+    fireEvent.click(button);
+    expect(selectOffer).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects percentage selections while approval locks the form and restores them afterward', () => {
     let amount = 0;
     const onAmountFocusChange = jest.fn();

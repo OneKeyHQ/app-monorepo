@@ -1,3 +1,5 @@
+import type { IMarketWatchListItemV2 } from './market';
+
 export interface IBtcMetadataNextHalving {
   nextHalvingBlockHeight: number;
   blocksUntilHalving: number;
@@ -64,6 +66,14 @@ export interface IMarketTokenDetail {
   // Runtime-only: start the grace period before detail quotes may recover a stalled feed.
   detailPriceInitializedAt?: number;
   chartPriceUpdatedAt?: number;
+  chartPriceMode?: 'simple' | 'pro';
+  // Runtime-only: keep the detail response intact when the chart updates the header.
+  widgetDetailQuote?: {
+    assetId?: string;
+    price: string;
+    change24h?: string;
+    fetchedAt: number;
+  };
   priceChange1mPercent?: string;
   priceChange5mPercent?: string;
   priceChange30mPercent?: string;
@@ -580,6 +590,31 @@ export interface IMarketBasicConfigHyperLiquidKlineSourceToken {
   symbol: string;
 }
 
+export type IMarketStockTradingSessionKey =
+  | 'preMarket'
+  | 'regular'
+  | 'postMarket'
+  | 'legacyOvernight'
+  | 'overnight'
+  | 'closed'
+  | 'halted';
+
+export interface IMarketStockTradingSession {
+  key: IMarketStockTradingSessionKey;
+  description: string;
+  /** Unix seconds, inclusive; 0/0 denotes an unavailable window. */
+  start: number;
+  /** Unix seconds, exclusive. */
+  end: number;
+}
+
+export interface IMarketStockTradingHours {
+  timeZone: string;
+  /** Exclusive Unix-second deadline for refreshing these windows. */
+  validUntil: number;
+  sessions: IMarketStockTradingSession[];
+}
+
 export interface IMarketBasicConfigData {
   tradingViewUrl: string;
   networkList: IMarketBasicConfigNetwork[];
@@ -598,6 +633,7 @@ export interface IMarketBasicConfigData {
   spotCategories?: IMarketSpotCategory[];
   stockCategories?: IMarketStockCategory[];
   assetCategories?: IMarketAssetCategory[];
+  stockTradingHours?: { US: IMarketStockTradingHours };
 }
 
 export type IMarketBasicConfigHomeTabType =
@@ -940,6 +976,9 @@ export interface IMarketStockPublicDetail extends IMarketStockPublicItem {
 
 export type IMarketStockPublicChartPeriod =
   | '1h'
+  // The 24 hours that end on the latest data point, across trading days.
+  | '24h'
+  // The latest trading day, pre-market through post-market.
   | '1d'
   | '1w'
   | '1m'
@@ -957,15 +996,28 @@ export type IMarketStockPublicChartInterval =
   | '1week'
   | '1month';
 
+// Explicit `fullHours` only covers the daytime sessions. An unfiltered
+// `period=1d` request covers the whole trading day, including overnight.
+export type IMarketStockPublicChartSession =
+  | 'overnight'
+  | 'preMarket'
+  | 'regular'
+  | 'postMarket'
+  | 'fullHours';
+
 export type IMarketStockPublicChartRequest = { stockId: string } & (
   | {
       period?: IMarketStockPublicChartPeriod;
+      // Overrides `period`: the endpoint answers with that session of the
+      // latest trading day whatever period accompanies it.
+      session?: IMarketStockPublicChartSession;
       interval?: undefined;
       from?: undefined;
       to?: undefined;
     }
   | {
-      period?: undefined;
+      period?: IMarketStockPublicChartPeriod;
+      session?: undefined;
       interval: IMarketStockPublicChartInterval;
       from: number;
       to: number;
@@ -985,6 +1037,9 @@ export interface IMarketStockPublicChartResponse {
   stockId: string;
   period?: IMarketStockPublicChartPeriod;
   interval?: IMarketStockPublicChartInterval;
+  // Only present when the request named a session.
+  session?: IMarketStockPublicChartSession;
+  tradingDate?: string;
   currency: 'USD';
   points: IMarketStockPublicChartPoint[];
 }
@@ -1029,6 +1084,59 @@ export interface IMarketStockEventsResponse {
   updatedAt: string;
 }
 
+// cspell:words tokenholder
+export type IMarketStockTokenholderProtectionType =
+  | 'real_asset_backing'
+  | 'dividend_reinvestment'
+  | 'security_interest_in_collateral'
+  | 'bankruptcy_remote'
+  | 'daily_attestation_reports'
+  | 'monthly_attestation_reports'
+  | 'proof_of_reserves'
+  | 'proof_of_collateral';
+
+export interface IMarketStockTokenholderProtection {
+  type: IMarketStockTokenholderProtectionType | (string & {});
+  url?: string;
+}
+
+export type IMarketStockMultiplierAdjustment = 'balance' | 'price';
+
+export interface IMarketStockMultiplierSplitRatio {
+  numerator: number;
+  denominator: number;
+}
+
+export type IMarketStockMultiplierDisplay = {
+  adjustment: IMarketStockMultiplierAdjustment;
+  sourceUrl: string;
+} & (
+  | { type: 'dividend'; stockPayDate: string; cashPaid: false }
+  | {
+      type: 'split' | 'reverse_split';
+      splitRatio: IMarketStockMultiplierSplitRatio;
+    }
+);
+
+export type IMarketStockLatestMultiplierChange = {
+  id: string;
+  kind: 'change';
+  multiplierType?: string;
+  before?: string;
+  after?: string;
+  source?: string;
+  sourceScope?: 'deployment' | 'issuer_symbol';
+  reference?: string;
+  sourceUrl?: string;
+  reason?: string;
+  display?: IMarketStockMultiplierDisplay;
+  observedAt?: string;
+} & (
+  | { timePrecision: 'exact'; effectiveAt: string }
+  | { timePrecision: 'observed_interval'; previousObservedAt: string }
+  | { timePrecision: 'observed' }
+);
+
 export interface IMarketStockTokenVariant {
   tokenId: string;
   issuer: string;
@@ -1043,6 +1151,8 @@ export interface IMarketStockTokenVariant {
   networkLogoUrl?: string;
   contractAddress: string;
   tokenToAssetRatio?: string;
+  tokenholderProtections?: IMarketStockTokenholderProtection[];
+  latestMultiplierChange?: IMarketStockLatestMultiplierChange;
   tradingHours?: {
     days?: string;
     isMarketOpen?: boolean;
@@ -1067,4 +1177,29 @@ export interface IMarketStockTokenVariantsResponse {
   stockId: string;
   items: IMarketStockTokenVariant[];
   defaultTokenId?: string;
+}
+
+export type IMarketHighlightAsset = {
+  symbol: string;
+  name?: string;
+  favorite: IMarketWatchListItemV2;
+} & (
+  | {
+      type: 'token';
+      chainId: string;
+      contractAddress: string;
+      isNative?: boolean;
+    }
+  | { type: 'stock'; stockId: string }
+  | { type: 'perp'; perpsCoin: string }
+  | { type: 'asset'; assetId: string }
+);
+
+export interface IMarketHighlight {
+  highlightId: string;
+  title: string;
+  description: string;
+  publishedAt: string;
+  assets: IMarketHighlightAsset[];
+  links: { title: string; url: string }[];
 }

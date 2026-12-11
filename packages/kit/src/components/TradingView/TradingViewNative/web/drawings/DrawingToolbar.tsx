@@ -10,9 +10,11 @@ import type {
   InputHTMLAttributes,
   PointerEvent,
   ReactNode,
+  RefObject,
   SelectHTMLAttributes,
 } from 'react';
 
+import { createPortal } from 'react-dom';
 import { useIntl } from 'react-intl';
 
 import {
@@ -52,7 +54,9 @@ import {
   DRAWING_TOOLBAR_GROUP_LABEL_IDS,
   DRAWING_TOOLS,
   MAX_DRAWINGS,
+  getDrawingLineStyleUse,
   getDrawingToolbarGroup,
+  getSelectionLineStyle,
   isFreehandTool,
   isPathTool,
   isTextDrawingTool,
@@ -81,6 +85,34 @@ type IActionIcon =
   | 'chevron';
 
 type IPropertiesPosition = { left: number; top: number };
+
+const TOOLS_WIDTH = 48;
+
+/** Whether the user collapsed the drawing tools, shared by every chart. */
+export function readDrawingToolsCollapsed() {
+  try {
+    return (
+      appStorage.syncStorage.getBoolean(
+        EAppSyncStorageKeys.onekey_trading_view_native_drawing_toolbar_collapsed,
+      ) === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function saveDrawingToolsCollapsed(isCollapsed: boolean) {
+  try {
+    void Promise.resolve(
+      appStorage.syncStorage.set(
+        EAppSyncStorageKeys.onekey_trading_view_native_drawing_toolbar_collapsed,
+        isCollapsed,
+      ),
+    ).catch(() => undefined);
+  } catch {
+    // Keep the toolbar usable when preference storage is unavailable.
+  }
+}
 
 function DrawingButton({
   active,
@@ -329,62 +361,91 @@ function FontSizeSelect({
 
 function LineStyleControls({
   style,
+  use,
   disabled,
   onChange,
 }: {
-  style: IDrawingStyle;
+  style: Pick<IDrawingStyle, 'width' | 'dash'>;
+  use: { width: boolean; dash: boolean };
   disabled: boolean;
   onChange: (style: Partial<IDrawingStyle>) => void;
 }) {
   const intl = useIntl();
   return (
     <>
-      <DrawingSelect
-        aria-label={intl.formatMessage({
-          id: ETranslations.market_drawing_line_width__title,
-        })}
-        value={style.width}
-        disabled={disabled}
-        onChange={(event) => onChange({ width: Number(event.target.value) })}
-      >
-        {[1, 2, 3, 4].map((width) => (
-          <option key={width} value={width}>
-            {width} px
-          </option>
-        ))}
-      </DrawingSelect>
-      <DrawingSelect
-        aria-label={intl.formatMessage({
-          id: ETranslations.market_chart_settings__line_style,
-        })}
-        value={style.dash}
-        disabled={disabled}
-        onChange={(event) =>
-          onChange({
-            dash: event.target.value as IDrawingStyle['dash'],
-          })
-        }
-      >
-        {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
-          <option key={dash} value={dash}>
-            {intl.formatMessage({ id: DRAWING_DASH_LABEL_IDS[dash] })}
-          </option>
-        ))}
-      </DrawingSelect>
+      {use.width ? (
+        <DrawingSelect
+          aria-label={intl.formatMessage({
+            id: ETranslations.market_drawing_line_width__title,
+          })}
+          value={style.width}
+          disabled={disabled}
+          onChange={(event) => onChange({ width: Number(event.target.value) })}
+        >
+          {[1, 2, 3, 4].map((width) => (
+            <option key={width} value={width}>
+              {width} px
+            </option>
+          ))}
+        </DrawingSelect>
+      ) : null}
+      {use.dash ? (
+        <DrawingSelect
+          aria-label={intl.formatMessage({
+            id: ETranslations.market_chart_settings__line_style,
+          })}
+          value={style.dash}
+          disabled={disabled}
+          onChange={(event) =>
+            onChange({
+              dash: event.target.value as IDrawingStyle['dash'],
+            })
+          }
+        >
+          {(['solid', 'dashed', 'dotted'] as const).map((dash) => (
+            <option key={dash} value={dash}>
+              {intl.formatMessage({ id: DRAWING_DASH_LABEL_IDS[dash] })}
+            </option>
+          ))}
+        </DrawingSelect>
+      ) : null}
     </>
   );
 }
 
 export function DrawingToolbar({
   controller,
+  isCollapsed: isCollapsedProp,
   mainChartBottomInset,
+  onCollapsedChange,
+  toolsContainer,
+  toolsRef,
 }: {
   controller: IChartDrawingsController;
+  /**
+   * Collapse state kept by the owner of the tools column, e.g. a split view
+   * whose one column shows the tools of whichever chart is selected. Without
+   * it the toolbar keeps the preference itself.
+   */
+  isCollapsed?: boolean;
+  onCollapsedChange?: (isCollapsed: boolean) => void;
   mainChartBottomInset: number;
+  /**
+   * Shows the tools column there instead of at the chart's left, e.g. at the
+   * left of all charts of a split view; null leaves it out. The properties of
+   * a drawing and the hints stay on the chart.
+   */
+  toolsContainer?: HTMLElement | null;
+  /** Gets the tools column's element. */
+  toolsRef?: RefObject<HTMLDivElement | null>;
 }) {
   const theme = useTheme();
   const fontSizeControlId = useId();
-  const rootRef = useRef<HTMLDivElement>(null);
+  const ownRootRef = useRef<HTMLDivElement>(null);
+  const rootRef = toolsRef ?? ownRootRef;
+  const toolsOutside = toolsContainer !== undefined;
+  // The chart's own overlays start past the tools column it holds.
+  const overlayInset = toolsOutside ? 0 : TOOLS_WIDTH;
   const propertiesRef = useRef<HTMLDivElement>(null);
   const coordinatesRef = useRef<HTMLDivElement>(null);
   const settingsBodyRef = useRef<HTMLDivElement>(null);
@@ -395,19 +456,10 @@ export function DrawingToolbar({
     position: IPropertiesPosition;
   } | null>(null);
   const [propertiesPosition, setPropertiesPosition] =
-    useState<IPropertiesPosition>({ left: 62, top: 8 });
+    useState<IPropertiesPosition>(() => ({ left: overlayInset + 14, top: 8 }));
   const intl = useIntl();
-  const [collapsed, setCollapsed] = useState(() => {
-    try {
-      return (
-        appStorage.syncStorage.getBoolean(
-          EAppSyncStorageKeys.onekey_trading_view_native_drawing_toolbar_collapsed,
-        ) === true
-      );
-    } catch {
-      return false;
-    }
-  });
+  const [ownCollapsed, setOwnCollapsed] = useState(readDrawingToolsCollapsed);
+  const collapsed = isCollapsedProp ?? ownCollapsed;
   const toggleToolbarLabel = intl.formatMessage({
     id: collapsed ? ETranslations.global_expand : ETranslations.global_collapse,
   });
@@ -424,12 +476,18 @@ export function DrawingToolbar({
     !menu && !state.hidden && Boolean(selected || state.tool !== 'cursor');
   const settingsVisible =
     propertiesVisible && Boolean(selected && state.editingCoordinates);
+  // Left edge of the chart area the overlays can use.
+  const getOverlayMinLeft = useCallback(
+    () =>
+      (toolsOutside ? 0 : (rootRef.current?.offsetWidth ?? TOOLS_WIDTH)) + 8,
+    [rootRef, toolsOutside],
+  );
   const clampPropertiesPosition = useCallback(
     (position: IPropertiesPosition): IPropertiesPosition => {
       const panel = propertiesRef.current;
       const container = panel?.offsetParent;
       if (!panel || !(container instanceof HTMLElement)) return position;
-      const minLeft = (rootRef.current?.offsetWidth ?? 48) + 8;
+      const minLeft = getOverlayMinLeft();
       return {
         left: Math.max(
           minLeft,
@@ -447,7 +505,7 @@ export function DrawingToolbar({
         ),
       };
     },
-    [],
+    [getOverlayMinLeft],
   );
   useEffect(() => {
     const panel = propertiesRef.current;
@@ -469,7 +527,7 @@ export function DrawingToolbar({
       resizeObserver.disconnect();
       propertiesDragRef.current = null;
     };
-  }, [clampPropertiesPosition, propertiesVisible]);
+  }, [clampPropertiesPosition, propertiesVisible, rootRef]);
   useLayoutEffect(() => {
     const panel = propertiesRef.current;
     const dialog = coordinatesRef.current;
@@ -483,7 +541,7 @@ export function DrawingToolbar({
       return undefined;
     const body = settingsBodyRef.current;
     const updateSettingsPosition = () => {
-      const minLeft = (rootRef.current?.offsetWidth ?? 48) + 8;
+      const minLeft = getOverlayMinLeft();
       dialog.style.maxWidth = `${Math.max(0, container.clientWidth - minLeft - 8)}px`;
       const belowTop = panel.offsetTop + panel.offsetHeight + 6;
       const spaceBelow = Math.max(0, container.clientHeight - belowTop - 8);
@@ -520,6 +578,7 @@ export function DrawingToolbar({
       resizeObserver.disconnect();
     };
   }, [
+    getOverlayMinLeft,
     positionExpanded,
     propertiesPosition,
     selected?.id,
@@ -536,7 +595,12 @@ export function DrawingToolbar({
   const style = selected ?? state.style;
   const activeTool = selected?.tool ?? state.tool;
   const hasText = isTextDrawingTool(activeTool);
-  const hasLine = activeTool !== 'text' && activeTool !== 'priceLabel';
+  const lineStyle = getSelectionLineStyle(
+    state.history.present,
+    state.selectedIds,
+    activeTool,
+    style,
+  );
   const groups = DRAWING_TOOLBAR_GROUPS;
   const toolLabel = (tool: IDrawingTool) =>
     intl.formatMessage({ id: DRAWING_TOOLS[tool].labelId });
@@ -684,11 +748,25 @@ export function DrawingToolbar({
         setMenu(null);
     };
     document.addEventListener('pointerdown', close);
+    const root = rootRef.current;
+    const leave = (event: globalThis.FocusEvent) => {
+      if (
+        event.relatedTarget instanceof Node &&
+        !root?.contains(event.relatedTarget)
+      )
+        setMenu(null);
+    };
+    root?.addEventListener('focusout', leave);
     const navigate = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMenu(null);
         return;
       }
+      // Several toolbars can be on screen. Keys pressed while focus is in
+      // another one, or anywhere else on the page, are not for this menu.
+      const focused = document.activeElement;
+      if (focused && focused !== document.body && !root?.contains(focused))
+        return;
       const items = Array.from(
         rootRef.current?.querySelectorAll<HTMLButtonElement>(
           '[role="menuitemradio"]',
@@ -707,10 +785,27 @@ export function DrawingToolbar({
     document.addEventListener('keydown', navigate, true);
     return () => {
       document.removeEventListener('pointerdown', close);
+      root?.removeEventListener('focusout', leave);
       document.removeEventListener('keydown', navigate, true);
     };
-  }, [menu]);
-  return (
+  }, [menu, rootRef]);
+  // Tools that go off screen, e.g. with the selection to another chart of a
+  // split view, leave no menu, tool, unfinished drawing or selected drawing
+  // behind: nothing would show them, and the press that brings the tools back
+  // would start a drawing.
+  const toolsShown = toolsContainer !== null;
+  const { selectTool, state: drawingState } = controller;
+  useEffect(() => {
+    if (toolsShown) return;
+    setMenu(null);
+    if (
+      drawingState.tool !== 'cursor' ||
+      drawingState.draft ||
+      drawingState.selectedIds.length > 0
+    )
+      selectTool('cursor');
+  }, [drawingState, selectTool, toolsShown]);
+  const renderTools = (children?: ReactNode) => (
     <YStack
       render={<div ref={rootRef} data-collapsed={collapsed} />}
       testID="chart-drawing-toolbar"
@@ -719,7 +814,7 @@ export function DrawingToolbar({
         id: ETranslations.market_drawing_chart_drawings__title,
       })}
       position="static"
-      width={collapsed ? 0 : 48}
+      width={collapsed ? 0 : TOOLS_WIDTH}
       flexShrink={0}
       borderRightWidth={collapsed ? 0 : 1}
       borderColor="$borderSubdued"
@@ -939,16 +1034,11 @@ export function DrawingToolbar({
           hoverStyle={{ backgroundColor: '$bgHover' }}
           pressStyle={{ backgroundColor: '$bgActive' }}
           onPress={() => {
-            setCollapsed(!collapsed);
-            try {
-              void Promise.resolve(
-                appStorage.syncStorage.set(
-                  EAppSyncStorageKeys.onekey_trading_view_native_drawing_toolbar_collapsed,
-                  !collapsed,
-                ),
-              ).catch(() => undefined);
-            } catch {
-              // Keep the toolbar usable when preference storage is unavailable.
+            if (onCollapsedChange) {
+              onCollapsedChange(!collapsed);
+            } else {
+              setOwnCollapsed(!collapsed);
+              saveDrawingToolsCollapsed(!collapsed);
             }
             setMenu(null);
           }}
@@ -1044,6 +1134,11 @@ export function DrawingToolbar({
             ))}
         </ScrollView>
       ) : null}
+      {children}
+    </YStack>
+  );
+  const overlays = (
+    <>
       {propertiesVisible ? (
         <XStack
           render={<div ref={propertiesRef} />}
@@ -1154,20 +1249,22 @@ export function DrawingToolbar({
                 (state.tool === 'cursor' ? 'trend' : state.tool),
             )}
           </SizableText>
-          <DrawingInput
-            type="color"
-            aria-label={intl.formatMessage({
-              id: ETranslations.market_drawing_drawing_color__title,
-            })}
-            title={intl.formatMessage({
-              id: ETranslations.market_drawing_color__title,
-            })}
-            value={style.color}
-            disabled={styleDisabled}
-            onChange={(event) =>
-              controller.changeStyle({ color: event.target.value })
-            }
-          />
+          {lineStyle.use.color ? (
+            <DrawingInput
+              type="color"
+              aria-label={intl.formatMessage({
+                id: ETranslations.market_drawing_drawing_color__title,
+              })}
+              title={intl.formatMessage({
+                id: ETranslations.market_drawing_color__title,
+              })}
+              value={lineStyle.value.color}
+              disabled={styleDisabled}
+              onChange={(event) =>
+                controller.changeStyle({ color: event.target.value })
+              }
+            />
+          ) : null}
           {hasText ? (
             <FontSizeSelect
               value={style.fontSize}
@@ -1175,13 +1272,12 @@ export function DrawingToolbar({
               onChange={(fontSize) => controller.changeStyle({ fontSize })}
             />
           ) : null}
-          {hasLine ? (
-            <LineStyleControls
-              style={style}
-              disabled={styleDisabled}
-              onChange={controller.changeStyle}
-            />
-          ) : null}
+          <LineStyleControls
+            style={lineStyle.value}
+            use={lineStyle.use}
+            disabled={styleDisabled}
+            onChange={controller.changeStyle}
+          />
           {selected ? (
             <>
               <DrawingButton
@@ -1362,6 +1458,7 @@ export function DrawingToolbar({
                 <XStack gap={6}>
                   <LineStyleControls
                     style={style}
+                    use={getDrawingLineStyleUse(activeTool)}
                     disabled={styleDisabled}
                     onChange={controller.changeStyle}
                   />
@@ -1436,7 +1533,7 @@ export function DrawingToolbar({
         <SizableText
           role="status"
           position="absolute"
-          left={62}
+          left={overlayInset + 14}
           bottom={32}
           paddingVertical={5}
           paddingHorizontal={9}
@@ -1454,7 +1551,7 @@ export function DrawingToolbar({
         <Button
           testID="chart-drawing-finish"
           position="absolute"
-          left={64}
+          left={overlayInset + 16}
           bottom={56}
           size="small"
           onPress={controller.finishPath}
@@ -1468,6 +1565,17 @@ export function DrawingToolbar({
           })}
         </Button>
       ) : null}
-    </YStack>
+    </>
+  );
+  if (!toolsOutside) return renderTools(overlays);
+  return (
+    <>
+      {toolsContainer ? createPortal(renderTools(), toolsContainer) : null}
+      {/* A zero-width item stacks the overlays over the chart, as the tools
+      column does when the chart holds it. */}
+      <YStack position="static" width={0} flexShrink={0} zIndex={4}>
+        {overlays}
+      </YStack>
+    </>
   );
 }

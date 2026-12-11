@@ -14,8 +14,8 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IDialogProps } from '@onekeyhq/components/src/composite/Dialog/type';
+import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { showIntercom } from '@onekeyhq/shared/src/modules3rdParty/intercom';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type {
   IEarnActivateActionIcon,
@@ -473,14 +473,17 @@ function KYCDialogContent({
 export function showKYCDialog({
   actionData,
   onConfirm,
+  onCloseStart,
 }: {
   actionData: IEarnActivateActionIcon;
   onConfirm: (checkboxStates: boolean[]) => Promise<void>;
+  onCloseStart?: () => void;
 }) {
   return Dialog.show({
     icon: 'PassportOutline',
     title: actionData.data.title.text,
     showFooter: false,
+    onCloseStart,
     renderContent: (
       <KYCDialogContent data={actionData.data} onConfirm={onConfirm} />
     ),

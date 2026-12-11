@@ -141,7 +141,12 @@ export function parseNativeStorageContractViolation(
 }
 
 export type INativeAsyncStorageRequest =
-  | { scope: 'asyncStorage'; operation: 'getItem'; key: string }
+  | {
+      scope: 'asyncStorage';
+      operation: 'getItem';
+      key: string;
+      strictString?: boolean;
+    }
   | {
       scope: 'asyncStorage';
       operation: 'setItem' | 'mergeItem';

@@ -22,6 +22,8 @@ export interface ISelectTriggerProps {
 
 export interface ISelectItem {
   label: string;
+  /** Horizontal padding for this option, using the component spacing scale. */
+  paddingHorizontal?: ListItemProps['px'];
   /** Visual label for the trigger and options; label remains accessible text. */
   labelComponent?: ReactNode;
   value: string | number | boolean | undefined;

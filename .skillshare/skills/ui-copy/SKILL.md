@@ -62,6 +62,8 @@ disable-model-invocation: true
 
 **链接**：链接文字本身说明去向（了解手续费 / Learn about fees），不用「点击这里 / Click here」。
 
+**提示条（Notice）**：正文只写发生了什么、要怎么办，不写动作（查看 / View、了解更多 / Learn more），也不加箭头 ›。动作文字放 `action.primary`，由组件画在句尾或按钮上。
+
 ## 人称和词汇
 
 - 用「你」，不用「您」；英文用 you，不写 the user。避免「我们 / we」，除非确实是服务方在做一件具体的事。
@@ -96,7 +98,7 @@ disable-model-invocation: true
 
 ## 在 OneKey app-monorepo 里
 
-- 只写英文源文案和建议的中文，说明 key 和使用位置。翻译用 gemini-translate；生成的 locale 文件不手改，走 Lokalise / `yarn i18n:*`。
+- 只写英文源文案和建议的中文，说明 key 和使用位置。翻译用 gemini-translate；生成的 locale 文件不手改，文案在 OneKeyHQ/onekey-i18n 改、走 `yarn i18n:*`。
 - 先搜现有 key 能否复用，避免同义新 key。
 
 ## 交付

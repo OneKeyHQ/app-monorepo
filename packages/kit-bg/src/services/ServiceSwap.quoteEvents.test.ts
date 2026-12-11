@@ -3,13 +3,39 @@
 type IMockEventSource = {
   addEventListener: jest.Mock;
   close: jest.Mock;
+  headers: Record<string, string>;
   removeAllEventListeners: jest.Mock;
   url: string;
 };
 
+type IMockPolyfill = {
+  onmessage?: (event: { data: string }) => void;
+  onerror?: (event: { type: 'error'; error: string }) => Promise<void>;
+  close: jest.Mock;
+  headers: Record<string, string>;
+  readyState: number;
+};
+
 const globalMockBag = globalThis as typeof globalThis & {
   __swapQuoteEventSources?: IMockEventSource[];
+  __swapQuotePolyfills?: IMockPolyfill[];
 };
+
+jest.mock('event-source-polyfill', () => ({
+  EventSourcePolyfill: jest
+    .fn()
+    .mockImplementation(
+      (_url: string, options: { headers: Record<string, string> }) => {
+        const source: IMockPolyfill = {
+          close: jest.fn(),
+          headers: options.headers,
+          readyState: 2,
+        };
+        globalMockBag.__swapQuotePolyfills?.push(source);
+        return source;
+      },
+    ),
+}));
 
 jest.mock('@onekeyhq/shared/src/eventSource', () => ({
   __esModule: true,
@@ -22,8 +48,11 @@ jest.mock('@onekeyhq/shared/src/eventSource', () => ({
 
     url: string;
 
-    constructor(url: string) {
+    headers: Record<string, string>;
+
+    constructor(url: string, options: { headers: Record<string, string> }) {
       this.url = url;
+      this.headers = options.headers;
       globalMockBag.__swapQuoteEventSources?.push(this);
     }
   },
@@ -39,11 +68,17 @@ jest.mock('@onekeyhq/shared/src/request/customUA', () => ({
   ),
 }));
 
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { getRequestHeaders } from '@onekeyhq/shared/src/request/Interceptor';
 import {
   ESwapQuoteSource,
   ESwapTabSwitchType,
 } from '@onekeyhq/shared/types/swap/types';
+import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import ServiceSwap from './ServiceSwap';
 
@@ -107,12 +142,174 @@ describe('ServiceSwap quote event request ownership', () => {
 
   beforeEach(() => {
     globalMockBag.__swapQuoteEventSources = [];
+    globalMockBag.__swapQuotePolyfills = [];
   });
 
   afterAll(() => {
     globalThis.$onekeyIsInBackground = previousBackgroundScope;
     delete globalMockBag.__swapQuoteEventSources;
+    delete globalMockBag.__swapQuotePolyfills;
   });
+
+  it('shares the selected XMR receiver with the cross-chain quote and blocks it on Web', async () => {
+    const { getUri, service } = createService();
+    const toTokenXmr: ISwapToken = {
+      networkId: 'xmr--0',
+      contractAddress: '',
+      symbol: 'XMR',
+      decimals: 12,
+      isNative: true,
+    };
+    const primaryAddress = `4${'aB'.repeat(47)}`;
+    const params = {
+      ...createQuoteParams('xmr-quote'),
+      toToken: toTokenXmr,
+      receivingAddress: primaryAddress,
+    };
+    const isWeb = jest.replaceProperty(platformEnv, 'isWeb', true);
+    try {
+      await expect(service.fetchQuotesEvents(params)).rejects.toThrow(
+        'Unsupported XMR swap route',
+      );
+      expect(getUri).not.toHaveBeenCalled();
+      isWeb.replaceValue(false);
+      await expect(
+        service.fetchQuotesEvents({
+          ...params,
+          receivingAddress: `8${'aB'.repeat(47)}`,
+        }),
+      ).rejects.toThrow();
+      expect(getUri).not.toHaveBeenCalled();
+
+      await service.fetchQuotesEvents(params);
+      expect(getUri).toHaveBeenCalledWith({
+        url: '/swap/v1/quote/events',
+        params: expect.objectContaining({
+          receivingAddress: primaryAddress,
+          toNetworkId: 'xmr--0',
+        }),
+      });
+    } finally {
+      await service.cancelFetchQuoteEvents(params.quoteRequestId);
+      isWeb.restore();
+    }
+  });
+
+  it.each([false, true])(
+    'keeps the XMR quote error diagnostic separate from the request (extension: %s)',
+    async (isExtension) => {
+      const web = jest.replaceProperty(platformEnv, 'isWeb', false);
+      const extension = jest.replaceProperty(
+        platformEnv,
+        'isExtension',
+        isExtension,
+      );
+      const emit = jest.spyOn(appEventBus, 'emit');
+      const { service } = createService();
+      const quoteRequestId = 'xmr-quote-error';
+      try {
+        await service.fetchQuotesEvents({
+          ...createQuoteParams(quoteRequestId),
+          toToken: {
+            networkId: 'xmr--0',
+            contractAddress: '',
+            symbol: 'XMR',
+            decimals: 12,
+            isNative: true,
+          },
+          receivingAddress: `4${'aB'.repeat(47)}`,
+        });
+        if (isExtension) {
+          const source = globalMockBag.__swapQuotePolyfills?.[0];
+          await source?.onerror?.({ type: 'error', error: 'upstream detail' });
+        } else {
+          const source = globalMockBag.__swapQuoteEventSources?.[0];
+          const listener = source?.addEventListener.mock.calls.find(
+            ([name]: [string]) => name === 'error',
+          )?.[1] as
+            | ((event: { type: string; url: string }) => void)
+            | undefined;
+          listener?.({ type: 'error', url: 'https://example.com/request' });
+        }
+        expect(emit).toHaveBeenCalledWith(
+          EAppEventBusNames.SwapQuoteEvent,
+          expect.objectContaining({
+            quoteRequestId,
+            type: 'error',
+            event: {
+              type: 'error',
+              message: '',
+              xhrState: expect.any(Number),
+              xhrStatus: expect.any(Number),
+            },
+          }),
+        );
+      } finally {
+        await service.cancelFetchQuoteEvents(quoteRequestId);
+        emit.mockRestore();
+        extension.restore();
+        web.restore();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'publishes the actual request currency even if settings change (extension: %s)',
+    async (isExtension) => {
+      jest.replaceProperty(platformEnv, 'isExtension', isExtension);
+      const mockHeaders = jest.mocked(getRequestHeaders);
+      mockHeaders.mockResolvedValueOnce({ 'x-onekey-request-currency': 'usd' });
+      mockHeaders.mockResolvedValueOnce({ 'x-onekey-request-currency': 'cny' });
+      const emit = jest.spyOn(appEventBus, 'emit');
+      const { service } = createService();
+      try {
+        await service.fetchQuotesEvents(
+          createQuoteParams('currency-request-usd'),
+        );
+        await service.fetchQuotesEvents(
+          createQuoteParams('currency-request-cny'),
+        );
+        const sources = isExtension
+          ? globalMockBag.__swapQuotePolyfills
+          : globalMockBag.__swapQuoteEventSources;
+        expect(sources?.[0]?.headers['x-onekey-request-currency']).toBe('usd');
+        expect(sources?.[1]?.headers['x-onekey-request-currency']).toBe('cny');
+        const payload = { data: JSON.stringify({ data: [] }) };
+        if (isExtension) {
+          globalMockBag.__swapQuotePolyfills?.[0]?.onmessage?.(payload);
+          globalMockBag.__swapQuotePolyfills?.[1]?.onmessage?.(payload);
+        } else {
+          for (const source of globalMockBag.__swapQuoteEventSources ?? []) {
+            const message = source.addEventListener.mock.calls.find(
+              ([name]: [string]) => name === 'message',
+            )?.[1] as ((event: { data: string }) => void) | undefined;
+            message?.(payload);
+          }
+        }
+        expect(emit).toHaveBeenCalledWith(
+          EAppEventBusNames.SwapQuoteEvent,
+          expect.objectContaining({
+            type: 'message',
+            quoteRequestId: 'currency-request-usd',
+            quoteCurrency: 'usd',
+          }),
+        );
+        expect(emit).toHaveBeenCalledWith(
+          EAppEventBusNames.SwapQuoteEvent,
+          expect.objectContaining({
+            type: 'message',
+            quoteRequestId: 'currency-request-cny',
+            quoteCurrency: 'cny',
+          }),
+        );
+      } finally {
+        await service.cancelFetchQuoteEvents('currency-request-usd');
+        await service.cancelFetchQuoteEvents('currency-request-cny');
+        emit.mockRestore();
+        jest.restoreAllMocks();
+      }
+    },
+  );
 
   it('keeps independently owned quote streams active', async () => {
     const { service } = createService();
@@ -146,6 +343,23 @@ describe('ServiceSwap quote event request ownership', () => {
 
     await service.cancelFetchQuoteEvents('quote-request-2');
     expect(activeEventSource?.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not cancel an isolated quote when a legacy caller stops its session', async () => {
+    const { service } = createService();
+    await service.fetchQuotesEvents({
+      ...createQuoteParams('earn-quote'),
+      cancelOnGlobalStop: false,
+    });
+    await service.fetchQuotesEvents(createQuoteParams('legacy-quote'));
+    const [earnSource, legacySource] =
+      globalMockBag.__swapQuoteEventSources ?? [];
+
+    await service.cancelFetchQuoteEvents();
+    expect(legacySource?.close).toHaveBeenCalledTimes(1);
+    expect(earnSource?.close).not.toHaveBeenCalled();
+    await service.cancelFetchQuoteEvents('earn-quote');
+    expect(earnSource?.close).toHaveBeenCalledTimes(1);
   });
 
   it('cancels a request while it is still preparing without affecting another request', async () => {
@@ -224,16 +438,45 @@ describe('ServiceSwap quote event request ownership', () => {
     await service.cancelFetchQuoteEvents('empty-amount-quote-request');
   });
 
-  it('preserves Sweep source and merges request restrictions with disabled providers', async () => {
+  it('keeps disabled single-swap providers in ordinary quote requests', async () => {
     const { getUri, service } = createService();
     jest
+      .spyOn(service, 'getDenySingleSwapProvider')
+      .mockResolvedValue('SwapOKX');
+    await service.fetchQuotesEvents(
+      createQuoteParams('ordinary-quote-request'),
+    );
+    expect(getUri.mock.calls[0]?.[0]?.params).toMatchObject({
+      denySingleSwapProvider: 'SwapOKX',
+    });
+    await service.cancelFetchQuoteEvents('ordinary-quote-request');
+  });
+
+  it('keeps the cross-chain deny list for non-Sweep requests', async () => {
+    const { getUri, service } = createService();
+    jest
+      .spyOn(service, 'getDenyCrossChainProvider')
+      .mockResolvedValue('BridgeDisabled');
+    await service.fetchQuotesEvents({
+      ...createQuoteParams('bridge-quote-request'),
+      toToken: { ...toToken, networkId: 'evm--56' },
+    });
+    expect(getUri.mock.calls[0]?.[0]?.params).toMatchObject({
+      denyCrossChainProvider: 'BridgeDisabled',
+    });
+    await service.cancelFetchQuoteEvents('bridge-quote-request');
+  });
+
+  it('preserves Sweep source without sending provider restrictions', async () => {
+    const { getUri, service } = createService();
+    const getDenySingleSwapProvider = jest
       .spyOn(service, 'getDenySingleSwapProvider')
       .mockResolvedValue('SwapOKX,SwapLiquidMesh');
 
     await service.fetchQuotesEvents({
       ...createQuoteParams('sweep-quote-request'),
       source: ESwapQuoteSource.SWEEP,
-      denySingleSwapProvider: 'SwapLiquidMesh,Swap0x',
+      skipSingleSwapProviderDenyList: true,
     });
 
     expect(getUri).toHaveBeenCalledWith(
@@ -242,10 +485,16 @@ describe('ServiceSwap quote event request ownership', () => {
         params: expect.objectContaining({
           source: 'Sweep',
           protocol: 'Swap',
-          denySingleSwapProvider: 'SwapOKX,SwapLiquidMesh,Swap0x',
           fromTokenAmount: '1',
         }),
       }),
+    );
+    expect(getUri.mock.calls[0]?.[0]?.params).not.toHaveProperty(
+      'denySingleSwapProvider',
+    );
+    expect(getDenySingleSwapProvider).not.toHaveBeenCalled();
+    expect(getUri.mock.calls[0]?.[0]?.params).not.toHaveProperty(
+      'skipSingleSwapProviderDenyList',
     );
     await service.cancelFetchQuoteEvents('sweep-quote-request');
   });

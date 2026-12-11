@@ -11,7 +11,11 @@ import Animated, {
   withDecay,
 } from 'react-native-reanimated';
 
-import type { IXStackProps, IYStackProps } from '@onekeyhq/components';
+import type {
+  IBadgeProps,
+  IXStackProps,
+  IYStackProps,
+} from '@onekeyhq/components';
 import {
   Badge,
   Button,
@@ -35,6 +39,10 @@ import type { IRecommendAsset } from '@onekeyhq/shared/types/staking';
 import { ListItem } from '../../../components/ListItem';
 import { Token } from '../../../components/Token';
 import useAppNavigation from '../../../hooks/useAppNavigation';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '../hooks/useEarnLayout';
 import { EarnTestIDs } from '../testIDs';
 import {
   EARN_MOBILE_RECOMMENDED_ASSET_COUNT,
@@ -52,17 +60,19 @@ const DESKTOP_SKELETON_ITEM_COUNT = 4;
 
 type IRecommendedLayoutVariant = 'mobile-list' | 'card-carousel';
 
-function getRecommendedLayoutVariant(isDesktop: boolean) {
-  return isDesktop ? 'card-carousel' : 'mobile-list';
+function getRecommendedLayoutVariant(isWide: boolean) {
+  return isWide ? 'card-carousel' : 'mobile-list';
 }
 
 const RecommendedBadges = memo(
   ({
     token,
     containerProps,
+    badgeProps,
   }: {
     token: IRecommendAsset;
     containerProps?: IXStackProps;
+    badgeProps?: IBadgeProps;
   }) => {
     if (!token.badges?.length) {
       return null;
@@ -82,6 +92,7 @@ const RecommendedBadges = memo(
             badgeType={badge.badgeType}
             badgeSize="sm"
             userSelect="none"
+            {...badgeProps}
           >
             <Badge.Text>{badge.tag}</Badge.Text>
           </Badge>
@@ -142,6 +153,7 @@ function RecommendedListSkeletonItem() {
 
 function useRecommendedItemPress(token?: IRecommendAsset) {
   const navigation = useAppNavigation();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
 
   return useCallback(() => {
     if (!token) {
@@ -153,7 +165,10 @@ function useRecommendedItemPress(token?: IRecommendAsset) {
       return;
     }
 
-    defaultLogger.staking.page.selectAsset({ tokenSymbol: token.symbol });
+    defaultLogger.staking.page.selectAsset({
+      tokenSymbol: token.symbol,
+      layout: getEarnAnalyticsLayout(isEarnDesktopDesign),
+    });
     navigation.pushModal(EModalRoutes.StakingModal, {
       screen: EModalStakingRoutes.ManagePosition,
       params: {
@@ -166,7 +181,7 @@ function useRecommendedItemPress(token?: IRecommendAsset) {
         enableProtocolSwitch: true,
       },
     });
-  }, [navigation, token]);
+  }, [isEarnDesktopDesign, navigation, token]);
 }
 
 const RecommendedItem = memo(
@@ -207,7 +222,11 @@ const RecommendedItem = memo(
         {...rest}
       >
         <XStack gap="$3" ai="center" width="100%">
-          <Token tokenImageUri={token.logoURI} size="md" />
+          <Token
+            tokenImageUri={token.logoURI}
+            symbol={earnUtils.getDisplaySymbol(token)}
+            size="md"
+          />
           <SizableText size="$bodyLgMedium" flex={1} numberOfLines={1}>
             {earnUtils.getDisplaySymbol(token)}
           </SizableText>
@@ -250,6 +269,38 @@ function extractAvailableNumber(text?: string) {
   return text?.match(AVAILABLE_NUMBER_PATTERN)?.[0];
 }
 
+// The mobile list row is one line of title plus the balance. On native the
+// title has to stay on one line and take its height from its content: Yoga
+// keeps the flex basis it resolved for a `flex: 1` item and reuses the cached
+// measurements of nodes that were not dirtied, so one narrower layout pass
+// (the tab page is padded by stale landscape safe-area insets for a pass when
+// the fullscreen chart rotates back to portrait) wrapped the badge onto a
+// second line and left that two-line height behind once the width was back.
+// The title and the balance then drifted apart, or the rows kept the taller
+// height and ran into the next block (OK-67080). Browsers resolve the wrap
+// again on every layout, so web keeps wrapping long badge sets.
+const LIST_TITLE_ROW_PROPS: IXStackProps = platformEnv.isNative
+  ? { overflow: 'hidden' }
+  : { flex: 1, flexWrap: 'wrap' };
+// One line also has to hold a badge set that is wider than the row (several
+// badges, a long translation, a narrow screen). The symbol is what identifies
+// the row, so on native it keeps its width and the badges give way: the group
+// and each badge shrink, and a badge that got narrower ends its label with an
+// ellipsis. Nothing is cut off at the row edge and the symbol is never
+// squeezed out.
+const LIST_SYMBOL_FLEX_SHRINK = platformEnv.isNative ? 0 : 1;
+const LIST_BADGES_CONTAINER_PROPS: IXStackProps = platformEnv.isNative
+  ? {
+      justifyContent: 'flex-start',
+      flexWrap: 'nowrap',
+      flexShrink: 1,
+      overflow: 'hidden',
+    }
+  : { justifyContent: 'flex-start', flexShrink: 0 };
+const LIST_BADGE_PROPS: IBadgeProps | undefined = platformEnv.isNative
+  ? { flexShrink: 1 }
+  : undefined;
+
 const RecommendedListItem = memo(({ token }: { token: IRecommendAsset }) => {
   const onPress = useRecommendedItemPress(token);
   const availableNumber = extractAvailableNumber(token.available?.text);
@@ -260,22 +311,29 @@ const RecommendedListItem = memo(({ token }: { token: IRecommendAsset }) => {
       userSelect="none"
       onPress={onPress}
       renderAvatar={
-        <Token size="md" tokenImageUri={token.logoURI} borderRadius="$full" />
+        <Token
+          size="md"
+          tokenImageUri={token.logoURI}
+          symbol={earnUtils.getDisplaySymbol(token)}
+          borderRadius="$full"
+        />
       }
     >
       <ListItem.Text
         flex={1}
         primary={
-          <XStack gap="$2" ai="center" flex={1} minWidth={0} flexWrap="wrap">
-            <SizableText size="$bodyLgMedium" flexShrink={1} numberOfLines={1}>
+          <XStack gap="$2" ai="center" minWidth={0} {...LIST_TITLE_ROW_PROPS}>
+            <SizableText
+              size="$bodyLgMedium"
+              flexShrink={LIST_SYMBOL_FLEX_SHRINK}
+              numberOfLines={1}
+            >
               {earnUtils.getDisplaySymbol(token)}
             </SizableText>
             <RecommendedBadges
               token={token}
-              containerProps={{
-                justifyContent: 'flex-start',
-                flexShrink: 0,
-              }}
+              containerProps={LIST_BADGES_CONTAINER_PROPS}
+              badgeProps={LIST_BADGE_PROPS}
             />
           </XStack>
         }

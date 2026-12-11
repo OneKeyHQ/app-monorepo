@@ -1,10 +1,12 @@
 import {
   TRADING_VIEW_NATIVE_AXIS_FONT_SIZE,
   TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+  TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE,
   TRADING_VIEW_NATIVE_PRICE_AXIS_LABEL_LEFT_PADDING,
   TRADING_VIEW_NATIVE_PRICE_AXIS_MIN_TICK_SPACING,
   TRADING_VIEW_NATIVE_PRICE_AXIS_TEXT_BASELINE_OFFSET,
 } from '../../chartConstants';
+import { appendLegendBadgeCommands } from '../chartLegend';
 import { getTradingViewNativePriceAtProgress } from '../priceScale';
 
 import {
@@ -29,6 +31,11 @@ import type {
   ITradingViewNativeChartScenePaintStyle,
 } from '../chartScene';
 
+const CIRCLE_SERIES_MIN_RADIUS = 1;
+const CIRCLE_SERIES_MAX_RADIUS = 2.5;
+// Share of the candle body width a circle takes, so adjacent circles never touch.
+const CIRCLE_SERIES_BODY_WIDTH_RATIO = 0.35;
+
 interface ISubIndicatorSceneItem {
   item:
     | ITradingViewNativeSubIndicatorRenderBand
@@ -40,12 +47,18 @@ interface ISubIndicatorSceneItem {
 }
 
 interface IAppendSubIndicatorCommandsOptions {
+  axisTickCommands?: ITradingViewNativeChartSceneCommand[];
+  gridRight?: number;
   candleBodyWidth: number;
   chartWidth: number;
   commands: ITradingViewNativeChartSceneCommand[];
   customPaintStyles: Record<string, ITradingViewNativeChartScenePaintStyle>;
+  dividerRightEdgeX?: number;
+  skipFirstDivider?: boolean;
+  priceAxisFontSize?: number;
   endIndex: number;
   getPointX: (index: number) => number;
+  getAxisTickX?: (text: string) => number;
   layouts: readonly ITradingViewNativeSubIndicatorPaneLayout[];
   priceAxisX: number;
   startIndex: number;
@@ -324,6 +337,55 @@ function appendBarSeriesCommands({
   }
 }
 
+function appendCircleSeriesCommands({
+  candleBodyWidth,
+  commands,
+  endIndex,
+  getPointX,
+  layout,
+  series,
+  startIndex,
+}: Pick<
+  IAppendSubIndicatorCommandsOptions,
+  'candleBodyWidth' | 'commands' | 'endIndex' | 'getPointX' | 'startIndex'
+> & {
+  layout: ITradingViewNativeSubIndicatorPaneLayout;
+  series: ITradingViewNativeSubIndicatorRenderSeries;
+}) {
+  'worklet';
+
+  if (!layout.range) {
+    return;
+  }
+  const baselineY = getTradingViewNativeSubIndicatorY({
+    bottom: layout.plotBottom,
+    range: layout.range,
+    top: layout.plotTop,
+    value: series.style.baseline,
+  });
+  const radius = Math.min(
+    Math.max(
+      candleBodyWidth * CIRCLE_SERIES_BODY_WIDTH_RATIO,
+      CIRCLE_SERIES_MIN_RADIUS,
+    ),
+    CIRCLE_SERIES_MAX_RADIUS,
+  );
+  const lastIndex = Math.min(endIndex, series.values.length);
+  for (let index = Math.max(startIndex, 0); index < lastIndex; index += 1) {
+    const value = series.values[index];
+    if (value !== null && value !== undefined && Number.isFinite(value)) {
+      commands.push({
+        customPaintId: getSeriesPointPaintId({ index, layout, series }),
+        cx: getPointX(index),
+        cy: baselineY,
+        kind: 'circle',
+        paint: 'axisText',
+        radius,
+      });
+    }
+  }
+}
+
 function appendPlotFillCommands({
   commands,
   endIndex,
@@ -522,6 +584,16 @@ function appendSceneItem({
       series,
       startIndex,
     });
+  } else if (series.style.type === 'circles') {
+    appendCircleSeriesCommands({
+      candleBodyWidth,
+      commands,
+      endIndex,
+      getPointX,
+      layout,
+      series,
+      startIndex,
+    });
   } else {
     appendBarSeriesCommands({
       candleBodyWidth,
@@ -630,16 +702,24 @@ function getNonOverlappingBandTickValues({
 
 function appendAxisCommands({
   commands,
+  axisTickCommands,
+  gridRight,
   layout,
   priceAxisX,
+  priceAxisFontSize,
+  getAxisTickX,
 }: {
   commands: ITradingViewNativeChartSceneCommand[];
+  axisTickCommands: ITradingViewNativeChartSceneCommand[];
+  gridRight: number;
   layout: ITradingViewNativeSubIndicatorPaneLayout;
   priceAxisX: number;
+  priceAxisFontSize: number;
+  getAxisTickX?: (text: string) => number;
 }) {
   'worklet';
 
-  if (!layout.range || layout.height < TRADING_VIEW_NATIVE_AXIS_FONT_SIZE + 4) {
+  if (!layout.range || layout.height < priceAxisFontSize + 4) {
     return;
   }
 
@@ -699,63 +779,81 @@ function appendAxisCommands({
       top: layout.plotTop,
       value,
     });
-    commands.push(
-      {
-        kind: 'line',
-        paint: 'gridLine',
-        x1: isUsingBandTicks
-          ? priceAxisX
-          : TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
-        x2: priceAxisX + 4,
-        y1: y,
-        y2: y,
-      },
-      {
-        font: 'priceAxis',
-        kind: 'text',
-        paint: 'axisText',
-        text: formatTradingViewNativeSubIndicatorValue(
-          value,
-          layout.pane.format,
-        ),
-        x: priceAxisX + TRADING_VIEW_NATIVE_PRICE_AXIS_LABEL_LEFT_PADDING,
-        y: Math.min(
-          Math.max(
-            y +
-              TRADING_VIEW_NATIVE_AXIS_FONT_SIZE / 2 +
-              TRADING_VIEW_NATIVE_PRICE_AXIS_TEXT_BASELINE_OFFSET,
-            layout.top + TRADING_VIEW_NATIVE_AXIS_FONT_SIZE,
-          ),
-          layout.bottom - 2,
-        ),
-      },
+    const text = formatTradingViewNativeSubIndicatorValue(
+      value,
+      layout.pane.format,
     );
+    commands.push({
+      kind: 'line',
+      paint: 'gridLine',
+      x1: isUsingBandTicks
+        ? priceAxisX
+        : TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+      x2: isUsingBandTicks ? priceAxisX + 4 : gridRight,
+      y1: y,
+      y2: y,
+    });
+    axisTickCommands.push({
+      font: 'priceAxis',
+      kind: 'text',
+      paint: 'axisText',
+      text,
+      x:
+        getAxisTickX?.(text) ??
+        priceAxisX + TRADING_VIEW_NATIVE_PRICE_AXIS_LABEL_LEFT_PADDING,
+      y: Math.min(
+        Math.max(
+          y +
+            priceAxisFontSize / 2 +
+            TRADING_VIEW_NATIVE_PRICE_AXIS_TEXT_BASELINE_OFFSET,
+          layout.top + priceAxisFontSize,
+        ),
+        layout.bottom - 2,
+      ),
+    });
   }
 }
 
 export function appendTradingViewNativeSubIndicatorCommands({
   candleBodyWidth,
   chartWidth,
+  axisTickCommands,
+  gridRight,
   commands,
   customPaintStyles,
+  dividerRightEdgeX,
+  skipFirstDivider,
+  priceAxisFontSize,
   endIndex,
   getPointX,
   layouts,
+  getAxisTickX,
   priceAxisX,
   startIndex,
 }: IAppendSubIndicatorCommandsOptions) {
   'worklet';
 
   for (const layout of layouts) {
-    commands.push({
-      kind: 'line',
-      paint: 'gridSolidLine',
-      x1: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
-      x2: priceAxisX,
-      y1: layout.top,
-      y2: layout.top,
+    if (!skipFirstDivider || layout !== layouts[0]) {
+      commands.push({
+        kind: 'line',
+        paint: 'gridSolidLine',
+        x1: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+        x2: dividerRightEdgeX ?? priceAxisX,
+        y1: layout.top,
+        y2: layout.top,
+      });
+    }
+    appendAxisCommands({
+      commands,
+      priceAxisFontSize:
+        priceAxisFontSize ?? TRADING_VIEW_NATIVE_AXIS_FONT_SIZE,
+      axisTickCommands: axisTickCommands ?? commands,
+      gridRight: gridRight ?? priceAxisX + 4,
+      layout,
+      priceAxisX,
+      getAxisTickX,
     });
-    appendAxisCommands({ commands, layout, priceAxisX });
     for (const fill of layout.pane.fills) {
       customPaintStyles[getFillPaintId(layout, fill)] = getFillPaintStyle(
         fill.style,
@@ -819,25 +917,44 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
     priceAxisX,
   });
   for (const legendLayout of legendLayouts) {
+    const isCompare = legendLayout.paneLayout.pane.indicator === 'COMPARE';
+    const contentOffsetY = isCompare
+      ? (legendLayout.hitRect.height - legendLayout.backgroundRect.height) / 2
+      : 0;
     commands.push({ kind: 'clip', rect: legendLayout.clipRect });
     if (legendLayout.paneLayout.pane.indicator !== 'MACD') {
       commands.push({
         ...legendLayout.backgroundRect,
+        y: legendLayout.backgroundRect.y + contentOffsetY,
         kind: 'rect',
         paint: 'legendBackground',
       });
     }
     for (const { segment, series } of legendLayout.textEntries) {
-      const textBaselineY = segment.textBaselineY ?? legendLayout.textBaselineY;
+      const textBaselineY =
+        (segment.textBaselineY ?? legendLayout.textBaselineY) + contentOffsetY;
+      const textPosition = isCompare
+        ? {
+            centerInk: 'vertical' as const,
+            y: textBaselineY - TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE / 2,
+          }
+        : { y: textBaselineY };
       if (!series) {
-        if (segment.label) {
+        if (segment.badgeRect) {
+          appendLegendBadgeCommands(
+            commands,
+            { ...segment.badgeRect, y: segment.badgeRect.y + contentOffsetY },
+            segment.label,
+            segment.badge,
+          );
+        } else if (segment.label) {
           commands.push({
             font: 'legend',
             kind: 'text',
             paint: 'axisText',
             text: segment.label,
             x: segment.labelX,
-            y: textBaselineY,
+            ...textPosition,
           });
         }
       } else {
@@ -858,7 +975,7 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
             paint: 'axisText',
             text: segment.label,
             x: segment.labelX,
-            y: textBaselineY,
+            ...textPosition,
           });
         }
         if (segment.value) {
@@ -869,7 +986,7 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
             paint: 'axisText',
             text: segment.value,
             x: segment.valueX,
-            y: textBaselineY,
+            ...textPosition,
           });
         }
       }
@@ -878,7 +995,11 @@ export function appendTradingViewNativeSubIndicatorLegendCommands({
   }
 
   return legendLayouts.map(({ hitRect, paneLayout }) => ({
+    ...(paneLayout.pane.compareKey
+      ? { compareKey: paneLayout.pane.compareKey }
+      : {}),
     indicator: paneLayout.pane.indicator,
+    instanceId: paneLayout.pane.instanceId,
     rect: hitRect,
   }));
 }

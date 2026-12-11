@@ -1,3 +1,5 @@
+import { errorCodes } from '@onekeyfe/cross-inpage-provider-errors';
+
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   IMPL_ALGO,
@@ -166,29 +168,20 @@ class ProviderApiWalletConnect {
     proposal: WalletKitTypes.SessionProposal,
   ) => {
     const { serviceWalletConnect, serviceDApp } = this.backgroundApi;
-    console.log('onSessionProposal: ', JSON.stringify(proposal));
-    const optionalNamespaces = proposal?.params?.optionalNamespaces;
+    const { optionalNamespaces, proposer } = proposal.params;
     const optionalNamespacesString = Object.keys(optionalNamespaces).join(', ');
-    // check if all required networks are supported
-    const notSupportedChains = await serviceWalletConnect.getNotSupportedChains(
-      // proposal,
-      proposal?.params?.requiredNamespaces,
-    );
     const origin = uriUtils.safeGetWalletConnectOrigin(proposal);
+    const { metadata } = proposer;
+    const { canApprove, unsupportedChain } =
+      await serviceWalletConnect.getSessionProposalSupport(proposal);
 
-    const metadata = proposal.params.proposer.metadata;
-    if (notSupportedChains.length > 0) {
-      console.error(
-        'ProviderApiWalletConnect ERROR: onSessionProposal notSupportedChains',
-        notSupportedChains,
-      );
-      await this.rejectSession({
-        id: proposal.id,
-        reason: await walletConnectClient.getSdkErrorLazy('UNSUPPORTED_CHAINS'),
-      });
+    if (!canApprove) {
+      const reason =
+        await walletConnectClient.getSdkErrorLazy('UNSUPPORTED_CHAINS');
+      await this.rejectSession({ id: proposal.id, reason });
       void this.backgroundApi.serviceApp.showToast({
         method: 'error',
-        title: `ChainId: ${notSupportedChains[0]}`,
+        title: `ChainId: ${unsupportedChain ?? optionalNamespacesString}`,
         message: 'Unsupported yet',
       });
       defaultLogger.discovery.dapp.dappUse({
@@ -196,7 +189,7 @@ class ProviderApiWalletConnect {
         dappDomain: metadata.url,
         action: 'ConnectWallet',
         network: optionalNamespacesString,
-        failReason: `Unsupported ChainId: ${notSupportedChains[0]}`,
+        failReason: reason.message,
       });
       return;
     }
@@ -284,19 +277,26 @@ class ProviderApiWalletConnect {
         proposal,
         e,
       );
-      console.error('onSessionProposal error: ', e);
-      await this.rejectSession({
-        id: proposal.id,
-        reason: await walletConnectClient.getSdkErrorLazy('USER_REJECTED'),
-      });
+      const isUserRejected =
+        (e as { code?: number } | undefined)?.code ===
+        errorCodes.provider.userRejectedRequest;
+      // SDK validation errors can contain the selected account.
+      const reason = await walletConnectClient.getSdkErrorLazy(
+        isUserRejected ? 'USER_REJECTED' : 'SESSION_SETTLEMENT_FAILED',
+      );
+      await this.rejectSession({ id: proposal.id, reason });
+      if (!isUserRejected) {
+        void this.backgroundApi.serviceApp.showToast({
+          method: 'error',
+          title: 'Connection failed',
+        });
+      }
       defaultLogger.discovery.dapp.dappUse({
         dappName: metadata.name,
         dappDomain: metadata.url,
         action: 'ConnectWallet',
         network: optionalNamespacesString,
-        // @ts-ignore
-        // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-        failReason: `${e?.message ?? e}`,
+        failReason: reason.message,
       });
     }
   };

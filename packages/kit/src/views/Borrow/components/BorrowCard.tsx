@@ -17,7 +17,7 @@ import { buildBorrowMarketKey } from '../borrowMarketKey';
 import { useBorrowContext } from '../BorrowProvider';
 import { BorrowNavigation } from '../borrowUtils';
 
-import { filterUnsupportedAaveNativeReserveAssets } from './borrowRepayPosition.utils';
+import { filterUnsupportedAaveNativeReserveAssets } from './borrowNativeReserve.utils';
 import {
   ActionField,
   AmountField,
@@ -70,8 +70,9 @@ export const BorrowCard = () => {
     (item: IBorrowAsset) => {
       if (!market) return;
       if (gtMd) {
-        // Desktop: navigate to details page
+        // Desktop: navigate to details page, on the borrow side
         BorrowNavigation.pushToBorrowReserveDetails(navigation, {
+          tab: 'borrow',
           networkId: market.networkId,
           provider: market.provider,
           marketAddress: market.marketAddress,
@@ -124,8 +125,10 @@ export const BorrowCard = () => {
 
   const labels = useMemo(() => {
     const asset = intl.formatMessage({ id: ETranslations.global_asset });
+    // What the market can lend the account, as the forms name it
+    // (demo 10-29)
     const balance = intl.formatMessage({
-      id: ETranslations.global_balance,
+      id: ETranslations.global_available,
     });
     return {
       asset,

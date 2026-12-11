@@ -1,4 +1,4 @@
-// cspell:ignore ADXR MACD StochRSI TRIX autoscale
+// cspell:ignore ADXR MACD MAEMV MAMTM MAROC StochRSI TRIX autoscale
 import { TRADING_VIEW_NATIVE_SUB_INDICATORS } from '../chartIndicators';
 
 import {
@@ -12,7 +12,7 @@ import type {
   ITradingViewNativeSubIndicatorInputDefinition,
 } from './types';
 
-const PLOT_TYPES = ['columns', 'histogram', 'line'] as const;
+const PLOT_TYPES = ['circles', 'columns', 'histogram', 'line'] as const;
 const LINE_STYLES = ['dashed', 'dotted', 'solid'] as const;
 
 function expectUniqueIds(items: readonly { id: string }[]): void {
@@ -139,7 +139,7 @@ describe('TradingViewNative sub-indicator definitions', () => {
       );
 
     expect(definitionIndicators).toEqual(TRADING_VIEW_NATIVE_SUB_INDICATORS);
-    expect(TRADING_VIEW_NATIVE_SUB_INDICATOR_DEFINITIONS).toHaveLength(13);
+    expect(TRADING_VIEW_NATIVE_SUB_INDICATOR_DEFINITIONS).toHaveLength(32);
     expect(new Set(definitionIndicators).size).toBe(
       TRADING_VIEW_NATIVE_SUB_INDICATORS.length,
     );
@@ -242,6 +242,33 @@ describe('TradingViewNative sub-indicator definitions', () => {
         visible: true,
       },
     });
+  });
+
+  it('shows a moving average line for TRIX, EMV, ROC and MTM by default', () => {
+    const movingAverages = {
+      EMV: { period: 9, title: 'MAEMV' },
+      MTM: { period: 6, title: 'MAMTM' },
+      ROC: { period: 6, title: 'MAROC' },
+      TRIX: { period: 9, title: 'MATRIX' },
+    } as const;
+
+    for (const [indicator, { period, title }] of Object.entries(
+      movingAverages,
+    )) {
+      const definition = getTradingViewNativeSubIndicatorDefinition(
+        indicator as keyof typeof movingAverages,
+      );
+
+      expect(
+        definition.inputs.find(({ id }) => id === 'movingAveragePeriod'),
+      ).toMatchObject({ defaultValue: period, type: 'integer' });
+      expect(definition.plots).toHaveLength(2);
+      expect(definition.plots[1]).toMatchObject({
+        defaultStyle: { color: '$orange9', type: 'line', visible: true },
+        id: 'movingAverage',
+        title,
+      });
+    }
   });
 
   it('models oscillator bands, fills, and zero reference lines', () => {

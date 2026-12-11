@@ -1,7 +1,9 @@
+import { memo } from 'react';
+
 import { useIntl } from 'react-intl';
+import { useReducedMotion } from 'react-native-reanimated';
 
 import {
-  Empty,
   SizableText,
   Spinner,
   Stack,
@@ -15,12 +17,16 @@ import type {
   IEarnRewardsPortfolioStage,
 } from '@onekeyhq/shared/types/staking';
 
+import { EarnAccountMarketsError } from '../../../components/desktopHome/EarnAccountMarketsError';
+import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDesktopColorEase';
+import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
+
 import { useGroupExpansion } from './GroupRow';
+import { PortfolioListEmpty } from './PortfolioEmptyRows';
 import { RewardsClaimableList } from './RewardsClaimableList';
 import { RewardsLedgerList } from './RewardsLedgerList';
 import { RewardsPendingList } from './RewardsPendingList';
 
-import type { IEarnPositionCardHandlers } from './EarnPositionCard';
 import type { IEarnPositionRewardGroup } from './earnPositionModel';
 
 export const REWARDS_STAGES: IEarnRewardsPortfolioStage[] = [
@@ -36,7 +42,11 @@ const EMPTY_TITLE_BY_STAGE: Record<IEarnRewardsPortfolioStage, ETranslations> =
     distributed: ETranslations.earn_portfolio_distributed_rewards_empty__title,
   };
 
-/** The stage chips (figma 29180-109152): the chosen one on a soft pill. */
+/**
+ * The stage chips (figma 29180-109152), styled as the DeFi home's filter
+ * pills: each on a surface that lightens on hover, the chosen one a step
+ * lighter still.
+ */
 function StagePills({
   value,
   labels,
@@ -46,21 +56,31 @@ function StagePills({
   labels: Record<IEarnRewardsPortfolioStage, string>;
   onChange: (stage: IEarnRewardsPortfolioStage) => void;
 }) {
+  const reduceMotion = useReducedMotion();
   return (
-    <XStack px="$5" pt="$3" gap="$1" testID="earn-my-portfolio-stages">
+    <XStack px="$5" pt="$3" gap="$2" testID="earn-my-portfolio-stages">
       {REWARDS_STAGES.map((stage) => {
         const selected = stage === value;
+        const select = () => onChange(stage);
         return (
           <Stack
             key={stage}
+            role="button"
+            aria-pressed={selected}
             px="$3"
-            py="$1.5"
+            h="$8"
+            jc="center"
             borderRadius="$full"
-            bg={selected ? '$bgStrong' : 'transparent'}
+            bg={selected ? '$bgActive' : '$bgSubdued'}
+            hoverStyle={selected ? undefined : { bg: '$bgHover' }}
+            pressStyle={{ bg: '$bgActive' }}
+            transition={reduceMotion ? undefined : 'quick'}
+            animateOnly={ANIMATE_ONLY_BG_COLOR}
             cursor="pointer"
             userSelect="none"
-            onPress={() => onChange(stage)}
+            onPress={select}
             testID={`earn-my-portfolio-stage-${stage}`}
+            {...buildKeyboardPressProps(select, 2)}
           >
             <SizableText
               size="$bodyMdMedium"
@@ -76,17 +96,20 @@ function StagePills({
   );
 }
 
-export function RewardsTab({
+function BasicRewardsTab({
   stage,
   onStageChange,
   rewards,
   isLoading,
   isLoadingMore = false,
+  isLedgerUnavailable = false,
+  isPositionsUnavailable = false,
+  isPositionsLoading = false,
+  onRetryLedger,
   claimableGroups,
   pendingGroups,
   positions,
   networkFilter,
-  onManage,
 }: {
   stage: IEarnRewardsPortfolioStage;
   onStageChange: (stage: IEarnRewardsPortfolioStage) => void;
@@ -94,15 +117,19 @@ export function RewardsTab({
   isLoading: boolean;
   /** a further ledger page is on its way; shown as a footer spinner */
   isLoadingMore?: boolean;
+  isLedgerUnavailable?: boolean;
+  isPositionsUnavailable?: boolean;
+  isPositionsLoading?: boolean;
+  onRetryLedger: () => Promise<void>;
   /** the positions' claimable rewards, one group per protocol per network */
   claimableGroups: IEarnPositionRewardGroup[];
   /** the positions' rewards the server marked pending, grouped the same way */
   pendingGroups: IEarnPositionRewardGroup[];
   /** every position the page holds; names networks and vaults for the ledger rows */
   positions: IEarnPortfolioPosition[];
-  /** the page's network chip; sits under the stage pills on this tab */
+  /** the page's network chip; sits under the stage pills on this tab, unless the wide layout's tab row holds it */
   networkFilter: React.ReactNode;
-} & IEarnPositionCardHandlers) {
+}) {
   const intl = useIntl();
   const expansion = useGroupExpansion();
   const labels: Record<IEarnRewardsPortfolioStage, string> = {
@@ -118,7 +145,12 @@ export function RewardsTab({
   // of another stage is itself the signal that the new one is on its way.
   const isStageLoaded = Boolean(rewards && rewards.stage === stage);
   const groups = rewards && rewards.stage === stage ? rewards.groups : [];
-  const isStageLoading = !isStageLoaded && (isLoading || Boolean(rewards));
+  const usesPositions = stage !== 'distributed';
+  const isStageLoading =
+    (!isStageLoaded && (isLoading || Boolean(rewards))) ||
+    (usesPositions && isPositionsLoading);
+  const isUnavailable =
+    isLedgerUnavailable || (usesPositions && isPositionsUnavailable);
   const emptyTitle = intl.formatMessage({ id: EMPTY_TITLE_BY_STAGE[stage] });
 
   let content: React.ReactNode;
@@ -129,8 +161,8 @@ export function RewardsTab({
         positions={positions}
         ledgerGroups={groups}
         isLoading={isStageLoading}
+        isUnavailable={isUnavailable}
         emptyTitle={emptyTitle}
-        onManage={onManage}
       />
     );
   } else if (stage === 'pending') {
@@ -139,6 +171,7 @@ export function RewardsTab({
         positionGroups={pendingGroups}
         ledgerGroups={groups}
         isLoading={isStageLoading}
+        isUnavailable={isUnavailable}
         emptyTitle={emptyTitle}
         expansion={expansion}
       />
@@ -149,9 +182,11 @@ export function RewardsTab({
         <Spinner size="large" />
       </Stack>
     );
+  } else if (groups.length === 0 && isUnavailable) {
+    content = null;
   } else if (groups.length === 0) {
-    // the design's empty state (figma 30189-10621): illustration and title only
-    content = <Empty illustration="BlockCoins" title={emptyTitle} />;
+    // The list's shape stays (dev-doc §3.8): Paid with nothing in it (P156)
+    content = <PortfolioListEmpty title={emptyTitle} />;
   } else {
     content = <RewardsLedgerList groups={groups} expansion={expansion} />;
   }
@@ -160,10 +195,18 @@ export function RewardsTab({
     <YStack gap="$4" pb="$2">
       <YStack gap="$3">
         <StagePills value={stage} labels={labels} onChange={onStageChange} />
-        <Stack px="$5" ai="flex-start">
-          {networkFilter}
-        </Stack>
+        {networkFilter ? (
+          <Stack px="$5" ai="flex-start">
+            {networkFilter}
+          </Stack>
+        ) : null}
       </YStack>
+      {isLedgerUnavailable ? (
+        <EarnAccountMarketsError
+          onRetry={onRetryLedger}
+          testID="earn-rewards-retry"
+        />
+      ) : null}
       {content}
       {isLoadingMore ? (
         <Stack ai="center" py="$4">
@@ -173,3 +216,6 @@ export function RewardsTab({
     </YStack>
   );
 }
+
+// Kept mounted while hidden on web; re-renders only when its own data changes
+export const RewardsTab = memo(BasicRewardsTab);

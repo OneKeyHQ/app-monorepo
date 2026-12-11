@@ -1,0 +1,163 @@
+/** @jest-environment jsdom */
+
+import type { ReactNode } from 'react';
+
+import { fireEvent, render, screen, within } from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import { EarnDepositDone } from './EarnDepositDone';
+
+let mockIsDesktopDesign = true;
+
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
+jest.mock('../../hooks/useEarnLayout', () => ({
+  ...jest.requireActual<typeof import('../../hooks/useEarnLayout')>(
+    '../../hooks/useEarnLayout',
+  ),
+  useIsEarnDesktopDesign: () => mockIsDesktopDesign,
+}));
+jest.mock('@onekeyhq/shared/src/utils/numberUtils', () => ({
+  numberFormat: (value: string) => value,
+}));
+jest.mock('@onekeyhq/components', () => {
+  const Box = ({
+    children,
+    testID,
+    role,
+    'aria-label': label,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+    role?: 'group';
+    'aria-label'?: string;
+  }) => (
+    <div data-testid={testID} role={role} aria-label={label}>
+      {children}
+    </div>
+  );
+  return {
+    XStack: Box,
+    YStack: Box,
+    SizableText: Box,
+    Icon: () => null,
+    Image: ({ source }: { source: { uri: string } }) => (
+      <img alt="" src={source.uri} />
+    ),
+    Page: {
+      Footer: Box,
+      FooterActions: ({
+        onCancel,
+        onConfirm,
+      }: {
+        onCancel: () => void;
+        onConfirm: () => void;
+      }) => (
+        <div>
+          <button type="button" onClick={onCancel}>
+            portfolio
+          </button>
+          <button type="button" onClick={onConfirm}>
+            done
+          </button>
+        </div>
+      ),
+    },
+  };
+});
+jest.mock('../../../Staking/components/EarnFooterFade', () => ({
+  EarnFooterFade: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
+jest.mock('../../../Staking/components/EarnFormFooter', () => ({
+  EARN_FULL_WIDTH_BUTTONS: {},
+  EARN_HALF_BUTTON: {},
+}));
+jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
+  EarnOutcomeRow: ({ outcome }: { outcome: { label: string } }) => (
+    <div>{outcome.label}</div>
+  ),
+}));
+jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
+  useEarnDesktopHomeCopy: () => ({
+    depositedTo: (amount: string, target: string) => `${amount} to ${target}`,
+  }),
+}));
+
+const info = {
+  amount: '1.9727',
+  symbol: 'USDC',
+  target: 'Morpho Pangolins USDC',
+  targetLogoURI: 'https://example.test/morpho.png',
+  outcome: { label: 'Est. annual earnings', values: [{ main: '0.074 USDC' }] },
+};
+
+beforeEach(() => {
+  platformEnv.isNative = false;
+});
+
+it('shows the desktop receipt and retains the supplied outcome and actions', () => {
+  mockIsDesktopDesign = true;
+  const portfolio = jest.fn();
+  const done = jest.fn();
+  render(<EarnDepositDone info={info} onPortfolio={portfolio} onDone={done} />);
+  const row = screen.getByRole('group', {
+    name: '1.9727 USDC to Morpho Pangolins USDC',
+  });
+  expect(within(row).getByText('Morpho Pangolins USDC')).toBeTruthy();
+  expect(within(row).getByText('1.9727 USDC')).toBeTruthy();
+  expect(within(row).getByRole('presentation').getAttribute('src')).toBe(
+    'https://example.test/morpho.png',
+  );
+  expect(screen.getByText('Est. annual earnings')).toBeTruthy();
+  fireEvent.click(screen.getByText('portfolio'));
+  fireEvent.click(screen.getByText('done'));
+  expect(portfolio).toHaveBeenCalledTimes(1);
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
+// Below 768 px the done view keeps the receipt: the old description line is
+// gone on every non-native platform
+it('shows the receipt instead of the description line in a narrow window', () => {
+  mockIsDesktopDesign = false;
+  render(
+    <EarnDepositDone info={info} onPortfolio={jest.fn()} onDone={jest.fn()} />,
+  );
+  const row = screen.getByTestId('earn-done-receipt-row');
+  expect(
+    screen.getByRole('group', {
+      name: '1.9727 USDC to Morpho Pangolins USDC',
+    }),
+  ).toBe(row);
+  expect(within(row).getByText('1.9727 USDC')).toBeTruthy();
+  expect(screen.queryByText('1.9727 USDC to Morpho Pangolins USDC')).toBeNull();
+  expect(screen.getByText('Est. annual earnings')).toBeTruthy();
+});
+
+// The phone design's done view is the same receipt (P416): native shows the
+// rows, not the old description line (GLOBAL-06)
+it('shows the receipt instead of the description line on native', () => {
+  platformEnv.isNative = true;
+  mockIsDesktopDesign = false;
+  const portfolio = jest.fn();
+  const done = jest.fn();
+  render(<EarnDepositDone info={info} onPortfolio={portfolio} onDone={done} />);
+  const row = screen.getByTestId('earn-done-receipt-row');
+  expect(
+    screen.getByRole('group', {
+      name: '1.9727 USDC to Morpho Pangolins USDC',
+    }),
+  ).toBe(row);
+  expect(within(row).getByText('Morpho Pangolins USDC')).toBeTruthy();
+  expect(within(row).getByText('1.9727 USDC')).toBeTruthy();
+  expect(screen.queryByText('1.9727 USDC to Morpho Pangolins USDC')).toBeNull();
+  expect(screen.getByText('Est. annual earnings')).toBeTruthy();
+  fireEvent.click(screen.getByText('portfolio'));
+  fireEvent.click(screen.getByText('done'));
+  expect(portfolio).toHaveBeenCalledTimes(1);
+  expect(done).toHaveBeenCalledTimes(1);
+});

@@ -1,3 +1,4 @@
+import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type {
   IStakeHistoriesResponse,
   IStakeHistory,
@@ -25,6 +26,41 @@ export function resolvePendingTokenLogo({
     networks?.find((item) => item.networkId === token.networkId)?.logoURI ??
     (network?.networkId === token.networkId ? network.logoURI : undefined)
   );
+}
+
+/** Some providers split withdrawals into several filters. Old records with
+ * no subtype can only be classified when the server exposes one withdrawal type. */
+export function pendingStakeHistoryType(
+  info: IStakingInfo,
+  filters: Record<string, string>,
+): string | undefined {
+  switch (info.label) {
+    case EEarnLabels.Buy:
+    case EEarnLabels.Stake:
+      return 'stake';
+    case EEarnLabels.Claim:
+      return 'claim';
+    case EEarnLabels.Sell:
+      return 'withdraw';
+    case EEarnLabels.Withdraw:
+    case EEarnLabels.Redeem: {
+      if (info.withdrawType === 'cancel') return 'cancel';
+      if (info.withdrawType === 'queued') {
+        if (filters.queue) return 'queue';
+        if (info.protocol.toLowerCase() === 'bitway') return 'withdraw';
+      }
+      if (info.withdrawType === 'instant' && filters.instantWithdraw)
+        return 'instantWithdraw';
+      return filters.withdraw &&
+        !filters.queue &&
+        !filters.instantWithdraw &&
+        !filters.cancel
+        ? 'withdraw'
+        : undefined;
+    }
+    default:
+      return undefined;
+  }
 }
 
 export function buildPendingStakeHistory({

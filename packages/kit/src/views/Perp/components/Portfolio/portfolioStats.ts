@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import type { IPerpPortfolioParams } from '@onekeyhq/shared/src/routes/perp';
 import {
   isSpotInstrument,
   isUsdcDenominatedFee,
@@ -13,8 +14,12 @@ import type {
   IUserNonFundingLedgerUpdatesResponse,
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
-export type IPortfolioTimePeriod = 'day' | 'week' | 'month' | 'allTime';
-export type IPortfolioChartType = 'accountValue' | 'pnl' | 'funding';
+export type IPortfolioTimePeriod = NonNullable<
+  IPerpPortfolioParams['initialTimePeriod']
+>;
+export type IPortfolioChartType = NonNullable<
+  IPerpPortfolioParams['initialChartType']
+>;
 export type IPortfolioPnlType = 'all' | 'perps' | 'spot';
 
 export type IPortfolioChartData = {
@@ -53,7 +58,7 @@ export type IPerpPortfolioFillsStats = {
   feesPaid: number;
   volumeUsd: number;
   mostTraded: string | null;
-  profitFactor: number | null;
+  payoffRatio: number | null;
   realizedPnl: number;
   spotRealizedPnl: number;
   totalTrades: number;
@@ -131,6 +136,48 @@ function subtractHistory(
 function getFundingPayment(record: IUserFunding) {
   const payment = new BigNumber(record.delta.usdc);
   return payment.isFinite() ? payment : null;
+}
+
+export function getPortfolioPeriodSummary(
+  portfolioData: IPortfolioData,
+  timePeriod: IPortfolioTimePeriod,
+) {
+  const metrics = getPortfolioMetrics(
+    portfolioData,
+    COMBINED_PERIOD_KEY_MAP[timePeriod],
+  );
+  if (!metrics) return undefined;
+  const { accountValueHistory, pnlHistory } = metrics;
+  const chart = formatHistory(accountValueHistory);
+  const firstPnl = new BigNumber(pnlHistory[0]?.[1] ?? NaN);
+  const periodPnl = new BigNumber(pnlHistory.at(-1)?.[1] ?? NaN).minus(
+    firstPnl,
+  );
+  const pnl =
+    pnlHistory.length > 1 && periodPnl.isFinite()
+      ? periodPnl.toNumber()
+      : undefined;
+
+  if (pnl === undefined || accountValueHistory.length !== pnlHistory.length) {
+    return { chart, pnl, pnlPercent: undefined };
+  }
+
+  // Equity minus the PnL change is opening equity plus cumulative net deposits.
+  // The leaderboard uses the peak of that capital over the window, with a $100 floor.
+  let peakCapital = new BigNumber(100);
+  for (const [index, [time, equity]] of accountValueHistory.entries()) {
+    const [pnlTime, cumulativePnl] = pnlHistory[index];
+    const capital = new BigNumber(equity).minus(cumulativePnl).plus(firstPnl);
+    if (time !== pnlTime || !capital.isFinite()) {
+      return { chart, pnl, pnlPercent: undefined };
+    }
+    peakCapital = BigNumber.maximum(peakCapital, capital);
+  }
+  return {
+    chart,
+    pnl,
+    pnlPercent: periodPnl.times(100).div(peakCapital).toNumber(),
+  };
 }
 
 export function buildPortfolioChartData({
@@ -439,21 +486,18 @@ export function buildPerpPortfolioFillsStats({
       ? (winFills.length / closedFills.length) * 100
       : null;
 
-  const avgWin =
-    winFills.length > 0
-      ? winFills
-          .reduce((sum, f) => sum.plus(f.closedPnl), new BigNumber(0))
-          .div(winFills.length)
-          .toNumber()
-      : null;
-
-  const avgLoss =
-    lossFills.length > 0
-      ? lossFills
-          .reduce((sum, f) => sum.plus(f.closedPnl), new BigNumber(0))
-          .div(lossFills.length)
-          .toNumber()
-      : null;
+  const totalGain = winFills.reduce(
+    (sum, f) => sum.plus(f.closedPnl),
+    new BigNumber(0),
+  );
+  const totalLoss = lossFills.reduce(
+    (sum, f) => sum.plus(f.closedPnl),
+    new BigNumber(0),
+  );
+  const avgWin = winFills.length ? totalGain.div(winFills.length) : null;
+  const avgLoss = lossFills.length ? totalLoss.div(lossFills.length) : null;
+  const payoffRatio =
+    avgWin && avgLoss ? avgWin.div(avgLoss.abs()).toNumber() : null;
 
   // Base-token fees (spot buys) are token units, not USD; convert them at the
   // fill's own price (the same px volumeUsd trusts). A fill without a usable
@@ -495,18 +539,7 @@ export function buildPerpPortfolioFillsStats({
     }
   });
 
-  const totalGain = winFills.reduce(
-    (sum, f) => sum.plus(f.closedPnl),
-    new BigNumber(0),
-  );
-  const totalLoss = lossFills
-    .reduce((sum, f) => sum.plus(f.closedPnl), new BigNumber(0))
-    .abs();
-  const profitFactor = totalLoss.gt(0)
-    ? totalGain.div(totalLoss).toNumber()
-    : null;
-
-  const realizedPnl = totalGain.minus(totalLoss).toNumber();
+  const realizedPnl = totalGain.plus(totalLoss).toNumber();
   const spotRealizedPnl = closedFills
     .filter((fill) => isSpotInstrument(fill.coin))
     .reduce((sum, fill) => sum.plus(fill.closedPnl), new BigNumber(0))
@@ -514,12 +547,12 @@ export function buildPerpPortfolioFillsStats({
 
   return {
     winRate,
-    avgWin,
-    avgLoss,
+    avgWin: avgWin?.toNumber() ?? null,
+    avgLoss: avgLoss?.toNumber() ?? null,
     feesPaid,
     volumeUsd,
     mostTraded,
-    profitFactor,
+    payoffRatio,
     realizedPnl,
     spotRealizedPnl,
     totalTrades: filteredFills.length,

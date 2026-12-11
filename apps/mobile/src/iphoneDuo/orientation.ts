@@ -2,6 +2,7 @@ import { ReactNativeDeviceUtils } from '@onekeyfe/react-native-device-utils';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { noop } from 'lodash';
 
+import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 let isInitialized = false;
@@ -19,8 +20,8 @@ export function initIPhoneDuoOrientation() {
   }
   isInitialized = true;
 
-  // Known models and cached results answer synchronously.
-  if (ReactNativeDeviceUtils.isDualScreenDevice()) {
+  // Share the app-wide classification across iPhone Duo orientation and UI.
+  if (isFoldableIPhone()) {
     unlockOrientation();
     return;
   }
@@ -28,7 +29,7 @@ export function initIPhoneDuoOrientation() {
   // Unlisted models are only confirmed by the native hinge check, which
   // reports through the spanning listener once the hinge is first seen.
   const listenerId = ReactNativeDeviceUtils.addSpanningChangedListener(() => {
-    if (!ReactNativeDeviceUtils.isDualScreenDevice()) {
+    if (!isFoldableIPhone()) {
       return;
     }
     ReactNativeDeviceUtils.removeSpanningChangedListener(listenerId);

@@ -75,7 +75,10 @@ import {
   runAccountSelectorPersistenceExclusive,
 } from '../dbs/simple/entity/accountSelectorPersistenceGuard';
 import { providerApiLoaders } from '../providers/backgroundProviders';
-import { settingsPersistAtom } from '../states/jotai/atoms';
+import {
+  devSettingsPersistAtom,
+  settingsPersistAtom,
+} from '../states/jotai/atoms';
 import { vaultFactory } from '../vaults/factory';
 
 import ServiceBase from './ServiceBase';
@@ -202,11 +205,14 @@ class ServiceDApp extends ServiceBase {
     screens = [],
     params = {},
     fullScreen,
+    inConfirmSheet,
   }: {
     request: IJsBridgeMessagePayload;
     screens: any[];
     params?: any;
     fullScreen?: boolean;
+    // iPhone: the confirmation's own floating sheet instead of the modal.
+    inConfirmSheet?: boolean;
   }) {
     defaultLogger.discovery.dapp.dappOpenModal({
       request,
@@ -229,11 +235,20 @@ class ServiceDApp extends ServiceBase {
             resolve,
             reject,
           });
-          const modalScreens = screens;
-          const routeNames = [
-            fullScreen ? ERootRoutes.iOSFullScreen : ERootRoutes.Modal,
-            ...modalScreens,
-          ];
+          let rootRoute: ERootRoutes = fullScreen
+            ? ERootRoutes.iOSFullScreen
+            : ERootRoutes.Modal;
+          if (inConfirmSheet) {
+            rootRoute = ERootRoutes.ConfirmSheet;
+          } else if (
+            platformEnv.isNativeIOS &&
+            screens[0] === EModalRoutes.DAppConnectionModal &&
+            screens[1] ===
+              EDAppConnectionModal.WalletConnectSessionProposalModal
+          ) {
+            rootRoute = ERootRoutes.WalletConnectApproval;
+          }
+          const routeNames = [rootRoute, ...screens];
           // WalletConnectRequestProxy stuffs the SDK's verifyContext into
           // request.data so that no extra plumbing through each chain
           // provider is needed; hoist it back out so the modal sees it as a
@@ -373,12 +388,14 @@ class ServiceDApp extends ServiceBase {
       if (
         platformEnv.isNative &&
         (routeNames[0] === ERootRoutes.Modal ||
-          routeNames[0] === ERootRoutes.iOSFullScreen) &&
+          routeNames[0] === ERootRoutes.iOSFullScreen ||
+          routeNames[0] === ERootRoutes.WalletConnectApproval) &&
         routeNames[1] === EModalRoutes.DAppConnectionModal &&
         routeNames[2] === EDAppConnectionModal.WalletConnectSessionProposalModal
       ) {
-        // Progress dismissal is best-effort. A ready navigation ref must not
-        // depend on the background relay's React effect having mounted.
+        // Progress dismissal is best-effort. A ready
+        // navigation ref must not depend on the background relay's React
+        // effect having mounted.
         void Promise.resolve()
           .then(() =>
             appEventBus.emit(
@@ -388,11 +405,19 @@ class ServiceDApp extends ServiceBase {
           )
           .catch(() => undefined);
       }
-      const doOpenModal = () =>
-        appGlobals.$navigationRef.current?.navigate(
-          modalParams.screen,
-          modalParams.params,
-        );
+      const doOpenModal = () => {
+        const navigation = appGlobals.$navigationRef.current;
+        // A request in a confirmation sheet gets a sheet of its own: navigating would reuse the sheet on top, such as
+        // the wallet's own confirmation, and push the site's request into it.
+        if (modalParams.screen === ERootRoutes.ConfirmSheet) {
+          navigation?.dispatch({
+            type: 'PUSH',
+            payload: { name: modalParams.screen, params: modalParams.params },
+          });
+          return;
+        }
+        navigation?.navigate(modalParams.screen, modalParams.params);
+      };
       console.log('modalParams: ', modalParams);
       // TODO remove timeout after dapp request queue implemented.
       doOpenModal();
@@ -657,8 +682,23 @@ class ServiceDApp extends ServiceBase {
     return result;
   }
 
+  // The new confirm page opens in its own sheet on iPhone and Android, behind the dev setting for now. Android tablets
+  // keep the modal: the main runtime moves the request back (navigateModalFromBackground), as only it can tell them.
+  async shouldOpenInConfirmSheet() {
+    const hasConfirmSheet =
+      (platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) ||
+      platformEnv.isNativeAndroid;
+    if (!hasConfirmSheet) {
+      return false;
+    }
+    const devSettings = await devSettingsPersistAtom.get();
+    return Boolean(
+      devSettings.enabled && devSettings.settings?.newConfirmLayout,
+    );
+  }
+
   @backgroundMethod()
-  openSignMessageModal({
+  async openSignMessageModal({
     request,
     unsignedMessage,
     accountId,
@@ -692,6 +732,7 @@ class ServiceDApp extends ServiceBase {
         skipBackupCheck,
       },
       fullScreen: !platformEnv.isNativeIOS,
+      inConfirmSheet: await this.shouldOpenInConfirmSheet(),
     });
   }
 
@@ -725,6 +766,7 @@ class ServiceDApp extends ServiceBase {
         signOnly,
       },
       fullScreen: true,
+      inConfirmSheet: await this.shouldOpenInConfirmSheet(),
     }) as Promise<ISignedTxPro>;
   }
 
@@ -752,6 +794,8 @@ class ServiceDApp extends ServiceBase {
         batchId,
       },
       fullScreen: true,
+      // On a phone with the new layout, in the confirm sheet as a site's other requests (T2.10).
+      inConfirmSheet: await this.shouldOpenInConfirmSheet(),
     }) as Promise<string[]>;
   }
 
@@ -1502,13 +1546,11 @@ class ServiceDApp extends ServiceBase {
             implToNamespaceMap[
               accountInfo.networkImpl as keyof typeof implToNamespaceMap
             ];
-          const namespaces = activeSessions?.[item.walletConnectTopic ?? ''];
-          if (namespaces) {
-            const { requiredNamespaces, optionalNamespaces } = namespaces;
+          const session = activeSessions?.[item.walletConnectTopic];
+          if (session) {
             const networkIds =
-              await this.backgroundApi.serviceWalletConnect.getAvailableNetworkIdsForNamespace(
-                requiredNamespaces,
-                optionalNamespaces,
+              await serviceWalletConnect.getApprovedNetworkIdsForNamespace(
+                session.namespaces,
                 namespace,
               );
             networksMap[num] = { networkIds };

@@ -264,6 +264,10 @@ function privacySendFixture(networkId: string) {
         password: 'synthetic-test-password',
       })),
     },
+    // Not a Binance deposit: the signing step asks and is let through.
+    serviceBinanceDeposit: {
+      assertSigningPayload: jest.fn(async () => undefined),
+    },
     serviceHardwareUI: {
       withHardwareProcessing: jest.fn((callback: () => Promise<ISignedTxPro>) =>
         callback(),
@@ -342,7 +346,7 @@ describe('privacy send approval lifecycle', () => {
   );
 
   it.each(['xmr--0', 'zec--0'])(
-    '%s logs the signed tx without its hex payloads',
+    '%s returns the signed tx without logging its payload',
     async (networkId) => {
       const { service, accountId, signedTx } = privacySendFixture(networkId);
       const unsignedTx = await service.buildUnsignedTx({
@@ -351,25 +355,14 @@ describe('privacy send approval lifecycle', () => {
       });
       const log = jest.spyOn(console, 'log').mockImplementation(() => {});
       try {
-        await service.signTransaction({
+        const result = await service.signTransaction({
           accountId,
           networkId,
           unsignedTx,
           signOnly: true,
         });
-        const signLogs = log.mock.calls.filter(([label]) =>
-          [
-            'signTx@vault.signTransaction',
-            'signTx@serviceSend.signTransaction',
-          ].includes(label as string),
-        );
-        expect(signLogs).toHaveLength(2);
-        for (const [, payload] of signLogs) {
-          expect(payload).toEqual(
-            expect.objectContaining({ txid: signedTx.txid }),
-          );
-          expect(JSON.stringify(payload)).not.toContain('aabb');
-        }
+        expect(result).toBe(signedTx);
+        expect(log).not.toHaveBeenCalled();
       } finally {
         log.mockRestore();
       }
@@ -496,4 +489,53 @@ describe('privacy fee checks stay local', () => {
       expect(service._estimateFeeController).toBeNull();
     },
   );
+});
+
+describe('signing after a Binance deposit check', () => {
+  it('hands the deposit service the payload as it goes to the signer', async () => {
+    const { service, vault, backgroundApi, accountId, networkId } =
+      privacySendFixture('zec--0');
+    const unsignedTx = await service.buildUnsignedTx({ accountId, networkId });
+    const refreshed = { ...unsignedTx, uuid: 'refreshed-payload' };
+    vault.refreshUnsignedTxBeforeSign.mockResolvedValueOnce(refreshed);
+
+    await service.signTransaction({
+      accountId,
+      networkId,
+      unsignedTx,
+      signOnly: false,
+    });
+
+    const { assertSigningPayload } = backgroundApi.serviceBinanceDeposit;
+    // After the last step that may rewrite the transaction, before the
+    // signer sees it.
+    expect(assertSigningPayload).toHaveBeenCalledWith({
+      networkId,
+      accountId,
+      unsignedTx: expect.objectContaining({ uuid: 'refreshed-payload' }),
+    });
+    expect(assertSigningPayload.mock.invocationCallOrder[0]).toBeLessThan(
+      vault.signTransaction.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('does not sign a payload the deposit service refuses', async () => {
+    const { service, vault, backgroundApi, accountId, networkId } =
+      privacySendFixture('zec--0');
+    const unsignedTx = await service.buildUnsignedTx({ accountId, networkId });
+    backgroundApi.serviceBinanceDeposit.assertSigningPayload.mockRejectedValueOnce(
+      new Error('not the transfer that was checked'),
+    );
+
+    await expect(
+      service.signTransaction({
+        accountId,
+        networkId,
+        unsignedTx,
+        signOnly: false,
+      }),
+    ).rejects.toThrow('not the transfer that was checked');
+
+    expect(vault.signTransaction).not.toHaveBeenCalled();
+  });
 });

@@ -123,7 +123,7 @@ jest.mock('@onekeyhq/components', () => {
     Image: () => null,
     ImageCrop: { openPicker: jest.fn() },
     Spinner: () => null,
-    Alert: () => null,
+    Notice: () => null,
     Toast: { success: jest.fn(), error: jest.fn() },
     useMedia: () => ({ gtMd: true }),
   };
@@ -197,7 +197,7 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   },
 }));
 
-jest.mock('@onekeyhq/shared/src/modules3rdParty/intercom/utils', () => ({
+jest.mock('@onekeyhq/shared/src/utils/getInstanceId', () => ({
   getInstanceId: async () => 'instance-test',
 }));
 

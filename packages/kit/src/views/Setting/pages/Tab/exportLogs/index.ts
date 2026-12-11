@@ -20,6 +20,7 @@ import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 
 import { collectBrowserLogDigest } from './collectBrowserLogDigest';
 import { downloadLogDigest } from './downloadLogDigest';
+import { markUploadErrorRequestNotSent } from './logUploadUtils';
 import { buildDefaultFileBaseName } from './utils';
 
 const LOG_MIME_TYPE = 'text/plain';
@@ -95,29 +96,42 @@ export const exportLogs = async (
 export const uploadLogBundle = async ({
   uploadToken,
   digest,
+  requestId,
 }: {
   uploadToken: string;
   digest: ILogDigest;
+  requestId?: string;
 }): Promise<{ digest: ILogDigest; result: ILogUploadResponse }> => {
   if (!uploadToken) {
-    throw new OneKeyLocalError('Upload token is required');
+    throw markUploadErrorRequestNotSent(
+      new OneKeyLocalError('Upload token is required'),
+    );
   }
   if (!digest || !digest.bundle || digest.sizeBytes <= 0) {
-    throw new OneKeyLocalError('Log bundle is empty');
+    throw markUploadErrorRequestNotSent(
+      new OneKeyLocalError('Log bundle is empty'),
+    );
   }
   if (digest.bundle.type !== 'blob') {
-    throw new OneKeyLocalError(
-      'File-based log bundle is not supported on this platform',
+    throw markUploadErrorRequestNotSent(
+      new OneKeyLocalError(
+        'File-based log bundle is not supported on this platform',
+      ),
     );
   }
   appEventBus.emit(EAppEventBusNames.ClientLogUploadProgress, {
     stage: ELogUploadStage.Uploading,
-    progressPercent: 0,
+    requestId,
   });
-  const endpointInfo = await backgroundApiProxy.serviceApp.getEndpointInfo({
-    name: EServiceEndpointEnum.Wallet,
-  });
-  const client = await appApiClient.getClient(endpointInfo);
+  let client: Awaited<ReturnType<typeof appApiClient.getClient>>;
+  try {
+    const endpointInfo = await backgroundApiProxy.serviceApp.getEndpointInfo({
+      name: EServiceEndpointEnum.Wallet,
+    });
+    client = await appApiClient.getClient(endpointInfo);
+  } catch (error) {
+    throw markUploadErrorRequestNotSent(error);
+  }
   try {
     const response = await client.post<IApiClientResponse<ILogUploadResponse>>(
       '/wallet/v1/client/log',
@@ -127,19 +141,24 @@ export const uploadLogBundle = async ({
           Authorization: `Bearer ${uploadToken}`,
           'Content-Type': digest.bundle.mimeType,
         },
-        onUploadProgress: (event) => {
+        onUploadProgress: ({ loaded, total }) => {
+          const totalBytes = total && total > 0 ? total : digest.sizeBytes;
           appEventBus.emit(EAppEventBusNames.ClientLogUploadProgress, {
             stage: ELogUploadStage.Uploading,
-            progressPercent:
-              typeof event.total === 'number' && event.total > 0
-                ? Math.min(100, Math.round((event.loaded / event.total) * 100))
-                : undefined,
+            requestId,
+            bytesSent: loaded,
+            totalBytes,
+            progressPercent: Math.min(
+              99,
+              Math.floor((loaded / totalBytes) * 100),
+            ),
           });
         },
       },
     );
     appEventBus.emit(EAppEventBusNames.ClientLogUploadProgress, {
       stage: ELogUploadStage.Success,
+      requestId,
       progressPercent: 100,
     });
     return {
@@ -149,6 +168,7 @@ export const uploadLogBundle = async ({
   } catch (error) {
     appEventBus.emit(EAppEventBusNames.ClientLogUploadProgress, {
       stage: ELogUploadStage.Error,
+      requestId,
       message: error instanceof Error ? error.message : String(error),
     });
     throw error;

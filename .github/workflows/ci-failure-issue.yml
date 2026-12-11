@@ -1,0 +1,46 @@
+name: Report scheduled CI failure
+
+on:
+  workflow_call:
+    inputs:
+      check:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  notify:
+    name: Create or update failure issue
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/ciFailureIssue.js
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          CI_FAILURE_CHECK: ${{ inputs.check }}
+        with:
+          script: |
+            const {
+              ciFailureConfigs,
+              upsertCiFailureIssue,
+            } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/ciFailureIssue`);
+
+            const check = process.env.CI_FAILURE_CHECK;
+            if (!Object.hasOwn(ciFailureConfigs, check)) {
+              core.setFailed(`Unknown CI failure config: ${check}`);
+              return;
+            }
+
+            await upsertCiFailureIssue({
+              github,
+              context,
+              config: ciFailureConfigs[check],
+            });

@@ -1,0 +1,1884 @@
+import type { ComponentProps, ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+import BigNumber from 'bignumber.js';
+import { noop } from 'lodash';
+import { useIntl } from 'react-intl';
+
+import {
+  Icon,
+  SizableText,
+  Spinner,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import {
+  useActiveAccount,
+  useSelectedAccount,
+} from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { useEarnPortfolioInvestmentsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import {
+  EModalStakingRoutes,
+  ETabEarnRoutes,
+} from '@onekeyhq/shared/src/routes';
+import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
+import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
+
+import { ProtocolSwitchRow } from '../../../Staking/components/UniversalStake';
+import {
+  EarnFormCompactContext,
+  EarnFormOffersInlineContext,
+  EarnOutcomeCarryContext,
+} from '../../../Staking/components/UniversalStake/EarnFormSummary';
+import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
+import { useEarnAccount } from '../../../Staking/hooks/useEarnAccount';
+import { easeModalHeightChanges } from '../../../Staking/hooks/useFitModalHeight';
+import { ExternalOwnerRetainedView } from '../../../Staking/pages/ManagePosition/components/ExternalOwnerRetainedView';
+import { LOADING_HEADER_CONTROLS } from '../../../Staking/pages/ManagePosition/components/HeaderRight';
+import {
+  ManagePositionContent,
+  ManageSectionShell,
+} from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
+import { EManagePositionType } from '../../../Staking/pages/ManagePosition/hooks/useManagePage';
+import {
+  findPositionDeposit,
+  sumPortfolioDeposits,
+} from '../../components/desktopHome/earnDesktopHome.utils';
+import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
+import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
+import { isGuideVaultOffer } from '../../components/desktopHome/earnGuide.utils';
+import { useEarnGuideWindow } from '../../components/desktopHome/useEarnGuideWindow';
+import { EarnGuideFooterSlotContext } from '../../components/phoneGuide/earnGuideFooterSlot';
+import { EarnPhoneGuideCard } from '../../components/phoneGuide/EarnPhoneGuideCard';
+import { useEarnPhonePhase, useIsEarnPhoneSheet } from '../../earnPhoneRollout';
+import { EarnNavigation } from '../../earnUtils';
+import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
+import { useEarnAccountKey } from '../../hooks/useEarnAccountKey';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnWindowColumns,
+} from '../../hooks/useEarnLayout';
+import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
+import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
+import { earnPortfolioDataScope } from '../../utils/portfolioAccountScope';
+import { getEarnAssetClassLabel } from '../EarnAssetSelect/earnAssetClassLabel';
+import { EarnAssetLogos } from '../EarnAssetSelect/EarnAssetLogos';
+import { scopeAssetSelectTokens } from '../EarnAssetSelect/earnAssetSelect.utils';
+
+import { getEarnDraftExternalIdentity } from './earnDraftExternalIdentity';
+import {
+  buildOffersFirstFrameKey,
+  readFirstFrame,
+} from './earnFirstFrameCache';
+import {
+  EarnFormRunningContext,
+  useEarnFormRunningState,
+} from './earnFormRunning';
+import { EarnOfferFacts } from './EarnOfferFacts';
+import { EarnOfferOptionCard } from './EarnOfferOptionCard';
+import {
+  EarnOfferCardsSkeleton,
+  EarnOfferFormSkeleton,
+  EarnOffersBesideLayout,
+} from './EarnOffersBesideLayout';
+import { parseEarnProtocolOfferKey } from './earnRouter.utils';
+import {
+  buildOfferRowProps,
+  getOfferLogo,
+  getOfferSymbol,
+  getOfferTarget,
+  useEarnRouterOffers,
+} from './EarnRouterOffer';
+import {
+  clearEarnOffersSheet,
+  publishEarnOffersSheet,
+} from './phone/earnOffersSheetStore';
+import { EarnSheetPhoneLayout } from './phone/EarnSheetPhoneLayout';
+import {
+  getOfferNetwork,
+  getOfferNetworkId,
+  matchesOfferAssetPick,
+} from './useEarnNetworkAssets';
+import { warmEarnDepositFormData } from './warmEarnDepositFormData';
+
+import type { IEarnDepositDoneInfo } from './EarnDepositDone';
+import type { IEarnNetworkAssets } from './useEarnNetworkAssets';
+import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
+import type { IHeaderRightViewProps } from '../../../Staking/pages/ManagePosition/components/HeaderRight';
+import type {
+  IManagePositionFooterAction,
+  IManagePositionPayWith,
+} from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
+import type { IWithdrawSuccessInfo } from '../../../Staking/pages/ManagePosition/components/WithdrawSection';
+import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
+import type {
+  IEarnAssetClass,
+  IEarnAssetPick,
+  IEarnAssetSelectToken,
+} from '../EarnAssetSelect/earnAssetSelect.utils';
+
+// The protocol row over a form for a token's one offer on a network: the
+// protocol and its rate, as a position's modal names the protocol it is for
+export function EarnOfferRow({
+  offer,
+  networkLogoURI,
+}: {
+  offer: IEarnDesktopHoldOffer;
+  networkLogoURI?: string;
+}) {
+  const intl = useIntl();
+  return (
+    <ProtocolSwitchRow
+      testID="earn-offer-switch"
+      {...buildOfferRowProps(offer, { intl })}
+      networkLogoURI={networkLogoURI}
+      isSwitchEnabled={false}
+      showChevron={false}
+      onPress={noop}
+    />
+  );
+}
+
+// Every offer for the token on this network, each a card in view, as the
+// Swap page lists its routes: a press picks it at once, and the form takes
+// it with what was typed. The pointer over a card reads its form ahead
+function EarnOfferRoutes({
+  offers,
+  selectedKey,
+  networkLogoURI,
+  tokenOf,
+  payRouteOf,
+  showsNetwork = false,
+  compactSpacing = false,
+  disabled = false,
+  footer,
+  renderFacts,
+  onSelect,
+  onHoverIn,
+}: {
+  offers: IEarnDesktopHoldOffer[];
+  selectedKey?: string;
+  // The network's logo where an offer carries none of its own
+  networkLogoURI?: string;
+  // The offers span networks (All Networks): each card names its own
+  showsNetwork?: boolean;
+  compactSpacing?: boolean;
+  // A card's facts, which show while it is the one picked
+  renderFacts?: (
+    offer: IEarnDesktopHoldOffer,
+    isSelected: boolean,
+  ) => ReactNode;
+  // Comparing a kind of token: each card's token
+  tokenOf?: (
+    offer: IEarnDesktopHoldOffer,
+  ) => { symbol: string; logoURI?: string } | undefined;
+  // What comes before a card's deposit: a swap or a bridge from Pay with
+  payRouteOf?: (offer: IEarnDesktopHoldOffer) => 'swap' | 'bridge' | undefined;
+  // A deposit or a swap is running: no other card is picked until it ends
+  disabled?: boolean;
+  // Under the cards: the token's whole kind
+  footer?: ReactNode;
+  onSelect: (offer: IEarnDesktopHoldOffer) => void;
+  onHoverIn: (offer: IEarnDesktopHoldOffer) => void;
+}) {
+  const intl = useIntl();
+  return (
+    <YStack gap="$3">
+      <YStack
+        testID="earn-offer-routes"
+        role="radiogroup"
+        aria-label={intl.formatMessage({ id: ETranslations.global_protocol })}
+        gap={compactSpacing ? '$2' : '$3'}
+      >
+        {offers.map((offer) => (
+          <EarnOfferOptionCard
+            key={offer.key}
+            testID={`earn-offer-${offer.key}`}
+            offer={offer}
+            networkLogoURI={getOfferNetwork(offer).logoURI || networkLogoURI}
+            networkName={showsNetwork ? getOfferNetwork(offer).name : undefined}
+            token={tokenOf?.(offer)}
+            payRoute={payRouteOf?.(offer)}
+            isSelected={offer.key === selectedKey}
+            facts={renderFacts?.(offer, offer.key === selectedKey)}
+            disabled={disabled}
+            onSelect={onSelect}
+            onHoverIn={onHoverIn}
+          />
+        ))}
+      </YStack>
+      {footer}
+    </YStack>
+  );
+}
+
+// The last row under one token's cards, also under its only one (D212):
+// its whole kind, at the best rate any of them pays. A press compares them
+// all (D130); the phone design's Offers page ends on it too (P412)
+export function EarnClassHint({
+  label,
+  logos,
+  rate,
+  disabled = false,
+  onPress,
+}: {
+  label: string;
+  logos: string[];
+  // Unset where none of the kind pays a rate yet
+  rate?: number;
+  // A deposit or a swap is running: the window stays until it ends
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  const intl = useIntl();
+  const copy = useEarnDesktopHomeCopy();
+  return (
+    <XStack
+      testID="earn-offer-class-hint"
+      role="button"
+      aria-disabled={disabled ? true : undefined}
+      group
+      ai="center"
+      gap="$3"
+      px="$4"
+      py="$3"
+      borderRadius="$3"
+      borderCurve="continuous"
+      borderWidth={1}
+      borderColor="$borderSubdued"
+      borderStyle="dashed"
+      userSelect="none"
+      cursor={disabled ? 'default' : 'pointer'}
+      hoverStyle={disabled ? undefined : { bg: '$bgHover' }}
+      pressStyle={disabled ? undefined : { bg: '$bgActive' }}
+      onPress={disabled ? undefined : onPress}
+      {...(disabled ? undefined : buildKeyboardPressProps(onPress, 2))}
+    >
+      <EarnAssetLogos logos={logos} size="xs" />
+      <SizableText size="$bodyMd" color="$textSubdued" flex={1} minWidth={0}>
+        {copy.earnClassHint(label)}
+      </SizableText>
+      {rate ? (
+        <SizableText size="$bodyMdMedium" flexShrink={0}>
+          {intl.formatMessage(
+            { id: ETranslations.earn_offer_up_to_rate__title },
+            { rate: `${rate.toFixed(2)}%` },
+          )}
+        </SizableText>
+      ) : null}
+      <Icon
+        name="ChevronRightSmallOutline"
+        size="$5"
+        color="$iconSubdued"
+        flexShrink={0}
+      />
+    </XStack>
+  );
+}
+
+// Beside the form the offers' column stands in for the protocol row: the
+// slot stays set, so the form keeps the deposit modal's ways (the amount
+// carried across a switch, the balance kept), and draws nothing
+const ROUTES_BESIDE_SLOT = <Fragment />;
+
+// The form a protocol fills, as ManagePositionContent picks it. A switch
+// within one form keeps it, typed amount and all: it shows the last
+// protocol's figures, its button waiting, until the new ones arrive. A
+// protocol that fills another form starts it over with what was typed
+function getOfferFormKind(offer: IEarnDesktopHoldOffer, symbol: string) {
+  if (offer.kind === 'lending') {
+    return 'normal';
+  }
+  if (earnUtils.isPendleProvider({ providerName: offer.item.provider.name })) {
+    return 'pendle';
+  }
+  const normalizedSymbol = symbol.toLowerCase();
+  if (normalizedSymbol === 'usde' || normalizedSymbol === 'ada') {
+    return normalizedSymbol;
+  }
+  return 'normal';
+}
+
+type IOfferFormParams = {
+  networkId: string;
+  symbol: string;
+  provider: string;
+  vault?: string;
+  type?: EManagePositionType;
+  marketAddress?: string;
+  reserveAddress?: string;
+  accountId: string;
+  indexedAccountId?: string;
+  fallbackTokenImageUri?: string;
+};
+
+// The account a network's Earn reads with (useEarnAccount there)
+type IOfferEarnAccount = ReturnType<typeof useEarnAccount>['earnAccount'];
+
+// Lending supply goes through the market's own account on its network, as
+// the Borrow pages pass it: `earnAccount` is that network's. The form and
+// reading it ahead both take it from here, so they ask for the same data
+function getLendingFormAccount({
+  earnAccount,
+  othersWalletAccountId,
+  indexedAccountId,
+}: {
+  earnAccount?: IOfferEarnAccount;
+  othersWalletAccountId?: string;
+  indexedAccountId?: string;
+}) {
+  return {
+    accountId: earnAccount?.account?.id || othersWalletAccountId || '',
+    indexedAccountId:
+      earnAccount?.account?.indexedAccountId ?? indexedAccountId,
+  };
+}
+
+// The params the form for an offer reads its data with: the same for the
+// form and for reading it ahead. A market on another network than
+// `networkId` takes that network's account (`offerEarnAccount`)
+function useOfferFormParams({
+  networkId,
+  symbol,
+  logoURI,
+  logoOf,
+}: {
+  networkId: string;
+  symbol: string;
+  logoURI?: string;
+  // Comparing a kind of token, each offer's token has its own logo
+  logoOf?: (symbol: string) => string | undefined;
+}) {
+  const { activeAccount } = useActiveAccount({ num: 0 });
+  const { selectedAccount } = useSelectedAccount({ num: 0 });
+  const indexedAccountId =
+    selectedAccount.indexedAccountId || activeAccount.indexedAccount?.id;
+  const { earnAccount } = useEarnAccount({
+    networkId,
+    accountId: selectedAccount.othersWalletAccountId,
+    indexedAccountId,
+  });
+  return useCallback(
+    (
+      offer: IEarnDesktopHoldOffer,
+      offerEarnAccount?: IOfferEarnAccount,
+    ): IOfferFormParams => {
+      const offerSymbol = getOfferSymbol(offer, symbol);
+      const offerLogo = logoOf?.(offerSymbol) ?? logoURI;
+      // Each offer on its own network: across networks they differ
+      const offerNetworkId = getOfferNetworkId(offer) || networkId;
+      if (offer.kind === 'lending') {
+        const { offer: lending } = offer;
+        return {
+          networkId: offerNetworkId,
+          symbol: lending.symbol,
+          provider: lending.market.provider,
+          type: EManagePositionType.Supply,
+          marketAddress: lending.market.marketAddress,
+          reserveAddress: lending.reserveAddress,
+          ...getLendingFormAccount({
+            earnAccount:
+              offerEarnAccount ??
+              (offerNetworkId === networkId ? earnAccount : undefined),
+            othersWalletAccountId: selectedAccount.othersWalletAccountId,
+            indexedAccountId,
+          }),
+          fallbackTokenImageUri: offerLogo ?? lending.logoURI,
+        };
+      }
+      const providerName = offer.item.provider.name;
+      return {
+        networkId: offerNetworkId,
+        symbol: offerSymbol,
+        provider: providerName,
+        vault: earnUtils.shouldSendEarnProtocolVault({ providerName })
+          ? offer.item.provider.vault
+          : undefined,
+        // Cross-network, the form takes the external wallet's account only
+        accountId: selectedAccount.othersWalletAccountId || '',
+        indexedAccountId,
+        fallbackTokenImageUri: offerLogo,
+      };
+    },
+    [
+      earnAccount,
+      indexedAccountId,
+      logoOf,
+      logoURI,
+      networkId,
+      selectedAccount.othersWalletAccountId,
+      symbol,
+    ],
+  );
+}
+
+// Reads an offer's form ahead, so it opens complete: the card under the
+// pointer, or the better rate a withdrawal's done view offers before its
+// Deposit is pressed
+export function useWarmOfferForm(args: {
+  networkId: string;
+  symbol: string;
+  logoURI?: string;
+  logoOf?: (symbol: string) => string | undefined;
+}) {
+  const buildParams = useOfferFormParams(args);
+  const { activeAccount } = useActiveAccount({ num: 0 });
+  const { selectedAccount } = useSelectedAccount({ num: 0 });
+  const othersWalletAccountId = selectedAccount.othersWalletAccountId;
+  const indexedAccountId =
+    selectedAccount.indexedAccountId || activeAccount.indexedAccount?.id;
+  const { networkId } = args;
+  return useCallback(
+    (offer: IEarnDesktopHoldOffer) => {
+      const offerNetworkId = getOfferNetworkId(offer);
+      if (
+        offer.kind !== 'lending' ||
+        !offerNetworkId ||
+        offerNetworkId === networkId
+      ) {
+        warmEarnDepositFormData(buildParams(offer));
+        return;
+      }
+      // A market on another network: its form reads with that network's
+      // account (useEarnAccount there), so it is read ahead with the same
+      // one, or not at all
+      void backgroundApiProxy.serviceStaking
+        .getEarnAccount({
+          accountId: othersWalletAccountId || '',
+          indexedAccountId,
+          networkId: offerNetworkId,
+          btcOnlyTaproot: true,
+        })
+        .then((earnAccount) => {
+          if (earnAccount?.account) {
+            warmEarnDepositFormData(buildParams(offer, earnAccount));
+          }
+        })
+        .catch(() => undefined);
+    },
+    [buildParams, indexedAccountId, networkId, othersWalletAccountId],
+  );
+}
+
+// The deposit side of the manage form for the chosen offer, with Pay with
+function OfferDepositForm({
+  offer,
+  symbol,
+  networkId,
+  logoURI,
+  initialAmount,
+  payWith,
+  offerSwitch,
+  onAmountChange,
+  onHeaderRightChange,
+  onDeposited,
+  footerActionOverride,
+  logoOf,
+  utm,
+}: {
+  offer: IEarnDesktopHoldOffer;
+  symbol: string;
+  networkId: string;
+  logoURI?: string;
+  logoOf?: (symbol: string) => string | undefined;
+  initialAmount?: string;
+  payWith: IManagePositionPayWith;
+  offerSwitch: ReactNode;
+  onAmountChange: (amount: string) => void;
+  onHeaderRightChange?: (view: IHeaderRightViewProps | null) => void;
+  onDeposited?: (amount?: string, info?: IWithdrawSuccessInfo) => void;
+  footerActionOverride?: IManagePositionFooterAction;
+  utm?: IEarnUtmParams;
+}) {
+  const buildParams = useOfferFormParams({
+    networkId: getOfferNetworkId(offer) || networkId,
+    symbol,
+    logoURI,
+    logoOf,
+  });
+  const params = useMemo(() => buildParams(offer), [buildParams, offer]);
+
+  return (
+    <ManagePositionContent
+      depositOnly
+      isInModalContext
+      {...params}
+      initialAmount={initialAmount}
+      providerDisplayName={
+        offer.kind === 'lending' ? offer.offer.marketLabel : undefined
+      }
+      providerLogoUri={
+        offer.kind === 'lending' ? offer.offer.market.logoURI : undefined
+      }
+      payWith={payWith}
+      offerSwitch={offerSwitch}
+      onAmountChange={onAmountChange}
+      onHeaderRightChange={onHeaderRightChange}
+      onDeposited={onDeposited}
+      footerActionOverride={footerActionOverride}
+      utm={utm}
+    />
+  );
+}
+
+// The kind's token the wallet holds the most of here, by value
+function largestHeldSymbol(
+  tokens: IEarnAssetSelectToken[] | undefined,
+  assetClass: IEarnAssetClass,
+) {
+  return (tokens ?? [])
+    .filter((token) => token.type === assetClass && token.fiatValue)
+    .toSorted((a, b) => (b.fiatValue ?? 0) - (a.fiatValue ?? 0))[0]?.symbol;
+}
+
+/**
+ * The deposit modal opened for a token on one network (a row of Earns on
+ * your holding, or a better rate after a withdrawal): every offer for it
+ * there, the best rate first unless one is asked for. Switching offers keeps
+ * the amount and the Pay with token
+ */
+function EarnOffersDepositContent({
+  symbol,
+  networkId,
+  logoURI,
+  offerKey,
+  vaultPageOfferKey,
+  offerOnly,
+  routesBeside = false,
+  amount,
+  onHeaderRightChange,
+  onDeposited,
+  footerActionOverride,
+  isGuide = false,
+  isGuideDepositSent,
+  onAmountChange,
+  onOfferChange,
+  assetPick,
+  networkAssets,
+  onAssetPickChange,
+  pickPill,
+  startPayKey,
+  onLeaveForDetails,
+  onScopedPayKeyChange,
+  isScopedDraftCurrent,
+  onCompareClass,
+  onRunningChange,
+  phoneNetworkField,
+  onOfferMissing,
+  utm,
+}: {
+  symbol: string;
+  networkId: string;
+  logoURI?: string;
+  offerKey?: string;
+  // The offer whose vault page opened the window, its own Deposit (P489):
+  // Details on it goes back to that page instead of pushing it again
+  vaultPageOfferKey?: string;
+  // That offer alone, with none to switch to (a details page's own deposit)
+  offerOnly?: boolean;
+  // The modal opened wide for the offers' column beside the form
+  routesBeside?: boolean;
+  // An amount of the token itself to start on (what a withdrawal took out)
+  amount?: string;
+  onHeaderRightChange?: (view: IHeaderRightViewProps | null) => void;
+  // Once the deposit is out, in place of closing: what went in and where,
+  // for the modal's done view
+  onDeposited?: (
+    amount: string,
+    done: IEarnDepositDoneInfo,
+    isReceiptCurrent: () => boolean,
+  ) => void;
+  footerActionOverride?: IManagePositionFooterAction;
+  // The Earn guide opened the window: its step cards show here (GUIDE-01)
+  isGuide?: boolean;
+  // A deposit went out from the guide's window, its position not in yet
+  isGuideDepositSent?: boolean;
+  onAmountChange?: (amount: string) => void;
+  // The offer the form is on, as it starts and after each switch
+  onOfferChange?: (offerKey: string) => void;
+  // What the pick at the head of the form chose to earn on: a token, or a
+  // kind of token compared across its tokens here. Unset, the symbol's
+  // offers
+  assetPick?: IEarnAssetPick;
+  // What the network pays on, token by token: a kind's offers come from it
+  networkAssets?: IEarnNetworkAssets;
+  // The line under one token's offers that compares its whole kind
+  onAssetPickChange?: (pick: IEarnAssetPick) => void;
+  // The desktop design's Compare all: the home's list of the kind (D130),
+  // in place of comparing it here
+  onCompareClass?: (assetClass: IEarnAssetClass) => void;
+  // A deposit or a swap starts or ends: the title's pick holds still
+  // meanwhile, as the window's cards do
+  onRunningChange?: (isRunning: boolean) => void;
+  // The phone design's Offers page: the network field over its rows (P413)
+  phoneNetworkField?: ReactNode;
+  // The offer asked for is a vault the offers don't list (withdraw-only, or
+  // no longer listed): the window opens that vault's own form, never another
+  // vault's (VAULT-07)
+  onOfferMissing?: (vault: {
+    networkId: string;
+    provider: string;
+    vault?: string;
+  }) => void;
+  // The pick's control, at the head of the form
+  pickPill?: ReactNode;
+  // A campaign link's attribution (a vault page's Deposit): the deposits
+  // carry it, as the single vault's form does whichever protocol it switches
+  // to
+  utm?: IEarnUtmParams;
+  // Pay with's token to start on (the window opened again as it was left)
+  startPayKey?: string;
+  draftOwner?: { accountId: string; ownerToken: string };
+  onScopedPayKeyChange?: (value: string | undefined) => void;
+  isScopedDraftCurrent?: () => boolean;
+  // Details closes the window for an offer's page: what the window held, so
+  // Back from that page can open it again
+  onLeaveForDetails?: (
+    page:
+      | ETabEarnRoutes.BorrowReserveDetails
+      | ETabEarnRoutes.EarnProtocolDetails,
+    left: {
+      offerKey: string;
+      // The offer's network, which the window opens on again
+      networkId: string;
+      amount?: string;
+      payKey?: string;
+      accountId?: string;
+    },
+  ) => void;
+}) {
+  const intl = useIntl();
+  // The phone design's panel (P410): one offer card opening the Offers page,
+  // the offer's strip under the form, its pages pushed in the panel
+  const isPhoneSheet = useIsEarnPhoneSheet();
+  const isPhoneHome = useEarnPhonePhase('home');
+  // A form here running a deposit or a swap holds the window still until
+  // it ends (D205, D234): the cards, the kind's row and the facts' way to
+  // the details page. Read through a ref by the handlers a press calls
+  const { isRunning, begin: beginRunning } = useEarnFormRunningState();
+  const isRunningRef = useRef(isRunning);
+  isRunningRef.current = isRunning;
+  useEffect(() => {
+    if (!onRunningChange) return undefined;
+    onRunningChange(isRunning);
+    return isRunning ? () => onRunningChange(false) : undefined;
+  }, [isRunning, onRunningChange]);
+  const pickedClass: IEarnAssetClass | undefined =
+    assetPick?.kind === 'class' ? assetPick.assetClass : undefined;
+  const tokenSymbol = assetPick?.kind === 'token' ? assetPick.symbol : symbol;
+  // The pick's network, or every network (11-05): the router lists each
+  // network's offers for it, Pay with bridging where its token is elsewhere
+  const scopeNetworkId = assetPick?.networkId;
+  const isInScope = useCallback(
+    (offer: IEarnDesktopHoldOffer) => matchesOfferAssetPick(offer, assetPick),
+    [assetPick],
+  );
+  const { offers: tokenOffers, isLoaded: isTokenLoaded } = useEarnRouterOffers({
+    symbol: tokenSymbol,
+    networkId: scopeNetworkId ?? networkId,
+    enabled: !pickedClass,
+  });
+  const assetTokens = networkAssets?.tokens;
+  const offersBySymbol = networkAssets?.offersBySymbol;
+  // Every network's figures, for logos and for where the wallet holds a
+  // token (Pay with spans every network)
+  const tokenBySymbol = useMemo(
+    () =>
+      new Map(
+        (assetTokens ?? []).map((token) => [token.symbol.toLowerCase(), token]),
+      ),
+    [assetTokens],
+  );
+  // The pick's networks' figures, for its kinds and rates
+  const scopedTokens = useMemo(
+    () =>
+      assetTokens ? scopeAssetSelectTokens(assetTokens, scopeNetworkId) : [],
+    [assetTokens, scopeNetworkId],
+  );
+  const logoOf = useCallback(
+    (offerSymbol: string) =>
+      tokenBySymbol.get(offerSymbol.toLowerCase())?.logoURI || undefined,
+    [tokenBySymbol],
+  );
+  // A kind's offers: every token of it here, the best rate first. Their keys
+  // name the token, as two tokens can share a protocol without a vault
+  const classOffers = useMemo(() => {
+    if (!pickedClass || !offersBySymbol) {
+      return [];
+    }
+    return scopedTokens
+      .filter((token) => token.type === pickedClass)
+      .flatMap((token) =>
+        (offersBySymbol.get(token.symbol.toLowerCase()) ?? [])
+          .filter(isInScope)
+          .map((offer) => ({
+            ...offer,
+            key: `${token.symbol.toLowerCase()}|${offer.key}`,
+          })),
+      )
+      .toSorted((a, b) => b.apr - a.apr);
+  }, [isInScope, offersBySymbol, pickedClass, scopedTokens]);
+  const routerTokenOffers = useMemo(
+    () =>
+      (offersBySymbol?.get(tokenSymbol.toLowerCase()) ?? []).filter(isInScope),
+    [isInScope, offersBySymbol, tokenSymbol],
+  );
+  const [pickedKey, setPickedKey] = useState(offerKey);
+  // Every network's offers for the token as the home row counted them when
+  // it was hovered, for the window's first frame on every network
+  const { activeAccount } = useActiveAccount({ num: 0 });
+  const activeAccountId = activeAccount.account?.id;
+  const keptAllOffers = useMemo(
+    () =>
+      networkAssets && !pickedClass && !scopeNetworkId
+        ? readFirstFrame<IEarnDesktopHoldOffer[]>(
+            buildOffersFirstFrameKey({
+              accountId: activeAccountId,
+              networkId: networkId,
+              symbol: tokenSymbol,
+              allNetworks: true,
+            }),
+          )
+        : undefined,
+    [
+      activeAccountId,
+      networkAssets,
+      networkId,
+      pickedClass,
+      scopeNetworkId,
+      tokenSymbol,
+    ],
+  );
+  let allOffers = tokenOffers;
+  let isLoaded = isTokenLoaded;
+  if (pickedClass) {
+    allOffers = classOffers;
+    isLoaded = Boolean(networkAssets?.isLoaded);
+  } else if (networkAssets?.isLoaded) {
+    allOffers = routerTokenOffers;
+    isLoaded = true;
+  } else if (keptAllOffers?.length) {
+    // Until every network's offers are in: the home row's, all of them at
+    // once rather than one network's growing into the rest
+    allOffers = keptAllOffers;
+    isLoaded = true;
+  } else if (networkAssets) {
+    // Else the token's on the window's own network, where the offer asked
+    // for is (the home row's best), so the form opens on it at once and
+    // stays on it
+    isLoaded =
+      isTokenLoaded &&
+      Boolean(pickedKey) &&
+      tokenOffers.some((offer) => offer.key === pickedKey);
+  }
+  const offers = useMemo(
+    () =>
+      allOffers.filter(
+        (offer) =>
+          isInScope(offer) &&
+          (!offerOnly || !offerKey || offer.key === offerKey),
+      ),
+    [allOffers, offerKey, offerOnly, isInScope],
+  );
+  const { result: network } = usePromiseResult(
+    () => backgroundApiProxy.serviceNetwork.getNetworkSafe({ networkId }),
+    [networkId],
+  );
+
+  // What the window opened with (a withdrawal's amount, or an external
+  // wallet's draft as its owner comes back): read once. The draft follows
+  // the typing, which never moves Pay with
+  const [openingAmount] = useState(amount);
+  // Sent with an amount of the token itself, Pay with starts on that token
+  // even before the withdrawal lands in the wallet
+  const [payKey, setPayKey] = useState<string | undefined>(startPayKey);
+  const handlePayKeyChange = useCallback(
+    (value: string | undefined) => {
+      if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      setPayKey(value);
+      onScopedPayKeyChange?.(value);
+    },
+    [isScopedDraftCurrent, onScopedPayKeyChange],
+  );
+  // The token the form pays with and its network, for the cards a swap or a
+  // bridge comes before
+  const [payToken, setPayToken] = useState<{
+    symbol: string;
+    networkId?: string;
+    isPicked: boolean;
+  }>();
+  const handlePayTokenChange = useCallback<
+    NonNullable<IManagePositionPayWith['onTokenChange']>
+  >(
+    (token) => {
+      if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      setPayToken(token);
+    },
+    [isScopedDraftCurrent],
+  );
+  // Comparing a kind, Pay with stays on one token as the cards change: the
+  // window's own (the wallet's largest holding, from the home's Earn
+  // button), or the kind's largest holding when the comparison began. Each
+  // card then says whether a swap comes first, instead of Pay with following
+  // the cards onto a token the wallet holds a trace of
+  const [classPaySymbol, setClassPaySymbol] = useState(
+    pickedClass ? symbol : undefined,
+  );
+  // The router's Pay with spans every network: a token elsewhere is
+  // bridged to the offer's network first
+  const isAcrossNetworks = Boolean(networkAssets);
+  const payWith = useMemo<IManagePositionPayWith>(
+    () => ({
+      preferDepositToken: Boolean(openingAmount),
+      selectedKey: payKey,
+      onSelectedKeyChange: handlePayKeyChange,
+      preferSymbol: pickedClass ? classPaySymbol : undefined,
+      onTokenChange: handlePayTokenChange,
+      acrossNetworks: isAcrossNetworks,
+    }),
+    [
+      classPaySymbol,
+      isAcrossNetworks,
+      openingAmount,
+      payKey,
+      handlePayKeyChange,
+      handlePayTokenChange,
+      pickedClass,
+    ],
+  );
+  // The networks the wallet holds a token on, the most valuable first, as
+  // Pay with orders its list: every one, also those where Earn offers nothing
+  // for the token (ETH on Base), since Pay with starts there and bridges
+  const heldNetworkIdsBySymbol = networkAssets?.heldNetworkIdsBySymbol;
+  const heldNetworksOf = useCallback(
+    (paySymbol: string) =>
+      heldNetworkIdsBySymbol?.get(paySymbol.toLowerCase()) ?? [],
+    [heldNetworkIdsBySymbol],
+  );
+  // What a card's form pays with, as its Pay with picks for it: the token
+  // picked there; else the card's own token (comparing a kind, the kind's
+  // largest holding) on the card's network where it is held and pays there,
+  // else where the wallet holds most of it (pickDefaultPayTokenAcrossNetworks:
+  // no bridge before a deposit, #312). Nothing of it held: the form's own
+  // choice, the same for every card
+  const payPlaceOf = useCallback(
+    (
+      offer: IEarnDesktopHoldOffer,
+    ): { symbol: string; networkId?: string } | undefined => {
+      if (payToken?.isPicked) {
+        return payToken;
+      }
+      const offerSymbol = getOfferSymbol(offer, tokenSymbol);
+      const paySymbol = pickedClass
+        ? (classPaySymbol ?? payToken?.symbol)
+        : offerSymbol;
+      if (!paySymbol) {
+        return undefined;
+      }
+      const held = heldNetworksOf(paySymbol);
+      if (!held.length) {
+        return payToken;
+      }
+      const offerNetworkId = getOfferNetworkId(offer);
+      // Another token pays there through a swap, which only an EVM
+      // network's receipt proves
+      const paysOnCardNetwork =
+        held.includes(offerNetworkId) &&
+        (paySymbol.toLowerCase() === offerSymbol.toLowerCase() ||
+          networkUtils.isEvmNetwork({ networkId: offerNetworkId }));
+      return {
+        symbol: paySymbol,
+        networkId: paysOnCardNetwork ? offerNetworkId : held[0],
+      };
+    },
+    [classPaySymbol, heldNetworksOf, payToken, pickedClass, tokenSymbol],
+  );
+  // What comes before a card's deposit: a bridge where Pay with's token is
+  // on another network than the card's (a swap on the way if it's another
+  // token too), a swap where it's another token on the card's network
+  const payRouteOf = useCallback(
+    (offer: IEarnDesktopHoldOffer): 'swap' | 'bridge' | undefined => {
+      if (
+        offer.kind === 'protocol' &&
+        earnUtils.isProtocolExecutedStake({
+          providerName: offer.item.provider.name,
+        })
+      ) {
+        return undefined;
+      }
+      const place = payPlaceOf(offer);
+      if (!place?.networkId) {
+        return undefined;
+      }
+      if (place.networkId !== getOfferNetworkId(offer)) {
+        return 'bridge';
+      }
+      const offerSymbol = getOfferSymbol(offer, tokenSymbol).toLowerCase();
+      return place.symbol.toLowerCase() === offerSymbol ? undefined : 'swap';
+    },
+    [payPlaceOf, tokenSymbol],
+  );
+
+  // A pick in the title keeps the card it was on where the new list has
+  // it: one token's card stays checked as its kind is compared, and back
+  const pickId = pickedClass
+    ? `class:${pickedClass}`
+    : `token:${tokenSymbol.toLowerCase()}`;
+  const [keyPickId, setKeyPickId] = useState(pickId);
+  // What was typed, carried to a form another token starts over
+  const typedAmountRef = useRef(openingAmount ?? '');
+  const [startAmount, setStartAmount] = useState(openingAmount);
+  if (keyPickId !== pickId) {
+    setKeyPickId(pickId);
+    setStartAmount(typedAmountRef.current || undefined);
+    // A kind starts on the wallet's largest holding of it, else on what Pay
+    // with showed; a token picked in Pay with stays either way
+    setClassPaySymbol(
+      pickedClass
+        ? (largestHeldSymbol(assetTokens, pickedClass) ??
+            payToken?.symbol ??
+            tokenSymbol)
+        : undefined,
+    );
+    const wasToken = keyPickId.startsWith('token:');
+    if (pickedClass && wasToken && pickedKey) {
+      setPickedKey(`${keyPickId.slice('token:'.length)}|${pickedKey}`);
+    } else if (!pickedClass && pickedKey?.includes('|')) {
+      const prefix = `${tokenSymbol.toLowerCase()}|`;
+      setPickedKey(
+        pickedKey.startsWith(prefix)
+          ? pickedKey.slice(prefix.length)
+          : undefined,
+      );
+    } else {
+      setPickedKey(undefined);
+    }
+  }
+  // The offer asked for, else the best rate, once both the protocol list and
+  // the lending markets are in: a market paying more would otherwise take the
+  // form over after it opened. The best anywhere, a bridge or a swap first
+  // where it needs one (11-05, the user's A), so the home row's rate is the
+  // card picked here
+  const { selectedAccount: completionSelection } = useSelectedAccount({
+    num: 0,
+  });
+  const contractAddress =
+    assetPick?.kind === 'token' && assetPick.networkId
+      ? normalizeTokenContractAddress({
+          networkId: assetPick.networkId,
+          contractAddress: assetPick.contractAddress,
+        })
+      : undefined;
+  const pickScope = JSON.stringify([
+    pickId,
+    scopeNetworkId,
+    contractAddress,
+    networkId,
+    completionSelection.walletId,
+    completionSelection.indexedAccountId,
+    completionSelection.othersWalletAccountId,
+    activeAccountId,
+    activeAccount.account?.address,
+  ]);
+  const openingAsset = useRef({ pickId, scopeNetworkId, contractAddress });
+  const committedOffer = useRef<
+    { scope: string; offer: IEarnDesktopHoldOffer } | undefined
+  >(undefined);
+  const match =
+    offers.find((offer) => offer.key === pickedKey) ??
+    // The guide names its vault by a key the list may spell otherwise
+    (isGuide && pickedKey === offerKey
+      ? offers.find(isGuideVaultOffer)
+      : undefined);
+  const heldOffer =
+    committedOffer.current?.scope === pickScope &&
+    committedOffer.current.offer.key === pickedKey
+      ? committedOffer.current.offer
+      : undefined;
+  const needsFirstChoice = Boolean(
+    isLoaded &&
+    offers.length &&
+    !match &&
+    !heldOffer &&
+    offerKey &&
+    pickedKey === offerKey &&
+    openingAsset.current.pickId === pickId &&
+    openingAsset.current.scopeNetworkId === scopeNetworkId &&
+    openingAsset.current.contractAddress === contractAddress,
+  );
+  // The offer asked for, where it is a vault: its own form opens in the
+  // window's place rather than the prompt for another (VAULT-07 step 4)
+  const missingVault =
+    needsFirstChoice && offerKey
+      ? parseEarnProtocolOfferKey(offerKey, scopeNetworkId ?? networkId)
+      : undefined;
+  const missingVaultKey = missingVault ? offerKey : undefined;
+  const missingVaultRef = useRef(missingVault);
+  missingVaultRef.current = missingVault;
+  useEffect(() => {
+    const vault = missingVaultRef.current;
+    if (missingVaultKey && vault) onOfferMissing?.(vault);
+  }, [missingVaultKey, onOfferMissing]);
+  // A refresh can remove a listed offer while its confirmation is open. Keep
+  // that form mounted so its receipt still belongs to the original protocol.
+  const missingOpenOffer = Boolean(heldOffer && (!isLoaded || !match));
+  const selected =
+    isLoaded && !needsFirstChoice
+      ? (match ?? heldOffer ?? offers[0])
+      : heldOffer;
+  useLayoutEffect(() => {
+    committedOffer.current = selected
+      ? { scope: pickScope, offer: selected }
+      : undefined;
+  }, [pickScope, selected]);
+  const unavailableAction = useMemo<IManagePositionFooterAction | undefined>(
+    () =>
+      missingOpenOffer
+        ? {
+            text: intl.formatMessage({
+              id: ETranslations.global_not_available,
+            }),
+            disabled: true,
+            onPress: () => {},
+            allowStatusQuery: true,
+          }
+        : undefined,
+    [intl, missingOpenOffer],
+  );
+  const selectedSymbol = selected
+    ? getOfferSymbol(selected, tokenSymbol)
+    : tokenSymbol;
+  const selectedLogo = logoOf(selectedSymbol) ?? logoURI;
+  // Kept from then on, so a refresh that reorders close rates doesn't swap
+  // the form while it is being filled
+  useEffect(() => {
+    if (selected && selected.key !== pickedKey) {
+      setPickedKey(selected.key);
+    }
+  }, [pickedKey, selected]);
+  const selectedKey = selected?.key;
+  useEffect(() => {
+    if (selectedKey) {
+      onOfferChange?.(selectedKey);
+    }
+  }, [onOfferChange, selectedKey]);
+
+  // The last protocol's result, shown dimmed by the next one's form until its
+  // own figures are in, so a switch doesn't blank the rows
+  const outcomeCarry = useMemo<{ current?: IEarnOutcome }>(() => ({}), []);
+  // An offer filling another form starts it over, and the typed amount goes
+  // along (typedAmountRef and startAmount above)
+  const handleAmountChange = useCallback(
+    (value: string) => {
+      if (isScopedDraftCurrent && !isScopedDraftCurrent()) return;
+      typedAmountRef.current = value;
+      // A box with no amount left (emptied, or "0." after a Backspace) has
+      // no figures to carry to the next protocol, nor to the next amount
+      if (!new BigNumber(value).gt(0)) {
+        outcomeCarry.current = undefined;
+      }
+      onAmountChange?.(value);
+    },
+    [isScopedDraftCurrent, onAmountChange, outcomeCarry],
+  );
+  // What went in: the form's own figure (paid in another token, or typed),
+  // read as the deposit lands, with the result the form showed for it. A
+  // completion without one, or for another account or offer, has no receipt
+  const selectedReceiptTarget = selected ? getOfferTarget(selected) : undefined;
+  const selectedReceiptLogo = selected ? getOfferLogo(selected) : undefined;
+  let selectedReceiptProvider: string | undefined;
+  if (selected) {
+    selectedReceiptProvider =
+      selected.kind === 'lending'
+        ? selected.offer.market.provider
+        : selected.item.provider.name;
+  }
+  const completionScope = useCommittedEarnScopeGuard(
+    JSON.stringify([
+      completionSelection.walletId,
+      completionSelection.indexedAccountId,
+      completionSelection.othersWalletAccountId,
+      activeAccount.account?.id,
+      activeAccount.account?.address,
+      activeAccount.indexedAccount?.id,
+      selected?.key,
+    ]),
+  );
+  const { isCurrent: isSelectionCurrent } = useEarnSelectorRevision();
+  const handleDeposited = useMemo(
+    () =>
+      onDeposited
+        ? (deposited?: string, info?: IWithdrawSuccessInfo) => {
+            if (
+              !completionScope.isCurrent() ||
+              !isSelectionCurrent() ||
+              !deposited
+            )
+              return;
+            onDeposited(
+              deposited,
+              {
+                amount: deposited,
+                symbol: info?.symbol || selectedSymbol,
+                target: selectedReceiptTarget,
+                targetLogoURI: selectedReceiptLogo,
+                provider: selectedReceiptProvider,
+                // The receipt takes the quote captured by the submitting
+                // form; native forms capture none, so it keeps the carried
+                // figure until the phone design's done view lands
+                outcome: isEarnDesktopDesignPlatform()
+                  ? info?.receiptOutcome
+                  : outcomeCarry.current,
+              },
+              () => completionScope.isCurrent() && isSelectionCurrent(),
+            );
+          }
+        : undefined,
+    [
+      completionScope,
+      isSelectionCurrent,
+      onDeposited,
+      outcomeCarry,
+      selectedReceiptLogo,
+      selectedReceiptProvider,
+      selectedReceiptTarget,
+      selectedSymbol,
+    ],
+  );
+
+  // Every offer in view: a pick goes to the form at once, with what was typed
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const handleRoutePick = useCallback((offer: IEarnDesktopHoldOffer) => {
+    if (isRunningRef.current || offer.key === selectedRef.current?.key) {
+      return;
+    }
+    easeModalHeightChanges();
+    setStartAmount(typedAmountRef.current || undefined);
+    setPickedKey(offer.key);
+  }, []);
+  const warmOffer = useWarmOfferForm({
+    networkId,
+    symbol: tokenSymbol,
+    logoURI,
+    logoOf,
+  });
+
+  // One token's offers end on its whole kind (D200, D212): every token of
+  // it on every network, as the home's list of the kind spans them, at the
+  // best rate any pays. Not for a kind's own comparison, nor for an offer
+  // alone, nor for the tokens of no kind
+  const tokenKind = tokenBySymbol.get(tokenSymbol.toLowerCase())?.type;
+  // The home's list of the kind where the home has one: the desktop design's
+  // (D130) and the phone design's home (P466)
+  const comparesClassHere =
+    !onCompareClass || (!isEarnDesktopDesignPlatform() && !isPhoneHome);
+  const classHint = useMemo(() => {
+    if (pickedClass || offerOnly || !assetTokens) {
+      return undefined;
+    }
+    if (comparesClassHere ? !onAssetPickChange : !onCompareClass) {
+      return undefined;
+    }
+    if (!tokenKind || tokenKind === 'other') {
+      return undefined;
+    }
+    const kindTokens = assetTokens.filter((token) => token.type === tokenKind);
+    const best = Math.max(0, ...kindTokens.map((token) => token.rate ?? 0));
+    return {
+      assetClass: tokenKind,
+      rate: best > 0 ? best : undefined,
+      logos: kindTokens
+        .toSorted((a, b) => (b.rate ?? 0) - (a.rate ?? 0))
+        .map((token) => token.logoURI),
+    };
+  }, [
+    assetTokens,
+    comparesClassHere,
+    offerOnly,
+    onAssetPickChange,
+    onCompareClass,
+    pickedClass,
+    tokenKind,
+  ]);
+  const handleClassHint = useCallback(() => {
+    if (!classHint || isRunningRef.current) {
+      return;
+    }
+    // The home's list of the kind (D130, P466); today's phone home has none,
+    // and the form compares the kind here
+    if (!comparesClassHere) {
+      onCompareClass?.(classHint.assetClass);
+      return;
+    }
+    easeModalHeightChanges();
+    onAssetPickChange?.({
+      kind: 'class',
+      assetClass: classHint.assetClass,
+      networkId: scopeNetworkId,
+    });
+  }, [
+    classHint,
+    comparesClassHere,
+    onAssetPickChange,
+    onCompareClass,
+    scopeNetworkId,
+  ]);
+  const tokenOf = useCallback(
+    (offer: IEarnDesktopHoldOffer) => {
+      const offerSymbol = getOfferSymbol(offer, tokenSymbol);
+      return { symbol: offerSymbol, logoURI: logoOf(offerSymbol) };
+    },
+    [logoOf, tokenSymbol],
+  );
+
+  // What the portfolio holds in each offer, for the picked card's facts
+  const [portfolioCache] = useEarnPortfolioInvestmentsAtom();
+  const earnAccountKey = useEarnAccountKey();
+  const accountScope = earnPortfolioDataScope({
+    earnAccountKey,
+    account: activeAccount.account,
+    indexedAccountId: activeAccount.indexedAccount?.id,
+  });
+  const portfolioDeposits = useMemo(() => {
+    const entry = earnAccountKey ? portfolioCache[earnAccountKey] : undefined;
+    return sumPortfolioDeposits(
+      entry?.accountScope === accountScope ? entry.investments : [],
+    );
+  }, [accountScope, earnAccountKey, portfolioCache]);
+  // The picked card's Details: the window closes and the offer's details
+  // page opens, its form on what was typed here and Pay with's token
+  const navigation = useAppNavigation();
+  const { activeAccount: detailsAccount } = useActiveAccount({ num: 0 });
+  const { selectedAccount: detailsSelection } = useSelectedAccount({ num: 0 });
+  const detailsOwner = useVerifiedExternalWalletOwner(
+    detailsSelection.othersWalletAccountId,
+  );
+  const detailsScope = useCommittedEarnScopeGuard(
+    JSON.stringify([
+      detailsSelection.othersWalletAccountId,
+      detailsSelection.indexedAccountId,
+      detailsSelection.walletId,
+      detailsSelection.deriveType,
+      detailsOwner.ownerToken,
+      detailsOwner.sharedRevision,
+      detailsAccount.account?.id,
+      detailsAccount.indexedAccount?.id,
+      selected?.key,
+      tokenSymbol,
+      scopeNetworkId,
+    ]),
+  );
+  const detailsInFlight = useRef(false);
+  const payKeyRef = useRef(payKey);
+  useLayoutEffect(() => {
+    payKeyRef.current = payKey;
+  }, [payKey]);
+  const handleOpenDetails = useCallback(
+    async (offer: IEarnDesktopHoldOffer) => {
+      if (detailsInFlight.current || isRunningRef.current) return;
+      // The page under the window is this offer's: Back to it (VAULT-ORIGIN)
+      if (offer.key === vaultPageOfferKey) {
+        navigation.popStack();
+        return;
+      }
+      // The phone design keeps the panel: the page is pushed in it, and Back
+      // returns to the form as it was left (P490). A market's supply side is
+      // its reserve page, read-only, as the Loans panel opens it (LEND-05)
+      if (isPhoneSheet) {
+        if (offer.kind === 'lending') {
+          const { offer: lending } = offer;
+          navigation.push(EModalStakingRoutes.BorrowReserveDetails, {
+            networkId: lending.market.networkId,
+            provider: lending.market.provider,
+            marketAddress: lending.market.marketAddress,
+            reserveAddress: lending.reserveAddress,
+            symbol: lending.symbol,
+            logoURI: lending.logoURI,
+            accountId: detailsSelection.othersWalletAccountId,
+            indexedAccountId:
+              detailsSelection.indexedAccountId ||
+              detailsAccount.indexedAccount?.id,
+            tab: 'supply',
+          });
+          return;
+        }
+        const offerSymbol = getOfferSymbol(offer, tokenSymbol);
+        const providerName = offer.item.provider.name;
+        navigation.push(EModalStakingRoutes.EarnSheetVaultDetails, {
+          networkId: offer.item.network.networkId,
+          symbol: offerSymbol,
+          provider: providerName,
+          vault: earnUtils.shouldSendEarnProtocolVault({ providerName })
+            ? offer.item.provider.vault
+            : undefined,
+          vaultName: offer.item.provider.vaultName,
+          logoURI: logoOf(offerSymbol) ?? logoURI,
+        });
+        return;
+      }
+      if (!detailsOwner.isCurrent()) return;
+      detailsInFlight.current = true;
+      try {
+        const isCurrent = detailsScope.capture();
+        const targetNetworkId = getOfferNetworkId(offer);
+        const typed = typedAmountRef.current;
+        const selectedPayKey = payKeyRef.current;
+        const indexedAccountId =
+          detailsSelection.indexedAccountId ||
+          detailsAccount.indexedAccount?.id;
+        let resolvedAccountId: string | undefined;
+        try {
+          if (!(await detailsOwner.verifyCurrent())) return;
+          if (onLeaveForDetails) {
+            const account =
+              await backgroundApiProxy.serviceStaking.getEarnAccount({
+                accountId: detailsSelection.othersWalletAccountId || '',
+                indexedAccountId,
+                networkId: targetNetworkId,
+                btcOnlyTaproot: true,
+              });
+            resolvedAccountId = account?.accountId;
+          }
+        } catch {
+          // Details can still open when no return account is available.
+        }
+        if (
+          !(await detailsOwner.verifyCurrent()) ||
+          !isCurrent() ||
+          typedAmountRef.current !== typed ||
+          payKeyRef.current !== selectedPayKey
+        )
+          return;
+        const carried = {
+          amount: new BigNumber(typed).gt(0) ? typed : undefined,
+          payKey: selectedPayKey,
+          draftOwner:
+            detailsSelection.othersWalletAccountId && detailsOwner.ownerToken
+              ? {
+                  accountId: detailsSelection.othersWalletAccountId,
+                  ownerToken: detailsOwner.ownerToken,
+                }
+              : undefined,
+        };
+        onLeaveForDetails?.(
+          offer.kind === 'lending'
+            ? ETabEarnRoutes.BorrowReserveDetails
+            : ETabEarnRoutes.EarnProtocolDetails,
+          {
+            offerKey: offer.key,
+            networkId: targetNetworkId,
+            accountId: resolvedAccountId,
+            ...carried,
+          },
+        );
+        navigation.popStack();
+        if (offer.kind === 'lending') {
+          const { offer: lending } = offer;
+          EarnNavigation.pushToLendingReserve(navigation, {
+            networkId: lending.market.networkId,
+            provider: lending.market.provider,
+            marketAddress: lending.market.marketAddress,
+            reserveAddress: lending.reserveAddress,
+            symbol: lending.symbol,
+            logoURI: lending.logoURI,
+            accountId:
+              resolvedAccountId || detailsSelection.othersWalletAccountId,
+            indexedAccountId,
+          });
+          return;
+        }
+        const offerSymbol = getOfferSymbol(offer, tokenSymbol);
+        const providerName = offer.item.provider.name;
+        void EarnNavigation.pushToEarnProtocolDetails(navigation, {
+          networkId: offer.item.network.networkId,
+          symbol: offerSymbol,
+          provider: providerName,
+          vault: earnUtils.shouldSendEarnProtocolVault({ providerName })
+            ? offer.item.provider.vault
+            : undefined,
+          vaultName: offer.item.provider.vaultName,
+          logoURI: logoOf(offerSymbol) ?? logoURI,
+          ...carried,
+        });
+      } finally {
+        detailsInFlight.current = false;
+      }
+    },
+    [
+      detailsAccount.indexedAccount?.id,
+      detailsSelection.indexedAccountId,
+      detailsSelection.othersWalletAccountId,
+      detailsOwner,
+      detailsScope,
+      isPhoneSheet,
+      logoOf,
+      logoURI,
+      navigation,
+      onLeaveForDetails,
+      tokenSymbol,
+      vaultPageOfferKey,
+    ],
+  );
+  const guideWindow = useEarnGuideWindow({
+    isGuide,
+    isDepositSent: isGuideDepositSent,
+    isGuideOffer: Boolean(selected && isGuideVaultOffer(selected)),
+    tokenLogoURI: selectedLogo,
+  });
+  const { stripCard: guideStripCard, onStripPress: onGuideStripPress } =
+    guideWindow;
+  // The strip at the guide's last step ends the guide as it opens the
+  // offer's page (D172)
+  const handleGuideStripDetails = useCallback(
+    (offer: IEarnDesktopHoldOffer) => {
+      onGuideStripPress?.();
+      return handleOpenDetails(offer);
+    },
+    [handleOpenDetails, onGuideStripPress],
+  );
+  const renderFacts = useCallback(
+    (
+      offer: IEarnDesktopHoldOffer,
+      isSelected: boolean,
+      isUnderForm = false,
+    ) => {
+      const face = isUnderForm
+        ? buildOfferRowProps(offer, { intl })
+        : undefined;
+      // The guide's last card under the picked offer's strip, not in the
+      // phone's Offers page
+      const guideCard =
+        isSelected && guideStripCard && (isUnderForm || !isPhoneSheet) ? (
+          <EarnPhoneGuideCard
+            {...guideStripCard}
+            arrow="up"
+            fill={isPhoneSheet}
+          />
+        ) : null;
+      const facts = (
+        <EarnOfferFacts
+          offer={offer}
+          symbol={tokenSymbol}
+          isShown={isSelected}
+          logoURI={face?.logoURI}
+          name={face ? face.subtitle || face.name : undefined}
+          depositedFiatValue={
+            offer.kind === 'lending'
+              ? offer.offer.depositedFiatValue
+              : findPositionDeposit(portfolioDeposits, {
+                  provider: offer.item.provider.name,
+                  networkId: offer.item.network.networkId,
+                  symbol: getOfferSymbol(offer, tokenSymbol),
+                  vault: offer.item.provider.vault,
+                })
+          }
+          onDetails={
+            isSelected && onGuideStripPress
+              ? handleGuideStripDetails
+              : handleOpenDetails
+          }
+          disabled={isRunning}
+          isPhoneStrip={isUnderForm && isPhoneSheet}
+        />
+      );
+      return guideCard ? (
+        <YStack gap="$3">
+          {facts}
+          {guideCard}
+        </YStack>
+      ) : (
+        facts
+      );
+    },
+    [
+      guideStripCard,
+      handleGuideStripDetails,
+      handleOpenDetails,
+      intl,
+      isPhoneSheet,
+      isRunning,
+      onGuideStripPress,
+      portfolioDeposits,
+      tokenSymbol,
+    ],
+  );
+
+  const isWindowColumns = useIsEarnWindowColumns();
+  // The full router lists its offers whatever their number
+  const listsRoutes =
+    needsFirstChoice ||
+    (missingOpenOffer && offers.length > 0) ||
+    offers.length > 1 ||
+    Boolean(classHint) ||
+    routesBeside;
+  // Beside the form only where the modal is wide and the window holds it;
+  // under the amount box otherwise
+  const isRoutesBeside = routesBeside && isWindowColumns;
+  // Past 1024 px the form moves beside the offers or under them and is built
+  // anew there: it starts on what was typed, as for another token's form
+  const [shownBeside, setShownBeside] = useState(isRoutesBeside);
+  if (shownBeside !== isRoutesBeside) {
+    setShownBeside(isRoutesBeside);
+    setStartAmount(typedAmountRef.current || undefined);
+  }
+  const routes = listsRoutes ? (
+    <EarnOfferRoutes
+      offers={offers}
+      selectedKey={selected?.key}
+      networkLogoURI={network?.logoURI}
+      compactSpacing={isRoutesBeside}
+      // Comparing a kind of token, each card names its own
+      tokenOf={pickedClass ? tokenOf : undefined}
+      payRouteOf={networkAssets ? payRouteOf : undefined}
+      showsNetwork={Boolean(networkAssets) && !scopeNetworkId}
+      disabled={isRunning}
+      footer={
+        classHint ? (
+          <EarnClassHint
+            label={getEarnAssetClassLabel(intl, classHint.assetClass)}
+            logos={classHint.logos}
+            rate={classHint.rate}
+            disabled={isRunning}
+            onPress={handleClassHint}
+          />
+        ) : null
+      }
+      // Beside the form, the picked offer's facts stand under the form's
+      // button: every card keeps one height, and a pick moves no card
+      renderFacts={isRoutesBeside ? undefined : renderFacts}
+      onSelect={handleRoutePick}
+      onHoverIn={warmOffer}
+    />
+  ) : null;
+  // The phone design's Offers page (P412) lists what the cards would: the
+  // form publishes them while it is up, and a pick there comes back here
+  const sheetId = useId();
+  const handleOpenOffers = useCallback(() => {
+    if (isRunningRef.current) return;
+    navigation.push(EModalStakingRoutes.EarnOffers, { sheetId });
+  }, [navigation, sheetId]);
+  const showsOfferNetwork = Boolean(networkAssets) && !scopeNetworkId;
+  useLayoutEffect(() => {
+    if (!isPhoneSheet) {
+      // A web window widened past 768 px: the Offers page over it closes
+      clearEarnOffersSheet(sheetId);
+      return;
+    }
+    publishEarnOffersSheet(sheetId, {
+      offers,
+      selectedKey: selected?.key,
+      networkLogoURI: network?.logoURI,
+      showsNetwork: showsOfferNetwork,
+      tokenOf: pickedClass ? tokenOf : undefined,
+      payRouteOf: networkAssets ? payRouteOf : undefined,
+      disabled: isRunning,
+      networkField: phoneNetworkField,
+      compareClass: classHint
+        ? {
+            assetClass: classHint.assetClass,
+            rate: classHint.rate,
+            logos: classHint.logos,
+            opensHome: !comparesClassHere,
+            onPress: handleClassHint,
+          }
+        : undefined,
+      onSelect: handleRoutePick,
+    });
+  }, [
+    classHint,
+    comparesClassHere,
+    handleClassHint,
+    handleRoutePick,
+    isPhoneSheet,
+    isRunning,
+    network?.logoURI,
+    networkAssets,
+    offers,
+    payRouteOf,
+    phoneNetworkField,
+    pickedClass,
+    selected?.key,
+    sheetId,
+    showsOfferNetwork,
+    tokenOf,
+  ]);
+  useEffect(() => () => clearEarnOffersSheet(sheetId), [sheetId]);
+  let offerSwitch: ReactNode = null;
+  if (isPhoneSheet) {
+    // The offer the form is on, as one card: a press opens the Offers page,
+    // where there is anything to switch to
+    offerSwitch = selected ? (
+      <EarnOfferOptionCard
+        testID="earn-phone-offer-card"
+        offer={selected}
+        networkLogoURI={getOfferNetwork(selected).logoURI || network?.logoURI}
+        networkName={
+          showsOfferNetwork ? getOfferNetwork(selected).name : undefined
+        }
+        token={pickedClass ? tokenOf(selected) : undefined}
+        payRoute={networkAssets ? payRouteOf(selected) : undefined}
+        disabled={isRunning}
+        onOpen={offerOnly ? undefined : handleOpenOffers}
+      />
+    ) : null;
+  } else if (isRoutesBeside) {
+    offerSwitch = ROUTES_BESIDE_SLOT;
+  } else if (listsRoutes) {
+    offerSwitch = routes;
+  } else if (selected) {
+    offerSwitch = (
+      <EarnOfferRow offer={selected} networkLogoURI={network?.logoURI} />
+    );
+  }
+
+  const hasNoOffers = isLoaded && !offers.length && !heldOffer;
+  // Until an offer's form lifts its own controls, the window keeps an
+  // inactive History clock in their place (the shell below lifts its own)
+  const showsFormStandIn =
+    !hasNoOffers && (needsFirstChoice || (!selected && isRoutesBeside));
+  useEffect(() => {
+    if (!showsFormStandIn || !onHeaderRightChange) return undefined;
+    onHeaderRightChange(LOADING_HEADER_CONTROLS);
+    return () => onHeaderRightChange(null);
+  }, [showsFormStandIn, onHeaderRightChange]);
+  // The pick heads the form, over the amount it is paid with. The wide
+  // window keeps it in its header instead and hands none here
+  const pickRow = pickPill ? (
+    <XStack px="$5" pt="$3" pb="$1">
+      {pickPill}
+    </XStack>
+  ) : null;
+  const withPick = (form: ReactNode) =>
+    pickRow ? (
+      <YStack>
+        {pickRow}
+        {form}
+      </YStack>
+    ) : (
+      form
+    );
+  if (hasNoOffers) {
+    // The pick stays, to pick another
+    return withPick(
+      <YStack px="$5" py="$10" ai="center">
+        <SizableText size="$bodyLg" color="$textSubdued">
+          {intl.formatMessage({ id: ETranslations.global_no_data })}
+        </SizableText>
+      </YStack>,
+    );
+  }
+  // The vault's own form takes the window (the effect above); the loading
+  // form below holds its place until then
+  const waitsOnVaultForm = Boolean(missingVault && onOfferMissing);
+  if (needsFirstChoice && !waitsOnVaultForm) {
+    // The offer asked for is gone: the form's frame, its button waiting on
+    // a card (no other offer is taken in its place)
+    const prompt = (
+      <EarnOfferFormSkeleton
+        confirmText={intl.formatMessage({
+          id: ETranslations.defi_select_protocol,
+        })}
+      />
+    );
+    return isRoutesBeside ? (
+      <EarnOffersBesideLayout header={pickRow} form={prompt} column={routes} />
+    ) : (
+      withPick(
+        <YStack>
+          {prompt}
+          {routes}
+        </YStack>,
+      )
+    );
+  }
+  if (!selected) {
+    if (isRoutesBeside) {
+      return (
+        <EarnOffersBesideLayout
+          header={pickRow}
+          form={<EarnOfferFormSkeleton />}
+          column={<EarnOfferCardsSkeleton />}
+        />
+      );
+    }
+    return withPick(
+      <ManageSectionShell
+        type={EManagePositionType.Staking}
+        fallbackTokenImageUri={selectedLogo}
+        isPendleProvider={false}
+        hasProtocolSwitch
+        isInModalContext
+        depositOnly
+        hasPayWith
+        liftsHeaderControls
+        onHeaderRightChange={onHeaderRightChange}
+      />,
+    );
+  }
+  const form = (
+    <EarnGuideFooterSlotContext.Provider value={guideWindow.footerSlot}>
+      <EarnFormRunningContext.Provider value={beginRunning}>
+        <EarnOutcomeCarryContext.Provider value={outcomeCarry}>
+          <OfferDepositForm
+            // Another network's offer starts the form over on its network
+            key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
+              selected,
+              selectedSymbol,
+            )}`}
+            offer={selected}
+            symbol={selectedSymbol}
+            networkId={getOfferNetworkId(selected) || networkId}
+            logoURI={selectedLogo}
+            logoOf={logoOf}
+            initialAmount={startAmount}
+            payWith={payWith}
+            offerSwitch={offerSwitch}
+            onAmountChange={handleAmountChange}
+            onHeaderRightChange={onHeaderRightChange}
+            onDeposited={handleDeposited}
+            footerActionOverride={
+              unavailableAction ??
+              guideWindow.footerAction ??
+              footerActionOverride
+            }
+            utm={utm}
+          />
+        </EarnOutcomeCarryContext.Provider>
+      </EarnFormRunningContext.Provider>
+    </EarnGuideFooterSlotContext.Provider>
+  );
+  if (isPhoneSheet) {
+    // Its lines (what goes in, the fee) under the offer's card, as the
+    // phone design orders them
+    return (
+      <EarnFormCompactContext.Provider value>
+        {withPick(
+          <EarnFormOffersInlineContext.Provider value>
+            <EarnSheetPhoneLayout
+              form={form}
+              strip={renderFacts(selected, true, true)}
+            />
+          </EarnFormOffersInlineContext.Provider>,
+        )}
+      </EarnFormCompactContext.Provider>
+    );
+  }
+  return (
+    <EarnFormCompactContext.Provider value>
+      {isRoutesBeside ? (
+        <EarnOffersBesideLayout
+          header={pickRow}
+          form={form}
+          facts={renderFacts(selected, true, true)}
+          column={routes}
+        />
+      ) : (
+        withPick(
+          <EarnFormOffersInlineContext.Provider value={listsRoutes}>
+            {form}
+          </EarnFormOffersInlineContext.Provider>,
+        )
+      )}
+    </EarnFormCompactContext.Provider>
+  );
+}
+
+type IEarnOffersDepositProps = Omit<
+  ComponentProps<typeof EarnOffersDepositContent>,
+  'onScopedPayKeyChange' | 'isScopedDraftCurrent'
+>;
+
+export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
+  const { selectedAccount } = useSelectedAccount({ num: 0 });
+  const { activeAccount } = useActiveAccount({ num: 0 });
+  const accountId = selectedAccount.othersWalletAccountId;
+  const isExternal = isEarnOwnerGuardedAccount(accountId);
+  const owner = useVerifiedExternalWalletOwner(
+    isExternal ? accountId : undefined,
+  );
+  const selector = useEarnSelectorRevision();
+  const currentIdentity =
+    isExternal && accountId
+      ? getEarnDraftExternalIdentity(activeAccount.dbAccount, accountId)
+      : undefined;
+  const initialIdentity = useRef(currentIdentity);
+  const drafts = useRef(
+    new Map<string, { amount?: string; payKey?: string }>(),
+  );
+  const seeded = useRef(false);
+  const ready = Boolean(
+    isExternal && owner.isReady && owner.ownerToken && owner.isCurrent(),
+  );
+  const ownerKey = ready ? JSON.stringify([accountId, owner.ownerToken]) : '';
+  const canUseInitial = Boolean(
+    props.draftOwner
+      ? props.draftOwner.accountId === accountId &&
+          props.draftOwner.ownerToken === owner.ownerToken
+      : initialIdentity.current && initialIdentity.current === currentIdentity,
+  );
+  const initialDraft = useMemo(
+    () =>
+      canUseInitial
+        ? { amount: props.amount, payKey: props.startPayKey }
+        : undefined,
+    [canUseInitial, props.amount, props.startPayKey],
+  );
+  const draft =
+    drafts.current.get(ownerKey) ??
+    (!seeded.current ? initialDraft : undefined);
+  useLayoutEffect(() => {
+    if (!ready || !ownerKey || drafts.current.has(ownerKey)) return;
+    drafts.current.set(ownerKey, !seeded.current ? (initialDraft ?? {}) : {});
+    if (initialDraft) seeded.current = true;
+  }, [ready, ownerKey, initialDraft]);
+
+  if (!isExternal) return <EarnOffersDepositContent {...props} />;
+  const isScopedDraftCurrent = () =>
+    ready && owner.isCurrent() && selector.isCurrent();
+  const updateDraft = (
+    change: { amount?: string; payKey?: string },
+    kind: 'amount' | 'payKey',
+  ) => {
+    if (!isScopedDraftCurrent()) return;
+    const previous = drafts.current.get(ownerKey) ?? draft ?? {};
+    drafts.current.set(ownerKey, { ...previous, ...change });
+    if (kind === 'amount') props.onAmountChange?.(change.amount ?? '');
+  };
+  const form = (
+    <EarnOffersDepositContent
+      {...props}
+      key={ownerKey}
+      amount={draft?.amount}
+      startPayKey={draft?.payKey}
+      isScopedDraftCurrent={isScopedDraftCurrent}
+      onAmountChange={(value) => updateDraft({ amount: value }, 'amount')}
+      onScopedPayKeyChange={(value) => updateDraft({ payKey: value }, 'payKey')}
+    />
+  );
+  return (
+    <ExternalOwnerRetainedView
+      scopeKey={JSON.stringify([selectedAccount.walletId, accountId])}
+      ownerToken={ready ? owner.ownerToken : undefined}
+      pending={!ready}
+      pendingContent={<Spinner />}
+    >
+      {ready ? form : <Spinner />}
+    </ExternalOwnerRetainedView>
+  );
+}

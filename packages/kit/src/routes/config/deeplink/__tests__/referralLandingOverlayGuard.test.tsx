@@ -1,6 +1,3 @@
-import type { ReactElement } from 'react';
-import { isValidElement } from 'react';
-
 import { CommonActions } from '@react-navigation/native';
 
 import {
@@ -12,6 +9,7 @@ import {
   isNativeTablet,
   rootNavigationRef,
 } from '@onekeyhq/components';
+import type { IToastAction } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -120,8 +118,10 @@ function setRootRoutes(
 function getLatestToastContinueHandler() {
   const toastProps = mockedToastMessage.mock.calls.at(-1)?.[0];
   const actions = toastProps?.actions;
-  expect(isValidElement<{ onPress: () => void }>(actions)).toBe(true);
-  return (actions as ReactElement<{ onPress: () => void }>).props.onPress;
+  expect(actions && !Array.isArray(actions)).toBe(true);
+  const { onPress } = actions as IToastAction;
+  expect(onPress).toBeTruthy();
+  return onPress as () => void;
 }
 
 function createFormInstance({
@@ -184,6 +184,7 @@ describe('referralLandingOverlayGuard', () => {
     const blockingRoutes = [
       ERootRoutes.Modal,
       ERootRoutes.iOSFullScreen,
+      ERootRoutes.WalletConnectApproval,
       ERootRoutes.FullScreenPush,
       ERootRoutes.WebView,
       ERootRoutes.Onboarding,
@@ -234,7 +235,6 @@ describe('referralLandingOverlayGuard', () => {
     expect(showReferralBlockingOverlayToast({ onContinue })).toBe(true);
     expect(mockedToastMessage).toHaveBeenCalledWith(
       expect.objectContaining({
-        actionsAlign: 'left',
         duration: 60 * 60 * 1000,
         message: `translated:${ETranslations.referral_close_current_popup_desc}`,
         title: `translated:${ETranslations.referral_close_current_popup_title}`,
@@ -260,17 +260,21 @@ describe('referralLandingOverlayGuard', () => {
     ]);
   });
 
-  it('hides the close action on tablets', () => {
+  // OK-68801: the toast lasts an hour; without the action a tablet user had
+  // no way to dismiss it or go on to the binding.
+  it('offers the close action on tablets too', async () => {
     setRootRoutes([ERootRoutes.Main, ERootRoutes.Modal]);
     mockedIsNativeTablet.mockReturnValue(true);
+    mockedCloseAllDialogInstances.mockImplementation(async () => {
+      setRootRoutes([ERootRoutes.Main], 0);
+    });
+    const onContinue = jest.fn();
 
-    expect(showReferralBlockingOverlayToast({ onContinue: jest.fn() })).toBe(
-      true,
-    );
+    expect(showReferralBlockingOverlayToast({ onContinue })).toBe(true);
+    getLatestToastContinueHandler()();
+    await flushAsyncTasks();
 
-    const toastProps = mockedToastMessage.mock.calls.at(-1)?.[0];
-    expect(toastProps?.actions).toBeUndefined();
-    expect(toastProps?.actionsAlign).toBeUndefined();
+    expect(onContinue).toHaveBeenCalledTimes(1);
   });
 
   it('asks for confirmation before closing dirty form dialogs', async () => {

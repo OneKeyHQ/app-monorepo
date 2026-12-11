@@ -14,10 +14,8 @@ import { isBorrowReservesPending } from '../borrowDataStatus';
 import { useBorrowContext } from '../BorrowProvider';
 import { BorrowNavigation } from '../borrowUtils';
 
-import {
-  hasPositiveBorrowBalance,
-  isUnsupportedAaveNativeReserve,
-} from './borrowRepayPosition.utils';
+import { hasPositiveBorrowBalance } from './borrowBalance.utils';
+import { isUnsupportedAaveNativeReserve } from './borrowNativeReserve.utils';
 import {
   ActionField,
   AmountField,
@@ -112,8 +110,9 @@ export const BorrowedCard = () => {
     (item: IBorrowedAsset) => {
       if (!market) return;
       if (gtMd) {
-        // Desktop: navigate to details page
+        // Desktop: navigate to details page, on the borrow side
         BorrowNavigation.pushToBorrowReserveDetails(navigation, {
+          tab: 'borrow',
           networkId: market.networkId,
           provider: market.provider,
           marketAddress: market.marketAddress,

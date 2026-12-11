@@ -9,6 +9,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { FAQAccordion } from '@onekeyhq/kit/src/views/Staking/components/FAQAccordion';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -39,6 +40,7 @@ export function BorrowFAQSection({
 }) {
   const intl = useIntl();
   const media = useMedia();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const { result: faqData, isLoading } = usePromiseResult(
     async () => {
       if (
@@ -70,7 +72,10 @@ export function BorrowFAQSection({
   return (
     <DetailsSectionContainer
       title={intl.formatMessage({ id: ETranslations.global_faqs })}
-      titleTextProps={{ size: '$headingLg', color: '$text' }}
+      titleTextProps={{
+        size: isEarnDesktopDesign ? '$headingXl' : '$headingLg',
+        color: '$text',
+      }}
       showDivider={false}
     >
       {isLoading && !hasFaqList ? (

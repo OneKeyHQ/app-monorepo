@@ -85,8 +85,7 @@ function PerpDesktopLayout() {
         <XStack h={layout.bottomPanelHeaderHeight} alignItems="center">
           <XStack
             py="$3"
-            ml="$5"
-            mr="$2"
+            mx="$4"
             borderBottomWidth="$0.5"
             borderBottomColor="$borderActive"
           >

@@ -13,6 +13,7 @@ export const SwapTestIDs = {
   toAmountInput: 'swap-to-amount-input',
   maxButton: 'swap-max-button',
   balanceRefreshButton: 'swap-balance-refresh-button',
+  balanceDetailsButton: 'swap-balance-details-button',
 
   // Actions
   swapButton: 'swap-action-button',

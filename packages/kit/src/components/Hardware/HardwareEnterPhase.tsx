@@ -4,13 +4,13 @@ import type { ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Anchor,
   Button,
   ESwitchSize,
   Form,
   IconButton,
   Input,
+  Notice,
   Popover,
   SizableText,
   Stack,
@@ -130,7 +130,7 @@ export function EnterPhase({
   return (
     <Stack>
       <Stack pb="$5">
-        <Alert
+        <Notice
           title={intl.formatMessage({
             id: ETranslations.global_enter_passphrase_alert,
           })}

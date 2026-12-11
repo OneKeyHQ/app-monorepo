@@ -1,12 +1,15 @@
 import { useCallback, useMemo, useRef } from 'react';
 
+import { useIsFocused } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
 
 import {
   Divider,
+  GlassButtonCapsule,
   HeaderIconButton,
   Icon,
+  IconButton,
   InteractiveIcon,
   NavBackButton,
   Page,
@@ -27,6 +30,8 @@ import { FOLDABLE_IPHONE_TITLE_ITEM_WIDTH } from '@onekeyhq/kit/src/components/T
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
+import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
+import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -36,9 +41,11 @@ import {
 import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import type { IMarketTokenDetailRouteParams } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
+import type { IMarketTokenDetailPreview } from '@onekeyhq/shared/types/marketV2';
 
 import {
   MarketStarV2,
@@ -86,15 +93,30 @@ function AddressLineSkeleton() {
 export function MarketDetailHeader({
   showFavoriteButton = true,
   marketTokenCategory,
+  pendingMarketAsset,
+  routeTokenPreview,
 }: {
   showFavoriteButton?: boolean;
   marketTokenCategory?: string;
+  pendingMarketAsset?: IMarketTokenDetailRouteParams['pendingMarketAsset'];
+  routeTokenPreview?: IMarketTokenDetailPreview;
 }) {
   const media = useMedia();
   const intl = useIntl();
-  const { width: windowWidth } = useWindowDimensions();
-  const { left: safeAreaLeft, right: safeAreaRight } = useSafeAreaInsets();
-  const listingIdentity = useMarketDetailWatchlistIdentity();
+  const isFocused = useIsFocused();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  // The navigation bar spans the page, not the window: an iPad modal or a
+  // split-view pane is narrower than the window.
+  const containerWidth = useTabContainerWidth();
+  const headerBarWidth =
+    typeof containerWidth === 'number' ? containerWidth : windowWidth;
+  const {
+    top: safeAreaTop,
+    left: safeAreaLeft,
+    right: safeAreaRight,
+  } = useSafeAreaInsets();
+  const { watchlistContractAddress, ...listingIdentity } =
+    useMarketDetailWatchlistIdentity();
   const { stockId: listingStockId, assetId: listingAssetId } = listingIdentity;
   const { handleBackPress } = useMarketDetailBackNavigation();
   const navigation = useAppNavigation();
@@ -106,20 +128,52 @@ export function MarketDetailHeader({
     isNative,
     isStockToken,
   } = useMarketDetailHeaderDisplayData();
-  const { stockDetail, stockPreview } = useStockDetail();
+  const { stockDetail, stockPreview, isStockRoute } = useStockDetail();
   const { copyText } = useClipboard();
   const isOverlayPage = useIsOverlayPage();
-  const isMobileWebLayout = platformEnv.isWeb && !media.gtLg;
+  const isInPageHeaderTarget =
+    platformEnv.isNativeIOS26Plus &&
+    !platformEnv.isNativeIOSPad &&
+    !isFoldableIPhone() &&
+    !isOverlayPage;
+  const portraitHeaderGeometryRef = useRef<{
+    width: number;
+    top: number;
+    left: number;
+    right: number;
+  } | null>(null);
+  if (
+    isInPageHeaderTarget &&
+    isFocused &&
+    media.md &&
+    windowWidth <= windowHeight &&
+    safeAreaTop > 0
+  ) {
+    portraitHeaderGeometryRef.current = {
+      width: windowWidth,
+      top: safeAreaTop,
+      left: safeAreaLeft,
+      right: safeAreaRight,
+    };
+  }
+  const inPageHeaderGeometry = isInPageHeaderTarget
+    ? portraitHeaderGeometryRef.current
+    : null;
+  const isCompactDetailLayout =
+    !media.gtLg &&
+    (platformEnv.isWeb || (!platformEnv.isNative && isStockRoute));
   // DApp mode hides the sidebar above md, so this header owns global navigation.
   const showDappHeaderAboveDetail =
-    platformEnv.isWebDappMode && media.gtMd && isMobileWebLayout;
+    platformEnv.isWebDappMode && media.gtMd && isCompactDetailLayout;
 
   const networkLogoUri = useNetworkLogoUri({ networkId });
   const useListingStockHeader = Boolean(
-    (platformEnv.isNative || isMobileWebLayout) && isStockToken,
+    !pendingMarketAsset &&
+    (platformEnv.isNative || isCompactDetailLayout) &&
+    isStockToken,
   );
   const detailKind = resolveMarketMobileDetailKind({
-    isStockToken,
+    isStockToken: !pendingMarketAsset && isStockToken,
     marketTokenCategory,
   });
   let headerSubtitle: string | undefined;
@@ -127,7 +181,11 @@ export function MarketDetailHeader({
     headerSubtitle =
       stockDetail?.name || stockPreview?.name || tokenDetail?.stock?.subtitle;
   } else if (detailKind === 'topCoin') {
-    headerSubtitle = tokenDetail?.name;
+    headerSubtitle =
+      pendingMarketAsset?.name ??
+      pendingMarketAsset?.symbol ??
+      tokenDetail?.name ??
+      routeTokenPreview?.name;
   }
   const firstTradeTime =
     tokenDetail?.firstTradeTime ?? tokenDetailPreview?.firstTradeTime;
@@ -136,9 +194,8 @@ export function MarketDetailHeader({
     (typeof firstTradeTime === 'string' || typeof firstTradeTime === 'number')
       ? getTokenAgeLabel(intl, Number(firstTradeTime))
       : undefined;
-  const headerNetworkLogoUri = useListingStockHeader
-    ? undefined
-    : networkLogoUri;
+  const headerNetworkLogoUri =
+    useListingStockHeader || pendingMarketAsset ? undefined : networkLogoUri;
 
   const onPressTokenSelector = useCallback(() => {
     navigation.pushModal(EModalRoutes.MarketModal, {
@@ -153,17 +210,22 @@ export function MarketDetailHeader({
     });
   }, [listingAssetId, listingStockId, navigation, showFavoriteButton]);
 
+  const isNativeToken = isNative || tokenDetail?.isNative;
+  const copyableAddress = getCopyableMarketTokenAddress({
+    address: tokenDetail?.address,
+    isNative: isNativeToken,
+    networkId,
+  });
   const handleCopyAddress = useCallback(() => {
-    const address = tokenDetail?.address;
-    if (!address) {
+    if (!copyableAddress) {
       return;
     }
-    copyText(address);
+    copyText(copyableAddress);
     defaultLogger.dex.actions.dexCopyCA({
       copyFrom: ECopyFrom.Detail,
-      copiedContent: address,
+      copiedContent: copyableAddress,
     });
-  }, [copyText, tokenDetail?.address]);
+  }, [copyText, copyableAddress]);
 
   // Stabilize logoUrls to prevent re-renders from polling returning fresh array references
   const logoUrls = tokenDetail?.logoUrls;
@@ -175,13 +237,28 @@ export function MarketDetailHeader({
     stableLogoUrlsKeyRef.current = logoUrlsCacheKey;
   }
   const stableLogoUrls = stableLogoUrlsRef.current;
+  const previewLogoUrl =
+    pendingMarketAsset?.logoUrl ?? routeTokenPreview?.tokenImageUri;
+  const previewLogoUrls = useMemo(
+    () => (previewLogoUrl ? [previewLogoUrl] : undefined),
+    [previewLogoUrl],
+  );
   const headerIdentity = resolveMarketDetailHeaderIdentity({
     isStockToken: useListingStockHeader,
     stockSymbol: stockDetail?.symbol || stockPreview?.symbol,
     stockLogoUrl: stockDetail?.logoUrl || stockPreview?.logoUrl,
-    tokenSymbol: tokenDetail?.symbol,
-    tokenLogoUrl: tokenDetail?.logoUrl,
-    tokenLogoUrls: stableLogoUrls,
+    tokenSymbol:
+      pendingMarketAsset?.symbol ??
+      tokenDetail?.symbol ??
+      routeTokenPreview?.symbol,
+    tokenLogoUrl: pendingMarketAsset
+      ? pendingMarketAsset.logoUrl
+      : (tokenDetail?.logoUrl ?? routeTokenPreview?.tokenImageUri),
+    tokenLogoUrls: pendingMarketAsset
+      ? previewLogoUrls
+      : (stableLogoUrls ??
+        routeTokenPreview?.tokenImageUris ??
+        previewLogoUrls),
   });
 
   const customHeaderLeft = useMemo(
@@ -206,9 +283,9 @@ export function MarketDetailHeader({
     ? FOLDABLE_IPHONE_TITLE_ITEM_WIDTH
     : Math.max(
         0,
-        windowWidth -
-          safeAreaLeft -
-          safeAreaRight -
+        (inPageHeaderGeometry?.width ?? headerBarWidth) -
+          (inPageHeaderGeometry?.left ?? safeAreaLeft) -
+          (inPageHeaderGeometry?.right ?? safeAreaRight) -
           40 -
           44 -
           (showFavoriteButton ? 100 : 44) -
@@ -235,6 +312,7 @@ export function MarketDetailHeader({
         <Token
           size={platformEnv.isNativeIOS26Plus ? 'sm' : 'md'}
           tokenImageUri={headerIdentity.logoUrl}
+          symbol={headerIdentity.symbol}
           tokenImageUris={headerIdentity.logoUrls}
           networkImageUri={headerNetworkLogoUri}
           fallbackIcon="CryptoCoinOutline"
@@ -248,7 +326,7 @@ export function MarketDetailHeader({
               onPress: onPressTokenSelector,
               hoverStyle: { opacity: 0.8 },
               pressStyle: { opacity: 0.6 },
-              cursor: 'pointer',
+              cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
             })}
           >
             <SizableText size="$headingLg" numberOfLines={1} flexShrink={1}>
@@ -288,7 +366,7 @@ export function MarketDetailHeader({
               {headerSubtitle || '--'}
             </SizableText>
           ) : null}
-          {detailKind === 'trending' && (tokenDetail?.address || !isNative) ? (
+          {detailKind === 'trending' && (copyableAddress || !isNativeToken) ? (
             <XStack ai="center" gap="$1" minWidth={0}>
               {tokenAgeLabel ? (
                 <>
@@ -299,7 +377,7 @@ export function MarketDetailHeader({
                   >
                     {tokenAgeLabel}
                   </SizableText>
-                  {tokenDetail?.address ? (
+                  {copyableAddress ? (
                     <Divider
                       vertical
                       backgroundColor="$borderSubdued"
@@ -309,7 +387,7 @@ export function MarketDetailHeader({
                   ) : null}
                 </>
               ) : null}
-              {tokenDetail?.address ? (
+              {copyableAddress ? (
                 <XStack ai="center" gap="$1" flexShrink={1} minWidth={0}>
                   <SizableText
                     size="$bodySm"
@@ -322,7 +400,7 @@ export function MarketDetailHeader({
                     onPress={handleCopyAddress}
                   >
                     {accountUtils.shortenAddress({
-                      address: tokenDetail.address,
+                      address: copyableAddress,
                       leadingLength: 6,
                       trailingLength: 4,
                     })}
@@ -335,7 +413,7 @@ export function MarketDetailHeader({
                   />
                 </XStack>
               ) : null}
-              {!tokenDetail?.address && !isNative ? (
+              {!copyableAddress && !isNativeToken ? (
                 <AddressLineSkeleton />
               ) : null}
             </XStack>
@@ -352,8 +430,8 @@ export function MarketDetailHeader({
       tokenAgeLabel,
       tokenDetail?.communityRecognized,
       tokenDetail?.launchpad,
-      tokenDetail?.address,
-      isNative,
+      copyableAddress,
+      isNativeToken,
       headerNetworkLogoUri,
       isOverlayPage,
       onPressTokenSelector,
@@ -371,9 +449,9 @@ export function MarketDetailHeader({
   const { checked: starChecked, onPress: onStarPress } = useStarV2Checked({
     ...listingIdentity,
     chainId: networkId ?? '',
-    contractAddress: tokenDetail?.address ?? '',
+    contractAddress: watchlistContractAddress ?? tokenDetail?.address ?? '',
     from: EWatchlistFrom.Detail,
-    tokenSymbol: tokenDetail?.symbol ?? '',
+    tokenSymbol: headerIdentity.symbol,
     isNative,
   });
 
@@ -382,7 +460,9 @@ export function MarketDetailHeader({
     ? (tokenDetail?.address ?? '')
     : tokenAddress;
   const canShare = Boolean(
-    listingStockId || (networkId && (isStockToken || isNative || shareAddress)),
+    !pendingMarketAsset &&
+    (listingStockId ||
+      (networkId && (isStockToken || isNative || shareAddress))),
   );
 
   const handleShareNative = useCallback(() => {
@@ -412,6 +492,7 @@ export function MarketDetailHeader({
             glassBarItem(
               <HeaderIconButton
                 icon={starChecked ? 'StarSolid' : 'StarOutline'}
+                iconProps={starChecked ? { color: '$iconActive' } : undefined}
                 onPress={handleStarNative}
               />,
             ),
@@ -464,6 +545,57 @@ export function MarketDetailHeader({
     [handleBackPress, intl, isTitleInLeftItem, renderNativeHeaderTitle],
   );
 
+  if (inPageHeaderGeometry) {
+    return (
+      <>
+        <Page.Header headerShown={false} />
+        <XStack
+          testID="market-detail-in-page-header"
+          alignItems="center"
+          width={inPageHeaderGeometry.width}
+          px="$4"
+          pt={inPageHeaderGeometry.top}
+          pb={10}
+          gap="$3"
+        >
+          <GlassButtonCapsule circular>
+            <NavBackButton
+              onPress={handleBackPress}
+              borderWidth={0}
+              hitSlop={4}
+              accessibilityLabel={intl.formatMessage({
+                id: ETranslations.global_back,
+              })}
+            />
+          </GlassButtonCapsule>
+          <XStack flex={1} minWidth={0}>
+            {renderNativeHeaderTitle()}
+          </XStack>
+          <GlassButtonCapsule circular={!showFavoriteButton}>
+            <XStack alignItems="center" gap="$4">
+              {showFavoriteButton ? (
+                <HeaderIconButton
+                  icon={starChecked ? 'StarSolid' : 'StarOutline'}
+                  iconProps={starChecked ? { color: '$iconActive' } : undefined}
+                  onPress={handleStarNative}
+                  borderWidth={0}
+                  hitSlop={4}
+                />
+              ) : null}
+              <HeaderIconButton
+                icon="ShareOutline"
+                onPress={handleShareNative}
+                disabled={!canShare}
+                borderWidth={0}
+                hitSlop={4}
+              />
+            </XStack>
+          </GlassButtonCapsule>
+        </XStack>
+      </>
+    );
+  }
+
   if (media.md && platformEnv.isNativeIOS26Plus) {
     // Explicit headerShown is required because this route can also be
     // reached as a modal where the parent stack defaults headerShown to
@@ -495,20 +627,21 @@ export function MarketDetailHeader({
   return (
     <>
       {showDappHeaderAboveDetail ? tabPageHeader : null}
-      {media.md || isMobileWebLayout ? (
+      {media.md || isCompactDetailLayout ? (
         <TabPageHeaderContainer
           hideNavigationHeader={!showDappHeaderAboveDetail}
         >
           <NavBackButton onPress={handleBackPress} />
           {platformEnv.isNativeIOS ? null : <XStack w="$3" flexShrink={0} />}
 
-          {platformEnv.isNative || isMobileWebLayout ? (
+          {platformEnv.isNative || isCompactDetailLayout ? (
             renderNativeHeaderTitle()
           ) : (
             <XStack flex={1} ai="center" gap="$2">
               <Token
                 size="md"
                 tokenImageUri={headerIdentity.logoUrl}
+                symbol={headerIdentity.symbol}
                 tokenImageUris={headerIdentity.logoUrls}
                 networkImageUri={headerNetworkLogoUri}
                 fallbackIcon="CryptoCoinOutline"
@@ -521,7 +654,7 @@ export function MarketDetailHeader({
                     onPress: onPressTokenSelector,
                     hoverStyle: { opacity: 0.8 },
                     pressStyle: { opacity: 0.6 },
-                    cursor: 'pointer',
+                    cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
                   })}
                 >
                   <SizableText size="$headingLg" numberOfLines={1}>
@@ -550,7 +683,7 @@ export function MarketDetailHeader({
                       }
                     />
                   ) : null}
-                  {tokenDetail?.address ? (
+                  {copyableAddress ? (
                     <XStack ai="center" gap="$1">
                       <SizableText
                         size="$bodySm"
@@ -562,7 +695,7 @@ export function MarketDetailHeader({
                         onPress={handleCopyAddress}
                       >
                         {accountUtils.shortenAddress({
-                          address: tokenDetail.address,
+                          address: copyableAddress,
                           leadingLength: 6,
                           trailingLength: 4,
                         })}
@@ -575,7 +708,7 @@ export function MarketDetailHeader({
                       />
                     </XStack>
                   ) : null}
-                  {!tokenDetail?.address && !isNative ? (
+                  {!copyableAddress && !isNativeToken ? (
                     <AddressLineSkeleton />
                   ) : null}
                 </XStack>
@@ -583,20 +716,25 @@ export function MarketDetailHeader({
             </XStack>
           )}
 
-          {networkId || listingIdentity.assetId || listingIdentity.stockId ? (
-            <XStack gap={isMobileWebLayout ? '$6' : '$3'} ai="center">
+          {networkId ||
+          listingIdentity.assetId ||
+          listingIdentity.stockId ||
+          pendingMarketAsset ? (
+            <XStack gap={isCompactDetailLayout ? '$6' : '$3'} ai="center">
               {showFavoriteButton ? (
                 <MarketStarV2
                   {...listingIdentity}
                   chainId={networkId ?? ''}
-                  contractAddress={tokenDetail?.address ?? ''}
+                  contractAddress={
+                    watchlistContractAddress ?? tokenDetail?.address ?? ''
+                  }
                   size="large"
                   from={EWatchlistFrom.Detail}
-                  tokenSymbol={tokenDetail?.symbol ?? ''}
+                  tokenSymbol={headerIdentity.symbol}
                   isNative={isNative}
                 />
               ) : null}
-              {canShare ? (
+              {canShare && (
                 <ShareButton
                   stockId={listingStockId}
                   networkId={networkId}
@@ -604,6 +742,15 @@ export function MarketDetailHeader({
                   isNative={isNative}
                   useIconButton
                   size="large"
+                />
+              )}
+              {pendingMarketAsset ? (
+                <IconButton
+                  testID="market-url-icon-btn"
+                  icon="ShareOutline"
+                  variant="tertiary"
+                  size="large"
+                  disabled
                 />
               ) : null}
             </XStack>

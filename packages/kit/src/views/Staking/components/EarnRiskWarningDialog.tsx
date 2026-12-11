@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -11,6 +11,7 @@ import {
   YStack,
   useDialogInstance,
 } from '@onekeyhq/components';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -31,6 +32,31 @@ const RISK_WARNING_BULLET_IDS = [
   ETranslations.onekey_defi_third_party_loss_disclaimer__desc,
 ] as const;
 
+function desktopKeyboardProps(onPress: () => void) {
+  return {
+    tabIndex: 0,
+    focusVisibleStyle: {
+      outlineColor: '$focusRing',
+      outlineWidth: 2,
+      outlineStyle: 'solid',
+      outlineOffset: 2,
+    },
+    onKeyDown: (event: {
+      key: string;
+      repeat?: boolean;
+      target?: unknown;
+      currentTarget?: unknown;
+      preventDefault: () => void;
+    }) => {
+      if (event.target !== event.currentTarget) return;
+      if (event.key === ' ' || event.key === 'Enter') {
+        event.preventDefault();
+        if (!event.repeat) onPress();
+      }
+    },
+  } as const;
+}
+
 function EarnRiskWarningContent({
   onConfirm,
   onCancel,
@@ -39,9 +65,16 @@ function EarnRiskWarningContent({
   onCancel: () => void;
 }) {
   const intl = useIntl();
+  const isDesktopDesignPlatform = isEarnDesktopDesignPlatform();
   const dialogInstance = useDialogInstance();
   const [agreed, setAgreed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const acknowledgementId = useId();
+  const toggleAgreed = useCallback(() => setAgreed((value) => !value), []);
+  const openTerms = useCallback(async () => {
+    await dialogInstance.close();
+    openUrlExternal(ONEKEY_TERMS_OF_USE_URL);
+  }, [dialogInstance]);
   // react-intl ships a different React type version here; match the rich-text
   // callback typing already used by the shared terms controls.
   const renderTermsTag: FormatXMLElementFn<string, any> = useCallback(
@@ -50,15 +83,19 @@ function EarnRiskWarningContent({
         size="$bodyMd"
         color="$textInfo"
         textDecorationLine="underline"
-        onPress={async () => {
-          await dialogInstance.close();
-          openUrlExternal(ONEKEY_TERMS_OF_USE_URL);
+        role={isDesktopDesignPlatform ? 'link' : undefined}
+        {...(isDesktopDesignPlatform
+          ? desktopKeyboardProps(() => void openTerms())
+          : undefined)}
+        onPress={(event) => {
+          if (isDesktopDesignPlatform) event.stopPropagation();
+          void openTerms();
         }}
       >
         {chunks}
       </SizableText>
     ),
-    [dialogInstance],
+    [isDesktopDesignPlatform, openTerms],
   );
 
   return (
@@ -79,7 +116,7 @@ function EarnRiskWarningContent({
           the Terms of Use link) sits next to a bare checkbox; the whole row
           toggles, while the link handles its own press */}
       <XStack
-        gap="$3"
+        gap={isDesktopDesignPlatform ? '$1' : '$3'}
         ai="flex-start"
         onPress={() => setAgreed(!agreed)}
         userSelect="none"
@@ -88,8 +125,23 @@ function EarnRiskWarningContent({
           testID="earn-risk-warning-checkbox"
           value={agreed}
           onChange={(value) => setAgreed(Boolean(value))}
+          shouldStopPropagation={isDesktopDesignPlatform}
+          containerProps={
+            isDesktopDesignPlatform
+              ? {
+                  role: 'checkbox',
+                  'aria-checked': agreed,
+                  'aria-labelledby': acknowledgementId,
+                  ...desktopKeyboardProps(toggleAgreed),
+                }
+              : undefined
+          }
         />
-        <SizableText size="$bodyMd" flex={1}>
+        <SizableText
+          id={isDesktopDesignPlatform ? acknowledgementId : undefined}
+          size="$bodyMd"
+          flex={1}
+        >
           {intl.formatMessage(
             { id: ETranslations.defi_risk_acknowledgement__desc },
             { termsTag: renderTermsTag },

@@ -1,4 +1,5 @@
 import type { IFuseResult } from '@onekeyhq/shared/src/modules3rdParty/fuse';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { buildSwapTokenNativeListSnapshot } from './SwapTokenSelectModal.nativeList';
@@ -51,35 +52,47 @@ function rows(
 }
 
 describe('Swap NativeList row adapter', () => {
-  it.each([true, false])(
-    'keeps menu bounds inside the row and token columns aligned for desktop=%s',
-    (isDesktopSelector) => {
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])(
+    'keeps token columns aligned for iOS=%s desktop=%s',
+    (isNativeIOS, isDesktopSelector) => {
       const built = buildSwapTokenNativeListSnapshot({
         tokens: [token('USDC', 'evm--1', '0x1234')],
         theme,
         disabledNetworkIds: [],
         isMediumScreen: false,
         isDesktopSelector,
+        isNativeIOS,
         currencySymbol: '$',
         otherNetworkStartIndex: -1,
         warningIndex: -1,
         warningText: 'Unknown token',
-        warningBorderWidth: 1,
+        warningIconColor: '#8b6b00',
         searchSectionTitles: {
           selectedNetwork: 'Tokens on Ethereum',
           otherNetworks: 'Tokens on other networks',
         },
       });
       const [row] = rows(built.snapshot);
-      const padding = row?.style?.horizontalPadding ?? 0;
+      const padding = row?.style?.horizontalPadding;
       const contentInset = built.snapshot.layout?.contentPaddingHorizontal ?? 0;
-      // Reserve the tertiary button's 7px overhang and its 2px focus ring.
-      expect(padding).toBeGreaterThanOrEqual(9);
-      expect(contentInset + padding).toBe(20);
+      if (isNativeIOS && !isDesktopSelector) {
+        // The native default retains a 12pt leading inset while allowing the
+        // trailing action to use its own inset.
+        expect(padding).toBeUndefined();
+      } else {
+        // Reserve the tertiary button's 7px overhang and its 2px focus ring.
+        expect(padding).toBe(12);
+      }
+      expect(contentInset).toBe(8);
       const section = built.snapshot.rows.find(
         (item) => item.type === 'sectionHeader',
       );
-      expect(section?.style?.horizontalPadding).toBe(padding);
+      expect(section?.style?.horizontalPadding).toBe(12);
       expect(row?.style?.container?.cornerRadius).toBe(12);
     },
   );
@@ -103,7 +116,7 @@ describe('Swap NativeList row adapter', () => {
       otherNetworkStartIndex: 1,
       warningIndex: -1,
       warningText: 'Unknown token',
-      warningBorderWidth: 1,
+      warningIconColor: '#8b6b00',
       searchSectionTitles: {
         selectedNetwork: 'Tokens on Ethereum',
         otherNetworks: 'Tokens on other networks',
@@ -158,7 +171,7 @@ describe('Swap NativeList row adapter', () => {
         otherNetworkStartIndex: -1,
         warningIndex: -1,
         warningText: 'Unknown token',
-        warningBorderWidth: 1,
+        warningIconColor: '#8b6b00',
       };
       const search = buildSwapTokenNativeListSnapshot({
         ...params,
@@ -194,7 +207,7 @@ describe('Swap NativeList row adapter', () => {
       otherNetworkStartIndex: -1,
       warningIndex: -1,
       warningText: 'Unknown token',
-      warningBorderWidth: 1,
+      warningIconColor: '#8b6b00',
     });
     const [row] = rows(built.snapshot);
     expect(row?.badges).toEqual([
@@ -216,7 +229,7 @@ describe('Swap NativeList row adapter', () => {
       otherNetworkStartIndex: -1,
       warningIndex: 1,
       warningText: 'The complete localized risk warning.',
-      warningBorderWidth: 0.5,
+      warningIconColor: '#8b6b00',
     });
     expect(built.snapshot.rows.map((row) => row.key)).toEqual([
       'token:evm--1::0',
@@ -251,10 +264,44 @@ describe('Swap NativeList row adapter', () => {
         bodyLines: 0,
         presentation: 'inlineWarning',
         pressDisabled: true,
+        leading: {
+          kind: 'icon',
+          name: 'ErrorOutline',
+          tintColor: '#8b6b00',
+          backgroundColor: '#00000000',
+        },
         style: expect.objectContaining({
-          container: expect.objectContaining({ borderWidth: 0.5 }),
+          container: { backgroundColor: theme.strongBackground },
         }),
       }),
     );
+  });
+
+  it('keeps the disc of the warning icon on native, where it has a ring', () => {
+    const { isNative } = platformEnv;
+    try {
+      platformEnv.isNative = true;
+      const built = buildSwapTokenNativeListSnapshot({
+        tokens: [token('RISK', 'evm--1', '0xabc')],
+        theme,
+        disabledNetworkIds: [],
+        isMediumScreen: true,
+        isDesktopSelector: true,
+        currencySymbol: '$',
+        otherNetworkStartIndex: -1,
+        warningIndex: 0,
+        warningText: 'Risk',
+        warningIconColor: '#8b6b00',
+      });
+      expect(built.snapshot.rows[0]).toMatchObject({
+        key: 'unverified-token-warning',
+        leading: { kind: 'icon', name: 'ErrorOutline', tintColor: '#8b6b00' },
+      });
+      expect(built.snapshot.rows[0]).not.toHaveProperty(
+        'leading.backgroundColor',
+      );
+    } finally {
+      platformEnv.isNative = isNative;
+    }
   });
 });

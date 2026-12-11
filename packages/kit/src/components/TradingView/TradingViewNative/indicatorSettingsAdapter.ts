@@ -1,3 +1,4 @@
+// cspell:ignore MACD VWAP VWMA
 import { colord } from 'colord';
 
 import {
@@ -18,10 +19,12 @@ import {
   type ITradingViewIndicatorSettingsValue,
   TRADING_VIEW_SETTINGS_SCHEMA_VERSION,
 } from '../TradingViewChartControls/chartSettings';
+import { getTradingViewIndicatorInstanceLabel } from '../TradingViewChartControls/chartSettings/TradingViewIndicatorInstances';
 
 import {
   TRADING_VIEW_NATIVE_INDICATORS,
   TRADING_VIEW_NATIVE_SUB_INDICATORS,
+  isTradingViewNativeAnyIndicator,
   isTradingViewNativeIndicator,
   isTradingViewNativeSubIndicator,
 } from './utils/chartIndicators';
@@ -45,6 +48,15 @@ const MAIN_INDICATOR_LINE_COLORS = [
   TRADING_VIEW_NATIVE_THEME_COLORS.indicatorTertiary,
 ] as const;
 const MAIN_INDICATOR_PERIODS = [5, 10, 20] as const;
+const MAIN_INDICATOR_TITLES: Partial<
+  Record<ITradingViewNativeMainIndicatorId, string>
+> = {
+  DC: 'DC (Donchian Channels)',
+  ENV: 'ENV (Envelope)',
+  VWAP: 'VWAP (Volume Weighted Average Price)',
+  VWMA: 'VWMA (Volume Weighted Moving Average)',
+  WMA: 'WMA (Weighted Moving Average)',
+};
 const DEFAULT_UP_COLOR = TRADING_VIEW_NATIVE_THEME_COLORS.positive;
 const DEFAULT_DOWN_COLOR = TRADING_VIEW_NATIVE_THEME_COLORS.negative;
 const LEGACY_INDICATOR_THEME_COLOR_MAP: Readonly<Record<string, string>> = {
@@ -81,9 +93,38 @@ const INDICATOR_LINE_STYLES = new Set<string>([
 const INDICATOR_THEME_COLORS = new Set<string>(
   Object.values(TRADING_VIEW_NATIVE_THEME_COLORS),
 );
+const SUB_INDICATOR_INSTANCE_ID_MAX_LENGTH = 64;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+// An instance id names a pane next to the indicators' own ids, so it must not
+// read as one of those.
+function isSubIndicatorInstanceId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= SUB_INDICATOR_INSTANCE_ID_MAX_LENGTH &&
+    !isTradingViewNativeAnyIndicator(value)
+  );
+}
+
+/**
+ * The indicator a settings entry belongs to: its own id, or for another
+ * instance of a sub-indicator the one it is an instance of.
+ */
+export function getTradingViewNativeIndicatorOfSettingsItem(
+  item: Pick<ITradingViewIndicatorSettingsItem, 'id' | 'instanceOf'>,
+): ITradingViewNativeAnyIndicator | undefined {
+  if (item.instanceOf === undefined) {
+    return isTradingViewNativeAnyIndicator(item.id) ? item.id : undefined;
+  }
+  // Only sub-indicators repeat: each instance gets a pane of its own.
+  return isTradingViewNativeSubIndicator(item.instanceOf) &&
+    isSubIndicatorInstanceId(item.id)
+    ? item.instanceOf
+    : undefined;
 }
 
 function isIndicatorLineStyle(
@@ -176,6 +217,13 @@ function normalizeStoredIndicatorSettingsItem(
   ) {
     return undefined;
   }
+  if (
+    value.instanceId !== undefined &&
+    (!isTradingViewNativeSubIndicator(value.id) ||
+      !isSubIndicatorInstanceId(value.instanceId))
+  ) {
+    return undefined;
+  }
 
   let linesChanged = false;
   const normalizedLineEntries = Object.entries(value.lines).flatMap(
@@ -217,6 +265,9 @@ function normalizeStoredIndicatorSettingsItem(
   return {
     active: value.active,
     id: value.id,
+    ...(typeof value.instanceId === 'string'
+      ? { instanceId: value.instanceId }
+      : {}),
     lines,
     ...(opacityColors ? { opacityColors } : {}),
     parameters,
@@ -343,6 +394,8 @@ function normalizeMaxSelectableSubIndicatorCount(value: number | undefined) {
     : undefined;
 }
 
+// An indicator's own entry. Further instances of a sub-indicator are stored
+// under the same id, told apart by their instance id.
 function getStoredIndicator(
   settings: ITradingViewNativeIndicatorSettings,
   id: ITradingViewNativeAnyIndicatorId,
@@ -351,7 +404,33 @@ function getStoredIndicator(
     isTradingViewNativeIndicator(id)
       ? settings.mainIndicators
       : settings.subIndicators
-  ).find((indicator) => indicator.id === id);
+  ).find(
+    (indicator) => indicator.id === id && indicator.instanceId === undefined,
+  );
+}
+
+function getStoredSubIndicatorInstances(
+  settings: ITradingViewNativeIndicatorSettings,
+) {
+  const instances = new Map<
+    ITradingViewNativeAnyIndicatorId,
+    ITradingViewNativeIndicatorSettingsItem[]
+  >();
+  const instanceIds = new Set<string>();
+  for (const indicator of settings.subIndicators) {
+    const { instanceId } = indicator;
+    // A repeated instance id would name two panes alike; the first one wins.
+    if (instanceId !== undefined && !instanceIds.has(instanceId)) {
+      instanceIds.add(instanceId);
+      const indicatorInstances = instances.get(indicator.id);
+      if (indicatorInstances) {
+        indicatorInstances.push(indicator);
+      } else {
+        instances.set(indicator.id, [indicator]);
+      }
+    }
+  }
+  return instances;
 }
 
 function getFiniteNumber(value: number | undefined, fallback: number): number {
@@ -545,10 +624,10 @@ function createMainIndicator(
     }),
     scope: 'main' as const,
     showOpacity: false,
-    title: id,
+    title: MAIN_INDICATOR_TITLES[id] ?? id,
   };
 
-  if (id === 'MA' || id === 'EMA') {
+  if (id === 'MA' || id === 'EMA' || id === 'WMA' || id === 'VWMA') {
     return {
       ...base,
       lines: MAIN_INDICATOR_PERIODS.map((period, index) =>
@@ -620,6 +699,174 @@ function createMainIndicator(
     };
   }
 
+  if (id === 'SUPERTREND') {
+    return {
+      ...base,
+      parameters: [
+        createParameter({
+          fallbackValue: 14,
+          id: 'atrPeriod',
+          label: 'ATR Length',
+          min: 1,
+          step: 1,
+          storedIndicator,
+        }),
+        createParameter({
+          fallbackValue: 3,
+          id: 'multiplier',
+          label: 'Multiplier',
+          min: 0,
+          step: 0.1,
+          storedIndicator,
+        }),
+      ],
+      lines: [
+        createLine({
+          color: DEFAULT_UP_COLOR,
+          id: 'up',
+          label: 'Up Trend',
+          showSecondaryStyle: true,
+          storedIndicator,
+        }),
+        createLine({
+          color: DEFAULT_DOWN_COLOR,
+          id: 'down',
+          label: 'Down Trend',
+          showSecondaryStyle: true,
+          storedIndicator,
+        }),
+      ],
+    };
+  }
+
+  if (id === 'ENV') {
+    return {
+      ...base,
+      parameters: [
+        createParameter({
+          fallbackValue: 8,
+          id: 'bandwidth',
+          label: 'Bandwidth',
+          min: 0.1,
+          step: 0.1,
+          storedIndicator,
+        }),
+        createParameter({
+          fallbackValue: 3,
+          id: 'multiplier',
+          label: 'Multiplier',
+          min: 0,
+          step: 0.1,
+          storedIndicator,
+        }),
+        createParameter({
+          fallbackValue: 100,
+          id: 'lookback',
+          label: 'Lookback',
+          max: 500,
+          min: 2,
+          step: 1,
+          storedIndicator,
+        }),
+      ],
+      lines: [
+        createLine({
+          color: TRADING_VIEW_NATIVE_THEME_COLORS.warning,
+          id: 'upper',
+          label: 'Upper',
+          showSecondaryStyle: true,
+          storedIndicator,
+        }),
+        createLine({
+          color: TRADING_VIEW_NATIVE_THEME_COLORS.quaternary,
+          id: 'lower',
+          label: 'Lower',
+          showSecondaryStyle: true,
+          storedIndicator,
+        }),
+        createLine({
+          color: TRADING_VIEW_NATIVE_THEME_COLORS.quinary,
+          id: 'background',
+          label: 'Background',
+          showStyle: false,
+          storedIndicator,
+        }),
+      ],
+    };
+  }
+
+  if (id === 'VWAP') {
+    return {
+      ...base,
+      parameters: [
+        createParameter({
+          fallbackValue: 14,
+          id: 'period',
+          label: 'Length',
+          min: 1,
+          step: 1,
+          storedIndicator,
+        }),
+      ],
+      lines: [
+        createLine({
+          color: TRADING_VIEW_NATIVE_THEME_COLORS.quinary,
+          id: 'vwap',
+          label: 'VWAP',
+          showCheckbox: false,
+          showSecondaryStyle: true,
+          storedIndicator,
+        }),
+      ],
+    };
+  }
+
+  if (id === 'DC') {
+    return {
+      ...base,
+      parameters: [
+        createParameter({
+          fallbackValue: 20,
+          id: 'period',
+          label: 'Length',
+          min: 1,
+          step: 1,
+          storedIndicator,
+        }),
+      ],
+      lines: [
+        createLine({
+          color: TRADING_VIEW_NATIVE_THEME_COLORS.indicatorSecondary,
+          id: 'basis',
+          label: 'Basis',
+          showSecondaryStyle: true,
+          storedIndicator,
+        }),
+        createLine({
+          color: TRADING_VIEW_NATIVE_THEME_COLORS.indicatorSecondary,
+          id: 'upper',
+          label: 'Upper',
+          showSecondaryStyle: true,
+          storedIndicator,
+        }),
+        createLine({
+          color: TRADING_VIEW_NATIVE_THEME_COLORS.indicatorSecondary,
+          id: 'lower',
+          label: 'Lower',
+          showSecondaryStyle: true,
+          storedIndicator,
+        }),
+        createLine({
+          color: TRADING_VIEW_NATIVE_THEME_COLORS.indicatorSecondary,
+          id: 'background',
+          label: 'Background',
+          showStyle: false,
+          storedIndicator,
+        }),
+      ],
+    };
+  }
+
   return {
     ...base,
     parameters: [
@@ -665,10 +912,10 @@ function createMainIndicator(
 
 function createSubIndicator(
   definition: ITradingViewNativeSubIndicatorDefinition,
-  settings: ITradingViewNativeIndicatorSettings,
+  storedIndicator: ITradingViewNativeIndicatorSettingsItem | undefined,
 ): ITradingViewIndicatorSettingsItem {
-  const { indicator: id } = definition;
-  const storedIndicator = getStoredIndicator(settings, id);
+  const { indicator } = definition;
+  const instanceId = storedIndicator?.instanceId;
   const resolvedSettings = resolveTradingViewNativeSubIndicatorSettings(
     definition,
     undefined,
@@ -749,15 +996,19 @@ function createSubIndicator(
 
   return {
     active: storedIndicator?.active ?? false,
-    description: definition.description,
-    id,
+    id: instanceId ?? indicator,
+    ...(instanceId === undefined ? {} : { instanceOf: indicator }),
     label: definition.shortTitle,
     lines: [...plotLines, ...bandLines, ...fillLines],
-    opacity: getIndicatorTransparency(storedIndicator, id === 'VOL' ? 50 : 0),
+    name: definition.description,
+    opacity: getIndicatorTransparency(
+      storedIndicator,
+      indicator === 'VOL' ? 50 : 0,
+    ),
     opacityColors,
     parameters,
     scope: 'sub',
-    showOpacity: id === 'VOL',
+    showOpacity: indicator === 'VOL',
     title:
       definition.shortTitle === definition.title
         ? definition.title
@@ -770,18 +1021,29 @@ export function getTradingViewNativeIndicatorSettingsValue(
 ): ITradingViewIndicatorSettingsValue {
   const normalizedSettings =
     normalizeTradingViewNativeIndicatorSettings(settings);
+  const subIndicatorInstances =
+    getStoredSubIndicatorInstances(normalizedSettings);
   return {
     schemaVersion: TRADING_VIEW_SETTINGS_SCHEMA_VERSION,
     indicators: [
       ...TRADING_VIEW_NATIVE_INDICATORS.map((indicator) =>
         createMainIndicator(indicator, normalizedSettings),
       ),
-      ...TRADING_VIEW_NATIVE_SUB_INDICATORS.map((indicator) =>
-        createSubIndicator(
-          getTradingViewNativeSubIndicatorDefinition(indicator),
-          normalizedSettings,
-        ),
-      ),
+      // Every sub-indicator has its own entry, followed by the instances
+      // added to it.
+      ...TRADING_VIEW_NATIVE_SUB_INDICATORS.flatMap((indicator) => {
+        const definition =
+          getTradingViewNativeSubIndicatorDefinition(indicator);
+        return [
+          createSubIndicator(
+            definition,
+            getStoredIndicator(normalizedSettings, indicator),
+          ),
+          ...(subIndicatorInstances.get(indicator) ?? []).map((instance) =>
+            createSubIndicator(definition, instance),
+          ),
+        ];
+      }),
     ],
   };
 }
@@ -796,11 +1058,8 @@ export function getTradingViewNativeIndicatorSettings(
   value: ITradingViewIndicatorSettingsValue,
 ): ITradingViewNativeIndicatorSettings {
   const indicators = value.indicators.flatMap((indicator) => {
-    const id = indicator.id;
-    if (
-      !isTradingViewNativeIndicator(id) &&
-      !isTradingViewNativeSubIndicator(id)
-    ) {
+    const id = getTradingViewNativeIndicatorOfSettingsItem(indicator);
+    if (!id) {
       return [];
     }
 
@@ -808,6 +1067,9 @@ export function getTradingViewNativeIndicatorSettings(
       {
         active: indicator.active,
         id,
+        ...(indicator.instanceOf === undefined
+          ? {}
+          : { instanceId: indicator.id }),
         lines: Object.fromEntries(
           indicator.lines.map((line) => [
             line.id,
@@ -849,24 +1111,56 @@ export function getTradingViewNativeIndicatorSettings(
   };
 }
 
+function isVolumeWithHiddenPlots(item: ITradingViewIndicatorSettingsItem) {
+  return (
+    getTradingViewNativeIndicatorOfSettingsItem(item) === 'VOL' &&
+    !item.lines.some((line) => line.enabled)
+  );
+}
+
+function isIndicatorSelected(
+  item: ITradingViewIndicatorSettingsItem,
+  requireVisiblePlots: boolean,
+) {
+  return item.active && !(requireVisiblePlots && isVolumeWithHiddenPlots(item));
+}
+
+function activateIndicator(
+  item: ITradingViewIndicatorSettingsItem,
+  requireVisiblePlots: boolean,
+) {
+  if (requireVisiblePlots && isVolumeWithHiddenPlots(item)) {
+    const volume = item.lines.find((line) => line.id === 'plot:volume');
+    if (volume) volume.enabled = true;
+  }
+  item.active = true;
+}
+
 export function updateTradingViewNativeIndicatorActiveState({
   active,
   indicator,
   maxSelectableSubIndicatorCount,
   settings,
+  requireVisiblePlots = false,
 }: {
   active: boolean;
   indicator: ITradingViewNativeAnyIndicator;
   maxSelectableSubIndicatorCount?: number;
   settings: ITradingViewNativeIndicatorSettings;
+  requireVisiblePlots?: boolean;
 }): ITradingViewNativeIndicatorSettings {
   const normalizedSettings =
     normalizeTradingViewNativeIndicatorSettings(settings);
   const value = getTradingViewNativeIndicatorSettingsValue(normalizedSettings);
-  const targetIndicator = value.indicators.find(
-    (item) => item.id === indicator,
+  // A sub-indicator is on while any of its instances has a pane.
+  const instances = value.indicators.filter(
+    (item) => getTradingViewNativeIndicatorOfSettingsItem(item) === indicator,
   );
-  if (!targetIndicator || targetIndicator.active === active) {
+  if (
+    !instances.length ||
+    instances.some((item) => isIndicatorSelected(item, requireVisiblePlots)) ===
+      active
+  ) {
     return normalizedSettings;
   }
   const normalizedMaxSelectableSubIndicatorCount =
@@ -876,12 +1170,21 @@ export function updateTradingViewNativeIndicatorActiveState({
     isTradingViewNativeSubIndicator(indicator) &&
     normalizedMaxSelectableSubIndicatorCount !== undefined &&
     value.indicators.filter(
-      (item) => item.active && isTradingViewNativeSubIndicator(item.id),
+      (item) =>
+        item.scope === 'sub' && isIndicatorSelected(item, requireVisiblePlots),
     ).length >= normalizedMaxSelectableSubIndicatorCount
   ) {
     return normalizedSettings;
   }
-  targetIndicator.active = active;
+  if (active) {
+    // Turning an indicator on shows its own pane. Instances added to it stay
+    // hidden until they are shown where instances are managed.
+    activateIndicator(instances[0], requireVisiblePlots);
+  } else {
+    instances.forEach((item) => {
+      item.active = false;
+    });
+  }
   const nextSettings = getTradingViewNativeIndicatorSettings(value);
   return isTradingViewNativeIndicator(indicator)
     ? {
@@ -899,27 +1202,50 @@ export function reconcileTradingViewNativeIndicatorActiveState({
   replaceMainIndicators,
   replaceSubIndicators,
   settings,
+  requireVisiblePlots = false,
 }: {
   activeIndicatorValues: ReadonlySet<string>;
   replaceMainIndicators: boolean;
   replaceSubIndicators: boolean;
   settings: ITradingViewNativeIndicatorSettings;
+  requireVisiblePlots?: boolean;
 }): ITradingViewNativeIndicatorSettings {
   const normalizedSettings =
     normalizeTradingViewNativeIndicatorSettings(settings);
   const value = getTradingViewNativeIndicatorSettingsValue(normalizedSettings);
+  // The selection names indicators, not their instances: a sub-indicator
+  // counts as selected while any of its instances has a pane.
+  const shownSubIndicators = new Set(
+    value.indicators.flatMap((indicator) =>
+      indicator.scope === 'sub' &&
+      isIndicatorSelected(indicator, requireVisiblePlots)
+        ? [getTradingViewNativeIndicatorOfSettingsItem(indicator)]
+        : [],
+    ),
+  );
   let settingsChanged = false;
   value.indicators.forEach((indicator) => {
     if (
-      isTradingViewNativeIndicator(indicator.id)
+      indicator.scope === 'main'
         ? !replaceMainIndicators
         : !replaceSubIndicators
     ) {
       return;
     }
-    const active = activeIndicatorValues.has(indicator.id);
-    if (indicator.active !== active) {
-      indicator.active = active;
+    const indicatorType =
+      getTradingViewNativeIndicatorOfSettingsItem(indicator);
+    let active =
+      indicatorType !== undefined && activeIndicatorValues.has(indicatorType);
+    if (active && indicator.scope === 'sub') {
+      // One that stays selected keeps the instances it shows. A newly
+      // selected one shows its own pane only.
+      active = shownSubIndicators.has(indicatorType)
+        ? isIndicatorSelected(indicator, requireVisiblePlots)
+        : indicator.instanceOf === undefined;
+    }
+    if (isIndicatorSelected(indicator, requireVisiblePlots) !== active) {
+      if (active) activateIndicator(indicator, requireVisiblePlots);
+      else indicator.active = false;
       settingsChanged = true;
     }
   });
@@ -1006,7 +1332,7 @@ function getSubIndicatorOverrides(
               getSettingsLineWidthStyle(plot.defaultStyle.lineWidth),
           ),
           transparency:
-            indicator.id === 'VOL'
+            definition.indicator === 'VOL'
               ? indicator.opacity
               : plot.defaultStyle.transparency,
           visible: line?.enabled ?? plot.defaultStyle.visible,
@@ -1058,16 +1384,22 @@ function getSubIndicatorOverrides(
       return [[input.id, parameterMap.get(input.id) ?? input.defaultValue]];
     }),
   );
+  // The down/up colors are the first two colors of the first palette, so only
+  // that palette takes them. Every other palette is passed on with its own
+  // colors so that its theme colors still get resolved with the rest.
   const palettes =
     definition.palettes.length > 0 && indicator.opacityColors
       ? Object.fromEntries(
-          definition.palettes.map((palette) => [
+          definition.palettes.map((palette, index) => [
             palette.id,
-            [
-              indicator.opacityColors?.downColor ?? palette.defaultColors[0],
-              indicator.opacityColors?.upColor ?? palette.defaultColors[1],
-              ...palette.defaultColors.slice(2),
-            ],
+            index === 0
+              ? [
+                  indicator.opacityColors?.downColor ??
+                    palette.defaultColors[0],
+                  indicator.opacityColors?.upColor ?? palette.defaultColors[1],
+                  ...palette.defaultColors.slice(2),
+                ]
+              : [...palette.defaultColors],
           ]),
         )
       : undefined;
@@ -1087,19 +1419,85 @@ export function getTradingViewNativeSubIndicatorInstances(
   return getTradingViewNativeIndicatorSettingsValue(
     settings,
   ).indicators.flatMap((indicator) => {
-    if (!indicator.active || !isTradingViewNativeSubIndicator(indicator.id)) {
+    const indicatorType =
+      getTradingViewNativeIndicatorOfSettingsItem(indicator);
+    if (
+      !indicator.active ||
+      !indicatorType ||
+      !isTradingViewNativeSubIndicator(indicatorType)
+    ) {
       return [];
     }
-    const definition = getTradingViewNativeSubIndicatorDefinition(indicator.id);
+    const definition =
+      getTradingViewNativeSubIndicatorDefinition(indicatorType);
     return [
       {
+        // The entry's id: the indicator's own for its first pane, the
+        // instance id for each pane added after it.
         id: indicator.id,
-        indicator: indicator.id,
+        indicator: indicatorType,
         isVisible: true,
         settings: getSubIndicatorOverrides(indicator, definition),
       },
     ];
   });
+}
+
+export function isTradingViewNativeSubIndicatorPaneVisible(
+  instance: ITradingViewNativeSubIndicatorInstanceConfig,
+) {
+  if (instance.isVisible === false) return false;
+  if (instance.indicator !== 'VOL') return true;
+  return getTradingViewNativeSubIndicatorDefinition('VOL').plots.some(
+    (plot) =>
+      instance.settings?.plots?.[plot.id]?.visible ?? plot.defaultStyle.visible,
+  );
+}
+
+export function getTradingViewNativeVisibleSubIndicatorCount(
+  settings: ITradingViewNativeIndicatorSettings,
+) {
+  return getTradingViewNativeSubIndicatorInstances(settings).filter(
+    isTradingViewNativeSubIndicatorPaneVisible,
+  ).length;
+}
+
+/**
+ * Panes per sub-indicator, for the limit on sub-indicators: it counts panes,
+ * and an indicator shown in several takes them all. Nothing while every
+ * indicator has one pane at most.
+ */
+export function getTradingViewNativeSubIndicatorPaneCounts(
+  instances: readonly ITradingViewNativeSubIndicatorInstanceConfig[],
+): Readonly<Record<string, number>> | undefined {
+  const paneCounts: Record<string, number> = {};
+  let hasRepeatedIndicator = false;
+  for (const instance of instances) {
+    if (instance.isVisible !== false) {
+      const paneCount = (paneCounts[instance.indicator] ?? 0) + 1;
+      paneCounts[instance.indicator] = paneCount;
+      hasRepeatedIndicator = hasRepeatedIndicator || paneCount > 1;
+    }
+  }
+  return hasRepeatedIndicator ? paneCounts : undefined;
+}
+
+/**
+ * What the indicator settings call each sub-indicator pane, by instance id:
+ * `MACD` for an indicator's first pane, `MACD 2` for the one added after it.
+ */
+export function getTradingViewNativeSubIndicatorPaneLabels(
+  settings: ITradingViewNativeIndicatorSettings,
+): Readonly<Record<string, string>> {
+  const { indicators } = getTradingViewNativeIndicatorSettingsValue(settings);
+  return Object.fromEntries(
+    indicators
+      .filter((indicator) => indicator.scope === 'sub')
+      .map((indicator) => [
+        indicator.id,
+        getTradingViewIndicatorInstanceLabel(indicators, indicator),
+      ]),
+  );
 }
 
 export function getTradingViewNativeMainIndicatorSettings(

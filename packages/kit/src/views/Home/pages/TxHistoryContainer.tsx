@@ -237,7 +237,6 @@ function TxHistoryListContainer(
       const openedPrivateSendHistory = await maybeOpenPrivateSendHistoryDetail({
         historyTx: history,
         navigation,
-        accountId: history.decodedTx.accountId,
         accountAddress: account.address,
         network,
         currencySymbol: settings.currencyInfo.symbol,
@@ -363,8 +362,8 @@ function TxHistoryListContainer(
     ],
   );
 
-  // `Tabs.Container` no longer remounts on an account switch (OK-63873), so
-  // `historyData` survives it and would render the previous identity's rows
+  // When the list survives an account switch, `historyData` would render
+  // the previous identity's rows
   // until `initHistoryState`'s local DB read returns. Drop them in the same
   // commit the identity changes (layout effect, before paint) so the skeleton
   // shows instead; the init effect below re-seeds from the new identity's
@@ -798,8 +797,8 @@ function TxHistoryListContainer(
   // the viewport and make the native SectionList jitter (it has no exact
   // item layout). Held rows merge in automatically once the user scrolls back
   // near the top. Pass-through on web/desktop and for preview / plain lists.
-  // The tab scenario (full wallet-history tab, not RecentHistory's
-  // plainMode+limit preview) also gates the scroll observer mount below.
+  // The tab scenario (full wallet-history tab, not a plainMode+limit
+  // preview) also gates the scroll observer mount below.
   const isFrozenTopTabScenario = !plainMode && !limit;
   const frozenTopEnabled =
     isFocused && isRouteFocused && isFrozenTopTabScenario;
@@ -893,9 +892,9 @@ function TxHistoryListContainer(
 
   const tabBarHeight = useScrollContentTabBarOffset();
 
-  // On native, the Alert renders inside the list header so it sits below the
-  // sticky TabBar and scrolls with the list. On web, the same Alert renders
-  // via Tabs.Container's `renderSubHeader` slot so its height changes cannot
+  // On native, the Notice renders inside the list header so it sits below the
+  // sticky TabBar and scrolls with the list. On web, the same Notice renders
+  // via the web pager's `renderSubHeader` slot so its height changes cannot
   // invalidate the virtualized list's CellMeasurer cache mid-scroll.
   const listHeaderComponent = useMemo(
     () =>

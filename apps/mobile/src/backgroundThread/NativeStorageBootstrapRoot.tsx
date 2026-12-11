@@ -36,14 +36,13 @@ import type {
 import {
   bootstrapNativeStorage,
   hydrateColdStartSnapshotAfterRuntimeLaunch,
-  waitForColdStartCriticalImagesBeforeMount,
 } from './bootstrapNativeStorage';
 import { runJotaiMainHydration } from './jotaiMainHydrationGate';
 import { hideNativeStorageBootstrapSplash } from './nativeStorageBootstrapSplash';
 
 import type { INativeStorageBootstrapErrorScreenProps } from './NativeStorageBootstrapErrorScreen';
 
-let AppComponent: ComponentType | undefined;
+let AppComponent: ComponentType<Record<string, unknown>> | undefined;
 let bootstrapError: Error | undefined;
 let bootstrapErrorTitle = 'Storage initialization failed';
 let bootstrapRecoveryTarget: INativeStorageMigrationRecoveryTarget | undefined;
@@ -320,10 +319,6 @@ function startBootstrap(force = false) {
       }
     }
 
-    // The home header/banner images were started by the snapshot hydration
-    // above; give them a bounded chance to land in the memory cache before
-    // the first React frame lays them out (OK-61505).
-    await waitForColdStartCriticalImagesBeforeMount();
     return generation === bootstrapGeneration;
   })();
   const nextPromise = withNativeBootstrapTimeout(bootstrapWork)
@@ -747,7 +742,7 @@ function returnFromStorageRecovery() {
   }
 }
 
-export function NativeStorageBootstrapRoot() {
+export function NativeStorageBootstrapRoot(props: Record<string, unknown>) {
   const backRequestRef = useRef<(() => void) | null>(null);
   useSyncExternalStore(subscribeBootstrapState, getBootstrapStateVersion);
   const requestedRecoveryTarget = useSyncExternalStore(
@@ -862,7 +857,7 @@ export function NativeStorageBootstrapRoot() {
           importantForAccessibility={showError ? 'no-hide-descendants' : 'auto'}
           testID="native-storage-retained-app"
         >
-          <App />
+          <App {...props} />
         </View>
       ) : null}
       {showError && App ? (

@@ -1,8 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
+import { BottomTabsDrawerNative } from '@onekeyfe/react-native-bottom-tabs';
 import { useIntl } from 'react-intl';
 import { StyleSheet, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import {
   EAppEventBusNames,
@@ -18,6 +20,7 @@ import {
   EPerpPageEnterSource,
   setPerpPageEnterSource,
 } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
+import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes/tab';
 import { ESwapSource } from '@onekeyhq/shared/types/swap/types';
@@ -51,6 +54,11 @@ import {
 
 import type { ITabNavigatorProps, ITabSubStackNavigatorProps } from './types';
 
+// An animated host lets the drawer's progress handler run as a worklet.
+const AnimatedDrawerHost = Animated.createAnimatedComponent(
+  BottomTabsDrawerNative,
+);
+
 const Stack = createStackNavigator();
 
 const styles = StyleSheet.create({
@@ -59,10 +67,16 @@ const styles = StyleSheet.create({
 
 // iPhone Duo places the status bar, camera and vertical tab bar in a side strip
 // and reports it as a horizontal safe area inset. Tab pages only handle
-// top/bottom insets, so keep their content out of that strip here. Regular
-// iPhones are portrait-locked, where these insets are always 0. Pad inside each
-// screen: UIKit lays out the vertical bar against the navigation controller's
-// edge, so padding around the navigator drags the bar out of the strip.
+// top/bottom insets, so keep their content out of that strip here. Pad inside
+// each screen: UIKit lays out the vertical bar against the navigation
+// controller's edge, so padding around the navigator drags the bar out of the
+// strip.
+//
+// Only foldable iPhones get the padding. A regular iPhone reports horizontal
+// insets solely while the fullscreen chart holds the window in landscape, and
+// the chart covers the tab pages there. JS still held those landscape insets
+// for a layout pass after the window was back in portrait, so every mounted
+// tab page was laid out 124pt narrower once on each exit (OK-67080).
 function HorizontalSafeAreaTabScreen({ children }: { children: ReactNode }) {
   const { left, right } = useSafeAreaInsets();
   const style = useMemo(
@@ -97,7 +111,9 @@ function BasicTabSubStackNavigator({
   return (
     <Stack.Navigator
       screenLayout={
-        applyHorizontalSafeArea && shouldApplyHorizontalSafeArea
+        applyHorizontalSafeArea &&
+        shouldApplyHorizontalSafeArea &&
+        isFoldableIPhone()
           ? renderHorizontalSafeAreaTabScreen
           : undefined
       }
@@ -197,6 +213,7 @@ export function TabStackNavigator<RouteName extends string>({
   config,
   extraConfig,
   sideAccessory,
+  drawer,
 }: ITabNavigatorProps<RouteName>) {
   const intl = useIntl();
   const theme = useTheme();
@@ -204,7 +221,7 @@ export function TabStackNavigator<RouteName extends string>({
   const isSplitMainView = useSplitMainView();
   // Subscribe to theme name so OS dark/light switch triggers re-render —
   // `theme.*.val` reads are non-reactive on native.
-  useThemeName();
+  const themeName = useThemeName();
   const [tabBarHidden, setTabBarHidden] = useState(false);
 
   // Listen for HideTabBar events to show/hide the tab bar
@@ -367,6 +384,16 @@ export function TabStackNavigator<RouteName extends string>({
         sideAccessoryIcon={sideAccessory?.icon}
         sideAccessoryLabel={sideAccessory?.label}
         onSideAccessoryPress={sideAccessory?.onPress}
+        renderDrawerContent={drawer?.renderContent}
+        drawerOpen={drawer?.open}
+        drawerSwipeEnabled={drawer?.swipeEnabled}
+        onDrawerOpenChange={drawer?.onOpenChange}
+        onDrawerProgress={drawer?.onProgress}
+        drawerHostComponent={
+          drawer?.onProgress ? AnimatedDrawerHost : undefined
+        }
+        // Android's native night mode follows the system, not the app theme.
+        drawerColorScheme={themeName === 'dark' ? 'dark' : 'light'}
       >
         {tabScreens}
       </NativeTab.Navigator>

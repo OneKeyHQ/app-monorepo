@@ -1,4 +1,5 @@
 import type { IModalFlowNavigatorConfig } from '@onekeyhq/components/src/layouts/Navigation/Navigator';
+import { EarnPayWithTokenSelect } from '@onekeyhq/kit/src/routes/lazyEarnPayWithTokenSelect';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
@@ -8,25 +9,79 @@ import type {
 } from '@onekeyhq/shared/src/routes/assetDetails';
 
 import { ModalAssetDetailsStack } from '../../AssetDetails/router';
-
-const InvestmentDetails = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/InvestmentDetails'),
-);
+import { EARN_ASSET_SELECT_SIZE } from '../../Earn/pages/EarnAssetSelect/earnAssetSelectSize';
+import {
+  EARN_PAY_WITH_PICKER_SIZE,
+  getEarnLoanModalSize,
+  getEarnManagePositionModalSize,
+  getEarnPayWithRiskModalSize,
+} from '../../Earn/pages/EarnRouter/earnRouterModalSize';
 
 const ManagePosition = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/ManagePosition'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-position-actions" */ '@onekeyhq/kit/src/views/Staking/pages/ManagePosition'
+    ),
 );
+// Loaded as a home row is pointed at (or the holdings show on a narrow
+// screen), so the deposit modal's first open doesn't suspend
+export const preloadManagePosition = () => ManagePosition.preload();
 
 const ProtocolDetails = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/ProtocolDetails'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-protocol-details" */ '@onekeyhq/kit/src/views/Staking/pages/ProtocolDetails'
+    ),
 );
 
 const ProtocolDetailsV2 = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/ProtocolDetailsV2'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-protocol-details" */ '@onekeyhq/kit/src/views/Staking/pages/ProtocolDetailsV2'
+    ),
 );
 
 const BorrowManagePosition = LazyLoad(
   () => import('@onekeyhq/kit/src/views/Borrow/pages/BorrowManagePosition'),
+);
+
+const EarnLoanRouter = LazyLoad(
+  () => import('@onekeyhq/kit/src/views/Earn/pages/EarnLoanRouter'),
+);
+
+// The Earn panel's pages in the phone design (P412, P490)
+const EarnOffersPage = LazyLoad(
+  () =>
+    import('@onekeyhq/kit/src/views/Earn/pages/EarnRouter/phone/EarnOffersPage'),
+);
+
+const EarnSheetVaultPage = LazyLoad(
+  () =>
+    import('@onekeyhq/kit/src/views/Earn/pages/EarnRouter/phone/EarnSheetVaultPage'),
+);
+
+// The Loans panel's markets in the phone design (P432)
+const LoanMarketsPage = LazyLoad(
+  () =>
+    import('@onekeyhq/kit/src/views/Earn/pages/EarnLoanRouter/phone/LoanMarketsPage'),
+);
+// Loaded as a Loans row is pointed at, so the modal's first open doesn't
+// suspend
+export const preloadEarnLoanRouter = () => EarnLoanRouter.preload();
+
+const EarnRouterAssetSelect = LazyLoad(
+  () =>
+    import(
+      /* webpackChunkName: "defi-asset-pickers" */ '@onekeyhq/kit/src/views/Earn/pages/EarnAssetSelect'
+    ),
+);
+// Loaded while a router's form shows, as Pay with's picker
+export const preloadEarnRouterAssetSelect = () =>
+  EarnRouterAssetSelect.preload();
+
+const EarnPayWithTokenRisk = LazyLoad(
+  () =>
+    import('@onekeyhq/kit/src/views/Swap/pages/modal/TokenRiskReminderModal'),
 );
 
 const BorrowEModeSwitch = LazyLoad(
@@ -44,31 +99,44 @@ const BorrowEModeNeedAction = LazyLoad(
 
 const BorrowTokenSelectModal = LazyLoad(
   () =>
-    import('@onekeyhq/kit/src/views/Borrow/pages/modal/BorrowTokenSelectModal'),
+    import(
+      /* webpackChunkName: "defi-asset-pickers" */ '@onekeyhq/kit/src/views/Borrow/pages/modal/BorrowTokenSelectModal'
+    ),
 );
 
 const Withdraw = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/Withdraw'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-position-actions" */ '@onekeyhq/kit/src/views/Staking/pages/Withdraw'
+    ),
 );
 
 const Stake = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/Stake'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-position-actions" */ '@onekeyhq/kit/src/views/Staking/pages/Stake'
+    ),
 );
 
 const Claim = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/Claim'),
-);
-
-const AssetProtocolList = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/AssetProtocolList'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-position-actions" */ '@onekeyhq/kit/src/views/Staking/pages/Claim'
+    ),
 );
 
 const ClaimOptions = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/ClaimOptions'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-position-actions" */ '@onekeyhq/kit/src/views/Staking/pages/ClaimOptions'
+    ),
 );
 
 const WithdrawOptions = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/WithdrawOptions'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-position-actions" */ '@onekeyhq/kit/src/views/Staking/pages/WithdrawOptions'
+    ),
 );
 
 const PortfolioDetails = LazyLoad(
@@ -88,11 +156,10 @@ const BorrowReserveDetails = LazyLoad(
 );
 
 const EarnTokenSelectModal = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Staking/pages/EarnTokenSelect'),
-);
-
-const EarnAssetSearchModal = LazyLoad(
-  () => import('@onekeyhq/kit/src/views/Earn/pages/EarnAssetSearch'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-asset-pickers" */ '@onekeyhq/kit/src/views/Staking/pages/EarnTokenSelect'
+    ),
 );
 
 export const StakingModalRouter: IModalFlowNavigatorConfig<
@@ -121,11 +188,73 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     name: EModalStakingRoutes.ManagePosition,
     component: ManagePosition,
     exact: true,
+    // The full Earn router takes the routers' fixed size, wide for the
+    // offers beside the form where the window holds them, as the route says
+    options: ({ route }) =>
+      getEarnManagePositionModalSize(
+        route.params as
+          | IModalStakingParamList[EModalStakingRoutes.ManagePosition]
+          | undefined,
+      ),
   },
   {
     name: EModalStakingRoutes.BorrowManagePosition,
     component: BorrowManagePosition,
     exact: true,
+  },
+  {
+    name: EModalStakingRoutes.EarnLoanRouter,
+    component: EarnLoanRouter,
+    // The Earn window's frame: wide with the markets beside the form, the
+    // usual width for one column and the done view, 640 high either way
+    options: ({ route }) =>
+      getEarnLoanModalSize(
+        route.params as
+          | IModalStakingParamList[EModalStakingRoutes.EarnLoanRouter]
+          | undefined,
+      ),
+  },
+  {
+    name: EModalStakingRoutes.EarnPayWithTokenSelect,
+    component: EarnPayWithTokenSelect,
+    // It covers the deposit form it opens over: it opens as a modal over a
+    // page does, and the form under it stays still (no grow, no peek)
+    stackBackdrop: 'shared',
+    // Declared on the route, as Swap's picker does: the navigator grows a
+    // modal out of the one under it only when it knows the size as it
+    // opens. The size goes here, as the navigator sets it over the options.
+    // Narrow windows keep it full screen
+    modalContentMaxWidth: EARN_PAY_WITH_PICKER_SIZE.width,
+    options: () => ({
+      modalContentMaxHeight: EARN_PAY_WITH_PICKER_SIZE.height,
+    }),
+  },
+  {
+    name: EModalStakingRoutes.EarnRouterAssetSelect,
+    component: EarnRouterAssetSelect,
+    // Opens as Pay with's picker does, over the router it picks for: at its
+    // own size (Swap's token selector's, for the network column), the form
+    // under it still. Narrow windows keep it full screen
+    stackBackdrop: 'separate',
+    modalContentMaxWidth: EARN_ASSET_SELECT_SIZE.width,
+    options: () => ({
+      modalContentMaxHeight: EARN_ASSET_SELECT_SIZE.height,
+    }),
+  },
+  {
+    name: EModalStakingRoutes.EarnPayWithTokenRisk,
+    component: EarnPayWithTokenRisk,
+    // Pushed in the picker's modal, it keeps the picker's size: the modal
+    // stays one size
+    modalContentMaxWidth: EARN_PAY_WITH_PICKER_SIZE.width,
+    options: ({ route }) => {
+      const params = route.params as
+        | IModalStakingParamList[EModalStakingRoutes.EarnPayWithTokenRisk]
+        | undefined;
+      return getEarnPayWithRiskModalSize({
+        wideDesktopPicker: params?.wideDesktopPicker,
+      });
+    },
   },
   {
     name: EModalStakingRoutes.BorrowEModeSwitch,
@@ -150,16 +279,24 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     component: BorrowReserveDetails,
   },
   {
+    name: EModalStakingRoutes.EarnOffers,
+    component: EarnOffersPage,
+  },
+  {
+    name: EModalStakingRoutes.EarnSheetVaultDetails,
+    component: EarnSheetVaultPage,
+  },
+  {
+    name: EModalStakingRoutes.EarnLoanMarkets,
+    component: LoanMarketsPage,
+  },
+  {
     name: EModalStakingRoutes.Stake,
     component: Stake,
   },
   {
     name: EModalStakingRoutes.Withdraw,
     component: Withdraw,
-  },
-  {
-    name: EModalStakingRoutes.AssetProtocolList,
-    component: AssetProtocolList,
   },
   {
     name: EModalStakingRoutes.Claim,
@@ -172,10 +309,6 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
   {
     name: EModalStakingRoutes.WithdrawOptions,
     component: WithdrawOptions,
-  },
-  {
-    name: EModalStakingRoutes.InvestmentDetails,
-    component: InvestmentDetails,
   },
   {
     name: EModalStakingRoutes.PortfolioDetails,
@@ -192,10 +325,6 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
   {
     name: EModalStakingRoutes.EarnTokenSelect,
     component: EarnTokenSelectModal,
-  },
-  {
-    name: EModalStakingRoutes.EarnAssetSearch,
-    component: EarnAssetSearchModal,
   },
   ...(ModalAssetDetailsStack as IModalFlowNavigatorConfig<
     EModalStakingRoutes | EModalAssetDetailRoutes,

@@ -10,14 +10,36 @@ import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusName
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
+  EModalRoutes,
+  EModalStakingRoutes,
   ERootRoutes,
   ETabDiscoveryRoutes,
   ETabEarnRoutes,
   ETabRoutes,
+  type IEarnWindowScope,
+  type IModalStakingParamList,
   type ITabEarnParamList,
 } from '@onekeyhq/shared/src/routes';
+import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import type { IEarnAssetClass } from '@onekeyhq/shared/types/earn/earnAssetSelect';
+import type {
+  IEarnUtmParams,
+  IStakeProtocolListItem,
+} from '@onekeyhq/shared/types/staking';
 
+import {
+  requestEarnHomeCategory,
+  requestEarnHomeLoansTab,
+} from './components/phoneHome/earnHomeRequestStore';
+import { isEarnDesktopDesignPlatform } from './hooks/useEarnLayout';
+import {
+  type IEarnExpandTabTarget,
+  openExtensionEarnInExpandTab,
+  shouldHandEarnPagesToExpandTab,
+  shouldHandEarnWindowsToExpandTab,
+} from './openExtensionEarnHomeInExpandTab';
+import { getEarnTokenEntry } from './utils/availableAssetsUtils';
 import { shouldResetEarnRouteStackBeforePush } from './utils/earnNavigationPolicy';
 import {
   getNetworkIdByShareName,
@@ -118,6 +140,113 @@ function persistNativeEarnHomeTab(tab: IEarnHomeTab) {
   });
 }
 
+// What the expand tab opens for an Earn tab page asked for where the
+// extension hands pages off: the vault or reserve page by its share path, the
+// home for the rest (My portfolio on its tab, Loans on its own, a list on its
+// token's row). My portfolio keeps the protocols it scrolls to; other focus
+// and draft params stay behind.
+export function getEarnExpandTabTargetForRoute(
+  route: ETabEarnRoutes,
+  params?: unknown,
+): IEarnExpandTabTarget {
+  switch (route) {
+    case ETabEarnRoutes.EarnHome: {
+      const homeParams = params as ITabEarnParamList[ETabEarnRoutes.EarnHome];
+      return {
+        kind: 'home',
+        mode: homeParams?.mode,
+        tab: homeParams?.tab,
+        openSymbol: homeParams?.openSymbol,
+        openCategory: homeParams?.openCategory,
+        focusProtocols: homeParams?.focusProtocols,
+      };
+    }
+    case ETabEarnRoutes.EarnPositions: {
+      const positionsParams = params as
+        | ITabEarnParamList[ETabEarnRoutes.EarnPositions]
+        | undefined;
+      return {
+        kind: 'home',
+        tab: 'portfolio',
+        focusProtocols: positionsParams?.focusProtocols,
+      };
+    }
+    case ETabEarnRoutes.BorrowHome:
+    case ETabEarnRoutes.EarnLoans:
+      return { kind: 'home', mode: 'borrow' };
+    case ETabEarnRoutes.EarnProtocolDetails: {
+      const vaultParams = params as
+        | ITabEarnParamList[ETabEarnRoutes.EarnProtocolDetails]
+        | undefined;
+      if (
+        vaultParams?.networkId &&
+        vaultParams.symbol &&
+        vaultParams.provider
+      ) {
+        return {
+          kind: 'vault',
+          networkId: vaultParams.networkId,
+          symbol: vaultParams.symbol,
+          provider: vaultParams.provider,
+          vault: vaultParams.vault,
+        };
+      }
+      break;
+    }
+    case ETabEarnRoutes.EarnProtocolDetailsShare: {
+      const shareParams = params as
+        | ITabEarnParamList[ETabEarnRoutes.EarnProtocolDetailsShare]
+        | undefined;
+      const networkId = shareParams?.network
+        ? getNetworkIdByShareName(shareParams.network)
+        : undefined;
+      if (networkId && shareParams?.symbol && shareParams.provider) {
+        return {
+          kind: 'vault',
+          networkId,
+          symbol: shareParams.symbol,
+          provider: shareParams.provider,
+          vault: shareParams.vault,
+        };
+      }
+      break;
+    }
+    case ETabEarnRoutes.EarnLendingDetails:
+    case ETabEarnRoutes.BorrowReserveDetails:
+    case ETabEarnRoutes.BorrowReserveDetailsShare: {
+      const reserveParams = params as
+        | ITabEarnParamList[ETabEarnRoutes.BorrowReserveDetailsShare]
+        | undefined;
+      if (
+        reserveParams?.networkId &&
+        reserveParams.symbol &&
+        reserveParams.provider &&
+        reserveParams.marketAddress &&
+        reserveParams.reserveAddress
+      ) {
+        return {
+          kind: 'reserve',
+          networkId: reserveParams.networkId,
+          symbol: reserveParams.symbol,
+          provider: reserveParams.provider,
+          marketAddress: reserveParams.marketAddress,
+          reserveAddress: reserveParams.reserveAddress,
+          logoURI: reserveParams.logoURI,
+        };
+      }
+      break;
+    }
+    default: {
+      const symbol = (params as { symbol?: unknown } | undefined)?.symbol;
+      return {
+        kind: 'home',
+        openSymbol: typeof symbol === 'string' && symbol ? symbol : undefined,
+      };
+    }
+  }
+  return { kind: 'home' };
+}
+
 export const EarnNetworkUtils = {
   // convert network name to network id
   getNetworkIdByName: getNetworkIdByShareName,
@@ -134,6 +263,13 @@ export async function safePushToEarnRoute(
   route: ETabEarnRoutes,
   params?: any,
 ) {
+  if (shouldHandEarnPagesToExpandTab()) {
+    await openExtensionEarnInExpandTab(
+      getEarnExpandTabTargetForRoute(route, params),
+    );
+    return;
+  }
+
   const shouldSwitchToEarnMode =
     route === ETabEarnRoutes.EarnHome ||
     route === ETabEarnRoutes.EarnPositions ||
@@ -143,7 +279,8 @@ export async function safePushToEarnRoute(
     route === ETabEarnRoutes.EarnProtocolTokens ||
     route === ETabEarnRoutes.EarnProtocols ||
     route === ETabEarnRoutes.EarnProtocolDetails ||
-    route === ETabEarnRoutes.EarnProtocolDetailsShare;
+    route === ETabEarnRoutes.EarnProtocolDetailsShare ||
+    route === ETabEarnRoutes.EarnLendingDetails;
   if (shouldSwitchToEarnMode) {
     appEventBus.emit(EAppEventBusNames.SwitchEarnMode, { mode: 'earn' });
   }
@@ -321,8 +458,34 @@ export async function safePushToEarnRoute(
 }
 
 export const EarnNavigation = {
-  pushToEarnPositions(navigation: IAppNavigation) {
-    void safePushToEarnRoute(navigation, ETabEarnRoutes.EarnPositions);
+  pushToEarnPositions(
+    navigation: IAppNavigation,
+    params?: {
+      // The protocols whose cards the page scrolls to
+      focusProtocols?: string[];
+      // The tab it opens on
+      focusTab?: 'rewards';
+      // The lending market whose card the page scrolls to
+      focusMarket?: string;
+      returnScope?: IEarnWindowScope;
+    },
+  ) {
+    void safePushToEarnRoute(
+      navigation,
+      ETabEarnRoutes.EarnPositions,
+      params?.focusProtocols?.length ||
+        params?.focusTab ||
+        params?.focusMarket ||
+        params?.returnScope
+        ? {
+            focusProtocols: params.focusProtocols,
+            focusTab: params.focusTab,
+            focusMarket: params.focusMarket,
+            returnScope: params.returnScope,
+            focusAt: Date.now(),
+          }
+        : undefined,
+    );
   },
 
   // navigate from deep link (compatible with old format)
@@ -430,15 +593,37 @@ export const EarnNavigation = {
     params?: {
       tab?: IEarnHomeTab;
       mode?: 'earn' | 'borrow';
+      // The token whose row opens on the desktop home
+      openSymbol?: string;
+      // The kind whose list opens on the desktop home (D130)
+      openCategory?: IEarnAssetClass;
+      // With the portfolio tab: the protocols My portfolio scrolls to
+      focusProtocols?: string[];
     },
   ) {
     const targetEarnTab = params?.tab ?? DEFAULT_EARN_HOME_TAB;
-    const earnHomeParams = {
-      mode: params?.mode ?? ('earn' as const),
+    const earnHomeParams: IEarnHomeParams = {
+      mode: params?.mode ?? 'earn',
       tab: targetEarnTab,
+      ...(params?.openSymbol ? { openSymbol: params.openSymbol } : null),
+      ...(params?.openCategory ? { openCategory: params.openCategory } : null),
+      ...(params?.openSymbol || params?.openCategory
+        ? { openAt: Date.now() }
+        : null),
+      ...(params?.focusProtocols?.length
+        ? { focusProtocols: params.focusProtocols }
+        : null),
     };
 
     if (platformEnv.isNative) {
+      // The way back to the home carries no params here: the phone home
+      // reads what it should open from the store and answers it once
+      if (params?.openCategory) {
+        requestEarnHomeCategory(params.openCategory);
+      }
+      if (params?.mode === 'borrow') {
+        requestEarnHomeLoansTab();
+      }
       await navigation.popToMainRoute();
       switchTab(ETabRoutes.Discovery);
       appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
@@ -454,6 +639,18 @@ export const EarnNavigation = {
       await timerUtils.wait(150);
       appEventBus.emit(EAppEventBusNames.SwitchEarnTab, {
         tab: targetEarnTab,
+      });
+      return;
+    }
+
+    if (shouldHandEarnPagesToExpandTab()) {
+      await openExtensionEarnInExpandTab({
+        kind: 'home',
+        mode: params?.mode,
+        tab: params?.tab,
+        openSymbol: params?.openSymbol,
+        openCategory: params?.openCategory,
+        focusProtocols: params?.focusProtocols,
       });
       return;
     }
@@ -498,6 +695,162 @@ export const EarnNavigation = {
     void safePushToEarnRoute(navigation, ETabEarnRoutes.EarnProtocols, params);
   },
 
+  // The deposit modal for a token on one network, choosing among its offers
+  // there (desktop demo, 10-22), or on every network (a home holding, by
+  // token since 11-05)
+  pushToEarnOffersDeposit(
+    navigation: IAppNavigation,
+    params: {
+      symbol: string;
+      // The network it opens on: with allNetworks, the starting offer's
+      networkId: string;
+      logoURI?: string;
+      // The offer to start on; the best rate otherwise
+      offerKey?: string;
+      // An amount of the token to start on (what a withdrawal took out)
+      amount?: string;
+      // That offer alone, with none to switch to
+      offerOnly?: boolean;
+      // More than one offer: the modal opens wide, the offers beside the form
+      wide?: boolean;
+      // Every token of the kind on the network, the symbol's among them
+      assetClass?: IEarnAssetClass;
+      // The token's offers on every network, not the one network's alone
+      allNetworks?: boolean;
+      // The Earn guide opens it: its step cards show in it (GUIDE-01)
+      guide?: boolean;
+      // Pushed in the caller's modal sheet, its Back returning there (P501),
+      // in place of a modal of its own
+      inSheet?: boolean;
+      // A deposit went out (VAULT-07 step 2): the caller refreshes what it
+      // shows, as a position modal's own success does
+      onSuccess?: () => void;
+      // The caller is offerKey's vault page (P489): Details on that offer
+      // goes back to it instead of pushing it again
+      fromVaultPage?: boolean;
+      // The campaign link's attribution, which the deposit carries as the
+      // vault's own form does
+      utm?: IEarnUtmParams;
+    },
+  ) {
+    if (shouldHandEarnWindowsToExpandTab()) {
+      // The expand tab opens the window on the same offer (VAULT-07); what
+      // belongs to the popup's own pages (the vault page under the window,
+      // its refresh) stays behind
+      void openExtensionEarnInExpandTab({
+        kind: 'offers',
+        symbol: params.symbol,
+        networkId: params.networkId,
+        logoURI: params.logoURI,
+        allNetworks: params.allNetworks,
+        offerKey: params.offerKey,
+        utm: params.utm,
+        guide: params.guide,
+      });
+      return;
+    }
+    const managePosition = {
+      screen: EModalStakingRoutes.ManagePosition,
+      params: {
+        networkId: params.networkId,
+        symbol: params.symbol,
+        // Each offer names its own
+        provider: '',
+        tab: 'deposit',
+        tokenImageUri: params.logoURI,
+        onStakeWithdrawSuccess: params.onSuccess,
+        utm: params.utm,
+        earnOffers: {
+          offerKey: params.offerKey,
+          amount: params.amount,
+          offerOnly: params.offerOnly,
+          wide:
+            isEarnDesktopDesignPlatform() && !params.offerOnly
+              ? true
+              : params.wide,
+          assetClass: params.assetClass,
+          allNetworks: params.allNetworks,
+          guide: params.guide,
+          fromVaultPage: params.fromVaultPage,
+        },
+      },
+    } satisfies {
+      screen: EModalStakingRoutes.ManagePosition;
+      params: IModalStakingParamList[EModalStakingRoutes.ManagePosition];
+    };
+    if (params.inSheet) {
+      // The sheet's modal navigator holds every modal flow: the panel's is
+      // pushed on the caller's, where closing it goes back
+      navigation.navigate(EModalRoutes.StakingModal, managePosition);
+      return;
+    }
+    navigation.pushModal(EModalRoutes.StakingModal, managePosition);
+  },
+
+  // A token's Earn entry outside Earn (the token page's block, Market's Earn
+  // action), the same on every platform (getEarnTokenEntry): the Earn panel,
+  // which the popup hands to the expand tab. With no offer taking deposits,
+  // the vault page for one protocol and the protocol list for several.
+  async openEarnForToken(
+    navigation: IAppNavigation,
+    {
+      symbol,
+      logoURI,
+      protocolList,
+      networkId,
+      allNetworks,
+      filterNetworkId,
+      inSheet,
+    }: {
+      symbol: string;
+      logoURI?: string;
+      // The token's protocols, withdraw-only ones included
+      protocolList: IStakeProtocolListItem[];
+      // The network the panel opens on; the first deposit offer's otherwise
+      networkId?: string;
+      // The panel lists the token's offers on every network
+      allNetworks?: boolean;
+      // The network the protocol list is filtered to
+      filterNetworkId?: string;
+      // The panel is pushed in the caller's modal sheet (P501)
+      inSheet?: boolean;
+    },
+  ): Promise<void> {
+    const entry = getEarnTokenEntry({ protocolList, networkId });
+    if (entry.kind === 'panel') {
+      EarnNavigation.pushToEarnOffersDeposit(navigation, {
+        networkId: entry.networkId,
+        symbol,
+        logoURI,
+        allNetworks,
+        inSheet,
+      });
+      return;
+    }
+
+    if (entry.kind === 'vault') {
+      const { protocol } = entry;
+      await EarnNavigation.pushToEarnProtocolDetails(navigation, {
+        networkId: protocol.network.networkId,
+        symbol,
+        provider: protocol.provider.name,
+        vault: earnUtils.shouldSendEarnProtocolVault({
+          providerName: protocol.provider.name,
+        })
+          ? protocol.provider.vault
+          : undefined,
+        logoURI,
+      });
+      return;
+    }
+
+    EarnNavigation.pushToEarnProtocols(navigation, {
+      symbol,
+      filterNetworkId,
+      logoURI: logoURI ? encodeURIComponent(logoURI) : undefined,
+    });
+  },
+
   // Tokens home (OK-58505/OK-58562/OK-58508)
   pushToEarnTokens(navigation: IAppNavigation) {
     void safePushToEarnRoute(navigation, ETabEarnRoutes.EarnTokens);
@@ -511,6 +864,15 @@ export const EarnNavigation = {
   // Protocols home (OK-58505/OK-58562)
   pushToEarnAllProtocols(navigation: IAppNavigation) {
     void safePushToEarnRoute(navigation, ETabEarnRoutes.EarnAllProtocols);
+  },
+
+  // The phone home's full lists: Earns on your holding, and the Loans pairs
+  pushToEarnHoldings(navigation: IAppNavigation) {
+    void safePushToEarnRoute(navigation, ETabEarnRoutes.EarnHoldings);
+  },
+
+  pushToEarnLoans(navigation: IAppNavigation) {
+    void safePushToEarnRoute(navigation, ETabEarnRoutes.EarnLoans);
   },
 
   // Tokens list of a single protocol (OK-58505)
@@ -527,14 +889,7 @@ export const EarnNavigation = {
 
   async pushToEarnProtocolDetails(
     navigation: IAppNavigation,
-    params: {
-      networkId: string;
-      symbol: string;
-      provider: string;
-      vault?: string;
-      logoURI?: string;
-      scrollToPortfolio?: boolean;
-    },
+    params: ITabEarnParamList[ETabEarnRoutes.EarnProtocolDetails],
   ) {
     void safePushToEarnRoute(navigation, ETabEarnRoutes.EarnProtocolDetails, {
       networkId: params.networkId,
@@ -542,13 +897,43 @@ export const EarnNavigation = {
       provider: params.provider,
       vault: params.vault,
       logoURI: params.logoURI,
+      ...(params.vaultName ? { vaultName: params.vaultName } : {}),
+      ...(params.fromPortfolio ? { fromPortfolio: true } : {}),
       ...(params.scrollToPortfolio ? { scrollToPortfolio: true } : {}),
+      ...(params.amount ? { amount: params.amount } : {}),
+      ...(params.payKey ? { payKey: params.payKey } : {}),
+      ...(params.draftOwner ? { draftOwner: params.draftOwner } : {}),
+    });
+  },
+
+  // A lending market's supply side opens the reserve page (LEND-05). The
+  // page holds no form, so no amount or draft goes with it; the Earn window's
+  // return ticket keeps those
+  pushToLendingReserve(
+    navigation: IAppNavigation,
+    params: Omit<ITabEarnParamList[ETabEarnRoutes.BorrowReserveDetails], 'tab'>,
+  ) {
+    void safePushToEarnRoute(navigation, ETabEarnRoutes.BorrowReserveDetails, {
+      ...params,
+      tab: 'supply',
+    });
+  },
+
+  // A collateral and a loan, and every market that takes them, in a modal
+  // as the deposit's (demo 10-27)
+  pushToEarnLoanRouter(
+    navigation: IAppNavigation,
+    params: IModalStakingParamList[EModalStakingRoutes.EarnLoanRouter],
+  ) {
+    navigation.pushModal(EModalRoutes.StakingModal, {
+      screen: EModalStakingRoutes.EarnLoanRouter,
+      params,
     });
   },
 
   pushToEarnProtocolDetailsShare(
     navigation: IAppNavigation,
-    params: {
+    params: IEarnUtmParams & {
       network: string;
       symbol: string;
       provider: string;

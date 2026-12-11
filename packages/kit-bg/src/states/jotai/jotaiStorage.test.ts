@@ -1012,3 +1012,48 @@ describe('mergeStoredValue', () => {
     expect(mergeStoredValue(undefined, date, true)).toBe(date);
   });
 });
+
+describe('JotaiStorageNativeMMKV unchanged write skip', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mmkvInstance.clearAll();
+    legacyData.clear();
+    migrationLedger.clear();
+    markJotaiStorageMigrated();
+  });
+
+  it('skips mmkv write and sync when setItem receives an identical serialized value', async () => {
+    const storage = createStorage();
+    await storage.migrateFromAsyncStorage([PROBE_KEY], PROBE_KEY);
+    mockSyncNativeStorageMMKV.mockClear();
+
+    await storage.setItem(PROBE_KEY, { count: 1, enabled: true });
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(1);
+
+    await storage.setItem(PROBE_KEY, { count: 1, enabled: true });
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(1);
+
+    await storage.setItem(PROBE_KEY, { count: 2, enabled: true });
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips delete and sync when removing or nulling an absent key', async () => {
+    const storage = createStorage();
+    await storage.migrateFromAsyncStorage([PROBE_KEY], PROBE_KEY);
+    mockSyncNativeStorageMMKV.mockClear();
+
+    await storage.removeItem(PROBE_KEY);
+    await storage.setItem(PROBE_KEY, undefined);
+    await storage.setItem(PROBE_KEY, null);
+    expect(mockSyncNativeStorageMMKV).not.toHaveBeenCalled();
+
+    await storage.setItem(PROBE_KEY, { a: 1 });
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(1);
+
+    await storage.removeItem(PROBE_KEY);
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(2);
+
+    await storage.removeItem(PROBE_KEY);
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(2);
+  });
+});

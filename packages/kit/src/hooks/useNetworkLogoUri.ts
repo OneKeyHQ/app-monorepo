@@ -40,11 +40,13 @@ export function useNetworkLogoUri({
   logoUri,
   networkId,
   skipFetch = false,
+  resumeOnEffectReconnect = false,
 }: {
   logoUri?: string;
   networkId?: string;
   // Hosts that own metadata resolution can retain local logos without extra RPC.
   skipFetch?: boolean;
+  resumeOnEffectReconnect?: boolean;
 }): string {
   const localLogoUri = useMemo(
     () =>
@@ -70,6 +72,7 @@ export function useNetworkLogoUri({
     {
       checkIsFocused: false,
       initResult: { logoUri: '' },
+      resumeOnEffectReconnect,
     },
   );
 

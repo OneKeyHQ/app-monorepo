@@ -218,6 +218,7 @@ describe('resolveBorrowManageTokenInfo', () => {
       ).toEqual({
         ...fallbackTokenInfo,
         balanceParsed: balance,
+        balanceVerified: true,
         token: selectedToken,
         price,
       });

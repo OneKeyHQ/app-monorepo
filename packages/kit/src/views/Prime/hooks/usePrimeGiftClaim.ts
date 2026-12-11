@@ -13,6 +13,7 @@ import { isPrimeGiftVerifyCancellationError } from '@onekeyhq/shared/src/utils/p
 import type {
   IPrimeGiftClaimResult,
   IPrimeGiftDeviceVerification,
+  IPrimeGiftDiscoveryChannel,
   IPrimeGiftEligibility,
   IPrimeGiftPreparedRedemption,
 } from '@onekeyhq/shared/types/prime/primeGiftTypes';
@@ -39,6 +40,11 @@ type IClaimSnapshot = IClaimContext & {
   isPendingPaymentConfirm?: boolean;
   result?: IPrimeGiftClaimResult;
   error?: string;
+};
+
+type IClaimOptions = {
+  // Claim-source answer, reported with the redemption result.
+  discoveryChannel?: IPrimeGiftDiscoveryChannel;
 };
 
 type IVerificationRecord = {
@@ -421,73 +427,78 @@ export function usePrimeGiftClaim({
     finishSubmitting,
   ]);
 
-  const claim = useCallback(async () => {
-    const active = snapshotRef.current;
-    const code = readClaimableCode(active);
-    const claimUserId = active?.onekeyUserId;
-    if (submittingRef.current || !code || !claimUserId || !isCurrent()) return;
-    const identity: IServerIdentity = {
-      onekeyUserId: claimUserId,
-      generation: serverIdentityGenerationRef.current,
-    };
-    const isOperationCurrent = () => matchesServerIdentity(identity);
-    // Confirmation lives only on this snapshot. A server-identity reset or a
-    // different account/device cannot reuse an earlier warning.
-    const skipPendingCheck = Boolean(
-      isSameLocalContext(active, context) && active?.isPendingPaymentConfirm,
-    );
-    submittingRef.current = true;
-    setIsSubmitting(true);
-    updateSnapshot((value) => ({
-      ...value,
-      ...context,
-      error: undefined,
-      isPendingPaymentConfirm: false,
-    }));
-    try {
-      const blocked = await blockClaimForPendingPayment({
-        skipPendingCheck,
-        claimUserId,
-        isOperationCurrent,
-        message,
-        updateSnapshot,
-        context,
-      });
-      if (blocked || !isOperationCurrent()) return;
-      const outcome = await requestPrimeRedemption({
-        code,
-        expectedOneKeyUserId: claimUserId,
-        isPrimeActiveBeforeRedeem: Boolean(user?.primeSubscription?.isActive),
-        primeGiftSerialNo: serialNo,
-        giftSource: source,
-        fallbackMessage: message(ETranslations.redemption_invalid_code_error),
-      });
-      if (!isOperationCurrent()) return;
-      const next = redemptionSnapshot({
-        current: snapshotRef.current,
-        context,
-        outcome,
-        claimUserId,
-        serialNo,
-        email: user?.displayEmail ?? user?.email,
-      });
-      if (next) updateSnapshot(() => next);
-    } finally {
-      finishSubmitting();
-    }
-  }, [
-    context,
-    serialNo,
-    isCurrent,
-    matchesServerIdentity,
-    message,
-    source,
-    updateSnapshot,
-    finishSubmitting,
-    user?.primeSubscription?.isActive,
-    user?.displayEmail,
-    user?.email,
-  ]);
+  const claim = useCallback(
+    async (options?: IClaimOptions) => {
+      const active = snapshotRef.current;
+      const code = readClaimableCode(active);
+      const claimUserId = active?.onekeyUserId;
+      if (submittingRef.current || !code || !claimUserId || !isCurrent())
+        return;
+      const identity: IServerIdentity = {
+        onekeyUserId: claimUserId,
+        generation: serverIdentityGenerationRef.current,
+      };
+      const isOperationCurrent = () => matchesServerIdentity(identity);
+      // Confirmation lives only on this snapshot. A server-identity reset or a
+      // different account/device cannot reuse an earlier warning.
+      const skipPendingCheck = Boolean(
+        isSameLocalContext(active, context) && active?.isPendingPaymentConfirm,
+      );
+      submittingRef.current = true;
+      setIsSubmitting(true);
+      updateSnapshot((value) => ({
+        ...value,
+        ...context,
+        error: undefined,
+        isPendingPaymentConfirm: false,
+      }));
+      try {
+        const blocked = await blockClaimForPendingPayment({
+          skipPendingCheck,
+          claimUserId,
+          isOperationCurrent,
+          message,
+          updateSnapshot,
+          context,
+        });
+        if (blocked || !isOperationCurrent()) return;
+        const outcome = await requestPrimeRedemption({
+          code,
+          expectedOneKeyUserId: claimUserId,
+          isPrimeActiveBeforeRedeem: Boolean(user?.primeSubscription?.isActive),
+          primeGiftSerialNo: serialNo,
+          giftSource: source,
+          discoveryChannel: options?.discoveryChannel,
+          fallbackMessage: message(ETranslations.redemption_invalid_code_error),
+        });
+        if (!isOperationCurrent()) return;
+        const next = redemptionSnapshot({
+          current: snapshotRef.current,
+          context,
+          outcome,
+          claimUserId,
+          serialNo,
+          email: user?.displayEmail ?? user?.email,
+        });
+        if (next) updateSnapshot(() => next);
+      } finally {
+        finishSubmitting();
+      }
+    },
+    [
+      context,
+      serialNo,
+      isCurrent,
+      matchesServerIdentity,
+      message,
+      source,
+      updateSnapshot,
+      finishSubmitting,
+      user?.primeSubscription?.isActive,
+      user?.displayEmail,
+      user?.email,
+    ],
+  );
 
   const login = useCallback(async () => {
     if (submittingRef.current) return;

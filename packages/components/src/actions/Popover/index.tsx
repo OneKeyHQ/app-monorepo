@@ -1,6 +1,6 @@
 /* cspell:ignore hoverable */
 import type { ReactElement } from 'react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   OverlayView,
@@ -131,19 +131,33 @@ function RawPopover({
   allowFlip = true,
   showHeader = true,
   offset: offsetProp,
+  webPresentation,
   hoverable,
   keepChildrenMounted: keepChildrenMountedProp,
+  nativeAnchorRect,
+  webAnchorElement,
 }: IPopoverProps) {
   const isOpen = Boolean(isOpenProp);
   useDeferredGuideBlocker(isOpen);
   const offset = offsetProp ?? 8;
-  // 'lazy' keeps the content once opened; mounting it up front is equivalent.
-  const keepChildrenMounted = Boolean(keepChildrenMountedProp);
+  const [hasOpened, setHasOpened] = useState(isOpen);
+  useEffect(() => {
+    if (isOpen && !hasOpened) {
+      setHasOpened(true);
+    }
+  }, [hasOpened, isOpen]);
+  // 'lazy' defers mounting parked content until the first open, then keeps it mounted.
+  const keepChildrenMounted =
+    keepChildrenMountedProp === 'lazy'
+      ? hasOpened
+      : Boolean(keepChildrenMountedProp);
   const theme = useTheme();
   const { md } = useMedia();
   const { bottom } = useSafeAreaInsets();
   const { height: viewportHeight } = useWindowDimensions();
-  const isSheet = usingSheet && md;
+  const isSheet = webPresentation
+    ? webPresentation === 'sheet'
+    : usingSheet && md;
   const level = useNestedOverlayLevel();
   const triggerRef = useRef<ViewInstance | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -200,14 +214,23 @@ function RawPopover({
   const reposition = useAnchoredPosition({
     open: isOpen && !isSheet,
     triggerRef,
+    anchorElement: renderTrigger ? undefined : webAnchorElement,
+    // Without a trigger, anchor to the viewport rect the caller measured
+    // (e.g. a pager toolbar button drawn outside React).
+    anchorRect: renderTrigger ? undefined : nativeAnchorRect,
     panel,
     placement: placement as Placement,
     offset,
     allowFlip,
   });
+  // Without a trigger, hovering the anchor element opens the panel.
+  const webAnchorRef = useMemo(
+    () => ({ current: webAnchorElement ?? null }),
+    [webAnchorElement],
+  );
   const cancelHover = useHoverOpen({
     hoverable: isSheet ? undefined : (hoverable as IPopoverHoverable),
-    triggerRef,
+    triggerRef: renderTrigger ? triggerRef : webAnchorRef,
     panel,
     open: isOpen,
     onOpen: openPopover ?? noop,

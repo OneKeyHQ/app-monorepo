@@ -20,6 +20,7 @@ import {
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import SwapRefreshButton from './SwapRefreshButton';
@@ -107,7 +108,11 @@ const SwapQuoteResultRate = ({
               }
             : undefined
         }
-        cursor={fixedReverse === undefined ? 'pointer' : undefined}
+        cursor={
+          !platformEnv.isNative && fixedReverse === undefined
+            ? 'pointer'
+            : undefined
+        }
       >
         <SizableText
           size="$bodyMd"
@@ -149,6 +154,11 @@ const SwapQuoteResultRate = ({
   ]);
   return (
     <XStack
+      // The two layouts put different flex props on the same views, and on
+      // native a prop that goes back to undefined is not always cleared:
+      // switching the slippage mode in place left the rate text over the
+      // refresh icon. A key per layout mounts fresh views instead.
+      key={shouldUseInlineSlippageLayout ? 'inline-slippage' : 'default'}
       alignItems="center"
       gap={shouldUseInlineSlippageLayout ? '$2' : '$5'}
       width={shouldUseInlineSlippageLayout ? '100%' : undefined}

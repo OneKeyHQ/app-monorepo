@@ -1,10 +1,18 @@
 import { useCallback } from 'react';
+import type { ComponentProps } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp, IXStackProps } from '@onekeyhq/components';
-import { Button, Dialog, SizableText, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  Dialog,
+  SizableText,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import {
   OptionCard,
   PaymentMethodBadges,
@@ -21,6 +29,8 @@ import { useHomeTokenListSnapshot } from '@onekeyhq/kit/src/states/jotai/context
 import { showBotWalletDisabledToast } from '@onekeyhq/kit/src/utils/botWalletDisabledToast';
 import { shouldBlockBotWalletReceive } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import { tryOpenHeadlessBuy } from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
+import { IMPL_XMR } from '@onekeyhq/shared/src/engine/engineConsts';
+import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IModalSendParamList } from '@onekeyhq/shared/src/routes';
@@ -31,6 +41,7 @@ import {
   EModalSignatureConfirmRoutes,
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { openFiatCryptoUrl } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { EHeadlessBuyEntry } from '@onekeyhq/shared/types/fiatCrypto';
 import type { IToken } from '@onekeyhq/shared/types/token';
@@ -48,6 +59,34 @@ import { WalletActionStaking } from './WalletActionStaking';
 import { WalletActionSwap } from './WalletActionSwap';
 
 import type { IActionCustomization, IWalletActionType } from './types';
+import type {
+  HomePrivacyActions,
+  IHomePrivacyActionsPresentation,
+} from '../HomePrivacyActions';
+
+// Privacy account controls load only for Monero, keeping vault helpers out of startup.
+const loadHomePrivacyActions = () =>
+  import('../HomePrivacyActions').then((module) => ({
+    default: module.HomePrivacyActions,
+  }));
+const LazyHomePrivacyActions = LazyLoad<
+  ComponentProps<typeof HomePrivacyActions>
+>(
+  loadHomePrivacyActions,
+  undefined,
+  <RawActions.Placeholder testID={HomeTestIDs.walletActionsLoading} />,
+);
+// Beside the total, the placeholder takes the row's medium size.
+const LazyHomePrivacyActionsInRow = LazyLoad<
+  ComponentProps<typeof HomePrivacyActions>
+>(
+  loadHomePrivacyActions,
+  undefined,
+  <RawActions.Placeholder
+    actionSize="medium"
+    testID={HomeTestIDs.walletActionsLoading}
+  />,
+);
 
 function WalletActionSend({
   customization,
@@ -148,6 +187,13 @@ function WalletActionSend({
               resolve(value);
             }
           };
+          const claimChoice = (value: boolean) => {
+            if (resolved) {
+              return false;
+            }
+            safeResolve(value);
+            return true;
+          };
           const dialogRef = Dialog.show({
             icon: 'GasOutline',
             title: intl.formatMessage(
@@ -167,13 +213,30 @@ function WalletActionSend({
                     id: ETranslations.receive_from_another_wallet_desc,
                   })}
                   opacity={isBotWalletReceiveBlocked ? 0.5 : 1}
-                  onPress={() => {
+                  onPress={async () => {
                     if (isBotWalletReceiveBlocked) {
                       showBotWalletDisabledToast('receive');
                       return;
                     }
+                    if (
+                      await blockIfWalletLocalSecretEnvelopeUnavailable({
+                        walletId: wallet?.id,
+                        accountId: account?.id,
+                        presentDialog: async (show) => {
+                          if (!claimChoice(false)) {
+                            return;
+                          }
+                          await dialogRef.close();
+                          show();
+                        },
+                      })
+                    ) {
+                      return;
+                    }
+                    if (!claimChoice(false)) {
+                      return;
+                    }
                     logZeroGas('receive');
-                    safeResolve(false);
                     void dialogRef.close();
                     navigation.pushModal(EModalRoutes.ReceiveModal, {
                       screen: EModalReceiveRoutes.ReceiveSelector,
@@ -193,8 +256,25 @@ function WalletActionSend({
                         showBotWalletDisabledToast('addMoney');
                         return;
                       }
+                      if (
+                        await blockIfWalletLocalSecretEnvelopeUnavailable({
+                          walletId: wallet?.id,
+                          accountId: account?.id,
+                          presentDialog: async (show) => {
+                            if (!claimChoice(false)) {
+                              return;
+                            }
+                            await dialogRef.close();
+                            show();
+                          },
+                        })
+                      ) {
+                        return;
+                      }
+                      if (!claimChoice(false)) {
+                        return;
+                      }
                       logZeroGas('buy');
-                      safeResolve(false);
                       void dialogRef.close();
                       try {
                         if (
@@ -431,10 +511,18 @@ function WalletActionSend({
   );
 }
 
-function WalletActions({ ...rest }: IXStackProps) {
+function WalletActionsContent({
+  inBalanceRow = false,
+  ...rest
+}: IXStackProps & {
+  // Wide desktop: the row sits at the right of the total, at the medium
+  // (38) size, and the empty state drops its "add money to get started" line.
+  inBalanceRow?: boolean;
+}) {
   const intl = useIntl();
   const { config, getActionCustomization } = useWalletActionConfig();
   const balanceState = useHomeBalanceState();
+  const actionSize = inBalanceRow ? 'medium' : 'large';
 
   // No source knows this owner yet (first visit of a never-loaded account, or
   // a wallet switch that reset the sticky fallback): keep the row's footprint
@@ -443,6 +531,7 @@ function WalletActions({ ...rest }: IXStackProps) {
     return (
       <RawActions.Placeholder
         {...rest}
+        actionSize={actionSize}
         testID={HomeTestIDs.walletActionsLoading}
       />
     );
@@ -494,11 +583,45 @@ function WalletActions({ ...rest }: IXStackProps) {
 
   if (balanceState === 'positive') {
     return (
-      <RawActions {...rest} {...rawActionsLayout}>
+      <RawActions {...rest} {...rawActionsLayout} actionSize={actionSize}>
         {config.mainActions.map(renderActionComponent).filter(Boolean)}
         <WalletActionMore />
       </RawActions>
     );
+  }
+
+  const addMoneyActions = (
+    <RawActions {...rawActionsLayout} actionSize={actionSize}>
+      <WalletActionReceive
+        key="receive"
+        useSelector
+        variant="home_add_money"
+        renderTrigger={({ onPress, disabled }) => (
+          <Button
+            flex={1}
+            size={actionSize}
+            variant="primary"
+            icon="PlusLargeOutline"
+            onPress={onPress}
+            disabled={disabled}
+            testID={HomeTestIDs.addMoneyButton}
+            // In the balance row the button is as wide as its label.
+            $gtSm={{
+              flex: 0,
+              alignSelf: 'flex-start',
+              minWidth: inBalanceRow ? undefined : 200,
+            }}
+          >
+            {intl.formatMessage({ id: ETranslations.global_add_money })}
+          </Button>
+        )}
+      />
+      <WalletActionMore iconOnly />
+    </RawActions>
+  );
+
+  if (inBalanceRow) {
+    return <XStack {...rest}>{addMoneyActions}</XStack>;
   }
 
   return (
@@ -506,29 +629,52 @@ function WalletActions({ ...rest }: IXStackProps) {
       <SizableText size="$bodyMd" color="$textSubdued">
         {intl.formatMessage({ id: ETranslations.add_money_to_get_started })}
       </SizableText>
-      <RawActions {...rawActionsLayout}>
-        <WalletActionReceive
-          key="receive"
-          useSelector
-          variant="home_add_money"
-          renderTrigger={({ onPress, disabled }) => (
-            <Button
-              flex={1}
-              size="large"
-              variant="primary"
-              icon="PlusLargeOutline"
-              onPress={onPress}
-              disabled={disabled}
-              testID={HomeTestIDs.addMoneyButton}
-              $gtSm={{ flex: 0, alignSelf: 'flex-start', minWidth: 200 }}
-            >
-              {intl.formatMessage({ id: ETranslations.global_add_money })}
-            </Button>
-          )}
-        />
-        <WalletActionMore iconOnly />
-      </RawActions>
+      {addMoneyActions}
     </YStack>
+  );
+}
+
+function WalletActions({
+  inBalanceRow,
+  onPresentationChange,
+  ...props
+}: IXStackProps & {
+  inBalanceRow?: boolean;
+  onPresentationChange?: (
+    presentation: IHomePrivacyActionsPresentation,
+  ) => void;
+}) {
+  const {
+    activeAccount: { network },
+  } = useActiveAccount({ num: 0 });
+  if (
+    !network?.id ||
+    network.isAllNetworks ||
+    networkUtils.getNetworkImpl({ networkId: network.id }) !== IMPL_XMR
+  ) {
+    return <WalletActionsContent inBalanceRow={inBalanceRow} {...props} />;
+  }
+  if (inBalanceRow) {
+    // The row places this wrapper, so the placeholder that stands in while
+    // the controls load sits where the actions will.
+    return (
+      <XStack {...props}>
+        <LazyHomePrivacyActionsInRow
+          inBalanceRow
+          onPresentationChange={onPresentationChange}
+        >
+          <WalletActionsContent inBalanceRow />
+        </LazyHomePrivacyActionsInRow>
+      </XStack>
+    );
+  }
+  return (
+    <LazyHomePrivacyActions
+      {...props}
+      onPresentationChange={onPresentationChange}
+    >
+      <WalletActionsContent {...props} />
+    </LazyHomePrivacyActions>
   );
 }
 

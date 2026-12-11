@@ -8,9 +8,9 @@ import {
   SizableText,
   XStack,
   YStack,
-  useMedia,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
@@ -58,7 +58,9 @@ export const ReserveProtocolHeader = ({
   managers,
 }: IReserveProtocolHeaderProps) => {
   const intl = useIntl();
-  const { gtMd } = useMedia();
+  // The page's own design decides, not the width alone: an iPad's app shows
+  // the phone page, managers and all
+  const isDesktopDesign = useIsEarnDesktopDesign();
 
   const labels = {
     oraclePrice: intl.formatMessage({
@@ -76,7 +78,7 @@ export const ReserveProtocolHeader = ({
   };
 
   // Mobile layout: managers section, large token/symbol, 2x2 stats grid
-  if (!gtMd) {
+  if (!isDesktopDesign) {
     return (
       <YStack>
         <YStack jc="center">
@@ -110,7 +112,7 @@ export const ReserveProtocolHeader = ({
           ) : null}
           {/* Token icon + Symbol (large) */}
           <XStack gap="$2" ai="center" mb="$6">
-            <Token size="lg" tokenImageUri={logoURI} />
+            <Token size="lg" tokenImageUri={logoURI} symbol={symbol} />
             <SizableText size="$heading2xl">{symbol}</SizableText>
           </XStack>
           {/* Statistics grid (2x2 layout) */}
@@ -165,7 +167,7 @@ export const ReserveProtocolHeader = ({
     <YStack>
       <YStack jc="center">
         <XStack gap="$2" ai="center">
-          <Token size="xs" tokenImageUri={logoURI} />
+          <Token size="xs" tokenImageUri={logoURI} symbol={symbol} />
           <SizableText size="$bodyLgMedium">{symbol}</SizableText>
           {onShare ? (
             <IconButton

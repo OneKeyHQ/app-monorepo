@@ -27,10 +27,11 @@
  * these refs (a direct `ingestRound` reading `cellsIngestInputsRef`), so moving
  * it would add risk for no benefit.
  */
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import type { IHomeAggregateSwapMember } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
 import { isRequestCanceledError } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -65,6 +66,7 @@ export type IProgressiveRound = IAllNetworkSnapshotRound & {
   ownerAccountId?: string;
   ownerNetworkId?: string;
   origin: 'cache' | 'live';
+  liveGeneration?: number;
 };
 
 /** Owner key + hideZero inputs the `ingestRound` call reads (written in render). */
@@ -136,6 +138,10 @@ export interface ITokenListReactivePipeline {
   ) => void;
   /** LWW-ingest a settled live round (L2) + schedule a throttled flush. */
   ingestLiveRound: (result: ILiveRound, generation: number) => void;
+  readAggregateSwapMembers: (
+    aggregateKey: string,
+    generation: number,
+  ) => IHomeAggregateSwapMember[];
   /** materialize ∩ enabledKeys → resolve merge flags → build the merged snapshot. */
   buildAuthoritativeSnapshot: () => Promise<
     IMergedAllNetworkSnapshot | undefined
@@ -202,6 +208,7 @@ export function useTokenListReactivePipeline(
     ownerNetworkId: string | undefined;
   }>({ ownerAccountId, ownerNetworkId });
   const ownerGenerationRef = useRef(0);
+  const mountedRef = useRef(true);
   if (
     ownerIdentityRef.current.ownerAccountId !== ownerAccountId ||
     ownerIdentityRef.current.ownerNetworkId !== ownerNetworkId
@@ -218,8 +225,21 @@ export function useTokenListReactivePipeline(
     progressiveViewRef.current.clear();
   }, []);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      // Invalidate work already awaiting metadata or a BG response, including
+      // effect teardown/setup in Strict Mode, as well as the pending timer.
+      ownerGenerationRef.current += 1;
+      publicationRef.current += 1;
+      reset();
+    };
+  }, [reset]);
+
   const isRequestCurrent = useCallback(
     (homeRequest: IHomeTokenRequest | undefined) =>
+      mountedRef.current &&
       homeRequestRef.current === homeRequest &&
       (!homeRequest ||
         homeRequest.ownerKey === cellsIngestInputsRef.current.ownerKey) &&
@@ -528,7 +548,7 @@ export function useTokenListReactivePipeline(
           accountId: result.accountId ?? '',
           networkId: result.networkId ?? '',
         }),
-        { ...result, origin: 'live' },
+        { ...result, origin: 'live', liveGeneration: generation },
         generation,
       );
       if (
@@ -555,6 +575,54 @@ export function useTokenListReactivePipeline(
       }
     },
     [isRequestCurrent, ownerAccountId, ownerNetworkId],
+  );
+
+  const readAggregateSwapMembers = useCallback(
+    (aggregateKey: string, generation: number): IHomeAggregateSwapMember[] => {
+      const homeRequest = homeRequestRef.current;
+      if (!isRequestCurrent(homeRequest)) return [];
+
+      return progressiveViewRef.current
+        .materialize(enabledKeysRef.current)
+        .flatMap((round) => {
+          if (
+            round.ownerAccountId !== ownerAccountId ||
+            round.ownerNetworkId !== ownerNetworkId
+          )
+            return [];
+          const tokens =
+            round.aggregateTokenListMap?.[aggregateKey]?.tokens ?? [];
+          // Display can keep the old per-network floor during a partial refresh.
+          // Only an accepted live round for this request can select a pay chain.
+          const isLive =
+            round.origin === 'live' &&
+            round.liveGeneration === generation &&
+            round.homeRequest === homeRequest;
+          return tokens
+            .filter(
+              (token) =>
+                token.networkId === round.networkId &&
+                token.accountId === round.accountId,
+            )
+            .map((token) => {
+              const fiat =
+                round.tokens.map[token.$key] ??
+                round.smallBalanceTokens.map[token.$key] ??
+                (tokens.length === 1
+                  ? round.aggregateTokenMap?.[aggregateKey]
+                  : undefined);
+              return {
+                token: {
+                  ...token,
+                  balanceMultiplier:
+                    fiat?.balanceMultiplier ?? token.balanceMultiplier,
+                },
+                balanceParsed: isLive ? fiat?.balanceParsed : undefined,
+              };
+            });
+        });
+    },
+    [homeRequestRef, isRequestCurrent, ownerAccountId, ownerNetworkId],
   );
 
   const buildAuthoritativeSnapshot = useCallback(async (): Promise<
@@ -633,6 +701,7 @@ export function useTokenListReactivePipeline(
     seedAndFlushCache,
     setEnabledKeys,
     ingestLiveRound,
+    readAggregateSwapMembers,
     buildAuthoritativeSnapshot,
     commitAuthoritativeIngest,
   };

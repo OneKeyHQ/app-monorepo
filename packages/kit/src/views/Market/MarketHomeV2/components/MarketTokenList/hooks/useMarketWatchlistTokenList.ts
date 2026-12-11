@@ -16,8 +16,12 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import {
+  getMarketWatchlistKey,
+  isLegacyNativeFavorite,
+} from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
   IMarketListingWatchlistQuote,
@@ -27,9 +31,10 @@ import type {
 import {
   SORT_MAP,
   buildMarketNetworkLogoUriMap,
-  getNativeTokenInfo,
   getNetworkLogoUri,
+  marketTokenKey,
   normalizeStockMetadataValue,
+  toMarketRowKey,
   transformApiItemToToken,
 } from '../utils/tokenListHelpers';
 
@@ -193,7 +198,7 @@ function watchlistMountCacheCoversSources(
 }
 
 export function useMarketWatchlistTokenList({
-  watchlist,
+  watchlist: savedWatchlist,
   isWatchlistReady = true,
   initialSortBy,
   initialSortType,
@@ -201,6 +206,16 @@ export function useMarketWatchlistTokenList({
   pollingInterval = timerUtils.getTimeDurationMs({ seconds: 30 }),
   dataCacheRef,
 }: IUseMarketWatchlistTokenListParams) {
+  const watchlist = useMemo(
+    () =>
+      platformEnv.isWeb
+        ? savedWatchlist.filter(
+            ({ assetId, chainId }) =>
+              !isMarketXmrUnavailableOnWeb({ networkId: chainId, assetId }),
+          )
+        : savedWatchlist,
+    [savedWatchlist],
+  );
   const { networkList } = useMarketBasicConfig();
   const networkLogoUriMap = useMemo(
     () => buildMarketNetworkLogoUriMap(networkList),
@@ -270,21 +285,44 @@ export function useMarketWatchlistTokenList({
       const limit = pLimit(4);
       // Unavailable listings get no quote but stay removable from the watchlist.
       const [assetQuotes, stockQuoteById] = await Promise.all([
-        Promise.all(
-          assetItems.map((item) =>
-            limit(async () => {
+        typeof backgroundApiProxy.serviceMarketV2
+          .fetchMarketListingWatchlistQuotes === 'function'
+          ? (async () => {
+              if (assetItems.length === 0) return [];
               try {
-                const quote =
-                  await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuote(
-                    item,
+                const quotes =
+                  await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuotes(
+                    assetItems,
                   );
-                return { key: getMarketWatchlistKey(item), quote };
+                return assetItems.map((item, idx) => ({
+                  key: getMarketWatchlistKey(item),
+                  quote: quotes[idx],
+                }));
               } catch {
-                return { key: getMarketWatchlistKey(item), quote: undefined };
+                return assetItems.map((item) => ({
+                  key: getMarketWatchlistKey(item),
+                  quote: undefined,
+                }));
               }
-            }),
-          ),
-        ),
+            })()
+          : Promise.all(
+              assetItems.map((item) =>
+                limit(async () => {
+                  try {
+                    const quote =
+                      await backgroundApiProxy.serviceMarketV2.fetchMarketListingWatchlistQuote(
+                        item,
+                      );
+                    return { key: getMarketWatchlistKey(item), quote };
+                  } catch {
+                    return {
+                      key: getMarketWatchlistKey(item),
+                      quote: undefined,
+                    };
+                  }
+                }),
+              ),
+            ),
         // The batch API returns the Stocks list item, which carries the
         // variants the stock row reveals on hover; the detail API does not.
         (async () => {
@@ -315,6 +353,9 @@ export function useMarketWatchlistTokenList({
       pollingInterval,
       watchLoading: true,
       revalidateOnFocus: true,
+      focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
+        seconds: 15,
+      }),
       revalidateOnReconnect: true,
       overrideIsFocused: (isFocused) => isFocused && pageIndex === 0,
       checkIsFocused: true,
@@ -366,17 +407,11 @@ export function useMarketWatchlistTokenList({
       if (spotItems.length === 0) {
         return { list: [], failed: false, requestKey } as const;
       }
-      const tokenAddressList = spotItems.map((item) => {
-        const { isNative } = getNativeTokenInfo(
-          item.isNative,
-          item.contractAddress,
-        );
-        return {
-          chainId: item.chainId,
-          contractAddress: item.contractAddress,
-          isNative,
-        };
-      });
+      const tokenAddressList = spotItems.map((item) => ({
+        chainId: item.chainId,
+        contractAddress: item.contractAddress,
+        isNative: isLegacyNativeFavorite(item),
+      }));
       try {
         const response = await fetchMarketTokenListBatchForPlatform({
           tokenAddressList,
@@ -392,6 +427,9 @@ export function useMarketWatchlistTokenList({
       pollingInterval,
       watchLoading: true,
       revalidateOnFocus: true,
+      focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
+        seconds: 15,
+      }),
       revalidateOnReconnect: true,
       overrideIsFocused: (isFocused) => isFocused && pageIndex === 0,
       checkIsFocused: true,
@@ -543,7 +581,7 @@ export function useMarketWatchlistTokenList({
     const map = new Map<string, IMarketToken>();
     for (const t of tokens) {
       map.set(t.name, {
-        id: `perps_${t.name}`,
+        id: toMarketRowKey(`perps:${t.name}`),
         name: t.displayName,
         symbol: t.displayName,
         address: '',
@@ -570,57 +608,29 @@ export function useMarketWatchlistTokenList({
 
   // ── Merge spot + perps into transformedData ──
   const transformedData = useMemo(() => {
-    // Transform spot items
-    const spotTransformed: IMarketToken[] = [];
-    if (apiResult?.list) {
-      const tokenMap: Record<
-        string,
-        { chainId: string; sortIndex: number; isNative: boolean }
-      > = {};
-      spotItems.forEach((w) => {
-        const { isNative, normalizedAddress } = getNativeTokenInfo(
-          w.isNative,
-          w.contractAddress,
-        );
-        const key = `${w.chainId}:${normalizedAddress}`;
-        tokenMap[key] = {
-          chainId: w.chainId,
-          sortIndex: w.sortIndex ?? 0,
-          isNative,
-        };
-      });
-
-      apiResult.list
-        .filter(
-          (item) => item && item.address !== null && item.address !== undefined,
-        )
-        .forEach((item) => {
-          const networkId = item.networkId || '';
-          const { normalizedAddress } = getNativeTokenInfo(
-            item.isNative,
-            item.address,
-          );
-          const key = `${networkId}:${normalizedAddress}`;
-          const tokenInfo = tokenMap[key];
-          const chainId = tokenInfo?.chainId || networkId;
-          const networkLogoUri =
-            networkLogoUriMap.get(chainId) || getNetworkLogoUri(chainId);
-          const sortIndex = tokenInfo?.sortIndex;
-
-          spotTransformed.push(
-            transformApiItemToToken(item, {
-              chainId,
-              networkLogoUriMap,
-              networkLogoUri,
-              sortIndex,
-            }),
-          );
-        });
-    }
+    type ISpotQuote = NonNullable<
+      NonNullable<typeof apiResult>['list']
+    >[number];
+    const quotesByKey = new Map<string, ISpotQuote>();
+    const nativeQuotesByChain = new Map<string, ISpotQuote>();
+    apiResult?.list?.forEach((quote) => {
+      if (typeof quote?.address !== 'string') return;
+      const identity = {
+        chainId: quote.networkId || '',
+        contractAddress: quote.address,
+        isNative: quote.isNative,
+      };
+      const isNative = isLegacyNativeFavorite(identity);
+      const key = `${isNative}:${getMarketWatchlistKey(identity)}`;
+      if (!quotesByKey.has(key)) quotesByKey.set(key, quote);
+      if (isNative && !nativeQuotesByChain.has(identity.chainId)) {
+        nativeQuotesByChain.set(identity.chainId, quote);
+      }
+    });
 
     // Build result array in watchlist order to maintain correct sorting
     const merged = watchlist
-      .map((watchlistItem) => {
+      .map((watchlistItem): IMarketToken | undefined => {
         if (watchlistItem.assetId || watchlistItem.stockId) {
           const key = getMarketWatchlistKey(watchlistItem);
           const entry = listingResult?.find((item) => item.key === key);
@@ -666,7 +676,7 @@ export function useMarketWatchlistTokenList({
             stockVariants: quote?.variants,
             networkLogoUri: '',
             sortIndex: watchlistItem.sortIndex ?? 0,
-          } satisfies IMarketToken;
+          };
         }
 
         // Perps item — look up from perpsTokenMap
@@ -679,34 +689,40 @@ export function useMarketWatchlistTokenList({
           return undefined;
         }
 
-        // Spot item — find in spotTransformed
-        const found = spotTransformed.find((token) => {
-          const { normalizedAddress: tokenKey } = getNativeTokenInfo(
-            token.isNative,
-            token.address,
-          );
-          const { normalizedAddress: watchlistKey } = getNativeTokenInfo(
-            watchlistItem.isNative,
-            watchlistItem.contractAddress,
-          );
-          return (
-            tokenKey === watchlistKey && watchlistItem.chainId === token.chainId
-          );
-        });
-        // Keep legacy chain favorites removable under their stored identity.
-        return found ? { ...found, stockId: watchlistItem.stockId } : undefined;
+        const { chainId, contractAddress, sortIndex } = watchlistItem;
+        const isNative = isLegacyNativeFavorite(watchlistItem);
+        const quote =
+          quotesByKey.get(
+            `${isNative}:${getMarketWatchlistKey(watchlistItem)}`,
+          ) ?? (isNative ? nativeQuotesByChain.get(chainId) : undefined);
+        if (!quote) return undefined;
+        // Quote aliases may differ from the identity used to remove or sort.
+        const token = transformApiItemToToken(
+          {
+            ...quote,
+            networkId: chainId,
+            address: contractAddress || '',
+            isNative,
+          },
+          {
+            chainId,
+            networkLogoUriMap,
+            networkLogoUri:
+              networkLogoUriMap.get(chainId) || getNetworkLogoUri(chainId),
+            sortIndex: sortIndex ?? 0,
+          },
+        );
+        const spotToken = {
+          ...token,
+          quoteAddress: quote.address,
+          stockId: undefined,
+        };
+        return { ...spotToken, id: marketTokenKey(spotToken) };
       })
-      .filter(Boolean);
+      .filter((item) => item !== undefined);
 
     return merged;
-  }, [
-    apiResult,
-    listingResult,
-    watchlist,
-    spotItems,
-    perpsTokenMap,
-    networkLogoUriMap,
-  ]);
+  }, [apiResult, listingResult, watchlist, perpsTokenMap, networkLogoUriMap]);
   const hasUnresolvedSpotFavorites =
     transformedData.filter(
       (item) => !item.perpsCoin && !item.assetId && !item.stockId,

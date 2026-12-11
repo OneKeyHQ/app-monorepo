@@ -4,13 +4,14 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
 import { useIntl } from 'react-intl';
 import Svg, { Path } from 'react-native-svg';
 
-import type { IKeyOfIcons } from '@onekeyhq/components';
+import type { IElement, IKeyOfIcons } from '@onekeyhq/components';
 import {
   Accordion,
   Button,
@@ -30,6 +31,8 @@ import {
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
 import { s } from '@onekeyhq/components/src/utils/scale';
+import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { EarnTestIDs } from '@onekeyhq/kit/src/views/Earn/testIDs';
 import { EarnIcon } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnIcon';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
@@ -46,7 +49,6 @@ import type {
   IEarnProtocolIntroLooseIcon,
   IEarnProtocolIntroMetric,
   IEarnProtocolIntroSocialLink,
-  IEarnProtocolIntroTag,
   IEarnProtocolIntroTeam,
   IEarnProtocolIntroTeamMember,
   IEarnProtocolIntroText,
@@ -155,13 +157,6 @@ function getProtocolLogoURI(
     .find((key) => (key ? protocolLogoFallbackMap[key] : undefined));
 
   return fallbackKey ? protocolLogoFallbackMap[fallbackKey] : undefined;
-}
-
-function getTagText(tag?: IEarnProtocolIntroTag) {
-  if (!tag || typeof tag === 'string' || 'text' in tag) {
-    return tag as IEarnProtocolIntroText | undefined;
-  }
-  return tag.tag || tag.title;
 }
 
 function getMetricValue(metric?: IEarnProtocolIntroMetric) {
@@ -346,7 +341,6 @@ function hasProtocolIntroItemContent(item: IEarnProtocolIntroItem) {
     hasText(getItemTitle(item)) ||
     hasText(item.name) ||
     hasText(item.description) ||
-    item.tags?.some((tag) => hasText(getTagText(tag))) ||
     item.metrics?.some((metric) => hasText(getMetricValue(metric))) ||
     item.stats?.some((metric) => hasText(getMetricValue(metric))) ||
     hasText(item.tvl) ||
@@ -459,14 +453,25 @@ function getCollapsedDescriptionText(description: string, target: number) {
   return cut.trimEnd();
 }
 
-function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
+export function ExpandableDescription({
+  text,
+  testID = EarnTestIDs.protocolIntroDescriptionToggle,
+}: {
+  text: IEarnProtocolIntroText;
+  testID?: string;
+}) {
   const intl = useIntl();
+  const containerRef = useRef<IElement>(null);
   const description = getText(text) || '';
   const color = toEarnText(text)?.color || '$textSubdued';
+  // Focus handling, roles and the toggle's own line are web parts; the rest
+  // (Expand and Collapse, the measured preview) is the same on every platform
+  const isWeb = !platformEnv.isNative;
   const [measurement, setMeasurement] = useState({
     description,
     expanded: false,
     fullHeight: 0,
+    width: 0,
   });
 
   if (measurement.description !== description) {
@@ -474,6 +479,7 @@ function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
       description,
       expanded: false,
       fullHeight: 0,
+      width: 0,
     });
   }
 
@@ -483,50 +489,142 @@ function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
     measurement.description === description ? measurement.fullHeight : 0;
 
   const handleMeasureLayout = useCallback(
-    (event: { nativeEvent: { layout: { height: number } } }) => {
-      const next = event.nativeEvent.layout.height;
+    (event: { nativeEvent: { layout: { height: number; width: number } } }) => {
+      const { height, width } = event.nativeEvent.layout;
+      const container = containerRef.current;
+      if (
+        isWeb &&
+        height <= DESCRIPTION_LINE_HEIGHT * DESCRIPTION_MAX_LINES + 1 &&
+        typeof HTMLElement !== 'undefined' &&
+        container instanceof HTMLElement &&
+        container.querySelector(`[data-testid="${testID}"]`) ===
+          document.activeElement
+      ) {
+        container.focus({ preventScroll: true });
+      }
       setMeasurement((prev) =>
-        prev.description === description && prev.fullHeight !== next
-          ? { ...prev, fullHeight: next }
+        prev.description === description &&
+        (prev.fullHeight !== height || prev.width !== width)
+          ? { ...prev, fullHeight: height, width }
           : prev,
       );
     },
-    [description],
+    [description, isWeb, testID],
   );
 
-  const handleExpand = useCallback(
+  const handleToggle = useCallback(
     () =>
       setMeasurement((prev) =>
-        prev.description === description ? { ...prev, expanded: true } : prev,
+        prev.description === description
+          ? { ...prev, expanded: !prev.expanded }
+          : prev,
       ),
     [description],
   );
 
   const maxVisibleHeight = DESCRIPTION_LINE_HEIGHT * DESCRIPTION_MAX_LINES + 1;
   const hasOverflow = fullHeight > maxVisibleHeight;
+  const toggleLabel = expanded
+    ? ETranslations.global_collapse
+    : ETranslations.global_expand;
+  const expandText = intl.formatMessage({ id: ETranslations.global_expand });
+  const fitKey = JSON.stringify([
+    description,
+    fullHeight,
+    measurement.width,
+    expandText,
+  ]);
+  const [fit, setFit] = useState({
+    key: fitKey,
+    extraTrim: 0,
+    ready: false,
+    separate: false,
+  });
+  if (fit.key !== fitKey) {
+    setFit({ key: fitKey, extraTrim: 0, ready: false, separate: false });
+  }
+  const currentFit =
+    fit.key === fitKey
+      ? fit
+      : { key: fitKey, extraTrim: 0, ready: false, separate: false };
 
   // Estimate how many characters fit within DESCRIPTION_MAX_LINES, based on
   // the ratio of the visible-line height to the full text height. Height-based
   // measurement works on every platform (unlike onTextLayout, which is not
   // reliable on react-native-web here).
-  const truncatedText = useMemo(() => {
-    if (!hasOverflow) {
-      return description;
-    }
+  const baseTarget = useMemo(() => {
+    if (!hasOverflow) return description.length;
     const ratio =
       (DESCRIPTION_LINE_HEIGHT * DESCRIPTION_MAX_LINES) / fullHeight;
     // Reserve room for the inline "… more" suffix.
     const buffer = 14;
-    const target = Math.max(0, Math.floor(description.length * ratio) - buffer);
-    return getCollapsedDescriptionText(description, target);
+    return Math.max(0, Math.floor(description.length * ratio) - buffer);
   }, [description, fullHeight, hasOverflow]);
+  const truncatedText = hasOverflow
+    ? getCollapsedDescriptionText(
+        description,
+        Math.max(0, baseTarget - currentFit.extraTrim),
+      )
+    : description;
+  const handleFitLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number } } }) => {
+      const height = event.nativeEvent.layout.height;
+      setFit((prev) => {
+        if (prev.key !== fitKey || prev.ready) return prev;
+        if (height <= maxVisibleHeight) return { ...prev, ready: true };
+        if (prev.extraTrim >= baseTarget)
+          return { ...prev, ready: true, separate: true };
+        return {
+          ...prev,
+          extraTrim: Math.min(
+            baseTarget,
+            prev.extraTrim + Math.max(4, Math.ceil(baseTarget * 0.08)),
+          ),
+        };
+      });
+    },
+    [baseTarget, fitKey, maxVisibleHeight],
+  );
 
   if (!description) {
     return null;
   }
+  // Web holds the preview unclamped, the toggle on a line of its own, until
+  // the shortened text is known to fit with it inline; native keeps its three
+  // lines meanwhile, as its clamp cannot drop a nested toggle onto a new line
+  const holdsToggleApart =
+    isWeb && hasOverflow && (!currentFit.ready || currentFit.separate);
+  const toggleControl = hasOverflow ? (
+    <SizableText
+      testID={testID}
+      size="$bodyMd"
+      lineHeight={DESCRIPTION_LINE_HEIGHT}
+      color={color}
+      textDecorationLine="underline"
+      cursor="pointer"
+      display={holdsToggleApart ? 'block' : undefined}
+      role={isWeb ? 'button' : undefined}
+      aria-expanded={isWeb ? expanded : undefined}
+      onPress={handleToggle}
+      {...buildKeyboardPressProps(handleToggle)}
+    >
+      {intl.formatMessage({ id: toggleLabel })}
+    </SizableText>
+  ) : null;
 
   return (
     <YStack
+      ref={containerRef}
+      tabIndex={isWeb ? -1 : undefined}
+      focusVisibleStyle={
+        isWeb
+          ? {
+              outlineColor: '$focusRing',
+              outlineWidth: 2,
+              outlineStyle: 'solid',
+            }
+          : undefined
+      }
       position="relative"
       minHeight={
         !expanded && hasOverflow
@@ -534,35 +632,51 @@ function ExpandableDescription({ text }: { text: IEarnProtocolIntroText }) {
           : undefined
       }
     >
-      {expanded || !hasOverflow ? (
-        <SizableText
-          size="$bodyMd"
-          lineHeight={DESCRIPTION_LINE_HEIGHT}
-          color={color}
-          numberOfLines={expanded ? undefined : DESCRIPTION_MAX_LINES}
+      <SizableText
+        size="$bodyMd"
+        lineHeight={DESCRIPTION_LINE_HEIGHT}
+        color={color}
+        numberOfLines={
+          expanded || holdsToggleApart ? undefined : DESCRIPTION_MAX_LINES
+        }
+      >
+        {expanded || !hasOverflow
+          ? `${description}${expanded && hasOverflow ? ' ' : ''}`
+          : `${truncatedText}… `}
+        {toggleControl}
+      </SizableText>
+      {hasOverflow && !currentFit.ready ? (
+        <YStack
+          key={`${fitKey}:${currentFit.extraTrim}`}
+          testID={EarnTestIDs.protocolIntroDescriptionFitMeasure}
+          position="absolute"
+          opacity={0}
+          pointerEvents="none"
+          aria-hidden
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          left={0}
+          right={0}
+          top={0}
+          onLayout={handleFitLayout}
         >
-          {description}
-        </SizableText>
-      ) : (
-        <SizableText
-          size="$bodyMd"
-          lineHeight={DESCRIPTION_LINE_HEIGHT}
-          color={color}
-          numberOfLines={DESCRIPTION_MAX_LINES}
-        >
-          {`${truncatedText}… `}
           <SizableText
             size="$bodyMd"
             lineHeight={DESCRIPTION_LINE_HEIGHT}
             color={color}
-            textDecorationLine="underline"
-            cursor="pointer"
-            onPress={handleExpand}
           >
-            {intl.formatMessage({ id: ETranslations.global_more })}
+            {`${truncatedText}… `}
+            <SizableText
+              size="$bodyMd"
+              lineHeight={DESCRIPTION_LINE_HEIGHT}
+              color={color}
+              textDecorationLine="underline"
+            >
+              {expandText}
+            </SizableText>
           </SizableText>
-        </SizableText>
-      )}
+        </YStack>
+      ) : null}
       <YStack
         key={description}
         position="absolute"
@@ -735,51 +849,25 @@ function ProtocolTabs({
   );
 }
 
+// The keyword tags the server sends are not drawn on any layout (11-27)
 function DescriptionBlock({ item }: { item: IEarnProtocolIntroItem }) {
-  const tags = useMemo(
-    () => (item.tags ?? []).map(getTagText).filter(hasText),
-    [item.tags],
-  );
-
-  if (!hasText(item.description) && !tags.length) {
+  if (!hasText(item.description)) {
     return null;
   }
-
   return (
-    <YStack gap="$3">
-      {hasText(item.description) ? (
-        <ExpandableDescription
-          text={item.description as IEarnProtocolIntroText}
-        />
-      ) : null}
-      {tags.length ? (
-        <XStack gap="$2" flexWrap="wrap">
-          {tags.map((tag, index) => (
-            <XStack
-              key={`${getText(tag) || 'tag'}-${index}`}
-              minWidth="$9"
-              px="$2"
-              py="$0.5"
-              borderRadius="$1"
-              bg="$bgStrong"
-              jc="center"
-            >
-              <EarnText
-                text={toEarnText(tag)}
-                size="$bodySmMedium"
-                color="$textSubdued"
-              />
-            </XStack>
-          ))}
-        </XStack>
-      ) : null}
-    </YStack>
+    <ExpandableDescription text={item.description as IEarnProtocolIntroText} />
   );
 }
 
 function MetricCell({ metric }: { metric: IEarnProtocolIntroMetric }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
   return (
-    <YStack flexBasis="50%" $gtMd={{ flexBasis: '33.33%' }} pr="$2" gap="$1.5">
+    <YStack
+      flexBasis="50%"
+      $gtMd={{ flexBasis: '33.33%' }}
+      pr="$2"
+      gap={isDesktopDesign ? '$2' : '$1.5'}
+    >
       <EarnText
         text={toEarnText(metric.title)}
         size="$bodyMd"
@@ -1224,6 +1312,7 @@ function PreviewCell({
   imageUrl,
   fallbackIcon,
   fallbackAuditIcon,
+  fullRow = false,
   onPress,
 }: {
   title?: IEarnProtocolIntroText;
@@ -1232,14 +1321,22 @@ function PreviewCell({
   imageUrl?: string | null;
   fallbackIcon?: IKeyOfIcons;
   fallbackAuditIcon?: boolean;
+  // A row of its own, for a value too long for half of one
+  fullRow?: boolean;
   onPress: () => void;
 }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
   if (!hasText(title) || !hasText(value)) {
     return null;
   }
 
   return (
-    <YStack flexBasis="50%" $gtMd={{ flexBasis: '33.33%' }} pr="$2" gap="$1.5">
+    <YStack
+      flexBasis={fullRow ? '100%' : '50%'}
+      $gtMd={fullRow ? undefined : { flexBasis: '33.33%' }}
+      pr="$2"
+      gap={isDesktopDesign ? '$2' : '$1.5'}
+    >
       <EarnText text={toEarnText(title)} size="$bodyMd" color="$textSubdued" />
       <XStack
         ai="center"
@@ -1247,6 +1344,13 @@ function PreviewCell({
         minWidth={0}
         cursor="pointer"
         onPress={onPress}
+        role={isDesktopDesign ? 'button' : undefined}
+        aria-label={
+          isDesktopDesign
+            ? `${getText(title)}: ${getText(value)}${count > 1 ? `, +${count - 1}` : ''}`
+            : undefined
+        }
+        {...buildKeyboardPressProps(onPress)}
       >
         <PreviewCellIcon
           imageUrl={imageUrl}
@@ -1285,6 +1389,7 @@ function ProtocolFactsGrid({
   onShowAudits: () => void;
 }) {
   const visibleMetrics = useVisibleMetrics(item);
+  const isDesktopDesign = useIsEarnDesktopDesign();
 
   const teamMembers = getTeamMembers(team).filter((member) =>
     hasText(getMemberName(member)),
@@ -1317,6 +1422,38 @@ function ProtocolFactsGrid({
     return null;
   }
 
+  const teamCell = (
+    <PreviewCell
+      key="team"
+      title={team?.title || team?.button?.data?.title}
+      value={getMemberName(firstTeamMember)}
+      imageUrl={getMemberAvatar(firstTeamMember)}
+      fallbackIcon="UserAvatarFallbackColored"
+      count={teamMembers.length || (team?.items?.length ?? 0)}
+      fullRow={!isDesktopDesign}
+      onPress={onShowTeam}
+    />
+  );
+  const investorsCell = (
+    <PreviewCell
+      key="investors"
+      title={investors?.title || investors?.button?.data?.title}
+      value={getInvestorTitle(firstInvestorRound)}
+      count={investorsRounds.length || (investors?.items?.length ?? 0)}
+      onPress={onShowInvestors}
+    />
+  );
+  const auditsCell = (
+    <PreviewCell
+      key="audits"
+      title={audits?.title || audits?.button?.data?.title}
+      value={getAuditTitle(firstAudit)}
+      imageUrl={firstAudit?.auditorLogoUrl || firstAudit?.logoURI}
+      fallbackAuditIcon
+      count={auditItems.length || (audits?.items?.length ?? 0)}
+      onPress={onShowAudits}
+    />
+  );
   return (
     <XStack flexWrap="wrap" py="$3" rowGap="$6">
       {visibleMetrics.map((metric, index) => (
@@ -1325,28 +1462,11 @@ function ProtocolFactsGrid({
           metric={metric}
         />
       ))}
-      <PreviewCell
-        title={team?.title || team?.button?.data?.title}
-        value={getMemberName(firstTeamMember)}
-        imageUrl={getMemberAvatar(firstTeamMember)}
-        fallbackIcon="UserAvatarFallbackColored"
-        count={teamMembers.length || (team?.items?.length ?? 0)}
-        onPress={onShowTeam}
-      />
-      <PreviewCell
-        title={investors?.title || investors?.button?.data?.title}
-        value={getInvestorTitle(firstInvestorRound)}
-        count={investorsRounds.length || (investors?.items?.length ?? 0)}
-        onPress={onShowInvestors}
-      />
-      <PreviewCell
-        title={audits?.title || audits?.button?.data?.title}
-        value={getAuditTitle(firstAudit)}
-        imageUrl={firstAudit?.auditorLogoUrl || firstAudit?.logoURI}
-        fallbackAuditIcon
-        count={auditItems.length || (audits?.items?.length ?? 0)}
-        onPress={onShowAudits}
-      />
+      {/* The phone puts Audits first and gives the team lead's name a row of
+          its own (P sparkProtocol, 12-01); the desktop keeps three columns */}
+      {isDesktopDesign
+        ? [teamCell, investorsCell, auditsCell]
+        : [auditsCell, investorsCell, teamCell]}
     </XStack>
   );
 }

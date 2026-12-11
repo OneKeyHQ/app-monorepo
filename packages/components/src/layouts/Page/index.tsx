@@ -7,16 +7,15 @@ import { PageBackButton, PageClose, PageCloseButton } from './PageClose';
 import { PageContainer } from './PageContainer';
 import { PageContentContainer } from './PageContentContainer';
 import { PageContext } from './PageContext';
-import { Every, PageEvery } from './PageEvery';
 import { PageFooter } from './PageFooter';
 import {
   FooterActions,
   FooterCancelButton,
   FooterConfirmButton,
+  usePageNavigation,
 } from './PageFooterActions';
 import { PageHeader } from './PageHeader';
 import { PageLifeCycle } from './PageLifeCycle';
-import { PageOverlayOwner } from './PageOverlayOwner';
 
 import type { IPageFooterRef } from './PageContext';
 import type { IPageProps } from './type';
@@ -36,6 +35,7 @@ function PageProvider({
   children,
   scrollEnabled = false,
   scrollProps = DEFAULT_SCROLL_PROPS,
+  scrollFollowsKeyboard,
   safeAreaEnabled = true,
   fullPage,
   testID,
@@ -60,12 +60,19 @@ function PageProvider({
     () => ({
       scrollEnabled,
       scrollProps,
+      scrollFollowsKeyboard,
       safeAreaEnabled,
       footerRef,
       closeExtraRef,
       pagePortalId,
     }),
-    [pagePortalId, safeAreaEnabled, scrollEnabled, scrollProps],
+    [
+      pagePortalId,
+      safeAreaEnabled,
+      scrollEnabled,
+      scrollFollowsKeyboard,
+      scrollProps,
+    ],
   );
 
   const isEnablePageLifeCycle =
@@ -75,16 +82,14 @@ function PageProvider({
     <>
       {redirect ? null : (
         <PageContext.Provider value={value}>
-          <PageOverlayOwner>
-            <PageContainer
-              fullPage={fullPage}
-              testID={testID}
-              backgroundColor={backgroundColor}
-              directFooter={directFooter}
-            >
-              {children}
-            </PageContainer>
-          </PageOverlayOwner>
+          <PageContainer
+            fullPage={fullPage}
+            testID={testID}
+            backgroundColor={backgroundColor}
+            directFooter={directFooter}
+          >
+            {children}
+          </PageContainer>
         </PageContext.Provider>
       )}
       {isEnablePageLifeCycle ? (
@@ -99,7 +104,6 @@ function PageProvider({
           closeExtraRef={closeExtraRef}
         />
       ) : null}
-      <PageEvery />
     </>
   );
 }
@@ -115,9 +119,9 @@ export const Page = withStaticProperties(PageProvider, {
   Close: PageClose,
   CloseButton: PageCloseButton,
   BackButton: PageBackButton,
-  Every,
 });
 
 export * from './hooks';
+export { usePageNavigation };
 
 export * from './iPadModalPageContext';

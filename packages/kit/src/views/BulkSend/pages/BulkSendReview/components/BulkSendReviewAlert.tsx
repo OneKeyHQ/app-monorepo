@@ -1,6 +1,6 @@
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ESendFeeStatus } from '@onekeyhq/shared/types/fee';
 
@@ -20,9 +20,9 @@ function BulkSendReviewAlert({ onRetry }: IProps) {
   }
 
   return (
-    <Alert
-      icon="ErrorOutline"
+    <Notice
       type="critical"
+      announce
       title={errMessage}
       action={{
         primary: intl.formatMessage({

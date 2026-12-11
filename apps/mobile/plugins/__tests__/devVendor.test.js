@@ -207,6 +207,9 @@ function createTemporaryRuntimeFixture() {
   );
   const fixtureFiles = new Set([
     ...devVendorConfig.fingerprintFiles,
+    ...devVendorConfig.metroLockfileWorkspaceManifests,
+    'package.json',
+    'yarn.lock',
     ...['android', 'ios'].flatMap((platform) =>
       getNativeContractInputPaths(platform, repoRoot),
     ),
@@ -220,7 +223,10 @@ function createTemporaryRuntimeFixture() {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.join(repoRoot, relativePath), destination);
   }
-  for (const relativeDirectory of devVendorConfig.fingerprintDirectories) {
+  for (const relativeDirectory of [
+    ...devVendorConfig.fingerprintDirectories,
+    'patches',
+  ]) {
     fs.mkdirSync(path.join(temporaryRepoRoot, relativeDirectory), {
       recursive: true,
     });
@@ -387,6 +393,44 @@ function getAutolinkedNativeDependencies(platform) {
 }
 
 describe('devVendor', () => {
+  it.each([
+    [
+      'android',
+      'ios',
+      'android/src/main/java/Foo.java',
+      '@ReactMethod public void foo() {}',
+    ],
+    ['ios', 'android', 'ios/Foo.m', 'RCT_EXPORT_METHOD(foo) {}'],
+  ])(
+    'keeps %s bridge sources under a checkout in an %s directory',
+    (platform, parent, file, source) => {
+      const temporaryRoot = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'onekey-abi-path-'),
+      );
+      try {
+        const projectRoot = path.join(
+          fs.realpathSync(temporaryRoot),
+          parent,
+          'project',
+        );
+        const packageName = 'onekey-abi-test';
+        const packagePath = path.join('node_modules', packageName);
+        const sourcePath = path.join(projectRoot, packagePath, file);
+        fs.mkdirSync(path.dirname(sourcePath), { recursive: true });
+        fs.writeFileSync(
+          path.join(projectRoot, packagePath, 'package.json'),
+          '{}',
+        );
+        fs.writeFileSync(sourcePath, source);
+        expect(
+          getNativePackageAbiInputPaths(packageName, platform, projectRoot),
+        ).toContain(path.posix.join('node_modules', packageName, file));
+      } finally {
+        fs.rmSync(temporaryRoot, { force: true, recursive: true });
+      }
+    },
+  );
+
   afterEach(() => {
     resetRuntimeCacheForTests();
   });
@@ -549,6 +593,23 @@ describe('devVendor', () => {
       expect(
         computeConfigInputsDigest(fixture.repoRoot, developmentEnv),
       ).not.toBe(baseline);
+    } finally {
+      fs.rmSync(fixture.repoRoot, { force: true, recursive: true });
+    }
+  });
+
+  it('keeps the vendor fingerprint stable across generated font manifests', () => {
+    const fixture = createTemporaryRuntimeFixture();
+    const manifest = path.join(
+      fixture.repoRoot,
+      'packages/components/src/hocs/Provider/fonts/brand/manifest.ts',
+    );
+    try {
+      fs.mkdirSync(path.dirname(manifest), { recursive: true });
+      fs.writeFileSync(manifest, "export const source = 'private';\n");
+      const original = computeConfigInputsDigest(fixture.repoRoot);
+      fs.writeFileSync(manifest, "export const source = 'fallback';\n");
+      expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(original);
     } finally {
       fs.rmSync(fixture.repoRoot, { force: true, recursive: true });
     }
@@ -755,6 +816,32 @@ describe('devVendor', () => {
     }
   });
 
+  it('excludes a removed tracked native module before it is staged', () => {
+    const fixture = createTemporaryRuntimeFixture();
+    try {
+      const relativePath =
+        'apps/mobile/ios/OneKeyWallet/RemovedSupportModule.mm';
+      const filePath = path.join(fixture.repoRoot, relativePath);
+      fs.writeFileSync(filePath, 'RCT_EXPORT_MODULE(RemovedSupportModule)\n');
+      const staged = spawnSync('git', ['add', relativePath], {
+        cwd: fixture.repoRoot,
+      });
+      expect(staged.status).toBe(0);
+      expect(getNativeContractInputPaths('ios', fixture.repoRoot)).toContain(
+        relativePath,
+      );
+      fs.unlinkSync(filePath);
+      expect(
+        getNativeContractInputPaths('ios', fixture.repoRoot),
+      ).not.toContain(relativePath);
+      expect(() =>
+        computeNativeContractKey('ios', fixture.repoRoot),
+      ).not.toThrow();
+    } finally {
+      fs.rmSync(fixture.repoRoot, { recursive: true, force: true });
+    }
+  });
+
   it('derives native shell keys from installed ABI contracts only', () => {
     const fixture = createTemporaryRuntimeFixture();
     try {
@@ -787,6 +874,19 @@ describe('devVendor', () => {
       }
 
       const iosBaseline = computeNativeContractKey('ios', fixture.repoRoot);
+      const originalPodLockPath = path.join(
+        fixture.repoRoot,
+        'apps/mobile/ios/Podfile.lock',
+      );
+      const originalPodLock = fs.readFileSync(originalPodLockPath, 'utf8');
+      fs.writeFileSync(
+        originalPodLockPath,
+        originalPodLock.replaceAll('\n', '\r\n'),
+      );
+      expect(computeNativeContractKey('ios', fixture.repoRoot)).toBe(
+        iosBaseline,
+      );
+      fs.writeFileSync(originalPodLockPath, originalPodLock);
       const androidBaseline = computeNativeContractKey(
         'android',
         fixture.repoRoot,
@@ -1012,7 +1112,6 @@ describe('devVendor', () => {
       '@phantom/react-native-juicebox-sdk',
       '@shopify/react-native-skia',
       '@walletconnect/react-native-compat',
-      'jcore-react-native',
       'jpush-react-native',
     ];
     const androidBaseline = computeNativeContractKey(
@@ -1043,7 +1142,7 @@ describe('devVendor', () => {
         for (const supported of [
           '@onekeyfe/react-native-cloud-kit-module',
           '@onekeyfe/react-native-network-info',
-          'expo-camera',
+          '@onekeyfe/react-native-qr-scanner',
         ]) {
           expect(disabled).not.toContain(supported);
         }
@@ -1138,6 +1237,22 @@ describe('devVendor', () => {
   });
 
   it('installs ABI inputs before resolving native shell OCI tags', () => {
+    const dispatcher = fs.readFileSync(
+      path.join(repoRoot, '.github/workflows/dev-artifacts-dispatch.yml'),
+      'utf8',
+    );
+    expect(dispatcher).toContain('schedule:');
+    const dispatchInstallIndex = dispatcher.indexOf(
+      'uses: ./.github/actions/install-dependencies',
+    );
+    expect(dispatchInstallIndex).toBeGreaterThan(-1);
+    expect(
+      dispatcher.indexOf('Resolve exact Android dev shell OCI tag'),
+    ).toBeGreaterThan(dispatchInstallIndex);
+    expect(
+      dispatcher.indexOf('Resolve exact iOS Simulator dev shell OCI tag'),
+    ).toBeGreaterThan(dispatchInstallIndex);
+
     for (const workflowName of [
       'mobile-dev-shell-android.yml',
       'mobile-dev-shell-ios-simulator.yml',
@@ -1147,15 +1262,144 @@ describe('devVendor', () => {
         'utf8',
       );
       const installIndex = workflow.indexOf(
-        'yarn install --immutable --mode=skip-build',
+        'uses: ./.github/actions/install-dependencies',
       );
       const resolveIndex = workflow.indexOf('Resolve exact OCI shell');
       expect(installIndex).toBeGreaterThan(-1);
       expect(resolveIndex).toBeGreaterThan(installIndex);
+      expect(workflow).toContain('workflow_call:');
       expect(workflow).not.toContain("jq -er '.exists'");
       expect(workflow).toContain(
         'if (.exists | type) == "boolean" then .exists',
       );
+    }
+
+    const iosWorkflow = fs.readFileSync(
+      path.join(
+        repoRoot,
+        '.github/workflows/mobile-dev-shell-ios-simulator.yml',
+      ),
+      'utf8',
+    );
+    expect(iosWorkflow).toContain('yarn install --immutable --mode=skip-build');
+    expect(iosWorkflow).toContain('~/.cocoapods/repos');
+    expect(iosWorkflow).toContain('~/Library/Caches/CocoaPods');
+    expect(iosWorkflow).not.toContain('repo update');
+  });
+
+  it('scopes yarn.lock and patch fingerprints to relevant mobile dependencies', () => {
+    const fixture = createTemporaryRuntimeFixture();
+    try {
+      const { computeNativeShellYarnLockDigest } = require('../devVendor');
+      const androidLockBaseline = computeNativeShellYarnLockDigest(
+        'android',
+        fixture.repoRoot,
+      );
+      const iosLockBaseline = computeNativeShellYarnLockDigest(
+        'ios',
+        fixture.repoRoot,
+      );
+      const metroConfigBaseline = computeConfigInputsDigest(fixture.repoRoot);
+
+      // Updating a non-mobile tool or a historical registry-only package (such
+      // as markdown-it) in yarn.lock or root package.json scripts must not
+      // invalidate Android, iOS, or Metro caches.
+      const yarnLockPath = path.join(fixture.repoRoot, 'yarn.lock');
+      const originalYarnLock = fs.readFileSync(yarnLockPath, 'utf8');
+      const historicalMarkdownUpdate = originalYarnLock.replace(
+        /("markdown-it@npm:[^"]+":[\s\S]*?\n  checksum: )[^\n]+/u,
+        `$1${`10/${'e'.repeat(128)}`}`,
+      );
+      expect(historicalMarkdownUpdate).not.toBe(originalYarnLock);
+      const nonMobileUpdate = `${historicalMarkdownUpdate}\n"oxlint@npm:9.9.9":\n  version: 9.9.9\n  resolution: "oxlint@npm:9.9.9"\n  checksum: 10/${'f'.repeat(128)}\n`;
+      fs.writeFileSync(yarnLockPath, nonMobileUpdate);
+
+      const rootPackagePath = path.join(fixture.repoRoot, 'package.json');
+      const originalRootPackage = fs.readFileSync(rootPackagePath, 'utf8');
+      const editedRootPackage = JSON.parse(originalRootPackage);
+      editedRootPackage.scripts = {
+        ...editedRootPackage.scripts,
+        'unrelated:script': 'echo ok',
+      };
+      editedRootPackage.devDependencies = {
+        ...editedRootPackage.devDependencies,
+        oxlint: '9.9.9',
+      };
+      fs.writeFileSync(rootPackagePath, JSON.stringify(editedRootPackage));
+
+      expect(
+        computeNativeShellYarnLockDigest('android', fixture.repoRoot),
+      ).toBe(androidLockBaseline);
+      expect(computeNativeShellYarnLockDigest('ios', fixture.repoRoot)).toBe(
+        iosLockBaseline,
+      );
+      expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(
+        metroConfigBaseline,
+      );
+
+      // Mobile dev-runtime dependencies and hoisted polyfills stay inside the
+      // Metro closure even without seeding from historical registry entries.
+      const { getMetroLockfileClosure } = require('../devVendor');
+      const metroClosure = getMetroLockfileClosure(fixture.repoRoot);
+      expect(metroClosure.names.has('markdown-it')).toBe(false);
+      expect(metroClosure.names.has('@lavamoat/react-native-lockdown')).toBe(
+        true,
+      );
+      expect(metroClosure.names.has('@rozenite/network-activity-plugin')).toBe(
+        true,
+      );
+      expect(metroClosure.names.has('array.prototype.flatmap')).toBe(true);
+      expect(metroClosure.names.has('array.prototype.tosorted')).toBe(true);
+
+      // Adding a desktop-only patch must not invalidate the Metro dev vendor cache.
+      const desktopPatchPath = path.join(
+        fixture.repoRoot,
+        'patches/app-builder-lib+99.0.0.patch',
+      );
+      fs.writeFileSync(
+        desktopPatchPath,
+        'diff --git a/node_modules/app-builder-lib/out/snap.js b/node_modules/app-builder-lib/out/snap.js\n',
+      );
+      expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(
+        metroConfigBaseline,
+      );
+
+      // Adding a mobile package patch must invalidate the Metro dev vendor cache.
+      const mobilePatchPath = path.join(
+        fixture.repoRoot,
+        'patches/react-native+0.88.0+999.patch',
+      );
+      fs.writeFileSync(
+        mobilePatchPath,
+        'diff --git a/node_modules/react-native/index.js b/node_modules/react-native/index.js\n',
+      );
+      expect(computeConfigInputsDigest(fixture.repoRoot)).not.toBe(
+        metroConfigBaseline,
+      );
+      fs.unlinkSync(mobilePatchPath);
+      expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(
+        metroConfigBaseline,
+      );
+
+      // Changing a native dependency in yarn.lock must invalidate both native
+      // shells and Metro.
+      const nativeUpdate = originalYarnLock.replace(
+        /("react-native@npm:0\.88\.0":[\s\S]*?\n  checksum: )[^\n]+/u,
+        `$1${`10/${'b'.repeat(128)}`}`,
+      );
+      expect(nativeUpdate).not.toBe(originalYarnLock);
+      fs.writeFileSync(yarnLockPath, nativeUpdate);
+      expect(
+        computeNativeShellYarnLockDigest('android', fixture.repoRoot),
+      ).not.toBe(androidLockBaseline);
+      expect(
+        computeNativeShellYarnLockDigest('ios', fixture.repoRoot),
+      ).not.toBe(iosLockBaseline);
+      expect(computeConfigInputsDigest(fixture.repoRoot)).not.toBe(
+        metroConfigBaseline,
+      );
+    } finally {
+      fs.rmSync(fixture.repoRoot, { recursive: true, force: true });
     }
   });
 

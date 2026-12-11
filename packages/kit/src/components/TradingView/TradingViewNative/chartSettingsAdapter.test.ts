@@ -1,3 +1,4 @@
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION,
   TRADING_VIEW_NATIVE_THEME_COLORS,
@@ -12,15 +13,78 @@ import {
   normalizeTradingViewNativeChartSettings,
 } from './chartSettingsAdapter';
 
+// Runs `test` as in the iOS and Android apps, or as elsewhere.
+function onPlatform(isNative: boolean, test: () => void) {
+  const platform = jest.replaceProperty(platformEnv, 'isNative', isNative);
+  try {
+    test();
+  } finally {
+    platform.restore();
+  }
+}
+
 describe('TradingViewNative chart settings adapter', () => {
-  it('keeps the panel defaults aligned with the persisted defaults', () => {
-    expect(
-      getTradingViewChartSettingsValue(createTradingViewNativeChartSettings()),
-    ).toEqual(createTradingViewChartSettingsValue());
-    expect(
-      createTradingViewNativeChartSettings().options.navigationButtons,
-    ).toBe(false);
-  });
+  it.each([true, false])(
+    'keeps the panel defaults aligned with the persisted defaults (apps: %s)',
+    (isNative) =>
+      onPlatform(isNative, () => {
+        expect(
+          getTradingViewChartSettingsValue(
+            createTradingViewNativeChartSettings(),
+          ),
+        ).toEqual(createTradingViewChartSettingsValue());
+        expect(
+          createTradingViewNativeChartSettings().options.navigationButtons,
+        ).toBe(false);
+      }),
+  );
+
+  it.each([true, false])(
+    'shows the crosshair on tap by default only in the apps (apps: %s)',
+    (isNative) =>
+      onPlatform(isNative, () => {
+        expect(
+          createTradingViewNativeChartSettings().options.clickInteraction,
+        ).toBe(isNative);
+        expect(
+          createTradingViewChartSettingsValue().options.clickInteraction,
+        ).toBe(isNative);
+      }),
+  );
+
+  it.each([true, false])(
+    'gives settings saved by schema version 6 the tap-to-show default (apps: %s)',
+    (isNative) =>
+      onPlatform(isNative, () => {
+        const previousSettings = createTradingViewNativeChartSettings();
+
+        // The app saved the default of that schema, off, at first launch.
+        const migrated = normalizeTradingViewNativeChartSettings({
+          ...previousSettings,
+          schemaVersion: 6,
+          options: { ...previousSettings.options, clickInteraction: false },
+        });
+
+        expect(migrated.schemaVersion).toBe(
+          TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION,
+        );
+        expect(migrated.options.clickInteraction).toBe(isNative);
+      }),
+  );
+
+  it.each([false, true])(
+    'preserves the tap-to-show preference saved since: %s',
+    (clickInteraction) => {
+      const currentSettings = createTradingViewNativeChartSettings();
+
+      expect(
+        normalizeTradingViewNativeChartSettings({
+          ...currentSettings,
+          options: { ...currentSettings.options, clickInteraction },
+        }).options.clickInteraction,
+      ).toBe(clickInteraction);
+    },
+  );
 
   it('round-trips supported chart settings without the countdown option', () => {
     const currentSettings = createTradingViewNativeChartSettings();
@@ -229,6 +293,39 @@ describe('TradingViewNative chart settings adapter', () => {
       },
       priceColorMode: 'redUpGreenDown',
     });
+  });
+
+  it.each([
+    ['settings saved before the option existed', undefined, 'window'],
+    ['an unknown style', 'sidebar', 'window'],
+    ['the top style', 'top', 'top'],
+    ['no data panel', 'none', 'none'],
+  ])('reads the data panel style of %s', (_name, dataPanel, expected) => {
+    const { dataPanel: _default, ...saved } =
+      createTradingViewNativeChartSettings();
+
+    expect(
+      normalizeTradingViewNativeChartSettings({
+        ...saved,
+        ...(dataPanel === undefined ? {} : { dataPanel }),
+      }).dataPanel,
+    ).toBe(expected);
+  });
+
+  it('carries the data panel style to the settings form and back', () => {
+    const currentSettings = {
+      ...createTradingViewNativeChartSettings(),
+      dataPanel: 'top' as const,
+    };
+    const value = getTradingViewChartSettingsValue(currentSettings);
+
+    expect(value.dataPanel).toBe('top');
+    expect(
+      getTradingViewNativeChartSettings({
+        currentSettings,
+        value: { ...value, dataPanel: 'none' },
+      }).dataPanel,
+    ).toBe('none');
   });
 
   it('falls back safely when the persisted root is invalid', () => {

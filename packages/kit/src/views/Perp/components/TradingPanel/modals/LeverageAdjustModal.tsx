@@ -10,7 +10,6 @@ import {
   Icon,
   Input,
   SizableText,
-  Slider,
   XStack,
   YStack,
   getFontSize,
@@ -42,8 +41,8 @@ import {
   openGuideUrl,
 } from '../../Guide/perpGuideData';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
   PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../../PerpDialogLayout';
 import { PerpsSlider } from '../../PerpsSlider';
 import { TradingGuardWrapper } from '../../TradingGuardWrapper';
@@ -53,7 +52,7 @@ interface ILeverageContentProps {
   initialValue: number;
   maxLeverage: number;
   tokenInfo: IPerpsActiveAssetAtom;
-  activeAssetData: { leverage?: { type: string } };
+  activeAssetData: { accountAddress: string; leverage?: { type: string } };
   isMobile?: boolean;
 }
 
@@ -65,6 +64,7 @@ const LeverageContent = memo(
     activeAssetData,
   }: ILeverageContentProps) => {
     const [value, setValue] = useDelayedState(initialValue);
+    const dialogButtonSize = usePerpDialogButtonSize();
     const [loading, setLoading] = useState(false);
     const dialogInstance = useDialogInstance();
     const actions = useHyperliquidActions();
@@ -103,6 +103,7 @@ const LeverageContent = memo(
       try {
         await actions.current.updateLeverage({
           asset: tokenInfo.assetId ?? -1,
+          expectedAccountAddress: activeAssetData.accountAddress,
           isCross: activeAssetData?.leverage?.type === 'cross',
           leverage: value,
         });
@@ -118,6 +119,7 @@ const LeverageContent = memo(
       actions,
       value,
       tokenInfo.assetId,
+      activeAssetData.accountAddress,
       activeAssetData?.leverage?.type,
       dialogInstance,
     ]);
@@ -172,35 +174,23 @@ const LeverageContent = memo(
               />
             </XStack>
             <XStack
-              testID={
-                platformEnv.isNativeIOS ? PerpTestIDs.LeverageSlider : undefined
-              }
+              testID={PerpTestIDs.LeverageSlider}
               flex={1}
               alignItems="center"
               gap="$4"
             >
-              {platformEnv.isNativeIOS ? (
-                <PerpsSlider
-                  value={value || 1}
-                  onChange={handleSliderChange}
-                  min={1}
-                  max={maxLeverage}
-                  segments={0}
-                  disabled={loading}
-                  showBubble={false}
-                />
-              ) : (
-                <Slider
-                  testID={PerpTestIDs.LeverageSlider}
-                  value={value || 1}
-                  onChange={handleSliderChange}
-                  min={1}
-                  max={maxLeverage}
-                  step={1}
-                  disabled={loading}
-                  flex={1}
-                />
-              )}
+              <PerpsSlider
+                accessibilityLabel={intl.formatMessage({
+                  id: ETranslations.perp_trading_adjust_leverage,
+                })}
+                value={value || 1}
+                onChange={handleSliderChange}
+                min={1}
+                max={maxLeverage}
+                segments={0}
+                disabled={loading}
+                showBubble={false}
+              />
             </XStack>
           </YStack>
           <YStack gap="$2">
@@ -267,13 +257,13 @@ const LeverageContent = memo(
                 })}
               </SizableText>
             </XStack>
-            <TradingGuardWrapper buttonSize={PERP_DIALOG_BUTTON_SIZE}>
+            <TradingGuardWrapper buttonSize={dialogButtonSize}>
               <Button
                 testID={PerpTestIDs.LeverageConfirmButton}
                 onPress={handleConfirm}
                 disabled={isDisabled}
                 loading={loading}
-                size={PERP_DIALOG_BUTTON_SIZE}
+                size={dialogButtonSize}
                 variant="primary"
               >
                 {intl.formatMessage({ id: ETranslations.global_confirm })}

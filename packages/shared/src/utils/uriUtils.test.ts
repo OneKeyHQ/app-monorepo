@@ -664,6 +664,25 @@ describe('validateUrl trailing slash handling', () => {
   });
 });
 
+describe('validateUrl long URLs', () => {
+  test('keeps a Google search URL for a long non-ASCII query', () => {
+    const searchUrl = buildGoogleSearchUrl('比'.repeat(300));
+    expect(searchUrl.length).toBeGreaterThan(2084);
+    expect(validateUrl(searchUrl)).toBe(searchUrl);
+  });
+
+  test('opens a long https URL instead of searching for it', () => {
+    const longUrl = `https://example.com/search?${'a=1&'.repeat(600)}`;
+    expect(longUrl.length).toBeGreaterThan(2084);
+    expect(validateUrl(longUrl)).toBe(longUrl);
+  });
+
+  test('still searches long text that is not a URL', () => {
+    const text = '比'.repeat(300);
+    expect(validateUrl(text)).toBe(buildGoogleSearchUrl(text));
+  });
+});
+
 describe('containsPunycode', () => {
   test('detects unicode hostnames (Hermes keeps unicode, V8 normalizes to xn--)', () => {
     // xn-- prefixed domains
@@ -676,5 +695,156 @@ describe('containsPunycode', () => {
   test('returns false for plain ASCII domains', () => {
     expect(containsPunycode('https://google.com')).toBe(false);
     expect(containsPunycode('https://example.co.uk')).toBe(false);
+  });
+});
+
+describe('sanitizeWebsiteEntryForTelemetry', () => {
+  const WEB_SEARCH = {
+    dappDomain: 'www.google.com/search',
+    dappName: 'www.google.com/search',
+  };
+
+  test.each([
+    // Universal search's web search row: the typed text is the URL.
+    ['abandon ability able about above absent', 'Google'],
+    // The address bar: the typed text is both the URL and the title. A
+    // private-key-shaped input, the public secp256k1 test value 1.
+    [
+      '0000000000000000000000000000000000000000000000000000000000000001',
+      '0000000000000000000000000000000000000000000000000000000000000001',
+    ],
+    // The Discovery search action: a search URL titled with the query.
+    [buildGoogleSearchUrl('my seed words'), 'my seed words'],
+    // A results page reopened from history, with `q` after other parameters.
+    [
+      'https://www.google.com/search?client=safari&q=abandon+ability',
+      'abandon ability - Google Search',
+    ],
+  ])('keeps the search text of %p out', (url, title) => {
+    expect(uriUtils.sanitizeWebsiteEntryForTelemetry({ url, title })).toEqual(
+      WEB_SEARCH,
+    );
+  });
+
+  test('keeps the domain and title of a site or dApp', () => {
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'https://app.uniswap.org/#/swap?token=secret',
+        title: 'Uniswap',
+      }),
+    ).toEqual({ dappDomain: 'app.uniswap.org', dappName: 'Uniswap' });
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'app.uniswap.org/pools?code=xyz',
+        title: 'app.uniswap.org/pools?code=xyz',
+      }),
+    ).toEqual({
+      dappDomain: 'app.uniswap.org/pools',
+      dappName: 'app.uniswap.org/pools',
+    });
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'http://localhost:3000/app?session=1',
+        title: 'Local dApp',
+      }),
+    ).toEqual({ dappDomain: 'localhost:3000/app', dappName: 'Local dApp' });
+  });
+});
+
+describe('stripWebSearchQuery', () => {
+  test.each([
+    [
+      'https://www.google.com/search?q=abandon+ability',
+      'https://www.google.com/search',
+    ],
+    [
+      'https://www.google.com/search?client=safari&q=abandon+ability',
+      'https://www.google.com/search',
+    ],
+    // Google repeats the typed text in `oq`, and a fragment can hold it too.
+    [
+      'https://google.com/search?q=abandon+ability&oq=abandon+abil#q=abandon',
+      'https://google.com/search',
+    ],
+  ])('drops the query and fragment of the results URL %p', (url, stripped) => {
+    expect(uriUtils.stripWebSearchQuery(url)).toBe(stripped);
+  });
+
+  test.each([
+    'https://app.uniswap.org/swap?chain=mainnet#/tokens',
+    'https://www.google.com/',
+    'https://www.google.com/search',
+    'https://www.google.com/maps?q=berlin',
+    'https://example.org/search?q=abandon+ability',
+    'abandon ability',
+    '',
+  ])('returns %p unchanged', (url) => {
+    expect(uriUtils.stripWebSearchQuery(url)).toBe(url);
+  });
+});
+
+describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {
+  test('strips credentials, query strings, and hash fragments while keeping domain and subpath', () => {
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(
+        'https://user:pass@app.uniswap.org:8443/swap/eth?token=secret&session=1#access_token=abc',
+      ),
+    ).toBe('app.uniswap.org:8443/swap/eth');
+    expect(uriUtils.sanitizeUrlForTelemetry('https://onekey.so/?ref=123')).toBe(
+      'onekey.so',
+    );
+    expect(
+      uriUtils.sanitizeUrlForTelemetry('app.uniswap.org/pools?code=xyz#frag'),
+    ).toBe('app.uniswap.org/pools');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry('data:text/html;base64,c2VjcmV0'),
+    ).toBe('data:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(
+        'data:text/plain,foo@example.com/secret',
+      ),
+    ).toBe('data:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry('DATA:foo@example.com/secret'),
+    ).toBe('data:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(
+        'mailto:user@example.com?subject=secret',
+      ),
+    ).toBe('mailto:');
+    expect(
+      uriUtils.sanitizeUrlForTelemetry(['javascript', ':alert(1)'].join('')),
+    ).toBe(['javascript', ':'].join(''));
+  });
+
+  test('sanitizes URL-shaped titles while preserving plain dApp names', () => {
+    expect(uriUtils.sanitizeTextForTelemetry('Uniswap Interface')).toBe(
+      'Uniswap Interface',
+    );
+    expect(
+      uriUtils.sanitizeTextForTelemetry(
+        'https://app.example.com/auth/callback?token=secret#session=1',
+      ),
+    ).toBe('app.example.com/auth/callback');
+    expect(
+      uriUtils.sanitizeTextForTelemetry('app.example.com/login?session=secret'),
+    ).toBe('app.example.com/login');
+    expect(uriUtils.sanitizeTextForTelemetry('example.com?token=secret')).toBe(
+      'example.com',
+    );
+    expect(uriUtils.sanitizeTextForTelemetry('example.com#session=1')).toBe(
+      'example.com',
+    );
+    expect(
+      uriUtils.sanitizeTextForTelemetry(
+        'user:pass@app.example.com:8443?token=secret',
+      ),
+    ).toBe('app.example.com:8443');
+    expect(
+      uriUtils.sanitizeTextForTelemetry(
+        'localhost:3000?token=secret',
+        'localhost:3000?token=secret',
+      ),
+    ).toBe('localhost:3000');
   });
 });

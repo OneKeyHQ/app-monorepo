@@ -1,3 +1,4 @@
+// cspell:words codacy
 const DEFAULT_CONSTRAINTS = [
   'Do not relax CI rules, budgets, thresholds, or test assertions unless the issue proves they are wrong.',
   'Prefer a focused code fix over broad ignores, retries, sleeps, or workflow-only masking.',
@@ -21,7 +22,7 @@ const ciFailureConfigs = {
     summary: 'The lint workflow found errors.',
     artifactName: 'ci-ai-lint-diagnostics',
     promptIntro:
-      'Fix the OneKey PR lint failure by identifying which lint subcheck failed and addressing the root cause.',
+      'Fix the OneKey lint failure by identifying which lint subcheck failed and addressing the root cause.',
     diagnostics: [
       'Download the ci-ai-lint-diagnostics artifact and inspect lint-output.log before forming a hypothesis.',
       'Identify the failing subcheck: TypeScript, ESLint/oxlint, Electron rules, i18n/lang, package versions, or font checks.',
@@ -66,7 +67,7 @@ const ciFailureConfigs = {
   unittest: {
     label: 'unit-test-failure',
     titlePrefix: 'Unit tests failed',
-    summary: 'The unit test workflow found failing tests.',
+    summary: 'The unit test or coverage check failed.',
     artifactName: 'ci-ai-unittest-diagnostics-shard-*',
     promptIntro:
       'Fix the OneKey Jest unit test failure by starting from the failing shard log and preserving test coverage intent.',
@@ -75,6 +76,7 @@ const ciFailureConfigs = {
       'Use test-report.html for the same shard when the raw log does not show the full assertion context.',
       'Identify whether the failure is assertion behavior, async timing, module mocking, snapshot drift, TypeScript transform, or environment setup.',
       'For storage, startup, native, or background-service tests, explicitly label whether the behavior concerns main runtime, background runtime, both, or test-only setup.',
+      'If the shards passed, inspect the coverage job log and the merged coverage report.',
     ],
     commands: [
       'yarn install --immutable',
@@ -88,6 +90,32 @@ const ciFailureConfigs = {
       'Keep mocks scoped to the failing behavior; avoid broad global mock changes unless the failure is shared setup.',
     ],
     runtimeNotes: [RUNTIME_NOTES.native],
+  },
+  trivy: {
+    label: 'trivy-scan-failure',
+    titlePrefix: 'Nightly Trivy scan failed',
+    summary: 'The nightly Trivy scan or SARIF upload failed.',
+    promptIntro:
+      'Identify the failed Trivy workflow step and restore scanning.',
+    diagnostics: [
+      'Open the linked run and inspect the scanner installation, scan, and SARIF upload steps.',
+    ],
+    constraints: [
+      'Keep scan coverage and severity configuration intact while restoring the scan.',
+    ],
+  },
+  codacy: {
+    label: 'codacy-scan-failure',
+    titlePrefix: 'Nightly Codacy scan failed',
+    summary: 'The nightly Codacy Opengrep scan or SARIF upload failed.',
+    promptIntro:
+      'Identify the failed Codacy workflow step and restore scanning.',
+    diagnostics: [
+      'Open the linked run and inspect CLI installation, analysis, SARIF normalization, and upload.',
+    ],
+    constraints: [
+      'Keep SARIF validation and Opengrep scanning intact while restoring the workflow.',
+    ],
   },
   'security-checks': {
     label: 'security-check-failure',
@@ -103,11 +131,23 @@ const ciFailureConfigs = {
       'Inspect package provenance, version age, maintainer/package history, and whether the dependency is actually required.',
       'If the change is a package upgrade, review source compatibility and transitive dependency risk before proposing an allowlist change.',
     ],
-    commands: [
-      'yarn install --immutable',
-      `BASE_REF="\${GITHUB_BASE_REF:-x}"`,
-      `npx tsx development/scripts/minimum-release-age/run.ts diff "origin/\${BASE_REF}"`,
-      'yarn agent:check --profile commit',
+    commands: ({ sha }) => [
+      '# Use a clean worktree and the PR test merge from the failed run.',
+      '(',
+      '  set -e',
+      `  TEST_MERGE_SHA="${/^[0-9a-f]{40}$/.test(sha) ? sha : 'REPLACE_WITH_TEST_MERGE_SHA'}"`,
+      '  git fetch --no-tags origin "$TEST_MERGE_SHA"',
+      '  git switch --detach "$TEST_MERGE_SHA"',
+      `  BASE_SHA=$(git cat-file commit HEAD | sed -n '2s/^parent //p')`,
+      '  if ! [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then',
+      '    echo "Could not read the PR merge commit\'s base SHA." >&2',
+      '    exit 1',
+      '  fi',
+      '  git fetch --no-tags origin "$BASE_SHA"',
+      '  yarn install --immutable',
+      '  yarn check:release-age "$BASE_SHA"',
+      '  yarn agent:check --profile commit',
+      ')',
     ],
     constraints: [
       'Do not disable blockOnFailure or lower minimumReleaseAge.days.',
@@ -265,7 +305,11 @@ function renderAiTriagePrompt(config, metadata = {}) {
     bulletList(config.diagnostics || []),
     '',
     '### Reproduce / Validate',
-    commandBlock(config.commands || []),
+    commandBlock(
+      typeof config.commands === 'function'
+        ? config.commands(metadata)
+        : config.commands || [],
+    ),
     '',
     '### Guardrails',
     bulletList(combinedConstraints),
@@ -286,7 +330,9 @@ function renderStillFailingComment(config, metadata) {
   return [
     `Still failing: [Run #${metadata.runNumber}](${metadata.runUrl}) on \`${compactSha(metadata.sha)}\`.`,
     '',
-    `Diagnostic artifact: \`${config.artifactName}\``,
+    ...(config.artifactName
+      ? [`Diagnostic artifact: \`${config.artifactName}\``]
+      : []),
     'Use the issue body for the full AI triage prompt and guardrails.',
   ].join('\n');
 }
@@ -309,6 +355,21 @@ async function upsertCiFailureIssue({ github, context, config }) {
       body: renderStillFailingComment(config, metadata),
     });
     return { action: 'commented', issueNumber: issues[0].number };
+  }
+
+  const { owner, repo } = context.repo;
+  const label = { owner, repo, name: config.label };
+  try {
+    await github.rest.issues.getLabel(label);
+  } catch (error) {
+    if (error.status !== 404) throw error;
+
+    try {
+      await github.rest.issues.createLabel({ ...label, color: 'd73a4a' });
+    } catch (createError) {
+      if (createError.status !== 422) throw createError;
+      await github.rest.issues.getLabel(label);
+    }
   }
 
   const { data: issue } = await github.rest.issues.create({

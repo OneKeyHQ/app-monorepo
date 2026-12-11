@@ -70,18 +70,21 @@ import {
   isErrorState,
   isLoadingState,
 } from '../../components/PageFrame';
+import { findDirectCancelWithdrawalPosition } from '../../components/ProtocolDetails/directCancelWithdrawal';
 import { EarnActionIcon } from '../../components/ProtocolDetails/EarnActionIcon';
 import { EarnAlert } from '../../components/ProtocolDetails/EarnAlert';
 import { EarnIcon } from '../../components/ProtocolDetails/EarnIcon';
 import { EarnText } from '../../components/ProtocolDetails/EarnText';
 import { EarnTooltip } from '../../components/ProtocolDetails/EarnTooltip';
 import { GridItem } from '../../components/ProtocolDetails/GridItemV2';
+import { HeldCancelWithdrawalNotice } from '../../components/ProtocolDetails/HeldCancelWithdrawalNotice';
 import { NoAddressWarning } from '../../components/ProtocolDetails/NoAddressWarning';
 import { ShareEventsContext } from '../../components/ProtocolDetails/ShareEventsProvider';
 import { showKYCDialog } from '../../components/ProtocolDetails/showKYCDialog';
 import { StakingTransactionIndicator } from '../../components/StakingActivityIndicator';
 import { OverviewSkeleton } from '../../components/StakingSkeleton';
 import { useCheckEthenaKycStatus } from '../../hooks/useCheckEthenaKycStatus';
+import { useEarnRegistrationTask } from '../../hooks/useEarnRegistrationTask';
 import { useHandleSwap } from '../../hooks/useHandleSwap';
 import { useUnsupportedProtocol } from '../../hooks/useUnsupportedProtocol';
 import { buildLocalTxStatusSyncId } from '../../utils/utils';
@@ -98,20 +101,14 @@ function ManagersSection({
   managers: IStakeEarnDetail['managers'] | undefined;
 }) {
   return managers?.items?.length ? (
-    <XStack pt="$1" pb="$4" gap="$1" px="$5">
+    // Each manager its own group, apart by space rather than a dot
+    <XStack pt="$1" pb="$4" columnGap="$4" rowGap="$1" flexWrap="wrap" px="$5">
       {managers.items.map((item, index) => (
-        <Fragment key={index}>
-          <XStack gap="$1" alignItems="center">
-            <Image size="$4" borderRadius="$1" src={item.logoURI} />
-            <EarnText text={item.title} size="$bodySm" />
-            <EarnText text={item.description} size="$bodySm" />
-          </XStack>
-          {index !== managers.items.length - 1 ? (
-            <XStack w="$4" h="$4" ai="center" jc="center">
-              <XStack w="$1" h="$1" borderRadius="$full" bg="$iconSubdued" />
-            </XStack>
-          ) : null}
-        </Fragment>
+        <XStack key={index} gap="$1" alignItems="center">
+          <Image size="$4" borderRadius="$1" src={item.logoURI} />
+          <EarnText text={item.title} size="$bodySm" />
+          <EarnText text={item.description} size="$bodySm" />
+        </XStack>
       ))}
     </XStack>
   ) : null;
@@ -230,6 +227,7 @@ function ProtocolRewards({
                     mr="$1.5"
                     size="sm"
                     tokenImageUri={token.token.info.logoURI}
+                    symbol={token.token.info.symbol}
                   />
                   <XStack flex={1} flexWrap="wrap" alignItems="center">
                     <EarnText text={token.title} size="$bodyLgMedium" />
@@ -266,58 +264,76 @@ function PortfolioSection({
   rewards,
   tokenInfo,
   protocolInfo,
+  onRefresh,
 }: {
   portfolios: IStakeEarnDetail['portfolios'];
   rewards: IStakeEarnDetail['rewards'];
   tokenInfo?: IEarnTokenInfo;
   protocolInfo?: IProtocolInfo;
+  onRefresh?: () => void;
 }) {
   const renderItem = useCallback(
     (item: NonNullable<IStakeEarnDetail['portfolios']>['items'][0]) => {
+      const heldCancelPosition = findDirectCancelWithdrawalPosition({
+        buttons: item.buttons,
+        protocolInfo,
+        tokenInfo,
+      });
       switch (item.type) {
         case 'default':
         default:
           return (
-            <XStack
-              key={item.title.text}
-              minHeight={30}
-              alignItems="center"
-              justifyContent="space-between"
-            >
-              <XStack alignItems="center" gap="$1.5">
-                <Token size="sm" tokenImageUri={item.token.info.logoURI} />
-                <EarnText text={item.title} size="$bodyLgMedium" />
-                <EarnText text={item.description} size="$bodyLgMedium" />
-                {item?.badge ? (
-                  <Badge
-                    badgeType={item.badge.badgeType}
-                    badgeSize={item.badge.badgeSize}
-                  >
-                    <Badge.Text>{item.badge.text.text}</Badge.Text>
-                  </Badge>
-                ) : null}
-                <EarnTooltip
-                  title={item?.description?.text}
-                  tooltip={item?.tooltip}
-                />
-              </XStack>
-              <XStack gap="$1">
-                {item.buttons?.map((button, index) => (
-                  <EarnActionIcon
-                    key={index}
-                    title={item.title.text}
-                    actionIcon={button}
-                    protocolInfo={protocolInfo}
-                    tokenInfo={tokenInfo}
-                    token={item.token.info}
+            <YStack key={item.title.text} gap="$2">
+              <XStack
+                minHeight={30}
+                alignItems="center"
+                justifyContent="space-between"
+              >
+                <XStack alignItems="center" gap="$1.5">
+                  <Token
+                    size="sm"
+                    tokenImageUri={item.token.info.logoURI}
+                    symbol={item.token.info.symbol}
                   />
-                ))}
+                  <EarnText text={item.title} size="$bodyLgMedium" />
+                  <EarnText text={item.description} size="$bodyLgMedium" />
+                  {item?.badge ? (
+                    <Badge
+                      badgeType={item.badge.badgeType}
+                      badgeSize={item.badge.badgeSize}
+                    >
+                      <Badge.Text>{item.badge.text.text}</Badge.Text>
+                    </Badge>
+                  ) : null}
+                  <EarnTooltip
+                    title={item?.description?.text}
+                    tooltip={item?.tooltip}
+                  />
+                </XStack>
+                <XStack gap="$1">
+                  {item.buttons?.map((button, index) => (
+                    <EarnActionIcon
+                      key={index}
+                      title={item.title.text}
+                      actionIcon={button}
+                      protocolInfo={protocolInfo}
+                      tokenInfo={tokenInfo}
+                      token={item.token.info}
+                    />
+                  ))}
+                </XStack>
               </XStack>
-            </XStack>
+              {heldCancelPosition ? (
+                <HeldCancelWithdrawalNotice
+                  position={heldCancelPosition}
+                  onRecheck={onRefresh}
+                />
+              ) : null}
+            </YStack>
           );
       }
     },
-    [protocolInfo, tokenInfo],
+    [protocolInfo, tokenInfo, onRefresh],
   );
   return portfolios?.items?.length || rewards?.tokens?.length ? (
     <>
@@ -559,6 +575,14 @@ const ProtocolDetailsPage = () => {
       }),
     [accountId, indexedAccountId, networkId],
   );
+  const activateRegistration = useEarnRegistrationTask({
+    accountId: earnAccount?.accountId,
+    networkId,
+    accountAddress: earnAccount?.accountAddress,
+    provider,
+    symbol,
+    ownerKey: JSON.stringify([accountId, indexedAccountId, networkId]),
+  });
 
   const {
     result: detailInfo,
@@ -655,7 +679,15 @@ const ProtocolDetailsPage = () => {
     void run();
   }, [refreshAccount, run]);
 
-  const handleWithdraw = useHandleWithdraw();
+  const handleWithdraw = useHandleWithdraw(
+    JSON.stringify([
+      earnAccount?.accountId,
+      earnAccount?.accountAddress,
+      networkId,
+      protocolInfo?.provider,
+      protocolInfo?.vault,
+    ]),
+  );
   const handleStake = useHandleStake();
   const { handleSwap } = useHandleSwap();
 
@@ -894,21 +926,17 @@ const ProtocolDetailsPage = () => {
         variant: 'primary',
         onPress: () => {
           if (item) {
+            const registrationAbort = new AbortController();
             showKYCDialog({
               actionData: item,
+              onCloseStart: () => registrationAbort.abort(),
               onConfirm: async (checkboxStates: boolean[]) => {
                 if (checkboxStates.every(Boolean)) {
-                  const resp =
-                    await backgroundApiProxy.serviceStaking.verifyRegisterSignMessage(
-                      {
-                        networkId,
-                        provider,
-                        symbol,
-                        accountAddress: earnAccount?.accountAddress ?? '',
-                        signature: '',
-                        message: '',
-                      },
-                    );
+                  const resp = await activateRegistration({
+                    mode: 'activation',
+                    signal: registrationAbort.signal,
+                  });
+                  if (!resp) return;
                   if (resp.toast) {
                     Toast.success({
                       title: resp.toast.text.text,
@@ -931,10 +959,8 @@ const ProtocolDetailsPage = () => {
   }, [
     earnAccount?.accountAddress,
     detailInfo?.actions,
-    networkId,
-    provider,
-    symbol,
     run,
+    activateRegistration,
   ]);
 
   const receiveActionProps = useMemo(() => {
@@ -1100,7 +1126,7 @@ const ProtocolDetailsPage = () => {
         detailInfo?.countDownAlert?.endTime &&
         now > detailInfo.countDownAlert.startTime &&
         detailInfo.countDownAlert.endTime < now ? (
-          <YStack pb="$1">
+          <YStack px="$5" pb="$1">
             <CountDownCalendarAlert
               description={detailInfo.countDownAlert.description.text}
               descriptionTextProps={{
@@ -1138,6 +1164,7 @@ const ProtocolDetailsPage = () => {
                         rewards={detailInfo.rewards}
                         tokenInfo={tokenInfo}
                         protocolInfo={protocolInfo}
+                        onRefresh={run}
                       />
                     </>
                   ) : (

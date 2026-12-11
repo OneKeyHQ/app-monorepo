@@ -1,12 +1,11 @@
 /** @jest-environment jsdom */
 
-import type { ReactElement } from 'react';
-
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import type { IToastAction } from '@onekeyhq/components';
 import {
-  OneKeyErrorPrimeUserBanned,
   PrimeLoginDialogCancelError,
+  PrimeLoginDialogViewPrimeError,
   PrimeLoginHandedOffToExtExpandTabError,
 } from '@onekeyhq/shared/src/errors';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
@@ -21,6 +20,7 @@ import { usePrimeFeatureAccess } from './usePrimeFeatureAccess';
 
 const mockTrialAttempt = jest.fn();
 const mockTrialResult = jest.fn();
+const mockLoginResult = jest.fn();
 const mockIsLoggedIn = jest.fn();
 const mockIsPrimeSubscriptionActive = jest.fn();
 const mockGetPublicConfig = jest.fn();
@@ -30,14 +30,12 @@ const mockGetHeldReservationEnd = jest.fn();
 const mockLoginOneKeyId = jest.fn();
 const mockPushFullModal = jest.fn();
 const mockToastMessage = jest.fn();
-const mockShowToastOfError = jest.fn<void, [unknown]>();
 const mockDialogClose = jest.fn(async () => undefined);
 const mockDialogLoading = jest.fn((_params: unknown) => ({
   close: mockDialogClose,
 }));
 let mockShouldRunInExpandTab = false;
 let mockHookPrime = false;
-let mockHookBanned = false;
 let mockAtom: IPrimeFreeTrialAtomData;
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -65,7 +63,7 @@ jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
   useOneKeyAuth: () => ({
     isPrimeSubscriptionActive: mockHookPrime,
     isLoggedIn: true,
-    user: { onekeyUserId: 'user-a', isOneKeyIdBanned: mockHookBanned },
+    user: { onekeyUserId: 'user-a' },
     loginOneKeyId: (params: unknown) => mockLoginOneKeyId(params) as unknown,
   }),
 }));
@@ -95,13 +93,6 @@ jest.mock('@onekeyhq/components', () => ({
   rootNavigationRef: { current: undefined },
 }));
 
-jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
-  __esModule: true,
-  default: {
-    showToastOfError: (error: unknown) => mockShowToastOfError(error),
-  },
-}));
-
 // Toasts read their copy from the zh-CN catalog.
 jest.mock('react-intl', () => {
   const actual: typeof import('react-intl') = jest.requireActual('react-intl');
@@ -124,6 +115,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => {
     get: (_target, key) => {
       if (key === 'primeFreeTrialAttempt') return mockTrialAttempt;
       if (key === 'primeFreeTrialResult') return mockTrialResult;
+      if (key === 'primeFreeTrialLoginResult') return mockLoginResult;
       return noopLogger;
     },
   });
@@ -177,16 +169,15 @@ function renderAccessHook() {
 
 function toastAt(index: number) {
   return mockToastMessage.mock.calls[index]?.[0] as
-    | { title?: string; message?: string; actions?: ReactElement }
+    | { title?: string; message?: string; actions?: IToastAction }
     | undefined;
 }
 
 function pressGetPrimeOf(index: number) {
-  const actions = toastAt(index)?.actions as
-    | ReactElement<{ onPress: () => void }>
-    | undefined;
+  const actions = toastAt(index)?.actions;
+  expect(actions?.onPress).toBeDefined();
   act(() => {
-    actions?.props.onPress();
+    void actions?.onPress?.();
   });
 }
 
@@ -195,32 +186,12 @@ describe('usePrimeFeatureAccess.ensureFeatureAccess', () => {
     jest.clearAllMocks();
     mockShouldRunInExpandTab = false;
     mockHookPrime = false;
-    mockHookBanned = false;
     mockIsLoggedIn.mockResolvedValue(true);
     mockIsPrimeSubscriptionActive.mockResolvedValue(false);
     mockGetPublicConfig.mockResolvedValue(undefined);
     mockRefreshQuota.mockResolvedValue(undefined);
     mockGetHeldReservationEnd.mockResolvedValue(undefined);
     setSnapshot(undefined);
-  });
-
-  it('denies a banned account with feedback before using a cached Prime entitlement', async () => {
-    mockHookPrime = true;
-    mockHookBanned = true;
-    const result = renderAccessHook();
-    await act(async () => {
-      await expect(
-        result.current.ensureFeatureAccess({
-          featureId: EPrimeFeatures.BulkSend,
-        }),
-      ).resolves.toEqual({ granted: false });
-    });
-    expect(mockShowToastOfError).toHaveBeenCalledWith(
-      expect.any(OneKeyErrorPrimeUserBanned),
-    );
-    expect(mockRefreshQuota).not.toHaveBeenCalled();
-    expect(mockGetPublicConfig).not.toHaveBeenCalled();
-    mockHookBanned = false;
   });
 
   it('lets Prime users in without any free-trial request', async () => {
@@ -252,6 +223,24 @@ describe('usePrimeFeatureAccess.ensureFeatureAccess', () => {
       ).resolves.toEqual({ granted: false });
     });
     expect(mockLoginOneKeyId).not.toHaveBeenCalled();
+    expect(dashboardReason()).toBe('notOpen');
+  });
+
+  // OK-67814: no login and no toast for translate when the trial is closed.
+  it('opens the dashboard for translate without login when the trial is not open', async () => {
+    mockIsLoggedIn.mockResolvedValue(false);
+    mockGetPublicConfig.mockResolvedValue({ enabled: false, features: [] });
+    const result = renderAccessHook();
+
+    await act(async () => {
+      await expect(
+        result.current.ensureFeatureAccess({
+          featureId: EPrimeFeatures.DAppTranslate,
+        }),
+      ).resolves.toEqual({ granted: false });
+    });
+    expect(mockLoginOneKeyId).not.toHaveBeenCalled();
+    expect(mockToastMessage).not.toHaveBeenCalled();
     expect(dashboardReason()).toBe('notOpen');
   });
 
@@ -344,6 +333,7 @@ describe('usePrimeFeatureAccess.ensureFeatureAccess', () => {
     // The hand-off keeps the action it just saved.
     expect(mockLoginOneKeyId).toHaveBeenCalledWith({
       keepFreeTrialPendingAction: true,
+      freeTrialFeatureId: EPrimeFeatures.BulkCopyAddresses,
     });
     expect(mockPushFullModal).not.toHaveBeenCalled();
   });
@@ -366,6 +356,7 @@ describe('usePrimeFeatureAccess.ensureFeatureAccess', () => {
     expect(mockSavePendingAction).not.toHaveBeenCalled();
     expect(mockLoginOneKeyId).toHaveBeenCalledWith({
       keepFreeTrialPendingAction: false,
+      freeTrialFeatureId: EPrimeFeatures.AddressRiskCheck,
     });
   });
 
@@ -399,6 +390,40 @@ describe('usePrimeFeatureAccess.ensureFeatureAccess', () => {
     });
     expect(onDenied).toHaveBeenCalledWith('loginCancelled');
     expect(mockPushFullModal).not.toHaveBeenCalled();
+  });
+
+  it('opens the feature dashboard when the login is left for Prime', async () => {
+    mockIsLoggedIn.mockResolvedValue(false);
+    mockLoginOneKeyId.mockRejectedValue(new PrimeLoginDialogViewPrimeError());
+    const result = renderAccessHook();
+
+    await act(async () => {
+      await expect(
+        result.current.ensureFeatureAccess({
+          featureId: EPrimeFeatures.AddressRiskCheck,
+          networkId: 'evm--1',
+        }),
+      ).resolves.toEqual({ granted: false });
+    });
+    expect(mockLoginResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        featureId: EPrimeFeatures.AddressRiskCheck,
+        result: 'viewPrime',
+      }),
+    );
+    expect(mockLoginResult).not.toHaveBeenCalledWith(
+      expect.objectContaining({ result: 'cancelled' }),
+    );
+    expect(mockPushFullModal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        params: expect.objectContaining({
+          fromFeature: EPrimeFeatures.AddressRiskCheck,
+          networkId: 'evm--1',
+          freeTrialReason: 'loginDialog',
+        }),
+      }),
+    );
   });
 
   it('drops the continuation when the context changed during login', async () => {
@@ -742,7 +767,7 @@ describe('usePrimeFeatureAccess rejection feedback', () => {
     expect(mockToastMessage).not.toHaveBeenCalled();
   });
 
-  it('keeps translate on its page: a toast with "Get Prime"', async () => {
+  it('keeps a used-up translate on its page: a toast with "Get Prime"', async () => {
     const result = renderAccessHook();
 
     act(() => {
@@ -751,18 +776,28 @@ describe('usePrimeFeatureAccess rejection feedback', () => {
         reason: 'exhausted',
         resetAt: RESET_AT,
       });
+    });
+
+    await waitFor(() => expect(mockToastMessage).toHaveBeenCalledTimes(1));
+    expect(mockPushFullModal).not.toHaveBeenCalled();
+    expect(toastAt(0)?.title).toBe('AI 翻译本月免费额度已用完');
+    pressGetPrimeOf(0);
+    expect(dashboardReason()).toBe('exhausted');
+  });
+
+  // OK-67814: a closed trial sends translate to the dashboard, not a toast.
+  it('opens just the dashboard for translate when the trial is not open', () => {
+    const result = renderAccessHook();
+
+    act(() => {
       result.current.showActiveRejectedFeedback({
         featureId: EPrimeFeatures.DAppTranslate,
         reason: 'notOpen',
       });
     });
 
-    await waitFor(() => expect(mockToastMessage).toHaveBeenCalledTimes(2));
-    expect(mockPushFullModal).not.toHaveBeenCalled();
-    expect(toastAt(0)?.title).toBe('AI 翻译本月免费额度已用完');
-    expect(toastAt(1)?.title).toBe('AI 翻译暂未开放免费体验');
-    pressGetPrimeOf(0);
-    expect(dashboardReason()).toBe('exhausted');
+    expect(dashboardReason()).toBe('notOpen');
+    expect(mockToastMessage).not.toHaveBeenCalled();
   });
 
   describe('details of an address not checked this month', () => {

@@ -9,7 +9,6 @@ import {
 } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 
-import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 import {
   type GestureResponderEvent,
@@ -29,7 +28,6 @@ import {
   Skeleton,
   Spinner,
   Stack,
-  Tabs,
   XStack,
   YStack,
   useInPageDialog,
@@ -37,16 +35,13 @@ import {
   usePageWidth,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
+import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { TradingViewChartLoadingMask } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartLoadingMask';
 import { TradingViewNative } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { TRADING_VIEW_NATIVE_SUB_INDICATOR_PANE_HEIGHT } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartConstants';
 import { getTradingViewNativeIntervalStorageNamespace } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
 import type { ITradingViewNativeIntervalStorageNamespace } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
-import {
-  getTradingViewNativeSubIndicatorInstances,
-  normalizeTradingViewNativeIndicatorSettings,
-} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/indicatorSettingsAdapter';
 import { shouldReserveTradingViewNativeIndicatorQuickBar } from '@onekeyhq/kit/src/components/TradingView/TradingViewV2';
 import type { ITradingViewNativeIndicatorQuickBarState } from '@onekeyhq/kit/src/components/TradingView/TradingViewV2';
 import {
@@ -57,7 +52,6 @@ import type { IMarketKLineDataFallback } from '@onekeyhq/kit/src/components/Trad
 import { useMobileTabTouchScrollBridge } from '@onekeyhq/kit/src/hooks/useMobileTabTouchScrollBridge';
 import {
   EJotaiContextStoreNames,
-  useMarketTradingViewIndicatorSettingsPersistAtom,
   useMarketTradingViewSubIndicatorCountPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IMarketTradingViewStorageNamespace } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -75,14 +69,15 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { MarketWatchListProviderMirrorV2 } from '../../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../../testIDs';
+import { useMarketDetailChartAnalytics } from '../../utils/marketDetailAnalytics';
 import { InformationPanel } from '../components/InformationPanel/InformationPanel';
-import { usePortfolioData } from '../components/InformationTabs/components/Portfolio/hooks/usePortfolioData';
-import { useNetworkAccount } from '../components/InformationTabs/hooks/useNetworkAccount';
-import { MobileInformationTabs } from '../components/InformationTabs/layout/legacyMobileInformationTabs';
+import { MobileInformationTabs } from '../components/InformationTabs/layout/MobileInformationTabs';
 import { LazyMobileMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
 import { PerpetualTradingBanner } from '../components/PerpetualTradingBanner/PerpetualTradingBanner';
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
+import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
+import { useMarketNativeChartLayout } from '../hooks/useMarketNativeChartLayout';
 import { useMarketNativeChartPriceUpdate } from '../hooks/useMarketNativeChartPriceUpdate';
 import { useMarketTradingViewParams } from '../hooks/useTokenDetail';
 import { useTradingViewSubIndicatorCount } from '../hooks/useTradingViewSubIndicatorCount';
@@ -440,6 +435,8 @@ export function MobileLayout({
     isNative,
     websocketConfig,
   });
+  const onNativeChartIntervalSelect =
+    useMarketDetailChartAnalytics()?.onNativeChartIntervalSelect;
   const isTradingViewNative = shouldShowMobileNativeChart({
     isNativeChartPreferred: preferredIsTradingViewNative,
     hasTradingViewParams: Boolean(marketTradingViewParams),
@@ -495,17 +492,8 @@ export function MobileLayout({
         storageNamespace: marketTradingViewStorageNamespace,
       })
     : undefined;
-  const [nativeIndicatorSettings] =
-    useMarketTradingViewIndicatorSettingsPersistAtom();
-  // Size the container from the same settings the native chart renders. Its
-  // count callback runs after paint, which would resize the chart a frame late.
-  const nativeSubIndicatorCount = useMemo(
-    () =>
-      getTradingViewNativeSubIndicatorInstances(
-        normalizeTradingViewNativeIndicatorSettings(nativeIndicatorSettings),
-      ).length,
-    [nativeIndicatorSettings],
-  );
+  const { subIndicatorCount: nativeSubIndicatorCount, plotProps } =
+    useMarketNativeChartLayout(isChartFullscreen);
   let initialSubIndicatorCount =
     MARKET_DETAIL_TRADING_VIEW_DEFAULT_SUB_INDICATOR_COUNT;
   if (isTradingViewNative) {
@@ -539,20 +527,21 @@ export function MobileLayout({
       tokenSymbol,
     ],
   );
-  const { accountAddress, xpub } = useNetworkAccount(networkId);
+  const {
+    accountAddress,
+    portfolioData,
+    isPortfolioPending,
+    isPortfolioFailed,
+  } = useMarketDetailPortfolioData({
+    tokenAddress,
+    networkId,
+    tokenDetail,
+    isStock: Boolean(isStockToken || isStockRoute),
+  });
   const accountMarksContext = useMemo(
     () => ({ accountAddress, networkId, tokenAddress }),
     [accountAddress, networkId, tokenAddress],
   );
-
-  const { portfolioData, isPortfolioPending, isPortfolioFailed } =
-    usePortfolioData({
-      tokenAddress,
-      networkId,
-      accountAddress,
-      xpub,
-      isStock: Boolean(isStockToken || isStockRoute),
-    });
   const tabNames = useMemo(
     () => [
       intl.formatMessage({ id: ETranslations.market_chart }),
@@ -929,6 +918,7 @@ export function MobileLayout({
                     <TradingViewNative
                       key={marketTradingViewKey}
                       testID={MarketTestIDs.detailChart}
+                      {...plotProps}
                       source={tradingViewNativeSource}
                       accountMarksContext={accountMarksContext}
                       onPriceUpdate={handleNativeChartPriceUpdate}
@@ -949,6 +939,7 @@ export function MobileLayout({
                       isNativeChartFullscreen={isChartFullscreen}
                       isChartSwitchDisabled={!marketTradingViewParams}
                       onChartSwitch={onChartSwitch}
+                      onIntervalSelect={onNativeChartIntervalSelect}
                       onNativeChartFullscreenChange={onChartFullscreenChange}
                     />
                   ) : (
@@ -1048,9 +1039,11 @@ export function MobileLayout({
     marketTradingViewParams,
     marketTradingViewStorageNamespace,
     nativeIndicatorQuickBarContent,
+    plotProps,
     networkId,
     onChartFullscreenChange,
     onChartSwitch,
+    onNativeChartIntervalSelect,
     stockPreviousClose,
     tradingViewNativeSource,
     tradingViewChartHeight,
@@ -1067,13 +1060,13 @@ export function MobileLayout({
         return (
           <YStack flex={1} height={layoutHeight}>
             <MobileInformationTabs
-              containerWidth={layoutPageWidth}
+              showTrendingOverview={false}
               freezeContent={isChartFullscreen}
-              onScrollEnd={noop}
               renderHeader={renderInformationHeader}
               pendingHeader={informationHeader}
               scrollEnabled={!isChartFullscreen && !isTradingViewScrollLocked}
               portfolioData={portfolioData}
+              accountAddress={accountAddress}
               isPortfolioPending={isPortfolioPending}
               isPortfolioFailed={isPortfolioFailed}
               tokenLogoUrl={tokenDetail?.logoUrl}
@@ -1103,13 +1096,13 @@ export function MobileLayout({
       );
     },
     [
-      layoutPageWidth,
       isChartFullscreen,
       layoutHeight,
       renderInformationHeader,
       informationHeader,
       isTradingViewScrollLocked,
       portfolioData,
+      accountAddress,
       isPortfolioPending,
       isPortfolioFailed,
       tokenDetail?.logoUrl,
@@ -1234,7 +1227,7 @@ export function MobileLayout({
       bg="$bgApp"
       onLayout={handleContainerLayout}
     >
-      <Tabs.TabBar
+      <TabBar
         divider={false}
         onTabPress={handleTabChange}
         tabNames={tabNames}

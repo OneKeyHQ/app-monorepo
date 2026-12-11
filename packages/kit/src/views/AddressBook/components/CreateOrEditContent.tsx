@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -27,6 +27,10 @@ import {
 } from '@onekeyhq/kit/src/components/AddressInput';
 import { ChainSelectorInput } from '@onekeyhq/kit/src/components/ChainSelectorInput';
 import { useValidateMemoField } from '@onekeyhq/kit/src/hooks/useValidateMemoField';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
+import { IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import type { IOneKeyErrorI18nInfo } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -34,6 +38,11 @@ import type {
   EChangeHistoryEntityType,
 } from '@onekeyhq/shared/src/types/changeHistory';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
+import {
+  getUnsupportedMemoAddressMessageKey,
+  isMemoSupportedForAddress,
+} from '@onekeyhq/shared/src/utils/memoAddressPolicyUtils';
+import { encodeZcashMemo } from '@onekeyhq/shared/src/utils/zcashMemo';
 
 import { buildChangeHistoryInputAddon } from '../../../components/ChangeHistoryDialog/ChangeHistoryDialog';
 import { useAccountData } from '../../../hooks/useAccountData';
@@ -89,6 +98,9 @@ export function CreateOrEditContent({
   lockRoutingFields,
 }: ICreateOrEditContentProps) {
   const intl = useIntl();
+  const retiredNetwork = lockRoutingFields
+    ? getRetiredPresetNetwork(item.networkId)
+    : undefined;
 
   const headerRight = useCallback(
     () =>
@@ -121,7 +133,9 @@ export function CreateOrEditContent({
           id: values.id,
           name: values.name,
           networkId: values.networkId,
-          address: values.address.resolved ?? '',
+          address: retiredNetwork
+            ? item.address
+            : (values.address.resolved ?? ''),
           memo: values.memo,
           note: values.note,
           isAllowListed: true,
@@ -136,12 +150,15 @@ export function CreateOrEditContent({
       item.networkId,
       item.note,
       onSubmit,
+      retiredNetwork,
     ],
   );
   const media = useMedia();
   const form = useForm<IFormValues>(formOption);
   const networkId = form.watch('networkId');
   const pending = form.watch('address.pending');
+  const resolvedAddress = form.watch('address.resolved');
+  const memoValue = form.watch('memo');
 
   const { result: addressBookEnabledNetworkIds } = usePromiseResult(
     async () => {
@@ -157,6 +174,42 @@ export function CreateOrEditContent({
   const { vaultSettings } = useAccountData({
     networkId,
   });
+
+  const isZcashMemo = vaultSettings?.impl === IMPL_ZCASH;
+  const hasMemoAddressPolicy = Boolean(vaultSettings?.memoAddressPolicy);
+  const memoSupportedForAddress = isMemoSupportedForAddress({
+    vaultSettings,
+    address: resolvedAddress,
+  });
+  const shouldShowMemoForm = Boolean(
+    vaultSettings?.withMemo &&
+    (memoSupportedForAddress || (lockRoutingFields && Boolean(memoValue))),
+  );
+
+  useEffect(() => {
+    if (lockRoutingFields || !hasMemoAddressPolicy) return;
+    if (!pending && !memoSupportedForAddress) {
+      if (form.getValues('memo')) {
+        form.setValue('memo', '', { shouldValidate: true });
+      }
+      if (form.formState.errors.memo) {
+        form.clearErrors('memo');
+      }
+      return;
+    }
+    if (
+      memoSupportedForAddress &&
+      (form.getValues('memo') || form.formState.errors.memo)
+    ) {
+      void form.trigger('memo');
+    }
+  }, [
+    form,
+    hasMemoAddressPolicy,
+    lockRoutingFields,
+    memoSupportedForAddress,
+    pending,
+  ]);
 
   const renderNoteForm = useCallback(() => {
     if (!vaultSettings?.withNote) return null;
@@ -207,8 +260,46 @@ export function CreateOrEditContent({
     supportMemoValidation: vaultSettings?.supportMemoValidation,
   });
 
+  const validateAddressBookMemo = useCallback(
+    (value: string) => {
+      if (lockRoutingFields) return undefined;
+      const unsupportedMemoKey = getUnsupportedMemoAddressMessageKey({
+        vaultSettings,
+        address: resolvedAddress,
+        memo: value,
+      });
+      if (unsupportedMemoKey) {
+        return intl.formatMessage({ id: unsupportedMemoKey });
+      }
+      if (!isZcashMemo) return validateMemoField(value);
+      if (!value) return undefined;
+      try {
+        encodeZcashMemo(value, 'utf8');
+        return undefined;
+      } catch (error) {
+        if (error instanceof OneKeyLocalError && error.key) {
+          return intl.formatMessage(
+            { id: error.key },
+            (error as OneKeyLocalError<IOneKeyErrorI18nInfo>).info,
+          );
+        }
+        return error instanceof Error
+          ? error.message
+          : intl.formatMessage({ id: ETranslations.global_hex_data_error });
+      }
+    },
+    [
+      intl,
+      isZcashMemo,
+      lockRoutingFields,
+      resolvedAddress,
+      validateMemoField,
+      vaultSettings,
+    ],
+  );
+
   const renderMemoForm = useCallback(() => {
-    if (!vaultSettings?.withMemo) return null;
+    if (!shouldShowMemoForm) return null;
 
     const maxLength = vaultSettings?.memoMaxLength || 256;
     const isNumericMemo = Boolean(vaultSettings?.numericOnlyMemo);
@@ -219,18 +310,20 @@ export function CreateOrEditContent({
         optional
         name="memo"
         rules={{
-          maxLength: {
-            value: maxLength,
-            message: intl.formatMessage(
-              {
-                id: ETranslations.dapp_connect_msg_description_can_be_up_to_int_characters,
+          maxLength: isZcashMemo
+            ? undefined
+            : {
+                value: maxLength,
+                message: intl.formatMessage(
+                  {
+                    id: ETranslations.dapp_connect_msg_description_can_be_up_to_int_characters,
+                  },
+                  {
+                    number: maxLength,
+                  },
+                ),
               },
-              {
-                number: maxLength,
-              },
-            ),
-          },
-          validate: validateMemoField,
+          validate: validateAddressBookMemo,
         }}
       >
         <TextAreaInput
@@ -249,12 +342,13 @@ export function CreateOrEditContent({
     );
   }, [
     intl,
+    isZcashMemo,
     lockRoutingFields,
     media.gtMd,
-    validateMemoField,
+    shouldShowMemoForm,
+    validateAddressBookMemo,
     vaultSettings?.memoMaxLength,
     vaultSettings?.numericOnlyMemo,
-    vaultSettings?.withMemo,
   ]);
 
   return (
@@ -281,6 +375,7 @@ export function CreateOrEditContent({
             <ChainSelectorInput
               networkIds={addressBookEnabledNetworkIds}
               editable={!lockRoutingFields}
+              fixedNetwork={retiredNetwork}
             />
           </Form.Field>
           <Form.Field
@@ -349,9 +444,12 @@ export function CreateOrEditContent({
             label={intl.formatMessage({
               id: ETranslations.address_book_add_address_address,
             })}
-            name="address"
+            name={retiredNetwork ? 'address.raw' : 'address'}
             rules={{
               validate: async (output: IAddressInputValue) => {
+                if (retiredNetwork) {
+                  return;
+                }
                 if (output.pending) {
                   return;
                 }
@@ -377,17 +475,24 @@ export function CreateOrEditContent({
             }}
             testID={AddressBookTestIDs.formAddressField}
           >
-            <AddressInput
-              networkId={networkId}
-              placeholder={intl.formatMessage({
-                id: ETranslations.address_book_add_address_address,
-              })}
-              editable={!lockRoutingFields}
-              autoError={false}
-              testID={AddressBookTestIDs.formAddressInput}
-              enableNameResolve
-              enableAddressContract
-            />
+            {retiredNetwork ? (
+              <Input
+                editable={false}
+                testID={AddressBookTestIDs.formAddressInput}
+              />
+            ) : (
+              <AddressInput
+                networkId={networkId}
+                placeholder={intl.formatMessage({
+                  id: ETranslations.address_book_add_address_address,
+                })}
+                editable={!lockRoutingFields}
+                autoError={false}
+                testID={AddressBookTestIDs.formAddressInput}
+                enableNameResolve
+                enableAddressContract
+              />
+            )}
           </Form.Field>
           {renderMemoForm()}
           {renderNoteForm()}

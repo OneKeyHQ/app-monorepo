@@ -19,6 +19,7 @@ import {
   markPerpsColdStartPerfOnce,
 } from '@onekeyhq/shared/src/performance/perpsColdStartPerf';
 import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
+import { hasSpotOutcomeBalances } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
 import perpsUtils from '@onekeyhq/shared/src/utils/perpsUtils';
 import {
   getPerpsL2BookSnapshotCacheKeys,
@@ -282,6 +283,7 @@ function buildAccountDisplaySummaryCache(
     totalNtlPos: summary.totalNtlPos,
     totalRawUsd: summary.totalRawUsd,
     withdrawable: summary.withdrawable,
+    usdcWithdrawable: summary.usdcWithdrawable,
     totalUnrealizedPnl: summary.totalUnrealizedPnl,
   };
 }
@@ -305,7 +307,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     Partial<
       Record<
         IPerpsAccountDisplayCacheWriteType,
-        { updatedAt: number; isPartial?: boolean }
+        { updatedAt: number; isPartial?: boolean; hasOutcomeBalances?: boolean }
       >
     >
   > = {};
@@ -587,20 +589,23 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     accountAddress,
     type,
     isPartial,
+    hasOutcomeBalances,
   }: {
     accountAddress: string;
     type: IPerpsAccountDisplayCacheWriteType;
     isPartial?: boolean;
+    hasOutcomeBalances?: boolean;
   }) {
     const normalized = accountAddress.toLowerCase();
     const now = Date.now();
     const writeState = this._lastAccountDisplayCacheWrites[normalized] ?? {};
     const lastWrite = writeState[type];
-    // Completeness changes must reach the cache before an account is revisited.
+    // Persist changes that affect the account entry even inside the write interval.
     const completenessChanged =
       isPartial !== undefined && lastWrite?.isPartial !== isPartial;
     if (
       !completenessChanged &&
+      lastWrite?.hasOutcomeBalances === hasOutcomeBalances &&
       !shouldWritePerpsAccountDisplayCache({
         lastWriteAt: lastWrite?.updatedAt,
         now,
@@ -608,7 +613,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     ) {
       return false;
     }
-    writeState[type] = { updatedAt: now, isPartial };
+    writeState[type] = { updatedAt: now, isPartial, hasOutcomeBalances };
     this._lastAccountDisplayCacheWrites[normalized] = writeState;
     return true;
   }
@@ -629,6 +634,8 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     }
 
     const computedValue = await perpsComputedAccountValueAtom.get();
+    // The equity read can resolve after a different account has been selected.
+    if ((await perpsActiveAccountAtom.get()) !== activeAccount) return;
     const activeAssetData = await perpsActiveAssetDataAtom.get();
     const availableToTrade =
       activeAssetData?.accountAddress?.toLowerCase() === targetAddress
@@ -649,14 +656,18 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     const displaySnapshot = await perpsAccountDisplaySnapshotAtom.get();
     const prevEntries = displaySnapshot?.entries ?? {};
     const prevEntry = prevEntries[targetAddress];
+    const cachedAccountValue =
+      typeof prevEntry?.hasOutcomeBalances === 'boolean'
+        ? prevEntry.accountValue
+        : undefined;
     const nextEntry = {
       account: activeAccount,
       accountValue: shouldUseComputedValue
         ? computedValue.accountValue
-        : prevEntry?.accountValue,
-      isAccountValuePartial: shouldUseComputedValue
-        ? computedValue.isAccountValuePartial
-        : prevEntry?.isAccountValuePartial,
+        : cachedAccountValue,
+      hasOutcomeBalances: shouldUseComputedValue
+        ? (computedValue.hasOutcomeBalances ?? false)
+        : prevEntry?.hasOutcomeBalances,
       withdrawable: shouldUseComputedValue
         ? computedValue.withdrawable
         : prevEntry?.withdrawable,
@@ -675,7 +686,8 @@ export default class ServiceHyperliquidCache extends ServiceBase {
       !this._shouldWriteAccountDisplayCache({
         accountAddress: targetAddress,
         type: 'snapshot',
-        isPartial: Boolean(nextEntry.isAccountValuePartial),
+        isPartial: nextEntry.accountValue === undefined,
+        hasOutcomeBalances: nextEntry.hasOutcomeBalances,
       })
     ) {
       return;
@@ -762,7 +774,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
 
       const spot = cache.spotBalances;
       if (
-        spot?.data &&
+        spot?.data?.usesSpotMarks &&
         spot.data.accountAddress.toLowerCase() === normalized &&
         spot.data.spotTotalUsd !== undefined &&
         now - spot.updatedAt <= PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS
@@ -777,7 +789,11 @@ export default class ServiceHyperliquidCache extends ServiceBase {
             accountAddress: targetAddress,
             balances: spot.data.balances,
             spotTotalUsd: spot.data.spotTotalUsd,
-            hasUnsupportedBalances: spot.data.hasUnsupportedBalances,
+            spotTokenTotalUsd:
+              spot.data.spotTokenTotalUsd ??
+              (hasSpotOutcomeBalances(spot.data.balances)
+                ? undefined
+                : spot.data.spotTotalUsd),
           };
         });
       }
@@ -810,6 +826,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
       !this._shouldWriteAccountDisplayCache({
         accountAddress: summaryAddress,
         type: 'summary',
+        isPartial: data.usdcWithdrawable === undefined,
       })
     ) {
       return;
@@ -824,24 +841,25 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     accountAddress,
     balances,
     spotTotalUsd,
-    hasUnsupportedBalances,
+    spotTokenTotalUsd,
   }: {
     accountAddress: string;
     balances: ISpotBalanceItem[];
     spotTotalUsd: string;
-    hasUnsupportedBalances?: boolean;
+    spotTokenTotalUsd: string;
   }) {
     const data: IPerpsAccountDisplayCacheSpotBalances = {
       accountAddress,
       balances,
       spotTotalUsd,
-      hasUnsupportedBalances,
+      spotTokenTotalUsd,
+      usesSpotMarks: true,
     };
     if (
       !this._shouldWriteAccountDisplayCache({
         accountAddress,
         type: 'spotBalances',
-        isPartial: Boolean(hasUnsupportedBalances),
+        hasOutcomeBalances: hasSpotOutcomeBalances(balances),
       })
     ) {
       return;

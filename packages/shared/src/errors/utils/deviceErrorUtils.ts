@@ -3,6 +3,7 @@ import { HardwareErrorCode as HwkHardwareErrorCode } from '@onekeyfe/hwk-adapter
 import { isArray, isNil } from 'lodash';
 
 import { ETranslations } from '../../locale';
+import { appLocale } from '../../locale/appLocale';
 import platformEnv from '../../platformEnv';
 import * as HardwareErrors from '../errors/hardwareErrors';
 import {
@@ -56,6 +57,30 @@ const HWK_ERROR_CODES: ReadonlySet<number> = new Set<number>([
 
 const REMOTE_CONFIG_REFRESH_ERROR_MESSAGE =
   'Unable to refresh the latest remote config';
+
+function createLocalizedHardwareError({
+  payload,
+  code,
+  key,
+}: {
+  payload: IOneKeyHardwareErrorPayload;
+  code: number;
+  key: ETranslations;
+}) {
+  let message: string | undefined;
+  if (appLocale.intl.formatMessage && !platformEnv.isJest) {
+    const localized = appLocale.intl.formatMessage({ id: key });
+    if (localized && localized !== key) {
+      message = localized;
+    }
+  }
+  return new HardwareErrors.OneKeyHardwareError({
+    payload,
+    code,
+    key,
+    message,
+  });
+}
 
 function isHwkErrorCode(code: unknown): code is number {
   const n = typeof code === 'string' ? Number(code) : code;
@@ -150,7 +175,7 @@ export function convertDeviceError(
       return new HardwareErrors.DeviceInitializeFailed({ payload });
     case HardwareErrorCode.TransportProtocolProbeFailed:
     case HardwareErrorCode.TransportProtocolMismatch:
-      return new HardwareErrors.OneKeyHardwareError({
+      return createLocalizedHardwareError({
         payload,
         code,
         key: ETranslations.hardware_communication_error,
@@ -188,18 +213,23 @@ export function convertDeviceError(
       return new HardwareErrors.NewFirmwareForceUpdate({ payload });
     case HardwareErrorCode.DeviceNotSupportMethod:
       return new HardwareErrors.UnknownMethod({ payload });
+    case HardwareErrorCode.ForbiddenKeyPath:
+      return new HardwareErrors.ForbiddenKeyPathError({ payload });
+    // The raw firmware text stays in the payload for logs and reports.
+    case HardwareErrorCode.DeviceNotSupportPath:
+      return new HardwareErrors.UnsupportedAddressTypeError({ payload });
     case HardwareErrorCode.NetworkError:
       return new HardwareErrors.NetworkError({ payload });
     case HardwareErrorCode.BlePermissionError:
       return new HardwareErrors.NeedBluetoothTurnedOn({ payload });
     case HardwareErrorCode.BlePoweredOff:
-      return new HardwareErrors.OneKeyHardwareError({
+      return createLocalizedHardwareError({
         payload,
         code,
         key: ETranslations.hardware_bluetooth_need_turned_on_error,
       });
     case HardwareErrorCode.BleUnsupported:
-      return new HardwareErrors.OneKeyHardwareError({
+      return createLocalizedHardwareError({
         payload,
         code,
         key: ETranslations.hardware_third_party_transport_not_available,
@@ -237,13 +267,6 @@ export function convertDeviceError(
       // Pro 2 answers a message type it lacks with "Handler not found" instead of "Unknown message".
       if (UNKNOWN_MESSAGE_ERRORS.some((text) => message.indexOf(text) !== -1)) {
         return new HardwareErrors.UnknownMethod({ payload });
-      }
-      if (message.indexOf('Forbidden key path') !== -1) {
-        return new HardwareErrors.ForbiddenKeyPathError({ payload });
-      }
-      // The raw firmware text stays in the payload for logs and reports.
-      if (message.indexOf('Non-hardened paths unsupported on Ed25519') !== -1) {
-        return new HardwareErrors.UnsupportedAddressTypeError({ payload });
       }
       if (
         message.toLowerCase().includes('string overflow') ||
@@ -309,13 +332,13 @@ export function convertDeviceError(
     case HardwareErrorCode.BridgeDeviceDisconnected:
       return new HardwareErrors.DeviceDisconnectedError({ payload });
     case ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE:
-      return new HardwareErrors.OneKeyHardwareError({
+      return createLocalizedHardwareError({
         payload,
         code,
         key: ETranslations.global_connection_failed_usb_help_text,
       });
     case HardwareErrorCode.BridgeNeedsPermission:
-      return new HardwareErrors.OneKeyHardwareError({
+      return createLocalizedHardwareError({
         payload,
         code,
         key: ETranslations.device_grant_usb_access,

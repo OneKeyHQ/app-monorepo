@@ -3,11 +3,16 @@ import type { PropsWithChildren } from 'react';
 
 import { act, render, screen } from '@testing-library/react';
 
+import { US_MARKET_23X5_CONFIG } from '@onekeyhq/shared/src/utils/tradingHoursUtils.testFixtures';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
-import type { IMarketTokenDetail } from '@onekeyhq/shared/types/marketV2';
+import type {
+  IMarketStockPublicDetail,
+  IMarketTokenDetail,
+} from '@onekeyhq/shared/types/marketV2';
 
 import { StockSimpleChart, StockSimpleChartContent } from './StockSimpleChart';
 import {
+  type IStockSimpleChartRange,
   buildStockSimpleChartAssetKey,
   buildStockSimpleChartScopeKey,
 } from './stockSimpleChartData';
@@ -73,9 +78,12 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
     return mockPromiseResult();
   },
 }));
-const mockChart = jest.fn<void, [{ data: IMarketTokenChart }]>();
+const mockChart = jest.fn<
+  void,
+  [{ data: IMarketTokenChart; pulseLastPoint: boolean; trend: 'up' | 'down' }]
+>();
 jest.mock('@onekeyhq/kit/src/components/StockPriceLineChart', () => ({
-  StockPriceLineChart: (props: { data: IMarketTokenChart }) => {
+  StockPriceLineChart: (props: Parameters<typeof mockChart>[0]) => {
     mockChart(props);
     return <div data-testid="rendered-chart" />;
   },
@@ -91,7 +99,7 @@ const points: IMarketTokenChart = [
   [1_800_000_000, 10],
   [1_800_000_300, 12],
 ];
-function result(range: '1D' | '1W', data = points) {
+function result(range: IStockSimpleChartRange, data = points) {
   return {
     data,
     range,
@@ -113,6 +121,139 @@ beforeEach(() => {
     isLoading: false,
     run: jest.fn(),
   });
+});
+
+it.each(['1D', '1W', '1M'] as const)(
+  'keeps the overnight Share %s line on the last candle while reporting the title quote',
+  (range) => {
+    const now = Date.parse('2026-11-12T03:00:00Z');
+    const lastCandle = Date.parse('2026-11-12T00:59:00Z') / 1000;
+    const history: IMarketTokenChart = [
+      [Date.parse('2026-11-11T14:30:00Z') / 1000, 170],
+      [lastCandle, 158.8],
+    ];
+    const onRangeChange = jest.fn();
+    const onPriceUpdate = jest.fn();
+    const props = {
+      ...base,
+      isNative: false,
+      networkId: '',
+      tokenAddress: '',
+      priceMode: 'share' as const,
+      stockId: 'NVDA',
+      range,
+      stockDetail: {
+        price: '173.73',
+        previousClose: '168.89',
+        priceUpdatedAt: '2026-11-11T21:00:00Z',
+        marketStatus: { isOpen: true },
+        tags: ['US'],
+      } as IMarketStockPublicDetail,
+      onRangeChange,
+      onPriceUpdate,
+    };
+    mockPromiseResult.mockReturnValue({
+      result: {
+        data: history,
+        range,
+        scopeKey: buildStockSimpleChartScopeKey(props),
+        assetKey: buildStockSimpleChartAssetKey(props),
+        status: 'success',
+      },
+      isLoading: false,
+      run: jest.fn(),
+    });
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const { rerender } = render(<StockSimpleChartContent {...props} />);
+      expect(mockChart.mock.calls.at(-1)?.[0]).toMatchObject({
+        data: history,
+        pulseLastPoint: false,
+        trend: 'up',
+      });
+      expect(onRangeChange).toHaveBeenLastCalledWith({
+        priceMode: 'share',
+        range,
+        // Both ranges are rolling windows, measured from their first point.
+        baseline: 170,
+        latest: 173.73,
+      });
+      expect(onPriceUpdate).toHaveBeenLastCalledWith(158.8);
+
+      rerender(
+        <StockSimpleChartContent
+          {...props}
+          stockDetail={{
+            ...props.stockDetail,
+            priceUpdatedAt: '2026-11-12T00:59:00Z',
+          }}
+        />,
+      );
+      expect(mockChart.mock.calls.at(-1)?.[0]).toMatchObject({
+        data: [...history, [now / 1000, 173.73]],
+        pulseLastPoint: true,
+        trend: 'up',
+      });
+      expect(onPriceUpdate).toHaveBeenLastCalledWith(173.73);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it("extends All sessions to today's scheduled close after the overnight window advances", () => {
+  const props = {
+    ...base,
+    isNative: false,
+    networkId: '',
+    tokenAddress: '',
+    priceMode: 'share' as const,
+    stockId: 'AAPL',
+    session: 'fullHours' as const,
+    stockDetail: {
+      marketStatus: { isOpen: true, session: 'REGULAR' },
+      tags: ['US'],
+    } as IMarketStockPublicDetail,
+    tradingHours: {
+      ...US_MARKET_23X5_CONFIG,
+      sessions: US_MARKET_23X5_CONFIG.sessions.map((session) =>
+        session.key === 'overnight'
+          ? {
+              ...session,
+              start: session.start + 86_400,
+              end: session.end + 86_400,
+            }
+          : session,
+      ),
+    },
+  };
+  const history: IMarketTokenChart = [
+    [Date.parse('2026-12-07T02:05:00Z') / 1000, 155],
+    [Date.parse('2026-12-07T15:59:00Z') / 1000, 160],
+  ];
+  mockPromiseResult.mockReturnValue({
+    result: {
+      data: history,
+      range: '1D',
+      scopeKey: buildStockSimpleChartScopeKey(props),
+      assetKey: buildStockSimpleChartAssetKey(props),
+      status: 'success',
+    },
+    isLoading: false,
+    run: jest.fn(),
+  });
+  const clock = jest
+    .spyOn(Date, 'now')
+    .mockReturnValue(Date.parse('2026-12-07T16:00:00Z'));
+  try {
+    render(<StockSimpleChartContent {...props} />);
+    expect(mockChart.mock.calls.at(-1)?.[0]).toMatchObject({
+      data: history,
+      timeSpanEnd: Date.parse('2026-12-08T01:00:00Z') / 1000,
+    });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('renders the Swap asset independently of the Market detail identity', () => {
@@ -354,4 +495,60 @@ it('reports the drawn range and clears it while the next range loads or fails', 
   });
   rerender(<StockSimpleChartContent {...props} range="1W" requestError />);
   expect(onRangeChange).toHaveBeenLastCalledWith(undefined);
+});
+
+it('keeps a retained trading-day series on its own rules until the replacement lands', () => {
+  // The chart answered before the stock detail, so the first series was the
+  // trading day of a listing not yet known to have sessions.
+  const onRangeChange = jest.fn();
+  const shareBase = {
+    networkId: '',
+    tokenAddress: '',
+    priceMode: 'share' as const,
+    stockId: 'NVDA',
+    range: '1D' as const,
+  };
+  const tradingDay = [
+    [1_800_000_000, 110],
+    [1_800_000_300, 106],
+  ] as IMarketTokenChart;
+  mockPromiseResult.mockReturnValue({
+    result: {
+      data: tradingDay,
+      range: '1D',
+      scopeKey: buildStockSimpleChartScopeKey({
+        ...shareBase,
+        sessionsSupported: false,
+      }),
+      assetKey: buildStockSimpleChartAssetKey(shareBase),
+      sessionsSupported: false,
+      status: 'success',
+    } as ReturnType<typeof result>,
+    isLoading: true,
+    run: jest.fn(),
+  });
+  // The US tag has arrived and the session request is still in flight.
+  render(
+    <StockSimpleChartContent
+      {...shareBase}
+      isNative={false}
+      retainPreviousRange
+      session="fullHours"
+      onRangeChange={onRangeChange}
+      stockDetail={
+        {
+          price: '106',
+          previousClose: '104',
+          tags: ['US'],
+        } as IMarketStockPublicDetail
+      }
+    />,
+  );
+  expect(onRangeChange).toHaveBeenLastCalledWith({
+    priceMode: 'share',
+    range: '1D',
+    isTradingDay: true,
+    baseline: 104,
+    latest: 106,
+  });
 });

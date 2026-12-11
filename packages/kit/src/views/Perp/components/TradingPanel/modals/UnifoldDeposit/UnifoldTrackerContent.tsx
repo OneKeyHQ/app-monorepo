@@ -5,12 +5,12 @@ import type { ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Dialog,
   Divider,
   Empty,
   Icon,
+  Notice,
   ScrollView,
   SizableText,
   Skeleton,
@@ -23,16 +23,18 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { PerpDesktopEmptyState } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/Components/PerpDesktopEmptyState';
 import { PerpMobileEmptyState } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/Components/PerpMobileEmptyState';
 import {
   UNIFOLD_ARBITRUM_CHAIN_ID,
   UNIFOLD_HELP_URL,
-  UNIFOLD_HYPERCORE_USDC_PERP_SYMBOL,
 } from '@onekeyhq/kit/src/views/Perp/consts/unifold';
 import {
+  getUnifoldExecutionReceiveSymbol,
+  getUnifoldLegacyDestination,
   isUnifoldHyperCoreDestination,
-  resolveUnifoldDepositDestination,
+  resolveUnifoldExecutionDestination,
 } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsUnifoldDepositSession';
 import {
   getSafeUnifoldRecipient,
@@ -187,8 +189,8 @@ function ExecutionTokenBadge({
   }
   return (
     <Stack
-      w={compact ? '$4' : '$5'}
-      h={compact ? '$4' : '$5'}
+      w={compact ? '$3.5' : '$5'}
+      h={compact ? '$3.5' : '$5'}
       bg={detailStatusDotColor(execution)}
       borderRadius="$full"
       alignItems="center"
@@ -260,20 +262,21 @@ export function UnifoldExecutionRow({
   onPress: () => void;
 }) {
   const intl = useIntl();
+  const isDesktopDark = useThemeVariant() === 'dark' && platformEnv.isDesktop;
   return (
     <XStack
       testID={`perps-unifold-tracker-row-${execution.executionId}`}
       p="$3"
       alignItems="center"
       gap="$3"
-      bg={platformEnv.isNative ? '$bgSubdued' : '$bgStrong'}
+      bg={isDesktopDark ? '$bgStrong' : '$bgSubdued'}
       borderRadius="$3"
       cursor="pointer"
       hoverStyle={{
-        bg: platformEnv.isNative ? '$bgHover' : '$bgStrongHover',
+        bg: isDesktopDark ? '$bgStrongHover' : '$bgHover',
       }}
       pressStyle={{
-        bg: platformEnv.isNative ? '$bgActive' : '$bgStrongActive',
+        bg: isDesktopDark ? '$bgStrongActive' : '$bgActive',
       }}
       onPress={onPress}
     >
@@ -282,7 +285,13 @@ export function UnifoldExecutionRow({
         tokenImageUri={normalizeUnifoldIconUrl(
           execution.destinationTokenIconUrl,
         )}
-        cornerBadge={<ExecutionTokenBadge execution={execution} compact />}
+        symbol={execution.destinationCurrency ?? undefined}
+        showCornerBadgeBorder={false}
+        cornerBadge={
+          <Stack x={-2} y={-2} p="$0.5" bg="$bgApp" borderRadius="$full">
+            <ExecutionTokenBadge execution={execution} compact />
+          </Stack>
+        }
       />
       <YStack flex={1} minWidth={0}>
         <SizableText
@@ -316,13 +325,16 @@ function DetailInfoRow({
   label,
   value,
   valueIconUri,
+  valueIconSymbol,
   onCopy,
 }: {
   label: string;
   value: string;
   valueIconUri?: string;
+  valueIconSymbol?: string;
   onCopy?: () => void;
 }) {
+  const isDesktopDark = useThemeVariant() === 'dark' && platformEnv.isDesktop;
   return (
     <XStack
       px="$4"
@@ -331,10 +343,18 @@ function DetailInfoRow({
       alignItems="center"
       justifyContent="space-between"
       role={onCopy ? 'button' : undefined}
-      cursor={onCopy ? 'pointer' : undefined}
+      cursor={!platformEnv.isNative && onCopy ? 'pointer' : undefined}
       userSelect={onCopy ? 'none' : undefined}
-      hoverStyle={onCopy ? { bg: '$bgHover' } : undefined}
-      pressStyle={onCopy ? { bg: '$bgActive' } : undefined}
+      hoverStyle={
+        onCopy
+          ? { bg: isDesktopDark ? '$bgStrongHover' : '$bgHover' }
+          : undefined
+      }
+      pressStyle={
+        onCopy
+          ? { bg: isDesktopDark ? '$bgStrongActive' : '$bgActive' }
+          : undefined
+      }
       onPress={onCopy}
     >
       <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
@@ -342,7 +362,12 @@ function DetailInfoRow({
       </SizableText>
       <XStack alignItems="center" gap="$1.5" flexShrink={1} minWidth={0}>
         {valueIconUri ? (
-          <Token size="xs" tokenImageUri={valueIconUri} flexShrink={0} />
+          <Token
+            size="xs"
+            tokenImageUri={valueIconUri}
+            symbol={valueIconSymbol}
+            flexShrink={0}
+          />
         ) : null}
         <SizableText
           size="$bodyMdMedium"
@@ -372,6 +397,7 @@ function DetailLinkRow({
   value: string;
   onPress: () => void;
 }) {
+  const isDesktopDark = useThemeVariant() === 'dark' && platformEnv.isDesktop;
   return (
     <XStack
       px="$4"
@@ -380,8 +406,8 @@ function DetailLinkRow({
       alignItems="center"
       justifyContent="space-between"
       cursor="pointer"
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ bg: '$bgActive' }}
+      hoverStyle={{ bg: isDesktopDark ? '$bgStrongHover' : '$bgHover' }}
+      pressStyle={{ bg: isDesktopDark ? '$bgStrongActive' : '$bgActive' }}
       onPress={onPress}
     >
       <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
@@ -416,10 +442,11 @@ export function UnifoldExecutionDetail({
   supportedAssets?: IUnifoldSupportedAsset[];
 }) {
   const intl = useIntl();
+  const isDesktopDark = useThemeVariant() === 'dark' && platformEnv.isDesktop;
   const { copyText } = useClipboard();
   const processing = isProcessing(execution);
   const failed = isUnifoldExecutionFailed(execution);
-  const alertDescription = failed
+  const alertTitle = failed
     ? intl.formatMessage({
         id: ETranslations.perp_unifold_deposit_needs_attention__title,
       })
@@ -430,12 +457,13 @@ export function UnifoldExecutionDetail({
             : ETranslations.perp_unifold_deposit_processing__title,
       });
   const [devSettings] = useDevSettingsPersistAtom();
-  const destination = resolveUnifoldDepositDestination(devSettings);
+  const destination = resolveUnifoldExecutionDestination({
+    execution,
+    devSettings,
+  });
   const isHyperCoreDestination = isUnifoldHyperCoreDestination(destination);
   const destinationLabel = isHyperCoreDestination ? 'HyperCore' : 'Arbitrum';
-  const destinationCurrency = isHyperCoreDestination
-    ? UNIFOLD_HYPERCORE_USDC_PERP_SYMBOL
-    : execution.destinationCurrency;
+  const destinationCurrency = getUnifoldExecutionReceiveSymbol(execution);
   const explorerUrl = normalizeUnifoldExplorerUrl(execution.explorerUrl);
   const destinationExplorerUrl = normalizeUnifoldExplorerUrl(
     execution.destinationExplorerUrl,
@@ -456,6 +484,7 @@ export function UnifoldExecutionDetail({
           tokenImageUri={normalizeUnifoldIconUrl(
             execution.destinationTokenIconUrl,
           )}
+          symbol={destinationCurrency ?? undefined}
           cornerBadge={<ExecutionTokenBadge execution={execution} />}
         />
         <XStack alignItems="center" gap="$1.5">
@@ -477,16 +506,10 @@ export function UnifoldExecutionDetail({
       </YStack>
 
       {processing || failed ? (
-        <Alert
+        <Notice
           mb="$3"
-          borderWidth={0}
           type={failed ? 'critical' : 'info'}
-          icon={failed ? 'ErrorOutline' : 'InfoCircleOutline'}
-          descriptionComponent={
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {alertDescription}
-            </SizableText>
-          }
+          title={alertTitle}
           action={{
             primary: intl.formatMessage({ id: ETranslations.menu_help }),
             onPrimaryPress: () => openUrlExternal(UNIFOLD_HELP_URL),
@@ -496,7 +519,11 @@ export function UnifoldExecutionDetail({
       ) : null}
 
       <YStack gap="$3">
-        <YStack bg="$bgStrong" borderRadius="$3" overflow="hidden">
+        <YStack
+          bg={isDesktopDark ? '$bgStrong' : '$bgSubdued'}
+          borderRadius="$3"
+          overflow="hidden"
+        >
           <DetailInfoRow
             label={intl.formatMessage({
               id: ETranslations.perp_unifold_amount_sent__title,
@@ -507,6 +534,7 @@ export function UnifoldExecutionDetail({
               currency: execution.sourceCurrency,
             })}
             valueIconUri={sourceTokenIconUri}
+            valueIconSymbol={execution.sourceCurrency ?? undefined}
           />
           <Divider borderColor="$bgSubdued" />
           <DetailInfoRow
@@ -521,6 +549,7 @@ export function UnifoldExecutionDetail({
             valueIconUri={normalizeUnifoldIconUrl(
               execution.destinationTokenIconUrl,
             )}
+            valueIconSymbol={destinationCurrency ?? undefined}
           />
           <Divider borderColor="$bgSubdued" />
           <DetailInfoRow
@@ -550,7 +579,11 @@ export function UnifoldExecutionDetail({
           ) : null}
         </YStack>
 
-        <YStack bg="$bgStrong" borderRadius="$3" overflow="hidden">
+        <YStack
+          bg={isDesktopDark ? '$bgStrong' : '$bgSubdued'}
+          borderRadius="$3"
+          overflow="hidden"
+        >
           <DetailInfoRow
             label={intl.formatMessage({
               id: ETranslations.perp_unifold_source_network__title,
@@ -562,9 +595,9 @@ export function UnifoldExecutionDetail({
             valueIconUri={sourceNetworkIconUri}
           />
           <Divider borderColor="$bgSubdued" />
-          {/* Executions do not carry the destination triplet, so this reflects
-              the destination the app is configured for. In production that is
-              always HyperCore; dev builds may route to a plain chain. */}
+          {/* Where this execution actually settled, as reported by servers
+              since OK-67767. Older servers report nothing, and every
+              execution they recorded used the pre-OK-67767 destination. */}
           <DetailInfoRow
             label={intl.formatMessage({
               id: ETranslations.perp_unifold_destination_network__title,
@@ -574,7 +607,11 @@ export function UnifoldExecutionDetail({
           />
         </YStack>
 
-        <YStack bg="$bgStrong" borderRadius="$3" overflow="hidden">
+        <YStack
+          bg={isDesktopDark ? '$bgStrong' : '$bgSubdued'}
+          borderRadius="$3"
+          overflow="hidden"
+        >
           {/* Always present: this is the id support asks for, and the caution
               banner above is what sends the user here. */}
           <DetailInfoRow
@@ -645,7 +682,9 @@ export function UnifoldTrackerContent({
 }) {
   const intl = useIntl();
   const [devSettings] = useDevSettingsPersistAtom();
-  const destination = resolveUnifoldDepositDestination(devSettings);
+  // Only feeds source icons here, and the catalog does not differ between the
+  // two HyperCore destinations, so history never needs the account mode.
+  const destination = getUnifoldLegacyDestination(devSettings);
   const { result: supportedAssets } = usePromiseResult(
     async () =>
       backgroundApiProxy.serviceUnifoldDeposit.getSupportedAssets(destination),

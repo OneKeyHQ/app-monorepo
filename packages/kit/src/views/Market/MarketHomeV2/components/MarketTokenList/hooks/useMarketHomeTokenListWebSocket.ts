@@ -75,11 +75,18 @@ function normalizeAddress({
   );
 }
 
-function getTokenLiveOverrideKey({
-  networkId,
-  address,
-}: Pick<IMarketToken, 'networkId' | 'address'>) {
-  return `${networkId}:${normalizeAddress({ networkId, address })}`;
+function getTokenLiveOverrideKey(
+  {
+    networkId,
+    address,
+    quoteAddress,
+  }: Pick<IMarketToken, 'networkId' | 'address' | 'quoteAddress'>,
+  matchAddress: 'row' | 'quote' = 'row',
+) {
+  return `${networkId}:${normalizeAddress({
+    networkId,
+    address: matchAddress === 'quote' ? (quoteAddress ?? address) : address,
+  })}`;
 }
 
 function getTokenSubscriptionKey({
@@ -118,7 +125,7 @@ function findTokenByLiveOverrideKey({
   liveOverrideKey: string;
 }) {
   return tokens.find(
-    (token) => getTokenLiveOverrideKey(token) === liveOverrideKey,
+    (token) => getTokenLiveOverrideKey(token, 'quote') === liveOverrideKey,
   );
 }
 
@@ -137,7 +144,7 @@ export function buildMarketHomeTokenSubscriptions({
     if (!token.perpsCoin && token.networkId) {
       const subscription = {
         networkId: token.networkId,
-        address: token.address,
+        address: token.quoteAddress ?? token.address,
         symbol: token.symbol,
         chartType,
         currency,
@@ -261,9 +268,11 @@ function mergeLiveOverride(
 export function applyMarketTokenListLiveOverrides({
   tokens,
   liveTokenOverrides,
+  matchAddress = 'row',
 }: {
   tokens: IMarketToken[];
   liveTokenOverrides: IMarketTokenListLiveOverride[];
+  matchAddress?: 'row' | 'quote';
 }) {
   if (liveTokenOverrides.length === 0) {
     return tokens;
@@ -276,7 +285,9 @@ export function applyMarketTokenListLiveOverrides({
 
   let hasMatchedToken = false;
   const nextTokens = tokens.map((token) => {
-    const override = overrideMap.get(getTokenLiveOverrideKey(token));
+    const override = overrideMap.get(
+      getTokenLiveOverrideKey(token, matchAddress),
+    );
     if (!override) {
       return token;
     }
@@ -435,7 +446,7 @@ export function useMarketHomeTokenListWebSocket({
     setLiveOverridesByKey((prev) => {
       let next: Record<string, IMarketTokenListStoredLiveOverride> | undefined;
       const tokenByKey = new Map(
-        tokens.map((token) => [getTokenLiveOverrideKey(token), token]),
+        tokens.map((token) => [getTokenLiveOverrideKey(token, 'quote'), token]),
       );
 
       for (const [key, value] of Object.entries(prev)) {
@@ -756,6 +767,7 @@ export function useMarketHomeTokenListWebSocket({
     return applyMarketTokenListLiveOverrides({
       tokens,
       liveTokenOverrides,
+      matchAddress: 'quote',
     });
   }, [effectiveEnabled, tokens, liveTokenOverrides]);
 }

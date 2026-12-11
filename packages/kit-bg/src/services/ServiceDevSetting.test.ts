@@ -2,6 +2,7 @@
 import type { IHardwarePathTestRequest } from '@onekeyhq/shared/src/consts/hardwareDerivationPathTest';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type {
   IIdentityExitPlan,
   IIdentityExitPlanId,
@@ -29,6 +30,15 @@ const mockSetSettings = jest.fn(
     mockSettings = update(mockSettings);
   },
 );
+const mockInvalidateColdCloudActionTime = jest.fn();
+jest.mock('@onekeyhq/shared/src/utils/systemTimeUtils', () => ({
+  __esModule: true,
+  default: {
+    invalidateColdCloudActionTime: () => {
+      mockInvalidateColdCloudActionTime();
+    },
+  },
+}));
 const mockClearEmailSessions = jest.fn<Promise<void>, []>();
 const mockPrepareExit = jest.fn<Promise<IIdentityExitPlan>, [unknown]>();
 const mockExecuteExit = jest.fn<Promise<IIdentityExitReceipt>, [unknown]>();
@@ -98,6 +108,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     isNative: false,
     isDesktop: false,
     isJest: true,
+    isDev: false,
     isNativeBackgroundThread: false,
   },
 }));
@@ -162,6 +173,16 @@ test('CipherKeyValue diagnostics require developer mode before accessing hardwar
     createService().testHardwareCipherKeyValue({
       connectId: 'test-device',
       key: 'OneKey DEV TEST',
+    }),
+  ).rejects.toThrow('Developer mode is required.');
+});
+
+test('EIP-712 diagnostics require developer mode before accessing hardware', async () => {
+  mockSettings = { enabled: false, settings: {} };
+  await expect(
+    createService().testHardwareEip712({
+      connectId: 'test-device',
+      preset: 'oversized_string_v4',
     }),
   ).rejects.toThrow('Developer mode is required.');
 });
@@ -271,11 +292,47 @@ describe('OneKey ID environment switching', () => {
     await service.updateDevSetting('enableTestEndpoint', true);
     await service.updateDevSetting('enableAnalyticsRequest', true);
     expect(mockPrepareExit).not.toHaveBeenCalled();
+    expect(mockInvalidateColdCloudActionTime).not.toHaveBeenCalled();
     expect(mockClearEmailSessions).not.toHaveBeenCalled();
     expect(mockUnregister).not.toHaveBeenCalled();
     await jest.runOnlyPendingTimersAsync();
     expect(mockRestart).not.toHaveBeenCalled();
   });
+
+  test('invalidates the cold sync clock at the endpoint setting mutation before deferred restart', async () => {
+    mockInvalidateColdCloudActionTime.mockImplementationOnce(() => {
+      expect(mockSettings.settings?.enableTestEndpoint).toBe(true);
+    });
+    await createService().updateDevSetting('enableTestEndpoint', false);
+    expect(mockInvalidateColdCloudActionTime).toHaveBeenCalledTimes(1);
+    expect(mockSettings.settings?.enableTestEndpoint).toBe(false);
+    expect(mockRestart).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    EServiceEndpointEnum.Wallet,
+    EServiceEndpointEnum.Prime,
+    EServiceEndpointEnum.Swap,
+  ])(
+    'only changes the cold sync clock for relevant custom API routes: %s',
+    async (serviceModule) => {
+      jest.replaceProperty(platformEnv, 'isDev', true);
+      const service = createService();
+      await service.updateDevSetting('customApiEndpoints', [
+        {
+          serviceModule,
+          enabled: true,
+          api: 'https://custom.onekeycn.com',
+          id: 'synthetic',
+          name: 'synthetic',
+        },
+      ]);
+      expect(mockInvalidateColdCloudActionTime).toHaveBeenCalledTimes(
+        serviceModule === EServiceEndpointEnum.Swap ? 0 : 1,
+      );
+      expect(mockRestart).not.toHaveBeenCalled();
+    },
+  );
 
   test('still switches and restarts when unregistering notifications rejects', async () => {
     mockUnregister.mockRejectedValueOnce(
@@ -356,7 +413,7 @@ describe('OneKey ID environment switching', () => {
         Boolean(
           mockSettings.enabled && mockSettings.settings?.enableTestEndpoint,
         ),
-      ).toBe(!wasTest);
+      ).toBe(transition === 'disable-dev' ? wasTest : !wasTest);
       const staleLoginCommit = jest.fn();
       await expect(
         identityLifecycleMutex.runExclusive(staleLoginCommit),
@@ -438,81 +495,6 @@ describe('OneKey ID environment switching', () => {
     await service.updateDevSetting('enableTestEndpoint', false);
     await jest.advanceTimersByTimeAsync(300);
     expect(mockRestart).toHaveBeenCalledTimes(2);
-  });
-
-  describe('desktop update feed during recovery', () => {
-    const mockUpdateFeed = jest.fn<Promise<void>, [boolean]>();
-    const mockNetworkThrottle = jest.fn();
-    let originalDesktopApiProxy: PropertyDescriptor | undefined;
-
-    beforeEach(() => {
-      jest.replaceProperty(platformEnv, 'isDesktop', true);
-      originalDesktopApiProxy = Object.getOwnPropertyDescriptor(
-        globalThis,
-        'desktopApiProxy',
-      );
-      Object.defineProperty(globalThis, 'desktopApiProxy', {
-        configurable: true,
-        value: {
-          appUpdate: { useTestUpdateFeedUrl: mockUpdateFeed },
-          dev: { setNetworkThrottle: mockNetworkThrottle },
-        },
-      });
-      mockUpdateFeed.mockReset().mockResolvedValue();
-      mockNetworkThrottle.mockReset();
-    });
-    afterEach(() => {
-      if (originalDesktopApiProxy) {
-        Object.defineProperty(
-          globalThis,
-          'desktopApiProxy',
-          originalDesktopApiProxy,
-        );
-      } else {
-        Reflect.deleteProperty(globalThis, 'desktopApiProxy');
-      }
-    });
-
-    test('uses the committed node after a post-commit sync failure', async () => {
-      const service = createService();
-      jest
-        .spyOn(service, 'syncCryptoSettings')
-        .mockRejectedValueOnce(new Error('crypto sync failed'));
-      await expect(
-        service.updateDevSetting('enableTestEndpoint', false),
-      ).rejects.toThrow('crypto sync failed');
-      await jest.advanceTimersByTimeAsync(300);
-      expect(mockUpdateFeed).toHaveBeenCalledWith(false);
-      expect(mockRestart).toHaveBeenCalledTimes(1);
-    });
-
-    test('uses the actual node after developer-mode settings roll back', async () => {
-      mockNetworkThrottle.mockRejectedValueOnce(
-        new Error('native sync failed'),
-      );
-      await expect(createService().switchDevMode(false)).rejects.toThrow(
-        'native sync failed',
-      );
-      expect(mockSettings.enabled).toBe(true);
-      expect(mockSettings.settings?.enableTestEndpoint).toBe(true);
-      await jest.advanceTimersByTimeAsync(300);
-      expect(mockUpdateFeed).toHaveBeenCalledWith(true);
-      expect(mockRestart).toHaveBeenCalledTimes(1);
-    });
-
-    test('does not lose the restart when synchronizing the update feed fails', async () => {
-      const logError = jest.spyOn(console, 'error').mockImplementation();
-      mockUpdateFeed.mockRejectedValueOnce(
-        new Error('update feed unavailable'),
-      );
-      await createService().updateDevSetting('enableTestEndpoint', false);
-      await jest.advanceTimersByTimeAsync(300);
-      expect(mockRestart).toHaveBeenCalledTimes(1);
-      expect(logError).toHaveBeenCalledWith(
-        'Failed to sync the desktop update feed before node restart',
-        expect.any(Error),
-      );
-    });
   });
 
   test('clears stale endpoint sessions even when OneKey ID is already logged out', async () => {

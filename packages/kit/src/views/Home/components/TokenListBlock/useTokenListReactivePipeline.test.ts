@@ -185,6 +185,56 @@ function makeLiveRound(over: Partial<ILiveRound> = {}): ILiveRound {
 }
 
 describe('useTokenListReactivePipeline', () => {
+  it('uses the current live balance on Desktop and excludes an older or disabled network', () => {
+    const { result } = render();
+    const aggregateKey = 'aggregate_ETH_';
+    const round = makeLiveRound();
+    const token = { ...round.tokens.data[0], ...OWNER };
+    const memberRound = {
+      ...round,
+      aggregateTokenListMap: { [aggregateKey]: { tokens: [token] } },
+    };
+    act(() => {
+      result.current.setEnabledKeys([OWNER]);
+      result.current.ingestLiveRound(memberRound, 1);
+    });
+
+    expect(result.current.readAggregateSwapMembers(aggregateKey, 1)).toEqual([
+      { token, balanceParsed: '1' },
+    ]);
+    expect(result.current.readAggregateSwapMembers(aggregateKey, 2)).toEqual([
+      { token, balanceParsed: undefined },
+    ]);
+
+    act(() => {
+      result.current.ingestLiveRound(
+        {
+          ...memberRound,
+          tokens: {
+            ...round.tokens,
+            map: {
+              [token.$key]: {
+                balance: '0',
+                balanceParsed: '0',
+                fiatValue: '0',
+                price: 1,
+              },
+            },
+          },
+        },
+        2,
+      );
+    });
+    expect(
+      result.current.readAggregateSwapMembers(aggregateKey, 2)[0]
+        ?.balanceParsed,
+    ).toBe('0');
+
+    act(() => result.current.setEnabledKeys([]));
+    expect(result.current.readAggregateSwapMembers(aggregateKey, 2)).toEqual(
+      [],
+    );
+  });
   beforeEach(() => {
     mockIngestRound.mockReset().mockResolvedValue(undefined);
     mockIngestHomeTokenRounds.mockReset().mockResolvedValue(true);
@@ -192,6 +242,56 @@ describe('useTokenListReactivePipeline', () => {
       mergeDeriveAssetsEnabled: false,
     });
     mockIsHomeTokenRequestCurrent.mockReset().mockReturnValue(true);
+  });
+
+  it('cancels a pending progressive flush when the hook unmounts', async () => {
+    jest.useFakeTimers();
+    try {
+      const { result, unmount } = render(true);
+      act(() => {
+        result.current.setEnabledKeys([OWNER]);
+        result.current.ingestLiveRound(makeLiveRound(), 1);
+      });
+      unmount();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(PROGRESSIVE_PAINT_THROTTLE_MS + 1);
+      });
+      expect(mockIngestRound).not.toHaveBeenCalled();
+      expect(mockIngestHomeTokenRounds).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('drops an in-flight progressive flush after unmount', async () => {
+    jest.useFakeTimers();
+    let finishSettings:
+      | ((value: { mergeDeriveAssetsEnabled: boolean }) => void)
+      | undefined;
+    mockGetVaultSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSettings = resolve;
+        }),
+    );
+    try {
+      const { result, unmount } = render(true);
+      act(() => {
+        result.current.setEnabledKeys([OWNER]);
+        result.current.ingestLiveRound(makeLiveRound(), 1);
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(PROGRESSIVE_PAINT_THROTTLE_MS + 1);
+      });
+      expect(mockGetVaultSettings).toHaveBeenCalledTimes(1);
+      unmount();
+      await act(async () => {
+        finishSettings?.({ mergeDeriveAssetsEnabled: false });
+      });
+      expect(mockIngestRound).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('does not build an authoritative empty snapshot before any round materializes', async () => {

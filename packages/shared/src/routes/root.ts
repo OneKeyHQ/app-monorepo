@@ -5,6 +5,10 @@ export enum ERootRoutes {
 
   iOSFullScreen = 'iOSFullScreen',
 
+  // iPhone: a site's confirmation in its own floating sheet, as tall as its content.
+  ConfirmSheet = 'confirmSheet',
+  WalletConnectApproval = 'WalletConnectApproval',
+
   FullScreenPush = 'fullScreenPush',
 
   TradingViewNativeFullscreen = 'TradingViewNativeFullscreen',

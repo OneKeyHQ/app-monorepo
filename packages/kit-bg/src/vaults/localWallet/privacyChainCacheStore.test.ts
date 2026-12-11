@@ -11,6 +11,8 @@ import { SimpleDbEntityPrivacyChainState } from '../../dbs/simple/entity/SimpleD
 import {
   clearLocalWalletBalances,
   forgetLocalWalletDisplayReads,
+  invalidateLocalWalletDisplayBalance,
+  notifyLocalWalletBalanceChanged,
   readLastLocalWalletPublicBalance,
   readLocalWalletBalanceStaleFirst,
   readLocalWalletCacheEpoch,
@@ -632,6 +634,132 @@ describe('saved balance epochs', () => {
       epoch,
       value: JSON.stringify('current'),
     });
+  });
+
+  // A page answered from disk while the scanner held the runtime (Monero, e.g.
+  // right after its funds were verified) would otherwise keep the old figure.
+  it('tells pages when the scanner saves a changed balance, and only then', async () => {
+    const backgroundApi = createBackgroundApi();
+    await enable(backgroundApi);
+    const epoch = await readLocalWalletCacheEpoch({
+      backgroundApi,
+      accountId: owner.accountId,
+    });
+    await saveLastLocalWalletBalance({
+      backgroundApi,
+      ...owner,
+      epoch,
+      value: 'needs verifying',
+    });
+    const emit = jest.spyOn(appEventBus, 'emit');
+
+    await saveLastLocalWalletBalance({
+      backgroundApi,
+      ...owner,
+      epoch,
+      value: 'verified',
+    });
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.RefreshTokenList,
+      undefined,
+    );
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      owner,
+    );
+
+    // The same figure on the next turn: a page re-reading starts no loop.
+    emit.mockClear();
+    await saveLastLocalWalletBalance({
+      backgroundApi,
+      ...owner,
+      epoch,
+      value: 'verified',
+    });
+    expect(emit).not.toHaveBeenCalled();
+    emit.mockRestore();
+  });
+
+  it('invalidates the short display handoff cache and broadcasts both events via notifyLocalWalletBalanceChanged', async () => {
+    const backgroundApi = createBackgroundApi();
+    await enable(backgroundApi);
+    let state = 'needsPassword';
+    const first = await readLocalWalletBalanceStaleFirst({
+      backgroundApi,
+      ...owner,
+      liveWaitMs: 1000,
+      read: async () => state,
+    });
+    expect(first).toEqual({ value: 'needsPassword', stale: false });
+
+    const emit = jest.spyOn(appEventBus, 'emit');
+    state = 'verified';
+    notifyLocalWalletBalanceChanged({ backgroundApi, ...owner });
+
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.RefreshTokenList,
+      undefined,
+    );
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      owner,
+    );
+    emit.mockRestore();
+
+    const second = await readLocalWalletBalanceStaleFirst({
+      backgroundApi,
+      ...owner,
+      liveWaitMs: 1000,
+      read: async () => state,
+    });
+    expect(second).toEqual({ value: 'verified', stale: false });
+  });
+
+  it('bypasses the short display handoff cache after invalidateLocalWalletDisplayBalance', async () => {
+    const backgroundApi = createBackgroundApi();
+    await enable(backgroundApi);
+    let state = 'needsPassword';
+    const first = await readLocalWalletBalanceStaleFirst({
+      backgroundApi,
+      ...owner,
+      liveWaitMs: 1000,
+      read: async () => state,
+    });
+    expect(first).toEqual({ value: 'needsPassword', stale: false });
+
+    state = 'verified';
+    invalidateLocalWalletDisplayBalance({ backgroundApi, ...owner });
+
+    const second = await readLocalWalletBalanceStaleFirst({
+      backgroundApi,
+      ...owner,
+      liveWaitMs: 1000,
+      read: async () => state,
+    });
+    expect(second).toEqual({ value: 'verified', stale: false });
+  });
+
+  it('tells no page about a balance dropped as its data was destroyed', async () => {
+    const backgroundApi = createBackgroundApi();
+    await enable(backgroundApi);
+    const epoch = await readLocalWalletCacheEpoch({
+      backgroundApi,
+      accountId: owner.accountId,
+    });
+    await backgroundApi.simpleDb.privacyChainState.rotateAccountEpochs({
+      accountIds: [owner.accountId],
+    });
+    const emit = jest.spyOn(appEventBus, 'emit');
+
+    await saveLastLocalWalletBalance({
+      backgroundApi,
+      ...owner,
+      epoch,
+      value: 'destroyed',
+    });
+    expect(emit).not.toHaveBeenCalled();
+    await expect(savedRecord(backgroundApi)).resolves.toBeUndefined();
+    emit.mockRestore();
   });
 
   it('misses and deletes an entry saved under an older epoch', async () => {

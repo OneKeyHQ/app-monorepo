@@ -39,6 +39,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   type ECopyFrom,
   EEnterWay,
+  EMarketEntryCategory,
   type EWatchlistFrom,
 } from '@onekeyhq/shared/src/logger/scopes/dex';
 import { ESortWay } from '@onekeyhq/shared/src/logger/scopes/dex/types';
@@ -341,6 +342,7 @@ function MarketTokenListBase({
   const toMarketDetailPage = useToDetailPage({
     marketTokenCategory,
     from: EEnterWay.MarketList,
+    entryCategory: isWatchlistMode ? EMarketEntryCategory.Watchlist : undefined,
   });
   const { navigateToPerps } = usePerpsNavigation();
   const { md } = useMedia();
@@ -879,7 +881,7 @@ function MarketTokenListBase({
   const tabBarHeight = useScrollContentTabBarOffset();
 
   // On web with tabIntegrated, disable FlatList's own scroll so the outer
-  // Tabs.Container handles scrolling (allows header to scroll away naturally).
+  // AppPager handles scrolling (allows header to scroll away naturally).
   // Use IntersectionObserver as a replacement for onEndReached.
   const endSentinelRef = useRef<HTMLDivElement>(null);
 
@@ -1052,9 +1054,7 @@ function MarketTokenListBase({
         stickyHeader
         showHeader={showTableHeader ? !useDesktopPortal : false}
         scrollEnabled={!webTabIntegrated}
-        draggable={draggable}
         tabIntegrated={tabIntegrated}
-        onDragEnd={onDragEnd}
         columns={marketTokenColumns}
         headerRowProps={md ? undefined : { height: 36 }}
         onEndReached={webTabIntegrated ? undefined : handleEndReached}
@@ -1096,7 +1096,7 @@ function MarketTokenListBase({
           // changing it to 'auto' (CSS spec: setting one overflow axis to
           // non-visible forces the other to auto). Without this, drag
           // auto-scroll would bind to this horizontal wrapper instead of
-          // the real vertical scroll container (Tabs.Container).
+          // the real vertical scroll container (AppPager).
           overflowY: 'hidden',
           ...(md ? { marginLeft: 8, marginRight: 8 } : {}),
         }}

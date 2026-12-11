@@ -14,6 +14,9 @@ export const MARKET_MOBILE_SECONDARY_HEADER_HEIGHT =
 export const MARKET_MOBILE_COMPACT_SECONDARY_HEADER_HEIGHT =
   12 + MARKET_MOBILE_COLUMN_HEADER_HEIGHT;
 export const MARKET_MOBILE_CONTENT_TOP_GAP = 16;
+// The search row at the top of the collapsible header: a 40pt search bar with
+// 8pt below it. The native pager needs the height before layout.
+export const MARKET_MOBILE_SEARCH_HEADER_HEIGHT = 48;
 
 // Banner card height plus the mobile scroller's 16pt top and bottom padding:
 // 180pt modern cards and 118pt legacy cards. Modern cards follow the Android UI
@@ -88,9 +91,6 @@ export function resolveMarketBannerHeaderDecision({
   return current;
 }
 
-const MARKET_MOBILE_COMPACT_HEADER_OFFSET =
-  MARKET_MOBILE_COMPACT_SECONDARY_HEADER_HEIGHT -
-  MARKET_MOBILE_SECONDARY_HEADER_HEIGHT;
 const MARKET_MOBILE_EMPTY_CONTENT_OFFSET =
   MARKET_MOBILE_CONTENT_TOP_GAP - MARKET_MOBILE_SECONDARY_HEADER_HEIGHT;
 
@@ -109,14 +109,6 @@ export function getMarketEmptyWatchlistContainerProps({
 
 export function getMarketMobileSecondaryHeaderHeight() {
   return MARKET_MOBILE_SECONDARY_HEADER_HEIGHT;
-}
-
-export function getMarketNativeCompactListStyle(isCompact: boolean) {
-  return isCompact
-    ? ({
-        transform: [{ translateY: MARKET_MOBILE_COMPACT_HEADER_OFFSET }],
-      } as const)
-    : ({} as const);
 }
 
 // The empty watchlist content sits a fixed distance below the tab bar

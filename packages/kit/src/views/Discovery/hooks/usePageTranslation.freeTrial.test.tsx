@@ -26,10 +26,11 @@ const mockToastError = jest.fn();
 const mockShowBannedError = jest.fn<void, [unknown]>();
 const mockIsLoggedIn = jest.fn();
 const mockEnsureFeatureAccess = jest.fn();
-let mockUser = { onekeyUserId: 'user-a', isOneKeyIdBanned: false };
+let mockUser = { onekeyUserId: 'user-a' };
 let mockPrimeActive = false;
 let mockOnAccountBanned: (() => void) | undefined;
-let mockCachedAccessStatus: 'available' | 'exhausted' = 'available';
+let mockCachedAccessStatus: 'available' | 'exhausted' | 'notOpen' = 'available';
+let mockActiveTabId = 'tab-1';
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -104,18 +105,22 @@ jest.mock(
 
 jest.mock('@onekeyhq/kit/src/views/Prime/hooks/usePrimeFeatureAccess', () => ({
   isPrimeFreeTrialTravelMode: () => false,
-  usePrimeFeatureAccess: () => ({
-    showFreeTrialNoticeToast: (...args: unknown[]) => {
-      mockShowFreeTrialNoticeToast(...args);
-    },
-    showActiveRejectedFeedback: (...args: unknown[]) => {
-      mockShowActiveRejectedFeedback(...args);
-    },
-    openPrimeDashboard: jest.fn(),
-    ensureFeatureAccess: (...args: unknown[]) =>
-      mockEnsureFeatureAccess(...args) as unknown,
-    getCachedAccess: () => ({ status: mockCachedAccessStatus }),
-  }),
+  usePrimeFeatureAccess: () => {
+    // Like the real hook: the snapshot as of this render.
+    const status = mockCachedAccessStatus;
+    return {
+      showFreeTrialNoticeToast: (...args: unknown[]) => {
+        mockShowFreeTrialNoticeToast(...args);
+      },
+      showActiveRejectedFeedback: (...args: unknown[]) => {
+        mockShowActiveRejectedFeedback(...args);
+      },
+      openPrimeDashboard: jest.fn(),
+      ensureFeatureAccess: (...args: unknown[]) =>
+        mockEnsureFeatureAccess(...args) as unknown,
+      getCachedAccess: () => ({ status }),
+    };
+  },
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -144,7 +149,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 }));
 
 jest.mock('./useWebTabs', () => ({
-  useActiveTabId: () => ({ activeTabId: 'tab-1' }),
+  useActiveTabId: () => ({ activeTabId: mockActiveTabId }),
   useWebTabDataById: () => ({ tab: { url: 'https://docs.example.com/a' } }),
 }));
 
@@ -192,30 +197,12 @@ describe('usePageTranslation free-trial pause', () => {
     jest.clearAllMocks();
     mockTranslatingRef.current = false;
     mockCachedAccessStatus = 'available';
+    mockActiveTabId = 'tab-1';
     mockIsLoggedIn.mockResolvedValue(true);
-    mockUser = { onekeyUserId: 'user-a', isOneKeyIdBanned: false };
+    mockUser = { onekeyUserId: 'user-a' };
     mockPrimeActive = false;
     mockEnsureFeatureAccess.mockReset();
   });
-
-  it.each([true, false])(
-    'blocks a banned user before paid=%s or cached access',
-    async (paid) => {
-      mockPrimeActive = paid;
-      mockUser.isOneKeyIdBanned = true;
-      const { result } = renderHook(() => usePageTranslation('tab-1'));
-      await act(async () => {
-        result.current.handleTranslate();
-        await flush();
-      });
-      expect(mockStartTranslate).not.toHaveBeenCalled();
-      expect(mockIsLoggedIn).not.toHaveBeenCalled();
-      expect(mockShowBannedError).toHaveBeenCalledTimes(1);
-      expect(mockShowBannedError).toHaveBeenCalledWith(
-        expect.objectContaining({ code: 90_012, autoToast: true }),
-      );
-    },
-  );
 
   it('clears translated UI and shows one account message when the running session stops', async () => {
     const { result } = renderHook(() => usePageTranslation('tab-1'));
@@ -239,27 +226,28 @@ describe('usePageTranslation free-trial pause', () => {
       result.current.handleTranslate();
       await flush();
     });
-    mockUser = { onekeyUserId: 'user-b', isOneKeyIdBanned: false };
+    mockUser = { onekeyUserId: 'user-b' };
     rerender();
     expect(mockRestoreOriginal).toHaveBeenCalledTimes(1);
     expect(result.current.isTranslated).toBe(false);
     expect(mockShowBannedError).not.toHaveBeenCalled();
   });
 
-  it('stops a running translation when another request discovers the ban', async () => {
+  it('stops a running translation when another request signs out the banned account', async () => {
     const { result, rerender } = renderHook(() => usePageTranslation('tab-1'));
     await act(async () => {
       result.current.handleTranslate();
       await flush();
     });
-    mockUser = { ...mockUser, isOneKeyIdBanned: true };
+    mockUser = { onekeyUserId: '' };
     rerender();
     expect(mockRestoreOriginal).toHaveBeenCalledTimes(1);
     expect(result.current.isTranslated).toBe(false);
-    expect(mockShowBannedError).toHaveBeenCalledTimes(1);
+    // The ban dialog comes from the failed request, not from this page.
+    expect(mockShowBannedError).not.toHaveBeenCalled();
   });
 
-  it('rechecks a ban discovered while the access check was pending', async () => {
+  it('drops a press whose account was signed out while the access check was pending', async () => {
     let resolve!: (loggedIn: boolean) => void;
     mockIsLoggedIn.mockReturnValueOnce(
       new Promise<boolean>((r) => {
@@ -268,18 +256,18 @@ describe('usePageTranslation free-trial pause', () => {
     );
     const { result, rerender } = renderHook(() => usePageTranslation('tab-1'));
     act(() => result.current.handleTranslate());
-    mockUser = { ...mockUser, isOneKeyIdBanned: true };
+    mockUser = { onekeyUserId: '' };
     rerender();
     await act(async () => {
       resolve(true);
       await flush();
     });
     expect(mockStartTranslate).not.toHaveBeenCalled();
-    expect(mockShowBannedError).toHaveBeenCalledTimes(1);
+    expect(mockShowBannedError).not.toHaveBeenCalled();
   });
 
   it('allows the initial login opened by the translate press to complete', async () => {
-    mockUser = { onekeyUserId: '', isOneKeyIdBanned: false };
+    mockUser = { onekeyUserId: '' };
     mockIsLoggedIn.mockResolvedValue(false);
     let finishLogin!: (access: {
       granted: true;
@@ -295,7 +283,7 @@ describe('usePageTranslation free-trial pause', () => {
       result.current.handleTranslate();
       await flush();
     });
-    mockUser = { onekeyUserId: 'user-a', isOneKeyIdBanned: false };
+    mockUser = { onekeyUserId: 'user-a' };
     rerender();
     const options = mockEnsureFeatureAccess.mock.calls[0][0] as {
       isContextValid: () => boolean;
@@ -347,6 +335,61 @@ describe('usePageTranslation free-trial pause', () => {
     expect(mockShowActiveRejectedFeedback).not.toHaveBeenCalled();
   });
 
+  // The popover's quota refresh lands after the press: the press is judged
+  // on it, not on the snapshot its callback was created with.
+  it('judges a press on the quota refreshed during the login check', async () => {
+    let resolveCheck: ((value: boolean) => void) | undefined;
+    mockIsLoggedIn.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCheck = resolve;
+      }),
+    );
+    const { result, rerender } = renderHook(() => usePageTranslation('tab-1'));
+
+    act(() => {
+      result.current.handleTranslate();
+    });
+    mockCachedAccessStatus = 'notOpen';
+    rerender();
+    await act(async () => {
+      resolveCheck?.(true);
+      await flush();
+    });
+
+    expect(mockShowActiveRejectedFeedback).toHaveBeenCalledWith({
+      featureId: EPrimeFeatures.DAppTranslate,
+      reason: 'notOpen',
+      resetAt: undefined,
+    });
+    expect(mockStartTranslate).not.toHaveBeenCalled();
+  });
+
+  // A press judged after the user moved to another tab must not open the
+  // dashboard there.
+  it('gives no feedback on another tab after the login check', async () => {
+    mockCachedAccessStatus = 'notOpen';
+    let resolveCheck: ((value: boolean) => void) | undefined;
+    mockIsLoggedIn.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCheck = resolve;
+      }),
+    );
+    const { result, rerender } = renderHook(() => usePageTranslation('tab-1'));
+
+    act(() => {
+      result.current.handleTranslate();
+    });
+    mockActiveTabId = 'tab-2';
+    rerender();
+    await act(async () => {
+      resolveCheck?.(true);
+      await flush();
+    });
+
+    expect(mockShowActiveRejectedFeedback).not.toHaveBeenCalled();
+    expect(mockStartTranslate).not.toHaveBeenCalled();
+  });
+
   it('stays in translate mode when the quota runs out mid-session', async () => {
     const { result } = await startThenRunOut();
 
@@ -376,8 +419,9 @@ describe('usePageTranslation free-trial pause', () => {
   });
 
   it('keeps the paused page when retranslating with no quota left', async () => {
-    const { result } = await startThenRunOut();
+    const { result, rerender } = await startThenRunOut();
     mockCachedAccessStatus = 'exhausted';
+    rerender();
 
     await act(async () => {
       result.current.handleRetranslate();

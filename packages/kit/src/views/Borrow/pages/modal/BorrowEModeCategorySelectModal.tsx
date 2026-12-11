@@ -25,6 +25,10 @@ import type {
 
 import { buildCategoryRowActivationProps } from '../BorrowEModeSwitch/categoryRowActivation';
 import {
+  EModeSubtitleLine,
+  useShowsEModeCautionBeside,
+} from '../BorrowEModeSwitch/EModeCategorySelect';
+import {
   type IEModeRow,
   buildEModeRowSubtitle,
   buildEModeRows,
@@ -42,6 +46,7 @@ function EModeCategoryRow({
   onPress: (eModeId: number) => void;
 }) {
   const intl = useIntl();
+  const showsCautionBeside = useShowsEModeCautionBeside();
 
   const subtitle = buildEModeRowSubtitle({
     row,
@@ -51,6 +56,7 @@ function EModeCategoryRow({
     needsActionText: intl.formatMessage({
       id: ETranslations.defi_emode_need_action,
     }),
+    includeNeedsAction: !showsCautionBeside,
   });
 
   return (
@@ -79,9 +85,12 @@ function EModeCategoryRow({
             </Badge>
           ) : null}
         </XStack>
-        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-          {subtitle}
-        </SizableText>
+        <EModeSubtitleLine
+          text={subtitle}
+          showsCautionBeside={showsCautionBeside}
+          needsAction={row.canSwitch === false}
+          hideEmptyText
+        />
       </YStack>
       {isSelected ? (
         // The row already announces selection; hide the decorative checkmark.

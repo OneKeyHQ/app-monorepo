@@ -1,4 +1,8 @@
-import { sanitizeAmountInputText } from './amountInputTextUtils';
+import {
+  createAmountInputCharacters,
+  sanitizeAmountInputText,
+  updateAmountInputCharacters,
+} from './amountInputTextUtils';
 
 const SANITIZE_CASES: Array<[string, string, string]> = [
   ['empty input', '', ''],
@@ -48,5 +52,17 @@ describe('sanitizeAmountInputText', () => {
       '1.2',
       '1.23',
     ]);
+  });
+});
+
+describe('amount input character identity', () => {
+  it('preserves exact strings when pasting a large token amount', () => {
+    const text = '12345678901234567890.000012300';
+    const next = updateAmountInputCharacters(
+      createAmountInputCharacters(''),
+      text,
+    );
+    expect(next.text).toBe(text);
+    expect(next.characters.map(({ char }) => char).join('')).toBe(text);
   });
 });

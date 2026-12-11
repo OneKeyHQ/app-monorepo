@@ -13,6 +13,7 @@ import {
   useKeyboardEvent,
 } from '../../hooks/useKeyboard';
 import { useSafeAreaInsets } from '../../hooks/useLayout';
+import { useSettledSafeAreaInsets } from '../../hooks/useSettledSafeAreaInsets';
 import { isNativeTabBarOverlayingContent } from '../Navigation/BottomTabs/tabBarOverlay';
 import { rootNavigationRef } from '../Navigation/Navigator/NavigationContainer';
 
@@ -145,7 +146,7 @@ export const useIsVerticalTabBar = () =>
 const usePageFooterBottomMetrics = () => {
   const nativeTabBarHeight = useNativeTabBarHeight();
   const tabBarVisible = useContext(BottomTabBarVisibilityContext);
-  const { bottom } = useSafeAreaInsets();
+  const { bottom } = useSettledSafeAreaInsets();
   return getPageFooterBottomMetrics({
     bottom,
     isNative: platformEnv.isNative,

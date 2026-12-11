@@ -3,7 +3,6 @@ import { type PropsWithChildren, forwardRef, useMemo } from 'react';
 import { Tabs as NativeTabs } from 'react-native-collapsible-tab-view';
 
 import { TabBar, TabBarItem } from './TabBar';
-import { TabsDraggableFlatList } from './TabsDraggableFlatList';
 
 import type { CollapsibleProps } from 'react-native-collapsible-tab-view';
 
@@ -69,13 +68,15 @@ const Container = forwardRef<any, PropsWithChildren<IExtendedContainerProps>>(
 );
 Container.displayName = 'NativeTabsContainer';
 
+const { Tab, ...legacyTabs } = NativeTabs;
+export { Tab };
+
 /** @deprecated Use CollapsiblePagerView and NativeScroller from react-native-pager-view. */
 export const Tabs = {
-  ...NativeTabs,
+  ...legacyTabs,
   Container,
   TabBar,
   TabBarItem,
-  DraggableFlatList: TabsDraggableFlatList,
 };
 
 export * from './hooks';
@@ -85,5 +86,4 @@ export {
   CollapsibleTabNameContext,
 } from './CollapsibleTabContext';
 export { HeaderScrollGestureWrapper } from './HeaderScrollGestureWrapper';
-export { HeaderScrollGestureContext } from './HeaderScrollGestureContext';
 export { useFocusedTab } from './useFocusedTab';

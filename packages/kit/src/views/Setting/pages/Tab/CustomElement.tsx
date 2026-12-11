@@ -52,9 +52,14 @@ import PasswordUpdateContainer from '@onekeyhq/kit/src/components/Password/conta
 import { SupportUnreadDot } from '@onekeyhq/kit/src/components/SupportUnreadDot';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useIntercomUnreadCount } from '@onekeyhq/kit/src/hooks/useIntercomUnreadCount';
+import {
+  setSidebarShowLabels,
+  useSidebarShowLabels,
+} from '@onekeyhq/kit/src/hooks/useSidebarShowLabels';
 import { TabFreezeOnBlurContext } from '@onekeyhq/kit/src/provider/Container/TabFreezeOnBlurContainer';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { openTravelModeSettingsWithAdmission } from '@onekeyhq/kit/src/utils/onboardingEntryGate';
+import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
   useAppUpdatePersistAtom,
   usePasswordBiologyAuthInfoAtom,
@@ -77,7 +82,6 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { ISettingsEntrySurface } from '@onekeyhq/shared/src/logger/scopes/setting';
 import { BundleUpdate } from '@onekeyhq/shared/src/modules3rdParty/auto-update';
 import type { IFuseResultMatch } from '@onekeyhq/shared/src/modules3rdParty/fuse';
-import { showIntercom } from '@onekeyhq/shared/src/modules3rdParty/intercom';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IModalSettingParamList } from '@onekeyhq/shared/src/routes';
 import { EModalSettingRoutes, ERootRoutes } from '@onekeyhq/shared/src/routes';
@@ -1120,6 +1124,34 @@ export function HapticFeedbackListItem({
         size={ESwitchSize.small}
         value={hapticFeedbackEnabled ?? true}
         onChange={toggleHapticFeedback}
+      />
+    </TabSettingsListItem>
+  );
+}
+
+export function SidebarLabelsListItem({
+  logItemClick,
+  analyticsSource,
+  ...props
+}: ICustomElementProps) {
+  const showLabels = useSidebarShowLabels();
+  const toggleSidebarLabels = useCallback(
+    (value: boolean) => {
+      maybeLogSettingsSearchResultClick({
+        source: analyticsSource,
+        logItemClick,
+      });
+      void setSidebarShowLabels(value, 'settingsPage');
+    },
+    [analyticsSource, logItemClick],
+  );
+  return (
+    <TabSettingsListItem {...props} userSelect="none">
+      <Switch
+        testID={SettingTestIDs.tabSidebarLabelsSwitch}
+        size={ESwitchSize.small}
+        value={showLabels}
+        onChange={toggleSidebarLabels}
       />
     </TabSettingsListItem>
   );

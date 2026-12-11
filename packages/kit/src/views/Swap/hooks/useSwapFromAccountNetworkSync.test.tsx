@@ -21,6 +21,12 @@ let mockNetworkId = 'evm--1';
 let mockFocusListener: (focused: boolean, hiddenByModal: boolean) => void;
 const mockUpdateNetwork = jest.fn<Promise<void>, [INetworkUpdate]>();
 const mockSetSettings = jest.fn();
+const mockSetRecipientEnabled = (value: boolean) => {
+  mockSetSettings((prev: { swapToAnotherAccountSwitchOn: boolean }) => ({
+    ...prev,
+    swapToAnotherAccountSwitchOn: value,
+  }));
+};
 const mockSetRecipient = jest.fn();
 let mockResetRecipient = false;
 let mockAccount: IAccountSelectorActiveAccountInfo;
@@ -63,6 +69,7 @@ jest.mock('../../../states/jotai/contexts/swap/atoms', () => ({
   useSwapFromTokenAmountAtom: () => [{ value: '', isInput: false }],
   useSwapToTokenAmountAtom: () => [{ value: '', isInput: false }],
   useSwapSelectedTokensColdStartContextAtom: () => [mockContext],
+  useSwapToAnotherAccountSwitch: () => [false, mockSetRecipientEnabled],
   useSwapToAnotherAccountAddressAtom: () => [{}, mockSetRecipient],
   useSwapProviderSupportReceiveAddressAtom: () => [true],
 }));
@@ -138,6 +145,40 @@ describe('Swap token-to-account synchronization authority', () => {
       view.unmount();
     },
   );
+
+  it('invalidates the parked pair network write until a Trade prefill settles', async () => {
+    let finishFirst: (() => void) | undefined;
+    mockUpdateNetwork.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        }),
+    );
+    const view = renderHook(
+      (prefillPending: boolean) =>
+        useSwapFromAccountNetworkSync(prefillPending),
+      { initialProps: false },
+    );
+    const registeredFocusListener = mockFocusListener;
+    await advance(100);
+    const parkedPairUpdate = mockUpdateNetwork.mock.calls[0][0];
+    expect(parkedPairUpdate.shouldCommit?.()).toBe(true);
+
+    view.rerender(true);
+    expect(parkedPairUpdate.shouldCommit?.()).toBe(false);
+    await act(async () => finishFirst?.());
+    act(() => registeredFocusListener(true, false));
+    expect(parkedPairUpdate.shouldCommit?.()).toBe(false);
+    await advance(100);
+    expect(mockUpdateNetwork).toHaveBeenCalledTimes(1);
+
+    mockNetworkId = 'evm--42161';
+    view.rerender(false);
+    await advance(100);
+    expect(
+      mockUpdateNetwork.mock.calls.slice(1).map(([update]) => update.networkId),
+    ).toEqual(['evm--42161', 'evm--42161']);
+  });
 
   it('invalidates an awaited write across blur and refocus', async () => {
     let finishFirst: (() => void) | undefined;

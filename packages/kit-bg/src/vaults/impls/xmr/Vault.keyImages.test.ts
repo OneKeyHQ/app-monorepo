@@ -2,6 +2,11 @@
 
 jest.mock('../../../dbs/local/localDbInstance');
 
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+
 import { getViewingKeyFingerprint } from '../../localWallet/viewingKeyFingerprint';
 
 import { KeyringHardware } from './KeyringHardware';
@@ -66,14 +71,18 @@ function createVault(outputsWithoutKeyImage: number, spendsFound = 0) {
 describe('xmr key images', () => {
   it('asks for nothing before a send when every output has a key image', async () => {
     const { ensure, promptPasswordVerifyByAccount, api } = createVault(0);
+    const emit = jest.spyOn(appEventBus, 'emit');
     await ensure();
     expect(promptPasswordVerifyByAccount).not.toHaveBeenCalled();
     expect(api.importKeyImagesWithBip32Key).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+    emit.mockRestore();
   });
 
   it('imports key images from the password before a send when some are missing', async () => {
     const { ensure, promptPasswordVerifyByAccount, api, keyring } =
       createVault(2);
+    const emit = jest.spyOn(appEventBus, 'emit');
     await ensure();
     expect(promptPasswordVerifyByAccount).toHaveBeenCalledTimes(1);
     expect(keyring.xmrGetKeyImageBip32PrivateKeyHex).toHaveBeenCalledWith({
@@ -84,6 +93,15 @@ describe('xmr key images', () => {
       '7',
       'bip32-key-hex',
     );
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      { networkId: 'xmr--0', accountId: ACCOUNT_ID },
+    );
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.RefreshTokenList,
+      undefined,
+    );
+    emit.mockRestore();
   });
 
   it('reports password work only while outputs lack key images', async () => {

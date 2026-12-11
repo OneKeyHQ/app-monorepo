@@ -6,6 +6,7 @@ const {
   DEFAULT_FIXTURE_PATH,
   createFixtureStore,
   createRecorder,
+  installNetworkIsolation,
   isolatedChromiumArgs,
   readFixtureFile,
   recordRefusal,
@@ -25,6 +26,139 @@ function tempFixturePath() {
 }
 
 describe('web cold network fixtures', () => {
+  test('replays and records the market config for the cold browser time zone', () => {
+    const store = createFixtureStore(readFixtureFile(DEFAULT_FIXTURE_PATH));
+    const request = {
+      method: 'GET',
+      url: 'https://utility.onekeycn.com/utility/v2/market/basic-config?configVersion=2&timeZone=Asia%2FShanghai',
+    };
+    expect(recordRefusal(request)).toBeNull();
+    expect(store.lookup(request).entry?.status).toBe(200);
+    expect(
+      recordRefusal({ ...request, url: `${request.url}&accountId=private` }),
+    ).toBe('query parameter not allowed for this endpoint');
+  });
+
+  test('covers the homepage highlight quote prefetch with recordable fixtures', () => {
+    const file = readFixtureFile(
+      path.join(__dirname, '..', 'fixtures', 'web-cold-api.json'),
+    );
+    const store = createFixtureStore(file);
+    const highlights = store.lookup({
+      method: 'GET',
+      url: 'https://utility.onekeycn.com/utility/v1/market/highlight',
+    }).entry.json.data.data;
+    const assets = [
+      ...new Map(
+        highlights
+          .flatMap((item) => item.assets.slice(0, 3))
+          .map((asset) => [JSON.stringify(asset), asset]),
+      ).values(),
+    ];
+    const requests = [
+      {
+        path: '/utility/v2/market/token/list/batch',
+        body: {
+          currency: 'usd',
+          tokenAddressList: assets
+            .filter((asset) => asset.type === 'token')
+            .map(({ chainId, contractAddress, isNative }) => ({
+              chainId,
+              contractAddress,
+              isNative: isNative ?? contractAddress === '',
+            })),
+        },
+      },
+      {
+        path: '/utility/v1/stocks/batch',
+        body: {
+          stockIds: [
+            ...new Set(
+              assets
+                .filter((asset) => asset.type === 'stock')
+                .map((asset) => asset.stockId),
+            ),
+          ],
+        },
+      },
+    ];
+    for (const { path: endpoint, body } of requests) {
+      const request = {
+        method: 'POST',
+        url: `https://utility.onekeycn.com${endpoint}`,
+        postData: JSON.stringify(body),
+      };
+      expect(recordRefusal(request)).toBeNull();
+      expect(store.lookup(request).entry?.json.code).toBe(0);
+      expect(
+        recordRefusal({
+          ...request,
+          postData: JSON.stringify({ ...body, accountId: 'private' }),
+        }),
+      ).toBe('request body not allowed for this endpoint');
+    }
+    const listingRequest = {
+      method: 'GET',
+      url: 'https://utility.onekeycn.com/utility/v1/market/asset/detail?assetId=btc&currency=usd',
+    };
+    expect(recordRefusal(listingRequest)).toBeNull();
+    expect(store.lookup(listingRequest).entry?.json.code).toBe(0);
+    const perpsRequest = {
+      method: 'GET',
+      url: 'https://utility.onekeycn.com/utility/v2/market/perps/token-list?assetTypeVersion=3&category=all',
+    };
+    expect(recordRefusal(perpsRequest)).toBeNull();
+    expect(store.lookup(perpsRequest).entry?.json.code).toBe(0);
+  });
+  test.each(['fixtures', 'record'])(
+    '%s mode keeps device recall data out of recordings',
+    async (mode) => {
+      let handleRoute;
+      const context = {
+        routeWebSocket: jest.fn(),
+        route: jest.fn(async (_matches, handler) => {
+          handleRoute = handler;
+        }),
+        on: jest.fn(),
+      };
+      const stats = await installNetworkIsolation({
+        context,
+        mode,
+        localOrigin: 'http://127.0.0.1:3000',
+        fixtureStore: createFixtureStore({ entries: [] }),
+        recorder: createRecorder({ fixturePath: tempFixturePath() }),
+        scenarioName: 'perps',
+      });
+      const request = {
+        method: () => 'GET',
+        url: () =>
+          'https://rebate.onekeycn.com/rebate/v1/recall/progress?instanceId=test-device',
+        postData: () => null,
+        resourceType: () => 'xhr',
+      };
+      const route = {
+        request: () => request,
+        fulfill: jest.fn(),
+        abort: jest.fn(),
+      };
+      await handleRoute(route);
+      expect(route.fulfill).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 204, body: '' }),
+      );
+      expect(route.abort).not.toHaveBeenCalled();
+      expect(stats.stubbed).toEqual({ 'recall-ineligible': 1 });
+      expect(stats.recorded).toEqual({});
+      expect(stats.blocked).toEqual([]);
+      expect(
+        recordRefusal({
+          method: request.method(),
+          url: request.url(),
+          headers: {},
+        }),
+      ).toBe('endpoint not in RECORDABLE_ENDPOINTS');
+    },
+  );
+
   test.each([
     ['stock Banner', '/utility/v1/stocks/batch', { stockIds: ['NVDA'] }],
     [
@@ -58,6 +192,182 @@ describe('web cold network fixtures', () => {
 
     expect(store.lookup(request).entry?.json.code).toBe(0);
     expect(recordRefusal(request)).toBeNull();
+  });
+
+  test('replays the public DeFi startup requests and market reserves', () => {
+    const store = createFixtureStore(readFixtureFile(DEFAULT_FIXTURE_PATH));
+    const publicMarkets = new Set();
+    const readEarnData = (pathName, postData) => {
+      const request = {
+        method: postData ? 'POST' : 'GET',
+        url: `https://earn.onekeycn.com${pathName}`,
+        postData,
+      };
+      expect(recordRefusal({ ...request, publicMarkets })).toBeNull();
+      const { entry } = store.lookup(request);
+      expect(entry).toMatchObject({
+        status: 200,
+        scenarios: ['defi'],
+        json: { code: 0 },
+      });
+      return entry.json.data;
+    };
+
+    expect(readEarnData('/earn/v1/banner/list')).toEqual([]);
+    expect(
+      readEarnData('/earn/v1/available-assets?type=stableCoins').assets.map(
+        ({ symbol }) => symbol,
+      ),
+    ).toContain('USDC');
+    expect(readEarnData('/earn/v2/available-assets').assets[0]).toMatchObject({
+      type: 'normal',
+    });
+    expect(
+      readEarnData('/earn/v2/stake-protocol/list', '{}').protocols[0],
+    ).toMatchObject({ symbol: expect.any(String) });
+    const { marketAddress, networkId, provider } = readEarnData(
+      '/earn/v1/borrow/markets',
+    ).markets[0];
+    publicMarkets.add(JSON.stringify([marketAddress, networkId, provider]));
+    const reservesQuery = new URLSearchParams({
+      provider,
+      networkId,
+      marketAddress,
+    });
+    const reserves = readEarnData(`/earn/v1/borrow/reserves?${reservesQuery}`);
+    expect(reserves.supply.assets[0].token.networkId).toBe(networkId);
+    expect(reserves.borrow.assets[0].token.networkId).toBe(networkId);
+
+    const accountScopedRequests = [
+      {
+        method: 'GET',
+        url: `https://earn.onekeycn.com/earn/v1/borrow/reserves?${reservesQuery}&accountAddress=0x1`,
+      },
+      {
+        method: 'POST',
+        url: 'https://earn.onekeycn.com/earn/v2/stake-protocol/list',
+        postData: '{"accountAddress":"0x1"}',
+      },
+    ];
+    for (const request of accountScopedRequests) {
+      expect(recordRefusal(request)).toMatch(/not allowed/);
+      expect(store.lookup(request).entry).toBeNull();
+    }
+  });
+
+  test('records only anonymous reserves from the current public market list', () => {
+    const fixturePath = tempFixturePath();
+    const recorder = createRecorder({
+      fixturePath,
+      source: 'test',
+      fresh: true,
+      log: jest.fn(),
+    });
+    const markets = [
+      { marketAddress: '0x123', networkId: 'evm--1', provider: 'aave' },
+      { marketAddress: '0xAbCd', networkId: 'evm--42161', provider: 'aave' },
+      {
+        marketAddress: 'MarketSolana',
+        networkId: 'sol--101',
+        provider: 'kamino',
+      },
+    ];
+    expect(
+      recorder.add({
+        key: 'GET earn.onekeycn.com/earn/v1/borrow/markets',
+        label: 'markets',
+        status: 200,
+        body: Buffer.from(JSON.stringify({ code: 0, data: { markets } })),
+        scenario: 'defi',
+      }),
+    ).toBe(true);
+    for (const market of markets) {
+      const query = {
+        ...market,
+        marketAddress: market.networkId.startsWith('evm--')
+          ? market.marketAddress.toLowerCase()
+          : market.marketAddress,
+      };
+      const url = `https://earn.onekeycn.com/earn/v1/borrow/reserves?${new URLSearchParams(query)}`;
+      const request = {
+        method: 'GET',
+        url,
+        publicMarkets: recorder.publicMarkets,
+      };
+      expect(recordRefusal(request)).toBeNull();
+      expect(
+        recordRefusal({ ...request, url: `${url}&accountAddress=private` }),
+      ).toMatch(/not allowed/);
+      expect(
+        recordRefusal({ ...request, url: `${url}&provider=aave` }),
+      ).toMatch(/market not/);
+      expect(
+        recorder.add({
+          key: requestKey(request),
+          label: 'reserves',
+          status: 200,
+          body: Buffer.from('{}'),
+          scenario: 'defi',
+        }),
+      ).toBe(true);
+    }
+    expect(
+      recordRefusal({
+        method: 'GET',
+        url: 'https://earn.onekeycn.com/earn/v1/borrow/reserves?marketAddress=marketsolana&networkId=sol--101&provider=kamino',
+        publicMarkets: recorder.publicMarkets,
+      }),
+    ).toMatch(/market not/);
+    expect(
+      recordRefusal({
+        method: 'GET',
+        url: 'https://earn.onekeycn.com/earn/v1/borrow/reserves?marketAddress=0x123&networkId=evm--42161&provider=aave',
+        publicMarkets: recorder.publicMarkets,
+      }),
+    ).toMatch(/market not/);
+    recorder.write();
+    expect(readFixtureFile(fixturePath).entries).toHaveLength(4);
+  });
+
+  test('refuses to write when the public market list is malformed or changes', () => {
+    for (const payloads of [
+      [{ code: 0, data: { markets: [{ marketAddress: '0x1' }] } }],
+      [
+        {
+          code: 0,
+          data: {
+            markets: [
+              { marketAddress: '0x1', networkId: 'evm--1', provider: 'aave' },
+            ],
+          },
+        },
+        {
+          code: 0,
+          data: {
+            markets: [
+              { marketAddress: '0x2', networkId: 'evm--1', provider: 'aave' },
+            ],
+          },
+        },
+      ],
+    ]) {
+      const recorder = createRecorder({
+        fixturePath: tempFixturePath(),
+        source: 'test',
+        fresh: true,
+        log: jest.fn(),
+      });
+      for (const payload of payloads) {
+        recorder.add({
+          key: 'GET earn.onekeycn.com/earn/v1/borrow/markets',
+          label: 'markets',
+          status: 200,
+          body: Buffer.from(JSON.stringify(payload)),
+          scenario: 'defi',
+        });
+      }
+      expect(() => recorder.write()).toThrow(/refusing to write/);
+    }
   });
 
   test('keys GET requests by host, path and sorted query without volatile params', () => {
@@ -405,6 +715,17 @@ describe('web cold network fixtures', () => {
       }),
     ).toBeNull();
 
+    for (const coin of ['BTC', 'xyz:NVDA']) {
+      expect(
+        recordRefusal({
+          method: 'POST',
+          url: 'https://api.hyperliquid.xyz/info',
+          postData: JSON.stringify({ type: 'recentTrades', coin }),
+          headers: {},
+        }),
+      ).toBeNull();
+    }
+
     for (const header of [
       'authorization',
       'cookie',
@@ -452,6 +773,8 @@ describe('web cold network fixtures', () => {
     for (const postData of [
       '{"accounts":[{"accountAddress":"0x1"}]}',
       '{"type":"clearinghouseState","user":"0x1"}',
+      '{"type":"recentTrades","coin":"BTC","user":"0x1"}',
+      '{"type":"recentTrades","coin":""}',
     ]) {
       const url = postData.includes('accounts')
         ? 'https://earn.onekeycn.com/earn/v2/recommend'

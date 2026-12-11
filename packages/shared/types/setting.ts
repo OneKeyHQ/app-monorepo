@@ -58,6 +58,9 @@ export type ITermsConsentRound = {
   version: string;
   firstPromptAt: number;
   notNowAt?: number;
+  // When the dialog actually appeared. A check stores the round before the UI
+  // shows it, and its result can still be dropped by a lock or a backup detour.
+  shownAt?: number;
 };
 
 export type ITermsConsentState = {
@@ -70,3 +73,16 @@ export type ITermsConsentPrompt = {
   deadlineAt: number;
   deadlinePassed: boolean;
 };
+
+/**
+ * Earn capabilities that wait on endpoints not live everywhere yet. The
+ * EARN_CLIENT_FEATURES utility setting (a JSON object of booleans) switches
+ * them on per environment; a capability is off unless its value is `true`.
+ */
+export type IEarnClientFeature =
+  | 'portfolioEarnings'
+  | 'sponsorEligibility'
+  | 'apyHistoryRange'
+  | 'withdrawWaysPreview';
+
+export type IEarnClientFeatures = Record<IEarnClientFeature, boolean>;

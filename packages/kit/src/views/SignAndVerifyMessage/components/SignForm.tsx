@@ -4,11 +4,11 @@ import { EDeviceType } from '@onekeyfe/hd-shared';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
   Divider,
   Form,
   Icon,
+  Notice,
   Popover,
   Radio,
   Select,
@@ -621,7 +621,9 @@ export const SignForm = ({
             />
           </Form.Field>
           {isClassicOrMiniDevice && currentFormat === 'bip322' ? (
-            <Alert
+            <Notice
+              type="warning"
+              announce
               title={intl.formatMessage(
                 {
                   id: ETranslations.signature_type_not_supported_on_model,
@@ -631,7 +633,6 @@ export const SignForm = ({
                   deviceModel: 'Classic, Mini',
                 },
               )}
-              type="warning"
             />
           ) : null}
         </YStack>

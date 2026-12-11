@@ -1,16 +1,25 @@
 import type { ISwapErrorMessage, ISwapNetwork, ISwapToken } from './types';
 
 export const DUST_SWEEP_PROVIDER = 'SwapOKX';
+export const DUST_SWEEP_THRESHOLDS = [10, 100, 500] as const;
 
-export type IDustSweepEntry = 'lowValueRow' | 'tokenListHeader';
+export type IDustSweepEntry =
+  | 'lowValueRow'
+  | 'tokenListHeader'
+  | 'tokenListSettings'
+  | 'homeBanner'
+  | 'walletMore';
 export type IDustSweepRouteParams = {
   accountId?: string;
   indexedAccountId?: string;
   walletId: string;
   networkId?: string;
+  // On All Networks, the network to open on while it has something to sweep;
+  // the picker still lists the others.
+  preferredNetworkId?: string;
   entry: IDustSweepEntry;
 };
-export type IDustSweepThreshold = 1 | 10 | 100;
+export type IDustSweepThreshold = (typeof DUST_SWEEP_THRESHOLDS)[number];
 export type IDustSweepReason =
   | 'priceImpact'
   | 'valueDrop'
@@ -34,7 +43,6 @@ export type IDustSweepNetwork = {
   nativeToken: ISwapToken;
   /** Total USD value of the account's tokens on this network (risk tokens excluded). */
   balanceUsd: string;
-  denySingleSwapProvider?: string;
 };
 export enum EDustSweepItemStatus {
   Waiting = 'waiting',
@@ -73,5 +81,4 @@ export type IDustSweepSnapshot = {
   nativeToken: ISwapToken;
   slippage: number;
   tokens: IDustSweepToken[];
-  denySingleSwapProvider?: string;
 };

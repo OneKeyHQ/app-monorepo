@@ -23,6 +23,7 @@ import {
   type IClearPackage,
   type IDownloadASC,
   type IDownloadPackage,
+  type IDownloadProgressScope,
   type IInstallPackage,
   type IManualInstallPackage,
   type IUpdateDownloadedEvent,
@@ -39,68 +40,57 @@ const withUpdateError = <T>(
   callback: () => Promise<T>,
 ): Promise<T> =>
   new Promise((resolve, reject) => {
-    const errorSubscription = electronUpdateListeners.onUpdateError?.(
-      (error) => {
-        if (platformEnv.isDev) {
-          return;
-        }
-        errorSubscription?.();
-        reject(createUpdateError(getUpdateError(error, step)));
-      },
-    );
+    let errorSubscription: (() => void) | undefined;
+    const releaseErrorSubscription = () => {
+      errorSubscription?.();
+      errorSubscription = undefined;
+    };
+    errorSubscription = electronUpdateListeners.onUpdateError?.((error) => {
+      if (platformEnv.isDev) {
+        return;
+      }
+      releaseErrorSubscription();
+      reject(createUpdateError(getUpdateError(error, step)));
+    });
     void callback()
       .then((result) => {
-        errorSubscription?.();
+        releaseErrorSubscription();
         resolve(result);
       })
       .catch((error) => {
-        errorSubscription?.();
+        releaseErrorSubscription();
         reject(createUpdateError(getUpdateError(error, step)));
       });
   });
 
 const downloadPackage: IDownloadPackage = async ({
-  headers,
+  downloadUrl,
   latestVersion,
+  fileSize,
+  sha256,
+  sha512,
+  headers,
 }) => {
-  let onDownloadedSubscription: (() => void) | undefined;
-  const releaseDownloaded = () => {
-    onDownloadedSubscription?.();
-    onDownloadedSubscription = undefined;
-  };
-  try {
-    const result = await withUpdateError('download', async () => {
-      const updateInfo =
-        await globalThis.desktopApiProxy.appUpdate.checkForUpdates(
-          false,
-          headers,
-          latestVersion || '',
-        );
-      if (!updateInfo) {
-        return null;
-      }
-      return new Promise<IUpdateDownloadedEvent>((resolve, reject) => {
-        onDownloadedSubscription = electronUpdateListeners.onDownloaded?.(
-          (params) => {
-            if (params?.bundleVersion) {
-              return;
-            }
-            releaseDownloaded();
-            resolve(params);
-          },
-        );
-        void globalThis.desktopApiProxy.appUpdate
-          .downloadUpdate()
-          .catch((error) => {
-            releaseDownloaded();
-            reject(error);
-          });
-      });
+  const normalizedUrl =
+    typeof downloadUrl === 'string' ? downloadUrl.trim() : '';
+  const normalizedVersion =
+    typeof latestVersion === 'string' ? latestVersion.trim() : '';
+  if (!normalizedUrl || !normalizedVersion) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'download',
     });
-    return result;
-  } finally {
-    releaseDownloaded();
   }
+  return withUpdateError('download', () =>
+    globalThis.desktopApiProxy.appUpdate.downloadPackage({
+      downloadUrl: normalizedUrl,
+      latestVersion: normalizedVersion,
+      fileSize,
+      sha256,
+      sha512,
+      headers,
+    }),
+  );
 };
 
 const downloadASC: IDownloadASC = async (params) => {
@@ -249,17 +239,24 @@ const prepareQuitInstall: NonNullable<
   );
 };
 
-export const useDownloadProgress: IUseDownloadProgress = (scope) => {
+export const useDownloadProgressDetails = (scope?: IDownloadProgressScope) => {
   const latestVersion = scope?.latestVersion;
   const bundleVersion = scope?.bundleVersion;
-  const [percent, setPercent] = useState(0);
+  const [progress, setProgress] = useState({
+    percent: 0,
+    total: 0,
+    transferred: 0,
+  });
 
   const updatePercent = useThrottledCallback(
     (params: IUpdateProgressUpdate) => {
       console.log('update/downloading', params);
-      const { percent: progress } = params;
-      defaultLogger.update.app.log('downloading', progress);
-      setPercent(Number(Number(progress).toFixed()));
+      defaultLogger.update.app.log('downloading', params.percent);
+      setProgress({
+        percent: Math.round(params.percent),
+        total: params.total,
+        transferred: params.transferred,
+      });
     },
     10,
   );
@@ -268,13 +265,17 @@ export const useDownloadProgress: IUseDownloadProgress = (scope) => {
     (event: IUpdateDownloadedEvent) => {
       if (bundleVersion || event?.bundleVersion) return;
       defaultLogger.update.app.log('downloaded');
-      setPercent(100);
+      setProgress((current) => ({
+        ...current,
+        percent: 100,
+        transferred: current.total,
+      }));
     },
     [bundleVersion],
   );
 
   useEffect(() => {
-    setPercent(0);
+    setProgress({ percent: 0, total: 0, transferred: 0 });
     // Filter before throttling so another destination cannot replace queued progress.
     const onProgress = (event: IUpdateProgressUpdate) => {
       if (bundleVersion) {
@@ -296,8 +297,11 @@ export const useDownloadProgress: IUseDownloadProgress = (scope) => {
       updatePercent.cancel();
     };
   }, [updatedDownloaded, updatePercent, bundleVersion, latestVersion]);
-  return percent;
+  return progress;
 };
+
+export const useDownloadProgress: IUseDownloadProgress = (scope) =>
+  useDownloadProgressDetails(scope).percent;
 
 const clearPackage: IClearPackage = async () => {
   await runUpdateOperation('cleanup', () =>
@@ -410,34 +414,47 @@ export const BundleUpdate: IBundleUpdate = {
       appVersion,
       bundleVersion,
     ),
-  verifyExtractedBundle: (appVersion, bundleVersion) =>
+  verifyExtractedBundle: (appVersion, bundleVersion, signature) =>
     runUpdateOperation('verifyPackage', () =>
       globalThis.desktopApiProxy.bundleUpdate.verifyExtractedBundle(
         appVersion,
         bundleVersion,
+        signature,
       ),
     ),
   listLocalBundles: () =>
     globalThis.desktopApiProxy.bundleUpdate.listLocalBundles(),
-  clearBundle: () =>
-    runUpdateOperation('cleanup', () =>
+  clearBundle: async () => {
+    bundleInstallPromise = undefined;
+    bundleInstallTarget = undefined;
+    await runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.clearBundle(),
-    ),
-  clearDownload: () =>
-    runUpdateOperation('cleanup', () =>
+    );
+  },
+  clearDownload: async () => {
+    bundleInstallPromise = undefined;
+    bundleInstallTarget = undefined;
+    await runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.clearDownload(),
-    ),
-  resetToBuiltInBundle: () =>
-    runUpdateOperation('cleanup', () =>
+    );
+  },
+  resetToBuiltInBundle: async () => {
+    bundleInstallPromise = undefined;
+    bundleInstallTarget = undefined;
+    await runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.resetToBuiltInBundle(),
-    ),
+    );
+  },
   restart: () => {
     return globalThis.desktopApiProxy.bundleUpdate.restart();
   },
-  clearAllJSBundleData: () =>
-    runUpdateOperation('cleanup', () =>
+  clearAllJSBundleData: () => {
+    bundleInstallPromise = undefined;
+    bundleInstallTarget = undefined;
+    return runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.clearAllJSBundleData(),
-    ),
+    );
+  },
   testVerification: () =>
     globalThis.desktopApiProxy.bundleUpdate.testVerification(),
   testSkipVerification: () =>

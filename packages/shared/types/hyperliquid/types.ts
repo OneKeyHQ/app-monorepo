@@ -1,6 +1,10 @@
 import type { IUsdcWithdrawDestinationId } from './perp.constants';
-import type { IFill, IHex, ITIF } from './sdk';
-import type { EHyperLiquidAgentName } from '../../src/consts/perp';
+import type { IActiveAssetData, IFill, IHex, ITIF } from './sdk';
+
+export type IPerpsPositionSession = {
+  runtimeId: string;
+  revision: number;
+};
 
 export enum EPerpsSubscriptionCategory {
   MARKET = 'market',
@@ -88,7 +92,20 @@ export interface IPlaceOrderParams {
   reduceOnly?: boolean;
 }
 
+export type IPerpsTradingUiMode = 'simple' | 'pro';
+
+export interface IPerpsTradeAnalyticsContext {
+  tradingUiMode?: IPerpsTradingUiMode;
+}
+
 export interface IOrderOpenParams {
+  reviewedMarket?: {
+    coin: string;
+    leverage: Pick<IActiveAssetData['leverage'], 'type' | 'value'>;
+    addToPosition: boolean;
+  };
+  tradingUiMode?: IPerpsTradingUiMode;
+  expectedAccountAddress?: string;
   assetId: number;
   isBuy: boolean;
   size: string;
@@ -157,7 +174,7 @@ export type IOrderAmendKind =
   | { kind: 'limit'; tif: ITIF }
   | { kind: 'trigger'; isMarket: boolean; tpsl: 'tp' | 'sl' };
 
-export interface IWithdrawParams {
+export interface IWithdrawParams extends IPerpsTradeAnalyticsContext {
   userAccountId: string;
   amount: string;
   destinationId: IUsdcWithdrawDestinationId;
@@ -192,11 +209,11 @@ export interface IBuilderFeeRequest {
 
 export interface IAgentApprovalRequest {
   agent: IHex;
-  agentName: EHyperLiquidAgentName | undefined;
+  agentName: string | undefined;
   authorize: boolean;
 }
 
-export interface IPositionTpslOrderParams {
+export interface IPositionTpslOrderParams extends IPerpsTradeAnalyticsContext {
   assetId: number;
   expectedAccountAddress: string;
   positionSize: string;

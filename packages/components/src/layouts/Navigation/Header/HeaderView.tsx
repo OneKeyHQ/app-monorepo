@@ -3,13 +3,15 @@ import { memo, useCallback, useMemo } from 'react';
 import * as React from 'react';
 
 import { Header } from '@react-navigation/elements';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
 import { useMedia } from '@onekeyhq/components/src/hooks/useStyle';
 import { useTheme } from '@onekeyhq/components/src/shared/tamagui';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { useIsModalPage } from '../../../hocs';
 import { useIsDesktopModeUIInTabPages } from '../../../hooks';
+import { useSettledSafeAreaInsets } from '../../../hooks/useSettledSafeAreaInsets';
 import { Stack, XStack } from '../../../primitives';
 import { WINDOWS_OVERLAY_BUTTONS_WIDTH } from '../../../utils/sidebar';
 import { DesktopDragZoneBox } from '../../DesktopDragZoneBox';
@@ -63,12 +65,7 @@ function getHeaderTitle(
 // `isModelScreen` prop already disables drag for genuine modal screens.
 const DesktopDragZoneBoxView = DesktopDragZoneBox;
 
-const useHeaderHeight = platformEnv.isNativeIOS
-  ? () => 52
-  : () => {
-      const { top } = useSafeAreaInsets();
-      return useMemo(() => 52 + top, [top]);
-    };
+const HEADER_CONTENT_HEIGHT = 52;
 
 function HeaderView({
   back: headerBack,
@@ -143,7 +140,10 @@ function HeaderView({
       headerLeft,
     ],
   );
-  const headerHeight = useHeaderHeight();
+  const insets = useSettledSafeAreaInsets();
+  const headerHeight = platformEnv.isNativeIOS
+    ? HEADER_CONTENT_HEIGHT
+    : HEADER_CONTENT_HEIGHT + insets.top;
   const { gtMd } = useMedia();
 
   const isGtMd = gtMd && !platformEnv.isNativeAndroid;
@@ -160,6 +160,7 @@ function HeaderView({
   }, [isGtMd, isModelScreen, modalContentMaxWidth]);
 
   const isDesktopModeUI = useIsDesktopModeUIInTabPages();
+  const isModalPage = useIsModalPage();
   const headerBackgroundColor = useMemo(() => {
     if (headerTransparent) {
       return 'transparent';
@@ -292,35 +293,41 @@ function HeaderView({
           pr={
             (platformEnv.isDesktopWin || platformEnv.isDesktopLinux) &&
             !isOnboardingScreen &&
-            !isModelScreen
+            !isModelScreen &&
+            !isModalPage
               ? WINDOWS_OVERLAY_BUTTONS_WIDTH
               : undefined
           }
           $gtMd={innerGtMd}
         >
-          <Header
-            layout={layout}
-            title={title}
-            key={headerViewKey}
-            headerTintColor={theme.text.val}
-            headerLeft={headerLeftView as any}
-            headerRightContainerStyle={headerRightContainerStyleMemo}
-            headerTitleAllowFontScaling={false}
-            headerRight={
-              typeof headerRight === 'function'
-                ? headerRightView
-                : (headerRight as any)
-            }
-            headerTitle={
-              typeof headerTitle === 'function' ? headerTitleView : headerTitle
-            }
-            headerTitleAlign={headerTitleAlign}
-            headerTitleStyle={headerTitleStyleMemo}
-            headerTitleContainerStyle={headerTitleContainerStyleMemo}
-            headerTransparent
-            headerBackground={headerBackground}
-            headerStyle={headerStyleMemo}
-          />
+          {/* Header reserves the status bar from the insets itself. */}
+          <SafeAreaInsetsContext.Provider value={insets}>
+            <Header
+              layout={layout}
+              title={title}
+              key={headerViewKey}
+              headerTintColor={theme.text.val}
+              headerLeft={headerLeftView as any}
+              headerRightContainerStyle={headerRightContainerStyleMemo}
+              headerTitleAllowFontScaling={false}
+              headerRight={
+                typeof headerRight === 'function'
+                  ? headerRightView
+                  : (headerRight as any)
+              }
+              headerTitle={
+                typeof headerTitle === 'function'
+                  ? headerTitleView
+                  : headerTitle
+              }
+              headerTitleAlign={headerTitleAlign}
+              headerTitleStyle={headerTitleStyleMemo}
+              headerTitleContainerStyle={headerTitleContainerStyleMemo}
+              headerTransparent
+              headerBackground={headerBackground}
+              headerStyle={headerStyleMemo}
+            />
+          </SafeAreaInsetsContext.Provider>
         </Stack>
         {headerSearchBarOptions ? (
           <HeaderSearchBar

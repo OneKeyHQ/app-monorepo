@@ -2,6 +2,7 @@ import { useIntl } from 'react-intl';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { DetailsSectionContainer } from './DetailsSectionContainer';
@@ -23,6 +24,7 @@ function InterestRateModelSectionContent({
   utilizationRatio,
 }: IInterestRateModelSectionProps) {
   const intl = useIntl();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const { result: curveData, isLoading } = usePromiseResult(
     async () => {
       const data =
@@ -54,6 +56,9 @@ function InterestRateModelSectionContent({
   return (
     <DetailsSectionContainer
       title={intl.formatMessage({ id: ETranslations.defi_interest_rate_model })}
+      titleTextProps={
+        isEarnDesktopDesign ? { size: '$headingXl', color: '$text' } : undefined
+      }
     >
       <InterestRateModelChart
         borrowCurve={curveData?.borrowCurve ?? []}

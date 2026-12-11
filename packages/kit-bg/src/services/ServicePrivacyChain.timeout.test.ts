@@ -1,8 +1,19 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+
+import { privacyChainAtom } from '../states/jotai/atoms';
+
+import { readAppResetPrivacyCleanup } from './appResetState';
 
 import type { ILocalWalletCapability } from '../vaults/localWallet/types';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators');
+jest.mock('./appResetState', () => ({
+  readAppResetPrivacyCleanup: jest.fn().mockResolvedValue(undefined),
+}));
 
 const mockGetChainOnlyVault = jest.fn();
 const mockGetVault = jest.fn();
@@ -144,6 +155,31 @@ describe('Privacy sync timeout recovery', () => {
     await service.backgroundSyncTick();
     expect(service.quarantinedSyncs.has(stateKey)).toBe(true);
     expect(syncGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it('quarantines a timed-out writer even when publishing its error fails', async () => {
+    const { service, syncGroup, resolveSync } = createService(true);
+    jest
+      .spyOn(privacyChainAtom, 'set')
+      .mockRejectedValueOnce(new OneKeyLocalError('state publication failed'));
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const tick = service.backgroundSyncTick();
+    await jest.advanceTimersByTimeAsync(11);
+    await tick;
+    expect(service.quarantinedSyncs.has(stateKey)).toBe(true);
+    expect(service.scheduleBackgroundSync).toHaveBeenLastCalledWith(30_000);
+
+    await service.backgroundSyncTick();
+    expect(service.quarantinedSyncs.has(stateKey)).toBe(true);
+    expect(syncGroup).toHaveBeenCalledTimes(1);
+
+    resolveSync(result);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(service.quarantinedSyncs.has(stateKey)).toBe(false);
+    expect(service.scheduleBackgroundSync).toHaveBeenLastCalledWith(0);
+    await service.backgroundSyncTick();
+    expect(syncGroup).toHaveBeenCalledTimes(2);
   });
 
   it('clears proxy quarantine when replacement of the carrier is confirmed', async () => {
@@ -616,6 +652,7 @@ describe('Privacy password work after a sync turn', () => {
       }),
     );
     const { service, promptPasswordVerifyByAccount } = createService(true);
+    const emit = jest.spyOn(appEventBus, 'emit');
     await expect(
       service.doLocalWalletPasswordWork({
         networkId: 'xmr--0',
@@ -625,6 +662,19 @@ describe('Privacy password work after a sync turn', () => {
     expect(promptPasswordVerifyByAccount).not.toHaveBeenCalled();
     expect(doWork).toHaveBeenCalledTimes(1);
     expect(doWork).toHaveBeenCalledWith({ password: 'pw' });
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      { networkId: 'xmr--0', accountId: 'needs' },
+    );
+    expect(emit).not.toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      { networkId: 'xmr--0', accountId: 'idle' },
+    );
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.RefreshTokenList,
+      undefined,
+    );
+    emit.mockRestore();
   });
 
   it('skips when every transaction must re-enter the password', async () => {
@@ -856,9 +906,18 @@ describe('Privacy database erasure', () => {
   it.each([
     { pending: [] as string[], expected: [] as string[] },
     { pending: ['zec--0'], expected: ['zec--0'] },
+    { pending: [], journal: ['xmr--0'], expected: ['xmr--0'] },
+    { pending: [], journal: null, expected: ['zec--0', 'xmr--0'] },
   ])(
-    'wipes only networks that may hold data (pending $pending)',
-    async ({ pending, expected }) => {
+    'wipes networks that may hold data (pending $pending, journal $journal)',
+    async ({ pending, journal, expected }) => {
+      jest
+        .mocked(readAppResetPrivacyCleanup)
+        .mockResolvedValueOnce(
+          journal === undefined
+            ? undefined
+            : { id: 'interrupted-reset', networkIds: journal },
+        );
       const dropped: string[] = [];
       mockGetChainOnlyVault.mockImplementation(
         async ({ networkId }: { networkId: string }) => ({
@@ -1040,9 +1099,6 @@ describe('Privacy sync backoff after a user action', () => {
   });
 
   it('handles node changes from the custom RPC event without throwing', async () => {
-    const { appEventBus, EAppEventBusNames } = jest.requireActual<
-      typeof import('@onekeyhq/shared/src/eventBus/appEventBus')
-    >('@onekeyhq/shared/src/eventBus/appEventBus');
     const handled = jest
       .spyOn(ServicePrivacyChain.prototype, 'onLocalWalletNodeChanged')
       .mockRejectedValue(new Error('vault settings unavailable'));
@@ -1114,7 +1170,7 @@ describe('Privacy page reads while the runtime is held', () => {
     mockGetChainOnlyVault.mockReset();
   });
 
-  function createService() {
+  function createService(custom?: { enabled: boolean; rpc: string }) {
     const never = () => new Promise<never>(() => {});
     mockGetChainOnlyVault.mockResolvedValue({
       getLocalWalletCapability: () => ({
@@ -1130,7 +1186,8 @@ describe('Privacy page reads while the runtime is held', () => {
       {
         backgroundApi: {
           serviceCustomRpc: {
-            resolveDefaultRpcUrl: async () => 'https://node.example',
+            resolveDefaultRpcUrl: async () => 'https://new-default.example',
+            getCustomRpcForNetwork: async () => custom,
           },
         },
       },
@@ -1155,6 +1212,17 @@ describe('Privacy page reads while the runtime is held', () => {
     await expect(info).resolves.toMatchObject({
       storageBytes: null,
       endpointUrl: 'https://node.example',
+      endpointDefaultUrl: 'https://new-default.example',
+      endpointIsCustom: false,
     });
+  });
+
+  it('recognizes an enabled equivalent custom RPC address', async () => {
+    const info = createService({
+      enabled: true,
+      rpc: 'https://node.example:443/',
+    }).getLocalWalletNetworkInfo({ networkId: 'zec--custom' });
+    await jest.advanceTimersByTimeAsync(1000);
+    await expect(info).resolves.toMatchObject({ endpointIsCustom: true });
   });
 });

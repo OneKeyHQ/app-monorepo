@@ -15,6 +15,7 @@ import {
   EUpdateStrategy,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { EDesktopUpdateArch } from '@onekeyhq/shared/src/appUpdate/type';
 import { buildServiceEndpoint } from '@onekeyhq/shared/src/config/appConfig';
 import {
   EAppEventBusNames,
@@ -687,6 +688,42 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(result.status).toBe(EAppUpdateStatus.ready);
       expect(result.downloadedEvent?.latestVersion).toBe('1.0.0');
       expect(AppUpdate.checkPackageAvailability).not.toHaveBeenCalled();
+    });
+
+    test('first launch after a manual Linux update preserves completion with an incompatible cached installer', async () => {
+      const { isDesktop, isDesktopLinux } = platformEnv;
+      const desktopApi = globalThis.desktopApi;
+      Object.assign(platformEnv, { isDesktop: true, isDesktopLinux: true });
+      Object.assign(globalThis, {
+        desktopApi: { arch: EDesktopUpdateArch.Arm64 },
+      });
+      try {
+        const downloadUrl =
+          'https://cdn.onekey.so/app-1.0.0-linux-x86_64.AppImage';
+        resetAtom({
+          latestVersion: '1.0.0',
+          status: EAppUpdateStatus.manualInstall,
+          updateStrategy: EUpdateStrategy.manual,
+          downloadUrl,
+          downloadedEvent: { downloadUrl, latestVersion: '1.0.0' },
+        });
+        const completedUpdate = atomValue;
+        const fetchConfig = jest
+          .spyOn(service, 'fetchConfig')
+          .mockResolvedValue({
+            version: '1.0.0',
+            updateStrategy: EUpdateStrategy.manual,
+          });
+
+        expect(await service.reconcileAppShellPackage()).toMatchObject(
+          completedUpdate,
+        );
+        expect(atomValue).toMatchObject(completedUpdate);
+        expect(fetchConfig).not.toHaveBeenCalled();
+      } finally {
+        Object.assign(platformEnv, { isDesktop, isDesktopLinux });
+        globalThis.desktopApi = desktopApi;
+      }
     });
 
     test('missing manual package invalidates ready state and clears matching pending task', async () => {
@@ -1431,6 +1468,54 @@ describe('ServiceAppUpdate state transitions', () => {
       }
     });
 
+    test('desktop app-shell download rejects the legacy placeholder downloadUrl', async () => {
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      platform.isDesktop = true;
+      try {
+        resetAtom({
+          status: EAppUpdateStatus.notify,
+          latestVersion: '2.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+          downloadUrl: 'feedUrl',
+        });
+        expect(await service.canDownloadCurrentTarget()).toBe(false);
+      } finally {
+        platform.isDesktop = false;
+      }
+    });
+
+    test('desktop app-shell download is rejected without any download source', async () => {
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      platform.isDesktop = true;
+      try {
+        resetAtom({
+          status: EAppUpdateStatus.notify,
+          latestVersion: '2.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        // Neither an HTTPS URL nor the known desktop placeholder.
+        expect(await service.canDownloadCurrentTarget()).toBe(false);
+      } finally {
+        platform.isDesktop = false;
+      }
+    });
+
+    test('desktop app-shell download rejects an unknown non-HTTPS downloadUrl', async () => {
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      platform.isDesktop = true;
+      try {
+        resetAtom({
+          status: EAppUpdateStatus.notify,
+          latestVersion: '2.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+          downloadUrl: 'http://evil.com/app.dmg',
+        });
+        expect(await service.canDownloadCurrentTarget()).toBe(false);
+      } finally {
+        platform.isDesktop = false;
+      }
+    });
+
     test.each([
       [EAppUpdateStatus.downloadPackage, 'downloadPackageFailed'],
       [EAppUpdateStatus.verifyASC, 'verifyASCFailed'],
@@ -1470,6 +1555,7 @@ describe('ServiceAppUpdate state transitions', () => {
           version: '3.0.0',
           updateStrategy: EUpdateStrategy.manual,
           downloadUrl: 'https://cdn.onekey.so/B.exe',
+          sha512: `${'B'.repeat(86)}==`,
         });
         try {
           const failure = service[method]({
@@ -1518,6 +1604,7 @@ describe('ServiceAppUpdate state transitions', () => {
         version: '3.0.0',
         updateStrategy: EUpdateStrategy.manual,
         downloadUrl: 'https://cdn.onekey.so/B.exe',
+        sha512: `${'B'.repeat(86)}==`,
       });
       try {
         await service.fetchAppUpdateInfo(true);
@@ -1563,6 +1650,7 @@ describe('ServiceAppUpdate state transitions', () => {
         version: '3.0.0',
         updateStrategy: EUpdateStrategy.manual,
         downloadUrl: 'https://cdn.onekey.so/B.exe',
+        sha512: `${'B'.repeat(86)}==`,
       });
       try {
         const fetch = service.fetchAppUpdateInfo(true);
@@ -1606,6 +1694,7 @@ describe('ServiceAppUpdate state transitions', () => {
         version: '3.0.0',
         updateStrategy: EUpdateStrategy.manual,
         downloadUrl: 'https://cdn.onekey.so/B.exe',
+        sha512: `${'B'.repeat(86)}==`,
       });
       try {
         await expect(service.fetchAppUpdateInfo(true)).rejects.toThrow(
@@ -1850,101 +1939,6 @@ describe('ServiceAppUpdate state transitions', () => {
       await service.reset();
 
       expect(atomValue.status).toBe(EAppUpdateStatus.done);
-    });
-  });
-
-  // =========================================================================
-  // updateDownloadUrl security
-  // =========================================================================
-  describe('updateDownloadUrl security', () => {
-    test('accepts HTTPS download URL', async () => {
-      resetAtom({
-        status: EAppUpdateStatus.downloadPackage,
-        downloadedEvent: { latestVersion: '2.0.0' },
-      });
-
-      await service.updateDownloadUrl('https://cdn.onekey.so/bundle.zip');
-
-      expect(atomValue.downloadedEvent?.downloadUrl).toBe(
-        'https://cdn.onekey.so/bundle.zip',
-      );
-    });
-
-    test('rejects HTTP download URL', async () => {
-      resetAtom({
-        status: EAppUpdateStatus.downloadPackage,
-        downloadedEvent: { latestVersion: '2.0.0' },
-      });
-
-      await service.updateDownloadUrl('http://evil.com/bundle.zip');
-
-      // URL should NOT be updated
-      expect(atomValue.downloadedEvent?.downloadUrl).toBeUndefined();
-    });
-
-    test('rejects empty download URL', async () => {
-      resetAtom({
-        status: EAppUpdateStatus.downloadPackage,
-        downloadedEvent: {
-          latestVersion: '2.0.0',
-          downloadUrl: 'https://original.com/bundle.zip',
-        },
-      });
-
-      await service.updateDownloadUrl('');
-
-      // Empty string is rejected — original URL must be preserved
-      expect(atomValue.downloadedEvent?.downloadUrl).toBe(
-        'https://original.com/bundle.zip',
-      );
-    });
-
-    test('rejects javascript: protocol URL', async () => {
-      resetAtom({
-        status: EAppUpdateStatus.downloadPackage,
-        downloadedEvent: { latestVersion: '2.0.0' },
-      });
-
-      // eslint-disable-next-line no-script-url
-      await service.updateDownloadUrl('javascript:alert(1)');
-
-      expect(atomValue.downloadedEvent?.downloadUrl).toBeUndefined();
-    });
-
-    test('rejects ftp: protocol URL', async () => {
-      resetAtom({
-        status: EAppUpdateStatus.downloadPackage,
-        downloadedEvent: { latestVersion: '2.0.0' },
-      });
-
-      await service.updateDownloadUrl('ftp://files.example.com/bundle.zip');
-
-      expect(atomValue.downloadedEvent?.downloadUrl).toBeUndefined();
-    });
-
-    test('rejects data: URI scheme', async () => {
-      resetAtom({
-        status: EAppUpdateStatus.downloadPackage,
-        downloadedEvent: { latestVersion: '2.0.0' },
-      });
-
-      await service.updateDownloadUrl(
-        'data:text/html,<script>alert(1)</script>',
-      );
-
-      expect(atomValue.downloadedEvent?.downloadUrl).toBeUndefined();
-    });
-
-    test('updates top-level downloadUrl without creating a malformed downloadedEvent when downloadedEvent is undefined', async () => {
-      resetAtom({
-        status: EAppUpdateStatus.notify,
-        downloadedEvent: undefined,
-      });
-
-      await service.updateDownloadUrl('https://cdn.onekey.so/app.dmg');
-
-      expect(atomValue.downloadUrl).toBe('https://cdn.onekey.so/app.dmg');
-      expect(atomValue.downloadedEvent).toBeUndefined();
     });
   });
 
@@ -2406,6 +2400,100 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(result).toBeUndefined();
     });
 
+    test('desktop rejects a legacy placeholder downloadUrl', async () => {
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      platform.isDesktop = true;
+      try {
+        mockFetchConfigResponse({
+          version: '2.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+          downloadUrl: 'feedUrl',
+        });
+
+        const result = await service.fetchConfig();
+
+        expect(result).toBeUndefined();
+      } finally {
+        platform.isDesktop = false;
+      }
+    });
+
+    test('desktop sends runtime arch query param to /utility/v1/app-update', async () => {
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      const originalDesktopApiProxy = (globalThis as any).desktopApiProxy;
+      platform.isDesktop = true;
+      (globalThis as any).desktopApiProxy = {
+        appUpdate: {
+          getRuntimeArch: jest
+            .fn()
+            .mockResolvedValue(EDesktopUpdateArch.Universal),
+        },
+      };
+      try {
+        const validSha256 = 'a'.repeat(64);
+        const mockClient = mockFetchConfigResponse({
+          version: '6.9.0',
+          updateStrategy: EUpdateStrategy.manual,
+          downloadUrl:
+            'https://cdn.onekey.so/OneKey-Wallet-6.9.0-mac-arm64.zip',
+          sha256: validSha256,
+        });
+
+        const result = await service.fetchConfig({ isManualCheck: true });
+
+        expect(mockClient.get).toHaveBeenLastCalledWith(
+          '/utility/v1/app-update',
+          {
+            params: {
+              checkSource: 'manual',
+              arch: EDesktopUpdateArch.Universal,
+            },
+          },
+        );
+        expect(result?.sha256).toBe(validSha256);
+      } finally {
+        platform.isDesktop = false;
+        (globalThis as any).desktopApiProxy = originalDesktopApiProxy;
+      }
+    });
+
+    test('rejects invalid top-level sha256', async () => {
+      mockFetchConfigResponse({
+        version: '6.9.0',
+        updateStrategy: EUpdateStrategy.manual,
+        downloadUrl: 'https://cdn.onekey.so/OneKey-Wallet-6.9.0-mac-arm64.zip',
+        sha256: 'not-a-valid-sha256',
+      });
+
+      expect(await service.fetchConfig()).toBeUndefined();
+    });
+
+    test('native rejects the desktop placeholder downloadUrl', async () => {
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      platform.isDesktop = false;
+      mockFetchConfigResponse({
+        version: '2.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+        downloadUrl: 'feedUrl',
+      });
+      expect(await service.fetchConfig()).toBeUndefined();
+    });
+
+    test('desktop rejects an unknown non-HTTPS downloadUrl', async () => {
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      platform.isDesktop = true;
+      try {
+        mockFetchConfigResponse({
+          version: '2.0.0',
+          updateStrategy: EUpdateStrategy.manual,
+          downloadUrl: 'http://evil.com/app.dmg',
+        });
+        expect(await service.fetchConfig()).toBeUndefined();
+      } finally {
+        platform.isDesktop = false;
+      }
+    });
+
     test('accepts appShell with HTTPS downloadUrl', async () => {
       mockFetchConfigResponse({
         version: '2.0.0',
@@ -2445,6 +2533,131 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(result?.storeUrl).toBe(
         'https://apps.apple.com/app/onekey/id1609559473',
       );
+    });
+
+    test('passes checkSource=manual query param only when isManualCheck is true', async () => {
+      const mockClient = mockFetchConfigResponse({
+        version: '2.0.0',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+
+      await service.fetchConfig();
+      expect(mockClient.get).toHaveBeenLastCalledWith('/utility/v1/app-update');
+
+      await service.fetchConfig({ isManualCheck: true });
+      expect(mockClient.get).toHaveBeenLastCalledWith(
+        '/utility/v1/app-update',
+        { params: { checkSource: 'manual' } },
+      );
+
+      const fetchSpy = jest
+        .spyOn(service, 'fetchAppUpdateInfo')
+        .mockResolvedValue({} as any);
+      await service.fetchAppUpdateInfoByManual();
+      expect(fetchSpy).toHaveBeenCalledWith(true, { isManualCheck: true });
+      fetchSpy.mockRestore();
+    });
+  });
+
+  // =========================================================================
+  // Desktop direct-URL app-shell update
+  // =========================================================================
+  describe('desktop direct-URL app-shell update', () => {
+    test('a full-update payload with direct HTTPS downloadUrl and sha256 reaches notify', async () => {
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      platform.isDesktop = true;
+      try {
+        resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
+        jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+        const validSha256 = 'b'.repeat(64);
+        const downloadUrl =
+          'https://cdn.onekey.so/OneKey-Wallet-9906.17.2-mac-arm64.zip';
+        const get = jest.fn(async () => ({
+          data: {
+            code: 0,
+            data: {
+              version: '9906.17.2',
+              platform: 'desktop-macosARM',
+              updateStrategy: EUpdateStrategy.manual,
+              isForceUpdate: false,
+              downloadUrl,
+              sha256: validSha256,
+              fileSize: 123_456,
+              storeUrl: null,
+              changeLog: '### Improvements',
+              summary: 'Improved network connection stability.',
+            },
+          },
+        }));
+        jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
+
+        const info = await service.fetchAppUpdateInfo(true);
+
+        expect(info.status).toBe(EAppUpdateStatus.notify);
+        expect(info.latestVersion).toBe('9906.17.2');
+        expect(info.downloadUrl).toBe(downloadUrl);
+        expect(info.sha256).toBe(validSha256);
+        expect(info.updateStrategy).toBe(EUpdateStrategy.manual);
+        expect(await service.canDownloadCurrentTarget()).toBe(true);
+
+        // A failed integrity check quarantines the failing download URL…
+        resetAtom({
+          status: EAppUpdateStatus.downloadPackage,
+          latestVersion: '9906.17.2',
+          updateStrategy: EUpdateStrategy.manual,
+          downloadUrl,
+          sha256: validSha256,
+        });
+        await service.downloadPackageFailed({
+          code: EUpdateErrorCode.integrityFailed,
+          step: 'download',
+        });
+        expect(await service.canDownloadCurrentTarget()).toBe(false);
+
+        // …and a newer target clears the quarantine.
+        jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue({
+          version: '9906.18.0',
+          updateStrategy: EUpdateStrategy.manual,
+          downloadUrl:
+            'https://cdn.onekey.so/OneKey-Wallet-9906.18.0-mac-arm64.zip',
+          sha256: 'c'.repeat(64),
+        });
+        await service.fetchAppUpdateInfo(true);
+        expect(atomValue.latestVersion).toBe('9906.18.0');
+        expect(atomValue.blockedDownloadUrl).toBeUndefined();
+        expect(await service.canDownloadCurrentTarget()).toBe(true);
+      } finally {
+        platform.isDesktop = false;
+      }
+    });
+
+    test('a desktop appShell payload with neither downloadUrl nor storeUrl does not enter notify (prevents Force lockout)', async () => {
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      platform.isDesktop = true;
+      try {
+        resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
+        jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+        const get = jest.fn(async () => ({
+          data: {
+            code: 0,
+            data: {
+              version: '9906.17.2',
+              platform: 'desktop-linux',
+              updateStrategy: EUpdateStrategy.force,
+              downloadUrl: null,
+              storeUrl: null,
+              sha512: null,
+            },
+          },
+        }));
+        jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
+
+        const info = await service.fetchAppUpdateInfo(true);
+
+        expect(info.status).toBe(EAppUpdateStatus.done);
+      } finally {
+        platform.isDesktop = false;
+      }
     });
   });
 
@@ -6016,5 +6229,816 @@ describe('OTA funnel telemetry reporting', () => {
 
     expect(post).toHaveBeenCalledTimes(1);
     expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
+  });
+});
+
+describe('update self-healing and startup self-check', () => {
+  let service: ReturnType<typeof createService>;
+  const { createUpdateError } =
+    require('@onekeyhq/shared/src/modules3rdParty/auto-update/error') as typeof import('@onekeyhq/shared/src/modules3rdParty/auto-update/error');
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    Object.assign(platformEnv, {
+      version: '1.0.0',
+      bundleVersion: '1',
+      isDesktop: false,
+      isDesktopMac: false,
+      isNativeAndroid: false,
+    });
+    resetAtom();
+    resetPendingTask();
+    resetSyncStorageBackingMap();
+    jest.clearAllMocks();
+    service = createService();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test('reconcileAppShellPackage detects missing metadata inside an existing OTA directory and triggers recovery', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+    BundleUpdate.verifyExtractedBundle.mockRejectedValueOnce(
+      createUpdateError({
+        code: EUpdateErrorCode.packageMissing,
+        step: 'verifyPackage',
+      }),
+    );
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '24910529',
+      status: EAppUpdateStatus.ready,
+      updateStrategy: EUpdateStrategy.seamless,
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '24910529',
+        downloadUrl: 'https://cdn.onekey.so/bundle.zip',
+      },
+    });
+    const emitSpy = jest.spyOn(appEventBus, 'emit');
+
+    const result = await service.reconcileAppShellPackage();
+
+    expect(result.status).toBe(EAppUpdateStatus.notify);
+    expect(result.downloadedEvent).toBeUndefined();
+    expect(BundleUpdate.clearDownload).toHaveBeenCalledTimes(1);
+    expect(BundleUpdate.clearBundle).not.toHaveBeenCalled();
+
+    await jest.runAllTimersAsync();
+    expect(emitSpy).toHaveBeenCalledWith(
+      EAppEventBusNames.StartAutoDownloadUpdate,
+      { decision: 'jsBundlePackageRecovery' },
+    );
+  });
+
+  test('reconcileAppShellPackage detects tampered OTA bundle (SHA mismatch) on startup and recovers within budget without deleting active bundle', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const emitSpy = jest.spyOn(appEventBus, 'emit');
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+      BundleUpdate.verifyExtractedBundle.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.integrityFailed,
+          step: 'verifyPackage',
+        }),
+      );
+      atomValue = {
+        ...atomValue,
+        latestVersion: '1.0.0',
+        jsBundleVersion: '24910529',
+        status: EAppUpdateStatus.ready,
+        updateStrategy: EUpdateStrategy.silent,
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '24910529',
+          downloadUrl: 'https://cdn.onekey.so/bundle.zip',
+        },
+      };
+
+      const result = await service.reconcileAppShellPackage();
+      expect(BundleUpdate.clearBundle).not.toHaveBeenCalled();
+      expect(result.downloadedEvent).toBeUndefined();
+      if (attempt <= 2) {
+        expect(result.status).toBe(EAppUpdateStatus.notify);
+      } else {
+        expect(result.status).toBe(EAppUpdateStatus.verifyPackageFailed);
+        expect(result.updateError).toMatchObject({
+          code: EUpdateErrorCode.integrityFailed,
+        });
+      }
+      await jest.runAllTimersAsync();
+    }
+
+    expect(emitSpy).toHaveBeenCalledTimes(2);
+  });
+
+  test('reconcileAppShellPackage re-arms failed recovery timer on cold restart for retryable failures', async () => {
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.downloadPackageFailed,
+      updateStrategy: EUpdateStrategy.manual,
+      updateError: {
+        code: EUpdateErrorCode.networkError,
+        step: 'download',
+      },
+      errorText: ETranslations.update_network_instability_check_connection,
+    });
+
+    const onBoot = await service.reconcileAppShellPackage();
+    // Immediate cold-start state stays unchanged so rollback loops cannot occur
+    expect(onBoot.status).toBe(EAppUpdateStatus.downloadPackageFailed);
+
+    // Advancing past the 2h recovery timer self-heals status back to notify
+    await jest.advanceTimersByTimeAsync(2 * 60 * 60 * 1000 + 100);
+    expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+    expect(atomValue.updateError).toBeUndefined();
+    expect(atomValue.errorText).toBeUndefined();
+  });
+
+  test('invalidateCorruptedReadyPackage quarantines Desktop appShell SHA mismatch, revokes quit install, and clears pending task', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    resetPendingTask({
+      taskId: 'appShell:2.0.0:direct',
+      revision: 1,
+      type: EPendingInstallTaskType.appInstall,
+      action: EPendingInstallTaskAction.installApp,
+      status: EPendingInstallTaskStatus.pending,
+      targetAppVersion: '2.0.0',
+      targetBundleVersion: '1',
+      retryCount: 0,
+    });
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.ready,
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      readyAt: 999,
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      },
+    });
+
+    const updated = await service.invalidateCorruptedReadyPackage({
+      code: EUpdateErrorCode.integrityFailed,
+      step: 'install',
+    });
+
+    expect(updated.status).toBe(EAppUpdateStatus.verifyPackageFailed);
+    expect(updated.downloadedEvent).toBeUndefined();
+    expect(updated.readyAt).toBeUndefined();
+    expect(updated.blockedDownloadUrl).toBe(
+      'https://cdn.onekey.so/app-2.0.0.exe',
+    );
+    expect(AppUpdate.clearPackage).toHaveBeenCalledTimes(1);
+    expect(AppUpdate.prepareQuitInstall).toHaveBeenCalledWith(undefined, {
+      latestVersion: '2.0.0',
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+    });
+    expect(pendingInstallTaskValue).toBeUndefined();
+  });
+
+  test('prepareUserUpdateRetry clears corrupt cache, lifts freeze/blockedDownloadUrl/non-boot ignores, and preserves BOOT_FAILED quarantine', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const now = Date.now();
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.verifyPackageFailed,
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      blockedDownloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      downloadRetryExhausted: true,
+      freezeUntil: now + 60_000,
+      updateError: {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyPackage',
+      },
+      ignoredTargets: {
+        '2.0.0:1': {
+          reason: 'DOWNLOAD_RETRY_EXHAUSTED',
+          createdAt: now,
+          expiresAt: now + 60_000,
+        },
+        '1.0.0:5': {
+          reason: 'BOOT_FAILED',
+          createdAt: now,
+          expiresAt: now + 60_000,
+        },
+      },
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      },
+    });
+    jest.spyOn(service, 'fetchAppUpdateInfo').mockResolvedValue(atomValue);
+
+    const prepared = await service.prepareUserUpdateRetry();
+
+    expect(AppUpdate.clearPackage).toHaveBeenCalledTimes(1);
+    expect(prepared.errorText).toBeUndefined();
+    expect(prepared.updateError).toBeUndefined();
+    expect(prepared.blockedDownloadUrl).toBeUndefined();
+    expect(prepared.downloadRetryExhausted).toBe(false);
+    expect(prepared.freezeUntil).toBeUndefined();
+    expect(prepared.downloadedEvent).toBeUndefined();
+    expect(prepared.ignoredTargets?.['2.0.0:1']).toBeUndefined();
+    expect(prepared.ignoredTargets?.['1.0.0:5']).toMatchObject({
+      reason: 'BOOT_FAILED',
+    });
+    expect(service.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
+    expect(await service.canDownloadCurrentTarget()).toBe(true);
+  });
+
+  test('prepareUserUpdateRetry preserves partial download for transient network downloadPackageFailed', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const {
+      AppUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.downloadPackageFailed,
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      updateError: {
+        code: EUpdateErrorCode.networkError,
+        step: 'download',
+      },
+      downloadedEvent: {
+        latestVersion: '2.0.0',
+        downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      },
+    });
+
+    const prepared = await service.prepareUserUpdateRetry();
+
+    expect(AppUpdate.clearPackage).not.toHaveBeenCalled();
+    expect(prepared.downloadedEvent).toBeDefined();
+  });
+
+  test('fetchAppUpdateInfo resets failed state when server updates jsBundle sha256 or rotates blocked downloadUrl', async () => {
+    const shaOld = 'a'.repeat(64);
+    const shaNew = 'b'.repeat(64);
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '10',
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/bundle-10.zip',
+        sha256: shaOld,
+        signature: 'sig',
+      },
+      status: EAppUpdateStatus.verifyPackageFailed,
+      updateStrategy: EUpdateStrategy.manual,
+      updateError: {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyPackage',
+      },
+    });
+    jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+    jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue({
+      version: '1.0.0',
+      jsBundleVersion: '10',
+      updateStrategy: EUpdateStrategy.manual,
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/bundle-10-fixed.zip',
+        sha256: shaNew,
+        signature: 'sig-fixed',
+      },
+    });
+
+    const res = await service.fetchAppUpdateInfo(true);
+
+    expect(res.status).toBe(EAppUpdateStatus.notify);
+    expect(res.updateError).toBeUndefined();
+    expect(res.jsBundle?.sha256).toBe(shaNew);
+  });
+
+  test('mandatory force update bypasses freezeUntil in fetchAppUpdateInfo and canDownloadCurrentTarget', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const now = Date.now();
+    resetAtom({
+      latestVersion: '1.0.0',
+      status: EAppUpdateStatus.done,
+      freezeUntil: now + 60_000,
+      ignoredTargets: {
+        '2.0.0:1': {
+          reason: 'DOWNLOAD_RETRY_EXHAUSTED',
+          createdAt: now,
+          expiresAt: now + 60_000,
+        },
+      },
+    });
+    jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+    jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue({
+      version: '2.0.0',
+      updateStrategy: EUpdateStrategy.force,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      sha512: `${'F'.repeat(86)}==`,
+    });
+
+    const res = await service.fetchAppUpdateInfo(true);
+
+    expect(res.status).toBe(EAppUpdateStatus.notify);
+    expect(res.latestVersion).toBe('2.0.0');
+    expect(await service.canDownloadCurrentTarget()).toBe(true);
+  });
+
+  test('stale reconcileAppShellPackage integrity failure on superseded bundle 10 does not invalidate or clear ready bundle 20', async () => {
+    const {
+      BundleUpdate,
+    } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+    const sha10 = '1'.repeat(64);
+    const sha20 = '2'.repeat(64);
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '10',
+      status: EAppUpdateStatus.ready,
+      updateStrategy: EUpdateStrategy.manual,
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/bundle-10.zip',
+        sha256: sha10,
+        signature: 'sig-10',
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '10',
+        downloadUrl: 'https://cdn.onekey.so/bundle-10.zip',
+        sha256: sha10,
+        signature: 'sig-10',
+      },
+    });
+
+    BundleUpdate.isBundleExists.mockResolvedValueOnce(true);
+    let rejectOldVerify: (err: unknown) => void = () => {};
+    BundleUpdate.verifyExtractedBundle.mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectOldVerify = reject;
+        }),
+    );
+    BundleUpdate.clearDownload.mockClear();
+
+    const reconcilePromise = service.reconcileAppShellPackage();
+    // Flush microtasks so reconcileAppShellPackage reaches verifyExtractedBundle('1.0.0', '10')
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Remote switches to bundle 20 and advances it all the way to ready
+    jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+    jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue({
+      version: '1.0.0',
+      jsBundleVersion: '20',
+      updateStrategy: EUpdateStrategy.manual,
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/bundle-20.zip',
+        sha256: sha20,
+        signature: 'sig-20',
+      },
+    });
+    await service.fetchAppUpdateInfo(true);
+    expect(await service.downloadPackage()).toBe(true);
+    await service.updateDownloadedEvent({
+      latestVersion: '1.0.0',
+      bundleVersion: '20',
+      downloadUrl: 'https://cdn.onekey.so/bundle-20.zip',
+      sha256: sha20,
+      signature: 'sig-20',
+    });
+    await service.downloadASC();
+    await service.verifyASC();
+    await service.verifyPackage();
+    await service.readyToInstall();
+    expect(atomValue.jsBundleVersion).toBe('20');
+    expect(atomValue.status).toBe(EAppUpdateStatus.ready);
+
+    // Release the stale bundle 10 verification failure
+    rejectOldVerify(
+      createUpdateError({
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyPackage',
+      }),
+    );
+    const reconciled = await reconcilePromise;
+
+    expect(BundleUpdate.clearDownload).not.toHaveBeenCalled();
+    expect(reconciled.jsBundleVersion).toBe('20');
+    expect(reconciled.status).toBe(EAppUpdateStatus.ready);
+    expect(reconciled.downloadedEvent).toMatchObject({
+      latestVersion: '1.0.0',
+      bundleVersion: '20',
+      sha256: sha20,
+    });
+    expect(reconciled.updateError).toBeUndefined();
+    expect(
+      reconciled.fullFlowRetryByTarget?.['recovery:1.0.0:20'],
+    ).toBeUndefined();
+  });
+
+  test('checksumless desktop mandatory force update does not enter notify', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    resetAtom({
+      latestVersion: '1.0.0',
+      status: EAppUpdateStatus.done,
+    });
+    jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+    jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue({
+      version: '2.0.0',
+      updateStrategy: EUpdateStrategy.force,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+    });
+
+    const res = await service.fetchAppUpdateInfo(true);
+    expect(res.status).toBe(EAppUpdateStatus.done);
+  });
+
+  test.each([
+    'https://example.com/app-2.0.0.exe',
+    'https://cdn.onekey.so:8443/app-2.0.0.exe',
+    'https://user:pass@cdn.onekey.so/app-2.0.0.exe',
+  ])(
+    'desktop force update does not enter notify for a rejected installer URL: %s',
+    async (downloadUrl) => {
+      Object.assign(platformEnv, { isDesktop: true });
+      resetAtom({
+        latestVersion: '1.0.0',
+        status: EAppUpdateStatus.done,
+      });
+      jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+      jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue({
+        version: '2.0.0',
+        updateStrategy: EUpdateStrategy.force,
+        downloadUrl,
+        sha512: `${'A'.repeat(86)}==`,
+      });
+
+      const res = await service.fetchAppUpdateInfo(true);
+
+      expect(res.status).toBe(EAppUpdateStatus.done);
+      expect(res.latestVersion).toBe('1.0.0');
+    },
+  );
+
+  test('desktop download revalidation clears a rejected cached URL when the request fails', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.force,
+      downloadUrl: 'https://example.com/app-2.0.0.exe',
+      sha512: `${'A'.repeat(86)}==`,
+    });
+    jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+    jest.spyOn(service, 'fetchConfig').mockRejectedValue(new Error('offline'));
+
+    const result = await service.verifyDesktopAppShellBeforeDownload({
+      latestVersion: '2.0.0',
+    });
+
+    expect(result).toEqual({ allowed: false });
+    expect(atomValue.status).toBe(EAppUpdateStatus.done);
+    expect(atomValue.downloadUrl).toBeUndefined();
+  });
+
+  test('fixing sha512 for the same desktop URL clears blockedDownloadUrl quarantine and restores notify', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const oldSha512 = `${'A'.repeat(86)}==`;
+    const newSha512 = `${'B'.repeat(86)}==`;
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.verifyPackageFailed,
+      updateStrategy: EUpdateStrategy.silent,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      sha512: oldSha512,
+      blockedDownloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      updateError: {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyPackage',
+      },
+    });
+    jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+    jest.spyOn(service, 'getAppLatestInfo').mockResolvedValue({
+      version: '2.0.0',
+      updateStrategy: EUpdateStrategy.silent,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      sha512: newSha512,
+    });
+
+    const res = await service.fetchAppUpdateInfo(true);
+    expect(res.status).toBe(EAppUpdateStatus.notify);
+    expect(res.blockedDownloadUrl).toBeUndefined();
+    expect(res.sha512).toBe(newSha512);
+    expect(await service.canDownloadCurrentTarget()).toBe(true);
+  });
+
+  test('refreshDownloadUrlForRetry returns sha256 alongside sha512 and fileSize', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const freshSha256 = 'c'.repeat(64);
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.downloadPackage,
+      downloadUrl: 'https://cdn.onekey.so/old.exe',
+      sha512: `${'A'.repeat(86)}==`,
+      fileSize: 100,
+    });
+    jest
+      .spyOn(service, 'fetchAppUpdateInfo')
+      .mockImplementationOnce(async () => {
+        resetAtom({
+          latestVersion: '2.0.0',
+          status: EAppUpdateStatus.downloadPackage,
+          downloadUrl: 'https://cdn.onekey.so/fresh.exe',
+          sha256: freshSha256,
+          sha512: undefined,
+          fileSize: 200,
+        });
+        return atomValue;
+      });
+
+    const refreshed = await service.refreshDownloadUrlForRetry();
+    expect(refreshed).toEqual({
+      refreshed: true,
+      downloadUrl: 'https://cdn.onekey.so/fresh.exe',
+      sha256: freshSha256,
+      sha512: undefined,
+      fileSize: 200,
+      jsBundleDownloadUrl: undefined,
+    });
+  });
+
+  test('verifyDesktopAppShellBeforeDownload clears stale target and force strategy when recalled and refreshes metadata when eligible', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.force,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      sha512: `${'A'.repeat(86)}==`,
+    });
+
+    jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+      version: '1.0.0',
+      updateStrategy: EUpdateStrategy.manual,
+    });
+    const recalled = await service.verifyDesktopAppShellBeforeDownload({
+      latestVersion: '2.0.0',
+      isManualCheck: true,
+    });
+    expect(recalled).toEqual({ allowed: false });
+    expect(atomValue.status).toBe(EAppUpdateStatus.done);
+    expect(atomValue.updateStrategy).toBe(EUpdateStrategy.manual);
+    expect(atomValue.downloadUrl).toBeUndefined();
+
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0-old.exe',
+      sha512: `${'A'.repeat(86)}==`,
+    });
+    const freshSha512 = `${'B'.repeat(86)}==`;
+    jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+      version: '2.0.0',
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0-new.exe',
+      sha512: freshSha512,
+      fileSize: 4096,
+    });
+    const eligible = await service.verifyDesktopAppShellBeforeDownload({
+      latestVersion: '2.0.0',
+      isManualCheck: true,
+    });
+    expect(eligible).toEqual({ allowed: true, updateInfo: atomValue });
+    expect(atomValue.downloadUrl).toBe(
+      'https://cdn.onekey.so/app-2.0.0-new.exe',
+    );
+    expect(atomValue.sha512).toBe(freshSha512);
+    expect(atomValue.fileSize).toBe(4096);
+  });
+
+  test('verifyDesktopAppShellBeforeDownload aborts silent download when superseded by newer optional release or strategy downgrade', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const newerSha512 = `${'C'.repeat(86)}==`;
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.downloadPackage,
+      updateStrategy: EUpdateStrategy.silent,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.exe',
+      sha512: `${'A'.repeat(86)}==`,
+    });
+    jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+    jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+      version: '2.1.0',
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.1.0.exe',
+      sha512: newerSha512,
+    });
+
+    const superseded = await service.verifyDesktopAppShellBeforeDownload({
+      latestVersion: '2.0.0',
+      isManualCheck: false,
+    });
+    expect(superseded).toEqual({ allowed: false });
+    expect(atomValue.latestVersion).toBe('2.1.0');
+    expect(atomValue.updateStrategy).toBe(EUpdateStrategy.manual);
+    expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+
+    // Same version downgraded from silent to manual during background check
+    resetAtom({
+      latestVersion: '2.1.0',
+      status: EAppUpdateStatus.downloadPackage,
+      updateStrategy: EUpdateStrategy.silent,
+      downloadUrl: 'https://cdn.onekey.so/app-2.1.0.exe',
+      sha512: newerSha512,
+    });
+    jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+      version: '2.1.0',
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.1.0.exe',
+      sha512: newerSha512,
+    });
+
+    const strategyDowngraded =
+      await service.verifyDesktopAppShellBeforeDownload({
+        latestVersion: '2.1.0',
+        isManualCheck: false,
+      });
+    expect(strategyDowngraded).toEqual({ allowed: false });
+    expect(atomValue.updateStrategy).toBe(EUpdateStrategy.manual);
+    expect(atomValue.status).toBe(EAppUpdateStatus.notify);
+  });
+
+  test.each([
+    [
+      EUpdateStrategy.force,
+      EAppUpdateStatus.downloadPackageFailed,
+      '2.1.0',
+      '2.0.0',
+      undefined,
+    ],
+    [
+      EUpdateStrategy.silent,
+      EAppUpdateStatus.downloadPackage,
+      '2.0.0',
+      '2.1.0',
+      '2.1.0',
+    ],
+    [
+      EUpdateStrategy.silent,
+      EAppUpdateStatus.downloadPackage,
+      '2.0.0',
+      '2.0.0',
+      '2.0.0',
+    ],
+  ])(
+    'download revalidation publishes a force release from strategy %s and status %s (%s to %s)',
+    async (strategy, status, previous, version, forceUpdateVersion) => {
+      Object.assign(platformEnv, { isDesktop: true });
+      resetAtom({ latestVersion: previous, status, updateStrategy: strategy });
+      const fetchConfig = jest.spyOn(service, 'fetchConfig').mockResolvedValue({
+        version,
+        updateStrategy: EUpdateStrategy.force,
+        downloadUrl: `https://cdn.onekey.so/app-${version}.exe`,
+        sha256: 'a'.repeat(64),
+      });
+
+      const result = await service.verifyDesktopAppShellBeforeDownload({
+        latestVersion: previous,
+      });
+
+      expect(result).toEqual({ allowed: false, forceUpdateVersion });
+      expect(fetchConfig).toHaveBeenCalledTimes(1);
+      expect(atomValue).toMatchObject({
+        latestVersion: version,
+        status: EAppUpdateStatus.notify,
+        updateStrategy: EUpdateStrategy.force,
+      });
+    },
+  );
+
+  test('download revalidation leaves a scheduled update check', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    resetAtom({
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.downloadPackage,
+    });
+    const check = jest
+      .spyOn(service, 'fetchAppUpdateInfo')
+      .mockResolvedValue(atomValue);
+    jest.spyOn(service, 'fetchConfig').mockResolvedValue({
+      version: '2.1.0',
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.1.0.exe',
+      sha256: 'a'.repeat(64),
+    });
+    await service.isNeedSyncAppUpdateInfo();
+    await service.verifyDesktopAppShellBeforeDownload({
+      latestVersion: '2.0.0',
+    });
+
+    expect(check).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(90 * 60 * 1000);
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  test('Linux ARM64 cannot enter a forced update using an x86_64 AppImage', async () => {
+    const { isDesktop, isDesktopLinux } = platformEnv;
+    const originalProxy = globalThis.desktopApiProxy;
+    Object.assign(platformEnv, { isDesktop: true, isDesktopLinux: true });
+    globalThis.desktopApiProxy = {
+      appUpdate: { getRuntimeArch: async () => EDesktopUpdateArch.Arm64 },
+    } as typeof globalThis.desktopApiProxy;
+    try {
+      const downloadUrl =
+        'https://cdn.onekey.so/app-2.0.0-linux-x86_64.AppImage';
+      const release = {
+        version: '2.0.0',
+        updateStrategy: EUpdateStrategy.force,
+        downloadUrl,
+        sha256: 'a'.repeat(64),
+      };
+      const get = jest
+        .fn()
+        .mockResolvedValue({ data: { code: 0, data: release } });
+      jest.spyOn(service, 'getClient').mockResolvedValue({ get } as never);
+
+      expect(await service.fetchAppUpdateInfo(true)).toMatchObject({
+        status: EAppUpdateStatus.done,
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      resetAtom({
+        latestVersion: release.version,
+        status: EAppUpdateStatus.notify,
+        updateStrategy: release.updateStrategy,
+        downloadUrl,
+      });
+      expect(await service.reconcileAppShellPackage()).toMatchObject({
+        status: EAppUpdateStatus.done,
+        updateStrategy: EUpdateStrategy.manual,
+        downloadUrl: undefined,
+      });
+
+      get.mockResolvedValue({
+        data: {
+          code: 0,
+          data: {
+            ...release,
+            downloadUrl: downloadUrl.replace('x86_64', 'arm64'),
+          },
+        },
+      });
+      expect(await service.fetchAppUpdateInfo(true)).toMatchObject({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.notify,
+        updateStrategy: EUpdateStrategy.force,
+      });
+    } finally {
+      Object.assign(platformEnv, { isDesktop, isDesktopLinux });
+      globalThis.desktopApiProxy = originalProxy;
+    }
+  });
+
+  test('fetchConfig caches desktop runtime arch IPC lookup within the same process', async () => {
+    Object.assign(platformEnv, { isDesktop: true });
+    const getRuntimeArch = jest
+      .fn()
+      .mockResolvedValue(EDesktopUpdateArch.Arm64);
+    const prevDesktopApiProxy = (
+      globalThis as unknown as { desktopApiProxy?: unknown }
+    ).desktopApiProxy;
+    (globalThis as unknown as { desktopApiProxy?: unknown }).desktopApiProxy = {
+      appUpdate: { getRuntimeArch },
+    };
+    const mockGet = jest.fn().mockResolvedValue({
+      data: { code: 0, data: { version: '1.0.0' } },
+    });
+    jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue({ get: mockGet } as never);
+    try {
+      await service.fetchConfig();
+      await service.fetchConfig({ isManualCheck: true });
+      expect(getRuntimeArch).toHaveBeenCalledTimes(1);
+      expect(mockGet).toHaveBeenNthCalledWith(1, '/utility/v1/app-update', {
+        params: { arch: EDesktopUpdateArch.Arm64 },
+      });
+      expect(mockGet).toHaveBeenNthCalledWith(2, '/utility/v1/app-update', {
+        params: { checkSource: 'manual', arch: EDesktopUpdateArch.Arm64 },
+      });
+    } finally {
+      (globalThis as unknown as { desktopApiProxy?: unknown }).desktopApiProxy =
+        prevDesktopApiProxy;
+    }
   });
 });

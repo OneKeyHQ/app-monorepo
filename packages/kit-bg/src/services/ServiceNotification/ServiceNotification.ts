@@ -19,6 +19,8 @@ import perfUtils from '@onekeyhq/shared/src/utils/debug/perfUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
 import notificationsUtils, {
   NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
+  getSupportConversationFromNotification,
+  isSupportReplyPushMessage,
   takePendingLegacyNavigationEvent,
 } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -218,6 +220,26 @@ export default class ServiceNotification extends ServiceBase {
       remotePushMessageInfo: messageInfo,
     });
 
+    // A support reply can arrive over both websocket and JPush; refresh once
+    // per message on every platform (OK-67112). An unusable conversation id
+    // still refreshes unread state, it just cannot target a conversation.
+    const isSupportReply = isSupportReplyPushMessage(messageInfo);
+    if (isSupportReply) {
+      const isDuplicate = !!msgId && this.showedNotificationIds.includes(msgId);
+      defaultLogger.notification.support.supportReplyPushReceived({
+        pushSource: messageInfo.pushSource,
+        isDuplicate,
+      });
+      if (!isDuplicate) {
+        // Send only an invalidation hint across runtimes. The foreground must
+        // fetch any message preview with its current authenticated session.
+        appEventBus.emit(
+          EAppEventBusNames.SupportConversationUpdated,
+          getSupportConversationFromNotification(messageInfo) ?? {},
+        );
+      }
+    }
+
     if (messageInfo.pushSource === 'jpush') {
       // jpush will show notification automatically
     }
@@ -236,7 +258,7 @@ export default class ServiceNotification extends ServiceBase {
           remotePushMessageInfo: messageInfo,
         };
         await this.showNotification(notificationParams);
-        if (!platformEnv.isNativeIOS) {
+        if (!platformEnv.isNativeIOS && !isSupportReply) {
           appEventBus.emit(
             EAppEventBusNames.ShowInAppPushNotification,
             notificationParams,
@@ -344,6 +366,11 @@ export default class ServiceNotification extends ServiceBase {
         : undefined;
     // Keep the intent in bg until a foreground is mounted and can claim it.
     this.pendingSupportConversation = { conversationId };
+    defaultLogger.notification.support.supportReplyQueued({
+      conversationId,
+      hasSourceNodeId: !!sourceNodeId,
+      opensExpandTab: !!(platformEnv.isExtensionBackground && !targetNodeId),
+    });
     if (platformEnv.isExtensionBackground && !targetNodeId) {
       await extUtils.openExpandTab({});
     }
@@ -1529,11 +1556,16 @@ export default class ServiceNotification extends ServiceBase {
   }
 
   @backgroundMethod()
-  async unregisterClient() {
+  async unregisterClient({ signal }: { signal?: AbortSignal } = {}) {
     const client = await this.getClient(EServiceEndpointEnum.Notification);
-    await client.post('/notification/v1/account/unregister', {
-      client: this.pushClient,
-    });
+    if (signal?.aborted) return;
+    await client.post(
+      '/notification/v1/account/unregister',
+      {
+        client: this.pushClient,
+      },
+      { signal },
+    );
   }
 
   @backgroundMethod()
@@ -1594,12 +1626,19 @@ export default class ServiceNotification extends ServiceBase {
       // maxAccountCount = Math.max(maxAccountCount, 100);
     }
 
-    await notificationsAtom.set((v) =>
-      perfUtils.buildNewValueIfChanged(v, {
+    await notificationsAtom.set((v) => {
+      // The notice names the limit, so a different limit is worth telling
+      // again, including one that comes back after another.
+      const limitChanged =
+        (v.maxAccountCount ??
+          NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT) !==
+        maxAccountCount;
+      return perfUtils.buildNewValueIfChanged(v, {
         ...v,
         maxAccountCount,
-      }),
-    );
+        ...(limitChanged ? { accountLimitAlertDismissedFor: undefined } : {}),
+      });
+    });
 
     if ((maxAccountCount ?? 0) < (oldMaxAccountCount ?? 0)) {
       await this.backgroundApi.simpleDb.notificationSettings.backupPrimeAccountActivityNotificationSettings();
@@ -1609,6 +1648,25 @@ export default class ServiceNotification extends ServiceBase {
       oldMaxAccountCount,
       maxAccountCount,
     });
+  }
+
+  @backgroundMethod()
+  async dismissAccountLimitAlert({
+    maxAccountCount,
+  }: {
+    maxAccountCount: number;
+  }) {
+    // Recorded here rather than from the UI's copy of the atom: that copy may
+    // still hold a limit the background has since replaced, and writing it would
+    // put the old limit back. A close from a notice naming a replaced limit is
+    // dropped, so it can't hide that limit's notice if the limit comes back.
+    await notificationsAtom.set((v) =>
+      (v.maxAccountCount ??
+        NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT) ===
+      maxAccountCount
+        ? { ...v, accountLimitAlertDismissedFor: maxAccountCount }
+        : v,
+    );
   }
 
   @backgroundMethod()

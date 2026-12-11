@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { CanceledError } from 'axios';
 import { useIntl } from 'react-intl';
 
 import {
@@ -8,6 +7,7 @@ import {
   IconButton,
   NavBackButton,
   Page,
+  ScrollView,
   SizableText,
   Skeleton,
   Stack,
@@ -41,6 +41,13 @@ import type { IContractApproval } from '@onekeyhq/shared/types/approval';
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
 import ApprovalListView from '../../../components/ApprovalListView';
+import Eip7702DelegationList, {
+  ApprovalTypeSegment,
+  EApprovalListType,
+} from '../../../components/ApprovalListView/Eip7702DelegationList';
+import RevokeSuggestionPill from '../../../components/ApprovalListView/RevokeSuggestionPill';
+import { useApprovalListRequest } from '../../../components/ApprovalListView/useApprovalListRequest';
+import { useMarkApprovalsReviewed } from '../../../components/ApprovalListView/useMarkApprovalsReviewed';
 import { ListItem } from '../../../components/ListItem';
 import { TabPageHeader } from '../../../components/TabPageHeader';
 import useAppNavigation from '../../../hooks/useAppNavigation';
@@ -51,6 +58,7 @@ import {
   ProviderJotaiContextApprovalList,
   useApprovalListActions,
   useApprovalListAtom,
+  useApprovalListContextData,
   useApprovalListStateAtom,
   useContractMapAtom,
   useTokenMapAtom,
@@ -178,6 +186,8 @@ function ApprovalListPageContent() {
   const walletId = paramWalletId ?? wallet?.id;
   const indexedAccountId = paramIndexedAccountId ?? account?.indexedAccountId;
 
+  useMarkApprovalsReviewed(accountId, networkId, indexedAccountId);
+
   const intl = useIntl();
   const media = useMedia();
   const [nativeContentWidth, setNativeContentWidth] = useState(0);
@@ -190,11 +200,17 @@ function ApprovalListPageContent() {
   const navigation = useAppNavigation();
   const tabBarHeight = useScrollContentTabBarOffset();
 
+  const { store } = useApprovalListContextData();
   const approvalListActions = useApprovalListActions();
-  const [{ approvals }] = useApprovalListAtom();
+  const [{ approvals, delegations }] = useApprovalListAtom();
   const [{ tokenMap }] = useTokenMapAtom();
   const [{ contractMap }] = useContractMapAtom();
   const [approvalListState] = useApprovalListStateAtom();
+
+  const [listType, setListType] = useState(EApprovalListType.TokenApprovals);
+  const showTypeSegment = delegations.length > 0;
+  const isEip7702List =
+    showTypeSegment && listType === EApprovalListType.Eip7702;
 
   const { result: isBulkRevokeApprovalEnabled } = usePromiseResult(async () => {
     if (!networkId) return undefined;
@@ -221,25 +237,27 @@ function ApprovalListPageContent() {
       supported = networksSupportBulkRevokeApproval[networkId] ?? false;
     }
 
-    if (supported && accountId) {
-      approvalListActions.current.updateApprovalListState({
-        isRefreshing: true,
-      });
-    }
-
     return supported;
-  }, [networkId, accountId, approvalListActions]);
+  }, [networkId, accountId]);
+
+  const request = useApprovalListRequest(
+    `${accountId}:${networkId}:${indexedAccountId}`,
+  );
+  useEffect(() => {
+    approvalListActions.current.updateApprovalList({ data: [] });
+    approvalListActions.current.updateApprovalListState({ initialized: false });
+  }, [accountId, networkId, indexedAccountId, approvalListActions]);
 
   const { run } = usePromiseResult(
     async () => {
+      request.current += 1;
+      const sequence = request.current;
       if (!accountId || !networkId) return;
       if (isBulkRevokeApprovalEnabled !== true) return;
 
       approvalListActions.current.updateApprovalListState({
         isRefreshing: true,
       });
-
-      await backgroundApiProxy.serviceApproval.abortFetchAccountApprovals();
 
       try {
         const resp =
@@ -249,24 +267,21 @@ function ApprovalListPageContent() {
             indexedAccountId,
           });
 
+        if (sequence !== request.current) return;
         approvalListActions.current.updateApprovalList({
+          delegations: resp.delegations,
           data: resp.contractApprovals,
         });
         approvalListActions.current.updateTokenMap({ data: resp.tokenMap });
         approvalListActions.current.updateContractMap({
           data: resp.contractMap,
         });
-      } catch (error) {
-        if (error instanceof CanceledError) {
-          console.log('fetchAccountApprovals canceled');
-        } else {
-          throw error;
-        }
       } finally {
-        approvalListActions.current.updateApprovalListState({
-          isRefreshing: false,
-          initialized: true,
-        });
+        if (sequence === request.current)
+          approvalListActions.current.updateApprovalListState({
+            isRefreshing: false,
+            initialized: true,
+          });
       }
     },
     [
@@ -275,6 +290,7 @@ function ApprovalListPageContent() {
       indexedAccountId,
       approvalListActions,
       isBulkRevokeApprovalEnabled,
+      request,
     ],
     {
       debounced: POLLING_DEBOUNCE_INTERVAL,
@@ -354,10 +370,53 @@ function ApprovalListPageContent() {
     );
   }, [intl, handleOnManage]);
 
+  const renderTokenActions = useCallback(
+    () =>
+      isEip7702List ? null : (
+        <XStack alignItems="center" gap="$2">
+          {isWatchingWallet || isBulkRevokeApprovalEnabled !== true ? null : (
+            <RevokeSuggestionPill
+              accountId={accountId ?? ''}
+              networkId={networkId ?? ''}
+              indexedAccountId={indexedAccountId}
+              riskyDelegationsCount={
+                delegations.filter((d) => !!d.riskReason).length
+              }
+              onViewDelegations={() => setListType(EApprovalListType.Eip7702)}
+            />
+          )}
+          {renderManageButton()}
+        </XStack>
+      ),
+    [
+      isEip7702List,
+      isWatchingWallet,
+      isBulkRevokeApprovalEnabled,
+      accountId,
+      networkId,
+      indexedAccountId,
+      delegations,
+      renderManageButton,
+    ],
+  );
+  // The navigator mounts headerRight outside the page's approval list provider.
+  const renderHeaderRight = useCallback(
+    () => (
+      <ProviderJotaiContextApprovalList store={store}>
+        {renderTokenActions()}
+      </ProviderJotaiContextApprovalList>
+    ),
+    [store, renderTokenActions],
+  );
   return (
     <Page>
       {media.gtMd ? null : (
-        <Page.Header title={pageTitle} headerRight={renderManageButton} />
+        <Page.Header
+          headerShown
+          title={pageTitle}
+          headerTitle={pageTitle}
+          headerRight={renderHeaderRight}
+        />
       )}
       <ApprovalListBar />
       <Page.Body>
@@ -375,10 +434,29 @@ function ApprovalListPageContent() {
               mb="$3"
             >
               <SizableText size="$heading2xl">{pageTitle}</SizableText>
-              {renderManageButton()}
+              {renderTokenActions()}
             </XStack>
           ) : null}
-          {isBulkRevokeApprovalEnabled === false ? (
+          {showTypeSegment ? (
+            <XStack px="$pagePadding" pb="$3">
+              <ApprovalTypeSegment
+                fullWidth={!media.gtMd}
+                value={listType}
+                onChange={setListType}
+                delegations={delegations}
+              />
+            </XStack>
+          ) : null}
+          {isEip7702List ? (
+            <ScrollView>
+              <Eip7702DelegationList
+                key={`${accountId}:${networkId}`}
+                delegations={delegations}
+                tableLayout={tableLayout}
+              />
+            </ScrollView>
+          ) : null}
+          {!isEip7702List && isBulkRevokeApprovalEnabled === false ? (
             <Empty
               testID="Wallet-Approval-Unsupported-Empty"
               title={intl.formatMessage({
@@ -386,19 +464,20 @@ function ApprovalListPageContent() {
               })}
             />
           ) : null}
-          {isBulkRevokeApprovalEnabled !== false &&
+          {!isEip7702List &&
+          isBulkRevokeApprovalEnabled !== false &&
           (isBulkRevokeApprovalEnabled !== true ||
             !approvalListState.initialized) ? (
             <ApprovalListSkeleton tableLayout={tableLayout} />
           ) : null}
-          {isBulkRevokeApprovalEnabled === true &&
+          {!isEip7702List &&
+          isBulkRevokeApprovalEnabled === true &&
           approvalListState.initialized ? (
             <ApprovalListView
               withHeader
               searchDisabled
               selectDisabled
               filterByNetworkDisabled
-              hideRiskOverview={isWatchingWallet}
               accountId={accountId ?? ''}
               networkId={networkId ?? ''}
               indexedAccountId={indexedAccountId}

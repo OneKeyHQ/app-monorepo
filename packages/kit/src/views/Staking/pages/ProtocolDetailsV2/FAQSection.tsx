@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useId } from 'react';
 
 import {
   Accordion,
@@ -16,6 +16,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes/modal';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
@@ -34,11 +35,16 @@ import { EarnText } from '../../components/ProtocolDetails/EarnText';
 export function FAQSection({
   faqs,
   tokenInfo,
+  desktopEarnLayout,
 }: {
   faqs: IStakeEarnDetail['faqs'];
   tokenInfo?: IEarnTokenInfo;
+  desktopEarnLayout?: boolean;
 }) {
   const media = useMedia();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const faqContentId = useId();
+  const isDesktopEarn = Boolean(desktopEarnLayout && isEarnDesktopDesign);
   const navigation = useAppNavigation();
   const {
     activeAccount: { wallet },
@@ -91,7 +97,7 @@ export function FAQSection({
     ],
   );
   return faqs?.items?.length ? (
-    <YStack pb="$8">
+    <YStack pb={isDesktopEarn ? 0 : '$8'}>
       {/* OK-59335: the server ships a section title alongside the items, it
           just was not rendered — the detail page showed a bare accordion */}
       {faqs.title?.text ? (
@@ -108,6 +114,9 @@ export function FAQSection({
             <Accordion.Item value={String(index)}>
               <Accordion.Trigger
                 unstyled
+                {...(isDesktopEarn
+                  ? { 'aria-controls': `${faqContentId}-${index}` }
+                  : undefined)}
                 flexDirection="row"
                 alignItems="center"
                 justifyContent="space-between"
@@ -143,11 +152,17 @@ export function FAQSection({
                   </>
                 )}
               </Accordion.Trigger>
-              <Accordion.HeightAnimator transition="quick">
+              <Accordion.HeightAnimator
+                transition="quick"
+                {...(isDesktopEarn
+                  ? { id: `${faqContentId}-${index}` }
+                  : undefined)}
+              >
                 <Accordion.Content
                   unstyled
                   p={0}
                   pt="$1"
+                  mt={isDesktopEarn ? -20 : undefined}
                   pb="$5"
                   pr="$8"
                   transition="100ms"

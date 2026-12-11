@@ -27,6 +27,10 @@ const mockAuthState = {
   isPrimeSubscriptionActive: false,
 };
 const mockToolbarState = { enabled: false, selected: false };
+const mockDustSweep = {
+  canDustSweep: false,
+  openDustSweep: jest.fn((_entry: string) => undefined),
+};
 const mockPopover = jest.fn();
 
 jest.mock('react-intl', () => ({
@@ -72,11 +76,13 @@ jest.mock('@onekeyhq/components', () => {
       renderTrigger,
       open,
       onOpenChange,
+      webAnchorElement,
     }: {
       renderContent?: ReactNode;
       renderTrigger?: ReactNode;
       open?: boolean;
       onOpenChange?: (value: boolean) => void;
+      webAnchorElement?: HTMLElement;
     }) => {
       const contentType = React.isValidElement(renderContent)
         ? renderContent.type
@@ -84,6 +90,7 @@ jest.mock('@onekeyhq/components', () => {
       mockPopover({
         open,
         onOpenChange,
+        webAnchorElement,
         kind: typeof contentType === 'function' ? contentType.name : '',
       });
       return React.createElement('div', null, renderTrigger, renderContent);
@@ -111,6 +118,22 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
     pushFullModal: mockPushFullModal,
   }),
 }));
+
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocused: () => true,
+}));
+
+jest.mock(
+  '@onekeyhq/kit/src/views/DustSweep/hooks/useNavigateToDustSweep',
+  () => ({
+    DustSweepEntryCapabilitiesProvider: ({
+      children,
+    }: {
+      children?: ReactNode;
+    }) => children,
+    useActiveAccountDustSweep: () => mockDustSweep,
+  }),
+);
 
 jest.mock('@onekeyhq/kit/src/hooks/useIsDeFiEnabled', () => ({
   useIsDeFiEnabled: () => false,
@@ -214,6 +237,7 @@ describe('TabHeaderSettings history export entry', () => {
     mockAuthState.isPrimeSubscriptionActive = false;
     mockToolbarState.enabled = false;
     mockToolbarState.selected = false;
+    mockDustSweep.canDustSweep = false;
     mockClosePopover.mockResolvedValue(undefined);
     mockWait.mockResolvedValue(undefined);
   });
@@ -257,6 +281,49 @@ describe('TabHeaderSettings history export entry', () => {
       [EHomeWalletTab.Portfolio, undefined],
       [EHomeWalletTab.History, undefined],
     ]);
+  });
+
+  it('lists Dust sweep in the Spot filter panel', async () => {
+    mockDustSweep.canDustSweep = true;
+    render(<TabHeaderSettings focusedTab={ETranslations.dexmarket_spot} />);
+    fireEvent.click(screen.getByTestId('token-list-settings-dust-sweep'));
+    await waitFor(() =>
+      expect(mockDustSweep.openDustSweep).toHaveBeenCalledWith(
+        'tokenListSettings',
+      ),
+    );
+    expect(mockClosePopover).toHaveBeenCalled();
+  });
+
+  it('passes the external web toolbar button to the filter popover', () => {
+    mockToolbarState.enabled = true;
+    const button = document.createElement('button');
+    button.dataset.testid = 'home-media-icon-btn';
+    document.body.appendChild(button);
+    const { unmount } = render(
+      <TabHeaderSettings
+        focusedTab={ETranslations.dexmarket_spot}
+        nativeToolbar={{
+          onConfig: jest.fn(),
+          press: {
+            key: EHomeWalletTab.Portfolio,
+            anchorRect: { x: 1, y: 2, width: 38, height: 38 },
+          },
+        }}
+      />,
+    );
+    try {
+      expect(mockPopover).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'TokenListSettingsContent',
+          open: true,
+          webAnchorElement: button,
+        }),
+      );
+    } finally {
+      unmount();
+      button.remove();
+    }
   });
 
   it('consumes each native request once and closes on tab or capability changes', () => {

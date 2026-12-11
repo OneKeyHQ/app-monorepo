@@ -24,10 +24,13 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { estimatedDateLabel } from '@onekeyhq/kit/src/views/Earn/utils/earnActivationLabel';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IClaimableListItem } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
+
+import { EARN_FULL_WIDTH_BUTTONS, EARN_HALF_BUTTON } from '../EarnFormFooter';
 
 type IOptionItem = IClaimableListItem;
 
@@ -42,6 +45,10 @@ type IOptionListContext = {
 };
 
 const OptionListContext = createContext<IOptionListContext>({});
+
+// A stake still activating is listed, never picked (STAKE-02)
+const isSelectableItem = (item: IClaimableListItem) =>
+  !item.extra?.disabled && item.extra?.activatesAt === undefined;
 
 export type IOnSelectOption = (params: {
   item: IOptionItem;
@@ -85,7 +92,15 @@ const OptionItem = ({
   const { extraFields, activeId } = useContext(OptionListContext);
   const active = activeId === item.id;
   const intl = useIntl();
-  const isDisabled = item.extra?.disabled;
+  const activatesAt = item.extra?.activatesAt;
+  const isWaiting = activatesAt !== undefined;
+  const isDisabled = !isSelectableItem(item);
+  // It keeps its full look, with the day it starts earning where a pick
+  // would show (D398)
+  const waitingLabel = isWaiting
+    ? (estimatedDateLabel(intl, activatesAt) ??
+      intl.formatMessage({ id: ETranslations.earn_pending_activation }))
+    : undefined;
   return (
     <Stack px="$5" py="$2">
       <YStack
@@ -97,7 +112,7 @@ const OptionItem = ({
         borderCurve="continuous"
         overflow="hidden"
         userSelect="none"
-        opacity={isDisabled ? 0.5 : 1}
+        opacity={isDisabled && !isWaiting ? 0.5 : 1}
         cursor={isDisabled ? 'not-allowed' : 'pointer'}
       >
         <XStack
@@ -121,6 +136,7 @@ const OptionItem = ({
             <Stack pr="$3">
               <Token
                 tokenImageUri={token.logoURI}
+                symbol={token.symbol}
                 networkImageUri={network?.logoURI}
               />
             </Stack>
@@ -144,6 +160,11 @@ const OptionItem = ({
               </NumberSizeableText>
             </YStack>
           </XStack>
+          {waitingLabel ? (
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {waitingLabel}
+            </SizableText>
+          ) : null}
           {item.isPending ? (
             <Stack>
               <Badge badgeType="info">
@@ -197,6 +218,7 @@ type IOptionListProps = {
   token: IToken;
   onPress?: IOnSelectOption;
   onConfirmText?: string;
+  onCancelText?: string;
   network?: {
     networkId: string;
     name: string;
@@ -207,6 +229,14 @@ type IOptionListProps = {
   description?: {
     text: string;
   };
+  /**
+   * Show the description whenever there is one. By default it only explains
+   * disabled items; a list whose note explains a badge instead (OK-61790,
+   * Unitas "In wallet") turns this on.
+   */
+  showDescription?: boolean;
+  /** Holds the confirm button, e.g. while an earlier send is unconfirmed */
+  confirmDisabled?: boolean;
 };
 
 export const OptionList = ({
@@ -215,16 +245,16 @@ export const OptionList = ({
   network,
   onPress,
   onConfirmText,
+  onCancelText,
   extraFields,
   ListHeaderComponent,
   description,
+  showDescription,
+  confirmDisabled,
 }: IOptionListProps) => {
   const appNavigation = useAppNavigation();
   // Find the first non-disabled item as the default active item
-  const firstEnabledItem = useMemo(
-    () => items.find((item) => !item.extra?.disabled),
-    [items],
-  );
+  const firstEnabledItem = useMemo(() => items.find(isSelectableItem), [items]);
   const [activeId, setActiveId] = useState(firstEnabledItem?.id);
   const [loading, setLoading] = useState(false);
 
@@ -266,13 +296,13 @@ export const OptionList = ({
     if (!activeId) return true;
     const find = items.find(
       (item) =>
-        item.id === activeId && !item.isPending && !item.extra?.disabled,
+        item.id === activeId && !item.isPending && isSelectableItem(item),
     );
     return !find;
   }, [activeId, items]);
 
   const ListFooterComponent = useMemo(() => {
-    if (hasDisabledItems && description?.text) {
+    if ((hasDisabledItems || showDescription) && description?.text) {
       return (
         <Stack px="$5" py="$4">
           <SizableText size="$bodySm" color="$textSubdued" textAlign="center">
@@ -282,7 +312,7 @@ export const OptionList = ({
       );
     }
     return null;
-  }, [hasDisabledItems, description?.text]);
+  }, [hasDisabledItems, showDescription, description?.text]);
 
   return (
     <OptionListContext.Provider value={ctx}>
@@ -298,12 +328,16 @@ export const OptionList = ({
         />
         <Page.Footer
           onConfirmText={onConfirmText}
+          onCancelText={onCancelText}
+          buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
           confirmButtonProps={{
+            ...EARN_HALF_BUTTON,
             onPress: onSubmit,
-            disabled: isDisabled,
+            disabled: isDisabled || confirmDisabled,
             loading,
           }}
           cancelButtonProps={{
+            ...EARN_HALF_BUTTON,
             onPress: () => {
               appNavigation.pop();
             },

@@ -32,8 +32,8 @@ transaction audit.
 | --- | --- |
 | Which surface owns the data, navigation, or loading state? | [Architecture](references/app-architecture.md) |
 | How should approval, setup, confirmation, or funding continue? | [Operation flow](references/operation-flow.md) |
-| Which position may be displayed or acted on, and how is it refreshed? | [Portfolio actions](references/portfolio-actions-guide.md) |
-| Which checks can prove this particular change? | [Validation](references/validation.md) |
+| How are positions refreshed, and which actions are available after a partial read? | [Portfolio actions](references/portfolio-actions-guide.md) |
+| How do I verify polling, scoped retry, quote precision, or settlement? | [Validation](references/validation.md) |
 
 Keep domain rules here and follow repository `AGENTS.md` for package boundaries,
 runtime topology, and delivery checks. Use `$1k-trade-swap-market` for quoting

@@ -1,31 +1,24 @@
 name: Mobile Dev Shell iOS Simulator
 
+# Design intent (post-merge CI performance):
+# Push and schedule triggers are centralized in `.github/workflows/dev-artifacts-dispatch.yml`,
+# which runs one fast path pre-filter and one shared SquashFS snapshot lookup before
+# calling this workflow via `workflow_call` only when the OCI tag is missing from GHCR.
+# Keep this workflow filename intact because clients verify Sigstore `--signer-workflow`
+# against `OneKeyHQ/app-monorepo/.github/workflows/mobile-dev-shell-ios-simulator.yml`.
 on:
-  push:
-    branches:
-      - x
-    paths:
-      - '.env.version'
-      - '.github/workflows/mobile-dev-shell-ios-simulator.yml'
-      - '.github/workflows/web-embed-prebundle.yml'
-      - 'apps/mobile/dev-vendor.config.js'
-      - 'apps/mobile/ios/**'
-      - 'apps/mobile/package.json'
-      - 'apps/mobile/plugins/devVendor.js'
-      - 'apps/mobile/react-native.config.js'
-      - 'apps/mobile/scripts/build-mobile-dev-shell.js'
-      - 'apps/mobile/scripts/local-dev-shell-cache.js'
-      - 'apps/mobile/scripts/mobile-dev-shell-resource.js'
-      - 'apps/web-embed/**'
-      - 'development/**'
-      - 'package.json'
-      - 'packages/components/**'
-      - 'packages/core/**'
-      - 'packages/kit/**'
-      - 'packages/kit-bg/**'
-      - 'packages/shared/**'
-      - 'patches/**'
-      - 'yarn.lock'
+  workflow_call:
+    inputs:
+      resolved_tag:
+        description: Pre-resolved immutable OCI tag verified missing by dev-artifacts-dispatch.yml
+        required: false
+        type: string
+        default: ''
+      ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:
+        description: "Allow skipping GPG verification for bundle updates (default: false)"
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:
@@ -36,27 +29,33 @@ on:
 
 env:
   NODE_ENV: production
+  ONEKEY_FONTS_FORCE_FALLBACK: '1'
   YARN_ENABLE_GLOBAL_CACHE: true
-  ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
+  ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
 
 concurrency:
   group: mobile-dev-shell-ios-simulator-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   resolve:
     name: Resolve public iOS Simulator dev shell
+    # GitHub preserves the caller's `github.event_name` inside reusable workflows,
+    # so gate pre-resolved dispatch runs on `inputs.resolved_tag` directly.
+    if: inputs.resolved_tag == ''
     permissions:
       contents: read
+      packages: read
     runs-on: ubuntu-24.04
     outputs:
       exists: ${{ steps.shell.outputs.exists }}
+      tag: ${{ steps.shell.outputs.tag }}
 
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          lfs: true
+          lfs: false
 
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -94,9 +93,13 @@ jobs:
             node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-
 
       - name: Install native ABI inputs
+        id: dependencies
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: yarn install --immutable --mode=skip-build
+          NODE_OPTIONS: '--max_old_space_size=8192'
+        uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
 
       - name: Resolve exact OCI shell
         id: shell
@@ -111,16 +114,24 @@ jobs:
           oci_digest="$(jq -r '.ociDigest // ""' "$status_file")"
           reference="ghcr.io/onekeyhq/mobile-dev-shell:$tag"
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           {
             echo "### iOS Simulator dev shell"
             echo "- Exact OCI reference: \`$reference${oci_digest:+@$oci_digest}\`"
             echo "- Already existed: \`$exists\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Unmount dependency image
+        if: always() && steps.dependencies.outcome != 'skipped'
+        run: python3 .github/scripts/ci-dependencies.py cleanup
+
   build-ios-simulator-dev-shell:
     name: Build iOS Simulator arm64 dev shell
     needs: resolve
-    if: needs.resolve.outputs.exists != 'true'
+    if: >-
+      always() && !cancelled() &&
+      (inputs.resolved_tag != '' ||
+      (needs.resolve.result == 'success' && needs.resolve.outputs.exists != 'true'))
     permissions:
       attestations: write
       contents: read
@@ -219,20 +230,52 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         run: |
-          yarn install --immutable
+          # Skip third-party native addon compilation (e.g. desktop Electron addons);
+          # Yarn's afterInstall hook still runs postinstall (patch-package, copy:inject, fonts:sync).
+          yarn install --immutable --mode=skip-build
 
       - name: Configure Git to use HTTPS instead of SSH
         run: |
           git config --global url."https://github.com/".insteadOf git@github.com:
+
+      - name: Cache CocoaPods downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}
+          restore-keys: |
+            cocoapods-downloads-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache CocoaPods specs repos
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cocoapods/repos
+          key: cocoapods-repos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}
+          restore-keys: |
+            cocoapods-repos-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Pods
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
         run: |
-          cd apps/mobile/ios
           gem install cocoapods -v 1.17.0
-          pod _1.17.0_ install --deployment
+          node <<'NODE'
+          const path = require('node:path');
+          const { installIosPods } = require('./apps/mobile/scripts/build-mobile-dev-shell');
+          installIosPods(path.resolve('apps/mobile/ios'), '1.17.0');
+          NODE
+
+      - name: Verify iOS shell inputs unchanged after pod install
+        env:
+          EXPECTED_EXACT_TAG: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          actual_tag="$(node -e "const { getShellCompatibility } = require('./apps/mobile/scripts/native-dev-shell'); console.log(getShellCompatibility({ platform: 'ios' }).exactTag);")"
+          if [[ "$actual_tag" != "$EXPECTED_EXACT_TAG" ]]; then
+            echo "::error::Native shell inputs changed during pod install. Expected $EXPECTED_EXACT_TAG, got $actual_tag." >&2
+            exit 1
+          fi
 
       - name: Restore web-embed prebundle
         uses: ./.github/actions/restore-web-embed
@@ -247,10 +290,13 @@ jobs:
 
       - name: Create arm64 Simulator app manifest
         id: artifact
+        env:
+          EXPECTED_EXACT_TAG: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
           shell_artifact_key="$(node apps/mobile/scripts/native-dev-shell.js artifact-manifest \
             --platform ios \
+            --expected-exact-tag "$EXPECTED_EXACT_TAG" \
             --artifact apps/mobile/out-dir-bundle/dev-shell/OneKeyWallet-DevShell-ios-simulator-arm64.zip \
             --web-embed-receipt apps/web-embed/out-dir-bundle/web-embed-prebundle-restored.json \
             --output apps/mobile/out-dir-bundle/dev-shell/OneKeyWallet-DevShell-ios-simulator-arm64.json)"
@@ -262,7 +308,6 @@ jobs:
             echo "artifact_tag=mobile-dev-shell-artifact-v3-ios-simulator-arm64-$shell_artifact_key"
             echo "compatibility_key=$shell_compatibility_key"
             echo "compatibility_tag=mobile-dev-shell-contract-v3-ios-simulator-arm64-$shell_compatibility_key"
-            echo "exact_tag=mobile-dev-shell-input-v3-ios-simulator-arm64-$shell_input_key"
             echo "input_key=$shell_input_key"
             echo "native_contract_key=$native_contract_key"
           } >> "$GITHUB_OUTPUT"
@@ -276,7 +321,7 @@ jobs:
           artifact_tag: ${{ steps.artifact.outputs.artifact_tag }}
           compatibility_key: ${{ steps.artifact.outputs.compatibility_key }}
           compatibility_tag: ${{ steps.artifact.outputs.compatibility_tag }}
-          exact_tag: ${{ steps.artifact.outputs.exact_tag }}
+          exact_tag: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
           input_key: ${{ steps.artifact.outputs.input_key }}
           manifest: apps/mobile/out-dir-bundle/dev-shell/OneKeyWallet-DevShell-ios-simulator-arm64.json
           native_contract_key: ${{ steps.artifact.outputs.native_contract_key }}

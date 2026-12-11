@@ -1,0 +1,1644 @@
+/** @jest-environment jsdom */
+
+import { StrictMode, createContext, useContext } from 'react';
+import type { ReactNode } from 'react';
+
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from '@testing-library/react';
+import { createStore } from 'jotai';
+
+import {
+  activeAccountEpochAtom,
+  activeAccountsAtom,
+  defaultActiveAccountInfo,
+  defaultSelectedAccount,
+  selectedAccountsAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
+
+import { EarnOutcomeCarryContext } from '../../../Staking/components/UniversalStake/EarnFormSummary';
+import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
+
+import { EarnFormRunningContext } from './earnFormRunning';
+import { EarnOffersDeposit, useWarmOfferForm } from './EarnOffersDeposit';
+import { readEarnOffersSheet } from './phone/earnOffersSheetStore';
+
+import type { IEarnDepositDoneInfo } from './EarnDepositDone';
+import type { IEarnNetworkAssets } from './useEarnNetworkAssets';
+import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
+
+const mockOnDeposited = jest.fn<
+  void,
+  [string, IEarnDepositDoneInfo, (() => boolean)?]
+>();
+const mockSelectorStore = createStore();
+let mockCurrentForm: {
+  footerActionOverride?: { disabled?: boolean; allowStatusQuery?: boolean };
+  utm?: { utmSource?: string };
+  onDeposited?: (
+    amount?: string,
+    info?: {
+      amount?: string;
+      symbol?: string;
+      receiptOutcome?: IEarnDepositDoneInfo['outcome'];
+    },
+  ) => void;
+  onAmountChange?: (amount: string) => void;
+  initialAmount?: string;
+  payWith?: {
+    preferDepositToken?: boolean;
+    selectedKey?: string;
+    onSelectedKeyChange?: (key: string | undefined) => void;
+    onTokenChange?: (token?: {
+      symbol: string;
+      networkId?: string;
+      isPicked: boolean;
+    }) => void;
+  };
+} = {};
+let mockExternalOwnerToken: string | undefined;
+let mockUseExternalActive = false;
+const mockPopStack = jest.fn();
+const mockPush = jest.fn();
+const mockPushProtocolDetails = jest.fn();
+let mockIsPhoneSheet = false;
+let mockIsPhoneHome = false;
+let mockKeyboardShown = false;
+let mockCarry: {
+  current?: { label: string; values: { main: string }[] };
+} | null = null;
+// What the form's run reports through, as the swap form's does
+let mockBeginRunning: (() => () => void) | undefined;
+
+const mockOffers = [
+  {
+    kind: 'protocol',
+    key: 'a',
+    apr: 5,
+    isFixedRate: false,
+    item: {
+      symbol: 'USDC',
+      network: { networkId: 'evm--1' },
+      provider: { name: 'A', vaultName: 'Alpha', vault: '0xa' },
+    },
+  },
+  {
+    kind: 'protocol',
+    key: 'b',
+    apr: 4,
+    isFixedRate: false,
+    item: {
+      symbol: 'USDC',
+      network: { networkId: 'evm--1' },
+      provider: { name: 'B', vaultName: 'Beta', vault: '0xb' },
+    },
+  },
+];
+
+let mockVisibleOffers = mockOffers;
+
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/components', () => {
+  const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  return {
+    Icon: Box,
+    ScrollView: Box,
+    SizableText: Box,
+    Skeleton: Box,
+    Spinner: Box,
+    XStack: ({
+      children,
+      testID,
+      onPress,
+      'aria-disabled': ariaDisabled,
+    }: {
+      children?: ReactNode;
+      testID?: string;
+      onPress?: () => void;
+      'aria-disabled'?: boolean;
+    }) =>
+      onPress ? (
+        <div
+          data-testid={testID}
+          aria-disabled={ariaDisabled}
+          role="button"
+          tabIndex={0}
+          onClick={onPress}
+          onKeyDown={onPress}
+        >
+          {children}
+        </div>
+      ) : (
+        <div data-testid={testID} aria-disabled={ariaDisabled}>
+          {children}
+        </div>
+      ),
+    YStack: ({
+      children,
+      testID,
+    }: {
+      children?: ReactNode;
+      testID?: string;
+    }) => <div data-testid={testID}>{children}</div>,
+    useIsKeyboardShown: () => mockKeyboardShown,
+    useMedia: () => ({ gtLg: false }),
+  };
+});
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {},
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({ popStack: mockPopStack, push: mockPush }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
+  usePromiseResult: () => ({ result: undefined }),
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit/src/states/jotai/contexts/accountSelector')
+  >('@onekeyhq/kit/src/states/jotai/contexts/accountSelector'),
+  useAccountSelectorContextData: () => ({ store: mockSelectorStore }),
+  useActiveAccount: () => ({
+    activeAccount: mockUseExternalActive
+      ? mockSelectorStore.get(activeAccountsAtom())[0]
+      : {
+          account: { id: 'wallet-a' },
+          indexedAccount: { id: 'indexed-a' },
+        },
+  }),
+  useSelectedAccount: () => ({
+    selectedAccount:
+      mockSelectorStore.get(selectedAccountsAtom())[0] ??
+      defaultSelectedAccount(),
+  }),
+}));
+jest.mock('../../hooks/useVerifiedExternalWalletOwner', () => ({
+  useVerifiedExternalWalletOwner: () => {
+    const token = mockExternalOwnerToken;
+    return {
+      ownerToken: token,
+      isReady: true,
+      isCurrent: () => token === mockExternalOwnerToken,
+      verifyCurrent: async () => token === mockExternalOwnerToken,
+      sharedRevision: '1',
+    };
+  },
+}));
+jest.mock('../../components/desktopHome/useEarnGuideWindow', () => ({
+  useEarnGuideWindow: () => ({}),
+}));
+jest.mock('../../earnPhoneRollout', () => ({
+  useIsEarnPhoneSheet: () => mockIsPhoneSheet,
+  useEarnPhonePhase: (phase: string) => phase === 'home' && mockIsPhoneHome,
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => ({
+  useEarnPortfolioInvestmentsAtom: () => [{}],
+}));
+jest.mock('@onekeyhq/shared/src/utils/earnUtils', () => ({
+  __esModule: true,
+  default: {
+    isPendleProvider: () => false,
+    isProtocolExecutedStake: jest.requireActual<
+      typeof import('@onekeyhq/shared/src/utils/earnUtils')
+    >('@onekeyhq/shared/src/utils/earnUtils').default.isProtocolExecutedStake,
+    shouldSendEarnProtocolVault: () => true,
+  },
+}));
+jest.mock('../../../Staking/components/EarnFormFooter', () => ({
+  EarnFormActionPlacementContext: createContext(''),
+  EarnFormFooter: ({
+    confirmText,
+    confirmButtonProps,
+  }: {
+    confirmText?: string;
+    confirmButtonProps: { testID?: string; disabled?: boolean };
+  }) => (
+    <button
+      type="button"
+      data-testid={confirmButtonProps.testID}
+      disabled={confirmButtonProps.disabled}
+    >
+      {confirmText}
+    </button>
+  ),
+}));
+jest.mock('../../../Staking/components/UniversalStake', () => ({
+  ProtocolSwitchRow: () => null,
+}));
+jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
+  EarnFormCompactContext: createContext(false),
+  EarnFormOffersInlineContext: createContext(false),
+  EarnOutcomeCarryContext: createContext(undefined),
+}));
+jest.mock('../../../Staking/hooks/useEarnAccount', () => ({
+  useEarnAccount: () => ({ earnAccount: undefined }),
+}));
+jest.mock('../../../Staking/hooks/useFitModalHeight', () => ({
+  easeModalHeightChanges: jest.fn(),
+}));
+jest.mock(
+  '../../../Staking/pages/ManagePosition/components/ManagePositionContent',
+  () => ({
+    ManagePositionContent: (
+      props: typeof mockCurrentForm & { offerSwitch?: ReactNode },
+    ) => {
+      mockCarry = useContext(EarnOutcomeCarryContext);
+      mockBeginRunning = useContext(EarnFormRunningContext);
+      mockCurrentForm = props;
+      return <div data-testid="deposit-form">{props.offerSwitch}</div>;
+    },
+    ManageSectionShell: () => null,
+  }),
+);
+jest.mock('../../../Staking/pages/ManagePosition/hooks/useManagePage', () => ({
+  EManagePositionType: { Staking: 'staking', Supply: 'supply' },
+}));
+jest.mock('../../components/desktopHome/earnDesktopHome.utils', () => ({
+  findPositionDeposit: () => undefined,
+  sumPortfolioDeposits: () => [],
+}));
+jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
+  useEarnDesktopHomeCopy: () => ({
+    earnClassHint: (label: string) => `compare ${label}`,
+  }),
+}));
+jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
+  buildKeyboardPressProps: () => ({}),
+}));
+jest.mock('../../earnUtils', () => ({
+  EarnNavigation: {
+    pushToEarnProtocolDetails: (...args: unknown[]) => {
+      mockPushProtocolDetails(...args);
+    },
+  },
+}));
+jest.mock('../../hooks/useEarnAccountKey', () => ({
+  useEarnAccountKey: () => '',
+}));
+jest.mock('../../utils/portfolioAccountScope', () => ({
+  earnPortfolioDataScope: () => '',
+}));
+jest.mock('../EarnAssetSelect/earnAssetClassLabel', () => ({
+  getEarnAssetClassLabel: (_intl: unknown, assetClass: string) => assetClass,
+}));
+jest.mock('../EarnAssetSelect/EarnAssetLogos', () => ({
+  EarnAssetLogos: () => null,
+}));
+jest.mock('../EarnAssetSelect/earnAssetSelect.utils', () => ({
+  scopeAssetSelectTokens: () => [],
+}));
+jest.mock('./earnFirstFrameCache', () => ({
+  buildOffersFirstFrameKey: () => '',
+  readFirstFrame: () => undefined,
+}));
+jest.mock('./EarnOfferFacts', () => ({
+  EarnOfferFacts: ({
+    offer,
+    onDetails,
+  }: {
+    offer: (typeof mockOffers)[number];
+    onDetails: (offer: (typeof mockOffers)[number]) => void;
+  }) => (
+    <button type="button" onClick={() => onDetails(offer)}>
+      details-{offer.key}
+    </button>
+  ),
+}));
+jest.mock('./EarnOfferOptionCard', () => ({
+  EARN_OFFER_OPTION_HEIGHT: 64,
+  EarnOfferOptionCard: ({
+    offer,
+    onSelect,
+    onOpen,
+    facts,
+    payRoute,
+    disabled,
+    ...rest
+  }: {
+    offer: (typeof mockOffers)[number];
+    onSelect?: (offer: (typeof mockOffers)[number]) => void;
+    // The phone form's one card opens the Offers page
+    onOpen?: (offer: (typeof mockOffers)[number]) => void;
+    facts?: ReactNode;
+    payRoute?: string;
+    disabled?: boolean;
+  }) => (
+    <div
+      data-testid={`offer-card-${offer.key}`}
+      data-pay-route={payRoute}
+      data-disabled={disabled ? 'true' : undefined}
+      data-opens={onOpen ? 'true' : undefined}
+      // A card's hover no longer previews another offer's result (EARN-21)
+      data-previews={'onPreview' in rest ? 'true' : undefined}
+    >
+      <button
+        type="button"
+        onClick={() => (onOpen ? onOpen(offer) : onSelect?.(offer))}
+      >
+        {offer.key}
+      </button>
+      {facts}
+    </div>
+  ),
+}));
+jest.mock('./earnRouter.utils', () => ({
+  BETTER_RATE_MIN_GAIN: 1,
+  parseEarnProtocolOfferKey:
+    jest.requireActual<typeof import('./earnRouter.utils')>(
+      './earnRouter.utils',
+    ).parseEarnProtocolOfferKey,
+}));
+jest.mock('./earnRouterModalSize', () => ({
+  EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH: 500,
+}));
+jest.mock('./EarnRouterOffer', () => ({
+  buildOfferRowProps: () => ({}),
+  getOfferSymbol: (
+    offer: (typeof mockOffers)[number] | { offer: { symbol: string } },
+  ) => ('item' in offer ? offer.item.symbol : offer.offer.symbol),
+  getOfferTarget: (
+    offer:
+      | (typeof mockOffers)[number]
+      | { offer: { market: { provider: string } } },
+  ) =>
+    'item' in offer
+      ? `${offer.item.provider.name} ${offer.item.provider.vaultName}`
+      : offer.offer.market.provider,
+  getOfferLogo: (offer: (typeof mockOffers)[number]) => `${offer.key}.png`,
+  useEarnRouterOffers: () => ({ offers: mockVisibleOffers, isLoaded: true }),
+}));
+jest.mock('./useEarnNetworkAssets', () => ({
+  ...jest.requireActual<typeof import('./useEarnNetworkAssets')>(
+    './useEarnNetworkAssets',
+  ),
+  getOfferNetwork: () => ({}),
+  getOfferNetworkId: (offer: { offer?: { market?: { networkId?: string } } }) =>
+    offer.offer?.market?.networkId ?? 'evm--1',
+}));
+jest.mock('./warmEarnDepositFormData', () => ({
+  warmEarnDepositFormData: jest.fn(),
+}));
+
+beforeEach(() => {
+  mockOnDeposited.mockReset();
+  mockPopStack.mockReset();
+  mockPush.mockReset();
+  mockPushProtocolDetails.mockReset();
+  mockIsPhoneSheet = false;
+  mockIsPhoneHome = false;
+  mockKeyboardShown = false;
+  mockCurrentForm = {};
+  mockExternalOwnerToken = undefined;
+  mockUseExternalActive = false;
+  mockCarry = null;
+  mockBeginRunning = undefined;
+  mockVisibleOffers = mockOffers;
+  platformEnv.isNative = false;
+  mockSelectorStore.set(selectedAccountsAtom(), {
+    0: {
+      ...defaultSelectedAccount(),
+      walletId: 'wallet-a',
+      indexedAccountId: 'indexed-a',
+    },
+  });
+  mockSelectorStore.set(activeAccountsAtom(), {
+    0: { ...defaultActiveAccountInfo(), ready: true },
+  });
+  mockSelectorStore.set(activeAccountEpochAtom(), { 0: 1 });
+});
+
+it('asks for an explicit first choice when the linked desktop offer is missing', () => {
+  mockVisibleOffers = [mockOffers[1]];
+  const onOfferChange = jest.fn();
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey="a"
+      onOfferChange={onOfferChange}
+    />,
+  );
+  // The form's frame waits on a card: its button says so and does nothing
+  const firstChoice = screen.getByTestId(
+    'earn-offer-first-choice',
+  ) as HTMLButtonElement;
+  expect(firstChoice.textContent).toBe('defi.select_protocol');
+  expect(firstChoice.disabled).toBe(true);
+  expect(onOfferChange).not.toHaveBeenCalled();
+  expect(mockCurrentForm.onAmountChange).toBeUndefined();
+  fireEvent.click(screen.getByRole('button', { name: 'b' }));
+  expect(onOfferChange).toHaveBeenCalledWith('b');
+  expect(mockCurrentForm.onAmountChange).toBeDefined();
+});
+
+// VAULT-07: a vault page's campaign link rides into the deposits, as the
+// single vault's form carries it whichever protocol it switches to
+it("hands a campaign link's utm to the offer forms", () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey="a"
+      utm={{ utmSource: 'unitas' }}
+    />,
+  );
+  expect(mockCurrentForm.utm).toEqual({ utmSource: 'unitas' });
+  fireEvent.click(screen.getByRole('button', { name: 'b' }));
+  expect(mockCurrentForm.utm).toEqual({ utmSource: 'unitas' });
+});
+
+it('switches between same-chain namesakes only on the newly verified vault and releases the previous receipt owner', () => {
+  const onOfferChange = jest.fn();
+  const props = {
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    offerKey: 'a',
+    onOfferChange,
+  };
+  const pick = {
+    kind: 'token' as const,
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    contractAddress: '0xaaaa',
+    protocolOfferKeys: ['a'],
+  };
+  const view = render(<EarnOffersDeposit {...props} assetPick={pick} />);
+  expect(onOfferChange.mock.calls).toEqual([['a']]);
+  view.rerender(
+    <EarnOffersDeposit
+      {...props}
+      assetPick={{
+        ...pick,
+        contractAddress: '0xbbbb',
+        protocolOfferKeys: ['b'],
+      }}
+    />,
+  );
+  expect(onOfferChange.mock.calls).toEqual([['a'], ['b']]);
+  expect(screen.getByTestId('deposit-form')).toBeTruthy();
+  expect(screen.queryByText('defi.select_protocol')).toBeNull();
+});
+
+it('opens the originally requested offer if it arrives before the user chooses', () => {
+  mockVisibleOffers = [mockOffers[1]];
+  const onOfferChange = jest.fn();
+  const props = {
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    offerKey: 'a',
+    onOfferChange,
+  };
+  const view = render(<EarnOffersDeposit {...props} />);
+  mockVisibleOffers = mockOffers;
+  view.rerender(<EarnOffersDeposit {...props} />);
+  expect(onOfferChange.mock.calls).toEqual([['a']]);
+});
+
+it('keeps the mounted form and receipt owner when the open offer disappears, and blocks a fresh deposit', () => {
+  const onOfferChange = jest.fn();
+  const options = {
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    offerKey: 'a',
+    onOfferChange,
+    onDeposited: mockOnDeposited,
+  };
+  const view = render(<EarnOffersDeposit {...options} />);
+  const finish = mockCurrentForm.onDeposited;
+  const form = screen.getByTestId('deposit-form');
+  mockVisibleOffers = [mockOffers[1]];
+  view.rerender(<EarnOffersDeposit {...options} />);
+  expect(screen.getByTestId('deposit-form')).toBe(form);
+  expect(mockCurrentForm.footerActionOverride).toEqual(
+    expect.objectContaining({ disabled: true, allowStatusQuery: true }),
+  );
+  expect(onOfferChange.mock.calls).toEqual([['a']]);
+  act(() => finish?.('2'));
+  expect(mockOnDeposited).toHaveBeenCalledWith(
+    '2',
+    expect.objectContaining({ target: 'A Alpha' }),
+    expect.any(Function),
+  );
+  mockVisibleOffers = [];
+  view.rerender(<EarnOffersDeposit {...options} />);
+  expect(screen.getByTestId('deposit-form')).toBe(form);
+  expect(mockCurrentForm.footerActionOverride?.disabled).toBe(true);
+  mockVisibleOffers = mockOffers;
+  view.rerender(<EarnOffersDeposit {...options} />);
+  expect(mockCurrentForm.footerActionOverride).toBeUndefined();
+  expect(onOfferChange.mock.calls).toEqual([['a']]);
+});
+
+it('invalidates a captured selector when only the external account selection changes', () => {
+  const externalId = 'external--wc--test--evm';
+  const dbAccount = {
+    id: externalId,
+    name: 'External',
+    type: undefined,
+    path: '',
+    coinType: '60',
+    impl: 'evm',
+    pub: '',
+    address: '',
+    addresses: {},
+    connectedAddresses: { evm: '0xaaa,0xbbb' },
+    selectedAddress: { evm: 0 },
+    connectionInfoRaw: undefined,
+  };
+  const active = {
+    ...defaultActiveAccountInfo(),
+    ready: true,
+    dbAccount,
+  };
+  mockSelectorStore.set(selectedAccountsAtom(), {
+    0: {
+      ...defaultSelectedAccount(),
+      walletId: 'external',
+      othersWalletAccountId: externalId,
+    },
+  });
+  mockSelectorStore.set(activeAccountsAtom(), { 0: active });
+  const view = renderHook(() => useEarnSelectorRevision());
+  const previous = view.result.current.isCurrent;
+  expect(previous()).toBe(true);
+  act(() => {
+    mockSelectorStore.set(activeAccountsAtom(), {
+      0: {
+        ...active,
+        dbAccount: { ...dbAccount, name: 'Renamed' },
+      },
+    });
+    expect(previous()).toBe(true);
+    mockSelectorStore.set(activeAccountsAtom(), {
+      0: {
+        ...active,
+        dbAccount: { ...dbAccount, selectedAddress: { evm: 1 } },
+      },
+    });
+    expect(previous()).toBe(false);
+    mockSelectorStore.set(activeAccountsAtom(), { 0: active });
+    expect(previous()).toBe(false);
+  });
+  expect(view.result.current.isCurrent()).toBe(true);
+});
+
+it('keeps amount and pay token with the external wallet address that owns them', () => {
+  const externalId = 'external--wc--test--evm';
+  const addresses = [
+    '0x1111111111111111111111111111111111111111',
+    '0x2222222222222222222222222222222222222222',
+  ] as const;
+  const externalActive = (selectedIndex: 0 | 1) => {
+    const address = addresses[selectedIndex];
+    const dbAccount = {
+      id: externalId,
+      name: 'External',
+      type: undefined,
+      path: '',
+      coinType: '60',
+      impl: 'evm',
+      pub: '',
+      address: '',
+      addresses: {},
+      connectedAddresses: { evm: addresses.join(',') },
+      selectedAddress: { evm: selectedIndex },
+      connectionInfoRaw: undefined,
+    };
+    return {
+      ...defaultActiveAccountInfo(),
+      ready: true,
+      isOthersWallet: true,
+      wallet: {
+        id: 'external',
+        name: 'External',
+        type: 'external' as const,
+        backuped: true,
+        accounts: [externalId],
+        nextIds: {},
+        walletNo: 0,
+      },
+      dbAccount,
+      account: {
+        ...dbAccount,
+        address,
+        addressDetail: {
+          isValid: true,
+          networkId: 'evm--1',
+          address,
+          baseAddress: address,
+          normalizedAddress: address,
+          displayAddress: address,
+          allowEmptyAddress: false,
+        },
+      },
+    };
+  };
+  function SelectorAlignment() {
+    const { isAligned } = useEarnSelectorRevision();
+    return <span data-testid="selector-aligned">{String(isAligned)}</span>;
+  }
+  const selected = {
+    ...defaultSelectedAccount(),
+    walletId: 'external',
+    othersWalletAccountId: externalId,
+  };
+  mockUseExternalActive = true;
+  mockSelectorStore.set(selectedAccountsAtom(), { 0: selected });
+  mockSelectorStore.set(activeAccountsAtom(), { 0: externalActive(0) });
+  mockExternalOwnerToken = 'owner-a';
+  const tree = (
+    <>
+      <SelectorAlignment />
+      <EarnOffersDeposit symbol="USDC" networkId="evm--1" />
+    </>
+  );
+  const view = render(tree);
+  expect(screen.getByTestId('selector-aligned').textContent).toBe('true');
+  act(() => {
+    mockCurrentForm.onAmountChange?.('2');
+    mockCurrentForm.payWith?.onSelectedKeyChange?.('token-a');
+  });
+  const oldAmountChange = mockCurrentForm.onAmountChange;
+  const oldPayKeyChange = mockCurrentForm.payWith?.onSelectedKeyChange;
+  fireEvent.click(screen.getByRole('button', { name: 'b' }));
+  expect(mockCurrentForm.initialAmount).toBe('2');
+  expect(mockCurrentForm.payWith?.selectedKey).toBe('token-a');
+  act(() => {
+    mockExternalOwnerToken = 'owner-b';
+    mockSelectorStore.set(activeAccountsAtom(), { 0: externalActive(1) });
+  });
+  view.rerender(tree);
+  expect(screen.getByTestId('selector-aligned').textContent).toBe('true');
+  expect(mockCurrentForm.initialAmount).toBeUndefined();
+  expect(mockCurrentForm.payWith?.selectedKey).toBeUndefined();
+  act(() => {
+    mockExternalOwnerToken = 'owner-a';
+    mockSelectorStore.set(activeAccountsAtom(), { 0: externalActive(0) });
+  });
+  view.rerender(tree);
+  expect(screen.getByTestId('selector-aligned').textContent).toBe('true');
+  expect(mockCurrentForm.initialAmount).toBe('2');
+  expect(mockCurrentForm.payWith?.selectedKey).toBe('token-a');
+  act(() => {
+    oldAmountChange?.('9');
+    oldPayKeyChange?.('stale-token');
+    mockExternalOwnerToken = 'owner-b';
+    mockSelectorStore.set(activeAccountsAtom(), { 0: externalActive(1) });
+  });
+  view.rerender(tree);
+  expect(mockCurrentForm.initialAmount).toBeUndefined();
+  expect(mockCurrentForm.payWith?.selectedKey).toBeUndefined();
+  act(() => {
+    mockExternalOwnerToken = 'owner-a';
+    mockSelectorStore.set(activeAccountsAtom(), { 0: externalActive(0) });
+  });
+  view.rerender(tree);
+  expect(mockCurrentForm.initialAmount).toBe('2');
+  expect(mockCurrentForm.payWith?.selectedKey).toBe('token-a');
+});
+
+it('forwards the verified external owner with a draft opened in protocol details', async () => {
+  mockSelectorStore.set(selectedAccountsAtom(), {
+    0: {
+      ...defaultSelectedAccount(),
+      walletId: 'external',
+      othersWalletAccountId: 'external--wc--test--0',
+    },
+  });
+  mockExternalOwnerToken = 'owner-a';
+  render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+  act(() => {
+    mockCurrentForm.onAmountChange?.('2');
+    mockCurrentForm.payWith?.onSelectedKeyChange?.('token-a');
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(mockPushProtocolDetails).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      amount: '2',
+      payKey: 'token-a',
+      draftOwner: { accountId: 'external--wc--test--0', ownerToken: 'owner-a' },
+    }),
+  );
+});
+
+it('ignores a hidden form amount callback while its external owner is being revalidated', async () => {
+  mockSelectorStore.set(selectedAccountsAtom(), {
+    0: {
+      ...defaultSelectedAccount(),
+      walletId: 'external',
+      othersWalletAccountId: 'external--wc--test--0',
+    },
+  });
+  mockExternalOwnerToken = 'owner-a';
+  const options = {
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    offerKey: 'a',
+    networkAssets: {
+      tokens: [],
+      offersBySymbol: new Map(),
+      heldNetworkIdsBySymbol: new Map(),
+      networks: [],
+      networkById: new Map(),
+      stableSymbols: new Set<string>(),
+      isLoaded: false,
+    },
+  };
+  const view = render(<EarnOffersDeposit {...options} />);
+  act(() => {
+    mockCurrentForm.onAmountChange?.('2');
+    mockCurrentForm.payWith?.onSelectedKeyChange?.('token-a');
+    mockCurrentForm.payWith?.onTokenChange?.({
+      symbol: 'USDC',
+      networkId: 'evm--1',
+      isPicked: true,
+    });
+  });
+  const previousOnAmountChange = mockCurrentForm.onAmountChange;
+  const previousOnPayKeyChange = mockCurrentForm.payWith?.onSelectedKeyChange;
+  const previousOnTokenChange = mockCurrentForm.payWith?.onTokenChange;
+  act(() => {
+    mockExternalOwnerToken = undefined;
+    mockSelectorStore.set(activeAccountEpochAtom(), { 0: 2 });
+  });
+  view.rerender(<EarnOffersDeposit {...options} />);
+  act(() => {
+    previousOnAmountChange?.('999');
+    previousOnPayKeyChange?.('token-stale');
+    previousOnTokenChange?.({
+      symbol: 'ETH',
+      networkId: 'evm--1',
+      isPicked: true,
+    });
+  });
+  mockExternalOwnerToken = 'owner-a';
+  view.rerender(<EarnOffersDeposit {...options} />);
+  act(() => {
+    previousOnAmountChange?.('888');
+    previousOnPayKeyChange?.('token-late');
+    previousOnTokenChange?.({
+      symbol: 'ETH',
+      networkId: 'evm--1',
+      isPicked: true,
+    });
+  });
+  expect(
+    screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
+  ).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(mockPushProtocolDetails).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ amount: '2', payKey: 'token-a' }),
+  );
+  mockPushProtocolDetails.mockClear();
+  act(() => {
+    mockCurrentForm.onAmountChange?.('3');
+    mockCurrentForm.payWith?.onSelectedKeyChange?.('token-b');
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(mockPushProtocolDetails).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ amount: '3', payKey: 'token-b' }),
+  );
+  act(() => {
+    mockCurrentForm.payWith?.onTokenChange?.({
+      symbol: 'ETH',
+      networkId: 'evm--1',
+      isPicked: true,
+    });
+  });
+  expect(
+    screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
+  ).toBe('swap');
+});
+
+it.each([
+  ['USDC', 'evm--1', null],
+  ['USDT', 'evm--1', 'swap'],
+  ['USDC', 'evm--56', 'bridge'],
+  ['USDT', 'evm--56', 'bridge'],
+] as const)(
+  'only labels available desktop funding routes for %s on %s',
+  (symbol, networkId, expectedRoute) => {
+    const [first, second] = mockOffers;
+    mockVisibleOffers = [
+      {
+        ...first,
+        item: {
+          ...first.item,
+          provider: { ...first.item.provider, name: 'Unitas' },
+        },
+      },
+      second,
+    ];
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="a"
+        networkAssets={{
+          tokens: [],
+          offersBySymbol: new Map(),
+          heldNetworkIdsBySymbol: new Map(),
+          networks: [],
+          networkById: new Map(),
+          stableSymbols: new Set(),
+          isLoaded: false,
+        }}
+      />,
+    );
+    act(() => {
+      mockCurrentForm.payWith?.onTokenChange?.({
+        symbol,
+        networkId,
+        isPicked: true,
+      });
+    });
+    expect(
+      screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
+    ).toBeNull();
+    expect(
+      screen.getByTestId('offer-card-b').getAttribute('data-pay-route'),
+    ).toBe(expectedRoute);
+  },
+);
+
+it('drops old receipt callbacks synchronously when selection changes away and back', () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  const old = mockCurrentForm.onDeposited;
+  act(() => {
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'wallet-b',
+        indexedAccountId: 'indexed-b',
+      },
+    });
+    old?.('1', { amount: '1', symbol: 'USDC' });
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'wallet-a',
+        indexedAccountId: 'indexed-a',
+      },
+    });
+    old?.('1', { amount: '1', symbol: 'USDC' });
+  });
+  expect(mockOnDeposited).not.toHaveBeenCalled();
+});
+
+it('accepts a current receipt after StrictMode subscription replay', () => {
+  render(
+    <StrictMode>
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        onDeposited={mockOnDeposited}
+      />
+    </StrictMode>,
+  );
+  act(() =>
+    mockCurrentForm.onDeposited?.('1', { amount: '1', symbol: 'USDC' }),
+  );
+  expect(mockOnDeposited).toHaveBeenCalledTimes(1);
+});
+
+it('drops the old receipt after another offer has committed', () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  const submitted = mockCurrentForm.onDeposited;
+  expect(submitted).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'b' }));
+  act(() => submitted?.('1', { amount: '1', symbol: 'USDC' }));
+  expect(mockOnDeposited).not.toHaveBeenCalled();
+});
+
+it('keeps the submitted offer if its callback runs before a new offer commits', () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  const old = mockCurrentForm.onDeposited;
+  act(() => {
+    fireEvent.click(screen.getByRole('button', { name: 'b' }));
+    old?.('1', { amount: '1', symbol: 'USDC' });
+  });
+  expect(mockOnDeposited).toHaveBeenCalledWith(
+    '1',
+    expect.objectContaining({ target: 'A Alpha', targetLogoURI: 'a.png' }),
+    expect.any(Function),
+  );
+});
+
+it('invalidates the captured receipt guard before a delayed view is shown', () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  act(() => mockCurrentForm.onDeposited?.('1', { symbol: 'USDC' }));
+  const receiptGuard = mockOnDeposited.mock.calls[0]?.[2];
+  expect(receiptGuard?.()).toBe(true);
+  act(() => {
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'wallet-b',
+        indexedAccountId: 'indexed-b',
+      },
+    });
+    expect(receiptGuard?.()).toBe(false);
+  });
+});
+
+// Web and the extension used to report a completion without an amount as a
+// deposit of the typed amount, with no receipt guard. Every platform now
+// keeps Electron's rule (the other cases here run as web); native too. Native
+// forms capture no submission estimate, so the receipt there keeps the
+// figure the form carried
+it('keeps the receipt rules and the carried outcome on native', () => {
+  platformEnv.isNative = true;
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  act(() => mockCurrentForm.onAmountChange?.('2'));
+  act(() => mockCurrentForm.onDeposited?.());
+  expect(mockOnDeposited).not.toHaveBeenCalled();
+  const carried = { label: 'annual earnings', values: [{ main: '0.1 USDC' }] };
+  expect(mockCarry).not.toBeNull();
+  act(() => {
+    if (mockCarry) mockCarry.current = carried;
+  });
+  act(() => mockCurrentForm.onDeposited?.('1', { symbol: 'USDC' }));
+  expect(mockOnDeposited).toHaveBeenCalledWith(
+    '1',
+    expect.objectContaining({ amount: '1', outcome: carried }),
+    expect.any(Function),
+  );
+});
+
+it('does not report an activation as a deposit using the typed amount', () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  act(() => mockCurrentForm.onAmountChange?.('2'));
+  act(() => mockCurrentForm.onDeposited?.());
+  expect(mockOnDeposited).not.toHaveBeenCalled();
+});
+
+it('does not use a later form estimate as the desktop submitted amount outcome', () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  const submitted = mockCurrentForm.onDeposited;
+  act(() => {
+    mockCurrentForm.onAmountChange?.('2');
+    if (mockCarry)
+      mockCarry.current = {
+        label: 'a year',
+        values: [{ main: 'new estimate' }],
+      };
+    submitted?.('1', { amount: '1', symbol: 'USDC' });
+  });
+  expect(mockOnDeposited).toHaveBeenCalledWith(
+    '1',
+    expect.objectContaining({ amount: '1', outcome: undefined }),
+    expect.any(Function),
+  );
+});
+
+it('uses the submission estimate after a newer amount has rendered', () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  const outcome = { label: 'annual earnings', values: [{ main: '0.05 USDC' }] };
+  const submitted = mockCurrentForm.onDeposited;
+  act(() => {
+    mockCurrentForm.onAmountChange?.('2');
+    if (mockCarry)
+      mockCarry.current = {
+        label: 'annual earnings',
+        values: [{ main: '0.1 USDC' }],
+      };
+    submitted?.('1', { amount: '1', symbol: 'USDC', receiptOutcome: outcome });
+  });
+  expect(mockOnDeposited).toHaveBeenCalledWith(
+    '1',
+    expect.objectContaining({ amount: '1', outcome }),
+    expect.any(Function),
+  );
+});
+
+it('restores a details draft only for its verified external owner', () => {
+  const externalId = 'external--wc--test--0';
+  mockSelectorStore.set(selectedAccountsAtom(), {
+    0: {
+      ...defaultSelectedAccount(),
+      walletId: 'external',
+      othersWalletAccountId: externalId,
+    },
+  });
+  mockExternalOwnerToken = 'owner-b';
+  const props = {
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    amount: '2',
+    startPayKey: 'token-a',
+    draftOwner: { accountId: externalId, ownerToken: 'owner-a' },
+  };
+  const view = render(<EarnOffersDeposit {...props} />);
+  expect(mockCurrentForm.initialAmount).toBeUndefined();
+  expect(mockCurrentForm.payWith?.selectedKey).toBeUndefined();
+  mockExternalOwnerToken = 'owner-a';
+  view.rerender(<EarnOffersDeposit {...props} />);
+  expect(mockCurrentForm.initialAmount).toBe('2');
+  expect(mockCurrentForm.payWith?.selectedKey).toBe('token-a');
+});
+
+describe('the window while its form works (EARN-01, EARN-07, EARN-09, EARN-12, EARN-21, EARN-26)', () => {
+  const stableAssets = (
+    heldNetworkIds: string[] = [],
+    offers = [mockOffers[0]],
+  ): IEarnNetworkAssets =>
+    ({
+      tokens: [
+        { symbol: 'USDC', type: 'stable', rate: 4, logoURI: 'usdc.png' },
+        { symbol: 'USDT', type: 'stable', rate: 6, logoURI: 'usdt.png' },
+      ],
+      offersBySymbol: new Map([['usdc', offers]]),
+      heldNetworkIdsBySymbol: new Map([['usdc', heldNetworkIds]]),
+      networks: [],
+      networkById: new Map(),
+      stableSymbols: new Set(['usdc', 'usdt']),
+      isLoaded: true,
+    }) as unknown as IEarnNetworkAssets;
+
+  it("ends one token's offers on its whole kind, under an offer alone too", () => {
+    const onCompareClass = jest.fn();
+    const onAssetPickChange = jest.fn();
+    const draw = () => (
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        networkAssets={stableAssets()}
+        onCompareClass={onCompareClass}
+        onAssetPickChange={onAssetPickChange}
+      />
+    );
+    const view = render(draw());
+    const hint = screen.getByTestId('earn-offer-class-hint');
+    // Every token of the kind, at the best rate any pays
+    expect(hint.textContent).toContain('compare stable');
+    expect(hint.textContent).toContain('earn_offer_up_to_rate__title');
+    // A card's hover no longer previews another offer's result
+    expect(
+      screen.getByTestId('offer-card-a').getAttribute('data-previews'),
+    ).toBeNull();
+    // The desktop design opens the home's list of the kind
+    fireEvent.click(hint);
+    expect(onCompareClass).toHaveBeenCalledWith('stable');
+    expect(onAssetPickChange).not.toHaveBeenCalled();
+    view.unmount();
+    // The phone compares it in place until its Offers page
+    platformEnv.isNative = true;
+    render(draw());
+    fireEvent.click(screen.getByTestId('earn-offer-class-hint'));
+    expect(onAssetPickChange).toHaveBeenCalledWith({
+      kind: 'class',
+      assetClass: 'stable',
+      networkId: undefined,
+    });
+    expect(onCompareClass).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands the phone's Offers page the row comparing the kind (P412, P466)", () => {
+    mockIsPhoneSheet = true;
+    platformEnv.isNative = true;
+    const onCompareClass = jest.fn();
+    const onAssetPickChange = jest.fn();
+    const draw = () => (
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        networkAssets={stableAssets()}
+        onCompareClass={onCompareClass}
+        onAssetPickChange={onAssetPickChange}
+      />
+    );
+    const view = render(draw());
+    fireEvent.click(screen.getByRole('button', { name: 'a' }));
+    const { sheetId } = mockPush.mock.calls[0][1] as { sheetId: string };
+    // Today's phone home lists no kind: the form compares it in place
+    const inPlace = readEarnOffersSheet(sheetId)?.compareClass;
+    expect(inPlace).toMatchObject({
+      assetClass: 'stable',
+      rate: 6,
+      logos: ['usdt.png', 'usdc.png'],
+      opensHome: false,
+    });
+    act(() => inPlace?.onPress());
+    expect(onAssetPickChange).toHaveBeenCalledWith({
+      kind: 'class',
+      assetClass: 'stable',
+      networkId: undefined,
+    });
+    expect(onCompareClass).not.toHaveBeenCalled();
+    view.unmount();
+    // The phone design's home lists the kind itself
+    mockIsPhoneHome = true;
+    render(draw());
+    fireEvent.click(screen.getByRole('button', { name: 'a' }));
+    const { sheetId: homeSheetId } = mockPush.mock.calls[1][1] as {
+      sheetId: string;
+    };
+    const toHome = readEarnOffersSheet(homeSheetId)?.compareClass;
+    expect(toHome?.opensHome).toBe(true);
+    act(() => toHome?.onPress());
+    expect(onCompareClass).toHaveBeenCalledWith('stable');
+    expect(onAssetPickChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds the cards, the kind and the details still while the form runs', async () => {
+    const onOfferChange = jest.fn();
+    const onRunningChange = jest.fn();
+    const onCompareClass = jest.fn();
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="a"
+        networkAssets={stableAssets([], mockOffers)}
+        onOfferChange={onOfferChange}
+        onRunningChange={onRunningChange}
+        onCompareClass={onCompareClass}
+      />,
+    );
+    expect(mockBeginRunning).toBeDefined();
+    // The open offer is reported as it mounts
+    onOfferChange.mockClear();
+    let end: (() => void) | undefined;
+    act(() => {
+      end = mockBeginRunning?.();
+    });
+    expect(onRunningChange).toHaveBeenLastCalledWith(true);
+    expect(
+      screen.getByTestId('offer-card-b').getAttribute('data-disabled'),
+    ).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'b' }));
+    expect(onOfferChange).not.toHaveBeenCalled();
+    const hint = screen.getByTestId('earn-offer-class-hint');
+    expect(hint.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(hint);
+    expect(onCompareClass).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+      await Promise.resolve();
+    });
+    expect(mockPushProtocolDetails).not.toHaveBeenCalled();
+    act(() => end?.());
+    expect(onRunningChange).toHaveBeenLastCalledWith(false);
+    expect(
+      screen.getByTestId('offer-card-b').getAttribute('data-disabled'),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'b' }));
+    expect(onOfferChange).toHaveBeenCalledWith('b');
+  });
+
+  it("pays on the card's own network where the token is held there", () => {
+    const view = render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        networkAssets={stableAssets(['evm--8453', 'evm--1'], mockOffers)}
+      />,
+    );
+    // More of it on Base, but some on the card's network: no bridge first
+    expect(
+      screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
+    ).toBeNull();
+    view.rerender(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        networkAssets={stableAssets(['evm--8453'], mockOffers)}
+      />,
+    );
+    expect(
+      screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
+    ).toBe('bridge');
+  });
+
+  it('leaves Pay with where it is as an external wallet types', () => {
+    mockSelectorStore.set(selectedAccountsAtom(), {
+      0: {
+        ...defaultSelectedAccount(),
+        walletId: 'external',
+        othersWalletAccountId: 'external--wc--test--0',
+      },
+    });
+    mockExternalOwnerToken = 'owner-a';
+    const view = render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+    expect(mockCurrentForm.payWith?.preferDepositToken).toBe(false);
+    act(() => {
+      mockCurrentForm.onAmountChange?.('2');
+    });
+    // The draft follows the typing, which never moves Pay with
+    view.rerender(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+    expect(mockCurrentForm.payWith?.preferDepositToken).toBe(false);
+  });
+
+  it('starts Pay with on the deposit token for an amount the window opens with', () => {
+    render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" amount="5" />);
+    expect(mockCurrentForm.payWith?.preferDepositToken).toBe(true);
+    expect(mockCurrentForm.initialAmount).toBe('5');
+  });
+
+  it("reads a market on another network ahead with that network's account", async () => {
+    const { warmEarnDepositFormData } = jest.requireMock<{
+      warmEarnDepositFormData: jest.Mock;
+    }>('./warmEarnDepositFormData');
+    warmEarnDepositFormData.mockClear();
+    const proxy = jest.requireMock<{
+      default: { serviceStaking?: { getEarnAccount: jest.Mock } };
+    }>('@onekeyhq/kit/src/background/instance/backgroundApiProxy').default;
+    const getEarnAccount = jest
+      .fn()
+      .mockResolvedValueOnce({
+        account: { id: 'base-account', indexedAccountId: 'indexed-a' },
+      })
+      .mockResolvedValueOnce(undefined);
+    proxy.serviceStaking = { getEarnAccount };
+    const market = {
+      kind: 'lending',
+      key: 'market',
+      apr: 3,
+      isFixedRate: false,
+      offer: {
+        symbol: 'USDC',
+        reserveAddress: '0xreserve',
+        logoURI: 'usdc.png',
+        market: {
+          networkId: 'evm--8453',
+          provider: 'aave',
+          marketAddress: '0xmarket',
+        },
+      },
+    } as unknown as IEarnDesktopHoldOffer;
+    const { result } = renderHook(() =>
+      useWarmOfferForm({ networkId: 'evm--1', symbol: 'USDC' }),
+    );
+    await act(async () => {
+      result.current(market);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getEarnAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: 'evm--8453',
+        indexedAccountId: 'indexed-a',
+      }),
+    );
+    expect(warmEarnDepositFormData).toHaveBeenCalledTimes(1);
+    expect(warmEarnDepositFormData).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: 'evm--8453',
+        accountId: 'base-account',
+        marketAddress: '0xmarket',
+      }),
+    );
+    // No account there: nothing read under params the form never uses
+    await act(async () => {
+      result.current(market);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(warmEarnDepositFormData).toHaveBeenCalledTimes(1);
+    delete proxy.serviceStaking;
+  });
+});
+
+// SIMPLIFY §6: the window once kept the card picked last as the one shown
+// while the form had moved to another token's best offer, and the form
+// stayed dimmed with its confirm held once the token came back. Nothing but
+// the open offer decides the form now
+it('opens the best offer, free to confirm, after the token changes away and back (SIMP-6)', () => {
+  const onOfferChange = jest.fn();
+  const view = render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onOfferChange={onOfferChange}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'b' }));
+  expect(onOfferChange).toHaveBeenLastCalledWith('b');
+  view.rerender(
+    <EarnOffersDeposit
+      symbol="USDT"
+      networkId="evm--1"
+      onOfferChange={onOfferChange}
+    />,
+  );
+  view.rerender(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onOfferChange={onOfferChange}
+    />,
+  );
+  expect(onOfferChange).toHaveBeenLastCalledWith('a');
+  expect(screen.getByTestId('deposit-form')).toBeTruthy();
+  expect(mockCurrentForm.footerActionOverride).toBeUndefined();
+  expect(
+    screen.getByTestId('offer-card-a').getAttribute('data-disabled'),
+  ).toBeNull();
+  expect(
+    screen.getByTestId('offer-card-b').getAttribute('data-disabled'),
+  ).toBeNull();
+  // A pick goes straight to the form, as before the round trip
+  fireEvent.click(screen.getByRole('button', { name: 'b' }));
+  expect(onOfferChange).toHaveBeenLastCalledWith('b');
+});
+
+it('names the protocol the deposit went to, for My portfolio to scroll to', () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  act(() =>
+    mockCurrentForm.onDeposited?.('1', { amount: '1', symbol: 'USDC' }),
+  );
+  expect(mockOnDeposited).toHaveBeenCalledTimes(1);
+  expect(mockOnDeposited.mock.calls[0][1].provider).toBe('A');
+});
+
+describe('a vault the offers no longer list (VAULT-07)', () => {
+  it("hands the window to that vault's own form, never another vault's", () => {
+    mockVisibleOffers = [mockOffers[1]];
+    const onOfferMissing = jest.fn();
+    const onOfferChange = jest.fn();
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="evm--1-C-0xc"
+        onOfferChange={onOfferChange}
+        onOfferMissing={onOfferMissing}
+      />,
+    );
+    expect(onOfferMissing).toHaveBeenCalledTimes(1);
+    expect(onOfferMissing).toHaveBeenCalledWith({
+      networkId: 'evm--1',
+      provider: 'C',
+      vault: '0xc',
+    });
+    expect(screen.queryByTestId('earn-offer-first-choice')).toBeNull();
+    expect(screen.queryByTestId('offer-card-b')).toBeNull();
+    expect(mockCurrentForm.onAmountChange).toBeUndefined();
+    expect(onOfferChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the first choice for a market's key, which names no vault", () => {
+    mockVisibleOffers = [mockOffers[1]];
+    const onOfferMissing = jest.fn();
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="0xmarket:0xreserve"
+        onOfferMissing={onOfferMissing}
+      />,
+    );
+    expect(onOfferMissing).not.toHaveBeenCalled();
+    expect(screen.getByTestId('earn-offer-first-choice')).toBeTruthy();
+  });
+});
+
+describe("the phone design's panel (P410, P412, P490, P491)", () => {
+  beforeEach(() => {
+    mockIsPhoneSheet = true;
+  });
+
+  it('shows the open offer as one card that opens the Offers page, and takes the pick made there', () => {
+    const onOfferChange = jest.fn();
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        onOfferChange={onOfferChange}
+      />,
+    );
+    expect(screen.getByTestId('offer-card-a').getAttribute('data-opens')).toBe(
+      'true',
+    );
+    expect(screen.queryByTestId('offer-card-b')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'a' }));
+    expect(mockPush).toHaveBeenCalledWith(EModalStakingRoutes.EarnOffers, {
+      sheetId: expect.any(String),
+    });
+    const { sheetId } = mockPush.mock.calls[0][1] as { sheetId: string };
+    const sheet = readEarnOffersSheet(sheetId);
+    expect(sheet?.offers.map((offer) => offer.key)).toEqual(['a', 'b']);
+    expect(sheet?.selectedKey).toBe('a');
+    act(() => {
+      sheet?.onSelect(mockOffers[1] as unknown as IEarnDesktopHoldOffer);
+    });
+    expect(onOfferChange).toHaveBeenCalledWith('b');
+    expect(screen.getByTestId('offer-card-b')).toBeTruthy();
+    expect(readEarnOffersSheet(sheetId)?.selectedKey).toBe('b');
+  });
+
+  it('withdraws the Offers page once the form is gone', () => {
+    const view = render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'a' }));
+    const { sheetId } = mockPush.mock.calls[0][1] as { sheetId: string };
+    expect(readEarnOffersSheet(sheetId)).toBeDefined();
+    view.unmount();
+    expect(readEarnOffersSheet(sheetId)).toBeUndefined();
+  });
+
+  it('closes the Offers page once the window takes the desktop design', () => {
+    const view = render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'a' }));
+    const { sheetId } = mockPush.mock.calls[0][1] as { sheetId: string };
+    mockIsPhoneSheet = false;
+    view.rerender(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+    expect(readEarnOffersSheet(sheetId)).toBeUndefined();
+  });
+
+  it('opens nothing from the card of an offer shown alone', () => {
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="a"
+        offerOnly
+      />,
+    );
+    expect(
+      screen.getByTestId('offer-card-a').getAttribute('data-opens'),
+    ).toBeNull();
+  });
+
+  it('opens nothing while the form runs', () => {
+    render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+    act(() => {
+      mockBeginRunning?.();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'a' }));
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("keeps the offer's strip under the form until the keyboard is up (P491)", () => {
+    const view = render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+    expect(screen.getByTestId('earn-phone-strip').textContent).toContain(
+      'details-a',
+    );
+    mockKeyboardShown = true;
+    view.rerender(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+    expect(screen.queryByTestId('earn-phone-strip')).toBeNull();
+  });
+
+  it("pushes the vault's page into the panel, which stays open (P490)", () => {
+    render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+    expect(mockPush).toHaveBeenCalledWith(
+      EModalStakingRoutes.EarnSheetVaultDetails,
+      expect.objectContaining({
+        networkId: 'evm--1',
+        symbol: 'USDC',
+        provider: 'A',
+        vault: '0xa',
+        vaultName: 'Alpha',
+      }),
+    );
+    expect(mockPopStack).not.toHaveBeenCalled();
+    expect(mockPushProtocolDetails).not.toHaveBeenCalled();
+  });
+
+  // VAULT-ORIGIN: the panel a vault page's own Deposit opened goes back to
+  // that page from its offer's Details, never pushing a second one over it
+  it('goes back to the vault page that opened the panel on its offer', () => {
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="a"
+        vaultPageOfferKey="a"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+    expect(mockPopStack).toHaveBeenCalledTimes(1);
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockPushProtocolDetails).not.toHaveBeenCalled();
+  });
+
+  it("pushes another offer's page into the panel a vault page opened", () => {
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        vaultPageOfferKey="b"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+    expect(mockPush).toHaveBeenCalledWith(
+      EModalStakingRoutes.EarnSheetVaultDetails,
+      expect.objectContaining({ provider: 'A', vault: '0xa' }),
+    );
+    expect(mockPopStack).not.toHaveBeenCalled();
+  });
+
+  it("pushes a market's reserve page into the panel on its supply side (LEND-05)", () => {
+    mockVisibleOffers = [
+      {
+        kind: 'lending',
+        key: 'market',
+        apr: 3,
+        isFixedRate: false,
+        offer: {
+          symbol: 'USDC',
+          reserveAddress: '0xreserve',
+          logoURI: 'usdc.png',
+          market: {
+            networkId: 'evm--1',
+            provider: 'aave',
+            marketAddress: '0xmarket',
+          },
+        },
+      },
+    ] as unknown as typeof mockOffers;
+    render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'details-market' }));
+    expect(mockPush).toHaveBeenCalledWith(
+      EModalStakingRoutes.BorrowReserveDetails,
+      expect.objectContaining({
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: '0xmarket',
+        reserveAddress: '0xreserve',
+        symbol: 'USDC',
+        tab: 'supply',
+      }),
+    );
+    expect(mockPopStack).not.toHaveBeenCalled();
+  });
+});

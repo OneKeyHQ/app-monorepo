@@ -1,4 +1,4 @@
-// cspell:ignore lockdown Agentation
+// cspell:ignore lockdown
 import { execFileSync } from 'node:child_process';
 
 import {
@@ -7,6 +7,7 @@ import {
   getSesHarden,
   getSesHardenLevelFromRuntime,
   getSesHardenPatchWarnings,
+  getSesHardenRuntimeState,
   getSesLockdownOptions,
   maybeLockdownOneKeyRuntime,
   normalizeSesHardenLevel,
@@ -65,6 +66,71 @@ test('normalizes supported harden levels', () => {
   expect(normalizeSesHardenLevel('L3')).toBeUndefined();
   expect(normalizeSesHardenLevel(undefined)).toBeUndefined();
 });
+
+test.each(['main', 'background'] as const)(
+  'mobile diagnostics read the actual %s build state without changing web levels',
+  (runtime) => {
+    const g = globalThis as unknown as ISesHardenGlobal;
+    try {
+      g.__ONEKEY_MOBILE_LOCKDOWN_STATE__ = {
+        enabled: true,
+        runtime,
+        lockdownApplied: true,
+        evalTaming: 'no-eval',
+      };
+      expect(getSesHardenRuntimeState()).toEqual({
+        level: 'L1',
+        runtime: `mobile-${runtime}`,
+        lockdownApplied: true,
+        evalTaming: 'no-eval',
+        objectPrototypeFrozen: Object.isFrozen(Object.prototype),
+      });
+      expect(getSesHardenLevelFromRuntime()).toBe('L1');
+      expect(getSesHardenLevelFromRuntime('web')).toBe(
+        getConfiguredSesHardenLevel('web'),
+      );
+      g.__ONEKEY_MOBILE_LOCKDOWN_STATE__ = {
+        enabled: false,
+        runtime,
+        lockdownApplied: false,
+      };
+      expect(getSesHardenLevelFromRuntime()).toBe('L0');
+      expect(getSesHardenRuntimeState()?.lockdownApplied).toBe(false);
+    } finally {
+      delete g.__ONEKEY_MOBILE_LOCKDOWN_STATE__;
+    }
+  },
+);
+
+test.each(['main', 'background'] as const)(
+  'mobile %s reports the browser-only IndexedDB probe as not applicable',
+  async (runtime) => {
+    const g = globalThis as unknown as ISesHardenGlobal;
+    try {
+      g.__ONEKEY_MOBILE_LOCKDOWN_STATE__ = {
+        enabled: false,
+        runtime,
+        lockdownApplied: false,
+      };
+      const report = await buildSesRuntimeCheckReport();
+      const names = report.checks.map((check) => check.name);
+      expect(new Set(names).size).toBe(names.length);
+      expect(report.coverage.map((item) => item.name).toSorted()).toEqual(
+        [...names].toSorted(),
+      );
+      expect(
+        report.checks.find(
+          (check) => check.name === 'IndexedDB transaction shim',
+        ),
+      ).toMatchObject({
+        status: 'info',
+        detail: expect.stringContaining('Native mobile uses Realm storage'),
+      });
+    } finally {
+      delete g.__ONEKEY_MOBILE_LOCKDOWN_STATE__;
+    }
+  },
+);
 
 test('keeps L0 as no-lockdown', () => {
   const state = maybeLockdownOneKeyRuntime({
@@ -253,6 +319,32 @@ test('only changes eval taming in L2', () => {
     evalTaming: 'unsafe-eval',
   });
   expect(l2Options?.evalTaming).toBe('safe-eval');
+});
+
+test('web removes RegExp compile and limits production Error hooks', () => {
+  const original = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    for (const level of ['L1', 'L2'] as const) {
+      expect(getSesLockdownOptions(level, 'web')).toMatchObject({
+        regExpTaming: 'safe',
+        errorTaming: 'unsafe',
+      });
+    }
+    expect(getSesLockdownOptions('L0', 'web')).toBeUndefined();
+    expect(getSesLockdownOptions('L2', 'desktop-renderer')).toMatchObject({
+      regExpTaming: 'unsafe',
+      errorTaming: 'unsafe-debug',
+    });
+    process.env.NODE_ENV = 'development';
+    expect(getSesLockdownOptions('L2', 'web')).toMatchObject({
+      regExpTaming: 'safe',
+      errorTaming: 'unsafe-debug',
+    });
+  } finally {
+    if (original === undefined) Reflect.deleteProperty(process.env, 'NODE_ENV');
+    else process.env.NODE_ENV = original;
+  }
 });
 
 test('forces no-eval for every extension runtime regardless of level', () => {
@@ -648,120 +740,6 @@ test('accepts legacy timer interceptor wrappers without marker', async () => {
   }
 });
 
-test('accepts agentation timer wrappers when OneKey wrapper remains in the chain', async () => {
-  const originalSetTimeout = globalThis.setTimeout;
-  const originalSetInterval = globalThis.setInterval;
-
-  const oneKeySetTimeout = function oneKeyTimerInterceptor(
-    fn: (...args: unknown[]) => unknown,
-    timeout?: number,
-    ...args: unknown[]
-  ) {
-    return originalSetTimeout(() => {
-      if (Reflect.get(globalThis, '$$onekeyDisabledSetTimeout')) {
-        return;
-      }
-      fn(...args);
-    }, timeout);
-  };
-  const oneKeySetInterval = function oneKeyTimerInterceptor(
-    fn: (...args: unknown[]) => unknown,
-    timeout?: number,
-    ...args: unknown[]
-  ) {
-    return originalSetInterval(() => {
-      if (Reflect.get(globalThis, '$$onekeyDisabledSetInterval')) {
-        return;
-      }
-      fn(...args);
-    }, timeout);
-  };
-
-  const _s = {
-    frozen: false,
-    frozenTimeoutQueue: [] as Array<() => void>,
-    origSetInterval: oneKeySetInterval,
-    origSetTimeout: oneKeySetTimeout,
-  };
-
-  const agentationSetTimeout = function agentationSetTimeout(
-    handler: (...args: unknown[]) => unknown,
-    timeout?: number,
-    ...args: unknown[]
-  ) {
-    return _s.origSetTimeout(
-      (...a: unknown[]) => {
-        if (_s.frozen) {
-          _s.frozenTimeoutQueue.push(() => handler(...a));
-        } else {
-          handler(...a);
-        }
-      },
-      timeout,
-      ...args,
-    );
-  };
-  const agentationSetInterval = function agentationSetInterval(
-    handler: (...args: unknown[]) => unknown,
-    timeout?: number,
-    ...args: unknown[]
-  ) {
-    return _s.origSetInterval(
-      (...a: unknown[]) => {
-        if (!_s.frozen) handler(...a);
-      },
-      timeout,
-      ...args,
-    );
-  };
-
-  globalThis.setTimeout = agentationSetTimeout as typeof globalThis.setTimeout;
-  globalThis.setInterval =
-    agentationSetInterval as typeof globalThis.setInterval;
-
-  try {
-    const report = await buildSesRuntimeCheckReport();
-    const timerCheck = report.checks.find(
-      (check) => check.name === 'timer interceptor',
-    );
-    const detail = JSON.parse(timerCheck?.detail ?? '{}') as {
-      setTimeout?: {
-        behavior: {
-          disabledFlagBlocksCallbacks: boolean;
-          enabledCallbackRan: boolean;
-        };
-        sourceLooksAgentationWrapped: boolean;
-      };
-      setInterval?: {
-        behavior: {
-          disabledFlagBlocksCallbacks: boolean;
-          enabledCallbackRan: boolean;
-        };
-        sourceLooksAgentationWrapped: boolean;
-      };
-    };
-
-    expect(timerCheck?.status).toBe('pass');
-    expect(detail.setTimeout).toMatchObject({
-      behavior: {
-        disabledFlagBlocksCallbacks: true,
-        enabledCallbackRan: true,
-      },
-      sourceLooksAgentationWrapped: true,
-    });
-    expect(detail.setInterval).toMatchObject({
-      behavior: {
-        disabledFlagBlocksCallbacks: true,
-        enabledCallbackRan: true,
-      },
-      sourceLooksAgentationWrapped: true,
-    });
-  } finally {
-    globalThis.setTimeout = originalSetTimeout;
-    globalThis.setInterval = originalSetInterval;
-  }
-});
-
 test('returns the SES-provided harden function without wrapping it', () => {
   const g = globalThis as unknown as {
     harden?: <T>(value: T) => T;
@@ -824,6 +802,18 @@ describe('Function global escape self-check', () => {
     expect(check.status).toBe('fail');
   });
 
+  test.each(['mobile-main', 'mobile-background'] as const)(
+    'requires no-eval for protected %s but preserves rollback',
+    (runtime) => {
+      expect(
+        withBlockedFunction(() => runFunctionGlobalEscapeCheck('L1', runtime))
+          .status,
+      ).toBe('pass');
+      expect(runFunctionGlobalEscapeCheck('L1', runtime).status).toBe('fail');
+      expect(runFunctionGlobalEscapeCheck('L0', runtime).status).toBe('pass');
+    },
+  );
+
   test('keeps native eval as the expectation for web at L1', () => {
     // web/desktop L1 keeps native eval, so reaching globalThis is expected.
     const check = runFunctionGlobalEscapeCheck('L1', 'web');
@@ -867,4 +857,61 @@ test('runs real SES lockdown in an isolated child process for L2', () => {
     functionResult: 4,
     functionThisIsGlobal: false,
   });
+});
+
+test('aligns SES intrinsic roots when already locked down and tolerates scuttled global getters', () => {
+  const globalRecord = globalThis as unknown as Record<string, unknown>;
+  const hardenDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'harden',
+  );
+  const temporalDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'Temporal',
+  );
+  const hardened = new Set<unknown>();
+  const mockHarden = jest.fn((value: unknown) => {
+    hardened.add(value);
+    return value;
+  });
+  const isFrozenSpy = jest
+    .spyOn(Object, 'isFrozen')
+    .mockImplementation((target) => target === Object.prototype);
+
+  Object.defineProperty(globalThis, 'harden', {
+    configurable: true,
+    value: mockHarden,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, 'Temporal', {
+    configurable: true,
+    get() {
+      throw new TypeError('scuttled global');
+    },
+  });
+
+  try {
+    const state = maybeLockdownOneKeyRuntime({
+      runtime: 'web',
+      level: 'L2',
+      lockdown: jest.fn(),
+    });
+
+    expect(state.reason).toBe('already-locked-down');
+    expect(state.lockdownApplied).toBe(true);
+    expect(hardened.has(TextEncoder)).toBe(true);
+    expect(hardened.has(AggregateError)).toBe(true);
+  } finally {
+    isFrozenSpy.mockRestore();
+    if (hardenDescriptor) {
+      Object.defineProperty(globalThis, 'harden', hardenDescriptor);
+    } else {
+      delete globalRecord.harden;
+    }
+    if (temporalDescriptor) {
+      Object.defineProperty(globalThis, 'Temporal', temporalDescriptor);
+    } else {
+      delete globalRecord.Temporal;
+    }
+  }
 });

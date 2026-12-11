@@ -33,6 +33,7 @@ import com.tencent.mmkv.MMKV;
 import cn.jiguang.plugins.push.JPushModule;
 import com.margelo.nitro.nativelogger.OneKeyLog;
 import com.margelo.nitro.reactnativebundleupdate.BundleUpdateStoreAndroid;
+import com.margelo.nitro.reactnativedeviceutils.DeviceUtilsFirstLaunch;
 import com.margelo.nitro.reactnativedeviceutils.ReactNativeDeviceUtils;
 import expo.modules.ApplicationLifecycleDispatcher;
 import expo.modules.ExpoReactHostFactory;
@@ -45,18 +46,24 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.util.List;
 
+import org.greenrobot.eventbus.EventBus;
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
 import org.json.JSONObject;
 
 import so.onekey.app.wallet.storage.OneKeyNativeStorageMigrationPackage;
 import so.onekey.app.wallet.sentry.OneKeyNativeCrashDiagnostics;
 import so.onekey.app.wallet.travelmode.OneKeyTravelModeLaunchEpochPackage;
+import so.onekey.app.wallet.floatingchart.OneKeyFloatingChartPackage;
+import so.onekey.app.wallet.marketwidget.OneKeyMarketWidgetPackage;
 
 public class BaseMainApplication extends Application implements ReactApplication {
-  final IntercomMessengerLockGuard intercomLockGuard = new IntercomMessengerLockGuard();
-  private volatile boolean intercomInitialized = false;
-
-  boolean isIntercomInitialized() {
-    return intercomInitialized;
+  public static final class NativeLogSubscriber {
+    @Subscribe(threadMode = ThreadMode.ASYNC)
+    public void onLogEvent(Object event) {
+      List<String> messages = (List<String>) event;
+      OneKeyLog.info("App", "native => " + messages.get(0) + ": " + messages.get(1));
+    }
   }
 
   public boolean isTravelModeMaskingData() {
@@ -120,7 +127,8 @@ public class BaseMainApplication extends Application implements ReactApplication
 
         List<ReactPackage> packages = new PackageList(this).getPackages();
         packages.add(new OneKeyTravelModeLaunchEpochPackage());
-        packages.add(new OneKeyIntercomPackage());
+        packages.add(new OneKeyMarketWidgetPackage());
+        packages.add(new OneKeyFloatingChartPackage());
         return packages;
       }
 
@@ -195,7 +203,8 @@ public class BaseMainApplication extends Application implements ReactApplication
           BuildVariantBundleInfo bundleInfo = getBuildVariantBundleInfo();
           List<ReactPackage> mainPackages = new PackageList(this).getPackages();
           mainPackages.add(new OneKeyTravelModeLaunchEpochPackage());
-          mainPackages.add(new OneKeyIntercomPackage());
+          mainPackages.add(new OneKeyMarketWidgetPackage());
+          mainPackages.add(new OneKeyFloatingChartPackage());
           mReactHost =
             ExpoReactHostFactory.getDefaultReactHost(
               this.getApplicationContext(),
@@ -403,30 +412,6 @@ public class BaseMainApplication extends Application implements ReactApplication
       });
     }
 
-    // Intercom requires Application.onCreate initialization: after process
-    // death Android may recreate a Messenger Activity before any JS runs.
-    private void initializeIntercom() {
-      String apiKey = BuildConfig.INTERCOM_ANDROID_API_KEY;
-      if (apiKey == null || apiKey.isEmpty()) {
-        return;
-      }
-      try {
-        com.intercom.reactnative.IntercomModule.initialize(this, apiKey, "vbbj4ssb");
-        // A restored session can receive messages before JS applies visibility.
-        io.intercom.android.sdk.Intercom.client().setInAppMessageVisibility(
-            io.intercom.android.sdk.Intercom.Visibility.GONE);
-        io.intercom.android.sdk.Intercom.client().setLauncherVisibility(
-            io.intercom.android.sdk.Intercom.Visibility.GONE);
-        io.intercom.android.sdk.Intercom.client().suppressProactiveContent(
-            java.util.Arrays.asList(
-                io.intercom.android.sdk.Intercom.ContentType.CAROUSEL,
-                io.intercom.android.sdk.Intercom.ContentType.SURVEY));
-        intercomInitialized = true;
-      } catch (Throwable error) {
-        OneKeyLog.error("Intercom", "Native initialization failed");
-      }
-    }
-
     private void setupBackgroundThreadBootstrap() {
       if (!isNativeBackgroundThreadEnabled()) {
         OneKeyLog.info(
@@ -440,6 +425,9 @@ public class BaseMainApplication extends Application implements ReactApplication
       List<ReactPackage> backgroundPackages = new PackageList(this).getPackages();
       backgroundPackages.add(new OneKeyNativeStorageMigrationPackage());
       backgroundPackages.add(new OneKeyTravelModeLaunchEpochPackage());
+      backgroundPackages.add(new OneKeyMarketWidgetPackage());
+      // Travel Mode closes the floating chart from the background runtime.
+      backgroundPackages.add(new OneKeyFloatingChartPackage());
       manager.setReactPackages(backgroundPackages);
 
       ReactHost reactHost = getReactHost();
@@ -511,6 +499,51 @@ public class BaseMainApplication extends Application implements ReactApplication
     }
   }
 
+  private void initializeFirstLaunch() {
+    File filesDir = getFilesDir();
+    File resetMarker = new File(filesDir, ".onekey_first_launch_reset");
+    boolean wasExplicitReset = resetMarker.exists();
+    if (wasExplicitReset) {
+      //noinspection ResultOfMethodCallIgnored
+      resetMarker.delete();
+    }
+
+    if (DeviceUtilsFirstLaunch.hasPersistedState(this)) {
+      DeviceUtilsFirstLaunch.initialize(this);
+      return;
+    }
+
+    if (wasExplicitReset) {
+      DeviceUtilsFirstLaunch.initialize(this, false, null);
+      return;
+    }
+
+    boolean isUpdatedPackage = false;
+    try {
+      android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+      isUpdatedPackage = info.firstInstallTime > 0 && info.lastUpdateTime > info.firstInstallTime;
+    } catch (Exception ignored) {}
+
+    boolean hasV5Realm = new File(filesDir, "OneKeyV5").exists();
+    boolean hasV4Realm = new File(filesDir, "default.realm").exists();
+    boolean hasMmkvSettings = new File(new File(filesDir, "mmkv"), "onekey-app-setting").exists();
+
+    SharedPreferences recoveryPrefs = getSharedPreferences(BootRecoveryKeys.PREFS_NAME, MODE_PRIVATE);
+    String storedRecoveryVersion = recoveryPrefs.getString(BootRecoveryKeys.BOOT_FAIL_APP_VERSION, "");
+    boolean hasRecoveryVersion = storedRecoveryVersion != null && !storedRecoveryVersion.isEmpty();
+
+    boolean isLegacyInstall = isUpdatedPackage
+      || hasV5Realm
+      || hasV4Realm
+      || hasMmkvSettings
+      || hasRecoveryVersion;
+    DeviceUtilsFirstLaunch.initialize(
+      this,
+      isLegacyInstall,
+      hasRecoveryVersion ? storedRecoveryVersion : null
+    );
+  }
+
   @Override
   public void onCreate() {
     appLaunchMs = System.currentTimeMillis();
@@ -523,11 +556,11 @@ public class BaseMainApplication extends Application implements ReactApplication
     if (!isDefaultMainProcess) {
       return;
     }
+    // Must run before boot-recovery prefs writes and MMKV.initialize.
+    initializeFirstLaunch();
     // Single-process app: every WebView lives here. A future android:process
     // component that hosts a WebView would need its own install() call.
     so.onekey.app.wallet.webview.WebEmbedLocalOrigin.install(this);
-    initializeIntercom();
-    registerActivityLifecycleCallbacks(intercomLockGuard);
 
     initializeNativeSentry();
 
@@ -602,12 +635,11 @@ public class BaseMainApplication extends Application implements ReactApplication
         return;
     }
 
+    // Keep logging process-scoped without reflecting over Activity's AndroidX parents.
+    EventBus.getDefault().register(new NativeLogSubscriber());
+
     long tBeforeSoLoader = System.currentTimeMillis();
-    try {
-        SoLoader.init(this, OpenSourceMergedSoMapping.INSTANCE);
-    } catch (IOException e) {
-        throw new RuntimeException(e);
-    }
+    SoLoader.init(this, OpenSourceMergedSoMapping.INSTANCE);
     long tAfterSoLoader = System.currentTimeMillis();
     OneKeyLog.info(
       "StartupTiming",

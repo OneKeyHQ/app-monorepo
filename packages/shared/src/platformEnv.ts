@@ -91,6 +91,7 @@ export type IPlatformEnv = {
   isProduction?: boolean;
   /** e2e mode */
   isE2E?: boolean;
+  isLocalDevelopmentBuild?: boolean;
   enableNativeBackgroundThread?: boolean;
 
   /** running in the browsers */
@@ -185,6 +186,7 @@ const {
   isJest,
   isDev,
   isProduction,
+  isLocalDevelopmentBuild,
   isWeb,
   isWebEmbed,
   isDesktop,
@@ -199,6 +201,7 @@ const {
   isJest: boolean;
   isDev: boolean;
   isProduction: boolean;
+  isLocalDevelopmentBuild: boolean;
   isWeb: boolean;
   isWebEmbed: boolean;
   isDesktop: boolean;
@@ -294,8 +297,12 @@ const getAppChannel = (): IAppChannel | undefined => {
 };
 
 const isRuntimeBrowser: boolean =
-  // eslint-disable-next-line unicorn/prefer-global-this
-  typeof window !== 'undefined' && !isNative;
+  // Compartment global aliases can include `window` in a service worker or
+  // Node runtime. Require a DOM document; native main and bg remain separate.
+  !isNative &&
+  typeof document === 'object' &&
+  document !== null &&
+  document.nodeType === 9;
 
 // @ts-ignore
 const isRuntimeFirefox: boolean = typeof InstallTrigger !== 'undefined';
@@ -572,6 +579,7 @@ const platformEnv: IPlatformEnv = {
 
   isDev,
   isProduction,
+  isLocalDevelopmentBuild,
   isE2E,
   enableNativeBackgroundThread,
 

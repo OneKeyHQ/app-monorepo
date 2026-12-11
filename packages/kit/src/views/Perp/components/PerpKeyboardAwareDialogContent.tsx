@@ -4,6 +4,7 @@ import { useWindowDimensions } from 'react-native';
 
 import {
   Keyboard,
+  ScrollView,
   YStack,
   useKeyboardHeight,
   useSafeAreaInsets,
@@ -16,10 +17,13 @@ const PERP_DIALOG_MIN_CONTENT_HEIGHT = 120;
 
 export function PerpKeyboardAwareDialogContent({
   children,
+  resizeOnKeyboard = true,
 }: {
   children: ReactNode;
+  resizeOnKeyboard?: boolean;
 }) {
-  const keyboardHeight = useKeyboardHeight();
+  const reportedKeyboardHeight = useKeyboardHeight();
+  const keyboardHeight = resizeOnKeyboard ? reportedKeyboardHeight : 0;
   const { top: safeAreaTop } = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const contentMaxHeight = useMemo(() => {
@@ -41,11 +45,16 @@ export function PerpKeyboardAwareDialogContent({
     return children;
   }
 
+  // Animate the scroll insets with UIKit's keyboard transition in the fitted iOS sheet.
+  const ScrollContainer = resizeOnKeyboard
+    ? Keyboard.AwareScrollView
+    : ScrollView;
   return (
-    <Keyboard.AwareScrollView
+    <ScrollContainer
       style={{ maxHeight: contentMaxHeight }}
-      // The dialog viewport already excludes the keyboard height.
-      extraKeyboardSpace={-keyboardHeight}
+      {...(resizeOnKeyboard
+        ? { extraKeyboardSpace: -keyboardHeight }
+        : { automaticallyAdjustKeyboardInsets: true })}
       bounces={false}
       keyboardDismissMode="none"
       keyboardShouldPersistTaps="handled"
@@ -54,6 +63,6 @@ export function PerpKeyboardAwareDialogContent({
       <YStack width="100%" pb={keyboardHeight > 0 ? 0 : '$5'}>
         {children}
       </YStack>
-    </Keyboard.AwareScrollView>
+    </ScrollContainer>
   );
 }

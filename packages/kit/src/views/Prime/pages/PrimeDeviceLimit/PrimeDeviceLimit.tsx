@@ -2,9 +2,9 @@ import { useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Badge,
   Dialog,
+  Notice,
   Page,
   Spinner,
   Stack,
@@ -103,7 +103,7 @@ export default function PrimeDeviceLimit() {
         <Stack pb="$4">
           {params?.isExceedDeviceLimit ? (
             <Stack px="$5" pb="$5">
-              <Alert
+              <Notice
                 type="warning"
                 title={intl.formatMessage({
                   id: ETranslations.prime_device_limit_reached,

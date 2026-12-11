@@ -1,11 +1,21 @@
 import { SubscriptionClient, WebSocketTransport } from '@nktkas/hyperliquid';
 
+import { PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { HYPERLIQUID_NETWORK_OFFLINE_GRACE_MS } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
-import type { IRecentTrade } from '@onekeyhq/shared/types/hyperliquid/sdk';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  HYPERLIQUID_NETWORK_OFFLINE_GRACE_MS,
+  HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS,
+  PERPS_RECENT_TRADES_LIMIT,
+} from '@onekeyhq/shared/types/hyperliquid/perp.constants';
+import type {
+  IBook,
+  IRecentTrade,
+} from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
@@ -46,6 +56,244 @@ function createService() {
     backgroundApi: {} as IBackgroundApi,
   });
 }
+
+describe('ServiceHyperliquidSubscription public depth books', () => {
+  it('shares equal targets, isolates different ticks, and ignores released callbacks', async () => {
+    const service = createService();
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(false);
+    const depthSockets = [jest.fn(), jest.fn()];
+    const subscribe = jest
+      .fn<
+        Promise<unknown>,
+        [
+          string,
+          { type: string; c: string; s: number; m?: number },
+          (event: { detail: { s: IBook } }) => void,
+        ]
+      >()
+      .mockResolvedValue(undefined);
+    const socket = new EventTarget();
+    let next = 0;
+    jest.mocked(WebSocketTransport).mockImplementation(() => {
+      const close = depthSockets[next];
+      next += 1;
+      return { socket, subscribe, close } as unknown as WebSocketTransport;
+    });
+    const target = { coin: 'BTC', nSigFigs: 4, mantissa: null } as const;
+    const finer = { coin: 'BTC', nSigFigs: 5, mantissa: 5 } as const;
+    try {
+      await service.subscribePublicDepthBook(target);
+      await service.subscribePublicDepthBook(target);
+      await service.subscribePublicDepthBook(finer);
+      expect(
+        subscribe.mock.calls.map(([channel, params]) => [channel, params]),
+      ).toEqual([
+        ['l2', { type: 'l2', c: 'BTC', s: 4 }],
+        ['l2', { type: 'l2', c: 'BTC', s: 5, m: 5 }],
+      ]);
+      await service.unsubscribePublicDepthBook(target);
+      expect(depthSockets[0]).not.toHaveBeenCalled();
+
+      const book: IBook = { coin: 'BTC', levels: [[], []], time: 1000 };
+      subscribe.mock.calls[0]?.[2]({ detail: { s: book } });
+      expect(emit).toHaveBeenCalledWith(
+        EAppEventBusNames.HyperliquidPublicDepthBook,
+        expect.objectContaining({
+          status: 'ready',
+          book: { ...book, ...target },
+        }),
+      );
+      await service.unsubscribePublicDepthBook(target);
+      expect(depthSockets[0]).toHaveBeenCalledTimes(1);
+      emit.mockClear();
+      subscribe.mock.calls[0]?.[2]({ detail: { s: book } });
+      expect(emit).not.toHaveBeenCalled();
+      expect(depthSockets[1]).not.toHaveBeenCalled();
+    } finally {
+      await service.unsubscribePublicDepthBook(target);
+      await service.unsubscribePublicDepthBook(finer);
+      jest.mocked(WebSocketTransport).mockReset();
+      emit.mockRestore();
+    }
+  });
+  it('refreshes a silent retained depth feed after its latest frame expires', async () => {
+    jest.useFakeTimers();
+    const service = createService();
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(false);
+    const close = jest.fn();
+    const subscribe = jest
+      .fn<
+        Promise<unknown>,
+        [string, unknown, (event: { detail: { s: IBook } }) => void]
+      >()
+      .mockResolvedValue(undefined);
+    jest.mocked(WebSocketTransport).mockImplementation(
+      () =>
+        ({
+          socket: new EventTarget(),
+          subscribe,
+          close,
+        }) as unknown as WebSocketTransport,
+    );
+    const target = { coin: 'BTC', nSigFigs: null, mantissa: null } as const;
+    const publish = (index: number) => {
+      subscribe.mock.calls[index]?.[2]({
+        detail: { s: { coin: 'BTC', levels: [[], []], time: Date.now() } },
+      });
+    };
+    const maxAge = PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS;
+    try {
+      await service.subscribePublicDepthBook(target);
+      await service.subscribePublicDepthBook(target);
+      publish(0);
+      await jest.advanceTimersByTimeAsync(maxAge - 1);
+      publish(0);
+      await service.unsubscribePublicDepthBook(target);
+      await jest.advanceTimersByTimeAsync(maxAge);
+      expect(close).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(emit).toHaveBeenLastCalledWith(
+        EAppEventBusNames.HyperliquidPublicDepthBook,
+        {
+          coin: 'BTC',
+          options: { nSigFigs: null, mantissa: null },
+          status: 'error',
+        },
+      );
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(subscribe).toHaveBeenCalledTimes(2);
+      emit.mockClear();
+      publish(0);
+      expect(emit).not.toHaveBeenCalled();
+      publish(1);
+      expect(emit).toHaveBeenLastCalledWith(
+        EAppEventBusNames.HyperliquidPublicDepthBook,
+        expect.objectContaining({ coin: 'BTC', status: 'ready' }),
+      );
+      await service.unsubscribePublicDepthBook(target);
+      await jest.advanceTimersByTimeAsync(maxAge + 5000);
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(subscribe).toHaveBeenCalledTimes(2);
+    } finally {
+      await service.unsubscribePublicDepthBook(target);
+      await service.unsubscribePublicDepthBook(target);
+      jest.mocked(WebSocketTransport).mockReset();
+      emit.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('falls back after two Fast snapshots are followed by invalid deltas', async () => {
+    jest.useFakeTimers();
+    const service = createService();
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(false);
+    const subscribe = jest
+      .fn<
+        Promise<unknown>,
+        [
+          string,
+          unknown,
+          (event: { detail: { s: IBook } | { c: string } }) => void,
+        ]
+      >()
+      .mockResolvedValue(undefined);
+    const l2Book = jest.fn().mockResolvedValue(undefined);
+    jest.mocked(WebSocketTransport).mockImplementation(
+      () =>
+        ({
+          socket: new EventTarget(),
+          subscribe,
+          close: jest.fn(),
+        }) as unknown as WebSocketTransport,
+    );
+    jest
+      .mocked(SubscriptionClient)
+      .mockImplementation(() => ({ l2Book }) as unknown as SubscriptionClient);
+    const target = { coin: 'BTC', nSigFigs: 4, mantissa: null } as const;
+    try {
+      await service.subscribePublicDepthBook(target);
+      const snapshot: IBook = { coin: 'BTC', levels: [[], []], time: 1000 };
+      const corruptSnapshot = (index: number) => {
+        const receive = subscribe.mock.calls[index]?.[2];
+        receive?.({ detail: { s: snapshot } });
+        receive?.({ detail: { c: '!' } });
+      };
+      corruptSnapshot(0);
+      await jest.advanceTimersByTimeAsync(1000);
+      corruptSnapshot(1);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(subscribe).toHaveBeenCalledTimes(2);
+      expect(l2Book).toHaveBeenCalledTimes(1);
+      expect(l2Book).toHaveBeenCalledWith(
+        target,
+        expect.any(Function),
+        expect.any(Object),
+      );
+      await jest.advanceTimersByTimeAsync(32_000);
+      expect(l2Book).toHaveBeenCalledTimes(2);
+    } finally {
+      await service.unsubscribePublicDepthBook(target);
+      jest.mocked(SubscriptionClient).mockReset();
+      jest.mocked(WebSocketTransport).mockReset();
+      emit.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('ServiceHyperliquidSubscription shared refresh', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('coalesces concurrent recovery and allows a retry after failure', async () => {
+    const updateConfig = jest.fn();
+    const service = new ServiceHyperliquidSubscription({
+      backgroundApi: {
+        serviceHyperliquid: {
+          updatePerpsConfigByServerSilently: updateConfig,
+        },
+      } as unknown as IBackgroundApi,
+    });
+    const client = { transport: { socket: { readyState: WebSocket.OPEN } } };
+    const internals = service as unknown as {
+      getWebSocketClient: () => Promise<typeof client>;
+      _hasHealthyOpenSocketDataFlow: () => boolean;
+    };
+    const getClient = jest
+      .spyOn(internals, 'getWebSocketClient')
+      .mockRejectedValueOnce(new Error('connection failed'))
+      .mockResolvedValue(client);
+    jest
+      .spyOn(internals, '_hasHealthyOpenSocketDataFlow')
+      .mockReturnValue(true);
+    jest
+      .spyOn(service, 'buildRequiredSubscriptionsMap')
+      .mockResolvedValue(undefined);
+
+    const failed = await Promise.allSettled([
+      service.refreshAllPerpsData(),
+      service.refreshAllPerpsData(),
+    ]);
+    expect(failed.map((result) => result.status)).toEqual([
+      'rejected',
+      'rejected',
+    ]);
+    expect(getClient).toHaveBeenCalledTimes(1);
+
+    const recovery = Promise.all([
+      service.refreshAllPerpsData(),
+      service.refreshAllPerpsData(),
+    ]);
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(await recovery).toEqual([false, false]);
+    expect(getClient).toHaveBeenCalledTimes(2);
+    expect(updateConfig).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('ServiceHyperliquidSubscription Fast L2 lifecycle', () => {
   beforeAll(() => {
@@ -162,6 +410,246 @@ describe('ServiceHyperliquidSubscription BBO lifecycle', () => {
     expect(internals._resumeRecoveryPromise).toBeNull();
     expect(internals._subscriptionUpdateRecoveryPromise).toBeNull();
   });
+});
+
+it('renews foreground position, balance and order snapshots while public quotes stay subscribed', async () => {
+  jest.useFakeTimers();
+  const native = platformEnv.isNative;
+  platformEnv.isNative = true;
+  const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(false);
+  const service = new ServiceHyperliquidSubscription({
+    backgroundApi: {
+      serviceHyperliquid: {
+        updateActiveAccountSummaryFromClearinghouseState: jest.fn(),
+        updateSpotBalances: jest.fn(),
+        updatePerpsConfigByServerSilently: jest.fn(),
+        extractSpotPricesFromAllMids: jest.fn(),
+        recalculateSpotTotalUsd: jest.fn(),
+      },
+    } as unknown as IBackgroundApi,
+  });
+  const client = {
+    transport: { socket: { readyState: WebSocket.OPEN } },
+    subscribe: jest.fn(
+      async (_type: ESubscriptionType, _params: unknown) => {},
+    ),
+    unsubscribe: jest.fn(
+      async (_type: ESubscriptionType, _params: unknown) => {},
+    ),
+  };
+  const internals = service as unknown as {
+    _client: typeof client;
+    _currentState: NonNullable<
+      Awaited<ReturnType<typeof service.buildRequiredSubscriptionsMap>>
+    >['params'];
+    _executeSubscriptionChanges: () => Promise<void>;
+    _handleSubscriptionData: (
+      type: ESubscriptionType,
+      event: CustomEvent,
+    ) => Promise<void>;
+    _startPostOpenDataCheck: () => void;
+    _startPingLoop: () => void;
+    getWebSocketClient: () => Promise<unknown>;
+  };
+  const user = '0xaaaa';
+  const account = ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE;
+  const market = ESubscriptionType.ALL_MIDS;
+  const orders = ESubscriptionType.OPEN_ORDERS;
+  const spot = ESubscriptionType.SPOT_STATE;
+  const specs = {
+    mainOrders: {
+      key: 'mainOrders',
+      type: orders,
+      params: { user, dex: '' },
+      priority: 2,
+    },
+    dexOrders: {
+      key: 'dexOrders',
+      type: orders,
+      params: { user, dex: 'xyz' },
+      priority: 2,
+    },
+    [spot]: { key: spot, type: spot, params: { user }, priority: 2 },
+    [account]: { key: account, type: account, params: { user }, priority: 2 },
+    [market]: { key: market, type: market, params: {}, priority: 1 },
+  } as const;
+  const publish = (type: ESubscriptionType, detail: unknown) =>
+    internals._handleSubscriptionData(type, { detail } as CustomEvent);
+  const publishAccount = (address = user) =>
+    publish(account, {
+      user: address,
+      clearinghouseStates: [['', { assetPositions: [] }]],
+    });
+  const publishQuotes = () => publish(market, { mids: { BTC: '100' } });
+  const lastFrame = (): unknown =>
+    emit.mock.calls
+      .filter(([name]) => name === EAppEventBusNames.HyperliquidDataUpdate)
+      .at(-1)?.[1];
+  internals._client = client;
+  jest.spyOn(internals, 'getWebSocketClient').mockResolvedValue(client);
+  jest.spyOn(internals, '_startPostOpenDataCheck').mockImplementation(() => {});
+  jest.spyOn(internals, '_startPingLoop').mockImplementation(() => {});
+  jest.spyOn(perpsNetworkStatusAtom, 'set').mockResolvedValue(undefined);
+  jest.spyOn(service, 'buildRequiredSubscriptionsMap').mockResolvedValue({
+    params: { ...internals._currentState, currentUser: user },
+    requiredSubSpecsMap: specs,
+  });
+  try {
+    service.pendingSubSpecsMap = specs;
+    await internals._executeSubscriptionChanges();
+    await publishAccount();
+    expect(lastFrame()).not.toHaveProperty('positionSession');
+    await publishQuotes();
+    let acknowledge = () => {};
+    client.unsubscribe.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          acknowledge = resolve;
+        }),
+    );
+    const firstSession = { runtimeId: 'main-1', revision: 42 };
+    const first = service.requestPositionSnapshot(firstSession);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(client.unsubscribe.mock.calls).toEqual([[account, { user }]]);
+    await publishAccount();
+    expect(lastFrame()).not.toHaveProperty('positionSession');
+    acknowledge();
+    await first;
+    await publishAccount('0xbbbb');
+    expect(lastFrame()).not.toHaveProperty('positionSession');
+    await publishAccount();
+    const dropped = lastFrame() as { positionConfirmation: string };
+    expect(dropped.positionConfirmation).toEqual(expect.any(String));
+    // The foreground's route listener hasn't mounted yet.
+    await publishQuotes();
+    await jest.advanceTimersByTimeAsync(
+      HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
+    );
+    expect(client.unsubscribe.mock.calls).toEqual([
+      [account, { user }],
+      [account, { user }],
+    ]);
+    await publish(account, { user, clearinghouseStates: [] });
+    expect(lastFrame()).toMatchObject({
+      subType: account,
+      positionSession: firstSession,
+    });
+    const accepted = lastFrame() as { positionConfirmation: string };
+    expect(accepted.positionConfirmation).not.toBe(
+      dropped.positionConfirmation,
+    );
+    await service.acknowledgePositionSnapshot(dropped.positionConfirmation);
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({
+      positionConfirmation: accepted.positionConfirmation,
+    });
+    await service.acknowledgePositionSnapshot(accepted.positionConfirmation);
+    await jest.advanceTimersByTimeAsync(
+      HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
+    );
+    expect(client.unsubscribe).toHaveBeenCalledTimes(2);
+    expect(
+      client.subscribe.mock.calls.filter(([type]) => type === market),
+    ).toHaveLength(1);
+    const restarted = { runtimeId: 'main-2', revision: 1 };
+    await service.requestPositionSnapshot(restarted);
+    await service.requestPositionSnapshot({ ...firstSession, revision: 43 });
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({ positionSession: restarted });
+    expect(client.unsubscribe).toHaveBeenCalledTimes(3);
+    await service.acknowledgePositionSnapshot(
+      (lastFrame() as { positionConfirmation: string }).positionConfirmation,
+    );
+
+    client.unsubscribe.mockClear();
+    client.subscribe.mockClear();
+    await publishQuotes();
+    await service.disableSubscriptionsHandler();
+    emit.mockClear();
+    const closedOrders = { user, dex: 'xyz', orders: [] };
+    const balance = {
+      user,
+      spotState: { balances: [{ coin: 'USDC', total: '0' }] },
+    };
+    await publish(orders, closedOrders);
+    await publish(spot, balance);
+    expect(emit).not.toHaveBeenCalled();
+    let rejectSpot = true;
+    let rejectDexOrders = true;
+    client.subscribe.mockImplementation(async (type, params) => {
+      if (
+        (rejectSpot && type === spot) ||
+        (rejectDexOrders &&
+          type === orders &&
+          (params as { dex: string }).dex === 'xyz')
+      ) {
+        throw new OneKeyLocalError('Subscription rejected');
+      }
+    });
+    await service.resumeSubscriptions();
+    const snapshots = [
+      [orders, { user, dex: '' }],
+      [orders, { user, dex: 'xyz' }],
+      [spot, { user }],
+    ];
+    expect(client.unsubscribe.mock.calls).toEqual(
+      expect.arrayContaining(snapshots),
+    );
+    expect(client.subscribe.mock.calls).toEqual(
+      expect.arrayContaining(snapshots),
+    );
+    expect(client.unsubscribe).not.toHaveBeenCalledWith(market, {});
+    const activeKeys = async () =>
+      (await service.getSubscriptionStatus()).activeSubscriptions.map(
+        (sub) => sub.key,
+      );
+    expect(new Set(await activeKeys())).toEqual(
+      new Set([market, account, 'mainOrders']),
+    );
+
+    // Public quotes stay live while the two private subscriptions recover independently.
+    setInterval(() => {
+      void publishQuotes();
+    }, 500);
+    client.subscribe.mockClear();
+    client.unsubscribe.mockClear();
+    rejectSpot = false;
+    await jest.advanceTimersByTimeAsync(
+      HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
+    );
+    expect(client.subscribe.mock.calls).toHaveLength(2);
+    expect(client.subscribe.mock.calls).toEqual(
+      expect.arrayContaining([
+        [spot, { user }],
+        [orders, { user, dex: 'xyz' }],
+      ]),
+    );
+    expect(await activeKeys()).toContain(spot);
+    expect(await activeKeys()).not.toContain('dexOrders');
+
+    client.subscribe.mockClear();
+    rejectDexOrders = false;
+    const refresh = service.refreshAllPerpsData();
+    await jest.advanceTimersByTimeAsync(3000);
+    await refresh;
+    await jest.advanceTimersByTimeAsync(
+      HYPERLIQUID_REFRESH_DATA_FLOW_THRESHOLD_MS + 1000,
+    );
+    expect(client.subscribe.mock.calls).toEqual([
+      [orders, { user, dex: 'xyz' }],
+    ]);
+    expect(client.unsubscribe).not.toHaveBeenCalled();
+    expect(await activeKeys()).toContain('dexOrders');
+    await publish(orders, closedOrders);
+    expect(lastFrame()).toMatchObject({ subType: orders, data: closedOrders });
+    await publish(spot, balance);
+    expect(lastFrame()).toMatchObject({ subType: spot, data: balance });
+  } finally {
+    platformEnv.isNative = native;
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  }
 });
 
 describe('ServiceHyperliquidSubscription ping measurement', () => {
@@ -547,15 +1035,21 @@ describe('ServiceHyperliquidSubscription public trades', () => {
   const unsubscribe = jest.fn<Promise<void>, []>();
   const close = jest.fn<void, []>();
   const trades = jest.fn();
+  let socket: EventTarget;
+  let hlEvents: EventTarget;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    socket = new EventTarget();
+    hlEvents = new EventTarget();
     unsubscribe.mockResolvedValue(undefined);
     trades.mockResolvedValue({ unsubscribe });
     jest.mocked(WebSocketTransport).mockImplementation(
       () =>
         ({
           close,
+          socket,
+          _hlEvents: hlEvents,
         }) as unknown as WebSocketTransport,
     );
     jest.mocked(SubscriptionClient).mockImplementation(
@@ -584,7 +1078,219 @@ describe('ServiceHyperliquidSubscription public trades', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it('batches typed Hyperliquid trade updates before foreground delivery', async () => {
+  it('reconnects the shared public transport without dropping ticker consumers', async () => {
+    const service = createService();
+    const reconnect = jest.fn();
+    Object.assign(socket, { readyState: WebSocket.CLOSED, reconnect });
+    await service.subscribePublicTrades({ coin: 'BTC' });
+    await service.subscribePublicTrades({ coin: 'BTC' });
+    await service.subscribePublicTrades({ coin: 'ETH' });
+    const internals = service as unknown as {
+      getWebSocketClient: () => Promise<SubscriptionClient>;
+    };
+    const getClient = jest
+      .spyOn(internals, 'getWebSocketClient')
+      .mockRejectedValue(new Error('primary unavailable'));
+    try {
+      await expect(service.refreshAllPerpsData()).rejects.toThrow(
+        'primary unavailable',
+      );
+      expect(reconnect).toHaveBeenCalledTimes(1);
+      expect(unsubscribe).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+      expect(trades).toHaveBeenCalledTimes(2);
+    } finally {
+      getClient.mockRestore();
+      await service.unsubscribePublicTrades({ coin: 'BTC' });
+      await service.unsubscribePublicTrades({ coin: 'BTC' });
+      await service.unsubscribePublicTrades({ coin: 'ETH' });
+    }
+  });
+
+  it('subscribes to another market while the previous acknowledgement is pending', async () => {
+    const service = createService();
+    let acknowledgeBtc!: () => void;
+    trades.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        acknowledgeBtc = resolve;
+      }).then(() => ({ unsubscribe })),
+    );
+
+    const btc = service.subscribePublicTrades({ coin: 'BTC' });
+    const releaseBtc = service.unsubscribePublicTrades({ coin: 'BTC' });
+    await service.subscribePublicTrades({ coin: 'SOL' });
+    expect(unsubscribe).not.toHaveBeenCalled();
+
+    acknowledgeBtc();
+    await Promise.all([btc, releaseBtc]);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    await service.unsubscribePublicTrades({ coin: 'SOL' });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears a failed BTC subscription on the wire before reacquiring it alongside ETH', async () => {
+    const service = createService();
+    const btc = { coin: 'BTC' };
+    const eth = { coin: 'ETH' };
+    const send = jest.fn();
+    Object.assign(socket, { readyState: WebSocket.OPEN, send });
+    await service.subscribePublicTrades(eth);
+    await service.subscribePublicTrades(btc);
+    await service.subscribePublicTrades(btc);
+    const { onError } = trades.mock.calls[1][2] as {
+      onError: (error: Error) => void;
+    };
+    onError(new Error('Subscription acknowledgement timed out'));
+    await service.unsubscribePublicTrades(btc);
+    expect(send).not.toHaveBeenCalled();
+    await Promise.all([
+      service.unsubscribePublicTrades(btc),
+      service.subscribePublicTrades(btc),
+    ]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(send.mock.calls[0][0] as string)).toEqual({
+      method: 'unsubscribe',
+      subscription: { type: 'trades', coin: 'BTC' },
+    });
+    expect(send.mock.invocationCallOrder[0]).toBeLessThan(
+      trades.mock.invocationCallOrder[2],
+    );
+    expect(WebSocketTransport).toHaveBeenCalledTimes(2);
+    expect(close).not.toHaveBeenCalled();
+    await service.unsubscribePublicTrades(btc);
+    await service.unsubscribePublicTrades(eth);
+  });
+
+  it('ignores a retired reconnect ACK after switching back to the same market', async () => {
+    const service = createService();
+    const btc = { coin: 'BTC' };
+    const eth = { coin: 'ETH' };
+    const btcAck = new CustomEvent('subscriptionResponse', {
+      detail: {
+        method: 'subscribe',
+        subscription: { type: 'trades', coin: 'BTC' },
+      },
+    });
+    await service.subscribePublicTrades(eth);
+    await service.subscribePublicTrades(btc);
+    hlEvents.dispatchEvent(btcAck);
+    socket.dispatchEvent(new Event('close'));
+    socket.dispatchEvent(new Event('open'));
+    await service.unsubscribePublicTrades(btc);
+
+    const retiredEvents = hlEvents;
+    hlEvents = new EventTarget();
+    socket = new EventTarget();
+    await service.subscribePublicTrades(btc);
+    expect(WebSocketTransport).toHaveBeenCalledTimes(2);
+    expect(close).not.toHaveBeenCalled();
+
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(true);
+    try {
+      retiredEvents.dispatchEvent(btcAck);
+      expect(emit).not.toHaveBeenCalled();
+      hlEvents.dispatchEvent(btcAck);
+      expect(emit).toHaveBeenCalledWith(
+        EAppEventBusNames.HyperliquidPublicTradesStatus,
+        { status: 'connected', coin: 'BTC' },
+      );
+    } finally {
+      emit.mockRestore();
+      await service.unsubscribePublicTrades(btc);
+      await service.unsubscribePublicTrades(eth);
+    }
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for the market subscription acknowledgement after the socket reopens', async () => {
+    const service = createService();
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(true);
+    try {
+      await service.subscribePublicTrades({ coin: 'BTC' });
+      socket.dispatchEvent(new Event('close'));
+      socket.dispatchEvent(new Event('open'));
+      expect(emit.mock.calls).toEqual([
+        [
+          EAppEventBusNames.HyperliquidPublicTradesStatus,
+          { status: 'disconnected', coin: 'BTC' },
+        ],
+      ]);
+      hlEvents.dispatchEvent(
+        new CustomEvent('subscriptionResponse', {
+          detail: {
+            method: 'subscribe',
+            subscription: { type: 'trades', coin: 'BTC' },
+          },
+        }),
+      );
+      expect(emit).toHaveBeenLastCalledWith(
+        EAppEventBusNames.HyperliquidPublicTradesStatus,
+        {
+          status: 'connected',
+          coin: 'BTC',
+        },
+      );
+    } finally {
+      emit.mockRestore();
+      await service.unsubscribePublicTrades({ coin: 'BTC' });
+    }
+  });
+
+  it('delivers a buffered Swap trade once as display-only across a fast reconnect', async () => {
+    jest.useFakeTimers();
+    const service = createService();
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(true);
+    const market = { coin: 'BTC' };
+    try {
+      await service.subscribePublicTrades(market);
+      const listener = trades.mock.calls[0][1] as (
+        batch: IRecentTrade[],
+      ) => void;
+      const trade = {
+        coin: 'BTC',
+        px: '101',
+        time: Date.now(),
+        tid: 1,
+      } as IRecentTrade;
+      listener([trade]);
+      socket.dispatchEvent(new Event('close'));
+      socket.dispatchEvent(new Event('close'));
+      jest.advanceTimersByTime(200);
+      hlEvents.dispatchEvent(
+        new CustomEvent('subscriptionResponse', {
+          detail: {
+            method: 'subscribe',
+            subscription: { type: 'trades', coin: 'BTC' },
+          },
+        }),
+      );
+      jest.advanceTimersByTime(1000);
+      expect(
+        emit.mock.calls.filter(
+          ([name]) => name === EAppEventBusNames.HyperliquidDataUpdate,
+        ),
+      ).toMatchObject([
+        [
+          EAppEventBusNames.HyperliquidDataUpdate,
+          { data: [trade], displayOnly: true },
+        ],
+      ]);
+      const fresh = { ...trade, px: '102', tid: 2 };
+      listener([fresh]);
+      jest.advanceTimersByTime(1000);
+      expect(emit).toHaveBeenLastCalledWith(
+        EAppEventBusNames.HyperliquidDataUpdate,
+        { type: 'market', subType: ESubscriptionType.TRADES, data: [fresh] },
+      );
+    } finally {
+      emit.mockRestore();
+      await service.unsubscribePublicTrades(market);
+      jest.useRealTimers();
+    }
+  });
+
+  it('batches Swap-only trades for one second and delivers immediately while Perps also subscribes', async () => {
     jest.useFakeTimers();
     const service = createService();
     const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(true);
@@ -597,7 +1303,10 @@ describe('ServiceHyperliquidSubscription public trades', () => {
       coin: 'BTC',
       px: '64001',
       time: 1_700_000_000_987,
+      tid: 100,
     } as IRecentTrade;
+    const sameTimeTrade = { ...newerTrade, px: '64002', tid: 200 };
+    const perps = { coin: 'BTC', limit: PERPS_RECENT_TRADES_LIMIT };
 
     try {
       await service.subscribePublicTrades({ coin: 'BTC' });
@@ -605,12 +1314,12 @@ describe('ServiceHyperliquidSubscription public trades', () => {
         data: IRecentTrade[],
       ) => void;
       listener([olderTrade]);
-      listener([newerTrade]);
-
+      jest.advanceTimersByTime(999);
       expect(emit).not.toHaveBeenCalled();
-      jest.advanceTimersByTime(1000);
-
-      expect(emit).toHaveBeenCalledWith(
+      await service.subscribePublicTrades(perps);
+      expect(trades).toHaveBeenCalledTimes(1);
+      listener([newerTrade]);
+      expect(emit).toHaveBeenLastCalledWith(
         EAppEventBusNames.HyperliquidDataUpdate,
         {
           type: 'market',
@@ -618,9 +1327,106 @@ describe('ServiceHyperliquidSubscription public trades', () => {
           data: [newerTrade, olderTrade],
         },
       );
+      jest.advanceTimersByTime(1);
+      expect(emit).toHaveBeenCalledTimes(1);
+
+      await service.unsubscribePublicTrades(perps);
+      emit.mockClear();
+      listener([olderTrade]);
+      listener([newerTrade]);
+      listener([sameTimeTrade]);
+      jest.advanceTimersByTime(999);
+      expect(emit).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(emit).toHaveBeenCalledWith(
+        EAppEventBusNames.HyperliquidDataUpdate,
+        {
+          type: 'market',
+          subType: ESubscriptionType.TRADES,
+          data: [sameTimeTrade, newerTrade, olderTrade],
+        },
+      );
     } finally {
       emit.mockRestore();
       await service.unsubscribePublicTrades({ coin: 'BTC' });
+      jest.useRealTimers();
+    }
+  });
+
+  it('retains a distinct tape window even when the ticker requests only one row', async () => {
+    const service = createService();
+    const ticker = { coin: 'BTC', limit: 1 };
+    const rows = Array.from(
+      { length: PERPS_RECENT_TRADES_LIMIT + 1 },
+      (_, tid) =>
+        ({
+          coin: 'BTC',
+          time: 123,
+          tid,
+        }) as IRecentTrade,
+    );
+    await service.subscribePublicTrades(ticker);
+    try {
+      const listener = trades.mock.calls[0][1] as (
+        data: IRecentTrade[],
+      ) => void;
+      listener(rows);
+      listener(rows.slice(-2));
+      expect(await service.getRetainedPublicTrades(ticker)).toEqual(
+        rows.slice(1).toReversed(),
+      );
+      expect(await service.getRetainedPublicTrades({ coin: 'SOL' })).toEqual(
+        [],
+      );
+    } finally {
+      await service.unsubscribePublicTrades(ticker);
+    }
+    expect(await service.getRetainedPublicTrades(ticker)).toEqual([]);
+  });
+
+  it('flushes accepted trades across a socket close but drops them after the final release', async () => {
+    jest.useFakeTimers();
+    const service = createService();
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(true);
+    const market = { coin: 'BTC' };
+    const trade = { ...market, px: '64000', time: 123 } as IRecentTrade;
+    const nextTrade = { ...trade, px: '64001', time: 456 };
+    try {
+      await service.subscribePublicTrades(market);
+      const firstListener = trades.mock.calls[0][1] as (
+        rows: IRecentTrade[],
+      ) => void;
+      firstListener([trade]);
+      socket.dispatchEvent(new Event('close'));
+      jest.advanceTimersByTime(1000);
+      expect(
+        emit.mock.calls.filter(
+          ([name]) => name === EAppEventBusNames.HyperliquidDataUpdate,
+        ),
+      ).toMatchObject([
+        [
+          EAppEventBusNames.HyperliquidDataUpdate,
+          { data: [trade], displayOnly: true },
+        ],
+      ]);
+
+      socket.dispatchEvent(new Event('open'));
+      firstListener([trade]);
+      await service.unsubscribePublicTrades(market);
+      await service.subscribePublicTrades(market);
+      const secondListener = trades.mock.calls[1][1] as (
+        rows: IRecentTrade[],
+      ) => void;
+      emit.mockClear();
+      firstListener([trade]);
+      secondListener([nextTrade]);
+      jest.advanceTimersByTime(1000);
+      expect(emit.mock.calls).toMatchObject([
+        [EAppEventBusNames.HyperliquidDataUpdate, { data: [nextTrade] }],
+      ]);
+    } finally {
+      emit.mockRestore();
+      await service.unsubscribePublicTrades(market);
       jest.useRealTimers();
     }
   });

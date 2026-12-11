@@ -49,6 +49,7 @@ export function Tooltip({
   offset = TOOLTIP_OFFSET,
   shortcutKey,
   hovering,
+  dismissOnBackPress,
   closeOnScroll,
   contentProps,
   triggerAsChild,
@@ -56,6 +57,7 @@ export function Tooltip({
   onPress,
   open: openProp,
   onOpenChange: onOpenChangeProp,
+  onDismiss,
   ref,
 }: ITooltipProps) {
   const {
@@ -111,8 +113,9 @@ export function Tooltip({
 
   const dismiss = useCallback(() => {
     requestOpenChangeRef.current(false);
+    onDismiss?.();
     void closeTooltip();
-  }, [closeTooltip]);
+  }, [closeTooltip, onDismiss]);
 
   useOutsidePress({
     enabled: isOpen,
@@ -272,6 +275,7 @@ export function Tooltip({
         presentation="anchored"
         blocking={false}
         backdrop={false}
+        dismissOnBackPress={dismissOnBackPress}
         onRequestDismiss={dismiss}
         onPresented={reposition}
       >

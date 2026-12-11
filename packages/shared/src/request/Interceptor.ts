@@ -4,6 +4,7 @@ import type {
   ISettingsPersistAtom,
   ISettingsValuePersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { ILocaleSymbol } from '@onekeyhq/shared/src/locale';
 import { getDefaultLocale } from '@onekeyhq/shared/src/locale/getDefaultLocale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -96,6 +97,11 @@ export async function checkRequestIsOneKeyDomain({
 }
 
 export const HEADER_REQUEST_ID_KEY = normalizeHeaderKey('X-Onekey-Request-ID');
+const HEADER_REQUEST_LOCALE_KEY = normalizeHeaderKey('X-Onekey-Request-Locale');
+
+function formatRequestLocale(locale: ILocaleSymbol): string {
+  return (locale === 'system' ? getDefaultLocale() : locale).toLowerCase();
+}
 
 const DEFAULT_PLATFORM_NAME = 'Unknown';
 // Android displayName is the user-editable device name. OkHttp (expo/fetch,
@@ -121,20 +127,43 @@ function getPlatformNameHeaderValue(): Promise<string> {
   return platformNameHeaderValuePromise;
 }
 
-export async function getRequestHeaders() {
+function getRequestBuildHeaders() {
+  return {
+    [normalizeHeaderKey('X-Onekey-Request-Platform')]: headerPlatform,
+    [normalizeHeaderKey('X-Onekey-Request-Version')]: platformEnv.version,
+    [normalizeHeaderKey('X-Onekey-Request-Build-Number')]:
+      platformEnv.buildNumber,
+  };
+}
+
+function onlyStringHeaders(headers: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.entries(headers).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  );
+}
+
+export async function getRequestHeaders(options?: {
+  // Isolated requests use only per-request tracing and non-identifying build metadata.
+  getLocalePreference: () => ILocaleSymbol;
+}): Promise<Record<string, string>> {
+  if (options) {
+    return onlyStringHeaders({
+      [HEADER_REQUEST_ID_KEY]: generateUUID(),
+      [HEADER_REQUEST_LOCALE_KEY]: formatRequestLocale(
+        options.getLocalePreference(),
+      ),
+      ...getRequestBuildHeaders(),
+    });
+  }
   const platformNameHeaderValue = await getPlatformNameHeaderValue();
   const settings: ISettingsPersistAtom =
     await requestHelper.getSettingsPersistAtom();
   const valueSettings: ISettingsValuePersistAtom =
     await requestHelper.getSettingsValuePersistAtom();
 
-  let { locale, theme } = settings;
-
-  if (locale === 'system') {
-    locale = getDefaultLocale();
-  }
-
-  theme = await resolveThemeVariantFromSettings(theme);
+  const theme = await resolveThemeVariantFromSettings(settings.theme);
 
   const requestId = generateUUID();
   const headers = {
@@ -142,25 +171,19 @@ export async function getRequestHeaders() {
     [normalizeHeaderKey('X-Amzn-Trace-Id')]: requestId,
     [normalizeHeaderKey('X-Onekey-Request-Currency')]: settings.currencyInfo.id,
     [normalizeHeaderKey('X-Onekey-Instance-Id')]: settings.instanceId,
-    [normalizeHeaderKey('X-Onekey-Request-Locale')]: locale.toLowerCase(),
+    [HEADER_REQUEST_LOCALE_KEY]: formatRequestLocale(settings.locale),
     [normalizeHeaderKey('X-Onekey-Request-Theme')]: theme,
-    [normalizeHeaderKey('X-Onekey-Request-Platform')]: headerPlatform,
+    ...getRequestBuildHeaders(),
     [normalizeHeaderKey('X-Onekey-Request-Platform-Name')]:
       platformNameHeaderValue,
     [normalizeHeaderKey('X-Onekey-Request-Device-Name')]:
       platformEnv.appFullName,
-    [normalizeHeaderKey('X-Onekey-Request-Version')]:
-      platformEnv.version as string,
     [normalizeHeaderKey('X-Onekey-Hide-Asset-Details')]: (
       valueSettings?.hideValue ?? false
     )?.toString(),
-    [normalizeHeaderKey('X-Onekey-Request-Build-Number')]:
-      platformEnv.buildNumber as string,
     [normalizeHeaderKey('X-Onekey-Request-JSBundle-Version')]:
       platformEnv.bundleVersion as string,
   };
 
-  return Object.fromEntries(
-    Object.entries(headers).filter(([, value]) => typeof value === 'string'),
-  );
+  return onlyStringHeaders(headers);
 }

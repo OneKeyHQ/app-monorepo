@@ -31,8 +31,14 @@ jest.mock('../vaults/settings', () => ({
   getVaultSettings: jest.fn(async () => ({ watchingAccountEnabled: true })),
 }));
 
-const NEAR = { id: 'near--0', impl: 'near', shortname: 'Near' };
-const EVM = { id: 'evm--1', impl: 'evm', shortname: 'ETH' };
+// Indexed so the new-address path still reaches the NEAR existence lookup.
+const NEAR = {
+  id: 'near--0',
+  impl: 'near',
+  shortname: 'Near',
+  backendIndex: true,
+};
+const EVM = { id: 'evm--1', impl: 'evm', shortname: 'ETH', backendIndex: true };
 const NEAR_TESTNET = { ...NEAR, id: 'near--testnet' };
 
 function rpcResponse(response: unknown) {
@@ -85,7 +91,11 @@ function makeService({
           networks.find((network) => network.id === networkId),
         ),
       },
-      serviceValidator: { localValidateAddress, validateAddressBatch },
+      serviceValidator: {
+        localValidateAddress,
+        localValidateWatchingAddress: localValidateAddress,
+        validateAddressBatch,
+      },
       serviceAccountProfile: {
         getAllNetworkAccountsValueByAccountId: jest.fn(),
         getAllNetworkAccountsValueByAddress: jest.fn(),
@@ -188,6 +198,9 @@ describe('NEAR named accounts in address search', () => {
 
   test('preserves an address belonging to a local wallet without a remote existence lookup', async () => {
     const { service, post, serviceAccount } = makeService();
+    serviceAccount.getAllAccounts.mockResolvedValue({
+      accounts: [{ id: 'hd-1--0--near', impl: 'near' }],
+    });
     serviceAccount.getAccountNameFromAddress.mockResolvedValue([
       { accountId: 'hd-1--0', walletName: 'Wallet', accountName: 'Account 1' },
     ]);

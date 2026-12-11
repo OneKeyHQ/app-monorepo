@@ -6,7 +6,6 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import type { ITradingViewNativeTradeMarksComponent } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { ITradingViewNativeTradeMark } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/types';
 import { useNetworkRestore } from '@onekeyhq/kit/src/hooks/useNetworkRestore';
-import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsActiveAccountAtom,
   usePerpsCustomSettingsAtom,
@@ -30,21 +29,29 @@ import {
 
 import { getFillDirectionDisplayInfo } from '../components/OrderInfoPanel/utils';
 
+import { useActivePerpsChartInstrument } from './usePerpsChartInstrument';
+
+import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
+
 function getFillId(fill: IFill) {
   return `${fill.coin}:${fill.tid ?? fill.oid}:${fill.time}`;
 }
 
-export function usePerpsNativeChartMarks(): ITradingViewNativeTradeMarksComponent[] {
+// Defaults to the active trade instrument; a split-view panel passes its own.
+export function usePerpsNativeChartMarks(
+  active = true,
+  target?: IPerpsChartInstrument,
+): ITradingViewNativeTradeMarksComponent[] {
   const intl = useIntl();
-  const [instrument] = useActiveTradeInstrumentAtom();
+  const activeInstrument = useActivePerpsChartInstrument();
+  const instrument = target ?? activeInstrument;
   const [account] = usePerpsActiveAccountAtom();
   const [{ showTradeMarks }] = usePerpsCustomSettingsAtom();
   const [{ refreshHook }] = usePerpsTradesHistoryRefreshHookAtom();
   const { restoreNonce } = useNetworkRestore();
   const accountAddress = account?.accountAddress;
   const lastRefresh = useRef({ accountAddress, refreshHook, restoreNonce });
-  const spotName =
-    instrument.mode === 'spot' ? instrument.universe?.name : undefined;
+  const { spotName } = instrument;
   const request = useMemo(() => {
     const coins = new Set([instrument.coin]);
     if (instrument.mode === 'spot') {
@@ -68,7 +75,7 @@ export function usePerpsNativeChartMarks(): ITradingViewNativeTradeMarksComponen
 
   useEffect(() => {
     const previousRefresh = lastRefresh.current;
-    if (!accountAddress || showTradeMarks === false) return;
+    if (!active || !accountAddress || showTradeMarks === false) return;
     let disposed = false;
     const mergeFills = (fills: IFill[]) => {
       if (disposed) return;
@@ -118,7 +125,7 @@ export function usePerpsNativeChartMarks(): ITradingViewNativeTradeMarksComponen
           // Keep same-account marks; refresh and network recovery can retry history.
         });
     };
-    const onRecovery = () => loadHistory(true);
+    const onRecovery = () => loadHistory(false);
     appEventBus.on(EAppEventBusNames.PerpsWebSocketRecovered, onRecovery);
     loadHistory(
       previousRefresh.accountAddress === accountAddress &&
@@ -130,7 +137,14 @@ export function usePerpsNativeChartMarks(): ITradingViewNativeTradeMarksComponen
       appEventBus.off(EAppEventBusNames.HyperliquidDataUpdate, onFills);
       appEventBus.off(EAppEventBusNames.PerpsWebSocketRecovered, onRecovery);
     };
-  }, [accountAddress, request, showTradeMarks, refreshHook, restoreNonce]);
+  }, [
+    active,
+    accountAddress,
+    request,
+    showTradeMarks,
+    refreshHook,
+    restoreNonce,
+  ]);
 
   return useMemo(() => {
     if (

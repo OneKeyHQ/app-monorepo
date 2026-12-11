@@ -43,15 +43,23 @@ jest.mock('@onekeyhq/kit/src/components/Token', () => ({
   Token: () => null,
 }));
 
-jest.mock('../../../components/PerpsBadges', () => ({
-  LeverageBadge: () => null,
-  PerpDexBadge: () => null,
-  SubtitleText: ({ subtitle }: { subtitle: string }) => <span>{subtitle}</span>,
-}));
+jest.mock(
+  '@onekeyhq/kit/src/components/MarketPerpsTokenListItem/PerpsRowBadges',
+  () => ({
+    LeverageBadge: () => null,
+    PerpDexBadge: () => null,
+    SubtitleText: ({ subtitle }: { subtitle: string }) => (
+      <span>{subtitle}</span>
+    ),
+  }),
+);
 
-jest.mock('../PriceChangeBadge', () => ({
-  PriceChangeBadge: () => null,
-}));
+jest.mock(
+  '@onekeyhq/kit/src/components/MarketPerpsTokenListItem/PriceChangeBadge',
+  () => ({
+    PriceChangeBadge: () => null,
+  }),
+);
 
 const perp: IMarketPerpsToken = {
   name: 'BTC',

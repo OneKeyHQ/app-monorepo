@@ -848,34 +848,6 @@ const boba: IServerNetwork = {
   'defaultEnabled': true,
   'backendIndex': false,
 };
-const blast: IServerNetwork = {
-  'impl': 'evm',
-  'chainId': '81457',
-  'id': 'evm--81457',
-  'name': 'Blast',
-  'symbol': 'ETH',
-  'code': 'blast',
-  'shortcode': 'blast',
-  'shortname': 'blast',
-  'decimals': 18,
-  'feeMeta': {
-    'decimals': 9,
-    'symbol': 'ETH',
-    'maxSendFeeUpRatio': 1.2,
-    'isEIP1559FeeEnabled': false,
-    'isWithL1BaseFee': false,
-  },
-  'status': ENetworkStatus.LISTED,
-  'isTestnet': false,
-  'extensions': {
-    'position': 9999,
-    'isTokenSupported': true,
-    'isNFTEnabled': false,
-  },
-  'logoURI': 'https://uni.onekey-asset.com/static/logo/blast.png',
-  'defaultEnabled': true,
-  'backendIndex': false,
-};
 const btr: IServerNetwork = {
   'impl': 'evm',
   'chainId': '200901',
@@ -1037,35 +1009,6 @@ const neox: IServerNetwork = {
   },
   'logoURI':
     'https://uni.onekey-asset.com/dashboard/logo/upload_1729561119021.0.635920670130657.0.png',
-  'defaultEnabled': true,
-  'backendIndex': false,
-};
-
-const azero: IServerNetwork = {
-  'impl': 'evm',
-  'chainId': '41455',
-  'id': 'evm--41455',
-  'name': 'Aleph Zero EVM',
-  'symbol': 'AZERO',
-  'code': 'alephazero',
-  'shortcode': 'alephazero',
-  'shortname': 'azero',
-  'decimals': 18,
-  'feeMeta': {
-    'decimals': 9,
-    'symbol': 'Gwei',
-    'isEIP1559FeeEnabled': false,
-    'isWithL1BaseFee': false,
-  },
-  'status': ENetworkStatus.LISTED,
-  'isTestnet': false,
-  'extensions': {
-    'position': 9999,
-    'isTokenSupported': true,
-    'isNFTEnabled': false,
-  },
-  'logoURI':
-    'https://uni.onekey-asset.com/dashboard/logo/upload_1729837141734.0.5402483107018017.0.png',
   'defaultEnabled': true,
   'backendIndex': false,
 };
@@ -1925,6 +1868,7 @@ const sol: IServerNetwork = {
   'id': 'sol--101',
   'impl': 'sol',
   'isTestnet': false,
+  'backendIndex': true,
   'logoURI': 'https://uni.onekey-asset.com/static/chain/sol.png',
   'name': 'Solana',
   'shortcode': 'sol',
@@ -1958,7 +1902,7 @@ const astar: IServerNetwork = {
   'status': ENetworkStatus.LISTED,
 };
 
-const manta: IServerNetwork = {
+const mantaAtlantic: IServerNetwork = {
   'chainId': 'manta',
   'code': 'manta',
   'decimals': 18,
@@ -1974,9 +1918,13 @@ const manta: IServerNetwork = {
     'decimals': 18,
     'symbol': 'MANTA',
   },
-  'defaultEnabled': true,
-  'status': ENetworkStatus.LISTED,
+  'defaultEnabled': false,
+  'status': ENetworkStatus.TRASH,
 };
+
+export function getRetiredPresetNetwork(networkId: string | undefined) {
+  return networkId === mantaAtlantic.id ? mantaAtlantic : undefined;
+}
 
 const hydradx: IServerNetwork = {
   'chainId': 'hydration',
@@ -2390,6 +2338,28 @@ const stellarTestnet: IServerNetwork = {
   'defaultEnabled': true,
 };
 
+const starknet: IServerNetwork = {
+  'impl': 'starknet',
+  // Starknet chain ids are felt-encoded ASCII: 0x534e5f4d41494e === 'SN_MAIN'
+  'chainId': '0x534e5f4d41494e',
+  'id': 'starknet--mainnet',
+  'code': 'starknet',
+  'decimals': 18,
+  'isTestnet': false,
+  'logoURI': 'https://uni.onekey-asset.com/static/chain/starknet.png',
+  'name': 'Starknet',
+  'shortcode': 'starknet',
+  'shortname': 'STRK',
+  'symbol': 'STRK',
+  'feeMeta': {
+    'decimals': 18,
+    'symbol': 'STRK',
+  },
+  'defaultEnabled': true,
+  'isCustomNetwork': false,
+  'status': ENetworkStatus.LISTED,
+};
+
 const chainsOnlyEnabledInDev = [
   tatom, // Cosmos Testnet
 ];
@@ -2440,13 +2410,11 @@ export const presetNetworksMap = {
   cronos,
   cfxespace,
   boba,
-  blast,
   btr,
   base,
   bob,
   aurora,
   neox,
-  azero,
   dtc,
   sonic,
   hsk,
@@ -2466,7 +2434,6 @@ export const presetNetworksMap = {
 
   // polkadot
   astar,
-  manta,
   hydradx,
   bifrost,
   bifrostDot,
@@ -2498,6 +2465,7 @@ export const presetNetworksMap = {
   neoN3,
   stellar,
   stellarTestnet,
+  starknet,
 };
 
 export const getDefaultEnabledNetworksInAllNetworks = memoFn(
@@ -2513,7 +2481,6 @@ export const getDefaultEnabledNetworksInAllNetworks = memoFn(
     avalanche,
     polygon,
     optimism,
-    blast,
     mantle,
     cronos,
     linea,
@@ -2607,14 +2574,12 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
     cronos,
     cfxespace,
     boba,
-    blast,
     btr,
     base,
     bob,
     katana,
     aurora,
     neox,
-    azero,
     dtc,
     sonic,
     hsk,
@@ -2639,7 +2604,6 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
 
     // polkadot
     astar,
-    manta,
     hydradx,
     bifrost,
     bifrostDot,
@@ -2672,6 +2636,7 @@ export const getPresetNetworks = memoFn((): IServerNetwork[] => {
     neoN3,
     stellar,
     stellarTestnet,
+    starknet,
     ...(platformEnv.isDev ? chainsOnlyEnabledInDev : []),
   ];
   const networks = platformEnv.isWeb

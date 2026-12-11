@@ -152,7 +152,13 @@ local static server is handled by `lib/webColdNetwork.js`:
 - Images get a 1x1 PNG, iframes an empty page, analytics
   (`/utility/v1/track/*`) a success body, and WebSockets an open socket that
   never answers.
+- The device-specific Perps recall progress request gets an empty 204 in
+  fixture and record modes, representing an ineligible device without
+  recording private reward data.
 - Anything else is aborted and counted as blocked.
+
+Cold browser contexts use `Asia/Shanghai` so time-zone-dependent requests match
+the committed fixtures on every runner.
 
 Chromium also runs with `--no-proxy-server` and a host resolver rule that fails
 every lookup except `127.0.0.1`, so a request the route misses cannot reach a

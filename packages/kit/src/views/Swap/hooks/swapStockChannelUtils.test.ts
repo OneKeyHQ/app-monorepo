@@ -14,6 +14,7 @@ import {
   isStockBalanceInitializing,
   isStockPayTokenReadyForTradeInput,
   isStockTradeReadyForQuote,
+  isSwapStockTokenKeySettled,
   resolveDisplayedStockToken,
   resolveFollowedStockToken,
   resolvePlatformDisplayedStockToken,
@@ -29,6 +30,7 @@ import {
   resolveStockPayTokenState,
   resolveStockTradeInputTokenStatus,
   resolveSwapStockDefaultTokenStatus,
+  settleSwapStockTokenKey,
   shouldCommitFollowedStockToken,
   shouldLoadDefaultStockToken,
   shouldRenderStockTradeInputSkeleton,
@@ -539,6 +541,42 @@ describe('swapStockChannelUtils', () => {
       }),
     ).toBeUndefined();
   });
+
+  it.each([ESwapStockTradeSide.Buy, ESwapStockTradeSide.Sell])(
+    'syncs both Stock multipliers for the same pair on %s',
+    (tradeSide) => {
+      const stockToken = { ...appleStockToken, balanceMultiplier: '2' };
+      const payToken = { ...usdcToken, balanceMultiplier: '1.5' };
+      const isBuy = tradeSide === ESwapStockTradeSide.Buy;
+      const fromToken = isBuy ? payToken : stockToken;
+      const toToken = isBuy ? stockToken : payToken;
+      const params = { tradeSide, payToken, stockToken, readyForQuote: true };
+      expect(
+        resolveStockExecutionTokensToSync({
+          ...params,
+          currentFromToken: { ...fromToken, balanceMultiplier: '1' },
+          currentToToken: toToken,
+        }),
+      ).toEqual({ fromToken, toToken });
+      expect(
+        resolveStockExecutionTokensToSync({
+          ...params,
+          currentFromToken: fromToken,
+          currentToToken: { ...toToken, balanceMultiplier: '1' },
+        }),
+      ).toEqual({ fromToken, toToken });
+      expect(
+        resolveStockExecutionTokensToSync({
+          ...params,
+          currentFromToken: {
+            ...fromToken,
+            balanceMultiplier: isBuy ? '1.50' : '2.0',
+          },
+          currentToToken: { ...toToken, price: '99' },
+        }),
+      ).toBeUndefined();
+    },
+  );
 
   it('ignores market status polling changes without losing execution metadata updates', () => {
     const token = {
@@ -1460,5 +1498,32 @@ describe('shouldCommitFollowedStockToken', () => {
         followedStockToken: appleStockToken,
       }),
     ).toBe(false);
+  });
+});
+
+describe('settled stock token keys', () => {
+  it('settles a default for the account it was decided with', () => {
+    settleSwapStockTokenKey('evm--1:0xdefault', 'first');
+    expect(isSwapStockTokenKeySettled('evm--1:0xdefault', 'first')).toBe(true);
+    expect(isSwapStockTokenKeySettled('evm--1:0xdefault', 'second')).toBe(
+      false,
+    );
+    // Without an account: did any account settle it.
+    expect(isSwapStockTokenKeySettled('evm--1:0xdefault')).toBe(true);
+    expect(isSwapStockTokenKeySettled('evm--1:0xunknown')).toBe(false);
+  });
+
+  it('keeps an explicit entry settled for every account', () => {
+    settleSwapStockTokenKey('evm--1:0xexplicit');
+    settleSwapStockTokenKey('evm--1:0xexplicit', 'first');
+    expect(isSwapStockTokenKeySettled('evm--1:0xexplicit', 'second')).toBe(
+      true,
+    );
+  });
+
+  it('widens a per-account decision when the token is asked for explicitly', () => {
+    settleSwapStockTokenKey('evm--1:0xwidened', 'first');
+    settleSwapStockTokenKey('evm--1:0xwidened');
+    expect(isSwapStockTokenKeySettled('evm--1:0xwidened', 'second')).toBe(true);
   });
 });

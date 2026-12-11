@@ -1,17 +1,22 @@
 import type { IAddressInfo } from '@onekeyhq/shared/types/address';
-import type { IContractApproval } from '@onekeyhq/shared/types/approval';
+import type {
+  IContractApproval,
+  IEip7702Delegation,
+} from '@onekeyhq/shared/types/approval';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { createJotaiContext } from '../../utils/createJotaiContext';
 
 const {
   Provider: ProviderJotaiContextApprovalList,
+  useContextData: useApprovalListContextData,
   withProvider: withApprovalListProvider,
   contextAtom,
   contextAtomMethod,
 } = createJotaiContext();
 export {
   ProviderJotaiContextApprovalList,
+  useApprovalListContextData,
   contextAtomMethod,
   withApprovalListProvider,
 };
@@ -28,8 +33,10 @@ export const { atom: approvalListStateAtom, use: useApprovalListStateAtom } =
 export const { atom: approvalListAtom, use: useApprovalListAtom } =
   contextAtom<{
     approvals: IContractApproval[];
+    delegations: IEip7702Delegation[];
   }>({
     approvals: [],
+    delegations: [],
   });
 
 export const { atom: tokenMapAtom, use: useTokenMapAtom } = contextAtom<{

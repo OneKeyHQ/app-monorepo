@@ -12,32 +12,46 @@ import { useHeaderHeight } from '@react-navigation/elements';
 import {
   useFocusEffect,
   useIsFocused,
-  useNavigationState,
+  useRoute,
 } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
+import { useWindowDimensions } from 'react-native';
 
 import type { IPageScreenProps } from '@onekeyhq/components';
 import {
+  BACK_SWIPE_EDGE_WIDTH,
   Button,
   HeaderScrollGestureContext,
   Page,
   SizableText,
   Stack,
   rootNavigationRef,
+  useBackSwipeEdgeWidth,
   useIsModalPage,
+  useIsOverlayPage,
   useMedia,
   usePreventRemove,
+  useSafeAreaInsets,
   useSplitSubView,
 } from '@onekeyhq/components';
-import { getRootRoutersLength } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import {
+  getRootRoutersLength,
+  useRouteIsFocused,
+} from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSetSplitViewDetailFullscreen } from '@onekeyhq/kit/src/provider/Container/TableSplitViewContainer';
 import {
   useTokenDetailActions,
   useTokenDetailPreviewAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
-import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  EJotaiContextStoreNames,
+  useMarketDetailChartDisplayModePersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
+import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import type {
@@ -59,13 +73,27 @@ import { TradingViewEmbedGlobalPreload } from '../../../provider/TradingViewEmbe
 import { useHeaderHeightCacheKey } from '../../Earn/hooks/useHeaderHeightCacheKey';
 import { useNativeStackHeaderHeightEstimate } from '../../Earn/hooks/useNativeStackHeaderHeightEstimate';
 import { useSettledHeaderHeight } from '../../Earn/hooks/useSettledHeaderHeight';
-import { useMarketEnterAnalytics } from '../hooks';
+import {
+  useMarketDetailLeaveAnalytics,
+  useMarketEnterAnalytics,
+} from '../hooks';
 import { MarketWatchListProviderMirrorV2 } from '../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../testIDs';
-import { finishMarketDetailTabBarTransition } from '../utils/marketDetailNavigation';
+import {
+  MarketDetailAnalyticsProvider,
+  logMarketDetailChartModeSwitch,
+  resolveMarketDetailAnalyticsAsset,
+} from '../utils/marketDetailAnalytics';
+import {
+  finishMarketDetailTabBarTransition,
+  isMarketTabDetailRoute,
+  isSwapStockTripEnded,
+  markSwapTokenLookupResolved,
+} from '../utils/marketDetailNavigation';
 import { resolveSwapMarketAsset } from '../utils/resolveSwapMarketAsset';
 
 import { MarketDetailHeader } from './components/MarketDetailHeader';
+import { MarketDetailInvalidParamsFallback } from './components/MarketDetailInvalidParamsFallback';
 import {
   BtcMetadataProvider,
   StockDetailProvider,
@@ -74,9 +102,12 @@ import {
 } from './hooks';
 import { MarketSimpleChartRangeChangeProvider } from './hooks/MarketSimpleChartRangeChangeContext';
 import { useSyncMarketCurrentTokenLiveData } from './hooks/useAutoRefreshTokenDetail';
+import { useLegacyMarketAsset } from './hooks/useLegacyMarketAsset';
 import { useSwapStockBackTrip } from './hooks/useMarketDetailBackNavigation';
 import { useMarketDetailChartMode } from './hooks/useMarketDetailChartMode';
 import { useMarketDetailTabBarVisibility } from './hooks/useMarketDetailTabBarVisibility';
+import { usePendingMarketAsset } from './hooks/usePendingMarketAsset';
+import { useSyncMarketWidgetQuote } from './hooks/useSyncMarketWidgetQuote';
 import { MarketDetailResponsiveLayout } from './layouts/MarketDetailResponsiveLayout';
 import { shouldReplayFullscreenNavigationAction } from './utils/marketDetailFullscreenNavigation';
 import { preloadMarketDetailV2BodyModules } from './utils/marketDetailPagePreload';
@@ -84,10 +115,14 @@ import {
   buildMarketStockDetailPreview,
   hasValidMarketDetailPreview,
 } from './utils/marketDetailPreview';
+import {
+  getSafeMarketDetailRouteParams,
+  hasValidMarketDetailTarget,
+} from './utils/marketDetailRouteParams';
+import { isMatchingMarketTokenIdentity } from './utils/marketTokenIdentity';
 
+import type { IMarketWidgetQuoteTarget } from './hooks/marketWidgetQuote';
 import type { NavigationAction } from '@react-navigation/routers';
-
-const MARKET_DETAIL_BACK_SWIPE_EDGE_WIDTH = 32;
 
 function normalizeRouteBooleanParam(
   value: boolean | string | undefined,
@@ -111,6 +146,7 @@ function LegacyTokenPreviewInitializer({
     tokenAddress: string;
     networkId: string;
     isNative: boolean;
+    legacyDetail?: { tokenAddress: string; swrKey: string };
   };
   stockTarget?: {
     tokenAddress: string;
@@ -141,8 +177,9 @@ function LegacyTokenPreviewInitializer({
   return null;
 }
 
-function MarketCurrentTokenLiveDataSync() {
+function MarketCurrentTokenLiveDataSync(target: IMarketWidgetQuoteTarget) {
   useSyncMarketCurrentTokenLiveData();
+  useSyncMarketWidgetQuote(target);
   return null;
 }
 
@@ -178,7 +215,16 @@ function MarketDetail({
   } = useStockDetail();
   const [currentTokenDetailPreview] = useTokenDetailPreviewAtom();
   const isRouteFocused = useIsFocused();
+  // Unlike raw focus, false behind the lock screen, which keeps this mounted.
+  const isVisitFocused = useRouteIsFocused();
+  // The navigation route's own params (a legacy link renders other params);
+  // entry analytics compares these.
+  const navigationRouteParams = useRoute().params;
+  const navigationRouteParamsRef = useRef(navigationRouteParams);
+  navigationRouteParamsRef.current = navigationRouteParams;
   const media = useMedia();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { top: safeAreaTop } = useSafeAreaInsets();
   const isDesktopLayout = media.gtLg && !platformEnv.isNative;
   const rootRoutersLength = getRootRoutersLength();
   const ownsEmbeddedSwapRef = useRef(isRouteFocused);
@@ -244,6 +290,8 @@ function MarketDetail({
           !controller.signal.aborted &&
           currentLookup.current === lookupScope
         ) {
+          // The rewrite completes this entry; analytics must not split it.
+          markSwapTokenLookupResolved(navigationRouteParamsRef.current);
           navigation.setParams({ ...identity, swapTokenSymbol: undefined });
         }
       },
@@ -256,20 +304,90 @@ function MarketDetail({
   }, [lookupScope, lookupAttempt, navigation]);
   const isResolvingSwapAsset = swapTokenSymbol !== undefined;
   const networkId = selectedTokenVariant?.networkId ?? routeNetworkId;
-  const tokenAddress =
-    selectedTokenVariant?.contractAddress ?? routeTokenAddress;
   const isNativeBoolean = routeIsNative;
   const disableTrade = params.disableTrade;
-  const marketTokenId =
+  const routeMarketTokenId =
     'marketTokenId' in params ? params.marketTokenId : undefined;
-  const marketVariantId =
+  const routeMarketVariantId =
     'marketVariantId' in params ? params.marketVariantId : undefined;
-  const marketTokenCategory =
+  const routeMarketTokenCategory =
     'marketTokenCategory' in params ? params.marketTokenCategory : undefined;
   const skipMarketDataFetch = normalizeRouteBooleanParam(
     'skipMarketDataFetch' in params ? params.skipMarketDataFetch : undefined,
     false,
   );
+  const routeTokenDetailPreview =
+    'legacyTokenPreview' in params ? params.legacyTokenPreview : undefined;
+  const tokenDetailPreview = useMemo(
+    () => parseTokenDetailPreviewParam(routeTokenDetailPreview),
+    [routeTokenDetailPreview],
+  );
+  const routePreviewSymbol = [
+    tokenDetailPreview,
+    currentTokenDetailPreview,
+  ].find(
+    (preview) =>
+      preview &&
+      isMatchingMarketTokenIdentity(preview, {
+        tokenAddress: routeTokenAddress,
+        networkId: routeNetworkId,
+        isNative: routeIsNative,
+      }),
+  )?.symbol;
+  // Resolve the page without rewriting the persisted favorite or its route identity.
+  const { assetParams: legacyAssetParams } = useLegacyMarketAsset({
+    active:
+      shouldOwnSharedMarketDetailState &&
+      !isResolvingSwapAsset &&
+      !skipMarketDataFetch,
+    networkId: routeNetworkId,
+    tokenAddress: routeTokenAddress,
+    isNative: routeIsNative,
+    marketTokenId: routeMarketTokenId,
+    marketTokenCategory: routeMarketTokenCategory,
+    preserveTokenQuote:
+      'preserveTokenQuote' in params && params.preserveTokenQuote === true,
+    isStockRoute,
+    symbol: routePreviewSymbol,
+  });
+  const tokenAddress =
+    selectedTokenVariant?.contractAddress ??
+    legacyAssetParams?.tokenAddress ??
+    routeTokenAddress;
+  const marketTokenId = legacyAssetParams?.marketTokenId ?? routeMarketTokenId;
+  const marketVariantId =
+    legacyAssetParams?.marketVariantId ?? routeMarketVariantId;
+  const marketTokenCategory =
+    legacyAssetParams?.marketTokenCategory ?? routeMarketTokenCategory;
+  const pendingMarketAsset =
+    'pendingMarketAsset' in params ? params.pendingMarketAsset : undefined;
+  const lastAssetPreview = useRef({
+    marketTokenId,
+    preview: pendingMarketAsset,
+  });
+  if (
+    pendingMarketAsset ||
+    lastAssetPreview.current.marketTokenId !== marketTokenId
+  ) {
+    lastAssetPreview.current = { marketTokenId, preview: pendingMarketAsset };
+  }
+  const setMarketAssetParams = useCallback(
+    (nextParams: Parameters<typeof navigation.setParams>[0]) => {
+      navigation.setParams(nextParams);
+    },
+    [navigation],
+  );
+  const { isResolving: isMarketAssetResolving, retry: retryMarketAsset } =
+    usePendingMarketAsset({
+      params: {
+        pendingMarketAsset,
+        marketTokenId,
+        network: routeNetworkId,
+        tokenAddress: routeTokenAddress,
+        isNative: routeIsNative,
+      },
+      setParams: setMarketAssetParams,
+    });
   const showFavoriteButton = normalizeRouteBooleanParam(
     params.showFavoriteButton,
     true,
@@ -294,12 +412,6 @@ function MarketDetail({
       params.from === EEnterWay.SwapStock,
     isChartFullscreen,
   });
-  const routeTokenDetailPreview =
-    'legacyTokenPreview' in params ? params.legacyTokenPreview : undefined;
-  const tokenDetailPreview = useMemo(
-    () => parseTokenDetailPreviewParam(routeTokenDetailPreview),
-    [routeTokenDetailPreview],
-  );
   // Stock navigation carries a separate stock preview instead of the token
   // preview atom. It already provides enough content for the native shell to
   // render while the stock variant and token detail requests settle.
@@ -310,13 +422,18 @@ function MarketDetail({
     tokenAddress,
     networkId,
   });
-  const tokenDetailTarget = useMemo(
-    () => ({ tokenAddress, networkId, isNative: isNativeBoolean }),
-    [isNativeBoolean, networkId, tokenAddress],
-  );
-
-  // Track market entry analytics
-  useMarketEnterAnalytics();
+  const [{ mode: chartDisplayMode }] =
+    useMarketDetailChartDisplayModePersistAtom();
+  // Track market entry analytics, paired with one leave per entry.
+  useMarketEnterAnalytics({
+    detailVisit: {
+      isFocused: isVisitFocused,
+      assetParams: route.params,
+      chartMode: isTradingViewNative ? 'native' : 'tradingView',
+      chartDisplayMode,
+      fallbackSymbol: routePreviewSymbol,
+    },
+  });
 
   // Refresh metadata, initialize the quote, and recover it when chart updates stop.
   // Use actualNetworkId (converted from shortcode if needed) for API calls
@@ -324,8 +441,9 @@ function MarketDetail({
     marketAssetDetail,
     isMarketAssetDetailLoading,
     isInitialTokenDetailPending,
+    legacyDetailSwrKey,
   } = useAutoRefreshTokenDetail({
-    active: shouldOwnSharedMarketDetailState,
+    active: shouldOwnSharedMarketDetailState && !isMarketAssetResolving,
     resumeOnEffectReconnect: usesRetainedMarketDetailRoutes,
     tokenAddress,
     networkId,
@@ -334,7 +452,39 @@ function MarketDetail({
     marketTokenId,
     marketVariantId,
     marketTokenCategory,
+    legacyTokenAddress:
+      legacyAssetParams?.network === networkId &&
+      legacyAssetParams.isNative === isNativeBoolean &&
+      !selectedTokenVariant
+        ? routeTokenAddress
+        : undefined,
   });
+  const tokenDetailTarget = useMemo(
+    () =>
+      isMarketAssetResolving
+        ? { tokenAddress: '', networkId: '', isNative: false }
+        : {
+            tokenAddress,
+            networkId,
+            isNative: isNativeBoolean,
+            ...(legacyDetailSwrKey
+              ? {
+                  legacyDetail: {
+                    tokenAddress: routeTokenAddress,
+                    swrKey: legacyDetailSwrKey,
+                  },
+                }
+              : {}),
+          },
+    [
+      isMarketAssetResolving,
+      isNativeBoolean,
+      legacyDetailSwrKey,
+      networkId,
+      routeTokenAddress,
+      tokenAddress,
+    ],
+  );
   // Desktop/Web detail screens stay mounted in the navigation stack. Only the
   // focused screen may own the shared Swap state and page footer. Keep that
   // owner mounted while a child modal is open so quote listeners remain
@@ -342,6 +492,11 @@ function MarketDetail({
   const shouldDisableTrade =
     disableTrade ||
     (isDesktopLayout && !isRouteFocused && !shouldKeepEmbeddedSwapMounted);
+  const marketAssetLoadingPreview =
+    pendingMarketAsset ??
+    (!hasValidInitialContentPreview && isInitialTokenDetailPending
+      ? lastAssetPreview.current.preview
+      : undefined);
   // iOS 26+ root-tab headers are translucent (Liquid Glass) so the page
   // body extends under the bar — without an explicit top inset the
   // chart / 图表 / 概述 tabs sit clipped behind the navbar position.
@@ -350,8 +505,25 @@ function MarketDetail({
   // content out below the bar; adding headerHeight there would push the
   // body down twice and leave a blank band at the top.
   const isModalPage = useIsModalPage();
+  const isOverlayPage = useIsOverlayPage();
   const headerHeight = useHeaderHeight();
   const usesTranslucentHeader = platformEnv.isNativeIOS26Plus && !isModalPage;
+  const inPageHeaderEligible =
+    platformEnv.isNativeIOS26Plus &&
+    !platformEnv.isNativeIOSPad &&
+    !isFoldableIPhone() &&
+    !isOverlayPage;
+  const inPageHeaderRef = useRef(false);
+  if (
+    inPageHeaderEligible &&
+    isRouteFocused &&
+    media.md &&
+    windowWidth <= windowHeight &&
+    safeAreaTop > 0
+  ) {
+    inPageHeaderRef.current = true;
+  }
+  const usesInPageHeader = inPageHeaderEligible && inPageHeaderRef.current;
   // useHeaderHeight() starts from react-navigation's pre-iOS 26 estimate and
   // reports the Liquid Glass bar ~15pt taller a beat later, which dropped the
   // whole body mid-push. Reuse the height this device already settled on.
@@ -369,11 +541,12 @@ function MarketDetail({
   // flag clears before UIKit has finished restoring the portrait geometry.
   const { paddingTop: settledHeaderHeight, isSettled: isHeaderHeightSettled } =
     useSettledHeaderHeight(inlineHeaderHeightRef.current, {
-      enabled: usesTranslucentHeader,
+      enabled: usesTranslucentHeader && !usesInPageHeader,
       estimatedHeaderHeight,
       cacheKey: headerHeightCacheKey,
     });
-  const bodyPaddingTop = usesTranslucentHeader ? settledHeaderHeight : 0;
+  const bodyPaddingTop =
+    usesTranslucentHeader && !usesInPageHeader ? settledHeaderHeight : 0;
 
   useEffect(() => {
     preloadMarketDetailV2BodyModules({
@@ -385,10 +558,25 @@ function MarketDetail({
 
   return (
     <BtcMetadataProvider>
-      <MarketCurrentTokenLiveDataSync />
+      {isMarketAssetResolving ? null : (
+        <MarketCurrentTokenLiveDataSync
+          active={shouldOwnSharedMarketDetailState}
+          marketWidgetToken={
+            'marketWidgetToken' in params ? params.marketWidgetToken : undefined
+          }
+          assetId={
+            marketTokenCategory === MARKET_TOP_COINS_CATEGORY_ID
+              ? marketTokenId
+              : undefined
+          }
+          networkId={networkId}
+          tokenAddress={tokenAddress}
+          isNative={isNativeBoolean}
+        />
+      )}
       <LegacyTokenPreviewInitializer
         active={shouldOwnSharedMarketDetailState}
-        preview={tokenDetailPreview}
+        preview={isMarketAssetResolving ? undefined : tokenDetailPreview}
         stockTarget={isStockRoute ? tokenDetailTarget : undefined}
         retainedTokenTarget={tokenDetailTarget}
       />
@@ -399,13 +587,15 @@ function MarketDetail({
           <MarketDetailHeader
             showFavoriteButton={showFavoriteButton}
             marketTokenCategory={marketTokenCategory}
+            pendingMarketAsset={marketAssetLoadingPreview}
+            routeTokenPreview={tokenDetailPreview}
           />
         )}
 
         <Page.Body
           pt={isChartFullscreen && !platformEnv.isNative ? 0 : bodyPaddingTop}
           // Hidden only while the session's first header measurement settles.
-          opacity={isHeaderHeightSettled ? 1 : 0}
+          opacity={usesInPageHeader || isHeaderHeightSettled ? 1 : 0}
           testID={MarketTestIDs.detailPage}
         >
           {isResolvingSwapAsset && lookupError === lookupScope ? (
@@ -432,8 +622,12 @@ function MarketDetail({
             </Stack>
           ) : (
             <MarketDetailResponsiveLayout
-              active={shouldOwnSharedMarketDetailState}
+              active={
+                shouldOwnSharedMarketDetailState && !isMarketAssetResolving
+              }
               isLayoutPending={isResolvingSwapAsset}
+              pendingMarketAsset={marketAssetLoadingPreview}
+              retryMarketAsset={retryMarketAsset}
               disablePerpsBanner={skipMarketDataFetch}
               isInitialContentPending={
                 !hasValidInitialContentPreview &&
@@ -464,43 +658,75 @@ function MarketDetail({
   );
 }
 
-function MarketDetailV2(
-  props: IPageScreenProps<
-    ITabMarketParamList,
-    | ETabMarketRoutes.MarketDetailV2
-    | ETabMarketRoutes.MarketStockDetail
-    | ETabMarketRoutes.MarketNativeDetail
-  >,
-) {
+type IMarketDetailV2Props = IPageScreenProps<
+  ITabMarketParamList,
+  | ETabMarketRoutes.MarketDetailV2
+  | ETabMarketRoutes.MarketStockDetail
+  | ETabMarketRoutes.MarketNativeDetail
+> & { tabBarVisibilityManagedByRoute?: boolean };
+
+function MarketDetailV2Content({
+  routeParams,
+  ...props
+}: IMarketDetailV2Props & {
+  routeParams: IMarketDetailV2Props['route']['params'];
+}) {
   const { navigation } = props;
-  const hasPreviousScreen = useNavigationState((state) => state.index > 0);
-  const stockId =
-    'stockId' in props.route.params ? props.route.params.stockId : undefined;
+  const routeName = props.route.name;
+  const routeKey = props.route.key;
+  const routeFrom = routeParams.from;
+  const isReturningToSwap = useCallback(
+    () => routeFrom === EEnterWay.SwapStock && !isSwapStockTripEnded(routeKey),
+    [routeFrom, routeKey],
+  );
+  useMarketDetailLeaveAnalytics(navigation, {
+    isMarketTabDetail: isMarketTabDetailRoute(
+      routeName,
+      navigation.getState().routeNames,
+    ),
+    isReturningToSwap,
+  });
+  useEffect(() => {
+    if (!platformEnv.isNative) return;
+    defaultLogger.market.navigation.homeTokenNavigation({
+      stage: 'detailMounted',
+      routeName,
+    });
+  }, [routeName]);
+  useFocusEffect(
+    useCallback(() => {
+      if (!platformEnv.isNative) return;
+      defaultLogger.market.navigation.homeTokenNavigation({
+        stage: 'detailFocused',
+        routeName,
+      });
+    }, [routeName]),
+  );
+  const backSwipeEdgeWidth = useBackSwipeEdgeWidth();
+  const stockId = 'stockId' in routeParams ? routeParams.stockId : undefined;
   const stockPreview = buildMarketStockDetailPreview({
     stockId,
     symbol:
-      'stockPreviewSymbol' in props.route.params
-        ? props.route.params.stockPreviewSymbol
+      'stockPreviewSymbol' in routeParams
+        ? routeParams.stockPreviewSymbol
         : undefined,
     name:
-      'stockPreviewName' in props.route.params
-        ? props.route.params.stockPreviewName
+      'stockPreviewName' in routeParams
+        ? routeParams.stockPreviewName
         : undefined,
     quote:
-      'stockPreviewQuote' in props.route.params
-        ? props.route.params.stockPreviewQuote
+      'stockPreviewQuote' in routeParams
+        ? routeParams.stockPreviewQuote
         : undefined,
     logoUrl:
-      'stockPreviewLogoUrl' in props.route.params
-        ? props.route.params.stockPreviewLogoUrl
+      'stockPreviewLogoUrl' in routeParams
+        ? routeParams.stockPreviewLogoUrl
         : undefined,
   });
   const initialTokenAddress =
-    'tokenAddress' in props.route.params
-      ? props.route.params.tokenAddress
-      : undefined;
+    'tokenAddress' in routeParams ? routeParams.tokenAddress : undefined;
   const initialNetwork =
-    'network' in props.route.params ? props.route.params.network : undefined;
+    'network' in routeParams ? routeParams.network : undefined;
   const initialNetworkId = initialNetwork
     ? networkUtils.getNetworkIdFromShortCode({ shortCode: initialNetwork }) ||
       initialNetwork
@@ -509,6 +735,7 @@ function MarketDetailV2(
   const setSplitViewDetailFullscreen = useSetSplitViewDetailFullscreen();
   const [isChartFullscreen, setIsChartFullscreen] = useState(false);
   const { isTradingViewNative, toggleChartMode } = useMarketDetailChartMode();
+  const { detailKind } = resolveMarketDetailAnalyticsAsset(routeParams);
   const isDesktopChartLayout = media.gtLg && !platformEnv.isNative;
   // Mobile layouts can show the native chart while TradingView is preferred,
   // e.g. for a stock's share price, so they leave fullscreen themselves when
@@ -523,14 +750,11 @@ function MarketDetailV2(
   >(
     () => ({
       gestures: [],
-      excludeStartEdgeWidth:
-        platformEnv.isNativeIOS &&
-        hasPreviousScreen &&
-        !effectiveIsChartFullscreen
-          ? MARKET_DETAIL_BACK_SWIPE_EDGE_WIDTH
-          : 0,
+      excludeStartEdgeWidth: effectiveIsChartFullscreen
+        ? 0
+        : backSwipeEdgeWidth,
     }),
-    [effectiveIsChartFullscreen, hasPreviousScreen],
+    [backSwipeEdgeWidth, effectiveIsChartFullscreen],
   );
   const handleChartFullscreenChange = useCallback(
     (isFullscreen: boolean) => {
@@ -544,7 +768,17 @@ function MarketDetailV2(
       handleChartFullscreenChange(false);
     }
     toggleChartMode();
-  }, [handleChartFullscreenChange, isDesktopChartLayout, toggleChartMode]);
+    logMarketDetailChartModeSwitch({
+      fromMode: isTradingViewNative ? 'native' : 'tradingView',
+      detailKind,
+    });
+  }, [
+    detailKind,
+    handleChartFullscreenChange,
+    isDesktopChartLayout,
+    isTradingViewNative,
+    toggleChartMode,
+  ]);
   const handleFullscreenRemove = useCallback(
     ({ data }: { data: { action: NavigationAction } }) => {
       handleChartFullscreenChange(false);
@@ -581,7 +815,7 @@ function MarketDetailV2(
       // Native stack checks the touch position after activation. Leave room
       // for the initial movement beyond the 32-point edge reserved by children.
       gestureResponseDistance: {
-        end: MARKET_DETAIL_BACK_SWIPE_EDGE_WIDTH * 2,
+        end: BACK_SWIPE_EDGE_WIDTH * 2,
       },
     });
   }, [navigation]);
@@ -612,9 +846,10 @@ function MarketDetailV2(
   );
 
   useMarketDetailTabBarVisibility(
-    effectiveIsChartFullscreen ||
-      platformEnv.isNative ||
-      (!platformEnv.isExtension && media.md),
+    !props.tabBarVisibilityManagedByRoute &&
+      (effectiveIsChartFullscreen ||
+        platformEnv.isNative ||
+        (!platformEnv.isExtension && media.md)),
     finishMarketDetailTabBarTransition,
   );
 
@@ -638,19 +873,29 @@ function MarketDetailV2(
             initialTokenAddress={initialTokenAddress}
           >
             <MarketSimpleChartRangeChangeProvider>
-              <MarketDetail
-                {...props}
-                isChartFullscreen={effectiveIsChartFullscreen}
-                isTradingViewNative={isTradingViewNative}
-                onChartSwitch={handleChartSwitch}
-                onChartFullscreenChange={handleChartFullscreenChange}
-              />
+              <MarketDetailAnalyticsProvider detailKind={detailKind}>
+                <MarketDetail
+                  {...props}
+                  isChartFullscreen={effectiveIsChartFullscreen}
+                  isTradingViewNative={isTradingViewNative}
+                  onChartSwitch={handleChartSwitch}
+                  onChartFullscreenChange={handleChartFullscreenChange}
+                />
+              </MarketDetailAnalyticsProvider>
             </MarketSimpleChartRangeChangeProvider>
           </StockDetailProvider>
         </MarketWatchListProviderMirrorV2>
       </AccountSelectorProviderMirror>
     </HeaderScrollGestureContext.Provider>
   );
+}
+
+function MarketDetailV2(props: IMarketDetailV2Props) {
+  const safeParams = getSafeMarketDetailRouteParams(props.route?.params);
+  if (!hasValidMarketDetailTarget(safeParams)) {
+    return <MarketDetailInvalidParamsFallback navigation={props.navigation} />;
+  }
+  return <MarketDetailV2Content {...props} routeParams={safeParams} />;
 }
 
 export { MarketDetailV2 };

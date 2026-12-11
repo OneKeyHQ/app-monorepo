@@ -1,6 +1,7 @@
 /**
  * @jest-environment jsdom
  */
+// cspell:ignore MACD
 
 import type { ReactElement, ReactNode } from 'react';
 
@@ -9,11 +10,13 @@ import { render } from '@testing-library/react';
 import type { ITradingViewNativeIndicatorSelection } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
 
 import { TradingViewNativeChartControlsContainer } from './TradingViewNativeChartControlsContainer';
+import { TradingViewNativeFullscreenTrailingInsetContext } from './TradingViewNativeFullscreenTrailingInsetContext';
 import { TRADING_VIEW_NATIVE_INDICATOR_CATALOG } from './utils/chartIndicators/indicatorCatalog';
 import { TRADING_VIEW_NATIVE_SUB_INDICATORS } from './utils/chartIndicators/subIndicatorTypes';
 
 type IMockIndicatorListProps = {
   maxSelectableSubIndicatorCount?: number;
+  indicators: { paneCount?: number; value: string }[];
   onSelect: (indicatorName: string, desiredActive: boolean) => void;
   onSelectionConfirm?: (
     selection: ITradingViewNativeIndicatorSelection,
@@ -78,6 +81,35 @@ describe('TradingViewNative chart controls', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
+
+  it.each([
+    [0, 0],
+    [62, 54],
+  ])(
+    'extends the controls row as far as the rail reaches into a %ipt clear inset',
+    (clearTrailingInset, reach) => {
+      render(
+        <TradingViewNativeFullscreenTrailingInsetContext.Provider
+          value={clearTrailingInset}
+        >
+          <TradingViewNativeChartControlsContainer
+            {...defaultIndicatorSettingsProps}
+            activeIndicatorValues={new Set()}
+            intervalConfig={{ activeInterval: '60', intervals: [] }}
+            isFullscreen
+            onIndicatorChange={jest.fn()}
+            onIntervalChange={jest.fn()}
+          />
+        </TradingViewNativeFullscreenTrailingInsetContext.Provider>,
+      );
+      expect(mockTradingViewChartControls).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clearTrailingInset: reach,
+          isFullscreen: true,
+        }),
+      );
+    },
+  );
 
   it('exposes intervals and the implemented indicators in mobile layout', () => {
     render(
@@ -337,11 +369,13 @@ describe('TradingViewNative chart controls', () => {
   it('enables calendar navigation in desktop controls', () => {
     const handleCalendarPanelOpen = jest.fn();
     const handleCalendarPanelSubmit = jest.fn();
+    const getCalendarInitialTimeRange = jest.fn();
     render(
       <TradingViewNativeChartControlsContainer
         {...defaultIndicatorSettingsProps}
         activeIndicatorValues={new Set(['MA'])}
         calendarAvailableTimeRange={{ from: 100 }}
+        getCalendarInitialTimeRange={getCalendarInitialTimeRange}
         intervalConfig={{ activeInterval: '60', intervals: [] }}
         layoutMode="desktop"
         onIndicatorChange={jest.fn()}
@@ -355,6 +389,7 @@ describe('TradingViewNative chart controls', () => {
       expect.objectContaining({
         calendarAvailableTimeRange: { from: 100 },
         chartTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        getCalendarInitialTimeRange,
         onCalendarPanelOpen: handleCalendarPanelOpen,
         onCalendarPanelSubmit: handleCalendarPanelSubmit,
       }),
@@ -476,6 +511,44 @@ describe('TradingViewNative chart controls', () => {
       selection,
     );
     expect(handleIndicatorSelectionConfirm).toHaveBeenCalledWith(selection);
+  });
+
+  it('tells the dialog and popover how many panes a repeated sub-indicator takes', () => {
+    render(
+      <TradingViewNativeChartControlsContainer
+        {...defaultIndicatorSettingsProps}
+        activeIndicatorValues={new Set(['VOL', 'MACD'])}
+        intervalConfig={{ activeInterval: '60', intervals: [] }}
+        maxSelectableSubIndicatorCount={4}
+        subIndicatorPaneCounts={{ MACD: 3, VOL: 1 }}
+        onIndicatorChange={jest.fn()}
+        onIntervalChange={jest.fn()}
+      />,
+    );
+
+    const controlsProps = mockTradingViewChartControls.mock.calls[0][0] as {
+      indicators: { paneCount?: number; value: string }[];
+      onShowIndicatorsDialog: () => void;
+    };
+    const paneCountsOf = (
+      indicators: { paneCount?: number; value: string }[],
+    ) =>
+      Object.fromEntries(
+        indicators.flatMap(({ paneCount, value }) =>
+          paneCount === undefined ? [] : [[value, paneCount]],
+        ),
+      );
+    expect(paneCountsOf(controlsProps.indicators)).toEqual({
+      MACD: 3,
+      VOL: 1,
+    });
+
+    controlsProps.onShowIndicatorsDialog();
+    expect(
+      paneCountsOf(
+        mockDialogShow.mock.calls[0][0].renderContent.props.indicators,
+      ),
+    ).toEqual({ MACD: 3, VOL: 1 });
   });
 
   it('reports fullscreen state changes through the shared chart controls', () => {

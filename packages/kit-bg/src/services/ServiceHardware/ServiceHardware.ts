@@ -28,6 +28,7 @@ import {
 import * as deviceErrors from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
 import type { IConvertDeviceErrorOptions } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
 import { convertDeviceResponse } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import type {
   IAppEventBusPayload,
   ILinuxUdevGuideReason,
@@ -846,7 +847,10 @@ class ServiceHardware extends ServiceBase {
       walletId,
       label,
       walletName,
-    }: IAppEventBusPayload[EAppEventBusNames.SyncDeviceLabelToWalletName]) => {
+      isExplicitWalletMetadataEdit,
+    }: IAppEventBusPayload[EAppEventBusNames.SyncDeviceLabelToWalletName] & {
+      isExplicitWalletMetadataEdit?: boolean;
+    }) => {
       const isHw =
         accountUtils.isHwWallet({ walletId }) &&
         !accountUtils.isQrWallet({ walletId });
@@ -879,9 +883,13 @@ class ServiceHardware extends ServiceBase {
       }
       await this.backgroundApi.serviceAccount.setWalletNameAndAvatar({
         walletId,
+        isExplicitWalletMetadataEdit,
         name: label,
         shouldCheckDuplicate: false,
       });
+      void this.backgroundApi.serviceKeylessCloudSync
+        .syncHardwareCloudSyncDeviceLabel({ walletId, label })
+        .catch((error) => errorUtils.autoPrintErrorIgnore(error));
     },
     {
       maxAge: 600,
@@ -1436,9 +1444,28 @@ class ServiceHardware extends ServiceBase {
     if (originEvent.type === EHardwareUiStateAction.REQUEST_PIN) {
       const { device, type } = originEvent.payload || {};
       const { features } = device || {};
-      const dbDevice = await localDb.getDeviceByQuery({
-        connectId: newPayload.connectId,
-      });
+      const featuresDeviceId = [features?.deviceId, features?.device_id]
+        .map((value) => (typeof value === 'string' ? value.trim() : ''))
+        .find(Boolean);
+      const requestConnectId = newPayload.connectId?.trim() || undefined;
+      let dbDevice: IDBDevice | undefined;
+      if (featuresDeviceId) {
+        dbDevice = await localDb.getDeviceByQuery(
+          requestConnectId
+            ? {
+                connectId: requestConnectId,
+                featuresDeviceId,
+              }
+            : {
+                featuresDeviceId,
+              },
+        );
+        if (!dbDevice && requestConnectId) {
+          dbDevice = await localDb.getDeviceByQuery({
+            featuresDeviceId,
+          });
+        }
+      }
       const payloadDeviceType = features
         ? await deviceUtils.getDeviceTypeFromFeatures({ features })
         : undefined;
@@ -3665,11 +3692,17 @@ class ServiceHardware extends ServiceBase {
   async getPassphraseState({
     connectId,
     forceInputPassphrase,
+    deriveCardano,
   }: {
     connectId: string;
     forceInputPassphrase: boolean;
+    deriveCardano?: boolean;
   }) {
-    return this.getPassphraseStateBase({ connectId, forceInputPassphrase });
+    return this.getPassphraseStateBase({
+      connectId,
+      forceInputPassphrase,
+      ...(deriveCardano ? { deriveCardano: true } : {}),
+    });
   }
 
   @backgroundMethod()
@@ -3677,10 +3710,12 @@ class ServiceHardware extends ServiceBase {
     connectId,
     forceInputPassphrase,
     useEmptyPassphrase,
+    deriveCardano,
   }: {
     connectId: string;
     forceInputPassphrase: boolean; // not working?
     useEmptyPassphrase?: boolean;
+    deriveCardano?: boolean;
   }): Promise<string | undefined> {
     const protocol = await this.getKnownDeviceProtocol(connectId);
     if (!protocol) {
@@ -3697,9 +3732,13 @@ class ServiceHardware extends ServiceBase {
           'Protocol V2 wallet session API is unavailable in the loaded hardware SDK',
         );
       }
-      const walletSessionParams = useEmptyPassphrase
-        ? { mode: 'standard' as const }
-        : { mode: 'select-hidden' as const };
+      // Forward deriveCardano for the initial V2 session (hardware-js-sdk#996).
+      const walletSessionParams = {
+        mode: useEmptyPassphrase
+          ? ('standard' as const)
+          : ('select-hidden' as const),
+        ...(deriveCardano ? { deriveCardano: true } : {}),
+      };
       const walletSession = await this.convertHardwareResponse(() =>
         openWalletSession(connectId, walletSessionParams),
       );
@@ -3837,6 +3876,7 @@ class ServiceHardware extends ServiceBase {
         label: result.label,
       });
       await this.handleHardwareLabelChanged({
+        isExplicitWalletMetadataEdit: true,
         walletId: p.walletId,
         dbDeviceId,
         label: result.label,
@@ -3995,6 +4035,16 @@ class ServiceHardware extends ServiceBase {
   @backgroundMethod()
   async firmwareAuthenticate(p: IFirmwareAuthenticateParams) {
     return this.hardwareVerifyManager.firmwareAuthenticate(p);
+  }
+
+  @backgroundMethod()
+  async getDeviceWarranty(params: { serialNo: string }) {
+    return this.hardwareVerifyManager.getDeviceWarranty(params);
+  }
+
+  @backgroundMethod()
+  async refreshDeviceWarranty(params: { serialNo: string }) {
+    return this.hardwareVerifyManager.refreshDeviceWarranty(params);
   }
 
   @backgroundMethod()
@@ -4662,6 +4712,11 @@ class ServiceHardware extends ServiceBase {
   }: {
     transportType: EHardwareTransportType;
   }) {
+    if (platformEnv.isExtensionBackgroundServiceWorker) {
+      // Replace the offscreen client when crossing the iframe boundary.
+      await this.switchHardwareTransportType({ transportType });
+      return;
+    }
     const hardwareSDK = await this.getSDKInstance({
       connectId: undefined,
     });
@@ -4685,6 +4740,25 @@ class ServiceHardware extends ServiceBase {
     return this.backgroundApi.serviceHardwareUI.runExclusiveOneKeyOperation(
       async () => {
         try {
+          if (platformEnv.isExtensionBackgroundServiceWorker) {
+            return await this.sdkInstanceMutex.runExclusive(async () => {
+              const targetType =
+                deviceUtils.normalizeHardwareTransportTypeForPlatform({
+                  transportType,
+                });
+              const instance = await this.getSDKInstanceWithLifecycleLock({
+                connectId: undefined,
+                hardwareTransportType: targetType,
+                persistTransportType: false,
+              });
+              if (this.activeHardwareTransportType !== targetType) {
+                throw new OneKeyLocalError('Hardware transport is locked');
+              }
+              await this.connectionManager.setCurrentTransportType(targetType);
+              return instance;
+            });
+          }
+
           // 1. Update transport type setting
           await this.backgroundApi.serviceSetting.setHardwareTransportType(
             transportType,

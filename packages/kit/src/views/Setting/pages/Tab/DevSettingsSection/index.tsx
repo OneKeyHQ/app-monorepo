@@ -53,6 +53,12 @@ import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { navigateToReferralLanding } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingLink';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import {
+  EARN_PHONE_PHASES,
+  EARN_PHONE_PHASE_NEEDS,
+  EARN_PHONE_ROLLOUT,
+  isEarnPhonePhaseOn,
+} from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
 import { getPrimeFreeTrialQuotaOfUser } from '@onekeyhq/kit/src/views/Prime/utils/primeFreeTrialAccess';
 import {
   usePrimeFreeTrialAtom,
@@ -63,9 +69,11 @@ import {
   getDevSettingsNetworkThrottleEnabled,
   useDevSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
-import type { ITradingViewKLineMockEmptyInterval } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import type {
+  IEarnPhonePhaseName,
+  ITradingViewKLineMockEmptyInterval,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import appDeviceInfo from '@onekeyhq/shared/src/appDeviceInfo/appDeviceInfo';
-import type { IBackgroundMethodWithDevOnlyPassword } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   ONEKEY_API_HOST,
   ONEKEY_TEST_API_HOST,
@@ -73,11 +81,7 @@ import {
 } from '@onekeyhq/shared/src/config/appConfig';
 import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import { DEV_UNKNOWN_AVATAR_DEVICE_ID } from '@onekeyhq/shared/src/consts/dbConsts';
-import {
-  OneKeyErrorPrimeUserBanned,
-  OneKeyLocalError,
-} from '@onekeyhq/shared/src/errors';
-import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
@@ -91,11 +95,6 @@ import {
   requestPermissionsAsync,
   setBadgeCountAsync,
 } from '@onekeyhq/shared/src/modules3rdParty/expo-notifications';
-import {
-  INTERCOM_SUPPORT_URL,
-  normalizeIntercomSupportUrl,
-  resolveIntercomSupportUrlOverride,
-} from '@onekeyhq/shared/src/modules3rdParty/intercom/bridge';
 import { NativeLogger } from '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger';
 import {
   getCurrentWebViewPackageInfo,
@@ -103,8 +102,8 @@ import {
   openWebViewInGooglePlay,
 } from '@onekeyhq/shared/src/modules3rdParty/webview-checker';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes, EModalSettingRoutes } from '@onekeyhq/shared/src/routes';
-import { EPrimeFeatures, EPrimePages } from '@onekeyhq/shared/src/routes/prime';
+import { EModalSettingRoutes } from '@onekeyhq/shared/src/routes';
+import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -116,6 +115,7 @@ import {
   isWebInDappMode,
   switchWebDappMode,
 } from '@onekeyhq/shared/src/utils/devModeUtils';
+import { isLocalSecretEnvelopeKeyLossDevBuild } from '@onekeyhq/shared/src/utils/localSecretEnvelopeDevUtils';
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EMessageTypesBtc } from '@onekeyhq/shared/types/message';
@@ -155,7 +155,18 @@ import { SectionLoggerParityItem } from './SectionLoggerParityItem';
 import { SectionPressItem } from './SectionPressItem';
 import { SentryCrashSettings } from './SentryCrashSettings';
 import { showDevOnlyPasswordDialog } from './showDevOnlyPasswordDialog';
+import { SwapLiveActivityPanel } from './SwapLiveActivityPanel';
 import { TestAccountsDevSetting } from './TestAccountsDevSetting';
+
+// The Earn phone design's phases, as PHONE-BUILD-PLAN numbers them
+const EARN_PHONE_PHASE_TITLES: Record<IEarnPhonePhaseName, string> = {
+  earnSheet: 'Phase 1 Earn 面板',
+  sheets: 'Phase 2 取款、完成页、管理贷款、储备页',
+  portfolio: 'Phase 3 My portfolio',
+  home: 'Phase 4 首页 Earn tab',
+  loans: 'Phase 5 Loans 面板和 Loans tab',
+  guide: 'Phase 6 向导',
+};
 
 const LazyNavigationDiagnosticsSection = LazyLoad(async () => {
   const { NavigationDiagnosticsSection } =
@@ -176,6 +187,12 @@ const LazyCipherKeyValueDevSettings = LazyLoad(async () => {
   return { default: CipherKeyValueDevSettings };
 });
 
+const LazyHardwareEip712DevSettings = LazyLoad(async () => {
+  const { HardwareEip712DevSettings } =
+    await import('./HardwareEip712DevSettings');
+  return { default: HardwareEip712DevSettings };
+});
+
 const LazyNativeStorageRecoveryTestPanel = LazyLoad(async () => {
   const { NativeStorageRecoveryTestPanel } =
     await import('./NativeStorageRecoveryTestPanel');
@@ -183,27 +200,6 @@ const LazyNativeStorageRecoveryTestPanel = LazyLoad(async () => {
 });
 
 export { showDevOnlyPasswordDialog } from './showDevOnlyPasswordDialog';
-
-type ILocalSecretEnvelopeSimulatedKeyLossResult = {
-  credentialCount: number;
-  deletedLayers: Array<{
-    kind: string;
-    keyRef: string;
-    recordCount: number;
-  }>;
-  lseCredentialCount: number;
-  preservedLayers: Array<{
-    kind: string;
-    keyRef: string;
-    recordCount: number;
-  }>;
-};
-
-type IServiceE2EWithLocalSecretEnvelopeDevTools = {
-  simulateLocalSecretEnvelopeCredentialKeyLoss: (
-    params: IBackgroundMethodWithDevOnlyPassword,
-  ) => Promise<ILocalSecretEnvelopeSimulatedKeyLossResult>;
-};
 
 const DevSettingsAccordionTrigger = ({
   title,
@@ -937,36 +933,31 @@ const BaseDevSettingsSection = () => {
     );
   }, [navigation]);
 
+  const canSimulateWalletKeyLoss =
+    devSettings.enabled && isLocalSecretEnvelopeKeyLossDevBuild();
   const handleSimulateLocalSecretEnvelopeCredentialKeyLoss = useCallback(() => {
+    if (!canSimulateWalletKeyLoss) return;
     showDevOnlyPasswordDialog({
-      title: 'Danger Zone: Simulate LSE Credential Key Loss',
+      title: 'Simulate a New Device for All Wallets',
       description:
-        'Deletes secure-storage / Keychain layer keys referenced by current LSE credentials when present. Falls back to CryptoKey only when there is no secure-storage layer. This simulates a migrated device missing non-portable local LSE material and may make affected wallets inaccessible until restored again.',
+        'This permanently deletes eligible local LSE keys for all existing wallets in this development app. Wallet records stay in place. Use test wallets you can re-import with their original recovery material.',
+      confirmText: 'Delete Device Keys',
       confirmButtonProps: {
         testID: SettingTestIDs.localSecretEnvelopeSimulateKeyLossConfirm,
       },
       onConfirm: async (params) => {
-        const serviceE2E =
-          backgroundApiProxy.serviceE2E as unknown as IServiceE2EWithLocalSecretEnvelopeDevTools;
         const result =
-          await serviceE2E.simulateLocalSecretEnvelopeCredentialKeyLoss(params);
-        if (result.deletedLayers.length) {
-          Toast.success({
-            title: 'LSE local keys deleted',
-            message: `${result.deletedLayers.length} key(s), ${result.lseCredentialCount} LSE credential(s) affected`,
-          });
-        } else {
-          Toast.message({
-            title: 'No LSE credential local keys found',
-            message: `${result.credentialCount} credential(s) scanned`,
-          });
-        }
-        Dialog.debugMessage({
-          debugMessage: result,
+          await backgroundApiProxy.serviceE2E.simulateLocalSecretEnvelopeCredentialKeyLoss(
+            params,
+          );
+        Dialog.show({
+          title: 'New Device Simulation Results',
+          description: `${result.affectedWalletCount} of ${result.walletCount} LSE wallets affected. ${result.skippedWalletCount} skipped. ${result.deletedKeyCount} keys deleted, ${result.protectedKeyCount} shared keys preserved, ${result.failedKeyCount} deletions failed.${result.stopped ? ' Deletion stopped when local state changed.' : ''}`,
+          showCancelButton: false,
         });
       },
     });
-  }, []);
+  }, [canSimulateWalletKeyLoss]);
 
   const handleTriggerReferralBindGuardIn10s = useCallback(() => {
     Toast.message({
@@ -1010,50 +1001,6 @@ const BaseDevSettingsSection = () => {
       ),
     });
   }, [mockTradingViewKLineEmptyEnabled, mockTradingViewKLineEmptyIntervals]);
-
-  const intercomSupportUrlOverride =
-    resolveIntercomSupportUrlOverride(devSettings);
-  const savedIntercomSupportUrl = devSettings.settings?.intercomSupportUrl;
-  const handleOpenIntercomSupportUrlDialog = useCallback(() => {
-    Dialog.show({
-      title: '客服页面地址',
-      description: `强制替换插件 / iOS / Android 打开的客服页面地址，留空恢复默认 ${INTERCOM_SUPPORT_URL}。必须是 https，http 仅允许 localhost / 127.0.0.1。设置后 iOS / Android 改用 WebView 打开客服（通知打开指定会话仍走原生），登录会话只会发给该地址的 origin。关闭开发者模式后自动失效。`,
-      renderContent: (
-        <Dialog.Form
-          formProps={{ values: { url: savedIntercomSupportUrl ?? '' } }}
-        >
-          <Dialog.FormField
-            name="url"
-            rules={{
-              validate: (value: string | undefined) =>
-                !value?.trim() ||
-                !!normalizeIntercomSupportUrl(value) ||
-                '请输入 https:// 开头的完整地址（http 仅限 localhost / 127.0.0.1）',
-            }}
-          >
-            <Input
-              testID="dev-settings-intercom-support-url-input"
-              placeholder={INTERCOM_SUPPORT_URL}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-          </Dialog.FormField>
-        </Dialog.Form>
-      ),
-      onConfirm: async ({ getForm }) => {
-        const { url } = (getForm()?.getValues() ?? {}) as { url?: string };
-        const nextUrl = normalizeIntercomSupportUrl(url);
-        await backgroundApiProxy.serviceDevSetting.updateDevSetting(
-          'intercomSupportUrl',
-          nextUrl,
-        );
-        Toast.success({
-          title: nextUrl ? '客服页面地址已更新' : '已恢复默认客服页面地址',
-          message: nextUrl ?? INTERCOM_SUPPORT_URL,
-        });
-      },
-    });
-  }, [savedIntercomSupportUrl]);
 
   const handleOpenPrimeFreeTrialResetDialog = useCallback(() => {
     Dialog.show({
@@ -1255,7 +1202,7 @@ const BaseDevSettingsSection = () => {
         title: 'Dev Tools & Dev Settings',
         description: '开发者工具 开发环境设置',
         keywords:
-          '开发者悬浮窗 RTL 禁止桌面快捷键 Desktop Slow 4G Native iOS Android Network Throttle latency 弱网 慢网 禁用IP直连 强制使用IP请求 SNI Queue Abort QA Local Secret Envelope LSE CryptoKey secureStorage keychain IndexedDB Self-Test Restore Cloud Backup Prime Transfer Reset IP Table Cache Check Network info NotificationDevSettings Notification Payload Test AsyncStorageDevSettings NativeStorageRecoveryTests MMKV Storage recovery migration repair AppNotificationBadge 角标 V4MigrationDevSettings Haptics Image',
+          '模拟 HD 钱包创建与 App 重置故障 故障注入 Reset App OK-67292 OK-67382 开发者悬浮窗 RTL 禁止桌面快捷键 Desktop Slow 4G Native iOS Android Network Throttle latency 弱网 慢网 禁用IP直连 强制使用IP请求 SNI Queue Abort QA Local Secret Envelope LSE CryptoKey secureStorage keychain IndexedDB Self-Test Restore Cloud Backup Prime Transfer Reset IP Table Cache Check Network info NotificationDevSettings Notification Payload Test Live Activity Demo 灵动岛 实时活动 AsyncStorageDevSettings NativeStorageRecoveryTests MMKV Storage recovery migration repair AppNotificationBadge 角标 V4MigrationDevSettings Haptics Image',
       },
       {
         key: 'appUpdate',
@@ -1297,14 +1244,14 @@ const BaseDevSettingsSection = () => {
         title: 'UI Galleries',
         description: 'UI Galleries',
         keywords:
-          'Hardware Derivation Path Test 硬件 派生路径 签名 OK-66332 DesktopApiProxy Test PerpGallery CryptoGallery CloudBackupGallery AuthGallery KeylessWalletGallery StorageGallery',
+          'Hardware Derivation Path Test 硬件 派生路径 签名 OK-66332 DesktopApiProxy Test PerpGallery CryptoGallery SesGallery SES lockdown harden AuthGallery KeylessWalletGallery StorageGallery CloudBackupGallery',
       },
       {
         key: 'account',
         title: 'Account & Wallet & Prime & Network',
         description: '账户 钱包 Prime 链和网络',
         keywords:
-          '允许添加相同助记词HD钱包 启用Keyless调试信息 启用Keyless云端同步 允许重置Keyless钱包 Referral Bind Guard 10s Test Add ServerNetwork Test Data Create 1000 Wallets Accounts Large Data NativeList 性能 压力测试 unknown 头像 脏数据 QA Unknown Avatar 开启Prime 开启Prime Sandbox付款 Prime信用卡外链支付 RevenueCat Purchase Link hosted checkout 外部链接 切换到故障版本的Stripe.js 旧版 fallback iframe 加载失败 重置Prime免费试用次数 移除Prime权益 remove entitlement subscription In-App-Purchase Mac 内购 首页导出私钥临时入口 Export Accounts Data OneKey ID 封禁 离线 mock banned 90012',
+          '允许添加相同助记词HD钱包 启用Keyless调试信息 启用Keyless云端同步 允许重置Keyless钱包 Referral Bind Guard 10s Test Add ServerNetwork Test Data Create 1000 Wallets Accounts Large Data NativeList 性能 压力测试 unknown 头像 脏数据 QA Unknown Avatar 开启Prime 开启Prime Sandbox付款 Prime信用卡外链支付 RevenueCat Purchase Link hosted checkout 外部链接 切换到故障版本的Stripe.js 旧版 fallback iframe 加载失败 重置Prime免费试用次数 移除Prime权益 remove entitlement subscription In-App-Purchase Mac 内购 首页导出私钥临时入口 Export Accounts Data',
       },
       {
         key: 'transaction',
@@ -1468,6 +1415,76 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="LabOutline"
+                        name="forceEarnClientFeatures"
+                        title="强制开启 Earn 新接口（EARN_CLIENT_FEATURES）"
+                        subtitle={
+                          devSettings.settings?.forceEarnClientFeatures
+                            ? '已强制请求 Total earned、代付资格、APY 范围和取款方式接口，忽略远端开关'
+                            : '按远端 EARN_CLIENT_FEATURES 开关决定是否请求（默认）'
+                        }
+                        searchKeywords="earn total earned sponsor eligibility apy range withdraw ways EARN_CLIENT_FEATURES 累计收益 代付"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      {EARN_PHONE_PHASES.map((phase) => {
+                        const override =
+                          devSettings.settings?.earnPhonePhases?.[phase];
+                        const releaseOn = EARN_PHONE_ROLLOUT[phase];
+                        const needs = EARN_PHONE_PHASE_NEEDS[phase];
+                        const needsNote = needs
+                          ? `；需要同时打开：${needs
+                              .map((needed) => EARN_PHONE_PHASE_TITLES[needed])
+                              .join('、')}`
+                          : '';
+                        return (
+                          <SectionPressItem
+                            key={phase}
+                            icon="LabOutline"
+                            title={`Earn 手机设计：${EARN_PHONE_PHASE_TITLES[phase]}`}
+                            subtitle={`${
+                              override === undefined
+                                ? `跟随本版本（${releaseOn ? '开' : '关'}）`
+                                : `已覆盖为${override ? '开' : '关'}，本版本默认${
+                                    releaseOn ? '开' : '关'
+                                  }`
+                            }${needsNote}`}
+                            searchKeywords={`earn phone rollout phase ${phase} 手机 阶段 开关`}
+                            drillIn={false}
+                          >
+                            <Switch
+                              size={ESwitchSize.small}
+                              value={isEarnPhonePhaseOn(
+                                phase,
+                                devSettings.settings?.earnPhonePhases,
+                              )}
+                              onChange={(value: boolean) => {
+                                void backgroundApiProxy.serviceDevSetting.updateDevSetting(
+                                  'earnPhonePhases',
+                                  {
+                                    ...devSettings.settings?.earnPhonePhases,
+                                    [phase]: value,
+                                  },
+                                );
+                              }}
+                            />
+                          </SectionPressItem>
+                        );
+                      })}
+                      {devSettings.settings?.earnPhonePhases ? (
+                        <SectionPressItem
+                          icon="RefreshCcwOutline"
+                          title="Earn 手机设计：恢复本版本的阶段开关"
+                          searchKeywords="earn phone rollout phase reset 手机 阶段 恢复"
+                          onPress={() => {
+                            void backgroundApiProxy.serviceDevSetting.updateDevSetting(
+                              'earnPhonePhases',
+                              undefined,
+                            );
+                          }}
+                        />
+                      ) : null}
                       <SectionFieldItem
                         icon="ShieldOutline"
                         name="disableIpTableFailover"
@@ -1722,6 +1739,24 @@ const BaseDevSettingsSection = () => {
                       animateOnly={ANIMATE_ONLY_OPACITY}
                       exitStyle={{ opacity: 0 }}
                     >
+                      {devSettings.enabled ? (
+                        <SectionPressItem
+                          icon="Lab2Outline"
+                          title="模拟 HD 钱包创建与 App 重置故障"
+                          subtitle="下一次创建普通 HD 钱包模拟编号占用，下一次重置 App 模拟远程撤销超时，各触发一次"
+                          searchKeywords="故障注入 HD wallet Reset App OK-67292 OK-67382"
+                          testID="arm-recovery-fault-simulation"
+                          onPress={async () => {
+                            try {
+                              await backgroundApiProxy.serviceDevSetting.armRecoveryFaultSimulation();
+                              Toast.success({ title: '已设置两项一次性模拟' });
+                            } catch {
+                              Toast.error({ title: '设置故障模拟失败' });
+                            }
+                          }}
+                        />
+                      ) : null}
+
                       <SectionFieldItem
                         icon="LayoutWindowOutline"
                         name="showDevOverlayWindow"
@@ -1807,18 +1842,20 @@ const BaseDevSettingsSection = () => {
                         }
                       />
 
-                      <SectionPressItem
-                        icon="DeleteOutline"
-                        title="Simulate LSE Credential Key Loss"
-                        subtitle="Prefer deleting Keychain / secure-storage LSE keys; fallback to CryptoKey only when no secure-storage layer exists"
-                        testID={
-                          SettingTestIDs.localSecretEnvelopeSimulateKeyLossButton
-                        }
-                        searchKeywords="Local Secret Envelope LSE simulate migration new device key loss delete Keychain CryptoKey secureStorage IndexedDB credential"
-                        onPress={
-                          handleSimulateLocalSecretEnvelopeCredentialKeyLoss
-                        }
-                      />
+                      {canSimulateWalletKeyLoss ? (
+                        <SectionPressItem
+                          icon="DeleteOutline"
+                          title="Simulate a New Device for All Wallets"
+                          subtitle="Permanently deletes eligible LSE device keys for existing wallets"
+                          testID={
+                            SettingTestIDs.localSecretEnvelopeSimulateKeyLossButton
+                          }
+                          searchKeywords="Local Secret Envelope LSE simulate migration new device key loss Keychain CryptoKey IndexedDB"
+                          onPress={
+                            handleSimulateLocalSecretEnvelopeCredentialKeyLoss
+                          }
+                        />
+                      ) : null}
 
                       <SectionPressItem
                         icon="SwitchHorOutline"
@@ -1922,6 +1959,20 @@ const BaseDevSettingsSection = () => {
                           });
                         }}
                       />
+                      {platformEnv.isNativeIOS ? (
+                        <SectionPressItem
+                          icon="LabOutline"
+                          title="BTC Swap Live Activity"
+                          subtitle="OK-60951 · mock scenarios"
+                          testID="swap-live-activity-menu"
+                          onPress={() => {
+                            inPageDialog.cancel({
+                              title: 'BTC Swap Live Activity',
+                              renderContent: <SwapLiveActivityPanel />,
+                            });
+                          }}
+                        />
+                      ) : null}
                       <SectionPressItem
                         icon="SendOutline"
                         title="Notification Payload Test"
@@ -2064,9 +2115,7 @@ const BaseDevSettingsSection = () => {
                         onPress={async () => {
                           try {
                             Toast.message({ title: 'Checking for updates...' });
-                            await backgroundApiProxy.serviceAppUpdate.fetchAppUpdateInfo(
-                              true,
-                            );
+                            await backgroundApiProxy.serviceAppUpdate.fetchAppUpdateInfoByManual();
                             Toast.success({ title: 'Check updates done' });
                           } catch (e) {
                             Toast.error({
@@ -2099,6 +2148,21 @@ const BaseDevSettingsSection = () => {
                             showConfirmButton: false,
                             dismissOnOverlayPress: false,
                             renderContent: <LazyCipherKeyValueDevSettings />,
+                          });
+                        }}
+                      />
+                      <SectionPressItem
+                        icon="OnekeyDeviceCustom"
+                        title="EIP-712 hardware signing test"
+                        subtitle="Verify oversized EIP-712 signing & ecrecover on Pro (OK-66706)"
+                        testID="dev-settings-hardware-eip712-test"
+                        searchKeywords="EIP-712 EIP712 typed data Pro OK-66706 1536 blind sign 盲签 硬件 签名"
+                        onPress={() => {
+                          Dialog.show({
+                            title: 'EIP-712 hardware signing test',
+                            showConfirmButton: false,
+                            dismissOnOverlayPress: false,
+                            renderContent: <LazyHardwareEip712DevSettings />,
                           });
                         }}
                       />
@@ -2297,7 +2361,8 @@ const BaseDevSettingsSection = () => {
 
                       {platformEnv.isWeb ||
                       platformEnv.isDesktop ||
-                      platformEnv.isExtension ? (
+                      platformEnv.isExtension ||
+                      platformEnv.isNative ? (
                         <SectionPressItem
                           icon="ShieldCheckDoneOutline"
                           title="SES Harden Runtime Check"
@@ -2748,19 +2813,6 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
-                      {platformEnv.isNative || platformEnv.isExtension ? (
-                        <SectionPressItem
-                          icon="HelpSupportOutline"
-                          title="客服页面地址"
-                          subtitle={
-                            intercomSupportUrlOverride ??
-                            `默认 ${INTERCOM_SUPPORT_URL}`
-                          }
-                          searchKeywords="intercom support customer service url 客服 地址 覆盖"
-                          onPress={handleOpenIntercomSupportUrlDialog}
-                          testID="dev-settings-intercom-support-url"
-                        />
-                      ) : null}
                       {platformEnv.isNative ? (
                         <SectionFieldItem
                           icon="ArrowTopRightOutline"
@@ -2789,6 +2841,18 @@ const BaseDevSettingsSection = () => {
                       animateOnly={ANIMATE_ONLY_OPACITY}
                       exitStyle={{ opacity: 0 }}
                     >
+                      <SectionPressItem
+                        icon="ShieldCheckDoneOutline"
+                        title="SesGallery"
+                        subtitle="SES intrinsic functions, behavior and tamper checks in main and background"
+                        testID="ses-gallery-runtime-check-menu"
+                        searchKeywords="SES lockdown harden intrinsic function runtime check"
+                        onPress={() => {
+                          navigation.push(
+                            EModalSettingRoutes.SettingDevSesHardenRuntimeCheckModal,
+                          );
+                        }}
+                      />
                       <SectionPressItem
                         icon="LaptopOutline"
                         title="DesktopApiProxy Test"
@@ -3003,46 +3067,6 @@ const BaseDevSettingsSection = () => {
                         }}
                       />
 
-                      {platformEnv.isDev && platformEnv.isDesktop ? (
-                        <>
-                          <SectionFieldItem
-                            icon="PrimeOutline"
-                            name="mockPrimeUserBanned"
-                            title="OneKey ID banned account mock (offline)"
-                            subtitle="Turn on to show the banned-account toast without contacting a server."
-                            onValueChange={(enabled: boolean) => {
-                              if (enabled) {
-                                errorToastUtils.showToastOfError(
-                                  new OneKeyErrorPrimeUserBanned(),
-                                );
-                              }
-                            }}
-                            searchKeywords="OneKey ID 封禁 离线 mock banned 90012"
-                            testID="dev-settings-prime-banned-mock"
-                          >
-                            <Switch
-                              size={ESwitchSize.small}
-                              testID="dev-settings-prime-banned-mock-switch"
-                            />
-                          </SectionFieldItem>
-                          <SectionPressItem
-                            icon="PrimeOutline"
-                            title="Preview banned OneKey ID"
-                            subtitle="Enables the local mock and opens the actual account restriction page."
-                            searchKeywords="OneKey ID 封禁 离线 mock banned 90012"
-                            testID="dev-settings-prime-banned-preview"
-                            onPress={async () => {
-                              await backgroundApiProxy.serviceDevSetting.updateDevSetting(
-                                'mockPrimeUserBanned',
-                                true,
-                              );
-                              navigation.pushModal(EModalRoutes.PrimeModal, {
-                                screen: EPrimePages.OneKeyId,
-                              });
-                            }}
-                          />
-                        </>
-                      ) : null}
                       <SectionFieldItem
                         icon="PrimeOutline"
                         name="showPrimeTest"
@@ -3089,6 +3113,37 @@ const BaseDevSettingsSection = () => {
                           />
                         </SectionFieldItem>
                       ) : null}
+                      <SectionFieldItem
+                        icon="ErrorOutline"
+                        name="primeFetchPackagesFault"
+                        title="模拟 Prime 套餐加载失败"
+                        subtitle="付费页拉套餐时直接抛出所选 RevenueCat 错误码，用来检查各个失败态、文案和埋点；下次加载或点重试时生效"
+                        searchKeywords="Prime packages offerings fault simulate error RevenueCat 套餐 加载失败 模拟 错误码 失败态"
+                        testID="dev-settings-prime-fetch-packages-fault"
+                      >
+                        <Select
+                          title="模拟 Prime 套餐加载失败"
+                          items={[
+                            { label: '关闭', value: 'off' },
+                            { label: '10 网络错误', value: '10' },
+                            { label: '33 RevenueCat 被拦截', value: '33' },
+                            { label: '2 商店连接问题', value: '2' },
+                            { label: '3 不允许购买', value: '3' },
+                            { label: '5 商品不可用', value: '5' },
+                            { label: '23 商店没返回商品', value: '23' },
+                            {
+                              label: '空套餐（无错误码）',
+                              value: 'emptyOffering',
+                            },
+                            {
+                              label: '23 + 中国大陆 Apple 账户',
+                              value: 'chinaStorefront',
+                            },
+                            { label: '0 未知错误', value: '0' },
+                          ]}
+                          placement="bottom-end"
+                        />
+                      </SectionFieldItem>
                       <SectionPressItem
                         icon="RefreshCcwOutline"
                         title="移除 Prime 权益"
@@ -3291,6 +3346,15 @@ const BaseDevSettingsSection = () => {
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
                       <SectionFieldItem
+                        icon="SignatureOutline"
+                        name="skipInsufficientBalanceCheckWhenSignOnly"
+                        title="只签名时跳过余额不足校验"
+                        subtitle="需同时开启「始终只签名不广播」；交易确认页余额不够付手续费或金额时仍可确认并签名（TRON 能量租赁开启时、外部钱包账户、dApp 发起的请求不生效）"
+                        testID="skip-insufficient-balance-check-when-sign-only"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      <SectionFieldItem
                         icon="EyeOutline"
                         name="allowBulkSendWatchingAccount"
                         title="批量转账允许观察账户进入前置流程"
@@ -3303,6 +3367,14 @@ const BaseDevSettingsSection = () => {
                         name="strictSignatureAlert"
                         title="严格的签名 Alert 展示"
                         subtitle="signTypedData 签名，红色 Alert"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="LayoutTopOutline"
+                        name="newConfirmLayout"
+                        title="新版交易确认页"
+                        subtitle="按新设计显示金额、各行和 Show more（单笔交易与签名）"
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>

@@ -13,6 +13,7 @@ import type { MutableRefObject } from 'react';
 import { useFocusEffect } from '@react-navigation/core';
 import { CanceledError } from 'axios';
 import { useIntl } from 'react-intl';
+import { I18nManager, useWindowDimensions } from 'react-native';
 
 import {
   DelayedFreeze,
@@ -23,18 +24,19 @@ import {
   ScrollView,
   Spinner,
   Stack,
-  XStack,
   YStack,
   useMedia,
+  useNetInfo,
+  useSafeAreaInsets,
   useScrollContentTabBarOffset,
   useTheme,
 } from '@onekeyhq/components';
-import type { ITabBarItemProps } from '@onekeyhq/components/src/composite/TabBar';
-import { TabBar, TabBarItem } from '@onekeyhq/components/src/composite/TabBar';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
 import { fs, s } from '@onekeyhq/components/src/utils/scale';
+import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import type { IAppPagerRef } from '@onekeyhq/kit/src/components/AppPager/types';
+import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
   WALLET_TYPE_HD,
@@ -56,15 +58,19 @@ import { homeHeaderLayoutCache } from '@onekeyhq/shared/src/storage/uiSnapshotCa
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import type { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useUnifiedNetworkSelectorTrigger } from '../../../components/AccountSelector/hooks/useUnifiedNetworkSelectorTrigger';
+import { getActiveWalletLocalSecretEnvelopeCredentialId } from '../../../components/AccountSelector/hooks/useWalletLocalSecretEnvelopePreflight';
+import { WalletLocalSecretEnvelopeStatus } from '../../../components/AccountSelector/WalletLocalSecretEnvelopeStatus';
 import { EmptyAccount, EmptyWallet } from '../../../components/Empty';
+import { useWalletLocalSecretEnvelopeIssue } from '../../../components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import { NetworkAlert } from '../../../components/NetworkAlert';
 import { NotificationEnableAlert } from '../../../components/NotificationEnableAlert';
 import { NotificationPermissionRecoveryAlert } from '../../../components/NotificationPermissionRecoveryAlert';
+import { OsEndOfSupportAlert } from '../../../components/OsEndOfSupportAlert';
 import { TabPageHeader } from '../../../components/TabPageHeader';
 import { WatchOnlyAlert } from '../../../components/WatchOnlyAlert';
 import { WebDappEmptyView } from '../../../components/WebDapp/WebDappEmptyView';
@@ -87,19 +93,43 @@ import { NetworkUnsupportedWarning } from '../../Staking/components/ProtocolDeta
 import { HomeHeaderGesture } from '../components/HomeHeaderGesture';
 import { HomeStickyHeaderContext } from '../components/HomeStickyHeaderContext';
 import { HomeSupportedWallet } from '../components/HomeSupportedWallet';
+import { HomeTokenListProviderMirror } from '../components/HomeTokenListProvider/HomeTokenListProviderMirror';
+import { HomeTradeDock } from '../components/HomeTradePanel';
 import { NotBackedUpEmpty } from '../components/NotBakcedUp';
 import { PullToRefresh, onHomePageRefresh } from '../components/PullToRefresh';
+import { useHomeMoneroAccountCreation } from '../hooks/useHomeMoneroAccountCreation';
 import { useHomeWalletTabSupport } from '../hooks/useHomeWalletTabSupport';
 import { HomeTestIDs } from '../testIDs';
 
 import { DeFiContainerWithProvider } from './DeFiContainer';
-import { HomeHeaderContainer } from './HomeHeaderContainer';
+import {
+  HomeHeaderContainer,
+  useHomeHeaderLayout,
+} from './HomeHeaderContainer';
+import {
+  isHomeHeaderInMotion,
+  subscribeHomeHeaderMotion,
+} from './homeHeaderMotion';
 import { HomeNativePager } from './HomeNativePager';
-import { homePageContentMaxWidthSx } from './homePageContentMaxWidth';
+import {
+  HOME_PAGE_CONTENT_MAX_WIDTH,
+  HOME_PAGE_DOCKED_CONTENT_MAX_WIDTH,
+  HomeTradeColumnDockedContext,
+  homePageContentMaxWidthSx,
+  homePageDockedContentMaxWidthSx,
+  useHomeTradeColumnDocked,
+} from './homePageContentMaxWidth';
 import {
   isWalletListResolvedNoWallet,
   shouldShowNoWalletContent,
 } from './homePageNoWalletContent';
+import {
+  TAB_BAR_HEIGHT,
+  TAB_TOOLBAR_BUTTON_SIZE,
+  TAB_TOOLBAR_CONTENT_WIDTH,
+  TAB_TOOLBAR_FLUSH_TRAILING_INSET,
+  TAB_TOOLBAR_TRAILING_INSET,
+} from './homeTabBarMetrics';
 import {
   isHomeTabActive,
   useHomeTabFreeze,
@@ -124,7 +154,7 @@ import type {
 
 const networksSupportBulkRevokeApproval =
   getNetworksSupportBulkRevokeApproval();
-const NATIVE_TAB_BAR_CONTAINER_STYLE = { position: 'relative' } as const;
+
 const PerpsContainer = lazy(async () => {
   debugPerpsChain('import.start');
   const module = await import('./PerpsContainer');
@@ -139,12 +169,17 @@ function PerpsSuspenseTrace() {
   }, []);
   return null;
 }
-// Seed for the collapsible header height before the first layout (the funded
-// layout with the banner band). Measured heights per header variant are kept
-// for the session so a later switch back paints with the exact height.
-const NATIVE_HEADER_HEIGHT_SEED = 292;
-// Header container height (alerts excluded) per layout variant.
-const learnedNativeHeaderHeights = new Map<string, number>();
+function readHomeHeaderHeight(key: string): number | undefined {
+  if (!platformEnv.isNative) return undefined;
+  try {
+    const height = homeHeaderLayoutCache.get(key)?.data;
+    return typeof height === 'number' && Number.isFinite(height) && height > 0
+      ? height
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 // Placement differs by platform — see the renderHeader comment in HomePageView.
 function HomeAlerts() {
@@ -152,6 +187,7 @@ function HomeAlerts() {
     <>
       <WatchOnlyAlert />
       <NetworkAlert />
+      <OsEndOfSupportAlert />
       <NotificationPermissionRecoveryAlert
         scene="home"
         initialDelayMs={6000}
@@ -197,32 +233,22 @@ function NoWalletContent({ tabBarHeight = 0 }: { tabBarHeight?: number }) {
 }
 
 function HomeTabContentMaxWidth({ children }: { children: React.ReactNode }) {
+  const docked = useHomeTradeColumnDocked();
   return (
-    <Stack flex={1} {...homePageContentMaxWidthSx}>
+    <Stack
+      flex={1}
+      {...(docked
+        ? homePageDockedContentMaxWidthSx
+        : homePageContentMaxWidthSx)}
+    >
       {children}
     </Stack>
   );
 }
 
-// Tabs.Container mounts all 4 home tabs (Spot, DeFi, NFT, History) as
-// peer panes in a horizontal scroller, so React reconciles every block
-// on each Wallet unfreeze (or any HomePageView re-render) — including
-// the DeFi / NFT / History trees the user is not currently looking at.
-// Freezing the inactive panes drops that work back to the focused tab
-// only, which is what visibly happens already and matches the
-// freeze-on-blur strategy used at the outer tab-navigator level.
-//
-// Timing matters on native: a frozen pane renders nothing, and the pager
-// flips `focusedTab` half-way through its slide. Freezing the outgoing pane
-// at that instant blanks it mid-animation, and a target pane that is still
-// frozen cannot take the tab view's scroll-offset sync (the header then
-// snaps to the wrong collapse state once it thaws). So the pressed target
-// thaws on the tab press itself, and blur only freezes after a delay.
-//
-// `ownerKey` is the account identity the container used to be keyed on. A
-// pane that feeds always-visible state (the wallet pane owns the token data
-// behind the header worth) passes it so an account switch made from another
-// tab thaws it for one commit; see useHomeTabOwnerThaw.
+// The web pager keeps visited panes mounted. Freeze inactive panes after the
+// transition, and thaw the wallet pane for an owner change so header data can
+// refresh even while another tab is focused.
 function FreezeInactiveHomeTab({
   tabName,
   pressedTabName,
@@ -246,12 +272,8 @@ function FreezeInactiveHomeTab({
   return <DelayedFreeze freeze={frozen}>{children}</DelayedFreeze>;
 }
 
-// Tabs.Container no longer remounts on an account switch (OK-63873), so the
-// panes keep their scroll offsets across it. The page still wants a switched
-// account to start at the top, the way the remount used to leave it. The pane
-// refs only exist inside the container, so this bridge, mounted in the
-// always-mounted wallet pane, hands the container-scoped scroll-to-top up to
-// HomePageView through a ref.
+// The web pager survives owner changes, so reset its saved scroll offsets.
+// Native page offsets reset through the owner-keyed pager mount below.
 function HomeTabsScrollToTopBridge({
   scrollToTopRef,
 }: {
@@ -269,21 +291,63 @@ function HomeTabsScrollToTopBridge({
   return null;
 }
 
-export function HomePageView({
+function EmptyAccountWalletUnavailableStatus({
+  walletId,
+  accountId,
+  credentialId,
+}: {
+  walletId?: string;
+  accountId?: string;
+  credentialId?: string;
+}) {
+  const issue = useWalletLocalSecretEnvelopeIssue({ walletId, accountId });
+  if (!issue || !credentialId) {
+    return null;
+  }
+  return (
+    <Stack
+      {...homePageContentMaxWidthSx}
+      pt="$5"
+      $gtMd={{ pt: '$8' }}
+      px="$pagePadding"
+      alignItems="flex-start"
+    >
+      <WalletLocalSecretEnvelopeStatus
+        credentialId={credentialId}
+        compact
+        ml="$0"
+        testID={HomeTestIDs.walletUnavailable}
+      />
+    </Stack>
+  );
+}
+
+type IHomePageViewProps = {
+  onPressHide?: () => void;
+  sceneName: EAccountSelectorSceneName;
+};
+
+function BaseHomePageView({
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   onPressHide,
   sceneName,
-}: {
-  onPressHide?: () => void;
-  sceneName: EAccountSelectorSceneName;
-}) {
+}: IHomePageViewProps) {
   const tabBarHeight = useScrollContentTabBarOffset();
   const intl = useIntl();
   const navigation = useAppNavigation();
   const isTravelModeRuntime =
     travelModeManager.getRuntimeEnvironmentSync().profile.kind ===
     'travel-mode';
-  const { md: isSmallScreen } = useMedia();
+  const { md: isSmallScreen, gtXl } = useMedia();
+  // Web, desktop and the extension's expanded view dock the trade column on
+  // the right from 1280 on, and the content beside it narrows to the docked
+  // width. The extension's popup and side panel keep the Swap modal.
+  const canDockTradeColumn = Boolean(
+    platformEnv.isWeb ||
+    platformEnv.isDesktop ||
+    platformEnv.isExtensionUiExpandTab,
+  );
+  const dockTradeColumn = canDockTradeColumn && gtXl;
   const { activeAccount } = useActiveAccount({ num: 0 });
   const {
     account,
@@ -296,6 +360,8 @@ export function HomePageView({
     indexedAccount,
     vaultSettings: cachedVaultSettings,
   } = activeAccount;
+  const localSecretEnvelopeCredentialId =
+    getActiveWalletLocalSecretEnvelopeCredentialId(activeAccount);
   const { showUnifiedNetworkSelector } = useUnifiedNetworkSelectorTrigger({
     num: 0,
   });
@@ -339,23 +405,6 @@ export function HomePageView({
   const { updateApprovalsInfo } = useAccountOverviewActions().current;
   const tabsRef = useRef<IAppPagerRef | null>(null);
   const homeTabsScrollToTopRef = useRef<(() => void) | undefined>(undefined);
-  // Keep the measured native tab bar height outside the tab container
-  // so remounts do not briefly reserve the library's default 48pt height.
-  const nativeTabBarHeightRef = useRef<number | undefined>(undefined);
-  const nativeTabBarContainerStyle = useMemo(
-    () => ({
-      ...NATIVE_TAB_BAR_CONTAINER_STYLE,
-      onLayout: platformEnv.isNative
-        ? (event: LayoutChangeEvent) => {
-            const height = Math.round(event.nativeEvent.layout.height);
-            if (height > 0) {
-              nativeTabBarHeightRef.current = height;
-            }
-          }
-        : undefined,
-    }),
-    [],
-  );
 
   // Force PagerView to re-sync after bottom tab switch (freeze/unfreeze)
   const wasBlurredRef = useRef(false);
@@ -437,6 +486,17 @@ export function HomePageView({
     }
     return false;
   }, [wallet]);
+  // Only the user's own home trades, and only with a usable wallet that is
+  // backed up (until then the home offers no actions). Everywhere else the
+  // page keeps its regular width, the column's 840 frame included.
+  const showTradeColumn =
+    dockTradeColumn &&
+    sceneName === EAccountSelectorSceneName.home &&
+    !accountUtils.hasNoUsableWallet({ wallet, account }) &&
+    !isWalletNotBackedUp;
+  const contentMaxWidthSx = showTradeColumn
+    ? homePageDockedContentMaxWidthSx
+    : homePageContentMaxWidthSx;
 
   const isBulkRevokeApprovalEnabled = useMemo(() => {
     if (wallet?.type === WALLET_TYPE_WATCHING) {
@@ -466,7 +526,7 @@ export function HomePageView({
   ]);
 
   useEffect(() => {
-    let cancelled = false;
+    let sequence = 0;
 
     // Keep the risk dot from becoming stale across account/network switches.
     updateApprovalsInfo({
@@ -475,11 +535,13 @@ export function HomePageView({
     });
 
     const run = async (_trigger: string) => {
+      sequence += 1;
+      const current = sequence;
       if (!isBulkRevokeApprovalEnabled) return;
       if (!account?.id || !network?.id) return;
 
       await deferHeavyWorkUntilUIIdle();
-      if (cancelled) return;
+      if (current !== sequence) return;
 
       try {
         const shouldShowDot =
@@ -489,7 +551,7 @@ export function HomePageView({
             indexedAccountId: indexedAccount?.id,
             accountAddress: account.address,
           });
-        if (cancelled) return;
+        if (current !== sequence) return;
         updateApprovalsInfo({
           ownerKey: approvalOwnerKey,
           showRiskApprovalsDot: shouldShowDot,
@@ -513,8 +575,32 @@ export function HomePageView({
       onRun: run,
     });
 
+    const onReviewed = (review: {
+      accountId: string;
+      networkId: string;
+      indexedAccountId?: string;
+    }) => {
+      if (
+        review.accountId === account?.id &&
+        review.networkId === network?.id
+      ) {
+        sequence += 1;
+        updateApprovalsInfo({
+          ownerKey: approvalOwnerKey,
+          showRiskApprovalsDot: false,
+        });
+      } else if (
+        review.accountId === account?.id ||
+        (review.indexedAccountId &&
+          review.indexedAccountId === indexedAccount?.id)
+      ) {
+        void run('reviewed');
+      }
+    };
+    appEventBus.on(EAppEventBusNames.RiskApprovalsReviewed, onReviewed);
     return () => {
-      cancelled = true;
+      sequence += 1;
+      appEventBus.off(EAppEventBusNames.RiskApprovalsReviewed, onReviewed);
       cleanup();
     };
   }, [
@@ -531,13 +617,20 @@ export function HomePageView({
   const softwareAccountDisabled = vaultSettings?.softwareAccountDisabled;
   const supportedDeviceTypes = vaultSettings?.supportedDeviceTypes;
   const watchingAccountEnabled = vaultSettings?.watchingAccountEnabled;
+  const { enableAfterCreate, onCreateDone } = useHomeMoneroAccountCreation();
 
   const emptyAccountView = useMemo(
     () => (
       <EmptyAccount
-        autoCreateAddress
+        autoCreateAddress={!enableAfterCreate}
         createAllDeriveTypes
-        createAllEnabledNetworks
+        createAllEnabledNetworks={!enableAfterCreate}
+        createAddressLabel={
+          enableAfterCreate
+            ? intl.formatMessage({ id: ETranslations.global_enable })
+            : undefined
+        }
+        onCreateDone={enableAfterCreate ? onCreateDone : undefined}
         onCreateAddress={
           network?.isAllNetworks
             ? () =>
@@ -562,138 +655,242 @@ export function HomePageView({
       accountName,
       deriveInfo?.label,
       deriveInfo?.labelKey,
+      enableAfterCreate,
       intl,
       network?.isAllNetworks,
       network?.name,
+      onCreateDone,
       showUnifiedNetworkSelector,
     ],
   );
 
-  // Web: alerts sit outside Tabs.Container (rendered next to TabPageHeader
-  // below). Keeping them inside renderHeader made them scroll through the
-  // sticky TabBar area — a partially-scrolled alert would leave a visible band
-  // between TabPageHeader and the tabs.
-  //
-  // Native: alerts live inside the collapsible header instead. Tabs.Container
-  // never moves; its header only translates up by its own height, so anything
-  // left in normal flow above the container keeps its slot when collapsed, and
-  // the header's opaque top container paints over that slot with its own
-  // bottom edge (the banner card). That read as "the banner keeps occupying
-  // the top" whenever an alert was showing (OK-62183). Inside the header the
-  // alerts collapse away with everything else.
-  // Native header height hint (OK-63873). The collapsible tab container only
-  // learns the header height from onLayout, one or two frames after a layout
-  // change, and the tab content padding follows it, so a switch between a
-  // funded account (actions + banner band) and an empty one (add-money block)
-  // showed the list shifted for those frames. Remember the measured height of
-  // the header container per layout variant and hand the tab container the
-  // expected total in the same commit the variant changes; onLayout only
-  // corrects a wrong hint. Inner and alert measurements only predict variant
-  // changes; the complete header measurement remains authoritative.
-  const [nativeHeaderHeightHint, setNativeHeaderHeightHint] = useState(
-    NATIVE_HEADER_HEIGHT_SEED,
-  );
-  const nativeHeaderAlertsHeightRef = useRef(0);
-  const nativeHeaderRef = useRef<ViewInstance>(null);
-  const nativeHeaderMeasureGenerationRef = useRef(0);
-  const handleFullHeaderLayout = useCallback((event: LayoutChangeEvent) => {
-    nativeHeaderMeasureGenerationRef.current += 1;
-    const height = Math.ceil(event.nativeEvent.layout.height);
-    if (height > 0) {
-      setNativeHeaderHeightHint(height);
-    }
-  }, []);
-  const handleHeaderAlertsLayout = useCallback((event: LayoutChangeEvent) => {
-    const height = Math.round(event.nativeEvent.layout.height);
-    nativeHeaderAlertsHeightRef.current = height;
-  }, []);
-  const handleHeaderVariantChange = useCallback((variant: string) => {
-    nativeHeaderMeasureGenerationRef.current += 1;
-    const generation = nativeHeaderMeasureGenerationRef.current;
-    let learned = learnedNativeHeaderHeights.get(variant);
-    if (!learned) {
-      // First time this launch: the height measured on an earlier launch.
-      try {
-        learned = homeHeaderLayoutCache.get(variant)?.data;
-      } catch {
-        learned = undefined;
-      }
-      if (learned) {
-        learnedNativeHeaderHeights.set(variant, learned);
-      }
-    }
-    if (learned) {
-      setNativeHeaderHeightHint(learned + nativeHeaderAlertsHeightRef.current);
-    }
-    // Equal-height variants may not emit another layout event. Measure the
-    // complete header after the variant commits, then discard older snapshots.
-    nativeHeaderRef.current?.measure((_x, _y, _width, rawHeight) => {
-      if (
-        generation === nativeHeaderMeasureGenerationRef.current &&
-        rawHeight > 0
-      ) {
-        setNativeHeaderHeightHint(Math.ceil(rawHeight));
-      }
+  // Web alerts sit next to TabPageHeader so they do not scroll through the
+  // sticky tab bar. Native alerts belong to the collapsible header and move
+  // away with the rest of its content.
+  const homeHeaderLayout = useHomeHeaderLayout();
+  const { fontScale } = useWindowDimensions();
+  const availableWidth = useTabContainerWidth();
+  const safeAreaInsets = useSafeAreaInsets();
+  const { isInternetReachable } = useNetInfo();
+  const contentWidth =
+    typeof availableWidth === 'number'
+      ? Math.min(availableWidth, HOME_PAGE_CONTENT_MAX_WIDTH)
+      : 0;
+  const geometryKey = [
+    platformEnv.isNativeIOS ? 'ios' : 'android',
+    platformEnv.isNativeIOS26Plus,
+    availableWidth,
+    contentWidth,
+    intl.locale,
+    fontScale,
+    fs(1),
+    s(1),
+    I18nManager.isRTL,
+    isSmallScreen,
+    sceneName,
+  ].join(':');
+  const sharedHeaderKey = [
+    // v2: the phone header moved the account name above the balance.
+    'shared-v2',
+    geometryKey,
+    homeHeaderLayout.variant,
+    wallet?.type === WALLET_TYPE_WATCHING,
+    !isInternetReachable,
+  ].join(':');
+  const isHeaderSyncLoading = useIsAccountSelectorSyncLoading(0);
+  const fixedHeaderKey = [
+    // v2: the phone header is one row (profile avatar, search, network).
+    'fixed-v2',
+    geometryKey,
+    safeAreaInsets.top,
+    safeAreaInsets.left,
+    safeAreaInsets.right,
+    accountUtils.hasNoUsableWallet({ wallet, account }),
+    isHeaderSyncLoading,
+  ].join(':');
+  const homeScrollOwnerKey = `${wallet?.id ?? ''}-${
+    account?.indexedAccountId ?? account?.id ?? ''
+  }`;
+  const measurementIdentity = JSON.stringify([
+    wallet?.id,
+    account?.id,
+    indexedAccount?.id,
+    network?.id,
+    activeAccount.deriveType,
+    sharedHeaderKey,
+    fixedHeaderKey,
+  ]);
+  const initialHeaderHeight = homeHeaderLayout.nativeMinHeight ?? 182;
+  // First-frame hint until the header is measured: one 56 row under the top
+  // inset (8 when there is none, as the row's own margin).
+  const initialFixedHeight = (safeAreaInsets.top || 8) + 56;
+  const [headerGeometry, setHeaderGeometry] = useState(() => ({
+    identity: measurementIdentity,
+    generation: 0,
+    sharedHeight: readHomeHeaderHeight(sharedHeaderKey) ?? initialHeaderHeight,
+    fixedHeight: readHomeHeaderHeight(fixedHeaderKey) ?? initialFixedHeight,
+  }));
+  if (headerGeometry.identity !== measurementIdentity) {
+    setHeaderGeometry({
+      identity: measurementIdentity,
+      generation: headerGeometry.generation + 1,
+      sharedHeight:
+        readHomeHeaderHeight(sharedHeaderKey) ?? initialHeaderHeight,
+      fixedHeight: readHomeHeaderHeight(fixedHeaderKey) ?? initialFixedHeight,
     });
-  }, []);
-  const handleHeaderContainerLayout = useCallback(
-    (variant: string, rawHeight: number) => {
-      const height = Math.round(rawHeight);
-      if (height <= 0) {
+  }
+  const measurementGeneration = headerGeometry.generation;
+  const activeMeasurementRef = useRef<{
+    identity: string;
+    generation: number;
+    fullLayoutReceived: boolean;
+    fixedLayoutReceived: boolean;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const measurement = {
+      identity: measurementIdentity,
+      generation: measurementGeneration,
+      fullLayoutReceived: false,
+      fixedLayoutReceived: false,
+    };
+    activeMeasurementRef.current = measurement;
+    return () => {
+      if (activeMeasurementRef.current === measurement) {
+        activeMeasurementRef.current = null;
+      }
+    };
+  }, [measurementIdentity, measurementGeneration]);
+  // Held while a header part animates its height (see homeHeaderMotion).
+  const pendingSharedHeight = useRef<number | undefined>(undefined);
+  const nativeHeaderRef = useRef<ViewInstance>(null);
+  const nativeFixedHeaderRef = useRef<ViewInstance | null>(null);
+  const updateHeaderHeight = useCallback(
+    (region: 'shared' | 'fixed', rawHeight: number) => {
+      const current = activeMeasurementRef.current;
+      if (
+        !platformEnv.isNative ||
+        !current ||
+        current.identity !== measurementIdentity ||
+        current.generation !== measurementGeneration ||
+        !Number.isFinite(rawHeight) ||
+        rawHeight <= 0
+      )
+        return;
+      const height = Math.ceil(rawHeight);
+      if (region === 'shared' && isHomeHeaderInMotion()) {
+        pendingSharedHeight.current = height;
         return;
       }
-      if (learnedNativeHeaderHeights.get(variant) !== height) {
-        learnedNativeHeaderHeights.set(variant, height);
-        try {
-          homeHeaderLayoutCache.set(variant, height);
-        } catch {
-          // The hint is a paint optimization; failing to remember it is fine.
-        }
+      setHeaderGeometry((previous) => {
+        if (
+          previous.identity !== measurementIdentity ||
+          previous.generation !== measurementGeneration
+        )
+          return previous;
+        const field = region === 'shared' ? 'sharedHeight' : 'fixedHeight';
+        return previous[field] === height
+          ? previous
+          : { ...previous, [field]: height };
+      });
+      const key = region === 'shared' ? sharedHeaderKey : fixedHeaderKey;
+      try {
+        if (readHomeHeaderHeight(key) !== height)
+          homeHeaderLayoutCache.set(key, height);
+      } catch {
+        // Persistence is only a first-frame hint; the live layout remains authoritative.
       }
     },
+    [
+      measurementIdentity,
+      measurementGeneration,
+      sharedHeaderKey,
+      fixedHeaderKey,
+    ],
+  );
+  const updateHeaderHeightRef = useRef(updateHeaderHeight);
+  updateHeaderHeightRef.current = updateHeaderHeight;
+  // Subscribed once: the motion usually ends in the commit that changes the
+  // header variant, after a re-subscription's cleanup and before its setup,
+  // and the held height would be lost.
+  useEffect(
+    () =>
+      subscribeHomeHeaderMotion(() => {
+        if (isHomeHeaderInMotion()) return;
+        const height = pendingSharedHeight.current;
+        pendingSharedHeight.current = undefined;
+        if (height !== undefined)
+          updateHeaderHeightRef.current('shared', height);
+      }),
     [],
   );
-
-  const renderHeader = useCallback(() => {
-    return (
+  const handleFullHeaderLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const current = activeMeasurementRef.current;
+      if (
+        current?.identity !== measurementIdentity ||
+        current.generation !== measurementGeneration ||
+        !Number.isFinite(event.nativeEvent.layout.height) ||
+        event.nativeEvent.layout.height <= 0 ||
+        !Number.isFinite(event.nativeEvent.layout.width) ||
+        Math.abs(event.nativeEvent.layout.width - contentWidth) > 1
+      )
+        return;
+      current.fullLayoutReceived = true;
+      updateHeaderHeight('shared', event.nativeEvent.layout.height);
+    },
+    [
+      measurementIdentity,
+      measurementGeneration,
+      contentWidth,
+      updateHeaderHeight,
+    ],
+  );
+  useLayoutEffect(() => {
+    nativeHeaderRef.current?.measure((_x, _y, width, height) => {
+      const current = activeMeasurementRef.current;
+      if (
+        current?.identity === measurementIdentity &&
+        current.generation === measurementGeneration &&
+        !current.fullLayoutReceived &&
+        Math.abs(width - contentWidth) <= 1
+      ) {
+        updateHeaderHeight('shared', height);
+      }
+    });
+  }, [
+    measurementIdentity,
+    measurementGeneration,
+    contentWidth,
+    updateHeaderHeight,
+  ]);
+  const nativeHeaderHeightHint = headerGeometry.sharedHeight;
+  const renderHeader = useCallback(
+    () => (
       <Stack
-        {...homePageContentMaxWidthSx}
+        {...contentMaxWidthSx}
         ref={platformEnv.isNative ? nativeHeaderRef : undefined}
         onLayout={platformEnv.isNative ? handleFullHeaderLayout : undefined}
       >
         {platformEnv.isNative ? (
-          <Stack onLayout={handleHeaderAlertsLayout}>
-            <HomeHeaderGesture onRefresh={onHomePageRefresh}>
-              <HomeAlerts />
-            </HomeHeaderGesture>
-          </Stack>
+          <HomeHeaderGesture onRefresh={onHomePageRefresh}>
+            <HomeAlerts />
+          </HomeHeaderGesture>
         ) : null}
-        <HomeHeaderContainer
-          onHeaderVariantChange={
-            platformEnv.isNative ? handleHeaderVariantChange : undefined
-          }
-          onHeaderLayout={
-            platformEnv.isNative ? handleHeaderContainerLayout : undefined
-          }
-        />
+        <HomeHeaderContainer layout={homeHeaderLayout} />
       </Stack>
-    );
-  }, [
-    handleFullHeaderLayout,
-    handleHeaderAlertsLayout,
-    handleHeaderContainerLayout,
-    handleHeaderVariantChange,
-  ]);
+    ),
+    [contentMaxWidthSx, handleFullHeaderLayout, homeHeaderLayout],
+  );
 
   // Rendered on web only. On native the equivalent lives inside the history
   // list's ListHeaderComponent so its height stays inside the list's measurer.
   const renderSubHeader = useCallback(
     () => (
-      <Stack {...homePageContentMaxWidthSx}>
+      <Stack {...contentMaxWidthSx}>
         <HistoryTabNotificationAlertSlot />
       </Stack>
     ),
-    [],
+    [contentMaxWidthSx],
   );
 
   const accountPaneKey = [
@@ -790,11 +987,6 @@ export function HomePageView({
     [perpTabShowWeb, tabConfigs],
   );
 
-  const tabBarTabNames = useMemo(
-    () => tabConfigs.map((tab) => tab.name),
-    [tabConfigs],
-  );
-
   const tabTestIDMap = useMemo(() => {
     const map: Record<string, string> = {};
     for (const tab of tabConfigs) {
@@ -810,32 +1002,19 @@ export function HomePageView({
     navigation.switchTab(ETabRoutes.WebviewPerpTrade);
   }, [navigation]);
 
-  const handleRenderItem = useCallback(
-    (props: ITabBarItemProps) => {
-      const testID = tabTestIDMap[props.name];
-      const nextTab = tabConfigs.find((tab) => tab.name === props.name);
-      const handlePress = (name: string) => {
-        if (perpTabShowWeb && nextTab?.id === EHomeWalletTab.Perps) {
-          switchToPerpsWebTab();
-          return;
-        }
-        props.onPress(name);
-      };
-      return <TabBarItem {...props} testID={testID} onPress={handlePress} />;
-    },
-    [perpTabShowWeb, switchToPerpsWebTab, tabConfigs, tabTestIDMap],
-  );
-
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const portalRefCallback = useCallback((el: HTMLDivElement | null) => {
     setPortalTarget((prev) => (prev === el ? prev : el));
   }, []);
 
   const [stickyHost, setStickyHost] = useState<HTMLElement | null>(null);
+  // The ref lands on a zero-height node after the pager's DOM tab bar; its
+  // parent is the pager's sticky content (tab bar + this node), whose box is
+  // what sticky consumers measure.
   const stickyHostRefCallback = useCallback((el: unknown) => {
     const next =
       typeof HTMLElement !== 'undefined' && el instanceof HTMLElement
-        ? el
+        ? el.parentElement
         : null;
     setStickyHost((prev) => (prev === next ? prev : next));
   }, []);
@@ -905,12 +1084,8 @@ export function HomePageView({
     }
   }, [activeTabId, perpTabShowWeb, pagerTabConfigs]);
 
-  // Tabs.Container is not remounted on a wallet / account switch (OK-63873),
-  // so a switch that lands on a network without the focused NFT / DeFi tab
-  // only drops that Tabs.Tab. The effect above moves `activeTabName` to the
-  // first tab, but neither pager follows on its own: the native pager keeps
-  // its index (now another pane), and the web container keeps the removed
-  // name (no highlight, stale page offset). Move the pager explicitly.
+  // Network changes can remove the focused page. Move to an existing page
+  // explicitly so the active tab and pager stay aligned.
   useEffect(() => {
     if (pagerTabConfigs.some((tab) => tab.name === activeTabName)) {
       return;
@@ -935,9 +1110,6 @@ export function HomePageView({
     });
   }, [activeTabId]);
 
-  const homeScrollOwnerKey = `${wallet?.id ?? ''}-${
-    account?.indexedAccountId ?? account?.id ?? ''
-  }`;
   const nativeTabsTheme = useTheme();
   const [nativeToolbarItems, setNativeToolbarItems] = useState<
     Partial<Record<EHomeWalletTab, CollapsiblePagerToolbarItem>>
@@ -991,10 +1163,18 @@ export function HomePageView({
     nativeToolbarPress,
     homeScrollOwnerKey,
   ]);
-  const nativeTextTabBar = useMemo<
-    CollapsiblePagerNativeTabBarConfig | undefined
-  >(() => {
-    if (!platformEnv.isNative || !isSmallScreen) return undefined;
+  // Every platform and width draws Home tabs through the pager's native tab
+  // bar (a DOM tab bar on web): text tabs on small screens, pills elsewhere.
+  const nativeTabBar = useMemo<CollapsiblePagerNativeTabBarConfig>(() => {
+    // Native resolves bundled faces by name. The web DOM tab bar needs the
+    // @font-face family stack instead; a bare native face name has no web
+    // match and falls back to the browser's default serif font.
+    const tabFontFamily = platformEnv.isNative
+      ? BRAND_FONT_NATIVE_FAMILY.medium
+      : webFontFamily;
+    const activeTabFontFamily = platformEnv.isNative
+      ? BRAND_FONT_NATIVE_FAMILY.semibold
+      : webFontFamily;
     const toolbar: Record<string, CollapsiblePagerToolbarItem> = {};
     for (const [key, item] of Object.entries(nativeToolbarItems)) {
       toolbar[key] = {
@@ -1003,10 +1183,13 @@ export function HomePageView({
         selectedBackgroundColor: nativeTabsTheme.bgStrong.val,
         hoverBackgroundColor: nativeTabsTheme.bgHover.val,
         pressedBackgroundColor: nativeTabsTheme.bgActive.val,
-        size: s(24) + 2 * s(6) + 2,
+        size: TAB_TOOLBAR_BUTTON_SIZE,
         iconSize: s(24),
-        contentWidth: s(24),
-        trailingInset: s(20),
+        contentWidth: TAB_TOOLBAR_CONTENT_WIDTH,
+        trailingInset:
+          !platformEnv.isNative && !isSmallScreen
+            ? TAB_TOOLBAR_FLUSH_TRAILING_INSET
+            : TAB_TOOLBAR_TRAILING_INSET,
       };
     }
     return {
@@ -1018,18 +1201,53 @@ export function HomePageView({
         title: tab.name,
         testID: tabTestIDMap[tab.name],
       })),
-      style: {
-        variant: 'text',
-        height: fs(24) + 2 * s(6) + 2 * s(8),
-        contentPaddingHorizontal: s(10),
-        itemSpacing: 0,
-        fontSize: fs(18),
-        fontFamily: BRAND_FONT_NATIVE_FAMILY.medium,
-        activeFontFamily: BRAND_FONT_NATIVE_FAMILY.semibold,
-        backgroundColor: nativeTabsTheme.bgApp.val,
-        activeTextColor: nativeTabsTheme.text.val,
-        inactiveTextColor: nativeTabsTheme.textSubdued.val,
-      },
+      style: isSmallScreen
+        ? {
+            variant: 'text',
+            height: TAB_BAR_HEIGHT,
+            contentPaddingHorizontal: s(10),
+            itemSpacing: 0,
+            fontSize: fs(18),
+            fontFamily: tabFontFamily,
+            activeFontFamily: activeTabFontFamily,
+            backgroundColor: nativeTabsTheme.bgApp.val,
+            activeTextColor: nativeTabsTheme.text.val,
+            inactiveTextColor: nativeTabsTheme.textSubdued.val,
+          }
+        : {
+            // Matches the former JS pill TabBar: $bodyLgMedium labels with
+            // px $3.5 / py $1.5 items, $2 gaps and py $2 around the row.
+            variant: 'pill',
+            height: TAB_BAR_HEIGHT,
+            contentPaddingHorizontal: s(20),
+            contentPaddingVertical: s(8),
+            itemSpacing: s(8),
+            itemPaddingHorizontal: s(14),
+            fontSize: fs(16),
+            fontFamily: tabFontFamily,
+            backgroundColor: nativeTabsTheme.bgApp.val,
+            // Web: the selected pill is a light gray chip with the regular
+            // label color, so the balance stays the page's darkest element.
+            // The other labels are subdued, so the selection does not rest on
+            // the chip's faint gray alone. Native tablets keep the inverse
+            // pill.
+            activeTextColor: platformEnv.isNative
+              ? nativeTabsTheme.textInverse.val
+              : nativeTabsTheme.text.val,
+            inactiveTextColor: platformEnv.isNative
+              ? nativeTabsTheme.text.val
+              : nativeTabsTheme.textSubdued.val,
+            indicatorColor: platformEnv.isNative
+              ? nativeTabsTheme.bgPrimary.val
+              : nativeTabsTheme.bgActive.val,
+            itemHoverBackgroundColor: nativeTabsTheme.bgHover.val,
+            itemPressedBackgroundColor: nativeTabsTheme.bgActive.val,
+            contentMaxWidth: showTradeColumn
+              ? HOME_PAGE_DOCKED_CONTENT_MAX_WIDTH
+              : HOME_PAGE_CONTENT_MAX_WIDTH,
+            // Pill tabs switch instantly, as the 6.6.4 JS pill tab bar did.
+            indicatorAnimationEnabled: false,
+          },
     };
   }, [
     isSmallScreen,
@@ -1038,6 +1256,7 @@ export function HomePageView({
     activeTabId,
     tabConfigs,
     tabTestIDMap,
+    showTradeColumn,
   ]);
   const handleNativeTextTabPress = useCallback<
     NonNullable<IHomeNativePagerProps['onNativeTabPress']>
@@ -1070,127 +1289,62 @@ export function HomePageView({
     [activeTabId, homeScrollOwnerKey],
   );
 
-  const renderToolbar = useCallback(
-    ({ focusedTab }: { focusedTab: string }) => (
-      <XStack alignItems="center" gap="$3" flexShrink={0}>
-        <TabHeaderSettings focusedTab={focusedTab} />
-      </XStack>
-    ),
-    [],
-  );
-
-  const renderTabBar = useCallback(
-    (tabBarProps: Parameters<IHomeNativePagerProps['renderTabBar']>[0]) => {
-      // Design: plain-text tabs on small screens only; pill elsewhere.
-      const tabBarVariant = isSmallScreen ? 'text' : 'pill';
-      if (platformEnv.isNative && isSmallScreen) {
-        return (
-          <>
-            {/* The native tab bar draws the visible tabs and filter buttons, so
-                reserve the same height here. The React sticky content then
-                matches the pager's sticky geometry instead of reporting a
-                zero-height bar to the scroll containers. */}
-            <Stack
-              pointerEvents="none"
-              height={nativeTextTabBar?.style?.height ?? 0}
-            />
-            <TabHeaderSettings
-              key={homeScrollOwnerKey}
-              focusedTab={
-                tabConfigs.find((tab) => tab.id === activeTabId)?.name ?? ''
-              }
-              nativeToolbar={nativeToolbar}
-            />
-          </>
-        );
-      }
-      const handleTabPress = (name: string) => {
-        debugPerpsChain('home.tabPress', { name });
-        const nextTab = tabConfigs.find((tab) => tab.name === name);
-        if (perpTabShowWeb && nextTab?.id === EHomeWalletTab.Perps) {
-          switchToPerpsWebTab();
-          return;
+  const renderTabBar = useCallback(() => {
+    const settings = (
+      <TabHeaderSettings
+        key={homeScrollOwnerKey}
+        focusedTab={
+          tabConfigs.find((tab) => tab.id === activeTabId)?.name ?? ''
         }
-        setActiveTabName(nextTab?.name ?? name);
-        setActiveTabId(nextTab?.id);
-        lastDisplayableTabNameRef.current = nextTab?.name ?? name;
-        tabBarProps.onTabPress(name);
-      };
-
-      if (platformEnv.isNative) {
-        return (
-          <TabBar
-            {...tabBarProps}
-            containerStyle={{
-              ...nativeTabBarContainerStyle,
-              bg: tabBarProps.topEdgeActive ? 'transparent' : undefined,
-            }}
-            tabNames={tabBarTabNames}
-            indexDecimal={perpTabShowWeb ? undefined : tabBarProps.indexDecimal}
-            onTabPress={handleTabPress}
-            variant={tabBarVariant}
-            renderItem={handleRenderItem}
-            renderToolbar={renderToolbar}
-          />
-        );
-      }
-
-      // Outer YStack stays full-width so the sticky bg covers the entire
-      // viewport when the user scrolls the tab bar to the top. The inner Stack
-      // applies the centered max-width so the actual TabBar pills line up with
-      // the rest of the page content blocks.
+        nativeToolbar={nativeToolbar}
+      />
+    );
+    if (platformEnv.isNative) {
       return (
-        <YStack
-          ref={stickyHostRefCallback as any}
-          bg="$bgApp"
-          position={'sticky' as any}
-          top={0}
-          zIndex={10}
-        >
-          <Stack {...homePageContentMaxWidthSx}>
-            <TabBar
-              {...tabBarProps}
-              tabNames={tabBarTabNames}
-              indexDecimal={
-                perpTabShowWeb ? undefined : tabBarProps.indexDecimal
-              }
-              onTabPress={handleTabPress}
-              variant={tabBarVariant}
-              renderItem={handleRenderItem}
-              renderToolbar={renderToolbar}
-              containerStyle={{ position: 'relative' as any }}
-            />
-            <div
-              ref={portalRefCallback}
-              style={{
-                position: 'absolute',
-                top: '100%',
-                left: 0,
-                right: 0,
-                zIndex: 1,
-              }}
-            />
-          </Stack>
-        </YStack>
+        <>
+          {/* The native tab bar draws the visible tabs and filter buttons, so
+              reserve the same height here. The React sticky content then
+              matches the pager's sticky geometry instead of reporting a
+              zero-height bar to the scroll containers. */}
+          <Stack
+            pointerEvents="none"
+            height={nativeTabBar.style?.height ?? 0}
+          />
+          {settings}
+        </>
       );
-    },
-    [
-      nativeToolbar,
-      nativeTextTabBar,
-      activeTabId,
-      homeScrollOwnerKey,
-      portalRefCallback,
-      stickyHostRefCallback,
-      handleRenderItem,
-      renderToolbar,
-      switchToPerpsWebTab,
-      perpTabShowWeb,
-      isSmallScreen,
-      nativeTabBarContainerStyle,
-      tabConfigs,
-      tabBarTabNames,
-    ],
-  );
+    }
+    // Web: the pager renders its DOM tab bar right above this node inside the
+    // sticky slot, so this node adds no height. Its parent is that sticky
+    // content and serves as the sticky host; the portal sits just below the
+    // tab bar, inside the same centered max-width as the page content.
+    return (
+      <YStack ref={stickyHostRefCallback as any}>
+        <Stack position="relative" {...contentMaxWidthSx}>
+          <div
+            ref={portalRefCallback}
+            style={{
+              position: 'absolute',
+              top: '100%',
+              left: 0,
+              right: 0,
+              zIndex: 1,
+            }}
+          />
+        </Stack>
+        {settings}
+      </YStack>
+    );
+  }, [
+    nativeToolbar,
+    nativeTabBar,
+    activeTabId,
+    homeScrollOwnerKey,
+    portalRefCallback,
+    stickyHostRefCallback,
+    tabConfigs,
+    contentMaxWidthSx,
+  ]);
 
   const handleTabChange = useCallback(
     (data: { tabName: string }) => {
@@ -1237,22 +1391,32 @@ export function HomePageView({
     [portalTarget, stickyHost, activeTabName, activeTabId],
   );
 
-  const [tabPageHeight, setTabPageHeight] = useState(
-    platformEnv.isNativeIOS ? 162 : 92,
+  const tabPageHeight = headerGeometry.fixedHeight;
+  const handleTabPageLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const current = activeMeasurementRef.current;
+      const { width, height } = event.nativeEvent.layout;
+      if (
+        current?.identity !== measurementIdentity ||
+        current.generation !== measurementGeneration ||
+        !Number.isFinite(width) ||
+        Math.abs(width - contentWidth) > 1 ||
+        !Number.isFinite(height) ||
+        height <= 20
+      )
+        return;
+      current.fixedLayoutReceived = true;
+      updateHeaderHeight('fixed', event.nativeEvent.layout.height - 20);
+    },
+    [
+      measurementIdentity,
+      measurementGeneration,
+      contentWidth,
+      updateHeaderHeight,
+    ],
   );
-  const handleTabPageLayout = useCallback((e: LayoutChangeEvent) => {
-    const measured = e.nativeEvent.layout.height - 20;
-    setTabPageHeight((current) => {
-      if (measured !== current) {
-        debugHomeVisual('overlay-layout', {
-          measuredHeight: measured,
-          previousHeight: current,
-        });
-      }
-      return measured;
-    });
-  }, []);
   const handleOuterHeaderHostRef = useCallback((node: ViewInstance | null) => {
+    nativeFixedHeaderRef.current = node;
     if (!__DEV__ || !platformEnv.isNativeIOS) return;
     debugHomeVisual('fixed-header-host', {
       slot: 'outer',
@@ -1260,6 +1424,7 @@ export function HomePageView({
     });
   }, []);
   const handlePagerHeaderHostRef = useCallback((node: ViewInstance | null) => {
+    nativeFixedHeaderRef.current = node;
     if (!__DEV__ || !platformEnv.isNativeIOS) return;
     debugHomeVisual('fixed-header-host', {
       slot: 'pager',
@@ -1367,28 +1532,10 @@ export function HomePageView({
         </Keyboard.AwareScrollView>
       );
     }
-    // Tabs.Container is deliberately NOT keyed on the wallet / account /
-    // network (OK-53686, OK-63873). A remount destroys every pane (the token
-    // list, each Token image, TabHeaderSettings) and repaints them from
-    // scratch: a 3-row skeleton where the list was, icon skeletons, and the
-    // settings icon blinking out — the "home list jitter" on every account
-    // switch. All panes already track `account.id` / `network.id` changes
-    // through their own hooks (HD wallets change account.id on a network
-    // switch, which has run through this no-remount path since #11386), and
-    // the token list is re-stamped for the new owner synchronously by the
-    // cells producer's per-owner replay, so nothing here needs a fresh mount.
-    // isDeFiEnabled/isNFTEnabled stay out for the same reason: tabs render
-    // conditionally inside the container instead.
-    //
-    // The container still remounts when the not-backed-up branch above
-    // toggles, which resets the pager to the first tab while HomePageView's
-    // activeTab state still points at the previously selected tab, so seed
-    // the remounted container with that tab. But the new pagerTabConfigs and
-    // the stale activeTabName can land in the same render (the reset effect
-    // above runs only after it), and the web Tabs.Container initializes
-    // focusedTab with whatever name it receives without falling back when
-    // the name is missing from the tab set — leaving content, highlight and
-    // active state out of sync. Validate here and fall back to the first tab.
+    // Native resets page offsets by remounting for a new scroll owner; web
+    // keeps its panes mounted and resets offsets through the bridge above.
+    // A remount or a network change can remove the previously active page,
+    // so seed either pager with a name that exists in the current page set.
     const seedTabName = pagerTabConfigs.some(
       (tab) => tab.name === activeTabName,
     )
@@ -1424,6 +1571,7 @@ export function HomePageView({
           })}
           initialTabName={seedTabName}
           headerHeightHint={nativeHeaderHeightHint}
+          headerLayoutKey={String(measurementGeneration)}
           topOverlayHeightHint={tabPageHeight}
           renderHeader={renderHeader}
           topEdgeActive={topEdgeActive}
@@ -1446,11 +1594,7 @@ export function HomePageView({
             topEdgeActive ? (
               <Stack h={tabPageHeight}>
                 <YStack
-                  ref={
-                    __DEV__ && platformEnv.isNativeIOS
-                      ? handlePagerHeaderHostRef
-                      : undefined
-                  }
+                  ref={handlePagerHeaderHostRef}
                   position="absolute"
                   top={-20}
                   left={0}
@@ -1467,7 +1611,7 @@ export function HomePageView({
               </Stack>
             ) : undefined
           }
-          nativeTabBar={nativeTextTabBar}
+          nativeTabBar={nativeTabBar}
           onNativeTabPress={handleNativeTextTabPress}
           onNativeToolbarPress={handleNativeToolbarPress}
           renderTabBar={renderTabBar}
@@ -1481,7 +1625,7 @@ export function HomePageView({
         ref={tabsRef}
         initialTabName={seedTabName}
         renderHeader={renderHeader}
-        nativeTabBar={nativeTextTabBar}
+        nativeTabBar={nativeTabBar}
         onNativeTabPress={handleNativeTextTabPress}
         onNativeToolbarPress={handleNativeToolbarPress}
         renderTabBar={renderTabBar}
@@ -1522,7 +1666,7 @@ export function HomePageView({
       />
     );
   }, [
-    nativeTextTabBar,
+    nativeTabBar,
     handleNativeTextTabPress,
     handleNativeToolbarPress,
     tabBarHeight,
@@ -1538,6 +1682,7 @@ export function HomePageView({
     handleTabPrepare,
     homeScrollOwnerKey,
     nativeHeaderHeightHint,
+    measurementGeneration,
     topEdgeActive,
     tabPageHeight,
     handleTabPageLayout,
@@ -1567,7 +1712,6 @@ export function HomePageView({
 
   useEffect(() => {
     void Icon.prefetch(
-      'CloudOffOutline',
       'ArrowTopOutline',
       'ArrowBottomOutline',
       'DotHorOutline',
@@ -1672,6 +1816,11 @@ export function HomePageView({
     ) {
       return (
         <YStack flex={1}>
+          <EmptyAccountWalletUnavailableStatus
+            walletId={wallet?.id}
+            accountId={activeAccount.dbAccount?.id}
+            credentialId={localSecretEnvelopeCredentialId}
+          />
           <Stack flex={1} justifyContent="center">
             {emptyAccountView}
           </Stack>
@@ -1703,6 +1852,8 @@ export function HomePageView({
     isRequiredValidation,
     watchingAccountEnabled,
     emptyAccountView,
+    activeAccount.dbAccount?.id,
+    localSecretEnvelopeCredentialId,
     network?.id,
     network?.isAllNetworks,
     tabs,
@@ -1733,6 +1884,29 @@ export function HomePageView({
 
   const showIos26PagerOverlay =
     topEdgeActive && hasNativePager && !showNoWalletContent && ready;
+
+  useLayoutEffect(() => {
+    const node = nativeFixedHeaderRef.current;
+    node?.measure((_x, _y, width, height) => {
+      const current = activeMeasurementRef.current;
+      if (
+        nativeFixedHeaderRef.current === node &&
+        current?.identity === measurementIdentity &&
+        current.generation === measurementGeneration &&
+        !current.fixedLayoutReceived &&
+        Math.abs(width - contentWidth) <= 1
+      ) {
+        updateHeaderHeight('fixed', height - 20);
+      }
+    });
+  }, [
+    measurementIdentity,
+    measurementGeneration,
+    contentWidth,
+    ready,
+    showIos26PagerOverlay,
+    updateHeaderHeight,
+  ]);
 
   useLayoutEffect(() => {
     let mode = 'web';
@@ -1777,30 +1951,59 @@ export function HomePageView({
     return (
       <>
         <Page.Body>
-          <Page.Container flex={1} padded={false}>
+          <Page.Container
+            flex={1}
+            padded={false}
+            // Docked, the page spans the window so the column can sit at
+            // its right edge; each block below keeps its own frame.
+            layout={showTradeColumn ? 'full' : undefined}
+          >
             {platformEnv.isNative && !showIos26PagerOverlay ? (
               <Stack h={tabPageHeight} />
             ) : null}
-            {!platformEnv.isNative ? (
-              <TabPageHeader sceneName={sceneName} tabRoute={ETabRoutes.Home} />
-            ) : null}
-            {/* Native keeps the alerts inside the collapsible header (see
-                renderHeader), but that header only mounts with the wallet
-                content. Without a usable wallet fall back to the outer slot
-                so the offline and notification-permission alerts still run. */}
-            {platformEnv.isNative && !hasNoUsableWallet ? null : (
-              <Stack {...homePageContentMaxWidthSx}>
-                <HomeAlerts />
-              </Stack>
+            {canDockTradeColumn ? (
+              // One tree on both sides of 1280, so crossing it only shows or
+              // hides the column instead of remounting the page.
+              <HomeTradeDock showPanel={showTradeColumn}>
+                <Stack
+                  {...(showTradeColumn
+                    ? homePageDockedContentMaxWidthSx
+                    : undefined)}
+                >
+                  <TabPageHeader
+                    sceneName={sceneName}
+                    tabRoute={ETabRoutes.Home}
+                  />
+                </Stack>
+                <Stack {...contentMaxWidthSx}>
+                  <HomeAlerts />
+                </Stack>
+                {content}
+              </HomeTradeDock>
+            ) : (
+              <>
+                {!platformEnv.isNative ? (
+                  <TabPageHeader
+                    sceneName={sceneName}
+                    tabRoute={ETabRoutes.Home}
+                  />
+                ) : null}
+                {/* Native keeps the alerts inside the collapsible header (see
+                    renderHeader), but that header only mounts with the wallet
+                    content. Without a usable wallet fall back to the outer
+                    slot so the offline and notification-permission alerts
+                    still run. */}
+                {platformEnv.isNative && !hasNoUsableWallet ? null : (
+                  <Stack {...homePageContentMaxWidthSx}>
+                    <HomeAlerts />
+                  </Stack>
+                )}
+                {content}
+              </>
             )}
-            {content}
             {platformEnv.isNative && !showIos26PagerOverlay ? (
               <YStack
-                ref={
-                  __DEV__ && platformEnv.isNativeIOS
-                    ? handleOuterHeaderHostRef
-                    : undefined
-                }
+                ref={handleOuterHeaderHostRef}
                 position="absolute"
                 top={-20}
                 left={0}
@@ -1831,15 +2034,29 @@ export function HomePageView({
     handleOuterHeaderHostRef,
     walletPageContent,
     tabBarHeight,
+    canDockTradeColumn,
+    showTradeColumn,
+    contentMaxWidthSx,
   ]);
 
   return useMemo(() => {
     return (
-      <HomeStickyHeaderContext.Provider value={stickyHeaderCtx}>
-        <Page fullPage testID={HomeTestIDs.page}>
-          {homePage}
-        </Page>
-      </HomeStickyHeaderContext.Provider>
+      <HomeTradeColumnDockedContext.Provider value={showTradeColumn}>
+        <HomeStickyHeaderContext.Provider value={stickyHeaderCtx}>
+          <Page fullPage testID={HomeTestIDs.page}>
+            {homePage}
+          </Page>
+        </HomeStickyHeaderContext.Provider>
+      </HomeTradeColumnDockedContext.Provider>
     );
-  }, [homePage, stickyHeaderCtx]);
+  }, [homePage, stickyHeaderCtx, showTradeColumn]);
+}
+
+// The layout decision and the rendered header read the same token-list context.
+export function HomePageView(props: IHomePageViewProps) {
+  return (
+    <HomeTokenListProviderMirror>
+      <BaseHomePageView {...props} />
+    </HomeTokenListProviderMirror>
+  );
 }

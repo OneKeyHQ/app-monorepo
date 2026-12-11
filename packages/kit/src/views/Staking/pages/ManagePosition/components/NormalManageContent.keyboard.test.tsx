@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 
 import { useRef } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -12,6 +12,8 @@ import type { IProtocolInfo } from '@onekeyhq/shared/types/staking';
 
 import { NormalManageContent } from './NormalManageContent';
 
+import type { WithdrawSection } from './WithdrawSection';
+
 let mockKeyboardVisible = true;
 let mockControllerVisible = true;
 let mockFocusedInput: object | null = {};
@@ -19,6 +21,10 @@ let mockNavigationFocused = true;
 const mockKeyboardListeners = new Set<() => void>();
 const mockNavigationBlurListeners = new Set<() => void>();
 const mockToastError = jest.fn();
+const mockWithdrawSection = jest.fn<
+  void,
+  [ComponentProps<typeof WithdrawSection>]
+>();
 const mockDismiss = jest.fn(() => {
   mockFocusedInput = null;
 });
@@ -55,6 +61,7 @@ jest.mock('react-native', () => ({
 
 jest.mock('react-native-reanimated', () => ({
   useSharedValue: (value: string) => useRef({ value }).current,
+  useReducedMotion: () => true,
 }));
 
 jest.mock('@onekeyhq/components', () => {
@@ -71,28 +78,48 @@ jest.mock('@onekeyhq/components', () => {
     Keyboard: { Controller: { isVisible: () => mockControllerVisible } },
     SizableText: Container,
     XStack: Container,
-    Tabs: {
-      TabBar: ({
-        tabNames,
-        onTabPress,
-      }: {
-        tabNames: string[];
-        onTabPress: (name: string) => void;
-      }) => (
-        <div>
-          {tabNames.map((name, index) => (
-            <button
-              key={name}
-              type="button"
-              data-testid={`tab-${index}`}
-              onClick={() => onTabPress(name)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      ),
-    },
+    YStack: Container,
+    Button: Container,
+    SegmentControl: ({
+      options,
+      onChange,
+    }: {
+      options: { value: string; label: ReactNode }[];
+      onChange: (name: string) => void;
+    }) => (
+      <div>
+        {options.map((option, index) => (
+          <button
+            key={option.value}
+            type="button"
+            data-testid={`tab-${index}`}
+            onClick={() => onChange(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    ),
+    TabBar: ({
+      tabNames,
+      onTabPress,
+    }: {
+      tabNames: string[];
+      onTabPress: (name: string) => void;
+    }) => (
+      <div>
+        {tabNames.map((name, index) => (
+          <button
+            key={name}
+            type="button"
+            data-testid={`tab-${index}`}
+            onClick={() => onTabPress(name)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+    ),
   };
 });
 
@@ -107,9 +134,6 @@ jest.mock('@onekeyhq/kit/src/components/SlippageSettingDialog', () => ({
   __esModule: true,
   default: () => null,
 }));
-jest.mock('../../../hooks/useIsPendleProvider', () => ({
-  useIsPendleProvider: () => false,
-}));
 jest.mock('../../../hooks/useQuoteCountdown', () => ({
   useQuoteCountdown: () => ({ isExpired: false, reset: () => {} }),
 }));
@@ -123,11 +147,19 @@ jest.mock('../hooks/useManagePage', () => ({
   },
 }));
 jest.mock('./HeaderRight', () => ({ HeaderRight: () => null }));
+// The phone withdraw sheet's touch areas are the phone module's own tests'
+jest.mock(
+  '../../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw',
+  () => ({ useIsEarnPhoneWithdraw: () => false }),
+);
 jest.mock('./StakeSection', () => ({
   StakeSection: () => <div data-testid="stake-section" />,
 }));
 jest.mock('./WithdrawSection', () => ({
-  WithdrawSection: () => <div data-testid="withdraw-section" />,
+  WithdrawSection: (props: ComponentProps<typeof WithdrawSection>) => {
+    mockWithdrawSection(props);
+    return <div data-testid="withdraw-section" />;
+  },
 }));
 
 const navigation = {} as IAppNavigation;
@@ -162,8 +194,81 @@ describe('NormalManageContent keyboard handoff', () => {
     mockNavigationBlurListeners.clear();
     mockDismiss.mockClear();
     mockToastError.mockClear();
+    mockWithdrawSection.mockClear();
   });
   afterEach(() => jest.useRealTimers());
+
+  it('uses the service share token and balance for the EtherFi withdrawal form', () => {
+    const token = {
+      uniqueKey: 'evm--1_usdt',
+      address: '0xdeposit',
+      decimals: 6,
+      isNative: false,
+      logoURI: '',
+      name: 'USDT',
+      symbol: 'USDT',
+      totalSupply: '0',
+      riskLevel: 0,
+      coingeckoId: '',
+      networkId: 'evm--1',
+    };
+    const share = {
+      ...token,
+      uniqueKey: 'evm--1_share',
+      address: '0xshare',
+      symbol: 'liquidUSD',
+      decimals: 18,
+    };
+    render(
+      <NormalManageContent
+        {...defaultProps}
+        networkId="evm--1"
+        provider="etherfi"
+        defaultTab="withdraw"
+        tokenInfo={{
+          networkId: 'evm--1',
+          provider: 'etherfi',
+          vault: 'vault',
+          accountId: 'account',
+          balanceParsed: '9',
+          token,
+          price: '1',
+        }}
+        managePageData={{
+          withdraw: {
+            type: 'withdraw',
+            disabled: false,
+            text: { text: 'Withdraw' },
+            data: { balance: '2', token: { info: share, price: '1.25' } },
+          },
+        }}
+      />,
+    );
+    expect(mockWithdrawSection).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tokenInfo: expect.objectContaining({
+          token: share,
+          balanceParsed: '2',
+          price: '1.25',
+        }),
+      }),
+    );
+  });
+
+  // WD-FOREIGN-3: a Recheck of an unknown withdrawal reads the position again
+  it('hands the position refresh to the withdrawal form', () => {
+    const onIndicatorRefresh = jest.fn();
+    render(
+      <NormalManageContent
+        {...defaultProps}
+        defaultTab="withdraw"
+        onIndicatorRefresh={onIndicatorRefresh}
+      />,
+    );
+    expect(mockWithdrawSection).toHaveBeenLastCalledWith(
+      expect.objectContaining({ onRefreshTokenInfo: onIndicatorRefresh }),
+    );
+  });
 
   it('waits for the keyboard to hide before switching tabs', () => {
     const onTabChange = jest.fn();
@@ -354,13 +459,20 @@ describe('NormalManageContent keyboard handoff', () => {
   });
 
   it('does not report a timeout when the target changes to an order flow', () => {
-    const view = render(<NormalManageContent {...defaultProps} />);
+    // Babylon's early withdrawal opens the order picker on every platform
+    const view = render(
+      <NormalManageContent {...defaultProps} provider="babylon" />,
+    );
     fireEvent.click(screen.getByTestId('tab-1'));
     const protocolInfo = {
       withdrawAction: { type: EStakingActionType.WithdrawOrder },
     } as unknown as IProtocolInfo;
     view.rerender(
-      <NormalManageContent {...defaultProps} protocolInfo={protocolInfo} />,
+      <NormalManageContent
+        {...defaultProps}
+        provider="babylon"
+        protocolInfo={protocolInfo}
+      />,
     );
     act(() => {
       jest.advanceTimersByTime(1500);
@@ -387,6 +499,67 @@ describe('NormalManageContent keyboard handoff', () => {
     fireEvent.click(screen.getByTestId('tab-1'));
     expect(screen.getByTestId('withdraw-section')).toBeTruthy();
     expect(mockDismiss).not.toHaveBeenCalled();
+    expect(onTabChange).toHaveBeenCalledWith('withdraw');
+  });
+
+  it('keeps an order provider with closed deposits on Deposit (G2.4)', () => {
+    const onTabChange = jest.fn();
+    const push = jest.fn();
+    const pushModal = jest.fn();
+    const protocolInfo = {
+      withdrawAction: { type: EStakingActionType.WithdrawOrder },
+    } as unknown as IProtocolInfo;
+    render(
+      <NormalManageContent
+        {...defaultProps}
+        // Babylon's early withdrawal keeps its own two pages
+        provider="babylon"
+        appNavigation={{ push, pushModal } as unknown as IAppNavigation}
+        protocolInfo={protocolInfo}
+        depositDisabled
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByTestId('stake-section')).toBeTruthy();
+    expect(screen.queryByTestId('withdraw-section')).toBeNull();
+    expect(onTabChange).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(pushModal).not.toHaveBeenCalled();
+  });
+
+  it('moves a per-stake provider with closed deposits to its in-window stake list (STAKE-03)', () => {
+    const onTabChange = jest.fn();
+    const pushModal = jest.fn();
+    const protocolInfo = {
+      withdrawAction: { type: EStakingActionType.WithdrawOrder },
+    } as unknown as IProtocolInfo;
+    render(
+      <NormalManageContent
+        {...defaultProps}
+        provider="everstake"
+        appNavigation={
+          { push: jest.fn(), pushModal } as unknown as IAppNavigation
+        }
+        protocolInfo={protocolInfo}
+        depositDisabled
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByTestId('withdraw-section')).toBeTruthy();
+    expect(onTabChange).toHaveBeenCalledWith('withdraw');
+    expect(pushModal).not.toHaveBeenCalled();
+  });
+
+  it('moves an amount withdraw with closed deposits to its Withdraw side', () => {
+    const onTabChange = jest.fn();
+    render(
+      <NormalManageContent
+        {...defaultProps}
+        depositDisabled
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByTestId('withdraw-section')).toBeTruthy();
     expect(onTabChange).toHaveBeenCalledWith('withdraw');
   });
 

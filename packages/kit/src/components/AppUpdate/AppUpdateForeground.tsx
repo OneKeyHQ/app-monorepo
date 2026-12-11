@@ -45,7 +45,10 @@ import { buildSoftwareUpdateParams } from './updateAnalytics';
 // applied via a pending install task on restart instead of a "ready" dialog.
 import { showUpdateDialogUI } from './updateDialogs';
 import { isAutoUpdateStrategy, isForceUpdateStrategy } from './updateStrategy';
-import { useDownloadPackage } from './useDownloadPackage';
+import {
+  runWithInstallPackageLock,
+  useDownloadPackage,
+} from './useDownloadPackage';
 
 // Module-level guard so the first-launch dispatch effect fires exactly
 // once across the lifetime of the app, even if AppUpdateForeground is
@@ -74,6 +77,12 @@ export function startDesktopUpdateBanner():
   if (!banner) return undefined;
   banner.expiresAt ??= Date.now() + 6000;
   return { version: banner.version, expiresAt: banner.expiresAt };
+}
+
+export function consumeDesktopUpdateBanner(version: string) {
+  if (peekDesktopUpdateBanner()?.version === version) {
+    desktopUpdateBanner = undefined;
+  }
 }
 const LOG_ARCHIVE_CLEANUP_CUTOFF_MS = Date.now();
 
@@ -183,7 +192,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     [holdDeferredGuides],
   );
   const {
-    downloadPackage,
+    downloadPackage: downloadUpdatePackage,
     verifyPackage,
     verifyASC,
     downloadASC,
@@ -239,6 +248,15 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       }, 0);
     },
     [appUpdateInfo.updateStrategy, navigation, scheduleUpdateUi],
+  );
+
+  const downloadPackage = useCallback(
+    () =>
+      downloadUpdatePackage({
+        onForceUpdate: (latestVersion) =>
+          toUpdatePreviewPage(true, { latestVersion, isForceUpdate: true }),
+      }),
+    [downloadUpdatePackage, toUpdatePreviewPage],
   );
 
   // OK-55397: silent updates no longer show a "ready" dialog. The downloaded
@@ -439,7 +457,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     // guard prevents any retry — so the dialog ends up surfacing on the
     // following cold launch instead of the one right after the install.
     void (async () => {
-      const info =
+      let info =
         await backgroundApiProxy.serviceAppUpdate.reconcileAppShellPackage();
       if (cancelled) return;
       if (
@@ -451,7 +469,33 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         !info.storeUrl &&
         !isFirstLaunchAfterUpdated(info)
       ) {
-        await backgroundApiProxy.serviceAppUpdate.readyToInstall();
+        try {
+          await backgroundApiProxy.serviceAppUpdate.readyToInstall();
+        } catch (readyError: unknown) {
+          const classified = getUpdateError(readyError, 'install');
+          defaultLogger.app.appUpdate.endInstallPackage(
+            false,
+            createUpdateError(classified),
+          );
+          if (classified.code === EUpdateErrorCode.packageMissing) {
+            info =
+              await backgroundApiProxy.serviceAppUpdate.reconcileAppShellPackage(
+                { forceMissing: true, allowJsBundle: false },
+              );
+          } else if (
+            classified.code === EUpdateErrorCode.integrityFailed ||
+            classified.code === EUpdateErrorCode.securityRejected ||
+            classified.code === EUpdateErrorCode.incompatible
+          ) {
+            info =
+              (await backgroundApiProxy.serviceAppUpdate.invalidateCorruptedReadyPackage?.(
+                classified,
+                info,
+              )) ?? (await backgroundApiProxy.serviceAppUpdate.getUpdateInfo());
+          } else {
+            info = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          }
+        }
         if (cancelled) return;
       }
 
@@ -529,9 +573,9 @@ export function useAppUpdateForegroundEffects(enabled = true) {
 
       const forceUpdate = isForceUpdateStrategy(info.updateStrategy);
       const shouldShowIncompleteRecovery =
-        getUpdateFileType(info) === EUpdateFileType.jsBundle
-          ? !isAutoUpdateStrategy(info.updateStrategy)
-          : platformEnv.isDesktop;
+        !isAutoUpdateStrategy(info.updateStrategy) &&
+        (getUpdateFileType(info) === EUpdateFileType.jsBundle ||
+          Boolean(platformEnv.isDesktop));
       if (
         info.status === EAppUpdateStatus.updateIncomplete &&
         !forceUpdate &&
@@ -568,22 +612,37 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               info.downloadedEvent?.signature &&
               info.downloadedEvent?.sha256
             ) {
-              void BundleUpdate.installBundle(info.downloadedEvent).catch(
-                async (error: unknown) => {
+              const bundleEvent = info.downloadedEvent;
+              void runWithInstallPackageLock(async () => {
+                try {
+                  await BundleUpdate.installBundle(bundleEvent);
+                  return { lockUntilRestart: true };
+                } catch (error: unknown) {
+                  const installError = getUpdateError(error, 'install');
                   defaultLogger.app.appUpdate.endInstallPackage(
                     false,
-                    createUpdateError(getUpdateError(error, 'install')),
+                    createUpdateError(installError),
                   );
-                  if (
-                    getUpdateError(error, 'install').code ===
-                    EUpdateErrorCode.packageMissing
+                  if (installError.code === EUpdateErrorCode.packageMissing) {
+                    await backgroundApiProxy.serviceAppUpdate
+                      .reconcileAppShellPackage(
+                        platformEnv.isNative
+                          ? { forceMissing: true, allowJsBundle: true }
+                          : undefined,
+                      )
+                      .catch(() => undefined);
+                  } else if (
+                    installError.code === EUpdateErrorCode.integrityFailed ||
+                    installError.code === EUpdateErrorCode.securityRejected ||
+                    installError.code === EUpdateErrorCode.incompatible
                   ) {
                     await backgroundApiProxy.serviceAppUpdate
-                      .reconcileAppShellPackage()
+                      .invalidateCorruptedReadyPackage?.(installError, info)
                       .catch(() => undefined);
                   }
-                },
-              );
+                  return { lockUntilRestart: false };
+                }
+              });
             } else {
               defaultLogger.app.appUpdate.endInstallPackage(
                 false,
@@ -609,7 +668,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         } else {
           showUpdateDialog();
         }
-      } else if (info.status !== EAppUpdateStatus.updateIncomplete) {
+      } else if (
+        info.status !== EAppUpdateStatus.updateIncomplete ||
+        forceUpdate
+      ) {
         scheduleFetchUpdateInfo();
       }
     })().finally(() => {

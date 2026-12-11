@@ -10,13 +10,29 @@ import type {
   ITradingViewNativeKLineInterval,
 } from '../tradingViewNativeIntervals';
 
+// Rate-limited retries of one chart in a row. All requests of the chart share
+// the object, so each chart gives up on its own; a success starts it over.
+export interface ITradingViewNativeRateLimitRetries {
+  used: number;
+}
+
 export interface ITradingViewNativeHistoryRequest {
   // Initial/latest and backward pagination may cross non-trading windows.
   allowEarlierHistory?: boolean;
+  // A load of the latest candles, whose end moves to the time of a retry.
+  // A chart drops live updates until this history loads.
+  followsLatest?: boolean;
   interval: ITradingViewNativeKLineInterval;
+  // Called right before a rate-limited request is sent again. The response is
+  // as new as the last send.
+  onRateLimitRetry?: () => void;
+  rateLimitRetries?: ITradingViewNativeRateLimitRetries;
   signal: AbortSignal;
   timeFrom: number;
   timeTo: number;
+  // False fails a rate-limited request at once instead of waiting it out,
+  // for background requests no chart cancels when it goes away.
+  waitOutRateLimit?: boolean;
 }
 
 export interface ITradingViewNativeRealtimeSubscription {
@@ -32,6 +48,8 @@ export interface ITradingViewNativeRealtimeSubscriptionRequest {
   interval: ITradingViewNativeKLineInterval;
   getActiveInterval?: () => ITradingViewNativeKLineInterval;
   onPoint: (point: ITradingViewNativeRealtimeUpdate) => void;
+  // For history a subscription loads, e.g. the daily candles of 1W/1M.
+  rateLimitRetries?: ITradingViewNativeRateLimitRetries;
   signal: AbortSignal;
   subscriberId: string;
 }

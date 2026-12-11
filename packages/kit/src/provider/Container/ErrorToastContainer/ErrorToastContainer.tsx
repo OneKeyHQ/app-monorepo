@@ -2,12 +2,14 @@ import { useEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Dialog, Toast, globalNetInfo } from '@onekeyhq/components';
-import { closeOneKeyIdLoginDialogs } from '@onekeyhq/kit/src/components/OneKeyAuth/oneKeyIdLoginDialogs';
 import {
-  primePersistAtom,
-  usePrimePersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
+  Dialog,
+  Toast,
+  subscribeToastsSuppressed,
+  useClipboard,
+} from '@onekeyhq/components';
+import { closeOneKeyIdLoginDialogs } from '@onekeyhq/kit/src/components/OneKeyAuth/oneKeyIdLoginDialogs';
+import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import {
   EAppEventBusNames,
@@ -15,11 +17,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import {
-  PRIME_USER_BANNED_CODE,
-  getLoggedInOneKeyIdUserId,
-  primeUserBannedMessage,
-} from '@onekeyhq/shared/src/prime/primeUserBanned';
+import { PRIME_USER_BANNED_CODE } from '@onekeyhq/shared/src/prime/primeUserBanned';
 import { subscribeNativeStorageContractViolations } from '@onekeyhq/shared/src/storage/nativeStorageContractViolationSubscription';
 import {
   getNativeAppStorageEmergencyStatus,
@@ -27,34 +25,10 @@ import {
 } from '@onekeyhq/shared/src/storage/nativeStorageRecovery';
 import { getNativeStorageRecoveryToastTarget } from '@onekeyhq/shared/src/storage/nativeStorageTypes';
 
+import { useFirmwareUpdateActions } from '../../../views/FirmwareUpdate/hooks/useFirmwareUpdateActions';
+
+import { shouldSuppressErrorToast, showErrorToast } from './ErrorToastListener';
 import { getErrorAction } from './ErrorToasts';
-import {
-  getEffectiveHttpStatusCode,
-  getNetworkErrorToastSuppressReason,
-} from './offlineNetworkToastGuard';
-
-// Get deduplication ID for HTTP status codes to prevent toast spam
-// @param httpStatusCode - HTTP status code (e.g., 403, 429, 503)
-const getDeduplicationId = (
-  httpStatusCode?: number,
-): { id: string | undefined; forceDeduplicate: boolean } => {
-  if (!httpStatusCode) return { id: undefined, forceDeduplicate: false };
-
-  // Forbidden - force deduplicate
-  if (httpStatusCode === 403)
-    return { id: 'error_403', forceDeduplicate: true };
-
-  // Rate limiting - force deduplicate to avoid spam
-  if (httpStatusCode === 429)
-    return { id: 'error_429', forceDeduplicate: true };
-
-  // Server errors (5xx) - force unified deduplication to prevent toast avalanche
-  if (httpStatusCode >= 500 && httpStatusCode < 600) {
-    return { id: 'error_5xx', forceDeduplicate: true };
-  }
-
-  return { id: undefined, forceDeduplicate: false };
-};
 
 // This container is on the web startup graph. isKnownTranslationKey imports
 // the translations enum, so a hardware key counts only when the active catalog
@@ -79,9 +53,12 @@ const MAIN_THREAD_HARDWARE_ERROR_I18N_KEYS = new Set<ETranslations>([
 
 export function ErrorToastContainer() {
   const intl = useIntl();
-  const [primeUser] = usePrimePersistAtom();
-  const oneKeyIdUserId = getLoggedInOneKeyIdUserId(primeUser);
-  const bannedLoginDialogVisible = useRef(false);
+  const bannedDialogVisible = useRef(false);
+  // The toast actions are data, so the hooks their handlers need run here.
+  const { copyText } = useClipboard();
+  const { openChangeLogModal } = useFirmwareUpdateActions();
+  const actionDeps = useRef({ copyText, openChangeLogModal });
+  actionDeps.current = { copyText, openChangeLogModal };
 
   useEffect(() => {
     if (!platformEnv.isNative) return;
@@ -93,20 +70,27 @@ export function ErrorToastContainer() {
         return;
       }
       if (warnedEpoch === status.epoch) return;
-      warnedEpoch = status.epoch;
-      Toast.warning({
+      const shown = Toast.warning({
         title: 'Emergency storage mode',
         duration: 10_000,
         message:
           'Using current MMKV data, which may be incomplete. Legacy data and old transaction evidence are retained. Migration is not complete. Back up your wallets; future recovery must explicitly choose which snapshot to keep.',
       });
+      // Dropped behind the app lock: warn again once it unlocks.
+      if (shown) warnedEpoch = status.epoch;
     };
     // Locale/provider startup may mount this consumer after the bg snapshot.
     // Subscribe before reading, and repeat the warning on a new app mount.
     const unsubscribe =
       subscribeNativeAppStorageEmergencyStatus(showEmergencyWarning);
+    const unsubscribeSuppressed = subscribeToastsSuppressed((suppressed) => {
+      if (!suppressed) showEmergencyWarning();
+    });
     showEmergencyWarning();
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      unsubscribeSuppressed();
+    };
   }, []);
 
   useEffect(
@@ -123,37 +107,55 @@ export function ErrorToastContainer() {
   );
 
   useEffect(() => {
+    let active = true;
     const fn = (p: IAppEventBusPayload[EAppEventBusNames.ShowToast]) => {
       const isPrimeUserBanned = Number(p.errorCode) === PRIME_USER_BANNED_CODE;
       if (!p.title && !isPrimeUserBanned) {
         return;
       }
-      const isInternetReachable =
-        globalNetInfo.currentState().isInternetReachable;
-      const suppressReason = getNetworkErrorToastSuppressReason({
-        isInternetReachable,
-        payload: p,
-      });
-      const shouldSuppress = suppressReason !== null;
-      const statusCodeForDeduplicate = getEffectiveHttpStatusCode(p);
-      if (shouldSuppress) {
+      if (shouldSuppressErrorToast(p)) {
         return;
       }
 
-      if (isPrimeUserBanned && !oneKeyIdUserId) {
-        if (bannedLoginDialogVisible.current) return;
-        bannedLoginDialogVisible.current = true;
+      if (
+        p.errorClassName ===
+          EOneKeyErrorClassNames.LocalSecretEnvelopeUnavailable ||
+        p.errorName === EOneKeyErrorClassNames.LocalSecretEnvelopeUnavailable
+      ) {
+        void import('../../../components/LocalSecretEnvelopeRecovery/localSecretEnvelopeRecovery')
+          .then((recovery) => {
+            if (!active) return;
+            recovery.showLocalSecretEnvelopeDetailsToast({
+              intl,
+              toastId: 'lse-unavailable',
+              onDetails: () =>
+                recovery.showLocalSecretEnvelopeRecoveryDialog({
+                  intl,
+                  context: 'retry',
+                }),
+            });
+          })
+          .catch(() => {
+            if (active) showErrorToast(p);
+          });
+        return;
+      }
+
+      // A banned OneKey ID is signed out, so the notice is always a blocking
+      // dialog rather than a toast with account actions.
+      if (isPrimeUserBanned) {
+        if (bannedDialogVisible.current) return;
+        bannedDialogVisible.current = true;
         void (async () => {
           try {
             await closeOneKeyIdLoginDialogs();
-            const currentUser = await primePersistAtom.get();
-            if (getLoggedInOneKeyIdUserId(currentUser)) {
-              bannedLoginDialogVisible.current = false;
-              return;
-            }
             Dialog.show({
-              title: 'OneKeyID',
-              description: intl.formatMessage(primeUserBannedMessage),
+              title: intl.formatMessage({
+                id: ETranslations.onekey_id_banned__title,
+              }),
+              description: intl.formatMessage({
+                id: ETranslations.onekey_id_banned__desc,
+              }),
               icon: 'ErrorOutline',
               tone: 'warning',
               showCancelButton: false,
@@ -166,14 +168,15 @@ export function ErrorToastContainer() {
               dismissOnOverlayPress: false,
               disableDrag: true,
               onClose: () => {
-                bannedLoginDialogVisible.current = false;
+                bannedDialogVisible.current = false;
               },
             });
           } catch {
-            bannedLoginDialogVisible.current = false;
+            bannedDialogVisible.current = false;
             Toast.error({
-              title: 'OneKeyID',
-              message: intl.formatMessage(primeUserBannedMessage),
+              title: intl.formatMessage({
+                id: ETranslations.onekey_id_banned__title,
+              }),
               toastId: String(PRIME_USER_BANNED_CODE),
             });
           }
@@ -181,26 +184,21 @@ export function ErrorToastContainer() {
         return;
       }
 
-      const deduplication = getDeduplicationId(statusCodeForDeduplicate);
-      // For critical errors (403, 429, 5xx), force deduplication to prevent toast spam
-      // Otherwise, respect custom toastId from caller
-      let toastId = deduplication.forceDeduplicate
-        ? deduplication.id
-        : p.toastId ||
-          deduplication.id ||
-          (p.errorCode !== undefined ? String(p.errorCode) : undefined) ||
-          p.title ||
-          p.requestId;
-      if (isPrimeUserBanned) toastId = String(PRIME_USER_BANNED_CODE);
-
-      const actions = getErrorAction({
-        errorCode: p.errorCode,
-        connectId: p.connectId,
-        requestId: p.requestId,
-        diagnosticText: p.diagnosticText,
-        i18nKey: p.i18nKey,
-        oneKeyIdUserId,
-      });
+      const actions = getErrorAction(
+        {
+          errorCode: p.errorCode,
+          connectId: p.connectId,
+          requestId: p.requestId,
+          diagnosticText: p.diagnosticText,
+          i18nKey: p.i18nKey,
+        },
+        {
+          intl,
+          copyText: (text) => actionDeps.current.copyText(text),
+          openChangeLogModal: (params) =>
+            actionDeps.current.openChangeLogModal(params),
+        },
+      );
 
       const canLocalizeError =
         !(
@@ -213,33 +211,21 @@ export function ErrorToastContainer() {
           MAIN_THREAD_HARDWARE_ERROR_I18N_KEYS.has(p.i18nKey) ||
           (p.i18nKey === ETranslations.wallet_action_failed &&
             typeof p.i18nInfo?.message === 'string'));
-      let title = canLocalizeError
+      const title = canLocalizeError
         ? intl.formatMessage(
             { id: p.i18nKey, defaultMessage: p.title },
             p.i18nInfo,
           )
-        : p.title || '';
-      if (isPrimeUserBanned) title = 'OneKeyID';
+        : p.title;
 
-      Toast[p.method]({
-        title,
-        message: isPrimeUserBanned
-          ? intl.formatMessage(primeUserBannedMessage)
-          : p.message,
-        // icon is string in event bus (shared can't import IKeyOfIcons from components)
-        icon: p.icon as any,
-        toastId,
-        actions,
-        duration: p.duration,
-        nativeStorageRecoveryTestSessionId:
-          p.nativeStorageRecoveryTestSessionId,
-      });
+      showErrorToast(p, { title, actions });
     };
     appEventBus.on(EAppEventBusNames.ShowToast, fn);
     return () => {
+      active = false;
       appEventBus.off(EAppEventBusNames.ShowToast, fn);
     };
-  }, [intl, oneKeyIdUserId]);
+  }, [intl]);
 
   return null;
 }

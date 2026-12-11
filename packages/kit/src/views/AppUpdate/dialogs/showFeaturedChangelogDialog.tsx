@@ -17,7 +17,12 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 
-import { Dialog, DialogContainer, Toast } from '@onekeyhq/components';
+import {
+  Dialog,
+  DialogContainer,
+  Toast,
+  useDialogSheetLayout,
+} from '@onekeyhq/components';
 import type {
   IDialogContainerProps,
   IDialogInstance,
@@ -55,6 +60,7 @@ import { FeaturedFooter } from '../components/FeaturedFooter';
 import {
   markPendingContactSupportHandoff,
   useForceUpdateContactSupport,
+  waitForContactSupportHandoff,
 } from '../hooks/useForceUpdateContactSupport';
 
 import type { IFeaturedCarouselRef } from '../components/FeaturedCarousel';
@@ -133,7 +139,7 @@ function useFeaturedCta({
   const navigation = useAppNavigation();
   const preview = useContext(FeaturedChangelogPreviewContext);
   const [appUpdateInfo] = useAppUpdatePersistAtom();
-  const { downloadPackage } = useDownloadPackage();
+  const { downloadPackage, downloadASC } = useDownloadPackage();
 
   // In preview mode the CTA is inert (see onCtaPress), so the real update
   // fields are intentionally absent — only `latestVersion` (the target) feeds
@@ -212,6 +218,20 @@ function useFeaturedCta({
       if (downloadUrl || jsBundle?.downloadUrl) {
         if (status === EAppUpdateStatus.notify) {
           void downloadPackage();
+        } else if (status === EAppUpdateStatus.downloadASCFailed) {
+          void downloadASC?.();
+        } else if (
+          status &&
+          [
+            EAppUpdateStatus.done,
+            EAppUpdateStatus.failed,
+            EAppUpdateStatus.updateIncomplete,
+            EAppUpdateStatus.downloadPackageFailed,
+            EAppUpdateStatus.verifyASCFailed,
+            EAppUpdateStatus.verifyPackageFailed,
+          ].includes(status)
+        ) {
+          void downloadPackage({ userInitiated: true });
         }
         const release = acquireDeferredGuideBlocker();
         try {
@@ -247,6 +267,7 @@ function useFeaturedCta({
     downloadUrl,
     jsBundle?.downloadUrl,
     status,
+    downloadASC,
     downloadPackage,
     navigation,
     closeDialog,
@@ -277,19 +298,22 @@ function FeaturedChangelogContent({
   isPreInstall,
   isLocked,
   onLockChange,
-  onSupportOpen,
   closeDialog,
 }: {
   isPreInstall: boolean;
   isLocked: boolean;
   onLockChange?: (locked: boolean) => void;
-  onSupportOpen?: () => void;
   closeDialog: () => Promise<void>;
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const isPreview = useContext(FeaturedChangelogPreviewContext) !== undefined;
   const features = useFeatures();
+  // The native overlay sheet resizes only after its content settles, so a
+  // per-frame content height spring moves the footer inside a sheet frame that
+  // has not followed yet (footer jumps, bottom gap). Keep its height constant.
+  const sheetLayout = useDialogSheetLayout();
+  const lockHeightToTallest = platformEnv.isNative && sheetLayout.isSheet;
   const {
     updateInfo,
     isForceUpdate: isLiveLocked,
@@ -322,40 +346,31 @@ function FeaturedChangelogContent({
   });
 
   const handleContactSupportPress = useCallback(async () => {
-    if (platformEnv.isNative) {
-      // On Native, Dialog.show renders inside FULL_WINDOW_OVERLAY_PORTAL above
-      // React Navigation. Hand the force-update lock and support-polling state
-      // off to UpdatePreview so the WebViewModal opened by showIntercom()
-      // renders on top and UpdatePreview continues polling while Intercom is open.
-      markPendingContactSupportHandoff();
-      const release = acquireDeferredGuideBlocker();
-      try {
-        await closeDialog();
-        navigation.pushModal(EModalRoutes.AppUpdateModal, {
-          screen: EAppUpdateRoutes.UpdatePreview,
-          params: {
-            latestVersion: updateInfo?.latestVersion,
-            isForceUpdate: isLiveLocked,
-          },
-        });
-      } finally {
-        release();
-      }
-      // Allow the AppUpdateModal -> UpdatePreview stack to commit before
-      // openUrlByWebview navigates to WebViewModal inside ERootRoutes.Modal.
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 50);
+    // Global dialogs cover the RN support route on every platform. Transfer
+    // the update lock and whitelist polling before opening support above it.
+    markPendingContactSupportHandoff();
+    const release = acquireDeferredGuideBlocker();
+    try {
+      await closeDialog();
+      navigation.pushModal(EModalRoutes.AppUpdateModal, {
+        screen: EAppUpdateRoutes.UpdatePreview,
+        params: {
+          latestVersion: updateInfo?.latestVersion,
+          isForceUpdate: isLiveLocked,
+        },
       });
-    } else {
-      onSupportOpen?.();
+    } finally {
+      release();
     }
+    // Open support only after UpdatePreview has mounted and taken over the
+    // lock, instead of guessing how long the modal stack takes to commit.
+    await waitForContactSupportHandoff();
     await handleContactSupport();
   }, [
     closeDialog,
     handleContactSupport,
     isLiveLocked,
     navigation,
-    onSupportOpen,
     updateInfo?.latestVersion,
   ]);
 
@@ -365,6 +380,20 @@ function FeaturedChangelogContent({
   // smoothly animates per frame, and the frame's natural height tracks it.
   const totalCarouselHeight = useSharedValue(0);
   const [footerHeight, setFooterHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
+  // The sheet clips (never scrolls) content past its cap, so a locked carousel
+  // must fit beside the footer and the dialog chrome or the CTA goes offscreen.
+  let carouselMaxHeight: number | undefined;
+  if (
+    lockHeightToTallest &&
+    sheetLayout.maxHeight !== undefined &&
+    sheetLayout.bodyHeight > 0 &&
+    contentHeight > 0 &&
+    footerHeight > 0
+  ) {
+    const chromeHeight = Math.max(0, sheetLayout.bodyHeight - contentHeight);
+    carouselMaxHeight = sheetLayout.maxHeight - chromeHeight - footerHeight;
+  }
   const dialogHeightStyle = useAnimatedStyle(() => {
     const carousel = totalCarouselHeight.value;
     if (carousel === 0 || footerHeight === 0) {
@@ -396,6 +425,7 @@ function FeaturedChangelogContent({
         },
         dialogHeightStyle,
       ]}
+      onLayout={(e) => setContentHeight(e.nativeEvent.layout.height)}
     >
       <FeaturedCarousel
         ref={carouselRef}
@@ -405,6 +435,8 @@ function FeaturedChangelogContent({
         onClose={() => void closeDialog()}
         onActiveFeatureChange={onActiveFeatureChange}
         totalHeight={totalCarouselHeight}
+        lockHeightToTallest={lockHeightToTallest}
+        maxHeight={carouselMaxHeight}
       />
       <FeaturedFooter
         ctaText={ctaText}
@@ -422,7 +454,6 @@ function FeaturedChangelogContent({
 
 interface IFeaturedDialogState {
   isLocked: boolean;
-  isSupportOpen: boolean;
 }
 
 function createFeaturedDialogStore(initial: IFeaturedDialogState) {
@@ -432,10 +463,7 @@ function createFeaturedDialogStore(initial: IFeaturedDialogState) {
     get: () => state,
     set: (patch: Partial<IFeaturedDialogState>) => {
       const next = { ...state, ...patch };
-      if (
-        next.isLocked === state.isLocked &&
-        next.isSupportOpen === state.isSupportOpen
-      ) {
+      if (next.isLocked === state.isLocked) {
         return;
       }
       state = next;
@@ -459,10 +487,7 @@ const FeaturedChangelogDialogContainer = forwardRef<
   IDialogInstance,
   IDialogContainerProps & { store: IFeaturedDialogStore }
 >(function FeaturedChangelogDialogContainer({ store, ...props }, ref) {
-  const { isLocked, isSupportOpen } = useSyncExternalStore(
-    store.subscribe,
-    store.get,
-  );
+  const { isLocked } = useSyncExternalStore(store.subscribe, store.get);
   return (
     <DialogContainer
       ref={ref}
@@ -470,9 +495,7 @@ const FeaturedChangelogDialogContainer = forwardRef<
       dismissOnOverlayPress={!isLocked}
       disableDrag={isLocked}
       disableSystemClose={isLocked}
-      // Keep keyboard focus inside the blocker on desktop/web, but release it
-      // once the in-page Intercom messenger opens so its input can take focus.
-      trapFocus={platformEnv.isNative ? false : !isSupportOpen}
+      trapFocus={!platformEnv.isNative}
     />
   );
 });
@@ -503,7 +526,6 @@ export function showFeaturedChangelogDialog(
   const isLockedRef = { current: isLocked };
   const dialogStore = createFeaturedDialogStore({
     isLocked,
-    isSupportOpen: false,
   });
 
   const mountTime = Date.now();
@@ -537,9 +559,6 @@ export function showFeaturedChangelogDialog(
               onLockChange={(nextLocked) => {
                 isLockedRef.current = nextLocked;
                 dialogStore.set({ isLocked: nextLocked });
-              }}
-              onSupportOpen={() => {
-                dialogStore.set({ isSupportOpen: true });
               }}
               closeDialog={closeDialog}
             />
