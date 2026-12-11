@@ -177,6 +177,40 @@ test('anchors exclude JSX and block comment text on both diff sides', () => {
   );
 });
 
+test('workflow and shell globs do not hide later inline anchors', () => {
+  for (const file of [
+    '.github/workflows/release.yml',
+    'development/scripts/release.sh',
+  ]) {
+    const lines = [
+      '  cp "$release_dir"/* "$publish_dir/"',
+      '  # Explain the publish step',
+      '  publish_release "$publish_dir"',
+    ];
+    const diff = parsePrDiff(
+      [
+        `diff --git a/${file} b/${file}`,
+        '@@ -0,0 +1,3 @@',
+        ...lines.map((line) => `+${line}`),
+      ].join('\n'),
+    );
+    const items = [2, 3].map((line) => ({
+      ruleId: 'BUILD-03',
+      status: 'NEEDS_VERIFY',
+      severity: 'P2',
+      files: [file],
+      diffAnchor: { path: file, line, side: 'RIGHT', quote: lines[line - 1] },
+      finding: 'The release command changed.',
+      questionForFinder: 'Verify the published files.',
+    }));
+    assert.deepEqual(
+      buildInlineReviewComments({ items }, diff).map((comment) => comment.line),
+      [3],
+      file,
+    );
+  }
+});
+
 test('keeps static redlines and unanswered privacy and security checks', async () => {
   const logging = 'packages/components/src/actions/fixture.ts';
   const restricted = 'packages/kit-bg/src/fixture.ts';

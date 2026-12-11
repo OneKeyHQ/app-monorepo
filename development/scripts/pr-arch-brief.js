@@ -48,6 +48,7 @@ const PRIVATE_PATH_RE =
 
 const TEST_FILE_RE =
   /(?:^|\/)(?:__tests__|__mocks__|e2e|tests?)\/|\.(?:test|spec|node-test|e2e)\.[cm]?[jt]sx?$/i;
+const JS_SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/i;
 const GENERATED_DIFF_RE =
   /\/locale\/json\/|(?:^|\/)(?:yarn\.lock|module-id-registry\.json|translations\.ts)$/i;
 const COMMENT_LINE_RE = /^(?:\/\/|\/\*|\*\/|\*\s|#(?:\s|!))/;
@@ -170,7 +171,7 @@ function computeInputDigest(facts, triggeredRules) {
   return sha256(
     stableStringify({
       schema: SCHEMA_VERSION,
-      reviewEvidence: 4,
+      reviewEvidence: 5,
       baseSha: facts.baseSha || null,
       headSha: facts.headSha || null,
       title: facts.title || '',
@@ -269,13 +270,15 @@ function parsePrDiff(diffText) {
         }
       } else if (inHunk && /^[+ -]/.test(line)) {
         const text = line.slice(1);
+        // Shell globs can look like a block comment opener.
+        const isJsSource = JS_SOURCE_FILE_RE.test(current.path);
         const isJsx = /\.[jt]sx$/i.test(current.path);
-        if (!line.startsWith('+')) {
+        if (isJsSource && !line.startsWith('+')) {
           const state = scanDiffComment(text, leftComment, isJsx);
           leftComment = state.block;
           if (state.only) current.commentOnlyLines.add(`LEFT:${leftLine}`);
         }
-        if (!line.startsWith('-')) {
+        if (isJsSource && !line.startsWith('-')) {
           const state = scanDiffComment(text, rightComment, isJsx);
           rightComment = state.block;
           if (state.only) current.commentOnlyLines.add(`RIGHT:${rightLine}`);
