@@ -26550,6 +26550,7 @@
     "packages/kit/src/views/Perp/components/FloatingChart/PerpsFloatingChartSync.tsx": 9498,
     "packages/kit/src/views/Perp/components/FloatingChart/PerpsFloatingChartWindow.native.tsx": 22387,
     "packages/kit/src/views/Perp/components/FloatingChart/perpsFloatingChartInstrument.ts": 2462,
+    "packages/kit/src/views/Perp/components/FloatingChart/perpsFloatingChartMode.ts": 21323,
     "packages/kit/src/views/Perp/components/FloatingChart/usePerpsFloatingChartAppearance.ts": 5359,
     "packages/kit/src/views/Perp/components/FloatingChart/usePerpsFloatingChartTokenSync.ts": 7767,
     "packages/kit/src/views/Perp/components/FooterTicker/PerpFooterTicker.tsx": 20285,
