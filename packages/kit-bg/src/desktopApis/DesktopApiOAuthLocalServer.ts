@@ -24,8 +24,8 @@ class DesktopApiOAuthLocalServer {
    * Start OAuth local server on random port
    * @returns Promise resolving to server port
    */
-  async startServer(): Promise<{ port: number }> {
-    return startOAuthServer();
+  async startServer(useTestEndpoint: boolean): Promise<{ port: number }> {
+    return startOAuthServer(useTestEndpoint);
   }
 
   /**
