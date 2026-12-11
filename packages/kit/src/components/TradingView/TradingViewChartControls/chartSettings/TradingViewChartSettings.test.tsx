@@ -301,6 +301,30 @@ describe('TradingViewChartSettings', () => {
     ).toBeTruthy();
   });
 
+  it.each([true, false])(
+    'shows the host page groups after the color preferences (mobile layout: %s)',
+    (mobileLayout) => {
+      const { container } = render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          mobileLayout={mobileLayout}
+          hostGroups={<div data-testid="host-groups" />}
+        />,
+      );
+
+      const testIDs = Array.from(
+        container.querySelectorAll('[data-testid]'),
+      ).map((element) => element.getAttribute('data-testid'));
+      const hostGroupsIndex = testIDs.indexOf('host-groups');
+      expect(
+        testIDs.indexOf('trading-view-settings-select-price-change-colors'),
+      ).toBeLessThan(hostGroupsIndex);
+      expect(hostGroupsIndex).toBeLessThan(
+        testIDs.indexOf('trading-view-settings-checkbox-body'),
+      );
+    },
+  );
+
   it('lets the chart display leading row confirm pending edits', async () => {
     const onConfirm = jest.fn<Promise<void>, [ITradingViewChartSettingsValue]>(
       () => Promise.resolve(),
