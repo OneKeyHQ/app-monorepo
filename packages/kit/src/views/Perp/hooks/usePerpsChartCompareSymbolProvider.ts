@@ -90,7 +90,6 @@ export function usePerpsChartCompareSymbolProvider(
     perpFavorites.favorites,
     spotFavorites.favorites,
   ]);
-  const universeRef = useRef<IPerpChartTokenUniverse | undefined>(undefined);
   const universeLoadRef = useRef<Promise<IPerpChartTokenUniverse> | undefined>(
     undefined,
   );
@@ -142,7 +141,6 @@ export function usePerpsChartCompareSymbolProvider(
         });
       }
       const universe = await universeLoadRef.current;
-      universeRef.current = universe;
       const state = listStateRef.current;
       return getPerpChartTokenItems({
         assetCtxsByDex: state.assetCtxsByDex,
