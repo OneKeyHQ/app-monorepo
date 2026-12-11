@@ -297,8 +297,8 @@ function PositionCells({
 
 // The wide table's columns (D340): My portfolio's and the vault page's own
 // (positionTableLayout), so a holding reads the same on every page: the
-// token, its way out at the end of that column with the same room after it,
-// then the amount and the value from the same x (12-11)
+// token, the amount and the value from the same x, and its way out as the
+// row's last cell (12-11)
 const COLUMN = positionTableColumns({ hasActions: true });
 
 function WideHolding({
@@ -347,6 +347,7 @@ function WideHolding({
               : undefined,
           )}
         </XStack>
+        <XStack {...COLUMN.action} />
       </XStack>
       <XStack
         {...COLUMN.inset}
@@ -364,29 +365,11 @@ function WideHolding({
           <SizableText
             size="$bodyMdMedium"
             numberOfLines={1}
-            flex={1}
+            flexShrink={1}
             minWidth={0}
           >
             {row.token.symbol}
           </SizableText>
-          {/* As a holding's Redeem stands on its row in My portfolio and on
-              a vault's page: the same button, at the end of the column */}
-          {exit && onAction ? (
-            <Button
-              testID={`borrow-reserve-${exit.action}`}
-              ml="$1"
-              flexShrink={0}
-              size="small"
-              variant="secondary"
-              aria-label={`${intl.formatMessage({
-                id: RESERVE_ACTION_LABEL[exit.action],
-              })} ${row.token.symbol}`}
-              disabled={exit.isDisabled}
-              onPress={() => onAction(exit.action)}
-            >
-              {intl.formatMessage({ id: RESERVE_ACTION_LABEL[exit.action] })}
-            </Button>
-          ) : null}
         </XStack>
         <XStack {...COLUMN.second}>
           <AmountText
@@ -402,6 +385,24 @@ function WideHolding({
             size="$bodyMd"
             color="$text"
           />
+        </XStack>
+        {/* As a holding's Redeem stands on its row in My portfolio and on a
+            vault's page: the same button, the row's last cell */}
+        <XStack {...COLUMN.action} ai="center" jc="flex-end">
+          {exit && onAction ? (
+            <Button
+              testID={`borrow-reserve-${exit.action}`}
+              size="small"
+              variant="secondary"
+              aria-label={`${intl.formatMessage({
+                id: RESERVE_ACTION_LABEL[exit.action],
+              })} ${row.token.symbol}`}
+              disabled={exit.isDisabled}
+              onPress={() => onAction(exit.action)}
+            >
+              {intl.formatMessage({ id: RESERVE_ACTION_LABEL[exit.action] })}
+            </Button>
+          ) : null}
         </XStack>
       </XStack>
     </YStack>
