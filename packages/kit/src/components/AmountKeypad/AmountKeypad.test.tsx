@@ -122,6 +122,21 @@ describe('AmountKeypad keys', () => {
     fireEvent.click(view.getByText('5'));
     expect(Haptics.keyboardTap).not.toHaveBeenCalled();
   });
+
+  it('keeps the decimal key for an amount the next key starts over', () => {
+    const onChange = jest.fn();
+    // A switch to fiat kept more decimals than the keypad takes
+    const view = render(
+      <AmountKeypad value="0.975" maxDecimals={2} onChange={onChange} />,
+    );
+    fireEvent.click(view.getByText('.'));
+    expect(onChange).toHaveBeenLastCalledWith('0.');
+    // At the limit the amount's own point still dims it
+    view.rerender(
+      <AmountKeypad value="0.97" maxDecimals={2} onChange={onChange} />,
+    );
+    expect((view.getByText('.') as HTMLButtonElement).disabled).toBe(true);
+  });
 });
 
 describe('AmountKeypad amount', () => {

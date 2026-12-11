@@ -29,6 +29,7 @@ import {
   applyAmountKey,
   fitAmountKeypadRowHeight,
   getAppDecimalSeparator,
+  keyStartsNewAmount,
 } from './amountKeypadRules';
 
 import type {
@@ -211,7 +212,8 @@ export type IAmountKeypadProps = {
 
 // The in-app amount keypad: the keys plus the editing rules every amount
 // shares. A refused key plays a warning haptic and calls onReject; the
-// decimal key dims once the amount has one, backspace on an empty amount.
+// decimal key dims once the amount has one (unless the next key starts a new
+// amount), backspace on an empty amount.
 // It has no primary button: pages place theirs (see AmountKeypadPanel).
 function BasicAmountKeypad({
   value: valueProp,
@@ -314,7 +316,9 @@ function BasicAmountKeypad({
       testID={testID}
       onKeyPress={press}
       onClear={clear}
-      hasDecimal={current.includes('.')}
+      hasDecimal={
+        current.includes('.') && !keyStartsNewAmount(current, maxDecimals)
+      }
       isEmpty={current === ''}
       showDecimal={maxDecimals !== 0}
       disabled={disabled}

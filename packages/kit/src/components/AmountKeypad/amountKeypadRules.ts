@@ -40,6 +40,21 @@ export type IAmountKeyResult =
   // The key changes nothing: a second decimal point, backspace on nothing
   | { status: 'unchanged' };
 
+// An amount with more decimals than the keypad takes was set for the sender,
+// not typed (a switch to fiat, or Max in fiat, keeps every digit): a key
+// other than backspace starts a new amount instead of being refused
+export function keyStartsNewAmount(
+  value: string,
+  maxDecimals: number | undefined,
+): boolean {
+  const fraction = value.split('.')[1];
+  return (
+    maxDecimals !== undefined &&
+    fraction !== undefined &&
+    fraction.length > maxDecimals
+  );
+}
+
 // Amounts always use '.' as their decimal point; the keypad only shows the
 // app language's separator on its key.
 export function applyAmountKey(
@@ -47,16 +62,8 @@ export function applyAmountKey(
   key: IAmountKeypadKey,
   { maxDecimals }: { maxDecimals?: number } = {},
 ): IAmountKeyResult {
-  // An amount with more decimals than the keypad takes was set for the
-  // sender, not typed (a switch to fiat, or Max in fiat, keeps every digit):
-  // a key other than backspace starts a new amount instead of being refused
-  const currentFraction = value.split('.')[1];
-  const startsOver =
-    key !== 'backspace' &&
-    maxDecimals !== undefined &&
-    currentFraction !== undefined &&
-    currentFraction.length > maxDecimals;
-  const base = startsOver ? '' : value;
+  const base =
+    key !== 'backspace' && keyStartsNewAmount(value, maxDecimals) ? '' : value;
   let next: string;
   if (key === 'backspace') {
     next = value.slice(0, -1);
