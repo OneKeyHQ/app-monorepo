@@ -289,10 +289,13 @@ function EstimateNetworkFeeListItem({
   } else {
     return null;
   }
-  // The desktop design's fee is plain text (WAYS-08); a value standing in
-  // for the fee has nothing to explain either
+  // The wide desktop design's fee is plain text (WAYS-08); narrow (< 768 px)
+  // and native screens keep the fee explanation dialog
+  const isWideDesktopFee =
+    isEarnDesktopDesignPlatform() &&
+    !globalThis.matchMedia?.('(max-width: 767px)')?.matches;
   const handlePress =
-    isEarnDesktopDesignPlatform() || value !== undefined || isSponsored
+    isWideDesktopFee || value !== undefined || isSponsored
       ? undefined
       : onPress;
   return (

@@ -344,7 +344,9 @@ jest.mock('../../hooks/useEarnLayout', () => ({
   ...jest.requireActual<typeof import('../../hooks/useEarnLayout')>(
     '../../hooks/useEarnLayout',
   ),
+  isEarnWideDesktopDesign: () => mockIsEarnDesktopDesign,
   useIsEarnDesktopDesign: () => mockIsEarnDesktopDesign,
+  useIsEarnWideDesktop: () => mockIsEarnDesktopDesign,
 }));
 jest.mock('../../hooks/useEarnServerOrderRefresh', () => ({
   useEarnServerOrderRefresh: () => undefined,
@@ -966,9 +968,23 @@ describe('withdraw by stake', () => {
     expect(mockForm?.defaultTab).toBe('deposit');
   });
 
-  it('opens the manage window on Withdraw from the narrow web footer, and the stake picker on native while the sheets are off', () => {
+  it('opens the stake picker from narrow web and native while sheets are off, and the manage window once sheets are on', () => {
     mockIsEarnDesktopDesign = false;
     const view = render(<EarnProtocolDetails route={everstakeRoute} />);
+    act(() => {
+      phoneFooter().cancelButtonProps?.onPress?.();
+    });
+    expect(mockPushModal).toHaveBeenLastCalledWith(
+      EModalRoutes.StakingModal,
+      expect.objectContaining({ screen: EModalStakingRoutes.WithdrawOptions }),
+    );
+    view.unmount();
+
+    mockIsEarnDesktopDesign = false;
+    withPhoneSheets();
+    const withSheetsView = render(
+      <EarnProtocolDetails route={everstakeRoute} />,
+    );
     act(() => {
       phoneFooter().cancelButtonProps?.onPress?.();
     });
@@ -979,7 +995,7 @@ describe('withdraw by stake', () => {
         params: expect.objectContaining({ tab: 'withdraw' }),
       }),
     );
-    view.unmount();
+    withSheetsView.unmount();
 
     onPhone();
     withoutPhoneSheets();
@@ -1234,8 +1250,9 @@ describe("inside the Earn panel's sheet", () => {
       mockTokenInfo = { token: { symbol: 'SOL' } } as IEarnTokenInfo;
     });
 
-    it("keeps Withdraw alone, pushing the withdraw form on the panel's stack", () => {
+    it("keeps Withdraw alone, pushing the withdraw form on the panel's stack when sheets are on", () => {
       mockIsEarnDesktopDesign = false;
+      withPhoneSheets();
       renderInSheet(everstakeRoute);
       const footer = phoneFooter(mockSheetFrame?.footer);
       expect(footer.onConfirmText).toBeUndefined();
@@ -1358,13 +1375,25 @@ describe('Total earned', () => {
       accountId: 'account-1',
       networkId: 'evm--1',
       indexedAccountId: 'indexed-a',
+      enabled: true,
     });
     expect(mockInvestment?.totalEarned).toBe(totalEarned);
   });
 
-  it("hands it to the phone Portfolio tab, inside the page's one period", () => {
+  it('keeps Total earned disabled on phone while sheets are off, and enables it once sheets are on', () => {
     onPhone();
+    const offView = render(<EarnProtocolDetails route={route} />);
+    expect(mockTotalEarnedParams).toEqual(
+      expect.objectContaining({ enabled: false }),
+    );
+    offView.unmount();
+
+    onPhone();
+    withPhoneSheets();
     render(<EarnProtocolDetails route={route} />);
+    expect(mockTotalEarnedParams).toEqual(
+      expect.objectContaining({ enabled: true }),
+    );
     const portfolio = mockTabs?.portfolioContent;
     expect(
       isValidElement<{ holdingTotalEarned?: IEarnPositionTotalEarned }>(

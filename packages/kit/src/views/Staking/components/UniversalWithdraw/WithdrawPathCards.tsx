@@ -186,6 +186,133 @@ export function WithdrawPathCards({
   );
 }
 
+export function LegacyWithdrawPathCards({
+  boxes,
+  selectedIndex,
+  onSelect,
+  disabled,
+}: {
+  boxes: IWithdrawPathBox[];
+  selectedIndex: number;
+  onSelect: (index: number) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <XStack role="radiogroup" gap="$2" flexWrap="wrap">
+      {boxes.map((box, index) => {
+        const isSelected = index === selectedIndex;
+        const isDisabled = Boolean(box.disabled) || Boolean(disabled);
+        const handlePress = () => {
+          if (!isDisabled) {
+            onSelect(index);
+          }
+        };
+        return (
+          <YStack
+            key={`${box.withdrawType ?? ''}-${index}`}
+            testID={`earn-withdraw-path-${box.withdrawType ?? index}`}
+            role="radio"
+            aria-checked={isSelected}
+            aria-disabled={isDisabled}
+            flexGrow={1}
+            flexBasis={0}
+            minWidth="$36"
+            gap="$1"
+            pl="$3"
+            pr="$2"
+            py="$3"
+            bg={isSelected ? '$bgActive' : '$bgSubdued'}
+            borderRadius="$3"
+            borderCurve="continuous"
+            userSelect="none"
+            cursor={isDisabled ? 'not-allowed' : 'pointer'}
+            opacity={box.disabled ? 0.5 : 1}
+            hoverStyle={
+              !isDisabled && !isSelected ? { bg: '$bgHover' } : undefined
+            }
+            pressStyle={!isDisabled ? { bg: '$bgActive' } : undefined}
+            onPress={isDisabled ? undefined : handlePress}
+            {...(isDisabled ? undefined : buildKeyboardPressProps(handlePress))}
+          >
+            <XStack ai="center" gap="$0.5">
+              <SizableText size="$bodyMdMedium" flex={1}>
+                {box.title.text}
+              </SizableText>
+              <Icon
+                name={
+                  isSelected ? 'CheckRadioSolid' : 'CirclePlaceholderOnOutline'
+                }
+                color={isSelected ? '$iconSuccess' : '$iconSubdued'}
+                size="$4"
+                flexShrink={0}
+              />
+            </XStack>
+            {box.subtitle?.text ? (
+              <SizableText size="$bodySm" color="$textSubdued">
+                {box.subtitle.text}
+              </SizableText>
+            ) : null}
+            {box.subtitleDescription?.text ? (
+              <SizableText
+                size="$bodySm"
+                color={box.subtitleDescription.color || '$textSubdued'}
+              >
+                {box.subtitleDescription.text}
+              </SizableText>
+            ) : null}
+          </YStack>
+        );
+      })}
+    </XStack>
+  );
+}
+
+export function LegacyWithdrawPathCardsPlaceholder({
+  boxes,
+}: {
+  boxes: IWithdrawPathBox[];
+}) {
+  return (
+    <XStack
+      testID="earn-withdraw-ways-placeholder"
+      gap="$2"
+      flexWrap="wrap"
+      flexDirection="row"
+      aria-hidden
+    >
+      {boxes.map((box, index) => (
+        <YStack
+          key={index}
+          flexGrow={1}
+          flexBasis={0}
+          minWidth="$36"
+          gap="$1"
+          pl="$3"
+          pr="$2"
+          py="$3"
+          bg="$bgSubdued"
+          borderRadius="$3"
+          borderCurve="continuous"
+        >
+          <YStack h="$5" jc="center">
+            <Skeleton w={96} h="$3" borderRadius="$1" />
+          </YStack>
+          {box.subtitle?.text ? (
+            <YStack h="$4" jc="center">
+              <Skeleton w={72} h="$2.5" borderRadius="$1" />
+            </YStack>
+          ) : null}
+          {box.subtitleDescription?.text ? (
+            <YStack h="$4" jc="center">
+              <Skeleton w={112} h="$2.5" borderRadius="$1" />
+            </YStack>
+          ) : null}
+        </YStack>
+      ))}
+    </XStack>
+  );
+}
+
 export function WithdrawPathCardsPlaceholder({
   boxes,
 }: {

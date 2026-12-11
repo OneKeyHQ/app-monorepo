@@ -227,9 +227,9 @@ describe('fee row value (WAYS-05, WAYS-08)', () => {
     expect(screen.getByTestId('ChevronRightSmallOutline')).toBeTruthy();
   });
 
-  it('shows the desktop fee as plain text', () => {
+  it('shows the desktop fee as plain text on wide screens and keeps narrow web (< 768 px) pressable', () => {
     mockIsDesktopDesign = true;
-    render(
+    const view = render(
       <EstimateNetworkFee
         isVisible
         estimateFeeResp={{ feeFiatValue: '1.5' }}
@@ -239,6 +239,26 @@ describe('fee row value (WAYS-05, WAYS-08)', () => {
     expect(screen.getByText('1.5')).toBeTruthy();
     expect(screen.getByTestId('fee-row')).toBeTruthy();
     expect(screen.queryByTestId('ChevronRightSmallOutline')).toBeNull();
+    view.unmount();
+
+    const originalMatchMedia = globalThis.matchMedia;
+    globalThis.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 767px)',
+      media: query,
+    }));
+    try {
+      render(
+        <EstimateNetworkFee
+          isVisible
+          estimateFeeResp={{ feeFiatValue: '1.5' }}
+          onPress={jest.fn()}
+        />,
+      );
+      expect(screen.getByTestId('fee-row-pressable')).toBeTruthy();
+      expect(screen.getByTestId('ChevronRightSmallOutline')).toBeTruthy();
+    } finally {
+      globalThis.matchMedia = originalMatchMedia;
+    }
   });
 
   it('says the fee is sponsored, even a fee of 0', () => {

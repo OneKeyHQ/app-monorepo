@@ -37,13 +37,18 @@ type IEarnManagePositionWindowParams = Pick<
   'earnOffers' | 'tab'
 >;
 
+function isNarrowWebViewport(): boolean {
+  return Boolean(globalThis.matchMedia?.('(max-width: 767px)')?.matches);
+}
+
 // The Earn window's fixed frame (its offers, or a withdrawal) wherever the
-// desktop design runs
+// wide desktop design (>= 768 px) runs
 export function isEarnFixedManageWindow(
   params: IEarnManagePositionWindowParams | undefined,
 ): boolean {
   return (
     isEarnDesktopDesignPlatform() &&
+    !isNarrowWebViewport() &&
     Boolean(params?.earnOffers || params?.tab === 'withdraw')
   );
 }

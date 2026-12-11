@@ -7,6 +7,7 @@ import {
   EarnNavigation,
   canOpenEarnOffersPanel,
 } from '@onekeyhq/kit/src/views/Earn/earnUtils';
+import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import type {
   IRecommendAsset,
@@ -63,7 +64,11 @@ export async function openTopCoinsEarn({
       networkId: earnProtocol.networkId,
       symbol: earnAsset.symbol,
       provider: earnProtocol.provider,
-      vault: earnProtocol.vault,
+      vault: earnUtils.shouldSendEarnProtocolVault({
+        providerName: earnProtocol.provider,
+      })
+        ? earnProtocol.vault
+        : undefined,
       logoURI: earnAsset.logoURI,
     });
     return;

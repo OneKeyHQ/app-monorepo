@@ -113,7 +113,7 @@ import { buildKeyboardPressProps } from '../../components/desktopHome/earnDeskto
 import { EasedSection } from '../../components/desktopHome/EarnEasedSection';
 import { EarnPageContainer } from '../../components/EarnPageContainer';
 import { EarnEarningsPeriodProvider } from '../../components/EarnTotalEarned/EarnEarningsPeriodContext';
-import { useIsEarnPhoneSheet } from '../../earnPhoneRollout';
+import { useEarnPhonePhase, useIsEarnPhoneSheet } from '../../earnPhoneRollout';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
 import { EarnNavigation, EarnNetworkUtils } from '../../earnUtils';
 import {
@@ -1560,6 +1560,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
   const detailRedeemPolicy = earnProtocol.getDetailRedeemPolicy();
   const stakeAction = earnProtocol.getStakePresentation().action;
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isSheetsPhaseOn = useEarnPhonePhase('sheets');
   const showWideCampaignBonus =
     isEarnDesktopDesign &&
     earnUtils.isEtherFiProvider({ providerName: provider });
@@ -1687,6 +1688,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     accountId: protocolInfo?.earnAccount?.accountId,
     networkId,
     indexedAccountId,
+    enabled: isEarnDesktopDesign || isSheetsPhaseOn,
   });
 
   // The portfolio tab needs the account-scoped response, so it stays hidden

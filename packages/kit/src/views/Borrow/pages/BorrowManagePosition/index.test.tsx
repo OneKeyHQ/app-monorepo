@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { IHeaderRightViewProps } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/components/HeaderRight';
 import type { IManagePositionContentProps } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/components/ManagePositionContent';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   EModalStakingRoutes,
   IModalStakingParamList,
@@ -272,6 +273,7 @@ beforeEach(() => {
   mockSheetsPhaseOn = false;
   mockAccountLoading = false;
   mockRouteParams = baseRouteParams;
+  platformEnv.isNative = false;
 });
 
 const lastHeader = () => mockHeader.mock.lastCall?.[0];
@@ -332,6 +334,14 @@ it('drops the title bar for the done view in the window (D206)', () => {
   expect(mockHeader.mock.lastCall?.[0].headerShown).toBeUndefined();
   fireEvent.click(screen.getByText('repay'));
   expect(mockHeader.mock.lastCall?.[0].headerShown).toBe(false);
+});
+
+it('keeps legacy modal dismissal (no done receipt) on native while sheets are off', () => {
+  platformEnv.isNative = true;
+  render(<BorrowManagePosition />);
+  expect(mockContent).toHaveBeenLastCalledWith(
+    expect.objectContaining({ onBorrowDone: undefined }),
+  );
 });
 
 // MANAGE-04: a window for one action names the action over the token in

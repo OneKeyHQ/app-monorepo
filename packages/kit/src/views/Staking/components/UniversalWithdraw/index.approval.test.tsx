@@ -2608,6 +2608,7 @@ describe('UniversalWithdraw share approval continuation', () => {
   ] as const)('withdraw path rows on %s', (_platform, isNative) => {
     beforeEach(() => {
       platformEnv.isNative = isNative;
+      mockPhoneWithdraw.current = isNative;
     });
 
     it('keeps a disabled path claim independent from selection and preserves its tip', async () => {
@@ -5480,6 +5481,45 @@ describe('UniversalWithdraw share approval continuation', () => {
           screen.getByTestId('withdraw-progress').getAttribute('data-running'),
         ).toBe('true'),
       );
+    });
+
+    it('keeps native and narrow web (< 768 px) on legacy notices, inline fee, and no empty-amount withdraw-ways preview while phone withdraw sheet is off', async () => {
+      const originalMatchMedia = globalThis.matchMedia;
+      globalThis.matchMedia = jest.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 767px)',
+        media: query,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+      }));
+      try {
+        mockGetWithdrawWays.mockResolvedValue([
+          { withdrawType: 'instant', feeRate: '0', waitSeconds: 0 },
+          { withdrawType: 'queued', feeRate: '0', waitSeconds: 86_400 },
+        ]);
+        const screen = render(
+          <UniversalWithdraw
+            {...underlyingProps}
+            initialAmount=""
+            minAmount="0.8"
+            balance="2"
+          />,
+        );
+        await act(async () => undefined);
+        expect(mockGetWithdrawWays).not.toHaveBeenCalled();
+        expect(
+          screen.queryByRole('radio', { name: /content__fast/ }),
+        ).toBeNull();
+        expect(screen.queryByTestId('earn-withdraw-network-fee')).toBeNull();
+
+        mockQuote.mockResolvedValue(quoteTwoWays());
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '1.5' },
+        });
+        await screen.findByRole('radio', { name: /Instant withdrawal/ });
+        expect(screen.queryByTestId('earn-withdraw-min-amount')).toBeNull();
+      } finally {
+        globalThis.matchMedia = originalMatchMedia;
+      }
     });
   });
 });

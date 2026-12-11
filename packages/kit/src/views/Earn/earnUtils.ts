@@ -1,6 +1,9 @@
 import { type NavigationState, StackActions } from '@react-navigation/native';
 
 import { rootNavigationRef, switchTab } from '@onekeyhq/components';
+import { devSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { IEarnPhonePhaseName } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import {
   WEB_APP_URL,
   WEB_APP_URL_DEV,
@@ -248,18 +251,36 @@ export function getEarnExpandTabTargetForRoute(
   return { kind: 'home' };
 }
 
-export function canOpenEarnOffersPanel(): boolean {
+function readDevEarnPhonePhaseOverrides():
+  | Partial<Record<IEarnPhonePhaseName, boolean>>
+  | undefined {
+  if (
+    typeof jotaiDefaultStore?.get !== 'function' ||
+    typeof devSettingsPersistAtom?.atom !== 'function'
+  ) {
+    return undefined;
+  }
+  const devSettings = jotaiDefaultStore.get(devSettingsPersistAtom.atom());
+  return devSettings?.enabled
+    ? devSettings.settings?.earnPhonePhases
+    : undefined;
+}
+
+export function canOpenEarnOffersPanel(
+  phaseOverride?: Partial<Record<IEarnPhonePhaseName, boolean>>,
+): boolean {
   if (shouldHandEarnWindowsToExpandTab()) {
     return true;
   }
+  const effectiveOverride = phaseOverride ?? readDevEarnPhonePhaseOverrides();
   if (platformEnv.isNative) {
-    return isEarnPhonePhaseInEffect('earnSheet');
+    return isEarnPhonePhaseInEffect('earnSheet', effectiveOverride);
   }
   const isNarrowViewport = Boolean(
     globalThis.matchMedia?.('(max-width: 767px)')?.matches,
   );
   if (isNarrowViewport) {
-    return isEarnPhonePhaseInEffect('earnSheet');
+    return isEarnPhonePhaseInEffect('earnSheet', effectiveOverride);
   }
   return true;
 }

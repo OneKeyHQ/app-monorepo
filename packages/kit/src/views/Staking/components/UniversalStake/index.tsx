@@ -5829,9 +5829,9 @@ export function UniversalStake({
           {shownFee.feeFiatValue}
         </NumberSizeableText>
       );
-      // The desktop design's fee is plain text (WAYS-08): the loss check
-      // runs on submit. The phone design keeps its dialog for now
-      feeValue = isEarnDesktopDesignPlatform() ? (
+      // The wide desktop design's fee is plain text (WAYS-08): the loss check
+      // runs on submit. The phone and narrow (< 768 px) layouts keep the dialog
+      feeValue = isEarnDesktopDesign ? (
         feeText
       ) : (
         <XStack

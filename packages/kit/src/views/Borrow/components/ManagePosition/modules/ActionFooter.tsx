@@ -214,7 +214,10 @@ export function ActionFooter({
   // bring it (WAYS-01/02): the desktop design's fee row and ways row; the
   // phone design's ways row (large) once its panel ships. They keep out of a
   // press that runs
-  const isDesktopDesign = isEarnDesktopDesignPlatform();
+  const isNarrowWebViewport = Boolean(
+    globalThis.matchMedia?.('(max-width: 767px)')?.matches,
+  );
+  const isDesktopDesign = isEarnDesktopDesignPlatform() && !isNarrowWebViewport;
   const isEarnPhoneSheet = useIsEarnPhoneSheet();
   const canUseWays =
     (isDesktopDesign || isEarnPhoneSheet) &&

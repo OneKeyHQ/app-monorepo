@@ -131,6 +131,27 @@ describe('openTopCoinsEarn', () => {
     expect(mockPushToEarnOffersDeposit).not.toHaveBeenCalled();
   });
 
+  it('omits vault for non-vault providers when opening protocol details directly', async () => {
+    await openTopCoinsEarn({
+      navigation,
+      earnAsset: {
+        ...earnAsset,
+        protocols: [
+          { networkId: 'evm--8453', provider: 'aave', vault: '0xunused' },
+        ],
+      } as unknown as IRecommendAsset,
+      useOffersPanel: false,
+    });
+
+    expect(mockPushToEarnProtocolDetails).toHaveBeenCalledWith(navigation, {
+      networkId: 'evm--8453',
+      symbol: 'USDC',
+      provider: 'aave',
+      vault: undefined,
+      logoURI: earnAsset.logoURI,
+    });
+  });
+
   it("keeps one protocol's network", async () => {
     mockGetProtocolList.mockResolvedValue([protocolList[0]]);
     await openTopCoinsEarn({ navigation, earnAsset });
