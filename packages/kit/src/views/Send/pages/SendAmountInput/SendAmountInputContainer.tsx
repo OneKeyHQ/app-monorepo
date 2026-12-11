@@ -2236,11 +2236,12 @@ function SendAmountInputContainer({
         }
         // Max set in token mode stays the exact amount it was set to. A
         // Starknet privacy send never sets Max: its whole balance stands for it
-        if (
+        const isMaxAmount =
           isMaxSend ||
-          (starknetPrivacyKind && new BigNumber(amount).isEqualTo(maxBalance))
-        )
-          setFiatMax({ fiat: amountValue, token: amount });
+          (starknetPrivacyKind && new BigNumber(amount).isEqualTo(maxBalance));
+        setFiatMax(
+          isMaxAmount ? { fiat: amountValue, token: amount } : undefined,
+        );
         fiatRoundTripRef.current = { token: amount, fiat: amountValue };
       } else if (trip && trip.fiat === amount) {
         amountValue = trip.token;
@@ -2947,6 +2948,7 @@ function SendAmountInputContainer({
         if (privateSendMaxInputAmount === undefined) {
           return;
         }
+        setFiatMax(undefined);
         form.setValue('amount', privateSendMaxInputAmount, {
           shouldValidate: true,
         });
@@ -2971,8 +2973,13 @@ function SendAmountInputContainer({
         decimals,
         compactResult: true,
       });
-      if (isUseFiat && stage === 100)
-        setFiatMax({ fiat: result, token: maxBalance });
+      // Only Max keeps a record; any other amount drops the earlier one, so
+      // a figure that happens to match it can't send its token amount
+      setFiatMax(
+        isUseFiat && stage === 100
+          ? { fiat: result, token: maxBalance }
+          : undefined,
+      );
       form.setValue('amount', result, { shouldValidate: true });
       setIsMaxSend(stage === 100 && !starknetPrivacyKind);
     },
@@ -3072,6 +3079,7 @@ function SendAmountInputContainer({
   const handleAmountInputChange = useCallback(
     (e: { target: { name: string; value: string } }) => {
       setIsMaxSend(false);
+      setFiatMax(undefined);
       const rawInputValue = e.target?.value ?? '';
       const normalizedInputValue = normalizeAmountInputValue(rawInputValue);
       if (normalizedInputValue !== rawInputValue) {
@@ -5127,6 +5135,7 @@ function SendAmountInputContainer({
   const handleKeypadAmountChange = useCallback(
     (next: string) => {
       setIsMaxSend(false);
+      setFiatMax(undefined);
       setIsAmountTyped(true);
       // An emptied amount isn't an error while editing. Validating it adds
       // the blank hint row that pushes the centered amount up (as OK-63409).
@@ -5168,6 +5177,7 @@ function SendAmountInputContainer({
         return;
       }
       setIsMaxSend(false);
+      setFiatMax(undefined);
       setIsAmountTyped(false);
       form.setValue('amount', pasted, {
         shouldValidate: true,
@@ -5592,8 +5602,11 @@ function SendAmountInputContainer({
               if (maxInputAmount === undefined) {
                 return;
               }
-              if (isUseFiat && !isPrivateSendNativeToken)
-                setFiatMax({ fiat: maxInputAmount, token: maxBalance });
+              setFiatMax(
+                isUseFiat && !isPrivateSendNativeToken
+                  ? { fiat: maxInputAmount, token: maxBalance }
+                  : undefined,
+              );
               form.setValue('amount', maxInputAmount, {
                 shouldValidate: true,
               });
