@@ -472,6 +472,9 @@ describe('Stocks pay balance recovery', () => {
 
     expect(result.current.balance.displayBalance).toBe('12.5');
     expect(result.current.balance.balanceLoading).toBe(false);
+    expect(result.current.balance.balanceAccountAddress).toBe(
+      recoveredAccount.address,
+    );
     expect(countBalanceLookups()).toBe(lookupsBeforeSwitch);
   });
 
@@ -519,6 +522,9 @@ describe('Stocks pay balance recovery', () => {
     await waitFor(() => {
       expect(result.current.balance.displayBalance).toBe('3');
     });
+    expect(result.current.balance.balanceAccountAddress).toBe(
+      ledgerAccount.address,
+    );
   });
 
   it('keeps retry available after the account returns but balance details are unavailable', async () => {

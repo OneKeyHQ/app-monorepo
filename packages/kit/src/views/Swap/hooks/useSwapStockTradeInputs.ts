@@ -1105,6 +1105,8 @@ export function useSwapStockAmountInputState({
         ? { ...amountInputToken, ...inputTokenPrice }
         : undefined,
     balanceActionsReady,
+    // The account address the shown balance belongs to.
+    balanceAccountAddress: stockInputTokenBalance.accountAddress,
     balanceRetryAvailable,
     balanceLoading: stockInputTokenBalance.loading,
     balanceRefreshing,
