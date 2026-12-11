@@ -410,6 +410,7 @@ export function MyPortfolioPage({
   ]);
   const {
     rewards,
+    totals: rewardsTotals,
     isLoading: isRewardsLoading,
     isWaitingForFirstRead: isRewardsFirstReadPending,
     hasError: rewardsError,
@@ -778,12 +779,12 @@ export function MyPortfolioPage({
       sumRewardsHeaderFiat({
         ledgerRewardsFiatValue: rewardsError
           ? undefined
-          : rewards?.totals.rewards,
+          : rewardsTotals?.rewards,
         positionRewardsValue:
           sumEarnClaimableRewards(view.protocols) +
           sumEarnPendingRewards(view.protocols),
       }),
-    [rewards?.totals.rewards, rewardsError, view.protocols],
+    [rewardsTotals?.rewards, rewardsError, view.protocols],
   );
 
   // The card's header line opens the position's own detail page, landing on
@@ -984,8 +985,10 @@ export function MyPortfolioPage({
   );
   // The lending-market supplement only contributes principal. Ledger totals and
   // priced position rewards can be displayed independently of principal pricing.
+  // A stage still on its way leaves the figure whole once the wallet's
+  // totals are known: they are the same whatever the stage
   const rewardsIncomplete =
-    isRewardsFirstReadPending ||
+    (isRewardsFirstReadPending && !rewardsTotals) ||
     rewardsError ||
     isPositionsLoading ||
     positionsError;

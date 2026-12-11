@@ -490,6 +490,10 @@ jest.mock('./useRewardsPortfolio', () => ({
           groups: [],
         }
       : undefined,
+    // The wallet's totals: the page reads them here, whatever the stage
+    totals: mockRewardsLoaded
+      ? { claimable: '0', pending: '0', rewards: mockLedgerValue }
+      : undefined,
     isLoading: false,
     isWaitingForFirstRead: false,
     hasError: mockRewardsError,
