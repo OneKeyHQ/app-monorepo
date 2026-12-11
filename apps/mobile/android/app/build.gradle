@@ -430,6 +430,32 @@ static def capitalizeVariantName(String variantName) {
     return variantName.substring(0, 1).toUpperCase() + variantName.substring(1)
 }
 
+def syncWebEmbedAssets(appProjectRootDir, destinations) {
+    def source = file("${appProjectRootDir}/android/app/src/main/assets/web-embed")
+    def hasCandidateEnv = [
+        'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_ARTIFACT',
+        'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST',
+        'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256',
+    ].any { key -> System.getenv(key) != null }
+    if (hasCandidateEnv) {
+        project.services.get(org.gradle.process.ExecOperations).exec {
+            workingDir appProjectRootDir
+            commandLine 'node', "${appProjectRootDir}/plugins/mobileLockdown.js", '--verify-staged-web-embed', source.absolutePath
+        }
+    }
+    if (!source.exists()) {
+        return
+    }
+    destinations.each { destination ->
+        def target = file("${destination}/web-embed")
+        delete target
+        copy {
+            from source
+            into target
+        }
+    }
+}
+
 def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
     if (!variant.buildType?.name?.equalsIgnoreCase("release")) {
         return
@@ -505,29 +531,6 @@ def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
                     relative -> delete file("${destination}/${relative}")
                 }
             }
-            def replaceWebEmbed = { destination ->
-                def target = file("${destination}/web-embed")
-                delete target
-                def source = file("${appProjectRootDir}/android/app/src/main/assets/web-embed")
-                def hasCandidateEnv = [
-                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_ARTIFACT',
-                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST',
-                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256',
-                ].any { key -> System.getenv(key) != null }
-                if (hasCandidateEnv) {
-                    project.services.get(org.gradle.process.ExecOperations).exec {
-                        workingDir appProjectRootDir
-                        commandLine 'node', "${appProjectRootDir}/plugins/mobileLockdown.js", '--verify-staged-web-embed', source.absolutePath
-                    }
-                }
-                if (!source.exists()) {
-                    return
-                }
-                copy {
-                    from source
-                    into target
-                }
-            }
 
             clearBackgroundOutputs(mergedAssetsDir)
             clearBackgroundOutputs(sentryInjectedAssetsDir)
@@ -566,8 +569,7 @@ def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
                     into(file("${sentryInjectedAssetsDir}/segments-background"))
                 }
             }
-            replaceWebEmbed(mergedAssetsDir)
-            replaceWebEmbed(sentryInjectedAssetsDir)
+            syncWebEmbedAssets(appProjectRootDir, [mergedAssetsDir, sentryInjectedAssetsDir])
         }
     }
 
@@ -677,29 +679,6 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
                     delete file("${destination}/${relative}")
                 }
             }
-            def replaceWebEmbed = { destination ->
-                def target = file("${destination}/web-embed")
-                delete target
-                def source = file("${appProjectRootDir}/android/app/src/main/assets/web-embed")
-                def hasCandidateEnv = [
-                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_ARTIFACT',
-                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST',
-                    'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256',
-                ].any { key -> System.getenv(key) != null }
-                if (hasCandidateEnv) {
-                    project.services.get(org.gradle.process.ExecOperations).exec {
-                        workingDir appProjectRootDir
-                        commandLine 'node', "${appProjectRootDir}/plugins/mobileLockdown.js", '--verify-staged-web-embed', source.absolutePath
-                    }
-                }
-                if (!source.exists()) {
-                    return
-                }
-                copy {
-                    from source
-                    into target
-                }
-            }
 
             clearUnionOutputs(mainBundleAssetsDir)
             clearUnionOutputs(mergedAssetsDir)
@@ -785,9 +764,8 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
                 if (moduleIdMap.exists()) {
                     copy { from moduleIdMap; into destDir }
                 }
-                replaceWebEmbed(destDir)
             }
-            replaceWebEmbed(mainBundleAssetsDir)
+            syncWebEmbedAssets(appProjectRootDir, [mergedAssetsDir, sentryInjectedAssetsDir, mainBundleAssetsDir])
         }
     }
 
