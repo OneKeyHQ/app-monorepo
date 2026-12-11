@@ -6744,6 +6744,9 @@ function SendAmountInputContainer({
             value={lnUnit}
             onChange={(v) => {
               setLnUnit(v as ELightningUnit);
+              // The token amount kept for switching back from fiat is in the
+              // old unit
+              fiatRoundTripRef.current = null;
               if (!isUseFiat) {
                 form.setValue(
                   'amount',
