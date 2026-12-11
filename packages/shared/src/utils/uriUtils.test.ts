@@ -698,6 +698,91 @@ describe('containsPunycode', () => {
   });
 });
 
+describe('sanitizeWebsiteEntryForTelemetry', () => {
+  const WEB_SEARCH = {
+    dappDomain: 'www.google.com/search',
+    dappName: 'www.google.com/search',
+  };
+
+  test.each([
+    // Universal search's web search row: the typed text is the URL.
+    ['abandon ability able about above absent', 'Google'],
+    // The address bar: the typed text is both the URL and the title. A
+    // private-key-shaped input, the public secp256k1 test value 1.
+    [
+      '0000000000000000000000000000000000000000000000000000000000000001',
+      '0000000000000000000000000000000000000000000000000000000000000001',
+    ],
+    // The Discovery search action: a search URL titled with the query.
+    [buildGoogleSearchUrl('my seed words'), 'my seed words'],
+    // A results page reopened from history, with `q` after other parameters.
+    [
+      'https://www.google.com/search?client=safari&q=abandon+ability',
+      'abandon ability - Google Search',
+    ],
+  ])('keeps the search text of %p out', (url, title) => {
+    expect(uriUtils.sanitizeWebsiteEntryForTelemetry({ url, title })).toEqual(
+      WEB_SEARCH,
+    );
+  });
+
+  test('keeps the domain and title of a site or dApp', () => {
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'https://app.uniswap.org/#/swap?token=secret',
+        title: 'Uniswap',
+      }),
+    ).toEqual({ dappDomain: 'app.uniswap.org', dappName: 'Uniswap' });
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'app.uniswap.org/pools?code=xyz',
+        title: 'app.uniswap.org/pools?code=xyz',
+      }),
+    ).toEqual({
+      dappDomain: 'app.uniswap.org/pools',
+      dappName: 'app.uniswap.org/pools',
+    });
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'http://localhost:3000/app?session=1',
+        title: 'Local dApp',
+      }),
+    ).toEqual({ dappDomain: 'localhost:3000/app', dappName: 'Local dApp' });
+  });
+});
+
+describe('stripWebSearchQuery', () => {
+  test.each([
+    [
+      'https://www.google.com/search?q=abandon+ability',
+      'https://www.google.com/search',
+    ],
+    [
+      'https://www.google.com/search?client=safari&q=abandon+ability',
+      'https://www.google.com/search',
+    ],
+    // Google repeats the typed text in `oq`, and a fragment can hold it too.
+    [
+      'https://google.com/search?q=abandon+ability&oq=abandon+abil#q=abandon',
+      'https://google.com/search',
+    ],
+  ])('drops the query and fragment of the results URL %p', (url, stripped) => {
+    expect(uriUtils.stripWebSearchQuery(url)).toBe(stripped);
+  });
+
+  test.each([
+    'https://app.uniswap.org/swap?chain=mainnet#/tokens',
+    'https://www.google.com/',
+    'https://www.google.com/search',
+    'https://www.google.com/maps?q=berlin',
+    'https://example.org/search?q=abandon+ability',
+    'abandon ability',
+    '',
+  ])('returns %p unchanged', (url) => {
+    expect(uriUtils.stripWebSearchQuery(url)).toBe(url);
+  });
+});
+
 describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {
   test('strips credentials, query strings, and hash fragments while keeping domain and subpath', () => {
     expect(

@@ -17,8 +17,11 @@ const TRADING_VIEW_WEBVIEW_HIDDEN_OPTION_IDS = [
 >;
 
 export function showTradingViewChartSettingsDialog({
+  hostDocument,
   renderContent,
 }: {
+  /** The chart's document when that is not the app's own. */
+  hostDocument?: Document;
   renderContent?: (
     closeDialog: () => void,
     dialogRef: ITradingViewSettingsDialogRef,
@@ -34,6 +37,7 @@ export function showTradingViewChartSettingsDialog({
   };
 
   const dialogInstance = Dialog.show({
+    hostDocument,
     dialogContainer: ({ ref }) =>
       renderContent ? (
         <>{renderContent(closeDialog, ref)}</>
