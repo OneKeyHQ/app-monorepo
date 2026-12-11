@@ -77,6 +77,15 @@ jest.mock('./useAppNavigation', () => ({
   __esModule: true,
   default: () => ({
     push: mockPush,
+    // The wallet's own sheet is pushed as a route of its own, never navigated to.
+    dispatch: (action: {
+      type: string;
+      payload: { name: string; params: IConfirmParams };
+    }) => {
+      if (action.type === 'PUSH') {
+        mockPush(action.payload.name, action.payload.params);
+      }
+    },
     pushModal: mockPushModal,
     pushConfirmSheet: mockPushConfirmSheet,
   }),

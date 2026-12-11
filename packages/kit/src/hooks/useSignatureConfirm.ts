@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-shadow */
 import { useCallback } from 'react';
 
+import { StackActions } from '@react-navigation/native';
 import { isEmpty, noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
@@ -227,6 +228,16 @@ type IUseSignatureConfirmResult = {
   normalizeTxConfirm: INavigationToTxConfirm;
 };
 
+// A confirmation the wallet opens itself gets a sheet of its own, as a site's request does
+// (navigateModalFromBackground). Navigating to the sheet's route would reuse a sheet already on top (a site's request
+// that arrived while this one was built, or the wallet's last one still sliding away) and put this request in its place.
+export function pushOwnConfirmSheet(
+  navigation: Pick<ReturnType<typeof useAppNavigation>, 'dispatch'>,
+  params: object,
+) {
+  navigation.dispatch(StackActions.push(ERootRoutes.ConfirmSheet, params));
+}
+
 // iPhone floats the new confirm page in its own sheet and Android phones attach one to the bottom. Tablets keep the
 // modal: their split view pushes into its detail pane, where a root sheet has no place. The page from before the
 // redesign, which a developer can switch back to, keeps the modal everywhere.
@@ -376,7 +387,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         });
         settleOpening = settle;
         waitOpeningClosed = waitClosed;
-        navigation.push(ERootRoutes.ConfirmSheet, {
+        pushOwnConfirmSheet(navigation, {
           screen: EModalRoutes.SignatureConfirmModal,
           params: {
             screen: EModalSignatureConfirmRoutes.TxConfirm,
@@ -601,7 +612,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         } else if (floatsOverForm) {
           // The form stays on screen under the sheet, and so would its keyboard.
           await dismissKeyboardWithDelay();
-          navigation.push(ERootRoutes.ConfirmSheet, {
+          pushOwnConfirmSheet(navigation, {
             screen: EModalRoutes.SignatureConfirmModal,
             params: {
               screen: target,

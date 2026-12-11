@@ -25,7 +25,10 @@ import {
 } from '@onekeyhq/components';
 
 import { ANDROID_SHEET_HANDLE_HEIGHT } from './ConfirmSheetHeight';
-import { getConfirmSheetLeaveAction } from './confirmSheetLeave';
+import {
+  getConfirmSheetLeaveAction,
+  isSingleBackAction,
+} from './confirmSheetLeave';
 
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -90,6 +93,9 @@ export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
   const sheetHeight = useSharedValue(0);
   const hasRisenRef = useRef(false);
   const isLeavingRef = useRef(false);
+  // The route is being taken away for good: nothing is held any more.
+  const isRemovingRef = useRef(false);
+  const laterBacksRef = useRef(0);
 
   // The window keeps still for the keyboard and the sheet rides on it instead (A2.1).
   useEffect(() => {
@@ -114,12 +120,18 @@ export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       navigation.addListener('beforeRemove', (event) => {
+        const { action } = event.data;
         if (isLeavingRef.current) {
+          // A further step back while the sheet slides down is held too, and goes on to the page under it once the
+          // sheet has gone: left alone it would take the sheet at once and never reach that page.
+          if (!isRemovingRef.current && isSingleBackAction(action)) {
+            event.preventDefault();
+            laterBacksRef.current += 1;
+          }
           return;
         }
         event.preventDefault();
         isLeavingRef.current = true;
-        const { action } = event.data;
         // Runs once the slide ends, and also when it is cut short: by a drag, which would leave the sheet where it is
         // with its request already given up, or by the sheet being taken away under it.
         const leave = () => {
@@ -127,8 +139,10 @@ export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
             state: navigation.getState(),
             routeKey,
             action,
+            laterBacks: laterBacksRef.current,
           });
           if (leaveAction) {
+            isRemovingRef.current = true;
             navigation.dispatch(leaveAction);
           }
         };

@@ -38,16 +38,44 @@ function apply(state: NavigationState, action: ReturnType<typeof getAction>) {
   );
 }
 
-function getAction(state: NavigationState, routeKey: string) {
+function getAction(
+  state: NavigationState,
+  routeKey: string,
+  laterBacks?: number,
+) {
   return getConfirmSheetLeaveAction({
     state,
     routeKey,
     // What a page in the sheet dispatches to go back: it names neither the sheet's route nor its navigator.
     action: { ...CommonActions.goBack(), source: 'TxConfirm-in-sheet' },
+    laterBacks,
   });
 }
 
 describe('getConfirmSheetLeaveAction', () => {
+  it('takes the page under the sheet too when a second step back came while it slid down (speed up from the details)', () => {
+    // Sent: the details under the sheet close themselves, then the sheet's own page does. The first step back is held
+    // for the slide; the second was for the details.
+    const state = buildState(['Main', 'Modal', 'ConfirmSheet']);
+    const next = apply(state, getAction(state, 'ConfirmSheet-2', 1));
+    expect(next.routes.map((route) => route.name)).toEqual(['Main']);
+  });
+
+  it('never takes the first route, however many steps back came', () => {
+    const state = buildState(['Main', 'ConfirmSheet']);
+    const next = apply(state, getAction(state, 'ConfirmSheet-1', 3));
+    expect(next.routes.map((route) => route.name)).toEqual(['Main']);
+  });
+
+  it('removes only itself when another sheet opened over it, whatever came while it slid down', () => {
+    const state = buildState(['Main', 'ConfirmSheet', 'ConfirmSheet']);
+    const next = apply(state, getAction(state, 'ConfirmSheet-1', 1));
+    expect(next.routes.map((route) => route.key)).toEqual([
+      'Main-0',
+      'ConfirmSheet-2',
+    ]);
+  });
+
   it('removes the sheet when it is still on top', () => {
     const state = buildState(['Main', 'Modal', 'ConfirmSheet']);
     const next = apply(state, getAction(state, 'ConfirmSheet-2'));

@@ -192,8 +192,8 @@ export type IModalSignatureConfirmParamList = {
     // Free-trial usage of a bulk tool confirmed tx by tx (Tron bulk send);
     // ServiceSend marks it consumed at the broadcast point.
     freeTrialUsage?: IPrimeFreeTrialBroadcastUsage;
-    // iPhone: the wallet's own send floats in the confirm sheet over the form
-    // it was filled in; once it is sent, the sheet and the form close together.
+    // The wallet's own request floats in the confirm sheet over the page it was made from (a send's form, the
+    // approvals a revoke starts from); once it is sent, the sheet and that page close together.
     isOverSendForm?: boolean;
     // Set while the request is still being built (S1.3).
     opening?: ISignatureConfirmOpening;
