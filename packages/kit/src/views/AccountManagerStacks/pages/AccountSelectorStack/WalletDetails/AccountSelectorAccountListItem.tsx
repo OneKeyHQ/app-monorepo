@@ -461,6 +461,7 @@ export function AccountSelectorAccountListItem({
             <XStack alignItems="center" gap="$1.5" minWidth={0}>
               <SizableText
                 size={compact ? '$bodyMd' : '$bodyLg'}
+                maxWidth={compact ? '$40' : undefined}
                 numberOfLines={1}
                 flexShrink={1}
               >
@@ -473,6 +474,7 @@ export function AccountSelectorAccountListItem({
           ) : (
             <SizableText
               size={compact ? '$bodyMd' : '$bodyLg'}
+              maxWidth={compact ? '$40' : undefined}
               numberOfLines={1}
             >
               {item.name}

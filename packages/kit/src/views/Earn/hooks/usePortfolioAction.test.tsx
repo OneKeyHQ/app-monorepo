@@ -9,6 +9,11 @@ import {
   type IEarnCancelWithdrawalActionIcon,
 } from '@onekeyhq/shared/types/staking';
 
+import {
+  getWithdrawSendKey,
+  withdrawSendRegistry,
+} from '../../Staking/earnWithdrawTask/withdrawSendRegistry';
+
 import { usePortfolioAction } from './usePortfolioAction';
 
 import type { useUniversalWithdraw } from '../../Staking/hooks/useUniversalHooks';
@@ -367,6 +372,45 @@ describe('usePortfolioAction cancel withdrawal', () => {
       expect(result.current.loading).toBe(false);
     },
   );
+
+  // WD-FOREIGN-3: a direct cancellation cannot go out again while a
+  // withdrawal of this position may already be out
+  it('holds a direct cancellation while a withdrawal of this position is unknown', async () => {
+    const key = getWithdrawSendKey({
+      accountId: 'earn-account',
+      networkId: params.networkId,
+      provider: 'Native',
+      vault: hookVault,
+    });
+    const { result } = renderHook(() =>
+      usePortfolioAction({ ...params, provider: 'Native' }),
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.cancelWithdrawalBlocked).toBe(false);
+    act(() =>
+      withdrawSendRegistry.block(key, 'unknown-send', {
+        accountId: 'earn-account',
+        networkId: params.networkId,
+        uuids: ['u1'],
+      }),
+    );
+    try {
+      expect(result.current.cancelWithdrawalBlocked).toBe(true);
+      await act(async () => {
+        result.current.handleAction({ actionIcon: cancelAction() });
+      });
+      expect(mockWithdraw).not.toHaveBeenCalled();
+    } finally {
+      act(() => {
+        withdrawSendRegistry.settle(key, 'unknown-send');
+      });
+    }
+    expect(result.current.cancelWithdrawalBlocked).toBe(false);
+    await act(async () => {
+      result.current.handleAction({ actionIcon: cancelAction() });
+    });
+    expect(mockWithdraw).toHaveBeenCalledTimes(1);
+  });
 
   it('clears loading when the transaction confirmation is canceled', async () => {
     const withdrawal = deferred<boolean>();

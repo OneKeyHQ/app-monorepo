@@ -120,10 +120,8 @@ export function getReadOnlyPortfolioPositions(
 export function keepFailedVaultPositions({
   previous,
   response,
-  keepVaultSnapshot = false,
 }: {
   previous: IEarnPortfolioPositionsResponse;
-  keepVaultSnapshot?: boolean;
   response: IEarnPortfolioPositionsResponse;
 }): IEarnPortfolioPositionsResponse {
   if (!response.errors.length) {
@@ -141,24 +139,22 @@ export function keepFailedVaultPositions({
   // A partial response does not identify whether principal, rewards or an
   // individual withdrawal failed. Keep one complete generation per vault.
   const positions = { ...response.positions };
-  if (keepVaultSnapshot) {
-    const identity = (networkId: string, item: IEarnPortfolioPosition) => {
-      const evm = networkUtils.isEvmNetwork({ networkId });
-      const vault = item.earn.vault ?? '';
-      return JSON.stringify([
-        networkId,
-        item.earn.symbol.toLowerCase(),
-        evm ? vault.toLowerCase() : vault,
-      ]);
-    };
-    const keptKeys = new Set(
-      kept.map(([network, item]) => identity(network, item)),
+  const identity = (networkId: string, item: IEarnPortfolioPosition) => {
+    const evm = networkUtils.isEvmNetwork({ networkId });
+    const vault = item.earn.vault ?? '';
+    return JSON.stringify([
+      networkId,
+      item.earn.symbol.toLowerCase(),
+      evm ? vault.toLowerCase() : vault,
+    ]);
+  };
+  const keptKeys = new Set(
+    kept.map(([network, item]) => identity(network, item)),
+  );
+  for (const [network, items] of Object.entries(positions)) {
+    positions[network] = items.filter(
+      (item) => !keptKeys.has(identity(network, item)),
     );
-    for (const [network, items] of Object.entries(positions)) {
-      positions[network] = items.filter(
-        (item) => !keptKeys.has(identity(network, item)),
-      );
-    }
   }
   kept.forEach(([networkId, position]) => {
     positions[networkId] = [...(positions[networkId] ?? []), position];

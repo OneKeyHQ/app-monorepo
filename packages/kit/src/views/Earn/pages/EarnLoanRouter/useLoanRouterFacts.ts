@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   useActiveAccount,
   useSelectedAccount,
@@ -14,10 +15,10 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { EBorrowProviderEnum } from '@onekeyhq/shared/types/staking';
 
+import { getBorrowBalanceRawAmount } from '../../../Borrow/components/borrowBalance.utils';
 import { shouldUseAaveNativeGateway } from '../../../Borrow/components/borrowNativeReserve.utils';
 import {
   countsAsLoanCollateral,
@@ -121,7 +122,7 @@ export type ILoanRoutePosition = Omit<
     | 'walletBalance'
     | 'wrappedWalletBalance'
     | 'healthFactorDetail'
-    | 'hasHistory'
+    | 'collateralOff'
   >,
   'collateralSupplied'
 > & { collateralSupplied: string };
@@ -241,6 +242,7 @@ export async function readLoanRoutePosition({
   let collateralSupplied = new BigNumber(0);
   let invalidCollateralAmount = false;
   let collateralWeighted = 0;
+  let collateralOff: true | undefined;
   (reserves.supplied?.assets ?? []).forEach((asset) => {
     const value = toNumber(asset.suppliedAmount?.fiatValue);
     // Off as collateral (a switch, or an asset that never counts)
@@ -255,13 +257,16 @@ export async function readLoanRoutePosition({
         market.networkId,
       )
     ) {
-      const amount =
-        asset.suppliedAmount?.amount ?? asset.suppliedAmount?.number;
-      const supplied = new BigNumber(amount ?? '');
+      const supplied = new BigNumber(
+        getBorrowBalanceRawAmount(asset.suppliedAmount) ?? '',
+      );
       if (!supplied.isFinite() || supplied.isNegative()) {
         invalidCollateralAmount = true;
       } else {
         collateralSupplied = collateralSupplied.plus(supplied);
+        if (supplied.gt(0) && asset.usageAsCollateral === false) {
+          collateralOff = true;
+        }
       }
       collateralWeighted += weighted;
     }
@@ -323,7 +328,7 @@ export async function readLoanRoutePosition({
       : [];
   const wrappedAsset = wrapped.length === 1 ? wrapped[0] : undefined;
   const wrappedAmount = new BigNumber(
-    wrappedAsset?.walletBalance?.amount ?? '',
+    getBorrowBalanceRawAmount(wrappedAsset?.walletBalance) ?? '',
   );
   return {
     weightedCollateral,
@@ -338,7 +343,7 @@ export async function readLoanRoutePosition({
     positionNetValue,
     positionAnnualNet,
     canBorrowHere: Boolean(lent),
-    walletBalance: held?.walletBalance?.amount ?? held?.walletBalance?.number,
+    walletBalance: getBorrowBalanceRawAmount(held?.walletBalance),
     wrappedWalletBalance:
       wrappedAsset && wrappedAmount.isFinite() && !wrappedAmount.isNegative()
         ? {
@@ -348,9 +353,7 @@ export async function readLoanRoutePosition({
         : undefined,
     healthFactorDetail:
       debtValue > 0 ? readLoanHealth(healthFactor).detail : undefined,
-    // Listed unless the server says there is nothing, as the market's own
-    // page read it
-    hasHistory: !reserves.overview?.history?.disabled,
+    collateralOff,
   };
 }
 
@@ -531,7 +534,7 @@ export async function readRouteFacts({
     walletBalance: position?.walletBalance,
     wrappedWalletBalance: position?.wrappedWalletBalance,
     healthFactorDetail: position?.healthFactorDetail,
-    hasHistory: position?.hasHistory ?? false,
+    collateralOff: position?.collateralOff,
     eModeLabel,
   };
 }
@@ -551,7 +554,6 @@ export function useLoanRouterFacts({ routes }: { routes: ILoanRoute[] }) {
   const [accountRevision, setAccountRevision] = useState(0);
   const accountRevisionRef = useRef(0);
   useEffect(() => {
-    if (!platformEnv.isDesktop) return undefined;
     setAccountRevision(accountRevisionRef.current);
     const onAccountUpdate = (payload: unknown) => {
       if (!shouldInvalidateAccountScopedData(payload)) return;
@@ -594,7 +596,7 @@ export function useLoanRouterFacts({ routes }: { routes: ILoanRoute[] }) {
     trackingRef.current = { scope: ownerScope, byRoute: new Map() };
   }
 
-  const { result, isLoading, run } = usePromiseResult(
+  const { result, isLoading, run, setStopPolling } = usePromiseResult(
     async () => {
       requestRevisionRef.current += 1;
       const requestRevision = requestRevisionRef.current;
@@ -628,6 +630,14 @@ export function useLoanRouterFacts({ routes }: { routes: ILoanRoute[] }) {
       checkIsFocused: false,
     },
   );
+  // Only the timed read waits while another page covers the window (the
+  // shared hook already holds it while the app is hidden). Reads the routes
+  // or the account ask for still run, and they restart the timer, so the
+  // pause is applied again after them. Coming back reads once at once
+  const isRouteFocused = useRouteIsFocused();
+  useEffect(() => {
+    setStopPolling(!isRouteFocused);
+  }, [isRouteFocused, routesKey, scope, setStopPolling]);
 
   const byRoute = useMemo(() => {
     const merged = new Map(lastRef.current.byRoute);

@@ -5,17 +5,10 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
 
-import {
-  Page,
-  SizableText,
-  XStack,
-  YStack,
-  useMedia,
-} from '@onekeyhq/components';
+import { Page, XStack, YStack } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
-import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -36,7 +29,10 @@ import {
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { type ISupportedSymbol } from '@onekeyhq/shared/types/earn';
-import type { IEarnAssetPick } from '@onekeyhq/shared/types/earn/earnAssetSelect';
+import type {
+  IEarnAssetClass,
+  IEarnAssetPick,
+} from '@onekeyhq/shared/types/earn/earnAssetSelect';
 import { getEarnProviderDisplayName } from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import type {
   IEarnUtmParams,
@@ -45,26 +41,29 @@ import type {
 
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnAccountMarketsError } from '../../../Earn/components/desktopHome/EarnAccountMarketsError';
+import { getEarnDoneReturn } from '../../../Earn/components/desktopHome/earnGuide.utils';
 import {
   EARN_HEADER_PICK_STYLE,
   EarnHeaderOffersSide,
 } from '../../../Earn/components/desktopHome/EarnHeaderPick';
-import {
-  recordGuideDepositSubmitted,
-  useGuideDepositOriginLifetime,
-} from '../../../Earn/components/desktopHome/guideDepositOrigin';
+import { useIsEarnPhoneSheet } from '../../../Earn/earnPhoneRollout';
 import { EarnProviderMirror } from '../../../Earn/EarnProviderMirror';
 import { EarnNavigation } from '../../../Earn/earnUtils';
 import {
   leaveEarnWindowFor,
   useEarnWindowScope,
 } from '../../../Earn/earnWindowReturn';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+  useIsEarnWindowColumns,
+} from '../../../Earn/hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../../Earn/hooks/useEarnSelectorRevision';
 import { EarnAssetPickTrigger } from '../../../Earn/pages/EarnAssetSelect/EarnAssetPickTrigger';
 import { useDeferredAssetSelect } from '../../../Earn/pages/EarnAssetSelect/useDeferredAssetSelect';
 import { EarnDepositDone } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
 import {
-  EarnOfferSwitcher,
+  EarnOfferRow,
   EarnOffersDeposit,
 } from '../../../Earn/pages/EarnRouter/EarnOffersDeposit';
 import {
@@ -73,8 +72,9 @@ import {
 } from '../../../Earn/pages/EarnRouter/earnRouter.utils';
 import {
   EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH,
-  EARN_OFFER_ROUTES_COLUMN_WIDTH,
-  EARN_ROUTER_MODAL_HEIGHT,
+  getEarnManagePositionModalSize,
+  isEarnDoneWindowFrame,
+  isEarnFixedManageWindow,
 } from '../../../Earn/pages/EarnRouter/earnRouterModalSize';
 import {
   getOfferLogo,
@@ -89,6 +89,9 @@ import {
 import { EarnFormLeavingContext } from '../../components/EarnFooterFade';
 import { EarnFormActionPlacementContext } from '../../components/EarnFormFooter';
 import { EarnOutcomeCarryContext } from '../../components/UniversalStake/EarnFormSummary';
+import { EarnWithdrawPhoneLayout } from '../../components/UniversalWithdraw/phone/EarnWithdrawPhoneLayout';
+import { useIsEarnPhoneWithdraw } from '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
+import { getWithdrawDoneHeaderControls } from '../../components/UniversalWithdraw/phone/withdrawDoneHeaderControls';
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import {
   easeModalHeightChanges,
@@ -96,17 +99,21 @@ import {
 } from '../../hooks/useFitModalHeight';
 
 import { HeaderRightView } from './components/HeaderRight';
+import { ManageActionTitle } from './components/ManageActionTitle';
 import {
   type IManagePositionPayWith,
   type IManagePositionProtocolSwitchConfig,
   ManagePositionContent,
 } from './components/ManagePositionContent';
+import {
+  readEarnOffersRouteParam,
+  readManageRouteParams,
+} from './manageRouteParams';
 import { useWithdrawContinuation } from './useWithdrawContinuation';
 
 import type { IHeaderRightViewProps } from './components/HeaderRight';
 import type { IWithdrawSuccessInfo } from './components/WithdrawSection';
 import type { IEarnDepositDoneInfo } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
-import type { IEarnGuideDepositSubmitted } from '../../../Earn/utils/guideDepositSubmitted';
 import type { IEarnOutcome } from '../../components/UniversalStake/EarnFormSummary';
 
 type ISelectedProtocol = {
@@ -157,28 +164,28 @@ const ManagePositionPage = () => {
     IModalStakingParamList,
     EModalStakingRoutes.ManagePosition
   >();
-  // The full Earn router keeps the routers' fixed size, what it holds
+  // The Earn window's params as the app hands them: a web link's repeated
+  // key comes as an array, never taken for them
+  const routeOffers = readEarnOffersRouteParam(route.params.earnOffers);
+  const isFullRouter = Boolean(routeOffers?.wide);
+  const isFixedDesktopWindow = isEarnFixedManageWindow(route.params);
+  // The Earn window keeps the fixed size its route sets, what it holds
   // scrolling inside; otherwise the modal is as tall as its form
-  const isFullRouter = Boolean(route.params.earnOffers?.wide);
-  const isFixedDesktopWindow =
-    platformEnv.isDesktop &&
-    Boolean(route.params.earnOffers || route.params.tab === 'withdraw');
+  const { modalContentMaxHeight } = getEarnManagePositionModalSize(
+    route.params,
+  );
   const fitModalRef = useFitModalHeight(
-    !isFullRouter && !isFixedDesktopWindow,
+    modalContentMaxHeight === undefined,
     undefined,
-    isFullRouter || isFixedDesktopWindow ? EARN_ROUTER_MODAL_HEIGHT : undefined,
+    modalContentMaxHeight,
   );
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { selectedAccount } = useSelectedAccount({ num: 0 });
   const { isCurrent: isSideReceiptCurrent } = useEarnSelectorRevision();
-  const guideOrigin = route.params.earnOffers?.guideOrigin;
-  useGuideDepositOriginLifetime(guideOrigin);
-  const handleGuideDepositSubmitted = useCallback(
-    (event: IEarnGuideDepositSubmitted) => {
-      recordGuideDepositSubmitted(guideOrigin, event);
-    },
-    [guideOrigin],
-  );
+  // The Earn guide opened this window: its step cards show in it (GUIDE-01)
+  const isGuideWindow = Boolean(routeOffers?.guide);
+  // A deposit went out from it: no deposit card until the position lands
+  const [isGuideDepositSent, setIsGuideDepositSent] = useState(false);
 
   const resolvedParams = useMemo<{
     accountId: string;
@@ -217,10 +224,7 @@ const ManagePositionPage = () => {
         provider,
         vault,
       },
-      initialTab: tab ?? 'deposit',
-      side: tab,
-      onStakeWithdrawSuccess,
-      utm,
+      ...readManageRouteParams({ tab, onStakeWithdrawSuccess, utm }),
     };
   }, [activeAccount, route.params, selectedAccount]);
 
@@ -283,20 +287,24 @@ const ManagePositionPage = () => {
         tokenImageUri?: string;
         payKey?: string;
         draftOwner?: { accountId: string; ownerToken: string };
+        fromVaultPage?: boolean;
       }
     | undefined
-  >(route.params.earnOffers);
+  >(
+    // A web link hands its params through as written: only an object is an
+    // entry
+    typeof routeOffers === 'object' ? routeOffers : undefined,
+  );
   // The router: the title picks what to earn on, a token or a kind of token
   // compared across its tokens on this network. A details page's own
   // deposit (that offer alone) keeps its token
   const isRouter = Boolean(offersEntry && !offersEntry.offerOnly);
-  const routeAssetClass = route.params.earnOffers?.assetClass;
+  const routeAssetClass = routeOffers?.assetClass;
   // On every network where the entry asks for it (a home row, by token since
   // 11-05), else on the route's network
   const [assetPick, setAssetPick] = useState<IEarnAssetPick>(() => {
-    if (route.params.earnOffers?.assetPick)
-      return route.params.earnOffers.assetPick;
-    const pickNetworkId = route.params.earnOffers?.allNetworks
+    if (routeOffers?.assetPick) return routeOffers.assetPick;
+    const pickNetworkId = routeOffers?.allNetworks
       ? undefined
       : route.params.networkId;
     return routeAssetClass
@@ -312,6 +320,20 @@ const ManagePositionPage = () => {
   // for the modal's header
   const [headerControls, setHeaderControls] =
     useState<IHeaderRightViewProps | null>(null);
+  // What the side's form last lifted: the phone's done view keeps its
+  // History once the form is gone (P268, P269)
+  const [sideHeaderControls, setSideHeaderControls] =
+    useState<IHeaderRightViewProps | null>(null);
+  const handleSideHeaderRightChange = useCallback(
+    (view: IHeaderRightViewProps | null) => {
+      setHeaderControls(view);
+      // A loading form's stand-in and the form leaving keep the last ones
+      if (view && !view.historyInactive) {
+        setSideHeaderControls(view);
+      }
+    },
+    [],
+  );
   // The token's offers on this network, for a modal opened on one side of a
   // position: its own offer names the protocol under the amount box, and a
   // withdrawal checks them for a better rate. Read while the form is open,
@@ -374,6 +396,8 @@ const ManagePositionPage = () => {
   // History with it) fades, then the done view takes its place
   const reduceMotion = useReducedMotion();
   const [isFormLeaving, setIsFormLeaving] = useState(false);
+  // A deposit or a swap under way holds the title's pick still (D205)
+  const [isFormRunning, setIsFormRunning] = useState(false);
   const doneTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -416,10 +440,16 @@ const ManagePositionPage = () => {
   );
   // A kind of token, or a token's several offers, are the full router's:
   // one offer's window grows into it, and the full router stays as it is
-  const { gtLg: isWideScreen } = useMedia();
+  const isWideScreen = useIsEarnWindowColumns();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  // The phone design's panel: the pick in the title, its network on the
+  // Offers page (P410, P412)
+  const isPhoneSheet = useIsEarnPhoneSheet();
+  // The phone design's withdraw sheet (P251-P270), once Phase 2 ships
+  const isPhoneWithdrawSheet = useIsEarnPhoneWithdraw() && side === 'withdraw';
   const handlePickAsset = useCallback(
     (pick: IEarnAssetPick) => {
-      const earnOffers = route.params.earnOffers;
+      const earnOffers = routeOffers;
       const listsOffers =
         pick.kind === 'class' ||
         (
@@ -439,25 +469,20 @@ const ManagePositionPage = () => {
       handleAssetPick,
       navigation,
       networkAssets.offersBySymbol,
-      route.params.earnOffers,
+      routeOffers,
     ],
   );
   // Where the window can't hold the offers beside the form, the full router
   // keeps the usual width, its offers under the form
   const isColumns = isFullRouter && isWideScreen;
-  // On web the page keeps its scroll at every width, switched off beside the
-  // columns (each scrolls by itself, filling the window): one structure, so a
-  // window resized past 1024 px keeps the card, Pay with and the amount.
-  // Native keeps the columns out of its keyboard-aware scroll
-  const keepsPageScroll = !platformEnv.isNative;
   useEffect(() => {
-    const earnOffers = route.params.earnOffers;
+    const earnOffers = routeOffers;
     if (earnOffers?.wide && Boolean(earnOffers.narrow) === isWideScreen) {
       navigation.setParams({
         earnOffers: { ...earnOffers, narrow: !isWideScreen },
       });
     }
-  }, [isWideScreen, navigation, route.params.earnOffers]);
+  }, [isWideScreen, navigation, routeOffers]);
   const handleOpenAssetSelect = useCallback(() => {
     navigation.pushModal(EModalRoutes.StakingModal, {
       screen: EModalStakingRoutes.EarnRouterAssetSelect,
@@ -511,7 +536,7 @@ const ManagePositionPage = () => {
   const handleLeaveForDetails = useCallback(
     (
       page:
-        | ETabEarnRoutes.EarnLendingDetails
+        | ETabEarnRoutes.BorrowReserveDetails
         | ETabEarnRoutes.EarnProtocolDetails,
       left: {
         offerKey: string;
@@ -554,7 +579,7 @@ const ManagePositionPage = () => {
             tokenImageUri:
               pickedLogo || offersEntry?.tokenImageUri || tokenImageUri,
             earnOffers: {
-              ...route.params.earnOffers,
+              ...routeOffers,
               offerKey: left.offerKey,
               amount: left.amount,
               payKey: left.payKey,
@@ -576,7 +601,7 @@ const ManagePositionPage = () => {
       assetPick,
       networkAssets.tokens,
       offersEntry?.tokenImageUri,
-      route.params.earnOffers,
+      routeOffers,
       symbol,
       tokenImageUri,
       windowScope,
@@ -585,11 +610,7 @@ const ManagePositionPage = () => {
   // One side of a position names its protocol as the token's offers modal
   // does, with the rate in it, so the card above the button needn't
   const positionRow = positionOffer ? (
-    <EarnOfferSwitcher
-      offers={[positionOffer]}
-      selected={positionOffer}
-      networkLogoURI={network?.logoURI}
-    />
+    <EarnOfferRow offer={positionOffer} networkLogoURI={network?.logoURI} />
   ) : undefined;
   // The better rate opens here, in this modal, with what was withdrawn: the
   // token has two offers here at least, so the window grows into the full
@@ -598,7 +619,9 @@ const ManagePositionPage = () => {
     useWithdrawContinuation({
       better,
       depositSymbol: symbol,
-      from,
+      // The receipt names the position's own offer where no better rate was
+      // picked against it (Lido, Pendle, a validator)
+      from: from ?? positionOffer,
       leaveFormThen,
       growIntoRouter,
       onUnavailable: () => navigation.popStack(),
@@ -610,7 +633,7 @@ const ManagePositionPage = () => {
           tokenImageUri: receipt.tokenImageUri,
         });
         navigation.setParams({
-          earnOffers: { ...route.params.earnOffers, wide: true },
+          earnOffers: { ...routeOffers, wide: true },
         });
       },
     });
@@ -618,49 +641,64 @@ const ManagePositionPage = () => {
   // A deposit that went out: what went where shows in the form's place
   // until Done or My portfolio closes the modal
   const [depositDone, setDepositDone] = useState<IEarnDepositDoneInfo>();
-  const desktopReceipt =
-    platformEnv.isDesktop && Boolean(depositDone || withdrawn);
+  // D206 in the window (768 px and wider): no title bar, the done view
+  // centred. On native and in narrower windows the title bar stays and the
+  // done view starts at the top (12-06 Q2 rule 1)
+  const isDoneFrame = isEarnDoneWindowFrame({
+    isDone: Boolean(depositDone || withdrawn),
+    isEarnDesktopDesign,
+  });
+  // The page keeps its scroll at every width, switched off beside the columns
+  // (each scrolls by itself, filling the window): one structure, so a window
+  // resized past 1024 px keeps the card, Pay with and the amount
   const pageScrollProps = useMemo(() => {
     const keyboardShouldPersistTaps = 'handled' as const;
-    if (keepsPageScroll && isColumns) {
+    if (isColumns) {
       return {
         keyboardShouldPersistTaps,
         scrollEnabled: false,
         contentContainerStyle: { flex: 1 },
       };
     }
-    if (desktopReceipt) {
+    if (isDoneFrame) {
       return {
         keyboardShouldPersistTaps,
         contentContainerStyle: { flexGrow: 1 },
       };
     }
     return { keyboardShouldPersistTaps };
-  }, [desktopReceipt, isColumns, keepsPageScroll]);
+  }, [isDoneFrame, isColumns]);
   // A modal opened wide for the offers beside the form goes back to the usual
   // width with its done view, which is one centered column
-  const routeEarnOffers = route.params.earnOffers;
+  // The guide's window comes back as it was after Done (D170)
+  const wasWideBeforeDoneRef = useRef(false);
   const showDepositDone = useCallback(
-    (info: IEarnDepositDoneInfo, isReceiptCurrent?: () => boolean) =>
+    (info: IEarnDepositDoneInfo, isReceiptCurrent: () => boolean) =>
       leaveFormThen(() => {
-        if (platformEnv.isDesktop && isReceiptCurrent && !isReceiptCurrent())
-          return;
+        if (!isReceiptCurrent()) return;
         setDepositDone(info);
-        if (routeEarnOffers?.wide) {
+        wasWideBeforeDoneRef.current = Boolean(routeOffers?.wide);
+        if (routeOffers?.wide) {
           navigation.setParams({
-            earnOffers: { ...routeEarnOffers, wide: false },
+            earnOffers: { ...routeOffers, wide: false },
           });
         }
       }),
-    [leaveFormThen, navigation, routeEarnOffers],
+    [leaveFormThen, navigation, routeOffers],
   );
   const handleOffersDeposited = useCallback(
     (
       _amount: string,
       info: IEarnDepositDoneInfo,
-      isReceiptCurrent?: () => boolean,
-    ) => showDepositDone(info, isReceiptCurrent),
-    [showDepositDone],
+      isReceiptCurrent: () => boolean,
+    ) => {
+      // The page that opened the window refreshes, as after a position's own
+      // deposit (VAULT-07 step 2)
+      onStakeWithdrawSuccess?.();
+      if (isGuideWindow && isReceiptCurrent()) setIsGuideDepositSent(true);
+      showDepositDone(info, isReceiptCurrent);
+    },
+    [isGuideWindow, onStakeWithdrawSuccess, showDepositDone],
   );
   // The figure the form showed for the amount, read as the deposit lands
   const sideOutcomeCarry = useMemo<{ current?: IEarnOutcome }>(() => ({}), []);
@@ -677,7 +715,7 @@ const ManagePositionPage = () => {
   );
   const handleSideDeposited = useCallback(
     (amount?: string, info?: IWithdrawSuccessInfo) => {
-      if (platformEnv.isDesktop && !isCurrentSideReceipt()) return;
+      if (!isCurrentSideReceipt()) return;
       if (!amount) {
         navigation.popStack();
         return;
@@ -692,11 +730,11 @@ const ManagePositionPage = () => {
           targetLogoURI: positionOffer
             ? getOfferLogo(positionOffer)
             : undefined,
-          outcome: platformEnv.isDesktop
+          outcome: isEarnDesktopDesignPlatform()
             ? info?.receiptOutcome
             : sideOutcomeCarry.current,
         },
-        platformEnv.isDesktop ? isCurrentSideReceipt : undefined,
+        isCurrentSideReceipt,
       );
     },
     [
@@ -709,23 +747,78 @@ const ManagePositionPage = () => {
       symbol,
     ],
   );
-  // The positions page, the way the details page's Positions link opens it:
-  // the deposit is among them there
-  const handleDepositDone = useCallback(() => {
-    if (platformEnv.isDesktop) {
+  // Done goes back to where the modal was opened, on every platform (12-06
+  // Q2 rule 2); in the guide's window, back to the window, where the guide
+  // waits for the position (D170)
+  const handleDone = useCallback(() => {
+    const target = getEarnDoneReturn({
+      isGuideWindow,
+      isDepositDone: Boolean(depositDone),
+      wasWide: wasWideBeforeDoneRef.current,
+    });
+    if (target === 'close') {
       navigation.pop();
-    } else {
-      navigation.popStack();
-    }
-  }, [navigation]);
-  const handleDonePortfolio = useCallback(() => {
-    handleDepositDone();
-    if (platformEnv.isNative) {
-      EarnNavigation.pushToEarnPositions(navigation);
       return;
     }
-    void EarnNavigation.popToEarnHome(navigation, { tab: 'portfolio' });
-  }, [handleDepositDone, navigation]);
+    setDepositDone(undefined);
+    if (target === 'wideWindow') {
+      navigation.setParams({
+        earnOffers: { ...routeOffers, wide: true },
+      });
+    }
+  }, [depositDone, isGuideWindow, navigation, routeOffers]);
+  // The positions page, the way the details page's Positions link opens it:
+  // the deposit is among them there. Native closes the whole modal first, as
+  // the positions page opens in the tab under it
+  const handleDonePortfolio = useCallback(() => {
+    // The page scrolls to the protocol the deposit went to: the offer's, as
+    // the offers form's done info names it, else the side form's own
+    const doneProvider = offersEntry
+      ? depositDone?.provider
+      : selectedProtocol.provider;
+    const focusProtocols = doneProvider
+      ? [doneProvider.toLowerCase()]
+      : undefined;
+    if (platformEnv.isNative) {
+      navigation.popStack();
+      EarnNavigation.pushToEarnPositions(navigation, { focusProtocols });
+      return;
+    }
+    navigation.pop();
+    void EarnNavigation.popToEarnHome(navigation, {
+      tab: 'portfolio',
+      focusProtocols,
+    });
+  }, [
+    depositDone?.provider,
+    navigation,
+    offersEntry,
+    selectedProtocol.provider,
+  ]);
+  // The offer the window was opened for is a vault its offers don't list
+  // (withdraw-only, or no longer listed): that vault's own form, never
+  // another vault's (VAULT-07 step 4)
+  const handleOfferMissing = useCallback(
+    (vault: { networkId: string; provider: string; vault?: string }) => {
+      setSelectedProtocol({
+        networkId: vault.networkId,
+        provider: vault.provider,
+        vault: vault.vault,
+      });
+      setOffersEntry(undefined);
+    },
+    [],
+  );
+  // The desktop design's Compare all: the home's list of the kind (D130)
+  const handleCompareClass = useCallback(
+    (assetClass: IEarnAssetClass) => {
+      navigation.popStack();
+      void EarnNavigation.popToEarnHome(navigation, {
+        openCategory: assetClass,
+      });
+    },
+    [navigation],
+  );
 
   const { result: protocols, isLoading: isProtocolListLoading } =
     usePromiseResult(
@@ -812,6 +905,7 @@ const ManagePositionPage = () => {
           networkName={pickNetwork?.name}
           onPress={openReadyAssetSelect}
           loading={Boolean(pendingAssetPick && !networkAssets.hasCatalogError)}
+          disabled={isFormRunning}
           onPickNetwork={(networkId) =>
             handlePickAsset(
               assetPick.kind === 'token' &&
@@ -825,6 +919,7 @@ const ManagePositionPage = () => {
       ) : undefined,
     [
       assetPick,
+      isFormRunning,
       openReadyAssetSelect,
       pendingAssetPick,
       networkAssets.hasCatalogError,
@@ -839,11 +934,18 @@ const ManagePositionPage = () => {
     ],
   );
   const pickPill = renderPick('pill');
-  const isNarrowDesktopPick = Boolean(
-    platformEnv.isDesktop && pickPill && !isColumns && !depositDone,
+  // The phone design's network field stands on its Offers page (P413)
+  const phoneNetworkField = useMemo(
+    () => (isPhoneSheet ? renderPick('headerNetwork') : undefined),
+    [isPhoneSheet, renderPick],
   );
+  // isColumns stays listed: Tamagui updates gtMd and gtLg one at a time, so
+  // a resize across both renders once with columns outside the desktop design
   const isPickInHeader =
-    Boolean(pickPill) && (isColumns || isNarrowDesktopPick) && !depositDone;
+    Boolean(pickPill) &&
+    (isColumns || isEarnDesktopDesign || isPhoneSheet) &&
+    !depositDone;
+  const isNarrowDesktopPick = isPickInHeader && !isColumns && !isPhoneSheet;
 
   let body: ReactNode;
   if (depositDone) {
@@ -851,7 +953,7 @@ const ManagePositionPage = () => {
       <EarnDepositDone
         info={depositDone}
         onPortfolio={handleDonePortfolio}
-        onDone={handleDepositDone}
+        onDone={handleDone}
       />
     );
   } else if (offersEntry) {
@@ -861,6 +963,9 @@ const ManagePositionPage = () => {
         networkId={selectedProtocol.networkId}
         logoURI={offersEntry.tokenImageUri ?? tokenImageUri}
         offerKey={offersEntry.offerKey}
+        vaultPageOfferKey={
+          offersEntry.fromVaultPage ? offersEntry.offerKey : undefined
+        }
         offerOnly={offersEntry.offerOnly}
         routesBeside={isFullRouter}
         amount={offersEntry.amount}
@@ -868,16 +973,18 @@ const ManagePositionPage = () => {
         draftOwner={offersEntry.draftOwner}
         onLeaveForDetails={isRouter ? handleLeaveForDetails : undefined}
         onHeaderRightChange={setHeaderControls}
+        onRunningChange={setIsFormRunning}
+        onCompareClass={handleCompareClass}
         onDeposited={handleOffersDeposited}
-        onGuideDepositSubmitted={
-          platformEnv.isDesktop && guideOrigin
-            ? handleGuideDepositSubmitted
-            : undefined
-        }
+        isGuide={isGuideWindow}
+        isGuideDepositSent={isGuideDepositSent}
         assetPick={isRouter ? assetPick : undefined}
         networkAssets={isRouter ? networkAssets : undefined}
         onAssetPickChange={isRouter ? handlePickAsset : undefined}
         pickPill={isPickInHeader ? undefined : pickPill}
+        phoneNetworkField={phoneNetworkField}
+        onOfferMissing={handleOfferMissing}
+        utm={utm}
       />
     );
   } else if (withdrawn) {
@@ -888,12 +995,14 @@ const ManagePositionPage = () => {
         offer={withdrawn.offer}
         fromOffer={withdrawn.fromOffer}
         fromName={getEarnProviderDisplayName(selectedProtocol.provider)}
+        fromLogoURI={withdrawn.providerLogoURI}
         isQueued={withdrawn.isQueued}
+        claimableAt={withdrawn.claimableAt}
         networkId={selectedProtocol.networkId}
         networkName={network?.name}
         logoURI={withdrawn.tokenImageUri ?? tokenImageUri}
         networkLogoURI={network?.logoURI}
-        onDone={() => navigation.popStack()}
+        onDone={handleDone}
         onDeposit={handleDepositBetter}
         depositDisabled={depositDisabled}
       />
@@ -923,12 +1032,10 @@ const ManagePositionPage = () => {
           stakeProtocolSwitchConfig={stakeProtocolSwitchConfig}
           onStakeWithdrawSuccess={onStakeWithdrawSuccess}
           utm={utm}
-          onWithdrawn={
-            platformEnv.isDesktop || better ? handleWithdrawn : undefined
-          }
+          onWithdrawn={handleWithdrawn}
           onDeposited={side === 'deposit' ? handleSideDeposited : undefined}
           onAmountChange={handleSideAmountChange}
-          onHeaderRightChange={setHeaderControls}
+          onHeaderRightChange={handleSideHeaderRightChange}
           offerSwitch={positionRow}
         />
       </EarnOutcomeCarryContext.Provider>
@@ -966,43 +1073,59 @@ const ManagePositionPage = () => {
   );
   const renderWithdrawTitle = useCallback(
     () => (
-      <YStack gap="$0.5">
-        <SizableText size="$bodySm" color="$textSubdued">
-          {title}
-        </SizableText>
-        <XStack gap="$1.5" ai="center">
-          <Token size="xs" tokenImageUri={tokenImageUri} />
-          <SizableText size="$bodyLgMedium">{symbol}</SizableText>
-        </XStack>
-      </YStack>
+      <ManageActionTitle
+        action={title}
+        symbol={symbol}
+        tokenImageUri={tokenImageUri}
+      />
     ),
     [symbol, title, tokenImageUri],
   );
+  const isIconOnlyHeader =
+    isColumns ||
+    isNarrowDesktopPick ||
+    isDesktopWithdraw ||
+    (isPhoneSheet && isPickInHeader);
+  // The phone's withdraw sheet holds the form, then its done view; the better
+  // rate's deposit form keeps its own panel layout
+  const isPhoneWithdrawBody =
+    isPhoneWithdrawSheet && !depositDone && !offersEntry;
+  // Its done view keeps the form's History (P268, P269)
+  const isPhoneWithdrawDone = isPhoneWithdrawBody && Boolean(withdrawn);
+  const doneHeaderControls = useMemo(
+    () =>
+      isPhoneWithdrawDone
+        ? getWithdrawDoneHeaderControls(sideHeaderControls)
+        : null,
+    [isPhoneWithdrawDone, sideHeaderControls],
+  );
+  // A loading form's clock holds the Earn window's place (D207); the phone
+  // header waits for the form
+  let shownHeaderControls = headerControls;
+  if (doneHeaderControls) {
+    shownHeaderControls = doneHeaderControls;
+  } else if (headerControls?.historyInactive && !isIconOnlyHeader) {
+    shownHeaderControls = null;
+  }
   // The lazy tooltip replaces its trigger on first focus; mount the narrow
   // header's tooltip eagerly so keyboard activation retains focus.
   const renderHeaderRight = useCallback(() => {
-    const controls = headerControls ? (
+    const controls = shownHeaderControls ? (
       <YStack
         opacity={isFormLeaving ? 0 : 1}
         transition="quick"
         animateOnly={ANIMATE_ONLY_OPACITY}
       >
         <HeaderRightView
-          {...headerControls}
-          historyIconOnly={
-            isColumns || isNarrowDesktopPick || isDesktopWithdraw
-          }
+          {...shownHeaderControls}
+          historyIconOnly={isIconOnlyHeader}
           eagerHistoryTooltip={isNarrowDesktopPick}
         />
       </YStack>
     ) : null;
     return isPickInHeader && isColumns ? (
       <EarnHeaderOffersSide
-        width={
-          (platformEnv.isDesktop
-            ? EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH
-            : EARN_OFFER_ROUTES_COLUMN_WIDTH) - 20
-        }
+        width={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH - 20}
         network={renderPick('headerNetwork')}
       >
         {controls}
@@ -1011,10 +1134,10 @@ const ManagePositionPage = () => {
       controls
     );
   }, [
-    headerControls,
+    shownHeaderControls,
     isColumns,
     isFormLeaving,
-    isDesktopWithdraw,
+    isIconOnlyHeader,
     isNarrowDesktopPick,
     isPickInHeader,
     renderPick,
@@ -1029,21 +1152,16 @@ const ManagePositionPage = () => {
     <EarnFormLeavingContext.Provider value={isFormLeaving}>
       {/* Beside the form, each column scrolls by itself and nothing else
           does */}
-      <Page
-        scrollEnabled={keepsPageScroll || !isColumns}
-        scrollProps={pageScrollProps}
-      >
+      <Page scrollEnabled scrollProps={pageScrollProps}>
         <Page.Header
-          headerShown={
-            platformEnv.isDesktop && (depositDone || withdrawn)
-              ? false
-              : undefined
-          }
+          headerShown={isDoneFrame ? false : undefined}
           title={title}
           headerTitle={
             isPickInHeader || isDesktopWithdraw ? desktopHeaderTitle : undefined
           }
-          headerStyle={isPickInHeader ? EARN_HEADER_PICK_STYLE : undefined}
+          headerStyle={
+            isPickInHeader && !isPhoneSheet ? EARN_HEADER_PICK_STYLE : undefined
+          }
           headerTitleContainerStyle={
             isNarrowDesktopPick ? NARROW_PICK_TITLE_STYLE : undefined
           }
@@ -1051,7 +1169,9 @@ const ManagePositionPage = () => {
             isNarrowDesktopPick ? NARROW_PICK_RIGHT_STYLE : undefined
           }
           headerRight={
-            isPickInHeader || headerControls ? renderHeaderRight : undefined
+            isPickInHeader || shownHeaderControls
+              ? renderHeaderRight
+              : undefined
           }
         />
         <Page.Body>
@@ -1059,8 +1179,8 @@ const ManagePositionPage = () => {
               full router's columns fill its fixed one */}
           <YStack
             ref={fitModalRef}
-            flex={isColumns || desktopReceipt ? 1 : undefined}
-            jc={desktopReceipt ? 'center' : undefined}
+            flex={isColumns || isDoneFrame ? 1 : undefined}
+            jc={isDoneFrame ? 'center' : undefined}
             opacity={isFormLeaving ? 0 : 1}
             transition="quick"
             animateOnly={ANIMATE_ONLY_OPACITY}
@@ -1079,7 +1199,11 @@ const ManagePositionPage = () => {
             <EarnFormActionPlacementContext.Provider
               value={isFixedDesktopWindow ? 'fixed' : 'footer'}
             >
-              {body}
+              {isPhoneWithdrawBody ? (
+                <EarnWithdrawPhoneLayout>{body}</EarnWithdrawPhoneLayout>
+              ) : (
+                body
+              )}
             </EarnFormActionPlacementContext.Provider>
           </YStack>
         </Page.Body>

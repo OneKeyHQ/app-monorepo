@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import type { ReactNode } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
@@ -7,9 +8,14 @@ import { Notice } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { LocalWalletPoolStatus } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus';
 import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletPasswordAlert';
+import { TokenPrivacyPanel } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/TokenPrivacyPanel';
 import { useLocalWalletPool } from '@onekeyhq/kit/src/hooks/useLocalWalletPool';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { withPrivacyChainPoolProvider } from '@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool';
+import { useTokenPrivacyStatus } from '@onekeyhq/kit/src/hooks/useTokenPrivacyStatus';
+import {
+  privacyChainPoolOwnerKey,
+  withPrivacyChainPoolProvider,
+} from '@onekeyhq/kit/src/states/jotai/contexts/privacyChainPool';
 import { XMR_POOL_IDS } from '@onekeyhq/kit-bg/src/vaults/impls/xmr/types';
 import {
   EAppEventBusNames,
@@ -25,6 +31,11 @@ import {
   assertXmrSwapSyncReady,
   readXmrSwapInputAmountAtomic,
 } from '../../utils/xmrSwapExecution';
+
+import { SwapSmoothReveal } from './SwapSmoothReveal';
+
+// Both Swap action areas host the notice in a Stack with gap "$2".
+const HOST_GAP = 8;
 
 const SyncActionNotice = withPrivacyChainPoolProvider(
   function SyncActionNotice({
@@ -95,6 +106,43 @@ const SyncActionNotice = withPrivacyChainPoolProvider(
   },
 );
 
+// Scanning or paused is a sync status, not a warning: the sync card of the
+// wallet's token page as it is, with its figures, progress bar and pause or
+// resume. One card for both, so pausing and resuming change it in place.
+const SyncStatusPanel = withPrivacyChainPoolProvider(function SyncStatusPanel({
+  accountId,
+  networkId,
+}: {
+  accountId: string;
+  networkId: string;
+}) {
+  const isFocused = useIsFocused();
+  const poolId = XMR_POOL_IDS.private;
+  const pool = useLocalWalletPool({
+    accountId,
+    networkId,
+    poolId,
+    isActive: isFocused,
+  });
+  const status = useTokenPrivacyStatus({
+    pool,
+    ownerKey: privacyChainPoolOwnerKey({ accountId, networkId, poolId }),
+  });
+  // As on the token page: no Preparing card for the moment the pool is read,
+  // and none once synced. The card is taller while it shows figures and a
+  // bar, so its height, like its arrival, is eased instead of shoving the
+  // button below it.
+  return (
+    <SwapSmoothReveal
+      visible={pool.isReady && status.state !== 'synced'}
+      parentGap={HOST_GAP}
+      gapSide="bottom"
+    >
+      <TokenPrivacyPanel {...status} />
+    </SwapSmoothReveal>
+  );
+});
+
 export function SwapXmrPrivacyNotice({
   accountId,
   networkId,
@@ -157,6 +205,7 @@ export function SwapXmrPrivacyNotice({
       );
     };
   }, [accountId, networkId, run]);
+
   if (result?.scope !== scope) return null;
 
   const { state, readiness, balance } = result;
@@ -167,12 +216,14 @@ export function SwapXmrPrivacyNotice({
     readiness?.status !== 'storageUnsupported' &&
     (!state.enabled || state.paused || readiness?.status === 'chainPaused');
   let showPasswordAlert = false;
+  let hasSyncStatus = false;
   if (isSource) {
     try {
       assertXmrSwapSyncReady({ state, readiness, intl });
     } catch (error) {
       if (!(error instanceof XmrSwapPreflightError)) throw error;
       message = error.message;
+      hasSyncStatus = error.hasSyncStatus;
     }
     showPasswordAlert =
       !message &&
@@ -200,24 +251,34 @@ export function SwapXmrPrivacyNotice({
   }
   if (!message && !showPasswordAlert) return null;
 
+  let notice: ReactNode = null;
+  if (hasSyncStatus) {
+    notice = (
+      <SyncStatusPanel
+        key={scope}
+        accountId={accountId}
+        networkId={networkId}
+      />
+    );
+  } else if (message && needsSyncAction) {
+    notice = (
+      <SyncActionNotice
+        key={scope}
+        accountId={accountId}
+        networkId={networkId}
+        message={message}
+        onSyncStateChange={run}
+      />
+    );
+  } else if (message) {
+    notice = (
+      <Notice testID="swap-xmr-privacy-notice" type="warning" title={message} />
+    );
+  }
+
   return (
     <>
-      {message &&
-        (needsSyncAction ? (
-          <SyncActionNotice
-            key={scope}
-            accountId={accountId}
-            networkId={networkId}
-            message={message}
-            onSyncStateChange={run}
-          />
-        ) : (
-          <Notice
-            testID="swap-xmr-privacy-notice"
-            type="warning"
-            title={message}
-          />
-        ))}
+      {notice}
       {showPasswordAlert ? (
         <LocalWalletPasswordAlert
           networkId={networkId}

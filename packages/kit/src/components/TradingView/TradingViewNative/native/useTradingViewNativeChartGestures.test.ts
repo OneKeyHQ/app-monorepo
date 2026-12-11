@@ -36,8 +36,9 @@ import {
 } from '../utils/chartViewport';
 import {
   getTradingViewNativeSubIndicatorLegendHitRegions,
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 } from '../utils/subIndicatorRender';
+import { createTradingViewNativeSubIndicatorRenderSnapshots } from '../utils/subIndicatorRender/pipeline';
 
 import {
   createTradingViewNativeChartRuntime,
@@ -64,7 +65,7 @@ const mockPanGestures: IMockGestureBuilder[] = [];
 const mockPinchGestures: IMockGestureBuilder[] = [];
 const mockScheduleOnRN = jest.mocked(scheduleOnRN);
 const mockGetSubIndicatorAtPoint = jest.mocked(
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 );
 const mockGetSubIndicatorLegendHitRegions = jest.mocked(
   getTradingViewNativeSubIndicatorLegendHitRegions,
@@ -174,8 +175,9 @@ jest.mock('react-native-worklets', () => ({
 
 jest.mock('../utils/subIndicatorRender', () => ({
   getTradingViewNativeSubIndicatorLegendHitRegions: jest.fn(() => []),
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint: jest.fn(
-    ({ y }: { y: number }): 'RSI' | null => (y === 100 ? 'RSI' : null),
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint: jest.fn(
+    ({ y }: { y: number }) =>
+      y === 100 ? { indicator: 'RSI', instanceId: 'RSI#2' } : null,
   ),
   getTradingViewNativeVisibleSubIndicatorPaneCount: jest.fn(() => 1),
 }));
@@ -326,8 +328,8 @@ describe('useTradingViewNativeChartGestures', () => {
     mockPanGestures.length = 0;
     mockPinchGestures.length = 0;
     mockTapGestures.length = 0;
-    mockGetSubIndicatorAtPoint.mockImplementation(
-      ({ y }: { y: number }): 'RSI' | null => (y === 100 ? 'RSI' : null),
+    mockGetSubIndicatorAtPoint.mockImplementation(({ y }: { y: number }) =>
+      y === 100 ? { indicator: 'RSI', instanceId: 'RSI#2' } : null,
     );
   });
 
@@ -416,11 +418,13 @@ describe('useTradingViewNativeChartGestures', () => {
       expect.objectContaining({ timeAxisHeight: 20 }),
     );
     expect(mockGetSubIndicatorAtPoint).toHaveBeenCalledTimes(1);
+    // The pane goes along: its indicator can be shown in several.
     expect(mockScheduleOnRN).toHaveBeenCalledWith(
       onSubIndicatorSettingsPress,
       'RSI',
+      'RSI#2',
     );
-    expect(onSubIndicatorSettingsPress).toHaveBeenCalledWith('RSI');
+    expect(onSubIndicatorSettingsPress).toHaveBeenCalledWith('RSI', 'RSI#2');
   });
 
   it('does not open settings after the tap recognizer rejects the gesture', () => {
@@ -474,6 +478,25 @@ describe('useTradingViewNativeChartGestures', () => {
 
     timeAxisScaleGesture.handlers.onFinalize?.();
     expect(chartRuntime.value.timeAxisScaleGesture.isActive).toBe(false);
+  });
+
+  it('moves the time-scale gesture above the visible indicator', () => {
+    const { chartRuntime, timeAxisScaleGesture } = renderChartGestures();
+    chartRuntime.value.subIndicatorPanes =
+      createTradingViewNativeSubIndicatorRenderSnapshots({
+        configs: [{ id: 'kst', indicator: 'KST' }],
+        points: chartRuntime.value.points,
+      }).map(({ pane }) => ({ ...pane, preferredHeight: 60 }));
+    const fail = jest.fn();
+    const touch = (y: number) =>
+      timeAxisScaleGesture.handlers.onTouchesDown?.(
+        { changedTouches: [{ x: 100, y }] },
+        { fail },
+      );
+    touch(230);
+    expect(fail).not.toHaveBeenCalled();
+    touch(290);
+    expect(fail).toHaveBeenCalledTimes(1);
   });
 
   it('keeps crosshair gestures from claiming time-axis touches', () => {
@@ -682,18 +705,43 @@ describe('useTradingViewNativeChartGestures', () => {
     expect(onChartDragStart).toHaveBeenCalledTimes(1);
   });
 
-  it('pans a hold-to-inspect chart, whose crosshair never stays', () => {
-    const { chartRuntime, contentPanGesture } = renderChartGestures({
-      holdToInspect: true,
-    });
-    const startOffset = chartRuntime.value.viewport.offset;
+  it.each([true, false])(
+    'honors the tap setting (%s) and pans after a hold ends',
+    (isClickInteractionEnabled) => {
+      const {
+        chartRuntime,
+        contentPanGesture,
+        crosshairGesture,
+        tapCrosshairGesture,
+      } = renderChartGestures({
+        holdToInspect: true,
+        isClickInteractionEnabled,
+      });
+      expect(tapCrosshairGesture?.enabled).toHaveBeenCalledWith(
+        isClickInteractionEnabled,
+      );
+      chartRuntime.value.crosshair.visible = false;
+      if (isClickInteractionEnabled) {
+        tapCrosshairGesture?.handlers.onEnd?.({ x: 100, y: 120 }, true);
+        crosshairGesture.handlers.onFinalize?.({}, false);
+        expect(chartRuntime.value.crosshair.visible).toBe(true);
+      }
+      crosshairGesture.handlers.onStart?.({ x: 100, y: 120 });
+      crosshairGesture.handlers.onFinalize?.({}, true);
+      expect(chartRuntime.value.crosshair.visible).toBe(false);
+      const startOffset = chartRuntime.value.viewport.offset;
 
-    contentPanGesture.handlers.onStart?.({ translationX: 0, x: 100, y: 120 });
-    contentPanGesture.handlers.onUpdate?.({ translationX: -40, x: 60, y: 150 });
+      contentPanGesture.handlers.onStart?.({ translationX: 0, x: 100, y: 120 });
+      contentPanGesture.handlers.onUpdate?.({
+        translationX: -40,
+        x: 60,
+        y: 150,
+      });
 
-    expect(chartRuntime.value.crosshair.visible).toBe(false);
-    expect(chartRuntime.value.viewport.offset).not.toBe(startOffset);
-  });
+      expect(chartRuntime.value.crosshair.visible).toBe(false);
+      expect(chartRuntime.value.viewport.offset).not.toBe(startOffset);
+    },
+  );
 
   it.each([
     [

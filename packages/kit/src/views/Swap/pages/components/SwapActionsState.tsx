@@ -862,6 +862,9 @@ const SwapActionsState = ({
           (multiplierStatus === 'ready' &&
             !swapActionState.isRefreshQuote &&
             !swapActionState.shouldDepositToTrade &&
+            // A balance shortfall is final whatever the quote says; waiting
+            // for the quote event would only delay the label.
+            !swapActionState.isBalanceInsufficient &&
             (swapActionState.isQuoteActionLoading ||
               Boolean(forceQuoteActionLoading))))));
   const isSwapSourcePending =

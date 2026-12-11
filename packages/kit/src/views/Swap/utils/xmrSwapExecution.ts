@@ -23,7 +23,17 @@ import type {
 
 import type { IntlShape } from 'react-intl';
 
-export class XmrSwapPreflightError extends OneKeyLocalError {}
+export class XmrSwapPreflightError extends OneKeyLocalError {
+  // The account has a scan, running or paused: a surface can show its sync
+  // status, which says the rest, instead of a warning.
+  hasSyncStatus = false;
+}
+
+function syncStatusError(message: string) {
+  const error = new XmrSwapPreflightError(message);
+  error.hasSyncStatus = true;
+  return error;
+}
 
 export function readXmrSwapAmountAtomic(amount?: string): string | undefined {
   if (typeof amount !== 'string' || !/^\d+(?:\.\d+)?$/.test(amount)) {
@@ -173,7 +183,7 @@ export function assertXmrSwapSyncReady({
     );
   }
   if (state.paused || readiness?.status === 'chainPaused') {
-    throw new XmrSwapPreflightError(
+    throw syncStatusError(
       intl.formatMessage(
         { id: ETranslations.swap_privacy_sync_paused__msg },
         { symbol },
@@ -189,11 +199,12 @@ export function assertXmrSwapSyncReady({
     );
   }
   if (!readiness?.canSend || state.pendingOperation) {
-    throw new XmrSwapPreflightError(
+    throw syncStatusError(
       typeof readiness?.blocksLeft === 'number'
         ? intl.formatMessage(
             { id: ETranslations.swap_privacy_sync_in_progress__msg },
-            { blocks: readiness.blocksLeft },
+            // Grouped: the count runs to millions.
+            { blocks: intl.formatNumber(readiness.blocksLeft) },
           )
         : intl.formatMessage({
             id: ETranslations.privacy_error_still_syncing__msg,

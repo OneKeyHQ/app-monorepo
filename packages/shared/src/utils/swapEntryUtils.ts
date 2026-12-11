@@ -8,6 +8,7 @@ import { getNetworkIdsMap } from '../config/networkIds';
 import { XMR_DECIMALS } from '../config/xmr';
 
 import { generateUUID } from './miscUtils';
+import { canNetworkEnterSwap } from './swapTypeUtils';
 import { isXmrSwapNetwork, normalizeXmrSwapToken } from './swapXmrUtils';
 import tokenRebaseUtils from './tokenRebaseUtils';
 import { equalTokenNoCaseSensitive } from './tokenUtils';
@@ -64,6 +65,33 @@ export function isSwapEntryDisabledToken(token: ISwapEntryTokenIdentity) {
   // Arc exposes one USDC balance through native and ERC-20 identities, but
   // Swap providers and transaction builders support only the ERC-20 identity.
   return token.isNative === true || token.contractAddress === '';
+}
+
+export type ISwapEntryNetworkSupport = 'supported' | 'unsupported' | 'unknown';
+
+// A missing or capability-less catalog cannot establish that a network is
+// unsupported.
+export function isSwapEntryCatalogUsable(
+  swapNetworks?: ISwapNetwork[],
+): swapNetworks is ISwapNetwork[] {
+  return Boolean(swapNetworks?.some((network) => canNetworkEnterSwap(network)));
+}
+
+// Whether a token's network can enter Swap at all, from the network catalog.
+// A pair on a supported network can still have no route; only a quote tells.
+export function getSwapEntryNetworkSupport({
+  networkId,
+  swapNetworks,
+}: {
+  networkId?: string;
+  swapNetworks?: ISwapNetwork[];
+}): ISwapEntryNetworkSupport {
+  if (!networkId || !isSwapEntryCatalogUsable(swapNetworks)) return 'unknown';
+  return canNetworkEnterSwap(
+    swapNetworks.find((item) => item.networkId === networkId),
+  )
+    ? 'supported'
+    : 'unsupported';
 }
 
 export function getSwapConfiguredDefaultToToken(

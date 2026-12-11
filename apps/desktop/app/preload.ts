@@ -184,7 +184,12 @@ const isTrayWindow =
 // --- desktopApi: legacy API surface (plain object, contextBridge-compatible) ---
 
 const desktopApi = {
-  qrScanner: isTrayWindow ? undefined : createNativeQrScannerBridge(),
+  qrScanner: isTrayWindow
+    ? undefined
+    : createNativeQrScannerBridge({
+        platform: platformInfo?.platform,
+        isMainFrame: Boolean(platformInfo),
+      }),
   on: (channel: string, func: (...args: any[]) => any) => {
     if (validChannels.has(channel)) {
       const callback = (_: any, ...args: any[]) => func(...args);

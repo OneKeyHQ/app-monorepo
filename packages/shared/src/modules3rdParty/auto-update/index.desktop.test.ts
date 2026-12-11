@@ -476,3 +476,65 @@ describe('desktop app update adapter', () => {
     expect(getDownloadedFileAvailability).not.toHaveBeenCalled();
   });
 });
+
+describe('desktop bundle cleanup lock reset (V2)', () => {
+  const installBundle = jest.fn<Promise<void>, []>();
+  const clearBundle = jest.fn<Promise<void>, []>();
+  const clearDownload = jest.fn<Promise<void>, []>();
+  const resetToBuiltInBundle = jest.fn<Promise<void>, []>();
+  const clearAllJSBundleData = jest.fn<Promise<void>, []>();
+
+  beforeEach(() => {
+    resetBundleInstallLockForTest();
+    installBundle.mockReset().mockResolvedValue(undefined);
+    clearBundle.mockReset().mockResolvedValue(undefined);
+    clearDownload.mockReset().mockResolvedValue(undefined);
+    resetToBuiltInBundle.mockReset().mockResolvedValue(undefined);
+    clearAllJSBundleData.mockReset().mockResolvedValue(undefined);
+    globalThis.desktopApiProxy = {
+      bundleUpdate: {
+        installBundle,
+        clearBundle,
+        clearDownload,
+        resetToBuiltInBundle,
+        clearAllJSBundleData,
+      },
+    } as any;
+  });
+
+  test('clearBundle / clearDownload / resetToBuiltInBundle / clearAllJSBundleData reset the sticky install lock', async () => {
+    const paramsA = {
+      latestVersion: '5.10.0',
+      bundleVersion: '5.10.0.1',
+      signature: 'sig-1',
+    };
+    const paramsB = {
+      latestVersion: '5.10.0',
+      bundleVersion: '5.10.0.2',
+      signature: 'sig-2',
+    };
+
+    await BundleUpdate.installBundle(paramsA);
+    expect(installBundle).toHaveBeenCalledTimes(1);
+
+    await expect(BundleUpdate.installBundle(paramsB)).rejects.toThrow(
+      'BUNDLE_INSTALL_TARGET_CONFLICT',
+    );
+
+    await BundleUpdate.clearBundle();
+    await BundleUpdate.installBundle(paramsB);
+    expect(installBundle).toHaveBeenCalledTimes(2);
+
+    await BundleUpdate.clearDownload();
+    await BundleUpdate.installBundle(paramsA);
+    expect(installBundle).toHaveBeenCalledTimes(3);
+
+    await BundleUpdate.resetToBuiltInBundle();
+    await BundleUpdate.installBundle(paramsB);
+    expect(installBundle).toHaveBeenCalledTimes(4);
+
+    await BundleUpdate.clearAllJSBundleData();
+    await BundleUpdate.installBundle(paramsA);
+    expect(installBundle).toHaveBeenCalledTimes(5);
+  });
+});

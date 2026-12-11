@@ -41,8 +41,8 @@ const SwapInputActions = ({
   showPercentageInput: boolean;
   percentageInputDisabled?: boolean;
   showActionBuy: boolean;
-  // Green when the chip is the recovery action (partial balance); subdued
-  // when the main button already reads "Deposit to Trade" (zero balance).
+  // Green when the chip is the only recovery action; subdued when the main
+  // button is already the top-up entry (zero or short balance).
   actionBuyHighlighted?: boolean;
   // Runs when the deposit modal closes so the surface can reload its own
   // balance; surfaces that never show the chip may leave it out.

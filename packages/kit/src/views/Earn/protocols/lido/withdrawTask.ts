@@ -17,6 +17,7 @@ import { createEarnWorkflowTaskController } from '../../tasks/earnWorkflowTaskCo
 import { createEarnWorkflowTask } from '../../tasks/earnWorkflowTaskState';
 import { createLateEarnOrderRecorder } from '../../tasks/lateEarnOrderRecorder';
 
+import { assertLidoWithdrawPermit } from './withdrawPermit';
 import { getLidoWithdrawSteps } from './withdrawPlan';
 
 import type { IEarnTaskScope } from '../../tasks/earnTaskPlan';
@@ -196,6 +197,14 @@ export function createLidoWithdrawFragment<
             const isSignCurrent = () => current() && !signal.aborted;
             if (!(await verifyAccount(account.address, isSignCurrent)))
               return { type: 'cancelled' };
+            assertLidoWithdrawPermit({
+              message,
+              deadline,
+              accountAddress: account.address,
+              networkId,
+              tokenAddress: snapshot.inputTokenAddress,
+              amount: snapshot.amount,
+            });
             const signature = (await services.signMessage({
               accountId,
               networkId,

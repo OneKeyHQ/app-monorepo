@@ -17,6 +17,7 @@ import { useIPadModalPageWidth } from '../../layouts/Page/iPadModalPageContext';
 import { ScrollView } from '../../layouts/ScrollView';
 import { ThemeableStack } from '../../primitives';
 
+import { DIALOG_CARD_MAX_HEIGHT_PERCENT } from './boundedDialogLayout';
 import { DialogSheetPresentationContext } from './context';
 
 import type { IDialogSheetLayout } from './context';
@@ -241,8 +242,14 @@ export function OverlayDialogPresentation({
   const centerContent = platformEnv.isNative ? (
     // Yoga measures the card in AtMost mode, so `flex: 1` children
     // collapse; a ScrollView measures its content unconstrained, as
-    // the Tamagui dialog did.
-    <ScrollView bounces={false} keyboardShouldPersistTaps="handled">
+    // the Tamagui dialog did. It must not grow: React Native keeps Yoga's
+    // legacy stretch, which grows it to the card's max height when the card
+    // has no fixed width (the color picker's `width: 'auto'`).
+    <ScrollView
+      bounces={false}
+      keyboardShouldPersistTaps="handled"
+      flexGrow={0}
+    >
       {children}
     </ScrollView>
   ) : (
@@ -300,7 +307,7 @@ export function OverlayDialogPresentation({
           maxWidth={
             (centerContentSize?.width ?? windowWidth) - CENTER_SIDE_GUTTER * 2
           }
-          maxHeight="90%"
+          maxHeight={`${DIALOG_CARD_MAX_HEIGHT_PERCENT}%`}
           bg={bg ?? '$bg'}
           borderRadius="$4"
           borderCurve="continuous"

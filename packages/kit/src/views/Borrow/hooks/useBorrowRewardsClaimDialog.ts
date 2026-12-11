@@ -20,10 +20,10 @@ type IBorrowRewardsMarket = {
 };
 
 /**
- * A market's rewards window: what the account can claim there, each reward
- * with its own Claim and one for all of them, a claim already out shown
- * busy. The market page's Rewards cell and My portfolio's lending card open
- * the same one
+ * A market's rewards window: what the account can claim there, a claim
+ * already out shown busy. The market page's Rewards cell gives each reward
+ * its own Claim and one for all of them; My portfolio's loan card asks for
+ * one list with a single Claim (oneClaim)
  */
 export function useBorrowRewardsClaimDialog({
   market,
@@ -32,6 +32,7 @@ export function useBorrowRewardsClaimDialog({
   borrowRewards,
   pendingTxs,
   isError = false,
+  oneClaim = false,
   onClaimed,
 }: {
   market?: IBorrowRewardsMarket | null;
@@ -41,6 +42,8 @@ export function useBorrowRewardsClaimDialog({
   borrowRewards?: IBorrowRewards | null;
   pendingTxs: readonly IStakePendingTx[];
   isError?: boolean;
+  /** one list, one Claim; rewards already being claimed are left out */
+  oneClaim?: boolean;
   onClaimed: () => void | Promise<void>;
 }) {
   const provider = market?.provider;
@@ -111,6 +114,7 @@ export function useBorrowRewardsClaimDialog({
     showBorrowClaimRewardsDialog({
       rewardsDetails,
       pendingClaimIds,
+      oneClaim,
       accountId,
       networkId,
       accountAddress,
@@ -150,6 +154,7 @@ export function useBorrowRewardsClaimDialog({
     marketLogoURI,
     handleBorrowClaim,
     pendingClaimIds,
+    oneClaim,
     onClaimed,
   ]);
 

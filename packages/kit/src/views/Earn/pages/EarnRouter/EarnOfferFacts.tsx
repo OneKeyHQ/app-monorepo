@@ -18,7 +18,10 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
-import type { IStakeEarnDetail } from '@onekeyhq/shared/types/staking';
+import type {
+  IEarnDetailFact,
+  IStakeEarnDetail,
+} from '@onekeyhq/shared/types/staking';
 
 import { EarnText } from '../../../Staking/components/ProtocolDetails/EarnText';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
@@ -121,6 +124,16 @@ const pickCardTip = (detail?: IStakeEarnDetail): IProtocolTip | undefined => {
   );
 };
 
+// How the money comes back out, as the server words it for the vault (B10,
+// VAULT-07): a figure of the strip under its own title, as on the vault
+// page, ahead of any tip
+const pickWithdrawFact = (
+  detail?: IStakeEarnDetail,
+): IEarnDetailFact | undefined =>
+  detail?.facts?.find(
+    (item) => item.key === 'withdraw' && Boolean(item.value?.text?.trim()),
+  );
+
 // A tip's point, for one line: its first sentence up to the dash, colon or
 // semicolon after which these tips go into the detail
 const getTipClause = (tip: IProtocolTip) => {
@@ -134,7 +147,7 @@ const getTipClause = (tip: IProtocolTip) => {
 // A figure of the offer: its name over it, a cell in the card's strip
 function FactCell({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <YStack gap="$0.5" minWidth={0} flexShrink={0}>
+    <YStack gap="$1" minWidth={0} flexShrink={0}>
       <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
         {label}
       </SizableText>
@@ -187,7 +200,7 @@ function NoteLine({ text, tip }: { text: string; tip?: IProtocolTip }) {
     <XStack
       testID="earn-offer-note"
       ai="center"
-      gap="$1.5"
+      gap="$2"
       flex={1}
       minWidth={0}
       minHeight={FACT_ROW_HEIGHT}
@@ -239,6 +252,8 @@ export function EarnOfferFacts({
   onDetails,
   logoURI,
   name,
+  disabled = false,
+  isPhoneStrip = false,
 }: {
   offer: IEarnDesktopHoldOffer;
   symbol: string;
@@ -252,6 +267,12 @@ export function EarnOfferFacts({
   // What the portfolio holds in this offer, in the display currency
   depositedFiatValue?: number;
   onDetails: (offer: IEarnDesktopHoldOffer) => void;
+  // A deposit or a swap is running: the window stays until it ends
+  disabled?: boolean;
+  // Under the phone's form (P410): four cells do not fit, so the bonus and
+  // its end share one, and the whole strip is the way to the vault page
+  // with no mark of its own
+  isPhoneStrip?: boolean;
 }) {
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
@@ -284,9 +305,11 @@ export function EarnOfferFacts({
       }
     });
   const [bonusToken] = bonusTokens.size === 1 ? [...bonusTokens] : [];
+  // The server's own way out leads; a tip stands in where it names none
+  const withdrawFact = offer.isFixedRate ? undefined : pickWithdrawFact(detail);
   // A tip about the bonus says what its rows already do (Spark's: the
   // campaign's dates and pool); another tip says something they don't
-  let tip = offer.isFixedRate ? undefined : pickCardTip(detail);
+  let tip = offer.isFixedRate || withdrawFact ? undefined : pickCardTip(detail);
   const tipClause = tip ? getTipClause(tip) : undefined;
   if (apyParts?.bonus && tipClause && /campaign|bonus/i.test(tipClause)) {
     tip = undefined;
@@ -297,12 +320,18 @@ export function EarnOfferFacts({
       : undefined;
 
   const cells: ReactNode[] = [];
-  // What is already in it leads: the one figure that is the user's own
+  // What is already in it leads: the one figure that is the user's own,
+  // named as its kind of position is (a market's is supplied)
   if (depositedFiatValue && depositedFiatValue > 0) {
     cells.push(
       <FactCell
         key="deposited"
-        label={intl.formatMessage({ id: ETranslations.earn_deposited })}
+        label={intl.formatMessage({
+          id:
+            offer.kind === 'lending'
+              ? ETranslations.wallet_defi_asset_type_supplied
+              : ETranslations.earn_deposited,
+        })}
       >
         <NumberSizeableTextWrapper
           hideValue
@@ -315,11 +344,42 @@ export function EarnOfferFacts({
       </FactCell>,
     );
   }
+  if (withdrawFact) {
+    cells.push(
+      <FactCell
+        key="withdraw"
+        label={
+          withdrawFact.title?.text?.trim() ||
+          intl.formatMessage({ id: ETranslations.global_withdraw })
+        }
+      >
+        {/* The strip keeps its own size; the server's color stays */}
+        <EarnText
+          text={{
+            text: withdrawFact.value.text.trim(),
+            color: withdrawFact.value.color,
+          }}
+          size="$bodyMdMedium"
+          numberOfLines={1}
+        />
+      </FactCell>,
+    );
+  }
+  const bonusEnds = Boolean(
+    apyParts?.bonus && campaignEnd && bonusDaysLeft > 0,
+  );
   // The bonus alone: the card's rate is the total, and the base is what is
   // left of it
   if (apyParts?.bonus) {
     cells.push(
-      <FactCell key="bonus" label={copy.bonus}>
+      <FactCell
+        key="bonus"
+        label={
+          isPhoneStrip && bonusEnds
+            ? `${copy.bonus}, ${copy.days(bonusDaysLeft)}`
+            : copy.bonus
+        }
+      >
         <SizableText size="$bodyMdMedium" color={apyParts.bonusColor}>
           {apyParts.bonus}
         </SizableText>
@@ -335,7 +395,7 @@ export function EarnOfferFacts({
   }
   // How long the bonus has left, which is what weighs in a choice; its date
   // on hover
-  if (apyParts?.bonus && campaignEnd && bonusDaysLeft > 0) {
+  if (bonusEnds && campaignEnd && !isPhoneStrip) {
     cells.push(
       <FactCell key="ends" label={copy.endsIn}>
         <Tooltip
@@ -395,6 +455,7 @@ export function EarnOfferFacts({
       testID="earn-offer-details"
       role="link"
       aria-label={detailsLabel}
+      aria-disabled={disabled ? true : undefined}
       mt="$3"
       ai="center"
       gap="$2"
@@ -405,15 +466,15 @@ export function EarnOfferFacts({
       pr="$2"
       py="$2"
       userSelect="none"
-      cursor="pointer"
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ bg: '$bgActive' }}
+      cursor={disabled ? 'default' : 'pointer'}
+      hoverStyle={disabled ? undefined : { bg: '$bgHover' }}
+      pressStyle={disabled ? undefined : { bg: '$bgActive' }}
       // The card under it is already the one picked
       onPress={(event: { stopPropagation: () => void }) => {
         event.stopPropagation();
-        handleDetails();
+        if (!disabled) handleDetails();
       }}
-      {...buildKeyboardPressProps(handleDetails, 2)}
+      {...(disabled ? undefined : buildKeyboardPressProps(handleDetails, 2))}
     >
       {logoURI ? (
         <Image
@@ -435,7 +496,7 @@ export function EarnOfferFacts({
       >
         {lead}
       </XStack>
-      {cells.length && noteText ? (
+      {cells.length && noteText && !isPhoneStrip ? (
         <NoteMark text={noteText} tip={noteTip} />
       ) : null}
       <Icon

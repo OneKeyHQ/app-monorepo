@@ -57,6 +57,15 @@ jest.mock('@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth', () => ({
   useOneKeyAuth: () => mockUseOneKeyAuth(),
 }));
 
+// The display currency of the user. The server converts the amounts to it, so
+// a change of it asks every query again.
+let mockCurrencyId = 'usd';
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSettingsPersistAtom: () => [
+    { currencyInfo: { id: mockCurrencyId, symbol: mockCurrencyId } },
+  ],
+}));
+
 // Every subsidy diagnostics line: (method, payload).
 const mockSubsidyLog: jest.Mock<void, [string, Record<string, unknown>]> =
   jest.fn();
@@ -166,8 +175,26 @@ function deferred<T>() {
 beforeEach(() => {
   jest.clearAllMocks();
   mockGetAccountNameFromAddress.mockResolvedValue([]);
+  mockCurrencyId = 'usd';
   clearSubsidyRecordsCache();
 });
+
+// What the server answers for the settled record in a given display currency.
+function convertedGaRecord(currency: string, value: string) {
+  return {
+    ...settledGaRecord,
+    ga: {
+      ...settledGaRecord.ga,
+      sponsorCostFiat: {
+        value,
+        currency,
+        rate: '7.125',
+        rateUpdatedAt: '2026-12-08T09:00:00.000Z',
+        basis: 'reconcile_time_usd_at_current_rate',
+      },
+    },
+  };
+}
 
 describe('useSubsidyIdentity', () => {
   it('is undefined while signed out', () => {
@@ -273,6 +300,103 @@ describe('useDesktopSubsidyHistory', () => {
   });
 });
 
+describe('display currency', () => {
+  it('asks again when the display currency changes and shows nothing of the other currency meanwhile', async () => {
+    const converted = deferred<ReturnType<typeof historyResponse>>();
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [settledGaRecord] }),
+    );
+    mockFetchSubsidyHistory.mockReturnValueOnce(converted.promise);
+
+    const { result, rerender } = renderHook(() =>
+      useSubsidyRecentHistory('user-a'),
+    );
+    await waitFor(() =>
+      expect(result.current.data?.items[0].amount).toEqual({
+        value: '0.08',
+        currency: 'usd',
+      }),
+    );
+
+    mockCurrencyId = 'cny';
+    rerender();
+    expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isLoading).toBe(true);
+
+    await act(async () => {
+      converted.resolve(
+        historyResponse({ items: [convertedGaRecord('cny', '0.57')] }),
+      );
+      await converted.promise;
+    });
+    await waitFor(() =>
+      expect(result.current.data?.items[0].amount).toEqual({
+        value: '0.57',
+        currency: 'cny',
+      }),
+    );
+  });
+
+  it('paints on reopen only the result cached for the current display currency', async () => {
+    mockFetchSubsidySummary.mockResolvedValue(summaryResponse('0.08'));
+    const first = renderHook(() => useSubsidySummary('user-a'));
+    await waitFor(() => expect(first.result.current.data).toBeDefined());
+    first.unmount();
+
+    // Reopened after a change of currency: the USD totals are not the answer.
+    mockCurrencyId = 'cny';
+    const second = renderHook(() => useSubsidySummary('user-a'));
+    expect(second.result.current.data).toBeUndefined();
+    expect(second.result.current.isLoading).toBe(true);
+    await waitFor(() => expect(second.result.current.data).toBeDefined());
+    second.unmount();
+
+    // Back to the first currency: its result is still there to paint.
+    mockCurrencyId = 'usd';
+    const third = renderHook(() => useSubsidySummary('user-a'));
+    expect(third.result.current.isLoading).toBe(false);
+    expect(third.result.current.data?.sponsorCost).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
+    third.unmount();
+  });
+
+  it('starts the desktop list over in the new currency instead of continuing its buffer', async () => {
+    const second = { ...settledGaRecord, id: 'second' };
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [settledGaRecord], nextCursor: 'next' }),
+    );
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [second] }),
+    );
+    const { result, rerender } = renderHook(() =>
+      useDesktopSubsidyHistory('user-a'),
+    );
+    await waitFor(() => expect(result.current.data?.hasMore).toBe(true));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.data?.items).toHaveLength(2));
+
+    mockFetchSubsidyHistory.mockResolvedValueOnce(
+      historyResponse({ items: [convertedGaRecord('cny', '0.57')] }),
+    );
+    mockCurrencyId = 'cny';
+    rerender();
+    await waitFor(() =>
+      expect(result.current.data?.items.map((item) => item.amount)).toEqual([
+        { value: '0.57', currency: 'cny' },
+      ]),
+    );
+    // The first batch again, not the one after the buffered records.
+    expect(mockFetchSubsidyHistory).toHaveBeenLastCalledWith({
+      onekeyUserId: 'user-a',
+      limit: 50,
+      page: undefined,
+    });
+  });
+});
+
 describe('useSubsidyRecentHistory', () => {
   it('sends nothing while signed out', async () => {
     const { result } = renderHook(() => useSubsidyRecentHistory(undefined));
@@ -348,20 +472,19 @@ describe('useSubsidyRecentHistory', () => {
     ]);
   });
 
-  it('shows the shortened address when multiple wallets match', async () => {
+  it('shows the first named account in wallet priority order when multiple wallets match', async () => {
     const address = '0x1234567890abcdef1234567890abcdef12345678';
     mockFetchSubsidyHistory.mockResolvedValueOnce(
       historyResponse({ items: [{ ...tronRecord, address }] }),
     );
     mockGetAccountNameFromAddress.mockResolvedValueOnce([
+      { walletName: 'Hardware', accountName: '' },
       { walletName: 'HD', accountName: 'Savings' },
       { walletName: 'Imported', accountName: 'Account 1' },
     ]);
     const { result } = renderHook(() => useSubsidyRecentHistory('user-a'));
     await waitFor(() =>
-      expect(result.current.data?.items[0].accountLabel).toBe(
-        '0x123456...345678',
-      ),
+      expect(result.current.data?.items[0].accountLabel).toBe('HD · Savings'),
     );
   });
 
@@ -1025,7 +1148,7 @@ describe('useSubsidySummary', () => {
 
     await waitFor(() => expect(result.current.data).toBeDefined());
     expect(result.current.data).toEqual({
-      sponsorCostUsd: '0.2',
+      sponsorCost: { value: '0.2', currency: 'usd' },
       gaSettledCount: 2,
       tronAcceptedCount: 1,
     });
@@ -1086,7 +1209,10 @@ describe('pending record poll', () => {
 
     await waitOnePoll();
     expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
-    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
     expect(result.current.data?.items[0].statusId).toBeUndefined();
 
     // Settled: the poll is over.
@@ -1127,7 +1253,10 @@ describe('pending record poll', () => {
       poll.resolve(settledHistory());
       await jest.advanceTimersByTimeAsync(0);
     });
-    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
   });
 
   it('changes nothing when a poll fails and asks again a minute later', async () => {
@@ -1151,7 +1280,10 @@ describe('pending record poll', () => {
     );
 
     await waitOnePoll();
-    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
   });
 
   it('refreshes the totals together with the records', async () => {
@@ -1164,12 +1296,15 @@ describe('pending record poll', () => {
       summary: useSubsidySummary('user-a'),
     }));
     await flush();
-    expect(result.current.summary.data?.sponsorCostUsd).toBe('0');
+    expect(result.current.summary.data?.sponsorCost).toEqual({ value: '0' });
 
     await waitOnePoll();
 
     expect(result.current.summary.data).toEqual(
-      expect.objectContaining({ sponsorCostUsd: '0.08', gaSettledCount: 1 }),
+      expect.objectContaining({
+        sponsorCost: { value: '0.08', currency: 'usd' },
+        gaSettledCount: 1,
+      }),
     );
     expect(result.current.summary.isFetching).toBe(false);
   });
@@ -1238,7 +1373,10 @@ describe('pending record poll', () => {
       reload.resolve(settledHistory());
       await jest.advanceTimersByTimeAsync(0);
     });
-    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
     expect(result.current.isFetching).toBe(false);
   });
 
@@ -1286,7 +1424,10 @@ describe('pending record poll', () => {
     );
 
     await waitOnePoll();
-    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
 
     await waitOnePoll();
     expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
@@ -1338,13 +1479,19 @@ describe('pending record poll', () => {
 
     // The record shows its amount, the totals do not count it yet: silent,
     // but not final.
-    expect(result.current.history.data?.items[0].amountUsd).toBe('0.08');
-    expect(result.current.summary.data?.sponsorCostUsd).toBe('0');
+    expect(result.current.history.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
+    expect(result.current.summary.data?.sponsorCost).toEqual({ value: '0' });
     expect(result.current.summary.isRefreshError).toBe(false);
 
     await waitOnePoll();
     expect(mockFetchSubsidySummary).toHaveBeenCalledTimes(3);
-    expect(result.current.summary.data?.sponsorCostUsd).toBe('0.08');
+    expect(result.current.summary.data?.sponsorCost).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
 
     // Everything agrees again: the poll is over.
     const historyCalls = mockFetchSubsidyHistory.mock.calls.length;
@@ -1416,18 +1563,27 @@ describe('pending record poll', () => {
       summary: useSubsidySummary('user-a'),
     }));
     await flush();
-    expect(overview.result.current.summary.data?.sponsorCostUsd).toBe('0');
+    expect(overview.result.current.summary.data?.sponsorCost).toEqual({
+      value: '0',
+    });
 
     const list = renderHook(() =>
       useSubsidyHistoryPage('user-a', { page: 1, pageSize: 8 }),
     );
     await flush();
 
-    expect(list.result.current.data?.items[0].amountUsd).toBe('0.08');
-    expect(overview.result.current.summary.data?.sponsorCostUsd).toBe('0.08');
-    expect(overview.result.current.history.data?.items[0].amountUsd).toBe(
-      '0.08',
-    );
+    expect(list.result.current.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
+    expect(overview.result.current.summary.data?.sponsorCost).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
+    expect(overview.result.current.history.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
     // The recent records twice, the list once: it is not asked again for
     // what it just loaded.
     expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(3);
@@ -1499,12 +1655,17 @@ describe('pending record poll', () => {
     renderHook(() => useSubsidyHistoryPage('user-a', { page: 1, pageSize: 8 }));
     await flush();
     // Nobody asked for this refresh: its failure shows nothing.
-    expect(overview.result.current.summary.data?.sponsorCostUsd).toBe('0');
+    expect(overview.result.current.summary.data?.sponsorCost).toEqual({
+      value: '0',
+    });
     expect(overview.result.current.summary.isRefreshError).toBe(false);
 
     await waitOnePoll();
 
-    expect(overview.result.current.summary.data?.sponsorCostUsd).toBe('0.08');
+    expect(overview.result.current.summary.data?.sponsorCost).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
     await waitOnePoll();
     expect(jest.getTimerCount()).toBe(0);
   });
@@ -1526,7 +1687,10 @@ describe('pending record poll', () => {
       limit: 50,
       page: undefined,
     });
-    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
     expect(result.current.isFetching).toBe(false);
 
     // Settled: the poll is over.
@@ -1578,7 +1742,10 @@ describe('pending record poll', () => {
       settledGaRecord.id,
       'older',
     ]);
-    expect(result.current.data?.items[1].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[1].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
     expect(result.current.data?.total).toBe(3);
     // The end of the buffer is still where the list had reached.
     expect(result.current.data?.hasMore).toBe(false);
@@ -1626,7 +1793,10 @@ describe('pending record poll', () => {
       settledGaRecord.id,
       'older',
     ]);
-    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
     expect(result.current.data?.isPartial).toBe(true);
 
     await waitOnePoll();
@@ -1668,7 +1838,10 @@ describe('pending record poll', () => {
       'older',
       'oldest',
     ]);
-    expect(result.current.data?.items[0].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[0].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
   });
 
   it('starts no poll for a pending desktop record on another local page', async () => {
@@ -1695,7 +1868,10 @@ describe('pending record poll', () => {
     act(() => result.current.setPageRows(result.current.data?.items.slice(1)));
     await waitOnePoll();
     expect(mockFetchSubsidyHistory).toHaveBeenCalledTimes(2);
-    expect(result.current.data?.items[1].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[1].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
 
     // Settled: the poll is over.
     await waitOnePoll();
@@ -1752,7 +1928,10 @@ describe('pending record poll', () => {
       'older-pending',
       'oldest',
     ]);
-    expect(result.current.data?.items[1].amountUsd).toBe('0.08');
+    expect(result.current.data?.items[1].amount).toEqual({
+      value: '0.08',
+      currency: 'usd',
+    });
     expect(result.current.data?.hasMore).toBe(false);
 
     // Settled: the poll is over.

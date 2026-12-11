@@ -9,7 +9,6 @@ import {
   useState,
 } from 'react';
 
-import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import {
   NavigationContext,
   NavigationRouteContext,
@@ -64,15 +63,22 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { useGasAccountAnalyticsContext } from '@onekeyhq/kit/src/views/SignatureConfirm/hooks/useGasAccountAnalyticsContext';
-import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useDevSettingsPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { getDevSettingsSkipInsufficientBalanceCheck } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import { SafePreActionsGuardError } from '@onekeyhq/shared/src/errors/SafePreActionsGuardError';
 import { isSwapReviewQuoteExpiredWithoutSubmission } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
-import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
-import { isHardwareErrorByCode } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import { isOneKeyHardwareError } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import {
+  isExternalWalletRejection,
+  isLocalSignCancellation,
+} from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import {
   EGasAccountRequestStage,
   getGasAccountErrorCode,
@@ -377,6 +383,20 @@ function TxConfirmActions(props: IProps) {
   );
   const { bottom } = useSafeAreaInsets();
   const [tronResourceRentalInfo] = useTronResourceRentalInfoAtom();
+  const [devSettings] = useDevSettingsPersistAtom();
+  // Developer setting for QA: a tx that is only signed needs no funds. A
+  // TRON resource rental is paid before the signing whatever that setting
+  // says, and an external account's connector sends the tx while signing
+  // it, so the balance check stays for both. It stays for a request from a
+  // site as well: the site is handed what was signed and can send it.
+  const skipInsufficientBalanceCheck =
+    getDevSettingsSkipInsufficientBalanceCheck(devSettings) &&
+    !sourceInfo &&
+    !accountUtils.isExternalAccount({ accountId }) &&
+    !(
+      tronResourceRentalInfo?.isResourceRentalNeeded &&
+      tronResourceRentalInfo?.isResourceRentalEnabled
+    );
   const [txFeeInfoInit] = useTxFeeInfoInitAtom();
   const [decodedTxsInit] = useDecodedTxsInitAtom();
   const [customRpcStatus] = useCustomRpcStatusAtom();
@@ -1099,6 +1119,7 @@ function TxConfirmActions(props: IProps) {
           preserveBatchTxIds,
           feeInfos: sendSelectedFeeInfo?.feeInfos,
           signOnly,
+          devSignOnlyRequired: skipInsufficientBalanceCheck,
           sourceInfo,
           replaceTxInfo,
           transferPayload,
@@ -1230,7 +1251,17 @@ function TxConfirmActions(props: IProps) {
 
       void dappApprove.resolve({ result: signedTx });
 
-      if (accountUtils.isQrAccount({ accountId })) {
+      // A QR account may still have the legacy scanner page on top, which
+      // is closed here before the confirm page leaves below. A confirm page
+      // pushed onto a flow that goes on (popStack: false, e.g. the txs of a
+      // split bulk send) closes nothing else: with no scanner on top this
+      // would take the confirm page, and the pop below the page under it.
+      if (
+        accountUtils.isQrAccount({ accountId }) &&
+        (popStack ||
+          rootNavigationRef.current?.getCurrentRoute()?.name ===
+            EScanQrCodeModalPages.ScanQrCodeStack)
+      ) {
         navigation.popStack();
       }
 
@@ -1353,19 +1384,22 @@ function TxConfirmActions(props: IProps) {
       // });
       // Local password/device cancellation happens before broadcasting. A
       // batch or pre-send transaction may already have produced side effects.
+      const isExternal = accountUtils.isExternalAccount({ accountId });
+      const walletRejected = isExternal
+        ? isExternalWalletRejection(e)
+        : isLocalSignCancellation(e);
+      // The device signs before the send is broadcast: one it failed (a lost
+      // connection, a wrong PIN) sent nothing either, but keeps its toast
+      const failedOnDevice = !isExternal && isOneKeyHardwareError(e);
       const cancelledBeforeBroadcast =
         !transactionSubmitted &&
         !preActionsMayHaveAffectedSend &&
         newUnsignedTxs.length === 1 &&
-        !accountUtils.isExternalAccount({ accountId }) &&
-        ((e as IOneKeyError)?.className ===
-          EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
-          (e as IOneKeyError)?.className ===
-            EOneKeyErrorClassNames.HardwareUserCancelFromOutside ||
-          isHardwareErrorByCode({
-            error: e as IOneKeyError,
-            code: HardwareErrorCode.ActionCancelled,
-          }));
+        (walletRejected || failedOnDevice);
+      // A flow that handles its own failures stays quiet when the wallet
+      // turned the signature down, also after pre-actions or within a batch:
+      // no toast of the wallet's own words
+      if (walletRejected && onSafePreSendFail) muteHandledErrorToast(e);
       (cancelledBeforeBroadcast ? (onSafePreSendFail ?? onFail) : onFail)?.(
         e as Error,
       );
@@ -1413,6 +1447,7 @@ function TxConfirmActions(props: IProps) {
     checkFeeInfoIsOverflow,
     showFeeInfoOverflowConfirm,
     signOnly,
+    skipInsufficientBalanceCheck,
     transferPayload,
     sentTxsTrackingId,
     handleGasAccountSubmitError,
@@ -1699,10 +1734,11 @@ function TxConfirmActions(props: IProps) {
     // A result-unknown Gas Account send may already be on chain: never allow
     // a second attempt from this page.
     if (gasAccountSubmitResultUnknown) return true;
+    if (nativeTokenInfo.isLoading) return true;
     if (
-      nativeTokenInfo.isLoading ||
-      sendTxStatus.isInsufficientNativeBalance ||
-      sendTxStatus.isInsufficientTokenBalance
+      !skipInsufficientBalanceCheck &&
+      (sendTxStatus.isInsufficientNativeBalance ||
+        sendTxStatus.isInsufficientTokenBalance)
     )
       return true;
     if (isBuildingDecodedTxs) return true;
@@ -1732,6 +1768,7 @@ function TxConfirmActions(props: IProps) {
     gasAccountSubmitResultUnknown,
     sendTxStatus.isInsufficientNativeBalance,
     sendTxStatus.isInsufficientTokenBalance,
+    skipInsufficientBalanceCheck,
     nativeTokenInfo.isLoading,
     isBuildingDecodedTxs,
     sendSelectedFeeInfo,

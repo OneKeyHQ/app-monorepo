@@ -56,7 +56,11 @@ import type { IApiAvailabilityTiming } from '@onekeyhq/shared/src/request/availa
 import { withCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 import { getRequestHeaders } from '@onekeyhq/shared/src/request/Interceptor';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
-import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  memoizee,
+  shareAsyncRead,
+} from '@onekeyhq/shared/src/utils/cacheUtils';
+import type { ISharedAsyncRead } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
   buildRecoveredEarnSwapHistory,
   isEarnSwapRecovery,
@@ -866,6 +870,35 @@ export default class ServiceSwap extends ServiceBase {
     }
   }
 
+  private swapNetworksReads = new Map<
+    string,
+    ISharedAsyncRead<IFetchResponse<ISwapNetworkBase[]>>
+  >();
+
+  private swapProvidersReads = new Map<
+    string,
+    ISharedAsyncRead<ISwapServiceProvider[]>
+  >();
+
+  private swapProviderNetworksReads = new Map<
+    string,
+    ISharedAsyncRead<Pick<ISwapNetworkBase, 'networkId'>[]>
+  >();
+
+  private async getSwapCatalogReadKey(
+    endpoint: string | undefined,
+    provider?: string,
+  ) {
+    const settings = await settingsPersistAtom.get();
+    return JSON.stringify([
+      endpoint,
+      provider,
+      settings?.locale,
+      settings?.currencyInfo?.id,
+      settings?.theme,
+    ]);
+  }
+
   @backgroundMethod()
   @toastIfError()
   async fetchSwapNetworks(options?: {
@@ -878,11 +911,38 @@ export default class ServiceSwap extends ServiceBase {
         protocol,
       };
       const client = await this.getClient(EServiceEndpointEnum.Swap);
-      const { data } = await client.get<IFetchResponse<ISwapNetworkBase[]>>(
-        '/swap/v1/networks',
-        // Bound transport separately from the UI's default-token wait budget.
-        { params: requestParams, timeout: 10_000 },
+      const key = await this.getSwapCatalogReadKey(client.defaults?.baseURL);
+      const request = shareAsyncRead(
+        this.swapNetworksReads,
+        key,
+        async () => {
+          const response = await client.get<IFetchResponse<ISwapNetworkBase[]>>(
+            '/swap/v1/networks',
+            // Bound transport separately from the UI's default-token wait budget.
+            { params: requestParams, timeout: 10_000 },
+          );
+          return response.data;
+        },
+        (response) => (response?.data?.length ? 4000 : 0),
       );
+      const catalogRead = this.swapNetworksReads.get(key);
+      const data = await request.catch((error: unknown) => {
+        // Each caller owns its toast policy, which mutates the error.
+        if (
+          catalogRead &&
+          catalogRead.consumers > 1 &&
+          error instanceof Error
+        ) {
+          const callerError = new Error(error.message);
+          Object.setPrototypeOf(callerError, Object.getPrototypeOf(error));
+          Object.defineProperties(
+            callerError,
+            Object.getOwnPropertyDescriptors(error),
+          );
+          throw callerError;
+        }
+        throw error;
+      });
       const allClientSupportNetworks =
         await this.backgroundApi.serviceNetwork.getAllNetworks({
           clearCache: options?.refreshClientNetworks,
@@ -2838,19 +2898,28 @@ export default class ServiceSwap extends ServiceBase {
     provider: string;
   }): Promise<Pick<ISwapNetworkBase, 'networkId'>[]> {
     const client = await this.getClient(EServiceEndpointEnum.Swap);
-    const { data } = await client.get<
-      IFetchResponse<Pick<ISwapNetworkBase, 'networkId'>[]>
-    >('/swap/v1/provider/support-networks', { params: { provider } });
-    return data?.data ?? [];
+    const key = await this.getSwapCatalogReadKey(
+      client.defaults?.baseURL,
+      provider,
+    );
+    return shareAsyncRead(this.swapProviderNetworksReads, key, async () => {
+      const { data } = await client.get<
+        IFetchResponse<Pick<ISwapNetworkBase, 'networkId'>[]>
+      >('/swap/v1/provider/support-networks', { params: { provider } });
+      return data?.data ?? [];
+    });
   }
 
   @backgroundMethod()
   async getSwapProviderManager() {
     const client = await this.getClient(EServiceEndpointEnum.Swap);
-    const resp = await client.get<{
-      data: ISwapServiceProvider[];
-    }>(`/swap/v1/providers/list`);
-    return resp.data.data;
+    const key = await this.getSwapCatalogReadKey(client.defaults?.baseURL);
+    return shareAsyncRead(this.swapProvidersReads, key, async () => {
+      const resp = await client.get<{
+        data: ISwapServiceProvider[];
+      }>(`/swap/v1/providers/list`);
+      return resp.data.data;
+    });
   }
 
   @backgroundMethod()

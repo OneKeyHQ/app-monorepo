@@ -6,6 +6,7 @@ import { Toast } from '@onekeyhq/components';
 import type { IEncodedTx } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
+import { showEarnErrorToast } from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnErrorToast';
 import {
   getTaskAccountAddress,
   isTaskAccountCurrent,
@@ -695,12 +696,10 @@ export function useUniversalBorrowRepayWithCollateral({
             }),
             onAsyncError: (error) => {
               if (isCurrent()) {
-                Toast.error({
-                  title:
-                    error instanceof Error
-                      ? error.message
-                      : intl.formatMessage({ id: ETranslations.global_failed }),
-                });
+                showEarnErrorToast(
+                  error,
+                  intl.formatMessage({ id: ETranslations.global_failed }),
+                );
               }
             },
           });
@@ -945,45 +944,14 @@ export function useUniversalBorrowRepayWithCollateral({
                           requireFinalizedFailure: true,
                         },
                       );
-                    if (
-                      (finality !== 'finalized' && finality !== 'failed') ||
-                      !(await isValid())
-                    )
-                      return false;
-                    const detail =
-                      await backgroundApiProxy.serviceStaking.getEarnOrderDetail(
-                        {
-                          accountId,
-                          networkId,
-                          orderId: built.orderId,
-                          expectedAccountAddress: frozenAddress,
-                        },
-                      );
-                    if (
-                      !(await isValid()) ||
-                      detail?.orderId !== built.orderId ||
-                      detail.networkId !== networkId ||
-                      detail.provider?.toLowerCase() !== 'kamino' ||
-                      detail.action !== 'repayWithColl' ||
-                      detail.txId !== txid ||
-                      detail.status !==
-                        (finality === 'finalized' ? 'success' : 'failed')
-                    )
-                      return false;
-                    const updated =
-                      await backgroundApiProxy.serviceStaking.updateOrderStatusByTxId(
-                        {
-                          currentTxId: txid,
-                          expectedOrderId: built.orderId,
-                          expectedNetworkId: networkId,
-                          expectedRecordAttemptId: recordAttemptId,
-                          status:
-                            finality === 'finalized'
-                              ? EDecodedTxStatus.Confirmed
-                              : EDecodedTxStatus.Failed,
-                        },
-                      );
-                    return updated && (await isValid());
+                    // A final chain result settles this repay whether or not
+                    // the server has its order. The local order stays pending
+                    // so history reporting still sends it to the server once
+                    // it sees the same result.
+                    return (
+                      (finality === 'finalized' || finality === 'failed') &&
+                      (await isValid())
+                    );
                   } catch {
                     return false;
                   }
@@ -1330,14 +1298,10 @@ export function useUniversalBorrowRepayWithCollateral({
         return didSucceed;
       } catch (error) {
         if (!isCurrent()) return false;
-        Toast.error({
-          title:
-            error instanceof Error && error.message
-              ? error.message
-              : intl.formatMessage({
-                  id: ETranslations.global_failed,
-                }),
-        });
+        showEarnErrorToast(
+          error,
+          intl.formatMessage({ id: ETranslations.global_failed }),
+        );
         onFail?.(error as Error);
         return false;
       }
@@ -1523,17 +1487,10 @@ export function useUniversalBorrowSetEMode({
             autoHandleError: false,
           });
       } catch (error) {
-        if (
-          (error as { autoToast?: boolean } | undefined)?.autoToast !== true
-        ) {
-          const message = (error as { message?: unknown } | undefined)?.message;
-          Toast.error({
-            title:
-              typeof message === 'string' && message
-                ? message
-                : intl.formatMessage({ id: ETranslations.global_failed }),
-          });
-        }
+        showEarnErrorToast(
+          error,
+          intl.formatMessage({ id: ETranslations.global_failed }),
+        );
         throw error;
       }
 
@@ -1689,17 +1646,10 @@ export function useUniversalBorrowSetCollateral({
           );
       } catch (error) {
         if (!isCurrent()) return false;
-        if (
-          (error as { autoToast?: boolean } | undefined)?.autoToast !== true
-        ) {
-          const message = (error as { message?: unknown } | undefined)?.message;
-          Toast.error({
-            title:
-              typeof message === 'string' && message
-                ? message
-                : intl.formatMessage({ id: ETranslations.global_failed }),
-          });
-        }
+        showEarnErrorToast(
+          error,
+          intl.formatMessage({ id: ETranslations.global_failed }),
+        );
         throw error;
       }
 

@@ -631,8 +631,7 @@ const SwapInputContainer = ({
     leading: true,
   });
 
-  // A loaded zero balance keeps the Top up chip visible (subdued, because the
-  // action button already reads "Deposit to Trade") and turns Max into a
+  // A loaded zero balance keeps the Top up chip visible and turns Max into a
   // refresh action so the user can re-check the balance after depositing.
   // The balance atom holds '' until it loads and keeps its last value through
   // a same-token refresh, so the chip and the refresh control stay put while
@@ -744,7 +743,11 @@ const SwapInputContainer = ({
               multiplierStatus !== 'ready' || isScopedSourceBalanceUnavailable
             }
             showActionBuy={showActionBuy}
-            actionBuyHighlighted={!isFromBalanceLoadedZero}
+            // The chip shows for a zero or short balance, where the action
+            // button is already the top-up entry, so it stays subdued. Selling
+            // a stock token keeps the disabled insufficient-balance button,
+            // which leaves the chip as the only way to top up.
+            actionBuyHighlighted={Boolean(fromToken?.isStock)}
             onDepositClose={refreshTokenBalance}
             onSelectStage={onSelectPercentageStage}
           />

@@ -46,6 +46,7 @@ describe('module ID registry CLI helpers', () => {
     'packages/kit/src/hooks/useNativeListSnapshot.ts',
     'packages/kit/src/hooks/useNativeListTheme.ts',
     'packages/kit/src/utils/nativeListText.ts',
+    'packages/kit/src/views/Earn/hooks/useEarnLayout.ts',
   ])('resolves %s in strict mobile builds', (filename) => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
     expect(existsSync(path.resolve(__dirname, '../../../..', filename))).toBe(

@@ -10,6 +10,8 @@ import type {
   IResponseAppUpdateInfo,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
+  APP_UPDATE_DOWNLOAD_ENTRY_STATUSES,
+  APP_UPDATE_IN_FLIGHT_STATUSES,
   EAppUpdateStatus,
   EPendingInstallTaskAction,
   EPendingInstallTaskStatus,
@@ -19,6 +21,7 @@ import {
   getUpdateFileType,
   isAutoUpdateStrategy,
   isFirstLaunchAfterUpdated,
+  isLegalAppUpdateTransition,
   normalizeFeaturedChangelog,
   resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -1883,13 +1886,93 @@ class ServiceAppUpdate extends ServiceBase {
     );
   }
 
-  // States from which downloadPackage is allowed to be called
-  static DOWNLOAD_ENTRY_STATUSES: EAppUpdateStatus[] = [
-    EAppUpdateStatus.notify,
-    EAppUpdateStatus.done,
-    EAppUpdateStatus.downloadPackage, // retry during download
-    ...ServiceAppUpdate.FAILED_STATUSES,
-  ];
+  // States from which downloadPackage is allowed to be called (derived from state machine)
+  static DOWNLOAD_ENTRY_STATUSES: EAppUpdateStatus[] = Array.from(
+    APP_UPDATE_DOWNLOAD_ENTRY_STATUSES,
+  );
+
+  private armStageWatchdog(
+    stage: 'download' | 'downloadASC' | 'verifyASC' | 'verifyPackage',
+  ) {
+    clearTimeout(downloadTimeoutId);
+    // Keep verify-stage watchdogs longer than the 30m download window so
+    // slow GPG/hash steps never prematurely fail while still guaranteeing
+    // bounded recovery against permanent hangs (V5).
+    const timeoutMs =
+      stage === 'download'
+        ? timerUtils.getTimeDurationMs({ minute: 30 })
+        : timerUtils.getTimeDurationMs({ minute: 60 });
+    downloadTimeoutId = setTimeout(async () => {
+      switch (stage) {
+        case 'download':
+          await this.downloadPackageFailed({
+            code: EUpdateErrorCode.timeout,
+            step: 'download',
+          });
+          break;
+        case 'downloadASC':
+          await this.downloadASCFailed({
+            code: EUpdateErrorCode.timeout,
+            step: 'downloadASC',
+          });
+          break;
+        case 'verifyASC':
+          await this.verifyASCFailed({
+            code: EUpdateErrorCode.timeout,
+            step: 'verifyASC',
+          });
+          break;
+        case 'verifyPackage':
+          await this.verifyPackageFailed({
+            code: EUpdateErrorCode.timeout,
+            step: 'verifyPackage',
+          });
+          break;
+        default:
+          break;
+      }
+    }, timeoutMs);
+    (downloadTimeoutId as { unref?: () => void })?.unref?.();
+  }
+
+  /**
+   * Safely unwinds an in-flight download/verification step when cancelled so
+   * persisted status never remains stuck with no active worker (V3/V5).
+   */
+  @backgroundMethod()
+  public async cancelInFlightUpdate(expectedTarget?: {
+    latestVersion?: string;
+    jsBundleVersion?: string;
+  }): Promise<void> {
+    await this.appShellTargetMutex.runExclusive(async () => {
+      clearTimeout(downloadTimeoutId);
+      await appUpdatePersistAtom.set((prev) => {
+        if (!APP_UPDATE_IN_FLIGHT_STATUSES.has(prev.status)) {
+          return prev;
+        }
+        if (
+          expectedTarget &&
+          (prev.latestVersion !== expectedTarget.latestVersion ||
+            prev.jsBundleVersion !== expectedTarget.jsBundleVersion)
+        ) {
+          return prev;
+        }
+        if (!isLegalAppUpdateTransition(prev.status, EAppUpdateStatus.notify)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          status: EAppUpdateStatus.notify,
+          errorText: undefined,
+          updateError: undefined,
+          downloadedEvent:
+            prev.status === EAppUpdateStatus.downloadPackage
+              ? undefined
+              : prev.downloadedEvent,
+        };
+      });
+    });
+  }
 
   @backgroundMethod()
   public async downloadPackage(
@@ -1918,24 +2001,17 @@ class ServiceAppUpdate extends ServiceBase {
       ) {
         return false;
       }
-      if (!ServiceAppUpdate.DOWNLOAD_ENTRY_STATUSES.includes(status)) {
+      if (
+        !isLegalAppUpdateTransition(status, EAppUpdateStatus.downloadPackage)
+      ) {
         defaultLogger.app.appUpdate.log(
           `downloadPackage: rejected, current status=${status}`,
         );
         return false;
       }
       if (!(await this.canDownloadCurrentTarget())) return false;
-      clearTimeout(downloadTimeoutId);
       clearTimeout(failedRecoveryTimerId);
-      downloadTimeoutId = setTimeout(
-        async () => {
-          await this.downloadPackageFailed({
-            code: EUpdateErrorCode.timeout,
-            step: 'download',
-          });
-        },
-        timerUtils.getTimeDurationMs({ minute: 30 }),
-      );
+      this.armStageWatchdog('download');
       await appUpdatePersistAtom.set((prev) => ({
         ...prev,
         errorText: undefined,
@@ -2087,19 +2163,21 @@ class ServiceAppUpdate extends ServiceBase {
       safeError,
       snapshot,
     );
-    await appUpdatePersistAtom.set((prev) =>
-      matchesFailedPackageSnapshot(prev, failedSnapshot)
-        ? {
-            ...prev,
-            errorText:
-              getUpdateErrorI18nKey(safeError) ??
-              ETranslations.global_update_failed,
-            updateError: safeError,
-            downloadRetryExhausted: options?.terminal === true,
-            status: EAppUpdateStatus.downloadPackageFailed,
-          }
-        : prev,
-    );
+    await this.appShellTargetMutex.runExclusive(async () => {
+      await appUpdatePersistAtom.set((prev) =>
+        matchesFailedPackageSnapshot(prev, failedSnapshot)
+          ? {
+              ...prev,
+              errorText:
+                getUpdateErrorI18nKey(safeError) ??
+                ETranslations.global_update_failed,
+              updateError: safeError,
+              downloadRetryExhausted: options?.terminal === true,
+              status: EAppUpdateStatus.downloadPackageFailed,
+            }
+          : prev,
+      );
+    });
     this.reportOtaTelemetry({
       event: 'DOWNLOAD_FAILED',
       errorCode: mapDownloadErrorToOtaCode(safeError),
@@ -2543,85 +2621,79 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async verifyPackage() {
-    const appInfo = await appUpdatePersistAtom.get();
-    const { status } = appInfo;
-    if (
-      status !== EAppUpdateStatus.verifyASC &&
-      status !== EAppUpdateStatus.verifyPackage &&
-      status !== EAppUpdateStatus.verifyPackageFailed
-    ) {
-      defaultLogger.app.appUpdate.log(
-        `verifyPackage: rejected, current status=${status}`,
-      );
-      return;
-    }
-    clearTimeout(downloadTimeoutId);
-    await appUpdatePersistAtom.set((prev) => ({
-      ...prev,
-      errorText: undefined,
-      updateError: undefined,
-      status: EAppUpdateStatus.verifyPackage,
-    }));
-    // Entering verification means the package download has completed;
-    // skip when Desktop appShell enters verifyPackage without a downloadedEvent during missing-package recovery.
-    if (!platformEnv.isDesktop || appInfo.downloadedEvent) {
-      this.reportOtaTelemetry({ event: 'DOWNLOAD_SUCCESS', appInfo });
-    }
+    await this.appShellTargetMutex.runExclusive(async () => {
+      const appInfo = await appUpdatePersistAtom.get();
+      const { status } = appInfo;
+      if (!isLegalAppUpdateTransition(status, EAppUpdateStatus.verifyPackage)) {
+        defaultLogger.app.appUpdate.log(
+          `verifyPackage: rejected, current status=${status}`,
+        );
+        return;
+      }
+      this.armStageWatchdog('verifyPackage');
+      await appUpdatePersistAtom.set((prev) => ({
+        ...prev,
+        errorText: undefined,
+        updateError: undefined,
+        status: EAppUpdateStatus.verifyPackage,
+      }));
+      // Entering verification means the package download has completed;
+      // skip when Desktop appShell enters verifyPackage without a downloadedEvent during missing-package recovery.
+      if (!platformEnv.isDesktop || appInfo.downloadedEvent) {
+        this.reportOtaTelemetry({ event: 'DOWNLOAD_SUCCESS', appInfo });
+      }
+    });
   }
 
   @backgroundMethod()
   public async verifyASC() {
-    const appInfo = await appUpdatePersistAtom.get();
-    const { status } = appInfo;
-    if (
-      status !== EAppUpdateStatus.downloadASC &&
-      status !== EAppUpdateStatus.verifyASC &&
-      status !== EAppUpdateStatus.verifyASCFailed
-    ) {
-      defaultLogger.app.appUpdate.log(
-        `verifyASC: rejected, current status=${status}`,
-      );
-      return;
-    }
-    clearTimeout(downloadTimeoutId);
-    await appUpdatePersistAtom.set((prev) => ({
-      ...prev,
-      errorText: undefined,
-      updateError: undefined,
-      status: EAppUpdateStatus.verifyASC,
-    }));
-    // Entering verification means the package download has completed;
-    // skip when Desktop appShell enters verifyASC without a downloadedEvent during missing-package recovery.
-    if (!platformEnv.isDesktop || appInfo.downloadedEvent) {
-      this.reportOtaTelemetry({ event: 'DOWNLOAD_SUCCESS', appInfo });
-    }
+    await this.appShellTargetMutex.runExclusive(async () => {
+      const appInfo = await appUpdatePersistAtom.get();
+      const { status } = appInfo;
+      if (!isLegalAppUpdateTransition(status, EAppUpdateStatus.verifyASC)) {
+        defaultLogger.app.appUpdate.log(
+          `verifyASC: rejected, current status=${status}`,
+        );
+        return;
+      }
+      this.armStageWatchdog('verifyASC');
+      await appUpdatePersistAtom.set((prev) => ({
+        ...prev,
+        errorText: undefined,
+        updateError: undefined,
+        status: EAppUpdateStatus.verifyASC,
+      }));
+      // Entering verification means the package download has completed;
+      // skip when Desktop appShell enters verifyASC without a downloadedEvent during missing-package recovery.
+      if (!platformEnv.isDesktop || appInfo.downloadedEvent) {
+        this.reportOtaTelemetry({ event: 'DOWNLOAD_SUCCESS', appInfo });
+      }
+    });
   }
 
   @backgroundMethod()
   public async downloadASC() {
-    const { status } = await appUpdatePersistAtom.get();
-    // downloadASCFailed is an explicit retry entry: the package itself is
-    // already on disk (downloadedEvent is intact), only the ASC fetch
-    // tripped. Foreground resume routes here instead of re-running the
-    // full package download.
-    if (
-      status !== EAppUpdateStatus.downloadPackage &&
-      status !== EAppUpdateStatus.downloadASC &&
-      status !== EAppUpdateStatus.downloadASCFailed
-    ) {
-      defaultLogger.app.appUpdate.log(
-        `downloadASC: rejected, current status=${status}`,
-      );
-      return;
-    }
-    clearTimeout(downloadTimeoutId);
-    clearTimeout(failedRecoveryTimerId);
-    await appUpdatePersistAtom.set((prev) => ({
-      ...prev,
-      errorText: undefined,
-      updateError: undefined,
-      status: EAppUpdateStatus.downloadASC,
-    }));
+    await this.appShellTargetMutex.runExclusive(async () => {
+      const { status } = await appUpdatePersistAtom.get();
+      // downloadASCFailed is an explicit retry entry: the package itself is
+      // already on disk (downloadedEvent is intact), only the ASC fetch
+      // tripped. Foreground resume routes here instead of re-running the
+      // full package download.
+      if (!isLegalAppUpdateTransition(status, EAppUpdateStatus.downloadASC)) {
+        defaultLogger.app.appUpdate.log(
+          `downloadASC: rejected, current status=${status}`,
+        );
+        return;
+      }
+      clearTimeout(failedRecoveryTimerId);
+      this.armStageWatchdog('downloadASC');
+      await appUpdatePersistAtom.set((prev) => ({
+        ...prev,
+        errorText: undefined,
+        updateError: undefined,
+        status: EAppUpdateStatus.downloadASC,
+      }));
+    });
   }
 
   @backgroundMethod()
@@ -2636,22 +2708,25 @@ class ServiceAppUpdate extends ServiceBase {
       );
       return;
     }
+    clearTimeout(downloadTimeoutId);
     clearTimeout(failedRecoveryTimerId);
     const errorText = getUpdateErrorI18nKey(safeError);
     const failedSnapshot = await this.quarantineInvalidAppShell(
       safeError,
       snapshot,
     );
-    await appUpdatePersistAtom.set((prev) =>
-      matchesFailedPackageSnapshot(prev, failedSnapshot)
-        ? {
-            ...prev,
-            errorText: errorText ?? ETranslations.global_update_failed,
-            updateError: safeError,
-            status: EAppUpdateStatus.verifyASCFailed,
-          }
-        : prev,
-    );
+    await this.appShellTargetMutex.runExclusive(async () => {
+      await appUpdatePersistAtom.set((prev) =>
+        matchesFailedPackageSnapshot(prev, failedSnapshot)
+          ? {
+              ...prev,
+              errorText: errorText ?? ETranslations.global_update_failed,
+              updateError: safeError,
+              status: EAppUpdateStatus.verifyASCFailed,
+            }
+          : prev,
+      );
+    });
     this.reportOtaTelemetry({
       event: 'VERIFY_FAILED',
       errorCode: resolveVerifyErrorCode(
@@ -2667,20 +2742,24 @@ class ServiceAppUpdate extends ServiceBase {
   public async verifyPackageFailed(error?: IUpdateErrorDTO) {
     if (error?.step === 'install') {
       const installError = normalizeUpdateErrorDTO(error, 'install');
-      await appUpdatePersistAtom.set((prev) =>
-        prev.status === EAppUpdateStatus.verifyPackage
-          ? {
-              ...prev,
-              status: EAppUpdateStatus.failed,
-              updateError: installError,
-            }
-          : prev,
-      );
+      await this.appShellTargetMutex.runExclusive(async () => {
+        clearTimeout(downloadTimeoutId);
+        await appUpdatePersistAtom.set((prev) =>
+          prev.status === EAppUpdateStatus.verifyPackage
+            ? {
+                ...prev,
+                status: EAppUpdateStatus.failed,
+                updateError: installError,
+              }
+            : prev,
+        );
+      });
       return;
     }
     const safeError = normalizeUpdateErrorDTO(error, 'verifyPackage');
     if (safeError.code === EUpdateErrorCode.cancelled) return;
     if (safeError.code === EUpdateErrorCode.installLocation) {
+      clearTimeout(downloadTimeoutId);
       await this.installLocationFailed(safeError);
       return;
     }
@@ -2692,22 +2771,25 @@ class ServiceAppUpdate extends ServiceBase {
       );
       return;
     }
+    clearTimeout(downloadTimeoutId);
     clearTimeout(failedRecoveryTimerId);
     const errorText = getUpdateErrorI18nKey(safeError);
     const failedSnapshot = await this.quarantineInvalidAppShell(
       safeError,
       snapshot,
     );
-    await appUpdatePersistAtom.set((prev) =>
-      matchesFailedPackageSnapshot(prev, failedSnapshot)
-        ? {
-            ...prev,
-            errorText: errorText ?? ETranslations.global_update_failed,
-            updateError: safeError,
-            status: EAppUpdateStatus.verifyPackageFailed,
-          }
-        : prev,
-    );
+    await this.appShellTargetMutex.runExclusive(async () => {
+      await appUpdatePersistAtom.set((prev) =>
+        matchesFailedPackageSnapshot(prev, failedSnapshot)
+          ? {
+              ...prev,
+              errorText: errorText ?? ETranslations.global_update_failed,
+              updateError: safeError,
+              status: EAppUpdateStatus.verifyPackageFailed,
+            }
+          : prev,
+      );
+    });
     this.reportOtaTelemetry({
       event: 'VERIFY_FAILED',
       errorCode: resolveVerifyErrorCode(error ?? safeError, 'SHA256_MISMATCH'),
@@ -2773,21 +2855,24 @@ class ServiceAppUpdate extends ServiceBase {
   public async downloadASCFailed(error?: IUpdateErrorDTO) {
     const safeError = normalizeUpdateErrorDTO(error, 'downloadASC');
     if (safeError.code === EUpdateErrorCode.cancelled) return;
-    const { status } = await appUpdatePersistAtom.get();
-    if (status !== EAppUpdateStatus.downloadASC) {
-      defaultLogger.app.appUpdate.log(
-        `downloadASCFailed: rejected, current status=${status}`,
-      );
-      return;
-    }
-    clearTimeout(failedRecoveryTimerId);
-    await this.updateErrorText(EAppUpdateStatus.downloadASCFailed, safeError);
-    this.reportOtaTelemetry({
-      event: 'DOWNLOAD_FAILED',
-      errorCode: mapDownloadErrorToOtaCode(safeError),
-      errorSample: buildOtaErrorSample(safeError),
+    await this.appShellTargetMutex.runExclusive(async () => {
+      const { status } = await appUpdatePersistAtom.get();
+      if (status !== EAppUpdateStatus.downloadASC) {
+        defaultLogger.app.appUpdate.log(
+          `downloadASCFailed: rejected, current status=${status}`,
+        );
+        return;
+      }
+      clearTimeout(downloadTimeoutId);
+      clearTimeout(failedRecoveryTimerId);
+      await this.updateErrorText(EAppUpdateStatus.downloadASCFailed, safeError);
+      this.reportOtaTelemetry({
+        event: 'DOWNLOAD_FAILED',
+        errorCode: mapDownloadErrorToOtaCode(safeError),
+        errorSample: buildOtaErrorSample(safeError),
+      });
+      if (isRetryableUpdateError(safeError)) this.startFailedRecoveryTimer();
     });
-    if (isRetryableUpdateError(safeError)) this.startFailedRecoveryTimer();
   }
 
   @backgroundMethod()
@@ -2988,8 +3073,7 @@ class ServiceAppUpdate extends ServiceBase {
     });
   }
 
-  @backgroundMethod()
-  public async reset() {
+  private async resetUnlocked() {
     clearTimeout(syncTimerId);
     clearTimeout(downloadTimeoutId);
     clearTimeout(failedRecoveryTimerId);
@@ -3029,6 +3113,13 @@ class ServiceAppUpdate extends ServiceBase {
         });
       }, 0);
     }
+  }
+
+  @backgroundMethod()
+  public async reset() {
+    await this.appShellTargetMutex.runExclusive(async () => {
+      await this.resetUnlocked();
+    });
   }
 
   @backgroundMethod()
@@ -3087,18 +3178,20 @@ class ServiceAppUpdate extends ServiceBase {
 
   @backgroundMethod()
   public async clearCache() {
-    clearTimeout(downloadTimeoutId);
-    await this.resetDownloadAttemptBudget();
-    await AppUpdate.clearPackage();
-    await BundleUpdate.clearDownload();
-    await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
-    // reset() below schedules an immediate fetchAppUpdateInfo(forceUpdate=false)
-    // which would hit getAppLatestInfo's 5-min in-memory cache and replay the
-    // release the user just asked us to clear straight back onto the atom.
-    this.cachedUpdateInfo = undefined;
-    this.updateAt = 0;
-    void this.fetchAppChangeLog.clear();
-    await this.reset();
+    await this.appShellTargetMutex.runExclusive(async () => {
+      clearTimeout(downloadTimeoutId);
+      await this.resetDownloadAttemptBudget();
+      await AppUpdate.clearPackage();
+      await BundleUpdate.clearDownload();
+      await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
+      // reset() below schedules an immediate fetchAppUpdateInfo(forceUpdate=false)
+      // which would hit getAppLatestInfo's 5-min in-memory cache and replay the
+      // release the user just asked us to clear straight back onto the atom.
+      this.cachedUpdateInfo = undefined;
+      this.updateAt = 0;
+      void this.fetchAppChangeLog.clear();
+      await this.resetUnlocked();
+    });
   }
 
   fetchAppChangeLog = memoizee(
