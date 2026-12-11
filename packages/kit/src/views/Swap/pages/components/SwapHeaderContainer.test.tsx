@@ -282,22 +282,43 @@ describe('SwapHeaderContainer', () => {
       );
       const {
         perps_token_selector_stocks: stocks,
-        dexmarket_pro: pro,
+        swap_twap__title: twap,
         swap_history_title: swap,
       } = ETranslations;
       expect(Boolean(view.queryByText(stocks))).toBe(!filtered);
-      expect(Boolean(view.queryByText(pro))).toBe(!filtered);
+      expect(Boolean(view.queryByText(twap))).toBe(!filtered);
       expect(view.getByText(swap)).toBeTruthy();
       expect(view.getByTestId('swap-header-right-actions')).toBeTruthy();
       const button = view.queryByRole('button', { name: swap });
       expect(Boolean(button)).toBe(!native || !filtered);
       if (type === ESwapTabSwitchType.LIMIT) {
-        expect(view.getByText(ETranslations.swap_page_limit)).toBeTruthy();
         fireEvent.click(view.getByRole('button', { name: swap }));
         expect(onSwapTypeSwitch).toHaveBeenCalledWith(ESwapTabSwitchType.SWAP);
       }
     },
   );
+
+  it('leaves a single-purpose desktop swap with its title and no Limit tab', () => {
+    platformEnv.isNative = false;
+    mockSwapTypeSwitch = ESwapTabSwitchType.SWAP;
+    const view = render(
+      <SwapHeaderContainer
+        pageType={EPageType.modal}
+        showSwapPro={false}
+        hideStockAndProTabs
+        swapBridgeOnly
+      />,
+    );
+    expect(view.getByText(ETranslations.swap_history_title)).toBeTruthy();
+    expect(view.queryByText(ETranslations.swap_page_limit)).toBeNull();
+    expect(
+      view.queryByText(ETranslations.perps_token_selector_stocks),
+    ).toBeNull();
+    expect(
+      view.queryByRole('button', { name: ETranslations.swap_history_title }),
+    ).toBeNull();
+    expect(view.getByTestId('swap-header-right-actions')).toBeTruthy();
+  });
 
   it.each([true, false])(
     'forwards the Market store through the header (single: %s)',

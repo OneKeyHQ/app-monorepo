@@ -2,6 +2,7 @@ export const KNOWN_TABLE_STORE_NAMES = [
   'browser_history',
   'earn_funding',
   'earn_orders',
+  'swap_twap_orders',
   'trading_view_native_layouts',
 ] as const;
 

@@ -9,6 +9,7 @@ import {
   getEarnLoanModalSize,
   getEarnPayWithRiskModalSize,
   isEarnDoneWindowFrame,
+  isEarnFixedManageWindow,
 } from './earnRouterModalSize';
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -97,5 +98,25 @@ describe('Loans window size', () => {
       modalContentMaxWidth: EARN_OFFERS_MODAL_WIDTH,
       modalContentMaxHeight: EARN_ROUTER_MODAL_HEIGHT,
     });
+  });
+});
+
+describe('isEarnFixedManageWindow', () => {
+  it('uses the fixed desktop window frame only on wide non-native screens (>= 768 px)', () => {
+    expect(isEarnFixedManageWindow({ tab: 'withdraw' })).toBe(true);
+
+    const originalMatchMedia = globalThis.matchMedia;
+    globalThis.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 767px)',
+      media: query,
+    }));
+    try {
+      expect(isEarnFixedManageWindow({ tab: 'withdraw' })).toBe(false);
+    } finally {
+      globalThis.matchMedia = originalMatchMedia;
+    }
+
+    platformEnv.isNative = true;
+    expect(isEarnFixedManageWindow({ tab: 'withdraw' })).toBe(false);
   });
 });

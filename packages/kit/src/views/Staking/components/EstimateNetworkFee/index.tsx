@@ -15,7 +15,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IOnDialogConfirm } from '@onekeyhq/components/src/composite/Dialog/type';
-import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
+import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -263,6 +263,9 @@ function EstimateNetworkFeeListItem({
       currencyInfo: { symbol: fiatSymbol },
     },
   ] = useSettingsPersistAtom();
+  // The wide desktop design's fee is plain text (WAYS-08); narrow (< 768 px)
+  // and native screens keep the fee explanation dialog
+  const isWideDesktopFee = useIsEarnWideDesktop();
 
   let content: ReactNode;
   if (value !== undefined) {
@@ -289,10 +292,8 @@ function EstimateNetworkFeeListItem({
   } else {
     return null;
   }
-  // The desktop design's fee is plain text (WAYS-08); a value standing in
-  // for the fee has nothing to explain either
   const handlePress =
-    isEarnDesktopDesignPlatform() || value !== undefined || isSponsored
+    isWideDesktopFee || value !== undefined || isSponsored
       ? undefined
       : onPress;
   return (

@@ -7,6 +7,7 @@ import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/c
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
@@ -63,6 +64,7 @@ export function useSwapDepositEntryPress({
   enabled = true,
   preserveAccountForNetwork = false,
   logLowBalance = true,
+  getStockTopUp,
 }: {
   token?: ISwapToken;
   accountInfo?: IAccountSelectorActiveAccountInfo;
@@ -70,6 +72,9 @@ export function useSwapDepositEntryPress({
   onClose: () => void;
   enabled?: boolean;
   preserveAccountForNetwork?: boolean;
+  // Asked when the deposit page opens: a stock buy answers with what the page
+  // needs to also offer a swap into the pay token (see useSwapStockTopUp).
+  getStockTopUp?: () => IReceiveStockTopUpParams | undefined;
   // Passed through to openSwapDepositEntry; always-visible deposit entries
   // (the Pro panel's Top up chip) set false so they do not count the
   // low-balance funnel event.
@@ -85,6 +90,7 @@ export function useSwapDepositEntryPress({
     enabled,
     preserveAccountForNetwork,
     logLowBalance,
+    getStockTopUp,
   });
   latest.current = {
     token,
@@ -94,6 +100,7 @@ export function useSwapDepositEntryPress({
     enabled,
     preserveAccountForNetwork,
     logLowBalance,
+    getStockTopUp,
   };
   // Selection key of the in-flight on-demand lookup. One lookup per selection:
   // repeated taps for the same selection dedupe, while a press for a new
@@ -198,6 +205,7 @@ export function useSwapDepositEntryPress({
         accountInfo: depositAccountInfo,
         onClose: latest.current.onClose,
         preserveAccountForNetwork: pressed.preserveAccountForNetwork,
+        stockTopUp: latest.current.getStockTopUp?.(),
         logLowBalance: latest.current.logLowBalance,
       });
       // A pressable entry only ends up here without an account when the
