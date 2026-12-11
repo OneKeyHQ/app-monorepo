@@ -6,7 +6,11 @@ import {
   EVM_NATIVE_TOKEN_ADDRESS,
   assertTwapCreateTxMatchesQuote,
   assertTwapRemoveTx,
+  buildSwapTwapOrderId,
+  computeComposableCowOrderHash,
   decodeTwapStaticInput,
+  resolveVerifiedTwapSpender,
+  resolveVerifiedTwapWrappedToken,
 } from './swapTwapContract';
 
 const iface = new Interface([
@@ -160,20 +164,84 @@ describe('swapTwapContract', () => {
     ).toThrow('order identity mismatch');
   });
 
-  test('remove tx must call ComposableCoW.remove', () => {
-    const data = iface.encodeFunctionData('remove', [SALT]);
+  test('remove tx must call ComposableCoW.remove with the expected tuple order hash', () => {
+    const expectedHash = computeComposableCowOrderHash({
+      twapSalt: SALT,
+      twapStaticInput: baseParams.twapStaticInput,
+    });
+    const data = iface.encodeFunctionData('remove', [expectedHash]);
     expect(() =>
-      assertTwapRemoveTx({ to: COMPOSABLE_COW_ADDRESS, value: '0', data }),
+      assertTwapRemoveTx(
+        { to: COMPOSABLE_COW_ADDRESS, value: '0', data },
+        expectedHash,
+      ),
     ).not.toThrow();
-    expect(() => assertTwapRemoveTx({ to: USER, value: '0', data })).toThrow(
-      'unexpected contract',
+    expect(() =>
+      assertTwapRemoveTx(
+        {
+          to: COMPOSABLE_COW_ADDRESS,
+          value: '0',
+          data: iface.encodeFunctionData('remove', [SALT]),
+        },
+        expectedHash,
+      ),
+    ).toThrow('order hash mismatch');
+    expect(() =>
+      assertTwapRemoveTx({ to: USER, value: '0', data }, expectedHash),
+    ).toThrow('unexpected contract');
+    expect(() =>
+      assertTwapRemoveTx(
+        {
+          to: COMPOSABLE_COW_ADDRESS,
+          value: '0',
+          data: buildCreateTx().data,
+        },
+        expectedHash,
+      ),
+    ).toThrow('unexpected method');
+  });
+
+  test('validates verified spender, native wrapper, sell total, and full order id', () => {
+    expect(resolveVerifiedTwapSpender('evm--1')).toBe(
+      '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110',
+    );
+    expect(() => resolveVerifiedTwapSpender('evm--1', USER)).toThrow(
+      'unexpected spender',
+    );
+    expect(() => resolveVerifiedTwapSpender('evm--999999')).toThrow(
+      'Unsupported TWAP network',
+    );
+
+    const verifiedWeth = resolveVerifiedTwapWrappedToken('evm--1');
+    expect(verifiedWeth.contractAddress.toLowerCase()).toBe(
+      '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
     );
     expect(() =>
-      assertTwapRemoveTx({
-        to: COMPOSABLE_COW_ADDRESS,
-        value: '0',
-        data: buildCreateTx().data,
+      resolveVerifiedTwapWrappedToken('evm--1', {
+        networkId: 'evm--1',
+        contractAddress: USER,
+        symbol: 'WETH',
+        decimals: 18,
       }),
-    ).toThrow('unexpected method');
+    ).toThrow('unexpected wrapper contract');
+
+    expect(() =>
+      assertTwapCreateTxMatchesQuote({
+        ...baseParams,
+        tx: buildCreateTx(),
+        networkId: 'evm--1',
+        expectedTotalSellBaseUnits: '60000000000',
+        expectedNumberOfParts: 6,
+        expectedTimeBetweenParts: 3600,
+      }),
+    ).toThrow('sell total mismatch');
+
+    expect(
+      buildSwapTwapOrderId({
+        networkId: 'evm--1',
+        userAddress: '0xAbCd',
+        singleOrderHash: '0x1234',
+      }),
+    ).toBe('evm--1:0xabcd:0x1234');
   });
 });

@@ -405,6 +405,7 @@ export function useSwapTwapQuote({
     }, TWAP_QUOTE_DEBOUNCE_MS);
 
     return () => {
+      requestIdRef.current += 1;
       clearTimeout(debounceTimer);
       clearPollTimer();
     };

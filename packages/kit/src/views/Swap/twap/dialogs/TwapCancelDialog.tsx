@@ -49,6 +49,7 @@ import PreSwapInfoItem from '../../components/PreSwapInfoItem';
 import PreSwapStep from '../../components/PreSwapStep';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
 import {
+  getSafeTwapErrorToastTitle,
   isTwapUserCancelledError,
   sendTwapDirectTransaction,
 } from '../utils/twapDirectSendTx';
@@ -105,7 +106,7 @@ function TwapCancelDialogContent({
     () => resolveTwapEffectiveOrderState(order),
     [order],
   );
-  const spenderAddress = order.allowanceTarget || COW_VAULT_RELAYER_ADDRESS;
+  const spenderAddress = COW_VAULT_RELAYER_ADDRESS;
   const providerLogoUri = order.providerLogo || COW_SWAP_DEFAULT_LOGO_URI;
   const progress = useMemo(
     () => getSwapTwapOrderProgress(effectiveState),
@@ -373,10 +374,18 @@ function TwapCancelDialogContent({
             cancel: ESwapStepStatus.SUCCESS,
           }));
         } else if (kind === 'revoke') {
+          const { spender, retainedAmount } =
+            await backgroundApiProxy.serviceSwap.computeTwapRequiredAllowance({
+              networkId: order.networkId,
+              userAddress: order.userAddress,
+              tokenAddress: order.fromToken.contractAddress,
+              additionalSellAmount: '0',
+              excludeOrderId: order.id,
+            });
           const approveInfo: IApproveInfo = {
             owner: order.userAddress,
-            spender: spenderAddress,
-            amount: retainedAllowance,
+            spender,
+            amount: retainedAmount,
             isMax: false,
             tokenInfo: {
               ...order.fromToken,
@@ -423,10 +432,10 @@ function TwapCancelDialogContent({
         (err as { autoToast?: boolean } | undefined)?.autoToast !== true
       ) {
         Toast.error({
-          title:
-            err instanceof Error && err.message
-              ? err.message
-              : intl.formatMessage({ id: ETranslations.global_failed }),
+          title: getSafeTwapErrorToastTitle(
+            err,
+            intl.formatMessage({ id: ETranslations.global_failed }),
+          ),
         });
       }
     } finally {
@@ -443,8 +452,6 @@ function TwapCancelDialogContent({
     order,
     preBuiltRemoveTx,
     preparing,
-    retainedAllowance,
-    spenderAddress,
     stepKinds,
     stepStatuses,
   ]);

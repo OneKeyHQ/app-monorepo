@@ -50,6 +50,7 @@ import type {
 } from '@onekeyhq/shared/types/marketV2';
 import {
   SWAP_PRO_QUOTE_INPUT_DEBOUNCE_MS,
+  swapDefaultSetTokens,
   wrappedTokens,
 } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
@@ -129,6 +130,7 @@ import {
 import {
   filterSwapProCounterpartyTokens,
   getSwapProDefaultTokens,
+  isSwapProModeActive,
 } from '../utils/swapTypeUtils';
 import { isTradePositionVisible } from '../utils/tradePositionUtils';
 
@@ -183,7 +185,8 @@ export function useSwapProInit() {
   const [, setSwapSwitchType] = useSwapTypeSwitchAtom();
   const [, setSwapProDirection] = useSwapProDirectionAtom();
   const { basicConfig, networkList } = useMarketBasicConfig();
-  const { initializeSwapProSelectToken } = useSwapActions().current;
+  const { initializeSwapProSelectToken, selectFromToken, selectToToken } =
+    useSwapActions().current;
   const [swapProSelectToken] = useSwapProSelectTokenAtom();
   const [swapProJumpToken, setSwapProJumpToken] = useSwapProJumpTokenAtom();
   const swapSwitchProToken = useCallback(
@@ -207,11 +210,35 @@ export function useSwapProInit() {
   }
   useEffect(() => {
     if (swapProJumpToken.token) {
-      swapSwitchProToken({ token: swapProJumpToken.token });
-      if (swapProJumpToken.direction === ESwapProJumpTokenDirection.SELL) {
-        setSwapProDirection(ESwapDirection.SELL);
-      } else {
-        setSwapProDirection(ESwapDirection.BUY);
+      const jumpToken = swapProJumpToken.token;
+      const isSell =
+        swapProJumpToken.direction === ESwapProJumpTokenDirection.SELL;
+      swapSwitchProToken({ token: jumpToken });
+      setSwapProDirection(isSell ? ESwapDirection.SELL : ESwapDirection.BUY);
+      if (
+        !isSwapProModeActive(ESwapTabSwitchType.LIMIT, platformEnv.isNative)
+      ) {
+        const preset = swapDefaultSetTokens[jumpToken.networkId];
+        const counterpart = [
+          preset?.limitToToken,
+          preset?.toToken,
+          preset?.limitFromToken,
+          preset?.fromToken,
+        ].find((item): item is ISwapToken =>
+          Boolean(
+            item &&
+            !item.isNative &&
+            !equalTokenNoCaseSensitive({ token1: item, token2: jumpToken }),
+          ),
+        );
+        const nextFrom = isSell ? jumpToken : counterpart;
+        const nextTo = isSell ? counterpart : jumpToken;
+        if (nextFrom) {
+          void selectFromToken(nextFrom, false, Boolean(nextTo), true);
+        }
+        if (nextTo) {
+          void selectToToken(nextTo, true, true);
+        }
       }
       setSwapProJumpToken({
         token: undefined,
@@ -224,6 +251,8 @@ export function useSwapProInit() {
     swapSwitchProToken,
     setSwapProJumpToken,
     setSwapProDirection,
+    selectFromToken,
+    selectToToken,
   ]);
   return {
     supportNetworksReady: Boolean(basicConfig),
@@ -2357,7 +2386,7 @@ export function useSwapBuildTxInfo() {
   const [toSelectTokenAtom] = useSwapSelectToTokenAtom();
   const [currentQuote] = useSwapQuoteCurrentSelectAtom();
   const focusSwapPro = useMemo(() => {
-    return platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT;
+    return isSwapProModeActive(swapTypeSwitch, platformEnv.isNative);
   }, [swapTypeSwitch]);
   const currentQuoteRes = currentQuote;
   const fromSelectToken = useMemo(() => {

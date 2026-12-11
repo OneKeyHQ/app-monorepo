@@ -104,6 +104,7 @@ import {
 import { capRecentTokenPairsPreservingOrder } from '@onekeyhq/shared/src/utils/swapRecentTokenPairsUtils';
 import { buildSwapTokenSearchRequests } from '@onekeyhq/shared/src/utils/swapTokenSearchRequestUtils';
 import {
+  getSwapTwapRetainedAllowance,
   isSwapTwapOrderEnded,
   parseSwapTwapQuote,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -143,6 +144,7 @@ import {
   swapSpeedSwapApprovingStateFetchInterval,
 } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
+  COW_VAULT_RELAYER_ADDRESS,
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
   SWAP_TWAP_PROVIDER,
@@ -152,6 +154,7 @@ import type {
   ISwapTwapEvmTx,
   ISwapTwapLocalOrder,
   ISwapTwapOrderState,
+  ISwapTwapPreparedPlan,
   ISwapTwapQuoteParams,
   ISwapTwapQuoteResult,
 } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -227,8 +230,14 @@ import {
   shouldAttachSwapReferralBuildTxParams,
 } from './ServiceSwap.utils';
 import {
+  VERIFIED_COW_TWAP_NETWORK_IDS,
   assertTwapCreateTxMatchesQuote,
   assertTwapRemoveTx,
+  assertVerifiedTwapNetwork,
+  buildSwapTwapOrderId,
+  computeComposableCowOrderHash,
+  resolveVerifiedTwapSpender,
+  resolveVerifiedTwapWrappedToken,
 } from './swapTwap/swapTwapContract';
 import { getSwapHistoryStateTxIdParam } from './utils/swapHistoryStateUtils';
 import {
@@ -1015,7 +1024,12 @@ export default class ServiceSwap extends ServiceBase {
               supportCrossChainSwap: network.supportCrossChainSwap,
               supportSingleSwap: !isXmr && network.supportSingleSwap,
               supportLimit: !isXmr && network.supportLimit,
-              supportTwap: !isXmr && network.supportTwap,
+              supportTwap:
+                !isXmr &&
+                Boolean(
+                  network.supportTwap &&
+                  VERIFIED_COW_TWAP_NETWORK_IDS.has(network.networkId),
+                ),
               supportPrivateSend: !isXmr && network.supportPrivateSend,
               supportStock: !isXmr && network.supportStock,
             };
@@ -5451,18 +5465,52 @@ export default class ServiceSwap extends ServiceBase {
     }
   }
 
+  private twapPendingRegistrations = new Map<
+    string,
+    {
+      built: ISwapTwapBuildTxResult;
+      order: ISwapTwapLocalOrder;
+      createTxId?: string;
+    }
+  >();
+
+  private twapOrderRefreshInFlight = new Map<
+    string,
+    Promise<ISwapTwapLocalOrder | undefined>
+  >();
+
+  private twapLastDiagAtMs = 0;
+
+  private logTwapDiagnostic(stage: string, error: unknown) {
+    const now = Date.now();
+    if (now - this.twapLastDiagAtMs < 60_000) return;
+    this.twapLastDiagAtMs = now;
+    const errorClass =
+      error instanceof Error ? error.name || 'Error' : typeof error;
+    defaultLogger.app.error.log(
+      `[twap-reconcile] stage=${stage} outcome=failed errorClass=${errorClass}`,
+    );
+  }
+
   @backgroundMethod()
   async fetchTwapQuote(
     params: ISwapTwapQuoteParams,
   ): Promise<ISwapTwapQuoteResult | undefined> {
     const { fromToken, toToken } = params;
+    assertVerifiedTwapNetwork(fromToken.networkId);
+    if (fromToken.networkId !== toToken.networkId) {
+      throw new OneKeyLocalError('TWAP cross-chain is not supported');
+    }
     const [client, walletDevice] = await Promise.all([
       this.getClient(EServiceEndpointEnum.Swap),
       this.backgroundApi.serviceAccount.getAccountDeviceSafe({
         accountId: params.accountId ?? '',
       }),
     ]);
-    const requestQuote = async (sellToken: ISwapToken) => {
+    const requestQuote = async (
+      sellToken: ISwapToken,
+      allowNativeWrapPrompt: boolean,
+    ) => {
       const { data } = await client.get<
         IFetchResponse<Record<string, unknown>[]>
       >('/swap/v1/quote', {
@@ -5487,11 +5535,48 @@ export default class ServiceSwap extends ServiceBase {
           (entry.info as { provider?: string } | undefined)?.provider ===
           SWAP_TWAP_PROVIDER,
       );
-      return item ? parseSwapTwapQuote(item) : undefined;
+      if (!item) return undefined;
+      const parsed = parseSwapTwapQuote(item);
+      if (!parsed) return undefined;
+      resolveVerifiedTwapSpender(
+        sellToken.networkId,
+        parsed.allowanceResult?.allowanceTarget,
+      );
+      resolveVerifiedTwapSpender(
+        sellToken.networkId,
+        parsed.approvedInfo?.allowanceTarget,
+      );
+      if (
+        allowNativeWrapPrompt &&
+        sellToken.isNative &&
+        parsed.shouldWrappedToken &&
+        !parsed.toAmount
+      ) {
+        return {
+          ...parsed,
+          shouldWrappedToken: resolveVerifiedTwapWrappedToken(
+            sellToken.networkId,
+            parsed.shouldWrappedToken,
+          ),
+        };
+      }
+      if (
+        !equalTokenNoCaseSensitive({
+          token1: parsed.fromTokenInfo,
+          token2: sellToken,
+        }) ||
+        !equalTokenNoCaseSensitive({
+          token1: parsed.toTokenInfo,
+          token2: toToken,
+        })
+      ) {
+        throw new OneKeyLocalError('TWAP quote token mismatch');
+      }
+      return parsed;
     };
-    const initialQuote = await requestQuote(fromToken);
+    const initialQuote = await requestQuote(fromToken, true);
     // Native sell tokens must be wrapped first (Figma C7); re-quote with the
-    // wrapped ERC-20 so the user sees the real schedule and WETH allowance.
+    // verified wrapped ERC-20 so the user sees the real schedule and allowance.
     if (
       initialQuote?.shouldWrappedToken &&
       !initialQuote.toAmount &&
@@ -5500,7 +5585,10 @@ export default class ServiceSwap extends ServiceBase {
         token2: toToken,
       })
     ) {
-      const wrappedQuote = await requestQuote(initialQuote.shouldWrappedToken);
+      const wrappedQuote = await requestQuote(
+        initialQuote.shouldWrappedToken,
+        false,
+      );
       if (wrappedQuote) {
         return {
           ...wrappedQuote,
@@ -5512,15 +5600,185 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   @backgroundMethod()
-  async buildTwapCreateTx({
+  async assertTwapDirectTxAllowed({
+    networkId,
+    spender,
+    approveAmount,
+    isMaxApprove,
+    wrapContract,
+  }: {
+    networkId: string;
+    spender?: string;
+    approveAmount?: string;
+    isMaxApprove?: boolean;
+    wrapContract?: string;
+  }) {
+    assertVerifiedTwapNetwork(networkId);
+    if (spender !== undefined) {
+      resolveVerifiedTwapSpender(networkId, spender);
+      const bn = new BigNumber(approveAmount ?? '');
+      if (isMaxApprove || !bn.isFinite() || bn.lt(0)) {
+        throw new OneKeyLocalError('TWAP approval rejected: invalid amount');
+      }
+    }
+    if (wrapContract !== undefined) {
+      resolveVerifiedTwapWrappedToken(networkId, {
+        networkId,
+        contractAddress: wrapContract,
+        symbol: 'WETH',
+        decimals: 18,
+      });
+    }
+  }
+
+  @backgroundMethod()
+  async computeTwapRequiredAllowance({
+    networkId,
+    userAddress,
+    tokenAddress,
+    additionalSellAmount,
+    excludeOrderId,
+    candidateSpender,
+  }: {
+    networkId: string;
+    userAddress: string;
+    tokenAddress: string;
+    additionalSellAmount: string;
+    excludeOrderId?: string;
+    candidateSpender?: string;
+  }): Promise<{
+    spender: string;
+    retainedAmount: string;
+    requiredAmount: string;
+  }> {
+    const spender = resolveVerifiedTwapSpender(networkId, candidateSpender);
+    const addBN = new BigNumber(additionalSellAmount);
+    if (!addBN.isFinite() || addBN.lt(0)) {
+      throw new OneKeyLocalError('TWAP approval rejected: invalid amount');
+    }
+    const orders = await this.getTwapOrders({ networkId, userAddress });
+    const retainedAmount = tokenAddress
+      ? getSwapTwapRetainedAllowance({
+          orders,
+          excludeOrderId,
+          networkId,
+          tokenAddress,
+        })
+      : '0';
+    return {
+      spender,
+      retainedAmount,
+      requiredAmount: new BigNumber(retainedAmount).plus(addBN).toFixed(),
+    };
+  }
+
+  @backgroundMethod()
+  async prepareTwapReviewPlan({
     quote,
+    fromToken,
+    toToken,
     fromTokenAmount,
+    numberOfParts,
+    timeBetweenParts,
     userAddress,
     receivingAddress,
     accountId,
   }: {
     quote: ISwapTwapQuoteResult;
+    fromToken: ISwapToken;
+    toToken: ISwapToken;
     fromTokenAmount: string;
+    numberOfParts: number;
+    timeBetweenParts: number;
+    userAddress: string;
+    receivingAddress?: string;
+    accountId?: string;
+  }): Promise<ISwapTwapPreparedPlan> {
+    const networkId = fromToken.networkId;
+    const wrappedToken = fromToken.isNative
+      ? resolveVerifiedTwapWrappedToken(networkId, quote.shouldWrappedToken)
+      : undefined;
+    const effectiveSellToken = wrappedToken ?? fromToken;
+    const { spender: allowanceTarget, requiredAmount: requiredApproveAmount } =
+      await this.computeTwapRequiredAllowance({
+        networkId,
+        userAddress,
+        tokenAddress: effectiveSellToken.contractAddress,
+        additionalSellAmount: fromTokenAmount,
+        candidateSpender:
+          quote.allowanceResult?.allowanceTarget ||
+          quote.approvedInfo?.allowanceTarget,
+      });
+
+    let needsApprove = !effectiveSellToken.isNative;
+    let shouldResetApprove = Boolean(quote.allowanceResult?.shouldResetApprove);
+    if (!effectiveSellToken.isNative && effectiveSellToken.contractAddress) {
+      try {
+        const allowanceRes = await this.fetchApproveAllowanceForDisplay({
+          networkId,
+          tokenAddress: effectiveSellToken.contractAddress,
+          spenderAddress: allowanceTarget,
+          walletAddress: userAddress,
+          accountId,
+          amount: requiredApproveAmount,
+        });
+        if (allowanceRes) {
+          needsApprove = !allowanceRes.isApproved;
+          shouldResetApprove = Boolean(allowanceRes.shouldResetApprove);
+        }
+      } catch {
+        needsApprove = true;
+      }
+    } else {
+      needsApprove = false;
+    }
+
+    let preBuiltCreate: ISwapTwapBuildTxResult | undefined;
+    try {
+      preBuiltCreate = await this.buildTwapCreateTx({
+        quote,
+        fromToken,
+        toToken,
+        fromTokenAmount,
+        numberOfParts,
+        timeBetweenParts,
+        userAddress,
+        receivingAddress,
+        accountId,
+      });
+    } catch {
+      preBuiltCreate = undefined;
+    }
+
+    return {
+      wrappedToken,
+      effectiveSellToken,
+      allowanceTarget,
+      requiredApproveAmount,
+      needsApprove,
+      shouldResetApprove,
+      preBuiltCreate,
+    };
+  }
+
+  @backgroundMethod()
+  async buildTwapCreateTx({
+    quote,
+    fromToken,
+    toToken,
+    fromTokenAmount,
+    numberOfParts,
+    timeBetweenParts,
+    userAddress,
+    receivingAddress,
+    accountId,
+  }: {
+    quote: ISwapTwapQuoteResult;
+    fromToken?: ISwapToken;
+    toToken?: ISwapToken;
+    fromTokenAmount: string;
+    numberOfParts?: number;
+    timeBetweenParts?: number;
     userAddress: string;
     receivingAddress?: string;
     accountId?: string;
@@ -5529,13 +5787,59 @@ export default class ServiceSwap extends ServiceBase {
     if (!cowTwap || !quote.toAmount) {
       throw new OneKeyLocalError('TWAP quote is incomplete');
     }
+    const reviewedFrom = fromToken ?? quote.fromTokenInfo;
+    const reviewedTo = toToken ?? quote.toTokenInfo;
+    const networkId = reviewedFrom.networkId;
+    assertVerifiedTwapNetwork(networkId);
+    if (reviewedTo.networkId !== networkId) {
+      throw new OneKeyLocalError('TWAP cross-chain is not supported');
+    }
+    resolveVerifiedTwapSpender(
+      networkId,
+      quote.allowanceResult?.allowanceTarget ||
+        quote.approvedInfo?.allowanceTarget,
+    );
+    const verifiedSellToken = reviewedFrom.isNative
+      ? resolveVerifiedTwapWrappedToken(networkId, quote.shouldWrappedToken)
+      : reviewedFrom;
+    if (
+      !equalTokenNoCaseSensitive({
+        token1: quote.fromTokenInfo,
+        token2: verifiedSellToken,
+      }) ||
+      !equalTokenNoCaseSensitive({
+        token1: quote.toTokenInfo,
+        token2: reviewedTo,
+      })
+    ) {
+      throw new OneKeyLocalError('TWAP quote token mismatch');
+    }
+    if (this.backgroundApi.serviceApproval?.getDelegationCode) {
+      const accountCode =
+        await this.backgroundApi.serviceApproval.getDelegationCode(
+          networkId,
+          userAddress,
+        );
+      if (accountCode === '0x') {
+        throw new OneKeyLocalError(
+          'TWAP requires an ERC-1271 smart account or EIP-7702 delegated account',
+        );
+      }
+    }
+    const expectedTotalSellBN = new BigNumber(fromTokenAmount)
+      .shiftedBy(verifiedSellToken.decimals)
+      .integerValue(BigNumber.ROUND_FLOOR);
+    if (!expectedTotalSellBN.isFinite() || expectedTotalSellBN.lte(0)) {
+      throw new OneKeyLocalError('Invalid TWAP sell amount');
+    }
+    const expectedParts = numberOfParts ?? cowTwap.numberOfParts;
+    const expectedInterval = timeBetweenParts ?? cowTwap.timeBetweenParts;
     const effectiveReceiver = receivingAddress || userAddress;
     const protocol = EProtocolOfExchange.TWAP;
     const [context, client] = await Promise.all([
       this.prepareSwapBuildTxContext({ accountId, protocol }),
       this.getClient(EServiceEndpointEnum.Swap),
     ]);
-    const { fromTokenInfo, toTokenInfo } = quote;
     const { data } = await client.post<
       IFetchResponse<{
         tx?: ISwapTwapEvmTx;
@@ -5547,16 +5851,16 @@ export default class ServiceSwap extends ServiceBase {
         protocol,
         provider: SWAP_TWAP_PROVIDER,
         kind: ESwapQuoteKind.SELL,
-        fromNetworkId: fromTokenInfo.networkId,
-        toNetworkId: toTokenInfo.networkId,
-        fromTokenAddress: fromTokenInfo.contractAddress,
-        toTokenAddress: toTokenInfo.contractAddress,
-        fromTokenAmount: quote.fromAmount ?? fromTokenAmount,
+        fromNetworkId: networkId,
+        toNetworkId: networkId,
+        fromTokenAddress: verifiedSellToken.contractAddress,
+        toTokenAddress: reviewedTo.isNative ? '' : reviewedTo.contractAddress,
+        fromTokenAmount,
         toTokenAmount: quote.toAmount,
         userAddress,
         receivingAddress: effectiveReceiver,
-        numberOfParts: cowTwap.numberOfParts,
-        timeBetweenParts: cowTwap.timeBetweenParts,
+        numberOfParts: expectedParts,
+        timeBetweenParts: expectedInterval,
         quoteResultCtx: quote.raw.quoteResultCtx,
         ...context.referralBuildTxParams,
       },
@@ -5573,11 +5877,137 @@ export default class ServiceSwap extends ServiceBase {
       twapSalt,
       twapStaticInput,
       cowTwap,
-      sellToken: fromTokenInfo.contractAddress,
-      buyToken: toTokenInfo.contractAddress,
+      sellToken: verifiedSellToken.contractAddress,
+      buyToken: reviewedTo.isNative ? '' : reviewedTo.contractAddress,
       receiver: effectiveReceiver,
+      networkId,
+      expectedTotalSellBaseUnits: expectedTotalSellBN.toFixed(0),
+      expectedNumberOfParts: expectedParts,
+      expectedTimeBetweenParts: expectedInterval,
     });
-    return { tx, twapSalt, twapStaticInput };
+    const singleOrderHash = computeComposableCowOrderHash({
+      twapSalt,
+      twapStaticInput,
+    });
+    const orderId = buildSwapTwapOrderId({
+      networkId,
+      userAddress,
+      singleOrderHash,
+    });
+    return { tx, twapSalt, twapStaticInput, singleOrderHash, orderId };
+  }
+
+  @backgroundMethod()
+  async prepareTwapCreateRegistration({
+    sessionId,
+    quote,
+    fromToken,
+    toToken,
+    fromTokenAmount,
+    numberOfParts,
+    timeBetweenParts,
+    priceProtectionPercent,
+    userAddress,
+    receivingAddress,
+    accountId,
+  }: {
+    sessionId: string;
+    quote: ISwapTwapQuoteResult;
+    fromToken: ISwapToken;
+    toToken: ISwapToken;
+    fromTokenAmount: string;
+    numberOfParts: number;
+    timeBetweenParts: number;
+    priceProtectionPercent: number;
+    userAddress: string;
+    receivingAddress?: string;
+    accountId?: string;
+  }): Promise<{
+    built: ISwapTwapBuildTxResult;
+    order: ISwapTwapLocalOrder;
+    alreadyBroadcastTxId?: string;
+  }> {
+    const existing = this.twapPendingRegistrations.get(sessionId);
+    if (existing) {
+      return {
+        built: existing.built,
+        order: existing.order,
+        alreadyBroadcastTxId: existing.createTxId,
+      };
+    }
+    const built = await this.buildTwapCreateTx({
+      quote,
+      fromToken,
+      toToken,
+      fromTokenAmount,
+      numberOfParts,
+      timeBetweenParts,
+      userAddress,
+      receivingAddress,
+      accountId,
+    });
+    const networkId = fromToken.networkId;
+    const effectiveSellToken = fromToken.isNative
+      ? resolveVerifiedTwapWrappedToken(networkId, quote.shouldWrappedToken)
+      : fromToken;
+    const draftOrder: ISwapTwapLocalOrder = {
+      id: built.orderId,
+      networkId,
+      userAddress,
+      accountId,
+      twapSalt: built.twapSalt,
+      twapStaticInput: built.twapStaticInput,
+      createTxId: '',
+      createTxStatus: ESwapTxHistoryStatus.PENDING,
+      isBroadcasted: false,
+      createdAt: Date.now(),
+      fromToken: effectiveSellToken,
+      toToken,
+      fromTokenAmount,
+      numberOfParts,
+      timeBetweenParts,
+      priceProtectionPercent,
+      allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+      providerLogo: quote.providerLogo,
+    };
+    await this.backgroundApi.simpleDb.swapTwapOrders.upsertOrder(draftOrder);
+    this.twapPendingRegistrations.set(sessionId, { built, order: draftOrder });
+    return { built, order: draftOrder };
+  }
+
+  @backgroundMethod()
+  async recordTwapCreateBroadcast({
+    sessionId,
+    createTxId,
+  }: {
+    sessionId: string;
+    createTxId: string;
+  }): Promise<ISwapTwapLocalOrder> {
+    const existing = this.twapPendingRegistrations.get(sessionId);
+    if (!existing) {
+      throw new OneKeyLocalError('TWAP pending registration not found');
+    }
+    const finalTxId = existing.createTxId || createTxId;
+    existing.createTxId = finalTxId;
+    const finalized: ISwapTwapLocalOrder = {
+      ...existing.order,
+      createTxId: finalTxId,
+      createTxStatus: ESwapTxHistoryStatus.PENDING,
+      isBroadcasted: true,
+    };
+    existing.order = finalized;
+    await this.backgroundApi.simpleDb.swapTwapOrders.upsertOrder(finalized);
+    return finalized;
+  }
+
+  @backgroundMethod()
+  async discardPendingTwapRegistration(sessionId: string) {
+    const existing = this.twapPendingRegistrations.get(sessionId);
+    if (!existing || existing.createTxId) return;
+    this.twapPendingRegistrations.delete(sessionId);
+    await this.backgroundApi.simpleDb.swapTwapOrders
+      .deleteOrder?.(existing.order.id)
+      .catch(() => undefined);
   }
 
   @backgroundMethod()
@@ -5586,19 +6016,22 @@ export default class ServiceSwap extends ServiceBase {
     options?: { autoHandleError?: boolean },
   ): Promise<ISwapTwapEvmTx> {
     try {
+      assertVerifiedTwapNetwork(order.networkId);
+      const expectedSingleOrderHash = computeComposableCowOrderHash({
+        twapSalt: order.twapSalt,
+        twapStaticInput: order.twapStaticInput,
+      });
       const client = await this.getClient(EServiceEndpointEnum.Swap);
       // ExchangeCancelLimitOrderDTO validates `orderIds` with Joi `string().required()`,
-      // which rejects `""` with HTTP 422. Pass a non-empty order identifier; the
+      // which rejects `""` with HTTP 422. Pass the locally derived order hash; the
       // server uses `twapSalt` + `twapStaticInput` to encode `ComposableCoW.remove`.
-      const nonEmptyOrderId =
-        order.lastState?.singleOrderHash || order.twapSalt || order.id;
       const { data } = await client.post<
         IFetchResponse<{ tx?: ISwapTwapEvmTx }>
       >('/swap/v1/cancel-limit-orders', {
         networkId: order.networkId,
         userAddress: order.userAddress,
         provider: SWAP_TWAP_PROVIDER,
-        orderIds: nonEmptyOrderId,
+        orderIds: expectedSingleOrderHash,
         twapSalt: order.twapSalt,
         twapStaticInput: order.twapStaticInput,
       });
@@ -5606,7 +6039,7 @@ export default class ServiceSwap extends ServiceBase {
       if (!tx) {
         throw new OneKeyLocalError('TWAP remove transaction is missing');
       }
-      assertTwapRemoveTx(tx);
+      assertTwapRemoveTx(tx, expectedSingleOrderHash);
       return tx;
     } catch (error) {
       if (options?.autoHandleError === false) {
@@ -5635,54 +6068,41 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   @backgroundMethod()
-  async getTwapOrders(params: { networkId?: string; userAddress: string }) {
+  async getTwapOrders(params: {
+    networkId?: string;
+    userAddress: string;
+    includeDrafts?: boolean;
+  }) {
     return this.backgroundApi.simpleDb.swapTwapOrders.getOrders(params);
   }
 
-  // Refresh orders that may still change; ended orders keep their last state.
-  // Also re-verifies orders that were prematurely marked `cancelled` before
-  // their on-chain `ComposableCoW.create` transaction finished mining.
-  @backgroundMethod()
-  async refreshTwapOrders(params: {
-    networkId?: string;
-    userAddress: string;
-    orderIds?: string[];
-  }): Promise<ISwapTwapLocalOrder[]> {
-    const orders = await this.getTwapOrders(params);
-    const nowMs = Date.now();
-    const shouldRecoverUnconfirmedCancelState = (order: ISwapTwapLocalOrder) =>
-      order.lastState?.status === ESwapTwapOrderStatus.CANCELLED &&
-      !order.cancelTxId &&
-      !order.everActiveOnChain &&
-      order.createTxStatus !== ESwapTxHistoryStatus.FAILED &&
-      nowMs < order.lastState.endTime * 1000;
-    const targets = orders.filter(
-      (order) =>
-        (!params.orderIds || params.orderIds.includes(order.id)) &&
-        (!isSwapTwapOrderEnded(order.lastState?.status) ||
-          shouldRecoverUnconfirmedCancelState(order)),
-    );
-    if (!targets.length) return orders;
-    const client = await this.getClient(EServiceEndpointEnum.Swap);
-    const normalizePendingCreateState = (
-      state: ISwapTwapOrderState,
-    ): ISwapTwapOrderState => {
-      const nowSec = Math.floor(Date.now() / 1000);
-      return {
-        ...state,
-        active: null,
-        status: ESwapTwapOrderStatus.OPEN,
-        parts: state.parts.map((part) =>
-          part.status === ESwapTwapPartStatus.CANCELLED &&
-          nowSec <= part.validTo
-            ? { ...part, status: ESwapTwapPartStatus.PENDING }
-            : part,
-        ),
+  private refreshSingleTwapOrder(
+    order: ISwapTwapLocalOrder,
+  ): Promise<ISwapTwapLocalOrder | undefined> {
+    const existingInFlight = this.twapOrderRefreshInFlight.get(order.id);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+    const task = (async () => {
+      const client = await this.getClient(EServiceEndpointEnum.Swap);
+      const normalizePendingCreateState = (
+        state: ISwapTwapOrderState,
+      ): ISwapTwapOrderState => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        return {
+          ...state,
+          active: null,
+          status: ESwapTwapOrderStatus.OPEN,
+          parts: state.parts.map((part) =>
+            part.status === ESwapTwapPartStatus.CANCELLED &&
+            nowSec <= part.validTo
+              ? { ...part, status: ESwapTwapPartStatus.PENDING }
+              : part,
+          ),
+        };
       };
-    };
-    const results = await Promise.allSettled(
-      targets.map(async (order) => {
-        const { data } = await client.post<IFetchResponse<ISwapTwapOrderState>>(
+      const { data } = await client
+        .post<IFetchResponse<ISwapTwapOrderState>>(
           '/swap/v1/twap-order-state',
           {
             networkId: order.networkId,
@@ -5690,127 +6110,204 @@ export default class ServiceSwap extends ServiceBase {
             twapSalt: order.twapSalt,
             twapStaticInput: order.twapStaticInput,
           },
+        )
+        .catch((err: unknown) => {
+          this.logTwapDiagnostic('twap-order-state', err);
+          throw err;
+        });
+      const serverState = data?.data;
+      if (!serverState) return undefined;
+
+      const observedActive =
+        serverState.active === true ||
+        serverState.filledParts > 0 ||
+        serverState.parts.some(
+          (part) =>
+            part.status === ESwapTwapPartStatus.OPEN ||
+            part.status === ESwapTwapPartStatus.FILLED,
         );
-        const serverState = data?.data;
-        if (!serverState) return undefined;
 
-        const observedActive =
-          serverState.active === true ||
-          serverState.filledParts > 0 ||
-          serverState.parts.some(
-            (part) =>
-              part.status === ESwapTwapPartStatus.OPEN ||
-              part.status === ESwapTwapPartStatus.FILLED,
-          );
+      if (observedActive) {
+        const latestSnapshot =
+          (await this.backgroundApi.simpleDb.swapTwapOrders.getOrder?.(
+            order.id,
+          )) ?? order;
+        const checkedCancelTxId = latestSnapshot.cancelTxId;
+        let checkedCancelFailed = false;
+        if (checkedCancelTxId?.startsWith('0x')) {
+          const cancelTxState = await this.fetchTxState({
+            txId: checkedCancelTxId,
+            networkId: order.networkId,
+          }).catch((err: unknown) => {
+            this.logTwapDiagnostic('cancel-tx-receipt', err);
+            return undefined;
+          });
+          checkedCancelFailed =
+            cancelTxState?.state === ESwapTxHistoryStatus.FAILED;
+        }
+        return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
+          order.id,
+          (latest) => ({
+            isBroadcasted: true,
+            everActiveOnChain: true,
+            createTxStatus: ESwapTxHistoryStatus.SUCCESS,
+            createTxConfirmedAt: latest.createTxConfirmedAt ?? Date.now(),
+            cancelTxId:
+              checkedCancelFailed && latest.cancelTxId === checkedCancelTxId
+                ? undefined
+                : latest.cancelTxId,
+            lastState: serverState,
+            lastStateUpdatedAt: Date.now(),
+          }),
+        );
+      }
 
-        if (observedActive) {
-          let nextCancelTxId = order.cancelTxId;
-          if (nextCancelTxId?.startsWith('0x')) {
-            const cancelTxState = await this.fetchTxState({
-              txId: nextCancelTxId,
+      if (order.isBroadcasted === false) {
+        return undefined;
+      }
+
+      if (
+        serverState.status === ESwapTwapOrderStatus.CANCELLED &&
+        !order.cancelTxId &&
+        !order.everActiveOnChain
+      ) {
+        const createTxState = order.createTxId?.startsWith('0x')
+          ? await this.fetchTxState({
+              txId: order.createTxId,
               networkId: order.networkId,
-            }).catch(() => undefined);
-            if (cancelTxState?.state === ESwapTxHistoryStatus.FAILED) {
-              nextCancelTxId = undefined;
-            }
-          }
+            }).catch((err: unknown) => {
+              this.logTwapDiagnostic('create-tx-receipt', err);
+              return undefined;
+            })
+          : undefined;
+
+        if (createTxState?.state === ESwapTxHistoryStatus.FAILED) {
           return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
             order.id,
             {
-              everActiveOnChain: true,
-              createTxStatus: ESwapTxHistoryStatus.SUCCESS,
-              createTxConfirmedAt: order.createTxConfirmedAt ?? Date.now(),
-              cancelTxId: nextCancelTxId,
+              createTxStatus: ESwapTxHistoryStatus.FAILED,
               lastState: serverState,
               lastStateUpdatedAt: Date.now(),
             },
           );
         }
 
-        if (
-          serverState.status === ESwapTwapOrderStatus.CANCELLED &&
-          !order.cancelTxId &&
-          !order.everActiveOnChain
-        ) {
-          const createTxState = order.createTxId?.startsWith('0x')
-            ? await this.fetchTxState({
-                txId: order.createTxId,
-                networkId: order.networkId,
-              }).catch(() => undefined)
-            : undefined;
-
-          if (createTxState?.state === ESwapTxHistoryStatus.FAILED) {
+        if (createTxState?.state === ESwapTxHistoryStatus.SUCCESS) {
+          const confirmedAt = order.createTxConfirmedAt ?? Date.now();
+          if (Date.now() - confirmedAt < 90_000) {
             return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
               order.id,
               {
-                createTxStatus: ESwapTxHistoryStatus.FAILED,
-                lastState: serverState,
-                lastStateUpdatedAt: Date.now(),
-              },
-            );
-          }
-
-          if (createTxState?.state === ESwapTxHistoryStatus.SUCCESS) {
-            const confirmedAt = order.createTxConfirmedAt ?? Date.now();
-            // Allow backend RPC up to 90s after tx confirmation to observe `singleOrders === true`.
-            if (Date.now() - confirmedAt < 90_000) {
-              return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
-                order.id,
-                {
-                  createTxStatus: ESwapTxHistoryStatus.SUCCESS,
-                  createTxConfirmedAt: confirmedAt,
-                  lastState: normalizePendingCreateState(serverState),
-                  lastStateUpdatedAt: Date.now(),
-                },
-              );
-            }
-            return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
-              order.id,
-              {
-                everActiveOnChain: true,
                 createTxStatus: ESwapTxHistoryStatus.SUCCESS,
                 createTxConfirmedAt: confirmedAt,
-                lastState: serverState,
-                lastStateUpdatedAt: Date.now(),
-              },
-            );
-          }
-
-          // Create tx is still pending in mempool (within 30 minutes of broadcast):
-          // keep order OPEN instead of falsely latching into CANCELLED.
-          if (Date.now() - order.createdAt < 30 * 60_000) {
-            return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
-              order.id,
-              {
-                createTxStatus: ESwapTxHistoryStatus.PENDING,
                 lastState: normalizePendingCreateState(serverState),
                 lastStateUpdatedAt: Date.now(),
               },
             );
           }
+          return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
+            order.id,
+            {
+              everActiveOnChain: true,
+              createTxStatus: ESwapTxHistoryStatus.SUCCESS,
+              createTxConfirmedAt: confirmedAt,
+              lastState: serverState,
+              lastStateUpdatedAt: Date.now(),
+            },
+          );
         }
 
-        return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(order.id, {
-          lastState: serverState,
-          lastStateUpdatedAt: Date.now(),
-        });
+        if (Date.now() - order.createdAt < 30 * 60_000) {
+          return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
+            order.id,
+            {
+              createTxStatus: ESwapTxHistoryStatus.PENDING,
+              lastState: normalizePendingCreateState(serverState),
+              lastStateUpdatedAt: Date.now(),
+            },
+          );
+        }
+      }
+
+      return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(order.id, {
+        lastState: serverState,
+        lastStateUpdatedAt: Date.now(),
+      });
+    })().finally(() => {
+      this.twapOrderRefreshInFlight.delete(order.id);
+    });
+
+    this.twapOrderRefreshInFlight.set(order.id, task);
+    return task;
+  }
+
+  // Refresh orders that may still change; ended orders keep their last state.
+  // Deduplicates in-flight order queries and bounds concurrency across orders.
+  @backgroundMethod()
+  async refreshTwapOrders(params: {
+    networkId?: string;
+    userAddress: string;
+    orderIds?: string[];
+  }): Promise<ISwapTwapLocalOrder[]> {
+    const allOrders = await this.getTwapOrders({
+      ...params,
+      includeDrafts: true,
+    });
+    const nowMs = Date.now();
+    const shouldRecoverUnconfirmedCancelState = (order: ISwapTwapLocalOrder) =>
+      order.lastState?.status === ESwapTwapOrderStatus.CANCELLED &&
+      !order.cancelTxId &&
+      !order.everActiveOnChain &&
+      order.createTxStatus !== ESwapTxHistoryStatus.FAILED &&
+      nowMs < order.lastState.endTime * 1000;
+    const targets = allOrders.filter(
+      (order) =>
+        (!params.orderIds || params.orderIds.includes(order.id)) &&
+        (order.isBroadcasted !== false ||
+          nowMs - order.createdAt < 30 * 60_000) &&
+        (!isSwapTwapOrderEnded(order.lastState?.status) ||
+          shouldRecoverUnconfirmedCancelState(order)),
+    );
+    if (!targets.length) {
+      return allOrders.filter((order) => order.isBroadcasted !== false);
+    }
+
+    const results: PromiseSettledResult<ISwapTwapLocalOrder | undefined>[] =
+      new Array(targets.length);
+    let cursor = 0;
+    const workerCount = Math.min(3, targets.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < targets.length) {
+          const index = cursor;
+          cursor += 1;
+          try {
+            const value = await this.refreshSingleTwapOrder(targets[index]);
+            results[index] = { status: 'fulfilled', value };
+          } catch (reason) {
+            results[index] = { status: 'rejected', reason };
+          }
+        }
       }),
     );
+
     const updated = new Map(
       results.flatMap((result) =>
-        result.status === 'fulfilled' && result.value
+        result?.status === 'fulfilled' && result.value
           ? [[result.value.id, result.value] as const]
           : [],
       ),
     );
     const firstFailure = results.find(
-      (result): result is PromiseRejectedResult => result.status === 'rejected',
+      (result): result is PromiseRejectedResult =>
+        result?.status === 'rejected',
     );
     if (firstFailure && !updated.size) {
-      // Nothing refreshed: let the caller keep its last value and show the error.
       throw firstFailure.reason;
     }
-    return orders.map((order) => updated.get(order.id) ?? order);
+    return allOrders
+      .map((order) => updated.get(order.id) ?? order)
+      .filter((order) => order.isBroadcasted !== false);
   }
 
   @backgroundMethod()

@@ -81,8 +81,7 @@ export function useSwapTwapOrders({
         }
       >();
       for (const item of openItems) {
-        const spenderAddress =
-          item.allowanceTarget || COW_VAULT_RELAYER_ADDRESS;
+        const spenderAddress = COW_VAULT_RELAYER_ADDRESS;
         const key = buildOrderFundingKey(
           item.networkId,
           item.fromToken.contractAddress,
@@ -233,11 +232,19 @@ export function useSwapTwapOrders({
     if (!enabled || !isFocused || !userAddress || !hasOpenOrders) {
       return;
     }
-    const timer = setInterval(() => {
-      void refreshOrders({ silent: true });
-    }, TWAP_ORDERS_POLL_INTERVAL_MS);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleNext = () => {
+      if (cancelled) return;
+      timer = setTimeout(async () => {
+        await refreshOrders({ silent: true });
+        scheduleNext();
+      }, TWAP_ORDERS_POLL_INTERVAL_MS);
+    };
+    scheduleNext();
     return () => {
-      clearInterval(timer);
+      cancelled = true;
+      if (timer) clearTimeout(timer);
     };
   }, [enabled, hasOpenOrders, isFocused, refreshOrders, userAddress]);
 

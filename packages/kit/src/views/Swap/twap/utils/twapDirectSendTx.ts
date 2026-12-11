@@ -6,6 +6,7 @@ import type {
   IApproveInfo,
   IWrappedInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
+import { OneKeyError } from '@onekeyhq/shared/src/errors';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
@@ -57,6 +58,16 @@ export function isTwapUserCancelledError(error: unknown): boolean {
   );
 }
 
+export function getSafeTwapErrorToastTitle(
+  error: unknown,
+  fallbackTitle: string,
+): string {
+  if (error instanceof OneKeyError && error.message) {
+    return error.message;
+  }
+  return fallbackTitle;
+}
+
 export async function sendTwapDirectTransaction({
   networkId,
   accountId,
@@ -67,6 +78,15 @@ export async function sendTwapDirectTransaction({
   approveInfo,
   wrappedInfo,
 }: ISendTwapDirectTransactionParams): Promise<ISendTwapDirectTransactionResult> {
+  if (approveInfo || wrappedInfo) {
+    await backgroundApiProxy.serviceSwap.assertTwapDirectTxAllowed?.({
+      networkId,
+      spender: approveInfo?.spender,
+      approveAmount: approveInfo?.amount,
+      isMaxApprove: approveInfo?.isMax,
+      wrapContract: wrappedInfo?.contract,
+    });
+  }
   const unsignedTx =
     await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
       networkId,

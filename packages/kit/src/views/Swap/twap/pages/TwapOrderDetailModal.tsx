@@ -12,6 +12,7 @@ import {
   Page,
   Progress,
   SizableText,
+  Spinner,
   Toast,
   XStack,
   YStack,
@@ -28,6 +29,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EModalSwapRoutes,
   type IModalSwapParamList,
@@ -66,6 +68,7 @@ import { useSwapDepositEntryPress } from '../../hooks/useSwapDepositEntry';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
 import { showTwapCancelDialog } from '../dialogs/TwapCancelDialog';
 import {
+  getSafeTwapErrorToastTitle,
   isTwapUserCancelledError,
   sendTwapDirectTransaction,
 } from '../utils/twapDirectSendTx';
@@ -145,6 +148,9 @@ function TwapOrderDetailContent({
   const [estimatedCancelFeeText, setEstimatedCancelFeeText] = useState<
     string | undefined
   >(undefined);
+  const [loadPhase, setLoadPhase] = useState<'loading' | 'ready' | 'failed'>(
+    initialOrder ? 'ready' : 'loading',
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const resolvedAccountId =
@@ -152,22 +158,27 @@ function TwapOrderDetailContent({
 
   const requestIdRef = useRef(0);
 
-  const loadOrderData = useCallback(async () => {
+  const loadOrderData = useCallback(async (): Promise<boolean> => {
     const targetAddress = order?.userAddress ?? fromAddressInfo.address;
-    if (!targetAddress) return;
+    if (!targetAddress) {
+      setLoadPhase((prev) => (prev === 'ready' ? prev : 'failed'));
+      return false;
+    }
 
     requestIdRef.current += 1;
     const generation = requestIdRef.current;
+    setLoadPhase((prev) => (prev === 'ready' ? prev : 'loading'));
 
     try {
       const localOrders = await backgroundApiProxy.serviceSwap.getTwapOrders({
         userAddress: targetAddress,
       });
-      if (generation !== requestIdRef.current) return;
+      if (generation !== requestIdRef.current) return true;
       setAllOrders(localOrders);
       const matchedLocal = localOrders.find((item) => item.id === orderId);
       if (matchedLocal) {
         setOrder(matchedLocal);
+        setLoadPhase('ready');
       }
 
       const refreshedOrders =
@@ -175,12 +186,13 @@ function TwapOrderDetailContent({
           userAddress: targetAddress,
           orderIds: [orderId],
         });
-      if (generation !== requestIdRef.current) return;
+      if (generation !== requestIdRef.current) return true;
       setAllOrders(refreshedOrders);
       const currentOrder =
         refreshedOrders.find((item) => item.id === orderId) ?? matchedLocal;
       if (currentOrder) {
         setOrder(currentOrder);
+        setLoadPhase('ready');
         const [tokenDetailsRes, allowanceRes] = await Promise.allSettled([
           backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
             networkId: currentOrder.networkId,
@@ -195,15 +207,14 @@ function TwapOrderDetailContent({
             : backgroundApiProxy.serviceSwap.fetchApproveAllowanceForDisplay({
                 networkId: currentOrder.networkId,
                 tokenAddress: currentOrder.fromToken.contractAddress,
-                spenderAddress:
-                  currentOrder.allowanceTarget || COW_VAULT_RELAYER_ADDRESS,
+                spenderAddress: COW_VAULT_RELAYER_ADDRESS,
                 walletAddress: currentOrder.userAddress,
                 accountId: resolvedAccountId || undefined,
                 amount: '0',
               }),
         ]);
 
-        if (generation !== requestIdRef.current) return;
+        if (generation !== requestIdRef.current) return true;
         if (tokenDetailsRes.status === 'fulfilled') {
           const matchedToken = tokenDetailsRes.value?.find((candidate) =>
             equalTokenNoCaseSensitive({
@@ -216,9 +227,20 @@ function TwapOrderDetailContent({
         if (allowanceRes.status === 'fulfilled') {
           setAllowance(allowanceRes.value?.approveAmounted);
         }
+        return true;
       }
-    } catch {
-      // Keep last known order snapshot on transient network failures.
+      setLoadPhase('failed');
+      return false;
+    } catch (err) {
+      const errorClass =
+        err instanceof Error ? err.name || 'Error' : typeof err;
+      defaultLogger.app.error.log(
+        `[twap-detail] stage=load outcome=failed errorClass=${errorClass}`,
+      );
+      if (generation === requestIdRef.current) {
+        setLoadPhase((prev) => (prev === 'ready' ? prev : 'failed'));
+      }
+      return false;
     }
   }, [fromAddressInfo.address, order?.userAddress, orderId, resolvedAccountId]);
 
@@ -233,24 +255,29 @@ function TwapOrderDetailContent({
 
   const isEnded = useMemo(
     () =>
-      Boolean(
-        !effectiveState ||
-        isSwapTwapOrderEnded(effectiveState.status) ||
-        order?.cancelTxId,
-      ),
-    [effectiveState, order?.cancelTxId],
+      Boolean(effectiveState && isSwapTwapOrderEnded(effectiveState.status)),
+    [effectiveState],
   );
+  const isCancelPending = Boolean(order?.cancelTxId && !isEnded);
 
   useEffect(() => {
     if (!isFocused || isEnded) return;
-    const pollTimer = setInterval(() => {
-      void loadOrderData();
-    }, DETAIL_POLL_MS);
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) return;
+      pollTimer = setTimeout(async () => {
+        const ok = await loadOrderData();
+        scheduleNext(ok ? DETAIL_POLL_MS : DETAIL_POLL_MS * 2);
+      }, delayMs);
+    };
+    scheduleNext(DETAIL_POLL_MS);
     const countdownTimer = setInterval(() => {
       setNowMs(Date.now());
     }, 10_000);
     return () => {
-      clearInterval(pollTimer);
+      cancelled = true;
+      if (pollTimer) clearTimeout(pollTimer);
       clearInterval(countdownTimer);
     };
   }, [isEnded, isFocused, loadOrderData]);
@@ -271,6 +298,7 @@ function TwapOrderDetailContent({
       !orderTwapSalt ||
       !orderTwapStaticInput ||
       isEnded ||
+      isCancelPending ||
       isCreatePending ||
       !order?.everActiveOnChain ||
       !resolvedAccountId
@@ -348,6 +376,7 @@ function TwapOrderDetailContent({
       cancelled = true;
     };
   }, [
+    isCancelPending,
     isCreatePending,
     isEnded,
     order?.everActiveOnChain,
@@ -411,10 +440,18 @@ function TwapOrderDetailContent({
     }
     setApprovingNextPart(true);
     try {
+      const { spender, requiredAmount } =
+        await backgroundApiProxy.serviceSwap.computeTwapRequiredAllowance({
+          networkId: order.networkId,
+          userAddress: order.userAddress,
+          tokenAddress: order.fromToken.contractAddress,
+          additionalSellAmount: nextPartWarning.requiredApproveAmount,
+          excludeOrderId: order.id,
+        });
       const approveInfo: IApproveInfo = {
         owner: order.userAddress,
-        spender: order.allowanceTarget || COW_VAULT_RELAYER_ADDRESS,
-        amount: nextPartWarning.requiredApproveAmount,
+        spender,
+        amount: requiredAmount,
         isMax: false,
         tokenInfo: {
           ...order.fromToken,
@@ -436,10 +473,10 @@ function TwapOrderDetailContent({
         (err as { autoToast?: boolean } | undefined)?.autoToast !== true
       ) {
         Toast.error({
-          title:
-            err instanceof Error && err.message
-              ? err.message
-              : intl.formatMessage({ id: ETranslations.global_failed }),
+          title: getSafeTwapErrorToastTitle(
+            err,
+            intl.formatMessage({ id: ETranslations.global_failed }),
+          ),
         });
       }
     } finally {
@@ -458,10 +495,18 @@ function TwapOrderDetailContent({
     if (!order || !resolvedAccountId || revoking) return;
     setRevoking(true);
     try {
+      const { spender, retainedAmount } =
+        await backgroundApiProxy.serviceSwap.computeTwapRequiredAllowance({
+          networkId: order.networkId,
+          userAddress: order.userAddress,
+          tokenAddress: order.fromToken.contractAddress,
+          additionalSellAmount: '0',
+          excludeOrderId: order.id,
+        });
       const approveInfo: IApproveInfo = {
         owner: order.userAddress,
-        spender: order.allowanceTarget || COW_VAULT_RELAYER_ADDRESS,
-        amount: retainedAllowance,
+        spender,
+        amount: retainedAmount,
         isMax: false,
         tokenInfo: {
           ...order.fromToken,
@@ -488,23 +533,16 @@ function TwapOrderDetailContent({
         (err as { autoToast?: boolean } | undefined)?.autoToast !== true
       ) {
         Toast.error({
-          title:
-            err instanceof Error && err.message
-              ? err.message
-              : intl.formatMessage({ id: ETranslations.global_failed }),
+          title: getSafeTwapErrorToastTitle(
+            err,
+            intl.formatMessage({ id: ETranslations.global_failed }),
+          ),
         });
       }
     } finally {
       setRevoking(false);
     }
-  }, [
-    intl,
-    loadOrderData,
-    order,
-    resolvedAccountId,
-    retainedAllowance,
-    revoking,
-  ]);
+  }, [intl, loadOrderData, order, resolvedAccountId, revoking]);
 
   const handleOpenCancelDialog = useCallback(() => {
     if (!order || !resolvedAccountId) return;
@@ -548,19 +586,32 @@ function TwapOrderDetailContent({
           })}
         />
         <Page.Body p="$5">
-          <SizableText size="$bodyMd" color="$textSubdued">
-            --
-          </SizableText>
+          {loadPhase === 'loading' ? (
+            <Spinner />
+          ) : (
+            <YStack gap="$3" alignItems="flex-start">
+              <SizableText size="$bodyMd" color="$textSubdued">
+                --
+              </SizableText>
+              <Button
+                testID="swap-twap-detail-retry-btn"
+                size="small"
+                variant="secondary"
+                onPress={() => {
+                  void loadOrderData();
+                }}
+              >
+                {intl.formatMessage({ id: ETranslations.global_retry })}
+              </Button>
+            </YStack>
+          )}
         </Page.Body>
       </Page>
     );
   }
 
   const progress = getSwapTwapOrderProgress(effectiveState);
-  const displayStatus =
-    order.cancelTxId && !isSwapTwapOrderEnded(effectiveState.status)
-      ? ESwapTwapOrderStatus.CANCELLED
-      : effectiveState.status;
+  const displayStatus = effectiveState.status;
   const orderBadge = getTwapOrderStatusBadgeConfig(displayStatus);
 
   const networkInfo = networkUtils.getLocalNetworkInfo(order.networkId);
@@ -907,12 +958,7 @@ function TwapOrderDetailContent({
             overflow="hidden"
           >
             {effectiveState.parts.map((part, idx) => {
-              const effectivePartStatus =
-                order.cancelTxId &&
-                (part.status === ESwapTwapPartStatus.PENDING ||
-                  part.status === ESwapTwapPartStatus.OPEN)
-                  ? ESwapTwapPartStatus.CANCELLED
-                  : part.status;
+              const effectivePartStatus = part.status;
               const hasPartWarning =
                 effectivePartStatus === ESwapTwapPartStatus.PENDING &&
                 nextPartWarning?.partNumber === part.index;
@@ -969,7 +1015,9 @@ function TwapOrderDetailContent({
               variant="destructive"
               size="large"
               borderRadius="$full"
+              loading={isCancelPending}
               disabled={
+                isCancelPending ||
                 !resolvedAccountId ||
                 isCreatePending ||
                 progress.remainingParts <= 0

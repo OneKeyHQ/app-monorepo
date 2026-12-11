@@ -279,4 +279,36 @@ describe('useSwapTwapQuote', () => {
     expect(result.current.quote?.toAmount).toBe('0.003333');
     expect(mockToTokenAmount.value).toBe('0.003333');
   });
+
+  it('invalidates an in-flight TWAP quote on unmount so it neither overwrites Market toTokenAmount nor restarts polling', async () => {
+    let resolveInFlight: ((res: ISwapTwapQuoteResult) => void) | undefined;
+    mockFetchTwapQuote.mockImplementation(
+      () =>
+        new Promise<ISwapTwapQuoteResult>((resolve) => {
+          resolveInFlight = resolve;
+        }),
+    );
+
+    const { unmount } = renderHook(() => useSwapTwapQuote());
+
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+
+    // User switches from TWAP to Market while quote #1 is still in-flight.
+    unmount();
+
+    await act(async () => {
+      resolveInFlight?.(buildQuoteResult('0.999999'));
+      await Promise.resolve();
+    });
+
+    expect(mockToTokenAmount.value).toBe('');
+
+    act(() => {
+      jest.advanceTimersByTime(20_000);
+    });
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+  });
 });

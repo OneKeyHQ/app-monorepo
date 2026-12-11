@@ -37,6 +37,7 @@ import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
 import { getSwapTwapTradeAgainPrefill } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
@@ -529,12 +530,16 @@ const SwapHistoryListModal = ({
   const handleTwapTradeAgain = useCallback(
     (order: ISwapTwapLocalOrder) => {
       const prefill = getSwapTwapTradeAgainPrefill(order);
+      const skipEqualCheck = !equalTokenNoCaseSensitive({
+        token1: prefill.fromToken,
+        token2: prefill.toToken,
+      });
       void swapTypeSwitchAction(
         ESwapTabSwitchType.TWAP,
         prefill.fromToken.networkId,
       );
-      void selectFromToken(prefill.fromToken);
-      void selectToToken(prefill.toToken);
+      void selectFromToken(prefill.fromToken, false, true, skipEqualCheck);
+      void selectToToken(prefill.toToken, true, skipEqualCheck);
       setTwapNumberOfParts(prefill.numberOfParts);
       setTwapIntervalSeconds(prefill.timeBetweenParts);
       setTwapProtectionEdited(true);

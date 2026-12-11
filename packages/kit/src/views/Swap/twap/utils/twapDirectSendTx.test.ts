@@ -5,11 +5,13 @@ import type {
   ISignedTxPro,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import type { IFeesInfoUnit } from '@onekeyhq/shared/types/fee';
 import { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
 
 import {
+  getSafeTwapErrorToastTitle,
   isTwapUserCancelledError,
   sendTwapDirectTransaction,
 } from './twapDirectSendTx';
@@ -46,6 +48,10 @@ const mockVerifyTransaction = jest.fn<
   Promise<void>,
   [Record<string, unknown>]
 >();
+const mockAssertTwapDirectTxAllowed = jest.fn<
+  Promise<void>,
+  [Record<string, unknown>]
+>();
 const mockSaveSendConfirmHistoryTxs = jest.fn<
   Promise<void>,
   [Record<string, unknown>]
@@ -78,6 +84,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceHistory: {
       saveSendConfirmHistoryTxs: (params: Record<string, unknown>) =>
         mockSaveSendConfirmHistoryTxs(params),
+    },
+    serviceSwap: {
+      assertTwapDirectTxAllowed: (params: Record<string, unknown>) =>
+        mockAssertTwapDirectTxAllowed(params),
     },
   },
 }));
@@ -210,5 +220,20 @@ describe('twapDirectSendTx', () => {
     expect(isTwapUserCancelledError(new Error('execution reverted'))).toBe(
       false,
     );
+  });
+
+  it('sanitizes raw non-OneKeyError RPC messages for error toasts', () => {
+    expect(
+      getSafeTwapErrorToastTitle(
+        new OneKeyLocalError('TWAP approval rejected: unexpected spender'),
+        'Failed',
+      ),
+    ).toBe('TWAP approval rejected: unexpected spender');
+    expect(
+      getSafeTwapErrorToastTitle(
+        new Error('https://rpc.secret/?key=abc reverted for 0x99f2...'),
+        'Failed',
+      ),
+    ).toBe('Failed');
   });
 });

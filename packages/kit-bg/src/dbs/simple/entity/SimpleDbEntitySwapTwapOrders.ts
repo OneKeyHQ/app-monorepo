@@ -79,6 +79,7 @@ export class SimpleDbEntitySwapTwapOrders {
   async getOrders(params: {
     networkId?: string;
     userAddress: string;
+    includeDrafts?: boolean;
   }): Promise<ISwapTwapLocalOrder[]> {
     const normalizedAddress = params.userAddress.trim().toLowerCase();
     if (!normalizedAddress) {
@@ -92,7 +93,10 @@ export class SimpleDbEntitySwapTwapOrders {
     for (const row of rows) {
       if (!params.networkId || row.networkId === params.networkId) {
         const parsed = fromOrderRow(row);
-        if (parsed) {
+        if (
+          parsed &&
+          (params.includeDrafts || parsed.isBroadcasted !== false)
+        ) {
           orders.push(parsed);
         }
       }
@@ -137,7 +141,11 @@ export class SimpleDbEntitySwapTwapOrders {
   @backgroundMethod()
   async patchOrder(
     id: string,
-    patch: Partial<Omit<ISwapTwapLocalOrder, 'id'>>,
+    patch:
+      | Partial<Omit<ISwapTwapLocalOrder, 'id'>>
+      | ((
+          existing: ISwapTwapLocalOrder,
+        ) => Partial<Omit<ISwapTwapLocalOrder, 'id'>> | undefined),
   ): Promise<ISwapTwapLocalOrder | undefined> {
     return this.mutex.runExclusive(async () => {
       const existingRow = await this.store.getById(id);
@@ -145,13 +153,25 @@ export class SimpleDbEntitySwapTwapOrders {
       if (!existing) {
         return undefined;
       }
+      const resolvedPatch =
+        typeof patch === 'function' ? patch(existing) : patch;
+      if (!resolvedPatch) {
+        return existing;
+      }
       const updated: ISwapTwapLocalOrder = {
         ...existing,
-        ...patch,
+        ...resolvedPatch,
         id: existing.id,
       };
       await this.store.upsertMany([toOrderRow(updated)]);
       return updated;
+    });
+  }
+
+  @backgroundMethod()
+  async deleteOrder(id: string): Promise<void> {
+    await this.mutex.runExclusive(async () => {
+      await this.store.deleteById(id);
     });
   }
 

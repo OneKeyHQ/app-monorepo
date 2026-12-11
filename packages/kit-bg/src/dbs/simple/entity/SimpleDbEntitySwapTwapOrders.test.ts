@@ -120,5 +120,26 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
     expect((await entity.getOrder('order-eth'))?.lastState?.status).toBe(
       ESwapTwapOrderStatus.CANCELLED,
     );
+
+    const draft = buildOrder('order-draft', {
+      createdAt: 400,
+      isBroadcasted: false,
+    });
+    await entity.upsertOrder(draft);
+    expect(
+      (await entity.getOrders({ userAddress: draft.userAddress })).map(
+        (item) => item.id,
+      ),
+    ).not.toContain('order-draft');
+    expect(
+      (
+        await entity.getOrders({
+          userAddress: draft.userAddress,
+          includeDrafts: true,
+        })
+      ).map((item) => item.id),
+    ).toContain('order-draft');
+    await entity.deleteOrder('order-draft');
+    expect(await entity.getOrder('order-draft')).toBeUndefined();
   });
 });

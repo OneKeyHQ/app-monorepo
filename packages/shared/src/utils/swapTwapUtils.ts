@@ -7,6 +7,7 @@ import {
   SWAP_TWAP_MIN_INTERVAL_SECONDS,
   SWAP_TWAP_MIN_PARTS,
 } from '../../types/swap/twapTypes';
+import { ESwapTxHistoryStatus } from '../../types/swap/types';
 
 import type {
   ISwapCowTwapQuoteCtx,
@@ -239,15 +240,17 @@ export function getSwapTwapRetainedAllowance({
   tokenAddress,
 }: {
   orders: ISwapTwapLocalOrder[];
-  excludeOrderId: string;
+  excludeOrderId?: string;
   networkId: string;
   tokenAddress: string;
 }) {
   const normalizedToken = tokenAddress.toLowerCase();
   const retained = orders.reduce((sum, item) => {
     if (
-      item.id === excludeOrderId ||
+      (excludeOrderId && item.id === excludeOrderId) ||
       item.networkId !== networkId ||
+      item.isBroadcasted === false ||
+      item.createTxStatus === ESwapTxHistoryStatus.FAILED ||
       item.fromToken.contractAddress.toLowerCase() !== normalizedToken ||
       isSwapTwapOrderEnded(item.lastState?.status)
     ) {

@@ -22,10 +22,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import type {
-  IApproveInfo,
-  IWrappedInfo,
-} from '@onekeyhq/kit-bg/src/vaults/types';
+import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -61,6 +58,7 @@ import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
 import { resolveQuoteShowTip } from '../../utils/quoteShowTipUtils';
 import {
   type ITwapFeePresetIndex,
+  getSafeTwapErrorToastTitle,
   isTwapUserCancelledError,
   sendTwapDirectTransaction,
 } from '../utils/twapDirectSendTx';
@@ -90,8 +88,10 @@ interface ITwapExecutionPlan {
   kinds: ITwapInternalStepKind[];
   shouldResetApprove: boolean;
   allowanceTarget: string;
+  requiredApproveAmount: string;
+  wrappedToken?: ISwapToken;
+  effectiveSellToken: ISwapToken;
   preBuiltCreate?: ISwapTwapBuildTxResult;
-  preBuiltAtMs?: number;
 }
 
 const STEP_TYPE_BY_KIND: Record<ITwapInternalStepKind, ESwapStepType> = {
@@ -139,11 +139,10 @@ function TwapReviewDialogContent({
   const [settings] = useSettingsPersistAtom();
   const networkId = snapshot.fromToken.networkId;
 
-  const wrappedToken = snapshot.quote.shouldWrappedToken;
-  const effectiveSellToken = wrappedToken ?? snapshot.fromToken;
   const cowTwap = snapshot.quote.quoteResultCtx?.cowTwap;
   const effectiveReceivingAddress =
     snapshot.receivingAddress || snapshot.userAddress;
+  const sessionId = useMemo(() => generateUUID(), []);
 
   const [tipConfirmed, setTipConfirmed] = useState(false);
   const resolvedQuoteShowTip = useMemo(
@@ -185,90 +184,73 @@ function TwapReviewDialogContent({
     create: ESwapStepStatus.READY,
   });
   const [plan, setPlan] = useState<ITwapExecutionPlan>(() => ({
-    kinds: [...(wrappedToken ? (['wrap'] as const) : []), 'approve', 'create'],
+    kinds: [
+      ...(snapshot.fromToken.isNative ? (['wrap'] as const) : []),
+      'approve',
+      'create',
+    ],
     shouldResetApprove: false,
-    allowanceTarget:
-      snapshot.quote.allowanceResult?.allowanceTarget ||
-      snapshot.quote.approvedInfo?.allowanceTarget ||
-      COW_VAULT_RELAYER_ADDRESS,
+    allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+    requiredApproveAmount: snapshot.fromAmount,
+    wrappedToken: snapshot.quote.shouldWrappedToken,
+    effectiveSellToken: snapshot.quote.shouldWrappedToken ?? snapshot.fromToken,
   }));
+  const { effectiveSellToken } = plan;
 
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      void backgroundApiProxy.serviceSwap.discardPendingTwapRegistration(
+        sessionId,
+      );
     };
-  }, []);
+  }, [sessionId]);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       setPreparing(true);
-      const allowanceTarget =
-        snapshot.quote.allowanceResult?.allowanceTarget ||
-        snapshot.quote.approvedInfo?.allowanceTarget ||
-        COW_VAULT_RELAYER_ADDRESS;
-      const requiredApproveAmount =
-        snapshot.quote.allowanceResult?.amount || snapshot.fromAmount;
-      let needsApprove = snapshot.quote.approvedInfo?.isApproved
-        ? false
-        : Boolean(snapshot.quote.allowanceResult);
-      let shouldResetApprove = Boolean(
-        snapshot.quote.allowanceResult?.shouldResetApprove,
-      );
-
-      if (!effectiveSellToken.isNative && effectiveSellToken.contractAddress) {
-        try {
-          const allowanceRes =
-            await backgroundApiProxy.serviceSwap.fetchApproveAllowanceForDisplay(
-              {
-                networkId,
-                tokenAddress: effectiveSellToken.contractAddress,
-                spenderAddress: allowanceTarget,
-                walletAddress: snapshot.userAddress,
-                accountId: snapshot.accountId,
-                amount: requiredApproveAmount,
-              },
-            );
-          if (allowanceRes) {
-            needsApprove = !allowanceRes.isApproved;
-            shouldResetApprove = Boolean(allowanceRes.shouldResetApprove);
-          }
-        } catch {
-          if (!snapshot.quote.approvedInfo?.isApproved) {
-            needsApprove = true;
-          }
-        }
-      } else {
-        needsApprove = false;
-      }
-
-      const kinds: ITwapInternalStepKind[] = [];
-      if (wrappedToken) {
-        kinds.push('wrap');
-      }
-      if (needsApprove) {
-        kinds.push('approve');
-      }
-      kinds.push('create');
-
-      let preBuiltCreate: ISwapTwapBuildTxResult | undefined;
-      let preBuiltAtMs: number | undefined;
+      let prepared;
       try {
-        preBuiltCreate = await backgroundApiProxy.serviceSwap.buildTwapCreateTx(
-          {
-            quote: snapshot.quote,
-            fromTokenAmount: snapshot.fromAmount,
-            userAddress: snapshot.userAddress,
-            receivingAddress: effectiveReceivingAddress,
-            accountId: snapshot.accountId,
-          },
-        );
-        preBuiltAtMs = Date.now();
-      } catch {
-        preBuiltCreate = undefined;
+        prepared = await backgroundApiProxy.serviceSwap.prepareTwapReviewPlan({
+          quote: snapshot.quote,
+          fromToken: snapshot.fromToken,
+          toToken: snapshot.toToken,
+          fromTokenAmount: snapshot.fromAmount,
+          numberOfParts: snapshot.numberOfParts,
+          timeBetweenParts: snapshot.intervalSeconds,
+          userAddress: snapshot.userAddress,
+          receivingAddress: effectiveReceivingAddress,
+          accountId: snapshot.accountId,
+        });
+      } catch (err) {
+        if (!cancelled && mountedRef.current) {
+          setPreparing(false);
+          Toast.error({
+            title: getSafeTwapErrorToastTitle(
+              err,
+              intl.formatMessage({ id: ETranslations.global_failed }),
+            ),
+          });
+        }
+        return;
       }
+      const {
+        wrappedToken: resolvedWrapped,
+        effectiveSellToken: resolvedSellToken,
+        allowanceTarget,
+        requiredApproveAmount,
+        needsApprove,
+        shouldResetApprove,
+        preBuiltCreate,
+      } = prepared;
+      const kinds: ITwapInternalStepKind[] = [
+        ...(resolvedWrapped ? (['wrap'] as const) : []),
+        ...(needsApprove ? (['approve'] as const) : []),
+        'create',
+      ];
 
       let totalNativeFee = new BigNumber(0);
       let totalFiatFee = new BigNumber(0);
@@ -326,7 +308,7 @@ function TwapReviewDialogContent({
       };
 
       await Promise.allSettled([
-        ...(wrappedToken
+        ...(resolvedWrapped
           ? [
               estimateSingleTx({
                 networkId,
@@ -334,7 +316,7 @@ function TwapReviewDialogContent({
                 wrappedInfo: {
                   from: snapshot.userAddress,
                   type: EWrappedType.DEPOSIT,
-                  contract: wrappedToken.contractAddress,
+                  contract: resolvedWrapped.contractAddress,
                   amount: snapshot.fromAmount,
                 },
               }),
@@ -348,13 +330,13 @@ function TwapReviewDialogContent({
                 approveInfo: {
                   owner: snapshot.userAddress,
                   spender: allowanceTarget,
-                  amount: snapshot.fromAmount,
+                  amount: requiredApproveAmount,
                   isMax: false,
                   tokenInfo: {
-                    ...effectiveSellToken,
+                    ...resolvedSellToken,
                     isNative: false,
-                    address: effectiveSellToken.contractAddress,
-                    name: effectiveSellToken.name ?? effectiveSellToken.symbol,
+                    address: resolvedSellToken.contractAddress,
+                    name: resolvedSellToken.name ?? resolvedSellToken.symbol,
                   },
                 },
               }),
@@ -442,8 +424,10 @@ function TwapReviewDialogContent({
         kinds,
         shouldResetApprove,
         allowanceTarget,
+        requiredApproveAmount,
+        wrappedToken: resolvedWrapped,
+        effectiveSellToken: resolvedSellToken,
         preBuiltCreate,
-        preBuiltAtMs,
       });
       setEstimatedFiatFee(
         hasFeeEstimate && totalFiatFee.gt(0)
@@ -463,16 +447,17 @@ function TwapReviewDialogContent({
     };
   }, [
     effectiveReceivingAddress,
-    effectiveSellToken,
     feePresetIndex,
     intl,
     networkId,
     snapshot.accountId,
     snapshot.fromAmount,
-    snapshot.fromToken.isNative,
+    snapshot.fromToken,
+    snapshot.intervalSeconds,
+    snapshot.numberOfParts,
     snapshot.quote,
+    snapshot.toToken,
     snapshot.userAddress,
-    wrappedToken,
   ]);
 
   const scheduleSummary = useMemo(() => {
@@ -567,6 +552,39 @@ function TwapReviewDialogContent({
     let activeKind: ITwapInternalStepKind | undefined;
     let lastBroadcastNonce: number | undefined;
     try {
+      // Validate create tx against locally reviewed tokens/total/schedule and
+      // persist one background registration BEFORE any prerequisite tx runs.
+      const registration =
+        await backgroundApiProxy.serviceSwap.prepareTwapCreateRegistration({
+          sessionId,
+          quote: snapshot.quote,
+          fromToken: snapshot.fromToken,
+          toToken: snapshot.toToken,
+          fromTokenAmount: snapshot.fromAmount,
+          numberOfParts: snapshot.numberOfParts,
+          timeBetweenParts: snapshot.intervalSeconds,
+          priceProtectionPercent: snapshot.priceProtectionPercent,
+          userAddress: snapshot.userAddress,
+          receivingAddress: effectiveReceivingAddress,
+          accountId: snapshot.accountId,
+        });
+      if (registration.alreadyBroadcastTxId) {
+        activeKind = 'create';
+        const persisted =
+          await backgroundApiProxy.serviceSwap.recordTwapCreateBroadcast({
+            sessionId,
+            createTxId: registration.alreadyBroadcastTxId,
+          });
+        if (mountedRef.current) {
+          setStepStatuses((prev) => ({
+            ...prev,
+            create: ESwapStepStatus.SUCCESS,
+          }));
+        }
+        onOrderCreated(persisted);
+        return;
+      }
+
       const remainingKinds = plan.kinds.filter(
         (kind) => stepStatuses[kind] !== ESwapStepStatus.SUCCESS,
       );
@@ -579,11 +597,11 @@ function TwapReviewDialogContent({
           [kind]: ESwapStepStatus.LOADING,
         }));
 
-        if (kind === 'wrap' && wrappedToken) {
+        if (kind === 'wrap' && plan.wrappedToken) {
           const wrappedInfo: IWrappedInfo = {
             from: snapshot.userAddress,
             type: EWrappedType.DEPOSIT,
-            contract: wrappedToken.contractAddress,
+            contract: plan.wrappedToken.contractAddress,
             amount: snapshot.fromAmount,
           };
           const wrapRes = await sendTwapDirectTransaction({
@@ -604,52 +622,46 @@ function TwapReviewDialogContent({
             wrap: ESwapStepStatus.SUCCESS,
           }));
         } else if (kind === 'approve') {
+          const sellTokenInfo = {
+            ...plan.effectiveSellToken,
+            isNative: false,
+            address: plan.effectiveSellToken.contractAddress,
+            name:
+              plan.effectiveSellToken.name ?? plan.effectiveSellToken.symbol,
+          };
           if (plan.shouldResetApprove) {
-            const resetInfo: IApproveInfo = {
-              owner: snapshot.userAddress,
-              spender: plan.allowanceTarget,
-              amount: '0',
-              isMax: false,
-              tokenInfo: {
-                ...effectiveSellToken,
-                isNative: false,
-                address: effectiveSellToken.contractAddress,
-                name: effectiveSellToken.name ?? effectiveSellToken.symbol,
-              },
-            };
             const resetRes = await sendTwapDirectTransaction({
               networkId,
               accountId: snapshot.accountId,
               userAddress: snapshot.userAddress,
               feePresetIndex,
               prevNonce: lastBroadcastNonce,
-              approveInfo: resetInfo,
+              approveInfo: {
+                owner: snapshot.userAddress,
+                spender: COW_VAULT_RELAYER_ADDRESS,
+                amount: '0',
+                isMax: false,
+                tokenInfo: sellTokenInfo,
+              },
             });
             lastBroadcastNonce = resetRes.nonce ?? lastBroadcastNonce;
             if (resetRes.txid) {
               await waitForEvmTxSettled(networkId, resetRes.txid);
             }
           }
-          const approveInfo: IApproveInfo = {
-            owner: snapshot.userAddress,
-            spender: plan.allowanceTarget,
-            amount:
-              snapshot.quote.allowanceResult?.amount || snapshot.fromAmount,
-            isMax: false,
-            tokenInfo: {
-              ...effectiveSellToken,
-              isNative: false,
-              address: effectiveSellToken.contractAddress,
-              name: effectiveSellToken.name ?? effectiveSellToken.symbol,
-            },
-          };
           const approveRes = await sendTwapDirectTransaction({
             networkId,
             accountId: snapshot.accountId,
             userAddress: snapshot.userAddress,
             feePresetIndex,
             prevNonce: lastBroadcastNonce,
-            approveInfo,
+            approveInfo: {
+              owner: snapshot.userAddress,
+              spender: COW_VAULT_RELAYER_ADDRESS,
+              amount: plan.requiredApproveAmount,
+              isMax: false,
+              tokenInfo: sellTokenInfo,
+            },
           });
           lastBroadcastNonce = approveRes.nonce ?? lastBroadcastNonce;
           if (approveRes.txid && stepNumber < plan.kinds.length) {
@@ -661,20 +673,6 @@ function TwapReviewDialogContent({
             approve: ESwapStepStatus.SUCCESS,
           }));
         } else if (kind === 'create') {
-          const canReusePreBuilt =
-            Boolean(plan.preBuiltCreate) &&
-            plan.kinds.length === 1 &&
-            Date.now() - (plan.preBuiltAtMs ?? 0) < 10_000;
-          const built =
-            canReusePreBuilt && plan.preBuiltCreate
-              ? plan.preBuiltCreate
-              : await backgroundApiProxy.serviceSwap.buildTwapCreateTx({
-                  quote: snapshot.quote,
-                  fromTokenAmount: snapshot.fromAmount,
-                  userAddress: snapshot.userAddress,
-                  receivingAddress: effectiveReceivingAddress,
-                  accountId: snapshot.accountId,
-                });
           const createRes = await sendTwapDirectTransaction({
             networkId,
             accountId: snapshot.accountId,
@@ -683,33 +681,17 @@ function TwapReviewDialogContent({
             prevNonce: lastBroadcastNonce,
             encodedTx: {
               from: snapshot.userAddress,
-              to: built.tx.to,
-              data: built.tx.data,
-              value: built.tx.value,
+              to: registration.built.tx.to,
+              data: registration.built.tx.data,
+              value: registration.built.tx.value,
             },
           });
           const createTxId = createRes.txid || generateUUID();
-          const localOrder: ISwapTwapLocalOrder = {
-            id: built.twapSalt,
-            networkId,
-            userAddress: snapshot.userAddress,
-            accountId: snapshot.accountId,
-            twapSalt: built.twapSalt,
-            twapStaticInput: built.twapStaticInput,
-            createTxId,
-            createTxStatus: ESwapTxHistoryStatus.PENDING,
-            createdAt: Date.now(),
-            fromToken: effectiveSellToken,
-            toToken: snapshot.toToken,
-            fromTokenAmount: snapshot.quote.fromAmount ?? snapshot.fromAmount,
-            numberOfParts: cowTwap?.numberOfParts ?? snapshot.numberOfParts,
-            timeBetweenParts:
-              cowTwap?.timeBetweenParts ?? snapshot.intervalSeconds,
-            priceProtectionPercent: snapshot.priceProtectionPercent,
-            allowanceTarget: plan.allowanceTarget,
-            providerLogo: snapshot.quote.providerLogo,
-          };
-          await backgroundApiProxy.serviceSwap.addTwapOrder(localOrder);
+          const localOrder =
+            await backgroundApiProxy.serviceSwap.recordTwapCreateBroadcast({
+              sessionId,
+              createTxId,
+            });
           if (mountedRef.current) {
             setStepStatuses((prev) => ({
               ...prev,
@@ -736,10 +718,10 @@ function TwapReviewDialogContent({
         (err as { autoToast?: boolean } | undefined)?.autoToast !== true
       ) {
         Toast.error({
-          title:
-            err instanceof Error && err.message
-              ? err.message
-              : intl.formatMessage({ id: ETranslations.global_failed }),
+          title: getSafeTwapErrorToastTitle(
+            err,
+            intl.formatMessage({ id: ETranslations.global_failed }),
+          ),
         });
       }
     } finally {
@@ -748,10 +730,7 @@ function TwapReviewDialogContent({
       }
     }
   }, [
-    cowTwap?.numberOfParts,
-    cowTwap?.timeBetweenParts,
     effectiveReceivingAddress,
-    effectiveSellToken,
     executing,
     feePresetIndex,
     gasShortfallInfo,
@@ -760,9 +739,9 @@ function TwapReviewDialogContent({
     onOrderCreated,
     plan,
     preparing,
+    sessionId,
     snapshot,
     stepStatuses,
-    wrappedToken,
   ]);
 
   const isHardware = useMemo(
@@ -977,17 +956,17 @@ function TwapReviewDialogContent({
         }}
       />
 
-      {wrappedToken ? (
+      {plan.wrappedToken ? (
         <Notice
           type="info"
           title={intl.formatMessage(
             { id: ETranslations.swap_twap_unsold_wrapped__title },
-            { token: wrappedToken.symbol },
+            { token: plan.wrappedToken.symbol },
           )}
           description={intl.formatMessage(
             { id: ETranslations.swap_twap_unsold_wrapped__desc },
             {
-              wrappedToken: wrappedToken.symbol,
+              wrappedToken: plan.wrappedToken.symbol,
               nativeToken: snapshot.fromToken.symbol,
             },
           )}

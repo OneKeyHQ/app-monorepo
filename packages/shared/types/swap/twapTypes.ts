@@ -103,6 +103,18 @@ export interface ISwapTwapBuildTxResult {
   tx: ISwapTwapEvmTx;
   twapSalt: string;
   twapStaticInput: string;
+  singleOrderHash: string;
+  orderId: string;
+}
+
+export interface ISwapTwapPreparedPlan {
+  wrappedToken?: ISwapToken;
+  effectiveSellToken: ISwapToken;
+  allowanceTarget: string;
+  requiredApproveAmount: string;
+  needsApprove: boolean;
+  shouldResetApprove: boolean;
+  preBuiltCreate?: ISwapTwapBuildTxResult;
 }
 
 export interface ISwapTwapOrderTokenInfo {
@@ -172,6 +184,7 @@ export interface ISwapTwapLocalOrder {
   providerLogo?: string;
   createTxStatus?: ESwapTxHistoryStatus;
   createTxConfirmedAt?: number;
+  isBroadcasted?: boolean;
   everActiveOnChain?: boolean;
   cancelTxId?: string;
   lastState?: ISwapTwapOrderState;
