@@ -75,7 +75,10 @@ jest.mock('./dbBackupTools', () => ({
   },
 }));
 
-import { DEFAULT_VERIFY_STRING } from '@onekeyhq/shared/src/consts/dbConsts';
+import {
+  DB_MAIN_CONTEXT_ID,
+  DEFAULT_VERIFY_STRING,
+} from '@onekeyhq/shared/src/consts/dbConsts';
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -208,13 +211,35 @@ function createService({
   const bucketCredentialDelete = jest.fn(
     async (_id: string): Promise<void> => undefined,
   );
+  const getBackupStoreRows = (name: ELocalDBStoreNames): unknown[] => {
+    if (name === ELocalDBStoreNames.Credential) {
+      if (backupCredentials.length > 0) {
+        return backupCredentials;
+      }
+      return Array.from(
+        { length: backupCounts[ELocalDBStoreNames.Credential] ?? 0 },
+        (_, idx) => ({ id: `cred-${idx}` }),
+      );
+    }
+    if (name === ELocalDBStoreNames.Context) {
+      return backupContext
+        ? [{ id: DB_MAIN_CONTEXT_ID, ...backupContext }]
+        : [];
+    }
+    return Array.from({ length: backupCounts[name] ?? 0 }, (_, idx) => ({
+      id: `${name}-${idx}`,
+    }));
+  };
   const backupBucketTx = {
-    objectStore: jest.fn(() => ({ delete: bucketCredentialDelete })),
+    objectStore: jest.fn((name: ELocalDBStoreNames) => ({
+      delete: bucketCredentialDelete,
+      getAll: jest.fn(async () => getBackupStoreRows(name)),
+    })),
+    done: Promise.resolve(),
   };
   const backupBucketDb = {
-    getAll: jest.fn(
-      async (_name: ELocalDBStoreNames): Promise<ICredentialRow[]> =>
-        backupCredentials,
+    getAll: jest.fn(async (name: ELocalDBStoreNames) =>
+      getBackupStoreRows(name),
     ),
     count: jest.fn(
       async (name: ELocalDBStoreNames): Promise<number> =>
@@ -649,7 +674,7 @@ describe('ServiceDBBackup', () => {
         mockedAppResetState.clearWalletMigrationBlock,
       ).toHaveBeenCalledTimes(1);
       expect(servicePassword.checkPasswordSet).toHaveBeenCalledTimes(1);
-      expect(mockedAtoms.passwordAtom.set).toHaveBeenCalledTimes(1);
+      expect(mockedAtoms.passwordAtom.set).toHaveBeenCalledTimes(2);
       const passwordUpdater = mockedAtoms.passwordAtom.set.mock.calls[0][0];
       expect(passwordUpdater({ unLock: true })).toEqual({ unLock: false });
       expect(serviceOnboarding.isOnboardingDone).toHaveBeenCalledTimes(1);
@@ -745,6 +770,50 @@ describe('ServiceDBBackup', () => {
       expect(r1).toBe(true);
       expect(r2).toBe(true);
       expect(mockedMigrateAccountBucketRecords).toHaveBeenCalledTimes(1);
+    });
+
+    it('locks passwordAtom before commit and still restarts app if post-commit password sync fails', async () => {
+      const { service, servicePassword, serviceApp } = createService({
+        backupCounts: { [ELocalDBStoreNames.Account]: 1 },
+      });
+      const callOrder: string[] = [];
+      setAppSessionUnlockedMock.mockImplementation(async () => {
+        callOrder.push('desktopLock');
+      });
+      mockedAtoms.passwordAtom.set.mockImplementation(async () => {
+        callOrder.push('passwordAtomLock');
+      });
+      mockedMigrateAccountBucketRecords.mockImplementation(async () => {
+        callOrder.push('commitPrimary');
+      });
+      servicePassword.checkPasswordSet.mockRejectedValue(
+        new Error('sync password failed'),
+      );
+
+      await expect(service.forceRestoreFromLocalBackup()).rejects.toThrow(
+        'sync password failed',
+      );
+      expect(callOrder.slice(0, 3)).toEqual([
+        'desktopLock',
+        'passwordAtomLock',
+        'commitPrimary',
+      ]);
+      expect(serviceApp.restartApp).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries clearWalletMigrationBlock once after commit when the first clear fails', async () => {
+      const { service, serviceApp } = createService({
+        backupCounts: { [ELocalDBStoreNames.Account]: 1 },
+      });
+      mockedAppResetState.clearWalletMigrationBlock
+        .mockRejectedValueOnce(new Error('transient storage error'))
+        .mockResolvedValueOnce(undefined);
+
+      await expect(service.forceRestoreFromLocalBackup()).resolves.toBe(true);
+      expect(
+        mockedAppResetState.clearWalletMigrationBlock,
+      ).toHaveBeenCalledTimes(2);
+      expect(serviceApp.restartApp).toHaveBeenCalledTimes(1);
     });
   });
 });

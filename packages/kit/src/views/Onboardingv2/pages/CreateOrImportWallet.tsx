@@ -95,12 +95,14 @@ function CreateOrImportWallet() {
 
   const refreshLocalBackupAvailability = useCallback(async () => {
     if (platformEnv.isNative || platformEnv.isWebDappMode) {
-      return false;
+      return { available: false, failed: false };
     }
     try {
-      return await backgroundApiProxy.serviceDBBackup.canRestoreFromLocalBackup();
+      const available =
+        await backgroundApiProxy.serviceDBBackup.canRestoreFromLocalBackup();
+      return { available, failed: false };
     } catch {
-      return false;
+      return { available: false, failed: true };
     }
   }, []);
 
@@ -109,13 +111,27 @@ function CreateOrImportWallet() {
       return;
     }
     let cancelled = false;
-    void refreshLocalBackupAvailability().then((available) => {
-      if (!cancelled) {
-        setCanRestoreLocalBackup(available);
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const probe = async (allowRetry: boolean) => {
+      const result = await refreshLocalBackupAvailability();
+      if (cancelled) {
+        return;
       }
-    });
+      setCanRestoreLocalBackup(result.available);
+      if (result.failed && allowRetry) {
+        retryTimer = setTimeout(() => {
+          void probe(false);
+        }, 1500);
+      }
+    };
+
+    void probe(true);
     return () => {
       cancelled = true;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+      }
     };
   }, [refreshLocalBackupAvailability]);
 
@@ -138,8 +154,8 @@ function CreateOrImportWallet() {
             title: localBackupCopy.error,
             message: message || undefined,
           });
-          const stillAvailable = await refreshLocalBackupAvailability();
-          setCanRestoreLocalBackup(stillAvailable);
+          const result = await refreshLocalBackupAvailability();
+          setCanRestoreLocalBackup(result.available);
           throw error;
         }
       },

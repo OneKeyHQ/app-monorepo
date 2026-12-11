@@ -46,6 +46,45 @@ import type {
 import type { ISimpleDBAppStatus } from '../../dbs/simple/entity/SimpleDbEntityAppStatus';
 import type { IDBPTransaction } from 'idb';
 
+type IBackupAccountSnapshot = {
+  cloudSyncItem: IDBCloudSyncItem[];
+  context: IDBContext[];
+  credential: IDBCredential[];
+  device: IDBDevice[];
+  indexedAccount: IDBIndexedAccount[];
+  wallet: IDBWallet[];
+  account: IDBAccount[];
+};
+
+function isWalletDataPopulated({
+  accountCount,
+  indexedAccountCount,
+  walletCount,
+  deviceCount,
+  credentialCount,
+  context,
+}: {
+  accountCount: number;
+  indexedAccountCount: number;
+  walletCount: number;
+  deviceCount: number;
+  credentialCount: number;
+  context: IDBContext | undefined;
+}): boolean {
+  return (
+    deviceCount > 0 ||
+    walletCount > 3 ||
+    credentialCount > 0 ||
+    accountCount > 0 ||
+    indexedAccountCount > 0 ||
+    Boolean(
+      context?.verifyString && context.verifyString !== DEFAULT_VERIFY_STRING,
+    ) ||
+    Boolean(context?.nextHD && context.nextHD > 1) ||
+    Boolean(context?.nextWalletNo && context.nextWalletNo > 1)
+  );
+}
+
 async function hasValidWalletData(reader: {
   count: (store: ELocalDBStoreNames) => Promise<number>;
   getContext: () => Promise<IDBContext | undefined>;
@@ -66,18 +105,102 @@ async function hasValidWalletData(reader: {
     reader.getContext(),
   ]);
 
-  return (
-    deviceCount > 0 ||
-    walletCount > 3 ||
-    credentialCount > 0 ||
-    accountCount > 0 ||
-    indexedAccountCount > 0 ||
-    Boolean(
-      context?.verifyString && context.verifyString !== DEFAULT_VERIFY_STRING,
-    ) ||
-    Boolean(context?.nextHD && context.nextHD > 1) ||
-    Boolean(context?.nextWalletNo && context.nextWalletNo > 1)
+  return isWalletDataPopulated({
+    accountCount,
+    indexedAccountCount,
+    walletCount,
+    deviceCount,
+    credentialCount,
+    context,
+  });
+}
+
+function hasValidWalletDataInSnapshot(
+  snapshot: IBackupAccountSnapshot,
+): boolean {
+  const mainContext = snapshot.context.find(
+    (item) => item.id === DB_MAIN_CONTEXT_ID,
   );
+  return isWalletDataPopulated({
+    accountCount: snapshot.account.length,
+    indexedAccountCount: snapshot.indexedAccount.length,
+    walletCount: snapshot.wallet.length,
+    deviceCount: snapshot.device.length,
+    credentialCount: snapshot.credential.length,
+    context: mainContext,
+  });
+}
+
+async function readBackupAccountSnapshot(
+  backupAccountBucket: IndexedDBPromised<IIndexedDBSchemaMap>,
+): Promise<IBackupAccountSnapshot> {
+  let cloudSyncItem: IDBCloudSyncItem[];
+  let account: IDBAccount[];
+  let rawCredentials: IDBCredential[];
+  let device: IDBDevice[];
+  let wallet: IDBWallet[];
+  let indexedAccount: IDBIndexedAccount[];
+  let context: IDBContext[];
+
+  if (typeof backupAccountBucket.transactionAsync === 'function') {
+    const readTx = await backupAccountBucket.transactionAsync(
+      INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account],
+      'readonly',
+    );
+    [
+      cloudSyncItem,
+      account,
+      rawCredentials,
+      device,
+      wallet,
+      indexedAccount,
+      context,
+    ] = await Promise.all([
+      readTx.objectStore(ELocalDBStoreNames.CloudSyncItem).getAll(),
+      readTx.objectStore(ELocalDBStoreNames.Account).getAll(),
+      readTx.objectStore(ELocalDBStoreNames.Credential).getAll(),
+      readTx.objectStore(ELocalDBStoreNames.Device).getAll(),
+      readTx.objectStore(ELocalDBStoreNames.Wallet).getAll(),
+      readTx.objectStore(ELocalDBStoreNames.IndexedAccount).getAll(),
+      readTx.objectStore(ELocalDBStoreNames.Context).getAll(),
+    ]);
+    await readTx.done;
+  } else {
+    [
+      cloudSyncItem,
+      account,
+      rawCredentials,
+      device,
+      wallet,
+      indexedAccount,
+      context,
+    ] = await Promise.all([
+      backupAccountBucket.getAll(ELocalDBStoreNames.CloudSyncItem),
+      backupAccountBucket.getAll(ELocalDBStoreNames.Account),
+      backupAccountBucket.getAll(ELocalDBStoreNames.Credential),
+      backupAccountBucket.getAll(ELocalDBStoreNames.Device),
+      backupAccountBucket.getAll(ELocalDBStoreNames.Wallet),
+      backupAccountBucket.getAll(ELocalDBStoreNames.IndexedAccount),
+      backupAccountBucket.getAll(ELocalDBStoreNames.Context),
+    ]);
+  }
+
+  const credential = rawCredentials.filter(
+    (item) =>
+      !accountUtils.isHyperLiquidAgentCredentialId({
+        credentialId: item.id,
+      }),
+  );
+
+  return {
+    cloudSyncItem,
+    context,
+    credential,
+    device,
+    indexedAccount,
+    wallet,
+    account,
+  };
 }
 
 function hasValidWalletDataInBucket(
@@ -551,119 +674,193 @@ class ServiceDBBackup extends ServiceBase {
 
   private async _forceRestoreFromLocalBackup(): Promise<boolean> {
     return runWithAppResetLock(async () => {
-      const buckets = await this._getIndexedBucketsForLocalRestore();
-      if (!buckets) {
-        throw new OneKeyLocalError(
-          'Local backup restore is not supported in the current environment.',
-        );
-      }
+      let stage:
+        | 'precheck'
+        | 'read_backup'
+        | 'lock_session'
+        | 'commit_primary'
+        | 'post_commit_cleanup' = 'precheck';
+      let committed = false;
 
-      if (await readAppResetMarker()) {
-        throw new OneKeyLocalError(
-          'Cannot restore local backup while an app reset is still pending.',
-        );
-      }
-
-      const accountBucket = buckets[EIndexedDBBucketNames.account];
-      const backupAccountBucket = buckets[EIndexedDBBucketNames.backupAccount];
-      if (!accountBucket || !backupAccountBucket) {
-        throw new OneKeyLocalError(
-          'Local backup restore buckets are not initialized.',
-        );
-      }
-
-      if (await hasValidWalletDataInBucket(accountBucket)) {
-        throw new OneKeyLocalError(
-          'Primary wallet database is not empty; local backup restore aborted.',
-        );
-      }
-
-      const hasBackup = await hasValidWalletDataInBucket(backupAccountBucket);
-      if (!hasBackup) {
-        throw new OneKeyLocalError('No valid local backup data found.');
-      }
-
-      // Read backup records before opening the primary write transaction so no
-      // unrelated awaits run while the write transaction is active.
-      const [
-        cloudSyncItems,
-        accounts,
-        rawCredentials,
-        devices,
-        wallets,
-        indexedAccounts,
-        contexts,
-      ] = await Promise.all([
-        backupAccountBucket.getAll(ELocalDBStoreNames.CloudSyncItem),
-        backupAccountBucket.getAll(ELocalDBStoreNames.Account),
-        backupAccountBucket.getAll(ELocalDBStoreNames.Credential),
-        backupAccountBucket.getAll(ELocalDBStoreNames.Device),
-        backupAccountBucket.getAll(ELocalDBStoreNames.Wallet),
-        backupAccountBucket.getAll(ELocalDBStoreNames.IndexedAccount),
-        backupAccountBucket.getAll(ELocalDBStoreNames.Context),
-      ]);
-      const credentials = rawCredentials.filter(
-        (credential) =>
-          !accountUtils.isHyperLiquidAgentCredentialId({
-            credentialId: credential.id,
-          }),
-      );
-
-      // Invalidate Electron main-process unlock state before activating the
-      // restored backup so a renderer reload cannot bypass the password lock.
-      if (platformEnv.isDesktop) {
-        const desktopSecurity = globalThis.desktopApiProxy?.security;
-        if (!desktopSecurity) {
+      try {
+        const buckets = await this._getIndexedBucketsForLocalRestore();
+        if (!buckets) {
           throw new OneKeyLocalError(
-            'Unable to invalidate desktop unlock session before restoring local backup.',
+            'Local backup restore is not supported in the current environment.',
           );
         }
-        await desktopSecurity.setAppSessionUnlocked(false);
-      }
 
-      // Intentionally bypasses wallet-migration-block upon explicit user
-      // confirmation. Re-verify inside the same readwrite transaction to guard
-      // against another tab creating or importing a wallet concurrently.
-      const tx = await accountBucket.transactionAsync(
-        INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account],
-        'readwrite',
-      );
-      if (await hasValidWalletDataInTx(tx)) {
-        tx.abort();
-        void tx.done.catch(() => undefined);
-        throw new OneKeyLocalError(
-          'Primary wallet database is not empty; local backup restore aborted.',
+        if (await readAppResetMarker()) {
+          throw new OneKeyLocalError(
+            'Cannot restore local backup while an app reset is still pending.',
+          );
+        }
+
+        const accountBucket = buckets[EIndexedDBBucketNames.account];
+        const backupAccountBucket =
+          buckets[EIndexedDBBucketNames.backupAccount];
+        if (!accountBucket || !backupAccountBucket) {
+          throw new OneKeyLocalError(
+            'Local backup restore buckets are not initialized.',
+          );
+        }
+
+        if (await hasValidWalletDataInBucket(accountBucket)) {
+          throw new OneKeyLocalError(
+            'Primary wallet database is not empty; local backup restore aborted.',
+          );
+        }
+
+        // Read a consistent backup snapshot before opening the primary write
+        // transaction so no unrelated awaits run while the write transaction
+        // is active.
+        stage = 'read_backup';
+        const backupSnapshot =
+          await readBackupAccountSnapshot(backupAccountBucket);
+        if (!hasValidWalletDataInSnapshot(backupSnapshot)) {
+          throw new OneKeyLocalError('No valid local backup data found.');
+        }
+
+        // Invalidate unlock state across runtimes before activating the
+        // restored backup so a renderer reload or post-commit cleanup failure
+        // cannot bypass the password lock.
+        stage = 'lock_session';
+        if (platformEnv.isDesktop) {
+          const desktopSecurity = globalThis.desktopApiProxy?.security;
+          if (!desktopSecurity) {
+            throw new OneKeyLocalError(
+              'Unable to invalidate desktop unlock session before restoring local backup.',
+            );
+          }
+          await desktopSecurity.setAppSessionUnlocked(false);
+        }
+        await passwordAtom.set((prev) => ({
+          ...prev,
+          unLock: false,
+        }));
+
+        // Intentionally bypasses wallet-migration-block upon explicit user
+        // confirmation. Re-verify inside the same readwrite transaction to
+        // guard against another tab creating or importing a wallet concurrently.
+        stage = 'commit_primary';
+        const tx = await accountBucket.transactionAsync(
+          INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account],
+          'readwrite',
         );
+        if (await hasValidWalletDataInTx(tx)) {
+          tx.abort();
+          void tx.done.catch(() => undefined);
+          throw new OneKeyLocalError(
+            'Primary wallet database is not empty; local backup restore aborted.',
+          );
+        }
+        await migrateAccountBucketRecords({
+          tx,
+          records: backupSnapshot,
+        });
+        await tx.done;
+        committed = true;
+
+        stage = 'post_commit_cleanup';
+        let cleanupError: unknown;
+        try {
+          await clearWalletMigrationBlock();
+        } catch {
+          try {
+            await clearWalletMigrationBlock();
+          } catch (retryError) {
+            cleanupError = retryError;
+            defaultLogger.app.error.log(
+              `ServiceDBBackup forceRestoreFromLocalBackup clearWalletMigrationBlock failed after commit: ${JSON.stringify(
+                {
+                  stage,
+                  committed,
+                  errorName:
+                    retryError instanceof Error
+                      ? retryError.name
+                      : 'UnknownError',
+                  errorMessage:
+                    retryError instanceof Error
+                      ? retryError.message
+                      : 'unknown',
+                },
+              )}`,
+            );
+          }
+        }
+
+        // Sync persisted password and onboarding flags best-effort so a
+        // transient sync error never strands the user on onboarding without
+        // restarting into the restored wallet.
+        try {
+          await this.backgroundApi.servicePassword.checkPasswordSet();
+        } catch (syncError) {
+          cleanupError = cleanupError ?? syncError;
+          defaultLogger.app.error.log(
+            `ServiceDBBackup forceRestoreFromLocalBackup checkPasswordSet failed after commit: ${JSON.stringify(
+              {
+                stage,
+                committed,
+                errorName:
+                  syncError instanceof Error ? syncError.name : 'UnknownError',
+                errorMessage:
+                  syncError instanceof Error ? syncError.message : 'unknown',
+              },
+            )}`,
+          );
+        }
+        try {
+          await passwordAtom.set((prev) => ({
+            ...prev,
+            unLock: false,
+          }));
+        } catch (lockError) {
+          cleanupError = cleanupError ?? lockError;
+        }
+        try {
+          await this.backgroundApi.serviceOnboarding.isOnboardingDone();
+        } catch (onboardingError) {
+          cleanupError = cleanupError ?? onboardingError;
+          defaultLogger.app.error.log(
+            `ServiceDBBackup forceRestoreFromLocalBackup isOnboardingDone failed after commit: ${JSON.stringify(
+              {
+                stage,
+                committed,
+                errorName:
+                  onboardingError instanceof Error
+                    ? onboardingError.name
+                    : 'UnknownError',
+                errorMessage:
+                  onboardingError instanceof Error
+                    ? onboardingError.message
+                    : 'unknown',
+              },
+            )}`,
+          );
+        }
+
+        await this.backgroundApi.serviceApp.restartApp({
+          mode: EAppRestartMode.All,
+          reason: 'serviceDBBackup.forceRestoreFromLocalBackup',
+        });
+
+        if (cleanupError) {
+          throw cleanupError;
+        }
+        return true;
+      } catch (error) {
+        defaultLogger.app.error.log(
+          `ServiceDBBackup forceRestoreFromLocalBackup failed: ${JSON.stringify(
+            {
+              stage,
+              committed,
+              errorName: error instanceof Error ? error.name : 'UnknownError',
+              errorMessage: error instanceof Error ? error.message : 'unknown',
+            },
+          )}`,
+        );
+        throw error;
       }
-      await migrateAccountBucketRecords({
-        tx,
-        records: {
-          cloudSyncItem: cloudSyncItems,
-          context: contexts,
-          credential: credentials,
-          device: devices,
-          indexedAccount: indexedAccounts,
-          wallet: wallets,
-          account: accounts,
-        },
-      });
-      await tx.done;
-
-      await clearWalletMigrationBlock();
-
-      // Sync persisted password flag and ensure the restored wallet stays locked until verified.
-      await this.backgroundApi.servicePassword.checkPasswordSet();
-      await passwordAtom.set((prev) => ({
-        ...prev,
-        unLock: false,
-      }));
-      await this.backgroundApi.serviceOnboarding.isOnboardingDone();
-
-      await this.backgroundApi.serviceApp.restartApp({
-        mode: EAppRestartMode.All,
-        reason: 'serviceDBBackup.forceRestoreFromLocalBackup',
-      });
-      return true;
     });
   }
 }

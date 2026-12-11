@@ -17,26 +17,28 @@ import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import type { IIndexedDBSchemaMap } from '../../dbs/local/types';
 
 class LegacyIndexedDb {
-  legacyDb?: Promise<IDBPDatabase<IIndexedDBSchemaMap>>;
+  legacyDb!: Promise<IDBPDatabase<IIndexedDBSchemaMap>>;
 
   async open(): Promise<IDBPDatabase<IIndexedDBSchemaMap>> {
+    // eslint-disable-next-line @typescript-eslint/no-misused-promises
     if (!this.legacyDb) {
-      this.legacyDb = openDB<IIndexedDBSchemaMap>(
-        LEGACY_INDEXED_DB_NAME,
-        INDEXED_DB_VERSION,
-        {
-          upgrade: (db, oldVersion, newVersion, transaction) => {
-            this._handleDbUpgrade({
-              db,
-              oldVersion,
-              newVersion,
-              transaction,
-            });
+      // eslint-disable-next-line no-async-promise-executor
+      this.legacyDb = new Promise(async (resolve) => {
+        const legacyDb = await openDB<IIndexedDBSchemaMap>(
+          LEGACY_INDEXED_DB_NAME,
+          INDEXED_DB_VERSION,
+          {
+            upgrade: (db, oldVersion, newVersion, transaction) => {
+              this._handleDbUpgrade({
+                db,
+                oldVersion,
+                newVersion,
+                transaction,
+              });
+            },
           },
-        },
-      ).catch((error) => {
-        this.legacyDb = undefined;
-        throw error;
+        );
+        resolve(legacyDb);
       });
     }
 
@@ -53,14 +55,10 @@ class LegacyIndexedDb {
     }
   }
 
-  async getAllStrict<T extends ELocalDBStoreNames>(name: T) {
-    const legacyDb = await this.open();
-    return legacyDb.getAll(name);
-  }
-
   async getAll<T extends ELocalDBStoreNames>(name: T) {
     try {
-      return await this.getAllStrict(name);
+      const legacyDb = await this.open();
+      return await legacyDb.getAll(name);
     } catch (error) {
       console.error(error);
       return [];
