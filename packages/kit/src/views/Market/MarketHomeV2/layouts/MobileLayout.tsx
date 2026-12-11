@@ -25,7 +25,6 @@ import { MarketHighlightStrip } from '../../MarketHighlights/MarketHighlightStri
 import { useMarketHighlights } from '../../MarketHighlights/useMarketHighlights';
 import { MarketBannerList } from '../components/MarketBanner';
 import { MarketFilterBarSmall } from '../components/MarketFilterBarSmall';
-import { MarketListColumnHeader } from '../components/MarketListColumnHeader';
 import { useSyncedMarketPerpsCategory } from '../components/MarketPerpsList/hooks/useSyncedMarketPerpsCategory';
 import { MarketPerpsCategorySelector } from '../components/MarketPerpsList/MarketPerpsCategorySelector';
 import { MobileMarketPerpsFlatList } from '../components/MarketPerpsList/MobileMarketPerpsFlatList';
@@ -209,7 +208,6 @@ function MarketHomeTabBar({
               />
             ) : null}
           </XStack>
-          <MarketListColumnHeader />
         </YStack>
         <YStack
           collapsable={platformEnv.isNativeAndroid ? false : undefined}
@@ -256,7 +254,6 @@ function MarketHomeTabBar({
               }}
             />
           ) : null}
-          <MarketListColumnHeader />
         </YStack>
         <YStack
           collapsable={platformEnv.isNativeAndroid ? false : undefined}
@@ -284,7 +281,6 @@ function MarketHomeTabBar({
               pb: '$3',
             }}
           />
-          <MarketListColumnHeader />
         </YStack>
       </YStack>
     </YStack>
@@ -319,8 +315,14 @@ function MobileLayoutComponent({
 
   // Watchlist state — used to hide category selector when empty
   const [watchlistState] = useMarketWatchListV2Atom();
+  // The list also shows its empty state when favorites resolve to no rows,
+  // so it reports that state here for the sub-header.
+  const [watchlistShowsEmptyState, setWatchlistShowsEmptyState] =
+    useState(false);
   const isWatchlistEmpty =
-    !watchlistState.data || watchlistState.data.length === 0;
+    !watchlistState.data ||
+    watchlistState.data.length === 0 ||
+    watchlistShowsEmptyState;
 
   // Watchlist category filter state
   const [watchlistFilter, setWatchlistFilter] = useMarketHomeSelection(
@@ -480,7 +482,10 @@ function MobileLayoutComponent({
             key: 'watchlist',
             name: watchlistTabName,
             children: (
-              <MobileMarketWatchlistFlatList selectedFilter={watchlistFilter} />
+              <MobileMarketWatchlistFlatList
+                selectedFilter={watchlistFilter}
+                onEmptyStateChange={setWatchlistShowsEmptyState}
+              />
             ),
           },
         ]
