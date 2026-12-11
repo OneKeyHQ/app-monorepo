@@ -5375,6 +5375,8 @@
   "receive_from_another_wallet_desc": "Recevoir en utilisant votre adresse de portefeuille",
   "receive_from_exchange": "Recevoir depuis une plateforme d’échange",
   "receive_other_exchanges": "Autres plateformes d’échange",
+  "receive_swap_to_token__title": "Échanger contre {token}",
+  "receive_swap_use_other_tokens__desc": "Utilisez vos autres jetons",
   "receive_token__title": "Recevoir {token}",
   "receive_token_list_footer_text": "Vous ne trouvez pas de jeton ? Essayez de rechercher",
   "receive_token_tab__title": "Jeton",
