@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { cloneElement, createElement, useRef } from 'react';
+import { cloneElement, createElement, useEffect, useRef } from 'react';
 import type { HTMLAttributes, ReactElement, ReactNode } from 'react';
 
 import {
@@ -17,6 +17,8 @@ import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
 import { DrawingToolbar } from './DrawingToolbar';
 import { useChartDrawings } from './useChartDrawings';
+
+import type { IDrawingStyle, IDrawingTool } from './model';
 
 const mockPreferences = new Map<string, unknown>();
 
@@ -95,12 +97,20 @@ function Toolbar({
   isCollapsed,
   onCollapsedChange,
   toolsContainer,
+  tool,
+  stamp,
+  select,
 }: {
   coin: string;
   enabled?: boolean;
   isCollapsed?: boolean;
   onCollapsedChange?: (isCollapsed: boolean) => void;
   toolsContainer?: HTMLElement | null;
+  /** Armed once the drawings are ready, with `stamp` as its style. */
+  tool?: IDrawingTool;
+  stamp?: IDrawingStyle['stamp'];
+  /** Saved drawings selected together once they are ready, in this order. */
+  select?: readonly string[];
 }) {
   const controller = useChartDrawings({
     enabled,
@@ -109,6 +119,17 @@ function Toolbar({
     rootRef: useRef(null),
     storageKey: coin,
   });
+  const { selectTool, changeStyle, selectDrawing } = controller;
+  const { ready } = controller.state;
+  useEffect(() => {
+    if (!ready || !tool) return;
+    selectTool(tool);
+    if (stamp) changeStyle({ stamp });
+  }, [changeStyle, ready, selectTool, stamp, tool]);
+  useEffect(() => {
+    if (!ready) return;
+    select?.forEach((id, index) => selectDrawing(id, index > 0));
+  }, [ready, select, selectDrawing]);
   return (
     <DrawingToolbar
       controller={controller}
@@ -337,4 +358,170 @@ it('keeps menu keys with the toolbar that has focus and closes a menu that focus
   expect(items(second)).toHaveLength(0);
   press('ArrowDown');
   expect(document.activeElement).toBe(items(first)[0]);
+});
+
+// The properties of a drawing offer the line color, width and style the tool
+// paints with; an icon by its stamp.
+it.each<[IDrawingTool, IDrawingStyle['stamp'], [boolean, boolean, boolean]]>([
+  ['trend', undefined, [true, true, true]],
+  ['volumeProfile', undefined, [false, true, true]],
+  ['measure', undefined, [false, true, true]],
+  ['barsPattern', undefined, [false, false, true]],
+  ['callout', undefined, [true, true, false]],
+  ['note', undefined, [true, false, false]],
+  ['arrowUp', undefined, [true, false, false]],
+  ['text', undefined, [true, false, false]],
+  ['emoji', undefined, [false, true, true]],
+  ['emoji', 'heart', [true, false, false]],
+  ['icon', undefined, [true, false, false]],
+  ['icon', 'check', [true, true, true]],
+])(
+  'offers %s (stamp: %s) the line controls it paints with',
+  async (tool, stamp, [color, width, dash]) => {
+    render(<Toolbar coin="BTC" enabled tool={tool} stamp={stamp} />);
+    const properties = await screen.findByTestId('chart-drawing-properties');
+    const has = (label: ETranslations) =>
+      within(properties).queryByLabelText(label) !== null;
+
+    await waitFor(() =>
+      expect([
+        has(ETranslations.market_drawing_drawing_color__title),
+        has(ETranslations.market_drawing_line_width__title),
+        has(ETranslations.market_chart_settings__line_style),
+      ]).toEqual([color, width, dash]),
+    );
+  },
+);
+
+// A style change reaches every drawing of a selection, so the bar offers what
+// any of them paints with, whichever was selected last.
+it.each([
+  [['arrow'], [true, false, false]],
+  [
+    ['trend', 'arrow'],
+    [true, true, true],
+  ],
+  [
+    ['arrow', 'trend'],
+    [true, true, true],
+  ],
+])(
+  'offers the selection %s the line controls its drawings paint with',
+  async (select, offered) => {
+    const drawing = {
+      color: '#2962FF',
+      width: 2,
+      dash: 'solid',
+      locked: false,
+      points: [
+        { time: 1_700_000_600, price: 110 },
+        { time: 1_700_001_200, price: 100 },
+      ],
+    };
+    jest.mocked(appStorage.getItem).mockResolvedValue(
+      JSON.stringify([
+        { ...drawing, id: 'trend', tool: 'trend', width: 3, dash: 'dashed' },
+        { ...drawing, id: 'arrow', tool: 'arrowUp' },
+      ]),
+    );
+    render(<Toolbar coin="BTC" enabled select={select} />);
+    const properties = await screen.findByTestId('chart-drawing-properties');
+    const has = (label: ETranslations) =>
+      within(properties).queryByLabelText(label) !== null;
+
+    await waitFor(() =>
+      expect([
+        has(ETranslations.market_drawing_drawing_color__title),
+        has(ETranslations.market_drawing_line_width__title),
+        has(ETranslations.market_chart_settings__line_style),
+      ]).toEqual(offered),
+    );
+    // The width and style shown are the trend line's, which paints with them.
+    if (offered[1])
+      expect(
+        within(properties).getByLabelText<HTMLSelectElement>(
+          ETranslations.market_drawing_line_width__title,
+        ).value,
+      ).toBe('3');
+    if (offered[2])
+      expect(
+        within(properties).getByLabelText<HTMLSelectElement>(
+          ETranslations.market_chart_settings__line_style,
+        ).value,
+      ).toBe('dashed');
+  },
+);
+
+// A control of a mixed selection shows the value of a drawing that paints
+// with it, so choosing another value changes that drawing, and choosing the
+// value shown is no change.
+it('changes a drawing through a control another drawing selected after it ignores', async () => {
+  const drawing = {
+    color: '#2962FF',
+    width: 2,
+    dash: 'solid',
+    locked: false,
+    points: [
+      { time: 1_700_000_600, price: 110 },
+      { time: 1_700_001_200, price: 100 },
+    ],
+  };
+  jest.mocked(appStorage.getItem).mockResolvedValue(
+    JSON.stringify([
+      { ...drawing, id: 'trend', tool: 'trend', dash: 'dashed' },
+      { ...drawing, id: 'text', tool: 'text', text: 'Note' },
+      {
+        ...drawing,
+        id: 'highlighter',
+        tool: 'highlighter',
+        color: '#FFEB3B',
+        width: 4,
+      },
+      { ...drawing, id: 'profile', tool: 'volumeProfile' },
+      { ...drawing, id: 'arrow', tool: 'arrowUp' },
+    ]),
+  );
+  const view = render(
+    <Toolbar coin="BTC" enabled select={['trend', 'text']} />,
+  );
+  const properties = await screen.findByTestId('chart-drawing-properties');
+  const lineStyle = await within(properties).findByLabelText<HTMLSelectElement>(
+    ETranslations.market_chart_settings__line_style,
+  );
+  expect(lineStyle.value).toBe('dashed');
+
+  fireEvent.change(lineStyle, { target: { value: 'solid' } });
+
+  await waitFor(() => {
+    const saved = JSON.parse(
+      jest.mocked(appStorage.setItem).mock.calls.at(-1)?.[1] ?? '[]',
+    ) as { id: string; dash: string }[];
+    expect(saved.find((item) => item.id === 'trend')?.dash).toBe('solid');
+  });
+  view.unmount();
+
+  // An arrow mark ignores the width, a volume profile the color.
+  const shown = async (select: string[], label: ETranslations) => {
+    const { unmount } = render(<Toolbar coin="BTC" enabled select={select} />);
+    const bar = await screen.findByTestId('chart-drawing-properties');
+    const control = await within(bar).findByLabelText<
+      HTMLInputElement | HTMLSelectElement
+    >(label);
+    await waitFor(() => expect(control.value).not.toBe(''));
+    const { value } = control;
+    unmount();
+    return value;
+  };
+  expect(
+    await shown(
+      ['highlighter', 'arrow'],
+      ETranslations.market_drawing_line_width__title,
+    ),
+  ).toBe('4');
+  expect(
+    await shown(
+      ['highlighter', 'profile'],
+      ETranslations.market_drawing_drawing_color__title,
+    ),
+  ).toBe('#ffeb3b');
 });

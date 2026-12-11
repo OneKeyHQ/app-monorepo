@@ -5,10 +5,13 @@ import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from http.client import IncompleteRead
 import io
 import json
 from pathlib import Path, PurePosixPath
 import tarfile
+import time
+from urllib.error import URLError
 from urllib.parse import quote
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -27,14 +30,23 @@ def canonical_tree_bytes(files):
     return json.dumps(entries, ensure_ascii=False, separators=(',', ':')).encode()
 
 
+def fetch_bytes(url, timeout, max_attempts=3):
+    for attempt in range(1, max_attempts + 1):
+        try:
+            with urlopen(url, timeout=timeout) as response:
+                return response.read()
+        except (IncompleteRead, URLError, TimeoutError, OSError):
+            if attempt >= max_attempts:
+                raise
+            time.sleep(attempt)
+
+
 def fetch(locator):
     name, version = locator.rsplit('@npm:', 1)
-    with urlopen(f'{REGISTRY}{quote(name, safe="@")}/{quote(version)}', timeout=30) as response:
-        dist = json.load(response)['dist']
+    dist = json.loads(fetch_bytes(f'{REGISTRY}{quote(name, safe="@")}/{quote(version)}', timeout=30))['dist']
     if not dist['tarball'].startswith(REGISTRY):
         raise ValueError(f'Unexpected tarball source: {locator}')
-    with urlopen(dist['tarball'], timeout=60) as response:
-        raw = response.read()
+    raw = fetch_bytes(dist['tarball'], timeout=60)
     integrity = 'sha512-' + base64.b64encode(hashlib.sha512(raw).digest()).decode()
     if integrity != dist['integrity']:
         raise ValueError(f'npm tarball integrity mismatch: {locator}')
