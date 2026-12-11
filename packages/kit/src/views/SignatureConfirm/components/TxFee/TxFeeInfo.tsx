@@ -31,6 +31,7 @@ import type { IEncodedTxAptos } from '@onekeyhq/core/src/chains/aptos/types';
 import type { IEncodedTxBtc } from '@onekeyhq/core/src/chains/btc/types';
 import type { IEncodedTxDot } from '@onekeyhq/core/src/chains/dot/types';
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
+import type { IEncodedTxSui } from '@onekeyhq/core/src/chains/sui/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
@@ -62,7 +63,10 @@ import {
   applyEvmThorSwapGasLimit,
   getEvmThorSwapGasLimit,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapGasUtils';
-import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useCurrencyPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import {
   tronTokenAddressMainnet,
@@ -78,6 +82,7 @@ import {
   IMPL_APTOS,
   IMPL_SOL,
   IMPL_STARKNET,
+  IMPL_SUI,
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import type {
   IOneKeyError,
@@ -94,12 +99,15 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
 import {
   calculateFeeForSend,
+  calculateSignerRequiredNativeBalance,
   calculateTotalFeeRange,
   getFeeIcon,
   getFeeLabel,
 } from '@onekeyhq/shared/src/utils/feeUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import { convertFiatStrictToDisplayCurrency } from '@onekeyhq/shared/src/utils/portfolioPayload';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { ALGO_TX_MIN_FEE } from '@onekeyhq/shared/types/algo';
 import {
@@ -166,8 +174,8 @@ function TxFeeInfo(props: IProps) {
   const {
     accountId,
     networkId,
-    useFeeInTx,
-    feeInfoEditable = true,
+    useFeeInTx: useRequestedFee,
+    feeInfoEditable: allowFeeEditing = true,
     feeInfoWrapperProps,
     transferPayload,
     gasAccountScenario,
@@ -183,9 +191,15 @@ function TxFeeInfo(props: IProps) {
   const [sendSelectedFee] = useSendSelectedFeeAtom();
   const [customFee] = useCustomFeeAtom();
   const [settings] = useSettingsPersistAtom();
+  const [{ currencyMap }] = useCurrencyPersistAtom();
   const [sendFeeStatus] = useSendFeeStatusAtom();
   const [nativeTokenInfo] = useNativeTokenInfoAtom();
   const [unsignedTxs] = useUnsignedTxsAtom();
+  const isSuiProposal =
+    !!(unsignedTxs[0]?.encodedTx as IEncodedTxSui | undefined)?.fixedProposal &&
+    networkUtils.getNetworkImpl({ networkId }) === IMPL_SUI;
+  const feeInfoEditable = allowFeeEditing && !isSuiProposal;
+  const useFeeInTx = useRequestedFee && !isSuiProposal;
   const [isSinglePreset] = useIsSinglePresetAtom();
   const [nativeTokenTransferAmountToUpdate] =
     useNativeTokenTransferAmountToUpdateAtom();
@@ -1079,6 +1093,29 @@ function TxFeeInfo(props: IProps) {
   lastEstimateResultRef.current = result;
 
   const txFeeCommon = txFee?.common ?? multiTxsFee?.common;
+  const fallbackNativeTokenPrice = useMemo(() => {
+    if (nativeTokenInfo.price === undefined) {
+      return undefined;
+    }
+    const converted = convertFiatStrictToDisplayCurrency({
+      currencyMap,
+      sourceCurrency: nativeTokenInfo.priceCurrency,
+      targetCurrency: settings.currencyInfo.id,
+      value: nativeTokenInfo.price,
+    });
+    if (converted.value === null) {
+      return undefined;
+    }
+    const parsed = Number(converted.value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }, [
+    currencyMap,
+    nativeTokenInfo.price,
+    nativeTokenInfo.priceCurrency,
+    settings.currencyInfo.id,
+  ]);
+  const effectiveNativeTokenPrice =
+    txFeeCommon?.nativeTokenPrice ?? fallbackNativeTokenPrice;
   const gasAccountFeeNative = useMemo(() => {
     if (!network) {
       return '0';
@@ -1092,9 +1129,9 @@ function TxFeeInfo(props: IProps) {
   const gasAccountFeeFiat = useMemo(
     () =>
       new BigNumber(gasAccountFeeNative || 0).times(
-        txFeeCommon?.nativeTokenPrice ?? 0,
+        effectiveNativeTokenPrice ?? 0,
       ),
-    [gasAccountFeeNative, txFeeCommon?.nativeTokenPrice],
+    [gasAccountFeeNative, effectiveNativeTokenPrice],
   );
   const isGasAccountFree = isGasAccountSponsored;
 
@@ -1780,7 +1817,7 @@ function TxFeeInfo(props: IProps) {
 
       const feeResult = calculateFeeForSend({
         feeInfo: txFeeInfo,
-        nativeTokenPrice: txFeeCommon?.nativeTokenPrice ?? 0,
+        nativeTokenPrice: effectiveNativeTokenPrice ?? 0,
         txSize: unsignedTx.txSize,
         estimateFeeParams,
       });
@@ -1877,7 +1914,7 @@ function TxFeeInfo(props: IProps) {
     networkId,
     sendSelectedFee.feeType,
     sendSelectedFee.presetIndex,
-    txFeeCommon?.nativeTokenPrice,
+    effectiveNativeTokenPrice,
     unsignedTxs,
   ]);
 
@@ -2042,11 +2079,14 @@ function TxFeeInfo(props: IProps) {
         totalFeeNative = payTokenInfo?.totalAmount;
       }
 
-      const requiredNativeBalance = new BigNumber(
-        nativeTokenTransferAmountToUpdate.amountToUpdate ?? 0,
-      )
-        .plus(totalFeeNative ?? 0)
-        .plus(extraFeeInfo.feeNative ?? 0);
+      const requiredNativeBalance = calculateSignerRequiredNativeBalance({
+        totalFee: totalFeeNative ?? 0,
+        transfer: nativeTokenTransferAmountToUpdate.amountToUpdate ?? 0,
+        extraFee: extraFeeInfo.feeNative ?? 0,
+        suiProposal: isSuiProposal
+          ? selectedFee?.feeInfos[0]?.feeInfo.feeBudget
+          : undefined,
+      });
 
       const fillUpNativeBalance = requiredNativeBalance.minus(
         nativeTokenInfo.balance ?? 0,
@@ -2078,6 +2118,7 @@ function TxFeeInfo(props: IProps) {
     }
   }, [
     decodedTxs,
+    isSuiProposal,
     txFeeInfoInit,
     extraFeeInfo.feeNative,
     isGasAccountSelected,
@@ -2544,7 +2585,7 @@ function TxFeeInfo(props: IProps) {
             extraInfos: decodedTxs.map((tx) => tx.extraInfo),
             decimals: network.feeMeta.decimals,
             networkFeeNative: starknetNetworkFee,
-            nativeTokenPrice: txFeeCommon?.nativeTokenPrice,
+            nativeTokenPrice: effectiveNativeTokenPrice,
           })
         : undefined,
     [
@@ -2552,7 +2593,7 @@ function TxFeeInfo(props: IProps) {
       network?.impl,
       network?.feeMeta.decimals,
       starknetNetworkFee,
-      txFeeCommon?.nativeTokenPrice,
+      effectiveNativeTokenPrice,
     ],
   );
   const displayedTotalNative = privacyFeeDisplay
@@ -2879,6 +2920,10 @@ function TxFeeInfo(props: IProps) {
     txFeeInfoInit,
   ]);
 
+  let feeLabel = ETranslations.global_est_network_fee;
+  if (isSuiProposal) feeLabel = ETranslations.fee_max_fee;
+  else if (privacyFeeDisplay) feeLabel = ETranslations.fee_expected_fee;
+
   return (
     <Stack {...feeInfoWrapperProps}>
       {shouldShowFreeBadge ? (
@@ -2887,11 +2932,7 @@ function TxFeeInfo(props: IProps) {
         <>
           <XStack gap="$2" alignItems="center" flexWrap="wrap" pb="$1">
             <SizableText size="$bodyMd" color="$textSubdued">
-              {intl.formatMessage({
-                id: privacyFeeDisplay
-                  ? ETranslations.fee_expected_fee
-                  : ETranslations.global_est_network_fee,
-              })}
+              {intl.formatMessage({ id: feeLabel })}
             </SizableText>
             {showFeeEditor && !sendFeeStatus.errMessage ? (
               <SizableText size="$bodyMd" color="$textSubdued">
