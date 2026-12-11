@@ -653,7 +653,7 @@ class ServiceDBBackup extends ServiceBase {
           (error as Error)?.message || 'unknown'
         }`,
       );
-      return false;
+      throw error;
     }
   }
 
@@ -721,6 +721,14 @@ class ServiceDBBackup extends ServiceBase {
           throw new OneKeyLocalError('No valid local backup data found.');
         }
 
+        const backupMainContext = backupSnapshot.context.find(
+          (item) => item.id === DB_MAIN_CONTEXT_ID,
+        );
+        const backupHasPassword = Boolean(
+          backupMainContext?.verifyString &&
+          backupMainContext.verifyString !== DEFAULT_VERIFY_STRING,
+        );
+
         // Invalidate unlock state across runtimes before activating the
         // restored backup so a renderer reload or post-commit cleanup failure
         // cannot bypass the password lock.
@@ -747,17 +755,26 @@ class ServiceDBBackup extends ServiceBase {
           INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account],
           'readwrite',
         );
-        if (await hasValidWalletDataInTx(tx)) {
-          tx.abort();
+        try {
+          if (await hasValidWalletDataInTx(tx)) {
+            throw new OneKeyLocalError(
+              'Primary wallet database is not empty; local backup restore aborted.',
+            );
+          }
+          await migrateAccountBucketRecords({
+            tx,
+            records: backupSnapshot,
+            strict: true,
+          });
+        } catch (writeError) {
+          try {
+            tx.abort();
+          } catch {
+            // Transaction may already be aborted or inactive.
+          }
           void tx.done.catch(() => undefined);
-          throw new OneKeyLocalError(
-            'Primary wallet database is not empty; local backup restore aborted.',
-          );
+          throw writeError;
         }
-        await migrateAccountBucketRecords({
-          tx,
-          records: backupSnapshot,
-        });
         await tx.done;
         committed = true;
 
@@ -789,25 +806,35 @@ class ServiceDBBackup extends ServiceBase {
           }
         }
 
-        // Sync persisted password and onboarding flags best-effort so a
-        // transient sync error never strands the user on onboarding without
-        // restarting into the restored wallet.
+        // Sync persisted password flag before restarting; if the restored
+        // backup is password-protected and syncing `isPasswordSet` still fails
+        // after retry, abort before restart so the app cannot open unlocked
+        // with a stale `isPasswordSet: false`.
         try {
           await this.backgroundApi.servicePassword.checkPasswordSet();
-        } catch (syncError) {
-          cleanupError = cleanupError ?? syncError;
-          defaultLogger.app.error.log(
-            `ServiceDBBackup forceRestoreFromLocalBackup checkPasswordSet failed after commit: ${JSON.stringify(
-              {
-                stage,
-                committed,
-                errorName:
-                  syncError instanceof Error ? syncError.name : 'UnknownError',
-                errorMessage:
-                  syncError instanceof Error ? syncError.message : 'unknown',
-              },
-            )}`,
-          );
+        } catch {
+          try {
+            await this.backgroundApi.servicePassword.checkPasswordSet();
+          } catch (syncError) {
+            cleanupError = cleanupError ?? syncError;
+            defaultLogger.app.error.log(
+              `ServiceDBBackup forceRestoreFromLocalBackup checkPasswordSet failed after commit: ${JSON.stringify(
+                {
+                  stage,
+                  committed,
+                  errorName:
+                    syncError instanceof Error
+                      ? syncError.name
+                      : 'UnknownError',
+                  errorMessage:
+                    syncError instanceof Error ? syncError.message : 'unknown',
+                },
+              )}`,
+            );
+            if (backupHasPassword) {
+              throw syncError;
+            }
+          }
         }
         try {
           await passwordAtom.set((prev) => ({
@@ -816,6 +843,18 @@ class ServiceDBBackup extends ServiceBase {
           }));
         } catch (lockError) {
           cleanupError = cleanupError ?? lockError;
+          defaultLogger.app.error.log(
+            `ServiceDBBackup forceRestoreFromLocalBackup passwordAtom re-lock failed after commit: ${JSON.stringify(
+              {
+                stage,
+                committed,
+                errorName:
+                  lockError instanceof Error ? lockError.name : 'UnknownError',
+                errorMessage:
+                  lockError instanceof Error ? lockError.message : 'unknown',
+              },
+            )}`,
+          );
         }
         try {
           await this.backgroundApi.serviceOnboarding.isOnboardingDone();

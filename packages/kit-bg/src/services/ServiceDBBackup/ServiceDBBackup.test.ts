@@ -815,5 +815,21 @@ describe('ServiceDBBackup', () => {
       ).toHaveBeenCalledTimes(2);
       expect(serviceApp.restartApp).toHaveBeenCalledTimes(1);
     });
+
+    it('blocks restart if checkPasswordSet fails after retry for a password-protected backup', async () => {
+      const { service, servicePassword, serviceApp } = createService({
+        backupCounts: { [ELocalDBStoreNames.Account]: 1 },
+        backupContext: { verifyString: 'encrypted-verifier' },
+      });
+      servicePassword.checkPasswordSet.mockRejectedValue(
+        new Error('password verifier read failed'),
+      );
+
+      await expect(service.forceRestoreFromLocalBackup()).rejects.toThrow(
+        'password verifier read failed',
+      );
+      expect(servicePassword.checkPasswordSet).toHaveBeenCalledTimes(2);
+      expect(serviceApp.restartApp).not.toHaveBeenCalled();
+    });
   });
 });

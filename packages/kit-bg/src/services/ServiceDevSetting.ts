@@ -963,23 +963,34 @@ class ServiceDevSetting extends ServiceBase {
       await Promise.all(
         storeNames.map((storeName) => backupTx.objectStore(storeName)?.clear()),
       );
-      await migrateAccountBucketRecords({
-        tx: backupTx,
-        records: {
-          cloudSyncItem: cloudSyncItems,
-          context: contexts,
-          credential: liveCredentials.filter(
-            (c) =>
-              !accountUtils.isHyperLiquidAgentCredentialId({
-                credentialId: c.id,
-              }),
-          ),
-          device: devices,
-          indexedAccount: indexedAccounts,
-          wallet: wallets,
-          account: accounts,
-        },
-      });
+      try {
+        await migrateAccountBucketRecords({
+          tx: backupTx,
+          records: {
+            cloudSyncItem: cloudSyncItems,
+            context: contexts,
+            credential: liveCredentials.filter(
+              (c) =>
+                !accountUtils.isHyperLiquidAgentCredentialId({
+                  credentialId: c.id,
+                }),
+            ),
+            device: devices,
+            indexedAccount: indexedAccounts,
+            wallet: wallets,
+            account: accounts,
+          },
+          strict: true,
+        });
+      } catch (backupWriteError) {
+        try {
+          backupTx.abort();
+        } catch {
+          // Transaction may already be aborted or inactive.
+        }
+        void backupTx.done.catch(() => undefined);
+        throw backupWriteError;
+      }
       await backupTx.done;
 
       // Overwrite saved dapp approvals with an empty record instead of deleting
