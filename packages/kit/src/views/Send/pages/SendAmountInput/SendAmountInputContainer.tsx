@@ -2170,13 +2170,8 @@ function SendAmountInputContainer({
     sendMode,
   ]);
 
-  // The in-app keypad takes 2 fiat decimals, so the fiat value is floored to
-  // cents on the way in. An untouched round trip
-  // restores the exact token amount (no 0.01 → $0.67 → 0.0099 drift). Any
-  // other change to the amount drops it, so a figure that happens to match,
-  // say 50% after a price change, can't bring back the earlier token amount.
+  // Set from `isInAppKeypad` further down, for the effect below that needs it
   const isInAppKeypadRef = useRef(false);
-  const fiatRoundTripRef = useRef<{ token: string; fiat: string } | null>(null);
   const handleToggleFiatMode = useCallback(() => {
     // No usable price → the fiat conversion is NaN. Refuse to ENTER fiat mode
     // so NaN is never written into the input. Exiting fiat mode stays allowed:
@@ -2190,28 +2185,6 @@ function SendAmountInputContainer({
     let amountValue = isUseFiat
       ? linkedAmount.originalAmount
       : linkedAmount.linkedAmount;
-    if (isInAppKeypadRef.current && amount) {
-      const trip = fiatRoundTripRef.current;
-      fiatRoundTripRef.current = null;
-      if (!isUseFiat) {
-        const fiatBN = new BigNumber(amountValue);
-        // Max keeps every fiat digit, as the Max button writes it, so it
-        // converts back to that amount exactly. A Starknet privacy send never
-        // sets Max, so its whole balance counts as Max here too.
-        const isMaxAmount =
-          isMaxSend || new BigNumber(amount).isEqualTo(maxBalance);
-        if (
-          !isMaxAmount &&
-          !fiatBN.isNaN() &&
-          (fiatBN.decimalPlaces() ?? 0) > 2
-        ) {
-          amountValue = fiatBN.toFixed(2, BigNumber.ROUND_FLOOR);
-        }
-        fiatRoundTripRef.current = { token: amount, fiat: amountValue };
-      } else if (trip && trip.fiat === amount) {
-        amountValue = trip.token;
-      }
-    }
     // Truncate decimal places when switching back to crypto mode
     if (isUseFiat && amountValue) {
       // Lightning BTC mode: originalAmount is in BTC, use BTC decimals (8)
@@ -2241,12 +2214,10 @@ function SendAmountInputContainer({
     form,
     hasUsablePrice,
     isLightningNetwork,
-    isMaxSend,
     isUseFiat,
     linkedAmount.linkedAmount,
     linkedAmount.originalAmount,
     lnUnit,
-    maxBalance,
     tokenDetails?.info.decimals,
   ]);
 
@@ -2891,7 +2862,6 @@ function SendAmountInputContainer({
   const onSelectPercentageStage = useCallback(
     (stage: number) => {
       if (!canUseMax) return;
-      fiatRoundTripRef.current = null;
       if (stage === 100 && isPrivateSendNativeToken) {
         if (privateSendMaxInputAmount === undefined) {
           return;
@@ -3019,7 +2989,6 @@ function SendAmountInputContainer({
   const handleAmountInputChange = useCallback(
     (e: { target: { name: string; value: string } }) => {
       setIsMaxSend(false);
-      fiatRoundTripRef.current = null;
       const rawInputValue = e.target?.value ?? '';
       const normalizedInputValue = normalizeAmountInputValue(rawInputValue);
       if (normalizedInputValue !== rawInputValue) {
@@ -5078,7 +5047,6 @@ function SendAmountInputContainer({
   const handleKeypadAmountChange = useCallback(
     (next: string) => {
       setIsMaxSend(false);
-      fiatRoundTripRef.current = null;
       setIsAmountTyped(true);
       // An emptied amount isn't an error while editing. Validating it adds
       // the blank hint row that pushes the centered amount up (as OK-63409).
@@ -5120,7 +5088,6 @@ function SendAmountInputContainer({
         return;
       }
       setIsMaxSend(false);
-      fiatRoundTripRef.current = null;
       setIsAmountTyped(false);
       form.setValue('amount', pasted, {
         shouldValidate: true,
@@ -5148,7 +5115,6 @@ function SendAmountInputContainer({
     if (maxInputAmount === undefined) {
       return;
     }
-    fiatRoundTripRef.current = null;
     form.setValue('amount', maxInputAmount, {
       shouldValidate: true,
     });
@@ -6744,18 +6710,6 @@ function SendAmountInputContainer({
             value={lnUnit}
             onChange={(v) => {
               setLnUnit(v as ELightningUnit);
-              // The token amount kept for switching back from fiat moves to
-              // the new unit with the display, so it still comes back exact
-              const trip = fiatRoundTripRef.current;
-              if (trip) {
-                fiatRoundTripRef.current = {
-                  ...trip,
-                  token:
-                    v === ELightningUnit.BTC
-                      ? chainValueUtils.convertSatsToBtc(trip.token)
-                      : chainValueUtils.convertBtcToSats(trip.token),
-                };
-              }
               if (!isUseFiat) {
                 form.setValue(
                   'amount',
