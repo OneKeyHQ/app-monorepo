@@ -450,7 +450,7 @@ describe('market native list rows', () => {
     expect(withoutName.subtitlePrefix).toBeUndefined();
   });
 
-  it('names a favorited stock listing by its company alone, without a volume', () => {
+  it('leads a favorited stock listing with its company, the ticker under it and no volume', () => {
     const listing: IMarketToken = {
       ...token,
       id: 'stock:AAPL',
@@ -467,8 +467,16 @@ describe('market native list rows', () => {
       presentation,
       watchlist: true,
     });
-    expect(stockRow.subtitle).toBe('Apple');
+    expect(stockRow.title).toBe('Apple');
+    expect(stockRow.subtitle).toBe('AAPL');
     expect(stockRow.subtitlePrefix).toBeUndefined();
+    const namelessRow = buildTokenMarketRow({
+      item: { ...listing, name: ' ' },
+      presentation,
+      watchlist: true,
+    });
+    expect(namelessRow.title).toBe('AAPL');
+    expect(namelessRow.subtitle).toBeUndefined();
     const assetRow = buildTokenMarketRow({
       item: {
         ...listing,
@@ -579,6 +587,27 @@ describe('market native list rows', () => {
     ]);
   });
 
+  it('keeps the ticker as the title of a stock without a name', () => {
+    const stock = buildStockMarketRow({
+      item: {
+        stockId: 'SPY',
+        symbol: 'SPY',
+        name: '  ',
+        logoUrl: 'https://example.com/spy.png',
+        assetType: 'etf',
+        currency: 'USD',
+        price: '762',
+        priceChange24hPercent: '-0.24',
+        volume24h: '45000000000',
+      },
+      presentation,
+    });
+
+    expect(stock.title).toBe('SPY');
+    expect(stock.subtitlePrefix).toBeUndefined();
+    expect(stock.subtitle).toBe('$45B');
+  });
+
   it('gives stock rows the token row frame', () => {
     const stock = buildStockMarketRow({
       item: {
@@ -596,10 +625,11 @@ describe('market native list rows', () => {
     });
     const tokenRow = buildTokenMarketRow({ item: token, presentation });
 
-    // The second line is the watchlist stock row's: the capped name, then the
+    // The company name leads; the second line is the capped ticker, then the
     // volume.
+    expect(stock.title).toBe('SPDR S&P 500 ETF Trust');
     expect(stock.subtitlePrefix).toEqual({
-      text: 'SPDR S&P 500 ETF Trust',
+      text: 'SPY',
       gap: 6,
       maxWidth: 66,
       style: { fontSize: 12, fontWeight: 'regular', lineHeight: 16 },

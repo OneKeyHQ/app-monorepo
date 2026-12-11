@@ -1,6 +1,7 @@
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import type { IDustSweepRouteParams } from '@onekeyhq/shared/types/swap/dustSweep';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   EProtocolOfExchange,
   ESwapDirectionType,
@@ -32,6 +33,7 @@ export enum EModalSwapRoutes {
   SwapKLine = 'SwapKLine',
   SwapInviteeReward = 'SwapInviteeReward',
   LimitOrderDetail = 'LimitOrderDetail',
+  TwapOrderDetail = 'TwapOrderDetail',
   SwapProMarketDetail = 'SwapProMarketDetail',
   DustSweep = 'DustSweep',
 }
@@ -50,6 +52,9 @@ export type IModalSwapParamList = {
   [EModalSwapRoutes.DustSweep]: IDustSweepRouteParams | undefined;
   [EModalSwapRoutes.SwapMainLand]: {
     stockFunding?: ISwapInitParams['stockFunding'];
+    stockFundingTopUp?: boolean;
+    // A single-purpose swap: no way out to the Stocks, Pro or Limit tabs.
+    swapBridgeOnly?: boolean;
     marketSwapDirection?: 'from' | 'to';
     marketStockTrade?: boolean;
     marketNonStockTrade?: boolean;
@@ -108,6 +113,12 @@ export type IModalSwapParamList = {
     orderItem?: IFetchLimitOrderRes;
     storeName: EJotaiContextStoreNames;
     onTradeAgain?: ISwapHistoryTradeAgainHandler;
+  };
+  [EModalSwapRoutes.TwapOrderDetail]: {
+    orderId: string;
+    orderItem?: ISwapTwapLocalOrder;
+    storeName: EJotaiContextStoreNames;
+    onTradeAgain?: (order: ISwapTwapLocalOrder) => void;
   };
   [EModalSwapRoutes.SwapToAnotherAddress]: {
     storeName: EJotaiContextStoreNames;

@@ -129,6 +129,7 @@ function RawPopover({
   allowFlip = true,
   showHeader = true,
   offset: offsetProp,
+  webPresentation,
   hoverable,
   keepChildrenMounted: keepChildrenMountedProp,
   nativeAnchorRect,
@@ -152,7 +153,9 @@ function RawPopover({
   const { md } = useMedia();
   const { bottom } = useSafeAreaInsets();
   const { height: viewportHeight } = useWindowDimensions();
-  const isSheet = usingSheet && md;
+  const isSheet = webPresentation
+    ? webPresentation === 'sheet'
+    : usingSheet && md;
   const level = useNestedOverlayLevel();
   const triggerRef = useRef<ViewInstance | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
