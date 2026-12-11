@@ -5,6 +5,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { SubtitleText } from '../../../components/PerpsBadges';
@@ -30,6 +31,10 @@ export function MobileMarketStockListItem({
   const price = parseMarketStockNumber(item.price);
   const priceChange = parseMarketStockNumber(item.priceChange24hPercent);
   const volume = parseMarketStockNumber(item.volume24h);
+  const lines = formatMarketStockListingLines({
+    name: item.name,
+    ticker: item.symbol,
+  });
   const volumeColumn =
     volume === undefined ? (
       <SizableText
@@ -83,17 +88,17 @@ export function MobileMarketStockListItem({
         />
         <YStack flex={1} minWidth={0} gap={MARKET_CELL_LINE_GAP}>
           <SizableText size="$bodyLgMedium" numberOfLines={1}>
-            {item.symbol}
+            {lines.title}
           </SizableText>
-          {/* Compact rows show the company name alone: the listing volume is
-              the shares' own trading, not the tokenized variants traded in
-              the app. Two-column rows sit under a Name / Volume header and
-              keep the capped name before the volume; three-column rows give
-              the volume its own column. */}
+          {/* Compact rows show the ticker alone: the listing volume is the
+              shares' own trading, not the tokenized variants traded in the
+              app. Two-column rows sit under a Name / Volume header and keep
+              the capped ticker before the volume; three-column rows give the
+              volume its own column. */}
           <XStack alignItems="center" gap="$1.5" minWidth={0} height={16}>
-            {item.name ? (
+            {lines.subtitle ? (
               <SubtitleText
-                subtitle={item.name}
+                subtitle={lines.subtitle}
                 maxWidth={bannerColumnMode === 'compact' ? undefined : 66}
               />
             ) : null}

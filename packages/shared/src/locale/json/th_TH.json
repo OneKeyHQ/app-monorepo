@@ -6489,6 +6489,8 @@
   "swap.total_saved": "ประหยัดได้ทั้งหมด",
   "swap_account.to_address_edit_button": "รีเซ็ต",
   "swap_button_trade_again": "เทรดอีก",
+  "swap_enable_network_trading__action": "เปิดใช้งานการเทรดบนเครือข่าย {network}",
+  "swap_enable_token_trading__action": "เปิดใช้งานการเทรด {token}",
   "swap_history.all_history": "ประวัติทั้งหมด",
   "swap_history.all_history_title": "ลบประวัติทั้งหมด",
   "swap_history.pending_history": "ประวัติที่รอดำเนินการ",

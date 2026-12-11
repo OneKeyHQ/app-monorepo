@@ -1025,7 +1025,7 @@ class ServiceAccountProfile extends ServiceBase {
   // issuance is bound to the signed-in OneKey ID: the Wallet BFF resolves the
   // member from the login token.
   //
-  // An issuance the user starts by hand (free claim, code redemption) names
+  // An energy issuance (automatic claim, manual claim or redemption) names
   // the member it was started for in `issuedTo`, and is sent only with that
   // member's session, pinned by ServicePrime. A session that is gone, belongs
   // to another member or has a token that cannot be read fails the request
@@ -1035,8 +1035,7 @@ class ServiceAccountProfile extends ServiceBase {
   // the issuance to the token it was sent with, and failing a delivered claim
   // would invite a second attempt.
   //
-  // Every other request (inventory and activation reads, the automatic claim
-  // and the rental order before a TRON transfer) has no member to answer to.
+  // Inventory and activation reads and rental orders have no member to answer to.
   // Its header is read per request, so a signed-out user sends none and stays
   // anonymous.
   private async getTrxResAuthHeaders(

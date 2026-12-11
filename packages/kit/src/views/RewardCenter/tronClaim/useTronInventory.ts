@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { buildTronInventoryRequest } from '@onekeyhq/shared/src/utils/tronResourceUtils';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 
@@ -81,15 +82,7 @@ export function useTronInventory({
           await backgroundApiProxy.serviceAccountProfile.sendProxyRequestWithTrxRes<ITronInventoryResponse>(
             {
               networkId: network.id,
-              body: {
-                method: 'post',
-                url: '/api/tronRent/isReceived',
-                data: {
-                  fromAddress: account.address,
-                  sourceFlag: claimSource,
-                },
-                params: {},
-              },
+              body: buildTronInventoryRequest(account.address, claimSource),
             },
           );
 

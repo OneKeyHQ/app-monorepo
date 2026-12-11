@@ -1228,21 +1228,23 @@ describe('native market listing favorites', () => {
       expect(metricCount()).toBe(expectedCount);
       expect(Boolean(mockNativeHeader)).toBe(expectedCount !== undefined);
       const row = mockNativeSnapshot?.rows[0] as {
+        title?: string;
         subtitle?: string;
         subtitlePrefix?: { text: string };
         volumeSubtitle?: boolean;
       };
       expect(row.volumeSubtitle).toBeUndefined();
+      expect(row.title).toBe('Apple');
       if (expectedMode === 'three') {
-        expect(row.subtitlePrefix?.text).toBe('Apple');
+        expect(row.subtitlePrefix?.text).toBe('AAPL');
         expect(row.subtitle).toBeUndefined();
       } else if (expectedMode === 'two') {
         // The list header names the volume, so the figure stays bare.
-        expect(row.subtitlePrefix?.text).toBe('Apple');
+        expect(row.subtitlePrefix?.text).toBe('AAPL');
         expect(row.subtitle).toMatch(/^\$/);
       } else {
-        // Compact rows have no column header: the company name alone.
-        expect(row.subtitle).toBe('Apple');
+        // Compact rows have no column header: the ticker alone, no volume.
+        expect(row.subtitle).toBe('AAPL');
         expect(row.subtitlePrefix).toBeUndefined();
       }
     });

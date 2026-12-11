@@ -6489,6 +6489,8 @@
   "swap.total_saved": "총 절약액",
   "swap_account.to_address_edit_button": "재설정",
   "swap_button_trade_again": "다시 스왑",
+  "swap_enable_network_trading__action": "{network} 네트워크 거래 활성화",
+  "swap_enable_token_trading__action": "{token} 거래 활성화",
   "swap_history.all_history": "모든 내역",
   "swap_history.all_history_title": "모든 기록 지우기",
   "swap_history.pending_history": "보류 중인 기록",
