@@ -573,6 +573,7 @@ describe('Swap token selector favorites', () => {
         chainId: string;
         contractAddress: string;
         isNative: boolean;
+        assetId: string;
         stockId: string;
         symbol: string;
       }>,
@@ -630,8 +631,36 @@ describe('Swap token selector favorites', () => {
       ).toEqual(['USDC']);
     });
 
-    it('saves a recommended coin as the favorite of its Swap token', () => {
-      // Market recommends ETH by asset, without an address or a native flag.
+    it('saves a mainstream coin by asset, as Market does', () => {
+      const favorite = buildSwapFavoriteSuggestionItem(
+        recommended({ assetId: 'eth', symbol: 'ETH' }),
+      );
+      expect(favorite).toEqual({
+        chainId: '',
+        contractAddress: '',
+        assetId: 'eth',
+      });
+      expect(getMarketWatchlistKey(favorite)).toBe('asset:eth');
+      // Two recommendations of one asset are one card.
+      expect(
+        symbols(
+          getSwapFavoriteSuggestions({
+            recommendedTokens: [
+              recommended({ assetId: 'eth', symbol: 'ETH' }),
+              recommended({
+                chainId: 'evm--56',
+                assetId: 'eth',
+                symbol: 'ETH-BSC',
+              }),
+            ],
+            networks,
+          }),
+        ),
+      ).toEqual(['ETH']);
+    });
+
+    it('saves any other recommended token as the favorite of its Swap token', () => {
+      // A network's own coin can come without an address or a native flag.
       const favorite = buildSwapFavoriteSuggestionItem(recommended({}));
       expect(favorite).toEqual({
         chainId: 'evm--1',

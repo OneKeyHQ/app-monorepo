@@ -20,6 +20,7 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { toRecommendWatchlistItem } from '../../../Market/utils/mapRecommendTokensToWatchlistItems';
 import { mergeSwapSearchTokenBalance } from '../../hooks/useSwapTokens.utils';
 
 import type { ISwapTokenListGroup } from './SwapTokenSelectModal.nativeList';
@@ -114,17 +115,21 @@ export function buildSwapFavoriteStockListing({
 
 type ISwapFavoriteSuggestion = Pick<
   IMarketBasicConfigToken,
-  'chainId' | 'contractAddress' | 'isNative' | 'stockId'
+  'chainId' | 'contractAddress' | 'isNative' | 'assetId' | 'stockId'
 >;
 
 /**
- * The per-contract favorite Swap saves for a recommended token. Market
- * recommends its mainstream coins by asset, with an empty address for a
+ * The favorite Swap saves for a recommended token. A mainstream coin is saved
+ * by asset, as Market's own recommendations save it, so Market stars it too.
+ * Any other token is saved per contract, with an empty address for a
  * network's own coin.
  */
 export function buildSwapFavoriteSuggestionItem(
   token: ISwapFavoriteSuggestion,
 ): IMarketWatchListItemV2 {
+  if (token.assetId?.trim()) {
+    return toRecommendWatchlistItem(token);
+  }
   return {
     chainId: token.chainId,
     contractAddress: token.contractAddress,
