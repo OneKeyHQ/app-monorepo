@@ -573,6 +573,42 @@ describe('TradingViewNative K-line data state machine', () => {
     );
   });
 
+  it('follows the window that shows the chart when that is not the app page', async () => {
+    mockFetchHistory.mockResolvedValue(buildResponse(100, 100_000));
+    // Another window of the page, e.g. a floating chart.
+    let windowVisibility: DocumentVisibilityState = 'visible';
+    const hostDocument = document.implementation.createHTMLDocument('');
+    Object.defineProperty(hostDocument, 'visibilityState', {
+      get: () => windowVisibility,
+    });
+    const setWindowVisibility = (next: DocumentVisibilityState) => {
+      windowVisibility = next;
+      act(() => {
+        hostDocument.dispatchEvent(new Event('visibilitychange'));
+      });
+    };
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ hostDocument, source: buildMarketSource() }),
+    );
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(100));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+
+    // The app goes to the background and returns while the window stays on
+    // screen: its chart never stopped.
+    updateVisibility(false);
+    updateVisibility(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+
+    // The window itself is hidden and shown again.
+    setWindowVisibility('hidden');
+    setWindowVisibility('visible');
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+  });
+
   it('logs a fallback response as dropped after primary history is selected', async () => {
     mockFetchHistory
       .mockResolvedValueOnce(buildResponse(100, 100_000))

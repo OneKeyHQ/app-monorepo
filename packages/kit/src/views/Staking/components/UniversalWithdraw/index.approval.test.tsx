@@ -494,11 +494,35 @@ jest.mock(
 jest.mock('../../hooks/useEarnSignMessageWithoutVerify', () => ({
   useEarnSignMessageWithoutVerify: () => mockSignMessage,
 }));
+const mockPendleLayout = {
+  current: undefined as
+    | {
+        isPendleLikeLayout?: boolean;
+        pendleAccordionItems?: ReactNode[];
+      }
+    | undefined,
+};
+const mockInlineEstimateFee = jest.fn();
 jest.mock('../../hooks/usePendleLayoutState', () => ({
   usePendleLayoutState: () => ({
     showPendleTransactionSection: mockShowTransactionSection.current,
+    ...mockPendleLayout.current,
   }),
 }));
+jest.mock('../EstimateNetworkFee', () => {
+  const actual = jest.requireActual<typeof import('../EstimateNetworkFee')>(
+    '../EstimateNetworkFee',
+  );
+  return {
+    ...actual,
+    EstimateNetworkFee: (props: Record<string, unknown>) => {
+      mockInlineEstimateFee(props);
+      return actual.EstimateNetworkFee(
+        props as Parameters<typeof actual.EstimateNetworkFee>[0],
+      );
+    },
+  };
+});
 jest.mock('../../hooks/useQuoteRefresh', () => ({
   useQuoteRefresh: () => ({
     quoteRefreshing: false,
@@ -2608,6 +2632,7 @@ describe('UniversalWithdraw share approval continuation', () => {
   ] as const)('withdraw path rows on %s', (_platform, isNative) => {
     beforeEach(() => {
       platformEnv.isNative = isNative;
+      mockPhoneWithdraw.current = isNative;
     });
 
     it('keeps a disabled path claim independent from selection and preserves its tip', async () => {
@@ -5480,6 +5505,136 @@ describe('UniversalWithdraw share approval continuation', () => {
           screen.getByTestId('withdraw-progress').getAttribute('data-running'),
         ).toBe('true'),
       );
+    });
+
+    it('keeps native and narrow web (< 768 px) on legacy notices, inline fee, and no empty-amount withdraw-ways preview while phone withdraw sheet is off', async () => {
+      const originalMatchMedia = globalThis.matchMedia;
+      globalThis.matchMedia = jest.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 767px)',
+        media: query,
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+      }));
+      try {
+        mockGetWithdrawWays.mockResolvedValue([
+          { withdrawType: 'instant', feeRate: '0', waitSeconds: 0 },
+          { withdrawType: 'queued', feeRate: '0', waitSeconds: 86_400 },
+        ]);
+        const screen = render(
+          <UniversalWithdraw
+            {...underlyingProps}
+            initialAmount=""
+            minAmount="0.8"
+            balance="2"
+          />,
+        );
+        await act(async () => undefined);
+        expect(mockGetWithdrawWays).not.toHaveBeenCalled();
+        expect(
+          screen.queryByRole('radio', { name: /content__fast/ }),
+        ).toBeNull();
+        expect(screen.queryByTestId('earn-withdraw-network-fee')).toBeNull();
+
+        mockQuote.mockResolvedValue(quoteTwoWays());
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '1.5' },
+        });
+        await screen.findByRole('radio', { name: /Instant withdrawal/ });
+        expect(screen.queryByTestId('earn-withdraw-min-amount')).toBeNull();
+      } finally {
+        globalThis.matchMedia = originalMatchMedia;
+      }
+    });
+
+    it('keeps queued Cancel withdrawal reachable on legacy layouts when Instant is active, and passes sponsorship and Pendle inline fees', async () => {
+      platformEnv.isNative = true;
+      mockPhoneWithdraw.current = false;
+      mockShowTransactionSection.current = true;
+      mockFeeSponsored.current = true;
+      mockInlineEstimateFee.mockClear();
+      mockPendleLayout.current = {
+        isPendleLikeLayout: true,
+        pendleAccordionItems: [<div key="pendle-rate">Pendle Rate</div>],
+      };
+      mockEstimateFee.mockResolvedValue({
+        feeFiatValue: '0',
+        sponsor: { sponsored: true },
+      });
+
+      try {
+        mockQuote.mockResolvedValue({
+          withdrawPath: {
+            data: {
+              confirmBoxes: [
+                {
+                  withdrawType: 'instant',
+                  title: { text: 'Instant' },
+                  description: { text: '1' },
+                },
+                {
+                  withdrawType: 'queued',
+                  title: { text: 'Queued' },
+                  description: { text: '1' },
+                  disabled: true,
+                  tip: {
+                    type: 'info',
+                    text: { text: 'Pending withdrawal queued' },
+                    button: {
+                      type: EStakingActionType.CancelWithdrawal,
+                      text: { text: 'Cancel withdrawal' },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        });
+        const renderProps = {
+          ...underlyingProps,
+          protocolInfo: {
+            ...underlyingProps.protocolInfo!,
+            earnAccount: {
+              accountId: 'account-a',
+              networkId: 'evm--1',
+              accountAddress: '0xaccount',
+            } as never,
+          },
+        };
+        const screen = render(<UniversalWithdraw {...renderProps} />);
+        const cancelBtn = await screen.findByRole(
+          'button',
+          { name: 'Cancel withdrawal' },
+          { timeout: 5000 },
+        );
+        expect(cancelBtn.getAttribute('aria-disabled')).toBe('false');
+        fireEvent.click(cancelBtn);
+        await waitFor(() =>
+          expect(mockHandleWithdraw).toHaveBeenCalledWith(
+            expect.objectContaining({
+              withdrawType: EStakingActionType.CancelWithdrawal,
+              accountId: 'account-a',
+            }),
+          ),
+        );
+
+        await act(async () => {
+          mockEstimateResult = await mockEstimateRequest?.();
+        });
+        screen.rerender(<UniversalWithdraw {...renderProps} />);
+
+        // EstimateNetworkFee renders inline even for Pendle layouts and receives isSponsored
+        expect(mockInlineEstimateFee).toHaveBeenCalledWith(
+          expect.objectContaining({
+            isSponsored: true,
+            isVisible: true,
+          }),
+        );
+      } finally {
+        platformEnv.isNative = false;
+        mockShowTransactionSection.current = false;
+        mockFeeSponsored.current = false;
+        mockPendleLayout.current = undefined;
+      }
     });
   });
 });
