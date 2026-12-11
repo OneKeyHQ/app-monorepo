@@ -24101,6 +24101,7 @@
     "packages/kit/src/provider/ThemeProvider.tsx": 9856,
     "packages/kit/src/provider/TradingViewEmbedGlobalPreload.tsx": 20392,
     "packages/kit/src/provider/WebViewWebEmbedProvider.tsx": 1798,
+    "packages/kit/src/provider/appResetStartupRead.ts": 1520,
     "packages/kit/src/provider/index.tsx": 15327,
     "packages/kit/src/provider/navigateModalFromBackground.ts": 13849,
     "packages/kit/src/provider/preloadComponents.ts": 2971,

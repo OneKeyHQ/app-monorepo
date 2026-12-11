@@ -14,9 +14,19 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 
+import {
+  peekAppResetStartupRead,
+  takeAppResetStartupRead,
+} from './appResetStartupRead';
+
 export function AppResetStartupGate({ children }: PropsWithChildren) {
   const intl = useIntl();
-  const [operationId, setOperationId] = useState<string | null>();
+  // `null` renders the app, `undefined` is still checking. Without a marker
+  // in the control store there is no reset to resolve, so the app is in the
+  // first commit instead of waiting for the background service to say so.
+  const [operationId, setOperationId] = useState<string | null | undefined>(
+    () => (peekAppResetStartupRead() === 'clear' ? null : undefined),
+  );
   const [status, setStatus] = useState<'idle' | 'working' | 'failed'>('idle');
   const [check, setCheck] = useState(0);
 
@@ -43,6 +53,11 @@ export function AppResetStartupGate({ children }: PropsWithChildren) {
   useEffect(() => {
     let mounted = true;
     const readPending = async () => {
+      // Retry follows a failed background check, so only the first check may
+      // be settled by the control store alone.
+      if (check === 0 && (await takeAppResetStartupRead()) === 'clear') {
+        return undefined;
+      }
       const profile = await travelModeManager.getRuntimeProfile();
       return profile.kind === 'travel-mode'
         ? undefined
