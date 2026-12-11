@@ -773,8 +773,9 @@ export function LoanMarketLinks({
       bg="$bgSubdued"
       borderRadius="$3"
       borderCurve="continuous"
-      pl="$3"
-      pr="$4"
+      // In line with the rows over it and the Earn window's offer card
+      // (their 14 px inset)
+      px="$3.5"
       py="$3"
     >
       {route.market.logoURI ? (

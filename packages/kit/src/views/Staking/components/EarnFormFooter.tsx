@@ -53,6 +53,10 @@ const PATH_EASE_MS = 200;
 // In the column of the rows' text above it (the summary's inset: the
 // amount box's own 14 px), close over the button it explains
 const PATH_INSET = '$3.5';
+// A row over the button where the footer does not hold the form's own 20 px
+// padding: that padding and the 14 px the form's rows and the amount box's
+// words are inset by, so the row lines up with them
+export const EARN_FOOT_ROW_INSET = 34;
 
 // The steps above the button, easing in and out: they stay drawn while
 // their space closes

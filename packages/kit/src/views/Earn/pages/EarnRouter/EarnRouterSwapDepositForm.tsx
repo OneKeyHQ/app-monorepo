@@ -58,6 +58,7 @@ import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { EarnLendingSummary } from '../../../Borrow/components/ManagePosition/modules/InfoDisplaySection/EarnLendingSummary';
 import {
+  EARN_FOOT_ROW_INSET,
   EarnFormActionPlacementContext,
   EarnFormFooter,
   useIsEarnActionInline,
@@ -2946,9 +2947,12 @@ export function EarnRouterSwapDepositForm({
       feeValue = <EarnWaysFundingValue ways={ways} />;
     }
     feeRow = (
-      // 16 px inside the button's edges, in line with the rows over it, as
-      // every Earn form's fee row (D473)
-      <Stack px={isActionInline ? '$4' : '$9'} testID="earn-swap-network-fee">
+      // In line with the rows over it and the words in the amount box (their
+      // 14 px inset), as every Earn form's fee row
+      <Stack
+        px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}
+        testID="earn-swap-network-fee"
+      >
         <EarnFormRow
           label={intl.formatMessage({
             id: ETranslations.global_est_network_fee,

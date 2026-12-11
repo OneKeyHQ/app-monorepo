@@ -32,7 +32,7 @@ import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollo
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
 import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
-  EarnFormActionPlacementContext,
+  EARN_FOOT_ROW_INSET,
   EarnFormFooter,
   useIsEarnActionInline,
 } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
@@ -82,7 +82,6 @@ export function ActionFooter({
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
   const isCompact = useContext(EarnFormCompactContext);
-  const formActionPlacement = useContext(EarnFormActionPlacementContext);
   const { state, actions, actionResult, approval } = useManagePositionContext();
   const {
     action,
@@ -558,13 +557,13 @@ export function ActionFooter({
     (feeRowState === 'amount' && Number(estimateFeeResp?.feeFiatValue) > 0);
   const showsWaysRow = canUseWays && ways.visible;
   // Every action's fee on the desktop design, over the ways and the button,
-  // 16 px inside the button's edges (D473)
-  const feeInset = isActionInline ? '$4' : '$9';
+  // in line with the rows over it and the words in the amount box: their
+  // 14 px inset from the button's edges (D473 had 16; 12-11)
+  const feeInset = isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET;
   const feeRow = isDesktopDesign ? (
     <Stack
       testID="earn-offer-network-fee"
-      pl={feeInset}
-      pr={typeof formActionPlacement === 'number' ? '$8' : feeInset}
+      px={feeInset}
       pb={isActionInline && !showsWaysRow ? '$5' : undefined}
     >
       {showsFeeValue && estimateFeeResp ? (

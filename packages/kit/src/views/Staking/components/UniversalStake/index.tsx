@@ -165,7 +165,11 @@ import {
 } from '../../utils/utils';
 import { BtcFeeRateInput } from '../BtcFeeRateInput';
 import { CalculationListItem } from '../CalculationList';
-import { EarnFormFooter, useIsEarnActionInline } from '../EarnFormFooter';
+import {
+  EARN_FOOT_ROW_INSET,
+  EarnFormFooter,
+  useIsEarnActionInline,
+} from '../EarnFormFooter';
 import { showEarnRiskWarningDialog } from '../EarnRiskWarningDialog';
 import {
   EstimateNetworkFee,
@@ -6324,6 +6328,9 @@ export function UniversalStake({
       (!protocolSwitchConfig || summaryCardHasBodyContent) ? (
         <YStack
           p="$3.5"
+          // Its rule takes its own width off the sides, so the rows inside
+          // stand on the form's line: the amount box's 14 px inset
+          px={14 - StyleSheet.hairlineWidth}
           // The larger top padding exists to breathe above the summary heading
           // (est. rewards / APY / validator). When the card only holds the
           // trade-or-buy row (trending entry), keep the padding symmetric.
@@ -6518,9 +6525,9 @@ export function UniversalStake({
             footFeeRow || showsWaysRow ? (
               <YStack>
                 {footFeeRow ? (
-                  // 16 px inside the button's edges, in line with the rows
-                  // over it, as the lending form's fee row (D473)
-                  <YStack px={isActionInline ? '$4' : '$9'}>
+                  // In line with the rows over it and the words in the amount
+                  // box (their 14 px inset), as every Earn form's fee row
+                  <YStack px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}>
                     {footFeeRow}
                   </YStack>
                 ) : null}

@@ -667,7 +667,9 @@ function EarnLoanRouterPage() {
   const isPhoneSheet = !isEarnDesktopDesign && isLoansPhase;
   // The ways row: every non-native layout, and the phone design's panel
   const usesWays = isEarnDesktopDesignPlatform() || isPhoneSheet;
-  const figurePadding = isWindowColumns ? '$4' : '$3.5';
+  // In line with the words in the amount boxes (their 14 px inset), in the
+  // window as in the narrow form: the window had 16, two off them (12-11)
+  const figurePadding = '$3.5';
   const reduceMotion = useReducedMotion();
   const loanAccount = useLoanRouterAccount();
   const isFocused = useIsFocused();
