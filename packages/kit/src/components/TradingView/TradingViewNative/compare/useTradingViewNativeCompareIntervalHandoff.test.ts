@@ -13,6 +13,16 @@ import type { ITradingViewNativeCompareSeriesSnapshot } from './compareSeriesLoa
 import type { ITradingViewNativeCompareIntervalView } from './useTradingViewNativeCompareIntervalHandoff';
 import type { ITradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
 
+const mockLogWarn = jest.fn<void, [{ info: string }]>();
+
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    networkDoctor: {
+      log: { warn: (params: { info: string }) => mockLogWarn(params) },
+    },
+  },
+}));
+
 const HOUR = getTradingViewNativeKLineInterval(
   '60',
 ) as ITradingViewNativeKLineInterval;
@@ -35,6 +45,17 @@ function compared(
   return new Map<string, ITradingViewNativeCompareSeriesSnapshot>([
     ['hyperliquid:mainnet:ETH', { points, status }],
   ]);
+}
+
+function comparedSymbols(
+  statuses: Record<string, ITradingViewNativeCompareSeriesSnapshot['status']>,
+) {
+  return new Map<string, ITradingViewNativeCompareSeriesSnapshot>(
+    Object.entries(statuses).map(([coin, status]) => [
+      `hyperliquid:mainnet:${coin}`,
+      { points: status === 'ready' ? [candle(0, 1)] : [], status },
+    ]),
+  );
 }
 
 function chartView(
@@ -74,6 +95,10 @@ function renderHandoff(view: ITradingViewNativeCompareIntervalView) {
 }
 
 describe('TradingViewNative compare interval handoff', () => {
+  beforeEach(() => {
+    mockLogWarn.mockClear();
+  });
+
   afterEach(() => {
     jest.useRealTimers();
   });
@@ -122,6 +147,8 @@ describe('TradingViewNative compare interval handoff', () => {
     const loaded = { ...fourHours, compareSeriesData: compared('ready') };
     rerender({ seriesKey: MAIN_SERIES, view: loaded });
     expect(result.current).toBe(loaded);
+    // Compared candles that come in time are nothing to log.
+    expect(mockLogWarn).not.toHaveBeenCalled();
   });
 
   it('shows the new interval a second after its own candles came, without the compared ones', () => {
@@ -143,6 +170,50 @@ describe('TradingViewNative compare interval handoff', () => {
     });
     // ETH's line fills in when its candles come.
     expect(result.current).toBe(fourHours);
+  });
+
+  it('logs the interval shown without compared candles and how many symbols were late, at most once a minute', () => {
+    jest.useFakeTimers();
+    const { rerender, result } = renderHandoff(
+      chartView(HOUR, compared('ready')),
+    );
+    const showAfterTimeout = (view: ITradingViewNativeCompareIntervalView) => {
+      rerender({ seriesKey: MAIN_SERIES, view });
+      act(() => {
+        jest.advanceTimersByTime(
+          TRADING_VIEW_NATIVE_COMPARE_INTERVAL_HANDOFF_TIMEOUT,
+        );
+      });
+      expect(result.current).toBe(view);
+    };
+
+    showAfterTimeout(
+      chartView(
+        FOUR_HOURS,
+        comparedSymbols({ BTC: 'loading', ETH: 'loading', XRP: 'ready' }),
+      ),
+    );
+    expect(mockLogWarn.mock.calls).toEqual([
+      [
+        {
+          info: '[TradingViewNativeCompare] interval handoff timed out: {"interval":"240","notReadyCount":2,"skipped":0}',
+        },
+      ],
+    ]);
+
+    // A chart whose compared symbols are late on every switch says so once.
+    showAfterTimeout(chartView(DAY, compared('loading')));
+    showAfterTimeout(chartView(HOUR, compared('loading')));
+    expect(mockLogWarn).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      jest.advanceTimersByTime(60_000);
+    });
+    showAfterTimeout(chartView(FOUR_HOURS, compared('loading')));
+    expect(mockLogWarn).toHaveBeenLastCalledWith({
+      info: '[TradingViewNativeCompare] interval handoff timed out: {"interval":"240","notReadyCount":1,"skipped":2}',
+    });
+    expect(mockLogWarn).toHaveBeenCalledTimes(2);
   });
 
   it('waits a second from the latest interval when another is picked meanwhile', () => {

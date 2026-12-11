@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
+
 import {
   readChartLocalStorage,
   writeChartLocalStorage,
@@ -17,6 +21,18 @@ import type {
   IIndicatorPanePreferencesCache,
 } from './model';
 import type { ITradingViewNativeSubIndicatorRenderPane } from '../utils/subIndicatorRender';
+
+// A chart whose pane storage fails goes on with the panes it has; only this
+// line shows it. It carries the step and the kind of error: an error's text
+// may quote what was stored.
+function logStorageFailure(step: 'read' | 'write', error: unknown) {
+  const { name, className, code } = toPlainErrorObject(error);
+  defaultLogger.app.error.log(
+    `[TradingViewNativeIndicatorPanes] ${step} failed: ${stringUtils.stableStringify(
+      { name, className, code },
+    )}`,
+  );
+}
 
 export function useIndicatorPanes(
   input: readonly ITradingViewNativeSubIndicatorRenderPane[],
@@ -47,7 +63,8 @@ export function useIndicatorPanes(
         setPreferences(saved);
         setReadyKey(key);
       }
-    })().catch(() => {
+    })().catch((error: unknown) => {
+      logStorageFailure('read', error);
       if (active) {
         setPreferences(
           preferencesCache?.get(key) ?? parseIndicatorPanePreferences(null),
@@ -66,7 +83,7 @@ export function useIndicatorPanes(
       preferencesCache?.set(key, next);
       setPreferences(next);
       void writeChartLocalStorage(key, JSON.stringify(next)).catch(
-        () => undefined,
+        (error: unknown) => logStorageFailure('write', error),
       );
     },
     [key, preferencesCache, readyKey],
