@@ -71,8 +71,16 @@ describe('web-embed-prebundle', () => {
       path.join(repoRoot, '.github/workflows/web-embed-prebundle.yml'),
       'utf8',
     );
+    const dispatcher = fs.readFileSync(
+      path.join(repoRoot, '.github/workflows/dev-artifacts-dispatch.yml'),
+      'utf8',
+    );
+    const {
+      TARGET_PATHS,
+    } = require('../../../../.github/scripts/detect-dev-artifacts');
 
-    expect(workflow).toContain('push:\n    branches:\n      - x\n    paths:');
+    expect(dispatcher).toContain('push:\n    branches:\n      - x');
+    expect(workflow).toContain('workflow_call:');
     for (const triggerPath of [
       'apps/ext/src/assets/preload-html-head.js',
       'apps/web-embed/**',
@@ -85,13 +93,13 @@ describe('web-embed-prebundle', () => {
       'patches/**',
       'yarn.lock',
     ]) {
-      expect(workflow).toContain(`- '${triggerPath}'`);
+      expect(TARGET_PATHS.webEmbed).toContain(triggerPath);
     }
     const resolveSection = workflow.slice(0, workflow.indexOf('\n  build:\n'));
     expect(resolveSection).toContain(
       'uses: ./.github/actions/install-dependencies',
     );
-    expect(workflow).toContain("cron: '30 18 * * 0'");
+    expect(dispatcher).toContain("cron: '0 18 * * 0'");
     expect(workflow).toContain('workflow_dispatch:');
     expect(workflow).toContain(
       "(github.ref == 'refs/heads/x' || github.event_name == 'workflow_dispatch')",
