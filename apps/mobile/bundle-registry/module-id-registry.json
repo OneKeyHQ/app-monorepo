@@ -24281,6 +24281,7 @@
     "packages/kit/src/utils/kytRiskFactorUtils.ts": 16283,
     "packages/kit/src/utils/kytRiskLevelColorUtils.ts": 21134,
     "packages/kit/src/utils/loggerConfigUtils.ts": 11722,
+    "packages/kit/src/utils/marketStockListingLines.ts": 22524,
     "packages/kit/src/utils/nativeListText.ts": 20344,
     "packages/kit/src/utils/notificationPermissionUtils.ts": 1193,
     "packages/kit/src/utils/onboardingEntryGate.ts": 21338,
