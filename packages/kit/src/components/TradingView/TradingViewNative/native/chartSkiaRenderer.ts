@@ -22,6 +22,7 @@ import {
 } from '@shopify/react-native-skia';
 
 import {
+  TRADING_VIEW_NATIVE_DATA_PANEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
   TRADING_VIEW_NATIVE_ORDER_LINE_LABEL_FONT_SIZE,
 } from '../chartConstants';
@@ -58,6 +59,7 @@ export type ITradingViewNativeSkiaCommand =
 export interface ITradingViewNativeSkiaResources {
   customPaintSignatures: Record<string, string>;
   customPaints: Record<string, SkPaint>;
+  dataPanelSubscriptFont: SkFont | null;
   fonts: Record<ITradingViewNativeChartSceneFont, SkFont>;
   legendSubscriptFont: SkFont | null;
   tabularFigures: boolean;
@@ -382,6 +384,9 @@ export function createTradingViewNativeSkiaResources({
   const legendSubscriptFont = priceAxisTypeface
     ? Skia.Font(priceAxisTypeface, legendFont.getSize())
     : null;
+  const dataPanelSubscriptFont = priceAxisTypeface
+    ? Skia.Font(priceAxisTypeface, TRADING_VIEW_NATIVE_DATA_PANEL_FONT_SIZE)
+    : null;
   for (const paintName of Object.keys(
     paintStyles,
   ) as ITradingViewNativeChartScenePaint[]) {
@@ -392,8 +397,14 @@ export function createTradingViewNativeSkiaResources({
   return {
     customPaintSignatures: {},
     customPaints: {},
+    dataPanelSubscriptFont,
     fonts: {
       axis: axisFont,
+      // The legend's face, which has every glyph of the panel's labels.
+      dataPanel: Skia.Font(
+        legendFont.getTypeface() ?? undefined,
+        TRADING_VIEW_NATIVE_DATA_PANEL_FONT_SIZE,
+      ),
       legend: legendFont,
       legendBadge: Skia.Font(
         legendFont.getTypeface() ?? undefined,
