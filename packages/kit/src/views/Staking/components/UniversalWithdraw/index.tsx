@@ -2980,7 +2980,31 @@ export function UniversalWithdraw({
     return isDisable || isFeeShort;
   }, [shouldApprove, effectiveShowExpiredRefresh, isDisable, isFeeShort]);
 
+  // The amount on screen is fine as far as the form can tell, and what the
+  // button waits for is on its way (the check, the ways out, the quote, the
+  // allowance): it keeps its look through that (QA 050)
+  // An EtherFi share withdrawal keeps its own button: it is held through
+  // its quote and check by design, and nothing of an older quote may show
+  const isCheckingAmount = Boolean(
+    !isEtherFiShareWithdrawal &&
+    !isDisabled &&
+    areWithdrawAssetsReady &&
+    !isCancelWithdrawal &&
+    !isTransacting &&
+    !isInvalidAmount(amountValue) &&
+    new BigNumber(amountValue).gt(0) &&
+    !isOverBalance &&
+    (checkAmountLoading ||
+      isCurrentCheckAmountPending ||
+      receiveQuoteLoading ||
+      quoteLoading ||
+      loadingAllowance ||
+      (requiresEarnWithdrawPath && transactionConfirmationLoading) ||
+      quoteSettlement.key !== transactionConfirmationRequestKey ||
+      quoteSettlement.status === 'pending'),
+  );
   const guardedAction = useEarnActionGuard({
+    isChecking: isCheckingAmount,
     action: {
       text:
         !shouldApprove &&

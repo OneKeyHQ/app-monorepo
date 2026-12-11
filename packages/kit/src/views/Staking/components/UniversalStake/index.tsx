@@ -5238,7 +5238,31 @@ export function UniversalStake({
     depositRecordingCanFinish
       ? undefined
       : actionGuard;
+  // The amount on screen is fine as far as the form can tell, and what the
+  // button waits for is on its way (the amount's check, the allowance): it
+  // keeps its look through that, as the withdraw form's does (QA 050)
+  const amountToCheck = BigNumber(amountValue);
+  const isCheckingAmount = Boolean(
+    !activeDepositTask &&
+    !effectiveShowExpiredRefresh &&
+    !isDisabled &&
+    !approving &&
+    !submitting &&
+    approvalReady &&
+    !isAmountPrecisionInvalid &&
+    amountToCheck.isFinite() &&
+    amountToCheck.gt(0) &&
+    !isInsufficientBalance &&
+    !isStakingCapFull &&
+    (checkAmountLoading ||
+      isHandoffCheckPending ||
+      loadingAllowance ||
+      (!isRetainedTask &&
+        !suspendHandoffFormCheck &&
+        checkedAmount?.amount !== amountValue)),
+  );
   const guardedAction = useEarnActionGuard({
+    isChecking: isCheckingAmount,
     action: {
       text: onConfirmText,
       onPress: runConfirmOnPress,

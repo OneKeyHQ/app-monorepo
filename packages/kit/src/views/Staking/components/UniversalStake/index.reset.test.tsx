@@ -7488,10 +7488,19 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  it('holds the button from the keystroke until the new amount is checked (STK-07)', async () => {
+  // QA 050: the button went grey under a spinner and back with every digit.
+  // It keeps its look now; what STK-07 holds is the send
+  it('sends nothing from the keystroke until the new amount is checked, the button keeping its look (STK-07)', async () => {
     mockAllowanceState.value = '5';
     mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
-    const screen = render(<StakeTaskHarness {...props} currentAllowance="5" />);
+    const onConfirmSpy = jest.fn();
+    const screen = render(
+      <StakeTaskHarness
+        {...props}
+        currentAllowance="5"
+        onConfirmSpy={onConfirmSpy}
+      />,
+    );
     const input = screen.getByLabelText('amount');
     fireEvent.change(input, { target: { value: '2' } });
     const deposit = await screen.findByRole('button', { name: 'earn.deposit' });
@@ -7501,15 +7510,48 @@ describe('EtherFi USDT approval reset', () => {
     const check = deferred<unknown>();
     mockCheck.mockReturnValueOnce(check.promise);
     fireEvent.change(input, { target: { value: '3' } });
-    // Off before the debounced check starts, and while it runs
+    // Before the debounced check starts, and while it runs: the look it had,
+    // and a press that waits
     expect(mockCheck).toHaveBeenCalledTimes(1);
-    expect(deposit.hasAttribute('disabled')).toBe(true);
+    expect(deposit.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(deposit);
+    expect(onConfirmSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
-    expect(deposit.hasAttribute('disabled')).toBe(true);
+    expect(onConfirmSpy).not.toHaveBeenCalled();
     await act(async () =>
       check.resolve({ code: 0, message: '', data: { alerts: [] } }),
     );
+    // The check passed for the amount pressed on: the press goes, once
+    await waitFor(() => expect(onConfirmSpy).toHaveBeenCalledTimes(1));
+    expect(onConfirmSpy.mock.calls[0][0].amount).toBe('3');
+  });
+
+  it('lets a waiting press go when the new amount fails its check (STK-07)', async () => {
+    mockAllowanceState.value = '5';
+    mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+    const onConfirmSpy = jest.fn();
+    const screen = render(
+      <StakeTaskHarness
+        {...props}
+        currentAllowance="5"
+        onConfirmSpy={onConfirmSpy}
+      />,
+    );
+    const input = screen.getByLabelText('amount');
+    fireEvent.change(input, { target: { value: '2' } });
+    const deposit = await screen.findByRole('button', { name: 'earn.deposit' });
     await waitFor(() => expect(deposit.hasAttribute('disabled')).toBe(false));
+
+    const check = deferred<unknown>();
+    mockCheck.mockReturnValueOnce(check.promise);
+    fireEvent.change(input, { target: { value: '3' } });
+    fireEvent.click(deposit);
+    await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+    await act(async () =>
+      check.resolve({ code: 1, message: 'Too much', data: { alerts: [] } }),
+    );
+    await waitFor(() => expect(deposit.hasAttribute('disabled')).toBe(true));
+    expect(onConfirmSpy).not.toHaveBeenCalled();
   });
 
   it('leaves an amount unchecked, with a message, when its check cannot run (STK-07)', async () => {
