@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type { ICurrencyItem } from '@onekeyhq/shared/types/currency';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 
 import { getHistoryTxTime, historyErrorKind } from './historyFilterUtils';
@@ -39,6 +40,7 @@ export function useHistoryServerQuery({
   filterScam,
   filterLowValue,
   sourceCurrency,
+  currencyMap,
   refreshKey,
 }: {
   enabled: boolean;
@@ -54,6 +56,8 @@ export function useHistoryServerQuery({
   filterScam: boolean;
   filterLowValue: boolean;
   sourceCurrency: string;
+  // Rates for the small-value cutoff, as the unfiltered list passes them.
+  currencyMap?: Record<string, ICurrencyItem>;
   // Changes when the list itself refreshes (a new or updated transaction), so
   // the answer is asked again instead of going stale.
   refreshKey: string;
@@ -84,6 +88,12 @@ export function useHistoryServerQuery({
       }
     | undefined
   >();
+  // Read when the request goes out: rates change often and are no reason to
+  // ask again.
+  const currencyMapRef = useRef(currencyMap);
+  useEffect(() => {
+    currencyMapRef.current = currencyMap;
+  }, [currencyMap]);
   // Read when a request fails, to tell a refresh from a first answer.
   const resultRef = useRef(result);
   useEffect(() => {
@@ -107,6 +117,7 @@ export function useHistoryServerQuery({
           filterLowValue,
           excludeTestNetwork: true,
           sourceCurrency,
+          currencyMap: currencyMapRef.current,
           minTimestampMs: rangeStart,
           maxTimestampMs: rangeEnd,
           ...(page > 1 ? { page, cursor } : {}),

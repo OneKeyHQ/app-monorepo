@@ -6,7 +6,10 @@ import { useIntl } from 'react-intl';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useRiskyListFrameAtom } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList';
 import { useHomeTokenListSnapshot } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList/cells/useHomeTokenListSnapshot';
-import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useCurrencyPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
@@ -61,6 +64,45 @@ function useHistoryNetworkInfo(enabled: boolean) {
   return info;
 }
 
+const NO_NETWORKS: ReadonlySet<string> = new Set();
+
+// Which of the listed networks the rows read as UTXO (a send with change is
+// still a send), from the same vault settings the list uses.
+function useHistoryUtxoNetworks(
+  enabled: boolean,
+  txs: IAccountHistoryTx[],
+  networkId: string | undefined,
+) {
+  const ids = useMemo(() => {
+    if (!enabled) return '';
+    const set = new Set(txs.map((tx) => tx.decodedTx.networkId));
+    if (networkId) set.add(networkId);
+    return [...set].toSorted().join(',');
+  }, [enabled, txs, networkId]);
+  const [utxo, setUtxo] = useState<ReadonlySet<string>>(NO_NETWORKS);
+  useEffect(() => {
+    if (!ids) return;
+    let cancelled = false;
+    void Promise.all(
+      ids.split(',').map(async (id) => {
+        const vault = await backgroundApiProxy.serviceNetwork.getVaultSettings({
+          networkId: id,
+        });
+        return vault.isUtxo ? id : undefined;
+      }),
+    )
+      .then((found) => {
+        if (!cancelled)
+          setUtxo(new Set(found.filter((id): id is string => !!id)));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [ids]);
+  return utxo;
+}
+
 export type IHistoryFilteredList = {
   data: IAccountHistoryTx[];
   identityKey: string;
@@ -102,6 +144,7 @@ export function useHistoryFilteredList(
     [riskyTokens],
   );
   const networkInfo = useHistoryNetworkInfo(enabled);
+  const [{ currencyMap }] = useCurrencyPersistAtom();
   const {
     hasMore,
     isAllNetworks,
@@ -111,6 +154,7 @@ export function useHistoryFilteredList(
     loadMore,
     isLoadingMore,
   } = list;
+  const utxoNetworkIds = useHistoryUtxoNetworks(enabled, data, networkId);
   const rawConditions = filter?.conditions;
   const setConditions = filter?.setConditions;
 
@@ -144,17 +188,22 @@ export function useHistoryFilteredList(
 
   // A token belongs to one network: switching account or network drops it.
   // Until that lands, the old token is ignored so the new list doesn't flash
-  // an empty result.
+  // an empty result. The last owner lives in the provider: this list remounts
+  // when the account or network changes, and a ref here would start over.
   const ownerKey = `${accountId ?? ''}|${networkId ?? ''}`;
-  const ownerKeyRef = useRef(ownerKey);
-  const ownerChanged = ownerKeyRef.current !== ownerKey;
+  const localOwnerRef = useRef<string | undefined>(undefined);
+  const ownerRef = filter?.listOwnerRef ?? localOwnerRef;
+  const ownerChanged =
+    enabled && ownerRef.current !== undefined && ownerRef.current !== ownerKey;
   useEffect(() => {
-    if (ownerKeyRef.current === ownerKey) return;
-    ownerKeyRef.current = ownerKey;
-    if (rawConditions?.tokenKey) {
+    if (!enabled) return;
+    const changed =
+      ownerRef.current !== undefined && ownerRef.current !== ownerKey;
+    ownerRef.current = ownerKey;
+    if (changed && rawConditions?.tokenKey) {
       setConditions?.({ tokenKey: undefined, tokenSymbol: undefined });
     }
-  }, [ownerKey, rawConditions?.tokenKey, setConditions]);
+  }, [enabled, ownerRef, ownerKey, rawConditions?.tokenKey, setConditions]);
   const conditions = useMemo(
     () =>
       ownerChanged && rawConditions?.tokenKey
@@ -190,6 +239,7 @@ export function useHistoryFilteredList(
     networkId,
     mergeDeriveIndexedAccountId,
     tokenIdOnNetwork: serverToken?.tokenIdOnNetwork,
+    currencyMap,
     rangeStart,
     rangeEnd,
     filterScam: !!settings.isFilterScamHistoryEnabled,
@@ -218,7 +268,7 @@ export function useHistoryFilteredList(
     // in, so the list doesn't collapse; if it fails they stay.
     const fromServer = serverActive && !serverLoading && !serverFailed;
     const base = fromServer ? serverTxs : data;
-    const filtered = filterHistory(base, conditions, intl);
+    const filtered = filterHistory(base, conditions, intl, utxoNetworkIds);
     const active = isHistoryFilterActive(conditions);
     const oldest = base.length ? Math.min(...base.map(getHistoryTxTime)) : 0;
     // How far back the answer reaches, on a single network: whole once every
@@ -286,6 +336,7 @@ export function useHistoryFilteredList(
     data,
     identityKey,
     intl,
+    utxoNetworkIds,
     serverActive,
     serverLoading,
     serverFailed,

@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
+import type { ICurrencyItem } from '@onekeyhq/shared/types/currency';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 
 import { useHistoryServerQuery } from './useHistoryServerQuery';
@@ -43,6 +44,11 @@ jest.mock('./historyFilterUtils', () => ({
     error instanceof Error ? error.name : typeof error,
 }));
 
+const CURRENCY_MAP: Record<string, ICurrencyItem> = {
+  usd: { id: 'usd', unit: '$', name: 'US Dollar', type: ['fiat'], value: '1' },
+  eur: { id: 'eur', unit: '€', name: 'Euro', type: ['fiat'], value: '0.9' },
+};
+
 function tx(id: string, updatedAt: number) {
   return { id, decodedTx: { updatedAt } } as unknown as IAccountHistoryTx;
 }
@@ -81,7 +87,8 @@ function renderQuery(initialProps: IProps) {
         rangeEnd: undefined,
         filterScam: true,
         filterLowValue: true,
-        sourceCurrency: 'usd',
+        sourceCurrency: 'eur',
+        currencyMap: CURRENCY_MAP,
         refreshKey: props.refreshKey,
       }),
     { initialProps },
@@ -107,7 +114,12 @@ describe('useHistoryServerQuery', () => {
     await waitFor(() => expect(result.current.txs).toHaveLength(3));
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(mockFetch.mock.calls[1]?.[0]).toEqual(
-      expect.objectContaining({ page: 2, cursor: 'c1', minTimestampMs: 100 }),
+      expect.objectContaining({
+        page: 2,
+        cursor: 'c1',
+        minTimestampMs: 100,
+        currencyMap: CURRENCY_MAP,
+      }),
     );
   });
 

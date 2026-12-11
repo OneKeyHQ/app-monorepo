@@ -66,7 +66,10 @@ export function historyFilterTokenKey(
   return `${networkId}__${networkId.startsWith('evm--') ? id.toLowerCase() : id}`;
 }
 
-const categoryCache = new WeakMap<IAccountHistoryTx, IHistoryFilterCategory>();
+const categoryCache = new WeakMap<
+  IAccountHistoryTx,
+  { isUTXO: boolean; category: IHistoryFilterCategory }
+>();
 
 // A row is categorized by the title the list shows for it, so the filter and
 // the row always use the same word. Both sides are formatted with the same
@@ -74,15 +77,18 @@ const categoryCache = new WeakMap<IAccountHistoryTx, IHistoryFilterCategory>();
 export function getHistoryFilterCategory(
   tx: IAccountHistoryTx,
   intl: IntlShape,
+  // As the row gets it: a UTXO send with change still reads as a send.
+  isUTXO = false,
 ): IHistoryFilterCategory {
   const cached = categoryCache.get(tx);
-  if (cached) return cached;
+  if (cached?.isUTXO === isUTXO) return cached.category;
   const { title } = buildHistoryActivityRow({
     history: tx,
     intl,
     tableLayout: true,
     hideValue: true,
     currency: 'usd',
+    isUTXO,
   }).row;
   const is = (id: ETranslations) => title === intl.formatMessage({ id });
   let category: IHistoryFilterCategory = 'other';
@@ -99,7 +105,7 @@ export function getHistoryFilterCategory(
     )
   )
     category = 'approve';
-  categoryCache.set(tx, category);
+  categoryCache.set(tx, { isUTXO, category });
   return category;
 }
 
@@ -281,6 +287,8 @@ export function filterHistory(
   txs: IAccountHistoryTx[],
   c: IHistoryFilterConditions,
   intl: IntlShape,
+  // Networks whose history the list reads as UTXO.
+  utxoNetworkIds?: ReadonlySet<string>,
 ) {
   // Nothing to narrow: the same array, so the list doesn't rebuild its rows.
   if (!isHistoryFilterActive(c)) return txs;
@@ -299,7 +307,11 @@ export function filterHistory(
   return base.filter((tx) => {
     if (
       c.category !== 'all' &&
-      getHistoryFilterCategory(tx, intl) !== c.category
+      getHistoryFilterCategory(
+        tx,
+        intl,
+        !!utxoNetworkIds?.has(tx.decodedTx.networkId),
+      ) !== c.category
     )
       return false;
     if (c.tokenKey && !getTxTokenRefs(tx).some((ref) => ref.key === c.tokenKey))

@@ -144,6 +144,24 @@ describe('getHistoryFilterCategory', () => {
     expect(getHistoryFilterCategory(received, intl)).toBe('receive');
     expect(getHistoryFilterCategory(approved, intl)).toBe('approve');
   });
+
+  it('reads a UTXO send with change as a send, as the row does', () => {
+    const btc = { id: '', symbol: 'BTC', price: '60000' };
+    const withChange = historyTx({
+      sends: [transfer('3', btc)],
+      receives: [transfer('1', btc)],
+      time: day('2026-11-05'),
+    });
+    expect(getHistoryFilterCategory(withChange, intl, true)).toBe('send');
+    expect(
+      filterHistory(
+        [withChange],
+        { ...defaultHistoryFilterConditions, category: 'send' },
+        intl,
+        new Set([NETWORK]),
+      ),
+    ).toEqual([withChange]);
+  });
 });
 
 describe('filterHistory', () => {

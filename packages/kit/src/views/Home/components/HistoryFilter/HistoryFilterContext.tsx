@@ -5,10 +5,11 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
-import type { ReactNode } from 'react';
+import type { MutableRefObject, ReactNode } from 'react';
 
 import type { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
@@ -20,6 +21,9 @@ type IConditionsContext = {
   conditions: IHistoryFilterConditions;
   setConditions: (patch: Partial<IHistoryFilterConditions>) => void;
   clearConditions: () => void;
+  // The account and network the History list last showed. Kept here because
+  // the list remounts when either changes; a token belongs to one network.
+  listOwnerRef: MutableRefObject<string | undefined>;
 };
 
 const ConditionsContext = createContext<IConditionsContext | null>(null);
@@ -78,6 +82,7 @@ export function HistoryFilterProvider({
     defaultHistoryFilterConditions,
   );
   const [derived, setDerivedState] = useState(emptyDerived);
+  const listOwnerRef = useRef<string | undefined>(undefined);
   const setConditions = useCallback(
     (patch: Partial<IHistoryFilterConditions>) =>
       setConditionsState((prev) => ({ ...prev, ...patch })),
@@ -93,7 +98,7 @@ export function HistoryFilterProvider({
     [],
   );
   const conditionsValue = useMemo(
-    () => ({ conditions, setConditions, clearConditions }),
+    () => ({ conditions, setConditions, clearConditions, listOwnerRef }),
     [conditions, setConditions, clearConditions],
   );
   useEffect(() => {
