@@ -1,6 +1,21 @@
+import { pbkdf2 } from '@noble/hashes/pbkdf2';
+import { wordlists } from 'bip39';
 import bs58 from 'bs58';
 
-import { isWalletSecretSearchInput } from './walletSecretSearchUtils';
+import { tonValidateMnemonicFn } from '@onekeyhq/core/src/secret/ton-mnemonic';
+
+import {
+  isTonRecoveryPhraseWords,
+  isWalletSecretSearchInput,
+} from './walletSecretSearchUtils';
+
+// Counts the hashing of the TON check; the function itself is the real one.
+jest.mock('@noble/hashes/pbkdf2', () => {
+  const actual = jest.requireActual<typeof import('@noble/hashes/pbkdf2')>(
+    '@noble/hashes/pbkdf2',
+  );
+  return { ...actual, pbkdf2: jest.fn(actual.pbkdf2) };
+});
 
 /*
 yarn jest packages/kit-bg/src/utils/walletSecretSearchUtils.test.ts
@@ -47,6 +62,19 @@ const FILECOIN_BLS_KEY = hexOfJson({
 // The Algorand phrase of the all-zero key, a published test vector.
 const ALGORAND_KEY_WORDS = Array(24).fill('abandon').join(' ');
 const ALGORAND_PHRASE = `${ALGORAND_KEY_WORDS} invest`;
+// TON phrases built from filler words: 23 times the first list word, then a
+// word that makes TON's check pass (`clean`, `wood`) or fail (`clerk`). None
+// holds a BIP39 phrase or an Algorand key.
+const TON_FILLER_WORDS = Array<string>(23).fill('abandon');
+const TON_PHRASE = [...TON_FILLER_WORDS, 'clean'].join(' ');
+const TON_PHRASE_OTHER = [...TON_FILLER_WORDS, 'wood'].join(' ');
+const TON_PHRASE_NEAR_MISS = [...TON_FILLER_WORDS, 'clerk'].join(' ');
+// The same on the last list word, for a phrase among other list words: 24
+// list words that end in one of the first eight are an Algorand key.
+const TON_PHRASE_ON_LAST_WORD = [
+  ...Array<string>(23).fill('zoo'),
+  'proud',
+].join(' ');
 // BIP32 test vector 1: the master extended private key and its public key.
 const XPRV =
   'xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi';
@@ -82,6 +110,28 @@ describe('isWalletSecretSearchInput', () => {
     [
       'numbered phrase',
       MNEMONIC_12.split(' ')
+        .map((word, index) => `${index + 1}. ${word}`)
+        .join('\n'),
+    ],
+    ['TON phrase', TON_PHRASE],
+    ['another TON phrase', TON_PHRASE_OTHER],
+    ['TON phrase in upper case', TON_PHRASE.toUpperCase()],
+    ['TON phrase across lines', TON_PHRASE.split(' ').join('\n')],
+    ['TON phrase after a label', `ton wallet: ${TON_PHRASE}`],
+    // The label's words are on the list too, so the phrase is one of four
+    // windows.
+    [
+      'TON phrase after list words',
+      `private seed phrase ${TON_PHRASE_ON_LAST_WORD}`,
+    ],
+    [
+      'TON phrase before list words',
+      `${TON_PHRASE_ON_LAST_WORD} private seed phrase`,
+    ],
+    ['TON phrase in quotes', `"${TON_PHRASE}"`],
+    [
+      'numbered TON phrase',
+      TON_PHRASE.split(' ')
         .map((word, index) => `${index + 1}. ${word}`)
         .join('\n'),
     ],
@@ -207,6 +257,13 @@ describe('isWalletSecretSearchInput', () => {
       Array(24).fill('zoo').join(' '),
     ],
     ['23 list words', Array(23).fill('abandon').join(' ')],
+    // A TON phrase needs TON's check to pass.
+    ['24 list words that fail the TON check', TON_PHRASE_NEAR_MISS],
+    ['a TON phrase without its last word', TON_FILLER_WORDS.join(' ')],
+    [
+      'a TON phrase with a word outside the list in it',
+      TON_PHRASE.replace('abandon abandon clean', 'abandon onekey clean'),
+    ],
     [
       '25 words with one outside the list',
       `${Array(23).fill('abandon').join(' ')} onekey invest`,
@@ -245,6 +302,120 @@ describe('isWalletSecretSearchInput', () => {
 
   it('searches undefined input', () => {
     expect(isWalletSecretSearchInput(undefined)).toBe(false);
+  });
+
+  describe('TON phrase check', () => {
+    const hashing = jest.mocked(pbkdf2);
+    const listWords = wordlists.english;
+    // A phrase no other test has checked, so its result is not remembered yet.
+    const freshWords = (word: string) => [
+      ...Array<string>(23).fill(word),
+      'zoo',
+    ];
+
+    beforeEach(() => hashing.mockClear());
+
+    // Every eighth list word after the filler words, and every eighth before
+    // them: 512 phrases, of which TON's check passes three. The timeout allows
+    // for a slow runner.
+    it('agrees with the import flow on which words are a TON phrase', async () => {
+      const samples = listWords
+        .filter((_, index) => index % 8 === 0)
+        .flatMap((word) => [
+          [...TON_FILLER_WORDS, word],
+          [word, ...TON_FILLER_WORDS],
+        ]);
+      const expected = await Promise.all(
+        samples.map((words) => tonValidateMnemonicFn(words)),
+      );
+      expect(samples.map(isTonRecoveryPhraseWords)).toEqual(expected);
+      expect(expected.filter(Boolean)).toHaveLength(3);
+      // Like the import flow, it takes list words only.
+      const offList = [...Array<string>(23).fill('abandon'), 'onekey'];
+      await expect(tonValidateMnemonicFn(offList)).resolves.toBe(false);
+      hashing.mockClear();
+      expect(isTonRecoveryPhraseWords(offList)).toBe(false);
+      expect(hashing).not.toHaveBeenCalled();
+      await expect(
+        Promise.all(
+          [
+            TON_PHRASE,
+            TON_PHRASE_OTHER,
+            TON_PHRASE_ON_LAST_WORD,
+            TON_PHRASE_NEAR_MISS,
+          ].map((phrase) => tonValidateMnemonicFn(phrase.split(' '))),
+        ),
+      ).resolves.toEqual([true, true, true, false]);
+    }, 30_000);
+
+    it('hashes no text without 24 list words in a row', () => {
+      const inputs = [
+        'how to add a custom network',
+        MNEMONIC_12,
+        MNEMONIC_24,
+        ALGORAND_PHRASE,
+        TON_FILLER_WORDS.join(' '),
+        `${TON_FILLER_WORDS.join(' ')} onekey clean`,
+        Array(40).fill('what should you check when your swap').join(' '),
+      ];
+      inputs.forEach((input) => isWalletSecretSearchInput(input));
+      expect(hashing).not.toHaveBeenCalled();
+    });
+
+    it('hashes the same words once', () => {
+      const input = freshWords('able').join(' ');
+      expect(isWalletSecretSearchInput(input)).toBe(false);
+      expect(hashing).toHaveBeenCalledTimes(1);
+      expect(isWalletSecretSearchInput(`  ${input.toUpperCase()}\n`)).toBe(
+        false,
+      );
+      expect(isWalletSecretSearchInput(input)).toBe(false);
+      expect(hashing).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks every window of 31 list words in a row', () => {
+      // Eight windows, each with other words.
+      const words = [
+        ...listWords.slice(100, 108),
+        ...Array<string>(23).fill('zoo'),
+      ];
+      expect(isWalletSecretSearchInput(words.join(' '))).toBe(false);
+      expect(hashing).toHaveBeenCalledTimes(8);
+      // A phrase in the last of them is found.
+      hashing.mockClear();
+      expect(
+        isWalletSecretSearchInput(
+          [
+            ...listWords.slice(400, 407),
+            ...TON_PHRASE_ON_LAST_WORD.split(' '),
+          ].join(' '),
+        ),
+      ).toBe(true);
+      expect(hashing).toHaveBeenCalledTimes(8);
+    });
+
+    it('withholds more list words in a row than it checks, without hashing', () => {
+      // Nine windows: the same one nine times, then nine different ones.
+      expect(isWalletSecretSearchInput(Array(32).fill('zoo').join(' '))).toBe(
+        true,
+      );
+      expect(
+        isWalletSecretSearchInput(
+          [...listWords.slice(100, 108), ...Array<string>(24).fill('zoo')].join(
+            ' ',
+          ),
+        ),
+      ).toBe(true);
+      // Nine windows in two runs of list words.
+      expect(
+        isWalletSecretSearchInput(
+          `${Array(27).fill('zoo').join(' ')} onekey ${Array(28)
+            .fill('zoo')
+            .join(' ')}`,
+        ),
+      ).toBe(true);
+      expect(hashing).not.toHaveBeenCalled();
+    });
   });
 
   describe('allowHex64', () => {

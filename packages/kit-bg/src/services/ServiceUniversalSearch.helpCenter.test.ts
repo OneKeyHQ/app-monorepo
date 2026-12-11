@@ -182,6 +182,8 @@ describe('ServiceUniversalSearch help center search with a wallet credential', (
     ['recovery phrase', TEST_MNEMONIC],
     // Longer than the keyword limit: the cut must not send its first words.
     ['24-word recovery phrase', `${Array(23).fill('abandon').join(' ')} art`],
+    // Filler words that pass TON's own check, not the BIP39 checksum.
+    ['TON recovery phrase', `${Array(23).fill('abandon').join(' ')} clean`],
     ['private key', TEST_HEX_KEY],
   ])('does not send a %s', async (_, input) => {
     const get = jest.fn();

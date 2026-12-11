@@ -1,3 +1,8 @@
+import { hmac } from '@noble/hashes/hmac';
+import { pbkdf2 } from '@noble/hashes/pbkdf2';
+import { sha256 } from '@noble/hashes/sha256';
+import { sha512 } from '@noble/hashes/sha512';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 import { wordlists } from 'bip39';
 import bs58 from 'bs58';
 
@@ -135,6 +140,77 @@ function isAlgorandKeyWords(words: string[]): boolean {
   return bits < ALGORAND_KEY_LIMIT;
 }
 
+// A TON recovery phrase is 24 words of the BIP39 list that pass TON's own
+// check in place of the BIP39 checksum: HMAC-SHA512 keyed with the phrase,
+// then PBKDF2-SHA512 of that with 390 rounds, starts with a zero byte. That is
+// what `tonValidateMnemonic` computes. It is computed here because that
+// function is async and runs in a WebView on iOS and Android, and a search
+// must not wait for one. TON wallets export 24 words, so no other length is
+// checked.
+const TON_PHRASE_WORD_COUNT = 24;
+const TON_PHRASE_CHECK_SALT = 'TON seed version';
+const TON_PHRASE_CHECK_ROUNDS = 390;
+// The check takes about a millisecond with a JIT and far longer without one
+// (iOS, Android). Text with more candidate windows than this is withheld
+// unchecked: that many list words in a row are no search query.
+const TON_PHRASE_MAX_CHECKED_WINDOWS = 8;
+// One search asks several services about the same text. A result is kept
+// under a digest of the words: never under the words, nor under the HMAC, from
+// which the key is derived.
+const TON_PHRASE_CHECK_MEMO_SIZE = 32;
+const tonPhraseCheckMemo = new Map<string, boolean>();
+
+let bip39ListWords: Set<string> | undefined;
+function isBip39ListWord(word: string): boolean {
+  bip39ListWords ??= new Set(wordlists.english);
+  return bip39ListWords.has(word);
+}
+
+export function isTonRecoveryPhraseWords(words: string[]): boolean {
+  if (words.length !== TON_PHRASE_WORD_COUNT || !words.every(isBip39ListWord)) {
+    return false;
+  }
+  const phrase = utf8ToBytes(words.join(' '));
+  const digest = bytesToHex(sha256(phrase));
+  const known = tonPhraseCheckMemo.get(digest);
+  if (known !== undefined) {
+    return known;
+  }
+  const seed = pbkdf2(
+    sha512,
+    hmac(sha512, phrase, new Uint8Array(0)),
+    TON_PHRASE_CHECK_SALT,
+    { c: TON_PHRASE_CHECK_ROUNDS, dkLen: 64 },
+  );
+  const isPhrase = seed[0] === 0;
+  if (tonPhraseCheckMemo.size >= TON_PHRASE_CHECK_MEMO_SIZE) {
+    // A Map lists its keys oldest first.
+    const oldest = tonPhraseCheckMemo.keys().next().value;
+    if (oldest !== undefined) {
+      tonPhraseCheckMemo.delete(oldest);
+    }
+  }
+  tonPhraseCheckMemo.set(digest, isPhrase);
+  return isPhrase;
+}
+
+// What the TON check is run on: the windows of 24 words that are all on the
+// list. Ordinary text has none, so it costs no hashing. Collects no more than
+// one window past the number that is checked.
+function addTonPhraseCandidates(run: string[], candidates: string[][]) {
+  let listWordsInARow = 0;
+  for (
+    let index = 0;
+    index < run.length && candidates.length <= TON_PHRASE_MAX_CHECKED_WINDOWS;
+    index += 1
+  ) {
+    listWordsInARow = isBip39ListWord(run[index]) ? listWordsInARow + 1 : 0;
+    if (listWordsInARow >= TON_PHRASE_WORD_COUNT) {
+      candidates.push(run.slice(index + 1 - TON_PHRASE_WORD_COUNT, index + 1));
+    }
+  }
+}
+
 function hasMnemonicInRun(run: string[]): boolean {
   for (
     let start = 0;
@@ -159,24 +235,32 @@ function hasMnemonicInRun(run: string[]): boolean {
 // label, in upper case, across lines, or as a numbered list.
 function containsMnemonic(input: string): boolean {
   const words = input.toLowerCase().match(/[a-z]+/g) ?? [];
+  const tonPhraseCandidates: string[][] = [];
   let runStart = 0;
   for (let index = 0; index <= words.length; index += 1) {
     if (index === words.length || !MNEMONIC_WORD_SHAPE.test(words[index])) {
-      if (hasMnemonicInRun(words.slice(runStart, index))) {
+      const run = words.slice(runStart, index);
+      if (hasMnemonicInRun(run)) {
+        return true;
+      }
+      addTonPhraseCandidates(run, tonPhraseCandidates);
+      if (tonPhraseCandidates.length > TON_PHRASE_MAX_CHECKED_WINDOWS) {
         return true;
       }
       runStart = index + 1;
     }
   }
-  return false;
+  // Last: the one check that hashes for long, and only what is left over.
+  return tonPhraseCandidates.some(isTonRecoveryPhraseWords);
 }
 
 /**
- * Whether search text holds a wallet credential: a valid recovery phrase, or a
- * private key in a format `checkPrivateKey` knows or in one of the export
- * formats above (extended private keys, Solana, NEAR, Aptos AIP-80, XRP,
- * Stellar, Filecoin, Algorand). A search request must not carry such text to a
- * server, and the text must never be logged.
+ * Whether search text holds a wallet credential: a valid recovery phrase
+ * (BIP39, or the 24 words of a TON wallet), or a private key in a format
+ * `checkPrivateKey` knows or in one of the export formats above (extended
+ * private keys, Solana, NEAR, Aptos AIP-80, XRP, Stellar, Filecoin, Algorand).
+ * A search request must not carry such text to a server, and the text must
+ * never be logged.
  *
  * 32-byte hex is also a public format (an Aptos or Starknet address, a NEAR
  * implicit account, a transaction hash), and nothing tells the two apart, so
