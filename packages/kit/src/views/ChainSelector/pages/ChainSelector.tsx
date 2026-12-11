@@ -43,6 +43,7 @@ export default function ChainSelectorPage({
     highlightSelected,
     featuredNetwork,
   } = route.params ?? {};
+  const featuredNetworkId = featuredNetwork?.networkId;
   const { result } = usePromiseResult(
     async () => {
       const resp = await backgroundApiProxy.serviceNetwork.getAllNetworks({
@@ -50,10 +51,13 @@ export default function ChainSelectorPage({
       });
       let networks: IServerNetwork[] = resp.networks;
       let disableNetwork: IServerNetwork[] | undefined;
-      if (disableNetworkIds && disableNetworkIds.length > 0) {
-        disableNetwork = networks.filter((o) =>
-          disableNetworkIds.includes(o.id),
-        );
+      // The featured network stays in the list even when disabled; its row
+      // is dimmed through `featuredNetwork.disabled` instead.
+      const disabledIds = disableNetworkIds?.filter(
+        (id) => id !== featuredNetworkId,
+      );
+      if (disabledIds && disabledIds.length > 0) {
+        disableNetwork = networks.filter((o) => disabledIds.includes(o.id));
       }
       if (networkIds && networkIds.length > 0) {
         const networkIdIndex = networkIds.reduce(
@@ -65,11 +69,8 @@ export default function ChainSelectorPage({
         );
         networks = networks.filter((o) => {
           let isOK = networkIds.includes(o.id);
-          if (disableNetworkIds && disableNetworkIds?.length > 0) {
-            isOK =
-              isOK &&
-              (!disableNetworkIds.includes(o.id) ||
-                o.id === featuredNetwork?.networkId);
+          if (disabledIds && disabledIds.length > 0) {
+            isOK = isOK && !disabledIds.includes(o.id);
           }
           return isOK;
         });
@@ -128,25 +129,15 @@ export default function ChainSelectorPage({
         }
       }
       const values = accountNetworkValues;
-      if (values) {
+      // The grouped value list orders its "Networks with assets" section
+      // itself and keeps the caller's order in the A-Z sections below it.
+      if (values && !(grouped && groupByNetworkValue)) {
         // Sort networks by value descending
         networks.sort((a, b) =>
           new BigNumber(values[b.id] || 0).comparedTo(
             new BigNumber(values[a.id] || 0),
           ),
         );
-      }
-
-      if (featuredNetwork) {
-        const featuredNetworkIndex = networks.findIndex(
-          (network) => network.id === featuredNetwork.networkId,
-        );
-        if (featuredNetworkIndex > 0) {
-          const [network] = networks.splice(featuredNetworkIndex, 1);
-          if (network) {
-            networks.unshift(network);
-          }
-        }
       }
 
       return {
@@ -159,13 +150,15 @@ export default function ChainSelectorPage({
     [
       networkIds,
       disableNetworkIds,
+      featuredNetworkId,
       excludeAllNetworkItem,
       showNetworkValues,
       indexedAccountId,
       accountId,
       networkValues,
       networkValueCurrency,
-      featuredNetwork,
+      grouped,
+      groupByNetworkValue,
     ],
     {
       revalidateOnFocus: showNetworkValues,
