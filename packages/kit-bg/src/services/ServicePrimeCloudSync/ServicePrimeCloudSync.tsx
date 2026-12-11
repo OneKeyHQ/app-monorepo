@@ -39,6 +39,7 @@ import {
 import { HardwareCloudSyncError } from '@onekeyhq/shared/src/hardware/hardwareCloudSyncError';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import type { ICloudSyncPushDisposition } from '@onekeyhq/shared/src/logger/scopes/notification/scenes/websocket';
 import {
   isSameServiceBaseURL,
   serviceRequestUrl,
@@ -2597,7 +2598,7 @@ class ServicePrimeCloudSync extends ServiceBase {
 
     // qr wallet sync runs before wallet & account sync so newly materialized QR
     // wallets exist locally before metadata and public account snapshots replay.
-    let qrWalletsMaterialized = false;
+    const materializedQrWalletIds = new Set<string>();
     let qrWalletsChanged = false;
     if (qrWalletItems.length && this.syncManagers.qrWallet?.syncToScene) {
       await this.syncManagers.qrWallet.syncToScene({
@@ -2606,8 +2607,10 @@ class ServicePrimeCloudSync extends ServiceBase {
         forceSync,
         isCurrent,
         ...(localOnly ? { localOnly } : {}),
-        onQrWalletsMaterialized: () => {
-          qrWalletsMaterialized = true;
+        onQrWalletsMaterialized: (walletIds) => {
+          for (const walletId of walletIds) {
+            materializedQrWalletIds.add(walletId);
+          }
         },
         onQrWalletsChanged: () => {
           qrWalletsChanged = true;
@@ -2644,8 +2647,43 @@ class ServicePrimeCloudSync extends ServiceBase {
       });
     }
 
-    if (qrWalletsMaterialized && syncCredential && activePwdHash) {
+    const acknowledgedIndexedAccountItems: IDBCloudSyncItem[] = [];
+    if (materializedQrWalletIds.size > 0 && syncCredential && activePwdHash) {
       try {
+        const materializedIndex0Keys = new Set<string>();
+        const { records: materializedWallets } =
+          await this.backgroundApi.localDb.getRecordsByIds({
+            name: ELocalDBStoreNames.Wallet,
+            ids: [...materializedQrWalletIds],
+          });
+        assertCurrent();
+        for (const wallet of materializedWallets) {
+          if (!wallet?.xfp || wallet.isMocked) continue;
+          const index0Id = accountUtils.buildIndexedAccountId({
+            walletId: wallet.id,
+            index: 0,
+          });
+          const rawKeySuffix =
+            await this.syncManagers.indexedAccount.buildSyncRawKey({
+              target: {
+                targetId: index0Id,
+                dataType: EPrimeCloudSyncDataType.IndexedAccount,
+                wallet: { ...wallet, avatarInfo: wallet.avatarInfo },
+                indexedAccount: {
+                  id: index0Id,
+                  walletId: wallet.id,
+                  index: 0,
+                  idHash: '',
+                  name: '',
+                },
+              },
+            });
+          materializedIndex0Keys.add(
+            this.syncManagers.indexedAccount.rawKeyToHashKey(
+              `${EPrimeCloudSyncDataType.IndexedAccount} >> ${rawKeySuffix}`,
+            ),
+          );
+        }
         const { items: allStoredItems } = await this.getAllLocalSyncItems();
         assertCurrent();
         const queuedAccountIds = new Set(accountItems.map((i) => i.id));
@@ -2654,10 +2692,28 @@ class ServicePrimeCloudSync extends ServiceBase {
           if (
             stored.pwdHash !== activePwdHash ||
             stored.pendingPublicAccountDeletionAt ||
-            stored.localSceneUpdated ||
             !stored.data ||
             !stored.dataTime
           ) {
+            continue;
+          }
+          // Another same-xfp wallet may have already acknowledged an
+          // IndexedAccount name before this QR wallet materialized with a
+          // default "Account #1" row. Replay only the newly materialized QR
+          // wallets' index-0 keys so they inherit the cloud name without
+          // scanning unrelated wallets.
+          if (
+            stored.localSceneUpdated &&
+            stored.dataType === EPrimeCloudSyncDataType.IndexedAccount &&
+            !stored.isDeleted &&
+            materializedIndex0Keys.has(stored.id) &&
+            !queuedIndexedIds.has(stored.id)
+          ) {
+            queuedIndexedIds.add(stored.id);
+            acknowledgedIndexedAccountItems.push(stored);
+            continue;
+          }
+          if (stored.localSceneUpdated) {
             continue;
           }
           if (
@@ -2700,7 +2756,21 @@ class ServicePrimeCloudSync extends ServiceBase {
       ...hardwareReadScope,
     });
     assertCurrent();
-    if (accountsChanged || indexedAccountItems.length || qrWalletsChanged) {
+    if (acknowledgedIndexedAccountItems.length) {
+      await this.syncManagers.indexedAccount.syncToScene({
+        syncCredential,
+        items: acknowledgedIndexedAccountItems,
+        forceSync: true,
+        ...hardwareReadScope,
+      });
+      assertCurrent();
+    }
+    if (
+      accountsChanged ||
+      indexedAccountItems.length ||
+      acknowledgedIndexedAccountItems.length ||
+      qrWalletsChanged
+    ) {
       emitEventsStack.push(() => {
         appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
       });
@@ -2809,6 +2879,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     serverPwdHash,
     isCurrent,
     onWalletNameHistoryDeferred,
+    onPushDisposition,
     deferPushBatchLastSyncTime = false,
     skipLastSyncTime = false,
     tieState,
@@ -2821,6 +2892,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     serverPwdHash: string;
     isCurrent?: () => boolean;
     onWalletNameHistoryDeferred?: IWalletNameDeferredObserver;
+    onPushDisposition?: (value: ICloudSyncPushDisposition) => void;
     deferPushBatchLastSyncTime?: boolean;
     skipLastSyncTime?: boolean;
     tieState?: IWalletTieState;
@@ -2841,16 +2913,26 @@ class ServicePrimeCloudSync extends ServiceBase {
       ? () => pushBatchIsCurrent() && (isCurrent?.() ?? true)
       : isCurrent;
     const config = await primeCloudSyncPersistAtom.get();
-    if (
-      config.hardwareCloudSyncKeySource &&
-      (!config.isCloudSyncEnabledKeyless ||
-        syncCredential?.keylessCredential?.source?.credentialId !==
-          config.hardwareCloudSyncKeySource.credentialId ||
-        !syncCredential.keylessCredential.hardwareSession ||
-        syncCredential.keylessCredential.pwdHash !== serverPwdHash)
-    ) {
-      // Keep unsynced local data until the selected hardware key can decrypt it.
-      return;
+    const hardwareSource = config.hardwareCloudSyncKeySource;
+    if (hardwareSource) {
+      const keyless = syncCredential?.keylessCredential;
+      let blocked: ICloudSyncPushDisposition | undefined;
+      if (!config.isCloudSyncEnabledKeyless) {
+        blocked = 'hardwareSyncDisabled';
+      } else if (!keyless) {
+        blocked = 'noCredential';
+      } else if (keyless.source?.credentialId !== hardwareSource.credentialId) {
+        blocked = 'hardwareCredentialMismatch';
+      } else if (!keyless.hardwareSession) {
+        blocked = 'hardwareSessionMissing';
+      } else if (keyless.pwdHash !== serverPwdHash) {
+        blocked = 'hardwareKeyMismatch';
+      }
+      if (blocked) {
+        // Keep unsynced local data until the selected hardware key can decrypt it.
+        onPushDisposition?.(blocked);
+        return;
+      }
     }
     const generation = this.publicAccountSnapshotImportGeneration;
     const guard = () => {
@@ -2939,7 +3021,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       guard();
     }
 
-    return this.updateLocalItemsByServer({
+    const update = this.updateLocalItemsByServer({
       localItems,
       syncCredential,
       shouldSyncToScene,
@@ -2964,6 +3046,14 @@ class ServicePrimeCloudSync extends ServiceBase {
         config.hardwareCloudSyncKeySource.derivationVersion ===
           syncCredential.keylessCredential.source?.derivationVersion,
     });
+    if (!onPushDisposition) return update;
+    const result = await update;
+    if (!localItems.length) {
+      onPushDisposition('noEligibleItems');
+    } else {
+      onPushDisposition(syncCredential ? 'sceneProcessed' : 'noCredential');
+    }
+    return result;
   }
 
   private cloudTieCandidates(items: IDBCloudSyncItem[], spaceId: string) {

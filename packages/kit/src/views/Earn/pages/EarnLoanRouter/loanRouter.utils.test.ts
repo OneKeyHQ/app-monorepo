@@ -1,18 +1,14 @@
-import { createIntl } from 'react-intl';
-
-import { loadLocaleMessages } from '@onekeyhq/shared/src/locale/localeLoaders';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
-
-import { createEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 
 import {
   buildLoanRoutes,
   buildLoanRoutesForPicks,
   buildLoanSelectTokens,
   changeLoanPickNetwork,
+  cutLoanAmount,
+  fitsLoanDecimals,
   getLoanBorrowOptions,
   getLoanCardMetrics,
-  getLoanDoneLine,
   getLoanForLtv,
   getLoanForPositionLtv,
   getLoanHealthTone,
@@ -22,11 +18,13 @@ import {
   getLoanRunAfterSupply,
   getLoanSteps,
   hasLoanSupplySettled,
+  isLoanLtvOverCap,
   isLoanPlanStopped,
   isSameReserve,
   listLoanSelectNetworks,
   loanFundingGroup,
   parseLoanFigure,
+  pickLoanBarPrices,
   pickLoanBorrowPick,
   pickLoanPayToken,
   rankLoanRoutes,
@@ -679,6 +677,30 @@ describe('Pay with across networks', () => {
     expect(pickLoanPayToken(wallet, 'WETH')?.key).toBe(`${BASE_ID}|ETH`);
   });
 
+  // LOANS-01: a bridge from another network can't run, so the market's own
+  // network comes first
+  it("starts on the market's network: the collateral, else what swaps into it", () => {
+    // The smaller holding of the collateral there beats a larger one elsewhere
+    expect(pickLoanPayToken(wallet, 'WETH', 'evm--1')?.key).toBe('evm--1|WETH');
+    // Its wrapped twin there counts as the collateral
+    expect(pickLoanPayToken(wallet, 'ETH', 'evm--1')?.key).toBe('evm--1|WETH');
+    // No collateral there: the largest holding there, which a swap turns
+    // into it, not the collateral on another network
+    expect(pickLoanPayToken(wallet, 'WBTC', BASE_ID)?.key).toBe(
+      `${BASE_ID}|ETH`,
+    );
+    expect(pickLoanPayToken(wallet, 'WBTC', 'evm--1')?.key).toBe('evm--1|USDC');
+  });
+
+  it('starts on another network only with nothing held on the market network', () => {
+    expect(pickLoanPayToken(wallet, 'WETH', 'evm--42161')?.key).toBe(
+      `${BASE_ID}|ETH`,
+    );
+    expect(pickLoanPayToken(wallet, 'WBTC', 'evm--42161')?.key).toBe(
+      'evm--1|USDC',
+    );
+  });
+
   it('else starts on the largest holding of anything', () => {
     expect(pickLoanPayToken(wallet, 'WBTC')?.key).toBe('evm--1|USDC');
     expect(pickLoanPayToken(wallet, '')?.key).toBe('evm--1|USDC');
@@ -772,6 +794,51 @@ describe('getLoanRouteMetrics', () => {
     expect(noAccount.block).toEqual({ kind: 'account' });
   });
 
+  it('checks a loan against the position alone, and holds it without its figures', () => {
+    const position = {
+      weightedCollateral: 7800,
+      debt: 2000,
+      collateralValue: 10_000,
+      debtValue: 2000,
+      borrowableNow: 3000,
+    };
+    const borrowOnly = (
+      overrides: Partial<ILoanRouteFacts> | undefined,
+      borrowAmount: string,
+    ) =>
+      getLoanRouteMetrics({
+        route: core,
+        facts: overrides ? facts(overrides) : undefined,
+        collateralAmount: '',
+        borrowAmount,
+      });
+    // Without the figures or the prices nothing could check it
+    expect(borrowOnly(undefined, '100').block).toEqual({
+      kind: 'dataUnavailable',
+    });
+    expect(
+      borrowOnly(
+        { ...position, collateralPrice: undefined, borrowPrice: undefined },
+        '100',
+      ).block,
+    ).toEqual({ kind: 'dataUnavailable' });
+    // The collateral's Max LTV missing, what the account can borrow now
+    // still limits the loan: (2000 + 3000) / 10,000
+    const within = borrowOnly({ ...position, maxLtv: undefined }, '3000');
+    expect(within.maxBorrow).toBeCloseTo(3000);
+    expect(within.maxLtv).toBeCloseTo(0.5);
+    expect(within.block).toBeUndefined();
+    expect(
+      borrowOnly({ ...position, maxLtv: undefined }, '3500').block,
+    ).toEqual({ kind: 'maxLtv', maxLtv: 0.5, ltv: 0.55 });
+    // Nothing to borrow against and no Max LTV to name
+    expect(borrowOnly({ maxLtv: undefined }, '100').block).toEqual({
+      kind: 'dataUnavailable',
+    });
+    // Nothing typed stays unchecked
+    expect(borrowOnly(undefined, '').block).toBeUndefined();
+  });
+
   it('counts the position already in the market', () => {
     const metrics = getLoanRouteMetrics({
       route: core,
@@ -793,6 +860,68 @@ describe('getLoanRouteMetrics', () => {
     expect(metrics.ltv).toBeCloseTo(0.1622, 3);
     // (5,000 + 4,000 + 58,400) / 92,500
     expect(metrics.maxLtv).toBeCloseTo(0.7286, 3);
+  });
+
+  it('counts nothing new toward a loan where the collateral is switched off', () => {
+    const position = facts({
+      weightedCollateral: 10_000,
+      debt: 5000,
+      collateralValue: 12_500,
+      debtValue: 5000,
+      borrowableNow: 4000,
+      // WBTC supplied already with its collateral switch off
+      collateralSupplied: 0.5,
+      collateralOff: true,
+    });
+    const withSupply = getLoanRouteMetrics({
+      route: core,
+      facts: position,
+      collateralAmount: '1',
+      borrowAmount: '1000',
+    });
+    // The new WBTC adds no borrowing power: only what the account can
+    // borrow now
+    expect(withSupply.maxBorrow).toBeCloseTo(4000);
+    // 10,000 / (5,000 + 1,000)
+    expect(withSupply.healthFactor).toBeCloseTo(1.6667, 3);
+    // It can't be seized, so it has no liquidation price
+    expect(withSupply.liquidationPrice).toBeUndefined();
+    // 6,000 / 12,500 and (5,000 + 4,000) / 12,500
+    expect(withSupply.ltv).toBeCloseTo(0.48);
+    expect(withSupply.maxLtv).toBeCloseTo(0.72);
+    expect(withSupply.block).toEqual({ kind: 'collateralOff' });
+    expect(isLoanPlanStopped(withSupply.block, false)).toBe(true);
+
+    // A loan the rest of the position covers doesn't need it
+    expect(
+      getLoanRouteMetrics({
+        route: core,
+        facts: position,
+        collateralAmount: '',
+        borrowAmount: '1000',
+      }).block,
+    ).toBeUndefined();
+    // Past that, turning the switch on is what it takes
+    expect(
+      getLoanRouteMetrics({
+        route: core,
+        facts: position,
+        collateralAmount: '',
+        borrowAmount: '5000',
+      }).block,
+    ).toEqual({ kind: 'collateralOff' });
+
+    // A supply alone still goes in, and still backs nothing
+    const supplyAlone = getLoanRouteMetrics({
+      route: core,
+      facts: position,
+      collateralAmount: '1',
+      borrowAmount: '',
+    });
+    expect(supplyAlone.block).toBeUndefined();
+    expect(supplyAlone.healthFactor).toBeCloseTo(2);
+    expect(supplyAlone.liquidationPrice).toBeUndefined();
+    expect(isLoanPlanStopped({ kind: 'collateralOff' }, true)).toBe(false);
   });
 
   it('blocks a loan past the position limit, at the limit the row shows', () => {
@@ -1099,6 +1228,33 @@ describe('snapLoanLtv and stepLoanLtv', () => {
   });
 });
 
+describe('amounts within the token decimals (LOANS-24)', () => {
+  it('reads an amount with more decimals than the token as not fitting', () => {
+    expect(fitsLoanDecimals('1.123456', 6)).toBe(true);
+    expect(fitsLoanDecimals('1.1234567', 6)).toBe(false);
+    expect(fitsLoanDecimals('1.', 6)).toBe(true);
+    expect(fitsLoanDecimals('', 6)).toBe(true);
+  });
+
+  it('cuts an amount down to the decimals, and keeps one that fits', () => {
+    expect(cutLoanAmount('1.123456789', 6)).toBe('1.123456');
+    expect(cutLoanAmount('0.0000009', 6)).toBe('0');
+    expect(cutLoanAmount('2.5', 6)).toBe('2.5');
+    expect(cutLoanAmount('', 6)).toBe('');
+  });
+});
+
+describe('isLoanLtvOverCap', () => {
+  it('is past Max LTV only beyond it, as the bar dims', () => {
+    expect(isLoanLtvOverCap(0.81, 0.8)).toBe(true);
+    expect(isLoanLtvOverCap(0.8, 0.8)).toBe(false);
+    expect(isLoanLtvOverCap(0.8 + 1e-12, 0.8)).toBe(false);
+    expect(isLoanLtvOverCap(0.79, 0.8)).toBe(false);
+    expect(isLoanLtvOverCap(0.81, undefined)).toBe(false);
+    expect(isLoanLtvOverCap(undefined, 0.8)).toBe(false);
+  });
+});
+
 describe('getLoanLtvBar', () => {
   const [core] = buildLoanRoutes({
     markets: MARKETS,
@@ -1145,6 +1301,28 @@ describe('getLoanLtvBar', () => {
       liquidation: 0.78,
       isPreview: true,
     });
+  });
+
+  it('puts nothing new behind the loan while the collateral is switched off', () => {
+    const bar = getLoanLtvBar({
+      route: core,
+      facts: facts({
+        weightedCollateral: 5.68,
+        debt: 2,
+        collateralValue: 7.02,
+        debtValue: 2,
+        collateralOff: true,
+      }),
+      maxLtv: 0.7643,
+      newCollateralValue: 1,
+      loanValue: 0.5,
+      previewLtv: 0.5,
+    });
+    // 2 / 7.02, then 2.5 / 7.02: the supply backs none of it
+    expect(bar.used).toBeCloseTo(0.2849, 3);
+    expect(bar.value).toBeCloseTo(0.3561, 3);
+    // 5.68 / 7.02
+    expect(bar.liquidation).toBeCloseTo(0.8091, 3);
   });
 });
 
@@ -1356,52 +1534,6 @@ describe('getLoanSteps', () => {
   });
 });
 
-describe('getLoanDoneLine', () => {
-  let earnCopy: ReturnType<typeof createEarnDesktopHomeCopy>;
-  beforeAll(async () => {
-    const messages = await loadLocaleMessages('en-US');
-    earnCopy = createEarnDesktopHomeCopy(
-      createIntl({ locale: 'en-US', messages }),
-    );
-  });
-  const [core] = buildLoanRoutes({
-    markets: MARKETS,
-    collateralSymbol: 'WBTC',
-    borrowSymbol: 'USDC',
-  });
-  const formatAmount = (amount: string, symbol: string) =>
-    `${amount} ${symbol}`;
-  const line = (
-    collateralAmount: string,
-    borrowAmount: string,
-    supplied: boolean,
-  ) =>
-    getLoanDoneLine({
-      plan: { route: core, collateralAmount, borrowAmount },
-      supplied,
-      formatAmount,
-      earnCopy,
-    });
-
-  it('says a supply alone went in, without a loan', () => {
-    expect(line('0.001', '', true)).toBe(
-      `0.001 WBTC supplied to ${core.marketLabel}`,
-    );
-    expect(line('0.001', '0', true)).toBe(
-      `0.001 WBTC supplied to ${core.marketLabel}`,
-    );
-  });
-
-  it('says what was supplied and borrowed, or borrowed alone', () => {
-    expect(line('0.001', '40', true)).toBe(
-      `0.001 WBTC supplied and 40 USDC borrowed on ${core.marketLabel}`,
-    );
-    expect(line('0', '40', false)).toBe(
-      `40 USDC borrowed on ${core.marketLabel}`,
-    );
-  });
-});
-
 describe('after the supply', () => {
   it('reads the final status as what came of the supply', () => {
     expect(toLoanTxOutcome(EOnChainHistoryTxStatus.Success)).toBe('landed');
@@ -1529,5 +1661,47 @@ describe('loan market execution group', () => {
     expect(group).not.toBe(
       loanFundingGroup({ ...marketScope, marketAddress: '0x123' }),
     );
+  });
+});
+
+describe('pickLoanBarPrices', () => {
+  const routes = [{ key: 'a' }, { key: 'b' }];
+  const byRoute = new Map([
+    ['a', { borrowPrice: 1 }],
+    ['b', { borrowPrice: 2 }],
+  ]);
+  const fallback = { route: routes[0], facts: { borrowPrice: 1 } };
+
+  it('writes a dragged loan in the prices of the market whose bar is on screen (LOANS-26)', () => {
+    // The bar held under the pointer comes first, then the one picked
+    expect(
+      pickLoanBarPrices({
+        routes,
+        byRoute,
+        heldKey: 'b',
+        pickedKey: 'a',
+        fallback,
+      }),
+    ).toEqual({ route: routes[1], facts: { borrowPrice: 2 } });
+    expect(
+      pickLoanBarPrices({ routes, byRoute, pickedKey: 'b', fallback })?.facts,
+    ).toEqual({ borrowPrice: 2 });
+    // The picked market's figures not in yet: no other market's prices
+    expect(
+      pickLoanBarPrices({
+        routes,
+        byRoute: new Map([['a', { borrowPrice: 1 }]]),
+        pickedKey: 'b',
+        fallback,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('lets the first market with prices stand in only while none is picked', () => {
+    expect(pickLoanBarPrices({ routes, byRoute, fallback })).toBe(fallback);
+    expect(
+      pickLoanBarPrices({ routes, byRoute, pickedKey: 'gone', fallback }),
+    ).toBe(fallback);
+    expect(pickLoanBarPrices({ routes, byRoute })).toBeUndefined();
   });
 });

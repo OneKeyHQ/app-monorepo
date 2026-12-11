@@ -2600,4 +2600,149 @@ describe('QR Wallet Cloud Sync (Subdomain B)', () => {
     expect(afterOnB?.serverUploaded).toBe(true);
     expect(afterOnB?.dataTime).toBe(itemB.dataTime);
   });
+
+  test('N3: newly materialized QR wallet inherits already-acknowledged IndexedAccount cloud name for index 0', async () => {
+    const deviceA = createHarness();
+    const deviceB = createHarness();
+
+    await deviceA.db.createQrWallet({
+      qrDevice: makeQrDeviceInput({
+        name: 'OneKey Pro-NameSync',
+        deviceId: 'PRO_NAME_SYNC_RAW',
+        deviceType: EDeviceType.Pro,
+        xfp: FULL_XFP_STANDARD.split('--')[0],
+      }),
+      fullXfp: FULL_XFP_STANDARD,
+      airGapAccounts: [SAMPLE_EVM_AIRGAP],
+    });
+    const qrWalletA = (await deviceA.db.getAllWallets()).wallets.find(
+      (w) => w.type === WALLET_TYPE_QR && !w.isMocked,
+    )!;
+    const qrWalletItem = (await deviceA.db.getAllSyncItems()).syncItems.find(
+      (i) => i.dataType === EPrimeCloudSyncDataType.QrWallet,
+    )!;
+
+    // Simulate Device B already having acknowledged the same-xfp IndexedAccount
+    // index 0 name (for example from a prior hardware/software wallet sync).
+    const indexedItem = await deviceA.indexedAccountManager.buildSyncItem({
+      target: {
+        targetId: accountUtils.buildIndexedAccountId({
+          walletId: qrWalletA.id,
+          index: 0,
+        }),
+        dataType: EPrimeCloudSyncDataType.IndexedAccount,
+        wallet: { ...qrWalletA, avatarInfo: qrWalletA.avatarInfo },
+        indexedAccount: {
+          id: accountUtils.buildIndexedAccountId({
+            walletId: qrWalletA.id,
+            index: 0,
+          }),
+          walletId: qrWalletA.id,
+          index: 0,
+          idHash: '',
+          name: 'Cloud Vault #1',
+        },
+      },
+      syncCredential: TEST_SYNC_CREDENTIAL,
+      dataTime: deviceA.db.currentClock + 500,
+    });
+    expect(indexedItem).toBeDefined();
+    const acknowledgedIndexedOnB = await deliverRemoteItemToDb(
+      deviceB.db,
+      indexedItem!,
+    );
+    acknowledgedIndexedOnB.localSceneUpdated = true;
+    deviceB.db.put(ELocalDBStoreNames.CloudSyncItem, acknowledgedIndexedOnB);
+
+    const deliveredQrOnB = await deliverRemoteItemToDb(
+      deviceB.db,
+      qrWalletItem,
+    );
+    await deviceB.servicePrimeCloudSync._syncToSceneWithLocalSyncItems({
+      items: [deliveredQrOnB],
+      syncCredential: TEST_SYNC_CREDENTIAL,
+    });
+
+    const qrWalletB = (await deviceB.db.getAllWallets()).wallets.find(
+      (w) => w.type === WALLET_TYPE_QR && !w.isMocked,
+    );
+    expect(qrWalletB).toBeDefined();
+    const firstIndexedB = await deviceB.db.getIndexedAccountSafe({
+      id: accountUtils.buildIndexedAccountId({
+        walletId: qrWalletB!.id,
+        index: 0,
+      }),
+    });
+    expect(firstIndexedB?.name).toBe('Cloud Vault #1');
+  });
+
+  test('N4: remote standard QR wallet deletion cleans up an orphaned mocked shell when no hidden QR wallets remain', async () => {
+    const deviceA = createHarness();
+    const deviceB = createHarness();
+
+    await deviceA.db.createQrWallet({
+      qrDevice: makeQrDeviceInput({
+        name: 'OneKey Pro-MockCleanup',
+        deviceId: 'PRO_MOCK_CLEANUP_RAW',
+        deviceType: EDeviceType.Pro,
+        xfp: FULL_XFP_STANDARD.split('--')[0],
+      }),
+      fullXfp: FULL_XFP_STANDARD,
+      airGapAccounts: [SAMPLE_EVM_AIRGAP],
+    });
+    const qrWalletA = (await deviceA.db.getAllWallets()).wallets.find(
+      (w) => w.type === WALLET_TYPE_QR && !w.isMocked,
+    )!;
+    const createItem = (await deviceA.db.getAllSyncItems()).syncItems.find(
+      (i) => i.dataType === EPrimeCloudSyncDataType.QrWallet,
+    )!;
+
+    // Sync standard QR wallet onto Device B, then leave an orphaned mocked shell on B.
+    const deliveredCreateOnB = await deliverRemoteItemToDb(
+      deviceB.db,
+      createItem,
+    );
+    await deviceB.qrWalletManager.syncToScene({
+      syncCredential: TEST_SYNC_CREDENTIAL,
+      items: [deliveredCreateOnB],
+    });
+    const qrWalletB = (await deviceB.db.getAllWallets()).wallets.find(
+      (w) => w.type === WALLET_TYPE_QR && !w.isMocked,
+    )!;
+    await deviceB.db.removeWallet({
+      walletId: qrWalletB.id,
+      isRemoveToMocked: true,
+    });
+    const mockedShellBefore = await deviceB.db.getWalletSafe({
+      walletId: qrWalletB.id,
+    });
+    expect(mockedShellBefore?.isMocked).toBe(true);
+
+    // Device A removes the QR device completely and produces a newer tombstone.
+    deviceA.db.currentClock =
+      Math.max(deviceA.db.currentClock, deviceB.db.currentClock) + 1000;
+    await deviceA.db.removeWallet({ walletId: qrWalletA.id });
+    const deleteItem = (await deviceA.db.getAllSyncItems()).syncItems.find(
+      (i) => i.dataType === EPrimeCloudSyncDataType.QrWallet && i.isDeleted,
+    )!;
+    expect(deleteItem).toBeDefined();
+
+    const deliveredDeleteOnB = await deliverRemoteItemToDb(
+      deviceB.db,
+      deleteItem,
+    );
+    await deviceB.qrWalletManager.syncToScene({
+      syncCredential: TEST_SYNC_CREDENTIAL,
+      items: [deliveredDeleteOnB],
+    });
+
+    const remainingQrWalletsOnB = (
+      await deviceB.db.getAllWallets()
+    ).wallets.filter((w) => w.type === WALLET_TYPE_QR);
+    expect(remainingQrWalletsOnB).toHaveLength(0);
+    const remainingDevicesOnB = (
+      await deviceB.db.getAllDevices()
+    ).devices.filter((d) => d.deviceId === 'PRO_MOCK_CLEANUP_RAW');
+    expect(remainingDevicesOnB).toHaveLength(0);
+  });
 });

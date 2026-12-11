@@ -1,4 +1,4 @@
-// cspell:words heikin ashi
+// cspell:words heikin ashi MACD
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 
 import type { ITradingViewNativeIndicatorSeries } from '../utils/chartIndicators/types';
@@ -11,6 +11,12 @@ export interface ITradingViewNativeChartData {
   indicatorSeries: readonly ITradingViewNativeIndicatorSeries[];
   /** Indicator panes below the chart, one value per candle and plot. */
   subIndicatorPanes: readonly ITradingViewNativeSubIndicatorRenderPane[];
+  /**
+   * The panes' names in the indicator settings by instance id, e.g. `MACD 2`.
+   * The panes of one indicator share its short title, so their columns take
+   * these names to stay apart.
+   */
+  subIndicatorPaneLabels?: Readonly<Record<string, string>>;
 }
 
 type ICell = number | string | null | undefined;
@@ -35,6 +41,7 @@ function formatCell(value: ICell) {
 export function buildTradingViewNativeChartDataCsv({
   indicatorSeries,
   points,
+  subIndicatorPaneLabels,
   subIndicatorPanes,
 }: ITradingViewNativeChartData) {
   if (!points.length) return '';
@@ -56,15 +63,17 @@ export function buildTradingViewNativeChartDataCsv({
       })),
     ...subIndicatorPanes
       .filter((pane) => pane.isVisible)
-      .flatMap((pane) =>
-        pane.series.map<IColumn>((series) => ({
+      .flatMap((pane) => {
+        const paneLabel =
+          subIndicatorPaneLabels?.[pane.instanceId] ?? pane.shortTitle;
+        return pane.series.map<IColumn>((series) => ({
           title:
             series.title === pane.shortTitle
-              ? series.title
-              : `${pane.shortTitle} ${series.title}`,
+              ? paneLabel
+              : `${paneLabel} ${series.title}`,
           value: (index) => series.values[index],
-        })),
-      ),
+        }));
+      }),
   ];
   const rows = [columns.map((column) => formatCell(column.title)).join(',')];
   for (let index = 0; index < points.length; index += 1) {

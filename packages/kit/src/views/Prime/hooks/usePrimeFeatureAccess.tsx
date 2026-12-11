@@ -10,6 +10,7 @@ import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKey
 import { usePrimeFreeTrialAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
 import {
   PrimeLoginDialogCancelError,
+  PrimeLoginDialogViewPrimeError,
   PrimeLoginHandedOffToExtExpandTabError,
 } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -551,6 +552,22 @@ export function usePrimeFeatureAccess() {
           if (error instanceof PrimeLoginHandedOffToExtExpandTabError) {
             // The expand tab continues the saved action after login.
             await deny('handedOffToExpandTab');
+            return { granted: false };
+          }
+          if (error instanceof PrimeLoginDialogViewPrimeError) {
+            // The user chose Prime over the free use login.
+            defaultLogger.prime.subscription.primeFreeTrialLoginResult({
+              featureName: featureId,
+              featureId,
+              result: 'viewPrime',
+            });
+            await deny('loginCancelled');
+            openPrimeDashboard({
+              featureId,
+              networkId,
+              freeTrialReason: 'loginDialog',
+              afterPageExit,
+            });
             return { granted: false };
           }
           defaultLogger.prime.subscription.primeFreeTrialLoginResult({

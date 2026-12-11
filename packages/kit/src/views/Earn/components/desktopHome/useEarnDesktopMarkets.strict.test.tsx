@@ -9,6 +9,7 @@ import { useEarnDesktopMarkets } from './useEarnDesktopHomeData';
 
 const mockFetch = jest.fn<Promise<IBorrowMarketItem[]>, []>();
 const mockReserves = jest.fn<Promise<unknown>, [unknown]>();
+let mockLegacyMarkets: IBorrowMarketItem[] = [];
 
 jest.mock('@onekeyhq/components', () => {
   const deferredModule = jest.requireActual<
@@ -39,7 +40,7 @@ jest.mock('@onekeyhq/shared/src/utils/appVisibility', () => ({
 }));
 jest.mock('../../../Borrow/hooks/useBorrowMarkets', () => ({
   useBorrowMarkets: () => ({
-    markets: [],
+    markets: mockLegacyMarkets,
     isLoading: false,
     refetchMarkets: async () => undefined,
   }),
@@ -58,8 +59,8 @@ const market: IBorrowMarketItem = {
 };
 
 it('exposes a web list failure and retries the real market source', async () => {
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = false;
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = false;
   mockFetch
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce([market])
@@ -91,7 +92,6 @@ it('exposes a web list failure and retries the real market source', async () => 
     expect(view.result.current.listGeneration).toBe(2);
     expect(mockReserves).toHaveBeenCalledTimes(2);
 
-    platformEnv.isDesktop = true;
     const otherMarket = { ...market, marketAddress: '0xother' };
     mockFetch.mockResolvedValueOnce([market, otherMarket]);
     mockReserves.mockRejectedValueOnce(new Error('offline'));
@@ -177,6 +177,28 @@ it('exposes a web list failure and retries the real market source', async () => 
     expect(view.result.current.isPublicMarketCurrent(market)).toBe(false);
     view.unmount();
   } finally {
-    platformEnv.isDesktop = wasDesktop;
+    platformEnv.isNative = wasNative;
+  }
+});
+
+it('keeps a failed native reserve read off the retry path', async () => {
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = true;
+  mockLegacyMarkets = [market];
+  mockReserves.mockReset().mockRejectedValueOnce(new Error('offline'));
+  try {
+    const view = renderHook(() =>
+      useEarnDesktopMarkets({ isActive: true, useStrictDesktop: true }),
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(view.result.current.marketList).toEqual([market]);
+    expect(view.result.current.markets).toEqual([{ market }]);
+    expect(view.result.current.offerMarkets).toEqual([{ market }]);
+    expect(view.result.current.hasFailedReserves).toBe(false);
+    expect(view.result.current.hasDisplaySnapshot).toBe(false);
+    view.unmount();
+  } finally {
+    platformEnv.isNative = wasNative;
+    mockLegacyMarkets = [];
   }
 });

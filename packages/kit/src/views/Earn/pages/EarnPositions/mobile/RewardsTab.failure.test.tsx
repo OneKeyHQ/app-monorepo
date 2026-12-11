@@ -9,13 +9,21 @@ import type { IEarnRewardsPortfolioResponse } from '@onekeyhq/shared/types/staki
 import { RewardsTab } from './RewardsTab';
 
 let mockHasGroups = false;
+let mockTableLayout = true;
+let mockPhoneDesign = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => false }));
 jest.mock('@onekeyhq/components', () => {
-  const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const Box = ({
+    children,
+    testID,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+  }) => <div data-testid={testID}>{children}</div>;
   return {
     Button: ({
       children,
@@ -101,11 +109,13 @@ jest.mock('./myPortfolio.utils', () => ({
   buildNetworkInfoMap: () => new Map(),
 }));
 jest.mock('./portfolioTableLayout', () => ({
-  usePortfolioTableLayout: () => true,
+  usePortfolioTableLayout: () => mockTableLayout,
+}));
+jest.mock('./portfolioPhoneDesign', () => ({
+  usePortfolioPhoneDesign: () => mockPhoneDesign,
 }));
 
 const onStageChange = jest.fn();
-const onManage = jest.fn();
 const retry = jest.fn(async () => {});
 const props = {
   stage: 'claimable' as const,
@@ -116,7 +126,7 @@ const props = {
   pendingGroups: [],
   positions: [],
   networkFilter: null,
-  onManage,
+  onRetryLedger: retry,
 };
 const emptyRewards = (
   stage: IEarnRewardsPortfolioResponse['stage'],
@@ -129,13 +139,15 @@ const emptyRewards = (
 
 beforeEach(() => {
   mockHasGroups = false;
+  mockTableLayout = true;
+  mockPhoneDesign = false;
   retry.mockClear();
 });
 
 it('shows a ledger failure with retry instead of a false claimable empty state', () => {
-  render(<RewardsTab {...props} isLedgerUnavailable onRetryLedger={retry} />);
+  render(<RewardsTab {...props} isLedgerUnavailable />);
   expect(screen.getByText('global.failed')).toBeTruthy();
-  expect(screen.queryByText(/empty:/)).toBeNull();
+  expect(screen.queryByText(/_empty__title/)).toBeNull();
   fireEvent.click(screen.getByText('global.retry'));
   expect(retry).toHaveBeenCalledTimes(1);
 });
@@ -150,7 +162,7 @@ it('waits for positions and does not call a failed positions source empty', () =
     />,
   );
   expect(screen.getByText('loading')).toBeTruthy();
-  expect(screen.queryByText(/empty:/)).toBeNull();
+  expect(screen.queryByText(/_empty__title/)).toBeNull();
   rerender(
     <RewardsTab
       {...props}
@@ -159,7 +171,7 @@ it('waits for positions and does not call a failed positions source empty', () =
       isPositionsUnavailable
     />,
   );
-  expect(screen.queryByText(/empty:/)).toBeNull();
+  expect(screen.queryByText(/_empty__title/)).toBeNull();
 });
 
 it('allows distributed rewards to be empty even if positions are unavailable', () => {
@@ -171,7 +183,47 @@ it('allows distributed rewards to be empty even if positions are unavailable', (
       isPositionsUnavailable
     />,
   );
-  expect(screen.getByText(/empty:/)).toBeTruthy();
+  // The wide layout keeps the list's shape: its rows as fading shapes and
+  // one title line, no illustration, the stage pills where they were
+  expect(
+    screen.getByText('earn_portfolio_distributed_rewards_empty__title'),
+  ).toBeTruthy();
+  expect(screen.queryByText(/empty:/)).toBeNull();
+  expect(screen.getByText('referral.distributed')).toBeTruthy();
+});
+
+it('keeps the illustrated empty state on the earlier phone layout', () => {
+  mockTableLayout = false;
+  render(
+    <RewardsTab
+      {...props}
+      stage="distributed"
+      rewards={emptyRewards('distributed')}
+    />,
+  );
+  expect(
+    screen.getByText('empty: earn_portfolio_distributed_rewards_empty__title'),
+  ).toBeTruthy();
+});
+
+it("draws Paid with nothing in it as its group rows' outlines in the phone design (P156)", () => {
+  mockTableLayout = false;
+  mockPhoneDesign = true;
+  render(
+    <RewardsTab
+      {...props}
+      stage="distributed"
+      rewards={emptyRewards('distributed')}
+    />,
+  );
+  expect(screen.getByTestId('earn-rewards-empty')).toBeTruthy();
+  expect(screen.getByTestId('earn-empty-ghost').children).toHaveLength(3);
+  expect(
+    screen.getByText('earn_portfolio_distributed_rewards_empty__title'),
+  ).toBeTruthy();
+  expect(screen.queryByText(/empty:/)).toBeNull();
+  // The stage pills stay above it
+  expect(screen.getByText('referral.distributed')).toBeTruthy();
 });
 
 it('keeps available reward groups visible alongside a ledger failure', () => {
@@ -182,10 +234,9 @@ it('keeps available reward groups visible alongside a ledger failure', () => {
       stage="pending"
       rewards={emptyRewards('pending')}
       isLedgerUnavailable
-      onRetryLedger={retry}
     />,
   );
   expect(screen.getByText('Available reward')).toBeTruthy();
   expect(screen.getByText('global.failed')).toBeTruthy();
-  expect(screen.queryByText(/empty:/)).toBeNull();
+  expect(screen.queryByText(/_empty__title/)).toBeNull();
 });

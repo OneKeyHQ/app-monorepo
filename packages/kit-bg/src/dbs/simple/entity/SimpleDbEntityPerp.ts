@@ -74,7 +74,7 @@ export interface IPerpsAccountDisplayCacheSummary {
 
 export interface IPerpsAccountDisplayCacheSpotBalanceItem {
   coin: string;
-  token: number;
+  token?: number;
   total: string;
   hold: string;
   entryNtl: string;
@@ -84,7 +84,8 @@ export interface IPerpsAccountDisplayCacheSpotBalances {
   accountAddress: string;
   balances: IPerpsAccountDisplayCacheSpotBalanceItem[];
   spotTotalUsd: string | undefined;
-  hasUnsupportedBalances?: boolean;
+  usesSpotMarks?: true;
+  spotTokenTotalUsd?: string;
 }
 
 export interface IPerpsAccountDisplayCacheEntry {
@@ -187,6 +188,17 @@ export interface ISimpleDbPerpData {
     IHyperliquidPortfolioSnapshot
   >;
   perpsDepositTokenListCache?: Record<string, IPerpsDepositTokenListCacheEntry>;
+}
+
+// Older snapshots omit outcomes and use different spot prices.
+export function isCurrentPerpsPortfolioSnapshot(
+  snapshot: IHyperliquidPortfolioSnapshot | undefined,
+  address: string,
+): snapshot is IHyperliquidPortfolioSnapshot {
+  return (
+    typeof snapshot?.hasOutcomeBalances === 'boolean' &&
+    snapshot.address?.trim().toLowerCase() === address.trim().toLowerCase()
+  );
 }
 
 export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
@@ -880,7 +892,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       return;
     }
     // Don't persist a half-loaded snapshot. spotTotalUsd undefined means the
-    // mids aren't ready yet and using it would re-introduce the unknown-as-
+    // marks aren't ready yet and using it would re-introduce the unknown-as-
     // empty flicker.
     if (data.spotTotalUsd === undefined) {
       return;
@@ -923,10 +935,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     }
     const config = await this.getPerpData();
     const entry = config.hyperliquidPortfolioSnapshotByAddress?.[key];
-    if (!entry || this._normalizePerpsAccountKey(entry.address) !== key) {
-      return undefined;
-    }
-    return entry;
+    return isCurrentPerpsPortfolioSnapshot(entry, key) ? entry : undefined;
   }
 
   @backgroundMethod()

@@ -38,19 +38,60 @@ export function containsPoint(
   );
 }
 
+// Lines close together share their margins. A press there is the nearest
+// line's, and no line's when two are as near.
+function getNearestLine(
+  regions: readonly ITradingViewNativeReferenceLineHitRegion[],
+  x: number,
+  y: number,
+) {
+  let nearest: ITradingViewNativeReferenceLineHitRegion | undefined;
+  let nearestDistance = Number.POSITIVE_INFINITY;
+  let isTie = false;
+  for (const region of regions) {
+    if (region.isLine && containsPoint(region.rect, x, y)) {
+      const distance = Math.abs(region.rect.y + region.rect.height / 2 - y);
+      if (distance < nearestDistance) {
+        nearest = region;
+        nearestDistance = distance;
+        isTie = false;
+      } else if (distance === nearestDistance) {
+        isTie = true;
+      }
+    }
+  }
+  return isTie ? undefined : nearest;
+}
+
 export function useReferenceLineInteraction({
   components,
+  coveredRectsRef,
   enabled,
+  hasCoverAt,
   hitRegionsRef,
+  lineCoveredRectsRef,
   projectionRef,
   redrawRef,
+  shiftMeasures = false,
   onAction,
 }: {
   components: readonly ITradingViewNativeChartLeafComponent[];
+  /** What the chart draws over the lines and labels, e.g. the candle summary. */
+  coveredRectsRef?: RefObject<
+    ITradingViewNativeReferenceLineHitRegion['rect'][]
+  >;
   enabled: boolean;
+  /** Whether what is drawn over the lines and labels is at a point, e.g. a drawing. */
+  hasCoverAt?: (point: { x: number; y: number }) => boolean;
   hitRegionsRef: RefObject<ITradingViewNativeReferenceLineHitRegion[]>;
+  /** What the chart draws over the lines and under their labels, e.g. a fill marker. */
+  lineCoveredRectsRef?: RefObject<
+    ITradingViewNativeReferenceLineHitRegion['rect'][]
+  >;
   projectionRef: RefObject<IDrawingProjection | null>;
   redrawRef: RefObject<() => void>;
+  /** A press with Shift measures, so it is no order's. */
+  shiftMeasures?: boolean;
   onAction?: (action: ITradingViewNativeReferenceLineAction) => Promise<void>;
 }) {
   const pointerRef = useRef<ILinePointer | null>(null);
@@ -143,19 +184,38 @@ export function useReferenceLineInteraction({
 
   const hitTest = useCallback(
     (event: PointerEvent<HTMLCanvasElement>) => {
-      if (!enabled || !onAction) return undefined;
+      if (!enabled || !onAction || (shiftMeasures && event.shiftKey))
+        return undefined;
       const rect = event.currentTarget.getBoundingClientRect();
-      const hit = hitRegionsRef.current.findLast((region) =>
-        containsPoint(
-          region.rect,
-          event.clientX - rect.left,
-          event.clientY - rect.top,
-        ),
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const isCovered = (
+        coveredRects?: ITradingViewNativeReferenceLineHitRegion['rect'][],
+      ) => coveredRects?.some((covered) => containsPoint(covered, x, y));
+      // A label that cannot be seen takes no press.
+      if (isCovered(coveredRectsRef?.current)) return undefined;
+      let hit = hitRegionsRef.current.findLast((region) =>
+        containsPoint(region.rect, x, y),
       );
+      if (hit?.isLine) {
+        // Nor does a line under a legend row or a fill marker.
+        if (isCovered(lineCoveredRectsRef?.current)) return undefined;
+        hit = getNearestLine(hitRegionsRef.current, x, y);
+      }
       // A disabled label still covers neighboring order lines underneath it.
-      return hit?.disabled || hit?.loadingColor !== undefined ? undefined : hit;
+      if (!hit || hit.disabled || hit.loadingColor !== undefined)
+        return undefined;
+      return hasCoverAt?.({ x, y }) ? undefined : hit;
     },
-    [enabled, onAction, hitRegionsRef],
+    [
+      coveredRectsRef,
+      enabled,
+      hasCoverAt,
+      onAction,
+      hitRegionsRef,
+      lineCoveredRectsRef,
+      shiftMeasures,
+    ],
   );
   const onPointerDown = useCallback(
     (event: PointerEvent<HTMLCanvasElement>) => {

@@ -3,12 +3,16 @@ import type { PropsWithChildren, ReactNode } from 'react';
 
 import { act, isInaccessible, render } from '@testing-library/react';
 
+import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IMarketSpotCategory } from '@onekeyhq/shared/types/marketV2';
 
 import { MarketHomeV2 } from './MarketHomeV2';
 
 let mockBannerLoading = true;
 let mockCategoryLoading = false;
+let mockSelectedSpotCategory: string | undefined;
+let mockSpotCategories: IMarketSpotCategory[];
 let mockSplitViewType: 'main' | 'sub' | undefined;
 let mockIsSplitView = false;
 let mockIsNative = true;
@@ -21,6 +25,7 @@ let mockLayoutProps:
   | {
       externalTopOverlayTag?: number;
       externalTopOverlayHeight?: number;
+      filterBarProps?: { selectedCategory: string };
       searchHeader?: ReactNode;
     }
   | undefined;
@@ -109,7 +114,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useMarketSelectedTabAtom: () => [
     {
       tab: 'trending',
-      selectedSpotCategory: mockCategoryLoading ? 'missing' : undefined,
+      selectedSpotCategory: mockSelectedSpotCategory,
     },
     mockSetSelection,
   ],
@@ -146,7 +151,7 @@ jest.mock('../../../states/jotai/contexts/marketV2', () => ({
 }));
 jest.mock('../hooks', () => ({
   useMarketBasicConfig: () => ({
-    spotCategories: [],
+    spotCategories: mockSpotCategories,
     stockCategories: [],
     assetCategories: [],
     networkList: [],
@@ -199,14 +204,10 @@ jest.mock('./layouts/MobileLayout', () => ({
     return <span data-testid="pager">{props?.searchHeader}</span>;
   },
 }));
-jest.mock('./utils', () => ({
-  ensureMarketTopCoinsCategory: () => [],
-  getMarketHomeFallbackSpotCategories: () => [],
-  isMarketStockCategory: () => false,
-}));
-
 beforeEach(() => {
   platformEnv.isDesktop = false;
+  mockSelectedSpotCategory = undefined;
+  mockSpotCategories = [];
   mockIsNative = true;
   mockIsFocused = true;
   mockRootRoutersLength = 1;
@@ -275,6 +276,7 @@ it.each(['banner', 'category'])(
   (kind) => {
     mockBannerLoading = kind === 'banner';
     mockCategoryLoading = kind === 'category';
+    mockSelectedSpotCategory = kind === 'category' ? 'missing' : undefined;
     const screen = render(<MarketHomeV2 />);
     const loading = screen.getByTestId('loading');
     const header = screen.getByTestId('market-search-input').parentElement;
@@ -286,6 +288,7 @@ it.each(['banner', 'category'])(
 
     mockBannerLoading = false;
     mockCategoryLoading = false;
+    mockSelectedSpotCategory = undefined;
     screen.rerender(<MarketHomeV2 />);
     expect(screen.queryByTestId('loading')).toBeNull();
     expect(
@@ -297,6 +300,31 @@ it.each(['banner', 'category'])(
     expect(mockLayoutProps).not.toHaveProperty('externalTopOverlayHeight');
   },
 );
+
+it('keeps the native Top Coins pager mounted during config revalidation on focus', () => {
+  mockBannerLoading = false;
+  mockCategoryLoading = false;
+  mockSelectedSpotCategory = MARKET_TOP_COINS_CATEGORY_ID;
+  mockSpotCategories = [{ type: 'trending', name: 'Trending' }];
+  const screen = render(<MarketHomeV2 />);
+  const pager = screen.getByTestId('pager');
+
+  mockIsFocused = false;
+  screen.rerender(<MarketHomeV2 />);
+
+  mockIsFocused = true;
+  mockCategoryLoading = true;
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.queryByTestId('loading')).toBeNull();
+  expect(screen.getByTestId('pager')).toBe(pager);
+  expect(mockLayoutProps?.filterBarProps?.selectedCategory).toBe(
+    MARKET_TOP_COINS_CATEGORY_ID,
+  );
+
+  mockCategoryLoading = false;
+  screen.rerender(<MarketHomeV2 />);
+  expect(screen.getByTestId('pager')).toBe(pager);
+});
 
 it('hands the opaque native search row to the collapsible Market header', () => {
   mockBannerLoading = false;

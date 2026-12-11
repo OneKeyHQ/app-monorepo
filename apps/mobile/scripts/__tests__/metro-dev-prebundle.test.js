@@ -89,6 +89,9 @@ function createTemporaryRepo() {
   );
   const fixtureFiles = new Set([
     ...devVendorConfig.fingerprintFiles,
+    ...devVendorConfig.metroLockfileWorkspaceManifests,
+    'package.json',
+    'yarn.lock',
     ...['android', 'ios'].flatMap((platform) =>
       getNativeContractInputPaths(platform, REPO_ROOT),
     ),
@@ -99,7 +102,10 @@ function createTemporaryRepo() {
     fs.ensureDirSync(path.dirname(destination));
     fs.copyFileSync(path.join(REPO_ROOT, relativePath), destination);
   }
-  for (const relativeDirectory of devVendorConfig.fingerprintDirectories) {
+  for (const relativeDirectory of [
+    ...devVendorConfig.fingerprintDirectories,
+    'patches',
+  ]) {
     fs.ensureDirSync(path.join(repoRoot, relativeDirectory));
   }
   const hermesPackageRoot = path.join(repoRoot, 'node_modules/hermes-compiler');
@@ -307,16 +313,28 @@ describe('metro-dev-prebundle release transport', () => {
       path.join(REPO_ROOT, '.github/workflows/metro-dev-prebundle.yml'),
       'utf8',
     );
+    const dispatcher = fs.readFileSync(
+      path.join(REPO_ROOT, '.github/workflows/dev-artifacts-dispatch.yml'),
+      'utf8',
+    );
+    const {
+      TARGET_PATHS,
+    } = require('../../../../.github/scripts/detect-dev-artifacts');
+    const metroPaths = TARGET_PATHS.metroPrebundle;
 
-    expect(workflow).toContain('push:\n    branches:\n      - x\n    paths:');
+    expect(dispatcher).toContain('push:\n    branches:\n      - x');
+    expect(workflow).toContain('workflow_call:');
     for (const inputPath of [
       ...devVendorConfig.fingerprintFiles,
+      ...devVendorConfig.metroLockfileWorkspaceManifests,
       ...devVendorConfig.releaseFingerprintFiles,
       ...devVendorConfig.nativeContractFiles.shared,
       ...devVendorConfig.nativeContractFiles.android,
       ...devVendorConfig.nativeContractFiles.ios,
+      'package.json',
+      'yarn.lock',
     ]) {
-      expect(workflow).toContain(`- '${inputPath}'`);
+      expect(metroPaths).toContain(inputPath);
     }
     for (const inputDirectory of [
       ...devVendorConfig.fingerprintDirectories,
@@ -324,11 +342,12 @@ describe('metro-dev-prebundle release transport', () => {
       ...devVendorConfig.nativeContractDirectories.android,
       ...devVendorConfig.nativeContractDirectories.ios,
       ...devVendorConfig.nativeIconResourceDirectories,
+      'patches',
     ]) {
-      expect(workflow).toContain(`- '${inputDirectory}/**'`);
+      expect(metroPaths).toContain(`${inputDirectory}/**`);
     }
-    expect(workflow).toContain(
-      "- 'apps/mobile/bundle-registry/module-id-registry.json'",
+    expect(metroPaths).toContain(
+      'apps/mobile/bundle-registry/module-id-registry.json',
     );
     expect(workflow.indexOf('- name: Install dependencies')).toBeLessThan(
       workflow.indexOf('- name: Resolve immutable OCI tag'),

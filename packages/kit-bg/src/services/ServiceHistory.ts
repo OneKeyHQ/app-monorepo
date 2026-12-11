@@ -41,6 +41,7 @@ import {
 } from '@onekeyhq/shared/src/utils/promiseUtils';
 import {
   getPrivateSendHistoryDisplayStatus,
+  getPrivateSendHistorySourceKey,
   isPrivateSendAccountHistoryTx,
   isPrivateSendSwapHistoryItem,
   isSwapHistoryTerminalStatus,
@@ -1051,13 +1052,19 @@ class ServiceHistory extends ServiceBase {
             order.status === ESwapTxHistoryStatus.SUCCESS &&
             !isPrivateSendSwapHistoryItem(order),
         );
-    const privateSendSwapHistoryByTxId = new Map<string, ISwapTxHistory>();
+    const privateSendSwapHistoryBySource = new Map<string, ISwapTxHistory>();
     swapHistories.forEach((item) => {
-      if (isPrivateSendSwapHistoryItem(item) && item.txInfo.txId) {
-        const current = privateSendSwapHistoryByTxId.get(item.txInfo.txId);
-        if (!current || shouldPreferPrivateSendSwapHistory(item, current)) {
-          privateSendSwapHistoryByTxId.set(item.txInfo.txId, item);
-        }
+      if (!isPrivateSendSwapHistoryItem(item)) return;
+      const sender = item.accountInfo?.sender;
+      const key = getPrivateSendHistorySourceKey({
+        accountId: sender?.accountId,
+        networkId: sender?.networkId,
+        txId: item.txInfo.txId,
+      });
+      if (!key) return;
+      const current = privateSendSwapHistoryBySource.get(key);
+      if (!current || shouldPreferPrivateSendSwapHistory(item, current)) {
+        privateSendSwapHistoryBySource.set(key, item);
       }
     });
 
@@ -1068,7 +1075,15 @@ class ServiceHistory extends ServiceBase {
           : tx;
       }
 
-      const swapHistory = privateSendSwapHistoryByTxId.get(tx.decodedTx.txid);
+      const { accountId, networkId, txid: txId } = tx.decodedTx;
+      const key = getPrivateSendHistorySourceKey({
+        accountId,
+        networkId,
+        txId,
+      });
+      const swapHistory = key
+        ? privateSendSwapHistoryBySource.get(key)
+        : undefined;
       if (!swapHistory) {
         return this.clearHistoryTxDisplayStatus(tx);
       }
@@ -2202,6 +2217,8 @@ class ServiceHistory extends ServiceBase {
       indexedAccountId,
       networkId,
       tokenIdOnNetwork,
+      minTimestampMs,
+      maxTimestampMs,
       isManualRefresh,
       filterScam,
       filterLowValue,
@@ -2264,6 +2281,8 @@ class ServiceHistory extends ServiceBase {
             accountId,
             networkId,
             tokenIdOnNetwork,
+            minTimestampMs,
+            maxTimestampMs,
             isManualRefresh,
             filterScam,
             filterLowValue,
@@ -2334,11 +2353,24 @@ class ServiceHistory extends ServiceBase {
         const advanced = isHistoryCursorAdvanced(prevCursor, nextCursor, {
           indexerTimestampCursor: !!response.isIndexer,
         });
+        // With a period, indexer chains only take an upper bound: a derive
+        // type whose on-chain page went past the start has nothing more in
+        // range, while the others keep paging. A first page also carries the
+        // saved transactions of any age, so only later pages can tell.
+        const pastStart =
+          isLoadMore &&
+          minTimestampMs !== undefined &&
+          response.txs.some(
+            (tx) =>
+              (tx.decodedTx.updatedAt ?? tx.decodedTx.createdAt ?? 0) <
+              minTimestampMs,
+          );
         const keepCursor =
           response.hasMoreOnChainHistory &&
           response.txs.length > 0 &&
           nextCursor &&
-          advanced;
+          advanced &&
+          !pastStart;
         nextCursorMap[deriveType] = keepCursor
           ? nextCursor
           : MERGE_DERIVE_EXHAUSTED;
@@ -3983,6 +4015,7 @@ class ServiceHistory extends ServiceBase {
 
         void this.backgroundApi.serviceSwap
           .updateSwapHistoryTx({
+            accountId: prevTx.decodedTx.accountId,
             networkId,
             oldTxId: prevTx.decodedTx.txid,
             newTxId: newHistoryTx.decodedTx.txid,
@@ -4009,6 +4042,28 @@ class ServiceHistory extends ServiceBase {
               ? EDecodedTxStatus.Removed
               : EDecodedTxStatus.Pending,
         });
+
+        // A funding record waiting on the replaced transaction follows it
+        // (PR-30); the save never waits on it
+        const replacement = {
+          networkId,
+          prevTxId: prevTx.decodedTx.txid,
+          nextTxId: newHistoryTx.decodedTx.txid,
+          cancel: newHistoryTx.replacedType === EReplaceTxType.Cancel,
+          nonce: prevTx.decodedTx.nonce,
+        };
+        void Promise.resolve()
+          .then(() =>
+            this.backgroundApi.serviceStaking.recordEarnFundingReplacement(
+              replacement,
+            ),
+          )
+          .catch((error: unknown) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'funding', step: 'recordReplacement', networkId },
+              error,
+            );
+          });
       }
     }
 

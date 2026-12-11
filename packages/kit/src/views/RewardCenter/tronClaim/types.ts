@@ -14,7 +14,8 @@ export type IRewardCenterParams = {
 
 export type ITronRewardCardState = {
   accountName?: string;
-  claimed: boolean;
+  // Undefined until the selected address's claim status is known.
+  claimed: boolean | undefined;
   validUntil?: number;
   exhausted: boolean;
   claimDetails: {

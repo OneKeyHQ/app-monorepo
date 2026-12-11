@@ -9,62 +9,42 @@ disable-model-invocation: true
 
 Automates creation of test version branches with hardcoded build configurations for testing app upgrade functionality and version migration flows.
 
-## Quick Reference
+## Version and Build Number
 
-### Version Pattern
+Use `9906.17.2` as the app version for every upgrade-test build. Do not derive it from the production version being tested or invent new `990x` versions; keeping one fixed test version prevents ad-hoc `990x` entries from crowding production `6.x` releases in App Store Connect.
 
-Test versions follow the pattern: **`9XXX.YY.Z`**
+Because in-app update detection (`resolveUpdateDecision`) only treats a strictly higher app semver as a full app-shell update (equal app versions only compare JS bundle versions), start in-app full-package upgrade tests from a lower app version (such as a production release or `6.x` daily build). To re-test an in-app full upgrade, reinstall a lower starting version rather than bumping `9906.17.2`. Increasing only `BUILD_NUMBER` on `9906.17.2` still covers store/overwrite installs (Google Play, TestFlight) and JS bundle updates.
 
-- `9XXX` - Test version indicator (e.g., 9005)
-- `YY.Z` - Matches production version being tested
+Use `YYYYMMDDNN` for the build number. Keep today's UTC date (`date -u +%Y%m%d`, matching daily CI) and increase only the last two digits (`01–99`). Check the build being upgraded from, today's `daily-build` runs (including queued/in-progress runs), and the latest build on each target store track. Choose the lowest unused same-day build number higher than those builds.
 
-Example: `9005.20.0` for testing production `5.20.0`
+If no higher number is available today, stop and report the blocker; never use a future date to make the build number higher. A future-dated Android `versionCode` can block later daily builds from being accepted by Google Play.
 
-### Build Number Formula
-
-Build number is calculated as:
-
-```bash
-DATE=$(date +%Y%m%d)
-BUILD_NUMBER=$((${DATE}00 + 30))
-```
-
-**Format**: 10 digits = `YYYYMMDD00 + 30`
-
-Example: If today is `20260130`, build number is `2026013030`
+Because `.github/workflows/daily-build.yml` allocates `YYYYMMDD01..99` sequentially from UTC daily runs (including the scheduled `19:30 UTC` build and manual dispatches), prepare the test branch right before triggering the build and avoid running across the `19:30 UTC` window.
 
 ## Workflow
 
-### Step 1: Get Version Information
+### Step 1: Select the Build Number
 
-Ask user for test version number:
-- Format: `9XXX.YY.Z`
-- Example: `9005.20.0`
+Follow the [verification commands and re-check steps](references/rules/upgrade-test-version.md#step-1-select-the-build-number) to choose `BUILD_NUMBER`.
 
-### Step 2: Calculate Build Number
+Re-check today's `daily-build` runs and target store tracks immediately before triggering the build. If the UTC date changed or a new/in-progress build claimed the chosen suffix after the branch was prepared, select the new lowest unused same-day number and update the branch name and hardcoded configuration files before running the workflow.
 
-```bash
-DATE=$(date +%Y%m%d)
-BUILD_NUMBER=$((${DATE}00 + 30))
-echo "Build number: $BUILD_NUMBER"
-```
-
-### Step 3: Create Branch
+### Step 2: Create Branch
 
 ```bash
-git checkout -b <test_version>
-# Example: git checkout -b 9005.20.0
+TEST_BRANCH="v9906.17.2-${BUILD_NUMBER}"
+git switch -c "$TEST_BRANCH"
 ```
 
-### Step 4: Modify Configuration Files
+### Step 3: Modify Configuration Files
 
 Update these files in order:
 
 1. **`.env.version`**
-   - Set VERSION to test version
+   - Set `VERSION=9906.17.2`
 
 2. **`.github/actions/shared-env/action.yml`**
-   - Update version in outputs section
+   - Set `BUILD_NUMBER` to the selected build number
 
 3. **`.github/workflows/release-android.yml`**
    - Hardcode BUILD_NUMBER in "Write .env.version" step
@@ -76,16 +56,11 @@ Update these files in order:
    - Hardcode BUILD_NUMBER in "Setup ENV" step
 
 6. **`apps/mobile/android/app/build.gradle`**
-   - Update versionCode
-   - Update versionName
+   - Set `versionCode` to the selected build number and `versionName` to `9906.17.2`
 
-### Step 5: Commit and Push
+### Step 4: Commit and Push
 
-```bash
-git add .
-git commit -m "chore: create test version <version>"
-git push origin <test_version>
-```
+Follow the [validation and push steps](references/rules/upgrade-test-version.md#step-4-commit-and-push) for the test branch.
 
 ## Files to Modify
 
@@ -104,7 +79,7 @@ For comprehensive test version creation workflow with examples, see [upgrade-tes
 
 Topics covered:
 - Version number format and conventions
-- Build number calculation formula
+- Build number selection
 - Step-by-step file modification instructions
 - Configuration file examples
 - Git workflow for test versions

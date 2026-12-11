@@ -2,6 +2,8 @@ import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
 import type { ITradingViewNativeLayoutNamespace } from '@onekeyhq/shared/types/tradingViewNative';
 
+import { TRADING_VIEW_NATIVE_MULTI_CHART_PANEL_IDS } from '../multiChart/multiChartLayout';
+
 import {
   DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL,
   getTradingViewNativeKLineInterval,
@@ -57,6 +59,24 @@ function getLayoutStorageKey(namespace: ITradingViewNativeLayoutNamespace) {
   return getStorageKey(namespace === 'perps' ? 'perps' : 'token');
 }
 
+const PANEL_SEPARATOR = ':panel:';
+
+/**
+ * Whether layouts keep the interval: a page chart's or a split-view panel's.
+ * A chart with a panel of its own outside the split view, e.g. the one in
+ * the Perps floating window, keeps its interval apart from the page's
+ * layouts.
+ */
+function isLayoutIntervalNamespace(namespace: string) {
+  const separator = namespace.indexOf(PANEL_SEPARATOR);
+  return (
+    separator === -1 ||
+    TRADING_VIEW_NATIVE_MULTI_CHART_PANEL_IDS.includes(
+      namespace.slice(separator + PANEL_SEPARATOR.length),
+    )
+  );
+}
+
 const intervalChangeListeners = new Set<
   (namespace: ITradingViewNativeIntervalStorageNamespace) => void
 >();
@@ -75,10 +95,13 @@ export function isTradingViewNativeLayoutIntervalNamespace(
   layoutNamespace: ITradingViewNativeLayoutNamespace,
   namespace: ITradingViewNativeIntervalStorageNamespace,
 ) {
-  return getStorageKey(namespace) === getLayoutStorageKey(layoutNamespace);
+  return (
+    getStorageKey(namespace) === getLayoutStorageKey(layoutNamespace) &&
+    isLayoutIntervalNamespace(namespace)
+  );
 }
 
-/** Every interval a chart namespace has saved, by interval namespace. */
+/** Every interval the layouts of a chart namespace keep, by namespace. */
 export function readTradingViewNativeIntervalSnapshot(
   layoutNamespace: ITradingViewNativeLayoutNamespace,
 ): Record<string, string> {
@@ -96,7 +119,9 @@ export function readTradingViewNativeIntervalSnapshot(
         typeof interval === 'string'
           ? normalizeTradingViewStoredInterval(interval)
           : undefined;
-      if (normalized) intervals[namespace] = normalized;
+      if (normalized && isLayoutIntervalNamespace(namespace)) {
+        intervals[namespace] = normalized;
+      }
     }
   } catch {
     // An unreadable preference store saves no intervals with the layout.
@@ -105,30 +130,41 @@ export function readTradingViewNativeIntervalSnapshot(
 }
 
 /**
- * Replaces every interval of a chart namespace, e.g. with an opened layout's.
- * A namespace the layout has none for starts from the default interval.
+ * Replaces every interval the layouts of a chart namespace keep, e.g. with an
+ * opened layout's. A namespace the layout has none for starts from the
+ * default interval; intervals the layouts do not keep stay as they are.
  */
 export async function writeTradingViewNativeIntervalSnapshot(
   layoutNamespace: ITradingViewNativeLayoutNamespace,
   intervals: Record<string, string>,
 ) {
+  const storageKey = getLayoutStorageKey(layoutNamespace);
   const timestamp = Date.now();
-  const storedIntervals: Record<string, IStoredTradingViewNativeInterval> = {};
+  const storedIntervals: Record<string, unknown> = {};
+  try {
+    const current =
+      appStorage.syncStorage.getObject<Record<string, unknown>>(storageKey);
+    for (const [namespace, stored] of Object.entries(current ?? {})) {
+      if (!isLayoutIntervalNamespace(namespace)) {
+        storedIntervals[namespace] = stored;
+      }
+    }
+  } catch {
+    // An unreadable store has none to keep.
+  }
   for (const [namespace, interval] of Object.entries(intervals)) {
     const normalized = normalizeTradingViewStoredInterval(interval);
-    if (normalized) {
-      storedIntervals[namespace] = {
+    if (normalized && isLayoutIntervalNamespace(namespace)) {
+      const storedInterval: IStoredTradingViewNativeInterval = {
         interval: normalized,
         timestamp,
         version: 1,
       };
+      storedIntervals[namespace] = storedInterval;
     }
   }
   try {
-    await appStorage.syncStorage.setObject(
-      getLayoutStorageKey(layoutNamespace),
-      storedIntervals,
-    );
+    await appStorage.syncStorage.setObject(storageKey, storedIntervals);
   } catch {
     // The charts keep the intervals they read when the store is unavailable.
   }

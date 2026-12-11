@@ -15,7 +15,10 @@ export function createPerpsTestExchange(
   serviceHyperliquid?: Pick<
     IBackgroundApi['serviceHyperliquid'],
     'getSymbolMeta'
-  >,
+  > &
+    Partial<
+      Pick<IBackgroundApi['serviceHyperliquid'], 'getActiveAssetDataByCoin'>
+    >,
 ) {
   const { default: ServiceHyperliquidExchange } = jest.requireActual<
     typeof import('@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/ServiceHyperliquidExchange')

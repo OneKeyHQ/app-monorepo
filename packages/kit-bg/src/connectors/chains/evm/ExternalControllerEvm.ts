@@ -514,6 +514,9 @@ export class ExternalControllerEvm extends ExternalControllerBase {
       addressMap,
       createAtNetwork,
     });
+    await this.backgroundApi.serviceDappSide.clearExternalAccountsDisconnected({
+      accountIds: [accountId],
+    });
     appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
   }
 
