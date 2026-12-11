@@ -56,6 +56,16 @@ describe('applyAmountKey', () => {
     });
   });
 
+  it('still deletes from an amount set longer than maxDecimals', () => {
+    // Max in fiat keeps every digit of the balance
+    expect(
+      applyAmountKey('12.344443', 'backspace', { maxDecimals: 2 }),
+    ).toEqual({ status: 'accepted', value: '12.34444' });
+    expect(applyAmountKey('12.34444', '1', { maxDecimals: 2 })).toEqual({
+      status: 'rejected',
+    });
+  });
+
   it('refuses a decimal point when only whole numbers are allowed', () => {
     expect(applyAmountKey('12', '.', { maxDecimals: 0 })).toEqual({
       status: 'rejected',
@@ -96,11 +106,22 @@ describe('parseAmountText', () => {
     expect(parseAmountText('.', { decimalSeparator: '.' })).toBeUndefined();
   });
 
-  it('refuses a negative whichever minus sign it carries', () => {
+  it('refuses a negative in any form', () => {
     // Hyphen-minus, minus sign, en dash, full-width and small hyphen-minus
-    for (const text of ['-5', '−5', '–5', '－5', '﹣5', '- 5']) {
+    for (const sign of ['-', '\u2212', '\u2013', '\uFF0D', '\uFE63']) {
+      expect(
+        parseAmountText(`${sign}5`, { decimalSeparator: '.' }),
+      ).toBeUndefined();
+    }
+    // The sign set apart from the number or after it, or the number in
+    // parentheses as accounting writes a negative
+    for (const text of ['- 5', '-$1,234.5', '$-5', '5-', '(5)', '($5.00)']) {
       expect(parseAmountText(text, { decimalSeparator: '.' })).toBeUndefined();
     }
+    // Parentheses without the number leave it positive
+    expect(
+      parseAmountText('5 USDC (Ethereum)', { decimalSeparator: '.' }),
+    ).toBe('5');
   });
 
   it('reads the app language groups: spaces and Indian grouping', () => {
@@ -108,13 +129,17 @@ describe('parseAmountText', () => {
     try {
       appLocale.intl.locale = 'fr-FR';
       expect(parseAmountText('1 234,50')).toBe('1234.5');
-      expect(parseAmountText('1 234,50')).toBe('1234.5');
+      expect(parseAmountText('1\u202F234,50 €')).toBe('1234.5');
       expect(parseAmountText('1.234,5')).toBe('1234.5');
       expect(parseAmountText('1 23')).toBeUndefined();
+      expect(parseAmountText('-1 234,50 €')).toBeUndefined();
+      expect(parseAmountText('(1 234,50 €)')).toBeUndefined();
       appLocale.intl.locale = 'hi-IN';
       expect(parseAmountText('1,23,456.78')).toBe('123456.78');
+      expect(parseAmountText('₹1,23,456.78')).toBe('123456.78');
       expect(parseAmountText('1,234,567')).toBe('1234567');
       expect(parseAmountText('1,5')).toBeUndefined();
+      expect(parseAmountText('-₹1,23,456.78')).toBeUndefined();
     } finally {
       appLocale.intl.locale = locale;
     }

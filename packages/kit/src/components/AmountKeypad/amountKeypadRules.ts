@@ -60,7 +60,10 @@ export function applyAmountKey(
   }
   if (next === value) return { status: 'unchanged' };
   const fraction = next.split('.')[1];
+  // Deleting only ever shortens the amount, so an amount set longer than
+  // the limit (Max in fiat keeps its digits) still deletes digit by digit
   if (
+    key !== 'backspace' &&
     maxDecimals !== undefined &&
     fraction !== undefined &&
     fraction.length > maxDecimals
@@ -79,7 +82,9 @@ export function getAppDecimalSeparator(): string {
 const SPACE_GROUP_SEPARATORS = new Set([' ', '\u00A0', '\u202F']);
 // Signs a pasted negative can carry: the hyphen-minus, hyphens and dashes,
 // the minus sign, and the small and full-width hyphen-minus
-const MINUS_SIGNS = '\\-\\u2010-\\u2015\\u2212\\uFE58\\uFE63\\uFF0D';
+const MINUS_SIGN = /[-\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/;
+// Accounting writes a negative in parentheses: (1 234,50 €)
+const PARENTHESIZED_NUMBER = /[(\uFF08][^)\uFF09]*\d[^(\uFF08]*[)\uFF09]/;
 
 const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -116,11 +121,12 @@ function readGroupedNumber(
 
 // Reads pasted text as one amount in the app's number format, or returns
 // undefined. Exactly one number is taken, so "1,5" in English can't become
-// 15 and "0.5 SOL (≈ $33)" can't merge into 0.533; a negative is refused
-// whichever minus sign it carries. Groups are the app language's own (a
-// space in French, Indian grouping in Hindi) or the other of "." and ","
-// from the decimal separator, in threes; extra decimals are dropped
-// (rounded down).
+// 15 and "0.5 SOL (≈ $33)" can't merge into 0.533. A negative is refused in
+// any form rather than read as positive: a minus sign or dash anywhere in
+// the text (-₹1,234, $-5, 5-) or the number in parentheses. Groups are the
+// app language's own (a space in French, Indian grouping in Hindi) or the
+// other of "." and "," from the decimal separator, in threes; extra
+// decimals are dropped (rounded down).
 export function parseAmountText(
   text: string,
   {
@@ -128,6 +134,8 @@ export function parseAmountText(
     decimalSeparator,
   }: { maxDecimals?: number; decimalSeparator?: string } = {},
 ): string | undefined {
+  if (MINUS_SIGN.test(text) || PARENTHESIZED_NUMBER.test(text))
+    return undefined;
   // An explicit decimal separator brings only its counterpart as the group
   const locale =
     decimalSeparator === undefined
@@ -140,14 +148,10 @@ export function parseAmountText(
     ? '(?:[ \\u00A0\\u202F][\\d.,]+)*'
     : '';
   const numbers = (
-    text.match(new RegExp(`[${MINUS_SIGNS}]?\\s*[\\d.,]+${spaceGap}`, 'g')) ??
-    []
-  )
-    .map((part) => part.trim())
-    .filter((part) => /\d/.test(part));
+    text.match(new RegExp(`[\\d.,]+${spaceGap}`, 'g')) ?? []
+  ).filter((part) => /\d/.test(part));
   if (numbers.length !== 1) return undefined;
   const [numberText] = numbers;
-  if (new RegExp(`^[${MINUS_SIGNS}]`).test(numberText)) return undefined;
   const digits =
     readGroupedNumber(numberText, {
       decimalSeparator: decimal,
