@@ -5,6 +5,18 @@ import type {
   ITronAccountResourcesRaw,
 } from '../../types/tron';
 
+export function buildTronInventoryRequest(
+  fromAddress: string,
+  sourceFlag: string,
+) {
+  return {
+    method: 'post',
+    url: '/api/tronRent/isReceived',
+    data: { fromAddress, sourceFlag },
+    params: {},
+  };
+}
+
 function clampAvailable(value: BigNumber) {
   return value.isNegative() ? new BigNumber(0) : value;
 }

@@ -283,10 +283,12 @@ export function useOneKeyAuth() {
 
   const loginOneKeyId = useCallback(
     async ({
+      successToastMessage,
       toOneKeyIdPageOnLoginSuccess,
       keepFreeTrialPendingAction,
       freeTrialFeatureId,
     }: {
+      successToastMessage?: string;
       toOneKeyIdPageOnLoginSuccess?: boolean;
       keepFreeTrialPendingAction?: boolean;
       // The Prime free trial that asked for this login: the dialog shows its
@@ -334,6 +336,7 @@ export function useOneKeyAuth() {
           initialShowKeylessLogoutAction,
         }) => (
           <PrimeLoginOAuthDialog
+            successToastMessage={successToastMessage}
             onComplete={onComplete}
             onLoginSuccess={onLoginSuccess}
             onCancel={onCancel}
