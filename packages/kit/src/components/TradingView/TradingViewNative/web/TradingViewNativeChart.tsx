@@ -114,6 +114,7 @@ import {
   drawTradingViewNativeCanvasChart,
   drawTradingViewNativeCanvasLeftAxis,
 } from './drawTradingViewNativeCanvasChart';
+import { getOwnerWindow } from './ownerWindow';
 import { TradingViewNativeCompareLegendActions } from './TradingViewNativeCompareLegendActions';
 import { TradingViewNativeMaximizeButton } from './TradingViewNativeMaximizeButton';
 import { TradingViewNativeNavigationControls } from './TradingViewNativeNavigationControls';
@@ -189,6 +190,7 @@ export const TradingViewNativeChart = memo(
     loadDrawingHistory,
     restoreDrawingColor,
     enableDrawings: drawingsEnabled = false,
+    drawingToolsCollapse,
     enableNavigationControls = true,
     candleIntervalSeconds,
     candleTimeMode,
@@ -458,25 +460,18 @@ export const TradingViewNativeChart = memo(
         return;
       }
       // A drag can end outside the chart when pointer capture is unavailable.
-      globalThis.addEventListener('pointerup', finishPointerInteraction, true);
-      globalThis.addEventListener(
-        'pointercancel',
-        finishPointerInteraction,
-        true,
-      );
-      globalThis.addEventListener('blur', reset);
+      const owner = getOwnerWindow(containerRef.current);
+      owner.addEventListener('pointerup', finishPointerInteraction, true);
+      owner.addEventListener('pointercancel', finishPointerInteraction, true);
+      owner.addEventListener('blur', reset);
       return () => {
-        globalThis.removeEventListener(
-          'pointerup',
-          finishPointerInteraction,
-          true,
-        );
-        globalThis.removeEventListener(
+        owner.removeEventListener('pointerup', finishPointerInteraction, true);
+        owner.removeEventListener(
           'pointercancel',
           finishPointerInteraction,
           true,
         );
-        globalThis.removeEventListener('blur', reset);
+        owner.removeEventListener('blur', reset);
       };
     }, [finishPointerInteraction, tracksPointers]);
     // An order line gesture also holds off for its whole life, e.g. after a
@@ -644,7 +639,8 @@ export const TradingViewNativeChart = memo(
     }, [measuredChartWidth, onChartWidthChange]);
 
     useEffect(() => {
-      const fontSet = document.fonts;
+      // A window of the page loads the fonts for what it shows itself.
+      const fontSet = getOwnerWindow(canvasRef.current).document.fonts;
       if (!fontSet) {
         return undefined;
       }
@@ -1028,7 +1024,10 @@ export const TradingViewNativeChart = memo(
         isDrawingRef.current = false;
       }
     }, [drawChart, followSyncedViewport]);
-    const renderChart = useTradingViewNativeCanvasRender(drawCurrentChart);
+    const renderChart = useTradingViewNativeCanvasRender(
+      drawCurrentChart,
+      canvasRef,
+    );
     useLayoutEffect(() => {
       // Draw in the frame of the chart the user is on, so the charts move
       // together. A change that arrives while this chart is drawing, as when
@@ -1275,7 +1274,9 @@ export const TradingViewNativeChart = memo(
       if (!canvas) {
         return undefined;
       }
-      const resizeObserver = new ResizeObserver(() => {
+      // The observer of the window that shows the canvas, which keeps
+      // reporting while the app's own page is in the background.
+      const resizeObserver = new (getOwnerWindow(canvas).ResizeObserver)(() => {
         // ResizeObserver runs before paint; avoid stretching the previous bitmap.
         measureAndRenderChartRef.current({ immediate: true });
       });
@@ -2110,8 +2111,12 @@ export const TradingViewNativeChart = memo(
             }
             toolsContainer={sharedDrawingTools?.container}
             toolsRef={drawingToolsRef}
-            isCollapsed={sharedDrawingTools?.isCollapsed}
-            onCollapsedChange={sharedDrawingTools?.onCollapsedChange}
+            isCollapsed={
+              (sharedDrawingTools ?? drawingToolsCollapse)?.isCollapsed
+            }
+            onCollapsedChange={
+              (sharedDrawingTools ?? drawingToolsCollapse)?.onCollapsedChange
+            }
           />
         ) : null}
         {leftAxisWidth > 0 && chartSettings.options.yAxis ? (

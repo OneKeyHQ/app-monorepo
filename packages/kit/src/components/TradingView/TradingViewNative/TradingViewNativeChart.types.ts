@@ -16,6 +16,7 @@ import type {
   ITradingViewNativeCandleTimeMode,
   ITradingViewNativeChartLeafComponent,
   ITradingViewNativeChartType,
+  ITradingViewNativeDrawingToolsCollapse,
   ITradingViewNativeInitialRightOffset,
   ITradingViewNativePriceSelection,
   ITradingViewNativeReferenceLineAction,
@@ -54,6 +55,8 @@ export interface ITradingViewNativeChartProps {
    */
   restoreDrawingColor?: IDrawingColorRestorer;
   enableDrawings?: boolean;
+  /** Web: the drawing tools column's collapse state, kept by the host. */
+  drawingToolsCollapse?: ITradingViewNativeDrawingToolsCollapse;
   enableNavigationControls?: boolean;
   prioritizePageScroll?: boolean;
   holdToInspect?: boolean;

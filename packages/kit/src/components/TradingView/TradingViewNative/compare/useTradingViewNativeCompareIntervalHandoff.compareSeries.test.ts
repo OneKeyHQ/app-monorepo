@@ -22,6 +22,13 @@ const mockLogWarn = jest.fn<void, [{ info: string }]>();
 jest.mock('../data/providers/createTradingViewNativeDataProvider', () => ({
   createTradingViewNativeDataProvider: () => mockProvider.current,
 }));
+// Jest maps every components path to one stub module; the compare series hook
+// has to read the real visibility here.
+jest.mock('@onekeyhq/components/src/hooks/useVisibilityChange', () =>
+  jest.requireActual<typeof import('@onekeyhq/shared/src/utils/appVisibility')>(
+    '@onekeyhq/shared/src/utils/appVisibility',
+  ),
+);
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     networkDoctor: {
