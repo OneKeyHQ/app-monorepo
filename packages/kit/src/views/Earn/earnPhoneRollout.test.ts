@@ -33,16 +33,16 @@ beforeEach(() => {
 });
 
 describe('the phone design phases (PHONE-BUILD-PLAN §4.6)', () => {
-  // This release ships Phases 1-6 (DECISIONS 12-07); a rollback turns one
-  // off again
-  it('ships every phone phase in this release', () => {
+  // Mobile/small-screen phases stay off while only Desktop/Web redesign ships;
+  // dev overrides can turn phases on while respecting phase dependencies.
+  it('keeps every phone phase off by default in this release', () => {
     expect(EARN_PHONE_ROLLOUT).toEqual({
-      earnSheet: true,
-      sheets: true,
-      portfolio: true,
-      home: true,
-      loans: true,
-      guide: true,
+      earnSheet: false,
+      sheets: false,
+      portfolio: false,
+      home: false,
+      loans: false,
+      guide: false,
     });
     expect([...EARN_PHONE_PHASES].toSorted()).toEqual(
       Object.keys(EARN_PHONE_ROLLOUT).toSorted(),
@@ -50,10 +50,10 @@ describe('the phone design phases (PHONE-BUILD-PLAN §4.6)', () => {
   });
 
   it('turns a phase either way by its override, else as released', () => {
-    expect(isEarnPhonePhaseOn('sheets')).toBe(true);
-    expect(isEarnPhonePhaseOn('sheets', { sheets: false })).toBe(false);
-    expect(isEarnPhonePhaseOn('earnSheet', { earnSheet: false })).toBe(false);
-    expect(isEarnPhonePhaseOn('earnSheet', { sheets: true })).toBe(true);
+    expect(isEarnPhonePhaseOn('sheets')).toBe(false);
+    expect(isEarnPhonePhaseOn('sheets', { sheets: true })).toBe(true);
+    expect(isEarnPhonePhaseOn('earnSheet', { earnSheet: true })).toBe(true);
+    expect(isEarnPhonePhaseOn('earnSheet', { sheets: true })).toBe(false);
   });
 
   it('takes a phase into effect only with the phases it builds on', () => {
@@ -89,8 +89,8 @@ describe('the phone design phases (PHONE-BUILD-PLAN §4.6)', () => {
     expect(
       isEarnPhonePhaseInEffect('guide', { ...allOn, earnSheet: false }),
     ).toBe(false);
-    // As released, the guide is on, with every phase it builds on
-    expect(isEarnPhonePhaseInEffect('guide')).toBe(true);
+    // As released, the guide is off
+    expect(isEarnPhonePhaseInEffect('guide')).toBe(false);
   });
 
   it('reads a phase in effect through the hook', () => {
@@ -114,7 +114,12 @@ describe('the phone design phases (PHONE-BUILD-PLAN §4.6)', () => {
     );
   });
 
-  it('draws the phone panel where the desktop design is not drawn', () => {
+  it('draws the phone panel where the desktop design is not drawn when enabled', () => {
+    expect(renderHook(() => useIsEarnPhoneSheet()).result.current).toBe(false);
+    mockDevSettings = {
+      enabled: true,
+      settings: { earnPhonePhases: { earnSheet: true } },
+    };
     expect(renderHook(() => useIsEarnPhoneSheet()).result.current).toBe(true);
     mockIsEarnDesktopDesign = true;
     expect(renderHook(() => useIsEarnPhoneSheet()).result.current).toBe(false);
@@ -123,10 +128,10 @@ describe('the phone design phases (PHONE-BUILD-PLAN §4.6)', () => {
   it("honors the dev settings' override only in dev mode", () => {
     mockDevSettings = {
       enabled: false,
-      settings: { earnPhonePhases: { earnSheet: false } },
+      settings: { earnPhonePhases: { earnSheet: true } },
     };
-    expect(renderHook(() => useIsEarnPhoneSheet()).result.current).toBe(true);
-    mockDevSettings = { ...mockDevSettings, enabled: true };
     expect(renderHook(() => useIsEarnPhoneSheet()).result.current).toBe(false);
+    mockDevSettings = { ...mockDevSettings, enabled: true };
+    expect(renderHook(() => useIsEarnPhoneSheet()).result.current).toBe(true);
   });
 });
