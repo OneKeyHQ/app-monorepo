@@ -167,9 +167,9 @@ export function useTxDataGroups({
   );
 }
 
-// Whether the transaction's nonce can be changed here: the custom nonce setting is on, and the network lets it change.
-function useTxNonceEditable({ networkId }: { networkId: string }) {
+function useTxAdvancedSettings({ networkId }: { networkId: string }) {
   const [unsignedTxs] = useUnsignedTxsAtom();
+  const [{ decodedTxs }] = useDecodedTxsAtom();
   const [settings] = useSettingsPersistAtom();
   const vaultSettings = usePromiseResult(
     async () =>
@@ -205,7 +205,11 @@ function useTxNonceEditable({ networkId }: { networkId: string }) {
       vaultSettings?.canEditNonce,
     ],
   );
-  return { vaultSettings, canEditNonce: Boolean(canEditNonce) };
+  const hasTxData = Boolean(
+    vaultSettings?.canEditData ||
+    decodedTxs?.some((tx) => tx.showRawTxOnConfirm),
+  );
+  return { hasTxData, canEditNonce: Boolean(canEditNonce) };
 }
 
 // The transaction's nonce: whether it can be changed here, its current value, the check on a new one, and the form
@@ -214,7 +218,7 @@ function useTxNonce({ accountId, networkId }: IProps) {
   const intl = useIntl();
   const [unsignedTxs] = useUnsignedTxsAtom();
   const { updateTxAdvancedSettings } = useSignatureConfirmActions().current;
-  const { vaultSettings, canEditNonce } = useTxNonceEditable({ networkId });
+  const { hasTxData, canEditNonce } = useTxAdvancedSettings({ networkId });
 
   const currentNonce = new BigNumber(unsignedTxs[0]?.nonce ?? 0).toFixed();
 
@@ -294,7 +298,7 @@ function useTxNonce({ accountId, networkId }: IProps) {
   );
 
   return {
-    vaultSettings,
+    hasTxData,
     canEditNonce,
     currentNonce,
     form,
@@ -305,7 +309,7 @@ function useTxNonce({ accountId, networkId }: IProps) {
 function TxAdvancedSettings(props: IProps) {
   const intl = useIntl();
   const dataGroup = useTxDataGroups(props);
-  const { vaultSettings, canEditNonce, currentNonce, form, nonceRules } =
+  const { hasTxData, canEditNonce, currentNonce, form, nonceRules } =
     useTxNonce(props);
 
   const renderAdvancedSettings = useCallback(
@@ -355,7 +359,7 @@ function TxAdvancedSettings(props: IProps) {
     [canEditNonce, currentNonce, dataGroup, form, intl, nonceRules],
   );
 
-  if (!canEditNonce && !vaultSettings?.canEditData) {
+  if (!canEditNonce && !hasTxData) {
     return null;
   }
 
@@ -428,11 +432,11 @@ function TxMoreRows({
   onOpenData: () => void;
 }) {
   const intl = useIntl();
-  const { vaultSettings } = useTxNonceEditable({ networkId });
+  const { hasTxData } = useTxAdvancedSettings({ networkId });
   return (
     <>
       <TxNonceRow accountId={accountId} networkId={networkId} />
-      {vaultSettings?.canEditData ? (
+      {hasTxData ? (
         <SignatureConfirmRow
           label={intl.formatMessage({ id: ETranslations.transaction_data })}
           onPress={onOpenData}
@@ -462,4 +466,4 @@ function TxDataPage({
   );
 }
 
-export { TxAdvancedSettings, TxDataPage, TxMoreRows, useTxNonceEditable };
+export { TxAdvancedSettings, TxDataPage, TxMoreRows, useTxAdvancedSettings };
