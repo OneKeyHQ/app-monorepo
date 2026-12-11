@@ -967,6 +967,35 @@ describe.each([
       expect(mockConfirmSwap).not.toHaveBeenCalled();
     });
 
+    it('lets a whole payment go on a preview run out, as its send asks for its own quote (12-11)', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+        />,
+      );
+      await settleQuote();
+      const label = action().textContent;
+      expect(action().disabled).toBe(false);
+      // Its preview is past its 15 s: a swap's press asks for a fresh one
+      // first, the payment across does not
+      await act(async () => {
+        jest.advanceTimersByTime(15_001);
+      });
+      expect(
+        screen.queryByRole('button', {
+          name: 'swap_page.button_refresh_quotes',
+        }),
+      ).toBeNull();
+      expect(action().textContent).toBe(label);
+      expect(action().disabled).toBe(false);
+      mockRunWays.mockClear();
+      await act(async () => fireEvent.click(action()));
+      expect(mockRunWays).toHaveBeenCalledTimes(1);
+    });
+
     it('sends nothing where the provider turns the amount down, or the wallet is closed on it', async () => {
       mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
       mockPrepareSwap.mockReset().mockResolvedValue({

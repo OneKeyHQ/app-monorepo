@@ -2319,12 +2319,17 @@ export function EarnRouterSwapDepositForm({
     isIdle && retainedFunding?.status === 'funded' && !isDisabled;
   // An unknown swap is rechecked from its own line (T5), never the button
   const canReconcile = isIdle && retainedFunding?.status === 'submitted';
+  // The whole payment asks for its own quote as it goes (sendEarnTransfer),
+  // and the wallet's confirmation shows that one: a preview run out (15 s)
+  // doesn't hold its press for a refresh that changes nothing it confirms
+  // (12-11). A preview that failed is still asked for again
+  const sendsOwnQuote = isTransfer && ways.phase === 'idle';
   const showsRefreshQuote =
     isIdle &&
     canQuote &&
     !retainedFunding &&
     !overridesState &&
-    (isQuoteExpired ||
+    ((isQuoteExpired && !sendsOwnQuote) ||
       isRefreshingQuote ||
       (quoteState.amount === amount && quoteState.reason === 'unknown'));
   const canRefreshQuote =
