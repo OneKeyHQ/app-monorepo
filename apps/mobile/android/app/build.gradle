@@ -443,15 +443,14 @@ def syncWebEmbedAssets(appProjectRootDir, destinations) {
             commandLine 'node', "${appProjectRootDir}/plugins/mobileLockdown.js", '--verify-staged-web-embed', source.absolutePath
         }
     }
-    if (!source.exists()) {
-        return
-    }
     destinations.each { destination ->
         def target = file("${destination}/web-embed")
         delete target
-        copy {
-            from source
-            into target
+        if (source.exists()) {
+            copy {
+                from source
+                into target
+            }
         }
     }
 }
