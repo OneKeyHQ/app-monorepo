@@ -1,6 +1,12 @@
 import { useIntl } from 'react-intl';
 
-import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  Icon,
+  SizableText,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import type { ColorTokens } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
@@ -21,8 +27,10 @@ import type { IBorrowBalance } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowBalanceRawAmount } from '../../../components/borrowBalance.utils';
 
+import { RESERVE_ACTION_LABEL } from './reserveFormSides';
 import { estimateReserveEarnings24h } from './reservePosition.utils';
 
+import type { IReserveAction, IReserveActionButton } from './reserveFormSides';
 import type { IReservePositionRow } from '../hooks/useReserveAccountPosition';
 
 export type IReservePositionHealth = {
@@ -42,6 +50,10 @@ type IReservePositionSectionProps = {
   // estimate (12-06, states A and B)
   totalEarned?: IEarnPositionTotalEarned;
   onOpenPortfolio: () => void;
+  // The wide page's ways out, each on the row of what it takes out (12-11):
+  // Withdraw beside what is supplied, Repay beside what is borrowed
+  exits?: Partial<Record<'withdraw' | 'repay', IReserveActionButton>>;
+  onAction?: (action: IReserveAction) => void;
 };
 
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
@@ -290,10 +302,15 @@ function WideHolding({
   title,
   row,
   withColumnTitles,
+  exit,
+  onAction,
 }: {
   title: string;
   row: IReservePositionRow;
   withColumnTitles: boolean;
+  // The way out of this holding, on its own row
+  exit?: IReserveActionButton;
+  onAction?: (action: IReserveAction) => void;
 }) {
   const intl = useIntl();
   const currencyInfo = useCurrency();
@@ -332,6 +349,24 @@ function WideHolding({
           <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
             {row.token.symbol}
           </SizableText>
+          {/* As a holding's Redeem stands on its row in My portfolio and on
+              a vault's page: the same button, in the same place */}
+          {exit && onAction ? (
+            <Button
+              testID={`borrow-reserve-${exit.action}`}
+              ml="$1"
+              flexShrink={0}
+              size="small"
+              variant="secondary"
+              aria-label={`${intl.formatMessage({
+                id: RESERVE_ACTION_LABEL[exit.action],
+              })} ${row.token.symbol}`}
+              disabled={exit.isDisabled}
+              onPress={() => onAction(exit.action)}
+            >
+              {intl.formatMessage({ id: RESERVE_ACTION_LABEL[exit.action] })}
+            </Button>
+          ) : null}
         </XStack>
         <XStack {...COLUMN.amount}>
           <AmountText
@@ -396,8 +431,10 @@ function NarrowHolding({
 
 /**
  * Your position (12-04, D340, D363, P290, P295): what the account holds of
- * this reserve, with the way to its market's card in My portfolio. Only the
- * page reads here: Withdraw and Repay are the page's buttons
+ * this reserve, with the way to its market's card in My portfolio. On the
+ * wide page each holding's way out stands on its own row (12-11): Withdraw
+ * beside what is supplied, Repay beside what is borrowed; the narrow page
+ * keeps them in its foot
  */
 export function ReservePositionSection({
   isWide,
@@ -407,6 +444,8 @@ export function ReservePositionSection({
   health,
   totalEarned,
   onOpenPortfolio,
+  exits,
+  onAction,
 }: IReservePositionSectionProps) {
   const intl = useIntl();
   if (!supplied && !borrowed) {
@@ -442,6 +481,8 @@ export function ReservePositionSection({
               title={suppliedTitle}
               row={supplied}
               withColumnTitles
+              exit={exits?.withdraw}
+              onAction={onAction}
             />
           ) : null}
           {borrowed ? (
@@ -449,6 +490,8 @@ export function ReservePositionSection({
               title={borrowedTitle}
               row={borrowed}
               withColumnTitles={!supplied}
+              exit={exits?.repay}
+              onAction={onAction}
             />
           ) : null}
         </YStack>
