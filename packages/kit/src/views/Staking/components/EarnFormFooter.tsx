@@ -112,7 +112,12 @@ export function EarnFormFooter({
   confirmText?: string;
   confirmButtonProps: IButtonProps;
   // A second way beside the button, as wide as it (Receive beside Buy)
-  secondaryAction?: { label: string; onPress: () => void; disabled?: boolean };
+  secondaryAction?: {
+    label: string;
+    onPress: () => void;
+    disabled?: boolean;
+    loading?: boolean;
+  };
   keyboardStage?: ReactNode;
   extraContent?: ReactNode;
   // The in-app keypad's zone (Send's), given the button: in the modal's
@@ -142,6 +147,7 @@ export function EarnFormFooter({
         size="large"
         {...extra}
         disabled={secondaryAction.disabled}
+        loading={secondaryAction.loading}
         onPress={secondaryAction.onPress}
       >
         {secondaryAction.label}
