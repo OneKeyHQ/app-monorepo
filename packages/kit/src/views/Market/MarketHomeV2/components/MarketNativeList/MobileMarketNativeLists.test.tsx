@@ -1228,12 +1228,14 @@ describe('native market listing favorites', () => {
       expect(metricCount()).toBe(expectedCount);
       expect(Boolean(mockNativeHeader)).toBe(expectedCount !== undefined);
       const row = mockNativeSnapshot?.rows[0] as {
+        title?: string;
         subtitle?: string;
         subtitlePrefix?: { text: string };
         volumeSubtitle?: boolean;
       };
       expect(row.volumeSubtitle).toBeUndefined();
-      expect(row.subtitlePrefix?.text).toBe('Apple');
+      expect(row.title).toBe('Apple');
+      expect(row.subtitlePrefix?.text).toBe('AAPL');
       if (expectedMode === 'three') {
         expect(row.subtitle).toBeUndefined();
       } else {
