@@ -253,6 +253,8 @@ export function useHistoryFilteredList(
     failed: serverFailed,
     txs: serverTxs,
     hasMore: serverHasMore,
+    loadingMore: serverLoadingMore,
+    more: serverMore,
   } = server;
 
   return useMemo(() => {
@@ -282,12 +284,23 @@ export function useHistoryFilteredList(
       : !hasMore || reachesRangeStart;
     const scopeStart =
       !isAllNetworks && !complete && oldest > 0 ? oldest : undefined;
-    const onLoadMore =
-      !fromServer && !serverLoading && !isAllNetworks && hasMore && loadMore
-        ? () => {
-            void loadMore();
-          }
-        : undefined;
+    // Load more goes on with the server's answer: its next batch, or a retry
+    // after a failure. Without one, older pages of the list are loaded.
+    const serverCanMore =
+      serverActive && !serverLoading && (serverFailed || serverHasMore);
+    let onLoadMore: (() => void) | undefined;
+    if (serverCanMore) onLoadMore = serverMore;
+    else if (
+      !fromServer &&
+      !serverLoading &&
+      !isAllNetworks &&
+      hasMore &&
+      loadMore
+    )
+      onLoadMore = () => {
+        void loadMore();
+      };
+    const loadingMore = serverCanMore ? serverLoadingMore : isLoadingMore;
 
     let ListEmptyComponent: ReactElement | undefined;
     if (serverLoading) ListEmptyComponent = <HistoryFilterLoading />;
@@ -297,7 +310,7 @@ export function useHistoryFilteredList(
           scopeStart={scopeStart}
           recentOnly={isAllNetworks}
           onLoadMore={onLoadMore}
-          isLoadingMore={isLoadingMore}
+          isLoadingMore={loadingMore}
         />
       );
     // Load more where older pages can still hold matches; nothing under a
@@ -306,7 +319,7 @@ export function useHistoryFilteredList(
     let ListFooterComponent: ReactElement | null | undefined;
     if (active && onLoadMore && filtered.length > 0) {
       ListFooterComponent = (
-        <HistoryFilterLoadMore onPress={onLoadMore} isLoading={isLoadingMore} />
+        <HistoryFilterLoadMore onPress={onLoadMore} isLoading={loadingMore} />
       );
     } else if (active && fromServer && !serverHasMore) {
       ListFooterComponent = null;
@@ -342,6 +355,8 @@ export function useHistoryFilteredList(
     serverFailed,
     serverTxs,
     serverHasMore,
+    serverLoadingMore,
+    serverMore,
     isAllNetworks,
     hasMore,
     rangeStart,

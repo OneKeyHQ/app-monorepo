@@ -214,6 +214,48 @@ describe('useHistoryServerQuery', () => {
     );
   });
 
+  it('asks again after a failure when Load more is pressed', async () => {
+    mockFetch.mockRejectedValueOnce(new Error('timeout'));
+    const { result } = renderQuery({
+      tokenIdOnNetwork: 'usdc',
+      refreshKey: 'r1',
+    });
+    await waitFor(() => expect(result.current.failed).toBe(true));
+
+    mockFetch.mockResolvedValueOnce(page([tx('a', 2)]));
+    act(() => result.current.more());
+    expect(result.current.loadingMore).toBe(true);
+    await waitFor(() => expect(result.current.failed).toBe(false));
+    expect(result.current.txs.map((t) => t.id)).toEqual(['a']);
+    expect(result.current.loadingMore).toBe(false);
+    expect(mockFetch.mock.calls[1]?.[0]).not.toHaveProperty('page');
+  });
+
+  it('goes on past the page budget when Load more is pressed', async () => {
+    // Every page has one row and points at the next, up to page 9.
+    mockFetch.mockImplementation(async (params) => {
+      const n = (params as { page?: number }).page ?? 1;
+      return {
+        txs: [tx(`p${n}`, 1000 - n)],
+        hasMoreOnChainHistory: n < 9,
+        next: n < 9 ? `c${n}` : undefined,
+      };
+    });
+    const { result } = renderQuery({
+      tokenIdOnNetwork: 'usdc',
+      refreshKey: 'r1',
+    });
+    await waitFor(() => expect(result.current.txs).toHaveLength(8));
+    expect(result.current.hasMore).toBe(true);
+
+    act(() => result.current.more());
+    await waitFor(() => expect(result.current.txs).toHaveLength(9));
+    expect(result.current.hasMore).toBe(false);
+    expect(mockFetch.mock.calls[8]?.[0]).toEqual(
+      expect.objectContaining({ page: 9, cursor: 'c8' }),
+    );
+  });
+
   it('ignores an answer that arrives after the question changed', async () => {
     const stale = deferred<IPage>();
     mockFetch.mockReturnValueOnce(stale.promise);

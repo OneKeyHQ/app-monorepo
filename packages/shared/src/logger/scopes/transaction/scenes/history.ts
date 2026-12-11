@@ -7,8 +7,9 @@ export class HistoryScene extends BaseScene {
   @LogToLocal({ level: 'warn' })
   public filterQueryFailed(params: {
     networkId: string;
-    // `refresh`: the same question was answered before.
-    stage: 'initial' | 'refresh';
+    // `refresh`: the same question was answered before; `more`: a retry or
+    // the next batch, asked for with Load more.
+    stage: 'initial' | 'refresh' | 'more';
     // The page that failed, counted from 1.
     page: number;
     // The error's class, never its message.
