@@ -62,19 +62,14 @@ export function setPerpsChartTradeSetting<
 }
 
 /**
- * The settings panels' switch for positions and orders. Layouts without a
- * liquidation line switch leave the value the others keep for that line.
+ * The settings panels' switch for positions and orders. Only layouts without a
+ * liquidation line switch show it, so it leaves the value the others keep for
+ * that line.
  */
 export function setPerpsChartLinesSetting<
   T extends IStoredPerpsChartTradeSettings,
->(
-  settings: T,
-  value: boolean,
-  { hasLiquidationLineSwitch }: { hasLiquidationLineSwitch: boolean },
-): T {
-  return hasLiquidationLineSwitch
-    ? setPerpsChartTradeSetting(settings, 'showChartLines', value)
-    : { ...settings, showChartLines: value };
+>(settings: T, value: boolean): T {
+  return { ...settings, showChartLines: value };
 }
 
 export function filterPerpsChartLines(

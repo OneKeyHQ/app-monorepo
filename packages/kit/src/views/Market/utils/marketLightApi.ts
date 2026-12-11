@@ -2,6 +2,10 @@ import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
 import { getEndpointByServiceName } from '@onekeyhq/shared/src/config/endpointsMap';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { getDefaultLocale } from '@onekeyhq/shared/src/locale/getDefaultLocale';
+import {
+  getMarketBasicConfigValidUntil,
+  requestMarketBasicConfig,
+} from '@onekeyhq/shared/src/request/marketBasicConfigApi';
 import requestHelper from '@onekeyhq/shared/src/request/requestHelper';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
@@ -10,6 +14,7 @@ import {
   isXmrUnavailableOnWeb,
 } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { getDeviceTimeZone } from '@onekeyhq/shared/src/utils/timeZoneUtils';
 import {
   EServiceEndpointEnum,
   type IApiClientResponse,
@@ -497,23 +502,19 @@ const fetchMarketTokenListBatchLight = async (
   return { list: cachedResults };
 };
 
+const invalidatedMarketBasicConfigs = new WeakSet<IMarketBasicConfigResponse>();
+
 // Keyed by locale: category names are localized and onboarding switches the
 // language without reloading the page.
 const memoizedFetchMarketBasicConfigLight = memoizee(
-  async (locale: string) => {
+  async (locale: string, timeZone: string) => {
     markMarketPerf('market-light-api-basic-config-start');
     const client = await getUtilityClient();
-    const response = (
-      await client.get<IMarketBasicConfigResponse>(
-        '/utility/v2/market/basic-config',
-        {
-          params: {
-            configVersion: 2,
-          },
-          headers: { 'x-onekey-request-locale': locale },
-        },
-      )
-    ).data;
+    const response = await requestMarketBasicConfig({
+      client,
+      locale,
+      timeZone,
+    });
     markMarketPerf('market-light-api-basic-config-end');
     if (
       response.data.networkList?.some((network) =>
@@ -549,11 +550,26 @@ const resolveMarketBasicConfigLocale = async () => {
 
 const fetchMarketBasicConfigLight = async () => {
   const locale = await resolveMarketBasicConfigLocale();
+  const timeZone = getDeviceTimeZone();
   try {
-    return await memoizedFetchMarketBasicConfigLight(locale);
+    const response = await memoizedFetchMarketBasicConfigLight(
+      locale,
+      timeZone,
+    );
+    const validUntil = getMarketBasicConfigValidUntil(response);
+    if (validUntil === undefined || validUntil * 1000 <= Date.now()) {
+      if (!invalidatedMarketBasicConfigs.has(response)) {
+        invalidatedMarketBasicConfigs.add(response);
+        void memoizedFetchMarketBasicConfigLight.delete(locale, timeZone);
+      }
+      if (validUntil !== undefined) {
+        return await memoizedFetchMarketBasicConfigLight(locale, timeZone);
+      }
+    }
+    return response;
   } catch (error) {
     // Drop only the failed locale so other cached locales stay usable offline.
-    void memoizedFetchMarketBasicConfigLight.delete(locale);
+    void memoizedFetchMarketBasicConfigLight.delete(locale, timeZone);
     throw error;
   }
 };

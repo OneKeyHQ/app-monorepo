@@ -1,7 +1,7 @@
 import type { IPackageRef } from './checkPackageAge.ts';
 
 /**
- * Parse a `git diff` of yarn.lock to extract newly added packages.
+ * Parse a `git diff` of yarn.lock to extract added or changed npm resolutions.
  *
  * Yarn Berry lockfile entries look like:
  *   "package-name@npm:^1.0.0":
@@ -31,6 +31,9 @@ export function parseLockfileDiff(diff: string): IPackageRef[] {
       let version: string | undefined;
       // Look for version and resolution in the next few added lines
       for (let j = i + 1; j < Math.min(i + 8, lines.length); j += 1) {
+        if (/^@@|^[+ ][^\s+]/.test(lines[j])) {
+          break;
+        }
         const versionMatch = /^\+\s+version:\s+(.+)$/.exec(lines[j]);
         if (versionMatch && !version) {
           version = versionMatch[1].trim();
@@ -46,6 +49,19 @@ export function parseLockfileDiff(diff: string): IPackageRef[] {
         }
       }
       if (version) {
+        const key = `${name}@${version}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          results.push({ name, version });
+        }
+      }
+    } else {
+      // Also catch in-place updates where an existing descriptor header is
+      // unchanged in the diff, but its resolved npm version changed.
+      const resMatch = resolutionPattern.exec(line);
+      if (resMatch) {
+        const name = resMatch[1];
+        const version = resMatch[2];
         const key = `${name}@${version}`;
         if (!seen.has(key)) {
           seen.add(key);

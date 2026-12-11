@@ -1,0 +1,492 @@
+import { useIntl } from 'react-intl';
+
+import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
+import type { ColorTokens } from '@onekeyhq/components';
+import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
+import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
+import { Token } from '@onekeyhq/kit/src/components/Token';
+import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
+import {
+  hasEarnTotalEarnedHistory,
+  isEarnTotalEarnedDataUsable,
+} from '@onekeyhq/kit/src/views/Earn/components/EarnTotalEarned/earnTotalEarned.utils';
+import { EarnTotalEarnedValue } from '@onekeyhq/kit/src/views/Earn/components/EarnTotalEarned/EarnTotalEarnedValue';
+import { EarnTotalEarnedWindow } from '@onekeyhq/kit/src/views/Earn/components/EarnTotalEarned/EarnTotalEarnedWindow';
+import type { IEarnPositionTotalEarned } from '@onekeyhq/kit/src/views/Earn/hooks/usePortfolioEarnings';
+import { DottedUnderlineText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/DottedUnderline';
+import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
+import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IBorrowBalance } from '@onekeyhq/shared/types/staking';
+
+import { getBorrowBalanceRawAmount } from '../../../components/borrowBalance.utils';
+
+import { estimateReserveEarnings24h } from './reservePosition.utils';
+
+import type { IReservePositionRow } from '../hooks/useReserveAccountPosition';
+
+export type IReservePositionHealth = {
+  text?: string;
+  color?: ColorTokens;
+};
+
+type IReservePositionSectionProps = {
+  isWide: boolean;
+  networkId: string;
+  supplied?: IReservePositionRow;
+  borrowed?: IReservePositionRow;
+  // Set where the account owes in the market: the Health Factor stands for
+  // the position then, as a loan's does (P290, D363)
+  health?: IReservePositionHealth;
+  // The supply's Total earned once the server counts it; none keeps the 24h
+  // estimate (12-06, states A and B)
+  totalEarned?: IEarnPositionTotalEarned;
+  onOpenPortfolio: () => void;
+};
+
+const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
+
+function AmountText({
+  balance,
+  symbol,
+  size,
+}: {
+  balance: IBorrowBalance;
+  symbol: string;
+  size: '$bodyMd' | '$bodyMdMedium';
+}) {
+  const amount = getBorrowBalanceRawAmount(balance);
+  if (amount === undefined) {
+    return <EarnText text={balance.title} size={size} numberOfLines={1} />;
+  }
+  return (
+    <NumberSizeableTextWrapper
+      hideValue
+      size={size}
+      formatter="balance"
+      formatterOptions={{ tokenSymbol: symbol }}
+      numberOfLines={1}
+    >
+      {amount}
+    </NumberSizeableTextWrapper>
+  );
+}
+
+function FiatText({
+  balance,
+  currency,
+  size,
+  color,
+}: {
+  balance: IBorrowBalance;
+  currency: string;
+  size: '$bodyLgMedium' | '$bodyMd' | '$bodySm';
+  color: '$text' | '$textSubdued';
+}) {
+  if (!balance.fiatValue) {
+    return (
+      <EarnText
+        text={balance.description}
+        size={size}
+        color={color}
+        numberOfLines={1}
+      />
+    );
+  }
+  return (
+    <NumberSizeableTextWrapper
+      hideValue
+      size={size}
+      color={color}
+      formatter="value"
+      formatterOptions={{ currency }}
+      numberOfLines={1}
+    >
+      {balance.fiatValue}
+    </NumberSizeableTextWrapper>
+  );
+}
+
+function PortfolioLink({ onPress }: { onPress: () => void }) {
+  const intl = useIntl();
+  return (
+    <XStack
+      testID="borrow-reserve-my-portfolio"
+      role="button"
+      ml="auto"
+      ai="center"
+      cursor="pointer"
+      onPress={onPress}
+      {...buildKeyboardPressProps(onPress, 2)}
+    >
+      <SizableText size="$bodyMdMedium" color="$textSubdued">
+        {intl.formatMessage({ id: ETranslations.earn_my_portfolio__title })}
+      </SizableText>
+      <Icon
+        size="$bodySmMedium"
+        name="ChevronRightSmallOutline"
+        color="$iconSubdued"
+      />
+    </XStack>
+  );
+}
+
+type ICellProps =
+  | { p: '$3'; width: '25%'; minWidth: 0 }
+  | { flex: 1; minWidth: 0 };
+
+/**
+ * The supply's Total earned (P207's cell, as the vault page draws it): named
+ * first, then the figure in the token. A press opens its periods, or says
+ * why the figure waits while the server indexes the supply (D833); a supply
+ * that has earned nothing yet reads a plain "+0" with nothing to open, and
+ * nothing opens while amounts are hidden
+ */
+function TotalEarnedCell({
+  totalEarned,
+  cellProps,
+}: {
+  totalEarned: IEarnPositionTotalEarned;
+  cellProps: ICellProps;
+}) {
+  const intl = useIntl();
+  const [{ hideValue }] = useSettingsValuePersistAtom();
+  const { data, value, syncing } = totalEarned;
+  const isPressable =
+    syncing ||
+    (!hideValue &&
+      hasEarnTotalEarnedHistory({ data, value, ratePerDay: 0 }) &&
+      isEarnTotalEarnedDataUsable(data));
+  const label = intl.formatMessage({
+    id: ETranslations.earn_referral_total_earned,
+  });
+  const cell = (
+    <YStack gap="$2">
+      {isPressable ? (
+        <DottedUnderlineText size="$bodyMd" color="$textSubdued">
+          {label}
+        </DottedUnderlineText>
+      ) : (
+        <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
+          {label}
+        </SizableText>
+      )}
+      <EarnTotalEarnedValue
+        testID="borrow-reserve-position-total-earned-value"
+        value={value}
+        unit={data.unit}
+        syncing={syncing}
+        size="$bodyLgMedium"
+        numberOfLines={1}
+      />
+    </YStack>
+  );
+  return (
+    <YStack {...cellProps} testID="borrow-reserve-position-total-earned">
+      {isPressable ? (
+        <EarnTotalEarnedWindow data={data} syncing={syncing}>
+          {cell}
+        </EarnTotalEarnedWindow>
+      ) : (
+        cell
+      )}
+    </YStack>
+  );
+}
+
+/**
+ * The figures over the holdings (12-04): with a loan in the market, its
+ * Health Factor; a supply alone, its value and what it earned: Total earned
+ * once the server counts it, else what a day earns, never both
+ */
+function PositionCells({
+  isWide,
+  supplied,
+  health,
+  totalEarned,
+}: Pick<
+  IReservePositionSectionProps,
+  'isWide' | 'supplied' | 'health' | 'totalEarned'
+>) {
+  const intl = useIntl();
+  const currencyInfo = useCurrency();
+  const cellProps: ICellProps = isWide
+    ? { p: '$3', width: '25%', minWidth: 0 }
+    : { flex: 1, minWidth: 0 };
+  const label = (id: ETranslations) => (
+    <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
+      {intl.formatMessage({ id })}
+    </SizableText>
+  );
+  if (health) {
+    return (
+      <YStack {...cellProps} gap="$2" testID="borrow-reserve-position-health">
+        {label(ETranslations.defi_health_factor)}
+        <SizableText
+          size="$bodyLgMedium"
+          color={health.text ? health.color : '$textSubdued'}
+          fontVariant={TABULAR_NUMS}
+          numberOfLines={1}
+        >
+          {health.text || '–'}
+        </SizableText>
+      </YStack>
+    );
+  }
+  const earnings24h = totalEarned
+    ? undefined
+    : estimateReserveEarnings24h(supplied);
+  return (
+    <>
+      <YStack {...cellProps} gap="$2" testID="borrow-reserve-position-value">
+        {label(ETranslations.global_value)}
+        {supplied ? (
+          <FiatText
+            balance={supplied.balance}
+            currency={currencyInfo.symbol}
+            size="$bodyLgMedium"
+            color="$text"
+          />
+        ) : null}
+      </YStack>
+      {totalEarned ? (
+        <TotalEarnedCell totalEarned={totalEarned} cellProps={cellProps} />
+      ) : (
+        <YStack {...cellProps} gap="$2" testID="borrow-reserve-position-24h">
+          {label(ETranslations.earn_24h_earnings)}
+          {earnings24h ? (
+            <NumberSizeableTextWrapper
+              hideValue
+              size="$bodyLgMedium"
+              color={earnings24h.gt(0) ? '$textSuccess' : '$text'}
+              formatter="value"
+              formatterOptions={{
+                currency: currencyInfo.symbol,
+                showPlusMinusSigns: earnings24h.gt(0),
+              }}
+              numberOfLines={1}
+            >
+              {earnings24h.toFixed()}
+            </NumberSizeableTextWrapper>
+          ) : (
+            <SizableText size="$bodyLgMedium" color="$textSubdued">
+              –
+            </SizableText>
+          )}
+        </YStack>
+      )}
+    </>
+  );
+}
+
+// The wide table's columns (D340): the token, then the amount, the value
+const COLUMN = {
+  token: { width: 352, flexGrow: 0, flexShrink: 1, minWidth: 160 },
+  amount: { flex: 3, minWidth: 72 },
+  value: { flex: 2, minWidth: 72, ai: 'flex-end' },
+} as const;
+
+function WideHolding({
+  title,
+  row,
+  withColumnTitles,
+}: {
+  title: string;
+  row: IReservePositionRow;
+  withColumnTitles: boolean;
+}) {
+  const intl = useIntl();
+  const currencyInfo = useCurrency();
+  const strip = (text?: string) =>
+    text ? (
+      <SizableText size="$bodySmMedium" color="$textSubdued" numberOfLines={1}>
+        {text}
+      </SizableText>
+    ) : null;
+  return (
+    <YStack>
+      <XStack h="$8" px="$2" gap="$5" ai="center" bg="$bgSubdued">
+        <XStack {...COLUMN.token}>{strip(title)}</XStack>
+        <XStack {...COLUMN.amount}>
+          {strip(
+            withColumnTitles
+              ? intl.formatMessage({ id: ETranslations.content__amount })
+              : undefined,
+          )}
+        </XStack>
+        <XStack {...COLUMN.value} jc="flex-end">
+          {strip(
+            withColumnTitles
+              ? intl.formatMessage({ id: ETranslations.global_value })
+              : undefined,
+          )}
+        </XStack>
+      </XStack>
+      <XStack px="$2" py="$2" minHeight="$9" gap="$5" ai="center">
+        <XStack {...COLUMN.token} gap="$2" ai="center">
+          <Token
+            size="sm"
+            tokenImageUri={row.token.logoURI}
+            symbol={row.token.symbol}
+          />
+          <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
+            {row.token.symbol}
+          </SizableText>
+        </XStack>
+        <XStack {...COLUMN.amount}>
+          <AmountText
+            balance={row.balance}
+            symbol={row.token.symbol}
+            size="$bodyMd"
+          />
+        </XStack>
+        <XStack {...COLUMN.value} jc="flex-end">
+          <FiatText
+            balance={row.balance}
+            currency={currencyInfo.symbol}
+            size="$bodyMd"
+            color="$text"
+          />
+        </XStack>
+      </XStack>
+    </YStack>
+  );
+}
+
+function NarrowHolding({
+  title,
+  row,
+  networkId,
+}: {
+  title: string;
+  row: IReservePositionRow;
+  networkId: string;
+}) {
+  const currencyInfo = useCurrency();
+  return (
+    <YStack bg="$bgSubdued" borderRadius="$3" pt="$2" px="$3" pb="$3" gap="$4">
+      <SizableText size="$bodySmMedium" color="$textSubdued">
+        {title}
+      </SizableText>
+      <XStack gap="$2" ai="flex-start">
+        <Token
+          size="md"
+          tokenImageUri={row.token.logoURI}
+          symbol={row.token.symbol}
+          networkId={networkId}
+          showNetworkIcon
+        />
+        <YStack flex={1} minWidth={0}>
+          <AmountText
+            balance={row.balance}
+            symbol={row.token.symbol}
+            size="$bodyMdMedium"
+          />
+          <FiatText
+            balance={row.balance}
+            currency={currencyInfo.symbol}
+            size="$bodySm"
+            color="$textSubdued"
+          />
+        </YStack>
+      </XStack>
+    </YStack>
+  );
+}
+
+/**
+ * Your position (12-04, D340, D363, P290, P295): what the account holds of
+ * this reserve, with the way to its market's card in My portfolio. Only the
+ * page reads here: Withdraw and Repay are the page's buttons
+ */
+export function ReservePositionSection({
+  isWide,
+  networkId,
+  supplied,
+  borrowed,
+  health,
+  totalEarned,
+  onOpenPortfolio,
+}: IReservePositionSectionProps) {
+  const intl = useIntl();
+  if (!supplied && !borrowed) {
+    return null;
+  }
+  const title = intl.formatMessage({
+    id: ETranslations.earn_loan_position__title,
+  });
+  const suppliedTitle = intl.formatMessage({
+    id: ETranslations.wallet_defi_asset_type_supplied,
+  });
+  const borrowedTitle = intl.formatMessage({
+    id: ETranslations.wallet_defi_asset_type_borrowed,
+  });
+  if (isWide) {
+    return (
+      <YStack testID="borrow-reserve-position">
+        <XStack ai="center" pb="$2" gap="$3">
+          <SizableText size="$headingXl">{title}</SizableText>
+          <PortfolioLink onPress={onOpenPortfolio} />
+        </XStack>
+        <XStack flexWrap="wrap" mx="$-3">
+          <PositionCells
+            isWide
+            supplied={supplied}
+            health={health}
+            totalEarned={totalEarned}
+          />
+        </XStack>
+        <YStack mt="$6" gap="$2">
+          {supplied ? (
+            <WideHolding
+              title={suppliedTitle}
+              row={supplied}
+              withColumnTitles
+            />
+          ) : null}
+          {borrowed ? (
+            <WideHolding
+              title={borrowedTitle}
+              row={borrowed}
+              withColumnTitles={!supplied}
+            />
+          ) : null}
+        </YStack>
+      </YStack>
+    );
+  }
+  return (
+    <YStack gap="$6" testID="borrow-reserve-position">
+      <YStack gap="$2">
+        <XStack ai="center" gap="$3">
+          <SizableText size="$headingMd">{title}</SizableText>
+          <PortfolioLink onPress={onOpenPortfolio} />
+        </XStack>
+        <XStack gap="$6">
+          <PositionCells
+            isWide={false}
+            supplied={supplied}
+            health={health}
+            totalEarned={totalEarned}
+          />
+        </XStack>
+      </YStack>
+      <YStack gap="$3">
+        {supplied ? (
+          <NarrowHolding
+            title={suppliedTitle}
+            row={supplied}
+            networkId={networkId}
+          />
+        ) : null}
+        {borrowed ? (
+          <NarrowHolding
+            title={borrowedTitle}
+            row={borrowed}
+            networkId={networkId}
+          />
+        ) : null}
+      </YStack>
+    </YStack>
+  );
+}

@@ -3,9 +3,12 @@ import { useContext, useMemo } from 'react';
 import { I18nManager, useWindowDimensions } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import {
+  ReduceMotion,
   cancelAnimation,
   useSharedValue,
   withDecay,
+  withDelay,
+  withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -13,6 +16,7 @@ import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/H
 
 import {
   TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+  TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY,
   TRADING_VIEW_NATIVE_CROSSHAIR_LONG_PRESS_DURATION,
   TRADING_VIEW_NATIVE_CROSSHAIR_TAP_MAX_DISTANCE,
   TRADING_VIEW_NATIVE_PAN_DRAG_RATIO,
@@ -29,14 +33,15 @@ import {
 import { isTradingViewNativePriceAxisTouch } from '../utils/priceAxisScale';
 import {
   getTradingViewNativeSubIndicatorLegendHitRegions,
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 } from '../utils/subIndicatorRender';
+import { getTradingViewNativeSubIndicatorPaneStackLayout } from '../utils/subIndicatorRender/layout';
 import {
   getTradingViewNativeTimeAxisZoomScaleAfterDrag,
   isTradingViewNativeTimeAxisTouch,
 } from '../utils/timeAxisScale';
 
-import { getTradingViewNativeSkiaTextFont } from './chartSkiaText';
+import { measureChartTextWidth } from './chartSkiaText';
 
 import type { ITradingViewNativeChartRuntime } from './chartRuntime';
 import type { ITradingViewNativeSkiaResources } from './chartSkiaRenderer';
@@ -54,7 +59,7 @@ const MIN_FLING_VELOCITY = 100;
 export function useTradingViewNativeChartGestures({
   chartRuntime,
   decayOffset,
-  isClickInteractionEnabled: allowClickInteraction,
+  isClickInteractionEnabled,
   holdToInspect = false,
   isCrosshairEnabled,
   onChartDragStart,
@@ -77,6 +82,7 @@ export function useTradingViewNativeChartGestures({
   onInteractionChange?: (isInteracting: boolean) => void;
   onSubIndicatorSettingsPress: (
     indicator: ITradingViewNativeSubIndicator,
+    instanceId?: string,
   ) => void;
   priceAxisResetGesture: GestureType;
   priceAxisScaleGesture: GestureType;
@@ -93,13 +99,20 @@ export function useTradingViewNativeChartGestures({
   const shouldWaitForPageScroll =
     prioritizePageScroll && headerScrollGestures.length > 0;
   const hasMultipleCrosshairTouches = useSharedValue(false);
-  const pressedSubIndicatorSettingsTarget =
-    useSharedValue<ITradingViewNativeSubIndicator | null>(null);
+  const pressedSubIndicatorSettingsTarget = useSharedValue<{
+    indicator: ITradingViewNativeSubIndicator;
+    instanceId: string;
+  } | null>(null);
 
   const panStartTranslationX = useSharedValue(0);
   const isLongPressCrosshairStarted = useSharedValue(false);
+  const isCrosshairTouchLifted = useSharedValue(false);
+  const isPanMovingCrosshair = useSharedValue(false);
+  const crosshairIdleTimer = useSharedValue(0);
   const activeGestures = useSharedValue(0);
-  const isClickInteractionEnabled = allowClickInteraction && !holdToInspect;
+  // A crosshair that stays after the finger lifts takes the drags on the
+  // chart, a tap dismisses it, and it hides by itself when left alone.
+  const keepsCrosshairAfterRelease = isCrosshairEnabled && !holdToInspect;
   return useMemo(() => {
     const setInteraction = (bit: number, active: boolean) => {
       'worklet';
@@ -129,7 +142,7 @@ export function useTradingViewNativeChartGestures({
 
       const runtime = chartRuntime.value;
       return isTradingViewNativePriceAxisTouch({
-        priceAxisHeight: runtime.size.height - timeAxisHeight,
+        priceAxisHeight: runtime.size.height,
         priceAxisWidth: priceAxisWidth.value,
         width: runtime.size.width,
         x,
@@ -142,7 +155,13 @@ export function useTradingViewNativeChartGestures({
 
       const runtime = chartRuntime.value;
       return isTradingViewNativeTimeAxisTouch({
-        height: runtime.size.height,
+        height: getTradingViewNativeSubIndicatorPaneStackLayout({
+          height: runtime.size.height,
+          timeAxisAboveIndicators: true,
+          paneCount: runtime.subIndicatorPanes.length,
+          panes: runtime.subIndicatorPanes,
+          timeAxisHeight,
+        }).top,
         priceAxisWidth: priceAxisWidth.value,
         timeAxisHeight,
         width: runtime.size.width,
@@ -166,7 +185,7 @@ export function useTradingViewNativeChartGestures({
         ),
         height: runtime.size.height,
         pointCount: runtime.points.length,
-        timeAxisHeight,
+        timeAxisHeight: 0,
         type: 'crosshairMoved',
         x,
         y,
@@ -180,6 +199,7 @@ export function useTradingViewNativeChartGestures({
     const hideCrosshair = () => {
       'worklet';
 
+      cancelAnimation(crosshairIdleTimer);
       const runtime = chartRuntime.value;
       chartRuntime.value = {
         ...runtime,
@@ -187,6 +207,24 @@ export function useTradingViewNativeChartGestures({
           type: 'crosshairHidden',
         }),
       };
+    };
+
+    const hideCrosshairWhenIdle = () => {
+      'worklet';
+
+      // Assigning the next animation ends the one still waiting.
+      crosshairIdleTimer.value = 0;
+      crosshairIdleTimer.value = withDelay(
+        TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY,
+        withTiming(1, { duration: 0 }, (finished) => {
+          'worklet';
+
+          if (finished) hideCrosshair();
+        }),
+        // The wait is a timer, not motion. Reduce Motion skips delays, which
+        // would hide the crosshair as the finger lifts.
+        ReduceMotion.Never,
+      );
     };
 
     const onCrosshairTouchesDown = (
@@ -197,6 +235,7 @@ export function useTradingViewNativeChartGestures({
 
       if (event.numberOfTouches === 1) {
         hasMultipleCrosshairTouches.value = false;
+        isCrosshairTouchLifted.value = false;
       } else if (event.numberOfTouches > 1) {
         // Keep crosshair callbacks blocked until a new touch sequence begins.
         hasMultipleCrosshairTouches.value = true;
@@ -241,17 +280,14 @@ export function useTradingViewNativeChartGestures({
       const regions = getTradingViewNativeSubIndicatorLegendHitRegions({
         height: runtime.size.height,
         measureTextWidth: (text) =>
-          getTradingViewNativeSkiaTextFont(
-            text,
-            resources.value.fonts.legend,
-            resources.value.legendSubscriptFont,
-          ).measureText(text).width,
+          measureChartTextWidth(text, 'legend', resources.value),
         panes: runtime.subIndicatorPanes,
+        timeAxisAboveIndicators: true,
         pointIndex,
         priceAxisX,
         timeAxisHeight,
       });
-      return getTradingViewNativeSubIndicatorLegendIndicatorAtPoint({
+      return getTradingViewNativeSubIndicatorLegendPaneAtPoint({
         regions,
         x,
         y,
@@ -263,12 +299,18 @@ export function useTradingViewNativeChartGestures({
       .activateAfterLongPress(TRADING_VIEW_NATIVE_CROSSHAIR_LONG_PRESS_DURATION)
       .maxPointers(1)
       .onTouchesDown(onCrosshairTouchesDown)
+      .onTouchesUp(() => {
+        'worklet';
+
+        isCrosshairTouchLifted.value = true;
+      })
       .onStart((event) => {
         'worklet';
         setInteraction(1, true);
         isLongPressCrosshairStarted.value = true;
 
         cancelAnimation(decayOffset);
+        cancelAnimation(crosshairIdleTimer);
         updateCrosshair(event.x, event.y);
       })
       .onUpdate((event) => {
@@ -283,12 +325,23 @@ export function useTradingViewNativeChartGestures({
         isLongPressCrosshairStarted.value = false;
 
         if (success && !holdToInspect) {
+          hideCrosshairWhenIdle();
           return;
         }
-        // A tap fails the long press only after the tap gesture has placed
-        // the crosshair, so a press that never started must not hide it.
-        // Without click interaction, a tap still dismisses the crosshair.
+        // With click interaction a tap fails the long press first and the
+        // tap gesture then shows or dismisses the crosshair, so a press that
+        // never started must leave it alone. Without click interaction, a
+        // tap still dismisses the crosshair.
         if (!didStart && isClickInteractionEnabled) {
+          return;
+        }
+        // A drag fails the long press with the finger still down. A crosshair
+        // left on the chart stays there for the pan to move.
+        if (
+          !didStart &&
+          keepsCrosshairAfterRelease &&
+          !isCrosshairTouchLifted.value
+        ) {
           return;
         }
         hideCrosshair();
@@ -302,10 +355,17 @@ export function useTradingViewNativeChartGestures({
       .onEnd((event, success) => {
         'worklet';
 
-        if (success) {
-          cancelAnimation(decayOffset);
-          updateCrosshair(event.x, event.y);
+        if (!success) {
+          return;
         }
+        // A tap shows the crosshair and the next one dismisses it.
+        if (chartRuntime.value.crosshair.visible) {
+          hideCrosshair();
+          return;
+        }
+        cancelAnimation(decayOffset);
+        updateCrosshair(event.x, event.y);
+        hideCrosshairWhenIdle();
       });
 
     const subIndicatorSettingsGesture = Gesture.Tap()
@@ -325,9 +385,13 @@ export function useTradingViewNativeChartGestures({
       .onEnd((_event, success) => {
         'worklet';
 
-        const indicator = pressedSubIndicatorSettingsTarget.value;
-        if (success && indicator) {
-          scheduleOnRN(onSubIndicatorSettingsPress, indicator);
+        const target = pressedSubIndicatorSettingsTarget.value;
+        if (success && target) {
+          scheduleOnRN(
+            onSubIndicatorSettingsPress,
+            target.indicator,
+            target.instanceId,
+          );
         }
       })
       .onFinalize(() => {
@@ -361,6 +425,15 @@ export function useTradingViewNativeChartGestures({
       .onStart((event) => {
         'worklet';
         setInteraction(2, true);
+        // While the crosshair is on the chart a drag moves it: the chart
+        // stays where it is until the crosshair is dismissed.
+        isPanMovingCrosshair.value =
+          keepsCrosshairAfterRelease && chartRuntime.value.crosshair.visible;
+        if (isPanMovingCrosshair.value) {
+          cancelAnimation(crosshairIdleTimer);
+          updateCrosshair(event.x, event.y);
+          return;
+        }
         notifyChartDragStart();
 
         // Discard movement accumulated while the page decided the drag direction.
@@ -393,6 +466,10 @@ export function useTradingViewNativeChartGestures({
       .onUpdate((event) => {
         'worklet';
 
+        if (isPanMovingCrosshair.value) {
+          updateCrosshair(event.x, event.y);
+          return;
+        }
         const runtime = chartRuntime.value;
         const translationX = event.translationX - panStartTranslationX.value;
         const nextRuntimeState = reduceTradingViewNativeChartRuntime(runtime, {
@@ -427,6 +504,9 @@ export function useTradingViewNativeChartGestures({
       .onEnd((event) => {
         'worklet';
 
+        if (isPanMovingCrosshair.value) {
+          return;
+        }
         if (Math.abs(event.velocityX) >= MIN_FLING_VELOCITY) {
           const runtime = chartRuntime.value;
           const { minOffset, maxOffset } = getTradingViewNativePanOffsetBounds({
@@ -447,6 +527,10 @@ export function useTradingViewNativeChartGestures({
       .onFinalize(() => {
         'worklet';
         setInteraction(2, false);
+        if (isPanMovingCrosshair.value) {
+          isPanMovingCrosshair.value = false;
+          if (chartRuntime.value.crosshair.visible) hideCrosshairWhenIdle();
+        }
 
         const runtime = chartRuntime.value;
         chartRuntime.value = {
@@ -671,6 +755,10 @@ export function useTradingViewNativeChartGestures({
   }, [
     activeGestures,
     isLongPressCrosshairStarted,
+    isCrosshairTouchLifted,
+    isPanMovingCrosshair,
+    crosshairIdleTimer,
+    keepsCrosshairAfterRelease,
     panStartTranslationX,
     chartRuntime,
     decayOffset,

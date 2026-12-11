@@ -702,6 +702,48 @@ describe('SimpleDbEntitySwapHistory durable mutations', () => {
     expect(written?.histories).toEqual([resolved, swapSuccess]);
   });
 
+  it('updates only the matching private send funding transaction and source account', async () => {
+    const source = createHistoryItem({
+      id: 'shared-deposit',
+      protocol: EProtocolOfExchange.PRIVATE_SEND,
+      status: ESwapTxHistoryStatus.PENDING,
+    });
+    source.accountInfo.sender.accountId = 'test-account';
+    const otherAccount: ISwapTxHistory = {
+      ...source,
+      accountInfo: {
+        ...source.accountInfo,
+        sender: { ...source.accountInfo.sender, accountId: 'other-account' },
+      },
+    };
+    const otherNetwork: ISwapTxHistory = {
+      ...source,
+      accountInfo: {
+        ...source.accountInfo,
+        sender: { ...source.accountInfo.sender, networkId: 'evm--10' },
+      },
+    };
+    const otherDeposit: ISwapTxHistory = {
+      ...source,
+      txInfo: { ...source.txInfo, txId: 'other-deposit' },
+    };
+    const updated = {
+      ...source,
+      baseInfo: { ...source.baseInfo, fromAmount: '1.1' },
+    };
+
+    const written = await runUpdate(
+      { histories: [otherAccount, otherNetwork, otherDeposit, source] },
+      updated,
+    );
+    expect(written?.histories).toEqual([
+      otherAccount,
+      otherNetwork,
+      otherDeposit,
+      updated,
+    ]);
+  });
+
   it.each(['SwapQuickeXPrivateSend', 'SwapRocketXPrivateSend'])(
     'preserves fees learned after the status snapshot for %s',
     async (provider) => {

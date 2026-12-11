@@ -643,14 +643,16 @@ export const validateUrl = (
     )
       ? normalizedPublicIpAddressUrl
       : `http://${normalizedPublicIpAddressUrl}`;
-    if (isURL(httpUrl, { protocols: ['http'] })) {
+    if (isURL(httpUrl, { protocols: ['http'], validate_length: false })) {
       return httpUrl;
     }
   }
 
-  // Try to validate with HTTPS protocol
+  // Try to validate with HTTPS protocol. Skip validator's 2084-char cap:
+  // long URLs (e.g. Google searches for long non-ASCII queries) are valid and
+  // would otherwise be wrapped into a search for the URL itself.
   const httpsUrl = `https://${urlWithoutProtocol}`;
-  if (isURL(httpsUrl, { protocols: ['https'] })) {
+  if (isURL(httpsUrl, { protocols: ['https'], validate_length: false })) {
     return httpsUrl;
   }
 

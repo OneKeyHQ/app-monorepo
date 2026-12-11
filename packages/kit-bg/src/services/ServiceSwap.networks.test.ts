@@ -3,6 +3,11 @@ import axios from 'axios';
 import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
 import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  settingsAtomInitialValue,
+  settingsPersistAtom,
+} from '../states/jotai/atoms/settings';
+
 import ServiceSwap from './ServiceSwap';
 
 function createService() {
@@ -35,6 +40,47 @@ describe('ServiceSwap network configuration errors', () => {
   });
   afterAll(() => {
     globalThis.$onekeyIsInBackground = previousBackgroundScope;
+  });
+
+  beforeEach(() => {
+    jest
+      .spyOn(settingsPersistAtom, 'get')
+      .mockResolvedValue(settingsAtomInitialValue);
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('shares an overlapping catalog read while retaining each caller’s local options', async () => {
+    const { service, get, getAllNetworks } = createService();
+    get.mockResolvedValue({ data: { code: 0, data: [] } });
+    await Promise.all([
+      service.fetchSwapNetworks({ autoHandleError: false }),
+      service.fetchSwapNetworks({
+        autoHandleError: false,
+        refreshClientNetworks: true,
+      }),
+    ]);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(getAllNetworks).toHaveBeenCalledWith({ clearCache: undefined });
+    expect(getAllNetworks).toHaveBeenCalledWith({ clearCache: true });
+    await service.fetchSwapNetworks({ autoHandleError: false });
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the default and silent toast policies independent on a shared failure', async () => {
+    const { service, get } = createService();
+    get.mockRejectedValue(new axios.AxiosError('timeout', 'ECONNABORTED'));
+    await Promise.all([
+      expect(service.fetchSwapNetworks()).rejects.toMatchObject({
+        code: 'ECONNABORTED',
+        autoToast: true,
+      }),
+      expect(
+        service.fetchSwapNetworks({ autoHandleError: false }),
+      ).rejects.toMatchObject({ code: 'ECONNABORTED', autoToast: false }),
+    ]);
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it.each([

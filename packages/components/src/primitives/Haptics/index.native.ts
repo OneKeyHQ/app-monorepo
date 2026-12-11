@@ -2,8 +2,10 @@ import {
   NotificationFeedbackType,
   impactAsync,
   notificationAsync,
+  performAndroidHapticsAsync,
   selectionAsync,
 } from 'expo-haptics';
+import { Platform } from 'react-native';
 
 import type { IHaptics } from './type';
 import type { ImpactFeedbackStyle } from 'expo-haptics';
@@ -54,6 +56,18 @@ export const Haptics: IHaptics = {
       return;
     }
     void notificationAsync(NotificationFeedbackType.Error);
+  },
+
+  android(type, fallback) {
+    if (!enabled || Platform.OS !== 'android') {
+      return;
+    }
+    // The module rejects a constant the phone's Android doesn't have yet.
+    performAndroidHapticsAsync(type).catch(() => {
+      if (fallback) {
+        performAndroidHapticsAsync(fallback).catch(() => {});
+      }
+    });
   },
 };
 

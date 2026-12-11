@@ -2,9 +2,9 @@ import { merge } from 'lodash';
 import natsort from 'natsort';
 
 import appGlobals from '../../appGlobals';
-import { getLoggerScopeKeys } from '../loggerRegistry';
 
 import { createDefaultLoggerConfig } from './loggerConfigShared';
+import { getLoggerDebugCatalogScopeKeys } from './loggerDebugCatalogScopeKeys';
 
 import type { ILoggerConfig } from './loggerConfigShared';
 import type { BaseScene } from '../base/baseScene';
@@ -19,7 +19,7 @@ export class LoggerDebugCatalog {
     // Hoist comparator once — natsort() allocates internally each call
     const compare = natsort({ insensitive: true });
 
-    getLoggerScopeKeys()
+    getLoggerDebugCatalogScopeKeys()
       .toSorted(compare)
       .forEach((scope) => {
         config.enabled[scope] = config.enabled[scope] || {};

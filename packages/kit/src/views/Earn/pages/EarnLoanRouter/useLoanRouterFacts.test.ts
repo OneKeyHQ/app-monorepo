@@ -3,6 +3,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   getLoanLtvBar,
   getLoanRouteMetrics,
+  hasLoanSupplySettled,
   isLoanPlanStopped,
 } from './loanRouter.utils';
 import {
@@ -255,6 +256,77 @@ it('reads the exact WETH wallet balance separately from the native ETH balance',
   );
 });
 
+it('reads the raw supplied number, not the amount rounded for display', async () => {
+  mockGetReserves.mockResolvedValueOnce({
+    supplied: {
+      assets: [
+        {
+          reserveAddress: 'wbtc',
+          token: { symbol: 'WBTC' },
+          suppliedAmount: { number: '0.0000001', amount: '0' },
+        },
+      ],
+    },
+    borrowed: { assets: [] },
+    supply: { assets: [] },
+    borrow: { assets: [] },
+  });
+  const position = await readLoanRoutePosition({
+    route,
+    networkAccountId: 'account',
+  });
+  expect(position?.collateralSupplied).toBe('0.0000001');
+  // A supply of that size counts as settled
+  expect(
+    hasLoanSupplySettled({
+      before: '0',
+      amount: '0.0000001',
+      current: position?.collateralSupplied,
+    }),
+  ).toBe(true);
+});
+
+describe('the WETH wallet balance', () => {
+  const wethAddress = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+  const nativeRoute = {
+    ...route,
+    collateral: {
+      ...route.collateral,
+      address: '',
+      reserveAddress: '',
+      symbol: 'ETH',
+      decimals: 18,
+    },
+  };
+
+  it.each([
+    ['the raw number first', { number: '1.5', amount: '1' }, '1.5'],
+    ['the amount without a number', { amount: '2' }, '2'],
+    ['nothing from the title alone', { title: { text: '3' } }, undefined],
+  ])('reads %s', async (_case, walletBalance, expected) => {
+    mockGetReserves.mockResolvedValueOnce({
+      supply: {
+        assets: [
+          {
+            reserveAddress: wethAddress,
+            token: { address: wethAddress, symbol: 'WETH', decimals: 18 },
+            walletBalance,
+          },
+        ],
+      },
+    });
+    const position = await readLoanRoutePosition({
+      route: nativeRoute,
+      networkAccountId: 'account',
+    });
+    expect(position?.wrappedWalletBalance).toEqual(
+      expected === undefined
+        ? undefined
+        : { address: wethAddress, amount: expected },
+    );
+  });
+});
+
 function prepareLoanOwner() {
   mockGetEarnAccount.mockResolvedValueOnce({
     accountId: 'account',
@@ -434,3 +506,98 @@ it.each([
     }
   },
 );
+
+it.each([
+  [false, '0.5', true],
+  [true, '0.5', undefined],
+  [undefined, '0.5', undefined],
+  [false, '0', undefined],
+])(
+  'reads whether supplied collateral is switched off (usage %s, %s supplied)',
+  async (usageAsCollateral, amount, collateralOff) => {
+    mockGetReserves.mockResolvedValueOnce({
+      supplied: {
+        assets: [
+          {
+            reserveAddress: 'wbtc',
+            token: { symbol: 'WBTC' },
+            suppliedAmount: { amount },
+            usageAsCollateral,
+          },
+        ],
+      },
+      borrowed: { assets: [] },
+      supply: { assets: [] },
+      borrow: { assets: [] },
+    });
+    const position = await readLoanRoutePosition({
+      route,
+      networkAccountId: 'account',
+    });
+    expect(position?.collateralOff).toBe(collateralOff);
+  },
+);
+
+it('refuses a loan that leans on collateral switched off, not a supply alone', async () => {
+  mockGetReserves.mockResolvedValueOnce({
+    supplied: {
+      assets: [
+        {
+          reserveAddress: 'wbtc',
+          token: { symbol: 'WBTC' },
+          suppliedAmount: { amount: '0.5', fiatValue: '1150' },
+          liquidationLtv: '80',
+          usageAsCollateral: false,
+        },
+      ],
+    },
+    borrowed: { assets: [] },
+    supply: { assets: [] },
+    borrow: {
+      assets: [{ reserveAddress: 'usdc', token: { symbol: 'USDC' } }],
+    },
+  });
+  const position = await readLoanRoutePosition({
+    route,
+    networkAccountId: 'account',
+    expectedAccountAddress: '0xowner',
+  });
+  if (!position)
+    throw new OneKeyLocalError('Expected a resolved account position');
+  expect(position.collateralOff).toBe(true);
+  const check = (
+    plan: { collateralAmount: string; borrowAmount: string },
+    current = position,
+  ) => {
+    mockDetails
+      .mockResolvedValueOnce({
+        oraclePrice: '2,300.98',
+        supply: {
+          canBeCollateral: true,
+          maxLtv: { text: { text: '75.00%' } },
+          liquidationLtv: { text: { text: '80.00%' } },
+        },
+      })
+      .mockResolvedValueOnce({ oraclePrice: '1', liquidity: '2.45M' });
+    return canSupplyForLoan({
+      route,
+      accountId: 'account',
+      expectedAccountAddress: '0xowner',
+      position: current,
+      ...plan,
+    });
+  };
+  await expect(
+    check({ collateralAmount: '1', borrowAmount: '70' }),
+  ).resolves.toBe(false);
+  await expect(
+    check({ collateralAmount: '1', borrowAmount: '' }),
+  ).resolves.toBe(true);
+  // The same plan goes in once the switch is on
+  await expect(
+    check(
+      { collateralAmount: '1', borrowAmount: '70' },
+      { ...position, collateralOff: undefined },
+    ),
+  ).resolves.toBe(true);
+});

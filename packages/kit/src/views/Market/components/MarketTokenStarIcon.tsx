@@ -21,7 +21,7 @@ export function MarketTokenStarIcon({
           right="$-1"
           top="$-1"
         >
-          <Icon name="StarSolid" size="$3.5" />
+          <Icon name="StarSolid" size="$3.5" color="$iconActive" />
         </Stack>
       ) : null}
     </Stack>

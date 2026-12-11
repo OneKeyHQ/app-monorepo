@@ -47,6 +47,7 @@ import { usePerpsMidPrice } from '../../../hooks/usePerpsMidPrice';
 import { useShowPositionShare } from '../../../hooks/useShowPositionShare';
 import { PerpTestIDs } from '../../../testIDs';
 import { PERP_TEXT_ACTION_HOVER_STYLE } from '../../../utils/styleUtils';
+import { PositionLeverageBadge } from '../../PositionLeverageBadge';
 import { showAddPositionDialog } from '../AddPositionModal';
 import { showAdjustPositionMarginDialog } from '../AdjustPositionMarginModal';
 import { showClosePositionDialog } from '../ClosePositionModal';
@@ -561,6 +562,7 @@ const PositionRowDesktopTPSL = memo(
             <XStack
               alignItems="center"
               gap="$1"
+              // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- The desktop position row only mounts outside native.
               cursor={canSetTpsl ? 'pointer' : undefined}
               onPress={canSetTpsl ? onSetTpsl : undefined}
             >
@@ -870,15 +872,10 @@ const PositionRowMobileHeader = memo(
           >
             {assetInfo.assetSymbol}
           </SizableText>
-          <SizableText
-            bg="$bgSubdued"
-            borderRadius={2}
-            px="$1"
-            color="$textSubdued"
-            fontSize={10}
-          >
-            {assetInfo.leverageType} {assetInfo.leverage}x
-          </SizableText>
+          <PositionLeverageBadge
+            marginMode={assetInfo.leverageType}
+            leverage={assetInfo.leverage}
+          />
         </XStack>
         <IconButton
           testID="perp-icon-btn"

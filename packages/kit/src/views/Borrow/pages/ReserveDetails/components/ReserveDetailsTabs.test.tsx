@@ -150,6 +150,12 @@ jest.mock('@onekeyhq/components', () => {
     },
   };
 });
+jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return {
+    useIsEarnDesktopDesign: () => React.useContext(mockEnvironment).wide,
+  };
+});
 jest.mock('react-native-pager-view', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
@@ -522,4 +528,66 @@ it('keeps the existing wide-screen chart layout outside the pager', () => {
   expect(screen.getByTestId('wide-charts')).toBeTruthy();
   expect(screen.queryByTestId('reserve-pager')).toBeNull();
   expect(screen.getByText('USDC overview')).toBeTruthy();
+});
+
+it('opens on the side the page was opened for, and reports each tab it moves to (P290, P291)', () => {
+  const onTabChange = jest.fn<void, [string]>();
+  renderTabs(
+    <ReserveDetailsTabs
+      {...route}
+      details={details}
+      header={<div>Reserve overview</div>}
+      initialTab="borrow"
+      onTabChange={onTabChange}
+    />,
+  );
+  expect(latest().initialPage).toBe(1);
+  selected('borrow');
+  expect(onTabChange).not.toHaveBeenCalled();
+  press('more');
+  expect(onTabChange).toHaveBeenLastCalledWith('more');
+  press('supply');
+  expect(onTabChange).toHaveBeenLastCalledWith('supply');
+});
+
+it('opens on Supply info by default', () => {
+  renderTabs(
+    <ReserveDetailsTabs
+      {...route}
+      details={details}
+      header={<div>Reserve overview</div>}
+    />,
+  );
+  expect(latest().initialPage).toBe(0);
+  selected('supply');
+});
+
+it('puts Your position over the tabs narrow, and after the figures wide (12-04)', () => {
+  const position = <div data-testid="your-position">Your position</div>;
+  const view = renderTabs(
+    <DetailsPart {...partProps} position={position} initialTab="borrow" />,
+  );
+  const pager = screen.getByTestId('reserve-pager');
+  const block = screen.getByTestId('your-position');
+  // In the pager's header, ahead of the tab bar
+  expect(pager.contains(block)).toBe(true);
+  expect(
+    block.compareDocumentPosition(screen.getByRole('tablist')) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  selected('borrow');
+  view.unmount();
+
+  mockWide = true;
+  renderTabs(<DetailsPart {...partProps} position={position} />);
+  expect(screen.queryByTestId('reserve-pager')).toBeNull();
+  const wideBlock = screen.getByTestId('your-position');
+  expect(
+    screen.getByText('USDC overview').compareDocumentPosition(wideBlock) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    wideBlock.compareDocumentPosition(screen.getByTestId('wide-charts')) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });

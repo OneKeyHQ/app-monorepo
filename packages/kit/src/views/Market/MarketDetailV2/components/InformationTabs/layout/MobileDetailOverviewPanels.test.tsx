@@ -24,9 +24,13 @@ jest.mock('@onekeyhq/components', () => {
     Stack: Box,
     XStack: Box,
     SizableText: Box,
-    Tabs: { ScrollView: Box },
   };
 });
+jest.mock('./MarketDetailScrollView', () => ({
+  MarketDetailScrollView: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
 jest.mock('../../../hooks/useTokenDetail', () => ({
   useTokenDetail: jest.fn(),
 }));

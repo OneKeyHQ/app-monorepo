@@ -10,6 +10,7 @@ import {
   Icon,
   ScrollView,
   SizableText,
+  Spinner,
   XStack,
   getSharedButtonStyles,
   useTheme,
@@ -47,13 +48,13 @@ function CategoryTab({
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
   let inactiveBackground = theme.bgStrong.val;
-  let activeBackground = theme.bgAccent.val;
+  let activeBackground = theme.bgPrimary.val;
   if (pressed) {
     inactiveBackground = theme.bgStrongActive.val;
-    activeBackground = theme.bgAccentActive.val;
+    activeBackground = theme.bgPrimaryActive.val;
   } else if (hovered) {
     inactiveBackground = theme.bgStrongHover.val;
-    activeBackground = theme.bgAccentHover.val;
+    activeBackground = theme.bgPrimaryHover.val;
   }
   const inactiveText = theme.text.val;
   const activeText = theme.textInverse.val;
@@ -121,7 +122,7 @@ function CategoryTab({
           <Animated.View
             style={[{ position: 'absolute', top: 0, left: 0 }, starStyle]}
           >
-            <Icon name="StarSolid" size="$5" color="$bgAccent" />
+            <Icon name="StarSolid" size="$5" color="$iconActive" />
           </Animated.View>
         </XStack>
       ) : (
@@ -136,12 +137,14 @@ function CategoryTab({
 export function SimpleMarketCategories({
   tabs,
   selectedId,
+  isLoading = false,
   onSelect,
   indexDecimal,
 }: {
   indexDecimal: SharedValue<number>;
   tabs: { tabId: string; name: string }[];
   selectedId: string;
+  isLoading?: boolean;
   onSelect: (tabId: string) => void;
 }) {
   const [tabHeight, setTabHeight] = useState(32);
@@ -149,8 +152,12 @@ export function SimpleMarketCategories({
   const scrollRef = useRef<IScrollViewRef>(null);
   const layouts = useRef(new Map<string, { x: number; width: number }>());
   const viewportWidth = useRef(0);
+  const initialTabAtStart = useRef<string | undefined>(selectedId);
   const lastReveal = useRef<{ tabId: string; x: number } | null>(null);
   const revealTab = useCallback((tabId: string, force = false) => {
+    // Late-arriving categories can move the initial tab without changing selection.
+    if (!force && tabId === initialTabAtStart.current) return;
+    initialTabAtStart.current = undefined;
     const layout = layouts.current.get(tabId);
     if (!layout || !viewportWidth.current || !scrollRef.current) return;
     const x = Math.max(
@@ -194,7 +201,7 @@ export function SimpleMarketCategories({
         revealSelected();
       }}
     >
-      <XStack gap="$3" py="$1" px="$5">
+      <XStack gap="$3" pt="$1" px="$5">
         {tabs.map((tab, index) => (
           <CategoryTab
             key={tab.tabId}
@@ -216,6 +223,9 @@ export function SimpleMarketCategories({
             }}
           />
         ))}
+        {isLoading ? (
+          <Spinner testID="perps-simple-categories-loading" />
+        ) : null}
       </XStack>
     </ScrollView>
   );

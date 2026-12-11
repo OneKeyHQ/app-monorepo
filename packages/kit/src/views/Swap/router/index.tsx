@@ -82,6 +82,11 @@ export const ModalSwapStack: IModalFlowNavigatorConfig<
     translationId: ETranslations.global_trade,
   },
   {
+    name: EModalSwapRoutes.SwapStockFunding,
+    component: SwapMainLandModal,
+    translationId: ETranslations.global_trade,
+  },
+  {
     name: EModalSwapRoutes.SwapProviderSelect,
     component: SwapProviderSelectModal,
     translationId: ETranslations.provider_title,

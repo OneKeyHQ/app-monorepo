@@ -12,7 +12,7 @@ import { TokenSupplementaryInfo } from '../../TokenSupplementaryInfo/TokenSupple
 import { TopCoinsOverviewContent } from '../../TopCoinsOverview/TopCoinsOverviewContent';
 import { StockMobileOverview } from '../StockMobileOverview';
 
-import { MarketDetailScrollView } from './MarketDetailScroll';
+import { MarketDetailScrollView } from './MarketDetailScrollView';
 
 import type { useStockFinancials } from '../../StockFinancials/useStockFinancials';
 

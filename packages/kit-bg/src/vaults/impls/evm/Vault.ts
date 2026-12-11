@@ -725,6 +725,13 @@ export default class Vault extends VaultBase {
 
         // native token transfer
         if (tokenInfo.isNative) {
+          // The data is sent as is, so refuse anything a node cannot decode
+          // rather than passing it on or dropping the user's message.
+          if (hexData && !hexUtils.isHexBytesString(hexData)) {
+            throw new OneKeyLocalError(
+              'buildEncodedTx ERROR: transferInfo.hexData is not a valid hex string',
+            );
+          }
           return {
             from,
             to,
@@ -735,7 +742,7 @@ export default class Vault extends VaultBase {
               }),
             ),
             // only attach custom hex data to native token transfer
-            data: hexData && hexUtils.isHexString(hexData) ? hexData : '0x',
+            data: hexData || '0x',
           };
         }
 
@@ -1629,11 +1636,17 @@ export default class Vault extends VaultBase {
 
     const nativeTx = await parseToNativeTx({ encodedTx });
 
-    // try using value=0 to calculate native transfer gas limit to avoid maximum transfer failure.
+    // A native transfer is estimated with a placeholder value, because the
+    // value of a max send plus its fee exceeds the balance. The placeholder is
+    // one wei, not zero: a zero-value call is a different transaction, which a
+    // recipient contract can revert on (a deposit forwarder that sweeps its
+    // balance) and which some chains price lower than a value transfer.
     if (checkIsEvmNativeTransfer({ tx: nativeTx })) {
-      transferValue =
+      const keepsZeroValue =
+        nativeTx.value.isZero() &&
         // the estimated limit will be insufficient when value is 0x0 on filecoin evm
-        this.networkId === getNetworkIdsMap().fevm ? '0x1' : '0x0';
+        this.networkId !== getNetworkIdsMap().fevm;
+      transferValue = keepsZeroValue ? '0x0' : '0x1';
     }
 
     // The access list adds intrinsic gas and changes execution gas, so the

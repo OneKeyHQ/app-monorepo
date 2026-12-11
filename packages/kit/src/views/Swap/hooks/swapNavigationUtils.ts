@@ -7,6 +7,7 @@ export type ISwapNavigationContext = {
   isInHomeTab: boolean;
   isHasSwapModal: boolean;
   isSwapModalOnTheTop: boolean;
+  isStockFundingModal?: boolean;
   hasModal: boolean;
 };
 
@@ -52,6 +53,7 @@ export function isSwapApprovalFlowActive({
   isInHomeTab,
   isHasSwapModal,
   isSwapModalOnTheTop,
+  isStockFundingModal,
   hasModal,
   marketSwapApprovalFlowId,
 }: ISwapNavigationContext & { marketSwapApprovalFlowId?: string }) {
@@ -66,7 +68,10 @@ export function isSwapApprovalFlowActive({
   }
   return (
     (isInSwapTab && !hasModal) ||
-    (!isInSwapTab && isSwapModalOnTheTop && isHasSwapModal) ||
-    (isInMarketDetail && embeddedFlowHost === 'marketDetail')
+    ((!isInSwapTab || isStockFundingModal) &&
+      isSwapModalOnTheTop &&
+      isHasSwapModal) ||
+    (isInMarketDetail &&
+      isMarketSwapApprovalFlowMounted(marketSwapApprovalFlowId))
   );
 }

@@ -1,0 +1,98 @@
+import type { IKeyOfIcons } from '@onekeyhq/components';
+import type { IToken } from '@onekeyhq/shared/types/token';
+
+/** What is short: the coin that pays the fee, or the amount's token. */
+export type IEarnWayPurpose = 'fee' | 'balance';
+
+export type IEarnWayKind = 'bridge' | 'swap' | 'card' | 'receive';
+
+/** The token the form needs more of, and where the account needs it. */
+export type IEarnWayNeed = {
+  token: IToken;
+  networkId: string;
+  /** The account that has to hold it: the fee payer, or the paying account. */
+  accountId: string;
+  walletId: string;
+  indexedAccountId?: string;
+  /** What is missing, in display units; '0' while nothing is. */
+  amount: string;
+  /**
+   * The coin itself is missing, in no set amount (the Earn guide with nothing
+   * to pay with, D124): short until the account holds some, with only the
+   * ways in from outside, their labels naming no amount
+   */
+  open?: boolean;
+  /** What the account holds there now, in display units, when known. */
+  held?: string;
+  /** One unit's price in USD; weighs another held coin against the need. */
+  priceUsd?: string;
+};
+
+/** A balance the wallet holds elsewhere. An IEarnRouterPayToken fits as is. */
+export type IEarnWaySource = {
+  key: string;
+  token: IToken;
+  networkId: string;
+  accountId?: string;
+  /** The balance, in display units. */
+  amount: string;
+  /** One unit's price in USD; missing or '0' when unknown. */
+  priceUsd?: string;
+};
+
+export type IEarnWay = {
+  /** 'card', 'receive', or the kind and the source's key. */
+  key: string;
+  kind: IEarnWayKind;
+  /** The held balance a bridge or swap spends. */
+  source?: IEarnWaySource;
+  /** How much of the source to send, in display units, margin included. */
+  fromAmount?: string;
+};
+
+export type IEarnWaysPhase =
+  | 'idle'
+  /** A bridge or swap runs: the row is locked and the button waits. */
+  | 'funding'
+  /** Card or Another wallet was opened; balances are polled, nothing locks. */
+  | 'watching'
+  /** The balance landed: the button says so, briefly. */
+  | 'added';
+
+/** A bridge or swap the row started and waits for. */
+export type IEarnWaysFunding = {
+  kind: IEarnWayKind;
+  /** The held balance it spends */
+  source: IEarnWaySource;
+  /** The quote's wait, once Swap history lists the order */
+  estimatedSeconds?: number;
+};
+
+export type IEarnWaysButton = {
+  label: string;
+  loading: boolean;
+  disabled: boolean;
+  icon?: IKeyOfIcons;
+};
+
+export type IEarnWaysState = {
+  need: IEarnWayNeed | undefined;
+  purpose: IEarnWayPurpose;
+  /** Ways that can cover the need, in the row's order; held still while a bridge or swap runs. */
+  ways: IEarnWay[];
+  picked: IEarnWay | undefined;
+  pick: (key: string) => void;
+  phase: IEarnWaysPhase;
+  locked: boolean;
+  /** While a bridge or swap runs; the fee row shows it (EarnWaysFundingValue). */
+  funding: IEarnWaysFunding | undefined;
+  /** The row has ways to show. */
+  visible: boolean;
+  /** The form's button belongs to the ways: show `button` and call run(). */
+  active: boolean;
+  button: IEarnWaysButton | undefined;
+  /** Runs the picked way. */
+  run: () => Promise<void>;
+  /** Network names by id, for the row's labels. */
+  networkNames: Record<string, string>;
+};

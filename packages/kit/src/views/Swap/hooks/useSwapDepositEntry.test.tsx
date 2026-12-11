@@ -64,6 +64,32 @@ const bnbUsdc = {
   decimals: 6,
 } as unknown as ISwapToken;
 const ethUsdc = { ...bnbUsdc, networkId: 'evm--1' } as ISwapToken;
+const btcToken: ISwapToken = {
+  networkId: 'btc--0',
+  contractAddress: '',
+  symbol: 'BTC',
+  decimals: 8,
+  isNative: true,
+};
+const btcAccount: INetworkAccount = {
+  id: 'hd-1--btc-bip84',
+  name: 'Native SegWit',
+  type: undefined,
+  path: "m/84'/0'/0'/0/0",
+  coinType: '0',
+  impl: 'btc',
+  pub: '',
+  address: 'scoped-btc-address',
+  addressDetail: {
+    address: 'scoped-btc-address',
+    baseAddress: 'scoped-btc-address',
+    normalizedAddress: 'scoped-btc-address',
+    displayAddress: 'scoped-btc-address',
+    networkId: btcToken.networkId,
+    isValid: true,
+    allowEmptyAddress: false,
+  },
+};
 
 const activeAccount = {
   ready: true,
@@ -86,6 +112,7 @@ function receiveParams() {
     accountId: string;
     networkId: string;
     indexedAccountId?: string;
+    preserveAccountForNetwork?: boolean;
   };
 }
 
@@ -116,7 +143,66 @@ describe('useSwapDepositEntryPress', () => {
         indexedAccountId: 'indexed-1',
       }),
     );
+    expect(receiveParams().preserveAccountForNetwork).toBeUndefined();
   });
+
+  it('keeps a resolved form-scoped source through the Receive handoff', async () => {
+    const { result } = renderHook(() =>
+      useSwapDepositEntryPress({
+        token: btcToken,
+        accountInfo: { ...activeAccount, account: btcAccount },
+        activeAccount,
+        onClose: jest.fn(),
+        preserveAccountForNetwork: true,
+      }),
+    );
+    await act(async () => {
+      result.current();
+    });
+    expect(mockResolveSwapNetworkAccount).not.toHaveBeenCalled();
+    expect(mockPushModal).toHaveBeenCalledTimes(1);
+    expect(receiveParams()).toEqual(
+      expect.objectContaining({
+        accountId: btcAccount.id,
+        networkId: btcToken.networkId,
+        preserveAccountForNetwork: true,
+      }),
+    );
+  });
+
+  it.each([
+    undefined,
+    { ...activeAccount, account: undefined },
+    {
+      ...activeAccount,
+      account: {
+        ...btcAccount,
+        addressDetail: {
+          ...btcAccount.addressDetail,
+          networkId: 'tbtc--0',
+        },
+      },
+    },
+  ])(
+    'keeps an unresolved or mismatched form source from opening Receive',
+    async (accountInfo) => {
+      const { result } = renderHook(() =>
+        useSwapDepositEntryPress({
+          token: btcToken,
+          accountInfo,
+          activeAccount,
+          onClose: jest.fn(),
+          preserveAccountForNetwork: true,
+        }),
+      );
+      await act(async () => {
+        result.current();
+      });
+      expect(mockResolveSwapNetworkAccount).not.toHaveBeenCalled();
+      expect(mockPushModal).not.toHaveBeenCalled();
+      expect(mockBuyOnLowBalance).not.toHaveBeenCalled();
+    },
+  );
 
   it('resolves the token network account on demand while the lookup is pending', async () => {
     mockResolveSwapNetworkAccount.mockResolvedValue({ account: bnbAccount });

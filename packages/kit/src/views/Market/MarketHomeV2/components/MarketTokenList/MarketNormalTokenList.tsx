@@ -95,12 +95,25 @@ function MarketNormalTokenList({
     if (!platformEnv.isWeb || normalResult.data.length === 0) {
       return;
     }
-    const perfGlobal = globalThis as typeof globalThis & {
+    type IMarketListReadyGlobal = typeof globalThis & {
       __onekeyMarketListReadyAt?: number;
       __onekeyMarketListReadyCount?: number;
     };
-    perfGlobal.__onekeyMarketListReadyAt ??= performance.now();
-    perfGlobal.__onekeyMarketListReadyCount = normalResult.data.length;
+    const readyAt =
+      (globalThis as IMarketListReadyGlobal).__onekeyMarketListReadyAt ??
+      performance.now();
+    (globalThis as IMarketListReadyGlobal).__onekeyMarketListReadyAt = readyAt;
+    (globalThis as IMarketListReadyGlobal).__onekeyMarketListReadyCount =
+      normalResult.data.length;
+    if (typeof document !== 'undefined' && document.documentElement?.dataset) {
+      if (!document.documentElement.dataset.onekeyMarketListReadyAt) {
+        document.documentElement.dataset.onekeyMarketListReadyAt =
+          String(readyAt);
+      }
+      document.documentElement.dataset.onekeyMarketListReadyCount = String(
+        normalResult.data.length,
+      );
+    }
     markMarketReactPerf({
       name: 'MarketNormalTokenList.readyEffect',
       phase: 'measure',

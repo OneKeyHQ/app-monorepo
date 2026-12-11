@@ -690,16 +690,6 @@ function BorrowEModeNeedActionView() {
         })}
       />
       <Page.Body px="$5" gap="$4">
-        <SizableText size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage(
-            { id: ETranslations.defi_emode_need_action_subtitle },
-            { category: categoryLabel },
-          )}{' '}
-          {intl.formatMessage({
-            id: ETranslations.defi_emode_confirm_each_step__desc,
-          })}
-        </SizableText>
-
         <NoticeGroup>
           {isWatchingAccount ? (
             <Notice

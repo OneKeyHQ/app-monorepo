@@ -13,6 +13,7 @@ export const ReceiveTestIDs = {
   LocalWalletAddressFormTrigger: 'receive-local-wallet-address-form-trigger',
   Banner: 'receive-banner',
   PageHeading: 'receive-page-heading',
+  RequestedAmount: 'receive-requested-amount',
   CardHeaderNetworkEta: 'receive-card-network-eta',
   CardHeaderNetworkTrigger: 'receive-card-network-trigger',
   SwitchPlaceholder: 'receive-switch-placeholder',

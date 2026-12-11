@@ -736,7 +736,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       mode,
       source: 'live',
     });
-    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), {
+    const summary = {
       accountAddress: ADDR,
       accountValue: '900',
       totalMarginUsed: undefined,
@@ -749,14 +749,17 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       // available below to prove the computed value never reads it.
       withdrawable: '500',
       totalUnrealizedPnl: undefined,
-    });
+    } as const;
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), summary);
     jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), {
       accountAddress: ADDR,
       spotTotalUsd: '1000',
       balances: [
         { coin: 'USDC', token: 0, total: '200', hold: '50', entryNtl: '0' },
+        { coin: 'HYPE', token: 1, total: '20', hold: '0', entryNtl: '0' },
       ],
     });
+    return summary;
   }
 
   afterEach(() => {
@@ -830,17 +833,131 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     );
   });
 
+  it.each([
+    EHyperLiquidAbstractionMode.DISABLED,
+    EHyperLiquidAbstractionMode.DEX_ABSTRACTION,
+  ])('waits for both sides of the same %s account total', (mode) => {
+    const summary = seedAtoms(mode);
+    const perp = { ...summary, accountValue: '100', usdcWithdrawable: '88' };
+    const spot = {
+      accountAddress: summary.accountAddress,
+      spotTotalUsd: '12',
+      balances: [],
+    };
+    const expectBalance = (
+      total: string | undefined,
+      available: string | undefined,
+    ) => {
+      expect(
+        jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom()),
+      ).toMatchObject({
+        accountValue: total,
+        availableUsdc: available,
+        isLoading: total === undefined,
+      });
+    };
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), undefined);
+    jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), spot);
+    expectBalance(undefined, undefined);
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), {
+      ...perp,
+      accountAddress: '0xdef',
+    });
+    expectBalance(undefined, undefined);
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), perp);
+    expectBalance('112', '88');
+    jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), undefined);
+    expectBalance(undefined, '88');
+
+    const account = jotaiDefaultStore.get(perpsActiveAccountAtom.atom());
+    jotaiDefaultStore.set(perpsActiveAccountAtom.atom(), {
+      ...account,
+      accountAddress: '0xdef',
+    });
+    jotaiDefaultStore.set(perpsAbstractionModeAtom.atom(), {
+      accountAddress: '0xdef',
+      mode,
+      source: 'live',
+    });
+    jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), spot);
+    expectBalance(undefined, undefined);
+    const nextPerp = {
+      ...perp,
+      accountAddress: '0xdef' as const,
+      accountValue: '70',
+      usdcWithdrawable: '55',
+    };
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), nextPerp);
+    expectBalance(undefined, '55');
+    const nextSpot = {
+      ...spot,
+      accountAddress: nextPerp.accountAddress,
+      spotTotalUsd: '4',
+    };
+    jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), nextSpot);
+    expectBalance('74', '55');
+
+    jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), {
+      ...nextSpot,
+      spotTotalUsd: '0',
+    });
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), {
+      ...nextPerp,
+      accountValue: '0',
+      usdcWithdrawable: '0',
+    });
+    expectBalance('0', '0');
+  });
+
   it('unified account: withdrawable = USDC available (total - hold)', () => {
     seedAtoms(EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT);
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), undefined);
     expect(jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())).toEqual(
       {
         accountValue: '1000',
+        accountHealthEquityUsd: '1000',
+        hasOutcomeBalances: false,
         withdrawable: '150',
         availableUsdc: '150',
         isLoading: false,
       },
     );
   });
+
+  it.each([
+    [EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT, '150'],
+    [EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN, '150'],
+    [EHyperLiquidAbstractionMode.DISABLED, '500'],
+    [EHyperLiquidAbstractionMode.DEX_ABSTRACTION, '500'],
+  ] as const)(
+    'excludes only outcome equity from health and preserves withdrawal in %s',
+    (mode, withdrawable) => {
+      seedAtoms(mode);
+      const read = () =>
+        jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom());
+      const before = read();
+      const spot = jotaiDefaultStore.get(perpsSpotBalancesAtom.atom());
+      jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), {
+        accountAddress: ADDR,
+        spotTotalUsd: '4000',
+        spotTokenTotalUsd: '1000',
+        balances: [
+          ...(spot?.balances ?? []),
+          { coin: '+1', total: '6000', hold: '0', entryNtl: '0' },
+        ],
+      });
+      const after = read();
+      expect(Number(after.accountValue) - Number(before.accountValue)).toBe(
+        3000,
+      );
+      expect(before.hasOutcomeBalances).toBe(false);
+      expect(after.hasOutcomeBalances).toBe(true);
+      for (const value of [before, after]) {
+        expect(value.accountHealthEquityUsd).toBe(before.accountValue);
+        expect(value.withdrawable).toBe(withdrawable);
+      }
+    },
+  );
 
   // PM uses the same spot-side USDC proxy as unified; the per-dex
   // summary.withdrawable (500) is not meaningful and must not be used.
@@ -849,6 +966,8 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     expect(jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())).toEqual(
       {
         accountValue: '1000',
+        accountHealthEquityUsd: '1000',
+        hasOutcomeBalances: false,
         withdrawable: '150',
         availableUsdc: '150',
         isLoading: false,

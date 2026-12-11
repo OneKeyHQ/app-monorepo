@@ -23,6 +23,7 @@ export type IV4MigrationPersistAtom = {
   v4migrationAutoStartDisabled: boolean;
   v4migrationAutoStartCount: number;
   downgradeWarningConfirmed: boolean;
+  v4PasswordAdopted?: boolean;
 };
 export const {
   target: v4migrationPersistAtom,

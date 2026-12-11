@@ -664,6 +664,25 @@ describe('validateUrl trailing slash handling', () => {
   });
 });
 
+describe('validateUrl long URLs', () => {
+  test('keeps a Google search URL for a long non-ASCII query', () => {
+    const searchUrl = buildGoogleSearchUrl('比'.repeat(300));
+    expect(searchUrl.length).toBeGreaterThan(2084);
+    expect(validateUrl(searchUrl)).toBe(searchUrl);
+  });
+
+  test('opens a long https URL instead of searching for it', () => {
+    const longUrl = `https://example.com/search?${'a=1&'.repeat(600)}`;
+    expect(longUrl.length).toBeGreaterThan(2084);
+    expect(validateUrl(longUrl)).toBe(longUrl);
+  });
+
+  test('still searches long text that is not a URL', () => {
+    const text = '比'.repeat(300);
+    expect(validateUrl(text)).toBe(buildGoogleSearchUrl(text));
+  });
+});
+
 describe('containsPunycode', () => {
   test('detects unicode hostnames (Hermes keeps unicode, V8 normalizes to xn--)', () => {
     // xn-- prefixed domains

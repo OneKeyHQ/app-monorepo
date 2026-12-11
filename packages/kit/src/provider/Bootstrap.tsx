@@ -59,7 +59,6 @@ import {
 } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
 import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
 import nativeNetworkThrottle from '@onekeyhq/shared/src/modules/NetworkThrottle';
-import { electronUpdateListeners } from '@onekeyhq/shared/src/modules3rdParty/auto-update/electronUpdateListeners';
 import performance from '@onekeyhq/shared/src/performance';
 import {
   createDistinctChangeCounter,
@@ -653,13 +652,6 @@ export const useCheckUpdateOnDesktop =
   platformEnv.isDesktop && !platformEnv.isDesktopStore
     ? () => {
         useEffect(() => {
-          const subscription = electronUpdateListeners.onDownloadedFileEvent?.(
-            (downloadUrl) => {
-              void backgroundApiProxy.serviceAppUpdate.updateDownloadUrl(
-                downloadUrl,
-              );
-            },
-          );
           setTimeout(async () => {
             const updateInfo =
               await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
@@ -684,31 +676,9 @@ export const useCheckUpdateOnDesktop =
               void backgroundApiProxy.serviceAppUpdate.resetToManualInstall();
             }
           }, 0);
-          return () => {
-            subscription?.();
-          };
         }, []);
       }
     : noop;
-
-export const useClearStorageOnExtension = platformEnv.isExtension
-  ? () => {
-      useEffect(() => {
-        appEventBus.on(EAppEventBusNames.ClearStorageOnExtension, () => {
-          try {
-            globalThis.localStorage.clear();
-          } catch {
-            console.error('window.localStorage.clear() error');
-          }
-          try {
-            globalThis.sessionStorage.clear();
-          } catch {
-            console.error('window.sessionStorage.clear() error');
-          }
-        });
-      }, []);
-    }
-  : noop;
 
 export const useRemindDevelopmentBuildExtension =
   platformEnv.isExtensionDevelopmentBuild
@@ -1130,7 +1100,6 @@ export function Bootstrap() {
       appEventBus.off(EAppEventBusNames.AppResetIsolating, isolate);
     };
   }, []);
-  useClearStorageOnExtension();
   useRemindDevelopmentBuildExtension();
   useTabletDetailView();
   return (

@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import { SizableText, YStack, useMedia } from '@onekeyhq/components';
 import { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -16,6 +17,7 @@ import {
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
+import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
 import { useKeylessWalletFeatureIsEnabled } from '../../../components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '../../../components/ListItem';
@@ -60,6 +62,7 @@ function CreateOrImportWallet() {
   const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
   const [isResetMode, setIsResetMode] = useState(false);
+  const isImportPasswordPromptPending = useRef(false);
 
   const {
     enableKeylessWalletLoading,
@@ -91,14 +94,35 @@ function CreateOrImportWallet() {
     };
   }, [supportCloudBackup, cloudBackupFeatureInfo]);
 
-  const handleImportPhraseOrPrivateKey = useCallback(() => {
+  const verifyPasswordBeforeImport = useCallback(async () => {
+    if (isImportPasswordPromptPending.current) {
+      return false;
+    }
+    isImportPasswordPromptPending.current = true;
+    try {
+      await backgroundApiProxy.servicePassword.promptPasswordVerify();
+      return true;
+    } catch (error) {
+      errorToastUtils.toastIfError(error);
+      errorToastUtils.showToastOfError(error);
+      return false;
+    } finally {
+      isImportPasswordPromptPending.current = false;
+    }
+  }, []);
+
+  const handleImportPhraseOrPrivateKey = useCallback(async () => {
+    if (!(await verifyPasswordBeforeImport())) {
+      return;
+    }
+
     navigation.push(EOnboardingPagesV2.ImportPhraseOrPrivateKey);
     defaultLogger.account.wallet.addWalletStarted({
       addMethod: 'ImportWallet',
       details: { importType: 'importPhraseOrPrivateKey' },
       isSoftwareWalletOnlyUser,
     });
-  }, [navigation, isSoftwareWalletOnlyUser]);
+  }, [verifyPasswordBeforeImport, navigation, isSoftwareWalletOnlyUser]);
 
   const handleImportByTransfer = useCallback(() => {
     navigation.pushModal(EModalRoutes.PrimeModal, {
@@ -111,14 +135,18 @@ function CreateOrImportWallet() {
     });
   }, [navigation, isSoftwareWalletOnlyUser]);
 
-  const handleImportKeyTag = useCallback(() => {
+  const handleImportKeyTag = useCallback(async () => {
+    if (!(await verifyPasswordBeforeImport())) {
+      return;
+    }
+
     navigation.push(EOnboardingPagesV2.ImportKeyTag);
     defaultLogger.account.wallet.addWalletStarted({
       addMethod: 'ImportWallet',
       details: { importType: 'keyTag' },
       isSoftwareWalletOnlyUser,
     });
-  }, [navigation, isSoftwareWalletOnlyUser]);
+  }, [verifyPasswordBeforeImport, navigation, isSoftwareWalletOnlyUser]);
 
   const handleImportByLite = useCallback(async () => {
     await liteCard.importWallet();
