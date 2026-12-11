@@ -7,6 +7,10 @@ import { atom, createStore } from 'jotai';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import {
+  type ITokenSelectorFavoriteAction,
+  updateTokenSelectorFavoriteCoins,
+} from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import type { IPerpsAssetPosition } from '@onekeyhq/shared/types/hyperliquid';
 
 import {
@@ -45,10 +49,26 @@ let positions: IPerpsAssetPosition[] = [];
 let focused = true;
 const liveQuote = { midPrice: '120', isValid: true };
 const assetCtx = { markPrice: '120', change24h: '20', change24hPercent: 20 };
-let positionOwner = 'account-a';
+let positionOwner: string | undefined = 'account-a';
 let accountAddress = 'account-a';
 const sdkOrder = perpsTestSdk.order;
 const ordersClose = jest.fn();
+let persistedFavorites: string[] = [];
+const updateTokenSelectorFavorite = jest.fn(
+  ({
+    coin,
+    action,
+  }: {
+    coin: string;
+    action: ITokenSelectorFavoriteAction;
+  }) => {
+    persistedFavorites = updateTokenSelectorFavoriteCoins({
+      favorites: persistedFavorites,
+      coin,
+      action,
+    }).favorites;
+  },
+);
 const dispatchClose = jest.fn();
 let closeContent: ReactNode;
 let dismissClose: (() => void) | undefined;
@@ -95,7 +115,9 @@ const Empty = () => null;
 const Mirror = ({ children }: PropsWithChildren) => children;
 
 const renderChart = jest.fn(
-  (_props: ComponentProps<typeof SimpleMarketChart>) => null,
+  ({ coin, assetId }: ComponentProps<typeof SimpleMarketChart>) => (
+    <div data-testid="market-chart" data-coin={coin} data-asset={assetId} />
+  ),
 );
 
 const mocks = {
@@ -124,7 +146,12 @@ const mocks = {
     Toast: { success: jest.fn(), error: jest.fn() },
     DebugRenderTracker: Box,
     DashText: Box,
-    IconButton: Box,
+    IconButton: ({
+      icon,
+      ...props
+    }: ComponentProps<typeof Box> & { icon: string }) => (
+      <Box {...props}>{icon}</Box>
+    ),
     Tooltip: Empty,
     useInPageDialog: () => pageDialog,
     Dialog: {
@@ -155,7 +182,13 @@ const mocks = {
   },
   '@onekeyhq/shared/src/platformEnv': {
     __esModule: true,
-    default: { isNative: true, isNativeIOS: true, isWeb: false },
+    default: {
+      isNative: true,
+      isNativeIOS: true,
+      isNativeMainThread: true,
+      enableNativeBackgroundThread: true,
+      isWeb: false,
+    },
   },
   '@onekeyhq/shared/src/utils/perpsUtils': {
     ...jest.requireActual<
@@ -195,6 +228,9 @@ const mocks = {
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
     useSettingsValuePersistAtom: () => [{ hideValue: true }],
+    usePerpTokenFavoritesPersistAtom: () => [{ favorites: persistedFavorites }],
+    useSpotTokenFavoritesPersistAtom: () => [{ favorites: [] }],
+    usePerpsFavoritesOrderPersistAtom: () => [{ sequence: [] }],
     usePerpsAccountDisplaySnapshotAtom: () => [{ entries: {} }],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     perpsActiveAccountAtom: {
@@ -249,7 +285,10 @@ const mocks = {
     __esModule: true,
     default: {
       serviceHyperliquidExchange: { ordersClose },
-      serviceHyperliquid: { getMarketOrderReferencePrice: async () => '50000' },
+      serviceHyperliquid: {
+        getMarketOrderReferencePrice: async () => '50000',
+        updateTokenSelectorFavorite,
+      },
     },
   },
   '@onekeyhq/shared/src/locale/appLocale': {
@@ -381,6 +420,49 @@ it('preserves the order book across focus changes and hides data for another mar
   }
 });
 
+it('keeps the chart immediately above the matching position while switching BTC → ETH → BTC', () => {
+  positions = ['BTC', 'ETH'].map((coin) => ({
+    ...positionItem,
+    position: { ...positionItem.position, coin },
+  }));
+  instrument.coin = 'SOL';
+  try {
+    for (const coin of ['BTC', 'ETH', 'BTC']) {
+      route.params.coin = coin;
+      const view = render(<PerpSimpleMarket />);
+      const scroll = view.getByTestId('perps-simple-market-scroll');
+      const position = view.getByTestId(`perps-simple-position-share-${coin}`);
+      const portfolio = Array.from(scroll.children).find((section) =>
+        section.contains(position),
+      );
+      const chart = view.queryByTestId('market-chart');
+      expect(chart?.dataset.coin).toBe(coin);
+      expect(chart?.dataset.asset).toBeUndefined();
+      expect(portfolio?.previousElementSibling).toBe(chart);
+
+      instrument.coin = coin;
+      instrument.assetId = coin === 'BTC' ? 0 : 1;
+      instrument.universe = { name: coin };
+      view.rerender(<PerpSimpleMarket />);
+      expect(view.getByTestId('market-chart')).toBe(chart);
+      expect(chart?.dataset.asset).toBe(String(instrument.assetId));
+      expect(portfolio?.previousElementSibling).toBe(chart);
+      expect(view.getByTestId(`perps-simple-position-share-${coin}`)).toBe(
+        position,
+      );
+      view.unmount();
+    }
+  } finally {
+    route.params.coin = 'BTC';
+    Object.assign(instrument, {
+      coin: 'BTC',
+      assetId: 0,
+      universe: { name: 'BTC' },
+    });
+    positions = [];
+  }
+});
+
 it('keeps the headline on the live quote while chart performance changes', () => {
   const view = render(<PerpSimpleMarket />);
   const headline = view.getByTestId('perps-simple-market-price');
@@ -440,6 +522,34 @@ it('holds the displayed quote and both changes until the scrub ends', () => {
   }
 });
 
+it('waits for the current account snapshot before showing flat-market actions on resume', () => {
+  try {
+    positions = [positionItem];
+    const view = render(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-close-position')).toBeTruthy();
+
+    positionOwner = undefined;
+    positions = [];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByTestId('perps-simple-close-position')).toBeNull();
+    expect(view.queryByTestId('PerpSimpleMarket-3')).toBeNull();
+    expect(view.queryByTestId('PerpSimpleMarket-4')).toBeNull();
+
+    positionOwner = accountAddress;
+    positions = [positionItem];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-add-position')).toBeTruthy();
+
+    positions = [];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('PerpSimpleMarket-3')).toBeTruthy();
+    expect(view.getByTestId('PerpSimpleMarket-4')).toBeTruthy();
+  } finally {
+    positionOwner = accountAddress;
+    positions = [];
+  }
+});
+
 it('opens the long and short order forms in footer order without a position', () => {
   const view = render(<PerpSimpleMarket />);
   const long = view.getByTestId('PerpSimpleMarket-3');
@@ -458,6 +568,26 @@ it('opens the long and short order forms in footer order without a position', ()
     coin: 'BTC',
     side: 'short',
   });
+});
+
+it('opens either side for the notification coin while the previous market is active', () => {
+  route.params.coin = 'ETH';
+  try {
+    const view = render(<PerpSimpleMarket />);
+    for (const [button, side] of [
+      ['PerpSimpleMarket-3', 'long'],
+      ['PerpSimpleMarket-4', 'short'],
+    ]) {
+      navigation.push.mockClear();
+      fireEvent.click(view.getByTestId(button));
+      expect(navigation.push).toHaveBeenCalledWith('MobilePerpSimpleOrder', {
+        coin: 'ETH',
+        side,
+      });
+    }
+  } finally {
+    route.params.coin = 'BTC';
+  }
 });
 
 it.each(['Easy', 'Pro'] as const)(
@@ -583,3 +713,27 @@ it.each(['Easy', 'Pro'] as const)(
     }
   },
 );
+
+it('sends each native favorite tap to the background before a new atom snapshot arrives', () => {
+  const { FavoriteButton } = jest.requireActual<
+    typeof import('../components/TokenSelector/PerpTokenSelectorRow')
+  >('../components/TokenSelector/PerpTokenSelectorRow');
+  persistedFavorites = [];
+  const view = render(<FavoriteButton coin="BTC" />);
+  const star = view.getByTestId('perp-already-favorite-icon-btn');
+  act(() => {
+    fireEvent.click(star);
+    fireEvent.click(star);
+  });
+  expect(persistedFavorites).toEqual([]);
+  expect(updateTokenSelectorFavorite.mock.calls).toEqual([
+    [{ coin: 'BTC', mode: 'perp', action: 'toggle' }],
+    [{ coin: 'BTC', mode: 'perp', action: 'toggle' }],
+  ]);
+  fireEvent.click(star);
+  view.unmount();
+  const reopened = render(<FavoriteButton coin="BTC" />);
+  expect(
+    reopened.getByTestId('perp-already-favorite-icon-btn').textContent,
+  ).toBe('StarSolid');
+});

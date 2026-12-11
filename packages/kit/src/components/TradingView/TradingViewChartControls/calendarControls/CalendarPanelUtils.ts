@@ -49,7 +49,8 @@ export function getCalendarMaximumTimestamp({
     : Math.min(rangeMaximumTimestamp, currentMaximumTimestamp);
 }
 
-export function getChartDateFromTimestamp({
+/** The calendar day and the minutes into it that a timestamp falls on in the chart's time zone. */
+export function getChartDateTimeFromTimestamp({
   timeZone,
   timestamp,
 }: {
@@ -59,11 +60,13 @@ export function getChartDateFromTimestamp({
   if (!Number.isFinite(timestamp)) {
     return undefined;
   }
-  const parts = new Intl.DateTimeFormat('en-US-u-ca-gregory-nu-latn', {
+  const parts = new Intl.DateTimeFormat('en-US-u-ca-gregory-nu-latn-hc-h23', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
   }).formatToParts(new Date(timestamp * 1000));
   const dateParts = Object.fromEntries(
     parts
@@ -73,11 +76,49 @@ export function getChartDateFromTimestamp({
   if (
     !Number.isFinite(dateParts.year) ||
     !Number.isFinite(dateParts.month) ||
-    !Number.isFinite(dateParts.day)
+    !Number.isFinite(dateParts.day) ||
+    !Number.isFinite(dateParts.hour) ||
+    !Number.isFinite(dateParts.minute)
   ) {
     return undefined;
   }
-  return new Date(dateParts.year, dateParts.month - 1, dateParts.day);
+  return {
+    date: new Date(dateParts.year, dateParts.month - 1, dateParts.day),
+    totalMinutes: dateParts.hour * 60 + dateParts.minute,
+  };
+}
+
+export function getChartDateFromTimestamp(params: {
+  timeZone: string;
+  timestamp: number;
+}) {
+  return getChartDateTimeFromTimestamp(params)?.date;
+}
+
+/**
+ * The start and end a time range opens with: the range the chart shows, so
+ * going to it unchanged leaves the chart where it is. Undefined when the chart
+ * has no range to offer.
+ */
+export function getCalendarInitialRangeFields({
+  timeRange,
+  timeZone,
+}: {
+  timeRange?: { from: number; to: number };
+  timeZone: string;
+}) {
+  if (!timeRange || timeRange.to < timeRange.from) {
+    return undefined;
+  }
+  const start = getChartDateTimeFromTimestamp({
+    timeZone,
+    timestamp: timeRange.from,
+  });
+  const end = getChartDateTimeFromTimestamp({
+    timeZone,
+    timestamp: timeRange.to,
+  });
+  return start && end ? { start, end } : undefined;
 }
 
 export function isCalendarDateInRange({

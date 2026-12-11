@@ -13,6 +13,15 @@ jest.mock('@onekeyhq/components', () => ({
   },
 }));
 
+const mockShowEarnErrorToast = jest.fn();
+jest.mock(
+  '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnErrorToast',
+  () => ({
+    showEarnErrorToast: (...args: unknown[]): unknown =>
+      mockShowEarnErrorToast(...args),
+  }),
+);
+
 jest.mock(
   '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowHooks',
   () => {
@@ -47,6 +56,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
 
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
+import { Toast } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IBorrowEModeSwitchCheck } from '@onekeyhq/shared/types/staking';
 
 import { useEModeSwitch } from './useEModeSwitch';
@@ -360,5 +371,55 @@ describe('useEModeSwitch runCheck result', () => {
     });
 
     expect(result.current.check).toBe(newerBlockedCheck);
+  });
+});
+
+describe('useEModeSwitch check failures', () => {
+  beforeEach(() => {
+    backgroundMock.borrowSwitchCheckEMode.mockReset();
+    mockShowEarnErrorToast.mockReset();
+    (Toast.error as jest.Mock).mockReset();
+  });
+
+  // The Earn error toast keeps a server error's Support and Copy and drops
+  // a cancel or an error already shown
+  it('shows a failed check through the Earn error toast', async () => {
+    const failure = new Error('switch check failed');
+    backgroundMock.borrowSwitchCheckEMode.mockRejectedValue(failure);
+    const { result } = renderUseEModeSwitch();
+    await act(async () => {
+      await expect(result.current.runCheck(1)).resolves.toBeNull();
+    });
+    expect(mockShowEarnErrorToast).toHaveBeenCalledTimes(1);
+    expect(mockShowEarnErrorToast).toHaveBeenCalledWith(
+      failure,
+      ETranslations.global_failed,
+    );
+    expect(Toast.error).not.toHaveBeenCalled();
+    expect(result.current.check).toBeNull();
+  });
+
+  it('shows nothing for a check a newer one has replaced', async () => {
+    let rejectStale: (error: Error) => void = () => undefined;
+    backgroundMock.borrowSwitchCheckEMode
+      .mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectStale = reject;
+        }),
+      )
+      .mockResolvedValueOnce({ code: 0, data: createCheck('') });
+    const { result } = renderUseEModeSwitch();
+    let first: Promise<unknown> = Promise.resolve();
+    act(() => {
+      first = result.current.runCheck(1);
+    });
+    await act(async () => {
+      await result.current.runCheck(2);
+    });
+    await act(async () => {
+      rejectStale(new Error('stale check failed'));
+      await expect(first).resolves.toBeNull();
+    });
+    expect(mockShowEarnErrorToast).not.toHaveBeenCalled();
   });
 });

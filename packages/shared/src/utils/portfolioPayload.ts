@@ -15,7 +15,7 @@ import {
   formatPro2PortfolioFiat,
   formatPro2PortfolioTotalFiat,
 } from './pro2PortfolioAmountUtils';
-import { stableStringify } from './stringUtils';
+import { isPrintableASCIIString, stableStringify } from './stringUtils';
 
 import type { ICurrencyItem } from '../../types/currency';
 import type { IAccountToken, ITokenFiat } from '../../types/token';
@@ -106,6 +106,10 @@ const PORTFOLIO_TOKEN_LIMIT = 5;
 const PORTFOLIO_TOKEN_SYMBOL_MAX_BYTES = 15;
 // Firmware uses char name[48], reserving one byte for the trailing null.
 const PORTFOLIO_TOKEN_NAME_MAX_BYTES = 47;
+// Token names use printable ASCII (wallet-label rule) and token symbols use
+// the verified Pro 2 Portfolio font glyph set. Any unsupported value is sent as
+// this placeholder instead of a corrupted string.
+const PORTFOLIO_TOKEN_TEXT_FALLBACK = 'unknown';
 // Firmware uses char account_label[48], reserving one byte for the trailing null.
 const PORTFOLIO_ACCOUNT_LABEL_MAX_BYTES = 47;
 // Token symbols must not carry contact details, URLs, or advertising copy.
@@ -113,16 +117,49 @@ const PORTFOLIO_ADVERTISING_SYMBOL_PATTERN = /[\s@]|:\/\/|www\./iu;
 const PORTFOLIO_PERCENTAGE_DECIMAL_PLACES = 2;
 const PORTFOLIO_DISPLAY_AMOUNT_MAX_BYTES = 47;
 const PORTFOLIO_DISPLAY_AMOUNT_MAX_SIGNIFICANT_DIGITS = 7;
+// Exact glyph code points verified in Pro 2 Portfolio compiled Roobert .bin
+// fonts (excluding U+00AD soft hyphen and all invisible/unassigned code points
+// outside the compiled glyph map). Kept as explicit ranges for Hermes compatibility.
 const PORTFOLIO_FIRMWARE_FONT_RANGES = [
   [0x00_20, 0x00_7e],
-  [0x00_a0, 0x02_4f],
-  [0x1e_00, 0x1e_ff],
-  [0x20_00, 0x20_6f],
+  [0x00_a0, 0x00_ac],
+  [0x00_ae, 0x01_7f],
+  [0x01_8f, 0x01_8f],
+  [0x01_92, 0x01_92],
+  [0x01_9d, 0x01_9d],
+  [0x01_a0, 0x01_a1],
+  [0x01_af, 0x01_b0],
+  [0x01_e6, 0x01_e7],
+  [0x01_ea, 0x01_eb],
+  [0x01_fa, 0x01_ff],
+  [0x02_18, 0x02_1b],
+  [0x02_32, 0x02_33],
+  [0x02_37, 0x02_37],
+  [0x1e_20, 0x1e_21],
+  [0x1e_80, 0x1e_85],
+  [0x1e_9e, 0x1e_9e],
+  [0x1e_a0, 0x1e_f9],
+  [0x20_13, 0x20_14],
+  [0x20_18, 0x20_1a],
+  [0x20_1c, 0x20_1e],
+  [0x20_20, 0x20_22],
+  [0x20_26, 0x20_26],
+  [0x20_2f, 0x20_30],
+  [0x20_32, 0x20_33],
+  [0x20_39, 0x20_3a],
+  [0x20_44, 0x20_44],
   [0x20_80, 0x20_89],
 ] as const;
 const PORTFOLIO_FIRMWARE_EXTRA_GLYPHS = new Set(
   Array.from('€₩₹₽₺₫฿₱₦₴₪₿₸₡₲₵₭₮₼₾₨৳៛؋'),
 );
+
+function isCodePointInRanges(
+  codePoint: number,
+  ranges: ReadonlyArray<readonly [number, number]>,
+): boolean {
+  return ranges.some(([start, end]) => codePoint >= start && codePoint <= end);
+}
 
 function toPortfolioAllocationValue(value: BigNumber.Value): BigNumber {
   const valueBn = new BigNumber(value);
@@ -135,12 +172,12 @@ function toPortfolioAllocationValue(value: BigNumber.Value): BigNumber {
 function isPortfolioFirmwareFontSupported(value: string): boolean {
   return Array.from(value).every((character) => {
     const codePoint = character.codePointAt(0);
+    if (codePoint === undefined) {
+      return false;
+    }
     return (
       PORTFOLIO_FIRMWARE_EXTRA_GLYPHS.has(character) ||
-      PORTFOLIO_FIRMWARE_FONT_RANGES.some(
-        ([start, end]) =>
-          codePoint !== undefined && codePoint >= start && codePoint <= end,
-      )
+      isCodePointInRanges(codePoint, PORTFOLIO_FIRMWARE_FONT_RANGES)
     );
   });
 }
@@ -168,6 +205,54 @@ function truncatePortfolioTokenText(
   }
 
   return `${result}${suffix}`;
+}
+
+function normalizePortfolioTokenText(
+  value: string | null | undefined,
+  maxBytes: number,
+  isSupported: (text: string) => boolean,
+  suffix = '',
+): string {
+  if (typeof value !== 'string') {
+    return PORTFOLIO_TOKEN_TEXT_FALLBACK;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || !isSupported(trimmed)) {
+    return PORTFOLIO_TOKEN_TEXT_FALLBACK;
+  }
+  return truncatePortfolioTokenText(trimmed, maxBytes, suffix);
+}
+
+/**
+ * The firmware can only render printable ASCII in a token name, the same
+ * character set it accepts for a wallet label. Names outside it (CJK, emoji,
+ * typographic punctuation) are sent as `unknown` so the device never renders
+ * replacement glyphs; the length limit still applies to the accepted names.
+ */
+function normalizePortfolioTokenName(value: string | null | undefined): string {
+  return normalizePortfolioTokenText(
+    value,
+    PORTFOLIO_TOKEN_NAME_MAX_BYTES,
+    isPrintableASCIIString,
+    '...',
+  );
+}
+
+/**
+ * Portfolio detail titles render token symbols with Roobert SemiBold using the
+ * verified firmware Portfolio glyph set (including currency symbols like `₮` in
+ * `USD₮0` and accented Latin letters like `é`). Symbols containing characters
+ * outside that set (CJK, emoji, full-width, control characters) are sent as
+ * `unknown`; accepted symbols are bounded to the firmware 15-byte UTF-8 limit.
+ */
+function normalizePortfolioTokenSymbol(
+  value: string | null | undefined,
+): string {
+  return normalizePortfolioTokenText(
+    value,
+    PORTFOLIO_TOKEN_SYMBOL_MAX_BYTES,
+    isPortfolioFirmwareFontSupported,
+  );
 }
 
 function isPortfolioTokenSymbolEligible(value: string): boolean {
@@ -487,10 +572,7 @@ export function buildPortfolioPayload({
     const isAllNetworks = Boolean(token.isAggregateToken);
     const isNative = isAllNetworks ? false : Boolean(token.isNative);
     const networkId = isAllNetworks ? '' : (token.networkId ?? '');
-    const symbol = truncatePortfolioTokenText(
-      sourceSymbol,
-      PORTFOLIO_TOKEN_SYMBOL_MAX_BYTES,
-    );
+    const symbol = normalizePortfolioTokenSymbol(sourceSymbol);
     const contractAddress = getPortfolioTokenContractAddress({
       isAllNetworks,
       isNative,
@@ -521,10 +603,8 @@ export function buildPortfolioPayload({
         iconName,
         isAllNetworks,
         isNative,
-        name: truncatePortfolioTokenText(
+        name: normalizePortfolioTokenName(
           iconName ? getPortfolioTokenCanonicalName(iconName) : token.name,
-          PORTFOLIO_TOKEN_NAME_MAX_BYTES,
-          '...',
         ),
         networkId,
         portfolioPercentage: 0,

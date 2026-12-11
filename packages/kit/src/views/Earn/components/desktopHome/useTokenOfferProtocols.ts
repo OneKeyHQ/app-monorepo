@@ -10,15 +10,13 @@ export function useTokenOfferProtocols({
   accountId,
   networkId,
   symbol,
-  isDesktop,
 }: {
   scopeKey: string;
   accountId?: string;
   networkId?: string;
   symbol: string;
-  isDesktop: boolean;
 }) {
-  const scope = useCommittedEarnScopeGuard(isDesktop ? scopeKey : 'shared');
+  const scope = useCommittedEarnScopeGuard(scopeKey);
   const lastSuccessRef = useRef<
     | {
         scope: typeof scope;
@@ -36,7 +34,7 @@ export function useTokenOfferProtocols({
             accountId,
             networkId,
             includeWithdrawOnly: true,
-            throwOnReadError: isDesktop,
+            throwOnReadError: true,
           });
         const fetchedAt = Date.now();
         return { scope, protocols, fetchedAt, failed: false };
@@ -47,14 +45,14 @@ export function useTokenOfferProtocols({
             : undefined;
         return {
           scope,
-          protocols: isDesktop ? previous?.protocols : undefined,
+          protocols: previous?.protocols,
           fetchedAt: previous?.fetchedAt ?? 0,
           failed: true,
         };
       }
     },
-    [scope, accountId, networkId, symbol, isDesktop],
-    { watchLoading: true, resumeOnEffectReconnect: isDesktop },
+    [scope, accountId, networkId, symbol],
+    { watchLoading: true, resumeOnEffectReconnect: true },
   );
   useLayoutEffect(() => {
     if (result?.scope === scope && !result.failed && result.protocols) {
@@ -65,12 +63,12 @@ export function useTokenOfferProtocols({
       };
     }
   }, [result, scope]);
-  const current = !isDesktop || result?.scope === scope ? result : undefined;
+  const current = result?.scope === scope ? result : undefined;
   return {
     protocols: current?.protocols,
-    hasError: isDesktop && Boolean(current?.failed),
+    hasError: Boolean(current?.failed),
     fetchedAt: current?.fetchedAt ?? 0,
-    isLoading: isDesktop ? !current || Boolean(isLoading) : Boolean(isLoading),
+    isLoading: !current || Boolean(isLoading),
     run,
   };
 }

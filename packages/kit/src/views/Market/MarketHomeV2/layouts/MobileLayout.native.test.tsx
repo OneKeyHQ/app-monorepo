@@ -287,9 +287,6 @@ jest.mock('../components/MarketBanner/MarketBannerList', () => ({
 jest.mock('../components/MarketFilterBarSmall', () => ({
   MarketFilterBarSmall: () => null,
 }));
-jest.mock('../components/MarketListColumnHeader', () => ({
-  MarketListColumnHeader: () => null,
-}));
 jest.mock('../components/MarketNativeList/MobileMarketNativeLists', () => ({
   MobileMarketNativePerpsList: () => null,
   MobileMarketNativeStockList: ({
@@ -499,7 +496,7 @@ describe('native market home tab presses', () => {
 
   it('provides the destination height while the source header is still visible', () => {
     renderLayout();
-    expect(mockPagerProps?.stickyHeaderHeights?.slice(0, 2)).toEqual([44, 132]);
+    expect(mockPagerProps?.stickyHeaderHeights?.slice(0, 2)).toEqual([44, 100]);
     expect(mockPagerProps?.stickyHeaderHeight).toBe(44);
 
     pressNativeTab('Trending');
@@ -507,7 +504,7 @@ describe('native market home tab presses', () => {
     act(() =>
       mockPagerProps?.onPageSelected?.({ nativeEvent: { position: 1 } }),
     );
-    expect(mockPagerProps?.stickyHeaderHeight).toBe(132);
+    expect(mockPagerProps?.stickyHeaderHeight).toBe(100);
   });
 
   it('keeps the local command during an in-flight stale atom sync', () => {
@@ -829,22 +826,22 @@ describe.each([false, true])(
       pressNativeTab('Trending');
       expect(mockPagerProps?.stickyHeaderHeight).toBe(44);
       expect(row()).toMatchObject({
-        height: 568,
+        height: 600,
         variant: failed ? 'retry' : 'noMatch',
       });
 
       act(() =>
         mockPagerProps?.onPageSelected?.({ nativeEvent: { position: 1 } }),
       );
-      expect(mockPagerProps?.stickyHeaderHeight).toBe(132);
-      expect(row()?.height).toBe(568);
+      expect(mockPagerProps?.stickyHeaderHeight).toBe(100);
+      expect(row()?.height).toBe(600);
     });
 
     it('updates empty/retry rows when the viewport changes without an overlay inset', () => {
       renderLayout();
       measureMarketViewport(700);
       expect(row()).toMatchObject({
-        height: 568,
+        height: 600,
         variant: failed ? 'retry' : 'noMatch',
       });
       if (failed)
@@ -855,7 +852,7 @@ describe.each([false, true])(
       const previousProps = mockTrendingListContainerProps;
       measureMarketViewport(600);
       expect(mockTrendingListContainerProps).not.toBe(previousProps);
-      expect(row()?.height).toBe(468);
+      expect(row()?.height).toBe(500);
       measureMarketViewport(80);
       expect(mockTrendingListContainerProps?.emptyContentHeight).toBe(0);
       expect(row()?.height).toBe(failed ? 120 : 88);

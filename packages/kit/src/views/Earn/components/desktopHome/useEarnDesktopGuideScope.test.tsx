@@ -6,7 +6,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 
-import { useEarnDesktopGuideScope } from './useEarnDesktopGuideScope.desktop';
+import { useEarnDesktopGuideScope } from './useEarnDesktopGuideScope';
 
 const ACCOUNT = 'external--eth--injected--example';
 const A = '0x1111111111111111111111111111111111111111';

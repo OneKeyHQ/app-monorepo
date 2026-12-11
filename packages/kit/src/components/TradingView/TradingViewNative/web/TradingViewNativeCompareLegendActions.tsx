@@ -32,6 +32,13 @@ function LegendActionButton({
   onPress?: () => void;
   testID?: string;
 }) {
+  // The icon's `size` takes size tokens only: a number is dropped and the
+  // icon falls back to 24px, so this row-bound size goes in as pixels.
+  const iconSize = Math.min(16, height);
+  const iconProps = useMemo(
+    () => ({ width: iconSize, height: iconSize }),
+    [iconSize],
+  );
   return (
     <IconButton
       testID={testID}
@@ -39,7 +46,7 @@ function LegendActionButton({
       variant="tertiary"
       icon={icon}
       height={height}
-      iconSize={Math.min(16, height)}
+      iconProps={iconProps}
       title={label}
       onPress={onPress}
       m="$0"

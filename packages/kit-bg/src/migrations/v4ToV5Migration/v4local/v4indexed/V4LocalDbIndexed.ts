@@ -36,10 +36,10 @@ export class V4LocalDbIndexed extends V4LocalDbBase {
     return this.getRealDb();
   }
 
-  async reset(): Promise<void> {
+  async reset(canClear?: () => boolean): Promise<void> {
     const environment = await travelModeManager.getRuntimeEnvironment();
     return environment.persistence.run({
-      operation: () => this.deleteIndexedDb(),
+      operation: () => this.deleteIndexedDb(canClear),
       onBlocked: () => undefined,
     });
   }
@@ -230,10 +230,13 @@ export class V4LocalDbIndexed extends V4LocalDbBase {
     return this.realDbPromise;
   }
 
-  private async deleteIndexedDb() {
+  private async deleteIndexedDb(canClear?: () => boolean) {
+    if (canClear?.() === false) return;
     await IndexedDBPromised.clearDatabaseForReset(
       globalThis.indexedDB,
       V4_INDEXED_DB_NAME,
+      undefined,
+      canClear,
     );
   }
 }

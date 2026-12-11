@@ -1059,7 +1059,7 @@ diff --git a/node_modules/react-native-screens/ios/RNSFullWindowOverlay.mm b/nod
 index 1a820b4..6f60b43 100644
 --- a/node_modules/react-native-screens/ios/RNSFullWindowOverlay.mm
 +++ b/node_modules/react-native-screens/ios/RNSFullWindowOverlay.mm
-@@ -218,9 +218,31 @@ - (void)updateProps:(const facebook::react::Props::Shared &)props
+@@ -218,9 +218,31 @@ RNS_IGNORE_SUPER_CALL_END
      [self setAccessibilityContainerViewIsModal:newComponentProps.accessibilityContainerViewIsModal];
    }
  
@@ -1108,7 +1108,7 @@ index fd9ecff..76e7066 100644
  @property (nonatomic) BOOL homeIndicatorHidden;
  
 diff --git a/node_modules/react-native-screens/ios/RNSScreen.mm b/node_modules/react-native-screens/ios/RNSScreen.mm
-index 049fd22..9403510 100644
+index 049fd22..73c0842 100644
 --- a/node_modules/react-native-screens/ios/RNSScreen.mm
 +++ b/node_modules/react-native-screens/ios/RNSScreen.mm
 @@ -8,6 +8,7 @@
@@ -1119,7 +1119,7 @@ index 049fd22..9403510 100644
  #import <React/RCTRootComponentView.h>
  #import <React/RCTScrollViewComponentView.h>
  #import <React/RCTSurfaceTouchHandler.h>
-@@ -37,6 +38,71 @@
+@@ -37,6 +38,162 @@ namespace react = facebook::react;
  constexpr NSInteger SHEET_FIT_TO_CONTENTS = -1;
  constexpr NSInteger SHEET_LARGEST_UNDIMMED_DETENT_NONE = -1;
  
@@ -1136,6 +1136,97 @@ index 049fd22..9403510 100644
 +// that begins a transition increments; the matching transitionCoordinator
 +// completion decrements. Flag is cleared only on the last decrement.
 +static NSInteger RNSScreenTransitionDepth = 0;
++
++// OneKey patch: a view with this nativeID stays on a fit-to-contents sheet's bottom edge while the sheet eases to a new
++// height (see contentWrapper:receivedReactFrame:). Pinning a view moves its subviews with it.
++static NSString *const RNSSheetBottomPinnedNativeId = @"rnscreens-sheet-bottom-pinned";
++
++static NSArray<UIView *> *RNSViewsPinnedToSheetBottom(UIView *root)
++{
++  NSMutableArray<UIView *> *pinned = [NSMutableArray new];
++  NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:root];
++  while (pending.count > 0) {
++    UIView *view = pending.lastObject;
++    [pending removeLastObject];
++    if ([view isKindOfClass:[RCTViewComponentView class]] &&
++        [((RCTViewComponentView *)view).nativeId isEqualToString:RNSSheetBottomPinnedNativeId]) {
++      [pinned addObject:view];
++      continue;
++    }
++    [pending addObjectsFromArray:view.subviews];
++  }
++  return pinned;
++}
++
++// OneKey patch: as a sheet shrinks, its pinned views start below the page's new bottom, where a native container on
++// their way up to the sheet (a navigation controller's view) already clips. Those containers stop clipping until the
++// sheet's last easing ends; React's own views keep their overflow.
++static NSHashTable<UIView *> *RNSSheetUnclippedViews(void)
++{
++  static NSHashTable<UIView *> *views;
++  static dispatch_once_t once;
++  dispatch_once(&once, ^{
++    views = [NSHashTable weakObjectsHashTable];
++  });
++  return views;
++}
++
++static NSInteger RNSSheetPinnedEasings = 0;
++
++static void RNSUnclipAncestorsOfPinnedViews(NSArray<UIView *> *pinnedViews, UIView *root)
++{
++  for (UIView *view in pinnedViews) {
++    for (UIView *ancestor = view.superview; ancestor != nil && ancestor != root; ancestor = ancestor.superview) {
++      if (ancestor.clipsToBounds && ![ancestor isKindOfClass:[RCTViewComponentView class]]) {
++        ancestor.clipsToBounds = NO;
++        [RNSSheetUnclippedViews() addObject:ancestor];
++      }
++    }
++  }
++}
++
++// OneKey patch: a page's scroll view in a fit-to-contents sheet. As the sheet shrinks, React lays the page out at the
++// new height at once, and the scroll view would cut off what now lies below its new bottom while the sheet is still
++// easing down: the page would lose its lower part before the sheet moves. Marked with this nativeID and at its top, it
++// stops clipping (its native ancestors too) until the sheet's last easing ends; the sheet's edge and the views pinned to
++// it cover what lies below. Scrolled down, it keeps clipping, or what lies above it would show over the header.
++static NSString *const RNSSheetContentNativeId = @"rnscreens-sheet-content";
++
++static NSArray<RCTScrollViewComponentView *> *RNSSheetContentScrollViews(UIView *root)
++{
++  NSMutableArray<RCTScrollViewComponentView *> *found = [NSMutableArray new];
++  NSMutableArray<UIView *> *pending = [NSMutableArray arrayWithObject:root];
++  while (pending.count > 0) {
++    UIView *view = pending.lastObject;
++    [pending removeLastObject];
++    if ([view isKindOfClass:[RCTScrollViewComponentView class]] &&
++        [((RCTScrollViewComponentView *)view).nativeId isEqualToString:RNSSheetContentNativeId]) {
++      [found addObject:(RCTScrollViewComponentView *)view];
++      continue;
++    }
++    [pending addObjectsFromArray:view.subviews];
++  }
++  return found;
++}
++
++static void RNSUnclipSheetContent(NSArray<RCTScrollViewComponentView *> *contentViews, UIView *root)
++{
++  NSMutableArray<UIView *> *unclipped = [NSMutableArray new];
++  for (RCTScrollViewComponentView *view in contentViews) {
++    UIScrollView *scrollView = view.scrollView;
++    if (scrollView.contentOffset.y > 0.5) {
++      continue;
++    }
++    for (UIView *clipping in @[ view, scrollView ]) {
++      if (clipping.clipsToBounds) {
++        clipping.clipsToBounds = NO;
++        [RNSSheetUnclippedViews() addObject:clipping];
++      }
++    }
++    [unclipped addObject:view];
++  }
++  RNSUnclipAncestorsOfPinnedViews(unclipped, root);
++}
 +
 +// OneKey patch: anchor the frozen frame in screen coordinates, not the window's
 +// rotating coordinate space. The live controller can finish layout underneath.
@@ -1191,7 +1282,7 @@ index 049fd22..9403510 100644
  struct ContentWrapperBox {
    __weak RNSScreenContentWrapper *contentWrapper{nil};
    float contentHeightErrata{0.f};
-@@ -48,7 +114,12 @@ @interface RNSScreenView () <UIAdaptivePresentationControllerDelegate,
+@@ -48,7 +205,12 @@ struct ContentWrapperBox {
                               UISheetPresentationControllerDelegate,
  #endif
                               RCTRNSScreenViewProtocol,
@@ -1205,7 +1296,7 @@ index 049fd22..9403510 100644
  @end
  
  @implementation RNSScreenView {
-@@ -62,10 +133,12 @@ @implementation RNSScreenView {
+@@ -62,10 +224,12 @@ struct ContentWrapperBox {
    ContentWrapperBox _contentWrapperBox;
    bool _sheetHasInitialDetentSet;
    BOOL _shouldUpdateScrollEdgeEffects;
@@ -1218,7 +1309,7 @@ index 049fd22..9403510 100644
  }
  
  - (instancetype)initWithFrame:(CGRect)frame
-@@ -98,7 +171,10 @@ - (void)initCommonProps
+@@ -98,7 +262,10 @@ struct ContentWrapperBox {
    _fullScreenSwipeEnabled = RNSOptionalBooleanUndefined;
    _fullScreenSwipeShadowEnabled = YES;
    _shouldUpdateScrollEdgeEffects = NO;
@@ -1229,7 +1320,7 @@ index 049fd22..9403510 100644
    _sheetExpandsWhenScrolledToEdge = YES;
  #endif // !TARGET_OS_TV
    _sheetsScrollView = nil;
-@@ -109,6 +185,50 @@ - (void)initCommonProps
+@@ -109,6 +276,50 @@ struct ContentWrapperBox {
    _iosOrientationInheritanceFixEnabled = YES;
  }
  
@@ -1280,7 +1371,76 @@ index 049fd22..9403510 100644
  - (BOOL)getFullScreenSwipeShadowEnabled
  {
    if (@available(iOS 26, *)) {
-@@ -642,6 +762,20 @@ - (void)didMoveToWindow
+@@ -490,6 +701,12 @@ RNS_IGNORE_SUPER_CALL_END
+   if (self.stackPresentation != RNSScreenStackPresentationFormSheet) {
+     return NO;
+   }
++  // OneKey patch: a stack inside the sheet registers its screens' wrappers too, and those can be taller than the sheet's
++  // own: the page in them may reach down over the bottom inset iOS keeps below it. The sheet's own sets its height.
++  RNSScreenContentWrapper *ownWrapper = _contentWrapperBox.contentWrapper;
++  if (contentWrapper != ownWrapper && ownWrapper.superview == self) {
++    return YES;
++  }
+   _contentWrapperBox = {.contentWrapper = contentWrapper, .contentHeightErrata = errata};
+   contentWrapper.delegate = self;
+   [contentWrapper triggerDelegateUpdate];
+@@ -516,9 +733,55 @@ RNS_IGNORE_SUPER_CALL_END
+     }
+ 
+     if (_sheetAllowedDetents.count > 0 && _sheetAllowedDetents[0].intValue == SHEET_FIT_TO_CONTENTS) {
++      // OneKey patch: the height the sheet eases from, for the views pinned to its bottom edge below.
++      CGFloat previousHeight = _sheetContentHeight;
+       _sheetContentHeight = reactFrame.size.height;
+       auto detents = [self detentsFromMaxHeights:@[ [NSNumber numberWithFloat:reactFrame.size.height +
+                                                               _contentWrapperBox.contentHeightErrata] ]];
++      // OneKey patch: React lays the new height out at once while the sheet eases to it, so a footer at the bottom
++      // of the content drops below the screen as the sheet grows (or stands above its edge as it shrinks), then
++      // catches up. A view marked with RNSSheetBottomPinnedNativeId starts on the sheet's edge instead and eases
++      // home in the sheet's own animation.
++      NSArray<UIView *> *pinnedViews =
++          previousHeight > 0 && self.window != nil ? RNSViewsPinnedToSheetBottom(contentWrapper) : @[];
++      // OneKey patch: the page's scroll view keeps drawing below its new bottom as the sheet shrinks (see
++      // RNSSheetContentNativeId).
++      NSArray<RCTScrollViewComponentView *> *contentViews =
++          previousHeight > reactFrame.size.height && self.window != nil ? RNSSheetContentScrollViews(contentWrapper)
++                                                                         : @[];
++      if (pinnedViews.count > 0 || contentViews.count > 0) {
++        CGFloat shiftY = previousHeight - reactFrame.size.height;
++        CGAffineTransform shift = CGAffineTransformMakeTranslation(0, shiftY);
++        if (shiftY > 0) {
++          RNSUnclipAncestorsOfPinnedViews(pinnedViews, contentWrapper);
++          RNSUnclipSheetContent(contentViews, contentWrapper);
++        }
++        [UIView performWithoutAnimation:^{
++          for (UIView *view in pinnedViews) {
++            view.transform = shift;
++          }
++        }];
++        RNSSheetPinnedEasings += 1;
++        [CATransaction begin];
++        [CATransaction setCompletionBlock:^{
++          RNSSheetPinnedEasings -= 1;
++          if (RNSSheetPinnedEasings > 0) {
++            return;
++          }
++          for (UIView *view in RNSSheetUnclippedViews()) {
++            view.clipsToBounds = YES;
++          }
++          [RNSSheetUnclippedViews() removeAllObjects];
++        }];
++        [sheetController animateChanges:^{
++          sheetController.detents = detents;
++          for (UIView *view in pinnedViews) {
++            view.transform = CGAffineTransformIdentity;
++          }
++        }];
++        [CATransaction commit];
++        return;
++      }
+       [self setAllowedDetentsForSheet:sheetController to:detents animate:YES];
+     }
+   }
+@@ -642,6 +905,20 @@ RNS_IGNORE_SUPER_CALL_END
    } else {
      [_touchHandler detachFromView:self];
    }
@@ -1301,7 +1461,7 @@ index 049fd22..9403510 100644
  }
  
  - (nullable RCTSurfaceTouchHandler *)touchHandler
-@@ -1151,10 +1285,46 @@ - (void)overrideScrollViewBehaviorInFirstDescendantChainIfNeeded
+@@ -1151,10 +1428,46 @@ RNS_IGNORE_SUPER_CALL_END
    }
  }
  
@@ -1350,7 +1510,7 @@ index 049fd22..9403510 100644
  }
  
  #pragma mark - RNSSafeAreaProviding
-@@ -1322,6 +1492,9 @@ - (void)updateProps:(react::Props::Shared const &)props oldProps:(react::Props::
+@@ -1322,6 +1635,9 @@ RNS_IGNORE_SUPER_CALL_END
                                                                       newScreenProps.statusBarAnimation)]];
    }
  
@@ -1360,7 +1520,7 @@ index 049fd22..9403510 100644
    if (newScreenProps.screenOrientation != oldScreenProps.screenOrientation) {
      [self setScreenOrientation:[RCTConvert UIInterfaceOrientationMask:RCTNSStringFromStringNilIfEmpty(
                                                                            newScreenProps.screenOrientation)]];
-@@ -1433,6 +1606,14 @@ - (void)finalizeUpdates:(RNComponentViewUpdateMask)updateMask
+@@ -1433,6 +1749,14 @@ RNS_IGNORE_SUPER_CALL_END
  #endif // !TARGET_OS_TV && !TARGET_OS_VISION
  }
  
@@ -1375,7 +1535,7 @@ index 049fd22..9403510 100644
  #pragma mark - Dynamic frameworks support
  
  // Needed because of this: https://github.com/facebook/react-native/pull/37274
-@@ -1485,6 +1666,30 @@ - (instancetype)initWithView:(UIView *)view
+@@ -1485,6 +1809,30 @@ Class<RCTComponentViewProtocol> RNSScreenCls(void)
  - (void)viewWillAppear:(BOOL)animated
  {
    [super viewWillAppear:animated];
@@ -1406,7 +1566,7 @@ index 049fd22..9403510 100644
    if (!_isSwiping) {
      [self.screenView notifyWillAppear];
      if (self.transitionCoordinator.isInteractive) {
-@@ -1565,6 +1770,8 @@ - (void)viewDidAppear:(BOOL)animated
+@@ -1565,6 +1913,8 @@ Class<RCTComponentViewProtocol> RNSScreenCls(void)
  - (void)viewDidDisappear:(BOOL)animated
  {
    [super viewDidDisappear:animated];
@@ -1475,7 +1635,7 @@ index 5da1196..5e4641a 100644
  #import "UIView+RNSUtility.h"
  #import "integrations/RNSDismissibleModalProtocol.h"
  #import "utils/UINavigationBar+RNSUtility.h"
-@@ -261,6 +310,11 @@ @implementation RNSScreenStackView {
+@@ -261,6 +310,11 @@ namespace react = facebook::react;
    RNSPercentDrivenInteractiveTransition *_interactionController;
    __weak RNSScreenStackManager *_manager;
    BOOL _updateScheduled;
@@ -1487,7 +1647,7 @@ index 5da1196..5e4641a 100644
  }
  
  - (instancetype)initWithFrame:(CGRect)frame
-@@ -299,6 +353,24 @@ - (void)initCommonProps
+@@ -299,6 +353,24 @@ namespace react = facebook::react;
    // the header will render in collapsed state which is perhaps a bug
    // in UIKit but ¯\_(ツ)_/¯
    [_controller setViewControllers:@[ [UIViewController new] ]];
@@ -1512,7 +1672,7 @@ index 5da1196..5e4641a 100644
  }
  
  #pragma mark - helper methods
-@@ -326,6 +398,146 @@ - (void)emitOnFinishTransitioningEvent
+@@ -326,6 +398,146 @@ namespace react = facebook::react;
    }
  }
  
@@ -1659,7 +1819,7 @@ index 5da1196..5e4641a 100644
  - (void)navigationController:(UINavigationController *)navigationController
        willShowViewController:(UIViewController *)viewController
                      animated:(BOOL)animated
-@@ -366,21 +578,45 @@ - (void)presentationControllerDidDismiss:(UIPresentationController *)presentatio
+@@ -366,21 +578,45 @@ RNS_IGNORE_SUPER_CALL_END
  
  - (void)didMoveToWindow
  {
@@ -1709,7 +1869,7 @@ index 5da1196..5e4641a 100644
    [self updateContainer];
    if (!wasScreenMounted) {
      // when stack hasn't been added to parent VC yet we do two things:
-@@ -401,10 +637,43 @@ - (void)reactAddControllerToClosestParent:(UIViewController *)controller
+@@ -401,10 +637,43 @@ RNS_IGNORE_SUPER_CALL_END
  {
    if (!controller.parentViewController) {
      UIView *parentView = (UIView *)self.reactSuperview;
@@ -1755,7 +1915,7 @@ index 5da1196..5e4641a 100644
  #if !TARGET_OS_TV
          _controller.interactivePopGestureRecognizer.delegate = self;
  #if RNS_IPHONE_OS_VERSION_AVAILABLE(26_0)
-@@ -413,7 +682,7 @@ - (void)reactAddControllerToClosestParent:(UIViewController *)controller
+@@ -413,7 +682,7 @@ RNS_IGNORE_SUPER_CALL_END
          }
  #endif // Check for iOS >= 26.0
  #endif
@@ -1764,7 +1924,7 @@ index 5da1196..5e4641a 100644
          // On iOS pre 12 we observed that `willShowViewController` delegate method does not always
          // get triggered when the navigation controller is instantiated. As the only thing we do in
          // that delegate method is ask nav header to update to the current state it does not hurt to
-@@ -463,6 +732,8 @@ - (void)setModalViewControllers:(NSArray<UIViewController *> *)controllers
+@@ -463,6 +732,8 @@ RNS_IGNORE_SUPER_CALL_END
  {
    // prevent re-entry
    if (_updatingModals) {
@@ -1773,7 +1933,7 @@ index 5da1196..5e4641a 100644
      _scheduleModalsUpdate = YES;
      return;
    }
-@@ -471,12 +742,22 @@ - (void)setModalViewControllers:(NSArray<UIViewController *> *)controllers
+@@ -471,12 +742,22 @@ RNS_IGNORE_SUPER_CALL_END
    // accidently trigger modal dismiss if we don't verify to run the below code only when an actual
    // change in the list of presented modal was made.
    if ([_presentedModals isEqualToArray:controllers]) {
@@ -1796,7 +1956,7 @@ index 5da1196..5e4641a 100644
      return;
    }
  
-@@ -517,6 +798,7 @@ - (void)setModalViewControllers:(NSArray<UIViewController *> *)controllers
+@@ -517,6 +798,7 @@ RNS_IGNORE_SUPER_CALL_END
    __weak RNSScreenStackView *weakSelf = self;
  
    void (^afterTransitions)(void) = ^{
@@ -1804,7 +1964,7 @@ index 5da1196..5e4641a 100644
      [weakSelf emitOnFinishTransitioningEvent];
      weakSelf.updatingModals = NO;
      if (weakSelf.scheduleModalsUpdate) {
-@@ -532,6 +814,7 @@ - (void)setModalViewControllers:(NSArray<UIViewController *> *)controllers
+@@ -532,6 +814,7 @@ RNS_IGNORE_SUPER_CALL_END
    };
  
    void (^finish)(void) = ^{
@@ -1812,7 +1972,7 @@ index 5da1196..5e4641a 100644
      NSUInteger oldCount = weakSelf.presentedModals.count;
      if (changeRootIndex < oldCount) {
        [weakSelf.presentedModals removeObjectsInRange:NSMakeRange(changeRootIndex, oldCount - changeRootIndex)];
-@@ -540,10 +823,13 @@ - (void)setModalViewControllers:(NSArray<UIViewController *> *)controllers
+@@ -540,10 +823,13 @@ RNS_IGNORE_SUPER_CALL_END
          changeRootController.parentViewController != nil || changeRootController.presentingViewController != nil;
  
      if (!isAttached || changeRootIndex >= controllers.count) {
@@ -1830,7 +1990,7 @@ index 5da1196..5e4641a 100644
        afterTransitions();
        return;
      }
-@@ -620,16 +906,23 @@ - (void)setModalViewControllers:(NSArray<UIViewController *> *)controllers
+@@ -620,16 +906,23 @@ RNS_IGNORE_SUPER_CALL_END
                ? static_cast<RNSScreen *>(firstModalToBeDismissed).screenView.stackAnimation !=
                    RNSScreenStackAnimationNone
                : YES;
@@ -1858,7 +2018,7 @@ index 5da1196..5e4641a 100644
                                  finish();
                                }];
          }
-@@ -666,12 +959,61 @@ - (void)setPushViewControllers:(NSArray<UIViewController *> *)controllers
+@@ -666,12 +959,61 @@ RNS_IGNORE_SUPER_CALL_END
  {
    // when there is no change we return immediately
    if ([_controller.viewControllers isEqualToArray:controllers]) {
@@ -1921,7 +2081,7 @@ index 5da1196..5e4641a 100644
      return;
    }
    // when transition is ongoing, any updates made to the controller will not be reflected until the
-@@ -681,6 +1023,7 @@ - (void)setPushViewControllers:(NSArray<UIViewController *> *)controllers
+@@ -681,6 +1023,7 @@ RNS_IGNORE_SUPER_CALL_END
    // making any updated when transition is ongoing and schedule updates for when the transition
    // is complete.
    if (_controller.transitionCoordinator != nil) {
@@ -1929,7 +2089,7 @@ index 5da1196..5e4641a 100644
      if (!_updateScheduled) {
        _updateScheduled = YES;
        __weak RNSScreenStackView *weakSelf = self;
-@@ -747,8 +1090,15 @@ - (void)setPushViewControllers:(NSArray<UIViewController *> *)controllers
+@@ -747,8 +1090,15 @@ RNS_IGNORE_SUPER_CALL_END
        NSMutableArray *newControllers = [NSMutableArray arrayWithArray:controllers];
        [newControllers removeLastObject];
  
@@ -1945,7 +2105,7 @@ index 5da1196..5e4641a 100644
      } else {
        // don't really know what this case could be, but may need to handle it
        // somehow
-@@ -762,6 +1112,9 @@ - (void)setPushViewControllers:(NSArray<UIViewController *> *)controllers
+@@ -762,6 +1112,9 @@ RNS_IGNORE_SUPER_CALL_END
  
  - (void)updateContainer
  {
@@ -1955,7 +2115,7 @@ index 5da1196..5e4641a 100644
    NSMutableArray<UIViewController *> *pushControllers = [NSMutableArray new];
    NSMutableArray<UIViewController *> *modalControllers = [NSMutableArray new];
    for (RNSScreenView *screen in _reactSubviews) {
-@@ -831,6 +1184,10 @@ - (void)layoutSubviews
+@@ -831,6 +1184,10 @@ RNS_IGNORE_SUPER_CALL_END
        modal.view.frame = correctFrame;
      }
    }
@@ -2039,7 +2199,7 @@ diff --git a/node_modules/react-native-screens/ios/RNSScreenStackHeaderSubview.m
 index 882761c..e6cea5a 100644
 --- a/node_modules/react-native-screens/ios/RNSScreenStackHeaderSubview.mm
 +++ b/node_modules/react-native-screens/ios/RNSScreenStackHeaderSubview.mm
-@@ -20,6 +20,8 @@ @implementation RNSScreenStackHeaderSubview {
+@@ -20,6 +20,8 @@ namespace react = facebook::react;
    // This is a strong reference to UIBarButtonItem which creates a retain cycle.
    // The cycle is cleared via `invalidateUIBarButtonItem` method, called by `invalidate` callback.
    UIBarButtonItem *_barButtonItem;
@@ -2048,7 +2208,7 @@ index 882761c..e6cea5a 100644
    BOOL _hidesSharedBackground;
    react::RNSScreenStackHeaderSubviewVisibilityPriority _visibilityPriority;
  }
-@@ -166,6 +168,8 @@ - (void)updateLayoutMetrics:(const react::LayoutMetrics &)layoutMetrics
+@@ -166,6 +168,8 @@ RNS_IGNORE_SUPER_CALL_BEGIN
      {
        self.bounds = CGRect{CGPointZero, frame.size};
      }
@@ -2057,7 +2217,7 @@ index 882761c..e6cea5a 100644
      [self layoutNavigationBar];
    }
  }
-@@ -274,8 +278,29 @@ - (CGSize)intrinsicContentSize
+@@ -274,8 +278,29 @@ RNS_IGNORE_SUPER_CALL_END
  }
  #endif // RNS_IPHONE_OS_VERSION_AVAILABLE(26_0)
  
@@ -2184,7 +2344,7 @@ index 6e96bd3..f8eb3be 100644
  @implementation RNSScreenWindowTraits
  
  #if !TARGET_OS_TV && !TARGET_OS_VISION
-@@ -139,9 +225,6 @@ + (void)enforceDesiredDeviceOrientation
+@@ -139,9 +225,6 @@
  
          UIWindowSceneGeometryPreferencesIOS *geometryPreferences =
              [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:orientationMask];
@@ -2194,7 +2354,7 @@ index 6e96bd3..f8eb3be 100644
  
          // `attemptRotationToDeviceOrientation` is deprecated for modern OS versions
          // so we need to use `setNeedsUpdateOfSupportedInterfaceOrientations`
-@@ -151,7 +234,47 @@ + (void)enforceDesiredDeviceOrientation
+@@ -151,7 +234,47 @@
            topController = topController.presentedViewController;
          }
  
@@ -2257,7 +2417,7 @@ diff --git a/node_modules/react-native-screens/ios/helpers/scroll-view/RNSScroll
 index c0fb133..90d75f8 100644
 --- a/node_modules/react-native-screens/ios/helpers/scroll-view/RNSScrollEdgeEffectApplicator.mm
 +++ b/node_modules/react-native-screens/ios/helpers/scroll-view/RNSScrollEdgeEffectApplicator.mm
-@@ -20,6 +20,22 @@ + (void)applyToScrollView:(nonnull UIScrollView *)scrollView
+@@ -20,6 +20,22 @@
  #endif
  }
  
@@ -2280,7 +2440,7 @@ index c0fb133..90d75f8 100644
  #if RNS_IPHONE_OS_VERSION_AVAILABLE(26_0)
  + (void)configureEffect:(UIScrollEdgeEffect *)edgeEffect
                 withEnum:(RNSScrollEdgeEffect)effectEnum API_AVAILABLE(ios(26.0))
-@@ -27,20 +43,36 @@ + (void)configureEffect:(UIScrollEdgeEffect *)edgeEffect
+@@ -27,20 +43,36 @@
    if (@available(iOS 26, *)) {
      switch (effectEnum) {
        case RNSScrollEdgeEffectAutomatic:
@@ -2372,7 +2532,7 @@ index 2434c61..e24018e 100644
  
  @implementation RNSScrollViewFinder
  
-@@ -41,4 +63,53 @@ + (nullable UIScrollView *)findContentScrollViewWithDelegatingToProvider:(nullab
+@@ -41,4 +63,53 @@
    return nil;
  }
  

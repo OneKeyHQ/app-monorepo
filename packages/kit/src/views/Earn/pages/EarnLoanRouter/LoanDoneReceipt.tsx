@@ -8,9 +8,23 @@ import { Image, SizableText, XStack, YStack } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { formatDoneAmount } from '../EarnRouter/EarnDepositDone';
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
+import {
+  EarnDoneHeader,
+  formatDoneAmount,
+} from '../EarnRouter/EarnDepositDone';
 
-import type { ILoanRunDone } from './useLoanRouterRun';
+import type { ILoanRunDone, ILoanRunPlan } from './useLoanRouterRun';
+import type { IEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
+
+// What went in as collateral: the token the wallet paid (WETH supplied as
+// itself to a native reserve), else the route's. Holdings keep reading the
+// route's reserve
+export function getLoanSupplySymbol(
+  plan: Pick<ILoanRunPlan, 'route' | 'supplyToken'>,
+): string {
+  return (plan.supplyToken ?? plan.route.collateral).symbol;
+}
 
 function ReceiptRow({ label, value }: { label: string; value: ReactNode }) {
   return (
@@ -40,7 +54,7 @@ export function LoanDoneReceipt({ done }: { done: ILoanRunDone }) {
   return (
     <YStack
       testID="earn-loan-done-receipt"
-      px="$4"
+      px="$3.5"
       gap="$2"
       {...(reduceMotion
         ? null
@@ -55,7 +69,7 @@ export function LoanDoneReceipt({ done }: { done: ILoanRunDone }) {
           label={intl.formatMessage({
             id: ETranslations.wallet_defi_asset_type_supplied,
           })}
-          value={amountText(plan.collateralAmount, route.collateral.symbol)}
+          value={amountText(plan.collateralAmount, getLoanSupplySymbol(plan))}
         />
       ) : null}
       {new BigNumber(plan.borrowAmount || 0).gt(0) ? (
@@ -84,6 +98,32 @@ export function LoanDoneReceipt({ done }: { done: ILoanRunDone }) {
           </>
         }
       />
+    </YStack>
+  );
+}
+
+// The receipt rows on every platform (D425). In the window (768 px and
+// wider, off native) the block fills the body and stands centred in the
+// fixed 640 x 640 frame; on native and in narrower windows it starts at the
+// top under the title bar
+export function LoanDoneView({
+  done,
+}: {
+  done: ILoanRunDone;
+  // No longer read: the receipt replaced the sentence it built
+  earnCopy?: Pick<IEarnDesktopHomeCopy, 'loanSupplyDone' | 'loanDone'>;
+}) {
+  const isWide = useIsEarnDesktopDesign();
+  return (
+    <YStack
+      testID="earn-loan-done"
+      py="$6"
+      gap={isWide ? '$3' : '$8'}
+      flex={isWide ? 1 : undefined}
+      jc={isWide ? 'center' : undefined}
+    >
+      <EarnDoneHeader titleLineHeight={isWide ? 28 : undefined} />
+      <LoanDoneReceipt done={done} />
     </YStack>
   );
 }

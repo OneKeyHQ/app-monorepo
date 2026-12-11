@@ -9,6 +9,7 @@ import {
 import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
+import { canFinishRecording, hasRecording } from './finishRetainedRecording';
 import { depositTaskRegistry } from './registry';
 import { waitForDepositTaskTxStatus } from './waitForDepositTaskTxStatus';
 
@@ -32,23 +33,6 @@ function supportsRecovery(
     typeof handle.subscribeRecovery === 'function' &&
     'retryDetachedRecording' in handle &&
     typeof handle.retryDetachedRecording === 'function'
-  );
-}
-
-function hasRecording(task: IDepositTask | undefined) {
-  const deposit = task?.steps.at(-1);
-  return Boolean(
-    task?.recording?.txid &&
-    deposit?.kind === 'deposit' &&
-    deposit.status.type === 'handedOff' &&
-    deposit.status.txid === task.recording.txid,
-  );
-}
-
-function canFinishRecording(status: string, allowRemoteUnknown: boolean) {
-  return (
-    ['succeeded', 'superseded', 'notTracked'].includes(status) ||
-    (allowRemoteUnknown && status === 'remoteUnknown')
   );
 }
 

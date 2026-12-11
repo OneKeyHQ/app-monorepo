@@ -75,6 +75,7 @@ async function main() {
       const targetPrime =
         appOrigin === productionApp ? 'https://prime.onekeycn.com' : prime;
       const calls = [];
+      const requestIds = new Set();
       const errors = [];
       const unexpected = [];
       const page = await context.newPage();
@@ -85,7 +86,7 @@ async function main() {
       const cors = {
         'access-control-allow-origin': appOrigin,
         'access-control-allow-headers':
-          'content-type,idempotency-key,apikey,authorization,x-client-info,x-supabase-api-version,x-onekey-keyless-result,x-onekey-request-locale',
+          'content-type,idempotency-key,apikey,authorization,x-client-info,x-supabase-api-version,x-onekey-keyless-result,x-onekey-request-locale,x-onekey-request-id,x-onekey-request-version,x-onekey-request-build-number,x-onekey-request-platform',
         'access-control-allow-methods': 'POST,OPTIONS',
         'access-control-expose-headers': 'Retry-After',
       };
@@ -186,6 +187,17 @@ async function main() {
           assert.equal(headers.cookie, undefined);
           assert.equal(headers.authorization, undefined);
           assert.equal(headers['x-onekey-instance-id'], undefined);
+          const requestId = headers['x-onekey-request-id'];
+          assert.match(
+            requestId ?? '',
+            /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+          );
+          assert.ok(!requestIds.has(requestId));
+          requestIds.add(requestId);
+          assert.equal(headers['x-onekey-request-platform'], 'web');
+          assert.equal(headers['x-onekey-request-platform-name'], undefined);
+          assert.equal(headers['x-onekey-request-device-name'], undefined);
+          assert.equal(headers['x-amzn-trace-id'], undefined);
           const requestLocale = headers['x-onekey-request-locale'];
           assert.match(requestLocale ?? '', /^[a-z]{2,3}(-[a-z0-9]+)*$/);
           if (endpoint === '/link-info') {
@@ -446,10 +458,11 @@ async function main() {
           .waitFor();
         assert.equal(
           await id('otp-delivery-status').textContent(),
-          zh('keyless_deletion_code_sent__desc', {
-            email: 'd***@example.invalid',
-            minutes: 10,
-          }),
+          zh('prime.sent_to', { email: 'd***@example.invalid' }),
+        );
+        assert.match(
+          await id('otp-expiry-countdown').textContent(),
+          /^\d+ 秒后到期$/,
         );
         // Code entry comes first; warnings sit right above the consent checkboxes.
         const order = await page.evaluate(() =>
@@ -1005,22 +1018,13 @@ async function main() {
         await search.fill('ja-JP');
         await id('select-item-ja-JP').click();
         await page.getByPlaceholder('認証コードを入力してください').waitFor();
-        // The remaining minutes count down in real time; only the localized
-        // template and the recipient are checked here.
-        const [beforeMinutes, afterMinutes] =
-          jaJP.keyless_deletion_code_sent__desc
-            .replace('{email}', 'd***@example.invalid')
-            .split('{minutes}');
-        const delivery = await id('otp-delivery-status').textContent();
-        assert.ok(delivery.startsWith(beforeMinutes), delivery);
-        assert.ok(delivery.endsWith(afterMinutes), delivery);
-        assert.match(
-          delivery.slice(
-            beforeMinutes.length,
-            -afterMinutes.length || undefined,
-          ),
-          /^\d+$/,
+        assert.equal(
+          await id('otp-delivery-status').textContent(),
+          jaJP['prime.sent_to'].replace('{email}', 'd***@example.invalid'),
         );
+        await id('otp-expiry-countdown')
+          .filter({ hasText: /^\d+ 秒後に期限切れ$/ })
+          .waitFor();
         assert.match(await id('send-code').textContent(), /再送/);
         await page
           .getByText(jaJP.keyless_deletion_scope__title, { exact: true })

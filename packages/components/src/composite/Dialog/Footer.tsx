@@ -3,7 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
+  useLayoutEffect,
   useState,
 } from 'react';
 
@@ -67,13 +67,22 @@ const useConfirmButtonDisabled = (
 const useDialogFooterProps = (props: IDialogFooterProps) => {
   const { footerRef, dialogInstance } = useContext(DialogContext);
   const [, setCount] = useState(0);
-  // assign notifyUpdate before component mounted
-  useMemo(() => {
-    footerRef.notifyUpdate = () => setCount((i) => i + 1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const registeredProps = footerRef.props;
+  useLayoutEffect(() => {
+    const notifyUpdate = () => setCount((i) => i + 1);
+    footerRef.notifyUpdate = notifyUpdate;
+    // The action can publish in a sibling layout effect before the footer subscribes.
+    if (footerRef.props !== registeredProps) {
+      notifyUpdate();
+    }
+    return () => {
+      if (footerRef.notifyUpdate === notifyUpdate) {
+        footerRef.notifyUpdate = undefined;
+      }
+    };
+  }, [footerRef, registeredProps]);
 
-  const { onConfirm, ...restProps } = footerRef.props || props || {};
+  const { onConfirm, ...restProps } = registeredProps || props;
 
   const trackIdValue = (restProps as IDialogFooterProps)?.trackID;
 
@@ -218,28 +227,7 @@ function BasicFooterAction({
 }: IDialogFooterProps) {
   const intl = useIntl();
   const { footerRef } = useContext(DialogContext);
-  // assign props before component mounted
-  useMemo(() => {
-    footerRef.props = {
-      showFooter,
-      footerProps,
-      showCancelButton,
-      showConfirmButton,
-      cancelButtonProps,
-      onConfirm,
-      onCancel,
-      onConfirmText,
-      confirmButtonProps,
-      onCancelText,
-      trackID,
-      tone,
-      leadingContent,
-      extraContent,
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     footerRef.props = {
       showFooter,
       footerProps,

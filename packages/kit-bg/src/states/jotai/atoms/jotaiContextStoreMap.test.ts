@@ -20,9 +20,10 @@ import {
   JOTAI_CONTEXT_STORE_REGISTRATION_LEASE_MS,
   JotaiContextStoreRegistrationRegistry,
   getJotaiContextTrackerMap,
-  useJotaiContextTrackerMap,
   jotaiContextStoreMapAtom,
+  removeJotaiContextStoreRuntimeRegistrations,
   updateJotaiContextStoreRegistration,
+  useJotaiContextTrackerMap,
 } from './jotaiContextStoreMap';
 
 import type { IJotaiContextStoreMap } from './jotaiContextStoreMap';
@@ -442,6 +443,75 @@ describe('jotaiContextStoreMap', () => {
     } finally {
       jest.restoreAllMocks();
       jest.useRealTimers();
+    }
+  });
+
+  it('immediately removes a closed runtime so active surfaces drop count to zero on unmount', async () => {
+    jest.spyOn(jotaiContextStoreMapAtom, 'set').mockResolvedValue(undefined);
+    try {
+      const storeId = 'store:accountSelector@discover--https://app.example.com';
+      await updateJotaiContextStoreRegistration({
+        action: 'reconcile-runtime',
+        registrations: [
+          {
+            data: {
+              storeName: EJotaiContextStoreNames.accountSelector,
+              accountSelectorInfo: {
+                enabledNum: [0],
+                sceneName: EAccountSelectorSceneName.discover,
+                sceneUrl: 'https://app.example.com',
+              },
+            },
+            registrationId: 'side-panel:1',
+            storeId,
+          },
+        ],
+        revision: 1,
+        runtimeId: 'side-panel',
+        storeId,
+      });
+
+      await updateJotaiContextStoreRegistration({
+        action: 'reconcile-runtime',
+        registrations: [
+          {
+            data: {
+              storeName: EJotaiContextStoreNames.accountSelector,
+              accountSelectorInfo: {
+                enabledNum: [0],
+                sceneName: EAccountSelectorSceneName.discover,
+                sceneUrl: 'https://app.example.com',
+              },
+            },
+            registrationId: 'popup:1',
+            storeId,
+          },
+        ],
+        revision: 1,
+        runtimeId: 'popup',
+        storeId,
+      });
+      expect(getJotaiContextTrackerMap()[storeId]?.count).toBe(2);
+
+      // Side panel closes via window.close() and its port disconnects.
+      const afterDisconnect =
+        await removeJotaiContextStoreRuntimeRegistrations('side-panel');
+      expect(afterDisconnect.mapChanged).toBe(true);
+      expect(afterDisconnect.map[storeId]?.count).toBe(1);
+
+      // Popup unmounts the discover mirror during account switch -> count reaches 0.
+      const afterPopupUnmount = await updateJotaiContextStoreRegistration({
+        action: 'reconcile-runtime',
+        registrations: [],
+        revision: 2,
+        runtimeId: 'popup',
+        storeId,
+      });
+      expect(afterPopupUnmount.registrationCount).toBe(0);
+      expect(afterPopupUnmount.map[storeId]).toBeUndefined();
+    } finally {
+      await removeJotaiContextStoreRuntimeRegistrations('popup');
+      jest.restoreAllMocks();
     }
   });
 });

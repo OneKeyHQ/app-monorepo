@@ -19,7 +19,10 @@ import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/Acco
 import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger';
 import { Currency } from '@onekeyhq/kit/src/components/Currency';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { prepareSwapProEntry } from '@onekeyhq/kit/src/states/jotai/contexts/swap/prepareSwapProEntry';
+import {
+  prepareMarketSwapEntry,
+  prepareSwapProEntry,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap/prepareSwapProEntry';
 import {
   ESwapProJumpTokenDirection,
   useSwapProJumpTokenAtom,
@@ -29,9 +32,12 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
+import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IMarketAccountPortfolioDisplayItem } from '@onekeyhq/shared/types/marketV2';
+import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import { ESwapDirection } from './hooks/useTradeType';
 import SwapPanelFooterButtons from './legacySwapPanelFooterButtons';
@@ -167,6 +173,19 @@ export function SwapPanel({
         isNative: swapToken.isNative,
       },
     });
+    if (!isSwapProModeActive(ESwapTabSwitchType.LIMIT, platformEnv.isNative)) {
+      const preset = swapDefaultSetTokens[swapToken.networkId];
+      prepareMarketSwapEntry({
+        token: swapToken,
+        direction: 'to',
+        defaultTokens: [
+          preset?.limitToToken,
+          preset?.toToken,
+          preset?.limitFromToken,
+          preset?.fromToken,
+        ].filter((item): item is ISwapToken => Boolean(item)),
+      });
+    }
     prepareSwapProEntry({
       direction: SWAP_PRO_ENTRY_DIRECTION_MAP[direction],
       token: swapToken,

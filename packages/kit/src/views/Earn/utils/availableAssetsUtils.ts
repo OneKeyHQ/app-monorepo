@@ -1,3 +1,5 @@
+import BigNumber from 'bignumber.js';
+
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
@@ -8,6 +10,68 @@ export function isEarnDepositOffer(item: IStakeProtocolListItem) {
     item.aprInfo?.button?.type !== 'redeem' &&
     parseAprPercentValue(item.provider.aprWithoutFee) > 0
   );
+}
+
+// The best rate a token's offers taking deposits pay; 0 when none does, as
+// withdraw-only and redeem rows promise no yield
+export function getEarnDepositOffersMaxApr(
+  items: IStakeProtocolListItem[],
+): number {
+  return items.reduce(
+    (maxApr, item) =>
+      isEarnDepositOffer(item)
+        ? Math.max(maxApr, parseAprPercentValue(item.provider.aprWithoutFee))
+        : maxApr,
+    0,
+  );
+}
+
+// What a token's Earn entry outside Earn opens (the token page's block,
+// Market's Earn action), on every platform since Phase 1: the Earn panel on
+// the first offer taking deposits. With none, the only protocol's vault page
+// (Babylon's withdrawals keep working there), or the protocol list
+export type IEarnTokenEntry =
+  | { kind: 'panel'; networkId: string }
+  | { kind: 'vault'; protocol: IStakeProtocolListItem }
+  | { kind: 'list' };
+
+export function getEarnTokenEntry({
+  protocolList,
+  networkId,
+}: {
+  // The token's protocols, withdraw-only ones included
+  protocolList: IStakeProtocolListItem[];
+  // The network the panel opens on; the deposit offer's otherwise
+  networkId?: string;
+}): IEarnTokenEntry {
+  const depositOffer = protocolList.find(isEarnDepositOffer);
+  if (depositOffer) {
+    return {
+      kind: 'panel',
+      networkId: networkId ?? depositOffer.network.networkId,
+    };
+  }
+  if (protocolList.length === 1) {
+    return { kind: 'vault', protocol: protocolList[0] };
+  }
+  return { kind: 'list' };
+}
+
+// What a balance earns in a year at a rate in percent, the way the home's
+// "Earns on your holding" rows estimate it; nothing without a positive
+// balance and rate
+export function getEarnYearlyEstimate({
+  fiatValue,
+  apr,
+}: {
+  fiatValue?: string;
+  apr: number;
+}): string | undefined {
+  const value = new BigNumber(fiatValue ?? NaN);
+  if (!value.isFinite() || value.lte(0) || !Number.isFinite(apr) || apr <= 0) {
+    return undefined;
+  }
+  return value.times(apr).div(100).toFixed();
 }
 
 const liquidityUnitMultiplierMap: Record<string, number> = {

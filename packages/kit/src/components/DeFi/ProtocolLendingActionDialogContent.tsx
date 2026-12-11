@@ -19,6 +19,7 @@ import {
   Stack,
   XStack,
   YStack,
+  useIsDialogSheetPresentation,
   useMedia,
 } from '@onekeyhq/components';
 import type { useInPageDialog } from '@onekeyhq/components';
@@ -42,6 +43,10 @@ import {
   useUniversalBorrowRepay,
   useUniversalBorrowWithdraw,
 } from '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowWithdrawRepayHooks';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+} from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { EarnAmountText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnAmountText';
 import { useManagePage } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/hooks/useManagePage';
 import { buildBorrowTag } from '@onekeyhq/kit/src/views/Staking/utils/utils';
@@ -51,7 +56,6 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IDeFiProtocolLendingActionSource } from '@onekeyhq/shared/src/routes/assetDetails';
 import defiActionUtils from '@onekeyhq/shared/src/utils/defiActionUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
@@ -74,6 +78,7 @@ import {
 } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
+import { getLendingDialogBodyMaxHeight } from './protocolLendingActionDialogLayoutUtils';
 import {
   type IProtocolLendingPrimaryBalanceLabel,
   createProtocolLendingSubmitGuard,
@@ -86,9 +91,11 @@ import {
   shouldShowProtocolLendingFallbackWarning,
 } from './protocolLendingActionUtils';
 import {
-  type IProtocolPositionActionSuccessParams,
   ProtocolPositionActionAmountInput,
   ProtocolPositionActionAnchor,
+} from './ProtocolPositionActionDialog';
+import {
+  type IProtocolPositionActionSuccessParams,
   ProtocolPositionActionKeyboardDismissFooter,
   clampAmountDecimals,
   getActionLabel,
@@ -96,7 +103,7 @@ import {
   isUserRejectedErrorMessage,
   showProtocolPositionActionErrorToast,
   useProtocolPositionActionSubmit,
-} from './ProtocolPositionActionDialog';
+} from './ProtocolPositionActionDialogShared';
 import { shouldShowProtocolPositionActionInlineSubmitError } from './protocolPositionActionErrorUtils';
 import { resolveProtocolPositionActionDialogLayout } from './protocolPositionActionLayoutUtils';
 import { ProtocolPositionAssetPill } from './ProtocolPositionAssetPill';
@@ -147,11 +154,17 @@ const EMPTY_BORROW_ASSETS_LIST: IBorrowAssetsList = {
   assets: [] as IBorrowAsset[],
 };
 
-// Mirrors DEFI_ACTION_HERO_MIN_HEIGHT in ProtocolPositionActionDialog so the
+// Matches the shared DEFI_ACTION_HERO_MIN_HEIGHT so the
 // loading skeleton reserves the same amount-hero height.
 const BORROW_HERO_SKELETON_HEIGHT = 128;
-// 32px viewport inset + 70px header + 58px footer + 20px body host padding.
-const DESKTOP_LENDING_DIALOG_CHROME_HEIGHT = 180;
+// Native sheets bound and scroll their own content
+function useLendingDialogBodyMaxHeight() {
+  const { height: windowHeight } = useWindowDimensions();
+  const isSheet = useIsDialogSheetPresentation();
+  return isEarnDesktopDesignPlatform()
+    ? getLendingDialogBodyMaxHeight({ windowHeight, isSheet })
+    : undefined;
+}
 
 // Focus ring for the keyboard-focusable asset selector rows (matches Button).
 const LENDING_SELECTOR_FOCUS_STYLE = {
@@ -545,6 +558,7 @@ function ProtocolLendingActionDefiContent({
   const { gtMd } = useMedia();
   const { bodyMaxHeight, feedbackMaxHeight } =
     resolveProtocolPositionActionDialogLayout({ gtMd });
+  const dialogBodyMaxHeight = useLendingDialogBodyMaxHeight();
   const submitProtocolPositionAction = useProtocolPositionActionSubmit({
     accountId,
     networkId,
@@ -965,7 +979,11 @@ function ProtocolLendingActionDefiContent({
   }
 
   return (
-    <YStack gap="$5">
+    <YStack
+      gap="$5"
+      maxHeight={dialogBodyMaxHeight}
+      minHeight={dialogBodyMaxHeight === undefined ? undefined : 0}
+    >
       <Dialog.Header>
         <Dialog.Title>{actionLabel}</Dialog.Title>
       </Dialog.Header>
@@ -1005,14 +1023,11 @@ function ProtocolLendingActionBorrowContent({
 }) {
   const intl = useIntl();
   const { gtMd } = useMedia();
-  const { height: windowHeight } = useWindowDimensions();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const { bodyMaxHeight: defaultBodyMaxHeight, feedbackMaxHeight } =
     resolveProtocolPositionActionDialogLayout({ gtMd });
-  const bodyMaxHeight =
-    platformEnv.isDesktop && gtMd ? 480 : defaultBodyMaxHeight;
-  const dialogBodyMaxHeight = platformEnv.isDesktop
-    ? Math.max(0, windowHeight - DESKTOP_LENDING_DIALOG_CHROME_HEIGHT)
-    : undefined;
+  const bodyMaxHeight = isEarnDesktopDesign ? 480 : defaultBodyMaxHeight;
+  const dialogBodyMaxHeight = useLendingDialogBodyMaxHeight();
   const [
     {
       currencyInfo: { symbol: currencySymbol },

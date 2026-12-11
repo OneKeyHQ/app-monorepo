@@ -20,7 +20,7 @@ const mockImageHandlers: Record<string, IMockImageHandlers> = {};
 const mockPressHandlers: Record<string, (() => unknown) | undefined> = {};
 const mockUseReducedMotion = jest.fn(() => false);
 let mockAppStateChange: ((state: string) => void) | undefined;
-let mockDesktop = false;
+let mockDesktopDesign = false;
 let mockMeasured = true;
 let mockFadeDuration: number | undefined;
 let mockCurrentAppState: string | null = 'active';
@@ -113,11 +113,14 @@ jest.mock('@onekeyhq/components', () => {
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: {
-    get isDesktop() {
-      return mockDesktop;
-    },
-  },
+  default: { isNative: false },
+}));
+
+jest.mock('../hooks/useEarnLayout', () => ({
+  ...jest.requireActual<typeof import('../hooks/useEarnLayout')>(
+    '../hooks/useEarnLayout',
+  ),
+  useIsEarnDesktopDesign: () => mockDesktopDesign,
 }));
 
 jest.mock('react-native', () => ({
@@ -220,7 +223,7 @@ describe('EarnHomeBanner', () => {
     jest.useRealTimers();
     mockUseReducedMotion.mockReturnValue(false);
     mockCurrentAppState = 'active';
-    mockDesktop = false;
+    mockDesktopDesign = false;
     mockMeasured = true;
     jest.mocked(openUrlExternal).mockClear();
   });
@@ -305,7 +308,7 @@ describe('EarnHomeBanner', () => {
   });
 
   it('keeps the desktop card covered through layout and reveals its image, text and bar together', () => {
-    mockDesktop = true;
+    mockDesktopDesign = true;
     mockMeasured = false;
     const { rerender } = render(
       <EarnHomeBanner banners={[campaignBanner]} isLoading={false} />,
@@ -336,7 +339,7 @@ describe('EarnHomeBanner', () => {
   });
 
   it('keeps a slow desktop slide in its original placeholder until its artwork is displayed', () => {
-    mockDesktop = true;
+    mockDesktopDesign = true;
     jest.useFakeTimers();
     render(<EarnHomeBanner banners={[linkedBanner]} isLoading={false} />);
     act(() => {
@@ -355,6 +358,54 @@ describe('EarnHomeBanner', () => {
     expect(
       mockPressHandlers[EarnTestIDs.bannerItem(linkedBanner.bannerId)],
     ).toBeDefined();
+  });
+
+  it('shows the desktop bar and takes taps once stalled artwork outlasts the desktop wait', () => {
+    mockDesktopDesign = true;
+    jest.useFakeTimers();
+    const cardTestID = EarnTestIDs.bannerItem(linkedBanner.bannerId);
+    render(<EarnHomeBanner banners={[linkedBanner]} isLoading={false} />);
+    act(() => {
+      jest.advanceTimersByTime(7999);
+    });
+    expect(screen.getByTestId('banner-skeleton')).toBeTruthy();
+    expect(mockPressHandlers[cardTestID]).toBeUndefined();
+
+    act(() => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.queryByTestId('banner-skeleton')).toBeNull();
+    expect(getLayerOpacity(linkedBanner.title)).toBe('1');
+    expect(getLayerOpacity(linkedBanner.imageTitle ?? '')).toBe('0');
+    expect(screen.getByTestId('banner-glass')).toBeTruthy();
+    expect(mockPressHandlers[cardTestID]).toBeDefined();
+
+    showArtwork();
+    expect(getLayerOpacity(linkedBanner.imageTitle ?? '')).toBe('1');
+  });
+
+  // Native never gets the desktop design, so it keeps this wait too
+  it('shows the phone bar and takes taps once stalled artwork outlasts the phone wait', () => {
+    jest.useFakeTimers();
+    const cardTestID = EarnTestIDs.bannerItem(linkedBanner.bannerId);
+    render(<EarnHomeBanner banners={[linkedBanner]} isLoading={false} />);
+    const barLayer = getLayer(linkedBanner.title);
+    act(() => {
+      jest.advanceTimersByTime(2999);
+    });
+    expect(barLayer?.getAttribute('data-opacity')).toBe('0');
+    expect(barLayer?.getAttribute('data-pointer-events')).toBe('none');
+    expect(screen.queryByTestId('banner-glass')).toBeNull();
+    expect(mockPressHandlers[cardTestID]).toBeUndefined();
+
+    act(() => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(barLayer?.getAttribute('data-opacity')).toBe('1');
+    expect(barLayer?.getAttribute('data-pointer-events')).toBe('auto');
+    expect(getLayerOpacity(linkedBanner.imageTitle ?? '')).toBe('0');
+    expect(screen.getByTestId('banner-glass')).toBeTruthy();
+    expect(mockPressHandlers[cardTestID]).toBeDefined();
   });
 
   it('keeps only the bottom bar when the artwork fails to load', () => {
