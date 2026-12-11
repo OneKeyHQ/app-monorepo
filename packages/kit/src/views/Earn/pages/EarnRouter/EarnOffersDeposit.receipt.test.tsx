@@ -1120,8 +1120,21 @@ describe('the window while its form works (EARN-01, EARN-07, EARN-09, EARN-12, E
   ): IEarnNetworkAssets =>
     ({
       tokens: [
-        { symbol: 'USDC', type: 'stable', rate: 4, logoURI: 'usdc.png' },
-        { symbol: 'USDT', type: 'stable', rate: 6, logoURI: 'usdt.png' },
+        // Both in the server's Earn catalog: the home's list has their rows
+        {
+          symbol: 'USDC',
+          type: 'stable',
+          rate: 4,
+          logoURI: 'usdc.png',
+          isListed: true,
+        },
+        {
+          symbol: 'USDT',
+          type: 'stable',
+          rate: 6,
+          logoURI: 'usdt.png',
+          isListed: true,
+        },
       ],
       offersBySymbol: new Map([['usdc', offers]]),
       heldNetworkIdsBySymbol: new Map([['usdc', heldNetworkIds]]),

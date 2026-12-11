@@ -1200,7 +1200,20 @@ function EarnOffersDepositContent({
     if (!tokenKind || tokenKind === 'other') {
       return undefined;
     }
-    const kindTokens = assetTokens.filter((token) => token.type === tokenKind);
+    // Where the comparison is the home's list, the tokens that list has rows
+    // for: one only a lending market takes is not among them
+    const kindTokens = assetTokens.filter(
+      (token) =>
+        token.type === tokenKind && (comparesClassHere || token.isListed),
+    );
+    // The kind's one token is this one: its offers are the ones in view, and
+    // comparing them would lead back where the window was opened from
+    const hasOtherToken = kindTokens.some(
+      (token) => token.symbol.toLowerCase() !== tokenSymbol.toLowerCase(),
+    );
+    if (!hasOtherToken) {
+      return undefined;
+    }
     const best = Math.max(0, ...kindTokens.map((token) => token.rate ?? 0));
     return {
       assetClass: tokenKind,
@@ -1217,6 +1230,7 @@ function EarnOffersDepositContent({
     onCompareClass,
     pickedClass,
     tokenKind,
+    tokenSymbol,
   ]);
   const handleClassHint = useCallback(() => {
     if (!classHint || isRunningRef.current) {

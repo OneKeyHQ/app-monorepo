@@ -1925,15 +1925,20 @@ export type IEarnDesktopTokenOffer =
       offer: IEarnDesktopLendingOffer;
     };
 
-// What an open token lists: the protocols of its kind (fixed rate or not)
-// and the lending markets the protocol list doesn't already carry. With
-// networks picked in the filter, the offers on those alone
+// What an open token lists: the ways in the Earn window offers for it (the
+// protocols of its kind that take deposits and pay a rate, and the lending
+// markets the protocol list doesn't already carry), so every row has the
+// window behind its button. An option that takes nothing in, or pays nothing,
+// is listed only where the account holds something in it: the token's
+// deposited total still adds up, and its row opens the page it is taken out
+// on. With networks picked in the filter, the offers on those alone
 export function buildTokenOffers({
   protocols,
   protocolsUnavailable = false,
   lendingOffers,
   isFixedRate,
   networkIds,
+  isHeld,
 }: {
   protocols: IStakeProtocolListItem[];
   protocolsUnavailable?: boolean;
@@ -1941,6 +1946,8 @@ export function buildTokenOffers({
   isFixedRate: boolean;
   /** The networks picked in the filter; none keeps every network */
   networkIds?: string[];
+  /** The account holds something in the protocol's option */
+  isHeld?: (item: IStakeProtocolListItem) => boolean;
 }): IEarnDesktopTokenOffer[] {
   const isShown = (networkId: string) =>
     !networkIds?.length || networkIds.includes(networkId);
@@ -1948,7 +1955,8 @@ export function buildTokenOffers({
     .filter(
       (item) =>
         isFixedRateProtocol(item) === isFixedRate &&
-        isShown(item.network.networkId),
+        isShown(item.network.networkId) &&
+        (isEarnDepositOffer(item) || Boolean(isHeld?.(item))),
     )
     .map((item) => ({
       kind: 'protocol' as const,
@@ -1992,8 +2000,56 @@ export function buildTokenOffers({
           apr: parseAprPercentValue(offer.apy),
           tvl: parseFormattedLiquidityValue(offer.tvlText),
           offer,
-        }));
+        }))
+        // As the window counts a market: one that pays nothing is no way in
+        .filter(
+          (row) => row.apr > 0 || (row.offer.depositedFiatValue ?? 0) > 0,
+        );
   return [...protocolRows, ...lendingRows];
+}
+
+/**
+ * A token row's rate, where a lending market it lists pays outside what the
+ * server states for the token's own protocols (DAI read 0.00% over an Aave
+ * row paying 2.31%): the row's figure covers every offer under it. Within
+ * what the server states, its own wording and color stay
+ */
+export function widenAssetAprWithLending<
+  T extends Pick<
+    IEarnAvailableAsset,
+    'aprWithoutFee' | 'aprInfo' | 'minAprInfo' | 'maxAprInfo' | 'rewardUnit'
+  >,
+>(asset: T, lendingOffers: IEarnDesktopLendingOffer[]): T {
+  const lendingRates = lendingOffers
+    .map((offer) => parseAprPercentValue(offer.apy))
+    .filter((rate) => rate > 0);
+  if (!lendingRates.length) return asset;
+  const serverMax = getAssetSortApr(asset);
+  const statedMin = parseAprPercentValue(asset.minAprInfo?.normal?.text);
+  const hasRange = Boolean(
+    asset.minAprInfo?.normal?.text && asset.maxAprInfo?.normal?.text,
+  );
+  const lendingMax = Math.max(...lendingRates);
+  const lendingMin = Math.min(...lendingRates);
+  const isOverMax = lendingMax > serverMax;
+  const isUnderMin = hasRange && statedMin > 0 && lendingMin < statedMin;
+  if (!isOverMax && !isUnderMin) return asset;
+  // A protocol that pays nothing is no end of the range
+  const ownRates = [hasRange ? statedMin : serverMax, serverMax].filter(
+    (rate) => rate > 0,
+  );
+  const min = Math.min(...ownRates, lendingMin);
+  const max = Math.max(...ownRates, lendingMax);
+  const text = (rate: number) => `${new BigNumber(rate).toFixed(2)}%`;
+  return {
+    ...asset,
+    aprWithoutFee: text(max),
+    minAprInfo: undefined,
+    maxAprInfo: undefined,
+    aprInfo: {
+      normal: { text: min === max ? text(max) : `${text(min)} - ${text(max)}` },
+    },
+  };
 }
 
 /** A token's row while networks are picked in the filter */

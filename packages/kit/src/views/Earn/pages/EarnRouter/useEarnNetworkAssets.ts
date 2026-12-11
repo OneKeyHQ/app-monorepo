@@ -462,6 +462,7 @@ export function useEarnNetworkAssets({
         rate: offers[0]?.apr,
         balance: balance.gt(0) ? balance.toFixed() : undefined,
         fiatValue: fiatValue > 0 ? fiatValue : undefined,
+        isListed: Boolean(asset),
       });
     });
     const networks = listAssetSelectNetworks(tokens);

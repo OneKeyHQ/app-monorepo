@@ -82,6 +82,7 @@ import {
   getAssetSortApr,
   getLoanAssetType,
   sortEarnRowsByDefault,
+  widenAssetAprWithLending,
 } from './earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import { EarnDesktopPillScroller } from './EarnDesktopPillScroller';
@@ -202,6 +203,12 @@ type IEarnTableRow = {
   /** That balance's value in USD, shown in the display currency */
   balanceFiatValueUsd?: string;
   tvl: number;
+  /** The rate the row states: the token's own, widened to cover the lending
+   * markets it lists */
+  rateAsset: Pick<
+    IEarnAvailableAsset,
+    'aprWithoutFee' | 'aprInfo' | 'minAprInfo' | 'maxAprInfo' | 'rewardUnit'
+  >;
   /** The offers opening the row lists, as every protocol's list counts them */
   offerCount: number;
   /** With networks picked in the filter: the row's offers there alone */
@@ -530,6 +537,23 @@ function OfferSkeleton({
   );
 }
 
+// The account holds something in a protocol's option for the token
+const isProtocolHeld = ({
+  deposits,
+  item,
+  symbol,
+}: {
+  deposits: IEarnDesktopPortfolioDeposits;
+  item: IStakeProtocolListItem;
+  symbol: string;
+}) =>
+  (findPositionDeposit(deposits, {
+    provider: item.provider.name,
+    networkId: item.network.networkId,
+    symbol,
+    vault: item.provider.vault,
+  }) ?? 0) > 0;
+
 function TokenOffers({
   row,
   protocols,
@@ -567,8 +591,18 @@ function TokenOffers({
         lendingOffers: lendingOffers ?? [],
         isFixedRate,
         networkIds: pickedNetworkIds,
+        isHeld: (item) =>
+          isProtocolHeld({ deposits, item, symbol: asset.symbol }),
       }),
-    [hasError, isFixedRate, lendingOffers, pickedNetworkIds, protocols],
+    [
+      asset.symbol,
+      deposits,
+      hasError,
+      isFixedRate,
+      lendingOffers,
+      pickedNetworkIds,
+      protocols,
+    ],
   );
 
   const isWaiting = isLoading && !protocols && !hasError && !offers.length;
@@ -733,6 +767,11 @@ function TokenOffers({
     ) : null;
 
   if (hasError && !offers.length) return null;
+  // The two frames below are keyed apart. The line that says there is nothing
+  // takes no motion and the header row does: left to share a place, the view
+  // that stood for one would become the other once offers land (the lending
+  // markets can answer after the protocols), take its first transition after
+  // it has drawn, and bring the screen down with "Rendered more hooks"
   if (!isWaiting && !offers.length) {
     return (
       <YStack key="none">
@@ -767,11 +806,6 @@ function TokenOffers({
               {intl.formatMessage({ id: ETranslations.earn_deposited })}
             </HeaderLabel>
           ) : null}
-  // The two frames below are keyed apart. The line that says there is nothing
-  // takes no motion and the header row does: left to share a place, the view
-  // that stood for one would become the other once offers land (the lending
-  // markets can answer after the protocols), take its first transition after
-  // it has drawn, and bring the screen down with "Rendered more hooks"
         </WalletColumn>
         <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
           <EarnDesktopSortLabel
@@ -1335,7 +1369,7 @@ function BasicTokenRowCard({
               color={networkFilter.aprColor}
             />
           ) : (
-            <AprText asset={asset} hideSuffix />
+            <AprText asset={row.rateAsset} hideSuffix />
           )}
         </Stack>
         <XStack w={END_COLUMN_WIDTH} flexShrink={0} jc="flex-end">
@@ -1466,11 +1500,8 @@ function BasicEarnDesktopEarnTab({
   const builtRows = useMemo<IEarnTableRow[]>(() => {
     const build = (asset: IEarnAvailableAsset, isFixedRate: boolean) => {
       const symbolKey = asset.symbol.toLowerCase();
-      const lendingNetworks = isFixedRate
-        ? []
-        : (lendingOffers.get(symbolKey) ?? []).map(
-            (offer) => offer.market.networkId,
-          );
+      const lending = isFixedRate ? [] : (lendingOffers.get(symbolKey) ?? []);
+      const lendingNetworks = lending.map((offer) => offer.market.networkId);
       return {
         key: `${isFixedRate ? 'fixed' : 'earn'}:${asset.symbol}`,
         asset,
@@ -1485,17 +1516,29 @@ function BasicEarnDesktopEarnTab({
         balance: walletHoldings.get(symbolKey)?.amount,
         balanceFiatValueUsd: walletHoldings.get(symbolKey)?.fiatValueUsd,
         tvl: symbolTvl.get(symbolKey) ?? 0,
+        rateAsset: widenAssetAprWithLending(asset, lending),
         offerCount: buildTokenOffers({
           protocols: protocolsBySymbol.get(symbolKey) ?? [],
           lendingOffers: lendingOffers.get(symbolKey) ?? [],
           isFixedRate,
+          isHeld: (item) =>
+            isProtocolHeld({ deposits, item, symbol: asset.symbol }),
         }).length,
       };
     };
     const rows = [
       ...trendingAssets.map((asset) => build(asset, false)),
       ...fixedRateAssets.map((asset) => build(asset, true)),
-    ];
+    ].filter(
+      // A token with nothing to offer is no row: once every protocol's list
+      // is in, one with no option under it and no rate of its own to state
+      // (the server lists USDai for a product it has no open option for,
+      // which read "-" over "No data")
+      (row) =>
+        !protocolsSettled ||
+        row.offerCount > 0 ||
+        getAssetSortApr(row.rateAsset) > 0,
+    );
     // Account positions arrive one provider at a time. Keep the catalog order
     // during the initial read, while each row can already show its own data.
     if (!accountRankReady || !protocolsSettled) return rows;
@@ -1504,6 +1547,7 @@ function BasicEarnDesktopEarnTab({
     accountRankReady,
     protocolsSettled,
     depositedBySymbol,
+    deposits,
     fixedRateAssets,
     lendingOffers,
     protocolsBySymbol,
@@ -1630,12 +1674,15 @@ function BasicEarnDesktopEarnTab({
             lendingOffers: lending,
             isFixedRate: row.isFixedRate,
             networkIds: selectedNetworkIds,
+            isHeld: (item) =>
+              isProtocolHeld({ deposits, item, symbol: row.asset.symbol }),
           }).length,
         },
       };
     });
   }, [
     allRows,
+    deposits,
     lendingOffers,
     protocolsBySymbol,
     selectedNetworkIds,
@@ -1651,7 +1698,7 @@ function BasicEarnDesktopEarnTab({
     const getSortApr = (row: IEarnTableRow) =>
       row.networkFilter
         ? (row.networkFilter.aprRange?.max ?? 0)
-        : getAssetSortApr(row.asset);
+        : getAssetSortApr(row.rateAsset);
     const sign = tokenSort.direction === 'desc' ? -1 : 1;
     return shownRows.toSorted(
       (a, b) => sign * (getSortApr(a) - getSortApr(b)) || b.tvl - a.tvl,
