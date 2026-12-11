@@ -1,5 +1,8 @@
 import { EthereumWETH } from '@onekeyhq/shared/src/consts/addresses';
-import type { IEarnTokenItem } from '@onekeyhq/shared/types/staking';
+import type {
+  ICheckAmountAlert,
+  IEarnTokenItem,
+} from '@onekeyhq/shared/types/staking';
 
 import {
   resolveEarnStakeRequestSymbol,
@@ -13,6 +16,7 @@ import {
   getTypedAmountValue,
   normalizeEarnActionAmountScope,
   parseBorrowTag,
+  readEarnCheckAmountResponse,
   resolveSelectedStakeAsset,
   resolveStakeSubmissionConfirmation,
   validateWrapStake,
@@ -32,6 +36,70 @@ describe('getTypedAmountValue', () => {
     ['.', ''],
   ])('normalizes %s to %s without changing precision', (input, expected) => {
     expect(getTypedAmountValue(input)).toBe(expected);
+  });
+});
+
+describe('readEarnCheckAmountResponse', () => {
+  const alert: ICheckAmountAlert = {
+    type: 'warning',
+    text: { text: 'Heads up' },
+  };
+
+  it.each([0, '0'])('passes the success code %p with its alerts', (code) => {
+    expect(
+      readEarnCheckAmountResponse({ code, message: '', data: { alerts: [] } }),
+    ).toEqual({ passed: true, alerts: [] });
+    expect(
+      readEarnCheckAmountResponse({ code, data: { alerts: [alert] } }),
+    ).toEqual({ passed: true, alerts: [alert] });
+  });
+
+  it('passes a success that carries no alerts', () => {
+    expect(readEarnCheckAmountResponse({ code: 0 })).toEqual({
+      passed: true,
+      alerts: [],
+    });
+    expect(readEarnCheckAmountResponse({ code: 0, data: null })).toEqual({
+      passed: true,
+      alerts: [],
+    });
+  });
+
+  // Number() reads every one of these as 0, which let them pass before
+  it.each([null, '', [], undefined, false, '0.0', ' 0', 1, '1'])(
+    'fails the code %p',
+    (code) => {
+      expect(
+        readEarnCheckAmountResponse({
+          code,
+          message: '',
+          data: { alerts: [] },
+        }),
+      ).toEqual({ passed: false, message: undefined });
+    },
+  );
+
+  it('keeps only a readable server reason', () => {
+    expect(
+      readEarnCheckAmountResponse({ code: 1, message: 'Minimum 0.1 ETH' }),
+    ).toEqual({ passed: false, message: 'Minimum 0.1 ETH' });
+    for (const message of ['', '   ', null, undefined, 42, { text: 'x' }]) {
+      expect(readEarnCheckAmountResponse({ code: 1, message })).toEqual({
+        passed: false,
+        message: undefined,
+      });
+    }
+  });
+
+  it('fails a success whose alerts are not a list', () => {
+    const malformed: unknown = JSON.parse(
+      '{"code":0,"data":{"alerts":"Heads up"}}',
+    );
+    expect(
+      readEarnCheckAmountResponse(
+        malformed as Parameters<typeof readEarnCheckAmountResponse>[0],
+      ),
+    ).toEqual({ passed: false });
   });
 });
 

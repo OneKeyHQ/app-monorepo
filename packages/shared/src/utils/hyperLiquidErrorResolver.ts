@@ -12,6 +12,8 @@ import { isPlainObject } from 'lodash';
 
 import type { IHyperLiquidErrorLocaleItem } from '@onekeyhq/shared/types/hyperliquid/types';
 
+import type { OrderResponse } from '@nktkas/hyperliquid/api/exchange';
+
 const PLACEHOLDER_REGEX = /\{\{(\w+)\}\}/g;
 
 type IResolvedError = {
@@ -187,7 +189,7 @@ type IHyperLiquidApiErrorResponse = {
 };
 
 type IHyperLiquidApiRequestError = Error & {
-  response?: IHyperLiquidApiErrorResponse | { data?: unknown };
+  response?: IHyperLiquidApiErrorResponse | OrderResponse | { data?: unknown };
   cause?: unknown;
 };
 
@@ -507,6 +509,52 @@ export function isLeverageUpdateNotApplied(error: unknown) {
   );
 }
 
+async function localizeOrderError(raw: string): Promise<string | undefined> {
+  // Some locale rules capture asset=..., while others match just the business error.
+  const result = await hyperLiquidErrorResolver.resolveAsync(raw);
+  if (result.i18nKey) return result.localizedMessage;
+  const normalized = normalizeExtractedBusinessMessage(raw);
+  if (normalized && normalized !== raw) {
+    const fallback = hyperLiquidErrorResolver.resolve(normalized);
+    if (fallback.i18nKey) return fallback.localizedMessage;
+  }
+  return undefined;
+}
+
+async function resolveOrderStatusErrors(
+  response: IHyperLiquidApiRequestError['response'],
+): Promise<string | undefined> {
+  if (
+    !response ||
+    typeof response !== 'object' ||
+    !('status' in response) ||
+    response.status !== 'ok' ||
+    response.response?.type !== 'order'
+  )
+    return undefined;
+  const statuses = response.response.data?.statuses;
+  if (!Array.isArray(statuses)) return undefined;
+
+  const messages: string[] = [];
+  let translated = false;
+  for (const [index, status] of statuses.entries()) {
+    if (
+      status &&
+      typeof status === 'object' &&
+      'error' in status &&
+      typeof status.error === 'string'
+    ) {
+      const localized = await localizeOrderError(status.error);
+      if (localized) translated = true;
+      const message = localized || status.error;
+      messages.push(
+        statuses.length === 1 ? message : `order ${index}: ${message}`,
+      );
+    }
+  }
+  return translated ? messages.join(', ') : undefined;
+}
+
 /**
  * Wrap HyperLiquid API responses and resolve i18n messages on errors.
  */
@@ -530,6 +578,11 @@ export async function convertHyperLiquidResponse<T>(
     }
 
     const apiError = error as IHyperLiquidApiRequestError;
+    const orderMessage = await resolveOrderStatusErrors(apiError?.response);
+    if (orderMessage) {
+      apiError.message = orderMessage;
+      throw error;
+    }
     const originalMessage = extractHyperLiquidErrorMessage(apiError);
     if (originalMessage) {
       const resolved =

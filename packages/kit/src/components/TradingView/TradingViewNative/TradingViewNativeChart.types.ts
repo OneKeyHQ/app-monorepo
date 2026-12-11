@@ -8,12 +8,14 @@ import type {
   ITradingViewNativeCompareSymbol,
 } from './compare/types';
 import type { IDrawingHistoryLoader } from './drawings/drawingHistory';
+import type { IDrawingColorRestorer } from './drawings/model';
 import type { ITradingViewNativeChartRuntime } from './native/chartRuntime';
 import type {
   ITradingViewNativeCandleLabels,
   ITradingViewNativeCandleTimeMode,
   ITradingViewNativeChartLeafComponent,
   ITradingViewNativeChartType,
+  ITradingViewNativeDrawingToolsCollapse,
   ITradingViewNativeInitialRightOffset,
   ITradingViewNativePriceSelection,
   ITradingViewNativeReferenceLineAction,
@@ -39,9 +41,17 @@ export interface ITradingViewNativeChartProps {
    */
   indicatorPanesStorageKey?: string;
   loadDrawingHistory?: IDrawingHistoryLoader;
+  /**
+   * The hex color to show for a drawing color that was saved as a theme
+   * token; see `parseDrawings`.
+   */
+  restoreDrawingColor?: IDrawingColorRestorer;
   enableDrawings?: boolean;
+  /** Web: the drawing tools column's collapse state, kept by the host. */
+  drawingToolsCollapse?: ITradingViewNativeDrawingToolsCollapse;
   enableNavigationControls?: boolean;
   prioritizePageScroll?: boolean;
+  holdToInspect?: boolean;
   /** Owned by the data controller so native presentation changes retain the viewport. */
   runtimeRef?: RefObject<{
     runtime: SharedValue<ITradingViewNativeChartRuntime>;
@@ -72,6 +82,11 @@ export interface ITradingViewNativeChartProps {
   onPriceSelect?: (selection: ITradingViewNativePriceSelection) => void;
   priceSelectionLabel?: string;
   onInteractionChange?: (isInteracting: boolean) => void;
+  /**
+   * Reports when the native chart shows or hides its own crosshair, so
+   * controls floating over the plot can give way to the crosshair data panel.
+   */
+  onCrosshairVisibleChange?: (isVisible: boolean) => void;
   extendTimeAxisBorderToCanvasEdge?: boolean;
   hasVolume: boolean;
   indicatorSeries: ITradingViewNativeIndicatorSeries[];
@@ -85,6 +100,7 @@ export interface ITradingViewNativeChartProps {
   locale: string;
   priceAxisFontSize?: number;
   priceAxisTickCount?: number;
+  compactPriceLabels?: boolean;
   marketDetailLayout?: boolean;
   showLegend?: boolean;
   /**
@@ -97,8 +113,13 @@ export interface ITradingViewNativeChartProps {
   timeAxisBorderWidth?: number;
   onChartWidthChange?: (width: number) => void;
   onChartUnavailable?: () => void;
+  /**
+   * A press on an indicator pane's legend. `instanceId` names the pane, which
+   * tells the panes of an indicator shown more than once apart.
+   */
   onSubIndicatorSettingsPress: (
     indicator: ITradingViewNativeSubIndicator,
+    instanceId?: string,
   ) => void;
   onViewportRequestApplied?: (requestId: number) => void;
   onVisiblePointRangeChange?: (
@@ -106,6 +127,11 @@ export interface ITradingViewNativeChartProps {
   ) => void;
   candleLabels: ITradingViewNativeCandleLabels;
   points: IMarketTokenKLineDataPoint[];
+  /**
+   * The feed sends zero for a bar it has no volume for, as stock feeds do
+   * after hours. The candle summary then reads a zero as not reported.
+   */
+  zeroVolumeIsMissing?: boolean;
   subIndicatorPanes?: readonly ITradingViewNativeSubIndicatorRenderPane[];
   testID?: string;
   viewportRequest?: ITradingViewNativeViewportRequest | null;

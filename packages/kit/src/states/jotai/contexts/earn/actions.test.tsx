@@ -84,35 +84,30 @@ function createWrapper(permitCache?: IEarnPermitCache) {
 describe('useEarnActions', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    platformEnv.isNative = false;
   });
 
   it('shares a failed stable classification across consumers and recovers both with one retry', async () => {
-    const wasDesktop = platformEnv.isDesktop;
-    platformEnv.isDesktop = true;
     const wrapper = createWrapper();
-    try {
-      mockReadCategory.mockRejectedValueOnce(
-        new Error('stable category unavailable'),
-      );
-      const earn = renderHook(useDesktopStableAssetList, { wrapper });
-      const loans = renderHook(useDesktopStableAssetList, { wrapper });
-      await act(async () => {});
-      expect(mockReadCategory).toHaveBeenCalledTimes(1);
-      expect(earn.result.current.hasStableListError).toBe(true);
-      expect(loans.result.current.assets).toBeUndefined();
-      mockReadCategory.mockResolvedValueOnce([]);
-      await act(async () => {
-        await Promise.all([
-          earn.result.current.retryStableList(),
-          loans.result.current.retryStableList(),
-        ]);
-      });
-      expect(mockReadCategory).toHaveBeenCalledTimes(2);
-      expect(earn.result.current.hasStableListError).toBe(false);
-      expect(loans.result.current.assets).toEqual([]);
-    } finally {
-      platformEnv.isDesktop = wasDesktop;
-    }
+    mockReadCategory.mockRejectedValueOnce(
+      new Error('stable category unavailable'),
+    );
+    const earn = renderHook(useDesktopStableAssetList, { wrapper });
+    const loans = renderHook(useDesktopStableAssetList, { wrapper });
+    await act(async () => {});
+    expect(mockReadCategory).toHaveBeenCalledTimes(1);
+    expect(earn.result.current.hasStableListError).toBe(true);
+    expect(loans.result.current.assets).toBeUndefined();
+    mockReadCategory.mockResolvedValueOnce([]);
+    await act(async () => {
+      await Promise.all([
+        earn.result.current.retryStableList(),
+        loans.result.current.retryStableList(),
+      ]);
+    });
+    expect(mockReadCategory).toHaveBeenCalledTimes(2);
+    expect(earn.result.current.hasStableListError).toBe(false);
+    expect(loans.result.current.assets).toEqual([]);
   });
 
   it('retains successful assets on refresh failure, and distinguishes a first failure from confirmed empty', async () => {
@@ -194,51 +189,43 @@ describe('useEarnActions', () => {
   });
 
   it('keeps the desktop category ready while the same catalog refreshes', async () => {
-    const wasDesktop = platformEnv.isDesktop;
-    platformEnv.isDesktop = true;
     mockReadCategory.mockResolvedValue([]);
     const type = EAvailableAssetsTypeEnum.SimpleEarn;
-    try {
-      const { result, unmount } = renderHook(
-        () => {
-          const catalog = useEarnPageAvailableAssets();
-          const { readDesktopAssetCategory } = useEarnActions().current;
-          return { catalog, readDesktopAssetCategory };
-        },
-        { wrapper: createWrapper() },
-      );
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(result.current.catalog.isAssetsLoading).toBe(false);
-      expect(mockReadCategory).toHaveBeenCalledTimes(3);
-      let resolveRefresh: ((assets: IAvailableAsset[]) => void) | undefined;
-      mockReadCategory.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveRefresh = resolve;
-          }),
-      );
-      let pending: Promise<void> | undefined;
-      await act(async () => {
-        pending = result.current.readDesktopAssetCategory(type, 'refresh');
-        await Promise.resolve();
-      });
-      expect(result.current.catalog.trendingLoading).toBe(false);
-      expect(result.current.catalog.isAssetsLoading).toBe(false);
-      await act(async () => {
-        resolveRefresh?.([]);
-        await pending;
-      });
-      unmount();
-    } finally {
-      platformEnv.isDesktop = wasDesktop;
-    }
+    const { result, unmount } = renderHook(
+      () => {
+        const catalog = useEarnPageAvailableAssets();
+        const { readDesktopAssetCategory } = useEarnActions().current;
+        return { catalog, readDesktopAssetCategory };
+      },
+      { wrapper: createWrapper() },
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.catalog.isAssetsLoading).toBe(false);
+    expect(mockReadCategory).toHaveBeenCalledTimes(3);
+    let resolveRefresh: ((assets: IAvailableAsset[]) => void) | undefined;
+    mockReadCategory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+    let pending: Promise<void> | undefined;
+    await act(async () => {
+      pending = result.current.readDesktopAssetCategory(type, 'refresh');
+      await Promise.resolve();
+    });
+    expect(result.current.catalog.trendingLoading).toBe(false);
+    expect(result.current.catalog.isAssetsLoading).toBe(false);
+    await act(async () => {
+      resolveRefresh?.([]);
+      await pending;
+    });
+    unmount();
   });
 
   it('keeps a slow fixed-income category independent from failed trending assets and retries only the failed category', async () => {
-    const previousDesktop = platformEnv.isDesktop;
-    platformEnv.isDesktop = true;
     let finishFixed: ((assets: IAvailableAsset[]) => void) | undefined;
     let finishRetry: ((assets: IAvailableAsset[]) => void) | undefined;
     mockReadCategory.mockImplementation(({ type }) => {
@@ -252,60 +239,79 @@ describe('useEarnActions', () => {
       }
       return Promise.resolve([]);
     });
-    try {
-      const { result, unmount } = renderHook(
-        () => useEarnPageAvailableAssets(),
-        { wrapper: createWrapper() },
-      );
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(result.current.tableStates).toEqual({
-        all: 'loading',
-        trending: 'unavailable',
-        fixedIncome: 'loading',
-      });
-      await act(async () => {
-        finishFixed?.([]);
-        await Promise.resolve();
-      });
-      expect(result.current.tableStates).toEqual({
-        all: 'unavailable',
-        trending: 'unavailable',
-        fixedIncome: 'ready',
-      });
-      expect(result.current.isRetryingAssets).toBe(false);
-      mockReadCategory.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finishRetry = resolve;
-          }),
-      );
-      let retry: Promise<void> | undefined;
-      await act(async () => {
-        retry = result.current.retryAssets();
-        await Promise.resolve();
-      });
-      expect(result.current.isRetryingAssets).toBe(true);
-      expect(result.current.tableStates.fixedIncome).toBe('ready');
-      expect(mockReadCategory).toHaveBeenCalledTimes(4);
-      expect(mockReadCategory).toHaveBeenLastCalledWith({
-        type: EAvailableAssetsTypeEnum.SimpleEarn,
-      });
-      await act(async () => {
-        finishRetry?.([]);
-        await retry;
-      });
-      expect(result.current.tableStates).toEqual({
-        all: 'ready',
-        trending: 'ready',
-        fixedIncome: 'ready',
-      });
-      expect(result.current.isRetryingAssets).toBe(false);
-      unmount();
-    } finally {
-      platformEnv.isDesktop = previousDesktop;
-    }
+    const { result, unmount } = renderHook(() => useEarnPageAvailableAssets(), {
+      wrapper: createWrapper(),
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.tableStates).toEqual({
+      all: 'loading',
+      trending: 'unavailable',
+      fixedIncome: 'loading',
+    });
+    await act(async () => {
+      finishFixed?.([]);
+      await Promise.resolve();
+    });
+    expect(result.current.tableStates).toEqual({
+      all: 'unavailable',
+      trending: 'unavailable',
+      fixedIncome: 'ready',
+    });
+    expect(result.current.isRetryingAssets).toBe(false);
+    mockReadCategory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRetry = resolve;
+        }),
+    );
+    let retry: Promise<void> | undefined;
+    await act(async () => {
+      retry = result.current.retryAssets();
+      await Promise.resolve();
+    });
+    expect(result.current.isRetryingAssets).toBe(true);
+    expect(result.current.tableStates.fixedIncome).toBe('ready');
+    expect(mockReadCategory).toHaveBeenCalledTimes(4);
+    expect(mockReadCategory).toHaveBeenLastCalledWith({
+      type: EAvailableAssetsTypeEnum.SimpleEarn,
+    });
+    await act(async () => {
+      finishRetry?.([]);
+      await retry;
+    });
+    expect(result.current.tableStates).toEqual({
+      all: 'ready',
+      trending: 'ready',
+      fixedIncome: 'ready',
+    });
+    expect(result.current.isRetryingAssets).toBe(false);
+    unmount();
+  });
+
+  it('reads the catalog on native as elsewhere: a failed category waits for its retry', async () => {
+    platformEnv.isNative = true;
+    mockReadCategory.mockImplementation(({ type }) =>
+      type === EAvailableAssetsTypeEnum.SimpleEarn
+        ? Promise.reject(new Error('offline'))
+        : Promise.resolve([]),
+    );
+    const { result, unmount } = renderHook(() => useEarnPageAvailableAssets(), {
+      wrapper: createWrapper(),
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mockReadCategory).toHaveBeenCalledTimes(3);
+    expect(result.current.tableStates).toEqual({
+      all: 'unavailable',
+      trending: 'unavailable',
+      fixedIncome: 'ready',
+    });
+    expect(result.current.hasAssetError).toBe(true);
+    expect(result.current.hasMissingAssetError).toBe(true);
+    unmount();
   });
 
   it('increments the available-assets refresh trigger when triggerRefresh runs', async () => {

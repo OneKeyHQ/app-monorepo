@@ -7,9 +7,11 @@ import {
 } from '../utils/chartScene';
 
 import {
+  type IChartCanvasFonts,
   drawTradingViewNativeCanvasScene,
   getTradingViewNativeCanvasFont,
 } from './chartCanvasRenderer';
+import { getOwnerWindow } from './ownerWindow';
 
 import type { IDrawing } from '../drawings/model';
 import type {
@@ -44,9 +46,11 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   colors: ITradingViewNativeChartSceneColors;
   comparePriceAxisWidths?: readonly number[];
   compareSeries?: readonly ITradingViewNativeCompareRenderSeries[];
+  timeAxisAboveIndicators?: boolean;
   extendTimeAxisBorderToCanvasEdge: boolean;
   hasVolume: boolean;
   candleLabels: ITradingViewNativeCandleLabels;
+  zeroVolumeIsMissing?: boolean;
   currentPriceLabel: string;
   priceAxisDecimalPlaces?: number;
   priceDecimalPlaces?: number;
@@ -62,10 +66,12 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   priceScaleMode: ITradingViewNativePriceScaleMode;
   runtimeState: ITradingViewNativeChartRuntimeState;
   marketDetailLayout?: boolean;
+  compactPriceLabels?: boolean;
   showLegend: boolean;
   showPriceLegend: boolean;
   subIndicatorPanes: readonly ITradingViewNativeSubIndicatorRenderPane[];
   syncedCrosshair?: ITradingViewNativeCrosshairPosition | null;
+  fonts?: IChartCanvasFonts;
   timeAxisFontSize: number;
   timeAxisHeight: number;
   timeAxisBorderWidth?: number;
@@ -85,9 +91,11 @@ export function drawTradingViewNativeCanvasChart({
   colors,
   comparePriceAxisWidths,
   compareSeries,
+  timeAxisAboveIndicators,
   extendTimeAxisBorderToCanvasEdge,
   hasVolume,
   candleLabels,
+  zeroVolumeIsMissing,
   currentPriceLabel,
   priceAxisDecimalPlaces,
   priceDecimalPlaces,
@@ -103,10 +111,12 @@ export function drawTradingViewNativeCanvasChart({
   priceScaleMode,
   runtimeState,
   marketDetailLayout,
+  compactPriceLabels,
   showLegend,
   showPriceLegend,
   subIndicatorPanes,
   syncedCrosshair,
+  fonts,
   timeAxisFontSize,
   timeAxisHeight,
   timeAxisBorderWidth,
@@ -123,7 +133,7 @@ export function drawTradingViewNativeCanvasChart({
   if (width <= 0 || height <= 0) {
     return;
   }
-  const pixelRatio = Math.max(globalThis.devicePixelRatio || 1, 1);
+  const pixelRatio = Math.max(getOwnerWindow(canvas).devicePixelRatio || 1, 1);
   const pixelWidth = Math.round(width * pixelRatio);
   const pixelHeight = Math.round(height * pixelRatio);
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
@@ -145,6 +155,8 @@ export function drawTradingViewNativeCanvasChart({
     comparePriceAxisWidths,
     compareSeries,
     crosshair: runtimeState.crosshair,
+    pixelRatio,
+    timeAxisAboveIndicators,
     extendTimeAxisBorderToCanvasEdge,
     hasVolume,
     height,
@@ -156,6 +168,7 @@ export function drawTradingViewNativeCanvasChart({
         font,
         priceAxisFontSize,
         timeAxisFontSize,
+        fonts,
       );
       // Reserve price digits so kerning cannot move or rewrap the open/high/low/close fields.
       const measuredText =
@@ -165,6 +178,7 @@ export function drawTradingViewNativeCanvasChart({
       return context.measureText(measuredText).width;
     },
     candleLabels,
+    zeroVolumeIsMissing,
     currentPriceLabel,
     priceAxisDecimalPlaces,
     priceDecimalPlaces,
@@ -176,6 +190,7 @@ export function drawTradingViewNativeCanvasChart({
     priceRangeScale,
     priceScaleMode,
     marketDetailLayout,
+    compactPriceLabels,
     showLegend,
     showPriceLegend,
     subIndicatorPanes,
@@ -193,6 +208,7 @@ export function drawTradingViewNativeCanvasChart({
     customPaintStyles: scene.customPaintStyles,
     priceAxisFontSize,
     timeAxisFontSize,
+    fonts,
     timeAxisBorderWidth,
     watermarkImage,
   });
@@ -200,16 +216,18 @@ export function drawTradingViewNativeCanvasChart({
 }
 
 /**
- * The left axis of symbols compared on a price scale of their own, on a
- * canvas of its own left of the plot, from the scene's left axis commands.
+ * The price scales of symbols compared on a scale of their own, on a canvas
+ * of its own right of the main axis, from the scene's compare axis commands.
  */
-export function drawTradingViewNativeCanvasLeftAxis({
+export function drawTradingViewNativeCanvasCompareAxis({
   canvas,
   colors,
   commands,
   customPaintStyles,
   priceAxisFontSize,
   timeAxisFontSize,
+  fonts,
+  timeAxisBorderWidth,
 }: {
   canvas: HTMLCanvasElement;
   colors: ITradingViewNativeChartSceneColors;
@@ -218,7 +236,9 @@ export function drawTradingViewNativeCanvasLeftAxis({
     typeof drawTradingViewNativeCanvasScene
   >[0]['customPaintStyles'];
   priceAxisFontSize: number;
+  fonts?: IChartCanvasFonts;
   timeAxisFontSize: number;
+  timeAxisBorderWidth?: number;
 }) {
   const context = canvas.getContext('2d');
   if (!context) {
@@ -228,7 +248,7 @@ export function drawTradingViewNativeCanvasLeftAxis({
   if (width <= 0 || height <= 0) {
     return;
   }
-  const pixelRatio = Math.max(globalThis.devicePixelRatio || 1, 1);
+  const pixelRatio = Math.max(getOwnerWindow(canvas).devicePixelRatio || 1, 1);
   const pixelWidth = Math.round(width * pixelRatio);
   const pixelHeight = Math.round(height * pixelRatio);
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
@@ -244,6 +264,8 @@ export function drawTradingViewNativeCanvasLeftAxis({
     customPaintStyles,
     priceAxisFontSize,
     timeAxisFontSize,
+    fonts,
+    timeAxisBorderWidth,
     watermarkImage: null,
   });
 }

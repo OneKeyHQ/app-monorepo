@@ -84,6 +84,13 @@ const PRICE_COLOR_MODE_OPTIONS = ['greenUpRedDown', 'redUpGreenDown'] as const;
 const LINE_STYLE_OPTIONS = ['solid', 'dashed'] as const;
 const BACKGROUND_STYLE_OPTIONS = ['solid', 'gradient'] as const;
 const GRID_STYLE_OPTIONS = ['both', 'horizontal', 'vertical', 'none'] as const;
+const DATA_PANEL_STYLE_OPTIONS = ['window', 'top', 'none'] as const;
+const DATA_PANEL_TITLE_TRANSLATION_ID =
+  ETranslations.market_chart_settings_candle_summary__title;
+const DATA_PANEL_STYLE_TRANSLATION_IDS = {
+  window: ETranslations.market_chart_settings_floating_window__title,
+  top: ETranslations.global_top,
+};
 const BACKGROUND_STYLE_TRANSLATION_IDS = {
   solid: ETranslations.market_chart_settings__solid_color,
   gradient: ETranslations.market_chart_settings__gradient,
@@ -369,6 +376,12 @@ export type ITradingViewChartSettingsProps = {
   renderChartDisplayLeadingRow?: (helpers: {
     confirmDraft: () => Promise<boolean>;
   }) => ReactNode;
+  /**
+   * Groups of the consuming page, after the color preferences, such as a
+   * trading chart's display switches. They save on their own, not with the
+   * draft.
+   */
+  hostGroups?: ReactNode;
   /** Hide sections that the consuming chart does not currently implement. */
   hiddenAppearanceSectionIds?: readonly ITradingViewSettingsMockAppearanceSectionId[];
   /** Hide options that the consuming chart does not currently implement. */
@@ -390,6 +403,7 @@ export function TradingViewChartSettings({
   mobileLayout = false,
   showChartType = false,
   renderChartDisplayLeadingRow,
+  hostGroups,
   hiddenAppearanceSectionIds,
   hiddenOptionIds,
 }: ITradingViewChartSettingsProps) {
@@ -613,6 +627,8 @@ export function TradingViewChartSettings({
           />
         </SettingsRow>
       </SettingsGroup>
+
+      {hostGroups}
 
       <SettingsGroup
         title={intl.formatMessage({
@@ -969,6 +985,31 @@ export function TradingViewChartSettings({
               />
             </XStack>
           </SettingsCheckboxRow>
+        ) : null}
+
+        {/* How the candle under the crosshair is described. */}
+        {isOptionVisible('crossLine') ? (
+          <SettingsRow
+            label={intl.formatMessage({ id: DATA_PANEL_TITLE_TRANSLATION_ID })}
+          >
+            <SettingsSelect
+              testID="data-panel"
+              width={176}
+              title={intl.formatMessage({
+                id: DATA_PANEL_TITLE_TRANSLATION_ID,
+              })}
+              value={settingsValue.dataPanel}
+              options={DATA_PANEL_STYLE_OPTIONS}
+              disabled={submitInProgress || !settingsValue.options.crossLine}
+              optionTranslationIds={DATA_PANEL_STYLE_TRANSLATION_IDS}
+              onChange={(dataPanel) => {
+                updateSettingsValue((currentValue) => ({
+                  ...currentValue,
+                  dataPanel,
+                }));
+              }}
+            />
+          </SettingsRow>
         ) : null}
       </SettingsGroup>
     </YStack>

@@ -7,6 +7,7 @@ import { HEADER_ICON_BUTTON_STYLE_PROPS } from '../../TradingViewChartControls/u
 
 interface ITradingViewNativeMaximizeButtonProps {
   backgroundColor: string;
+  bottom: number;
   isMaximized: boolean;
   onPress: () => void;
   priceAxisWidth: number;
@@ -18,6 +19,7 @@ interface ITradingViewNativeMaximizeButtonProps {
 // empty corner where the price axis meets the time axis.
 export function TradingViewNativeMaximizeButton({
   backgroundColor,
+  bottom,
   isMaximized,
   onPress,
   priceAxisWidth,
@@ -36,7 +38,7 @@ export function TradingViewNativeMaximizeButton({
       style={{
         position: 'absolute',
         right: 0,
-        bottom: 0,
+        bottom,
         width: priceAxisWidth,
         height: timeAxisHeight,
         display: 'flex',

@@ -34,6 +34,7 @@ export function PerpMenu({
   onOpenGuide,
   onOpenHelp,
   onOpenPortfolio,
+  onOpenSigningManagement,
   settingsContent,
   popoverFooter,
   renderActivityCenter,
@@ -48,6 +49,7 @@ export function PerpMenu({
   onOpenGuide?: () => void;
   onOpenHelp?: () => void;
   onOpenPortfolio?: () => void;
+  onOpenSigningManagement?: () => void;
   settingsContent: ReactNode;
   popoverFooter?: ReactNode;
   renderActivityCenter?: (shortcuts?: ReactNode) => ReactNode;
@@ -108,6 +110,12 @@ export function PerpMenu({
       label: ETranslations.perp_guide_title,
       icon: 'BookOpenOutline',
       onPress: onOpenGuide,
+    },
+    {
+      id: 'signing',
+      label: ETranslations.perp_trade_signing__title,
+      icon: 'SignatureOutline',
+      onPress: onOpenSigningManagement,
     },
   ];
 

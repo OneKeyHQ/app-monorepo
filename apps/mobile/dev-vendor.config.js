@@ -1,6 +1,11 @@
+const assert = require('assert/strict');
 const path = require('path');
 
-const { isMobileLockdownEnabled } = require('./plugins/mobileLockdown');
+const {
+  getMobileLockdownE2ERunId,
+  getMobileLockdownWebEmbedCandidateEnabled,
+  isMobileLockdownEnabled,
+} = require('./plugins/mobileLockdown');
 
 const SCHEMA_VERSION = 4;
 const STRATEGY_VERSION = 5;
@@ -27,6 +32,8 @@ const transformationEnvironment = {
   ONEKEY_STARTUP_PROFILE: undefined,
   ONEKEY_PLATFORM: 'app',
   ONEKEY_MOBILE_LOCKDOWN: 'true',
+  ONEKEY_MOBILE_LOCKDOWN_E2E: undefined,
+  ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER: 'false',
   PERF_MONITOR_ENABLED: undefined,
   RN_HARNESS: undefined,
   SPLIT_BUNDLE_SEGMENTS: undefined,
@@ -57,12 +64,15 @@ const fingerprintFiles = [
   'apps/mobile/svgx-transformer.js',
   'apps/mobile/src/security/finishMobileLockdown.ts',
   'apps/mobile/src/security/repair.js',
+  'apps/mobile/src/security/mobileLockdownReleaseCheck.ts',
+  'apps/mobile/src/security/mobileLockdownReleaseMarker.ts',
+  'apps/mobile/src/security/mobileLockdownReleaseProbe.ts',
+  'apps/mobile/src/security/mobileLockdownWebEmbedReleaseCheck.ts',
   'development/babelTools.js',
   'development/developmentConsts.js',
   'development/env.js',
   'development/envExposedToClient.js',
   'development/platformEnvDefine.js',
-  'package.json',
   // The generated font manifest is a workspace module served by Metro.
   'packages/components/src/hocs/Provider/fonts/brandFont.ts',
   'packages/components/src/utils/scale.ts',
@@ -70,7 +80,33 @@ const fingerprintFiles = [
   'packages/components/tamagui.animations.ts',
   'packages/components/tamagui.config.ts',
   'packages/shared/src/buildTimeEnv.js',
-  'yarn.lock',
+];
+
+const metroLockfileWorkspaceManifests = [
+  'apps/mobile/package.json',
+  'packages/components/package.json',
+  'packages/core/package.json',
+  'packages/kit/package.json',
+  'packages/kit-bg/package.json',
+  'packages/shared/package.json',
+];
+
+// Hoisted polyfills imported directly by packages/shared/src/polyfills/polyfillsPlatform.js
+// without an explicit workspace manifest dependency entry.
+const metroLockfileExtraSeeds = [
+  'array.prototype.flatmap',
+  'array.prototype.tosorted',
+];
+
+const nativeShellLockfileBuildSeeds = [
+  '@expo/config-plugins',
+  '@react-native/codegen',
+  '@react-native/gradle-plugin',
+  'expo',
+  'expo-modules-autolinking',
+  'hermes-compiler',
+  'patch-package',
+  'react-native',
 ];
 
 const nativeContractDependencies = {
@@ -303,12 +339,17 @@ const shellInputFiles = {
     'packages/components/src/hocs/Provider/fonts/fallback/Inter-Medium.ttf',
     'packages/components/src/hocs/Provider/fonts/fallback/Inter-Regular.ttf',
     'packages/components/src/hocs/Provider/fonts/fallback/Inter-SemiBold.ttf',
-    'yarn.lock',
   ],
 };
 
 function applyTransformationEnvironment(env) {
+  assert.equal(
+    getMobileLockdownWebEmbedCandidateEnabled(env),
+    false,
+    'Protected WebEmbed candidates require Release bundles, not development vendor caches.',
+  );
   const mobileLockdownEnabled = isMobileLockdownEnabled(env);
+  const e2eRunId = getMobileLockdownE2ERunId(env);
   for (const [key, value] of Object.entries(transformationEnvironment)) {
     if (value === undefined) {
       delete env[key];
@@ -317,6 +358,7 @@ function applyTransformationEnvironment(env) {
     }
   }
   env.ONEKEY_MOBILE_LOCKDOWN = String(mobileLockdownEnabled);
+  if (e2eRunId) env.ONEKEY_MOBILE_LOCKDOWN_E2E = e2eRunId;
 }
 
 const HARDWARE_SDK_MODULE_PREFIXES = [
@@ -366,13 +408,16 @@ module.exports = {
   applyTransformationEnvironment,
   commonBytecodeName: 'common.hbc',
   commonSourceName: 'common.js',
-  fingerprintDirectories: ['packages/components/colors', 'patches'],
+  fingerprintDirectories: ['packages/components/colors'],
   fingerprintFiles,
   fingerprintOptionalFiles: [],
+  metroLockfileExtraSeeds,
+  metroLockfileWorkspaceManifests,
   nativeContractDependencies,
   nativeContractDirectories,
   nativeContractFiles,
   nativeIconResourceDirectories,
+  nativeShellLockfileBuildSeeds,
   getTransformationEnvironment,
   isVendorModule,
   outputRoot(projectRoot, env = process.env) {

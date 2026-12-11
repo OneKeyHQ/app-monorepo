@@ -1,6 +1,4 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
 import { ECheckAmountActionType } from '@onekeyhq/shared/types/staking';
@@ -11,6 +9,7 @@ import {
   warmManagePageData,
 } from '../../../Staking/pages/ManagePosition/hooks/useManagePage';
 import { resolveStakeTokenAddress } from '../../../Staking/utils/utils';
+import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 
 import {
   buildEmptyAmountFirstFrameKey,
@@ -39,9 +38,7 @@ type IWarmFormParams = {
 export function warmEarnDepositFormData(params: IWarmFormParams) {
   const { networkId, symbol, provider: providerName, vault, type } = params;
   const { accountId, marketAddress, reserveAddress } = params;
-  const canWarmAccountData = !(
-    platformEnv.isDesktop && accountUtils.isExternalAccount({ accountId })
-  );
+  const canWarmAccountData = !isEarnOwnerGuardedAccount(accountId);
   if (
     canWarmAccountData &&
     type === EManagePositionType.Supply &&

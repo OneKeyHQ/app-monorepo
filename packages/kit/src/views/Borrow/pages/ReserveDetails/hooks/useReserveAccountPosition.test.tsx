@@ -2,7 +2,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { useReserveAccountPosition } from './useReserveAccountPosition';
-import { useReserveFormSide } from './useReserveFormSide';
 
 const mockReserves = jest.fn<Promise<unknown>, [unknown]>();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -67,49 +66,147 @@ it('rechecks the market for the new address and does not reuse the old position 
   expect(hook.result.current.isReady).toBe(false);
 });
 
-it('drops a previously selected withdraw side on account change while preserving it after the same account withdraws', async () => {
-  const initial = {
-    requested: 'withdraw' as const,
-    scopeKey: 'A',
-    isReady: true,
-    hasSupplied: true,
-    hasBorrowed: false,
-    canBorrow: false,
-  };
-  const hook = renderHook(
-    (props: typeof initial) => useReserveFormSide(props),
-    { initialProps: initial },
-  );
-  await waitFor(() => expect(hook.result.current.side).toBe('withdraw'));
-  hook.rerender({ ...initial, hasSupplied: false });
-  expect(hook.result.current.side).toBe('withdraw');
-  hook.rerender({
-    ...initial,
-    scopeKey: 'B',
-    isReady: false,
-    hasSupplied: false,
-  });
-  expect(hook.result.current.side).toBe('supply');
-  expect(hook.result.current.sides).not.toContain('withdraw');
-});
-
-it('keeps public borrow available when no account is selected', async () => {
-  const hook = renderHook(() => {
-    const position = useReserveAccountPosition({
+it('reads nothing held, and is ready, when no account is selected', async () => {
+  mockReserves.mockReset();
+  const hook = renderHook(() =>
+    useReserveAccountPosition({
       networkId: 'evm--1',
       provider: 'aave',
       marketAddress: 'market',
       reserveAddress: 'reserve',
-    });
-    return useReserveFormSide({
-      isReady: position.isReady,
-      scopeKey: position.scopeKey,
-      hasSupplied: position.hasSupplied,
-      hasBorrowed: position.hasBorrowed,
-      canBorrow: true,
-    });
+    }),
+  );
+  await waitFor(() => expect(hook.result.current.isReady).toBe(true));
+  expect(hook.result.current).toEqual(
+    expect.objectContaining({
+      hasSupplied: false,
+      hasBorrowed: false,
+      hasMarketDebt: false,
+      supplied: undefined,
+      borrowed: undefined,
+      marketCollateral: undefined,
+    }),
+  );
+  expect(mockReserves).not.toHaveBeenCalled();
+});
+
+it("returns this reserve's rows, the market's debt and its largest collateral", async () => {
+  const token = (symbol: string, address: string) => ({
+    networkId: 'evm--1',
+    address,
+    name: symbol,
+    symbol,
+    decimals: 6,
+    logoURI: '',
   });
-  await waitFor(() => expect(hook.result.current.sides).toContain('borrow'));
+  const supply = (
+    reserveAddress: string,
+    symbol: string,
+    number: string,
+    fiatValue: string,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    reserveAddress,
+    token: token(symbol, `0x${symbol}`),
+    apyDetail: { apy: '4' },
+    suppliedAmount: {
+      number,
+      fiatValue,
+      title: { text: number },
+      description: { text: fiatValue },
+    },
+    ...extra,
+  });
+  mockReserves.mockReset().mockResolvedValue({
+    supplied: {
+      assets: [
+        supply('reserve', 'USDC', '10', '10'),
+        supply('weth', 'WETH', '1', '3000'),
+        // Not counted as collateral right now
+        supply('wbtc', 'WBTC', '1', '90000', { usageAsCollateral: false }),
+      ],
+    },
+    borrowed: {
+      assets: [
+        {
+          reserveAddress: 'usdt',
+          token: token('USDT', '0xUSDT'),
+          borrowedAmount: {
+            number: '5',
+            fiatValue: '5',
+            title: { text: '5' },
+            description: { text: '5' },
+          },
+        },
+      ],
+    },
+  });
+  const hook = renderHook(() =>
+    useReserveAccountPosition({
+      accountId: 'same-id',
+      accountAddress: '0xA',
+      networkId: 'evm--1',
+      provider: 'aave',
+      marketAddress: 'market',
+      reserveAddress: 'reserve',
+    }),
+  );
+  await waitFor(() => expect(hook.result.current.isReady).toBe(true));
+  const position = hook.result.current;
+  expect(position.hasSupplied).toBe(true);
+  expect(position.hasBorrowed).toBe(false);
+  expect(position.supplied?.token.symbol).toBe('USDC');
+  expect(position.supplied?.apy).toBe('4');
+  expect(position.borrowed).toBeUndefined();
+  // A loan of another token in the market: the Health Factor applies
+  expect(position.hasMarketDebt).toBe(true);
+  expect(position.marketCollateral).toEqual({
+    symbol: 'WETH',
+    reserveAddress: 'weth',
+    contractAddress: '0xWETH',
+  });
+});
+
+it('never offers the reserve itself as the collateral to borrow it against', async () => {
+  const asset = (
+    reserveAddress: string,
+    symbol: string,
+    fiatValue: string,
+  ) => ({
+    reserveAddress,
+    token: {
+      networkId: 'evm--1',
+      address: `0x${symbol}`,
+      name: symbol,
+      symbol,
+      decimals: 6,
+      logoURI: '',
+    },
+    apyDetail: { apy: '3' },
+    suppliedAmount: {
+      number: '1',
+      fiatValue,
+      title: { text: '1' },
+      description: { text: fiatValue },
+    },
+  });
+  mockReserves.mockReset().mockResolvedValue({
+    supplied: { assets: [asset('reserve', 'USDC', '5000')] },
+  });
+  const hook = renderHook(() =>
+    useReserveAccountPosition({
+      accountId: 'same-id',
+      accountAddress: '0xA',
+      networkId: 'evm--1',
+      provider: 'aave',
+      marketAddress: 'market',
+      reserveAddress: 'reserve',
+    }),
+  );
+  await waitFor(() => expect(hook.result.current.isReady).toBe(true));
+  expect(hook.result.current.hasSupplied).toBe(true);
+  expect(hook.result.current.hasMarketDebt).toBe(false);
+  expect(hook.result.current.marketCollateral).toBeUndefined();
 });
 
 it('retains the newest successful position when an older refresh finishes later', async () => {

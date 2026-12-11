@@ -34,7 +34,6 @@ import type {
   IEarnDesktopLoanAssetType,
   IEarnDesktopMarketReserves,
 } from '../../components/desktopHome/earnDesktopHome.utils';
-import type { IEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import type {
   IEarnAssetPick,
   IEarnAssetSelectNetwork,
@@ -784,6 +783,9 @@ export type ILoanRouteFacts = {
   // This collateral's part: what is supplied already, and its weight
   collateralSupplied: number;
   collateralWeighted: number;
+  // Supplied already with its collateral switch off: Aave turns the switch
+  // on only for a first supply, so more of it backs no loan either
+  collateralOff?: boolean;
   // What the account can borrow of the loan's token now, in the currency
   borrowableNow: number;
   // What counts as collateral there, and what is borrowed
@@ -799,13 +801,13 @@ export type ILoanRouteFacts = {
   // With a loan there, the server's reading of the position: the Borrow
   // page's figure, color and status
   healthFactorDetail?: IHealthFactorDetail;
-  // The market lists transactions of the account: the window's History
-  hasHistory?: boolean;
 };
 
 export type ILoanRouteBlock =
   | { kind: 'account' }
   | { kind: 'borrowable'; eModeLabel?: string }
+  // The loan would lean on a collateral whose switch is off
+  | { kind: 'collateralOff' }
   | { kind: 'dataUnavailable' }
   | { kind: 'liquidity'; liquidity: number }
   // ltv: what the position's LTV there would be, so the reason says why
@@ -868,6 +870,9 @@ export function getLoanRouteMetrics({
   const hasPrices = (collateralPrice ?? 0) > 0 && (borrowPrice ?? 0) > 0;
   const collateralValue = hasPrices ? collateral * (collateralPrice ?? 0) : 0;
   const loanValue = hasPrices ? loan * (borrowPrice ?? 0) : 0;
+  // What the new supply adds to what backs loans: nothing while the
+  // collateral's switch is off. It still earns its supply rate
+  const backingValue = facts?.collateralOff ? 0 : collateralValue;
 
   const metrics: ILoanRouteMetrics = {};
   const pairMaxLtv =
@@ -895,8 +900,8 @@ export function getLoanRouteMetrics({
             annualNet: facts.positionAnnualNet + annualNet,
           })
         : toLoanPositionNetApy({ netValue, annualNet });
-    if (collateralValue > 0) {
-      metrics.ltv = loanValue / collateralValue;
+    if (backingValue > 0) {
+      metrics.ltv = loanValue / backingValue;
     }
   } else if (hasPositionYield && !comparesPair) {
     // Nothing typed: the position as it is
@@ -912,39 +917,44 @@ export function getLoanRouteMetrics({
       metrics.healthFactorBefore = facts.weightedCollateral / facts.debt;
     }
     const weighted =
-      facts.weightedCollateral + collateralValue * (liquidationLtv ?? 0);
+      facts.weightedCollateral + backingValue * (liquidationLtv ?? 0);
     const debt = facts.debt + loanValue * borrowFactor;
-    if (debt > 0 && (collateralValue === 0 || liquidationLtv !== undefined)) {
+    if (debt > 0 && (backingValue === 0 || liquidationLtv !== undefined)) {
       metrics.healthFactor = weighted / debt;
       const units = facts.collateralSupplied + collateral;
       const otherWeighted = facts.weightedCollateral - facts.collateralWeighted;
-      if (units > 0 && liquidationLtv !== undefined && liquidationLtv > 0) {
+      if (
+        !facts.collateralOff &&
+        units > 0 &&
+        liquidationLtv !== undefined &&
+        liquidationLtv > 0
+      ) {
         const price = (debt - otherWeighted) / (units * liquidationLtv);
         metrics.liquidationPrice = price > 0 ? price : undefined;
       }
     }
-    if (facts.maxLtv !== undefined && borrowPrice) {
+    // What the account can borrow now needs no Max LTV: only what a new
+    // supply adds to it does
+    const canWeighBacking = facts.maxLtv !== undefined || backingValue === 0;
+    const backingBorrowable =
+      (backingValue * (facts.maxLtv ?? 0)) / borrowFactor;
+    if (canWeighBacking && borrowPrice) {
       metrics.maxBorrow =
-        (facts.borrowableNow +
-          (collateralValue * facts.maxLtv) / borrowFactor) /
-        borrowPrice;
+        (facts.borrowableNow + backingBorrowable) / borrowPrice;
     }
     // The market pools the account's collateral and debt: the new loan's
     // LTV is the whole position's. Its limit is what the account can borrow
     // now plus what the new collateral adds
     if (facts.collateralValue > 0 || facts.debtValue > 0) {
-      const value = facts.collateralValue + collateralValue;
+      const value = facts.collateralValue + backingValue;
       if (facts.collateralValue > 0) {
         metrics.ltvBefore = facts.debtValue / facts.collateralValue;
       }
       metrics.ltv =
         value > 0 ? (facts.debtValue + loanValue) / value : undefined;
-      if (facts.maxLtv !== undefined && value > 0) {
+      if (canWeighBacking && value > 0) {
         metrics.maxLtv =
-          (facts.debtValue +
-            facts.borrowableNow +
-            (collateralValue * facts.maxLtv) / borrowFactor) /
-          value;
+          (facts.debtValue + facts.borrowableNow + backingBorrowable) / value;
       }
     } else if (facts.maxLtv !== undefined) {
       metrics.maxLtv = facts.maxLtv / borrowFactor;
@@ -957,12 +967,24 @@ export function getLoanRouteMetrics({
     metrics.block = { kind: 'borrowable', eModeLabel: facts.eModeLabel };
   } else if (
     loan > 0 &&
-    collateral > 0 &&
+    facts?.collateralOff &&
+    // A supply typed to back the loan wouldn't; a loan the rest of the
+    // position covers doesn't need it
+    (collateral > 0 ||
+      (metrics.maxBorrow !== undefined &&
+        loan > metrics.maxBorrow * (1 + 1e-9)))
+  ) {
+    metrics.block = { kind: 'collateralOff' };
+  } else if (
+    loan > 0 &&
     (!facts ||
       !hasPrices ||
-      facts.maxLtv === undefined ||
-      liquidationLtv === undefined)
+      // A new supply backs the loan only at its known LTVs
+      (collateral > 0 &&
+        (facts.maxLtv === undefined || liquidationLtv === undefined)))
   ) {
+    // No loan goes in unchecked: one against the position alone is held to
+    // what the account can borrow now, which needs the prices too
     metrics.block = { kind: 'dataUnavailable' };
   } else if (
     loan > 0 &&
@@ -970,25 +992,26 @@ export function getLoanRouteMetrics({
     loanValue > facts.liquidity
   ) {
     metrics.block = { kind: 'liquidity', liquidity: facts.liquidity };
-  } else if (facts && pairMaxLtv !== undefined) {
-    const hasPosition = facts.collateralValue > 0 || facts.debtValue > 0;
-    if (loan > 0 && metrics.maxBorrow !== undefined) {
-      if (loan > metrics.maxBorrow * (1 + 1e-9)) {
-        metrics.block = {
-          kind: 'maxLtv',
-          maxLtv: metrics.maxLtv ?? pairMaxLtv,
-          ltv: metrics.ltv,
-        };
-      }
-    } else if (
-      collateral <= 0 &&
-      !hasPosition &&
-      (ltvStage ?? 0) > pairMaxLtv
-    ) {
-      // Before amounts are typed only a fresh pair is held to its limit: a
-      // position's spare room may take more
-      metrics.block = { kind: 'maxLtv', maxLtv: pairMaxLtv, ltv: ltvStage };
+  } else if (facts && loan > 0 && metrics.maxBorrow !== undefined) {
+    if (loan > metrics.maxBorrow * (1 + 1e-9)) {
+      const maxLtv = metrics.maxLtv ?? pairMaxLtv;
+      // Over the limit with no Max LTV to name: the figures are missing
+      metrics.block =
+        maxLtv === undefined
+          ? { kind: 'dataUnavailable' }
+          : { kind: 'maxLtv', maxLtv, ltv: metrics.ltv };
     }
+  } else if (
+    facts &&
+    pairMaxLtv !== undefined &&
+    collateral <= 0 &&
+    facts.collateralValue <= 0 &&
+    facts.debtValue <= 0 &&
+    (ltvStage ?? 0) > pairMaxLtv
+  ) {
+    // Before amounts are typed only a fresh pair is held to its limit: a
+    // position's spare room may take more
+    metrics.block = { kind: 'maxLtv', maxLtv: pairMaxLtv, ltv: ltvStage };
   }
   return metrics;
 }
@@ -1107,6 +1130,29 @@ export function stepLoanLtv(
   return clampLtv(next, bounds);
 }
 
+/**
+ * Past the cap the bar draws (Max LTV): the bar dims there and the LTV's
+ * figure turns red, by the same rule
+ */
+/** Whether an amount takes no more decimals than its token: the run turns any other down */
+export function fitsLoanDecimals(amount: string, decimals: number) {
+  const value = new BigNumber(amount);
+  return !value.isFinite() || (value.decimalPlaces() ?? 0) <= decimals;
+}
+
+/** An amount cut to a token's decimals, rounded down; as it was where it fits */
+export function cutLoanAmount(amount: string, decimals: number) {
+  return fitsLoanDecimals(amount, decimals)
+    ? amount
+    : new BigNumber(amount)
+        .decimalPlaces(decimals, BigNumber.ROUND_DOWN)
+        .toFixed();
+}
+
+export function isLoanLtvOverCap(value?: number, cap?: number) {
+  return value !== undefined && cap !== undefined && value > cap + 1e-9;
+}
+
 // Half the last place an LTV shows (two)
 const LOAN_LTV_TOLERANCE = 5e-5;
 
@@ -1172,6 +1218,30 @@ export function getLoanForPositionLtv({
   );
 }
 
+// The prices a dragged LTV bar writes its loan in: the market whose bar is
+// on screen (the one held, else the one picked). Another market's stand in
+// only while none is picked, so no bar takes a loan in another market's
+// prices (LOANS-26)
+export function pickLoanBarPrices<TRoute extends { key: string }, TFacts>({
+  routes,
+  byRoute,
+  heldKey,
+  pickedKey,
+  fallback,
+}: {
+  routes: TRoute[];
+  byRoute: ReadonlyMap<string, TFacts>;
+  heldKey?: string;
+  pickedKey?: string;
+  fallback?: { route: TRoute; facts: TFacts };
+}): { route: TRoute; facts: TFacts } | undefined {
+  const key = heldKey ?? pickedKey;
+  const route = key ? routes.find((item) => item.key === key) : undefined;
+  if (!route) return fallback;
+  const facts = byRoute.get(route.key);
+  return facts ? { route, facts } : undefined;
+}
+
 // The LTV bar, as fractions of the collateral after the supply
 export type ILoanLtvBar = {
   // The debt already in the market: the bar starts there
@@ -1205,7 +1275,10 @@ export function getLoanLtvBar({
     ? facts.liquidationLtv
     : route.collateral.liquidationLtv;
   const { borrowFactor } = route.borrow;
-  const collateral = (facts?.collateralValue ?? 0) + newCollateralValue;
+  // A supply backs nothing while the collateral's switch is off, as in
+  // getLoanRouteMetrics
+  const backingValue = facts?.collateralOff ? 0 : newCollateralValue;
+  const collateral = (facts?.collateralValue ?? 0) + backingValue;
   if (collateral <= 0) {
     return {
       used: 0,
@@ -1223,8 +1296,7 @@ export function getLoanLtvBar({
   // The health factor reaches 1 where the weighted collateral meets the
   // debt at its borrow factors: at face value, this LTV
   const weighted =
-    (facts?.weightedCollateral ?? 0) +
-    newCollateralValue * (liquidationLtv ?? 0);
+    (facts?.weightedCollateral ?? 0) + backingValue * (liquidationLtv ?? 0);
   const adjustedDebt = (facts?.debt ?? 0) + loanValue * borrowFactor;
   const liquidation =
     adjustedDebt > 0
@@ -1235,8 +1307,7 @@ export function getLoanLtvBar({
     value: debtAfter / collateral,
     cap: maxLtv,
     liquidation:
-      liquidation > 0 &&
-      (newCollateralValue === 0 || liquidationLtv !== undefined)
+      liquidation > 0 && (backingValue === 0 || liquidationLtv !== undefined)
         ? liquidation
         : undefined,
     isPreview: false,
@@ -1291,6 +1362,7 @@ export function getLoanForLtv({
 export type ILoanPayPath = 'direct' | 'swap' | 'bridge';
 
 type ILoanPayCandidate = {
+  networkId: string;
   token: { symbol: string };
   amount: string;
   // '0' where the value isn't known in USD
@@ -1298,26 +1370,36 @@ type ILoanPayCandidate = {
 };
 
 /**
- * Where Pay with starts for a market's collateral (11-05, the 10-21 rule
- * taken to every network): the wallet's largest holding of it on any network
- * (its wrapped twin counts), else its largest holding of anything. Holdings
- * of equal value keep the list's order, the market's network first
+ * Where Pay with starts for a market's collateral: the wallet's largest
+ * holding of it on the market's network (its wrapped twin counts), else its
+ * largest holding there, which a swap turns into it. With nothing held
+ * there, the same order on every network: a bridge, which the window can't
+ * run yet (LOANS-01). Holdings of equal value keep the list's order
  */
 export function pickLoanPayToken<T extends ILoanPayCandidate>(
   tokens: T[],
   collateralSymbol: string,
+  marketNetworkId?: string,
 ): T | undefined {
   const byValue = (a: T, b: T) =>
     new BigNumber(b.fiatValueUsd).comparedTo(a.fiatValueUsd) ?? 0;
   // One asset's amounts compare where no value is known
   const byAmount = (a: T, b: T) =>
     new BigNumber(b.amount).comparedTo(a.amount) ?? 0;
-  const same = collateralSymbol
-    ? tokens
-        .filter((item) => isSameLoanAsset(item.token.symbol, collateralSymbol))
-        .toSorted((a, b) => byValue(a, b) || byAmount(a, b))
-    : [];
-  return same[0] ?? tokens.toSorted(byValue)[0];
+  const pickAmong = (candidates: T[]) => {
+    const same = collateralSymbol
+      ? candidates
+          .filter((item) =>
+            isSameLoanAsset(item.token.symbol, collateralSymbol),
+          )
+          .toSorted((a, b) => byValue(a, b) || byAmount(a, b))
+      : [];
+    return same[0] ?? candidates.toSorted(byValue)[0];
+  };
+  const onMarketNetwork = marketNetworkId
+    ? pickAmong(tokens.filter((item) => item.networkId === marketNetworkId))
+    : undefined;
+  return onMarketNetwork ?? pickAmong(tokens);
 }
 
 // ---------- What a press runs ----------
@@ -1362,33 +1444,6 @@ export function getLoanSteps({
     steps.push('borrow');
   }
   return steps;
-}
-
-/** The done view's line: what went in, the supply and the loan as they did */
-export function getLoanDoneLine({
-  plan,
-  supplied,
-  formatAmount,
-  earnCopy,
-}: {
-  plan: { route: ILoanRoute; collateralAmount: string; borrowAmount: string };
-  // Collateral went in on this press
-  supplied: boolean;
-  formatAmount: (amount: string, symbol: string) => string;
-  earnCopy: Pick<IEarnDesktopHomeCopy, 'loanSupplyDone' | 'loanDone'>;
-}) {
-  const { route } = plan;
-  const suppliedText = supplied
-    ? formatAmount(plan.collateralAmount, route.collateral.symbol)
-    : undefined;
-  if (suppliedText && toNumber(plan.borrowAmount) <= 0) {
-    return earnCopy.loanSupplyDone(suppliedText, route.marketLabel);
-  }
-  return earnCopy.loanDone(
-    formatAmount(plan.borrowAmount, route.borrow.symbol),
-    route.marketLabel,
-    suppliedText,
-  );
 }
 
 // What came of a sent transaction: final either way, or still pending once

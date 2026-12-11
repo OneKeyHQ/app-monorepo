@@ -36,6 +36,7 @@ import {
   getWatchlistTokenCache,
   subscribeWatchlistTokenCache,
 } from './hooks/useMarketWatchlistTokenList';
+import { getStockListingLines } from './utils/marketWatchlistRowKind';
 import { marketTokenKey } from './utils/tokenListHelpers';
 
 import type { IMarketToken } from './MarketTokenData';
@@ -64,7 +65,12 @@ function tokenToWatchListItem(token: IMarketToken): IMarketWatchListItemV2 {
 }
 
 function formatWatchlistSubtitle(item: IMarketToken): string | undefined {
-  const label = item.stock?.subtitle || item.perpsSubtitle;
+  // A stock listing names its company in the title, so its ticker leads the
+  // volume here, like the Favorites list row.
+  const label =
+    item.stock?.subtitle ||
+    item.perpsSubtitle ||
+    getStockListingLines(item)?.subtitle;
   const turnover = Number(item.turnover);
   const volume =
     Number.isFinite(turnover) && turnover !== 0
@@ -76,7 +82,7 @@ function formatWatchlistSubtitle(item: IMarketToken): string | undefined {
   return [label, volume].filter(Boolean).join(' ') || undefined;
 }
 
-function buildWatchlistEditRow({
+export function buildWatchlistEditRow({
   item,
   removeAccessibilityLabel,
   verifiedTintColor,
@@ -130,7 +136,7 @@ function buildWatchlistEditRow({
       },
       shape: 'circle',
     },
-    title: item.symbol,
+    title: getStockListingLines(item)?.title ?? item.symbol,
     titleLines: 1,
     titleIcon: item.communityRecognized
       ? {
@@ -175,9 +181,11 @@ function buildWatchlistEditRow({
 function MarketWatchlistEditDialogContent({
   onRemove,
   onSort,
+  onEmpty,
 }: {
   onRemove: (item: IMarketToken) => Promise<void>;
   onSort: (params: IWatchlistSortParams) => void;
+  onEmpty: () => void;
 }) {
   const intl = useIntl();
   const cachedDataSource = useSyncExternalStore(
@@ -191,6 +199,16 @@ function MarketWatchlistEditDialogContent({
   useEffect(() => {
     setOrderedItems(cachedDataSource);
   }, [cachedDataSource]);
+
+  // The edit entry is hidden for an empty watchlist, so once the last item is
+  // removed here, close the dialog and fall back to the watchlist empty state
+  // instead of leaving a blank list.
+  const isEmpty = cachedDataSource.length === 0;
+  useEffect(() => {
+    if (isEmpty) {
+      onEmpty();
+    }
+  }, [isEmpty, onEmpty]);
 
   const baseTheme = useHomeNativeListTheme();
   const { bg, bgStrong, iconSubdued, textInfo } = useTheme();
@@ -337,6 +355,12 @@ export function useOpenMarketWatchlistEditDialog() {
     [actions],
   );
 
+  const handleEmpty = useCallback(() => {
+    if (dialogRef.current?.isExist()) {
+      void dialogRef.current.close();
+    }
+  }, []);
+
   useEffect(
     () => () => {
       if (dialogRef.current?.isExist()) {
@@ -365,6 +389,7 @@ export function useOpenMarketWatchlistEditDialog() {
         <MarketWatchlistEditDialogContent
           onRemove={handleRemove}
           onSort={handleSort}
+          onEmpty={handleEmpty}
         />
       ),
       estimatedContentHeight: EDIT_DIALOG_HEIGHT,
@@ -374,5 +399,5 @@ export function useOpenMarketWatchlistEditDialog() {
         dialogRef.current = null;
       },
     });
-  }, [handleRemove, handleSort, intl]);
+  }, [handleEmpty, handleRemove, handleSort, intl]);
 }

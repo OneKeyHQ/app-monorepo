@@ -48,6 +48,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { swapProFeatureConfig } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { buildSwapAllNetworkTokenListCacheKey } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
@@ -513,6 +514,7 @@ function createWrapperWithStore(
       supportSingleSwap: true,
       supportCrossChainSwap: true,
       supportLimit: true,
+      supportTwap: true,
     },
     {
       networkId: 'evm--56',
@@ -575,6 +577,7 @@ describe('useSwapActions', () => {
     });
     jotaiContextStore.storeCache.delete(SWAP_TOKEN_SELECTOR_STORE);
     platformEnv.isNative = false;
+    swapProFeatureConfig.enabled = false;
     globalJotaiStorageReadyHandler.resolveReady(true);
     jest.clearAllMocks();
     mockGetNativeTokenAddress.mockResolvedValue('');
@@ -713,6 +716,7 @@ describe('useSwapActions', () => {
     it('preserves manual stop for a Pro LIMIT pair different from the generic pair', async () => {
       const { store, result } = setupResume(0, true);
       platformEnv.isNative = true;
+      swapProFeatureConfig.enabled = true;
       store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.LIMIT);
       store.set(swapProTradeTypeAtom(), ESwapProTradeType.LIMIT);
       store.set(swapProDirectionAtom(), ESwapDirection.BUY);
@@ -736,6 +740,7 @@ describe('useSwapActions', () => {
       async (count) => {
         const { store, result } = setupResume(count);
         platformEnv.isNative = true;
+        swapProFeatureConfig.enabled = true;
         store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.LIMIT);
         store.set(swapProTradeTypeAtom(), ESwapProTradeType.MARKET);
         store.set(swapProDirectionAtom(), ESwapDirection.BUY);
@@ -775,6 +780,7 @@ describe('useSwapActions', () => {
       async (direction) => {
         const { store, result } = setupResume(0);
         platformEnv.isNative = true;
+        swapProFeatureConfig.enabled = true;
         store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.LIMIT);
         store.set(swapProTradeTypeAtom(), ESwapProTradeType.MARKET);
         store.set(swapProDirectionAtom(), direction);
@@ -857,6 +863,7 @@ describe('useSwapActions', () => {
       [ESwapTabSwitchType.SWAP]: EProtocolOfExchange.SWAP,
       [ESwapTabSwitchType.BRIDGE]: EProtocolOfExchange.SWAP,
       [ESwapTabSwitchType.LIMIT]: EProtocolOfExchange.LIMIT,
+      [ESwapTabSwitchType.TWAP]: EProtocolOfExchange.TWAP,
       [ESwapTabSwitchType.STOCK]: EProtocolOfExchange.STOCK,
       [ESwapTabSwitchType.PRIVATE_SEND]: EProtocolOfExchange.PRIVATE_SEND,
     };
@@ -2191,6 +2198,7 @@ describe('useSwapActions', () => {
     'quotes Swap Pro Market through the Swap endpoint even if ordinary effects run on native (%s)',
     async (isNative) => {
       platformEnv.isNative = isNative;
+      swapProFeatureConfig.enabled = isNative;
       jest.mocked(settingsAtom.get).mockResolvedValueOnce({
         swapEnableRecipientAddress: false,
         swapIncognitoMode: true,
@@ -2256,6 +2264,7 @@ describe('useSwapActions', () => {
 
   it('retries native Pro after its first receiving multiplier lookup failed before a quote existed', async () => {
     platformEnv.isNative = true;
+    swapProFeatureConfig.enabled = true;
     const fromToken = {
       ...bnbProToken,
       networkId: 'sol--101',
@@ -2325,6 +2334,7 @@ describe('useSwapActions', () => {
     'retries native Pro with current multipliers and resumes after %s',
     async (nextInput) => {
       platformEnv.isNative = true;
+      swapProFeatureConfig.enabled = true;
       const address = '0xabc';
       const accountId = 'account-1';
       const slippageItem = { key: ESwapSlippageSegmentKey.AUTO, value: 0.5 };
@@ -5604,6 +5614,8 @@ describe('useSwapActions', () => {
     'does not request shared balances for $type on native=$native',
     ({ type, native }) => {
       platformEnv.isNative = native;
+      swapProFeatureConfig.enabled =
+        native && type === ESwapTabSwitchType.LIMIT;
       const { store, Wrapper } = createWrapperWithStore((currentStore) => {
         currentStore.set(swapTypeSwitchAtom(), type);
       });
@@ -7554,6 +7566,7 @@ describe('useSwapActions', () => {
 
   it('restores the native Swap amount after crossing the Limit owner boundary', async () => {
     platformEnv.isNative = true;
+    swapProFeatureConfig.enabled = true;
     const { store, Wrapper } = createWrapperWithStore((storeInstance) => {
       storeInstance.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
       storeInstance.set(swapSelectFromTokenAtom(), bnbToken);
@@ -7603,6 +7616,7 @@ describe('useSwapActions', () => {
 
   it('carries native BTC into Pro when Market support config omits it', async () => {
     platformEnv.isNative = true;
+    swapProFeatureConfig.enabled = true;
     const { store, Wrapper } = createWrapperWithStore((storeInstance) => {
       storeInstance.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
       storeInstance.set(swapSelectFromTokenAtom(), bnbToken);
@@ -7692,6 +7706,7 @@ describe('useSwapActions', () => {
 
   it('carries Swap FromToken when ToToken is stable', async () => {
     platformEnv.isNative = true;
+    swapProFeatureConfig.enabled = true;
     const { store, Wrapper } = createWrapperWithStore((storeInstance) => {
       storeInstance.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
       storeInstance.set(swapSelectFromTokenAtom(), bnbToken);
@@ -7719,6 +7734,7 @@ describe('useSwapActions', () => {
 
   it('applies the stable-token fallback when entering Pro from Bridge', async () => {
     platformEnv.isNative = true;
+    swapProFeatureConfig.enabled = true;
     const { store, Wrapper } = createWrapperWithStore((storeInstance) => {
       storeInstance.set(swapTypeSwitchAtom(), ESwapTabSwitchType.BRIDGE);
       storeInstance.set(swapSelectFromTokenAtom(), bnbToken);
@@ -7774,6 +7790,7 @@ describe('useSwapActions', () => {
 
   it('treats missing stable classification as non-stable', async () => {
     platformEnv.isNative = true;
+    swapProFeatureConfig.enabled = true;
     const { store, Wrapper } = createWrapperWithStore((storeInstance) => {
       storeInstance.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
       storeInstance.set(swapSelectFromTokenAtom(), bnbToken);
@@ -7826,6 +7843,7 @@ describe('useSwapActions', () => {
 
   it('carries a same-network Pro target into the restored Swap pair', async () => {
     platformEnv.isNative = true;
+    swapProFeatureConfig.enabled = true;
     const { store, Wrapper } = createWrapperWithStore((storeInstance) => {
       storeInstance.set(swapTypeSwitchAtom(), ESwapTabSwitchType.LIMIT);
       storeInstance.set(swapSelectFromTokenAtom(), ethToken);
@@ -7960,6 +7978,7 @@ describe('useSwapActions', () => {
 
   it('uses the target network native token for a cross-network Pro target', async () => {
     platformEnv.isNative = true;
+    swapProFeatureConfig.enabled = true;
     const { store, Wrapper } = createWrapperWithStore((storeInstance) => {
       storeInstance.set(swapTypeSwitchAtom(), ESwapTabSwitchType.LIMIT);
       storeInstance.set(swapSelectFromTokenAtom(), bnbToken);
@@ -12474,5 +12493,125 @@ describe('Recent trades attribution', () => {
     expect(
       result.current.attribution.getRecentTokenPairSelectionFor(pairA),
     ).toBeUndefined();
+  });
+
+  it('requests shared balances for merged Native Limit when Swap Pro is disabled', () => {
+    platformEnv.isNative = true;
+    swapProFeatureConfig.enabled = false;
+    try {
+      const { store, Wrapper } = createWrapperWithStore((currentStore) => {
+        currentStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.LIMIT);
+        currentStore.set(swapSelectToTokenAtom(), usdcToken);
+      });
+      const { result } = renderHook(() => useSwapActions().current, {
+        wrapper: Wrapper,
+      });
+      act(() => {
+        result.current.requestSelectedTokenBalanceRefresh();
+      });
+      expect(store.get(swapSelectedTokenBalanceRefreshRequestedAtom())).toEqual(
+        {
+          from: true,
+          to: true,
+        },
+      );
+    } finally {
+      platformEnv.isNative = false;
+    }
+  });
+
+  it('switches into TWAP on a supported network and isolates TWAP from SSE quoteAction', async () => {
+    const { store, Wrapper } = createWrapperWithStore((currentStore) => {
+      currentStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      currentStore.set(swapSelectFromTokenAtom(), bnbToken);
+      currentStore.set(swapSelectToTokenAtom(), usdtToken);
+      currentStore.set(swapFromTokenAmountAtom(), {
+        value: '25',
+        isInput: true,
+      });
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.TWAP,
+        'evm--56',
+      );
+    });
+
+    expect(store.get(swapTypeSwitchAtom())).toBe(ESwapTabSwitchType.TWAP);
+    expect(store.get(swapSelectFromTokenAtom())?.networkId).toBe('evm--1');
+    expect(store.get(swapFromTokenAmountAtom())).toEqual({
+      value: '',
+      isInput: false,
+    });
+
+    await act(async () => {
+      await result.current.quoteAction(
+        { key: ESwapSlippageSegmentKey.AUTO, value: 0.5 },
+        '0x1111111111111111111111111111111111111111',
+        'account-1',
+        undefined,
+        undefined,
+        ESwapQuoteKind.SELL,
+      );
+    });
+    expect(mockFetchQuotesEvents).not.toHaveBeenCalled();
+  });
+
+  it('populates default WETH/USDC pair when switching into TWAP with empty tokens or native ETH fromToken', async () => {
+    const { store, Wrapper } = createWrapperWithStore((currentStore) => {
+      currentStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      currentStore.set(swapSelectFromTokenAtom(), undefined);
+      currentStore.set(swapSelectToTokenAtom(), undefined);
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.TWAP,
+        'evm--1',
+      );
+    });
+
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(
+      expect.objectContaining({
+        networkId: 'evm--1',
+        symbol: 'WETH',
+        isNative: false,
+      }),
+    );
+    expect(store.get(swapSelectToTokenAtom())).toEqual(
+      expect.objectContaining({
+        networkId: 'evm--1',
+        symbol: 'USDC',
+      }),
+    );
+
+    act(() => {
+      store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      store.set(swapSelectFromTokenAtom(), ethToken);
+      store.set(swapSelectToTokenAtom(), uniToken);
+    });
+
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.TWAP,
+        'evm--1',
+      );
+    });
+
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(
+      expect.objectContaining({
+        networkId: 'evm--1',
+        symbol: 'WETH',
+        isNative: false,
+      }),
+    );
+    expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
   });
 });

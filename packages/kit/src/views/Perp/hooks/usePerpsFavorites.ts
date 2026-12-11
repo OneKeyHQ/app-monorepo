@@ -118,10 +118,11 @@ export function usePerpsFavorites(options?: {
     { checkIsFocused: false, keepResultIfError: true },
   );
 
-  // A retained empty result cannot reconcile the drag order for the first favorite.
+  // Removing the last favorite needs no metadata. Adding the first still
+  // needs a populated lookup before consumers can reconcile the drag order.
   const isReady =
     taggedUniverse?.mode === favoritesMode &&
-    taggedUniverse.hasFavorites === hasFavorites;
+    (!hasFavorites || taggedUniverse.hasFavorites);
   const unorderedFavoriteItems = useMemo(() => {
     if (!uniqueFavorites.length || !isReady) {
       return [];

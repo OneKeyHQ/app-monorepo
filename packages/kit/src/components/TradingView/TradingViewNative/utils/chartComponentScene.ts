@@ -82,6 +82,26 @@ export interface ITradingViewNativeReferenceLineHitRegion {
   rect: ITradingViewNativeChartSceneRect;
   loadingColor?: string;
   disabled?: boolean;
+  /**
+   * The line itself and not one of its labels. A legend row or a fill marker
+   * drawn over it takes its press.
+   */
+  isLine?: boolean;
+}
+
+/** Where a line across the plot at `lineY` takes a press. */
+export function getTradingViewNativeLineHitRect(
+  lineY: number,
+  priceAxisX: number,
+): ITradingViewNativeChartSceneRect {
+  'worklet';
+
+  return {
+    x: CHART_HORIZONTAL_PADDING,
+    y: lineY - 4,
+    width: priceAxisX - CHART_HORIZONTAL_PADDING,
+    height: 8,
+  };
 }
 
 function getReferenceLinePaintId(id: string, part: 'label' | 'line' | 'text') {
@@ -313,15 +333,14 @@ function appendTradingLineLabelCommands({
       },
     );
   }
-  if (interactive && draggable) {
-    hitRegions.push({
-      id: component.id,
-      action: 'drag',
-      price: anchor.price,
-      rect: { ...labelRect, width: titleWidth + quantityWidth },
-      disabled: Boolean(pending),
-    });
-  }
+  // A label that takes no press still covers the lines under it.
+  hitRegions.push({
+    id: component.id,
+    action: 'drag',
+    price: anchor.price,
+    rect: { ...labelRect, width: titleWidth + quantityWidth },
+    disabled: !interactive || !draggable || Boolean(pending),
+  });
   if (cancelWidth > 0) {
     const cancelRect = {
       ...labelRect,
@@ -395,7 +414,13 @@ function appendTradingLineLabelCommands({
 
 export function appendTradingViewNativeChartComponentCommands({
   commands,
-  components: { nodes: components, marketDetailLayout = false, priceChartTop },
+  components: {
+    nodes: components,
+    priceLabelRight,
+    marketDetailLayout = false,
+    compactPriceLabels = marketDetailLayout,
+    priceChartTop,
+  },
   currentPriceLabel,
   customPaintStyles,
   drawings,
@@ -544,7 +569,10 @@ export function appendTradingViewNativeChartComponentCommands({
     const labelWidth =
       measureTextWidth(text, 'priceAxis') +
       FLOATING_PRICE_LABEL_HORIZONTAL_PADDING * 2;
-    const labelLeft = Math.min(priceAxisX, width - labelWidth);
+    const labelLeft =
+      priceLabelRight === undefined
+        ? Math.min(priceAxisX, width - labelWidth)
+        : priceLabelRight - labelWidth;
     const paintId = `chart.${id}.label`;
     const textPaintId = `chart.${id}.text`;
     customPaintStyles[paintId] = { color, opacity: 1 };
@@ -589,7 +617,7 @@ export function appendTradingViewNativeChartComponentCommands({
       pending,
       label,
     } = component.props;
-    const compact = marketDetailLayout && !!label && !interactive;
+    const compact = compactPriceLabels && !!label && !interactive;
     const canCancel = interactive && cancelable;
     const canDrag = interactive && draggable && !pending;
     const labelTop = labelTops[component.id] ?? priceLayout.labelTop;
@@ -598,16 +626,20 @@ export function appendTradingViewNativeChartComponentCommands({
       4,
       priceDecimalPlaces,
     );
-    const priceLabelPadding = compact
-      ? MARKET_DETAIL_BADGE_PADDING_X
-      : FLOATING_PRICE_LABEL_HORIZONTAL_PADDING;
+    const priceLabelPadding =
+      marketDetailLayout && compact
+        ? MARKET_DETAIL_BADGE_PADDING_X
+        : FLOATING_PRICE_LABEL_HORIZONTAL_PADDING;
     const priceLabelWidth =
       measureTextWidth(priceLabel, 'priceAxis') + priceLabelPadding * 2;
-    const rightAlignedX = width - priceLabelWidth;
-    const axisLabelX = compact
-      ? rightAlignedX
-      : Math.min(priceAxisX, rightAlignedX);
+    const rightAlignedX = (priceLabelRight ?? width) - priceLabelWidth;
+    const axisLabelX =
+      (marketDetailLayout && compact) || priceLabelRight !== undefined
+        ? rightAlignedX
+        : Math.min(priceAxisX, rightAlignedX);
     const priceLabelLeft = showYAxis ? axisLabelX : priceAxisX;
+    const lineEndX =
+      priceLabelRight === undefined ? priceAxisX : priceLabelLeft;
     const linePaintId = getReferenceLinePaintId(component.id, 'line');
     const labelPaintId = getReferenceLinePaintId(component.id, 'label');
     const textPaintId = getReferenceLinePaintId(component.id, 'text');
@@ -639,26 +671,26 @@ export function appendTradingViewNativeChartComponentCommands({
       kind: 'line',
       paint: 'gridLine',
       x1: CHART_HORIZONTAL_PADDING,
-      x2: priceAxisX,
+      x2: lineEndX,
       y1: priceLayout.lineY,
       y2: priceLayout.lineY,
     });
 
-    const lineRect = {
-      x: CHART_HORIZONTAL_PADDING,
-      y: priceLayout.lineY - 4,
-      width: priceAxisX - CHART_HORIZONTAL_PADDING,
-      height: 8,
-    };
+    const lineRect = getTradingViewNativeLineHitRect(
+      priceLayout.lineY,
+      lineEndX,
+    );
     lineRects.push(lineRect);
-    if (canDrag) {
-      lineHitRegions.push({
-        id: component.id,
-        action: 'drag',
-        price: anchor.price,
-        rect: lineRect,
-      });
-    }
+    // A line that takes no press, e.g. a pending order's, still takes a press
+    // from a line next to it that it is nearer.
+    lineHitRegions.push({
+      id: component.id,
+      action: 'drag',
+      price: anchor.price,
+      rect: lineRect,
+      isLine: true,
+      disabled: !canDrag,
+    });
     const cancelButtonWidth = canCancel ? PRICE_LABEL_HEIGHT : 0;
 
     if (label) {
@@ -703,15 +735,13 @@ export function appendTradingViewNativeChartComponentCommands({
           y: labelTop,
         };
         lineRects.push(titleRect);
-        if (interactive && draggable) {
-          hitRegions.push({
-            id: component.id,
-            action: 'drag',
-            price: anchor.price,
-            rect: titleRect,
-            disabled: Boolean(pending),
-          });
-        }
+        hitRegions.push({
+          id: component.id,
+          action: 'drag',
+          price: anchor.price,
+          rect: titleRect,
+          disabled: !interactive || !draggable || Boolean(pending),
+        });
         textLabelCommands.push(
           { kind: 'clip', rect: titleRect },
           {
@@ -813,7 +843,11 @@ export function appendTradingViewNativeChartComponentCommands({
         ? { kind: 'roundRect' as const, radius: 4 }
         : { kind: 'rect' as const };
       const badgeCenterY = priceRect.y + badgeHeight / 2;
-      if (compact && Math.abs(badgeCenterY - priceLayout.lineY) > 2) {
+      if (
+        marketDetailLayout &&
+        compact &&
+        Math.abs(badgeCenterY - priceLayout.lineY) > 2
+      ) {
         priceLabelCommands.push({
           kind: 'line',
           paint: 'gridLine',
@@ -847,8 +881,13 @@ export function appendTradingViewNativeChartComponentCommands({
         kind: 'text',
         paint: 'currentPriceLabelText',
         text: priceLabel,
-        centerInk: compact,
-        x: priceLabelLeft + (compact ? priceLabelWidth / 2 : priceLabelPadding),
+        centerInk:
+          priceLabelRight === undefined ? compact : compact && 'vertical',
+        x:
+          priceLabelLeft +
+          (marketDetailLayout && compact
+            ? priceLabelWidth / 2
+            : priceLabelPadding),
         y:
           badgeCenterY +
           (compact

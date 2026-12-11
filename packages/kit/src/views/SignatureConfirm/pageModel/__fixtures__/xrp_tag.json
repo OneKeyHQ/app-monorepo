@@ -1,0 +1,1 @@
+{"name":"xrp_tag","about":"T2.1 SendTag · XRP with a destination tag","request":{"path":"parse-transaction","networkId":"xrp--0","accountAddress":"rPjEX423LqJeeEHfzEZqZ3EJPLYMXJ6vWz"},"reply":{"code":0,"message":"Success","data":{}}}

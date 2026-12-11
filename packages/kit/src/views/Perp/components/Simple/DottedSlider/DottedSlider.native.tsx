@@ -5,11 +5,13 @@ import { StyleSheet, TextInput, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
+  ReduceMotion,
   runOnJS,
   useAnimatedProps,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
+  withDelay,
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
@@ -42,6 +44,7 @@ const TRACK_INSET = TRACK_HEIGHT / 2;
 const CONTAINER_HEIGHT = 44;
 const TRACK_TOP = (CONTAINER_HEIGHT - TRACK_HEIGHT) / 2;
 const HAPTIC_INTERVAL_MS = 50;
+const BUBBLE_HOLD_MS = 500;
 const GRADIENT_START = { x: 0, y: 0.5 };
 const GRADIENT_END = { x: 1, y: 0.5 };
 const styles = StyleSheet.create({
@@ -105,6 +108,8 @@ export function DottedSlider({
   segments,
   disabled = false,
   activeColor,
+  fillColors,
+  fillBackgroundColor,
   showBubble = true,
   snapTapToSegment = false,
   onSlideStart,
@@ -112,19 +117,21 @@ export function DottedSlider({
   onSlideCancel,
 }: IDottedSliderProps) {
   const theme = useTheme();
+  const fillEndColor = activeColor ?? theme.bgPrimary.val;
   const color = useMemo(
     () =>
       resolveDottedSliderColor(
-        activeColor ?? theme.bgPrimary.val,
+        fillEndColor,
         theme.neutral3.val,
         theme.bgApp.val,
       ),
-    [activeColor, theme.bgPrimary.val, theme.neutral3.val, theme.bgApp.val],
+    [fillEndColor, theme.neutral3.val, theme.bgApp.val],
   );
   const range = max - min;
   const position = useSharedValue(Math.max(min, Math.min(max, value)));
   const width = useSharedValue(0);
   const dragging = useSharedValue(false);
+  const bubbleOpacity = useSharedValue(0);
   const lastEmitted = useSharedValue(value);
   const panActivated = useSharedValue(false);
   const startingPosition = useSharedValue(value);
@@ -219,6 +226,13 @@ export function DottedSlider({
         lastEmitted.value = startingValue.value;
         runOnJS(restore)(startingValue.value, changed);
       }
+      bubbleOpacity.value = success
+        ? withDelay(
+            BUBBLE_HOLD_MS,
+            withTiming(0, { duration: 150 }),
+            ReduceMotion.Never,
+          )
+        : 0;
       dragging.value = false;
       runOnJS(complete)();
     };
@@ -226,6 +240,7 @@ export function DottedSlider({
       .enabled(!disabled)
       .minDistance(4)
       .onBegin((event) => {
+        bubbleOpacity.value = 1;
         startingPosition.value = position.value;
         startingValue.value = lastEmitted.value;
         dragging.value = true;
@@ -236,6 +251,7 @@ export function DottedSlider({
       })
       .onStart((event) => {
         if (!dragging.value) {
+          bubbleOpacity.value = 1;
           dragging.value = true;
           runOnJS(start)();
         }
@@ -262,6 +278,7 @@ export function DottedSlider({
       });
     return Gesture.Race(pan, tap);
   }, [
+    bubbleOpacity,
     disabled,
     dragProgress,
     dragging,
@@ -314,7 +331,7 @@ export function DottedSlider({
     [visualStyle],
   );
   const bubbleStyle = useAnimatedStyle(() => ({
-    opacity: dragging.value ? 1 : 0,
+    opacity: disabled ? 0 : bubbleOpacity.value,
     transform: [
       {
         translateX: Math.max(
@@ -351,23 +368,12 @@ export function DottedSlider({
     [disabled],
   );
   const trackStyle = useMemo(
-    () => [styles.track, { backgroundColor: theme.neutral3.val }],
-    [theme.neutral3.val],
+    () => [styles.track, { backgroundColor: theme.neutral2.val }],
+    [theme.neutral2.val],
   );
   const filledStyle = useMemo(
-    () => [styles.fill, { backgroundColor: color }, fillStyle],
-    [color, fillStyle],
-  );
-  const fillColors = useMemo(
-    () => [
-      resolveDottedSliderColor(
-        colord(color).alpha(0.75).toRgbString(),
-        theme.neutral3.val,
-        theme.bgApp.val,
-      ),
-      color,
-    ],
-    [color, theme.neutral3.val, theme.bgApp.val],
+    () => [styles.fill, { backgroundColor: fillBackgroundColor }, fillStyle],
+    [fillBackgroundColor, fillStyle],
   );
   const handleStyle = useMemo(
     () => [styles.thumb, { backgroundColor: color }, thumbStyle],
@@ -409,7 +415,6 @@ export function DottedSlider({
             <Animated.View style={filledStyle}>
               <LinearGradient
                 flex={1}
-                mr={THUMB_SIZE / 2}
                 colors={fillColors}
                 start={GRADIENT_START}
                 end={GRADIENT_END}

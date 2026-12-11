@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 
+import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import { Button, IconButton, XStack } from '@onekeyhq/components';
@@ -20,6 +21,9 @@ export type IHeaderRightViewProps = {
   pendingCount: number;
   historyText?: string;
   showHistory: boolean;
+  // The form is still loading: the clock holds its place, not pressable yet
+  // (D207)
+  historyInactive?: boolean;
   showPendleControls: boolean;
   hasRefreshQuote: boolean;
   showQuoteRefresh?: boolean;
@@ -36,10 +40,23 @@ export type IHeaderRightViewProps = {
 
 const HEADER_CONTROLS_ENTER = { opacity: 0 } as const;
 
+// What a loading form lifts: the clock in its place, nothing else yet
+export const LOADING_HEADER_CONTROLS: IHeaderRightViewProps = {
+  pendingCount: 0,
+  showHistory: true,
+  historyInactive: true,
+  showPendleControls: false,
+  hasRefreshQuote: false,
+  onHistory: noop,
+  onOpenSlippage: noop,
+  onRefreshQuote: noop,
+};
+
 export function HeaderRightView({
   pendingCount,
   historyText,
   showHistory,
+  historyInactive,
   showPendleControls,
   hasRefreshQuote,
   showQuoteRefresh,
@@ -63,6 +80,7 @@ export function HeaderRightView({
       title={eagerHistoryTooltip ? undefined : historyLabel}
       aria-label={historyLabel}
       hotKey
+      disabled={historyInactive}
       onPress={onHistory}
     />
   );
@@ -76,6 +94,10 @@ export function HeaderRightView({
   ) : (
     historyIcon
   );
+  // The Earn window's clock stays put: History lists the pending
+  // transactions too (T9)
+  const showsClock =
+    Boolean(historyIconOnly) && (showHistory || pendingCount > 0);
   // Figma order: Slippage → History → Refresh. They come with the form's
   // data, after the frame that holds its place: they fade in, as the
   // figures that come later do
@@ -96,11 +118,11 @@ export function HeaderRightView({
           onPress={onOpenSlippage}
         />
       ) : null}
-      {pendingCount ? (
+      {pendingCount > 0 && !historyIconOnly ? (
         <PendingIndicator num={pendingCount} onPress={onHistory} />
       ) : null}
-      {!pendingCount && showHistory && historyIconOnly ? historyIconView : null}
-      {!pendingCount && showHistory && !historyIconOnly ? (
+      {showsClock ? historyIconView : null}
+      {!pendingCount && showHistory && !historyInactive && !historyIconOnly ? (
         <Button
           testID="staking-has-content-btn"
           h="$8"
@@ -141,6 +163,9 @@ type IHeaderRightProps = {
   // Hands the controls to the caller to draw (null: none to show) instead of
   // drawing them here
   onLift?: (view: IHeaderRightViewProps | null) => void;
+  // History whenever it can open, though the server names none: an empty
+  // one opens its empty state (a loan's one-side window, PORT-16)
+  alwaysShowHistory?: boolean;
 };
 
 export const HeaderRight = ({
@@ -158,6 +183,7 @@ export const HeaderRight = ({
   refreshCooldownTrigger,
   onOpenSlippage,
   onLift,
+  alwaysShowHistory,
 }: IHeaderRightProps) => {
   const { pendingCount, refreshPending } = useStakingPendingTxs({
     accountId,
@@ -169,7 +195,9 @@ export const HeaderRight = ({
     onRefreshPending?.(refreshPending);
   }, [onRefreshPending, refreshPending]);
 
-  const showHistory = Boolean(historyAction && !historyAction.disabled);
+  const showHistory = alwaysShowHistory
+    ? Boolean(onHistory)
+    : Boolean(historyAction && !historyAction.disabled);
   const showPendleControls = Boolean(showSlippageControl);
   const hasContent = Boolean(
     pendingCount || showHistory || showPendleControls || showQuoteRefresh,
