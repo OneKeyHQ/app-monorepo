@@ -5,6 +5,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { SubtitleText } from '../../../components/PerpsBadges';
@@ -30,6 +31,10 @@ export function MobileMarketStockListItem({
   const price = parseMarketStockNumber(item.price);
   const priceChange = parseMarketStockNumber(item.priceChange24hPercent);
   const volume = parseMarketStockNumber(item.volume24h);
+  const lines = formatMarketStockListingLines({
+    name: item.name,
+    ticker: item.symbol,
+  });
   const volumeColumn =
     volume === undefined ? (
       <SizableText
@@ -83,13 +88,13 @@ export function MobileMarketStockListItem({
         />
         <YStack flex={1} minWidth={0} gap={MARKET_CELL_LINE_GAP}>
           <SizableText size="$bodyLgMedium" numberOfLines={1}>
-            {item.symbol}
+            {lines.title}
           </SizableText>
-          {/* Same second line as a watchlist stock row (`TokenIdentityItem`):
-              the capped company name, then the 24h volume. */}
+          {/* Same second line as the Market stock tab row: the capped ticker,
+              then the 24h volume. */}
           <XStack alignItems="center" gap="$1.5" minWidth={0} height={16}>
-            {item.name ? (
-              <SubtitleText subtitle={item.name} maxWidth={66} />
+            {lines.subtitle ? (
+              <SubtitleText subtitle={lines.subtitle} maxWidth={66} />
             ) : null}
             {volume && bannerColumnMode !== 'three' ? (
               <NumberSizeableText
