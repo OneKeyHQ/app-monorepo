@@ -299,6 +299,10 @@ const ProtocolHeader = ({
         parts: headlineApyParts,
         description: apyDetail?.description,
         title: apyDetail?.title,
+        fixedRateLabel:
+          maturity?.date || maturityText?.text
+            ? intl.formatMessage({ id: ETranslations.defi_fixed_rate })
+            : undefined,
       })
     : undefined;
   let desktopTriggerLabel: string | undefined;
