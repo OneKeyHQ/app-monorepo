@@ -215,7 +215,7 @@ export function TradingViewIndicatorSettingsDialog({
   onRemoveIndicatorInstance?: (indicatorId: string) => void;
   /** Resets every indicator in the full dialog, or the focused one. */
   onReset: () => void;
-  /** Resets only the selected indicator in the draft. */
+  /** Resets only the selected indicator in the draft, its checkbox included. */
   onResetIndicator: () => void;
   onConfirm?: () => boolean | Promise<boolean>;
   onClose?: () => void;
