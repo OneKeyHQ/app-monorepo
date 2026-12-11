@@ -35,8 +35,15 @@ import {
   requestEarnHomeCategory,
   requestEarnHomeLoansTab,
 } from './components/phoneHome/earnHomeRequestStore';
-import { isEarnPhonePhaseInEffect } from './earnPhoneRollout';
-import { isEarnDesktopDesignPlatform } from './hooks/useEarnLayout';
+import {
+  isEarnPhonePhaseInEffect,
+  useIsEarnPhoneSheet,
+} from './earnPhoneRollout';
+import {
+  isEarnDesktopDesignPlatform,
+  isEarnWideDesktopDesign,
+  useIsEarnDesktopDesign,
+} from './hooks/useEarnLayout';
 import {
   type IEarnExpandTabTarget,
   openExtensionEarnInExpandTab,
@@ -266,23 +273,35 @@ function readDevEarnPhonePhaseOverrides():
     : undefined;
 }
 
+export function isEarnOffersPanelEligible({
+  isDesktopDesign,
+  isEarnPhoneSheet,
+  handToExpandTab = shouldHandEarnWindowsToExpandTab(),
+}: {
+  isDesktopDesign: boolean;
+  isEarnPhoneSheet: boolean;
+  handToExpandTab?: boolean;
+}): boolean {
+  return handToExpandTab || isDesktopDesign || isEarnPhoneSheet;
+}
+
+export function useCanOpenEarnOffersPanel(): boolean {
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isEarnPhoneSheet = useIsEarnPhoneSheet();
+  return isEarnOffersPanelEligible({
+    isDesktopDesign: isEarnDesktopDesign,
+    isEarnPhoneSheet,
+  });
+}
+
 export function canOpenEarnOffersPanel(
   phaseOverride?: Partial<Record<IEarnPhonePhaseName, boolean>>,
 ): boolean {
-  if (shouldHandEarnWindowsToExpandTab()) {
-    return true;
-  }
   const effectiveOverride = phaseOverride ?? readDevEarnPhonePhaseOverrides();
-  if (platformEnv.isNative) {
-    return isEarnPhonePhaseInEffect('earnSheet', effectiveOverride);
-  }
-  const isNarrowViewport = Boolean(
-    globalThis.matchMedia?.('(max-width: 767px)')?.matches,
-  );
-  if (isNarrowViewport) {
-    return isEarnPhonePhaseInEffect('earnSheet', effectiveOverride);
-  }
-  return true;
+  return isEarnOffersPanelEligible({
+    isDesktopDesign: isEarnWideDesktopDesign(),
+    isEarnPhoneSheet: isEarnPhonePhaseInEffect('earnSheet', effectiveOverride),
+  });
 }
 
 export const EarnNetworkUtils = {

@@ -43,11 +43,19 @@ jest.mock('../../../states/jotai/contexts/accountSelector', () => {
   };
   return { useActiveAccount: () => ({ activeAccount }) };
 });
-jest.mock('../../Earn/earnUtils', () => ({
-  EarnNavigation: {
-    openEarnForToken: (...args: unknown[]) => mockOpenEarnForToken(...args),
-  },
-}));
+jest.mock('../../Earn/earnUtils', () => {
+  const { isEarnOffersPanelEligible, useCanOpenEarnOffersPanel } =
+    jest.requireActual<typeof import('../../Earn/earnUtils')>(
+      '../../Earn/earnUtils',
+    );
+  return {
+    isEarnOffersPanelEligible,
+    useCanOpenEarnOffersPanel,
+    EarnNavigation: {
+      openEarnForToken: (...args: unknown[]) => mockOpenEarnForToken(...args),
+    },
+  };
+});
 jest.mock('../../Earn/hooks/useEarnLayout', () => ({
   useIsEarnDesktopDesign: () => !platformEnv.isNative && mockGtMd,
 }));

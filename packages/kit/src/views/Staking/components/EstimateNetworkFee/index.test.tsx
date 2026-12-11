@@ -45,6 +45,9 @@ jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => ({
   isEarnDesktopDesignPlatform: () => mockIsDesktopDesign,
+  useIsEarnWideDesktop: () =>
+    mockIsDesktopDesign &&
+    !globalThis.matchMedia?.('(max-width: 767px)')?.matches,
 }));
 jest.mock('../CalculationList', () => ({
   CalculationListItem: Object.assign(

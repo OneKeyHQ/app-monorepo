@@ -109,11 +109,19 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useUserWalletProfile', () => ({
   useUserWalletProfile: () => ({ isSoftwareWalletOnlyUser: false }),
 }));
-jest.mock('@onekeyhq/kit/src/views/Earn/earnUtils', () => ({
-  EarnNavigation: {
-    openEarnForToken: (...args: unknown[]) => mockOpenEarnForToken(...args),
-  },
-}));
+jest.mock('@onekeyhq/kit/src/views/Earn/earnUtils', () => {
+  const { isEarnOffersPanelEligible, useCanOpenEarnOffersPanel } =
+    jest.requireActual<typeof import('@onekeyhq/kit/src/views/Earn/earnUtils')>(
+      '@onekeyhq/kit/src/views/Earn/earnUtils',
+    );
+  return {
+    isEarnOffersPanelEligible,
+    useCanOpenEarnOffersPanel,
+    EarnNavigation: {
+      openEarnForToken: (...args: unknown[]) => mockOpenEarnForToken(...args),
+    },
+  };
+});
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     wallet: {

@@ -3,7 +3,7 @@ import { StyleSheet } from 'react-native';
 import { Divider, YStack } from '@onekeyhq/components';
 import { useBorrowHealthFactor } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowHealthFactor';
 import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
-import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
+import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 
 import { useManagePositionContext } from '../../ManagePositionContext';
 import { useBorrowReserveFormScope } from '../../reserveFormScope';
@@ -195,11 +195,8 @@ export function InfoDisplaySection({
 }: IInfoDisplaySectionProps) {
   const { state, actionResult } = useManagePositionContext();
   const isEarnPhoneSheet = useIsEarnPhoneSheet();
-  const isNarrowWebViewport = Boolean(
-    globalThis.matchMedia?.('(max-width: 767px)')?.matches,
-  );
-  const usesWaysDesign =
-    (isEarnDesktopDesignPlatform() && !isNarrowWebViewport) || isEarnPhoneSheet;
+  const isDesktopDesign = useIsEarnWideDesktop();
+  const usesWaysDesign = isDesktopDesign || isEarnPhoneSheet;
   const effectiveShowSwapOrBridge = showSwapOrBridge ?? !usesWaysDesign;
   const formScope = useBorrowReserveFormScope();
   // The Earn form shows the position's health factor before an amount: the

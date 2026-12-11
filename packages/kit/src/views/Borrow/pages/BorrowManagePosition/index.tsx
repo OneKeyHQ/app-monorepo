@@ -23,10 +23,7 @@ import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { useEarnPhonePhase } from '../../../Earn/earnPhoneRollout';
 import { EarnProviderMirror } from '../../../Earn/EarnProviderMirror';
-import {
-  isEarnDesktopDesignPlatform,
-  useIsEarnDesktopDesign,
-} from '../../../Earn/hooks/useEarnLayout';
+import { useIsEarnDesktopDesign } from '../../../Earn/hooks/useEarnLayout';
 import { EarnRepayDone } from '../../../Earn/pages/EarnRouter/EarnRepayDone';
 import { isEarnDoneWindowFrame } from '../../../Earn/pages/EarnRouter/earnRouterModalSize';
 import { EarnWithdrawDone } from '../../../Earn/pages/EarnRouter/EarnWithdrawDone';
@@ -129,7 +126,7 @@ const BorrowManagePosition = () => {
   // once Phase 2 ships
   const isSheetsPhaseOn = useEarnPhonePhase('sheets');
   const isPhoneSheet = !isEarnDesktopDesign && isSheetsPhaseOn;
-  const usesBorrowReceipt = isEarnDesktopDesignPlatform() || isPhoneSheet;
+  const usesBorrowReceipt = isEarnDesktopDesign || isPhoneSheet;
   const isDoneFrame = isEarnDoneWindowFrame({
     isDone: Boolean(borrowDone),
     isEarnDesktopDesign,
@@ -347,8 +344,12 @@ const BorrowManagePosition = () => {
               intl.formatMessage({ id: ETranslations.defi_manage_position })
         }
         headerTitle={hasActionTitle ? renderActionTitle : undefined}
-        // The phone's done view keeps History on the right (P268, P269)
-        headerRight={borrowDone && !isPhoneSheet ? undefined : headerRight}
+        // The phone's one-side done view keeps History on the right (P268, P269)
+        headerRight={
+          borrowDone && !(isPhoneSheet && isOneSideWindow)
+            ? undefined
+            : headerRight
+        }
       />
       <Page.Body>{body}</Page.Body>
     </Page>

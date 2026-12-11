@@ -36,10 +36,10 @@ import {
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
-import { useIsEarnPhoneSheet } from '../../Earn/earnPhoneRollout';
-import { EarnNavigation } from '../../Earn/earnUtils';
-import { useIsEarnDesktopDesign } from '../../Earn/hooks/useEarnLayout';
-import { shouldHandEarnWindowsToExpandTab } from '../../Earn/openExtensionEarnHomeInExpandTab';
+import {
+  EarnNavigation,
+  useCanOpenEarnOffersPanel,
+} from '../../Earn/earnUtils';
 import { tryOpenHeadlessBuy } from '../../FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { getLegacyMarketPrimaryNetwork } from '../utils/legacyMarketNetwork';
 
@@ -271,12 +271,7 @@ export const useMarketTradeActions = (
     ],
   );
 
-  const isEarnDesktopDesign = useIsEarnDesktopDesign();
-  const isEarnPhoneSheet = useIsEarnPhoneSheet();
-  const useOffersPanel =
-    isEarnDesktopDesign ||
-    isEarnPhoneSheet ||
-    shouldHandEarnWindowsToExpandTab();
+  const useOffersPanel = useCanOpenEarnOffersPanel();
 
   const handleStaking = useCallback(async () => {
     const networkAccount = await createAccountIfNotExists();

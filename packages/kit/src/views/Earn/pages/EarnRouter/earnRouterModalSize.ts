@@ -3,7 +3,10 @@ import type {
   IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
 
-import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
+import {
+  isEarnDesktopDesignPlatform,
+  isEarnWideDesktopDesign,
+} from '../../hooks/useEarnLayout';
 
 // The wider deposit modal fits the form and the offers column side by side.
 export const EARN_OFFERS_MODAL_WIDTH = 920;
@@ -37,18 +40,13 @@ type IEarnManagePositionWindowParams = Pick<
   'earnOffers' | 'tab'
 >;
 
-function isNarrowWebViewport(): boolean {
-  return Boolean(globalThis.matchMedia?.('(max-width: 767px)')?.matches);
-}
-
 // The Earn window's fixed frame (its offers, or a withdrawal) wherever the
 // wide desktop design (>= 768 px) runs
 export function isEarnFixedManageWindow(
   params: IEarnManagePositionWindowParams | undefined,
 ): boolean {
   return (
-    isEarnDesktopDesignPlatform() &&
-    !isNarrowWebViewport() &&
+    isEarnWideDesktopDesign() &&
     Boolean(params?.earnOffers || params?.tab === 'withdraw')
   );
 }

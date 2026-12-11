@@ -2748,6 +2748,14 @@ export function UniversalWithdraw({
     isEtherFiShareWithdrawal &&
     lastFeeScope === quoteScope &&
     (receiveQuoteLoading || isEstimatingFee);
+  // A fee the server pays shows as sponsored and never holds the withdrawal
+  // back
+  const isFeeSponsored = useEarnFeeSponsored({
+    accountId: accountId ?? '',
+    networkId: networkId ?? '',
+    sponsor: estimateFeeResp?.sponsor,
+    needsApproval: Boolean(shouldApprove),
+  });
 
   const accordionContent = useMemo(() => {
     const items: ReactElement[] = [];
@@ -2798,37 +2806,17 @@ export function UniversalWithdraw({
         </CalculationListItem>,
       );
     }
-    if (
-      !usesWithdrawRedesign &&
-      (showFeePlaceholder ||
-        (estimateFeeResp &&
-          (!isEtherFiShareWithdrawal || isTransactionConfirmationCurrent)))
-    ) {
-      items.push(
-        <EstimateNetworkFee
-          key="network-fee"
-          estimateFeeResp={estimateFeeResp}
-          loading={showFeePlaceholder}
-          isVisible={isCancelWithdrawal || Number(amountValue) > 0}
-        />,
-      );
-    }
     return items;
   }, [
     amountValue,
-    estimateFeeResp,
-    isEtherFiShareWithdrawal,
-    isTransactionConfirmationCurrent,
     quoteScope,
     receiveQuoteLoading,
     isCancelWithdrawal,
     isPendleLikeLayout,
     pendleAccordionItems,
-    showFeePlaceholder,
     transactionConfirmation?.receive,
     transactionConfirmationSnapshot?.receive,
     resolvedQuoteScope,
-    usesWithdrawRedesign,
   ]);
 
   const currentApprovalProgress =
@@ -2854,14 +2842,6 @@ export function UniversalWithdraw({
   // sheet's once it ships; until then native keeps its fee row. A non-EVM,
   // non-Solana fee (Babylon's) is never short
   const canUseFeeWays = usesWithdrawRedesign && !isDisabled;
-  // A fee the server pays shows as sponsored and never holds the withdrawal
-  // back
-  const isFeeSponsored = useEarnFeeSponsored({
-    accountId: accountId ?? '',
-    networkId: networkId ?? '',
-    sponsor: estimateFeeResp?.sponsor,
-    needsApproval: Boolean(shouldApprove),
-  });
   const feeShortfall = useEarnFeeShortfall({
     accountId,
     networkId,
@@ -3395,125 +3375,140 @@ export function UniversalWithdraw({
         );
       });
       rows.push(...pendleDisplayRows);
-      return rows;
+    } else {
+      rows.push(
+        ...buildRewardNoteRows({
+          transactionConfirmation: summaryConfirmation,
+          withoutValues: !displayConfirmation,
+        }),
+      );
+      // Before an amount, a single way's wait (B17)
+      const singleWayWait =
+        previewWays?.length === 1
+          ? getWithdrawWayWaitText(intl, previewWays[0]?.waitSeconds, {
+              upTo: true,
+            })
+          : undefined;
+      if (singleWayWait) {
+        rows.push(
+          <EarnFormRow
+            key="withdraw-way-preview"
+            // Interim until earn_withdraw_claim_available__title ('Claim
+            // available') lands
+            label={intl.formatMessage({ id: ETranslations.earn_claimable })}
+            value={
+              <SizableText size="$bodyMdMedium" textAlign="right">
+                {singleWayWait}
+              </SizableText>
+            }
+          />,
+        );
+      }
+      if (
+        withdrawPathConfirmBoxes.length === 1 &&
+        displaySelectedPath &&
+        !(
+          displaySelectedPath.withdrawType === 'instant' &&
+          displaySelectedPath.subtitleDescription?.color === '$textSuccess'
+        )
+      ) {
+        rows.push(
+          <EarnFormRow
+            key="withdraw-path"
+            label={displaySelectedPath.title.text}
+            value={
+              <YStack ai="flex-end">
+                {displaySelectedPath.subtitle?.text ? (
+                  <SizableText size="$bodyMdMedium" textAlign="right">
+                    {displaySelectedPath.subtitle.text}
+                  </SizableText>
+                ) : null}
+                {displaySelectedPath.subtitleDescription?.text ? (
+                  <SizableText
+                    size="$bodySm"
+                    color={
+                      displaySelectedPath.subtitleDescription.color ||
+                      '$textSubdued'
+                    }
+                    textAlign="right"
+                  >
+                    {displaySelectedPath.subtitleDescription.text}
+                  </SizableText>
+                ) : null}
+              </YStack>
+            }
+          />,
+        );
+      }
+      const liquidity = summaryConfirmation?.availableLiquidity;
+      // Before an amount, what the way picked can pay out now
+      const previewLiquidity =
+        previewWays?.[previewSelectedIndex]?.availableLiquidity;
+      if (liquidity) {
+        rows.push(
+          <EarnFormRow
+            key="available-liquidity"
+            label={liquidity.title.text}
+            tooltip={liquidity.tooltip}
+            value={
+              <EarnText
+                text={liquidity.description}
+                size="$bodyMdMedium"
+                textAlign="right"
+              />
+            }
+          />,
+        );
+      } else if (previewLiquidity) {
+        rows.push(
+          <EarnFormRow
+            key="available-liquidity"
+            label={intl.formatMessage({
+              id: ETranslations.defi_available_liquidity,
+            })}
+            value={
+              <NumberSizeableText
+                size="$bodyMdMedium"
+                formatter="balance"
+                formatterOptions={{ tokenSymbol: inputSymbol }}
+              >
+                {previewLiquidity}
+              </NumberSizeableText>
+            }
+          />,
+        );
+      }
+      rows.push(...accordionContent);
     }
-    rows.push(
-      ...buildRewardNoteRows({
-        transactionConfirmation: summaryConfirmation,
-        withoutValues: !displayConfirmation,
-      }),
-    );
-    // Before an amount, a single way's wait (B17)
-    const singleWayWait =
-      previewWays?.length === 1
-        ? getWithdrawWayWaitText(intl, previewWays[0]?.waitSeconds, {
-            upTo: true,
-          })
-        : undefined;
-    if (singleWayWait) {
-      rows.push(
-        <EarnFormRow
-          key="withdraw-way-preview"
-          // Interim until earn_withdraw_claim_available__title ('Claim
-          // available') lands
-          label={intl.formatMessage({ id: ETranslations.earn_claimable })}
-          value={
-            <SizableText size="$bodyMdMedium" textAlign="right">
-              {singleWayWait}
-            </SizableText>
-          }
-        />,
-      );
-    }
-    if (
-      withdrawPathConfirmBoxes.length === 1 &&
-      displaySelectedPath &&
-      !(
-        displaySelectedPath.withdrawType === 'instant' &&
-        displaySelectedPath.subtitleDescription?.color === '$textSuccess'
-      )
-    ) {
-      rows.push(
-        <EarnFormRow
-          key="withdraw-path"
-          label={displaySelectedPath.title.text}
-          value={
-            <YStack ai="flex-end">
-              {displaySelectedPath.subtitle?.text ? (
-                <SizableText size="$bodyMdMedium" textAlign="right">
-                  {displaySelectedPath.subtitle.text}
-                </SizableText>
-              ) : null}
-              {displaySelectedPath.subtitleDescription?.text ? (
-                <SizableText
-                  size="$bodySm"
-                  color={
-                    displaySelectedPath.subtitleDescription.color ||
-                    '$textSubdued'
-                  }
-                  textAlign="right"
-                >
-                  {displaySelectedPath.subtitleDescription.text}
-                </SizableText>
-              ) : null}
-            </YStack>
-          }
-        />,
-      );
-    }
-    const liquidity = summaryConfirmation?.availableLiquidity;
-    // Before an amount, what the way picked can pay out now
-    const previewLiquidity =
-      previewWays?.[previewSelectedIndex]?.availableLiquidity;
-    if (liquidity) {
-      rows.push(
-        <EarnFormRow
-          key="available-liquidity"
-          label={liquidity.title.text}
-          tooltip={liquidity.tooltip}
-          value={
-            <EarnText
-              text={liquidity.description}
-              size="$bodyMdMedium"
-              textAlign="right"
-            />
-          }
-        />,
-      );
-    } else if (previewLiquidity) {
-      rows.push(
-        <EarnFormRow
-          key="available-liquidity"
-          label={intl.formatMessage({
-            id: ETranslations.defi_available_liquidity,
-          })}
-          value={
-            <NumberSizeableText
-              size="$bodyMdMedium"
-              formatter="balance"
-              formatterOptions={{ tokenSymbol: inputSymbol }}
-            >
-              {previewLiquidity}
-            </NumberSizeableText>
-          }
-        />,
-      );
-    }
-    rows.push(...accordionContent);
-    if (
-      !usesWithdrawRedesign &&
-      !earnUtils.isLidoProvider({ providerName: providerName ?? '' }) &&
-      !accordionContent.some((row) => row.key === 'network-fee')
-    ) {
-      rows.push(
-        <EarnFormRow
-          key="network-fee"
-          label={intl.formatMessage({
-            id: ETranslations.global_est_network_fee,
-          })}
-          isLoading={isSummaryUpdating}
-        />,
-      );
+    if (!usesWithdrawRedesign) {
+      const hasInlineFee =
+        (isCancelWithdrawal || Number(amountValue) > 0) &&
+        (showFeePlaceholder ||
+          (estimateFeeResp &&
+            (!isEtherFiShareWithdrawal || isTransactionConfirmationCurrent)));
+      if (hasInlineFee) {
+        rows.push(
+          <EstimateNetworkFee
+            key="network-fee"
+            estimateFeeResp={estimateFeeResp}
+            isSponsored={!showFeePlaceholder && isFeeSponsored}
+            loading={showFeePlaceholder}
+            isVisible
+          />,
+        );
+      } else if (
+        !earnUtils.isLidoProvider({ providerName: providerName ?? '' })
+      ) {
+        rows.push(
+          <EarnFormRow
+            key="network-fee"
+            label={intl.formatMessage({
+              id: ETranslations.global_est_network_fee,
+            })}
+            isLoading={isSummaryUpdating}
+          />,
+        );
+      }
     }
     return rows;
   })();
@@ -4022,6 +4017,20 @@ export function UniversalWithdraw({
           <NoticeGroup>
             {[
               { key: 'path-tip', tip: inlinePathTip },
+              ...(isTransactionConfirmationCurrent
+                ? withdrawPathConfirmBoxes
+                    .map((box, index) => ({
+                      key: `cancel-path-tip-${box.withdrawType ?? index}`,
+                      tip: box.tip,
+                    }))
+                    .filter(
+                      ({ tip }) =>
+                        tip &&
+                        tip !== inlinePathTip &&
+                        tip.button?.type ===
+                          EStakingActionType.CancelWithdrawal,
+                    )
+                : []),
               { key: 'form-tip', tip: formTransactionTip },
             ].map(({ key, tip }) =>
               tip?.text &&

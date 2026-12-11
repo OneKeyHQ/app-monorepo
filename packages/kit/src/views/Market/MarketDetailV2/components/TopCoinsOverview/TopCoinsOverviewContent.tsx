@@ -18,9 +18,7 @@ import {
   buildAprText,
   formatRewardText,
 } from '@onekeyhq/kit/src/views/Earn/components/AprText.utils';
-import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
-import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
-import { shouldHandEarnWindowsToExpandTab } from '@onekeyhq/kit/src/views/Earn/openExtensionEarnHomeInExpandTab';
+import { useCanOpenEarnOffersPanel } from '@onekeyhq/kit/src/views/Earn/earnUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import type { IMarketTokenDetail as IMarketTokenDetailV2 } from '@onekeyhq/shared/types/marketV2';
@@ -414,12 +412,7 @@ export function TopCoinsOverviewContent({
   const symbol = assetDetail?.asset.symbol ?? tokenDetail?.symbol ?? '';
   const about = assetDetail?.about?.trim();
   const earnProtocol = earnAsset?.protocols[0];
-  const isEarnDesktopDesign = useIsEarnDesktopDesign();
-  const isEarnPhoneSheet = useIsEarnPhoneSheet();
-  const useOffersPanel =
-    isEarnDesktopDesign ||
-    isEarnPhoneSheet ||
-    shouldHandEarnWindowsToExpandTab();
+  const useOffersPanel = useCanOpenEarnOffersPanel();
   // Earn opens once the protocols are read: presses meanwhile would stack
   // more windows
   const isOpeningEarnRef = useRef(false);
