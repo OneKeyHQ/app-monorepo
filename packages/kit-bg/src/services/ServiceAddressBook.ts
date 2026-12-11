@@ -35,12 +35,15 @@ const HEX_ADDRESS = /^0x[0-9a-f]+$/i;
 const isSingleCase = (text: string) =>
   text === text.toLowerCase() || text === text.toUpperCase();
 
-// Whether two address strings name one address. Case folds only where the
-// encoding carries none: 0x hex (EVM and the hex addresses of other networks),
-// and text written in one case throughout, which is how bech32 and base32 are
-// valid. In base58 and base64 it is part of the key: Solana takes any 32 bytes
-// as a public key, so a string that differs from a contact's in case alone is
-// another address, and must not be given the contact's name.
+// Whether two address strings name one address, asked before a contact's name
+// or allow-list status is put on an address it was not saved with. Case folds
+// only where the encoding carries none: 0x hex (EVM and the hex addresses of
+// other networks), and text written in one case throughout, which is how
+// bech32 and base32 are valid. In base58 and base64 it is part of the key:
+// Solana takes any 32 bytes as a public key, so a string that differs from a
+// contact's in case alone is another address, and must not be given the
+// contact's name. Which contact a record is stays the lowercased address, as
+// the sync key and the bulk import count it: see `strictAddressMatch`.
 export function isSameAddressText(a: string, b: string) {
   if (a === b) {
     return true;
@@ -195,16 +198,13 @@ class ServiceAddressBook extends ServiceBase {
     networkId?: string;
     address?: string;
     name?: string;
+    // Set where the contact vouches for the address (its name, its allow-list
+    // status). Left out where the record itself is looked for (duplicates,
+    // sync), which goes by the lowercased address.
+    strictAddressMatch?: boolean;
   }): Promise<IAddressItem | undefined> {
-    const { networkId, networkImpl, address, name } = params;
     const items = await this.getRawItems();
-    return this._findItemByConditions({
-      items,
-      networkId,
-      networkImpl,
-      address,
-      name,
-    });
+    return this._findItemByConditions({ items, ...params });
   }
 
   @backgroundMethod()
@@ -578,12 +578,14 @@ class ServiceAddressBook extends ServiceBase {
     networkImpl,
     address,
     name,
+    strictAddressMatch,
   }: {
     items: IAddressItem[];
     networkId?: string;
     networkImpl?: string;
     address?: string;
     name?: string;
+    strictAddressMatch?: boolean;
   }): IAddressItem | undefined {
     return items.find((item) => {
       const conditions = [];
@@ -602,7 +604,11 @@ class ServiceAddressBook extends ServiceBase {
       }
 
       if (address) {
-        conditions.push(() => isSameAddressText(item.address, address));
+        conditions.push(() =>
+          strictAddressMatch
+            ? isSameAddressText(item.address, address)
+            : item.address.toLowerCase() === address.toLowerCase(),
+        );
       }
 
       if (name) {

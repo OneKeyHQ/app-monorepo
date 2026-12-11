@@ -291,11 +291,6 @@ class ServiceSend extends ServiceBase {
   // loop when the user cancels the confirm screen.
   private gasAccountSubmitAborters: Map<string, AbortController> = new Map();
 
-  // submitIds cancelled before their loop was registered: the page was left
-  // while the request was still being signed. Once signed, the attempt finds
-  // its id here and stops before its first broadcast.
-  private gasAccountSubmitsCancelledEarly: Set<string> = new Set();
-
   // sentTxsTrackingId → (tx uuid → broadcast record). Held in the background
   // so retries from the same confirm screen see it on every runtime. The UI
   // never clears its entry, hence the bound.
@@ -1237,17 +1232,25 @@ class ServiceSend extends ServiceBase {
 
   @backgroundMethod()
   public async abortGasAccountSubmit(submitId: string): Promise<void> {
-    const controller = this.gasAccountSubmitAborters.get(submitId);
-    if (controller) {
-      controller.abort();
-      this.gasAccountSubmitAborters.delete(submitId);
-      return;
+    this.gasAccountSubmitAborters.get(submitId)?.abort();
+  }
+
+  // Runs one submit under its abort controller. It is registered before
+  // anything is awaited and dropped when the submit settles, so a cancel sent
+  // while the request is still being prepared or signed stops it before its
+  // first broadcast, and no cancel outlives its submit.
+  private async withGasAccountSubmitAborter<T>(
+    submitId: string | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (!submitId || this.gasAccountSubmitAborters.has(submitId)) {
+      return fn();
     }
-    this.gasAccountSubmitsCancelledEarly.add(submitId);
-    // An attempt that fails to sign never comes for its id: keep the last few.
-    if (this.gasAccountSubmitsCancelledEarly.size > 20) {
-      const [oldest] = this.gasAccountSubmitsCancelledEarly;
-      this.gasAccountSubmitsCancelledEarly.delete(oldest);
+    this.gasAccountSubmitAborters.set(submitId, new AbortController());
+    try {
+      return await fn();
+    } finally {
+      this.gasAccountSubmitAborters.delete(submitId);
     }
   }
 
@@ -2064,9 +2067,10 @@ class ServiceSend extends ServiceBase {
     };
     let errorDetails: ReturnType<typeof getSolanaDiagnosticError> | undefined;
     try {
-      return await this.signAndSendTransactionWithDiagnostics(
-        params,
-        diagnosticState,
+      return await this.withGasAccountSubmitAborter(
+        params.gasAccountSubmitId,
+        () =>
+          this.signAndSendTransactionWithDiagnostics(params, diagnosticState),
       );
     } catch (error) {
       errorDetails = getSolanaDiagnosticError(error);
@@ -2666,17 +2670,13 @@ class ServiceSend extends ServiceBase {
         gasAccountUiState?.selectedPayer === 'gasAccount' &&
         !!gasAccountUiState.gasAccountQuote?.quoteId;
 
-      // Register an AbortController against the UI-provided submitId so the
-      // confirm page can break the retry sleep via
-      // `serviceSend.abortGasAccountSubmit(submitId)`. Cleaned up in finally.
-      let abortController: AbortController | undefined;
-      if (isGasAccountSubmit && gasAccountSubmitId) {
-        abortController = new AbortController();
-        if (this.gasAccountSubmitsCancelledEarly.delete(gasAccountSubmitId)) {
-          abortController.abort();
-        }
-        this.gasAccountSubmitAborters.set(gasAccountSubmitId, abortController);
-      }
+      // The controller registered for this submit before it was signed: the
+      // confirm page aborts it via `serviceSend.abortGasAccountSubmit(submitId)`
+      // to stop the first broadcast or break the retry sleep.
+      const abortController =
+        isGasAccountSubmit && gasAccountSubmitId
+          ? this.gasAccountSubmitAborters.get(gasAccountSubmitId)
+          : undefined;
 
       const broadcastWithGasAccountRetry = async () => {
         let lastError: unknown;
@@ -2998,7 +2998,10 @@ class ServiceSend extends ServiceBase {
     params: ISendTxBaseParams & IBatchSignTransactionParamsBase,
   ) {
     try {
-      return await this.batchSignAndSendTransactionInternal(params);
+      return await this.withGasAccountSubmitAborter(
+        params.gasAccountSubmitId,
+        () => this.batchSignAndSendTransactionInternal(params),
+      );
     } catch (error) {
       throw sanitizeSwapReviewQuoteExpiredError(error);
     }

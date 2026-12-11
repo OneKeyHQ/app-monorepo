@@ -762,6 +762,10 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     });
     // The page is left, and its request refused, before the signature is back.
     await service.abortGasAccountSubmit('left-while-signing');
+    // However many other requests are refused while the device is waited for.
+    for (let i = 0; i < 25; i += 1) {
+      await service.abortGasAccountSubmit(`another-submit-${i}`);
+    }
     signing.resolve(signedTx);
 
     await expect(send).rejects.toMatchObject({

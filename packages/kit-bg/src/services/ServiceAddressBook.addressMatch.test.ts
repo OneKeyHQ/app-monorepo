@@ -44,24 +44,40 @@ describe('ServiceAddressBook address match', () => {
   it('names a Solana contact only for its own public key', async () => {
     const service = setup();
     expect(SOL_OTHER.toLowerCase()).toBe(SOL_CONTACT.toLowerCase());
-    await expect(
-      service.findItem({ networkId: 'sol--101', address: SOL_CONTACT }),
-    ).resolves.toMatchObject({ id: 'sol' });
-    await expect(
-      service.findItem({ networkId: 'sol--101', address: SOL_OTHER }),
-    ).resolves.toBeUndefined();
+    const vouch = (address: string, networkId?: string) =>
+      service.findItem({ networkId, address, strictAddressMatch: true });
+    await expect(vouch(SOL_CONTACT, 'sol--101')).resolves.toMatchObject({
+      id: 'sol',
+    });
+    await expect(vouch(SOL_OTHER, 'sol--101')).resolves.toBeUndefined();
+    await expect(vouch(SOL_OTHER)).resolves.toBeUndefined();
+  });
+
+  it('still takes an address that differs in case alone for the saved record, as the sync key does', async () => {
+    const service = setup();
+    // Saved as a second contact it would share the first one's sync key, and
+    // only one of the two would be restored on another device.
     await expect(
       service.findItem({ address: SOL_OTHER }),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ id: 'sol' });
+    await expect(
+      service.findItem({ networkImpl: 'sol', address: SOL_OTHER }),
+    ).resolves.toMatchObject({ id: 'sol' });
   });
 
   it('still finds a hex address written in another case', async () => {
     const service = setup();
     await expect(
-      service.findItem({ address: EVM_CONTACT.toLowerCase() }),
+      service.findItem({
+        address: EVM_CONTACT.toLowerCase(),
+        strictAddressMatch: true,
+      }),
     ).resolves.toMatchObject({ id: 'evm' });
     await expect(
-      service.findItem({ address: EVM_CONTACT.replace('0x', '0X') }),
+      service.findItem({
+        address: EVM_CONTACT.replace('0x', '0X'),
+        strictAddressMatch: true,
+      }),
     ).resolves.toMatchObject({ id: 'evm' });
   });
 
@@ -71,6 +87,7 @@ describe('ServiceAddressBook address match', () => {
       service.findItem({
         networkId: 'btc--0',
         address: BTC_CONTACT.toUpperCase(),
+        strictAddressMatch: true,
       }),
     ).resolves.toMatchObject({ id: 'btc' });
   });
