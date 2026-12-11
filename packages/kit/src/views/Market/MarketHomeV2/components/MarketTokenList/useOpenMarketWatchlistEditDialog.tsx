@@ -36,6 +36,7 @@ import {
   getWatchlistTokenCache,
   subscribeWatchlistTokenCache,
 } from './hooks/useMarketWatchlistTokenList';
+import { getStockListingLines } from './utils/marketWatchlistRowKind';
 import { marketTokenKey } from './utils/tokenListHelpers';
 
 import type { IMarketToken } from './MarketTokenData';
@@ -64,7 +65,12 @@ function tokenToWatchListItem(token: IMarketToken): IMarketWatchListItemV2 {
 }
 
 function formatWatchlistSubtitle(item: IMarketToken): string | undefined {
-  const label = item.stock?.subtitle || item.perpsSubtitle;
+  // A stock listing names its company in the title, so its ticker leads the
+  // volume here, like the Favorites list row.
+  const label =
+    item.stock?.subtitle ||
+    item.perpsSubtitle ||
+    getStockListingLines(item)?.subtitle;
   const turnover = Number(item.turnover);
   const volume =
     Number.isFinite(turnover) && turnover !== 0
@@ -76,7 +82,7 @@ function formatWatchlistSubtitle(item: IMarketToken): string | undefined {
   return [label, volume].filter(Boolean).join(' ') || undefined;
 }
 
-function buildWatchlistEditRow({
+export function buildWatchlistEditRow({
   item,
   removeAccessibilityLabel,
   verifiedTintColor,
@@ -130,7 +136,7 @@ function buildWatchlistEditRow({
       },
       shape: 'circle',
     },
-    title: item.symbol,
+    title: getStockListingLines(item)?.title ?? item.symbol,
     titleLines: 1,
     titleIcon: item.communityRecognized
       ? {

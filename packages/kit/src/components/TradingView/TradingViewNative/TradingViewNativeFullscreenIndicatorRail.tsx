@@ -55,7 +55,7 @@ function RailItem({
       testID={buildRailItemTestID(indicator.value)}
     >
       <SizableText
-        size={isActive ? '$bodyMdMedium' : '$bodyMd'}
+        size={isActive ? '$headingSm' : '$bodyMd'}
         color={color}
         numberOfLines={1}
         adjustsFontSizeToFit
