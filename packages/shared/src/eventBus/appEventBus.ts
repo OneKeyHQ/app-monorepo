@@ -50,6 +50,7 @@ import type { IBook } from '../../types/hyperliquid/sdk';
 import type {
   ESubscriptionType,
   IL2BookOptions,
+  IPerpsPositionSession,
 } from '../../types/hyperliquid/types';
 import type { IMarketWsDataUpdatePayload } from '../../types/marketV2';
 import type {
@@ -703,8 +704,11 @@ export interface IAppEventBusPayload {
   };
   [EAppEventBusNames.ShowHardwareErrorDialog]: IHardwareErrorDialogPayload;
   [EAppEventBusNames.SwapPanelDismissKeyboard]: undefined;
+  [EAppEventBusNames.SwapNetworksCatalogUpdated]: undefined;
   [EAppEventBusNames.HyperliquidDataUpdate]: {
     receivedAt?: number;
+    positionSession?: IPerpsPositionSession;
+    positionConfirmation?: string;
     type: string;
     subType: ESubscriptionType;
     data: unknown;

@@ -40,6 +40,7 @@ import {
   createTradingViewNativeIndicatorSettingsValue,
   getTradingViewNativeIndicatorSettings,
   getTradingViewNativeIndicatorSettingsValue,
+  getTradingViewNativeVisibleSubIndicatorCount,
 } from './indicatorSettingsAdapter';
 import { TradingViewNativeLayoutsContext } from './layouts/TradingViewNativeLayoutsContext';
 import {
@@ -235,6 +236,9 @@ jest.mock('./layouts/chartDataExport', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  getFontSize: (size: '$bodyXs' | '$bodySm' | '$bodyMd') =>
+    ({ $bodyXs: 11, $bodySm: 12, $bodyMd: 14 })[size],
+  useMedia: () => ({ gtMd: true }),
   IconButton: ({
     onPress,
     testID,
@@ -2344,6 +2348,94 @@ describe('TradingViewNativeContainer', () => {
     ]);
   });
 
+  it.each([false, true])(
+    'lays out VOL beside KST only when a volume plot is visible (MA enabled: %s)',
+    (showVolumeMA) => {
+      const settings = createTradingViewNativeIndicatorSettingsValue();
+      for (const item of settings.indicators) {
+        item.active = item.id === 'VOL' || item.id === 'KST';
+        if (item.id === 'VOL') {
+          for (const line of item.lines) {
+            line.enabled = showVolumeMA && line.id === 'plot:movingAverage';
+          }
+        }
+      }
+      mockInitialIndicatorSettings =
+        getTradingViewNativeIndicatorSettings(settings);
+      const expected = showVolumeMA ? ['VOL', 'KST'] : ['KST'];
+      expect(
+        getTradingViewNativeVisibleSubIndicatorCount(
+          mockInitialIndicatorSettings,
+        ),
+      ).toBe(expected.length);
+      const onCountChange = jest.fn();
+      render(
+        <TradingViewNativeContainer
+          source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+          onNativeSubIndicatorCountChange={onCountChange}
+        />,
+      );
+      const chart = mockTradingViewNativeChart.mock
+        .lastCall?.[0] as ITradingViewNativeChartProps;
+      expect(chart.subIndicatorPanes?.map((pane) => pane.indicator)).toEqual(
+        expected,
+      );
+      expect(onCountChange).toHaveBeenLastCalledWith(expected.length);
+    },
+  );
+
+  it('restores volume bars on the first mobile tap when saved VOL plots are all hidden', () => {
+    const platform = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      const settings = createTradingViewNativeIndicatorSettingsValue();
+      for (const item of settings.indicators) {
+        item.active = item.id === 'VOL';
+        if (item.active)
+          item.lines.forEach((line) => {
+            line.enabled = false;
+          });
+      }
+      mockInitialIndicatorSettings =
+        getTradingViewNativeIndicatorSettings(settings);
+      mockPoints = [{ c: 12, h: 13, l: 10, o: 11, t: 1000, v: 25 }];
+      const onCountChange = jest.fn();
+      render(
+        <TradingViewNativeContainer
+          source={{ kind: 'hyperliquid', coin: 'BTC', environment: 'mainnet' }}
+          showNativeIndicatorQuickBar
+          maxSelectableSubIndicatorCount={1}
+          onNativeSubIndicatorCountChange={onCountChange}
+        />,
+      );
+      const chip = screen.getByTestId(
+        'trading-view-native-indicator-quick-bar-item-VOL',
+      );
+      expect(chip.getAttribute('aria-pressed')).toBe('false');
+      expect(onCountChange).toHaveBeenLastCalledWith(0);
+      fireEvent.click(chip);
+      expect(chip.getAttribute('aria-pressed')).toBe('true');
+      expect(onCountChange).toHaveBeenLastCalledWith(1);
+      const chart = mockTradingViewNativeChart.mock
+        .lastCall?.[0] as ITradingViewNativeChartProps;
+      expect(chart.subIndicatorPanes?.[0]).toMatchObject({
+        indicator: 'VOL',
+        series: expect.arrayContaining([
+          expect.objectContaining({ values: [25] }),
+        ]),
+      });
+      const saved = mockPersistedIndicatorSettings?.subIndicators.find(
+        ({ id }) => id === 'VOL',
+      );
+      expect(saved?.lines['plot:volume'].enabled).toBe(true);
+      expect(saved?.lines['plot:movingAverage'].enabled).toBe(false);
+      fireEvent.click(chip);
+      expect(chip.getAttribute('aria-pressed')).toBe('false');
+      expect(onCountChange).toHaveBeenLastCalledWith(0);
+    } finally {
+      platform.restore();
+    }
+  });
+
   it('tracks visible sub-indicators without rebuilding main-chart series', () => {
     const handleSubIndicatorCountChange = jest.fn();
     mockDataState = { status: 'live' };
@@ -3786,6 +3878,37 @@ describe('TradingViewNativeContainer', () => {
     ).toBeNull();
     expect(mockPersistedIndicatorSettings).toBeUndefined();
   });
+  it.each([true, false])(
+    'uses the price axis font size for mobile time ticks (dense indicators: %s)',
+    (denseIndicators) => {
+      const platform = jest.replaceProperty(platformEnv, 'isNative', true);
+      try {
+        render(
+          <TradingViewNativeContainer
+            source={{
+              kind: 'hyperliquid',
+              coin: 'ETH',
+              environment: 'mainnet',
+            }}
+            mobileControlsAppearance={{
+              denseIndicators,
+              settingsButton: {},
+              fullscreenButton: {},
+              renderIntervals: () => <div />,
+            }}
+          />,
+        );
+        expect(mockTradingViewNativeChart).toHaveBeenCalledWith(
+          expect.objectContaining({
+            priceAxisFontSize: 11,
+            timeAxisFontSize: 11,
+          }),
+        );
+      } finally {
+        platform.restore();
+      }
+    },
+  );
   it('keeps shared chart defaults outside compact mode', () => {
     render(
       <TradingViewNativeContainer

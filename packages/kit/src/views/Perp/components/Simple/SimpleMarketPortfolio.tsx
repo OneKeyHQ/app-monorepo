@@ -1,7 +1,7 @@
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Button, IconButton, XStack, YStack } from '@onekeyhq/components';
+import { Button, XStack, YStack } from '@onekeyhq/components';
 import { perpsActiveAssetCtxAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -129,21 +129,6 @@ export function SimpleMarketPortfolio({
         orderCount={orders.length + twapOrders.length}
         testIDPrefix="perps-simple-market"
         initialTab={initialTab}
-        renderHeaderAction={(tab) =>
-          tab === 'positions' && position ? (
-            <IconButton
-              testID={`perps-simple-position-share-${position.position.coin}`}
-              variant="tertiary"
-              size="small"
-              icon="UploadOutline"
-              iconSize="$5"
-              accessibilityLabel={intl.formatMessage({
-                id: ETranslations.perps_share_position_title,
-              })}
-              onPress={handleShare}
-            />
-          ) : null
-        }
       >
         {(activePortfolioTab) => (
           <>
@@ -151,6 +136,7 @@ export function SimpleMarketPortfolio({
               <SimplePositionCard
                 item={position}
                 accountAddress={positionAccountAddress}
+                onShare={handleShare}
               />
             ) : null}
             {activePortfolioTab === 'orders' ? (

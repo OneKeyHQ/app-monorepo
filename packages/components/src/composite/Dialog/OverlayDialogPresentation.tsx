@@ -17,6 +17,7 @@ import { useIPadModalPageWidth } from '../../layouts/Page/iPadModalPageContext';
 import { ScrollView } from '../../layouts/ScrollView';
 import { ThemeableStack } from '../../primitives';
 
+import { DIALOG_CARD_MAX_HEIGHT_PERCENT } from './boundedDialogLayout';
 import { DialogSheetPresentationContext } from './context';
 
 import type { IDialogSheetLayout } from './context';
@@ -306,7 +307,7 @@ export function OverlayDialogPresentation({
           maxWidth={
             (centerContentSize?.width ?? windowWidth) - CENTER_SIDE_GUTTER * 2
           }
-          maxHeight="90%"
+          maxHeight={`${DIALOG_CARD_MAX_HEIGHT_PERCENT}%`}
           bg={bg ?? '$bg'}
           borderRadius="$4"
           borderCurve="continuous"

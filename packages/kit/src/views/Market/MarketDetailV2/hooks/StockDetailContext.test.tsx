@@ -178,6 +178,8 @@ describe('StockDetailProvider', () => {
         serviceMarketV2.fetchMarketStockTokenVariants.mock.calls,
       ).toHaveLength(0);
 
+      const enteredAt = Date.now() + 1000;
+      jest.setSystemTime(enteredAt);
       state.stockId = 'AAPL';
       rerender();
       await act(async () => {
@@ -189,6 +191,7 @@ describe('StockDetailProvider', () => {
       ).toHaveLength(1);
       expect(result.current.isStockDetailReady).toBe(true);
       expect(result.current.selectedTokenVariant?.tokenId).toBe('aapl-ondo');
+      expect(result.current.stockEnteredAt).toBe(enteredAt);
 
       await act(async () => {
         await jest.advanceTimersByTimeAsync(STOCK_TOKEN_VARIANTS_POLLING_MS);
@@ -206,8 +209,11 @@ describe('StockDetailProvider', () => {
       expect(
         serviceMarketV2.fetchMarketStockTokenVariants.mock.calls,
       ).toHaveLength(3);
+      expect(result.current.stockEnteredAt).toBe(enteredAt);
       unmount();
     } finally {
+      swrCacheUtils.clearAll();
+      swrCacheUtils.flushNow();
       jest.useRealTimers();
     }
   });

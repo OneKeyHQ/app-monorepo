@@ -20,6 +20,7 @@ import {
   getPreloadedMarketDetailV2Shell,
   loadMarketDetailV2Shell,
 } from './utils/marketDetailPagePreload';
+import { getSafeMarketDetailRouteParams } from './utils/marketDetailRouteParams';
 
 type IMarketDetailV2RouteProps = IPageScreenProps<
   ITabMarketParamList,
@@ -37,15 +38,17 @@ export function createMarketDetailV2Route(
   );
 
   function MarketDetailV2Route(props: IMarketDetailV2RouteProps) {
-    const { params } = props.route;
+    const safeParams = getSafeMarketDetailRouteParams(props.route?.params);
     const { navigation } = props;
-    const isUnavailable = isMarketXmrUnavailableOnWeb({
-      assetId: params.marketTokenId,
-      networkId:
-        params.network === presetNetworksMap.xmr.shortcode
-          ? presetNetworksMap.xmr.id
-          : params.network,
-    });
+    const isUnavailable = safeParams
+      ? isMarketXmrUnavailableOnWeb({
+          assetId: safeParams.marketTokenId,
+          networkId:
+            safeParams.network === presetNetworksMap.xmr.shortcode
+              ? presetNetworksMap.xmr.id
+              : safeParams.network,
+        })
+      : false;
     useLayoutEffect(() => {
       if (isUnavailable) navigation.popTo(ETabMarketRoutes.TabMarket);
     }, [isUnavailable, navigation]);
@@ -60,10 +63,13 @@ export function createMarketDetailV2Route(
     const openedFromNativeMarketList = useRef(
       platformEnv.isNative &&
         !platformEnv.isNativeIOSPad &&
-        params.from === EEnterWay.MarketList,
+        safeParams?.from === EEnterWay.MarketList,
     );
-    const isPendingAsset =
-      'pendingMarketAsset' in params && Boolean(params.pendingMarketAsset);
+    const isPendingAsset = Boolean(
+      safeParams &&
+      'pendingMarketAsset' in safeParams &&
+      safeParams.pendingMarketAsset,
+    );
     const shouldKeepComponentTypeStable =
       platformEnv.isDesktop ||
       platformEnv.isWeb ||

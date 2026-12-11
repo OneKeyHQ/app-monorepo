@@ -1,6 +1,6 @@
 import bulkSendUtils from './bulkSendUtils';
 
-const { chunkBulkSendTransfers } = bulkSendUtils;
+const { chunkBulkSendTransfers, isSameAmountTransfers } = bulkSendUtils;
 
 describe('chunkBulkSendTransfers', () => {
   const makeTransfers = (count: number) =>
@@ -26,5 +26,18 @@ describe('chunkBulkSendTransfers', () => {
     const chunks = chunkBulkSendTransfers(transfers, 200);
     expect(chunks.map((c) => c.length)).toEqual(sizes);
     expect(chunks.flat()).toEqual(transfers);
+  });
+});
+
+describe('isSameAmountTransfers', () => {
+  it('tells a list of one shared amount from a mixed one', () => {
+    expect(isSameAmountTransfers([{ amount: '1' }, { amount: '1' }])).toBe(
+      true,
+    );
+    expect(isSameAmountTransfers([{ amount: '1' }, { amount: '1.0' }])).toBe(
+      false,
+    );
+    expect(isSameAmountTransfers([{ amount: '1' }])).toBe(true);
+    expect(isSameAmountTransfers([])).toBe(true);
   });
 });

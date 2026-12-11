@@ -39,7 +39,11 @@ import {
 } from '../utils/chartScene';
 
 import { drawNativeChartDrawings } from './chartDrawingRenderer';
-import { getTradingViewNativeSkiaTextFont } from './chartSkiaText';
+import {
+  drawChartText,
+  getChartTextLayout,
+  measureChartTextWidth,
+} from './chartSkiaText';
 import {
   TRADE_MARK_LABEL_PATHS,
   TRADE_MARK_LABEL_PATH_FONT_SIZE,
@@ -58,6 +62,7 @@ export interface ITradingViewNativeSkiaResources {
   dataPanelSubscriptFont: SkFont | null;
   fonts: Record<ITradingViewNativeChartSceneFont, SkFont>;
   legendSubscriptFont: SkFont | null;
+  tabularFigures: boolean;
   paints: Record<ITradingViewNativeChartScenePaint, SkPaint>;
   tradeMarkLabelPaths: Record<'B' | 'S', SkPath | null>;
   watermarkPaint: SkPaint;
@@ -335,6 +340,7 @@ export function createTradingViewNativeSkiaResources({
   fontFamily,
   legendFont,
   priceAxisTypeface,
+  tabularFigures = false,
   priceAxisFontSize,
   timeAxisFontSize,
   timeAxisFont,
@@ -346,6 +352,7 @@ export function createTradingViewNativeSkiaResources({
   fontFamily: string;
   legendFont: SkFont;
   priceAxisTypeface: SkTypeface | null;
+  tabularFigures?: boolean;
   priceAxisFontSize: number;
   timeAxisFontSize: number;
   timeAxisFont?: SkFont;
@@ -415,6 +422,7 @@ export function createTradingViewNativeSkiaResources({
       ),
     },
     legendSubscriptFont,
+    tabularFigures,
     paints,
     tradeMarkLabelPaths: {
       B: createTradingViewNativeTradeMarkLabelPath('B', legendFont.getSize()),
@@ -423,19 +431,6 @@ export function createTradingViewNativeSkiaResources({
     watermarkPaint: Skia.Paint(),
     watermarkSvg,
   };
-}
-
-// Compact prices (0.0₄12) in the legend and the summary panel take the price
-// axis face, which has the subscript digits, at the size of their text.
-function getTradingViewNativeSkiaSubscriptFont(
-  resources: ITradingViewNativeSkiaResources,
-  font: ITradingViewNativeChartSceneFont,
-): SkFont | null {
-  'worklet';
-
-  if (font === 'legend') return resources.legendSubscriptFont;
-  if (font === 'dataPanel') return resources.dataPanelSubscriptFont;
-  return null;
 }
 
 function synchronizeTradingViewNativeSkiaCustomPaints({
@@ -640,25 +635,26 @@ function drawTradingViewNativeSkiaCommands({
         canvas.restore();
         break;
       case 'text': {
-        const font = getTradingViewNativeSkiaTextFont(
-          command.text,
-          resources.fonts[command.font],
-          getTradingViewNativeSkiaSubscriptFont(resources, command.font),
+        const { text } = command;
+        const { font, layout } = getChartTextLayout(
+          text,
+          command.font,
+          resources,
         );
-        const bounds = command.centerInk
-          ? font.measureText(command.text)
-          : undefined;
+        const bounds = command.centerInk ? font.measureText(text) : undefined;
         let verticalOffset = bounds ? bounds.y + bounds.height / 2 : 0;
         if (command.font === 'legendBadge') {
           const { ascent, descent } = font.getMetrics();
           verticalOffset = (ascent + descent) / 2;
         }
-        canvas.drawText(
-          command.text,
-          command.x -
-            (bounds && command.centerInk === true
-              ? bounds.x + bounds.width / 2
-              : 0),
+        let x = command.x;
+        if (bounds && command.centerInk === true) {
+          x -= layout ? layout.width / 2 : bounds.x + bounds.width / 2;
+        }
+        drawChartText(
+          canvas,
+          text,
+          x,
           command.y - verticalOffset,
           getTradingViewNativeSkiaCommandPaint({
             customPaintId: command.customPaintId,
@@ -666,6 +662,7 @@ function drawTradingViewNativeSkiaCommands({
             resources,
           }),
           font,
+          layout,
         );
         break;
       }
@@ -755,11 +752,7 @@ export function createTradingViewNativeSkiaPicture({
     ...sceneOptions,
     chartDrawings: drawings?.drawings,
     measureTextWidth: (text, font) =>
-      getTradingViewNativeSkiaTextFont(
-        text,
-        resources.fonts[font],
-        getTradingViewNativeSkiaSubscriptFont(resources, font),
-      ).measureText(text).width,
+      measureChartTextWidth(text, font, resources),
   });
 
   onScene?.(scene);
@@ -797,6 +790,7 @@ export function createTradingViewNativeSkiaPicture({
         },
         resources.fonts.legend,
         sceneOptions.chartSettings?.background.colors[0] ?? '#ffffff',
+        resources.tabularFigures,
       );
   }, pictureSize);
 }

@@ -4,6 +4,7 @@ import { isEqual, memoize, uniqBy } from 'lodash';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -62,6 +63,13 @@ export function getSubsidyMemberId(identity: string | undefined) {
 }
 
 const HISTORY_PAGE_SCOPE = 'history-page';
+
+// The display currency of the user. Every request carries it and the server
+// converts the amounts to it, so the same query has one answer per currency.
+function useSubsidyDisplayCurrency(): string {
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  return currencyInfo?.id ?? '';
+}
 
 // Last result per signed-in identity, then per scope, kept for the app
 // session. Reopening the page paints it at once and refreshes behind it, so
@@ -312,7 +320,7 @@ function getInitialQueryState<T>({
 // - identity change: nothing. Another user's records never stay visible.
 function useSubsidyQuery<T>({
   identity,
-  scope,
+  scope: queryScope,
   enabled = true,
   keepPreviousData = false,
   followRefresh = true,
@@ -346,6 +354,11 @@ function useSubsidyQuery<T>({
     request: { isPoll: boolean },
   ) => Promise<T>;
 }): ISubsidyQuery<T> {
+  // A result is cached, and counts as loaded, only for the display currency
+  // it was asked in: after a change of currency the query loads again
+  // instead of painting amounts of the currency the user left.
+  const currency = useSubsidyDisplayCurrency();
+  const scope = `${queryScope}@${currency}`;
   const [state, setState] = useState<ISubsidyQueryState<T>>(() =>
     getInitialQueryState<T>({ identity, scope, enabled }),
   );
@@ -431,7 +444,7 @@ function useSubsidyQuery<T>({
       const cached = readCache<T>(identity, scope);
       // The scope names the query and its page, never the member.
       defaultLogger.reward.subsidy.recordsQuery({
-        scope,
+        scope: queryScope,
         phase: 'start',
         isReload,
         isPoll,
@@ -484,7 +497,7 @@ function useSubsidyQuery<T>({
           phase = 'loaded';
         }
         defaultLogger.reward.subsidy.recordsQuery({
-          scope,
+          scope: queryScope,
           phase,
           isReload,
           isPoll,
@@ -516,7 +529,7 @@ function useSubsidyQuery<T>({
         // scope would be mislabelled, so it gives way to the retry state.
         if (requestRef.current !== request) {
           defaultLogger.reward.subsidy.recordsQuery({
-            scope,
+            scope: queryScope,
             phase: 'dropped',
             isReload,
             isPoll,
@@ -538,7 +551,7 @@ function useSubsidyQuery<T>({
           });
         }
         defaultLogger.reward.subsidy.recordsQuery({
-          scope,
+          scope: queryScope,
           phase: 'failed',
           isReload,
           isPoll,
@@ -546,7 +559,7 @@ function useSubsidyQuery<T>({
         });
       }
     },
-    [identity, scope, enabled, keepPreviousData],
+    [identity, scope, queryScope, enabled, keepPreviousData],
   );
 
   useEffect(() => {
@@ -775,9 +788,12 @@ export function useDesktopSubsidyHistory(identity: string | undefined) {
     // records it added to the buffer.
     laterBatches: { cursor: string; ids: string[] }[];
   };
-  const appendFrom = useRef<{ identity: string; data: IBuffer } | undefined>(
-    undefined,
-  );
+  // A buffer is continued only for the member and the display currency it
+  // was loaded for: its rows hold amounts in that currency.
+  const currency = useSubsidyDisplayCurrency();
+  const appendFrom = useRef<
+    { identity: string; currency: string; data: IBuffer } | undefined
+  >(undefined);
   const shownRef = useRef<IBuffer | undefined>(undefined);
   const [pageIds, setPageIds] = useState<string[]>([]);
   const pendingPageIdsRef = useRef<string[]>([]);
@@ -837,7 +853,9 @@ export function useDesktopSubsidyHistory(identity: string | undefined) {
       // A poll of a single batch loads it again in place of continuing.
       const continuation = isPoll ? undefined : appendFrom.current;
       const previous =
-        continuation && continuation.identity === identity
+        continuation &&
+        continuation.identity === identity &&
+        continuation.currency === currency
           ? continuation.data
           : undefined;
       const batch = (previous?.batch ?? 0) + 1;
@@ -893,10 +911,10 @@ export function useDesktopSubsidyHistory(identity: string | undefined) {
   }, []);
   const loadMore = useCallback(() => {
     if (identity && data?.hasMore) {
-      appendFrom.current = { identity, data };
+      appendFrom.current = { identity, currency, data };
       reload();
     }
-  }, [data, identity, reload]);
+  }, [currency, data, identity, reload]);
   const restart = useCallback(() => {
     appendFrom.current = undefined;
     reload();
