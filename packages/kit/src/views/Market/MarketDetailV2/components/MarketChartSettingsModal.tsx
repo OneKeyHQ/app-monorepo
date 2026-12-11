@@ -72,6 +72,7 @@ type IMarketChartSettingsContentProps = {
   showNavigationButtons?: boolean;
   showChartType?: boolean;
   renderChartDisplayLeadingRow?: ITradingViewChartSettingsProps['renderChartDisplayLeadingRow'];
+  hostGroups?: ITradingViewChartSettingsProps['hostGroups'];
   onClose?: () => void;
 };
 
@@ -91,6 +92,7 @@ function ChartSettingsContent({
   showNavigationButtons = false,
   showChartType,
   renderChartDisplayLeadingRow,
+  hostGroups,
   onClose,
 }: IMarketChartSettingsContentProps & {
   settingsState: ReturnType<typeof useTradingViewNativeChartSettings>;
@@ -135,6 +137,7 @@ function ChartSettingsContent({
       mobileLayout={mobileLayout}
       showChartType={showChartType ?? mobileLayout}
       renderChartDisplayLeadingRow={renderChartDisplayLeadingRow}
+      hostGroups={hostGroups}
       hiddenAppearanceSectionIds={NATIVE_HIDDEN_APPEARANCE_SECTION_IDS}
       hiddenOptionIds={hiddenOptionIds}
       onChange={mobileLayout ? handleMobileSettingsChange : undefined}
@@ -146,15 +149,19 @@ function ChartSettingsContent({
 }
 
 export function showMarketChartSettingsDialog({
+  hostDocument,
   storageNamespace,
   showPreviousClose = false,
   showNavigationButtons = false,
 }: {
+  /** The chart's document when that is not the app's own. */
+  hostDocument?: Document;
   showPreviousClose?: boolean;
   showNavigationButtons?: boolean;
   storageNamespace?: ITradingViewNativeStorageNamespace;
 } = {}) {
   return showTradingViewChartSettingsDialog({
+    hostDocument,
     renderContent: (closeDialog, dialogRef) => (
       <MarketChartSettingsContent
         dialogRef={dialogRef}
@@ -218,6 +225,7 @@ export default function MarketChartSettingsModal() {
                 )
               : undefined
           }
+          hostGroups={route.params?.hostGroups}
         />
       </Page.Body>
     </Page>

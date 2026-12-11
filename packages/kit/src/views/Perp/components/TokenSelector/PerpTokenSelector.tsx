@@ -40,6 +40,7 @@ import {
   usePopoverContext,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { EdgeArrowScrollView } from '@onekeyhq/kit/src/components/EdgeArrowScrollView';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { TokenSelectorCategoryPill } from '@onekeyhq/kit/src/components/TokenSelectorCategoryPill';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
@@ -148,7 +149,6 @@ import {
   isPerpTokenSelectorSpotTab,
 } from '../../utils/tokenSelectorTabs';
 import { PerpOverlayScrollbar } from '../PerpOverlayScrollbar';
-import { PerpScrollableTabBar } from '../PerpScrollableTabBar';
 
 import { FavoritesEmptyState } from './FavoritesEmptyState';
 import {
@@ -1778,7 +1778,7 @@ function BasePerpTokenSelectorContent({
     intl,
   ]);
 
-  const CategoryTabBar = isSidebar ? PerpScrollableTabBar : ScrollView;
+  const CategoryTabBar = isSidebar ? EdgeArrowScrollView : ScrollView;
   const tokenTable = (
     <YStack flex={1} width="100%" minWidth={0} minHeight={0} overflow="hidden">
       <YStack flexShrink={0}>

@@ -159,6 +159,32 @@ type IBatchBroadcastedTx =
       feeInfo: ISendSelectedFeeInfo | undefined;
     };
 
+// Holds a batch tx to what the caller's confirmation showed
+// (`replayOnlyTxUuids`). A tx left out as already broadcast that nothing
+// here can replay would be signed or sent again, for recipients and an
+// amount the user did not confirm. A tx shown as a payment that is on the
+// network already would only be recorded, so less would be paid than the
+// user confirmed. Either way the caller has to show the send again.
+function assertBatchTxMatchesConfirmation({
+  txUuid,
+  replayOnlyTxUuids,
+  isReplayOnly,
+}: {
+  txUuid: string | undefined;
+  replayOnlyTxUuids: string[] | undefined;
+  isReplayOnly: boolean;
+}) {
+  if (!replayOnlyTxUuids || !txUuid) {
+    return;
+  }
+  if (replayOnlyTxUuids.includes(txUuid) !== isReplayOnly) {
+    throw new OneKeyLocalError({
+      message:
+        'The transactions this confirmation covers have changed since it was shown. Review the transfer again before confirming.',
+    });
+  }
+}
+
 // The tx on the wire is the stored payload, not what the caller holds now,
 // so the decode, the local history and the pending nonce must describe it.
 const withSignedTxPayload = (
@@ -285,32 +311,62 @@ class ServiceSend extends ServiceBase {
   // no verdict: it is neither sent nor unsent, and the caller must keep it
   // as it is, because a rebuilt tx with a new uuid would pay a second time
   // if the first one landed (OK-67090).
+  // With `networkId` and `accountId` a persisted record is settled against
+  // the chain the way a retry settles it before signing, so the caller shows
+  // what a retry will do: a payload that landed is reported as sent, and one
+  // the chain ruled out as `isRuledOut`, which a retry signs again. A failed
+  // chain lookup leaves the record as the device has it.
   @backgroundMethod()
   async getBatchBroadcastedTxUuids({
     sentTxsTrackingId,
     uuids,
+    networkId,
+    accountId,
   }: {
     sentTxsTrackingId: string;
     uuids?: string[];
+    networkId?: string;
+    accountId?: string;
   }): Promise<
-    Array<{ uuid: string; recorded: boolean; isAmbiguous?: boolean }>
+    Array<{
+      uuid: string;
+      recorded: boolean;
+      isAmbiguous?: boolean;
+      isRuledOut?: boolean;
+    }>
   > {
     const broadcastedTxs = this.batchBroadcastedTxs.get(sentTxsTrackingId);
     const result: Array<{
       uuid: string;
       recorded: boolean;
       isAmbiguous?: boolean;
+      isRuledOut?: boolean;
     }> = Array.from(broadcastedTxs?.entries() ?? [], ([uuid, tx]) => ({
       uuid,
       recorded: tx.status === 'recorded',
     }));
     for (const uuid of uuids ?? []) {
       if (!broadcastedTxs?.has(uuid)) {
-        const record = await this.broadcastRecords.getRecord(uuid);
-        if (record?.isBroadcast) {
-          result.push({ uuid, recorded: record.isSettled });
-        } else if (record) {
-          result.push({ uuid, recorded: false, isAmbiguous: true });
+        const storedRecord = await this.broadcastRecords.getRecord(uuid);
+        if (storedRecord) {
+          let record: IBroadcastRecord | undefined = storedRecord;
+          if (networkId && accountId) {
+            try {
+              record = await this.resolveBroadcastRecord({
+                uuid,
+                vault: await vaultFactory.getVault({ networkId, accountId }),
+              });
+            } catch {
+              // No verdict from the chain: the stored record stands
+            }
+          }
+          if (!record) {
+            result.push({ uuid, recorded: false, isRuledOut: true });
+          } else if (record.isBroadcast) {
+            result.push({ uuid, recorded: record.isSettled });
+          } else {
+            result.push({ uuid, recorded: false, isAmbiguous: true });
+          }
         }
       }
     }
@@ -1977,6 +2033,11 @@ class ServiceSend extends ServiceBase {
         // Set by the batch loop: an earlier attempt of this uuid left the
         // device with no verdict, whether it is sent again or signed anew.
         hasEarlierAmbiguousAttempt?: boolean;
+        // Set by the batch loop for a request the confirm page let through
+        // on the terms that nothing is broadcast: no payload of this call,
+        // newly signed or stored, goes out, and the call fails when the
+        // developer setting no longer holds once the signature is back.
+        devSignOnlyRequired?: IBatchSignTransactionParamsBase['devSignOnlyRequired'];
       },
   ): Promise<
     ISignedTxPro & { primeInfiniPayment?: IPrimeInfiniBeforeBroadcastAction }
@@ -2039,6 +2100,7 @@ class ServiceSend extends ServiceBase {
       preserveBroadcastTxIdOnError,
       skipBroadcastRecordCheck,
       rebroadcastSignedTx,
+      devSignOnlyRequired,
     } = params;
     let hasEarlierAmbiguousAttempt = Boolean(params.hasEarlierAmbiguousAttempt);
 
@@ -2313,6 +2375,16 @@ class ServiceSend extends ServiceBase {
     );
     const alwaysSignOnlySendTxInDev =
       isDevModeEnabled && isAlwaysSignOnlySendTxConfigured;
+    // The setting is read after the signing, which can take as long as the
+    // user needs. A request admitted as sign-only is not broadcast when the
+    // setting was turned off in the meantime, and it is no success either:
+    // a caller that marks what it sent would count a tx that is neither a
+    // finished test nor on chain.
+    if (devSignOnlyRequired && !alwaysSignOnlySendTxInDev) {
+      throw new OneKeyLocalError(
+        'Developer sign-only was turned off while this transaction was being signed. It was not sent.',
+      );
+    }
     const broadcastSkipReason = alwaysSignOnlySendTxInDev
       ? 'alwaysSignOnlySendTx'
       : staticBroadcastSkipReason;
@@ -2882,6 +2954,29 @@ class ServiceSend extends ServiceBase {
     );
   }
 
+  // The confirm page let this tx through without the funds to pay for it
+  // because nothing would be broadcast. Hold the background to that before
+  // any keyring is invoked: an external account's connector sends the tx
+  // while signing it, a site gets the signed tx back and can send it, and
+  // this runtime reads the setting on its own.
+  private async assertDevSignOnlyInForce({
+    accountId,
+    sourceInfo,
+  }: {
+    accountId: string;
+    sourceInfo: IBatchSignTransactionParamsBase['sourceInfo'];
+  }) {
+    if (
+      sourceInfo ||
+      accountUtils.isExternalAccount({ accountId }) ||
+      !(await this.isAlwaysSignOnlySendTxInDev())
+    ) {
+      throw new OneKeyLocalError(
+        'The insufficient balance check was skipped for a sign-only test, but this transaction would be sent.',
+      );
+    }
+  }
+
   @backgroundMethod()
   @toastIfError()
   public async batchSignAndSendTransaction(
@@ -2918,11 +3013,21 @@ class ServiceSend extends ServiceBase {
       freeTrialUsage,
       progressEventId,
       preserveBatchTxIds,
+      devSignOnlyRequired,
+      replayOnlyTxUuids,
     } = params;
+    if (devSignOnlyRequired) {
+      await this.assertDevSignOnlyInForce({ accountId, sourceInfo });
+    }
     // Decided before any broadcast: nothing may throw after one. Developer
-    // mode "always sign only" signs without broadcasting, so it uses nothing.
+    // mode "always sign only" signs without broadcasting, so it uses nothing;
+    // a request admitted as sign-only above stays one whatever the setting
+    // reads later on.
     const broadcastUsage =
-      freeTrialUsage && !signOnly && !(await this.isAlwaysSignOnlySendTxInDev())
+      freeTrialUsage &&
+      !signOnly &&
+      !devSignOnlyRequired &&
+      !(await this.isAlwaysSignOnlySendTxInDev())
         ? freeTrialUsage
         : undefined;
 
@@ -3005,6 +3110,7 @@ class ServiceSend extends ServiceBase {
     const shouldTrackDeFiTransactions =
       hasDeFiAction &&
       !signOnly &&
+      !devSignOnlyRequired &&
       !(await this.isAlwaysSignOnlySendTxInDev().catch(() => {
         console.error('[ServiceDeFi] Unable to read the sign-only setting');
         return false;
@@ -3015,6 +3121,11 @@ class ServiceSend extends ServiceBase {
       const broadcastedTx = txUuid ? broadcastedTxs?.get(txUuid) : undefined;
       if (broadcastedTx?.status === 'recorded') {
         // An earlier attempt already broadcast and recorded this tx.
+        assertBatchTxMatchesConfirmation({
+          txUuid,
+          replayOnlyTxUuids,
+          isReplayOnly: true,
+        });
         if (broadcastedTx.returnedData) {
           result.push(broadcastedTx.returnedData);
         }
@@ -3036,7 +3147,18 @@ class ServiceSend extends ServiceBase {
         const ambiguousRecord = resolvedRecord?.isBroadcast
           ? undefined
           : resolvedRecord;
+        assertBatchTxMatchesConfirmation({
+          txUuid,
+          replayOnlyTxUuids,
+          isReplayOnly:
+            broadcastedTx?.status === 'broadcasted' || Boolean(broadcastRecord),
+        });
         let signedTx: IBatchSignedTx;
+        // Signed by this call for a request that broadcasts nothing. A tx
+        // that nobody sent is not a pending one: its history entry would
+        // hold the nonce, and the next real send would wait behind it. A tx
+        // that an earlier attempt did broadcast keeps its bookkeeping.
+        let isDevSignedOnly = false;
         if (broadcastedTx?.status === 'broadcasted') {
           // An earlier attempt broadcast this tx and then failed; finish the
           // remaining steps with what was actually broadcast.
@@ -3124,9 +3246,11 @@ class ServiceSend extends ServiceBase {
                   isPrivateSend,
                   useDefaultRpc,
                   preserveBatchTxIds,
+                  devSignOnlyRequired,
                 });
           try {
             signedTx = broadcastRecord?.signedTx ?? (await buildSignedTx());
+            isDevSignedOnly = Boolean(devSignOnlyRequired) && !broadcastRecord;
           } catch (error) {
             // Safety net for the residual race between the pre-broadcast nonce
             // check and the actual broadcast: the backend rejected the replace
@@ -3145,7 +3269,7 @@ class ServiceSend extends ServiceBase {
             }
             throw error;
           }
-          if (!signOnly && txUuid && broadcastedTxs) {
+          if (!signOnly && !isDevSignedOnly && txUuid && broadcastedTxs) {
             // Record before the decode/history steps below, which can still
             // throw after a successful broadcast.
             broadcastedTxs.set(txUuid, {
@@ -3170,7 +3294,8 @@ class ServiceSend extends ServiceBase {
             'Transaction identity changed during batch execution',
           );
         }
-        if (!signOnly && unsignedTx.uuid) {
+        const isSent = !signOnly && !isDevSignedOnly;
+        if (isSent && unsignedTx.uuid) {
           // The chunk is on chain from here on. Announce it before the local
           // bookkeeping below, which can still throw: the caller's sent list
           // never crosses the bridge and the result is withheld when the
@@ -3263,7 +3388,7 @@ class ServiceSend extends ServiceBase {
               data,
               sourceInfo,
             );
-            if (signedTx && !signOnly) {
+            if (signedTx && isSent) {
               await this.backgroundApi.serviceHistory.saveSendConfirmHistoryTxs(
                 {
                   networkId,
@@ -3280,7 +3405,7 @@ class ServiceSend extends ServiceBase {
             }
           }
 
-          if (!signOnly && txUuid && broadcastedTxs) {
+          if (isSent && txUuid && broadcastedTxs) {
             broadcastedTxs.set(txUuid, {
               status: 'recorded',
               returnedData: shouldReturnData ? data : undefined,
@@ -4187,6 +4312,39 @@ class ServiceSend extends ServiceBase {
   // Contract-based OneToMany bulk send (EVM/TRON): split recipients into
   // chunks so each tx stays under per-tx gas/energy limits. Nonces chain from
   // prevNonce (e.g. after approve txs); uuids let retries skip sent chunks.
+  // The split rule of a OneToMany bulk send: the amounts page announces the
+  // tx count with it and prepareBulkSendTransferTxs splits by it.
+  @backgroundMethod()
+  async getBulkSendMaxTransfersPerTx(params: {
+    networkId: string;
+    accountId: string;
+    isNativeToken: boolean;
+    isSameAmount: boolean;
+  }): Promise<number | undefined> {
+    const { networkId, accountId, isNativeToken, isSameAmount } = params;
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    return vault.getBulkSendMaxTransfersPerTx({ isNativeToken, isSameAmount });
+  }
+
+  // The txs of a bulk send are built together and signed one after another,
+  // and a TRON tx is refused by the node about 11 minutes after it was built
+  // (TRON_TX_EXPIRATION_TIME). Builds the transfer of an unsigned tx again
+  // right before its turn; everything else of the tx stays, the uuid
+  // included, so an earlier broadcast of it is still found.
+  @backgroundMethod()
+  async rebuildBulkSendTransferTx(params: {
+    networkId: string;
+    accountId: string;
+    unsignedTx: IUnsignedTxPro;
+  }): Promise<IUnsignedTxPro> {
+    const { networkId, accountId, unsignedTx } = params;
+    const { transfersInfo } = unsignedTx;
+    if (!transfersInfo?.length) return unsignedTx;
+    const vault = await vaultFactory.getVault({ networkId, accountId });
+    const encodedTx = await vault.buildEncodedTx({ transfersInfo });
+    return { ...unsignedTx, encodedTx };
+  }
+
   @backgroundMethod()
   @toastIfError()
   async prepareBulkSendTransferTxs(params: {
@@ -4233,11 +4391,15 @@ class ServiceSend extends ServiceBase {
       });
       prevNonce = Math.max(usedNonce, nextNonce - 1);
     }
-    const { bulkSendMaxTransfersPerTx } =
-      await this.backgroundApi.serviceNetwork.getVaultSettings({ networkId });
+    const maxTransfersPerTx = await this.getBulkSendMaxTransfersPerTx({
+      networkId,
+      accountId,
+      isNativeToken: Boolean(transfersInfo[0]?.tokenInfo?.isNative),
+      isSameAmount: bulkSendUtils.isSameAmountTransfers(transfersInfo),
+    });
     const [firstChunk, ...restChunks] = bulkSendUtils.chunkBulkSendTransfers(
       transfersInfo,
-      bulkSendMaxTransfersPerTx,
+      maxTransfersPerTx,
     );
     if (!firstChunk) return [];
     const prepareChunk = (chunkTransfers: ITransferInfo[], nonce?: number) =>

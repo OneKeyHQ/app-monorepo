@@ -16,7 +16,10 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import deriveTypeCollapseUtils from '@onekeyhq/shared/src/utils/deriveTypeCollapseUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
-import { isSwapEntryDisabledToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import {
+  getSwapEntryNetworkSupport,
+  isSwapEntryDisabledToken,
+} from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { sortTokensCommon } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
@@ -27,6 +30,7 @@ import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 import { useAccountData } from '../../hooks/useAccountData';
+import { useIsMounted } from '../../hooks/useIsMounted';
 import { useUserWalletProfile } from '../../hooks/useUserWalletProfile';
 import { useActiveAccount } from '../../states/jotai/contexts/accountSelector';
 import { useAggregateSubTokenFiat } from '../../states/jotai/contexts/tokenList/cells/useAggregateSubTokenFiatMap';
@@ -34,12 +38,14 @@ import { resolveSwapNetworkAccount } from '../../views/Swap/hooks/useSwapAccount
 
 import {
   buildTokenActionSwapFromToken,
+  getHomeAggregateSwapBlock,
   getResolvedTokenActionToken,
   isResolvedTokenActionReady,
   selectHomeAggregateSwapSource,
 } from './TokenActionsView.utils';
 import {
   HomeAggregateSwapContext,
+  HomeSwapNetworksContext,
   TokenSwapHandoffContext,
   useTokenListViewContext,
 } from './TokenListViewContext';
@@ -52,12 +58,16 @@ import type { XStackProps } from 'tamagui';
 // fresh `{}` to the sort effect's deps every render.
 const EMPTY_FIAT_MAP: Record<string, ITokenFiat> = {};
 
+export type ITokenSwapActionState = {
+  disabled: boolean;
+  // Why Swap is ruled out, for the list to show on hover.
+  disabledReason?: string;
+  onPress: () => void;
+};
+
 type IProps = {
   token: IAccountToken;
-  nativeActionState?: (state: {
-    disabled: boolean;
-    onPress: () => void;
-  }) => void;
+  nativeActionState?: (state: ITokenSwapActionState) => void;
 } & XStackProps;
 
 function TokenActionsView(props: IProps) {
@@ -68,6 +78,7 @@ function TokenActionsView(props: IProps) {
   const isHomeAggregateSwap = Boolean(
     homeAggregateSwap && token.isAggregateToken,
   );
+  const homeSwapNetworks = useContext(HomeSwapNetworksContext);
   const { tokenListMap: contextTokenListMap, ownedAggregateTokenListMap } =
     useTokenListViewContext();
   // PR-6/PR-7: the legacy `tokenListMapAtom` / `aggregateTokensListMapAtom` are
@@ -116,6 +127,30 @@ function TokenActionsView(props: IProps) {
     isNative: resolvedActiveToken?.isNative,
     networkId: resolvedActiveToken?.networkId,
   });
+  // A merged All Networks row picks its network on press; it is ruled out ahead
+  // of the press only when none of the networks it holds is left to pick.
+  const aggregateSwapBlock = isHomeAggregateSwap
+    ? getHomeAggregateSwapBlock({
+        members: aggregateTokens,
+        swapNetworks: homeSwapNetworks?.swapNetworks,
+      })
+    : undefined;
+  const isAggregateSwapBlocked = Boolean(aggregateSwapBlock);
+  const aggregateSwapBlockNetworkName = aggregateSwapBlock?.networkName;
+  const swapNetworkSupport = isHomeAggregateSwap
+    ? 'supported'
+    : getSwapEntryNetworkSupport({
+        networkId: resolvedActiveToken?.networkId,
+        swapNetworks: homeSwapNetworks?.swapNetworks,
+      });
+  const isSwapNetworkUnsupported = swapNetworkSupport === 'unsupported';
+  const shouldRecheckSwapNetworks =
+    isSwapNetworkUnsupported || Boolean(aggregateSwapBlock?.recheckNetworks);
+  const refreshSwapNetworks = homeSwapNetworks?.refreshSwapNetworks;
+  useEffect(() => {
+    // The cached catalog may predate a network Swap has added since.
+    if (shouldRecheckSwapNetworks) void refreshSwapNetworks?.();
+  }, [refreshSwapNetworks, shouldRecheckSwapNetworks]);
 
   useEffect(() => {
     if (isHomeAggregateSwap) return;
@@ -243,11 +278,10 @@ function TokenActionsView(props: IProps) {
   const selectingRef = useRef(false);
   const [isSelecting, setIsSelecting] = useState(false);
   const handleHomeAggregateSwap = useCallback(async () => {
-    if (!homeAggregateSwap || selectingRef.current) return;
+    if (!homeAggregateSwap || !homeSwapNetworks || selectingRef.current) return;
     const isCurrent = homeAggregateSwap.beginSelection();
     if (!isCurrent()) return;
-    const { swapNetworks, refreshSwapNetworks, readMembers } =
-      homeAggregateSwap;
+    const { readMembers } = homeAggregateSwap;
     const indexedAccountId = activeAccount.indexedAccount?.id;
     const walletId = activeAccount.wallet?.id;
     let bitcoinAccountsRequest:
@@ -261,8 +295,8 @@ function TokenActionsView(props: IProps) {
     try {
       const selection = await selectHomeAggregateSwapSource({
         readMembers: () => readMembers(token.$key),
-        swapNetworks,
-        refreshSwapNetworks,
+        swapNetworks: homeSwapNetworks.swapNetworks,
+        refreshSwapNetworks: homeSwapNetworks.refreshSwapNetworks,
         isCurrent,
         resolveSource: async (targetNetworkId, member) => {
           if (
@@ -331,45 +365,131 @@ function TokenActionsView(props: IProps) {
       selectingRef.current = false;
       setIsSelecting(false);
     }
-  }, [activeAccount, homeAggregateSwap, intl, openSwap, token.$key]);
+  }, [
+    activeAccount,
+    homeAggregateSwap,
+    homeSwapNetworks,
+    intl,
+    openSwap,
+    token.$key,
+  ]);
 
+  const swapTokenUnsupportedMessage = intl.formatMessage({
+    id: ETranslations.swap_token_not_supported__msg,
+  });
+  // Names the network when it is known to be the reason.
+  const unsupportedNetworkName = isHomeAggregateSwap
+    ? aggregateSwapBlockNetworkName
+    : network?.name;
+  const swapNetworkUnsupportedMessage = unsupportedNetworkName
+    ? intl.formatMessage(
+        { id: ETranslations.swap_network_not_supported__msg },
+        { network: unsupportedNetworkName },
+      )
+    : swapTokenUnsupportedMessage;
+
+  const isMountedRef = useIsMounted();
+  const homeAccountKey =
+    buildSwapSelectedTokensColdStartAccountKey(activeAccount);
+  const homeAccountKeyRef = useRef(homeAccountKey);
+  homeAccountKeyRef.current = homeAccountKey;
   const handleTokenOnSwap = useCallback(() => {
     if (isHomeAggregateSwap) {
-      void handleHomeAggregateSwap();
+      if (!isAggregateSwapBlocked) void handleHomeAggregateSwap();
       return;
     }
-    if (!resolvedActiveToken || !isTokenActionReady || isSwapEntryDisabled)
+    if (
+      !resolvedActiveToken ||
+      !isTokenActionReady ||
+      isSwapEntryDisabled ||
+      isSwapNetworkUnsupported
+    )
       return;
-    homeAggregateSwap?.beginSelection();
-    openSwap({
-      fromToken: { ...resolvedActiveToken, balanceMultiplier },
-      fromNetworkId: networkId,
-      fromNetworkLogoURI: network?.logoURI,
-      fromDeriveType: deriveType,
-    });
+    const openTokenSwap = () => {
+      homeAggregateSwap?.beginSelection();
+      openSwap({
+        fromToken: { ...resolvedActiveToken, balanceMultiplier },
+        fromNetworkId: networkId,
+        fromNetworkLogoURI: network?.logoURI,
+        fromDeriveType: deriveType,
+      });
+    };
+    if (swapNetworkSupport !== 'unknown' || !refreshSwapNetworks) {
+      openTokenSwap();
+      return;
+    }
+    // The catalog was not ready when the row rendered: check it on press, and
+    // say why instead of handing Swap a token it will clear.
+    if (selectingRef.current) return;
+    const accountKeyAtPress = homeAccountKeyRef.current;
+    selectingRef.current = true;
+    setIsSelecting(true);
+    void refreshSwapNetworks()
+      .then((swapNetworks) => {
+        if (
+          !isMountedRef.current ||
+          homeAccountKeyRef.current !== accountKeyAtPress
+        )
+          return;
+        if (
+          getSwapEntryNetworkSupport({
+            networkId: resolvedActiveToken.networkId,
+            swapNetworks,
+          }) === 'unsupported'
+        ) {
+          Toast.message({ title: swapNetworkUnsupportedMessage });
+          return;
+        }
+        // A failed refresh leaves the decision to Swap, as before.
+        openTokenSwap();
+      })
+      .finally(() => {
+        selectingRef.current = false;
+        if (isMountedRef.current) setIsSelecting(false);
+      });
   }, [
     balanceMultiplier,
     network,
     deriveType,
     handleHomeAggregateSwap,
     homeAggregateSwap,
+    isAggregateSwapBlocked,
     isHomeAggregateSwap,
+    isMountedRef,
     isTokenActionReady,
     isSwapEntryDisabled,
+    isSwapNetworkUnsupported,
     networkId,
     openSwap,
+    refreshSwapNetworks,
     resolvedActiveToken,
+    swapNetworkSupport,
+    swapNetworkUnsupportedMessage,
   ]);
 
   const swapDisabled = isHomeAggregateSwap
-    ? !activeAccount.ready || isSelecting
-    : !isTokenActionReady || isSwapEntryDisabled;
+    ? !activeAccount.ready || isSelecting || isAggregateSwapBlocked
+    : !isTokenActionReady ||
+      isSwapEntryDisabled ||
+      isSwapNetworkUnsupported ||
+      isSelecting;
+  let swapDisabledReason: string | undefined;
+  if (isAggregateSwapBlocked) {
+    swapDisabledReason = swapNetworkUnsupportedMessage;
+  } else if (!isHomeAggregateSwap && isTokenActionReady) {
+    if (isSwapEntryDisabled) {
+      swapDisabledReason = swapTokenUnsupportedMessage;
+    } else if (isSwapNetworkUnsupported) {
+      swapDisabledReason = swapNetworkUnsupportedMessage;
+    }
+  }
   useEffect(() => {
     nativeActionState?.({
       disabled: swapDisabled,
+      disabledReason: swapDisabledReason,
       onPress: handleTokenOnSwap,
     });
-  }, [nativeActionState, swapDisabled, handleTokenOnSwap]);
+  }, [nativeActionState, swapDisabled, swapDisabledReason, handleTokenOnSwap]);
 
   if (!token) {
     return null;

@@ -319,7 +319,7 @@ describe('Notice action', () => {
     expect(onSecondaryPress).not.toHaveBeenCalled();
   });
 
-  describe('with one button', () => {
+  describe('responsive button placement', () => {
     // How tall the text is when laid out beside the button.
     let textHeight: jest.SpyInstance<number, []>;
     const TWO_LINES = 2 * 20 + 4;
@@ -333,6 +333,29 @@ describe('Notice action', () => {
     });
     afterAll(() => {
       textHeight.mockRestore();
+    });
+
+    it('keeps an adaptive button pair beside a single line and moves both below wrapped text', () => {
+      const pair = { ...twoActions, placement: 'auto' } as const;
+      textHeight.mockReturnValue(20);
+      const { container, rerender } = render(
+        <Notice type="info" title="Title" action={pair} />,
+      );
+      expect(placementOf(container)).toBe('row');
+      const primary = screen.getByTestId('alert-primary-btn');
+      const secondary = screen.getByTestId('alert-secondary-btn');
+      expect(primary.parentElement).toBe(secondary.parentElement);
+
+      textHeight.mockReturnValue(TWO_LINES);
+      rerender(
+        <Notice
+          type="info"
+          title="Title"
+          action={{ ...pair, secondary: 'A longer action' }}
+        />,
+      );
+      expect(placementOf(container)).toBe('column');
+      expect(screen.getByTestId('alert-secondary-btn')).toBe(secondary);
     });
 
     it('stays beside the text while the text takes two lines there', () => {

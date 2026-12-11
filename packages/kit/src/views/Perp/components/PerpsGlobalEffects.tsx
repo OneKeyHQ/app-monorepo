@@ -1,6 +1,14 @@
-import { memo, startTransition, useCallback, useEffect, useRef } from 'react';
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 
 import { isEqual, noop } from 'lodash';
+import { AppState } from 'react-native';
 
 import { useUpdateEffect } from '@onekeyhq/components';
 import {
@@ -30,6 +38,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import floatingChart from '@onekeyhq/shared/src/modules/FloatingChart';
 import {
   markPerpsColdStartPerf,
   markPerpsColdStartPerfOnce,
@@ -59,11 +68,11 @@ import type {
 import type {
   EPerpsSubscriptionCategory,
   IPerpOrderBookTickOptionPersist,
+  IPerpsPositionSession,
 } from '@onekeyhq/shared/types/hyperliquid/types';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
-import { useHandleAppStateActive } from '../../../hooks/useHandleAppStateActive';
 import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
 import { useLocaleVariant } from '../../../hooks/useLocaleVariant';
 import { useNetworkRestore } from '../../../hooks/useNetworkRestore';
@@ -365,6 +374,8 @@ function useHyperliquidEventBusListener() {
         subType: ESubscriptionType;
         data: any;
         metadata?: { source?: string; timestamp?: number };
+        positionSession?: IPerpsPositionSession;
+        positionConfirmation?: string;
       };
       const { subType, data } = eventPayload;
       markPerpsColdStartPerfOnce(`event_bus_first_${subType}`, {
@@ -391,6 +402,8 @@ function useHyperliquidEventBusListener() {
           case ESubscriptionType.ALL_DEXS_CLEARINGHOUSE_STATE: {
             void actions.current.updateAllDexsClearinghouseState(
               data as IWsAllDexsClearinghouseState,
+              eventPayload.positionSession,
+              eventPayload.positionConfirmation,
             );
             break;
           }
@@ -1404,50 +1417,77 @@ function AutoPauseSubscriptions() {
   // BG confirmed a liveness recovery while the focus derivation still read
   // blurred; unlock/app-resume then treat Perp as focused until a real edge.
   const recoveredWhileBlurredRef = useRef(false);
+  // The floating window of the web and the desktop app shows the account's
+  // positions, orders and fills wherever the user is in the app, so the data
+  // keeps flowing while it is open, as on the Perp route.
+  const hasFloatingChart = Boolean(
+    useSyncExternalStore(floatingChart.subscribe, floatingChart.getState).host,
+  );
+  const hasFloatingChartRef = useRef(hasFloatingChart);
+  hasFloatingChartRef.current = hasFloatingChart;
   useListenTabFocusState(ETabRoutes.Perp, (isFocus: boolean) => {
     const nextFocused = resolvePerpRouteFocused(isFocus);
     const isFocusPrev = isFocusedRef.current;
     isFocusedRef.current = nextFocused;
     if (isFocusPrev !== nextFocused) {
       recoveredWhileBlurredRef.current = false;
-      void onFocusHandler({ isFocus: isFocusedRef.current });
+      void onFocusHandler({
+        isFocus: isFocusedRef.current || hasFloatingChartRef.current,
+      });
     }
   });
-
-  const handleAppActiveFromBackground = useCallback(() => {
-    if (isFocusedRef.current || recoveredWhileBlurredRef.current) {
-      // Native doesn't set lastFocusStateRef to false on background,
-      // so reset it here to prevent dedup guard from blocking resume
-      lastFocusStateRef.current = false;
-      void onFocusHandler({ isFocus: true });
-    }
-  }, [onFocusHandler]);
-
-  useHandleAppStateActive(
-    platformEnv.isNative ? handleAppActiveFromBackground : undefined,
-  );
-
-  // Desktop / web: keep the subscription live as long as the Perp route
-  // is mounted. Browser-tab hidden, window blur, switching to another OS
-  // app, same-origin iframe focus — none of these should pause the data
-  // flow. Only in-app navigation away from Perp (handled by
-  // useListenTabFocusState above) or auto-lock triggers a pause. On
-  // native the OS itself suspends JS in the background and resume is
-  // handled by useHandleAppStateActive.
 
   const [isLocked] = useAppIsLockedAtom();
   const isLockedRef = useRef(isLocked);
   isLockedRef.current = isLocked;
 
   useEffect(() => {
+    if (!platformEnv.isNative) return;
+    let backgrounded = AppState.currentState === 'background';
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'background' && !backgrounded) {
+        backgrounded = true;
+        if (isFocusedRef.current || recoveredWhileBlurredRef.current) {
+          // The socket can keep delivering frames while the native UI is suspended.
+          void backgroundApiProxy.serviceHyperliquidSubscription.disableSubscriptionsHandler();
+        }
+      } else if (state === 'active' && backgrounded) {
+        backgrounded = false;
+        if (
+          !isLockedRef.current &&
+          (isFocusedRef.current || recoveredWhileBlurredRef.current)
+        ) {
+          lastFocusStateRef.current = false;
+          void onFocusHandler({ isFocus: true });
+        }
+      }
+    });
+    return () => listener.remove();
+  }, [onFocusHandler]);
+
+  useEffect(() => {
     if (isLocked) {
       void onFocusHandler({ isFocus: false });
     } else {
       void onFocusHandler({
-        isFocus: isFocusedRef.current || recoveredWhileBlurredRef.current,
+        isFocus:
+          isFocusedRef.current ||
+          recoveredWhileBlurredRef.current ||
+          hasFloatingChartRef.current,
       });
     }
   }, [isLocked, onFocusHandler]);
+
+  // The lock closes the floating window, and the lock's own pause stands.
+  useEffect(() => {
+    if (isLockedRef.current) return;
+    void onFocusHandler({
+      isFocus:
+        isFocusedRef.current ||
+        recoveredWhileBlurredRef.current ||
+        hasFloatingChart,
+    });
+  }, [hasFloatingChart, onFocusHandler]);
 
   useEffect(() => {
     // Drop the pending pause timer so it cannot tear the recovery down, and

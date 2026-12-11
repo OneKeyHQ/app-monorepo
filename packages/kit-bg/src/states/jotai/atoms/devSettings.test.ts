@@ -1,6 +1,7 @@
 import {
   devSettingsPersistAtom,
   firmwareUpdateDevSettingsPersistAtom,
+  getDevSettingsSkipInsufficientBalanceCheck,
   getGatedFirmwareUpdateDevSetting,
 } from './devSettings';
 
@@ -57,5 +58,42 @@ describe('getGatedFirmwareUpdateDevSetting', () => {
     await expect(
       getGatedFirmwareUpdateDevSetting('usePreReleaseConfig'),
     ).resolves.toBe(false);
+  });
+});
+
+describe('getDevSettingsSkipInsufficientBalanceCheck', () => {
+  const settings = {
+    alwaysSignOnlySendTx: true,
+    skipInsufficientBalanceCheckWhenSignOnly: true,
+  };
+
+  it('skips the check when both settings are on under developer mode', () => {
+    expect(
+      getDevSettingsSkipInsufficientBalanceCheck({ enabled: true, settings }),
+    ).toBe(true);
+  });
+
+  it('keeps the check when the tx would be broadcast', () => {
+    expect(
+      getDevSettingsSkipInsufficientBalanceCheck({
+        enabled: true,
+        settings: { ...settings, alwaysSignOnlySendTx: false },
+      }),
+    ).toBe(false);
+  });
+
+  it('keeps the check when the setting is off', () => {
+    expect(
+      getDevSettingsSkipInsufficientBalanceCheck({
+        enabled: true,
+        settings: { alwaysSignOnlySendTx: true },
+      }),
+    ).toBe(false);
+  });
+
+  it('keeps the check once developer mode is off', () => {
+    expect(
+      getDevSettingsSkipInsufficientBalanceCheck({ enabled: false, settings }),
+    ).toBe(false);
   });
 });

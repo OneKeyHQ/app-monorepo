@@ -8,12 +8,14 @@ import type {
   ITradingViewNativeCompareSymbol,
 } from './compare/types';
 import type { IDrawingHistoryLoader } from './drawings/drawingHistory';
+import type { IDrawingColorRestorer } from './drawings/model';
 import type { ITradingViewNativeChartRuntime } from './native/chartRuntime';
 import type {
   ITradingViewNativeCandleLabels,
   ITradingViewNativeCandleTimeMode,
   ITradingViewNativeChartLeafComponent,
   ITradingViewNativeChartType,
+  ITradingViewNativeDrawingToolsCollapse,
   ITradingViewNativeInitialRightOffset,
   ITradingViewNativePriceSelection,
   ITradingViewNativeReferenceLineAction,
@@ -39,9 +41,17 @@ export interface ITradingViewNativeChartProps {
    */
   indicatorPanesStorageKey?: string;
   loadDrawingHistory?: IDrawingHistoryLoader;
+  /**
+   * The hex color to show for a drawing color that was saved as a theme
+   * token; see `parseDrawings`.
+   */
+  restoreDrawingColor?: IDrawingColorRestorer;
   enableDrawings?: boolean;
+  /** Web: the drawing tools column's collapse state, kept by the host. */
+  drawingToolsCollapse?: ITradingViewNativeDrawingToolsCollapse;
   enableNavigationControls?: boolean;
   prioritizePageScroll?: boolean;
+  holdToInspect?: boolean;
   /** Owned by the data controller so native presentation changes retain the viewport. */
   runtimeRef?: RefObject<{
     runtime: SharedValue<ITradingViewNativeChartRuntime>;
@@ -90,6 +100,7 @@ export interface ITradingViewNativeChartProps {
   locale: string;
   priceAxisFontSize?: number;
   priceAxisTickCount?: number;
+  compactPriceLabels?: boolean;
   marketDetailLayout?: boolean;
   showLegend?: boolean;
   /**

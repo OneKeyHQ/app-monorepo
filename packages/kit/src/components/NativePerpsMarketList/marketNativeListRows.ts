@@ -39,6 +39,9 @@ type IMarketMetric = Pick<
 export type IResponsiveMarketRow = MarketRow & {
   metrics?: readonly IMarketMetric[];
   volumeSubtitle?: boolean;
+  // Subtitle fields for wide layouts, whose column header already names the
+  // volume; compact rows keep their own (labeled or name-only) subtitle.
+  wideSubtitle?: Pick<MarketRow, 'subtitle' | 'subtitlePrefix'>;
 };
 
 export type IMarketNativeListPresentation = Readonly<{
@@ -55,6 +58,9 @@ export type IMarketNativeListPresentation = Readonly<{
   tokenBorderColor?: string;
   androidPixelRatio?: number;
   webImageSources?: boolean;
+  // Labels a volume subtitle (e.g. "Vol $5.06K") for lists without a column
+  // header to name it; unset leaves the bare figure.
+  volumeSubtitleLabel?: (volume: string) => string;
 }>;
 
 export const TOKEN_ROW_STYLE: MarketRowStyle = {
@@ -154,6 +160,15 @@ export function formatVolume(
         formatterOptions: { currency: '$' },
       })
     : undefined;
+}
+
+export function labelVolumeSubtitle(
+  volume: string | undefined,
+  presentation: IMarketNativeListPresentation,
+) {
+  return volume && presentation.volumeSubtitleLabel
+    ? presentation.volumeSubtitleLabel(volume)
+    : volume;
 }
 
 export function buildQuoteMetrics(
@@ -268,6 +283,7 @@ export function perpsBadges({
 export function buildChange(
   value: string | number | undefined,
   presentation: IMarketNativeListPresentation,
+  placeholder = '--',
 ): MarketChangeModel {
   const isPlaceholder = value === '-';
   const numericValue = isPlaceholder ? Number.NaN : Number(value);
@@ -277,7 +293,7 @@ export function buildChange(
   }
   const formatted =
     isPlaceholder || !Number.isFinite(numericValue)
-      ? ({ text: '--' } as const)
+      ? { text: placeholder }
       : formatNumber(numericValue, 'priceChangeCapped', {
           showPlusMinusSigns: true,
         });
@@ -372,9 +388,9 @@ export type IPerpsMarketRowItem = {
   maxLeverage: number;
   subtitle?: string;
   tokenImageUrl: string;
-  markPrice?: string;
-  change24hPercent?: number;
-  volume24h?: string;
+  markPrice?: string | null;
+  change24hPercent?: number | null;
+  volume24h?: string | null;
   testID?: string;
 };
 
@@ -383,14 +399,29 @@ export function buildPerpsMarketRow({
   presentation,
   favoriteMenu = false,
   responsive = false,
+  pendingQuoteText,
 }: {
   item: IPerpsMarketRowItem;
   presentation: IMarketNativeListPresentation;
   favoriteMenu?: boolean;
   responsive?: boolean;
+  pendingQuoteText?: string;
 }): IResponsiveMarketRow {
-  const price = formatNumber(item.markPrice, 'price', { currency: '$' });
-  const change = buildChange(item.change24hPercent, presentation);
+  const { markPrice, change24hPercent, volume24h } = item;
+  // Only absent fields can still arrive; null means the exchange supplied no usable value.
+  const price =
+    markPrice === undefined && pendingQuoteText
+      ? toNativeListText(pendingQuoteText)
+      : formatNumber(markPrice ?? undefined, 'price', { currency: '$' });
+  const change = buildChange(
+    change24hPercent ?? undefined,
+    presentation,
+    change24hPercent === undefined ? pendingQuoteText : undefined,
+  );
+  const volume =
+    formatVolume(volume24h ?? undefined, true) ??
+    (volume24h === undefined ? pendingQuoteText : undefined) ??
+    '--';
   return {
     key: item.name,
     type: 'market',
@@ -407,7 +438,7 @@ export function buildPerpsMarketRow({
       borderColor: presentation.tokenBorderColor,
     },
     title: item.displayName,
-    subtitle: formatVolume(item.volume24h, true) ?? '--',
+    subtitle: volume,
     subtitlePrefix: item.subtitle
       ? {
           text: item.subtitle,
@@ -420,11 +451,7 @@ export function buildPerpsMarketRow({
     change,
     ...(responsive
       ? {
-          metrics: buildQuoteMetrics(
-            price,
-            change,
-            formatVolume(item.volume24h, true),
-          ),
+          metrics: buildQuoteMetrics(price, change, volume),
           volumeSubtitle: true,
         }
       : {}),
@@ -438,7 +465,7 @@ export function buildPerpsMarketRow({
     pressActionKey: 'open-detail',
     longPressActionKey: resolveLongPressActionKey({ favoriteMenu }),
     // Perps rows share the token row frame (72dp, 20dp padding, 4dp line gap).
-    style: rowStyleForChange(TOKEN_ROW_STYLE, item.change24hPercent),
+    style: rowStyleForChange(TOKEN_ROW_STYLE, change24hPercent ?? undefined),
   };
 }
 

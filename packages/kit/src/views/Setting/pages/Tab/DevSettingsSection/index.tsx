@@ -1202,7 +1202,7 @@ const BaseDevSettingsSection = () => {
         title: 'Dev Tools & Dev Settings',
         description: '开发者工具 开发环境设置',
         keywords:
-          '模拟 HD 钱包创建与 App 重置故障 故障注入 Reset App OK-67292 OK-67382 开发者悬浮窗 RTL 禁止桌面快捷键 Desktop Slow 4G Native iOS Android Network Throttle latency 弱网 慢网 禁用IP直连 强制使用IP请求 SNI Queue Abort QA Local Secret Envelope LSE CryptoKey secureStorage keychain IndexedDB Self-Test Restore Cloud Backup Prime Transfer Reset IP Table Cache Check Network info NotificationDevSettings Notification Payload Test Live Activity Demo 灵动岛 实时活动 AsyncStorageDevSettings NativeStorageRecoveryTests MMKV Storage recovery migration repair AppNotificationBadge 角标 V4MigrationDevSettings Haptics Image',
+          '模拟 HD 钱包创建与 App 重置故障 故障注入 Reset App OK-67292 OK-67382 模拟本地备份手动恢复场景 本地备份 手动恢复 backupAccount wallet-migration-block OK-68534 开发者悬浮窗 RTL 禁止桌面快捷键 Desktop Slow 4G Native iOS Android Network Throttle latency 弱网 慢网 禁用IP直连 强制使用IP请求 SNI Queue Abort QA Local Secret Envelope LSE CryptoKey secureStorage keychain IndexedDB Self-Test Restore Cloud Backup Prime Transfer Reset IP Table Cache Check Network info NotificationDevSettings Notification Payload Test Live Activity Demo 灵动岛 实时活动 AsyncStorageDevSettings NativeStorageRecoveryTests MMKV Storage recovery migration repair AppNotificationBadge 角标 V4MigrationDevSettings Haptics Image',
       },
       {
         key: 'appUpdate',
@@ -1753,6 +1753,40 @@ const BaseDevSettingsSection = () => {
                             } catch {
                               Toast.error({ title: '设置故障模拟失败' });
                             }
+                          }}
+                        />
+                      ) : null}
+
+                      {devSettings.enabled &&
+                      !platformEnv.isNative &&
+                      !platformEnv.isWebDappMode ? (
+                        <SectionPressItem
+                          icon="StorageOutline"
+                          title="模拟本地备份手动恢复场景"
+                          subtitle="刷新日备份、写入 wallet-migration-block、清空主账户库并重启进入 Onboarding"
+                          searchKeywords="本地备份 手动恢复 backupAccount wallet-migration-block OK-68534"
+                          testID="simulate-local-backup-manual-restore"
+                          onPress={() => {
+                            showDevOnlyPasswordDialog({
+                              title: '模拟本地备份手动恢复场景',
+                              description:
+                                '将先尝试刷新本地日备份，再写入 wallet-migration-block 并清空主账户库后重启进入 Onboarding，用于测试手动恢复入口。',
+                              confirmText: '确认执行',
+                              onConfirm: async (params) => {
+                                try {
+                                  await backgroundApiProxy.serviceDevSetting.simulateLocalBackupManualRestore(
+                                    params,
+                                  );
+                                } catch (error) {
+                                  Toast.error({
+                                    title: '构造模拟场景失败',
+                                    message:
+                                      (error as Error)?.message || undefined,
+                                  });
+                                  throw error;
+                                }
+                              },
+                            });
                           }}
                         />
                       ) : null}
@@ -3342,6 +3376,15 @@ const BaseDevSettingsSection = () => {
                         name="alwaysSignOnlySendTx"
                         title="始终只签名不广播"
                         testID="always-sign-only-send-tx"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="SignatureOutline"
+                        name="skipInsufficientBalanceCheckWhenSignOnly"
+                        title="只签名时跳过余额不足校验"
+                        subtitle="需同时开启「始终只签名不广播」；交易确认页余额不够付手续费或金额时仍可确认并签名（TRON 能量租赁开启时、外部钱包账户、dApp 发起的请求不生效）"
+                        testID="skip-insufficient-balance-check-when-sign-only"
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
