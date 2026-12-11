@@ -49,6 +49,8 @@ export interface IPopoverProps {
     trapFocus?: boolean;
   };
   sheetProps?: ISheetOptions;
+  /** Web percent sheet only. Measured body height before the header and bottom inset. */
+  sheetContentHeight?: number;
   /** Disable when sheet content owns its bounded scrolling region. */
   sheetContentScrollable?: boolean;
   /**

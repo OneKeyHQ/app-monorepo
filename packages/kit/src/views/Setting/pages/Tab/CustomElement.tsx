@@ -216,6 +216,7 @@ export function LanguageListItem({
       onOpenChange={handleOpenChange}
       placement="bottom-end"
       searchable
+      fitSearchableSheet={platformEnv.isExtensionUiSidePanel}
       floatingPanelProps={{ maxHeight: SELECT_SEARCHABLE_PANEL_HEIGHT }}
       sheetProps={{
         snapPoints: [80],

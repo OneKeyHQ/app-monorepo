@@ -70,5 +70,7 @@ export type ISelectProps<
   usingPercentSnapPoints?: boolean;
   /** Pins a search field above the list and filters `items`. */
   searchable?: boolean;
+  /** Use the full unfiltered list to cap a web search sheet's height. */
+  fitSearchableSheet?: boolean;
   searchPlaceholder?: string;
 }>;
