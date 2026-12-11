@@ -90,7 +90,7 @@ export function WebMarketCompactList<T>({
   onEndReached,
   empty,
   footer,
-  contentPaddingTop = 4,
+  contentPaddingTop = 0,
   contentPaddingBottom = 0,
   testID,
 }: {
@@ -167,6 +167,8 @@ export function WebMarketCompactList<T>({
         themeVariant === 'dark' ? theme.neutral6.val : theme.bgApp.val,
       tokenBorderColor:
         themeVariant === 'dark' ? theme.neutral2.val : undefined,
+      volumeSubtitleLabel: (value: string) =>
+        intl.formatMessage({ id: ETranslations.market_vol_value }, { value }),
     }),
     [theme, themeVariant, intl],
   );

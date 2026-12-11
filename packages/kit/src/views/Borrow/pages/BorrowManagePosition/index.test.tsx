@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { IHeaderRightViewProps } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/components/HeaderRight';
 import type { IManagePositionContentProps } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/components/ManagePositionContent';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   EModalStakingRoutes,
   IModalStakingParamList,
@@ -272,14 +273,17 @@ beforeEach(() => {
   mockSheetsPhaseOn = false;
   mockAccountLoading = false;
   mockRouteParams = baseRouteParams;
+  platformEnv.isNative = false;
 });
 
 const lastHeader = () => mockHeader.mock.lastCall?.[0];
 const renderHeaderSlot = (slot?: () => ReactNode) => render(<>{slot?.()}</>);
 
-// GLOBAL-15: Repay and Withdraw collateral end on their done views, which
-// name the market; Done goes back to where the modal was opened
+// GLOBAL-15: Repay and Withdraw collateral end on their done views once the
+// wide window or phone sheets phase is active; Done goes back to where the
+// modal was opened
 it('ends a repayment on the repay done view and leaves with Done', () => {
+  mockSheetsPhaseOn = true;
   render(<BorrowManagePosition />);
   expect(mockHeader.mock.lastCall?.[0].headerRight).toBeDefined();
   fireEvent.click(screen.getByText('repay'));
@@ -304,6 +308,7 @@ it('ends a repayment on the repay done view and leaves with Done', () => {
 });
 
 it('ends a collateral withdrawal on the withdraw done view with its network', () => {
+  mockSheetsPhaseOn = true;
   render(<BorrowManagePosition />);
   fireEvent.click(screen.getByText('withdraw collateral'));
 
@@ -332,6 +337,22 @@ it('drops the title bar for the done view in the window (D206)', () => {
   expect(mockHeader.mock.lastCall?.[0].headerShown).toBeUndefined();
   fireEvent.click(screen.getByText('repay'));
   expect(mockHeader.mock.lastCall?.[0].headerShown).toBe(false);
+});
+
+it('keeps legacy modal dismissal (no done receipt) on native and narrow web (< 768 px) while sheets are off', () => {
+  mockIsWide = false;
+  platformEnv.isNative = false;
+  const narrowWeb = render(<BorrowManagePosition />);
+  expect(mockContent).toHaveBeenLastCalledWith(
+    expect.objectContaining({ onBorrowDone: undefined }),
+  );
+  narrowWeb.unmount();
+
+  platformEnv.isNative = true;
+  render(<BorrowManagePosition />);
+  expect(mockContent).toHaveBeenLastCalledWith(
+    expect.objectContaining({ onBorrowDone: undefined }),
+  );
 });
 
 // MANAGE-04: a window for one action names the action over the token in
@@ -463,18 +484,16 @@ it('keeps the History clock on the phone done view once the sheets phase is on',
   });
 });
 
-it('leaves the done view bare until the sheets phase is on', () => {
+it('skips the done receipt on narrow web withdraw-only modals until the sheets phase is on', () => {
   mockRouteParams = {
     ...baseRouteParams,
     type: EManagePositionType.Withdraw,
     withdrawOnly: true,
   };
   render(<BorrowManagePosition />);
-  act(() => {
-    fireEvent.click(screen.getByText('lift history'));
-  });
-  fireEvent.click(screen.getByText('withdraw collateral'));
-  expect(lastHeader()?.headerRight).toBeUndefined();
+  expect(mockContent).toHaveBeenLastCalledWith(
+    expect.objectContaining({ onBorrowDone: undefined }),
+  );
 });
 
 it('drops the clock when the form takes it back before anything went out', () => {

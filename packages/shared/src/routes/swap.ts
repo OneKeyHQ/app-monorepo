@@ -52,6 +52,9 @@ export type IModalSwapParamList = {
   [EModalSwapRoutes.DustSweep]: IDustSweepRouteParams | undefined;
   [EModalSwapRoutes.SwapMainLand]: {
     stockFunding?: ISwapInitParams['stockFunding'];
+    stockFundingTopUp?: boolean;
+    // A single-purpose swap: no way out to the Stocks, Pro or Limit tabs.
+    swapBridgeOnly?: boolean;
     marketSwapDirection?: 'from' | 'to';
     marketStockTrade?: boolean;
     marketNonStockTrade?: boolean;
@@ -116,6 +119,8 @@ export type IModalSwapParamList = {
     orderItem?: ISwapTwapLocalOrder;
     storeName: EJotaiContextStoreNames;
     onTradeAgain?: (order: ISwapTwapLocalOrder) => void;
+    // False where the form the history belongs to takes no TWAP order.
+    canTradeAgain?: boolean;
   };
   [EModalSwapRoutes.SwapToAnotherAddress]: {
     storeName: EJotaiContextStoreNames;

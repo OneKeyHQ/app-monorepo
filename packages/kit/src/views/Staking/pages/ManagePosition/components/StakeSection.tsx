@@ -2661,6 +2661,7 @@ const StakeSectionContent = ({
         tokenSymbol={standInSymbol}
         isDisabled
         inputTitle={payInputTitle}
+        hideTradeOrBuy={canPayWith}
         offerSwitch={offerSwitch}
         approveTarget={{
           accountId,
@@ -3009,6 +3010,7 @@ const StakeSectionContent = ({
             offerSwitch={offerSwitch}
             collapsesDepositLine={collapsesDepositLine}
             onRefreshBalance={canPayWith ? handleRefreshPayBalance : undefined}
+            hideTradeOrBuy={canPayWith}
             tokenImageUri={
               effectiveStakeTokenInfo?.token.logoURI || fallbackTokenImageUri
             }
