@@ -122,6 +122,9 @@ jest.mock(
     },
   }),
 );
+jest.mock('../../../usdAiFunding/USDaiUsdcDepositForm', () => ({
+  USDaiUsdcDepositForm: () => null,
+}));
 jest.mock(
   '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnPayWithPickerData',
   () => ({

@@ -239,6 +239,22 @@ const ManagePositionPage = () => {
   const [selectedTab, setSelectedTab] = useState<'deposit' | 'withdraw'>(
     resolvedParams.initialTab,
   );
+  const [directPayKey, setDirectPayKey] = useState<string | undefined>(
+    route.params.payKey,
+  );
+  useEffect(() => {
+    setDirectPayKey(route.params.payKey);
+  }, [route.params.payKey]);
+  const directPayWith = useMemo<IManagePositionPayWith>(
+    () =>
+      route.params.payKey || directPayKey
+        ? {
+            selectedKey: directPayKey,
+            onSelectedKeyChange: setDirectPayKey,
+          }
+        : PAY_WITH,
+    [directPayKey, route.params.payKey],
+  );
 
   useEffect(() => {
     if (initialProtocolKeyRef.current !== initialProtocolKey) {
@@ -1028,7 +1044,7 @@ const ManagePositionPage = () => {
           onTabChange={setSelectedTab}
           depositOnly={side === 'deposit'}
           withdrawOnly={side === 'withdraw'}
-          payWith={side === 'withdraw' ? undefined : PAY_WITH}
+          payWith={side === 'withdraw' ? undefined : directPayWith}
           stakeProtocolSwitchConfig={stakeProtocolSwitchConfig}
           onStakeWithdrawSuccess={onStakeWithdrawSuccess}
           utm={utm}

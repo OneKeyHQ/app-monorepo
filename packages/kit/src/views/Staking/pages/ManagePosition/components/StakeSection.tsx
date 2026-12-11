@@ -92,6 +92,8 @@ import {
   useSettingsPersistAtom,
   useTokenSelectorFilterPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { ArbitrumUSDC } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -139,6 +141,7 @@ import { useEtherFiStakeApproval } from '../../../hooks/useEtherFiStakeApproval'
 import { easeModalHeightChanges } from '../../../hooks/useFitModalHeight';
 import { useStakeAssets } from '../../../hooks/useStakeAssets';
 import { useUniversalStake } from '../../../hooks/useUniversalHooks';
+import { USDaiUsdcDepositForm } from '../../../usdAiFunding/USDaiUsdcDepositForm';
 import {
   resolveEarnStakeRequestSymbol,
   resolveEarnStakeType,
@@ -2785,6 +2788,46 @@ const StakeSectionContent = ({
       depositLineLabel = intl.formatMessage({
         id: ETranslations.swap_review_you_receive,
       });
+    }
+    if (
+      earnUtils.isUSDaiProvider({ providerName }) &&
+      networkId === getNetworkIdsMap().arbitrum &&
+      payToken.networkId === networkId &&
+      !payToken.token.isNative &&
+      payToken.token.address.toLowerCase() === ArbitrumUSDC.toLowerCase()
+    ) {
+      return renderPayForm(
+        <USDaiUsdcDepositForm
+          key={`usd-ai-usdc|${protocolInfo?.vault ?? ''}|${payToken.key}`}
+          accountId={accountId}
+          networkId={networkId}
+          vault={protocolInfo?.vault || undefined}
+          protocolLogoURI={protocolInfo?.providerDetail.logoURI}
+          depositTokenLogoURI={
+            depositTokenToBuy.logoURI || fallbackTokenImageUri
+          }
+          payToken={payToken}
+          onOpenPayWith={handleOpenPayWith}
+          payWithTrigger={payWithTrigger}
+          initialAmount={inputStartAmount}
+          onAmountChange={handleAmountChange}
+          onRefreshBalance={handleRefreshPayBalance}
+          isDisabled={
+            isDisabled || (isExternalForm && !formOwnerCapability?.isCurrent())
+          }
+          isPaymentIntentCurrent={isPaymentIntentCurrent}
+          isInModalContext={isInModalContext}
+          onSuccess={(result) => {
+            onRefreshTokenInfo?.();
+            void refreshPayTokens();
+            onSuccess?.({
+              amount: result.amount,
+              symbol: payToken.token.symbol || 'USDC',
+              logoURI: payToken.token.logoURI,
+            });
+          }}
+        />,
+      );
     }
     return renderPayForm(
       <EarnRouterSwapDepositForm

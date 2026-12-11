@@ -1139,19 +1139,21 @@ export const WithdrawSection = ({
       const abortController = new AbortController();
       withdrawAbortRef.current = abortController;
       const isQueued = Boolean(useEthenaCooldown) || withdrawType === 'queued';
+      const isShareTokenWithdraw =
+        amountUnit === 'shares' || earnUtils.isUSDaiProvider({ providerName });
       const notifySuccess = (result?: IUniversalWithdrawResult) => {
         onSuccess?.({
           amount,
           symbol:
-            (amountUnit === 'shares'
+            (isShareTokenWithdraw
               ? undefined
               : protocolInfo?.withdrawApprove?.inputToken?.symbol) ??
             effectiveTokenSymbol,
           logoURI: token?.logoURI,
           isQueued,
           claimableAt: isQueued ? result?.claimableAt : undefined,
-          isShareAmount: amountUnit === 'shares',
-          receivedAmount: amountUnit === 'shares' ? undefined : receiveAmount,
+          isShareAmount: isShareTokenWithdraw,
+          receivedAmount: isShareTokenWithdraw ? undefined : receiveAmount,
         });
         defaultLogger.staking.page.unstaking({
           token,

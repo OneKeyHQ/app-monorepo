@@ -16,6 +16,7 @@ import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
+  Badge,
   Button,
   Icon,
   SizableText,
@@ -45,7 +46,10 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
-import { normalizeToEarnProvider } from '@onekeyhq/shared/types/earn/earnProvider.constants';
+import {
+  getEarnProviderDisplayName,
+  normalizeToEarnProvider,
+} from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
@@ -63,6 +67,12 @@ import {
   getListRowMotion,
 } from '../../utils/earnListMotion';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
+import {
+  USD_AI_OTHER_STRATEGY_LABEL,
+  USD_AI_OTHER_STRATEGY_SUBTITLE,
+  fetchUSDaiOtherStrategyProtocols,
+  seedUsdcPayKeyForUSDai,
+} from '../../utils/usdAiOtherStrategy';
 import { AprText } from '../AprText';
 import { EarnListEmptyState } from '../EarnListEmptyState';
 import { NetworkFilterControl } from '../NetworkFilterControl';
@@ -580,6 +590,59 @@ function TokenOffers({
   const indexedAccountId = activeAccount.indexedAccount?.id;
   const { asset, isFixedRate, networkFilter } = row;
   const pickedNetworkIds = networkFilter?.pickedNetworkIds;
+  const isUsdcSimpleEarn =
+    !isFixedRate && asset.symbol.toUpperCase() === 'USDC';
+  const [otherStrategyItems, setOtherStrategyItems] = useState<
+    IStakeProtocolListItem[]
+  >([]);
+  useEffect(() => {
+    if (!isUsdcSimpleEarn) {
+      setOtherStrategyItems([]);
+      return undefined;
+    }
+    let cancelled = false;
+    void fetchUSDaiOtherStrategyProtocols({
+      accountId,
+      networkId: activeAccount.network?.id,
+    }).then((items) => {
+      if (!cancelled) {
+        setOtherStrategyItems(items);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId, activeAccount.network?.id, isUsdcSimpleEarn]);
+  const visibleOtherStrategies = useMemo(() => {
+    if (!otherStrategyItems.length) return [];
+    if (!pickedNetworkIds?.length) return otherStrategyItems;
+    const picked = new Set(pickedNetworkIds);
+    return otherStrategyItems.filter((item) =>
+      picked.has(item.network.networkId),
+    );
+  }, [otherStrategyItems, pickedNetworkIds]);
+  const handleOtherStrategyPress = useCallback(
+    (item: IStakeProtocolListItem) => {
+      void (async () => {
+        const payKey = await seedUsdcPayKeyForUSDai({
+          accountId,
+          indexedAccountId,
+          usdcLogoURI: asset.logoURI,
+        });
+        await EarnNavigation.pushToEarnProtocolDetails(navigation, {
+          networkId: item.network.networkId,
+          symbol: 'USDai',
+          provider: item.provider.name,
+          vault: shouldSendVault(item.provider.name)
+            ? item.provider.vault
+            : undefined,
+          vaultName: item.provider.vaultName,
+          payKey,
+        });
+      })();
+    },
+    [accountId, asset.logoURI, indexedAccountId, navigation],
+  );
 
   const offers = useMemo<IEarnDesktopTokenOffer[]>(
     () =>
@@ -786,15 +849,120 @@ function TokenOffers({
       <OfferSkeleton count={skeletonCount} isLeaving={!isWaiting} />
     ) : null;
 
-  if (hasError && !offers.length) return null;
+  const otherStrategySection =
+    visibleOtherStrategies.length > 0 ? (
+      <YStack pt="$2" gap="$1">
+        <SizableText size="$bodyMd" color="$text" py="$2">
+          {USD_AI_OTHER_STRATEGY_LABEL}
+        </SizableText>
+        {visibleOtherStrategies.map((item, idx) => {
+          const providerDisplayName =
+            getEarnProviderDisplayName(item.provider.name) ||
+            normalizeToEarnProvider(item.provider.name) ||
+            item.provider.name;
+          return (
+            <Stack
+              key={`other-strategy-${item.network.networkId}-${item.provider.name}-${item.provider.vault ?? idx}`}
+              testID={`earn-desktop-other-strategy-${item.provider.name.toLowerCase()}`}
+              role="button"
+              cursor="pointer"
+              bg="$bgSubdued"
+              hoverStyle={{ bg: '$bgHover' }}
+              pressStyle={{ bg: '$bgActive' }}
+              borderRadius="$3"
+              px="$3"
+              py="$1"
+              onPress={() => handleOtherStrategyPress(item)}
+            >
+              <XStack minHeight={56} ai="center" gap={ROW_GAP}>
+                <XStack {...COLUMNS.asset} ai="center" gap="$3">
+                  <SurfaceToken
+                    size="md"
+                    borderRadius="$2"
+                    tokenImageUri={item.provider.logoURI}
+                    networkId={item.network.networkId}
+                  />
+                  <YStack flex={1} minWidth={0} gap="$0.5">
+                    <XStack ai="center" gap="$2" minWidth={0}>
+                      <SizableText
+                        size="$bodyLgMedium"
+                        numberOfLines={1}
+                        flexShrink={1}
+                      >
+                        {providerDisplayName}
+                      </SizableText>
+                      {item.provider.badges?.map((badge) => (
+                        <Badge
+                          my="auto"
+                          key={badge.tag}
+                          badgeType={badge.badgeType}
+                          badgeSize="sm"
+                          flexShrink={1}
+                          minWidth={0}
+                        >
+                          <Badge.Text>{badge.tag}</Badge.Text>
+                        </Badge>
+                      ))}
+                    </XStack>
+                    <SizableText
+                      size="$bodySm"
+                      color="$textSubdued"
+                      numberOfLines={1}
+                    >
+                      {USD_AI_OTHER_STRATEGY_SUBTITLE}
+                    </SizableText>
+                  </YStack>
+                </XStack>
+                <WalletColumn column={OFFER_DEPOSITED_COLUMN} />
+                <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
+                  <EarnText
+                    size="$bodyLg"
+                    color="$textSubdued"
+                    numberOfLines={1}
+                    text={item.tvl}
+                  />
+                </Stack>
+                <Stack {...COLUMNS.apr}>
+                  <AprText
+                    hideSuffix
+                    asset={{
+                      aprWithoutFee: item.provider.aprWithoutFee ?? '',
+                      aprInfo: item.aprInfo,
+                      rewardUnit: item.provider.rewardUnit,
+                    }}
+                  />
+                </Stack>
+                <XStack
+                  w={END_COLUMN_WIDTH}
+                  flexShrink={0}
+                  jc="flex-end"
+                  ai="center"
+                >
+                  <Icon
+                    name="ChevronRightSmallOutline"
+                    size="$5"
+                    color="$iconSubdued"
+                  />
+                </XStack>
+              </XStack>
+            </Stack>
+          );
+        })}
+      </YStack>
+    ) : null;
+
+  if (hasError && !offers.length && !visibleOtherStrategies.length) return null;
   if (!isWaiting && !offers.length) {
     return (
       <YStack>
-        <XStack h={ROW_HEIGHT} ai="center">
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {intl.formatMessage({ id: ETranslations.global_no_data })}
-          </SizableText>
-        </XStack>
+        {visibleOtherStrategies.length === 0 ? (
+          <XStack h={ROW_HEIGHT} ai="center">
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {intl.formatMessage({ id: ETranslations.global_no_data })}
+            </SizableText>
+          </XStack>
+        ) : null}
+        {otherStrategySection}
         {skeleton}
       </YStack>
     );
@@ -994,6 +1162,7 @@ function TokenOffers({
             </OfferRowFrame>
           );
         })}
+        {otherStrategySection}
         {skeleton}
       </YStack>
     </YStack>

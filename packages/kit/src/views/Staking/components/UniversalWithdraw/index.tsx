@@ -3231,10 +3231,12 @@ export function UniversalWithdraw({
             );
             // What comes out is priced as the token it is: a share withdrawal
             // pays out another token than the share typed
-            const receivePrice =
-              amountUnit === 'shares'
-                ? receiveInputConfig?.price
-                : (receiveInputConfig?.price ?? price);
+            const isShareTokenWithdraw =
+              amountUnit === 'shares' ||
+              earnUtils.isUSDaiProvider({ providerName: providerName ?? '' });
+            const receivePrice = isShareTokenWithdraw
+              ? receiveInputConfig?.price
+              : (receiveInputConfig?.price ?? price);
             values.push({
               main: pathAmountText.text.trim(),
               suffix:

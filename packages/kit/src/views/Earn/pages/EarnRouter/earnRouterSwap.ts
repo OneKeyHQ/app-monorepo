@@ -120,6 +120,7 @@ export function fetchEarnSwapQuote({
   signal,
   onBest,
   distinguishQuoteErrors,
+  acceptQuote,
 }: {
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -132,6 +133,7 @@ export function fetchEarnSwapQuote({
   signal?: AbortSignal;
   onBest?: (quote: IFetchQuoteResult) => void;
   distinguishQuoteErrors?: boolean;
+  acceptQuote?: (quote: IFetchQuoteResult) => boolean;
 }): Promise<IFetchQuoteResult> {
   const isBridge = isEarnBridge({ fromToken, toToken });
   // A same-network swap funds the next step only with an output its receipt
@@ -217,7 +219,8 @@ export function fetchEarnSwapQuote({
             if (quote.errorMessage) quoteHadError = true;
             if (
               quote.info?.provider &&
-              isUsableEarnSwapQuote({ quote, fromToken, toToken, amount })
+              isUsableEarnSwapQuote({ quote, fromToken, toToken, amount }) &&
+              (acceptQuote?.(quote) ?? true)
             ) {
               quotes.set(quote.info.provider, quote);
             }

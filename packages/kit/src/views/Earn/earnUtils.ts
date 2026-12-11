@@ -707,6 +707,8 @@ export const EarnNavigation = {
       logoURI?: string;
       // The offer to start on; the best rate otherwise
       offerKey?: string;
+      // Initial Pay-with token key (e.g. Arbitrum USDC from Other strategy entry)
+      payKey?: string;
       // An amount of the token to start on (what a withdrawal took out)
       amount?: string;
       // That offer alone, with none to switch to
@@ -762,6 +764,7 @@ export const EarnNavigation = {
         utm: params.utm,
         earnOffers: {
           offerKey: params.offerKey,
+          payKey: params.payKey,
           amount: params.amount,
           offerOnly: params.offerOnly,
           wide:

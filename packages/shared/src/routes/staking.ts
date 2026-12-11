@@ -160,6 +160,8 @@ export type IModalStakingParamList = {
     // The side the modal shows, alone: every entry is a Deposit/Buy or a
     // Withdraw/Redeem. Without one (USDe's Manage) both sides show
     tab?: 'deposit' | 'withdraw';
+    // Initial Pay-with token key (e.g. Arbitrum USDC from Other strategy entry).
+    payKey?: string;
     tokenImageUri?: string;
     enableProtocolSwitch?: boolean;
     // Campaign attribution from the Earn link that opened the detail page;
