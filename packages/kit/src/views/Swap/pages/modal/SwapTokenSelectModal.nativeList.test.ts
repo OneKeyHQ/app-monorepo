@@ -433,6 +433,11 @@ describe('Swap NativeList row adapter', () => {
       expect(built.tokensByKey.get(lastMember?.key ?? '')?.symbol).toBe(
         'GOOGLx',
       );
+      // A press knows which group it came from; a row of its own has none.
+      expect(built.groupKeysByRowKey.get(lastMember?.key ?? '')).toBe(
+        'stock:GOOGL',
+      );
+      expect(built.groupKeysByRowKey.has(tokenRow?.key ?? '')).toBe(false);
     });
 
     it('leads a favorite with the star that removes it', () => {

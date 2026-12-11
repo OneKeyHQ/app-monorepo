@@ -137,9 +137,12 @@ export function buildSwapTokenNativeListSnapshot({
 }: IBuildSwapTokenNativeListParams): {
   snapshot: NativeListSnapshot;
   tokensByKey: Map<string, ISwapToken>;
+  // The group a token row is listed under.
+  groupKeysByRowKey: Map<string, string>;
 } {
   const rows: RowModel[] = [];
   const tokensByKey = new Map<string, ISwapToken>();
+  const groupKeysByRowKey = new Map<string, string>();
   const rowBoxStyle = {
     // iOS uses the default leading inset and compensates the trailing
     // button's internal padding when horizontalPadding is omitted.
@@ -261,8 +264,10 @@ export function buildSwapTokenNativeListSnapshot({
       });
       if (item.expanded) {
         item.members.forEach(({ token, subtitle }, memberIndex) => {
+          const memberKey = `token:${token.networkId}:${token.contractAddress}:${index}.${memberIndex}`;
+          groupKeysByRowKey.set(memberKey, item.key);
           pushRows(token, index, {
-            key: `token:${token.networkId}:${token.contractAddress}:${index}.${memberIndex}`,
+            key: memberKey,
             subtitle,
             group: {
               groupId,
@@ -468,5 +473,6 @@ export function buildSwapTokenNativeListSnapshot({
       rows,
     },
     tokensByKey,
+    groupKeysByRowKey,
   };
 }

@@ -1353,66 +1353,69 @@ const SwapTokenSelectPage = ({
     : displayTokens;
   const toggleFavoriteGroup = favoriteView.toggleGroup;
   const favoriteGroupTransitionId = favoriteView.groupTransitionId;
-  const { snapshot: nativeListSnapshot, tokensByKey: nativeTokensByKey } =
-    useMemo(
-      () =>
-        buildSwapTokenNativeListSnapshot({
-          tokens: useNativeTokenRows ? nativeListItems : EMPTY_SWAP_TOKEN_LIST,
-          theme: nativeListTheme,
-          tokenFallbackTheme,
-          disabledNetworkIds: disableNetworks,
-          searchKeyword: rowSearchKeyword,
-          isMediumScreen: md,
-          isDesktopSelector: Boolean(useDesktopTokenSelector),
-          isNativeIOS: platformEnv.isNativeIOS,
-          currencySymbol: settingsPersistAtom.currencyInfo.symbol,
-          oppositeToken:
-            type === ESwapDirectionType.FROM
-              ? toTokenRef.current
-              : fromTokenRef.current,
-          otherNetworkStartIndex,
-          warningIndex: alertIndex,
-          warningText: intl.formatMessage({
-            id: ETranslations.token_selector_unverified_token_warning,
-          }),
-          warningIconColor: colors.iconCaution.val,
-          searchSectionTitles,
-          // In Favorites the star of a row is that action.
-          nativeTokenMenuEnabled: favoritesEnabled && !showFavoritesView,
-          favoriteStarColor: showFavoritesView
-            ? colors.iconActive.val
-            : undefined,
-          formatGroupTokenCount: (count) =>
-            intl.formatMessage(
-              { id: ETranslations.market_number_tokens },
-              { number: count },
-            ),
-          structuralTransitionId: showFavoritesView
-            ? favoriteGroupTransitionId
-            : undefined,
-        }),
-      [
-        useNativeTokenRows,
-        nativeListItems,
-        nativeListTheme,
+  const {
+    snapshot: nativeListSnapshot,
+    tokensByKey: nativeTokensByKey,
+    groupKeysByRowKey: nativeGroupKeysByRowKey,
+  } = useMemo(
+    () =>
+      buildSwapTokenNativeListSnapshot({
+        tokens: useNativeTokenRows ? nativeListItems : EMPTY_SWAP_TOKEN_LIST,
+        theme: nativeListTheme,
         tokenFallbackTheme,
-        disableNetworks,
-        rowSearchKeyword,
-        md,
-        useDesktopTokenSelector,
-        settingsPersistAtom.currencyInfo.symbol,
-        type,
+        disabledNetworkIds: disableNetworks,
+        searchKeyword: rowSearchKeyword,
+        isMediumScreen: md,
+        isDesktopSelector: Boolean(useDesktopTokenSelector),
+        isNativeIOS: platformEnv.isNativeIOS,
+        currencySymbol: settingsPersistAtom.currencyInfo.symbol,
+        oppositeToken:
+          type === ESwapDirectionType.FROM
+            ? toTokenRef.current
+            : fromTokenRef.current,
         otherNetworkStartIndex,
-        alertIndex,
-        intl,
-        colors.iconCaution.val,
+        warningIndex: alertIndex,
+        warningText: intl.formatMessage({
+          id: ETranslations.token_selector_unverified_token_warning,
+        }),
+        warningIconColor: colors.iconCaution.val,
         searchSectionTitles,
-        favoritesEnabled,
-        showFavoritesView,
-        colors.iconActive.val,
-        favoriteGroupTransitionId,
-      ],
-    );
+        // In Favorites the star of a row is that action.
+        nativeTokenMenuEnabled: favoritesEnabled && !showFavoritesView,
+        favoriteStarColor: showFavoritesView
+          ? colors.iconActive.val
+          : undefined,
+        formatGroupTokenCount: (count) =>
+          intl.formatMessage(
+            { id: ETranslations.market_number_tokens },
+            { number: count },
+          ),
+        structuralTransitionId: showFavoritesView
+          ? favoriteGroupTransitionId
+          : undefined,
+      }),
+    [
+      useNativeTokenRows,
+      nativeListItems,
+      nativeListTheme,
+      tokenFallbackTheme,
+      disableNetworks,
+      rowSearchKeyword,
+      md,
+      useDesktopTokenSelector,
+      settingsPersistAtom.currencyInfo.symbol,
+      type,
+      otherNetworkStartIndex,
+      alertIndex,
+      intl,
+      colors.iconCaution.val,
+      searchSectionTitles,
+      favoritesEnabled,
+      showFavoritesView,
+      colors.iconActive.val,
+      favoriteGroupTransitionId,
+    ],
+  );
   useEffect(() => {
     if (!useNativeTokenRows) {
       nativeMenuRef.current?.close();
@@ -1452,7 +1455,10 @@ const SwapTokenSelectPage = ({
           if (favoriteSelectionRef.current) return;
           favoriteSelectionRef.current = true;
           // The picker stays open when the token cannot be confirmed.
-          void resolveFavoriteSelection(token)
+          void resolveFavoriteSelection(
+            token,
+            nativeGroupKeysByRowKey.get(rowKey),
+          )
             .then(onSelectToken, () => {
               Toast.error({
                 title: intl.formatMessage({
@@ -1535,6 +1541,7 @@ const SwapTokenSelectPage = ({
       disableNetworksOnClick,
       favoritesEnabled,
       intl,
+      nativeGroupKeysByRowKey,
       nativeTokensByKey,
       onSelectToken,
       removeFavoriteGroup,

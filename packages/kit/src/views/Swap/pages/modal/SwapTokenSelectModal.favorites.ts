@@ -438,18 +438,25 @@ export function resolveSwapFavoriteEntries({
   };
 }
 
-/** The favorite whose Favorites row lists this token, alone or in its group. */
-export function findSwapFavoriteEntryFavorite(
+/**
+ * The favorite of the Favorites row a token was pressed in: the group it was
+ * listed under, else its own row. The same token can be in several rows.
+ */
+export function findSwapFavoriteRowFavorite(
   entries: ISwapFavoriteEntry[],
   token: ISwapTokenIdentity,
+  groupKey?: string,
 ) {
   const tokenKey = getSwapTokenFavoriteKey(token);
   return entries.find((entry) =>
-    entry.kind === 'token'
-      ? getSwapTokenFavoriteKey(entry.token) === tokenKey
-      : entry.members.some(
+    groupKey
+      ? entry.kind === 'group' &&
+        getMarketWatchlistKey(entry.favorite) === groupKey &&
+        entry.members.some(
           (member) => getSwapTokenFavoriteKey(member.token) === tokenKey,
-        ),
+        )
+      : entry.kind === 'token' &&
+        getSwapTokenFavoriteKey(entry.token) === tokenKey,
   )?.favorite;
 }
 

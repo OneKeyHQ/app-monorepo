@@ -12,7 +12,7 @@ import {
   buildSwapFavoriteSuggestionItem,
   buildSwapFavoriteWatchlistItem,
   filterSwapFavoriteEntries,
-  findSwapFavoriteEntryFavorite,
+  findSwapFavoriteRowFavorite,
   findSwapFavoriteToken,
   findSwapTokenFavorite,
   findSwapTokenFavorites,
@@ -799,21 +799,29 @@ describe('Swap token selector favorites', () => {
       );
     });
 
-    it('names the stock whose row a chosen token comes from', () => {
-      const { entries } = resolveRows({
-        favorites: [googlFavorite, ethFavorite],
+    it('names the favorite of the row a chosen token was pressed in', () => {
+      const googlXFavorite = buildSwapFavoriteWatchlistItem(googlX);
+      const googlKey = getMarketWatchlistKey(googlFavorite);
+      const { entries, rows } = resolveRows({
+        favorites: [googlXFavorite, googlFavorite, ethFavorite],
         networks,
         walletTokens: [{ ...eth, balanceParsed: '2' }],
         listings,
         tokenDetails: googlDetails,
       });
 
-      // A group member and a token row each answer the favorite of their row.
-      expect(findSwapFavoriteEntryFavorite(entries, googlX)).toBe(
+      // GOOGLx is a row of its own and a member of the GOOGL group.
+      expect(rows).toHaveLength(3);
+      expect(findSwapFavoriteRowFavorite(entries, googlX, googlKey)).toBe(
         googlFavorite,
       );
-      expect(findSwapFavoriteEntryFavorite(entries, eth)).toBe(ethFavorite);
-      expect(findSwapFavoriteEntryFavorite(entries, usdc)).toBeUndefined();
+      expect(findSwapFavoriteRowFavorite(entries, googlX)).toBe(googlXFavorite);
+      expect(findSwapFavoriteRowFavorite(entries, eth)).toBe(ethFavorite);
+      expect(findSwapFavoriteRowFavorite(entries, usdc)).toBeUndefined();
+      // A group that does not list the token names no favorite.
+      expect(
+        findSwapFavoriteRowFavorite(entries, eth, googlKey),
+      ).toBeUndefined();
     });
 
     describe('the favorites a token stands for', () => {

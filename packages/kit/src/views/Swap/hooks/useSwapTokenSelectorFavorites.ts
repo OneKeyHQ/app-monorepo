@@ -29,7 +29,7 @@ import {
   buildSwapFavoriteSuggestionItem,
   buildSwapFavoriteWatchlistItem,
   filterSwapFavoriteEntries,
-  findSwapFavoriteEntryFavorite,
+  findSwapFavoriteRowFavorite,
   findSwapFavoriteToken,
   findSwapTokenFavorites,
   findSwapTokenListingFavorites,
@@ -453,9 +453,14 @@ export function useSwapTokenSelectorFavorites({
   // The token a Favorites row is chosen as. Its row can be built from cached
   // metadata, so the risk check gets the current one, and a stock's token must
   // be confirmed as that stock's. Rejects when either cannot be confirmed.
+  // `groupKey` is the group the token was pressed under, if any.
   const resolveSelection = useCallback(
-    async (token: ISwapToken) => {
-      const stockId = findSwapFavoriteEntryFavorite(entries, token)?.stockId;
+    async (token: ISwapToken, groupKey?: string) => {
+      const rowFavorite = findSwapFavoriteRowFavorite(entries, token, groupKey);
+      if (groupKey && !rowFavorite) {
+        throw new OneKeyLocalError('The group no longer lists the token');
+      }
+      const stockId = rowFavorite?.stockId;
       const [tokens] = await Promise.all([
         // No `direction`: it would abort the selected token's own detail request.
         backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
