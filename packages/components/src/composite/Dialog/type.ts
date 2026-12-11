@@ -150,10 +150,10 @@ interface IBasicDialogProps {
   boundedSheetLayout?: boolean;
   /**
    * Native bounded-layout opt-in: keep the header and footer outside the
-   * scrolling body. The preferred total height is capped to the usable
-   * viewport, so content changes do not resize the surrounding sheet.
+   * scrolling body. A number keeps the frame at its preferred height, while
+   * 'auto' fits short content. Both are capped to the available viewport.
    */
-  fixedHeaderFooterHeight?: number;
+  fixedHeaderFooterHeight?: number | 'auto';
   /**
    * Binds the dialog to the page it was opened from: it renders in that
    * page's root-route overlay host and hides while the page is covered.

@@ -62,6 +62,7 @@ export enum EWrappedType {
 export enum EProtocolOfExchange {
   SWAP = 'Swap', // swap and bridge
   LIMIT = 'Limit', // TODO
+  TWAP = 'Twap',
   PRIVATE_SEND = 'PrivateSend',
   STOCK = 'Stock',
   ALL = 'All',
@@ -71,6 +72,7 @@ export enum ESwapTabSwitchType {
   SWAP = 'swap',
   BRIDGE = 'bridge',
   LIMIT = 'limit',
+  TWAP = 'twap',
   PRIVATE_SEND = 'privateSend',
   STOCK = 'stock',
 }
@@ -80,6 +82,7 @@ export enum ESwapTipsEffectiveTab {
   SWAP_AND_BRIDGE = 'Swap&Bridge',
   STOCKS = 'Stocks',
   LIMIT = 'Limit',
+  TWAP = 'Twap',
 }
 
 export enum ESwapDirectionType {
@@ -129,6 +132,7 @@ export enum ESwapAnalyticsCategory {
   BRIDGE = 'Bridge',
   PRO = 'Pro',
   LIMIT = 'Limit',
+  TWAP = 'TWAP',
   STOCK = 'Stock',
 }
 
@@ -137,6 +141,7 @@ export enum ESwapTradeSource {
   SWAP_PRO = 'swapPro',
   MARKET_DEX = 'marketDex',
   LIMIT = 'limit',
+  TWAP = 'twap',
   STOCK = 'stock',
   PERPS = 'perps',
   UNKNOWN = 'unknown',
@@ -262,6 +267,7 @@ export interface ISwapNetworkBase {
   supportCrossChainSwap?: boolean;
   supportSingleSwap?: boolean;
   supportLimit?: boolean;
+  supportTwap?: boolean;
   supportPrivateSend?: boolean;
   supportStock?: boolean;
 }
@@ -925,6 +931,10 @@ export interface ISwapState {
   // From-token balance is a loaded zero: the action button becomes the
   // deposit entry instead of a disabled "insufficient balance" label.
   shouldDepositToTrade?: boolean;
+  // The pay balance cannot fund the typed amount and no top-up is offered
+  // (selling a stock token). Known without a quote, so the disabled label
+  // shows at once instead of the quote-loading state.
+  isBalanceInsufficient?: boolean;
 }
 
 export interface ISwapApproveAllowanceResponse {

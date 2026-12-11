@@ -3,29 +3,59 @@ import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { INativeFavoriteState } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu';
-import { usePerpTokenFavoritesPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useMarketWatchListV2Atom,
+  useRefreshWatchListV2OnEvents,
+  useWatchListV2Actions,
+} from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { perpsFavoritesOrderPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { dedupeTokenSelectorFavoritesOrder } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 
-export function useSimpleMarketFavorites(): INativeFavoriteState {
+type ISimpleMarketFavorites = INativeFavoriteState & {
+  coins: Set<string>;
+  moveToTop: (perpsCoin: string) => Promise<void>;
+};
+
+export function useSimpleMarketFavorites() {
   const intl = useIntl();
-  const [{ favorites }] = usePerpTokenFavoritesPersistAtom();
-  return useMemo<INativeFavoriteState>(() => {
-    const coins = new Set(favorites);
-    return {
-      isMounted: true,
+  const actions = useWatchListV2Actions();
+  const [{ data, isMounted }] = useMarketWatchListV2Atom();
+  useRefreshWatchListV2OnEvents(actions);
+  // Market owns Easy mode favorites. Legacy-only entries can include cloud deletions.
+  const coins = useMemo(
+    () =>
+      new Set(data.flatMap(({ perpsCoin }) => (perpsCoin ? [perpsCoin] : []))),
+    [data],
+  );
+  return useMemo<ISimpleMarketFavorites>(
+    () => ({
+      coins,
+      moveToTop: async (perpsCoin) => {
+        if (!isMounted || !coins.has(perpsCoin)) return;
+        await actions.current.moveToTopV2({
+          chainId: '',
+          contractAddress: '',
+          perpsCoin,
+        });
+        await perpsFavoritesOrderPersistAtom.set((prev) => ({
+          sequence: dedupeTokenSelectorFavoritesOrder([
+            { mode: 'perp', coinName: perpsCoin },
+            ...prev.sequence,
+          ]),
+        }));
+      },
+      isMounted,
       isFavorite: ({ perpsCoin }) => Boolean(perpsCoin && coins.has(perpsCoin)),
       toggleFavorite: async ({ perpsCoin }, isInWatchlist) => {
         if (!perpsCoin) return;
         try {
-          await backgroundApiProxy.serviceHyperliquid.updateTokenSelectorFavorite(
-            {
-              mode: 'perp',
-              coin: perpsCoin,
-              action: isInWatchlist ? 'remove' : 'add',
-            },
-          );
+          if (isInWatchlist) {
+            await actions.current.removePerpsFromWatchListV2(perpsCoin);
+          } else {
+            await actions.current.addPerpsIntoWatchListV2(perpsCoin);
+          }
           Toast.success({
             title: intl.formatMessage({
               id: isInWatchlist
@@ -41,6 +71,7 @@ export function useSimpleMarketFavorites(): INativeFavoriteState {
           });
         }
       },
-    };
-  }, [favorites, intl]);
+    }),
+    [actions, coins, intl, isMounted],
+  );
 }

@@ -237,6 +237,11 @@ it.each<{
   disabled: boolean;
 }>([
   {
+    balance: '0.1',
+    label: ETranslations.swap_top_up_token__action,
+    disabled: false,
+  },
+  {
     balance: '0.1618',
     label: ETranslations.swap_page_toast_insufficient_balance_title,
     disabled: true,
@@ -473,11 +478,30 @@ describe('useSwapActionState zero-balance deposit gate', () => {
       setBalance('legacy-btc-address', '0.01');
     });
     expect(result.current).toMatchObject({
-      label: ETranslations.send_toast_btc_fork_insufficient_fund,
-      disabled: true,
+      label: ETranslations.swap_top_up_token__action,
+      disabled: false,
+      shouldDepositToTrade: true,
+    });
+
+    // A stale quote behind the top-up entry: the action button no longer
+    // refreshes, so the rate-line refresh must not defer to it.
+    act(() => store.set(swapShouldRefreshQuoteAtom(), true));
+    expect(result.current).toMatchObject({
+      label: ETranslations.swap_top_up_token__action,
+      disabled: false,
+      shouldDepositToTrade: true,
+      isRefreshQuote: false,
     });
 
     act(() => setBalance('legacy-btc-address', '0.04'));
+    expect(result.current).toMatchObject({
+      label: ETranslations.swap_page_button_refresh_quotes,
+      disabled: false,
+      shouldDepositToTrade: false,
+      isRefreshQuote: true,
+    });
+
+    act(() => store.set(swapShouldRefreshQuoteAtom(), false));
     expect(result.current).toMatchObject({
       label: ETranslations.global_review,
       disabled: false,
@@ -496,6 +520,193 @@ describe('useSwapActionState zero-balance deposit gate', () => {
       expect(result.current.disabled).toBe(true);
     },
   );
+
+  it('offers the top-up entry when the amount exceeds a partial balance', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapStockSelectedFromTokenBalanceAtom(), '5');
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.shouldDepositToTrade).toBe(false);
+
+    act(() => {
+      store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(true);
+    expect(result.current.label).toBe(ETranslations.swap_top_up_token__action);
+    expect(result.current.disabled).toBe(false);
+
+    act(() => {
+      store.set(swapFromTokenAmountAtom(), { value: '5', isInput: true });
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(false);
+  });
+
+  it('offers the top-up entry for a partial BTC balance', () => {
+    const { store, Wrapper } = createWrapper();
+    mockFromAddressInfo = {
+      ...mockFromAddressInfo,
+      networkId: btcToken.networkId,
+    };
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectFromTokenAtom(), btcToken);
+    store.set(swapSelectToTokenAtom(), payToken);
+    store.set(swapFromTokenAmountAtom(), { value: '0.5', isInput: true });
+    store.set(swapSelectedFromTokenBalanceAtom(), '0.1');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: btcToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(true);
+    expect(result.current.label).toBe(ETranslations.swap_top_up_token__action);
+    expect(result.current.disabled).toBe(false);
+  });
+
+  it('keeps the disabled label when the shortfall comes from an unverified balance', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.LIMIT);
+    store.set(swapSelectFromTokenAtom(), payToken);
+    store.set(swapSelectToTokenAtom(), btcToken);
+    store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+    store.set(swapToTokenAmountAtom(), { value: '1', isInput: false });
+    // A failed fetch leaves a placeholder figure that is not this account's
+    // real balance, so it must not turn the button into a top-up prompt.
+    store.set(swapSelectedFromTokenBalanceAtom(), '0');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: payToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: true,
+      },
+    }));
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(false);
+    expect(result.current.label).toBe(
+      ETranslations.swap_page_toast_insufficient_balance_title,
+    );
+    expect(result.current.disabled).toBe(true);
+  });
+
+  it('ignores a balance that belongs to another account', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectFromTokenAtom(), payToken);
+    store.set(swapSelectToTokenAtom(), btcToken);
+    store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+    // Left over from the previous source account until the reload lands.
+    store.set(swapSelectedFromTokenBalanceAtom(), '5');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: payToken,
+          accountAddress: '0xprevious-account',
+          accountIdentity: buildSwapBalanceAccountIdentity(toAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(false);
+    expect(result.current.disabled).toBe(true);
+  });
+
+  it.each(['0', '5'])(
+    'keeps the insufficient label when selling a stock token with balance %s',
+    (balance) => {
+      const { store, Wrapper } = createWrapper();
+      store.set(swapSelectFromTokenAtom(), stockToken);
+      store.set(swapSelectToTokenAtom(), payToken);
+      store.set(swapStockSelectedFromTokenBalanceAtom(), balance);
+      store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+
+      const { result } = renderHook(() => useSwapActionState(), {
+        wrapper: Wrapper,
+      });
+
+      expect(result.current.shouldDepositToTrade).toBe(false);
+      expect(result.current.isBalanceInsufficient).toBe(true);
+      expect(result.current.label).toBe(
+        ETranslations.swap_page_toast_insufficient_balance_title,
+      );
+      expect(result.current.disabled).toBe(true);
+    },
+  );
+
+  it('reports a stock-sell shortfall while the quote is still loading', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectFromTokenAtom(), stockToken);
+    store.set(swapSelectToTokenAtom(), payToken);
+    store.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+    store.set(swapSelectedFromTokenBalanceAtom(), '5');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: stockToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.isQuoteActionLoading).toBe(true);
+    expect(result.current.isBalanceInsufficient).toBe(true);
+    expect(result.current.label).toBe(
+      ETranslations.swap_page_toast_insufficient_balance_title,
+    );
+    expect(result.current.disabled).toBe(true);
+  });
+
+  it('asks for an amount before reporting a zero stock balance', () => {
+    const { store, Wrapper } = createWrapper();
+    store.set(swapSelectFromTokenAtom(), stockToken);
+    store.set(swapSelectToTokenAtom(), payToken);
+    store.set(swapStockSelectedFromTokenBalanceAtom(), '0');
+
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(false);
+    expect(result.current.isBalanceInsufficient).toBe(false);
+    expect(result.current.label).toBe(
+      ETranslations.swap_page_button_enter_amount,
+    );
+    expect(result.current.disabled).toBe(true);
+  });
 
   it('finds the current unsupported-account error after an ordinary quote error', () => {
     const { Wrapper } = createWrapper([

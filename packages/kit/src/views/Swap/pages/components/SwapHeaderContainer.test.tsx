@@ -64,6 +64,7 @@ const mockProToken: ISwapToken = {
 };
 let mockAccountNetworkId = mockProToken.networkId;
 let mockSwapTypeSwitch: ESwapTabSwitchType = ESwapTabSwitchType.LIMIT;
+let mockWindowControlsOffset = 0;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -74,10 +75,12 @@ jest.mock('@onekeyhq/components', () => {
   const { createElement } = jest.requireActual<typeof import('react')>('react');
   const Container = ({
     children,
+    ml,
     onPress,
     testID,
   }: {
     children?: ReactNode;
+    ml?: number;
     onPress?: () => void;
     testID?: string;
   }) =>
@@ -85,6 +88,7 @@ jest.mock('@onekeyhq/components', () => {
       onPress ? 'button' : 'div',
       {
         'data-testid': testID,
+        'data-margin': ml,
         onClick: onPress,
       },
       children,
@@ -130,6 +134,13 @@ jest.mock('@onekeyhq/kit/src/components/ScrollableFilterBar', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({ setParams: mockSetParams }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useWindowControlsLeadingMargin', () => ({
+  useWindowControlsLeadingMargin: ({ enabled }: { enabled?: boolean }) => ({
+    ref: { current: null },
+    onLayout: () => {},
+    margin: enabled ? mockWindowControlsOffset : 0,
+  }),
 }));
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions',
@@ -271,17 +282,16 @@ describe('SwapHeaderContainer', () => {
       );
       const {
         perps_token_selector_stocks: stocks,
-        dexmarket_pro: pro,
+        swap_twap__title: twap,
         swap_history_title: swap,
       } = ETranslations;
       expect(Boolean(view.queryByText(stocks))).toBe(!filtered);
-      expect(Boolean(view.queryByText(pro))).toBe(!filtered);
+      expect(Boolean(view.queryByText(twap))).toBe(!filtered);
       expect(view.getByText(swap)).toBeTruthy();
       expect(view.getByTestId('swap-header-right-actions')).toBeTruthy();
       const button = view.queryByRole('button', { name: swap });
       expect(Boolean(button)).toBe(!native || !filtered);
       if (type === ESwapTabSwitchType.LIMIT) {
-        expect(view.getByText(ETranslations.swap_page_limit)).toBeTruthy();
         fireEvent.click(view.getByRole('button', { name: swap }));
         expect(onSwapTypeSwitch).toHaveBeenCalledWith(ESwapTabSwitchType.SWAP);
       }
@@ -563,6 +573,32 @@ describe('SwapHeaderContainer', () => {
       reason: 'swapTypeNetworkSync',
     });
   });
+
+  it.each([
+    ['the Trade tab page', undefined, 60],
+    ['a modal', EPageType.modal, 0],
+  ] as const)(
+    'keeps the tabs clear of the iPadOS window controls on %s',
+    (_, pageType, margin) => {
+      mockWindowControlsOffset = 60;
+      try {
+        const { container } = render(
+          <SwapHeaderContainer pageType={pageType} showSwapPro />,
+        );
+        // OK-68728: only the tabs move; the row itself stays measurable.
+        const offsetNodes = container.querySelectorAll('[data-margin]');
+        expect(offsetNodes).toHaveLength(1);
+        expect(offsetNodes[0].getAttribute('data-margin')).toBe(String(margin));
+        expect(
+          offsetNodes[0].querySelector(
+            `[data-testid="swap-type-tab-${ESwapTabSwitchType.SWAP}"]`,
+          ),
+        ).toBeTruthy();
+      } finally {
+        mockWindowControlsOffset = 0;
+      }
+    },
+  );
 
   it('notifies the content before switching the active Swap type', () => {
     const onSwapTypeSwitch = jest.fn();

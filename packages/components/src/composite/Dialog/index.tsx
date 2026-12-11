@@ -404,9 +404,10 @@ function DialogFrame({
     (boundedSheetLayout || isNativeCentered) && platformEnv.isNative;
   const hasFixedHeaderFooter =
     isBoundedDialogLayout &&
-    fixedHeaderFooterHeight !== undefined &&
-    Number.isFinite(fixedHeaderFooterHeight) &&
-    fixedHeaderFooterHeight > 0;
+    (fixedHeaderFooterHeight === 'auto' ||
+      (typeof fixedHeaderFooterHeight === 'number' &&
+        Number.isFinite(fixedHeaderFooterHeight) &&
+        fixedHeaderFooterHeight > 0));
   // Header-only drag (OK-61140): the sheet's own frame drag is switched off,
   // so a scrollable body scrolls natively with no hand-off to the sheet, and
   // the grabber + title row (HeaderDragZone) carry a pan of their own that

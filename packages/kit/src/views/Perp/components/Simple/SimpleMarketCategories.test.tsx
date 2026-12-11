@@ -26,6 +26,7 @@ jest.mock('@onekeyhq/components', () => ({
   ScrollView: 'ScrollView',
   XStack: 'View',
   SizableText: 'Text',
+  Spinner: 'View',
   ButtonFrame: 'View',
   Icon: () => null,
   getSharedButtonStyles: () => ({ sharedFrameStyles: {} }),
@@ -46,17 +47,23 @@ it.each(['tap', 'swipe'])(
     const scrollTo = jest.fn();
     const onSelect = jest.fn();
     const indexDecimal = makeMutable(1);
-    const categories = (ids: string[], selectedId = 'perps') => (
+    const categories = (
+      ids: string[],
+      selectedId = 'perps',
+      isLoading = false,
+    ) => (
       <SimpleMarketCategories
+        isLoading={isLoading}
         tabs={ids.map((tabId) => ({ tabId, name: tabId }))}
         selectedId={selectedId}
         onSelect={onSelect}
         indexDecimal={indexDecimal}
       />
     );
-    const view = render(categories(['favorites', 'perps']), {
+    const view = render(categories(['favorites', 'perps'], 'perps', true), {
       createNodeMock: () => ({ scrollTo }),
     });
+    expect(view.getByTestId('perps-simple-categories-loading')).toBeTruthy();
     const layout = (x: number, width: number) => ({
       nativeEvent: { layout: { x, y: 0, width, height: 32 } },
     });
@@ -65,6 +72,7 @@ it.each(['tap', 'swipe'])(
     fireEvent(tab('perps'), 'layout', layout(60, 64));
     const ids = ['favorites', 'hot', 'newlist', 'perps', 'stocks'];
     view.rerender(categories(ids));
+    expect(view.queryByTestId('perps-simple-categories-loading')).toBeNull();
     fireEvent(tab('perps'), 'layout', layout(236, 64));
     fireEvent(tab('stocks'), 'layout', layout(312, 64));
     expect(scrollTo).not.toHaveBeenCalled();

@@ -1,4 +1,5 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { findMarketStockTokenVariant } from '@onekeyhq/kit/src/utils/findMarketStockTokenVariant';
 import type {
   IStockDetailRequestResult,
   IStockTokenVariantsRequestResult,
@@ -153,22 +154,8 @@ export async function fetchSwapStockTokenIdentity(
 ) {
   const cached = getCachedStockIdentity(token);
   if (cached) return cached;
-  const response = await backgroundApiProxy.serviceMarketV2.searchMarketStocks({
-    query: token.contractAddress,
-  });
-  const stock = response.items.length === 1 ? response.items[0] : undefined;
-  if (!stock || !resolveMarketStockId(stock)) {
-    throw new OneKeyLocalError('Stock token identity is unavailable');
-  }
-  const variants =
-    await backgroundApiProxy.serviceMarketV2.fetchMarketStockTokenVariants({
-      stockId: stock.stockId,
-    });
-  if (
-    !variants.items.some((variant) =>
-      equalTokenNoCaseSensitive({ token1: variant, token2: token }),
-    )
-  ) {
+  const { stock, variant } = await findMarketStockTokenVariant(token);
+  if (!stock || !variant) {
     throw new OneKeyLocalError('Stock token does not match the resolved stock');
   }
   return stock;
