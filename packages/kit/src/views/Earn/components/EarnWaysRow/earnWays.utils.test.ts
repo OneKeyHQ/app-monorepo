@@ -18,6 +18,7 @@ import {
   isEarnWayShort,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
+  showsEarnFeeRow,
 } from './earnWays.utils';
 
 import type { IEarnWayNeed, IEarnWaySource } from './earnWays.types';
@@ -577,6 +578,23 @@ describe('the fee row', () => {
     expect(state({})).toBe('amount');
     expect(state({ feeFiatValue: undefined, isLoading: true })).toBe('loading');
     expect(state({ feeFiatValue: undefined })).toBe('dash');
+  });
+
+  // QA 048, 055: before an amount the window read its label over a dash
+  it('leaves the fee row out of a window while it has nothing to show', () => {
+    const shows = (state: Parameters<typeof showsEarnFeeRow>[0]['state']) =>
+      showsEarnFeeRow({ state, feeFiatValue: '0.12' });
+    expect(shows('dash')).toBe(false);
+    expect(shows('amount')).toBe(true);
+    expect(shows('loading')).toBe(true);
+    expect(shows('sponsored')).toBe(true);
+    expect(shows('funding')).toBe(true);
+    expect(shows('short')).toBe(true);
+    // A zero estimate counts as none, as the row draws it
+    expect(showsEarnFeeRow({ state: 'amount', feeFiatValue: '0' })).toBe(false);
+    expect(showsEarnFeeRow({ state: 'amount', feeFiatValue: undefined })).toBe(
+      false,
+    );
   });
 });
 

@@ -44,6 +44,7 @@ import {
 } from '@onekeyhq/kit/src/views/Staking/components/StakeProgress';
 import {
   EarnFormCompactContext,
+  EarnFormFold,
   EarnFormRow,
 } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import {
@@ -560,27 +561,34 @@ export function ActionFooter({
   // in line with the rows over it and the words in the amount box: their
   // 14 px inset from the button's edges (D473 had 16; 12-11)
   const feeInset = isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET;
+  const hasFeeFigure = showsFeeValue && Boolean(estimateFeeResp);
+  // In a window the row is there while it has something to show: before an
+  // amount it would be its label over a dash (QA 048, 055). A page's form,
+  // its button right under the row, holds the row's place
+  const showsFootFee = hasFeeFigure || !isInModalContext;
   const feeRow = isDesktopDesign ? (
-    <Stack
-      testID="earn-offer-network-fee"
-      px={feeInset}
-      pb={isActionInline && !showsWaysRow ? '$5' : undefined}
-    >
-      {showsFeeValue && estimateFeeResp ? (
-        <EstimateNetworkFee
-          isVisible
-          estimateFeeResp={estimateFeeResp}
-          value={feeStandIn}
-          isSponsored={feeRowState === 'sponsored'}
-        />
-      ) : (
-        <EarnFormRow
-          label={intl.formatMessage({
-            id: ETranslations.global_est_network_fee,
-          })}
-        />
-      )}
-    </Stack>
+    <EarnFormFold shows={showsFootFee}>
+      <Stack
+        testID="earn-offer-network-fee"
+        px={feeInset}
+        pb={isActionInline && !showsWaysRow ? '$5' : undefined}
+      >
+        {hasFeeFigure && estimateFeeResp ? (
+          <EstimateNetworkFee
+            isVisible
+            estimateFeeResp={estimateFeeResp}
+            value={feeStandIn}
+            isSponsored={feeRowState === 'sponsored'}
+          />
+        ) : (
+          <EarnFormRow
+            label={intl.formatMessage({
+              id: ETranslations.global_est_network_fee,
+            })}
+          />
+        )}
+      </Stack>
+    </EarnFormFold>
   ) : null;
 
   // The steps belong to the action; a way on the button has none
@@ -616,7 +624,7 @@ export function ActionFooter({
               {showsWaysRow ? (
                 <EarnWaysRow
                   ways={ways}
-                  pt={feeRow ? '$4' : undefined}
+                  pt={feeRow && showsFootFee ? '$4' : undefined}
                   pb={isActionInline ? '$3' : undefined}
                   px={isActionInline ? undefined : '$5'}
                 />

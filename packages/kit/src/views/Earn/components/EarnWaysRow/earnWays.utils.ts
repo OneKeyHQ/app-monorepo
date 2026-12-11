@@ -529,3 +529,22 @@ export function resolveEarnFeeRowState({
   if (fee.isFinite() && fee.gte(0)) return 'amount';
   return isLoading ? 'loading' : 'dash';
 }
+
+/**
+ * Whether the fee row over a window's button has anything to show: a figure,
+ * one on its way, or what stands in for it (sponsored, short, a way bringing
+ * its coin). Before an amount, and for one that won't be sent, it would be
+ * its label over a dash: the row is left out (QA 048, 055). A zero estimate
+ * counts as none, as the row draws it.
+ */
+export function showsEarnFeeRow({
+  state,
+  feeFiatValue,
+}: {
+  state: IEarnFeeRowState;
+  feeFiatValue: string | undefined;
+}) {
+  if (state === 'dash') return false;
+  if (state === 'amount') return Number(feeFiatValue) > 0;
+  return true;
+}

@@ -56,6 +56,7 @@ import {
   EarnWaysFundingValue,
   EarnWaysRow,
   resolveEarnFeeRowState,
+  showsEarnFeeRow,
   useEarnFeeShortReason,
   useEarnFeeShortfall,
   useEarnWays,
@@ -143,6 +144,7 @@ import {
 } from '../StakingAmountInput';
 import StakingFormWrapper from '../StakingFormWrapper';
 import {
+  EarnFormFold,
   EarnFormRow,
   EarnFormSummary,
   buildRewardNoteRows,
@@ -714,6 +716,9 @@ export function UniversalWithdraw({
     requiresCurrentRequest: requiresEarnWithdrawPath,
   });
 
+  // The current answer's tips: what their buttons act on, and what the
+  // legacy layout's notices show. The redesign's lines read the answer on
+  // screen (shownTips)
   const { formTip: formTransactionTip, inlinePathTip } = getWithdrawFormTips(
     transactionConfirmation,
     effectiveSelectedWithdrawPathIndex,
@@ -3072,10 +3077,26 @@ export function UniversalWithdraw({
         Date.now(),
       )
     : undefined;
-  const displayConfirmation =
-    (isTransactionConfirmationCurrent ? transactionConfirmation : undefined) ??
-    pathPreview ??
-    (isSummaryUpdating || isEmptyHold ? heldConfirmation : undefined);
+  // An amount over the balance can't be sent: the line under the box says
+  // so, and the form says nothing of what it would bring (QA 049: the result
+  // and the server's notes stood for an amount no one holds)
+  const displayConfirmation = isOverBalance
+    ? undefined
+    : ((isTransactionConfirmationCurrent
+        ? transactionConfirmation
+        : undefined) ??
+      pathPreview ??
+      (isSummaryUpdating || isEmptyHold ? heldConfirmation : undefined));
+  // The tips of the answer on screen: this amount's or, while the next one
+  // is on its way, the last one's, as the result and the rows under them
+  // hold. Read from the current answer alone they left with every keystroke
+  // and came back a second later, the rows jumping up and down (QA 096).
+  // Held, a tip takes no press, as a held way takes none (WD-04)
+  const shownTips = getWithdrawFormTips(
+    displayConfirmation,
+    effectiveSelectedWithdrawPathIndex,
+  );
+  const isShownTipHeld = !isTransactionConfirmationCurrent;
   const displaySelectedPath =
     displayConfirmation?.withdrawPath?.data?.confirmBoxes?.find(
       (box) => box.withdrawType === selectedWithdrawType,
@@ -3646,7 +3667,8 @@ export function UniversalWithdraw({
   const canEstimateFee =
     !isDisabled &&
     !skipWithdrawFeeEstimate &&
-    (isCancelWithdrawal || new BigNumber(amountValue).gt(0));
+    (isCancelWithdrawal ||
+      (new BigNumber(amountValue).gt(0) && !isOverBalance));
   const shownFeeFiatValue =
     !showFeePlaceholder &&
     estimateFeeResp &&
@@ -3695,6 +3717,12 @@ export function UniversalWithdraw({
       value={feeValue}
     />
   );
+  // In a window the row is there while it has something to show: before an
+  // amount it would be its label over a dash (QA 048). A page's form holds
+  // the row's place
+  const showsFootFee =
+    !isInModalContext ||
+    showsEarnFeeRow({ state: feeRowState, feeFiatValue: shownFeeFiatValue });
   const showsFeeWaysRow = canUseFeeWays && feeWays.visible;
 
   const retryLabel = intl.formatMessage({ id: ETranslations.global_retry });
@@ -3825,8 +3853,11 @@ export function UniversalWithdraw({
   }
   // A single way's tip, with no rows to carry it, then the form's tip
   [
-    { key: 'path-tip', tip: showWithdrawPathRows ? undefined : inlinePathTip },
-    { key: 'form-tip', tip: formTransactionTip },
+    {
+      key: 'path-tip',
+      tip: showWithdrawPathRows ? undefined : shownTips.inlinePathTip,
+    },
+    { key: 'form-tip', tip: shownTips.formTip },
   ].forEach(({ key, tip }) => {
     const text = tip?.text?.text?.trim();
     if (!tip || !text) return;
@@ -3842,7 +3873,6 @@ export function UniversalWithdraw({
     // A claim's tip comes on its line with Claim
     if (
       key === 'path-tip' &&
-      isTransactionConfirmationCurrent &&
       getClaimTipButton(tip) &&
       protocolInfo &&
       tokenInfo
@@ -3855,7 +3885,10 @@ export function UniversalWithdraw({
         type={tip.type}
         text={tip.text}
         description={tip.description}
-        action={renderTipAction(tip, `earn-withdraw-${key}-action`)}
+        isHeld={isShownTipHeld}
+        action={renderTipAction(tip, `earn-withdraw-${key}-action`, {
+          isHeld: isShownTipHeld,
+        })}
       />,
     );
   });
@@ -4192,10 +4225,11 @@ export function UniversalWithdraw({
       )}
       <EarnFormSummary
         outcome={outcome}
-        isLoading={isSummaryUpdating}
+        isLoading={isSummaryUpdating && !isOverBalance}
         isDimmed={isEmptyHold}
         rows={summaryRows}
         footnote={summaryFootnote}
+        hidesEmptyFigures={Boolean(isInModalContext)}
       />
       {!usesWithdrawRedesign &&
       amountUnit === 'shares' &&
@@ -4242,15 +4276,17 @@ export function UniversalWithdraw({
         extraContent={
           usesWithdrawRedesign ? (
             <YStack>
-              {isActionInline ? (
-                <Stack px="$3.5" pb="$3">
-                  {feeRow}
-                </Stack>
-              ) : (
-                <Stack px="$5" pt="$5">
-                  <Stack px="$3.5">{feeRow}</Stack>
-                </Stack>
-              )}
+              <EarnFormFold shows={showsFootFee}>
+                {isActionInline ? (
+                  <Stack px="$3.5" pb="$3">
+                    {feeRow}
+                  </Stack>
+                ) : (
+                  <Stack px="$5" pt="$5">
+                    <Stack px="$3.5">{feeRow}</Stack>
+                  </Stack>
+                )}
+              </EarnFormFold>
               {showsFeeWaysRow ? (
                 <EarnWaysRow
                   ways={feeWays}

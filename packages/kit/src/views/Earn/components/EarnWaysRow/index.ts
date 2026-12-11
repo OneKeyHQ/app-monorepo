@@ -23,6 +23,7 @@ export {
   isEarnWayShort,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
+  showsEarnFeeRow,
 } from './earnWays.utils';
 export type { IEarnFeeRowState, IEarnWaysSupport } from './earnWays.utils';
 export type {

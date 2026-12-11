@@ -406,6 +406,13 @@ jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
   EARN_BUTTON_LOOK_TRANSITION: {},
   EarnFormCompactContext: createContext(false),
   EarnFormOffersInlineContext: createContext(false),
+  EarnFormFold: ({
+    shows,
+    children,
+  }: {
+    shows: boolean;
+    children?: ReactNode;
+  }) => (shows ? children : null),
   EarnFormRow: ({
     label,
     value,

@@ -79,6 +79,7 @@ import {
   getEarnWaysSecondaryAction,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
+  showsEarnFeeRow,
   useEarnFeeShortReason,
   useEarnFeeShortfall,
   useEarnWays,
@@ -215,6 +216,7 @@ import { formatStakingDistanceToNowStrict } from '../utils';
 
 import {
   EarnFormCompactContext,
+  EarnFormFold,
   EarnFormRow,
   EarnFormSummary,
   EarnFormSummaryPart,
@@ -5963,6 +5965,14 @@ export function UniversalStake({
     if (feeRow && !pinsFeeToFoot) formSummaryRows.push(feeRow);
   }
   const footFeeRow = pinsFeeToFoot && !isPendleLikeLayout ? feeRow : undefined;
+  // Over the window's button the row is there while it has something to show
+  const showsFootFee = showsEarnFeeRow({
+    state: feeRowState,
+    feeFiatValue: (preparationPolicy && estimateFeeResp
+      ? estimateFeeResp
+      : shownFee
+    )?.feeFiatValue,
+  });
   const formSummary = (
     <EarnFormSummary
       outcome={outcome}
@@ -6534,14 +6544,16 @@ export function UniversalStake({
                 {footFeeRow ? (
                   // In line with the rows over it and the words in the amount
                   // box (their 14 px inset), as every Earn form's fee row
-                  <YStack px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}>
-                    {footFeeRow}
-                  </YStack>
+                  <EarnFormFold shows={showsFootFee}>
+                    <YStack px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}>
+                      {footFeeRow}
+                    </YStack>
+                  </EarnFormFold>
                 ) : null}
                 {showsWaysRow ? (
                   <EarnWaysRow
                     ways={ways}
-                    pt={footFeeRow ? '$4' : undefined}
+                    pt={footFeeRow && showsFootFee ? '$4' : undefined}
                     pb={isActionInline ? '$3' : undefined}
                     px={isActionInline ? undefined : '$5'}
                   />

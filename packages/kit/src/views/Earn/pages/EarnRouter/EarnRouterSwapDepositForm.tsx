@@ -78,6 +78,7 @@ import StakingFormWrapper from '../../../Staking/components/StakingFormWrapper';
 import {
   EARN_BUTTON_LOOK_TRANSITION,
   EarnFormCompactContext,
+  EarnFormFold,
   EarnFormOffersInlineContext,
   EarnFormRow,
   EarnFormSummary,
@@ -111,6 +112,7 @@ import {
   isEarnTransferSent,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
+  showsEarnFeeRow,
   useEarnFeeShortReason,
   useEarnFeeShortfall,
   useEarnWays,
@@ -2912,6 +2914,8 @@ export function EarnRouterSwapDepositForm({
   // The swap's fee over the button: a dash until there is an amount to send,
   // why it can't be paid, or the balance a way is bringing its coin from
   let feeRow: ReactNode;
+  // The row is there while it has something to show
+  let showsFootFee = false;
   const isTransferOut = isTransfer && ways.phase === 'funding';
   if (showsFeeRow) {
     // The payment across shows its quote's fee; Swap, which sends it, checks
@@ -2952,35 +2956,40 @@ export function EarnRouterSwapDepositForm({
     } else if (feeRowState === 'funding') {
       feeValue = <EarnWaysFundingValue ways={ways} />;
     }
+    showsFootFee =
+      isTransferOut ||
+      showsEarnFeeRow({ state: feeRowState, feeFiatValue: swapFeeValue });
     feeRow = (
       // In line with the rows over it and the words in the amount box (their
       // 14 px inset), as every Earn form's fee row
-      <Stack
-        px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}
-        testID="earn-swap-network-fee"
-      >
-        {isTransferOut ? (
-          // The payment is out: its row says where it comes from and how
-          // long its order gives it, in the fee's place until it lands
-          <EarnFormRow
-            testID="earn-transfer-wait"
-            label={intl.formatMessage({
-              id: isBridge
-                ? ETranslations.swap_page_bridge
-                : ETranslations.global_swap,
-            })}
-            value={<EarnWaysFundingValue ways={ways} />}
-          />
-        ) : (
-          <EarnFormRow
-            label={intl.formatMessage({
-              id: ETranslations.global_est_network_fee,
-            })}
-            isLoading={feeRowState === 'loading'}
-            value={feeValue}
-          />
-        )}
-      </Stack>
+      <EarnFormFold shows={showsFootFee}>
+        <Stack
+          px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}
+          testID="earn-swap-network-fee"
+        >
+          {isTransferOut ? (
+            // The payment is out: its row says where it comes from and how
+            // long its order gives it, in the fee's place until it lands
+            <EarnFormRow
+              testID="earn-transfer-wait"
+              label={intl.formatMessage({
+                id: isBridge
+                  ? ETranslations.swap_page_bridge
+                  : ETranslations.global_swap,
+              })}
+              value={<EarnWaysFundingValue ways={ways} />}
+            />
+          ) : (
+            <EarnFormRow
+              label={intl.formatMessage({
+                id: ETranslations.global_est_network_fee,
+              })}
+              isLoading={feeRowState === 'loading'}
+              value={feeValue}
+            />
+          )}
+        </Stack>
+      </EarnFormFold>
     );
   }
   // The payment across has its one way, Pay with's pick: no row to pick in
@@ -3096,7 +3105,7 @@ export function EarnRouterSwapDepositForm({
               {showsWaysRow ? (
                 <EarnWaysRow
                   ways={ways}
-                  pt={feeRow ? '$4' : undefined}
+                  pt={feeRow && showsFootFee ? '$4' : undefined}
                   pb={isActionInline ? '$3' : undefined}
                   px={isActionInline ? undefined : '$5'}
                 />
