@@ -170,7 +170,7 @@ function computeInputDigest(facts, triggeredRules) {
   return sha256(
     stableStringify({
       schema: SCHEMA_VERSION,
-      reviewEvidence: 3,
+      reviewEvidence: 4,
       baseSha: facts.baseSha || null,
       headSha: facts.headSha || null,
       title: facts.title || '',
@@ -181,6 +181,41 @@ function computeInputDigest(facts, triggeredRules) {
   );
 }
 
+function scanDiffComment(text, openComment, isJsx) {
+  const tokens =
+    /\/\/|\/\*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60/g;
+  let offset = 0;
+  let hasCode = false;
+  let hasComment = false;
+  let block = openComment;
+  while (offset < text.length || block) {
+    if (block) {
+      const end = text.indexOf('*/', offset);
+      if (end === -1) return { block, only: !hasCode };
+      hasComment = true;
+      offset = end + 2;
+      if (block === 'jsx') {
+        offset += text.slice(offset).match(/^\s*\}/)?.[0].length || 0;
+      }
+      block = null;
+    }
+    tokens.lastIndex = offset;
+    const match = tokens.exec(text);
+    const prefix = text.slice(offset, match?.index ?? text.length).trim();
+    if (match?.[0] === '/*') {
+      block = isJsx && prefix === '{' && !hasCode ? 'jsx' : 'plain';
+      hasCode ||= Boolean(prefix) && block !== 'jsx';
+      offset = tokens.lastIndex;
+    } else {
+      hasCode ||= Boolean(prefix) || Boolean(match && match[0] !== '//');
+      if (match?.[0] === '//') hasComment = true;
+      if (!match || match[0] === '//') break;
+      offset = tokens.lastIndex;
+    }
+  }
+  return { block, only: hasComment && !hasCode };
+}
+
 function parsePrDiff(diffText) {
   const files = [];
   if (!diffText || typeof diffText !== 'string') return files;
@@ -189,10 +224,14 @@ function parsePrDiff(diffText) {
   let leftLine = 0;
   let rightLine = 0;
   let inHunk = false;
+  let leftComment = null;
+  let rightComment = null;
 
   for (const line of lines) {
     if (line.startsWith('diff --git ')) {
       inHunk = false;
+      leftComment = null;
+      rightComment = null;
       const match = line.match(/^diff --git\s+(\S+)\s+(\S+)/);
       const filePath = match ? normalizePath(match[2]) : '';
       current = {
@@ -203,6 +242,7 @@ function parsePrDiff(diffText) {
         isDeletedFile: false,
         addedLines: [],
         hunkLines: [],
+        commentOnlyLines: new Set(),
       };
       if (filePath) files.push(current);
     } else if (current) {
@@ -221,13 +261,26 @@ function parsePrDiff(diffText) {
         );
         inHunk = Boolean(hunkMatch);
         if (inHunk) {
+          if (leftLine !== Number(hunkMatch[1])) leftComment = null;
+          if (rightLine !== Number(hunkMatch[2])) rightComment = null;
           leftLine = Number(hunkMatch[1]);
           rightLine = Number(hunkMatch[2]);
           current.hunkLines.push(line);
         }
-      } else if (inHunk) {
+      } else if (inHunk && /^[+ -]/.test(line)) {
+        const text = line.slice(1);
+        const isJsx = /\.[jt]sx$/i.test(current.path);
+        if (!line.startsWith('+')) {
+          const state = scanDiffComment(text, leftComment, isJsx);
+          leftComment = state.block;
+          if (state.only) current.commentOnlyLines.add(`LEFT:${leftLine}`);
+        }
+        if (!line.startsWith('-')) {
+          const state = scanDiffComment(text, rightComment, isJsx);
+          rightComment = state.block;
+          if (state.only) current.commentOnlyLines.add(`RIGHT:${rightLine}`);
+        }
         if (line.startsWith('+')) {
-          const text = line.slice(1);
           current.added += 1;
           current.addedLines.push({ line: rightLine, text });
           current.hunkLines.push(`[head:${rightLine}] ${line}`);
@@ -418,7 +471,11 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
     }
 
     for (const { line, text } of file.addedLines) {
-      if (!isTest && !COMMENT_LINE_RE.test(text.trimStart())) {
+      if (
+        !isTest &&
+        !file.commentOnlyLines.has(`RIGHT:${line}`) &&
+        !COMMENT_LINE_RE.test(text.trimStart())
+      ) {
         const restricted = checkRestrictedImports(filePath, text);
         if (restricted) {
           restrictedImportHits.push({
@@ -1391,15 +1448,16 @@ async function analyzeArchWithModel(
             );
           }
         }
-        const missingRules = triggeredRules.filter(
-          (rule) => !byRuleId.has(rule.id),
+        const staticItems = buildLayerAFallbackBrief(
+          facts,
+          triggeredRules,
+        ).items.filter(
+          (item) =>
+            item.status === 'FAIL' ||
+            (!byRuleId.has(item.ruleId) &&
+              (item.ruleId === 'OBS-03' || item.ruleId === 'OBS-04')),
         );
-        const staticRedlines = missingRules.length
-          ? buildLayerAFallbackBrief(facts, missingRules).items.filter(
-              (item) => item.status === 'FAIL' && item.diffAnchor,
-            )
-          : [];
-        for (const item of staticRedlines) {
+        for (const item of staticItems) {
           byRuleId.set(item.ruleId, item);
         }
         const normalizedItems = triggeredRules
@@ -1415,9 +1473,9 @@ async function analyzeArchWithModel(
           baseSha: facts.baseSha,
           headSha: facts.headSha,
           inputDigest,
-          mode: staticRedlines.length ? 'partial_llm' : 'full_llm',
+          mode: staticItems.length ? 'partial_llm' : 'full_llm',
           model,
-          fallbackReason: staticRedlines.length ? 'static_redlines' : null,
+          fallbackReason: staticItems.length ? 'static_findings' : null,
           summary: {
             ...parsed.summary,
             overallRisk:
@@ -1567,7 +1625,13 @@ function verifyDiffAnchor(item, filesByPath) {
     .find((entry) => entry.startsWith(prefix))
     ?.slice(prefix.length)
     .trim();
-  if (!changedLine || COMMENT_LINE_RE.test(changedLine)) return null;
+  if (
+    !changedLine ||
+    file.commentOnlyLines.has(`${side}:${line}`) ||
+    COMMENT_LINE_RE.test(changedLine)
+  ) {
+    return null;
+  }
   const lineDigest = sha256(changedLine);
   const expected =
     typeof quote === 'string' ? sha256(quote.trim()) : diffAnchor.lineDigest;
@@ -1975,9 +2039,19 @@ async function runCli(argv) {
   const markdown = renderArchBriefComment(brief);
 
   if (typeof args['out-json'] === 'string' && args['out-json']) {
+    const inlineComments = buildInlineReviewComments(brief, facts.diffFiles);
+    const hasAnchoredPrivacyLead = inlineComments.some(
+      (comment) =>
+        comment.side === 'RIGHT' &&
+        comment.body.startsWith('<!-- onekey-pr-arch-brief-inline:OBS-03:') &&
+        facts.signals.sensitiveLogHits.some(
+          (hit) => hit.file === comment.path && hit.line === comment.line,
+        ),
+    );
     const report = {
       ...brief,
-      inlineComments: buildInlineReviewComments(brief, facts.diffFiles),
+      inlineComments,
+      hasAnchoredPrivacyLead,
     };
     fs.writeFileSync(args['out-json'], JSON.stringify(report, null, 2), 'utf8');
   }

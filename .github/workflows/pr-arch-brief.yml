@@ -109,7 +109,7 @@ jobs:
             const hasFail = (b.items || []).some((item) => item.status === "FAIL");
             const hasAttention = (b.items || []).some((item) => item.status !== "PASS");
             const nonTrivial = b.summary?.overallRisk !== "LOW" || b.mode === "full_llm" || b.mode === "partial_llm" || (b.stats?.additions || 0) + (b.stats?.deletions || 0) >= 250;
-            String(Boolean(hasFail || (hasAttention && nonTrivial)));
+            String(Boolean(hasFail || b.hasAnchoredPrivacyLead || (hasAttention && nonTrivial)));
           ')
           echo "available=true" >> "$GITHUB_OUTPUT"
           echo "should_post=$SHOULD_POST" >> "$GITHUB_OUTPUT"
@@ -234,8 +234,9 @@ jobs:
               { ...pull, per_page: 100 },
             );
             const inlineMarker = '<!-- onekey-pr-arch-brief-inline:';
+            // Keep the history of revised findings and deduplicate identical comments.
             const key = (comment) => JSON.stringify([
-              comment.body.split('\n', 1)[0], comment.path, comment.line, comment.side,
+              comment.body.trim(), comment.path, comment.line, comment.side,
             ]);
             const posted = new Set(reviewComments.filter((comment) =>
               comment.user?.login === 'github-actions[bot]' &&

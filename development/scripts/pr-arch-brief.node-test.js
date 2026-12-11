@@ -138,6 +138,126 @@ test('builds inline review comments only for actionable items anchored in the di
   assert.match(comments[4].body, /基线与当前提交.*证实.*排除.*仍待验证/);
 });
 
+test('anchors exclude JSX and block comment text on both diff sides', () => {
+  const file = 'packages/kit/src/example.tsx';
+  const changes = [
+    ['RIGHT', 2, '  {/* JSX comment only */}'],
+    ['RIGHT', 4, '    current explanation only'],
+    ['LEFT', 3, '    old explanation only'],
+    ['RIGHT', 6, "  <Text>{'/* a string */'}</Text>"],
+    ['RIGHT', 7, '  {/* note */}<Text />'],
+  ];
+  const diff = parsePrDiff(
+    [
+      `diff --git a/${file} b/${file}`,
+      '@@ -1,5 +1,8 @@',
+      ' <View>',
+      '+  {/* JSX comment only */}',
+      '   {/*',
+      '-    old explanation only',
+      '+    current explanation only',
+      '   */}',
+      "+  <Text>{'/* a string */'}</Text>",
+      '+  {/* note */}<Text />',
+      ' </View>',
+    ].join('\n'),
+  );
+  const items = changes.map(([side, line, quote]) => ({
+    ruleId: 'ROOT-02',
+    status: 'NEEDS_VERIFY',
+    severity: 'P2',
+    files: [file],
+    diffAnchor: { path: file, line, side, quote },
+    finding: 'Review this change.',
+    questionForFinder: 'Is behavior preserved?',
+  }));
+  assert.deepEqual(
+    buildInlineReviewComments({ items }, diff).map((comment) => comment.line),
+    [6, 7],
+  );
+});
+
+test('keeps static redlines and unanswered privacy and security checks', async () => {
+  const logging = 'packages/components/src/actions/fixture.ts';
+  const restricted = 'packages/kit-bg/src/fixture.ts';
+  const security = 'packages/core/src/secret/fixture.ts';
+  const diffText = [
+    `diff --git a/${restricted} b/${restricted}`,
+    '@@ -0,0 +1 @@',
+    "+import { hd } from '@onekeyfe/hd-core';",
+    `diff --git a/${logging} b/${logging}`,
+    '@@ -0,0 +1,2 @@',
+    "+console.log('fixture');",
+    '+defaultLogger.info({ address });',
+    `diff --git a/${security} b/${security}`,
+    '@@ -0,0 +1 @@',
+    '+export const fixture = true;',
+  ].join('\n');
+  const facts = extractArchFacts({ diffText });
+  const rules = selectTriggeredRules(facts);
+  const result = {
+    summary: { oneLineIntent: 'fixture', overallRisk: 'LOW' },
+    contextForFinders: {},
+    items: [
+      { ruleId: 'XPLAT-04', status: 'PASS', files: [restricted] },
+      { ruleId: 'OBS-02', status: 'FAIL', files: [logging], diffAnchor: null },
+    ],
+  };
+  const brief = await analyzeArchWithModel(facts, rules, {
+    apiKey: 'fixture',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'output_text', text: JSON.stringify(result) }],
+          },
+        ],
+      }),
+    }),
+  });
+  const items = new Map(brief.items.map((item) => [item.ruleId, item]));
+  assert.equal(items.get('XPLAT-04').status, 'FAIL');
+  assert.equal(items.get('OBS-02').status, 'FAIL');
+  assert.equal(items.get('OBS-03').status, 'NEEDS_VERIFY');
+  assert.equal(items.get('OBS-04').status, 'NEEDS_VERIFY');
+  assert.equal(items.get('OBS-04').diffAnchor, null);
+  assert.equal(buildInlineReviewComments(brief, facts.diffFiles).length, 3);
+});
+
+test('CLI marks a concrete privacy lead for publication on a low-risk PR', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-arch-privacy-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const input = path.join(dir, 'context.json');
+  const output = path.join(dir, 'brief.json');
+  const file = 'packages/kit/src/views/fixture.ts';
+  for (const [line, publish] of [
+    ['defaultLogger.info({ address });', true],
+    ["defaultLogger.info('fixture');", false],
+  ]) {
+    const diffText = [
+      `diff --git a/${file} b/${file}`,
+      '@@ -0,0 +1 @@',
+      `+${line}`,
+    ].join('\n');
+    fs.writeFileSync(input, JSON.stringify({ diffText }), 'utf8');
+    execFileSync(process.execPath, [
+      path.join(__dirname, 'pr-arch-brief.js'),
+      '--context',
+      input,
+      '--layer-a-only',
+      '--out-json',
+      output,
+    ]);
+    const brief = JSON.parse(fs.readFileSync(output, 'utf8'));
+    assert.equal(brief.summary.overallRisk, 'LOW');
+    assert.equal(brief.hasAnchoredPrivacyLead, publish);
+  }
+});
+
 function createFixtureRepo(t, { initGit = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-arch-brief-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
