@@ -1,0 +1,157 @@
+name: CodeQL
+
+# Design intent (CI performance + cache hygiene):
+# Replaces GitHub CodeQL Default Setup (which ran all 4 languages on every PR
+# AND again on every push to `x`, consuming ~22 min x 4 runners per merge and
+# writing 213 MB java-kotlin caches that evicted Yarn/SquashFS caches under the
+# 10 GB repo cap).
+# 1. On pull_request, inspect the full git diff (avoiding GitHub's 300-file
+#    workflow `paths:` truncation limit). When any CodeQL-analyzed language
+#    changed, run the full 4-language matrix so uploaded `/language:*` SARIF
+#    categories match `x`'s nightly baseline (GitHub Code Scanning marks PRs
+#    `neutral` and skips diff alerts when a PR omits baseline categories; see
+#    github/codeql-action#4330). Docs/asset-only PRs skip all 4 jobs cleanly.
+# 2. Do NOT trigger on every `push` to `x`; PRs already ran CodeQL pre-merge,
+#    and full 4-language scans run nightly via `schedule` plus on `release/*`
+#    and `hotfix/*` pushes and manual `workflow_dispatch`.
+# 3. Disable CodeQL dependency/TRAP Actions caching (`dependency-caching: none`,
+#    `trap-caching: false`) so CodeQL never evicts Yarn/SquashFS caches.
+#
+# Rollout checklist (REQUIRED before disabling Default Setup):
+# 1. Merge `.github/workflows/codeql.yml` into `x` AND backport/cherry-pick it
+#    to all actively maintained `release/*` and `hotfix/*` branches (e.g.
+#    `release/v6.8.0`) so protected maintenance branches do not lose scanning.
+# 2. Disable repository CodeQL Default Setup in
+#    Settings -> Code security -> CodeQL analysis (GitHub rejects Advanced Setup
+#    runs while Default Setup remains active).
+# 3. Verify SARIF uploads succeed on `x` and active `release/*` branches.
+
+on:
+  pull_request:
+    branches:
+      - 'x'
+      - 'hotfix/*'
+      - 'release/*'
+  push:
+    branches:
+      - 'hotfix/*'
+      - 'release/*'
+  schedule:
+    - cron: '10 21 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  detect-languages:
+    name: Detect CodeQL languages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      languages: ${{ steps.scope.outputs.languages }}
+      has_languages: ${{ steps.scope.outputs.has_languages }}
+    steps:
+      - name: Checkout PR merge commit
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          lfs: false
+          persist-credentials: false
+
+      - name: Determine CodeQL language matrix
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          ALL_LANGUAGES='["actions","java-kotlin","javascript-typescript","rust"]'
+
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "languages=$ALL_LANGUAGES" >> "$GITHUB_OUTPUT"
+            echo "has_languages=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DIFF_FILE="${RUNNER_TEMP}/codeql-changed-files.z"
+          if ! git -c core.quotePath=false diff -z --no-renames --name-only HEAD^1 HEAD > "$DIFF_FILE" 2>/dev/null; then
+            echo "::warning::Failed to compute PR diff; running all CodeQL languages."
+            echo "languages=$ALL_LANGUAGES" >> "$GITHUB_OUTPUT"
+            echo "has_languages=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          HAS_CODEQL_CHANGES=false
+
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              .github/workflows/*|.github/actions/*|action.yml|action.yaml|*/action.yml|*/action.yaml|\
+              *.js|*.jsx|*.ts|*.tsx|*.cjs|*.mjs|*.cts|*.mts|*.html|*.ejs|*tsconfig*.json|package.json|*/package.json|yarn.lock|*/yarn.lock|\
+              *.java|*.kt|*.kts|*.gradle|*.gradle.kts|gradle.properties|*/gradle.properties|*/AndroidManifest.xml|apps/mobile/android/*|\
+              *.rs|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock)
+                HAS_CODEQL_CHANGES=true
+                break
+                ;;
+            esac
+          done < "$DIFF_FILE"
+
+          if [ "$HAS_CODEQL_CHANGES" != "true" ]; then
+            echo "No CodeQL-analyzed languages changed in this PR."
+            echo "languages=[]" >> "$GITHUB_OUTPUT"
+            echo "has_languages=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Upload all 4 `/language:*` categories matching `x`'s nightly baseline
+          # so GitHub's aggregate CodeQL PR check performs full diff alerting
+          # instead of concluding `neutral` (github/codeql-action#4330).
+          echo "CodeQL-analyzed files changed; running full 4-language baseline matrix: $ALL_LANGUAGES"
+          echo "languages=$ALL_LANGUAGES" >> "$GITHUB_OUTPUT"
+          echo "has_languages=true" >> "$GITHUB_OUTPUT"
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: detect-languages
+    if: needs.detect-languages.outputs.has_languages == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.detect-languages.outputs.languages) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          lfs: false
+          persist-credentials: false
+
+      # Design intent (build-mode parity with Default Setup):
+      # All 4 languages intentionally use `build-mode: none`, matching the
+      # repository's previous GitHub CodeQL Default Setup configuration. The
+      # Android codebase is Java with only a single 10-line no-op `.kt` stub
+      # (`app-update-noop`), so tracing a full 30-minute Android Gradle/NDK
+      # build for `java-kotlin` is deliberately avoided.
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          dependency-caching: none
+          trap-caching: false
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:${{ matrix.language }}"
