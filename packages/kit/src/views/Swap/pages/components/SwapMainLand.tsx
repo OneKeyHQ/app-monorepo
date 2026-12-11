@@ -2562,6 +2562,7 @@ const SwapMainLoad = ({
           routeSwapType={swapInitParams?.swapTabSwitchType}
           alerts={alerts}
           isWrapped={!!isWrapped}
+          hideOrderTypeSelect={swapBridgeOnly}
           onOpenOrdersClick={onOpenOrdersClick}
           onSelectRecentTokenPairs={onSelectRecentTokenPairs}
           fromTokenAmountValue={fromTokenAmount.value}
@@ -2620,6 +2621,7 @@ const SwapMainLoad = ({
         supportNetworksReady={!fetchLoading}
         showThirdPartyNotice={showThirdPartyNotice}
         isWrapped={!!isWrapped}
+        hideOrderTypeSelect={swapBridgeOnly}
         providerPanelCapable={foldableProviderPanelTab}
         autoFocusFromInput={autoFocusFromInput}
       />
@@ -2658,6 +2660,7 @@ const SwapMainLoad = ({
     swapBridgeSupportNetworksFilterAllNet,
     storeName,
     isWrapped,
+    swapBridgeOnly,
     swapInitParams?.swapTabSwitchType,
     swapInitParams?.swapSource,
     swapInitParams?.tradeAgainFromHistory,

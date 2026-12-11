@@ -96,6 +96,8 @@ interface ISwapSwapMbContainerProps {
   supportNetworksReady: boolean;
   showThirdPartyNotice?: boolean;
   isWrapped?: boolean;
+  /** A swap opened for one job has no Limit to switch to. */
+  hideOrderTypeSelect?: boolean;
   // Devices whose screen can become wide (a foldable): when the row is wide
   // enough, the quote providers sit beside the form instead of behind a modal
   // and the positions list spans the page below both.
@@ -130,6 +132,7 @@ const SwapSwapMbContainer = ({
   supportNetworksReady,
   showThirdPartyNotice,
   isWrapped,
+  hideOrderTypeSelect,
   providerPanelCapable,
   autoFocusFromInput,
 }: ISwapSwapMbContainerProps) => {
@@ -171,7 +174,7 @@ const SwapSwapMbContainer = ({
   );
   const formContent = (
     <>
-      <SwapOrderTypeSelect pageType={pageType} />
+      {hideOrderTypeSelect ? null : <SwapOrderTypeSelect pageType={pageType} />}
       <SwapQuoteInput
         autoFocusFromInput={autoFocusFromInput}
         onSelectToken={onSelectToken}
