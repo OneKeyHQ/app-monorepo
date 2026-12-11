@@ -76,6 +76,7 @@ import {
   formatBalance,
   numberFormat,
 } from '@onekeyhq/shared/src/utils/numberUtils';
+import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   getSwapHistoryNetworkIdsToEnrich,
@@ -247,9 +248,12 @@ import {
   shouldUpdateSwapHistoryAfterTxState,
 } from './utils/swapHistoryStatusUtils';
 import {
+  STOCK_FUNDING_SOURCE_MIN_USD,
   getStockFundingTokenKey,
   getStockFundingTokenValue,
+  isStockPayNetworkFunded,
   selectStockFundingToken,
+  selectStockTopUpSource,
 } from './utils/swapStockFundingUtils';
 
 import type { IAllNetworkAccountInfo } from './ServiceAllNetwork/ServiceAllNetwork';
@@ -2523,13 +2527,123 @@ export default class ServiceSwap extends ServiceBase {
     });
   }
 
+  // Where the swap on a stock buy's deposit page starts from. The order lives
+  // in STOCK_TOP_UP_SOURCE_ORDER; when nothing there qualifies it is still the
+  // pay network's own native token, so the swap never opens without a From
+  // unless that network cannot swap in place.
+  @backgroundMethod()
+  async getStockTopUpSourceToken({
+    stockFunding,
+    toToken,
+    neededUsd,
+  }: {
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
+    toToken: ISwapToken;
+    // What the buy is short of, when it said so.
+    neededUsd?: string;
+  }): Promise<ISwapToken | undefined> {
+    const { indexedAccountId, otherWalletTypeAccountId } = stockFunding;
+    if (!indexedAccountId && !otherWalletTypeAccountId) {
+      return undefined;
+    }
+    const targetNetworkId = toToken.networkId;
+    const { tokens, stableTokenKeys, canSwapOnTargetNetwork } =
+      await this.getStockFundingTokensMemo(
+        stockFunding.accountKey,
+        indexedAccountId,
+        otherWalletTypeAccountId,
+        targetNetworkId,
+      );
+    // Fee reserves only weigh in when the buy says how much it is short of.
+    const needed = new BigNumber(neededUsd ?? '');
+    const hasShortfall = needed.isFinite() && needed.gt(0);
+    const nativeNetworkIds = hasShortfall
+      ? Array.from(
+          new Set(
+            tokens
+              .filter((token) => token.isNative)
+              .map((token) => token.networkId),
+          ),
+        )
+      : [];
+    // Resolves with no reserve when a network's config cannot be read.
+    const reserves = await Promise.all(
+      nativeNetworkIds.map((networkId) =>
+        this.fetchSwapNativeTokenConfig({ networkId }),
+      ),
+    );
+    const selected = selectStockTopUpSource({
+      tokens,
+      stableTokenKeys,
+      targetNetworkId,
+      neededUsd,
+      reserveGasByNetwork: Object.fromEntries(
+        // Keyed by the network asked about, not by what the response names.
+        reserves.map((config, index) => [
+          nativeNetworkIds[index],
+          config.reserveGas,
+        ]),
+      ),
+    });
+    if (selected || !canSwapOnTargetNetwork) return selected;
+    const heldNative = tokens.find(
+      (token) => token.isNative && token.networkId === targetNetworkId,
+    );
+    if (heldNative) return heldNative;
+    try {
+      // A native token the account holds none of is not among its holdings.
+      const account = await this.getStockFundingNetworkAccount({
+        indexedAccountId,
+        otherWalletTypeAccountId,
+        networkId: targetNetworkId,
+      });
+      const details = await this.fetchSwapTokenDetails({
+        networkId: targetNetworkId,
+        contractAddress: '',
+        accountId: account.id,
+        accountAddress: account.addressDetail?.address ?? account.address,
+        currency: USD_CURRENCY_ID,
+      });
+      return details?.find((token) => token.isNative);
+    } catch {
+      return undefined;
+    }
+  }
+
+  // The account the Pay row itself resolves for a network.
+  private async getStockFundingNetworkAccount({
+    indexedAccountId,
+    otherWalletTypeAccountId,
+    networkId,
+  }: {
+    indexedAccountId?: string;
+    otherWalletTypeAccountId?: string;
+    networkId: string;
+  }) {
+    const deriveType =
+      await this.backgroundApi.serviceNetwork.getGlobalDeriveTypeOfNetwork({
+        networkId,
+      });
+    return this.backgroundApi.serviceAccount.getNetworkAccount({
+      deriveType,
+      indexedAccountId,
+      accountId: indexedAccountId ? undefined : otherWalletTypeAccountId,
+      networkId,
+    });
+  }
+
   private getStockFundingTokensMemo = memoizee(
     async (
       _accountKey: string,
       indexedAccountId: string | undefined,
       otherWalletTypeAccountId: string | undefined,
       targetNetworkId: string,
-    ): Promise<{ tokens: ISwapToken[]; stableTokenKeys?: Set<string> }> => {
+    ): Promise<{
+      // Every native holding, and other holdings worth funding a buy from.
+      tokens: ISwapToken[];
+      stableTokenKeys?: Set<string>;
+      canSwapOnTargetNetwork: boolean;
+    }> => {
       const [swapNetworks, { networks }] = await Promise.all([
         this.getCacheSwapSupportNetworks(),
         this.backgroundApi.serviceNetwork.getAllNetworks({
@@ -2553,14 +2667,23 @@ export default class ServiceSwap extends ServiceBase {
         IMPL_XMR,
         IMPL_DNX,
       ]);
+      const canSwapOnTargetNetwork = swapNetworks.some(
+        (network) =>
+          network.networkId === targetNetworkId &&
+          mainnetIds.has(network.networkId) &&
+          Boolean(network.supportSingleSwap),
+      );
       const { swapSupportAccounts } = await this.getSupportSwapAllAccounts({
         indexedAccountId,
         otherWalletTypeAccountId,
         swapSupportNetworks: swapNetworks.filter(
           (network) =>
-            network.networkId !== targetNetworkId &&
             mainnetIds.has(network.networkId) &&
-            network.supportCrossChainSwap &&
+            // The target network funds itself with a swap in place, every
+            // other network with a bridge.
+            (network.networkId === targetNetworkId
+              ? canSwapOnTargetNetwork
+              : network.supportCrossChainSwap) &&
             !excludedImpls.has(
               networkUtils.getNetworkImpl({ networkId: network.networkId }),
             ),
@@ -2593,13 +2716,15 @@ export default class ServiceSwap extends ServiceBase {
         )
         .filter(
           (token) =>
-            !token.isNative &&
-            Boolean(token.contractAddress) &&
             new BigNumber(token.balanceParsed ?? '0').gt(0) &&
-            getStockFundingTokenValue(token).gte(5),
+            (token.isNative ||
+              (Boolean(token.contractAddress) &&
+                getStockFundingTokenValue(token).gte(
+                  STOCK_FUNDING_SOURCE_MIN_USD,
+                ))),
         );
       const addressesByNetwork = new Map<string, Set<string>>();
-      for (const token of tokens) {
+      for (const token of tokens.filter((item) => !item.isNative)) {
         const addresses = addressesByNetwork.get(token.networkId) ?? new Set();
         addresses.add(token.contractAddress);
         addressesByNetwork.set(token.networkId, addresses);
@@ -2613,6 +2738,7 @@ export default class ServiceSwap extends ServiceBase {
         });
         return {
           tokens,
+          canSwapOnTargetNetwork,
           stableTokenKeys: new Set(
             stableCoins.flatMap((network) =>
               network.results
@@ -2627,10 +2753,115 @@ export default class ServiceSwap extends ServiceBase {
           ),
         };
       } catch {
-        return { tokens };
+        return { tokens, canSwapOnTargetNetwork };
       }
     },
     { max: 20, maxAge: 60_000, promise: true },
+  );
+
+  // The networks, among those given, where the account already holds enough
+  // of a stock pay token to buy with. A network whose lookup fails is named
+  // apart: it is not funded as far as this answer goes, but the caller may
+  // know better from an earlier one.
+  @backgroundMethod()
+  async getStockFundedPayNetworkIds({
+    stockFunding,
+    networkIds,
+  }: {
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
+    networkIds: string[];
+  }): Promise<{ fundedNetworkIds: string[]; failedNetworkIds: string[] }> {
+    const fundedNetworkIds: string[] = [];
+    const failedNetworkIds: string[] = [];
+    if (
+      !stockFunding.indexedAccountId &&
+      !stockFunding.otherWalletTypeAccountId
+    ) {
+      return { fundedNetworkIds, failedNetworkIds };
+    }
+    const ids = Array.from(new Set(networkIds.filter(Boolean)));
+    const results = await Promise.allSettled(
+      ids.map((networkId) =>
+        this.getStockPayNetworkFundedMemo(
+          stockFunding.accountKey,
+          stockFunding.indexedAccountId,
+          stockFunding.otherWalletTypeAccountId,
+          networkId,
+        ),
+      ),
+    );
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        failedNetworkIds.push(ids[index]);
+      } else if (result.value) {
+        fundedNetworkIds.push(ids[index]);
+      }
+    });
+    return { fundedNetworkIds, failedNetworkIds };
+  }
+
+  // Per network, so every stock that trades on it shares one answer. One
+  // balance that covers a buy settles it at once, whatever the other reads
+  // say or take. Short of that, a failed read throws and is not cached; a
+  // settled answer is kept as long as the funding source list above.
+  private getStockPayNetworkFundedMemo = memoizee(
+    async (
+      _accountKey: string,
+      indexedAccountId: string | undefined,
+      otherWalletTypeAccountId: string | undefined,
+      networkId: string,
+    ): Promise<boolean> => {
+      const [config, account] = await Promise.all([
+        this.fetchSpeedSwapConfig({ networkId }),
+        this.getStockFundingNetworkAccount({
+          indexedAccountId,
+          otherWalletTypeAccountId,
+          networkId,
+        }),
+      ]);
+      if (config.unavailable) {
+        throw new OneKeyLocalError('Stock pay tokens are unavailable');
+      }
+      const accountAddress = account.addressDetail?.address ?? account.address;
+      if (!account.id || !accountAddress) {
+        throw new OneKeyLocalError('Stock pay account is unavailable');
+      }
+      const payTokens = (config.speedConfig?.defaultTokens ?? []).filter(
+        (token) => !token.isNative && isStockPayTokenSymbol(token.symbol),
+      );
+      const reads = payTokens.map(async (payToken) => {
+        const details = await this.fetchSwapTokenDetails({
+          protocol: EProtocolOfExchange.STOCK,
+          networkId: payToken.networkId,
+          contractAddress: payToken.contractAddress,
+          accountId: account.id,
+          accountAddress,
+          currency: USD_CURRENCY_ID,
+          throwOnError: true,
+        });
+        const detail = details?.find((item) =>
+          equalTokenNoCaseSensitive({ token1: item, token2: payToken }),
+        );
+        if (detail?.balanceParsed === undefined) {
+          throw new OneKeyLocalError('Stock pay balance is unavailable');
+        }
+        return detail;
+      });
+      // True at the first balance that covers a buy, false once every read
+      // has settled without one.
+      const funded = await new Promise<boolean>((resolve) => {
+        void Promise.allSettled(
+          reads.map(async (read) => {
+            if (isStockPayNetworkFunded([await read])) resolve(true);
+          }),
+        ).then(() => resolve(false));
+      });
+      if (funded) return true;
+      // Every read has settled by now: a failed one throws here.
+      await Promise.all(reads);
+      return false;
+    },
+    { max: 60, maxAge: 60_000, promise: true },
   );
 
   @backgroundMethod()
@@ -6569,6 +6800,7 @@ export default class ServiceSwap extends ServiceBase {
             data?.data.state === ESwapTxHistoryStatus.FAILED ||
             data?.data.state === ESwapTxHistoryStatus.CANCELED ||
             data?.data.state === ESwapTxHistoryStatus.CANCELING ||
+            data?.data.state === ESwapTxHistoryStatus.REFUNDED ||
             data?.data.state === ESwapTxHistoryStatus.PARTIALLY_FILLED
           ) {
             findTxidOrder.status = ESwapTxHistoryStatus.FAILED;
