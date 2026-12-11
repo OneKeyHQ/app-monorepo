@@ -4,6 +4,8 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import extUtils, { setupExpandedTabLookup } from './extUtils';
 
+const mockFallback = jest.fn();
+
 const mockValues: Record<string, string> = {};
 let mockUuid = 0;
 let mockIsBackground = true;
@@ -26,6 +28,17 @@ jest.mock('@onekeyhq/shared/src/utils/sidePanelUtils', () => ({
 jest.mock('../eventBus/appEventBus', () => ({
   EAppEventBusNames: {},
   appEventBus: {},
+}));
+jest.mock('../logger/logger', () => ({
+  defaultLogger: {
+    app: {
+      router: {
+        extensionExpandTabFallback: (...args: unknown[]) => {
+          mockFallback(...args);
+        },
+      },
+    },
+  },
 }));
 jest.mock('./miscUtils', () => ({
   generateUUID: () => {
@@ -187,6 +200,7 @@ describe('expand tab trading navigation', () => {
       expect.any(Function),
     );
     expect(updateTab).not.toHaveBeenCalled();
+    expect(mockFallback).not.toHaveBeenCalled();
   });
 
   it('finds a live expanded renderer when getContexts is unavailable', async () => {
@@ -210,7 +224,11 @@ describe('expand tab trading navigation', () => {
 
   it('opens a new tab when no expanded renderer responds on older Chrome', async () => {
     Object.assign(chrome.runtime, { getContexts: undefined });
-    sendMessage.mockRejectedValueOnce(new OneKeyLocalError('No receiver'));
+    sendMessage.mockRejectedValueOnce(
+      new Error(
+        'Could not establish connection. Receiving end does not exist.',
+      ),
+    );
     const tab = { id: 24, windowId };
     createTab.mockImplementationOnce(
       (_options, callback: (result: typeof tab) => void) => callback(tab),
@@ -221,8 +239,98 @@ describe('expand tab trading navigation', () => {
     );
 
     expect(updateTab).not.toHaveBeenCalled();
+    expect(mockFallback).not.toHaveBeenCalled();
     expect(createTab).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['context-query-failed', false],
+    ['renderer-message-failed', true],
+  ] as const)(
+    'opens a tab and can reuse it after %s',
+    async (reason, legacy) => {
+      const tab = { id: 24, windowId };
+      if (legacy) {
+        Object.assign(chrome.runtime, { getContexts: undefined });
+        sendMessage.mockRejectedValueOnce(new Error('Message port closed'));
+        sendMessage.mockResolvedValueOnce(tab.id);
+      } else {
+        getContexts.mockRejectedValueOnce(new Error('Lookup rejected'));
+        getContexts.mockResolvedValueOnce([
+          {
+            tabId: tab.id,
+            documentUrl: `${origin}/ui-expand-tab.html#/market`,
+          },
+        ]);
+      }
+      createTab.mockImplementationOnce(
+        (_options, callback: (result: typeof tab) => void) => callback(tab),
+      );
+      updateTab.mockImplementationOnce(
+        (_id, _options, callback: (result: typeof tab) => void) =>
+          callback(tab),
+      );
+
+      await expect(extUtils.openExpandTab({ path: '/market' })).resolves.toBe(
+        tab,
+      );
+      expect(updateTab).not.toHaveBeenCalled();
+      await expect(extUtils.openExpandTab({ path: '/perps' })).resolves.toBe(
+        tab,
+      );
+
+      expect(createTab).toHaveBeenCalledTimes(1);
+      expect(updateTab).toHaveBeenCalledTimes(1);
+      expect(mockFallback).toHaveBeenCalledTimes(1);
+      expect(mockFallback).toHaveBeenCalledWith({ step: 'lookup', reason });
+    },
+  );
+
+  it.each([
+    ['tab-closed', 'No tab with id: 23.'],
+    ['update-failed', 'Tabs cannot be edited right now.'],
+  ])(
+    'opens a replacement after a tab update failure (%s)',
+    async (reason, message) => {
+      const tab = { id: 24, windowId };
+      getContexts
+        .mockResolvedValueOnce([
+          { tabId: 23, documentUrl: `${origin}/ui-expand-tab.html` },
+        ])
+        .mockResolvedValueOnce([
+          { tabId: tab.id, documentUrl: `${origin}/ui-expand-tab.html#/perps` },
+        ]);
+      updateTab
+        .mockImplementationOnce((_id, _options, callback: () => void) => {
+          Object.assign(chrome.runtime, { lastError: { message } });
+          callback();
+          Reflect.deleteProperty(chrome.runtime, 'lastError');
+        })
+        .mockImplementationOnce(
+          (_id, _options, callback: (result: typeof tab) => void) =>
+            callback(tab),
+        );
+      createTab.mockImplementationOnce(
+        (_options, callback: (result: typeof tab) => void) => callback(tab),
+      );
+
+      await expect(extUtils.openExpandTab({ path: '/perps' })).resolves.toBe(
+        tab,
+      );
+      await expect(extUtils.openExpandTab({ path: '/market' })).resolves.toBe(
+        tab,
+      );
+
+      expect(createTab).toHaveBeenCalledTimes(1);
+      expect(updateTab).toHaveBeenLastCalledWith(
+        tab.id,
+        { url: `${origin}/ui-expand-tab.html#/market`, active: true },
+        expect.any(Function),
+      );
+      expect(mockFallback).toHaveBeenCalledTimes(1);
+      expect(mockFallback).toHaveBeenCalledWith({ step: 'activate', reason });
+    },
+  );
 
   it('does not give wallet handoffs a rediscovered trading tab', async () => {
     const tradingTab = { id: 23, windowId };

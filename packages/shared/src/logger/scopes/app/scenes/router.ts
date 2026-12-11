@@ -42,6 +42,18 @@ export class RouterScene extends BaseScene {
     return params;
   }
 
+  @LogToLocal({ level: 'warn' })
+  public extensionExpandTabFallback(
+    params:
+      | {
+          step: 'lookup';
+          reason: 'context-query-failed' | 'renderer-message-failed';
+        }
+      | { step: 'activate'; reason: 'tab-closed' | 'update-failed' },
+  ) {
+    return params;
+  }
+
   @LogToLocal()
   public pageMounted(pageName: string) {
     return { pageName };
