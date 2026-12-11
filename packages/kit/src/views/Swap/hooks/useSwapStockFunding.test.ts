@@ -26,11 +26,21 @@ const mockSelectFromToken = jest.fn(async (token: ISwapToken) => {
   mockStore.set(swapSelectFromTokenAtom(), token);
 });
 const mockFetch = jest.fn<Promise<ISwapToken | undefined>, [unknown]>();
+const mockFetchTopUp = jest.fn<Promise<ISwapToken | undefined>, [unknown]>();
+const mockReserveGas = jest.fn(
+  async ({ networkId }: { networkId: string }) => ({
+    networkId,
+    reserveGas: 0.01,
+  }),
+);
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceSwap: {
       getStockFundingFromToken: (params: unknown) => mockFetch(params),
+      getStockTopUpSourceToken: (params: unknown) => mockFetchTopUp(params),
+      fetchSwapNativeTokenConfig: (params: { networkId: string }) =>
+        mockReserveGas(params),
     },
   },
 }));
@@ -83,6 +93,8 @@ beforeEach(() => {
     deriveType: 'default',
   };
   mockFetch.mockReset();
+  mockFetchTopUp.mockReset();
+  mockReserveGas.mockClear();
   mockSelectFromToken.mockClear();
   mockRiskCheck.mockClear();
   mockFetch.mockReturnValue(
@@ -160,4 +172,104 @@ it('leaves From empty when no candidate exists', async () => {
 it('leaves other Swap entries untouched', () => {
   renderHook(() => useSwapStockFunding({ importToToken: toToken }));
   expect(mockFetch).not.toHaveBeenCalled();
+});
+
+describe('amount asked for by the entry', () => {
+  const funded = { ...fromToken, balanceParsed: '500' };
+
+  it('fills the requested amount once the source is selected', async () => {
+    renderHook(() => useSwapStockFunding({ ...params, fromAmount: '60.6' }));
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+    await act(async () => resolve(funded));
+    await waitFor(() =>
+      expect(mockStore.get(swapFromTokenAmountAtom())).toEqual({
+        value: '60.6',
+        isInput: true,
+      }),
+    );
+  });
+
+  it('holds the amount to what the source has', async () => {
+    renderHook(() => useSwapStockFunding({ ...params, fromAmount: '60.6' }));
+    await act(async () => resolve({ ...funded, balanceParsed: '25.5' }));
+    await waitFor(() =>
+      expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('25.5'),
+    );
+  });
+
+  it('keeps an amount typed while the source loaded', async () => {
+    renderHook(() => useSwapStockFunding({ ...params, fromAmount: '60.6' }));
+    mockStore.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });
+    await act(async () => resolve(funded));
+    await waitFor(() =>
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(funded),
+    );
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('10');
+  });
+
+  it('fills nothing when no source is found or none was asked for', async () => {
+    const first = renderHook(() =>
+      useSwapStockFunding({ ...params, fromAmount: '60.6' }),
+    );
+    await act(async () => resolve(undefined));
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+    first.unmount();
+
+    mockFetch.mockResolvedValue(funded);
+    renderHook(() => useSwapStockFunding(params));
+    await waitFor(() =>
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(funded),
+    );
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+  });
+});
+
+describe('opened from the deposit page of a stock buy', () => {
+  const topUp = { ...params, stockFundingTopUp: true, fromAmount: '45.78' };
+  const bnb: ISwapToken = {
+    symbol: 'BNB',
+    networkId: 'evm--56',
+    contractAddress: '',
+    isNative: true,
+    decimals: 18,
+    price: '600',
+    balanceParsed: '0.05',
+  };
+
+  it('asks for the top-up source with what the buy is short of', async () => {
+    const found = { ...fromToken, symbol: 'USDT', balanceParsed: '500' };
+    mockFetchTopUp.mockResolvedValue(found);
+    renderHook(() => useSwapStockFunding(topUp));
+    await waitFor(() =>
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(found),
+    );
+    expect(mockFetchTopUp).toHaveBeenCalledWith({
+      stockFunding: params.stockFunding,
+      toToken,
+      neededUsd: '45.78',
+    });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockReserveGas).not.toHaveBeenCalled();
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('45.78');
+  });
+
+  it('fills a native source at its price, short of its fee reserve', async () => {
+    mockFetchTopUp.mockResolvedValue(bnb);
+    renderHook(() => useSwapStockFunding(topUp));
+    await waitFor(() =>
+      expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('0.04'),
+    );
+    expect(mockReserveGas).toHaveBeenCalledWith({ networkId: 'evm--56' });
+    expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(bnb);
+  });
+
+  it('selects an empty native source without an amount', async () => {
+    const empty = { ...bnb, balanceParsed: '0' };
+    mockFetchTopUp.mockResolvedValue(empty);
+    renderHook(() => useSwapStockFunding(topUp));
+    await waitFor(() =>
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(empty),
+    );
+    expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+  });
 });
