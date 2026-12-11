@@ -12,12 +12,17 @@ import type {
   IFloatingChartHost,
   IFloatingChartState,
 } from '@onekeyhq/shared/src/modules/FloatingChart/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+// What an error's text can carry, which the log must not.
+const MOCK_ERROR_DETAIL = 'https://app.example/static/js/4821.chunk.js';
 
 let mockState: IFloatingChartState = { isOpen: false };
 let mockAppearance = { locale: 'en' } as IFloatingChartAppearance;
 let mockIsSplitDetailActive = false;
 let mockSyncLoadFails = false;
 let mockWindowLoadFails = false;
+let mockChartPageLoadFails = false;
 let mockIsLocked = false;
 let mockRestore: ((coin: string) => void) | undefined;
 const mockStateListeners = new Set<() => void>();
@@ -27,6 +32,13 @@ const mockOpenPerpsChartPage = jest.fn<
   Promise<void>,
   [{ coin: string; getIsSplitDetailActive: () => boolean }]
 >(async () => undefined);
+const mockLogError = jest.fn<void, [string]>();
+
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (message: string) => mockLogError(message) } },
+  },
+}));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   useAppIsLockedAtom: () => [mockIsLocked],
@@ -109,10 +121,23 @@ jest.mock(
   '../../../views/Perp/components/FloatingChart/usePerpsFloatingChartAppearance',
   () => ({ usePerpsFloatingChartAppearance: () => mockAppearance }),
 );
-jest.mock('../../../views/Perp/utils/openPerpsChartPage', () => ({
-  openPerpsChartPage: (...args: Parameters<typeof mockOpenPerpsChartPage>) =>
-    mockOpenPerpsChartPage(...args),
-}));
+jest.mock('../../../views/Perp/utils/openPerpsChartPage', () => {
+  // As a chunk that fails to load: the import rejects, and the next one
+  // loads the chunk again.
+  if (mockChartPageLoadFails) {
+    // Named as the bundler names its error.
+    throw Object.assign(
+      new OneKeyLocalError(
+        `Loading chunk 4821 failed. (error: ${MOCK_ERROR_DETAIL})`,
+      ),
+      { name: 'ChunkLoadError' },
+    );
+  }
+  return {
+    openPerpsChartPage: (...args: Parameters<typeof mockOpenPerpsChartPage>) =>
+      mockOpenPerpsChartPage(...args),
+  };
+});
 
 function setState(state: IFloatingChartState) {
   act(() => {
@@ -129,6 +154,7 @@ describe('floating chart root container', () => {
     mockIsSplitDetailActive = false;
     mockSyncLoadFails = false;
     mockWindowLoadFails = false;
+    mockChartPageLoadFails = false;
     mockIsLocked = false;
   });
   afterEach(cleanup);
@@ -238,6 +264,83 @@ describe('floating chart root container', () => {
     setState({ isOpen: true, coin: 'BTC' });
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
     expect(mockClose).not.toHaveBeenCalled();
+  });
+
+  // Ahead of the tests that load the chart page: a loaded chunk stays loaded.
+  describe('a return from the window that does not reach the chart page', () => {
+    const unhandledRejection = jest.fn();
+    let platform: ReturnType<typeof jest.replaceProperty> | undefined;
+
+    // Long enough for a rejection nobody handles to be reported.
+    const settle = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+    beforeEach(() => {
+      // The windows the user returns from are the ones iOS and Android draw.
+      platform = jest.replaceProperty(platformEnv, 'appPlatform', 'ios');
+      unhandledRejection.mockClear();
+      process.on('unhandledRejection', unhandledRejection);
+    });
+    afterEach(() => {
+      process.off('unhandledRejection', unhandledRejection);
+      platform?.restore();
+    });
+
+    it('logs a chart page that fails to load, and loads it on the next return', async () => {
+      mockChartPageLoadFails = true;
+      render(<PerpsFloatingChartContainer />);
+      mockRestore?.('BTC');
+      await waitFor(() => expect(mockLogError).toHaveBeenCalledTimes(1));
+      await settle();
+
+      // The stage, the platform and the kind of error, without its text.
+      expect(mockLogError).toHaveBeenCalledWith(
+        'Perps floating chart restore failed at loadChartPage on ios: {"className":"OneKeyLocalError","code":-99999,"name":"ChunkLoadError"}',
+      );
+      expect(mockOpenPerpsChartPage).not.toHaveBeenCalled();
+      expect(unhandledRejection).not.toHaveBeenCalled();
+      // The window is the user's to open again.
+      expect(mockClose).not.toHaveBeenCalled();
+      expect(mockState).toEqual({ isOpen: false });
+
+      mockChartPageLoadFails = false;
+      mockRestore?.('BTC');
+      await waitFor(() =>
+        expect(mockOpenPerpsChartPage).toHaveBeenCalledTimes(1),
+      );
+      expect(mockOpenPerpsChartPage.mock.calls[0][0].coin).toBe('BTC');
+      await settle();
+      expect(mockLogError).toHaveBeenCalledTimes(1);
+      expect(unhandledRejection).not.toHaveBeenCalled();
+    });
+
+    it('logs a chart page that fails to open, and opens it on the next return', async () => {
+      mockOpenPerpsChartPage.mockRejectedValueOnce(
+        new OneKeyLocalError(`Navigation rejected: ${MOCK_ERROR_DETAIL}`),
+      );
+      render(<PerpsFloatingChartContainer />);
+      mockRestore?.('xyz:NVDA');
+      await waitFor(() => expect(mockLogError).toHaveBeenCalledTimes(1));
+      await settle();
+
+      expect(mockLogError).toHaveBeenCalledWith(
+        'Perps floating chart restore failed at openChartPage on ios: {"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}',
+      );
+      expect(mockOpenPerpsChartPage).toHaveBeenCalledTimes(1);
+      expect(unhandledRejection).not.toHaveBeenCalled();
+      expect(mockClose).not.toHaveBeenCalled();
+      expect(mockState).toEqual({ isOpen: false });
+
+      mockRestore?.('xyz:NVDA');
+      await waitFor(() =>
+        expect(mockOpenPerpsChartPage).toHaveBeenCalledTimes(2),
+      );
+      await settle();
+      expect(mockLogError).toHaveBeenCalledTimes(1);
+      expect(unhandledRejection).not.toHaveBeenCalled();
+    });
   });
 
   it('opens the chart page when the user returns from the window', async () => {

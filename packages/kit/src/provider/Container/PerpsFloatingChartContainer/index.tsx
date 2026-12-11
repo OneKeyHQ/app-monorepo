@@ -9,8 +9,12 @@ import {
 
 import { useIsSplitDetailActive } from '@onekeyhq/components';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import floatingChart from '@onekeyhq/shared/src/modules/FloatingChart';
 import type { IFloatingChartHost } from '@onekeyhq/shared/src/modules/FloatingChart/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
 import { ErrorBoundarySimple } from '../../../components/ErrorBoundary';
 
@@ -24,6 +28,38 @@ const loadPerpsFloatingChartWindow = () =>
   import('../../../views/Perp/components/FloatingChart/PerpsFloatingChartWindow').then(
     (m) => ({ default: m.PerpsFloatingChartWindow }),
   );
+
+/** Where the user's return from the window to the chart page can fail. */
+type IRestoreStage = 'loadChartPage' | 'openChartPage';
+
+/**
+ * Brings up the chart page the user returns to from the window, which has
+ * closed by then. A failure leaves the app where it is: the page's button
+ * opens the window again, and the next return loads and opens the page anew.
+ */
+async function restorePerpsChartPage({
+  coin,
+  getIsSplitDetailActive,
+}: {
+  coin: string;
+  getIsSplitDetailActive: () => boolean;
+}) {
+  let stage: IRestoreStage = 'loadChartPage';
+  try {
+    const { openPerpsChartPage } =
+      await import('../../../views/Perp/utils/openPerpsChartPage');
+    stage = 'openChartPage';
+    await openPerpsChartPage({ coin, getIsSplitDetailActive });
+  } catch (error) {
+    // The kind of error only: its text can quote what it failed on.
+    const { name, className, code } = toPlainErrorObject(error);
+    defaultLogger.app.error.log(
+      `Perps floating chart restore failed at ${stage} on ${
+        platformEnv.appPlatform ?? 'unknown'
+      }: ${stringUtils.stableStringify({ name, className, code })}`,
+    );
+  }
+}
 
 /** Should it fail to load, the window stays as it is and so does the app. */
 function OpenFloatingChartSync() {
@@ -100,13 +136,10 @@ export function PerpsFloatingChartContainer() {
   useEffect(
     () =>
       floatingChart.onRestore((restoredCoin) => {
-        void import('../../../views/Perp/utils/openPerpsChartPage').then(
-          ({ openPerpsChartPage }) =>
-            openPerpsChartPage({
-              coin: restoredCoin,
-              getIsSplitDetailActive: () => isSplitDetailActiveRef.current,
-            }),
-        );
+        void restorePerpsChartPage({
+          coin: restoredCoin,
+          getIsSplitDetailActive: () => isSplitDetailActiveRef.current,
+        });
       }),
     [],
   );
