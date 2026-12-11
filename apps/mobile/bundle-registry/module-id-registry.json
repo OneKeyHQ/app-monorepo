@@ -23976,6 +23976,7 @@
     "packages/kit/src/hooks/useWindowControlsLeadingMargin.ts": 10334,
     "packages/kit/src/hooks/webDeviceFilters.ts": 5417,
     "packages/kit/src/index.tsx": 16854,
+    "packages/kit/src/provider/AppResetStartupGate.tsx": 19217,
     "packages/kit/src/provider/Bootstrap.tsx": 14986,
     "packages/kit/src/provider/Container/AirGapQrcodeDialogContainer/AirGapQrcodeDialogContainer.tsx": 19785,
     "packages/kit/src/provider/Container/AirGapQrcodeDialogContainer/index.tsx": 4685,
