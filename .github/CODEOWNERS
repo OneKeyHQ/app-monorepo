@@ -63,6 +63,7 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 # Shared UI foundations (core infrastructure & app-wide interaction primitives)
 /packages/components/tamagui.config.ts  @OneKeyHQ/big-fe-reviewer
 /packages/components/tamagui.animations*.ts  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/shared/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/hocs/Provider/*.ts  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/hocs/Provider/*.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/hocs/Provider/hooks/  @OneKeyHQ/big-fe-reviewer
@@ -81,11 +82,13 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/composite/HeaderScrollGestureContext.ts  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/content/QRCode/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/content/NumberSizeableText/  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/utils/numberUtils.ts  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/Popover/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/LazyPopover.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/ActionList/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/actions/Toast/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/primitives/Button/index.tsx  @OneKeyHQ/big-fe-reviewer
+/packages/components/src/primitives/Button/useEvent.ts  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/forms/Input/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/forms/Form/  @OneKeyHQ/big-fe-reviewer
 /packages/components/src/forms/OTPInput/  @OneKeyHQ/big-fe-reviewer
@@ -148,6 +151,7 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/signer/  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/commands/sign.ts  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/commands/transfer.ts  @OneKeyHQ/big-fe-reviewer
+/apps/cli/src/schemas/common.ts  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/schemas/sign-schema.ts  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/schemas/transfer-schema.ts  @OneKeyHQ/big-fe-reviewer
 /apps/cli/src/commands/swap/  @OneKeyHQ/big-fe-reviewer
@@ -163,12 +167,17 @@ Cargo.lock  @OneKeyHQ/big-fe-reviewer
 /packages/shared/src/utils/passphraseUtils*  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/Onboarding/pages/ConnectHardwareWallet/passphraseStateUtils*  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/DeviceManagement/pages/DeviceDetailsModal/dialog/DialogPassphraseEnable.tsx  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/components/Hardware/HardwareEnterPhase.tsx  @OneKeyHQ/big-fe-reviewer
+/packages/kit/src/components/Hardware/HardwareEnterPhase.utils.ts  @OneKeyHQ/big-fe-reviewer
 *PrivateKey*.ts  @OneKeyHQ/big-fe-reviewer
 *PrivateKey*.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/components/WebView/  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/WebView/pages/WebViewModal/index.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/WebView/pages/WebViewPage.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/views/WebView/utils/dappWebViewNavigationPolicy.ts  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/utils/webViewUrlSafety.ts  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/utils/uriUtils.ts  @OneKeyHQ/big-fe-reviewer
+/packages/shared/src/consts/deeplinkConsts.tsx  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/routes/config/deeplink/index.ts  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/routes/config/deeplink/handler*  @OneKeyHQ/big-fe-reviewer
 /packages/kit/src/routes/config/deeplink/binance*  @OneKeyHQ/big-fe-reviewer
