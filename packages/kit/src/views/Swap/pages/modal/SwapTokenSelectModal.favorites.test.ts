@@ -878,6 +878,30 @@ describe('Swap token selector favorites', () => {
           }),
         ).toEqual([googlFavorite]);
       });
+
+      it('is the stock sharing the row its only Swap token was saved for', () => {
+        const googlXFavorite = buildSwapFavoriteWatchlistItem(googlX);
+        const sharedFavorites = [googlXFavorite, googlFavorite];
+        const { entries } = resolveRows({
+          favorites: sharedFavorites,
+          networks: networks.filter(
+            (network) => network.networkId === 'sol--101',
+          ),
+          listings,
+          tokenDetails: googlDetails,
+        });
+
+        // The token's own favorite owns the one row; the stock shares it.
+        expect(entries).toHaveLength(1);
+        expect(
+          findSwapTokenListingFavorites({
+            token: googlX,
+            favorites: sharedFavorites,
+            listings,
+            entries,
+          }),
+        ).toEqual([googlFavorite]);
+      });
     });
 
     describe('as list rows', () => {

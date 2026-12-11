@@ -480,6 +480,8 @@ const SwapTokenSelectPage = ({
   // selector session. The network atom keeps its network meanwhile, so the
   // account and the network list behind the view stay as they are.
   const [favoritesSelected, setFavoritesSelected] = useState(false);
+  // The search a user brings into Favorites, as opposed to one typed there.
+  const [favoritesEntryKeyword, setFavoritesEntryKeyword] = useState('');
   const showFavoritesView = favoritesEnabled && favoritesSelected;
   // Favorites are filtered locally: the network list keeps its unfiltered
   // request while that view is shown.
@@ -1089,9 +1091,10 @@ const SwapTokenSelectPage = ({
     [scrollTokenListToTop, setCurrentSelectNetwork],
   );
   const onSelectFavorites = useCallback(() => {
+    setFavoritesEntryKeyword(searchKeyword);
     setFavoritesSelected(true);
     scrollTokenListToTop();
-  }, [scrollTokenListToTop]);
+  }, [scrollTokenListToTop, searchKeyword]);
 
   const { copyText, getClipboard } = useClipboard();
 
@@ -1577,11 +1580,13 @@ const SwapTokenSelectPage = ({
   // With nothing saved there is nothing to filter: a search typed in the
   // empty Favorites view is a search of every network, or of the one network
   // this selector allows. It waits for the keyword to settle, so the view
-  // changes once, into that search.
+  // changes once, into that search. A search brought in from another list
+  // stays, so choosing Favorites still shows its recommendations.
   const searchNetworkOfEmptyFavorites =
     showFavoritesView &&
     favoriteView.hasNoFavorites &&
     debouncedSearchKeyword &&
+    debouncedSearchKeyword !== favoritesEntryKeyword &&
     !isDebouncedSearchKeywordSettling
       ? [allNetwork, ...swapAllSupportNetworks].find(
           (network) => network && !disableNetworks.includes(network.networkId),

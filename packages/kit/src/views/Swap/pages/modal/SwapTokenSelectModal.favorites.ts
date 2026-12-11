@@ -250,7 +250,13 @@ export type ISwapFavoriteGroupMember = {
  * several tokens is a group of them.
  */
 export type ISwapFavoriteEntry =
-  | { kind: 'token'; favorite: IMarketWatchListItemV2; token: ISwapToken }
+  | {
+      kind: 'token';
+      favorite: IMarketWatchListItemV2;
+      // Later favorites that stand for the same token and share this row.
+      aliases: IMarketWatchListItemV2[];
+      token: ISwapToken;
+    }
   | {
       kind: 'group';
       favorite: IMarketWatchListItemV2;
@@ -313,7 +319,10 @@ export function resolveSwapFavoriteEntries({
   const entries: ISwapFavoriteEntry[] = [];
   const pendingListings: IMarketWatchListItemV2[] = [];
   const pendingLookups: IMarketWatchListItemV2[] = [];
-  const listedTokenKeys = new Set<string>();
+  const tokenRows = new Map<
+    string,
+    Extract<ISwapFavoriteEntry, { kind: 'token' }>
+  >();
   // Every request a favorite needs counts, answered or not. A listing costs
   // one request until it is known and one more per token after that.
   let remainingLookups = lookupLimit;
@@ -408,11 +417,17 @@ export function resolveSwapFavoriteEntries({
     // One token is one row, whichever favorites stand for it: two saved
     // aliases of a native token, or a token and the asset it belongs to.
     const tokenKey = token && getSwapTokenFavoriteKey(token);
-    if (!token || !tokenKey || listedTokenKeys.has(tokenKey)) {
+    if (!token || !tokenKey) {
       return;
     }
-    listedTokenKeys.add(tokenKey);
-    entries.push({ kind: 'token', favorite, token });
+    const row = tokenRows.get(tokenKey);
+    if (row) {
+      row.aliases.push(favorite);
+      return;
+    }
+    const entry = { kind: 'token' as const, favorite, aliases: [], token };
+    tokenRows.set(tokenKey, entry);
+    entries.push(entry);
   });
   return {
     entries,
@@ -459,7 +474,9 @@ export function findSwapTokenListingFavorites({
     entries.flatMap((entry) =>
       entry.kind === 'token' &&
       getSwapTokenFavoriteKey(entry.token) === tokenKey
-        ? [getMarketWatchlistKey(entry.favorite)]
+        ? [entry.favorite, ...entry.aliases].map((item) =>
+            getMarketWatchlistKey(item),
+          )
         : [],
     ),
   );
