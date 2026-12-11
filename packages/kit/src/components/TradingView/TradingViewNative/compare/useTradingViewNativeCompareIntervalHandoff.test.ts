@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
 
-import { act, renderHook } from '@testing-library/react';
+import { Suspense, createElement, useLayoutEffect } from 'react';
+
+import { act, render, renderHook } from '@testing-library/react';
 
 import { getTradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
 
@@ -271,5 +273,63 @@ describe('TradingViewNative compare interval handoff', () => {
     const otherSymbol = chartView(FOUR_HOURS, compared('loading'));
     rerender({ seriesKey: 'hyperliquid:mainnet:BTC', view: otherSymbol });
     expect(result.current).toBe(otherSymbol);
+  });
+
+  it('keeps showing the frame it drew last when React discards a render', async () => {
+    // A sibling that suspends makes React discard the render it is in.
+    let resume: () => void = () => {};
+    const suspended = new Promise<void>((resolve) => {
+      resume = () => resolve();
+    });
+    function Sibling({ suspend }: { suspend: boolean }) {
+      if (suspend) {
+        throw suspended;
+      }
+      return null;
+    }
+    const drawnFrames: ITradingViewNativeCompareIntervalView[] = [];
+    function Chart({ view }: { view: ITradingViewNativeCompareIntervalView }) {
+      const frame = useTradingViewNativeCompareIntervalHandoff({
+        seriesKey: MAIN_SERIES,
+        view,
+      });
+      useLayoutEffect(() => {
+        drawnFrames.push(frame);
+      });
+      return null;
+    }
+    const screen = (
+      view: ITradingViewNativeCompareIntervalView,
+      suspend = false,
+    ) =>
+      createElement(
+        Suspense,
+        { fallback: null },
+        createElement(Chart, { view }),
+        createElement(Sibling, { suspend }),
+      );
+
+    const hour = chartView(HOUR, compared('ready'));
+    const { rerender } = render(screen(hour));
+    // The chart's own candles of 4H are in; ETH's are still loading.
+    rerender(screen(chartView(FOUR_HOURS, compared('loading'))));
+    // ETH's 4H candles come in a render that React discards.
+    rerender(screen(chartView(FOUR_HOURS, compared('ready')), true));
+    // 1D is picked; its own candles are in and ETH's are loading.
+    rerender(screen(chartView(DAY, compared('loading'))));
+    await act(async () => {
+      resume();
+      await suspended;
+    });
+
+    // 4H was never drawn, so the wait for 1D goes on showing 1H.
+    expect(
+      drawnFrames.map((frame) => frame.displayedInterval.value),
+    ).not.toContain(FOUR_HOURS.value);
+    const lastFrame = drawnFrames[drawnFrames.length - 1];
+    expect(lastFrame.displayedInterval).toBe(HOUR);
+    expect(lastFrame.points).toBe(hour.points);
+    expect(lastFrame.compareSeriesData).toBe(hour.compareSeriesData);
+    expect(lastFrame.isSwitchingInterval).toBe(true);
   });
 });

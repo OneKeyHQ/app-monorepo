@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
@@ -103,7 +103,6 @@ export function useTradingViewNativeCompareIntervalHandoff({
     [view.compareSeriesData],
   );
   const notReadyCountRef = useRef(notReadyCount);
-  notReadyCountRef.current = notReadyCount;
   const canShowLoaded = notReadyCount === 0;
   const isWaiting =
     shown.seriesKey === seriesKey &&
@@ -115,11 +114,16 @@ export function useTradingViewNativeCompareIntervalHandoff({
   ) {
     setShown({ interval: loadedInterval, seriesKey });
   }
+  // The refs change after a commit only: React can discard a render, and a
+  // later wait would then show a frame the chart never drew.
   const shownViewRef = useRef(view);
-  if (!isWaiting) {
-    shownViewRef.current = view;
-  }
-  const shownView = shownViewRef.current;
+  useLayoutEffect(() => {
+    notReadyCountRef.current = notReadyCount;
+    if (!isWaiting) {
+      shownViewRef.current = view;
+    }
+  });
+  const shownView = isWaiting ? shownViewRef.current : view;
 
   const timeoutLogRef = useRef<ITimeoutLog>({
     loggedAt: Number.NEGATIVE_INFINITY,
