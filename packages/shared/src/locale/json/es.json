@@ -6489,6 +6489,8 @@
   "swap.total_saved": "Total ahorrado",
   "swap_account.to_address_edit_button": "Reiniciar",
   "swap_button_trade_again": "Otro swap",
+  "swap_enable_network_trading__action": "Habilitar trading en la red {network}",
+  "swap_enable_token_trading__action": "Habilitar trading de {token}",
   "swap_history.all_history": "Todo el historial",
   "swap_history.all_history_title": "Borrar todo el historial",
   "swap_history.pending_history": "Historial pendiente",
