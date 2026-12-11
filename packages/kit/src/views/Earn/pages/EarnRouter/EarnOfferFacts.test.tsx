@@ -1,23 +1,45 @@
 /** @jest-environment jsdom */
 import type { ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 
 import type { IStakeEarnDetail } from '@onekeyhq/shared/types/staking';
 
+import { resetEarnExitRows } from './earnExitWays';
 import { EarnOfferFacts } from './EarnOfferFacts';
 
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
+    locale: 'en-US',
     formatMessage: ({ id }: { id: string }) => id,
     formatDate: () => '30 Jan 2027',
   }),
 }));
 jest.mock('@onekeyhq/components', () => {
-  const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const Box = ({
+    children,
+    testID,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+  }) => <div data-testid={testID}>{children}</div>;
   return {
+    // Shut, it holds nothing
+    HeightTransition: ({
+      children,
+      hide,
+    }: {
+      children?: ReactNode;
+      hide?: boolean;
+    }) => (hide ? null : <div>{children}</div>),
     Icon: () => null,
     Image: () => null,
     SizableText: ({
@@ -85,15 +107,14 @@ jest.mock('@onekeyhq/shared/src/utils/earnUtils', () => ({
   __esModule: true,
   default: { shouldSendEarnProtocolVault: () => true },
 }));
-jest.mock(
-  '../../../Staking/components/ProtocolDetails/DottedUnderline',
-  () => ({
-    DOTTED_UNDERLINE_PROPS: {
-      textDecorationLine: 'underline',
-      textDecorationStyle: 'dotted',
+jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
+  __esModule: true,
+  default: {
+    toastIfErrorDisable: (error: { autoToast?: boolean }) => {
+      error.autoToast = false;
     },
-  }),
-);
+  },
+}));
 jest.mock('../../../Staking/components/ProtocolDetails/EarnText', () => ({
   EarnText: ({ text }: { text?: { text: string } }) => (
     <span>{text?.text}</span>
@@ -192,85 +213,17 @@ it('keeps the way to the details page shut while a deposit runs (EARN-09)', () =
   expect(onDetails).toHaveBeenCalledWith(vault);
 });
 
-describe("the card's line on getting the money out (VAULT-07)", () => {
-  const proxy = jest.requireMock<{
-    default: { serviceStaking?: { getProtocolDetailsV2: jest.Mock } };
-  }>('@onekeyhq/kit/src/background/instance/backgroundApiProxy').default;
-  const redemptionTip = {
-    title: { text: 'About redemption' },
-    description: { text: 'Redemption takes 7 days.' },
+// How the money comes back out, under the card's first row (12-11): each way
+// the withdraw window itself quotes, when it arrives and what it costs
+describe('the ways out in the card under the form', () => {
+  type IService = {
+    getProtocolDetailsV2: jest.Mock;
+    getEarnAccount?: jest.Mock;
+    getTransactionConfirmation?: jest.Mock;
   };
-  const vaultAt = (address: string) =>
-    ({
-      ...vault,
-      key: address,
-      item: { ...vault.item, provider: { name: 'morpho', vault: address } },
-    }) as IEarnDesktopHoldOffer;
-  const showFacts = async (
-    offer: IEarnDesktopHoldOffer,
-    detail: unknown,
-    props: { isPhoneStrip?: boolean; depositedFiatValue?: number } = {},
-  ) => {
-    proxy.serviceStaking = {
-      getProtocolDetailsV2: jest
-        .fn()
-        .mockResolvedValue(detail as IStakeEarnDetail),
-    };
-    render(
-      <EarnOfferFacts
-        offer={offer}
-        symbol="USDC"
-        isShown
-        onDetails={jest.fn()}
-        {...props}
-      />,
-    );
-    await act(async () => {
-      await Promise.resolve();
-    });
-  };
-
-  afterEach(() => {
-    delete proxy.serviceStaking;
-    mockApyParts = undefined;
-  });
-
-  // The strip's cell under its own title (D200, P410), not a bare value
-  it('says it as the server words it for the vault, ahead of any tip', async () => {
-    await showFacts(vaultAt('0xfact'), {
-      facts: [
-        { key: 'apy', title: { text: 'APY' }, value: { text: '4%' } },
-        {
-          key: 'withdraw',
-          title: { text: 'Withdraw' },
-          value: { text: ' Instant, any amount ' },
-        },
-      ],
-      protocolTips: { tips: [redemptionTip] },
-    });
-    expect(screen.getByText('Withdraw')).toBeTruthy();
-    expect(screen.getByText('Instant, any amount')).toBeTruthy();
-    expect(screen.queryByTestId('earn-offer-note')).toBeNull();
-  });
-
-  it('keeps the redemption tip where the server names no way out', async () => {
-    await showFacts(vaultAt('0xtip'), {
-      facts: [
-        { key: 'withdraw', title: { text: 'Withdraw' }, value: { text: ' ' } },
-      ],
-      protocolTips: { tips: [redemptionTip] },
-    });
-    // By its own title, whole; its words behind it (12-10)
-    expect(screen.getByTestId('earn-offer-note').textContent).toBe(
-      'About redemption',
-    );
-  });
-});
-
-describe("the strip under the phone's form (P410)", () => {
-  const proxy = jest.requireMock<{
-    default: { serviceStaking?: { getProtocolDetailsV2: jest.Mock } };
-  }>('@onekeyhq/kit/src/background/instance/backgroundApiProxy').default;
+  const proxy = jest.requireMock<{ default: { serviceStaking?: IService } }>(
+    '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
+  ).default;
   const DAY_MS = 24 * 60 * 60 * 1000;
   const vaultAt = (address: string) =>
     ({
@@ -278,6 +231,32 @@ describe("the strip under the phone's form (P410)", () => {
       key: address,
       item: { ...vault.item, provider: { name: 'morpho', vault: address } },
     }) as IEarnDesktopHoldOffer;
+  const twoWays = {
+    withdrawPath: {
+      type: 'confirm',
+      data: {
+        confirmBoxes: [
+          {
+            withdrawType: 'queued',
+            title: { text: 'Queued withdrawal' },
+            description: { text: '1 USDC' },
+            subtitle: { text: 'Claimable in ~ 7 day(s)' },
+            subtitleDescription: {
+              text: 'No withdrawal fee',
+              color: '$textSuccess',
+            },
+          },
+          {
+            withdrawType: 'instant',
+            title: { text: 'Instant withdrawal' },
+            description: { text: '0.995 USDC' },
+            subtitle: { text: 'Receive immediately' },
+            subtitleDescription: { text: '0.5% fee by provider' },
+          },
+        ],
+      },
+    },
+  };
   const bonusDetail = () => ({
     apyDetail: {
       button: {
@@ -291,164 +270,186 @@ describe("the strip under the phone's form (P410)", () => {
       },
     },
   });
-  const tipDetail = {
-    protocolTips: {
-      tips: [
-        {
-          title: { text: 'About redemption' },
-          description: { text: 'Redemption takes 7 days.' },
-        },
-      ],
-    },
-  };
   const showFacts = async (
     offer: IEarnDesktopHoldOffer,
-    detail: unknown,
-    props: { isPhoneStrip?: boolean; depositedFiatValue?: number } = {},
+    {
+      detail = {},
+      quote,
+      quoteError,
+      ...props
+    }: {
+      detail?: unknown;
+      quote?: unknown;
+      quoteError?: Error;
+      isPhoneStrip?: boolean;
+      depositedFiatValue?: number;
+      name?: string;
+      accountId?: string;
+    } = {},
   ) => {
+    const getTransactionConfirmation = jest.fn();
+    if (quoteError) getTransactionConfirmation.mockRejectedValue(quoteError);
+    else getTransactionConfirmation.mockResolvedValue(quote ?? {});
     proxy.serviceStaking = {
       getProtocolDetailsV2: jest
         .fn()
         .mockResolvedValue(detail as IStakeEarnDetail),
+      getEarnAccount: jest.fn().mockResolvedValue({ accountAddress: '0xme' }),
+      getTransactionConfirmation,
     };
     render(
       <EarnOfferFacts
         offer={offer}
         symbol="USDC"
         isShown
+        accountId="hd-1--evm"
         onDetails={jest.fn()}
         {...props}
       />,
     );
     await act(async () => {
       await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
     });
+    return getTransactionConfirmation;
   };
+  const strip = () => screen.getByTestId('earn-offer-details');
+  const exit = () => screen.getByTestId('earn-offer-exit');
 
+  beforeEach(() => {
+    resetEarnExitRows();
+  });
   afterEach(() => {
     delete proxy.serviceStaking;
     mockApyParts = undefined;
   });
 
-  it('puts the bonus and its end in one cell', async () => {
-    mockApyParts = { bonus: '+1.49%', bonusColor: '$textSuccess' };
-    await showFacts(vaultAt('0xbonus-phone'), bonusDetail(), {
-      isPhoneStrip: true,
-    });
-    expect(screen.getByText('Bonus, 47 days')).toBeTruthy();
-    expect(screen.queryByText('Ends in')).toBeNull();
-  });
-
-  it('keeps the end in a cell of its own beside the form', async () => {
-    mockApyParts = { bonus: '+1.49%', bonusColor: '$textSuccess' };
-    await showFacts(vaultAt('0xbonus-wide'), bonusDetail());
-    expect(screen.getByText('Bonus')).toBeTruthy();
-    expect(screen.getByText('Ends in')).toBeTruthy();
-    expect(screen.getByText('47 days')).toBeTruthy();
-  });
-
-  it('drops the mark beside the figures: the strip opens the vault page', async () => {
-    await showFacts(vaultAt('0xmark-phone'), tipDetail, {
-      isPhoneStrip: true,
+  it('lists each way with its time and its cost, as the withdraw window quotes them', async () => {
+    const quote = await showFacts(vaultAt('0xways'), {
+      quote: twoWays,
       depositedFiatValue: 20,
     });
-    expect(screen.queryByTestId('earn-offer-note')).toBeNull();
-  });
-
-  it('keeps the point under the strip on the desktop design', async () => {
-    await showFacts(vaultAt('0xmark-wide'), tipDetail, {
-      depositedFiatValue: 20,
-    });
-    expect(screen.getByTestId('earn-offer-note')).toBeTruthy();
-  });
-});
-
-describe('the point under the desktop strip (12-10)', () => {
-  const proxy = jest.requireMock<{
-    default: { serviceStaking?: { getProtocolDetailsV2: jest.Mock } };
-  }>('@onekeyhq/kit/src/background/instance/backgroundApiProxy').default;
-  const vaultAt = (address: string) =>
-    ({
-      ...vault,
-      key: address,
-      item: { ...vault.item, provider: { name: 'morpho', vault: address } },
-    }) as IEarnDesktopHoldOffer;
-  const tipDetail = {
-    protocolTips: {
-      tips: [
-        {
-          title: { text: 'About redemption' },
-          description: {
-            text: 'Redemption takes 7 days. Funds stay in the vault meanwhile.',
-          },
-        },
-      ],
-    },
-  };
-  const showFacts = async (
-    offer: IEarnDesktopHoldOffer,
-    props: {
-      isPhoneStrip?: boolean;
-      depositedFiatValue?: number;
-      name?: string;
-    } = {},
-  ) => {
-    proxy.serviceStaking = {
-      getProtocolDetailsV2: jest
-        .fn()
-        .mockResolvedValue(tipDetail as unknown as IStakeEarnDetail),
-    };
-    render(
-      <EarnOfferFacts
-        offer={offer}
-        symbol="USDC"
-        isShown
-        onDetails={jest.fn()}
-        {...props}
-      />,
+    // Asked as the withdraw window asks, for the account on the offer's
+    // network and no amount in particular
+    expect(quote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: 'evm--1',
+        provider: 'morpho',
+        symbol: 'USDC',
+        vault: '0xways',
+        accountAddress: '0xme',
+        action: 'unstake',
+      }),
     );
-    await act(async () => {
-      await Promise.resolve();
-    });
-  };
-  const note = () => screen.getByTestId('earn-offer-note');
-  const strip = () => screen.getByTestId('earn-offer-details');
-
-  afterEach(() => {
-    delete proxy.serviceStaking;
-  });
-
-  it('reads in its own line beside the figures, its tip behind a dotted rule', async () => {
-    await showFacts(vaultAt('0xnote-cells'), { depositedFiatValue: 20 });
-    // The tip by its title, not its first sentence cut to a line (12-10)
-    expect(note().textContent).toBe('About redemption');
-    // Not in the strip, which goes to the offer's page
-    expect(strip().contains(note())).toBe(false);
+    expect(exit().textContent).toBe(
+      [
+        'global.withdraw',
+        'Claimable in ~ 7 day(s)',
+        'No withdrawal fee',
+        'Receive immediately',
+        '0.5% fee by provider',
+      ].join(''),
+    );
+    // What an amount would bring is the withdraw window's to say
+    expect(screen.queryByText('0.995 USDC')).toBeNull();
+    // Under the row that goes to the offer's page, in the same card, and
+    // read where it is: no press of its own
+    const card = screen.getByTestId('earn-offer-card');
+    expect(card.contains(strip())).toBe(true);
+    expect(card.contains(exit())).toBe(true);
+    expect(strip().contains(exit())).toBe(false);
     expect(
-      strip().compareDocumentPosition(note()) &
+      strip().compareDocumentPosition(exit()) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(note().getAttribute('data-decoration')).toBe('dotted');
-    expect(note().closest('[data-tooltip]')).toBeTruthy();
   });
 
-  it('names the offer in a strip with no figure, the point under it', async () => {
-    await showFacts(vaultAt('0xnote-name'), { name: 'Morpho Alpha' });
-    expect(strip().textContent).toBe('Morpho Alpha');
-    expect(strip().contains(note())).toBe(false);
-    expect(note().textContent).toBe('About redemption');
-  });
-
-  it("keeps the point in the phone strip's one line", async () => {
-    await showFacts(vaultAt('0xnote-phone'), {
-      isPhoneStrip: true,
+  it('names the offer in its row where it has no figure, the ways out under it', async () => {
+    await showFacts(vaultAt('0xways-name'), {
+      quote: twoWays,
       name: 'Morpho Alpha',
     });
-    expect(strip().contains(note())).toBe(true);
-    expect(screen.queryByText('Morpho Alpha')).toBeNull();
+    expect(strip().textContent).toBe('Morpho Alpha');
+    expect(exit().textContent).toContain('Receive immediately');
   });
 
-  it("says a fixed rate's early sale plainly, with no tip behind it", async () => {
+  it("shows a staking protocol's wait from its rules where it has one way out", async () => {
+    await showFacts(vaultAt('0xperiod'), {
+      quote: { rewards: [{ title: { text: '1 ETH' } }] },
+      detail: {
+        rules: {
+          title: { text: 'Rules' },
+          items: [
+            {
+              title: { text: 'earn.unstaking_period' },
+              description: { text: 'Up to 4 days' },
+            },
+            {
+              title: { text: 'Min. deposit' },
+              description: { text: '0.01 ETH' },
+            },
+          ],
+        },
+      },
+    });
+    expect(exit().textContent).toBe('earn.unstaking_periodUp to 4 days');
+  });
+
+  it('shows nothing where no way out is quoted, and says nothing of a quote that failed', async () => {
+    await showFacts(vaultAt('0xnone'), { quote: {} });
+    expect(screen.queryByTestId('earn-offer-exit')).toBeNull();
+    cleanup();
+    const failed = Object.assign(new Error('Internal server error'), {
+      autoToast: true,
+    });
+    await showFacts(vaultAt('0xfailed'), { quoteError: failed });
+    expect(screen.queryByTestId('earn-offer-exit')).toBeNull();
+    // Read ahead of any press: its failure is not the user's to hear
+    expect(failed.autoToast).toBe(false);
+  });
+
+  it('asks for nothing without an account, and keeps a tip out of the card', async () => {
+    const quote = await showFacts(vaultAt('0xguest'), {
+      accountId: '',
+      quote: twoWays,
+      detail: {
+        protocolTips: {
+          tips: [
+            {
+              title: { text: 'About redemption' },
+              description: { text: 'Redemption takes 7 days.' },
+            },
+          ],
+        },
+      },
+    });
+    expect(quote).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('earn-offer-exit')).toBeNull();
+    expect(screen.queryByText('About redemption')).toBeNull();
+  });
+
+  // The strip's cell under its own title (D200, P410), not a bare value
+  it("says it as the server words it for the vault where it sends the strip's fact, in the ways' place", async () => {
+    await showFacts(vaultAt('0xfact'), {
+      quote: twoWays,
+      detail: {
+        facts: [
+          { key: 'apy', title: { text: 'APY' }, value: { text: '4%' } },
+          {
+            key: 'withdraw',
+            title: { text: 'Withdraw' },
+            value: { text: ' Instant, any amount ' },
+          },
+        ],
+      },
+    });
+    expect(screen.getByText('Withdraw')).toBeTruthy();
+    expect(screen.getByText('Instant, any amount')).toBeTruthy();
+    expect(screen.queryByTestId('earn-offer-exit')).toBeNull();
+  });
+
+  it("says a fixed rate's early sale in the same place, with no quote asked", async () => {
     const fixed = {
       kind: 'protocol',
       key: 'pt',
@@ -459,12 +460,33 @@ describe('the point under the desktop strip (12-10)', () => {
         network: { networkId: 'evm--1' },
       },
     } as IEarnDesktopHoldOffer;
-    await showFacts(fixed);
+    const quote = await showFacts(fixed);
     // The server's "30 Jan 2027", as the app shows a date
     expect(screen.getByText('01/30/2027')).toBeTruthy();
-    expect(note().textContent).toBe('Sold at the market price before maturity');
-    expect(strip().contains(note())).toBe(false);
-    expect(note().getAttribute('data-decoration')).toBeNull();
-    expect(note().closest('[data-tooltip]')).toBeNull();
+    expect(exit().textContent).toBe(
+      'global.withdrawSold at the market price before maturity',
+    );
+    expect(strip().contains(exit())).toBe(false);
+    expect(quote).not.toHaveBeenCalled();
+  });
+
+  it('puts the bonus and its end in one cell under the phone form (P410), the ways out under the row there too', async () => {
+    mockApyParts = { bonus: '+1.49%', bonusColor: '$textSuccess' };
+    await showFacts(vaultAt('0xbonus-phone'), {
+      detail: bonusDetail(),
+      quote: twoWays,
+      isPhoneStrip: true,
+    });
+    expect(screen.getByText('Bonus, 47 days')).toBeTruthy();
+    expect(screen.queryByText('Ends in')).toBeNull();
+    expect(exit().textContent).toContain('Claimable in ~ 7 day(s)');
+  });
+
+  it('keeps the end in a cell of its own beside the form', async () => {
+    mockApyParts = { bonus: '+1.49%', bonusColor: '$textSuccess' };
+    await showFacts(vaultAt('0xbonus-wide'), { detail: bonusDetail() });
+    expect(screen.getByText('Bonus')).toBeTruthy();
+    expect(screen.getByText('Ends in')).toBeTruthy();
+    expect(screen.getByText('47 days')).toBeTruthy();
   });
 });

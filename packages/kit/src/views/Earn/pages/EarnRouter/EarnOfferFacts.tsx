@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
+  HeightTransition,
   Icon,
   Image,
   SizableText,
@@ -23,7 +24,6 @@ import type {
   IStakeEarnDetail,
 } from '@onekeyhq/shared/types/staking';
 
-import { DOTTED_UNDERLINE_PROPS } from '../../../Staking/components/ProtocolDetails/DottedUnderline';
 import { EarnText } from '../../../Staking/components/ProtocolDetails/EarnText';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
@@ -33,14 +33,11 @@ import {
   isYieldSheetAvailable,
 } from '../EarnProtocolDetails/mobile/yieldSegments.utils';
 
-import { getEarnOfferTipText } from './earnRouter.utils';
+import { readEarnUnstakingPeriod, useEarnExitRows } from './earnExitWays';
 import { getOfferSymbol } from './EarnRouterOffer';
 
+import type { IEarnExitRow } from './earnExitWays';
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
-
-type IProtocolTip = NonNullable<
-  IStakeEarnDetail['protocolTips']
->['tips'][number];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Every line in the facts' panel, a figure's and the tip's
@@ -110,22 +107,6 @@ function useOfferDetail({
   return key ? detailCache.get(key) : undefined;
 }
 
-// The tip a card shows: the one on how the money comes back out, so every
-// card answers the same question, else the one the details page shows
-// first. Tips carry no type, so it goes by the English title the dashboard
-// gives it, "About redemption" (demo 10-30); in another language the
-// details page's pick stands
-const pickCardTip = (detail?: IStakeEarnDetail): IProtocolTip | undefined => {
-  const tips = (detail?.protocolTips?.tips ?? []).filter((tip) =>
-    getEarnOfferTipText(tip.description?.text),
-  );
-  return (
-    tips.find((tip) => /redemption/i.test(tip.title?.text ?? '')) ??
-    tips.find((tip) => tip.showDefault) ??
-    tips[0]
-  );
-};
-
 // How the money comes back out, as the server words it for the vault (B10,
 // VAULT-07): a figure of the strip under its own title, as on the vault
 // page, ahead of any tip
@@ -135,17 +116,6 @@ const pickWithdrawFact = (
   detail?.facts?.find(
     (item) => item.key === 'withdraw' && Boolean(item.value?.text?.trim()),
   );
-
-// A tip's point, for one line: its first sentence up to the dash, colon or
-// semicolon after which these tips go into the detail
-const getTipClause = (tip: IProtocolTip) => {
-  const text = getEarnOfferTipText(tip.description?.text);
-  // A full-width stop ends a sentence with no space after it (zh, ja)
-  const end = text.search(/[.!?](\s|$)|[。！？]/);
-  const sentence = end >= 0 ? text.slice(0, end + 1) : text;
-  const cut = sentence.search(/\s[—–]\s|[:;]\s|[：；]/);
-  return cut > 0 ? sentence.slice(0, cut) : sentence;
-};
 
 // A figure of the offer: its name over it, a cell in the card's strip
 function FactCell({ label, children }: { label: string; children: ReactNode }) {
@@ -161,100 +131,54 @@ function FactCell({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function NoteTip({ text, tip }: { text: string; tip?: IProtocolTip }) {
-  return tip ? (
-    <YStack gap="$1">
-      <EarnText text={tip.title} size="$bodySmMedium" />
-      <EarnText text={tip.description} size="$bodySm" color="$textSubdued" />
-    </YStack>
-  ) : (
-    text
-  );
-}
-
-// Under the strip, the point in a line of its own: read in place, its whole
-// tip behind a dotted rule on hover, and no press of its own (12-10)
-function NoteUnderStrip({ text, tip }: { text: string; tip?: IProtocolTip }) {
-  // One line as wide as the strip over it, cut with an ellipsis
-  const line = (
-    <SizableText
-      testID="earn-offer-note"
-      size="$bodyMd"
-      color="$textSubdued"
-      numberOfLines={1}
-      flexShrink={1}
-      minWidth={0}
-      {...(tip ? DOTTED_UNDERLINE_PROPS : undefined)}
-    >
-      {text}
-    </SizableText>
-  );
+// How the money comes back out (12-11): under its name, a line for each
+// way, when it arrives and what it costs, in the server's own words and
+// colors, as the withdraw window lists them. It is read where it is, and
+// presses nothing
+function ExitWays({ label, rows }: { label: string; rows: IEarnExitRow[] }) {
   return (
-    <XStack px="$3" minWidth={0}>
-      {tip ? (
-        <Tooltip
-          placement="top"
-          triggerAsChild
-          contentProps={{ maxWidth: 320 }}
-          renderTrigger={line}
-          renderContent={<NoteTip text={text} tip={tip} />}
-        />
-      ) : (
-        line
-      )}
-    </XStack>
-  );
-}
-
-// With no figure in the phone's strip, the point itself in one line
-function NoteLine({ text, tip }: { text: string; tip?: IProtocolTip }) {
-  const line = (
-    <XStack
-      testID="earn-offer-note"
-      ai="center"
-      gap="$2"
-      flex={1}
-      minWidth={0}
-      minHeight={FACT_ROW_HEIGHT}
-    >
-      <Icon
-        name="InfoCircleOutline"
-        size="$4"
-        color="$iconSubdued"
-        flexShrink={0}
-      />
-      <SizableText
-        size="$bodyMd"
-        color="$textSubdued"
-        numberOfLines={1}
-        flex={1}
-        minWidth={0}
-      >
-        {text}
+    <YStack testID="earn-offer-exit" px="$3.5" pt="$2" pb="$3" gap="$1">
+      <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+        {label}
       </SizableText>
-    </XStack>
-  );
-  if (!tip) {
-    return line;
-  }
-  return (
-    <Tooltip
-      placement="top"
-      triggerAsChild
-      renderTrigger={line}
-      contentProps={{ maxWidth: 320 }}
-      renderContent={<NoteTip text={text} tip={tip} />}
-    />
+      {rows.map((row) => (
+        <XStack
+          key={row.key}
+          testID={`earn-offer-exit-${row.key}`}
+          minHeight={FACT_ROW_HEIGHT}
+          ai="center"
+          jc="space-between"
+          gap="$4"
+        >
+          <EarnText
+            text={{ text: row.lead.text.trim(), color: row.lead.color }}
+            size="$bodyMdMedium"
+            flexShrink={1}
+            minWidth={0}
+          />
+          {row.trail ? (
+            <EarnText
+              text={{ text: row.trail.text.trim(), color: row.trail.color }}
+              size="$bodyMd"
+              color={row.trail.color ?? '$textSubdued'}
+              textAlign="right"
+              flexShrink={1}
+              minWidth={0}
+            />
+          ) : null}
+        </XStack>
+      ))}
+    </YStack>
   );
 }
 
 /**
- * Under the card the form is on, what tells it apart before depositing,
- * so the details page is a choice and not a step. One strip: what is
- * already in it, a vault's bonus and how long it has left, a fixed rate's
- * maturity; then a mark for getting the money back out (the tip, or that
- * leaving a fixed rate early is at the market's price). A press on the
- * strip goes to the offer's page with the amount and the Pay with token
+ * Under the form, the offer's own card: what tells it apart before
+ * depositing, so the details page is a choice and not a step. Its first row
+ * is the way to the offer's page, with the amount and the Pay with token:
+ * what is already in it, a vault's bonus and how long it has left, a fixed
+ * rate's maturity. Under it, how the money comes back out, each way with
+ * its time and its cost (12-11), read in place
  */
 export function EarnOfferFacts({
   offer,
@@ -264,11 +188,17 @@ export function EarnOfferFacts({
   onDetails,
   logoURI,
   name,
+  accountId,
+  indexedAccountId,
   disabled = false,
   isPhoneStrip = false,
 }: {
   offer: IEarnDesktopHoldOffer;
   symbol: string;
+  // The account the window acts for: the ways out are asked for with its
+  // address on the offer's network
+  accountId?: string;
+  indexedAccountId?: string;
   // Away from its card (under the form, beside the cards), the strip opens
   // with the offer's logo: whose facts they are, without a word. With no
   // fact to show, its name stands for them
@@ -317,15 +247,28 @@ export function EarnOfferFacts({
       }
     });
   const [bonusToken] = bonusTokens.size === 1 ? [...bonusTokens] : [];
-  // The server's own way out leads; a tip stands in where it names none
+  // The server's own way out, where it words one for the strip, is a cell
   const withdrawFact = offer.isFixedRate ? undefined : pickWithdrawFact(detail);
-  // A tip about the bonus says what its rows already do (Spark's: the
-  // campaign's dates and pool); another tip says something they don't
-  let tip = offer.isFixedRate || withdrawFact ? undefined : pickCardTip(detail);
-  const tipClause = tip ? getTipClause(tip) : undefined;
-  if (apyParts?.bonus && tipClause && /campaign|bonus/i.test(tipClause)) {
-    tip = undefined;
-  }
+  // Else the ways the withdraw window itself lists, each with its time and
+  // its cost; a staking protocol with one way names its wait in its rules
+  const exitParams =
+    offer.isFixedRate || withdrawFact
+      ? undefined
+      : getDetailParams(offer, symbol);
+  const exitRows = useEarnExitRows({
+    params: exitParams,
+    accountId,
+    indexedAccountId,
+    locale: intl.locale,
+    enabled: isShown,
+  });
+  const unstakingPeriod =
+    exitParams && exitRows && !exitRows.length
+      ? readEarnUnstakingPeriod(
+          detail,
+          intl.formatMessage({ id: ETranslations.earn_unstaking_period }),
+        )
+      : undefined;
   const maturity =
     offer.kind === 'protocol' &&
     offer.isFixedRate &&
@@ -435,21 +378,29 @@ export function EarnOfferFacts({
       </FactCell>,
     );
   }
-  // Getting the money back out: the tip, or that leaving a fixed rate early
-  // is at the market's price. The tip goes by its own title ("About
-  // redemption"), whole, with its words behind it: its first sentence cut
-  // to one line hid the point it was cut for (12-10)
-  let noteText: string | undefined;
-  let noteTip: IProtocolTip | undefined;
+  // Getting the money back out, under the strip's row: each way a line, or
+  // a staking protocol's wait; a fixed rate is held to maturity, and leaving
+  // it early is at the market's price
+  const withdrawLabel = intl.formatMessage({
+    id: ETranslations.global_withdraw,
+  });
+  let exit: { label: string; rows: IEarnExitRow[] } | undefined;
   if (maturity) {
-    noteText = copy.fixedRateEarlySale;
-  } else if (tip && tipClause) {
-    noteText = tip.title?.text?.trim() || tipClause;
-    noteTip = tip;
+    exit = {
+      label: withdrawLabel,
+      rows: [{ key: 'early-sale', lead: { text: copy.fixedRateEarlySale } }],
+    };
+  } else if (exitRows?.length) {
+    exit = { label: withdrawLabel, rows: exitRows };
+  } else if (unstakingPeriod) {
+    exit = { label: unstakingPeriod.label, rows: [unstakingPeriod.row] };
   }
+  // There as the card mounts, they show at once (decided once: the height
+  // transition lays its content out by it)
+  const [hadExitAtFirst] = useState(Boolean(exit));
   let lead: ReactNode = cells;
   if (!cells.length) {
-    const fallback = name ? (
+    lead = name ? (
       // The way to the offer's page, by its name (not "Details" again)
       <SizableText size="$bodyMdMedium" numberOfLines={1}>
         {name}
@@ -457,38 +408,22 @@ export function EarnOfferFacts({
     ) : (
       <SizableText size="$bodyMdMedium">{detailsLabel}</SizableText>
     );
-    // The phone's strip keeps the point in its one line
-    lead =
-      isPhoneStrip && noteText ? (
-        <NoteLine text={noteText} tip={noteTip} />
-      ) : (
-        fallback
-      );
   }
-  // Beside the strip, not in it: the strip goes to the offer's page, the
-  // point under it is read where it is (12-10)
-  const noteUnder =
-    !isPhoneStrip && noteText ? (
-      <NoteUnderStrip text={noteText} tip={noteTip} />
-    ) : null;
 
-  // One strip under the card's row, and the way to the offer's page: its
-  // figures a cell each, and a chevron at its end. A layer of its own in
-  // the card: a gray on the white picked card in the light theme, darker
-  // than it in the dark one
+  // The card's first row, and the way to the offer's page: its figures a
+  // cell each, and a chevron at its end. It takes the press alone, so what
+  // is under it is read without leaving
   const strip = (
     <XStack
       testID="earn-offer-details"
       role="link"
       aria-label={detailsLabel}
       aria-disabled={disabled ? true : undefined}
-      mt={noteUnder ? undefined : '$3'}
       ai="center"
       gap="$2"
-      bg="$bgSubdued"
-      borderRadius="$3"
-      borderCurve="continuous"
-      pl="$3"
+      // In line with the rows over the card and the words in the amount box
+      // (their 14 px inset)
+      pl="$3.5"
       pr="$2"
       py="$2"
       userSelect="none"
@@ -530,12 +465,22 @@ export function EarnOfferFacts({
       />
     </XStack>
   );
-  return noteUnder ? (
-    <YStack mt="$3" gap="$2">
+  // One card: a layer of its own, a gray on the white picked card in the
+  // light theme, darker than it in the dark one. The ways out grow in under
+  // its row once they are read, and are there at once the next time
+  return (
+    <YStack
+      testID="earn-offer-card"
+      mt="$3"
+      bg="$bgSubdued"
+      borderRadius="$3"
+      borderCurve="continuous"
+      overflow="hidden"
+    >
       {strip}
-      {noteUnder}
+      <HeightTransition hide={!exit} skipInitialAnimation={hadExitAtFirst}>
+        {exit ? <ExitWays label={exit.label} rows={exit.rows} /> : null}
+      </HeightTransition>
     </YStack>
-  ) : (
-    strip
   );
 }

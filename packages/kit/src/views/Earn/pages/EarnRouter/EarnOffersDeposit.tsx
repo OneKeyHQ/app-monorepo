@@ -1468,6 +1468,8 @@ function EarnOffersDepositContent({
           offer={offer}
           symbol={tokenSymbol}
           isShown={isSelected}
+          accountId={activeAccount.account?.id}
+          indexedAccountId={activeAccount.indexedAccount?.id}
           logoURI={face?.logoURI}
           name={face ? face.subtitle || face.name : undefined}
           depositedFiatValue={
@@ -1499,6 +1501,8 @@ function EarnOffersDepositContent({
       );
     },
     [
+      activeAccount.account?.id,
+      activeAccount.indexedAccount?.id,
       guideStripCard,
       handleGuideStripDetails,
       handleOpenDetails,
