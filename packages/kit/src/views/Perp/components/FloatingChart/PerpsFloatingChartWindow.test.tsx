@@ -31,6 +31,10 @@ const mockStorageSet = jest.fn((key: string, value: unknown) =>
   mockStorage.set(key, value),
 );
 const mockTokenSync = jest.fn<void, []>();
+// A token's metadata stays on its way unless a test hands it over.
+const mockGetSymbolMeta = jest.fn(
+  (_: { coin: string }) => new Promise<unknown>(() => {}),
+);
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
@@ -120,10 +124,13 @@ jest.mock(
       mockMirrorDocument(source, target),
   }),
 );
-jest.mock('../../hooks/usePerpsChartPanelInstrument', () => ({
-  usePerpsChartPanelInstrument: (coin: string) => ({
-    instrument: { mode: 'perp', coin },
-  }),
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceHyperliquid: {
+      getSymbolMeta: (params: { coin: string }) => mockGetSymbolMeta(params),
+    },
+  },
 }));
 jest.mock('../../hooks/usePerpsNativeChartLines', () => ({
   usePerpsNativeChartLines: () => ({ chartComponents: [] }),
@@ -288,5 +295,41 @@ describe('floating chart window of the web and the desktop app', () => {
       'ETH over tradingView',
     );
     expect(find(host, 'floating-trading-view')).toBeNull();
+  });
+
+  describe('the name on the price label among compared symbols', () => {
+    it('is the one in the chart header of the page', () => {
+      render(
+        <PerpsFloatingChartWindow coin="xyz:NVDA" host={createHost(true)} />,
+      );
+      expect(mockChartProps?.compareMainSymbolLabel).toBe('NVDAUSDC');
+    });
+
+    // OK-68471: a reopened spot chart was named by its index, `@107`.
+    it('waits for the spot pair rather than show it by its index', async () => {
+      let loadMeta: (meta: unknown) => void = () => {};
+      mockGetSymbolMeta.mockReturnValueOnce(
+        new Promise((resolve) => {
+          loadMeta = resolve;
+        }),
+      );
+      render(<PerpsFloatingChartWindow coin="@107" host={createHost(true)} />);
+      // An empty name leaves the label without one.
+      expect(mockChartProps?.compareMainSymbolLabel).toBe('');
+
+      await act(async () =>
+        loadMeta({
+          coin: '@107',
+          assetId: 10_107,
+          spotUniverse: {
+            name: '@107',
+            baseName: 'HYPE',
+            quoteName: 'USDC',
+            baseSzDecimals: 2,
+          },
+        }),
+      );
+      expect(mockChartProps?.compareMainSymbolLabel).toBe('HYPE/USDC');
+    });
   });
 });
