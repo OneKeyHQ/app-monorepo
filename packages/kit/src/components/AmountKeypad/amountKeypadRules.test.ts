@@ -56,12 +56,25 @@ describe('applyAmountKey', () => {
     });
   });
 
-  it('still deletes from an amount set longer than maxDecimals', () => {
-    // Max in fiat keeps every digit of the balance
+  it('deletes from an amount set longer than maxDecimals, and starts over on any other key', () => {
+    // A switch to fiat, or Max in fiat, keeps every digit of the figure
     expect(
       applyAmountKey('12.344443', 'backspace', { maxDecimals: 2 }),
     ).toEqual({ status: 'accepted', value: '12.34444' });
-    expect(applyAmountKey('12.34444', '1', { maxDecimals: 2 })).toEqual({
+    expect(applyAmountKey('0.975', '5', { maxDecimals: 2 })).toEqual({
+      status: 'accepted',
+      value: '5',
+    });
+    expect(applyAmountKey('0.975', '0', { maxDecimals: 2 })).toEqual({
+      status: 'accepted',
+      value: '0',
+    });
+    expect(applyAmountKey('0.975', '.', { maxDecimals: 2 })).toEqual({
+      status: 'accepted',
+      value: '0.',
+    });
+    // At the limit a further decimal is still refused
+    expect(applyAmountKey('0.97', '5', { maxDecimals: 2 })).toEqual({
       status: 'rejected',
     });
   });

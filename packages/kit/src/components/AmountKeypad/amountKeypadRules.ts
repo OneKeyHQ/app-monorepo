@@ -47,21 +47,31 @@ export function applyAmountKey(
   key: IAmountKeypadKey,
   { maxDecimals }: { maxDecimals?: number } = {},
 ): IAmountKeyResult {
+  // An amount with more decimals than the keypad takes was set for the
+  // sender, not typed (a switch to fiat, or Max in fiat, keeps every digit):
+  // a key other than backspace starts a new amount instead of being refused
+  const currentFraction = value.split('.')[1];
+  const startsOver =
+    key !== 'backspace' &&
+    maxDecimals !== undefined &&
+    currentFraction !== undefined &&
+    currentFraction.length > maxDecimals;
+  const base = startsOver ? '' : value;
   let next: string;
   if (key === 'backspace') {
     next = value.slice(0, -1);
   } else if (key === '.') {
-    if (value.includes('.')) return { status: 'unchanged' };
+    if (base.includes('.')) return { status: 'unchanged' };
     if (maxDecimals === 0) return { status: 'rejected' };
-    next = value ? `${value}.` : '0.';
+    next = base ? `${base}.` : '0.';
   } else {
     // A leading zero gives way to the digit typed after it
-    next = value === '0' ? key : `${value}${key}`;
+    next = base === '0' ? key : `${base}${key}`;
   }
   if (next === value) return { status: 'unchanged' };
   const fraction = next.split('.')[1];
   // Deleting only ever shortens the amount, so an amount set longer than
-  // the limit (Max in fiat keeps its digits) still deletes digit by digit
+  // the limit still deletes digit by digit
   if (
     key !== 'backspace' &&
     maxDecimals !== undefined &&
