@@ -218,7 +218,7 @@ type IProps = {
   // What stands in the way of the account, under the From row: a wallet that isn't backed up (S5.2).
   renderFromNote?: () => ReactNode;
   // The address the request spends from when it isn't the account's own (Zcash's shielded one), for the From row.
-  fromSpendAddress?: string;
+  fromSpendAddress?: string | null;
   // A bridge moves what it takes on one network and gives on another: each asset names its network, as today's page
   // names it. The Network row says only where the request is signed.
   isBridge?: boolean;
@@ -963,18 +963,25 @@ function SignatureConfirmPageBody(props: IProps) {
       case 'address': {
         const isFlagged = row.tags.some(({ tone }) => tone === 'risk');
         const label = addressLabel(row);
+        // Where a bridge is received is on another network: its explorer and the names it is known by are that
+        // network's, as today's page reads them.
+        const rowNetworkId = row.networkId || networkId;
         return (
           <YStack key={index} ref={isFlagged ? flaggedRowRef : undefined}>
             <Row label={label} alignTop isValueWhole>
               <AddressValue
                 label={label}
                 address={row.address}
-                networkId={networkId}
+                networkId={rowNetworkId}
                 isNavigable={row.isNavigable}
                 note={
                   <SignatureConfirmTags
                     tags={row.tags}
-                    local={{ accountId, networkId, address: row.address }}
+                    local={{
+                      accountId,
+                      networkId: rowNetworkId,
+                      address: row.address,
+                    }}
                   />
                 }
               />

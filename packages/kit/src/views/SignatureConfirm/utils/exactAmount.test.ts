@@ -18,6 +18,11 @@ describe('formatExactAmount', () => {
     expect(formatExactAmount('9.14e-6')).toBe('0.00000914');
   });
 
+  it('keeps the plus of an amount added to an allowance', () => {
+    expect(formatExactAmount('+1234.5')).toBe('+1,234.5');
+    expect(formatExactAmount('1234.5')).toBe('1,234.5');
+  });
+
   it('passes through text that is not a number', () => {
     expect(formatExactAmount('Unlimited')).toBe('Unlimited');
     expect(formatExactAmount('Infinity')).toBe('Infinity');

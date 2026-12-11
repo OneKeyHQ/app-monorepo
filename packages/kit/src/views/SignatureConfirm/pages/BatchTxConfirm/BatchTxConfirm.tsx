@@ -73,6 +73,7 @@ import {
 import { useSignGuardFooter } from '../../components/SignatureConfirmPage/SignGuardFooter';
 import { useSignGuardVerdict } from '../../components/SignatureConfirmPage/useSignGuardVerdict';
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { formatExactAmount } from '../../utils/exactAmount';
 
 import { BatchTxConfirmNewLayout } from './BatchTxConfirmNewLayout';
 import { BatchSigningProgress, SummaryRow, TransactionRow } from './components';
@@ -241,11 +242,11 @@ function BatchTxConfirm() {
     { undefinedResultIfError: true },
   );
 
+  // What each request pays and its fee, to the last digit: every one is signed for exactly that.
   const formatAmount = useCallback(
     (satoshiValue: string) =>
-      `${numberFormat(
+      `${formatExactAmount(
         new BigNumber(satoshiValue).shiftedBy(-decimals).toFixed(),
-        { formatter: 'balance' },
       )} ${symbol}`,
     [decimals, symbol],
   );

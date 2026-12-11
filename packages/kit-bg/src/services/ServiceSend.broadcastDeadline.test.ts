@@ -371,6 +371,7 @@ function signAndSend(
     reviewQuoteValidUntil?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
     gasAccountUiState?: IGasAccountUiState;
+    gasAccountSubmitId?: string;
     transferPayload?: ITransferPayload;
     preserveBroadcastTxIdOnError?: boolean;
   } = {},
@@ -745,6 +746,44 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
       }),
     ).rejects.toBe(rejection);
     expect(getBroadcastTxContext(rejection, networkId)).toBeUndefined();
+  });
+
+  test('never broadcasts a Gas Account submit cancelled while it was being signed', async () => {
+    const { service, vault } = makeService();
+    const signing = createDeferred<ISignedTxPro>();
+    vault.signTransaction.mockReturnValue(signing.promise);
+
+    const send = signAndSend(service, {
+      gasAccountSubmitId: 'left-while-signing',
+      gasAccountUiState: {
+        selectedPayer: 'gasAccount',
+        gasAccountQuote: { quoteId: 'quote-1' },
+      } as IGasAccountUiState,
+    });
+    // The page is left, and its request refused, before the signature is back.
+    await service.abortGasAccountSubmit('left-while-signing');
+    signing.resolve(signedTx);
+
+    await expect(send).rejects.toMatchObject({
+      name: 'GasAccountSubmitCancelledError',
+    });
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  });
+
+  test('broadcasts a Gas Account submit when only another one was cancelled', async () => {
+    const { service, vault } = makeService();
+    await service.abortGasAccountSubmit('an-earlier-submit');
+
+    await expect(
+      signAndSend(service, {
+        gasAccountSubmitId: 'this-submit',
+        gasAccountUiState: {
+          selectedPayer: 'gasAccount',
+          gasAccountQuote: { quoteId: 'quote-1' },
+        } as IGasAccountUiState,
+      }),
+    ).resolves.toMatchObject({ txid: '0xtxid' });
+    expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
   });
 
   test('verifies and durably claims a native ETH payment before broadcasting', async () => {

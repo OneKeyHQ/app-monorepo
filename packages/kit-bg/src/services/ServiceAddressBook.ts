@@ -31,6 +31,29 @@ import { localWalletText } from '../vaults/localWallet/messages';
 
 import ServiceBase from './ServiceBase';
 
+const HEX_ADDRESS = /^0x[0-9a-f]+$/i;
+const isSingleCase = (text: string) =>
+  text === text.toLowerCase() || text === text.toUpperCase();
+
+// Whether two address strings name one address. Case folds only where the
+// encoding carries none: 0x hex (EVM and the hex addresses of other networks),
+// and text written in one case throughout, which is how bech32 and base32 are
+// valid. In base58 and base64 it is part of the key: Solana takes any 32 bytes
+// as a public key, so a string that differs from a contact's in case alone is
+// another address, and must not be given the contact's name.
+export function isSameAddressText(a: string, b: string) {
+  if (a === b) {
+    return true;
+  }
+  if (a.toLowerCase() !== b.toLowerCase()) {
+    return false;
+  }
+  return (
+    (HEX_ADDRESS.test(a) && HEX_ADDRESS.test(b)) ||
+    (isSingleCase(a) && isSingleCase(b))
+  );
+}
+
 @backgroundClass()
 class ServiceAddressBook extends ServiceBase {
   mutex = new Semaphore(1);
@@ -579,9 +602,7 @@ class ServiceAddressBook extends ServiceBase {
       }
 
       if (address) {
-        conditions.push(
-          () => item.address.toLowerCase() === address.toLowerCase(),
-        );
+        conditions.push(() => isSameAddressText(item.address, address));
       }
 
       if (name) {

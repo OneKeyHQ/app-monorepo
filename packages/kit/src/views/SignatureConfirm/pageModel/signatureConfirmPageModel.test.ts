@@ -820,6 +820,34 @@ function page(
 }
 
 describe('buildSignatureConfirmPageModel', () => {
+  it('keeps the network an address is on when it is not the one signed on (where a bridge is received)', () => {
+    const model = buildSignatureConfirmPageModel({
+      kind: 'transaction',
+      display: {
+        title: 'Bridge',
+        components: [
+          addressComponent(OTHER, {
+            label: 'Received address',
+            networkId: 'evm--10',
+          }),
+          addressComponent(CONTRACT),
+        ],
+        alerts: [],
+      },
+      parseType: 'swap',
+      networkId: 'evm--1',
+      accountAddress: OWN,
+      origin: 'https://app.example.org',
+      toAddress: CONTRACT,
+      hasTxData: true,
+    });
+    const rows = [...model.rows, ...model.more].flatMap((row) =>
+      row.kind === 'address' ? [[row.address, row.networkId]] : [],
+    );
+    expect(rows).toContainEqual([OTHER, 'evm--10']);
+    expect(rows).toContainEqual([CONTRACT, undefined]);
+  });
+
   it('has a reviewed page for every fixture', () => {
     expect(new Set(Object.keys(EXPECTED))).toEqual(
       new Set(fixtures.map((fixture) => fixture.name)),

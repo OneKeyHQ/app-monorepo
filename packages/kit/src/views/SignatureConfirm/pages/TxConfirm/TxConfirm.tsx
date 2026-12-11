@@ -109,6 +109,7 @@ import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import { TxTronResourcesRow } from '../../components/SignatureConfirmExtraInfo/ExtraInfoTron';
 import { useZcashConfirmAccountAddress } from '../../components/SignatureConfirmExtraInfo/ExtraInfoZcash/useZcashConfirmAccountAddress';
+import { isZcashShieldedSpend } from '../../components/SignatureConfirmExtraInfo/ExtraInfoZcash/zcashConfirmDisplay';
 import {
   TxConfirmHeaderRight,
   TxMevProtectionRow,
@@ -525,11 +526,16 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     accountUtils.isQrAccount({ accountId });
   // A shielded Zcash spend leaves from the account's private address, which the From row shows and copies in place of
   // its transparent one, as today's page does.
-  const zcashSpendAddress = useZcashConfirmAccountAddress({
+  const zcashShieldedAddress = useZcashConfirmAccountAddress({
     accountId,
     networkId,
     encodedTx: decodedTxs?.[0]?.encodedTx,
   });
+  // Until that address is read, or where it can't be, the row offers none: the transparent one is never the one a
+  // private payment is asked to.
+  const zcashSpendAddress = isZcashShieldedSpend(decodedTxs?.[0]?.encodedTx)
+    ? (zcashShieldedAddress ?? null)
+    : undefined;
   const [nativeTokenInfo] = useNativeTokenInfoAtom();
   // The network's coin as a line shows it, for an EVM call's own value.
   const txValueToken = useMemo(

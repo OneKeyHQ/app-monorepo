@@ -291,6 +291,11 @@ class ServiceSend extends ServiceBase {
   // loop when the user cancels the confirm screen.
   private gasAccountSubmitAborters: Map<string, AbortController> = new Map();
 
+  // submitIds cancelled before their loop was registered: the page was left
+  // while the request was still being signed. Once signed, the attempt finds
+  // its id here and stops before its first broadcast.
+  private gasAccountSubmitsCancelledEarly: Set<string> = new Set();
+
   // sentTxsTrackingId → (tx uuid → broadcast record). Held in the background
   // so retries from the same confirm screen see it on every runtime. The UI
   // never clears its entry, hence the bound.
@@ -1236,6 +1241,13 @@ class ServiceSend extends ServiceBase {
     if (controller) {
       controller.abort();
       this.gasAccountSubmitAborters.delete(submitId);
+      return;
+    }
+    this.gasAccountSubmitsCancelledEarly.add(submitId);
+    // An attempt that fails to sign never comes for its id: keep the last few.
+    if (this.gasAccountSubmitsCancelledEarly.size > 20) {
+      const [oldest] = this.gasAccountSubmitsCancelledEarly;
+      this.gasAccountSubmitsCancelledEarly.delete(oldest);
     }
   }
 
@@ -2660,6 +2672,9 @@ class ServiceSend extends ServiceBase {
       let abortController: AbortController | undefined;
       if (isGasAccountSubmit && gasAccountSubmitId) {
         abortController = new AbortController();
+        if (this.gasAccountSubmitsCancelledEarly.delete(gasAccountSubmitId)) {
+          abortController.abort();
+        }
         this.gasAccountSubmitAborters.set(gasAccountSubmitId, abortController);
       }
 

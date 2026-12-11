@@ -258,4 +258,21 @@ describe('SignatureConfirmAccountValue', () => {
     fireEvent.click(within(zoom).getByRole('button', { name: COPY }));
     expect(mockCopyText.mock.calls).toEqual([[shielded]]);
   });
+
+  it('offers no address while the one a shielded spend leaves from is not known', () => {
+    render(
+      <SignatureConfirmAccountValue
+        accountId="hd-1--0"
+        networkId="zcash--mainnet"
+        label="From"
+        spendAddress={null}
+        onOpenExplorer={jest.fn()}
+      />,
+    );
+    // The account is still named; its transparent address is neither shown to copy nor opened.
+    expect(
+      screen.queryByRole('button', { name: `From: ${ADDRESS}` }),
+    ).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
 });
