@@ -3361,6 +3361,10 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   private refreshSpotMetaPromise: Promise<void> | undefined = undefined;
 
+  // The refresh whose timeout was logged last, so the lists that wait on one
+  // refresh log its timeout once.
+  private spotContextsRefreshTimedOut: Promise<void> | undefined;
+
   /**
    * The spot contexts, fetched again first when none came in within
    * `maxAgeMs`: nothing streams them while no spot market is in view, so their
@@ -3374,16 +3378,32 @@ export default class ServiceHyperliquid extends ServiceBase {
     maxAgeMs: number;
   }): Promise<Record<string, ISpotAssetCtxEntry>> {
     if (Date.now() - this.spotContextsReceivedAt > maxAgeMs) {
-      await resolveBeforeTimeout(
-        this.refreshSpotMeta().catch((error: unknown) => {
-          defaultLogger.app.error.log(
-            `Failed to refresh spot contexts: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-        }),
+      const waiting = this.refreshSpotMeta();
+      // `refreshSpotMeta` gives each caller its own promise; this is the
+      // refresh they share.
+      const refresh = this.refreshSpotMetaPromise;
+      const settled = await resolveBeforeTimeout(
+        waiting
+          .catch((error: unknown) => {
+            defaultLogger.app.error.log(
+              `Failed to refresh spot contexts: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          })
+          .then(() => true),
         SPOT_CONTEXTS_REFRESH_TIMEOUT_MS,
       );
+      if (!settled && this.spotContextsRefreshTimedOut !== refresh) {
+        this.spotContextsRefreshTimedOut = refresh;
+        const ageMs = this.spotContextsReceivedAt
+          ? Date.now() - this.spotContextsReceivedAt
+          : 'none';
+        const empty = !this.latestSpotContexts?.length;
+        defaultLogger.app.error.log(
+          `Spot contexts refresh timed out after ${SPOT_CONTEXTS_REFRESH_TIMEOUT_MS} ms; using cached contexts (ageMs=${ageMs}, empty=${empty})`,
+        );
+      }
     }
     // Not the atom, which takes up to a second to catch up.
     return { ...this._spotPriceCache };

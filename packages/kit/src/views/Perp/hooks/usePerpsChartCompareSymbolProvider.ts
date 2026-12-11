@@ -120,8 +120,15 @@ export function usePerpsChartCompareSymbolProvider(
       // for that load, which may still be fetching the volumes, so the
       // results and the default list come from one snapshot.
       if (!query || !universeLoadRef.current) {
-        universeLoadRef.current = loadPerpChartTokenUniverse({
+        const load = loadPerpChartTokenUniverse({
           spotVolumeMaxAgeMs: SPOT_VOLUME_MAX_AGE_MS,
+        });
+        universeLoadRef.current = load;
+        // A failed load is not kept, so the next query loads again.
+        void load.catch(() => {
+          if (universeLoadRef.current === load) {
+            universeLoadRef.current = undefined;
+          }
         });
       }
       const universe = await universeLoadRef.current;

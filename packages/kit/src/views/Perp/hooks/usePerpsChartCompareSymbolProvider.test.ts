@@ -4,6 +4,7 @@
 
 import { renderHook } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { usePerpsChartCompareSymbolProvider } from './usePerpsChartCompareSymbolProvider';
@@ -141,3 +142,52 @@ it.each([
     );
   },
 );
+
+it('loads again for the next search after a load fails', async () => {
+  mockGetPerpChartTokenItems.mockReturnValue([]);
+  const { result } = renderHook(() => usePerpsChartCompareSymbolProvider(true));
+  mockLoadPerpChartTokenUniverse
+    .mockClear()
+    .mockRejectedValueOnce(new OneKeyLocalError('Catalog unavailable'));
+  // The dialog lists nothing for it.
+  await expect(result.current?.searchSymbols('xr')).rejects.toThrow(
+    'Catalog unavailable',
+  );
+  // The query is edited without being cleared once the backend is back.
+  const loaded: IPerpChartTokenUniverse = {
+    perpsByDex: [],
+    spot: [],
+    spotAssetCtxs: {},
+  };
+  mockLoadPerpChartTokenUniverse.mockResolvedValueOnce(loaded);
+  await result.current?.searchSymbols('xrp');
+  expect(mockLoadPerpChartTokenUniverse).toHaveBeenCalledTimes(2);
+  expect(mockGetPerpChartTokenItems).toHaveBeenLastCalledWith(
+    expect.objectContaining({ query: 'xrp', universe: loaded }),
+  );
+});
+
+it('keeps a later load when an earlier one fails', async () => {
+  mockGetPerpChartTokenItems.mockReturnValue([]);
+  const { result } = renderHook(() => usePerpsChartCompareSymbolProvider(true));
+  const failing = Promise.withResolvers<IPerpChartTokenUniverse>();
+  const loaded: IPerpChartTokenUniverse = {
+    perpsByDex: [],
+    spot: [],
+    spotAssetCtxs: {},
+  };
+  mockLoadPerpChartTokenUniverse
+    .mockClear()
+    .mockReturnValueOnce(failing.promise)
+    .mockResolvedValueOnce(loaded);
+  const opening = result.current?.getDefaultSymbols();
+  // A tab picked while the dialog opens loads again.
+  await result.current?.getDefaultSymbols('spot');
+  failing.reject(new OneKeyLocalError('Catalog unavailable'));
+  await expect(opening).rejects.toThrow('Catalog unavailable');
+  await result.current?.searchSymbols('xrp');
+  expect(mockLoadPerpChartTokenUniverse).toHaveBeenCalledTimes(2);
+  expect(mockGetPerpChartTokenItems).toHaveBeenLastCalledWith(
+    expect.objectContaining({ query: 'xrp', universe: loaded }),
+  );
+});
