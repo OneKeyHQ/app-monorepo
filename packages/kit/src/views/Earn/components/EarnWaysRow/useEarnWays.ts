@@ -299,14 +299,28 @@ export type IUseEarnWaysParams = {
    * balance grew, and `landed` says by how much
    */
   transfer?: { source: IEarnWaySource; fromAmount: string };
+  /**
+   * Sends the whole payment from the form itself (12-11): the press goes
+   * straight to the wallet's own confirmation, with no Swap page between.
+   * It calls `onBroadcast` the moment the wallet has sent it, and resolves
+   * true once Swap's history has the order, false where nothing was sent.
+   * Without it the payment opens the Swap modal, as a way from the row does
+   */
+  sendTransfer?: IEarnWaysSendTransfer;
 };
+
+export type IEarnWaysSendTransfer = (
+  way: IEarnWay,
+  options: { onBroadcast: () => void },
+) => Promise<boolean>;
 
 /**
  * The ways row's state: which ways can cover what is short, the pick, the
- * button that runs it, and the wait for the balance. A bridge or swap opens
- * the Swap modal (never a combined order) and locks the row until Swap
- * history and the balance say it is over; Card and Another wallet open their
- * page and keep polling the balance without locking anything.
+ * button that runs it, and the wait for the balance. A bridge or swap from
+ * the row opens the Swap modal (never a combined order) and locks the row
+ * until Swap history and the balance say it is over; a whole payment is sent
+ * from the form where it can be; Card and Another wallet open their page and
+ * keep polling the balance without locking anything.
  */
 export function useEarnWays({
   need,
@@ -318,6 +332,7 @@ export function useEarnWays({
   enabled = true,
   pairOutsideWays = false,
   transfer,
+  sendTransfer,
 }: IUseEarnWaysParams): IEarnWaysState {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -442,6 +457,11 @@ export function useEarnWays({
   isTransferRef.current = isTransfer;
   const transferRef = useRef(transfer);
   transferRef.current = transfer;
+  const sendTransferRef = useRef(sendTransfer);
+  sendTransferRef.current = sendTransfer;
+  // The form's own send is out with the wallet: its answer ends the run, not
+  // the focus coming back from the confirmation
+  const isSendingRef = useRef(false);
   const ways = useMemo(() => {
     if (!isShort || !currentAvailability) return [];
     if (transferSource && transferAmount !== undefined)
@@ -518,6 +538,8 @@ export function useEarnWays({
     setRun(undefined);
     disarmFunding();
   }, [disarmFunding]);
+  const stopRunRef = useRef(stopRun);
+  stopRunRef.current = stopRun;
 
   let phase: IEarnWaysPhase = 'idle';
   if (addedAt !== undefined) {
@@ -675,6 +697,7 @@ export function useEarnWays({
   useEffect(() => {
     if (
       fundingRun &&
+      !isSendingRef.current &&
       !fundingRun.resumedOrderKey &&
       !fundingRun.settleUntil &&
       shouldDisarmFundingIntentOnFocus({
@@ -959,6 +982,32 @@ export function useEarnWays({
         tradeType,
         isSoftwareWalletOnlyUser,
       });
+      // Sent: kept past this form, for one opened again on it
+      const markSent = () => {
+        if (transferKey)
+          recordEarnSentTransfer(transferKey, {
+            kind: way.kind,
+            way,
+            ways: rowWays,
+            sentAt: startedAt,
+            startHeld: target.held,
+          });
+        markFundingBroadcasted();
+      };
+      // The whole payment goes from the form itself: the wallet confirms
+      // it there, and its answer ends the run where nothing was sent (12-11)
+      const sendNow = transferNow ? sendTransferRef.current : undefined;
+      if (sendNow) {
+        isSendingRef.current = true;
+        const end = (sent: boolean) => {
+          isSendingRef.current = false;
+          if (!sent) stopRunRef.current();
+        };
+        void sendNow(way, { onBroadcast: markSent }).then(end, () =>
+          end(false),
+        );
+        return;
+      }
       navigation.pushModal(EModalRoutes.SwapModal, {
         screen: EModalSwapRoutes.SwapMainLand,
         params: {
@@ -971,18 +1020,7 @@ export function useEarnWays({
           swapTabSwitchType: tradeType,
           swapSource: ESwapSource.EARN,
           closeModalAfterSwapBroadcast: true,
-          onSwapBroadcast: () => {
-            // Sent: kept past this form, for one opened again on it
-            if (transferKey)
-              recordEarnSentTransfer(transferKey, {
-                kind: way.kind,
-                way,
-                ways: rowWays,
-                sentAt: startedAt,
-                startHeld: target.held,
-              });
-            return markFundingBroadcasted();
-          },
+          onSwapBroadcast: markSent,
         },
       });
     },

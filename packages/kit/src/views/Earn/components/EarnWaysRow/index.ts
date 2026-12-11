@@ -47,4 +47,4 @@ export type {
 export { isEarnTransferSent } from './earnSentTransfers';
 export { useEarnWays } from './useEarnWays';
 export { useEarnWaysNeed } from './useEarnWaysNeed';
-export type { IUseEarnWaysParams } from './useEarnWays';
+export type { IEarnWaysSendTransfer, IUseEarnWaysParams } from './useEarnWays';

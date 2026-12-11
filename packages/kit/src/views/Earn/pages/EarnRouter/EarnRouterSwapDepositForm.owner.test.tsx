@@ -70,6 +70,8 @@ let mockIsDesktopDesign = true;
 // The phone panel's phase (EARN_PHONE_ROLLOUT.earnSheet) and its keyboard
 let mockEarnSheetOn = true;
 let mockKeyboardShown = false;
+const mockNavigateToConfirm = jest.fn<Promise<void>, [unknown]>();
+const mockPersistHistory = jest.fn<Promise<void>, [unknown]>();
 let mockWaysPhase: 'idle' | 'funding' | 'added' = 'idle';
 // What a whole payment brought, as the ways report it once it landed
 let mockWaysLanded: string | undefined;
@@ -223,7 +225,9 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
-  useSignatureConfirm: () => ({ navigationToTxConfirm: jest.fn() }),
+  useSignatureConfirm: () => ({
+    navigationToTxConfirm: (params: unknown) => mockNavigateToConfirm(params),
+  }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
@@ -472,7 +476,7 @@ jest.mock('./earnRouterSwap', () => ({
 }));
 jest.mock('./earnRouterSwapHistory', () => ({
   createEarnSwapRecovery: jest.fn(),
-  persistEarnSwapHistory: jest.fn(),
+  persistEarnSwapHistory: (params: unknown) => mockPersistHistory(params),
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
@@ -553,6 +557,8 @@ beforeEach(() => {
   mockWaitForSwap.mockReset();
   mockShowDialog.mockClear();
   mockRunWays.mockClear();
+  mockNavigateToConfirm.mockReset().mockResolvedValue(undefined);
+  mockPersistHistory.mockReset().mockResolvedValue(undefined);
   mockTransferSent.mockReset().mockReturnValue(false);
   mockWaysSecondary = undefined;
   mockRunWayByKey.mockClear();
@@ -886,6 +892,115 @@ describe.each([
         screen.getByRole('button', { name: 'swap_page.button_refresh_quotes' }),
       ).toBeTruthy();
       expect(mockReleaseLive).toHaveBeenCalledTimes(1);
+    });
+
+    // The press sends the payment from the form (12-11): the provider's own
+    // check of what will reach it, the swap service's transaction, then the
+    // wallet's confirmation. No Swap page opens, and no funding is held: the
+    // ways follow the order from Swap's history
+    it('sends the whole payment across from the form itself, checked first, with no funding held', async () => {
+      mockQuote.mockResolvedValue({
+        toAmount: '0.99',
+        minToAmount: '0.98',
+      } as IFetchQuoteResult);
+      const swapInfo = { orderId: 'order-1' };
+      mockPrepareSwap.mockReset().mockResolvedValue({
+        execution: { encodedTx: { to: '0xrouter' }, swapInfo },
+        approvesInfo: [],
+      } as unknown as Awaited<ReturnType<IPrepareSwap>>);
+      const beforeTransfer = jest.fn().mockResolvedValue(true);
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+          beforeTransfer={beforeTransfer}
+        />,
+      );
+      await settleQuote();
+      const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+      const way = {
+        key: 'bridge:pay',
+        kind: 'bridge' as const,
+        source: payToken,
+        fromAmount: '1',
+      };
+      mockNavigateToConfirm.mockImplementation(async (params) => {
+        (params as { onSuccess: (data: unknown[]) => void }).onSuccess([
+          { signedTx: { txid: '0xbridge', swapInfo } },
+        ]);
+      });
+      const onBroadcast = jest.fn();
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await ways?.sendTransfer?.(way, { onBroadcast });
+      });
+      expect(sent).toBe(true);
+      expect(beforeTransfer).toHaveBeenCalledWith('0.98');
+      expect(mockPrepareSwap).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: '1',
+          account: expect.objectContaining({ networkId: 'evm--56' }),
+          toAccount: expect.objectContaining({ networkId: 'evm--1' }),
+        }),
+      );
+      expect(mockNavigateToConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isInternalSwap: true,
+          encodedTx: { to: '0xrouter' },
+          swapInfo,
+        }),
+      );
+      expect(onBroadcast).toHaveBeenCalledTimes(1);
+      expect(mockPersistHistory).toHaveBeenCalledWith(
+        expect.objectContaining({ txId: '0xbridge', swapInfo }),
+      );
+      expect(mockReserveFunding).not.toHaveBeenCalled();
+      expect(mockConfirmSwap).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing where the provider turns the amount down, or the wallet is closed on it', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      mockPrepareSwap.mockReset().mockResolvedValue({
+        execution: { encodedTx: { to: '0xrouter' }, swapInfo: {} },
+        approvesInfo: [],
+      } as unknown as Awaited<ReturnType<IPrepareSwap>>);
+      const beforeTransfer = jest.fn().mockResolvedValue(false);
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+          beforeTransfer={beforeTransfer}
+        />,
+      );
+      await settleQuote();
+      const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+      const way = {
+        key: 'bridge:pay',
+        kind: 'bridge' as const,
+        source: payToken,
+        fromAmount: '1',
+      };
+      const onBroadcast = jest.fn();
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await ways?.sendTransfer?.(way, { onBroadcast });
+      });
+      expect(sent).toBe(false);
+      expect(mockPrepareSwap).not.toHaveBeenCalled();
+      expect(mockNavigateToConfirm).not.toHaveBeenCalled();
+
+      beforeTransfer.mockResolvedValue(true);
+      mockNavigateToConfirm.mockImplementation(async (params) => {
+        (params as { onCancel: () => void }).onCancel();
+      });
+      await act(async () => {
+        sent = await ways?.sendTransfer?.(way, { onBroadcast });
+      });
+      expect(sent).toBe(false);
+      expect(onBroadcast).not.toHaveBeenCalled();
+      expect(mockPersistHistory).not.toHaveBeenCalled();
     });
 
     // Where the protocol runs the deposit itself (Unitas) no combined order

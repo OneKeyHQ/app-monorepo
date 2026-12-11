@@ -440,6 +440,94 @@ it("brings a whole payment from Pay with's pick alone, exactly as typed (12-10)"
   });
 });
 
+// The press goes to the wallet's own confirmation from the form (12-11):
+// no Swap page opens over it
+it('sends a whole payment from the form itself where the form can, with no Swap modal', async () => {
+  // Its record is kept past the form, so this test pays an amount of its own
+  const sent = Promise.withResolvers<boolean>();
+  let broadcast: (() => void) | undefined;
+  const sendTransfer = jest.fn(
+    (_way: unknown, options: { onBroadcast: () => void }) => {
+      broadcast = options.onBroadcast;
+      return sent.promise;
+    },
+  );
+  const base = props({
+    need: { ...need, amount: '0.0093', held: '0.5' },
+    purpose: 'balance',
+    sources: [sources[0]],
+    transfer: { source: sources[0], fromAmount: '0.0093' },
+    sendTransfer,
+  });
+  const { result, rerender } = renderHook(
+    (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+    { initialProps: base },
+  );
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  await act(async () => {
+    await result.current.run();
+  });
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(sendTransfer).toHaveBeenCalledWith(
+    expect.objectContaining({ key: 'bridge:eth-base', fromAmount: '0.0093' }),
+    expect.objectContaining({ onBroadcast: expect.any(Function) }),
+  );
+  expect(result.current.phase).toBe('funding');
+  // The wallet's confirmation takes the focus and gives it back: the run
+  // holds, as its answer is still out
+  mockFocused = false;
+  rerender(base);
+  mockFocused = true;
+  rerender(base);
+  expect(result.current.phase).toBe('funding');
+  // Sent: the order is followed as one Swap's own page sent
+  act(() => broadcast?.());
+  await act(async () => {
+    sent.resolve(true);
+    await sent.promise;
+  });
+  expect(result.current.phase).toBe('funding');
+  mockPending.swapHistoryPendingList = [makeOrder()];
+  rerender(base);
+  expect(result.current.funding?.estimatedSeconds).toBe(95);
+});
+
+it('lets the form go again when its own send sent nothing', async () => {
+  const sendTransfer = jest.fn().mockResolvedValue(false);
+  const { result } = renderHook(
+    (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+    {
+      initialProps: props({
+        need: { ...need, amount: '0.0094', held: '0.5' },
+        purpose: 'balance',
+        sources: [sources[0]],
+        transfer: { source: sources[0], fromAmount: '0.0094' },
+        sendTransfer,
+      }),
+    },
+  );
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  await act(async () => {
+    await result.current.run();
+  });
+  await waitFor(() => expect(result.current.phase).toBe('idle'));
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(result.current.button?.disabled).toBe(false);
+});
+
+// A way picked from the row for a shortfall is not the whole payment: it
+// still opens Swap on its pair
+it('keeps a shortfall way in the Swap modal even where the form can send', async () => {
+  const sendTransfer = jest.fn().mockResolvedValue(true);
+  const { result } = renderWays({ sendTransfer });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  await act(async () => {
+    await result.current.run();
+  });
+  expect(sendTransfer).not.toHaveBeenCalled();
+  expect(mockPush).toHaveBeenCalledTimes(1);
+});
+
 it('lands a whole payment once its order is over and the balance grew, saying by how much', async () => {
   jest.useFakeTimers();
   try {

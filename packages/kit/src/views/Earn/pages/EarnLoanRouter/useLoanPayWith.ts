@@ -78,6 +78,7 @@ import {
   createEarnSwapRecovery,
   persistEarnSwapHistory,
 } from '../EarnRouter/earnRouterSwapHistory';
+import { sendEarnTransfer } from '../EarnRouter/earnTransferSend';
 
 import {
   loanFundingGroup,
@@ -93,6 +94,7 @@ import { getLoanNetworkAccountId } from './useLoanRouterFacts';
 import type { ILoanRoute } from './loanRouter.utils';
 import type { ILoanRouterAccount } from './useLoanRouterFacts';
 import type { IEarnDesktopMarketReserves } from '../../components/desktopHome/earnDesktopHome.utils';
+import type { IEarnWaysSendTransfer } from '../../components/EarnWaysRow';
 import type { IEarnRouterPayToken } from '../EarnRouter/earnRouter.utils';
 import type {
   IEarnSwapPrepared,
@@ -1538,11 +1540,70 @@ export function useLoanPayWith({
     ],
   );
 
+  // The whole payment across, sent from the window itself (12-11,
+  // sendEarnTransfer): the press goes to the wallet's own confirmation, with
+  // no Swap page between. The ways follow its order to the landing, and the
+  // next press supplies what landed
+  const sendTransfer = useCallback<IEarnWaysSendTransfer>(
+    async (way, { onBroadcast }) => {
+      const sendAmount = way.fromAmount;
+      if (
+        !sendAmount ||
+        !fromAccount ||
+        !fromToken ||
+        !toToken ||
+        !isPayerBound ||
+        (isBridging && !toAccount)
+      )
+        return false;
+      const isScopeCurrent = scope.capture();
+      const isSendCurrent = () =>
+        isScopeCurrent() && isPaymentSelectionCurrent();
+      try {
+        return await sendEarnTransfer({
+          amount: sendAmount,
+          fromToken,
+          toToken,
+          account: fromAccount,
+          toAccount,
+          currencyInfo,
+          navigateToConfirm: navigationToTxConfirm,
+          isCurrent: isSendCurrent,
+          onBroadcast,
+        });
+      } catch (error: unknown) {
+        if (!isSendCurrent()) return false;
+        // Errors the swap service raised have shown their own toast
+        if ((error as IOneKeyError | undefined)?.autoToast) return false;
+        const reason =
+          error instanceof EarnSwapError ? error.reason : 'unknown';
+        const messageId = SWAP_ERROR_MESSAGE[reason];
+        if (messageId)
+          Toast.error({ title: intl.formatMessage({ id: messageId }) });
+        return false;
+      }
+    },
+    [
+      currencyInfo,
+      fromAccount,
+      fromToken,
+      intl,
+      isBridging,
+      isPayerBound,
+      isPaymentSelectionCurrent,
+      navigationToTxConfirm,
+      scope,
+      toAccount,
+      toToken,
+    ],
+  );
+
   // A send whose outcome is unknown once the swap stopped: not running (T5),
   // held until a recheck settles it
   const isSwapBlocked =
     swapPhase === 'idle' && retainedFunding?.status === 'unknown';
   return {
+    sendTransfer,
     payToken,
     // What the wallet holds that Pay with lists, for the ways to bring in
     // what the box is short of

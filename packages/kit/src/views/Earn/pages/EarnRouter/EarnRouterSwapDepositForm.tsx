@@ -170,6 +170,7 @@ import {
   persistEarnSwapHistory,
 } from './earnRouterSwapHistory';
 import { readEarnSwapAccountAddress } from './earnSwapAccountAddress';
+import { sendEarnTransfer } from './earnTransferSend';
 
 import type {
   IEarnRouterPayToken,
@@ -182,6 +183,7 @@ import type {
 } from './earnRouterSwap';
 import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import type { IManagePositionFooterAction } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
+import type { IEarnWaysSendTransfer } from '../../components/EarnWaysRow';
 
 // The result line rounds down for display, unless this would hide a positive amount.
 const DISPLAY_DECIMALS = 6;
@@ -635,6 +637,7 @@ export function EarnRouterSwapDepositForm({
   onOpenPayWithFromKeyboard,
   onSwapped,
   beforeSwap,
+  beforeTransfer,
   footerActionOverride,
   isInModalContext,
   protocolSwitch,
@@ -694,6 +697,12 @@ export function EarnRouterSwapDepositForm({
    * stops the press
    */
   beforeSwap?: (expectedAmount: string) => Promise<boolean>;
+  /**
+   * The same before a whole payment across (or a swap of its own) is sent
+   * from this form: the money is checked against the provider before it
+   * moves (12-11)
+   */
+  beforeTransfer?: (expectedAmount: string) => Promise<boolean>;
   /** The guide's preview: the press goes there and nothing is sent */
   footerActionOverride?: IManagePositionFooterAction;
   // In a modal the action goes in the page footer, as the deposit form's does
@@ -2055,12 +2064,80 @@ export function EarnRouterSwapDepositForm({
         : undefined,
     [amount, hasAmount, isTransfer, payToken],
   );
+  // The whole payment, sent from this form (12-11, sendEarnTransfer): the
+  // press goes to the wallet's own confirmation, with no Swap page between
+  const beforeTransferRef = useRef(beforeTransfer);
+  beforeTransferRef.current = beforeTransfer;
+  const sendTransfer = useCallback<IEarnWaysSendTransfer>(
+    async (way, { onBroadcast }) => {
+      const sendAmount = way.fromAmount;
+      if (!account || !sendAmount || (isBridge && !toAccount)) return false;
+      const isSendCurrent = () =>
+        (isPaymentIntentCurrent?.() ?? true) &&
+        (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
+      try {
+        return await sendEarnTransfer({
+          amount: sendAmount,
+          fromToken,
+          toToken,
+          account,
+          toAccount,
+          currencyInfo,
+          navigateToConfirm: navigationToTxConfirm,
+          isCurrent: isSendCurrent,
+          beforeSend: beforeTransferRef.current,
+          // What the wallet is asked to confirm is what the form shows: the
+          // fresh quote takes the place of the one on screen, which may be
+          // a while old
+          onQuote: (freshQuote) => {
+            if (sendAmount === amount)
+              setQuoteState({
+                scope: quoteScope,
+                amount: sendAmount,
+                quote: freshQuote,
+                expiresAt: getQuoteDeadline(freshQuote),
+                attempt: previewAttempt,
+                isLoading: false,
+              });
+          },
+          onBroadcast,
+        });
+      } catch (error: unknown) {
+        if (!isSendCurrent()) return false;
+        // Errors the swap service raised have shown their own toast
+        if ((error as IOneKeyError | undefined)?.autoToast) return false;
+        const reason =
+          error instanceof EarnSwapError ? error.reason : 'unknown';
+        const messageId = SWAP_ERROR_MESSAGE[reason];
+        if (messageId)
+          Toast.error({ title: intl.formatMessage({ id: messageId }) });
+        return false;
+      }
+    },
+    [
+      account,
+      amount,
+      externalOwner,
+      fromToken,
+      intl,
+      isBridge,
+      isPaymentIntentCurrent,
+      currencyInfo,
+      navigationToTxConfirm,
+      previewAttempt,
+      quoteScope,
+      requiresExternalOwner,
+      toAccount,
+      toToken,
+    ],
+  );
   const ways = useEarnWays({
     need: canUseWays ? wayPick.need : undefined,
     purpose: wayPick.purpose,
     sources: waySources,
     pairOutsideWays: true,
     transfer: wayPick.purpose === 'balance' ? transfer : undefined,
+    sendTransfer,
     refresh:
       wayPick.purpose === 'balance' ? onRefreshBalance : feeShortfall.refresh,
     isCurrent: () =>

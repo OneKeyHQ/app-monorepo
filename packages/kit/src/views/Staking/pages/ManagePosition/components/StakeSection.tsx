@@ -2269,15 +2269,22 @@ const StakeSectionContent = ({
   const ensureRiskAccepted = useEarnRiskWarningGate();
   // Before a swap is sent: the provider's risk notice, then its own check of
   // what will reach it, so swapped tokens are never left without a deposit
-  const handleBeforeSwap = useCallback(
-    async (expectedAmount: string) => {
-      if (protocolExecutesStake) {
+  // `isCombinedOrder`: the swap and the deposit as one order, which a
+  // protocol that runs the deposit itself can't follow and a funding already
+  // held must not start twice. A whole payment sent on its own (12-11) is
+  // checked against the provider alone: its deposit is the next press
+  const checkBeforeFunding = useCallback(
+    async (expectedAmount: string, isCombinedOrder: boolean) => {
+      if (isCombinedOrder && protocolExecutesStake) {
         Toast.error({
           title: intl.formatMessage({ id: ETranslations.global_not_available }),
         });
         return false;
       }
-      if (!destinationKey || (await refreshEarnFunding(destinationKey))) {
+      if (
+        isCombinedOrder &&
+        (!destinationKey || (await refreshEarnFunding(destinationKey)))
+      ) {
         Toast.error({
           title: intl.formatMessage({
             id: ETranslations.earn_pending_transactions_data_out_of_sync,
@@ -2385,6 +2392,14 @@ const StakeSectionContent = ({
       stakeRequestSymbol,
       tokenInfo?.token,
     ],
+  );
+  const handleBeforeSwap = useCallback(
+    (expectedAmount: string) => checkBeforeFunding(expectedAmount, true),
+    [checkBeforeFunding],
+  );
+  const handleBeforeTransfer = useCallback(
+    (expectedAmount: string) => checkBeforeFunding(expectedAmount, false),
+    [checkBeforeFunding],
   );
   // The balance the swap left, read on chain, until the page's own catches up
   const handoffBalance = useMemo(() => {
@@ -2890,6 +2905,7 @@ const StakeSectionContent = ({
         onSwapped={handleSwapped}
         onRefreshBalance={handleRefreshPayBalance}
         beforeSwap={handleBeforeSwap}
+        beforeTransfer={handleBeforeTransfer}
         footerActionOverride={footerActionOverride}
         isInModalContext={isInModalContext}
         summaryRequest={paySummaryRequest}

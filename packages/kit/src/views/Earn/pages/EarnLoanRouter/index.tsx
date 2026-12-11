@@ -4591,6 +4591,8 @@ function EarnLoanRouterPage() {
     purpose: wayPick.purpose,
     sources: waySources,
     transfer: wayPick.purpose === 'balance' ? transfer : undefined,
+    // Sent from this window, with no Swap page between (12-11)
+    sendTransfer: payWith.sendTransfer,
     pairOutsideWays: true,
     refresh:
       wayPick.purpose === 'balance' ? refreshBoxBalance : feeShortfall.refresh,
