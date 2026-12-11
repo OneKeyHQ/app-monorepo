@@ -1586,7 +1586,6 @@ const TradingViewNativeContent = memo(
           compareMainSeriesLabel={
             compareRenderData.series.length
               ? (compareMainSymbolLabel ??
-                compareSymbolProvider?.getSymbolLabel?.(source) ??
                 getTradingViewNativeSourceLabel(source))
               : undefined
           }
