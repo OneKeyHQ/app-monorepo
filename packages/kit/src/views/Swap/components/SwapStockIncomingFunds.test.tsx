@@ -15,8 +15,8 @@ import { useSwapStockIncomingFunds } from './SwapStockIncomingFunds';
 
 let mockPendingList: ISwapTxHistory[] = [];
 let mockIsFocused = true;
-let mockAppVisible = true;
-const mockVisibilityListeners = new Set<(visible: boolean) => void>();
+let mockWindowFocused = true;
+const mockAppStateListeners = new Set<(state: unknown) => void>();
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   filterSwapHistoryPendingList: (list: (ISwapTxHistory | null)[]) =>
@@ -27,11 +27,16 @@ jest.mock('@onekeyhq/components', () => ({}));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocusedWhenEnabled: () => mockIsFocused,
 }));
-jest.mock('@onekeyhq/shared/src/utils/appVisibility', () => ({
-  getCurrentVisibilityState: () => mockAppVisible,
-  onVisibilityStateChange: (listener: (visible: boolean) => void) => {
-    mockVisibilityListeners.add(listener);
-    return () => mockVisibilityListeners.delete(listener);
+// The real visibility signal runs as the desktop build, fed by a fake
+// Electron window below.
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    ...jest.requireActual<{ default: object }>(
+      '@onekeyhq/shared/src/platformEnv',
+    ).default,
+    isDesktop: true,
+    isNative: false,
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
@@ -75,6 +80,15 @@ function createOrder(
 
 const { PENDING, SUCCESS } = ESwapTxHistoryStatus;
 
+// Electron sends the app state undefined when the window enters or leaves
+// fullscreen, while the window keeps focus.
+function sendAppState(state: 'active' | 'background' | undefined) {
+  if (state) mockWindowFocused = state === 'active';
+  act(() => {
+    mockAppStateListeners.forEach((listener) => listener(state));
+  });
+}
+
 function renderIncomingFunds() {
   return renderHook(() =>
     useSwapStockIncomingFunds({ token: usdt, receiverAddress: receiver }),
@@ -85,7 +99,19 @@ describe('useSwapStockIncomingFunds', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     mockIsFocused = true;
-    mockAppVisible = true;
+    mockWindowFocused = true;
+    mockAppStateListeners.clear();
+    Object.assign(globalThis, {
+      desktopApi: {
+        isFocused: () => mockWindowFocused,
+        onAppState: (listener: (state: unknown) => void) => {
+          mockAppStateListeners.add(listener);
+          return () => {
+            mockAppStateListeners.delete(listener);
+          };
+        },
+      },
+    });
   });
 
   afterEach(() => {
@@ -250,10 +276,7 @@ describe('useSwapStockIncomingFunds', () => {
   it('holds an arrival while the app is in the background', () => {
     mockPendingList = [createOrder('mine', PENDING)];
     const { result, rerender } = renderIncomingFunds();
-    act(() => {
-      mockAppVisible = false;
-      mockVisibilityListeners.forEach((listener) => listener(false));
-    });
+    sendAppState('background');
     mockPendingList = [createOrder('mine', SUCCESS)];
     rerender();
     act(() => {
@@ -261,10 +284,19 @@ describe('useSwapStockIncomingFunds', () => {
     });
     expect(result.current.funds?.phase).toBe('arrived');
 
+    sendAppState('active');
     act(() => {
-      mockAppVisible = true;
-      mockVisibilityListeners.forEach((listener) => listener(true));
+      jest.advanceTimersByTime(3000);
     });
+    expect(result.current.funds).toBeUndefined();
+  });
+
+  it('keeps the arrival window running across a desktop fullscreen toggle', () => {
+    mockPendingList = [createOrder('mine', PENDING)];
+    const { result, rerender } = renderIncomingFunds();
+    mockPendingList = [createOrder('mine', SUCCESS)];
+    rerender();
+    sendAppState(undefined);
     act(() => {
       jest.advanceTimersByTime(3000);
     });

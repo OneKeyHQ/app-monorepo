@@ -104,7 +104,10 @@ export function useSwapStockIncomingFunds({
   const [isAppVisible, setIsAppVisible] = useState(getCurrentVisibilityState);
   useEffect(() => {
     setIsAppVisible(getCurrentVisibilityState());
-    return onVisibilityStateChange(setIsAppVisible);
+    // A desktop fullscreen toggle keeps the window focused.
+    return onVisibilityStateChange(setIsAppVisible, {
+      ignoreUnknownDesktopState: true,
+    });
   }, []);
   // Each arrival gets its own window, which runs only while this screen is
   // in front and the app is visible, so funds landing under the top-up modal,
