@@ -345,6 +345,55 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'incompatible'):
             dependencies.legacy_snapshot(self.root, runtime, changed, ref)
 
+    def test_non_install_package_json_fields_do_not_invalidate_snapshot_fingerprint(self):
+        runtime = {'node': 'v24.0.0', 'arch': 'x86_64'}
+        package = self.root / 'package.json'
+        package.write_text(json.dumps({
+            'name': 'root',
+            'description': 'before',
+            'scripts': {
+                'lint': 'oxlint',
+                'test': 'jest',
+                'postinstall': 'node development/scripts/postinstall.js',
+                'copy:inject': 'node development/scripts/copy-injected.js',
+            },
+            'dependencies': {'foo': '1.0.0'},
+        }))
+        compat_before = dependencies.fingerprint(self.root, runtime, compatible=True)
+        exact_before = dependencies.fingerprint(self.root, runtime, compatible=False)
+
+        # Changing non-install scripts or metadata must preserve both hashes.
+        package.write_text(json.dumps({
+            'name': 'root',
+            'description': 'after',
+            'keywords': ['wallet'],
+            'scripts': {
+                'lint': 'oxlint --fix',
+                'dev': 'yarn web',
+                'postinstall': 'node development/scripts/postinstall.js',
+                'copy:inject': 'node development/scripts/copy-injected.js',
+            },
+            'dependencies': {'foo': '1.0.0'},
+        }))
+        self.assertEqual(compat_before, dependencies.fingerprint(self.root, runtime, compatible=True))
+        self.assertEqual(exact_before, dependencies.fingerprint(self.root, runtime, compatible=False))
+
+        # Changing an install-time script (including Yarn's afterInstall hook
+        # `setup:dependencies`) must still invalidate both hashes.
+        package.write_text(json.dumps({
+            'name': 'root',
+            'description': 'after',
+            'scripts': {
+                'lint': 'oxlint --fix',
+                'setup:dependencies': 'node development/scripts/postinstall.js --v2',
+                'postinstall': 'node development/scripts/postinstall.js',
+                'copy:inject': 'node development/scripts/copy-injected.js',
+            },
+            'dependencies': {'foo': '1.0.0'},
+        }))
+        self.assertNotEqual(compat_before, dependencies.fingerprint(self.root, runtime, compatible=True))
+        self.assertNotEqual(exact_before, dependencies.fingerprint(self.root, runtime, compatible=False))
+
     def test_legacy_manifest_rejects_unbound_key_and_corruption_before_mount(self):
         snapshot = dependencies.Snapshot()
         snapshot.cache.mkdir(parents=True)
