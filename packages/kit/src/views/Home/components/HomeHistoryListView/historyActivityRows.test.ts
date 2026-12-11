@@ -472,6 +472,52 @@ describe('Home native history financial display parity', () => {
   });
 });
 
+describe('Home history stacked amounts', () => {
+  const stackedRow = (tx: IAccountHistoryTx, isNative: boolean) => {
+    const wasNative = platformEnv.isNative;
+    platformEnv.isNative = isNative;
+    try {
+      return row(tx, false, false);
+    } finally {
+      platformEnv.isNative = wasNative;
+    }
+  };
+  const stackedAmounts = (tx: IAccountHistoryTx, isNative: boolean) =>
+    stackedRow(tx, isNative).amounts;
+  it('gives native amount lines the explicit heights of the text beside them', () => {
+    const tx = history([], [transfer('1')]);
+    expect(stackedRow(tx, true).style).toMatchObject({
+      primaryAmount: { lineHeight: 24 },
+      secondaryAmount: { lineHeight: 20 },
+    });
+    expect(stackedRow(tx, false).style).not.toHaveProperty('primaryAmount');
+    expect(stackedRow(tx, false).style).not.toHaveProperty('secondaryAmount');
+  });
+  it.each([
+    ['a receive and its fiat value', history([], [transfer('1')])],
+    [
+      'both sides of a swap',
+      history(
+        [transfer('2')],
+        [{ ...transfer('1'), tokenIdOnNetwork: 'eth', symbol: 'ETH' }],
+      ),
+    ],
+  ])('keeps %s on one native amount entry', (_, tx) => {
+    const web = stackedAmounts(tx, false);
+    expect(web).toEqual([
+      expect.objectContaining({ key: 'primary' }),
+      expect.objectContaining({ key: 'secondary', tone: 'secondary' }),
+    ]);
+    expect(stackedAmounts(tx, true)).toEqual([
+      {
+        ...web[0],
+        secondaryText: web[1].text,
+        secondaryTextSegments: web[1].textSegments,
+      },
+    ]);
+  });
+});
+
 describe('Home history description boundary', () => {
   const build = (tableLayout: boolean, to: string, updatedAt?: number) => {
     const tx = history([{ ...transfer('7'), to }], []);

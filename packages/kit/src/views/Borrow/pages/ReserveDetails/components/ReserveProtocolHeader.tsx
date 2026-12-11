@@ -8,8 +8,10 @@ import {
   SizableText,
   XStack,
   YStack,
+  useMedia,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { useEarnPhonePhase } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
 import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -58,9 +60,12 @@ export const ReserveProtocolHeader = ({
   managers,
 }: IReserveProtocolHeaderProps) => {
   const intl = useIntl();
-  // The page's own design decides, not the width alone: an iPad's app shows
-  // the phone page, managers and all
+  // The page's own design decides once Phase 2 ('sheets') ships; while off,
+  // wide iPad screens keep the wide header and avoid duplicating Page.Header
+  const { gtMd } = useMedia();
+  const isSheetsPhaseOn = useEarnPhonePhase('sheets');
   const isDesktopDesign = useIsEarnDesktopDesign();
+  const isWide = isSheetsPhaseOn ? isDesktopDesign : gtMd;
 
   const labels = {
     oraclePrice: intl.formatMessage({
@@ -78,7 +83,7 @@ export const ReserveProtocolHeader = ({
   };
 
   // Mobile layout: managers section, large token/symbol, 2x2 stats grid
-  if (!isDesktopDesign) {
+  if (!isWide) {
     return (
       <YStack>
         <YStack jc="center">

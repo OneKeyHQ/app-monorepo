@@ -11,7 +11,10 @@ import type {
   IFloatingChartState,
 } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 
-import { PerpFloatingChartButton } from './PerpFloatingChartButton';
+import {
+  PerpFloatingChartButton,
+  PerpFloatingChartSizeContext,
+} from './PerpFloatingChartButton';
 
 let mockSupported = true;
 let mockState: IFloatingChartState = { isOpen: false };
@@ -26,6 +29,10 @@ const mockOpen = jest.fn<
 const mockClose = jest.fn(async () => undefined);
 const mockToastError = jest.fn<void, [unknown]>();
 const mockAppearance = { locale: 'en' };
+const mockSaveInterval = jest.fn<
+  Promise<void>,
+  [{ interval: string; namespace: string }]
+>(async () => undefined);
 let mockChartMode: 'native' | 'tradingView' | undefined;
 
 jest.mock('react-intl', () => {
@@ -101,6 +108,9 @@ jest.mock(
     // The Original chart has no 3m; the extra panel is on 4H.
     readTradingViewNativeActiveInterval: (namespace: string) =>
       namespace === 'perps:panel:panel-2' ? '240' : '15',
+    saveTradingViewNativeActiveInterval: (
+      ...args: Parameters<typeof mockSaveInterval>
+    ) => mockSaveInterval(...args),
   }),
 );
 
@@ -108,6 +118,9 @@ jest.mock(
 const extraPanel = { panelId: 'panel-2' } as ContextType<
   typeof TradingViewNativeMultiChartPanelContext
 >;
+
+// The size of the page chart the button is in.
+const getMeasuredChartSize = () => ({ width: 840, height: 550 });
 
 function setState(state: IFloatingChartState) {
   act(() => {
@@ -152,6 +165,23 @@ describe('floating chart button', () => {
     expect(mockRequestPermission).not.toHaveBeenCalled();
   });
 
+  it('opens the window at the size of the chart it is in', async () => {
+    const { getByRole, rerender } = render(
+      <PerpFloatingChartSizeContext.Provider value={getMeasuredChartSize}>
+        <PerpFloatingChartButton />
+      </PerpFloatingChartSizeContext.Provider>,
+    );
+    await press(getByRole('button'));
+    expect(mockOpen.mock.calls[0][2]).toEqual({
+      chartSize: { width: 840, height: 550 },
+    });
+
+    // Outside a measured chart the window takes its own size.
+    rerender(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockOpen.mock.calls[1][2]).toEqual({ chartSize: undefined });
+  });
+
   it('opens on the interval of the TradingView chart in that mode', async () => {
     mockChartMode = 'tradingView';
     const { getByRole } = render(<PerpFloatingChartButton />);
@@ -173,6 +203,38 @@ describe('floating chart button', () => {
       label: '4H',
       source: '4h',
     });
+  });
+
+  it('starts the chart of the window on the interval of the chart it opens from', async () => {
+    // Before the window opens, whose chart reads it as it mounts.
+    mockOpen.mockImplementationOnce(async () => {
+      expect(mockSaveInterval).toHaveBeenCalledTimes(1);
+    });
+    const { getByRole, rerender } = render(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockSaveInterval).toHaveBeenLastCalledWith({
+      interval: '15',
+      namespace: 'perps:panel:floating',
+    });
+
+    rerender(
+      <TradingViewNativeMultiChartPanelContext.Provider value={extraPanel}>
+        <PerpFloatingChartButton />
+      </TradingViewNativeMultiChartPanelContext.Provider>,
+    );
+    await press(getByRole('button'));
+    expect(mockSaveInterval).toHaveBeenLastCalledWith({
+      interval: '240',
+      namespace: 'perps:panel:floating',
+    });
+  });
+
+  it('leaves the chart of the window on its interval when only TradingView has the one shown', async () => {
+    mockChartMode = 'tradingView';
+    const { getByRole } = render(<PerpFloatingChartButton />);
+    await press(getByRole('button'));
+    expect(mockOpen).toHaveBeenCalledTimes(1);
+    expect(mockSaveInterval).not.toHaveBeenCalled();
   });
 
   it('names a spot pair as it trades', async () => {
