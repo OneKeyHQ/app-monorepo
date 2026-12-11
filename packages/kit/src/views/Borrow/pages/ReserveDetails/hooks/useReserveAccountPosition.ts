@@ -49,6 +49,7 @@ export function useReserveAccountPosition({
   provider,
   marketAddress,
   reserveAddress,
+  enabled = true,
 }: {
   accountId?: string;
   accountAddress?: string;
@@ -56,6 +57,7 @@ export function useReserveAccountPosition({
   provider: string;
   marketAddress: string;
   reserveAddress: string;
+  enabled?: boolean;
 }) {
   const scopeKey = JSON.stringify([
     accountId ?? '',
@@ -76,7 +78,7 @@ export function useReserveAccountPosition({
     async () => {
       requestSequenceRef.current += 1;
       const sequence = requestSequenceRef.current;
-      if (!accountId || !accountAddress) {
+      if (!enabled || !accountId || !accountAddress) {
         return { scopeKey, reserves: undefined };
       }
       try {
@@ -103,7 +105,15 @@ export function useReserveAccountPosition({
         return { scopeKey, reserves: kept };
       }
     },
-    [accountId, accountAddress, marketAddress, networkId, provider, scopeKey],
+    [
+      accountId,
+      accountAddress,
+      enabled,
+      marketAddress,
+      networkId,
+      provider,
+      scopeKey,
+    ],
     { revalidateOnFocus: true },
   );
 

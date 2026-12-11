@@ -265,6 +265,7 @@ export function EarnDesktopHome({
     displayTotalFiatValue,
     displayEarnings24h,
     isActive,
+    totalEarnedEnabled: isWideDesktop || isPhoneLayout,
     onRegisterRefresh,
     onRegisterBorrowRefresh,
     onBorrowNetworksChange,

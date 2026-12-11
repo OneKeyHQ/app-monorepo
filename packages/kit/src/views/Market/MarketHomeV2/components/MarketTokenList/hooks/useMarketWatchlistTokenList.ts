@@ -839,6 +839,13 @@ export function useMarketWatchlistTokenList({
     void refetchListings();
   }, [refetchData, refetchListings]);
 
+  const resultIsLoading =
+    !isWatchlistReady || isLoading || isHoldingWatchlistFirstPaint;
+  // No favorites, or every source settled without rows (failed load, or
+  // favorites that resolve to nothing): the list renders its empty state.
+  const showsEmptyState =
+    watchlist.length === 0 || (!resultIsLoading && paginatedData.length === 0);
+
   const [cacheOwner] = useState(() => Symbol('watchlist-token-cache'));
   useEffect(() => {
     publishWatchlistTokenCache(cacheOwner, paginatedData);
@@ -853,7 +860,8 @@ export function useMarketWatchlistTokenList({
 
   return {
     data: paginatedData,
-    isLoading: !isWatchlistReady || isLoading || isHoldingWatchlistFirstPaint,
+    isLoading: resultIsLoading,
+    showsEmptyState,
     isError,
     isSpotError,
     isPerpsError,
