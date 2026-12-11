@@ -4,7 +4,17 @@
 
 import type { ReactNode, Ref } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
+import { createPortal } from 'react-dom';
+
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import { EdgeArrowScrollView } from './EdgeArrowScrollView';
 
@@ -276,5 +286,177 @@ describe('EdgeArrowScrollView on web', () => {
 
     expect(getArrows().left).toBeNull();
     expect(getArrows().right).not.toBeNull();
+  });
+});
+
+// Another window of the page, e.g. a floating chart's, with DOM classes of
+// its own, as an iframe has them.
+describe('EdgeArrowScrollView in another window of the page', () => {
+  type ISizes = { clientWidth: number; scrollWidth: number };
+
+  class MockResizeObserver {
+    static instances: MockResizeObserver[] = [];
+
+    observed: Element[] = [];
+
+    isDisconnected = false;
+
+    notify: () => void;
+
+    constructor(callback: () => void) {
+      this.notify = callback;
+      MockResizeObserver.instances.push(this);
+    }
+
+    observe(node: Element) {
+      this.observed.push(node);
+    }
+
+    disconnect() {
+      this.isDisconnected = true;
+    }
+  }
+
+  let frame: HTMLIFrameElement;
+  let frameWindow: Window & typeof globalThis;
+
+  // A scroll node of that window with its content, and a way to resize it.
+  function createWindowScrollNode(sizes: ISizes) {
+    const node = frameWindow.document.createElement('div');
+    const content = frameWindow.document.createElement('div');
+    node.append(content);
+    const resize = (next: ISizes) =>
+      Object.entries(next).forEach(([key, value]) =>
+        Object.defineProperty(node, key, { configurable: true, value }),
+      );
+    resize(sizes);
+    return { node, content, resize };
+  }
+
+  function renderInWindow() {
+    return render(
+      createPortal(
+        <EdgeArrowScrollView testID="bar" horizontal />,
+        frameWindow.document.body,
+      ),
+    );
+  }
+
+  function getWindowArrows() {
+    const queries = within(frameWindow.document.body);
+    return {
+      left: queries.queryByTestId('bar-left'),
+      right: queries.queryByTestId('bar-right'),
+    };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockScrollableNode = null;
+    mockRefIsScrollNode = false;
+    mockScrollViewProps = undefined;
+    MockResizeObserver.instances = [];
+    frame = document.createElement('iframe');
+    document.body.append(frame);
+    const contentWindow = frame.contentWindow as
+      | (Window & typeof globalThis)
+      | null;
+    if (!contentWindow) throw new OneKeyLocalError('Missing frame window');
+    frameWindow = contentWindow;
+    frameWindow.ResizeObserver =
+      MockResizeObserver as unknown as typeof ResizeObserver;
+  });
+
+  afterEach(() => {
+    // Unmount before the window goes, as the app does.
+    cleanup();
+    frame.remove();
+  });
+
+  it('measures on mount a scroll node of that window', () => {
+    const { node } = createWindowScrollNode({
+      clientWidth: 300,
+      scrollWidth: 500,
+    });
+    // What a plain instanceof gets wrong there.
+    expect(node instanceof HTMLElement).toBe(false);
+    mockScrollableNode = node;
+
+    renderInWindow();
+
+    expect(getWindowArrows().left).toBeNull();
+    expect(getWindowArrows().right).not.toBeNull();
+  });
+
+  it("follows the row with that window's own observer", () => {
+    const { node, content, resize } = createWindowScrollNode({
+      clientWidth: 600,
+      scrollWidth: 500,
+    });
+    mockScrollableNode = node;
+
+    const { unmount } = renderInWindow();
+    expect(getWindowArrows()).toEqual({ left: null, right: null });
+    expect(MockResizeObserver.instances).toHaveLength(1);
+    const [observer] = MockResizeObserver.instances;
+    expect(observer.observed).toEqual([node, content]);
+
+    // The window gets narrower than the controls while the page, whose
+    // observer sends the layout events, is in the background: none arrives.
+    resize({ clientWidth: 300, scrollWidth: 500 });
+    act(() => observer.notify());
+    expect(getWindowArrows().left).toBeNull();
+    expect(getWindowArrows().right).not.toBeNull();
+
+    // Wide again.
+    resize({ clientWidth: 600, scrollWidth: 500 });
+    act(() => observer.notify());
+    expect(getWindowArrows()).toEqual({ left: null, right: null });
+
+    // More controls than fit.
+    resize({ clientWidth: 600, scrollWidth: 700 });
+    act(() => observer.notify());
+    expect(getWindowArrows().right).not.toBeNull();
+
+    expect(observer.isDisconnected).toBe(false);
+    unmount();
+    expect(observer.isDisconnected).toBe(true);
+  });
+
+  it('hands keyboard focus to the other arrow in that window', () => {
+    renderInWindow();
+    measure({ viewportWidth: 300, contentWidth: 500 });
+    scrollTo(100);
+
+    act(() => {
+      getWindowArrows().right?.focus();
+    });
+    expect(frameWindow.document.activeElement).toBe(getWindowArrows().right);
+    scrollTo(200);
+    expect(getWindowArrows().right).toBeNull();
+    expect(frameWindow.document.activeElement).toBe(getWindowArrows().left);
+
+    scrollTo(0);
+    expect(getWindowArrows().left).toBeNull();
+    expect(frameWindow.document.activeElement).toBe(getWindowArrows().right);
+  });
+
+  it('leaves a row of the page to its layout events', () => {
+    const { ResizeObserver: PageResizeObserver } = globalThis;
+    globalThis.ResizeObserver =
+      MockResizeObserver as unknown as typeof ResizeObserver;
+    try {
+      mockScrollableNode = createScrollNode({
+        clientWidth: 300,
+        scrollWidth: 500,
+      });
+
+      render(<EdgeArrowScrollView testID="bar" horizontal />);
+
+      expect(getArrows().right).not.toBeNull();
+      expect(MockResizeObserver.instances).toHaveLength(0);
+    } finally {
+      globalThis.ResizeObserver = PageResizeObserver;
+    }
   });
 });
