@@ -11,9 +11,6 @@ import {
 } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { EModalRoutes } from '@onekeyhq/shared/src/routes';
-import { EModalBulkExportHistoryRoutes } from '@onekeyhq/shared/src/routes/bulkExportHistory';
-import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 
 import { TabHeaderSettings } from './TabHeaderSettings';
@@ -313,10 +310,14 @@ describe('TabHeaderSettings history export entry', () => {
     expect(
       onConfig.mock.calls.filter(([key]) => key === EHomeWalletTab.History),
     ).toEqual([]);
-    expect(screen.queryByTestId('home-export-transaction-history')).toBeNull();
+    expect(
+      screen.queryByTestId('home-filter-scam-history-supported-icon-btn'),
+    ).toBeNull();
     unmount();
     render(<TabHeaderSettings focusedTab={ETranslations.global_history} />);
-    expect(screen.queryByTestId('home-export-transaction-history')).toBeNull();
+    expect(
+      screen.queryByTestId('home-filter-scam-history-supported-icon-btn'),
+    ).toBeNull();
   });
 
   it('opens the filter page from the History button inside the home page', () => {
@@ -341,11 +342,6 @@ describe('TabHeaderSettings history export entry', () => {
     );
     expect(onPressConsumed).toHaveBeenCalledWith(press);
     expect(mockOpenFilterPage).toHaveBeenCalledTimes(1);
-    expect(
-      mockPopover.mock.calls.filter(
-        ([props]) => props.kind === 'TxHistorySettingsContent',
-      ),
-    ).toEqual([]);
     unmount();
     // Without the native toolbar the page draws its own button.
     render(<TabHeaderSettings focusedTab={ETranslations.global_history} />);
@@ -353,7 +349,6 @@ describe('TabHeaderSettings history export entry', () => {
       screen.getByTestId('home-filter-scam-history-supported-icon-btn'),
     );
     expect(mockOpenFilterPage).toHaveBeenCalledTimes(2);
-    expect(screen.queryByTestId('home-export-transaction-history')).toBeNull();
   });
 
   it('lists Dust sweep in the Spot filter panel', async () => {
@@ -412,18 +407,16 @@ describe('TabHeaderSettings history export entry', () => {
         nativeToolbar={{ onConfig, press }}
       />,
     );
-    const latest = () =>
-      ['TokenListSettingsContent', 'TxHistorySettingsContent'].map((kind) => {
-        const value = [...mockPopover.mock.calls]
-          .toReversed()
-          .find(([props]) => props.kind === kind)?.[0];
-        return value as {
-          open: boolean;
-          onOpenChange: (value: boolean) => void;
-        };
-      });
-    expect(latest().map((value) => value.open)).toEqual([true, false]);
-    act(() => latest()[0].onOpenChange(false));
+    const latestSpot = () =>
+      [...mockPopover.mock.calls]
+        .toReversed()
+        .find(([props]) => props.kind === 'TokenListSettingsContent')?.[0] as {
+        open: boolean;
+        onOpenChange: (value: boolean) => void;
+      };
+    expect(latestSpot().open).toBe(true);
+    expect(mockOpenFilterPage).not.toHaveBeenCalled();
+    act(() => latestSpot().onOpenChange(false));
     mockToolbarState.enabled = false;
     rerender(
       <TabHeaderSettings
@@ -438,7 +431,8 @@ describe('TabHeaderSettings history export entry', () => {
         nativeToolbar={{ onConfig, press }}
       />,
     );
-    expect(latest().map((value) => value.open)).toEqual([false, false]);
+    expect(latestSpot().open).toBe(false);
+    // The History button's request opens the filter page, once.
     const historyPress = { ...press, key: EHomeWalletTab.History };
     rerender(
       <TabHeaderSettings
@@ -446,18 +440,18 @@ describe('TabHeaderSettings history export entry', () => {
         nativeToolbar={{ onConfig, press: historyPress }}
       />,
     );
-    expect(latest().map((value) => value.open)).toEqual([false, true]);
+    expect(mockOpenFilterPage).toHaveBeenCalledTimes(1);
+    expect(latestSpot().open).toBe(false);
     rerender(
       <TabHeaderSettings focusedTab="DeFi" nativeToolbar={{ onConfig }} />,
     );
-    expect(latest().map((value) => value.open)).toEqual([false, false]);
     rerender(
       <TabHeaderSettings
         focusedTab={ETranslations.global_history}
         nativeToolbar={{ onConfig, press: historyPress }}
       />,
     );
-    expect(latest().map((value) => value.open)).toEqual([false, false]);
+    expect(mockOpenFilterPage).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a consumed native request from reopening after the settings remount', () => {
@@ -466,12 +460,6 @@ describe('TabHeaderSettings history export entry', () => {
       key: EHomeWalletTab.History,
       anchorRect: { x: 1, y: 2, width: 38, height: 38 },
     };
-    const latestHistoryPopover = () =>
-      [...mockPopover.mock.calls]
-        .toReversed()
-        .find(([props]) => props.kind === 'TxHistorySettingsContent')?.[0] as
-        | { open: boolean; onOpenChange: (value: boolean) => void }
-        | undefined;
     const onConfig = jest.fn();
     const onPressConsumed = jest.fn();
     const first = render(
@@ -480,10 +468,8 @@ describe('TabHeaderSettings history export entry', () => {
         nativeToolbar={{ onConfig, press, onPressConsumed }}
       />,
     );
-    expect(latestHistoryPopover()?.open).toBe(true);
+    expect(mockOpenFilterPage).toHaveBeenCalledTimes(1);
     expect(onPressConsumed).toHaveBeenCalledWith(press);
-    act(() => latestHistoryPopover()?.onOpenChange(false));
-    expect(latestHistoryPopover()?.open).toBe(false);
     first.unmount();
     onPressConsumed.mockClear();
     // The owner keeps the consumed request while the pager subtree remounts.
@@ -498,58 +484,7 @@ describe('TabHeaderSettings history export entry', () => {
         }}
       />,
     );
-    expect(latestHistoryPopover()?.open).toBe(false);
+    expect(mockOpenFilterPage).toHaveBeenCalledTimes(1);
     expect(onPressConsumed).not.toHaveBeenCalled();
   });
-
-  it.each([
-    {
-      label: 'active Prime',
-      isPrimeSubscriptionActive: true,
-    },
-    {
-      label: 'never subscribed',
-      isPrimeSubscriptionActive: false,
-    },
-    {
-      label: 'expired Prime',
-      isPrimeSubscriptionActive: false,
-    },
-    {
-      label: 'logged out',
-      isPrimeSubscriptionActive: false,
-    },
-  ])(
-    'opens export for $label users and keeps network params plus analytics',
-    async ({ isPrimeSubscriptionActive }) => {
-      mockAuthState.isPrimeSubscriptionActive = isPrimeSubscriptionActive;
-
-      render(<TabHeaderSettings focusedTab={ETranslations.global_history} />);
-
-      fireEvent.click(screen.getByTestId('home-export-transaction-history'));
-
-      await waitFor(() =>
-        expect(mockPushModal).toHaveBeenCalledWith(
-          EModalRoutes.BulkExportHistoryModal,
-          {
-            screen: EModalBulkExportHistoryRoutes.BulkExportHistoryModal,
-            params: { networkId: 'evm--1' },
-          },
-        ),
-      );
-      expect(mockClosePopover).toHaveBeenCalledTimes(1);
-      expect(mockWait).toHaveBeenCalledWith(150);
-      expect(mockPrimeEntryClick).toHaveBeenCalledWith({
-        featureName: EPrimeFeatures.HistoryExport,
-        entryPoint: 'historySettings',
-        isPrimeActive: isPrimeSubscriptionActive,
-      });
-      expect(mockPushFullModal).not.toHaveBeenCalled();
-      if (isPrimeSubscriptionActive) {
-        expect(screen.queryByTestId('prime-badge')).toBeNull();
-      } else {
-        expect(screen.getByTestId('prime-badge')).toBeTruthy();
-      }
-    },
-  );
 });

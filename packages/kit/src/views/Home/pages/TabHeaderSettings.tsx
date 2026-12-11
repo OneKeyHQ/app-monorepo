@@ -1,14 +1,11 @@
-import type { ReactNode } from 'react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import {
-  Badge,
   ESwitchSize,
   IconButton,
   Popover,
-  SizableText,
   Stack,
   Switch,
   XStack,
@@ -30,10 +27,8 @@ import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 import { ListItem } from '../../../components/ListItem';
 import { useManageToken } from '../../../hooks/useManageToken';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
-import { useHistoryFilterConditions } from '../components/HistoryFilter/HistoryFilterContext';
 import { useHistoryFilterBarVisible } from '../components/HistoryFilter/useHistoryFilterBarVisible';
 import { useOpenHistoryFilterPage } from '../components/HistoryFilter/useOpenHistoryFilterPage';
-import { useTxHistorySettings } from '../components/HistoryFilter/useTxHistorySettings';
 import { HomeTestIDs } from '../testIDs';
 
 import type {
@@ -321,110 +316,15 @@ function SpotTabSettings({
   );
 }
 
-function TxHistorySettingsContent({
-  filterScamHistorySupported,
-  networkName,
-  isFilterScamHistoryEnabled,
-  isFilterLowValueHistoryEnabled,
-  onFilterScamHistoryChange,
-  onFilterLowValueHistoryChange,
-  exportHistoryDescription,
-  exportHistoryTitle,
-  onExportHistory,
-}: {
-  filterScamHistorySupported: boolean;
-  networkName: string;
-  isFilterScamHistoryEnabled: boolean;
-  isFilterLowValueHistoryEnabled: boolean;
-  onFilterScamHistoryChange: (value: boolean) => void;
-  onFilterLowValueHistoryChange: (value: boolean) => void;
-  exportHistoryDescription: string;
-  exportHistoryTitle: ReactNode;
-  onExportHistory: ReturnType<typeof useTxHistorySettings>['exportHistory'];
-}) {
-  const intl = useIntl();
-  const { closePopover } = usePopoverContext();
-
-  const handleExportHistoryPress = useCallback(
-    () => onExportHistory(closePopover),
-    [closePopover, onExportHistory],
-  );
-
-  return (
-    <Stack py="$2">
-      <ListItem
-        title={intl.formatMessage({
-          id: ETranslations.wallet_history_settings_hide_risk_transaction_title,
-        })}
-        subtitle={
-          filterScamHistorySupported
-            ? intl.formatMessage({
-                id: ETranslations.wallet_history_settings_hide_risk_transaction_desc,
-              })
-            : intl.formatMessage(
-                {
-                  id: ETranslations.wallet_history_settings_hide_risk_transaction_desc_unsupported,
-                },
-                {
-                  networkName,
-                },
-              )
-        }
-      >
-        <Switch
-          testID="home-switch"
-          isUncontrolled
-          disabled={!filterScamHistorySupported}
-          size={ESwitchSize.small}
-          onChange={onFilterScamHistoryChange}
-          defaultChecked={
-            filterScamHistorySupported ? isFilterScamHistoryEnabled : false
-          }
-        />
-      </ListItem>
-      <ListItem
-        title={intl.formatMessage({
-          id: ETranslations.wallet_history_settings_hide_small_transaction_title,
-        })}
-        subtitle={intl.formatMessage({
-          id: ETranslations.wallet_history_settings_hide_small_transaction_desc,
-        })}
-      >
-        <Switch
-          testID="home-switch"
-          isUncontrolled
-          size={ESwitchSize.small}
-          onChange={onFilterLowValueHistoryChange}
-          defaultChecked={isFilterLowValueHistoryEnabled}
-        />
-      </ListItem>
-      <ListItem
-        // The row only stops text selection for a plain-text title; this one
-        // carries the Prime badge.
-        userSelect="none"
-        testID="home-export-transaction-history"
-        onPress={handleExportHistoryPress}
-        drillIn
-      >
-        <ListItem.Text
-          flex={1}
-          primary={exportHistoryTitle}
-          secondary={exportHistoryDescription}
-        />
-      </ListItem>
-    </Stack>
-  );
-}
-
+// The History tab's filter button opens the filter page, which also holds the
+// hide switches and export. A press on the native toolbar arrives as an open
+// request and is handed to the page the same way.
 function TxHistorySettings({
   nativeToolbar,
 }: {
   nativeToolbar?: IHomeNativeToolbar;
 }) {
-  // In the home page the button opens the filter page, which also holds the
-  // switches and export below; anywhere else it keeps this popover.
-  const filter = useHistoryFilterConditions();
-  const hasFilterPage = !!filter;
+  const intl = useIntl();
   const openFilterPage = useOpenHistoryFilterPage();
   const nativePopover = useNativeSettingsToolbar(
     EHomeWalletTab.History,
@@ -436,93 +336,17 @@ function TxHistorySettings({
   const setNativeOpen =
     'onOpenChange' in nativePopover ? nativePopover.onOpenChange : undefined;
   useEffect(() => {
-    if (!hasFilterPage || !nativeOpen) return;
+    if (!nativeOpen) return;
     setNativeOpen?.(false);
     openFilterPage();
-  }, [hasFilterPage, nativeOpen, setNativeOpen, openFilterPage]);
-  const intl = useIntl();
-  const {
-    filterScamHistorySupported,
-    networkName,
-    isFilterScamHistoryEnabled,
-    isFilterLowValueHistoryEnabled,
-    isPrimeActive,
-    onFilterScamHistoryChange,
-    onFilterLowValueHistoryChange,
-    exportHistory,
-  } = useTxHistorySettings();
-  const exportHistoryTitleText = useMemo(
-    () =>
-      intl.formatMessage({
-        id: ETranslations.global_export_transaction_history,
-      }),
-    [intl],
-  );
-  const exportHistoryDescription = useMemo(
-    () =>
-      intl.formatMessage({
-        id: ETranslations.export_transaction_history__desc,
-      }),
-    [intl],
-  );
-  const exportHistoryTitle = useMemo(
-    () => (
-      <XStack alignItems="center" gap="$2">
-        <SizableText size="$bodyLgMedium">{exportHistoryTitleText}</SizableText>
-        {isPrimeActive ? null : (
-          <Badge badgeSize="sm" badgeType="default">
-            <Badge.Text size="$bodySmMedium">
-              {intl.formatMessage({
-                id: ETranslations.prime_status_prime,
-              })}
-            </Badge.Text>
-          </Badge>
-        )}
-      </XStack>
-    ),
-    [exportHistoryTitleText, intl, isPrimeActive],
-  );
-
-  const filterTitle = intl.formatMessage({ id: ETranslations.global_filter });
-  if (hasFilterPage) {
-    return nativeToolbar ? null : (
-      <IconButton
-        testID="home-filter-scam-history-supported-icon-btn"
-        title={filterTitle}
-        variant="tertiary"
-        icon="SliderHorOutline"
-        onPress={openFilterPage}
-      />
-    );
-  }
-
-  return (
-    <Popover
-      {...nativePopover}
-      title={filterTitle}
-      renderTrigger={
-        nativeToolbar ? null : (
-          <IconButton
-            testID="home-filter-scam-history-supported-icon-btn"
-            title={filterTitle}
-            variant="tertiary"
-            icon="SliderHorOutline"
-          />
-        )
-      }
-      renderContent={
-        <TxHistorySettingsContent
-          filterScamHistorySupported={filterScamHistorySupported}
-          networkName={networkName}
-          isFilterScamHistoryEnabled={isFilterScamHistoryEnabled}
-          isFilterLowValueHistoryEnabled={isFilterLowValueHistoryEnabled}
-          onFilterScamHistoryChange={onFilterScamHistoryChange}
-          onFilterLowValueHistoryChange={onFilterLowValueHistoryChange}
-          exportHistoryDescription={exportHistoryDescription}
-          exportHistoryTitle={exportHistoryTitle}
-          onExportHistory={exportHistory}
-        />
-      }
+  }, [nativeOpen, setNativeOpen, openFilterPage]);
+  return nativeToolbar ? null : (
+    <IconButton
+      testID="home-filter-scam-history-supported-icon-btn"
+      title={intl.formatMessage({ id: ETranslations.global_filter })}
+      variant="tertiary"
+      icon="SliderHorOutline"
+      onPress={openFilterPage}
     />
   );
 }

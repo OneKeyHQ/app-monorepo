@@ -21,7 +21,7 @@ const filterScamHistorySupportedNetworkIds = new Set(
 
 // The History tab's hide-risk and hide-small switches plus its export entry.
 // Wide web layouts show them in the filter row's "More" menu, the others
-// behind the tab bar's settings icon.
+// on the filter page.
 export function useTxHistorySettings() {
   const [settings, setSettings] = useSettingsPersistAtom();
   const { isPrimeSubscriptionActive } = useOneKeyAuth();
