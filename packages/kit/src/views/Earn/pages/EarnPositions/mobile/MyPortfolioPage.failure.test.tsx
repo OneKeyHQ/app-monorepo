@@ -677,6 +677,20 @@ it('shows a retry instead of a false empty portfolio and retries only the failed
   expect(screen.queryByText('global.failed')).toBeNull();
 });
 
+// QA 041: one source failing while the others still loaded, or the flag the
+// last visit left, read "Failed, Retry" over the spinner, and the page
+// righted itself seconds later with nothing retried
+it('says nothing has failed while the first load is still on its way, and says it once the load has settled', () => {
+  mockPositionsLoading = true;
+  const { rerender } = render(<MyPortfolioPage tableLayout />);
+  expect(screen.queryByText('global.failed')).toBeNull();
+  expect(screen.queryByText('net worth unavailable')).toBeNull();
+  mockPositionsLoading = false;
+  rerender(<MyPortfolioPage tableLayout />);
+  expect(screen.getByText('global.failed')).toBeTruthy();
+  expect(screen.getByText('net worth unavailable')).toBeTruthy();
+});
+
 it('retries a failed market list instead of reporting an empty portfolio', () => {
   mockPositionsError = false;
   mockMarketListError = true;

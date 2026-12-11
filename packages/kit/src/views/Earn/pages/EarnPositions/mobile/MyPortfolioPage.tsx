@@ -1063,8 +1063,13 @@ export function MyPortfolioPage({
     retryPortfolioSources,
   ]);
 
+  // A read that failed is known once nothing is still on its way: while the
+  // first load runs, one source's failure (or the flag the last visit left)
+  // is no failed page yet. It read "Failed, Retry" over the spinner, and
+  // righted itself seconds later with nothing retried (QA 041)
+  const settledError = portfolioError && !isPositionListLoading;
   const totalsUnavailable =
-    portfolioError || view.principalValue.hasUnavailableValue;
+    settledError || view.principalValue.hasUnavailableValue;
   const hasPartialValue =
     totalsUnavailable && view.principalValue.hasAvailableValue;
   const isValueUnknown = totalsUnavailable && !hasPartialValue;
@@ -1132,7 +1137,7 @@ export function MyPortfolioPage({
           (isPhoneDesign || isEarnDesktopDesignPlatform()) &&
           view.protocols.length > 0
         }
-        isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
+        isLoading={isFirstLoad && !hasPartialValue && !settledError}
         refreshButton={showsRefreshButton ? refreshButton : undefined}
       />
     ) : (
@@ -1142,7 +1147,7 @@ export function MyPortfolioPage({
         rewardsFiatValue={
           rewardsUnknown && rewardsReadFailed ? undefined : rewardsHeaderFiat
         }
-        isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
+        isLoading={isFirstLoad && !hasPartialValue && !settledError}
         isRewardsLoading={isRewardsFigureLoading}
         totalEarned={totalEarned}
         isTotalEarnedPaused={!isFocused}
@@ -1194,7 +1199,7 @@ export function MyPortfolioPage({
                     under the same name (demo 10-29). A failed read keeps the
                     header, its figures unknown, above the one error line */}
                         {regularHeader}
-                        {portfolioError && !retryFromNetWorth ? (
+                        {settledError && !retryFromNetWorth ? (
                           <EarnAccountMarketsError
                             onRetry={retryPortfolioSources}
                           />
