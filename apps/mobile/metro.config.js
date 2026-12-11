@@ -187,7 +187,7 @@ const subpathExportAliasMap = new Map(
   SUBPATH_EXPORT_ALIASES.map((spec) => [spec, require.resolve(spec)]),
 );
 
-// @mysten/sui 2.x only exposes package exports; Metro package exports are disabled above.
+// @mysten/sui only exposes package exports; Metro package exports are disabled above.
 const MYSTEN_SUI_SUBPATH_PREFIX = '@mysten/sui/';
 // In production builds, redirect Developer/router to an empty stub so that
 // Gallery pages and all their background-only transitive dependencies

@@ -114,11 +114,15 @@ export const { atom: nativeTokenInfoAtom, use: useNativeTokenInfoAtom } =
     balance: string;
     logoURI: string;
     info: IToken | undefined;
+    price?: number;
+    priceCurrency?: string;
   }>({
     isLoading: false,
     balance: '0',
     logoURI: '',
     info: undefined,
+    price: undefined,
+    priceCurrency: undefined,
   });
 
 export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =

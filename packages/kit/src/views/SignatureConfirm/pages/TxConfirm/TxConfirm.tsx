@@ -74,6 +74,19 @@ type ITxConfirmRoute = RouteProp<
   EModalSignatureConfirmRoutes.TxConfirm
 >;
 
+function parsePositiveNativePrice(
+  price: number | string | null | undefined,
+): number | undefined {
+  if (price === null || price === undefined) {
+    return undefined;
+  }
+  if (typeof price === 'string' && !price.trim()) {
+    return undefined;
+  }
+  const parsed = Number(price);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   const intl = useIntl();
 
@@ -181,11 +194,15 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       const balance =
         transferPayload?.selectedUtxoTotalAmount ??
         tokenResp?.[0]?.balanceParsed;
+      const normalizedPrice = parsePositiveNativePrice(tokenResp?.[0]?.price);
       updateNativeTokenInfo({
         isLoading: false,
         balance,
         logoURI: tokenResp?.[0]?.info.logoURI ?? '',
         info: tokenResp?.[0]?.info,
+        price: normalizedPrice,
+        priceCurrency:
+          normalizedPrice === undefined ? undefined : tokenResp?.[0]?.currency,
       });
     },
     // The policy state is an intentional invalidation signal; bg computes the final value.
@@ -219,6 +236,8 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
         balance: '0',
         logoURI: '',
         info: undefined,
+        price: undefined,
+        priceCurrency: undefined,
       });
 
       try {
