@@ -216,4 +216,34 @@ describe('initSentry', () => {
     );
     expect(event.breadcrumbs).toEqual([]);
   });
+
+  test('records a contract lookup without its 32-byte hex', () => {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports, global-require
+      const {
+        initSentry,
+      }: {
+        initSentry: () => void;
+      } = require('./index.native');
+
+      initSentry();
+    });
+    // secp256k1 private key 1: as text it has the form of a token contract.
+    const hex64 = `0x${'0'.repeat(63)}1`;
+    const beforeBreadcrumb = initMock.mock.calls[0][0].beforeBreadcrumb;
+    expect(beforeBreadcrumb).toBeDefined();
+
+    expect(
+      beforeBreadcrumb?.({
+        category: 'xhr',
+        data: {
+          method: 'GET',
+          url: `https://swap.onekey.so/swap/v1/token/detail?networkId=aptos--1&contractAddress=${hex64}`,
+        },
+      })?.data,
+    ).toEqual({
+      method: 'GET',
+      url: 'https://swap.onekey.so/swap/v1/token/detail?networkId=aptos--1&contractAddress=****',
+    });
+  });
 });
