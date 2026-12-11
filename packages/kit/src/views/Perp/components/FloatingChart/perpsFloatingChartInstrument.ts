@@ -1,9 +1,13 @@
 import { getHyperliquidCandleHistoryBoundary } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/hyperliquidCandleUtils';
-import { DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervals';
+import {
+  DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL,
+  getTradingViewNativeKLineInterval,
+} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervals';
 import {
   getTradingViewNativeIntervalStorageNamespace,
   readStoredTradingViewActiveInterval,
   readTradingViewNativeActiveInterval,
+  saveTradingViewNativeActiveInterval,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
 import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
@@ -43,39 +47,70 @@ export function getPerpsFloatingChartInterval(
   );
 }
 
-/** The trade instrument on the interval the Perps chart is on. */
-export function buildPerpsFloatingChartInstrument({
-  badge,
-  chartMode,
-  coin,
-  displayName,
-  isSpot,
-  panelId,
-}: {
-  badge: string;
+interface IPerpsChartSite {
   chartMode: NonNullable<IPerpsCustomSettings['chartMode']>;
   coin: string;
-  displayName: string;
-  isSpot: boolean;
   /** The split view's extra panel the chart is in, with an interval of its own. */
   panelId?: string;
-}): IFloatingChartInstrument {
-  const intervalNamespace = getTradingViewNativeIntervalStorageNamespace(
+}
+
+function getIntervalNamespace(coin: string, panelId?: string) {
+  return getTradingViewNativeIntervalStorageNamespace(
     { kind: 'hyperliquid', coin, environment: 'mainnet' },
     'perps',
     panelId,
   );
+}
+
+/** The interval the Perps chart is on, by its stored value. */
+function readPerpsChartInterval({ chartMode, coin, panelId }: IPerpsChartSite) {
+  const namespace = getIntervalNamespace(coin, panelId);
+  // The Original chart keeps a TradingView-only interval for TradingView
+  // and shows its default meanwhile.
+  return chartMode === 'native'
+    ? readTradingViewNativeActiveInterval(namespace)
+    : readStoredTradingViewActiveInterval(namespace);
+}
+
+/** The trade instrument on the interval the Perps chart is on. */
+export function buildPerpsFloatingChartInstrument({
+  badge,
+  displayName,
+  isSpot,
+  ...site
+}: IPerpsChartSite & {
+  badge: string;
+  displayName: string;
+  isSpot: boolean;
+}): IFloatingChartInstrument {
+  const { coin } = site;
   return {
     coin,
     title: isSpot ? displayName : `${displayName}USDC`,
     badge,
-    interval: getPerpsFloatingChartInterval(
-      // The Original chart keeps a TradingView-only interval for TradingView
-      // and shows its default meanwhile.
-      chartMode === 'native'
-        ? readTradingViewNativeActiveInterval(intervalNamespace)
-        : readStoredTradingViewActiveInterval(intervalNamespace),
-    ),
+    interval: getPerpsFloatingChartInterval(readPerpsChartInterval(site)),
     historyBoundary: getHyperliquidCandleHistoryBoundary(coin, 'mainnet'),
   };
+}
+
+/**
+ * The web's and the desktop app's floating window shows the app's own chart,
+ * which keeps its interval apart from the page's charts, as a split-view
+ * panel does.
+ */
+export const PERPS_FLOATING_CHART_PANEL_ID = 'floating';
+
+/**
+ * Starts the floating window's chart on the interval of the chart it is opened
+ * from. An interval only TradingView has leaves it on the one it was on.
+ */
+export function startPerpsFloatingChartOnInterval(site: IPerpsChartSite) {
+  const interval = getTradingViewNativeKLineInterval(
+    readPerpsChartInterval(site) ?? '',
+  )?.value;
+  if (!interval) return;
+  void saveTradingViewNativeActiveInterval({
+    interval,
+    namespace: getIntervalNamespace(site.coin, PERPS_FLOATING_CHART_PANEL_ID),
+  });
 }
