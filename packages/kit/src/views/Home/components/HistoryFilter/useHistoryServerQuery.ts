@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 
-import { getHistoryTxTime } from './historyFilterUtils';
+import { getHistoryTxTime, historyErrorKind } from './historyFilterUtils';
 
 // Enough for a token or a statement period; past it the answer says how far
 // back it looked instead of claiming to be complete.
@@ -78,15 +79,22 @@ export function useHistoryServerQuery({
       }
     | undefined
   >();
+  // Read when a request fails, to tell a refresh from a first answer.
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
 
   useEffect(() => {
     if (!key || !accountId || !networkId) return;
     let cancelled = false;
+    let reachedPage = 0;
     void (async () => {
       const rows = new Map<string, IAccountHistoryTx>();
       let cursor: string | undefined;
       let hasMore = true;
       for (let page = 1; page <= MAX_PAGES && hasMore; page += 1) {
+        reachedPage = page;
         const r = await backgroundApiProxy.serviceHistory.fetchAccountHistory({
           accountId,
           networkId,
@@ -121,8 +129,19 @@ export function useHistoryServerQuery({
         hasMore,
         failed: false,
       });
-    })().catch(() => {
-      if (!cancelled) {
+    })().catch((error: unknown) => {
+      if (cancelled) return;
+      const last = resultRef.current;
+      // A refresh that fails keeps the last answer to the same question up.
+      const keepLast = !!last && !last.failed && last.queryKey === queryKey;
+      defaultLogger.transaction.history.filterQueryFailed({
+        networkId,
+        stage: keepLast ? 'refresh' : 'initial',
+        page: reachedPage,
+        error: historyErrorKind(error),
+        fallback: keepLast ? 'lastAnswer' : 'loadedPages',
+      });
+      if (!keepLast) {
         setResult({ key, queryKey, txs: [], hasMore: true, failed: true });
       }
     });

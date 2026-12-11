@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -622,6 +622,11 @@ function MenuSwitchRow({
   onChange: (value: boolean) => void;
 }) {
   const [value, setValue] = useState(initialValue);
+  // Follows the setting when it changes elsewhere or arrives after the menu
+  // opened, so a toggle never writes back a stale value.
+  useEffect(() => {
+    setValue(initialValue);
+  }, [initialValue]);
   const toggle = (next: boolean) => {
     setValue(next);
     onChange(next);

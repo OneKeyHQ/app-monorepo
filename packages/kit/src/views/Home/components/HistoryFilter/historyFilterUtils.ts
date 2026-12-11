@@ -44,6 +44,15 @@ export function isHistoryFilterActive(c: IHistoryFilterConditions) {
   );
 }
 
+// An error's class for a log line, never its message (which can carry
+// addresses or URLs).
+export function historyErrorKind(error: unknown): string {
+  const e = error as { className?: unknown; name?: unknown } | null | undefined;
+  if (typeof e?.className === 'string') return e.className;
+  if (typeof e?.name === 'string') return e.name;
+  return typeof error;
+}
+
 export function getHistoryTxTime(tx: IAccountHistoryTx) {
   return tx.decodedTx.updatedAt ?? tx.decodedTx.createdAt ?? 0;
 }

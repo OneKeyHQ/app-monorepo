@@ -47,11 +47,11 @@ function PresetItem({
   // Tamagui leaves a pressable Stack out of the tab order on web and doesn't
   // press it with Enter or Space, so the item takes the button role there.
   const handleKeyDown = useCallback(
-    (event: { key: string; preventDefault: () => void }) => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        onPress(preset);
-      }
+    (event: { key: string; repeat?: boolean; preventDefault: () => void }) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      // A held key repeats; one press picks once.
+      if (!event.repeat) onPress(preset);
     },
     [onPress, preset],
   );

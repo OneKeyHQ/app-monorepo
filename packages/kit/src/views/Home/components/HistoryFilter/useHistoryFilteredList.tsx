@@ -8,6 +8,7 @@ import { useRiskyListFrameAtom } from '@onekeyhq/kit/src/states/jotai/contexts/t
 import { useHomeTokenListSnapshot } from '@onekeyhq/kit/src/states/jotai/contexts/tokenList/cells/useHomeTokenListSnapshot';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 
 import {
@@ -23,6 +24,7 @@ import {
   buildHistoryFilterTokenOptions,
   filterHistory,
   getHistoryTxTime,
+  historyErrorKind,
   isHistoryFilterActive,
 } from './historyFilterUtils';
 import { dayEnd, dayStart } from './useHistoryPeriods';
@@ -49,7 +51,12 @@ function useHistoryNetworkInfo(enabled: boolean) {
           ),
         ),
       )
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        // The preset networks stand in for names and logos.
+        defaultLogger.transaction.history.networkInfoFallback({
+          error: historyErrorKind(error),
+        });
+      });
   }, [enabled]);
   return info;
 }

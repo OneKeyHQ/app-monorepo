@@ -28887,6 +28887,7 @@
     "packages/shared/src/logger/scopes/transaction/index.ts": 593,
     "packages/shared/src/logger/scopes/transaction/scenes/coinselect.ts": 21960,
     "packages/shared/src/logger/scopes/transaction/scenes/findAddress.ts": 10770,
+    "packages/shared/src/logger/scopes/transaction/scenes/history.ts": 24313,
     "packages/shared/src/logger/scopes/transaction/scenes/receive.ts": 21432,
     "packages/shared/src/logger/scopes/transaction/scenes/send.ts": 2297,
     "packages/shared/src/logger/scopes/ui/index.ts": 19826,
