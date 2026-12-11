@@ -44,12 +44,16 @@ const getModalRoute = () => {
 };
 
 const getScreenName = (modalRoute: ReturnType<typeof getModalRoute>) => {
+  // Prefer the mounted modal stack's active route over initial route params:
+  // navigating between sibling modal stacks (e.g. Prime -> BulkCopyAddresses)
+  // advances modalRoute.state while modalRoute.params.screen remains stale.
   return (
+    modalRoute?.state?.routes?.[modalRoute.state?.index || 0]?.name ||
     (
       modalRoute?.params as {
-        screen: string;
+        screen?: string;
       }
-    )?.screen || modalRoute?.state?.routes?.[modalRoute.state?.index || 0]?.name
+    )?.screen
   );
 };
 
@@ -500,9 +504,10 @@ function useAppNavigation<
       }
       const modalRoute = getModalRoute();
       if (modalRoute) {
+        const activeModalChild =
+          modalRoute.state?.routes?.[modalRoute.state?.index || 0];
         const isSettingsModal =
-          modalRoute.state?.routes?.[modalRoute.state?.index || 0]?.name ===
-          EModalRoutes.SettingModal;
+          activeModalChild?.name === EModalRoutes.SettingModal;
         if (!isSettingsModal) {
           const parentState = navigation.getParent()?.getState();
           const currentScreenModal = getScreenName(modalRoute);
@@ -511,14 +516,36 @@ function useAppNavigation<
             key: '',
             name: '',
           });
-          if (currentScreenModal !== screenModal) {
-            navigationRef.current.navigate(ERootRoutes.Modal, {
-              screen: currentScreenModal,
-              params: {
-                screen: args[0],
-                params: args[1],
-              },
-            });
+          if (currentScreenModal && currentScreenModal !== screenModal) {
+            const targetScreenName =
+              typeof args[0] === 'string' ? args[0] : undefined;
+            const currentNavRouteNames =
+              navigationRef.current.getState?.()?.routeNames;
+            const activeModalChildRouteNames =
+              activeModalChild?.state?.routeNames;
+            const canCurrentNavHandleTarget = Boolean(
+              targetScreenName &&
+              currentNavRouteNames?.includes(targetScreenName),
+            );
+            const canActiveModalHandleTarget = Boolean(
+              targetScreenName &&
+              activeModalChildRouteNames?.includes(targetScreenName),
+            );
+            // Only forward into the active modal when the caller's own
+            // navigator cannot handle the target and the mounted modal stack
+            // actually owns it. Otherwise ignore the stale/background push so
+            // we neither overwrite an unmounted modal (OK-68741) nor fall
+            // through to a tab NAVIGATE that focuses Main and closes the modal
+            // (e.g. an in-flight Market detail push closing UniversalSearch).
+            if (!canCurrentNavHandleTarget && canActiveModalHandleTarget) {
+              navigationRef.current.navigate(ERootRoutes.Modal, {
+                screen: currentScreenModal,
+                params: {
+                  screen: args[0],
+                  params: args[1],
+                },
+              });
+            }
             return;
           }
         }

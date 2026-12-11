@@ -43,6 +43,7 @@ type IStockDetailContextValue = {
   isStockRoute: boolean;
   stockPreview?: IMarketStockDetailPreview;
   stockDetail?: IMarketStockPublicDetail | null;
+  stockEnteredAt?: number;
   stockQuoteFetchedAt?: number;
   isStockDetailReady: boolean;
   isStockDetailLoading: boolean;
@@ -150,6 +151,14 @@ export function StockDetailProvider({
   preserveInitialToken?: boolean;
 }>) {
   const normalizedStockId = stockId?.trim().toUpperCase() || undefined;
+  // Quote loading can start before the price source is ready to mount the chart.
+  const [stockEntry, setStockEntry] = useState(() => ({
+    stockId: normalizedStockId,
+    enteredAt: Date.now(),
+  }));
+  if (stockEntry.stockId !== normalizedStockId) {
+    setStockEntry({ stockId: normalizedStockId, enteredAt: Date.now() });
+  }
   const stockPreview =
     initialStockPreview?.stockId.trim().toUpperCase() === normalizedStockId
       ? initialStockPreview
@@ -518,6 +527,7 @@ export function StockDetailProvider({
       isStockRoute: Boolean(normalizedStockId),
       stockPreview,
       stockDetail: currentStockDetail,
+      stockEnteredAt: stockEntry.enteredAt,
       stockQuoteFetchedAt,
       isStockDetailReady,
       isStockDetailLoading: Boolean(normalizedStockId && isStockDetailLoading),
@@ -574,6 +584,7 @@ export function StockDetailProvider({
       retryTokenVariants,
       selectedTokenId,
       selectedTokenVariant,
+      stockEntry.enteredAt,
       stockPreview,
       stockQuoteFetchedAt,
       tokenVariantResult?.defaultTokenId,
