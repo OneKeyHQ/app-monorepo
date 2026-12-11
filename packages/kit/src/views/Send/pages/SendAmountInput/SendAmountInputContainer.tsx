@@ -2215,9 +2215,18 @@ function SendAmountInputContainer({
       fiatRoundTripRef.current = null;
       if (!isUseFiat) {
         const fiatBN = new BigNumber(amountValue);
-        if (!fiatBN.isNaN() && (fiatBN.decimalPlaces() ?? 0) > 2) {
+        // A private send of a native token keeps every fiat digit of its Max,
+        // as its own 100% does, so it converts back to that Max exactly
+        const keepsEveryDigit = isMaxSend && isPrivateSendNativeToken;
+        if (
+          !keepsEveryDigit &&
+          !fiatBN.isNaN() &&
+          (fiatBN.decimalPlaces() ?? 0) > 2
+        ) {
           amountValue = fiatBN.toFixed(2, BigNumber.ROUND_FLOOR);
         }
+        // Max set in token mode stays the exact amount it was set to
+        if (isMaxSend) setFiatMax({ fiat: amountValue, token: amount });
         fiatRoundTripRef.current = { token: amount, fiat: amountValue };
       } else if (trip && trip.fiat === amount) {
         amountValue = trip.token;
@@ -2252,6 +2261,8 @@ function SendAmountInputContainer({
     form,
     hasUsablePrice,
     isLightningNetwork,
+    isMaxSend,
+    isPrivateSendNativeToken,
     isUseFiat,
     linkedAmount.linkedAmount,
     linkedAmount.originalAmount,
