@@ -1,3 +1,5 @@
+import axios from 'axios';
+
 import { swapHistoryStateFetchInterval } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import {
@@ -81,6 +83,58 @@ describe('Private Send history fees during status polling', () => {
     globalThis.$onekeyIsInBackground = previousBackgroundScope;
   });
 
+  it.each([
+    { txId: 'another-deposit' },
+    { fromToken: { networkId: 'evm--10' } },
+  ])(
+    'ignores an order detail for a different funding source (%j)',
+    async (override) => {
+      const item = createHistory('SwapQuickeXPrivateSend');
+      const client = axios.create();
+      jest.spyOn(client, 'get').mockResolvedValue({
+        data: {
+          data: {
+            state: ESwapTxHistoryStatus.SUCCESS,
+            txId: item.txInfo.txId,
+            ...override,
+          },
+        },
+      });
+      const service = new ServiceSwap({ backgroundApi: {} });
+      jest.spyOn(service, 'getClient').mockResolvedValue(client);
+      await expect(
+        service.fetchPrivateSendOrderDetailHistoryItem({ item }),
+      ).resolves.toBe(item);
+    },
+  );
+
+  it.each(['wallet-recipient', ''])(
+    'keeps the recorded recipient %j when applying order status',
+    async (receiver) => {
+      const item = createHistory('SwapRocketXPrivateSend');
+      item.txInfo.receiver = receiver;
+      const client = axios.create();
+      jest.spyOn(client, 'get').mockResolvedValue({
+        data: {
+          data: {
+            state: ESwapTxHistoryStatus.SUCCESS,
+            txId: item.txInfo.txId,
+            receivingAddress: 'response-recipient',
+          },
+        },
+      });
+      const service = new ServiceSwap({ backgroundApi: {} });
+      jest.spyOn(service, 'getClient').mockResolvedValue(client);
+
+      await expect(
+        service.fetchPrivateSendOrderDetailHistoryItem({ item }),
+      ).resolves.toMatchObject({
+        status: ESwapTxHistoryStatus.SUCCESS,
+        txInfo: { receiver },
+      });
+    },
+  );
+
   it.each(
     ['SwapQuickeXPrivateSend', 'SwapRocketXPrivateSend'].flatMap((provider) => [
       { provider, hasEstimate: false },
@@ -119,6 +173,7 @@ describe('Private Send history fees during status polling', () => {
           data: {
             state: ESwapTxHistoryStatus.PENDING,
             updatedAt: '2026-10-25T14:58:06Z',
+            receivingAddress: 'response-recipient',
           },
         },
       };

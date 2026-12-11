@@ -17,8 +17,8 @@ import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeab
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { WrappedActionButton } from '../PortfolioTabContent';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
@@ -55,14 +55,15 @@ function PillFrame({
   children: ReactNode;
 }) {
   const media = useMedia();
+  const isDesktopDesign = useIsEarnDesktopDesign();
   const reduceMotion = useReducedMotion();
   const press = disabled ? undefined : onPress;
-  const textPadding = platformEnv.isDesktop && media.gtMd ? '$4' : '$3.5';
+  const textPadding = isDesktopDesign ? '$4' : '$3.5';
   return (
     <XStack
       testID={testID}
       role="button"
-      aria-disabled={platformEnv.isDesktop && disabled ? true : undefined}
+      aria-disabled={disabled ? true : undefined}
       ai="center"
       gap="$2"
       h={getRewardPillHeight(media.gtMd)}
@@ -151,7 +152,8 @@ function RewardPillToken({
           bg="$bgApp"
           borderRadius="$full"
         >
-          {/* Composite the translucent pill color before it overlaps artwork. */}
+          {/* Composite the translucent pill color before it overlaps artwork.
+              The 1.5 px ring is the pill badge's own (D100) */}
           <Stack p={1.5} bg="$bgStrong" borderRadius="$full">
             <NetworkAvatar networkId={row.networkId} size="$3" />
           </Stack>
@@ -170,8 +172,7 @@ function RewardPill({
   readOnly: boolean;
 }) {
   const [{ hideValue }] = useSettingsValuePersistAtom();
-  const media = useMedia();
-  const isDesktopWide = Boolean(platformEnv.isDesktop && media.gtMd);
+  const isDesktopWide = useIsEarnDesktopDesign();
   const { action } = row;
   if (!action) {
     return null;
@@ -192,10 +193,8 @@ function RewardPill({
       disabled={
         disabled ||
         readOnly ||
-        (platformEnv.isDesktop &&
-          action.source === 'airdrop' &&
-          action.asset.readOnly) ||
-        (platformEnv.isDesktop && loading)
+        (action.source === 'airdrop' && action.asset.readOnly) ||
+        loading
       }
       onPress={onPress}
     >

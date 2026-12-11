@@ -11,10 +11,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
+import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 
 import { buildHoldRows } from './earnDesktopHome.utils';
@@ -84,7 +84,7 @@ export function useEarnDesktopHoldRows({
   const { activeAccount } = useActiveAccount({ num: 0 });
   const accountId = activeAccount.account?.id;
   const accountNetworkId = activeAccount.network?.id;
-  const isDesktop = Boolean(platformEnv.isDesktop);
+  const isDesktopDesignPlatform = isEarnDesktopDesignPlatform();
   const {
     isExternalOwner,
     ownerToken,
@@ -93,7 +93,7 @@ export function useEarnDesktopHoldRows({
     verifyOwnerCurrent,
     subscribeOwner,
   } = owner;
-  const isExternal = isDesktop && isExternalOwner;
+  const isExternal = isDesktopDesignPlatform && isExternalOwner;
   const isOwnerCurrent = useCallback(
     () => !isExternal || Boolean(ownerToken && isExternalOwnerCurrent()),
     [isExternal, ownerToken, isExternalOwnerCurrent],
@@ -124,26 +124,25 @@ export function useEarnDesktopHoldRows({
     return Array.from(held).toSorted();
   }, [assets, networkGroups]);
   const stableSymbols = useContentStable(heldSymbols);
-  const symbols = isDesktop ? stableSymbols : heldSymbols;
-  const ownerKey = isDesktop
-    ? JSON.stringify([
-        earnPortfolioAccountScope({
-          account: activeAccount.account,
-          indexedAccountId:
-            activeAccount.account?.indexedAccountId ||
-            activeAccount.indexedAccount?.id,
-        }),
-        accountNetworkId,
-        isExternal ? ownerToken : undefined,
-        ownerRevision,
-        ownerCurrent,
-      ])
-    : 'shared';
+  const symbols = stableSymbols;
+  // Every platform scopes the lists to the account and its addresses, so an
+  // answer for the account left behind never lands on the next. The apps keep
+  // one network's rows up while the next network's read runs, as they did
+  const ownerKey = JSON.stringify([
+    earnPortfolioAccountScope({
+      account: activeAccount.account,
+      indexedAccountId:
+        activeAccount.account?.indexedAccountId ||
+        activeAccount.indexedAccount?.id,
+    }),
+    isDesktopDesignPlatform ? accountNetworkId : undefined,
+    isExternal ? ownerToken : undefined,
+    ownerRevision,
+    ownerCurrent,
+  ]);
   const ownerScope = useCommittedEarnScopeGuard(ownerKey);
-  const listsKey = isDesktop
-    ? JSON.stringify([ownerKey, symbols])
-    : `${accountId ?? ''}|${symbols.join(',')}`;
-  const scope = useCommittedEarnScopeGuard(isDesktop ? listsKey : 'shared');
+  const listsKey = JSON.stringify([ownerKey, symbols]);
+  const scope = useCommittedEarnScopeGuard(listsKey);
   const requestDeps = useMemo(
     () => [
       accountId,
@@ -153,7 +152,7 @@ export function useEarnDesktopHoldRows({
       symbols,
       scope,
       ownerScope,
-      isDesktop,
+      isDesktopDesignPlatform,
       isExternal,
       isOwnerCurrent,
       verifyOwnerCurrent,
@@ -166,7 +165,7 @@ export function useEarnDesktopHoldRows({
       symbols,
       scope,
       ownerScope,
-      isDesktop,
+      isDesktopDesignPlatform,
       isExternal,
       isOwnerCurrent,
       verifyOwnerCurrent,
@@ -185,10 +184,9 @@ export function useEarnDesktopHoldRows({
       const sequence = requestSequence.current;
       const scopeIsCurrent = scope.capture();
       const canPublish = () =>
-        !isDesktop ||
-        (scopeIsCurrent() &&
-          sequence === requestSequence.current &&
-          isOwnerCurrent());
+        scopeIsCurrent() &&
+        sequence === requestSequence.current &&
+        isOwnerCurrent();
       const verifyOwner = async () => {
         try {
           return await verifyOwnerCurrent();
@@ -196,11 +194,12 @@ export function useEarnDesktopHoldRows({
           return false;
         }
       };
-      if (isDesktop && !isOwnerCurrent()) return undefined;
+      if (isDesktopDesignPlatform && !isOwnerCurrent()) return undefined;
       // The rows stay as they were while the page is in the background
       if (!isActive && listsRef.current) {
         const cached = listsRef.current;
-        if (isDesktop && cached.ownerScope !== ownerScope) return undefined;
+        if (isDesktopDesignPlatform && cached.ownerScope !== ownerScope)
+          return undefined;
         if (isExternal && (!(await verifyOwner()) || !canPublish()))
           return undefined;
         return cached;
@@ -220,15 +219,17 @@ export function useEarnDesktopHoldRows({
                 symbol,
                 accountId,
                 networkId: accountNetworkId,
-                throwOnReadError: isDesktop,
+                throwOnReadError: isDesktopDesignPlatform,
               });
             return { key, symbol, protocols, failed: false };
           } catch {
             return {
               key,
               symbol,
-              protocols: isDesktop ? previous?.bySymbol.get(key) : undefined,
-              failed: isDesktop,
+              protocols: isDesktopDesignPlatform
+                ? previous?.bySymbol.get(key)
+                : undefined,
+              failed: isDesktopDesignPlatform,
             };
           }
         }),
@@ -258,12 +259,15 @@ export function useEarnDesktopHoldRows({
       symbols,
       scope,
       ownerScope,
-      isDesktop,
+      isDesktopDesignPlatform,
       isExternal,
       isOwnerCurrent,
       verifyOwnerCurrent,
     ],
-    { resumeOnEffectReconnect: isDesktop, watchLoading: isDesktop },
+    {
+      resumeOnEffectReconnect: isDesktopDesignPlatform,
+      watchLoading: isDesktopDesignPlatform,
+    },
   );
 
   const runRef = useRef(run);
@@ -279,7 +283,7 @@ export function useEarnDesktopHoldRows({
   const wasHiddenRef = useRef(false);
   useLayoutEffect(() => {
     if (
-      isDesktop &&
+      isDesktopDesignPlatform &&
       wasHiddenRef.current &&
       passiveConnectedRef.current &&
       lastPassiveDepsRef.current === requestDepsRef.current
@@ -290,7 +294,7 @@ export function useEarnDesktopHoldRows({
     return () => {
       wasHiddenRef.current = true;
     };
-  }, [isDesktop]);
+  }, [isDesktopDesignPlatform]);
   useEffect(() => {
     passiveConnectedRef.current = true;
     return () => {
@@ -301,7 +305,8 @@ export function useEarnDesktopHoldRows({
     lastPassiveDepsRef.current = requestDeps;
   }, [requestDeps]);
   const currentLists =
-    !isDesktop || (isAccountAligned && ownerCurrent && lists?.scope === scope)
+    !isDesktopDesignPlatform ||
+    (isAccountAligned && ownerCurrent && lists?.scope === scope)
       ? lists
       : undefined;
 
@@ -311,7 +316,7 @@ export function useEarnDesktopHoldRows({
   >(undefined);
   const sameDisplayOwner = displayed.current?.owner === ownerScope;
   const balanceOnly =
-    isDesktop &&
+    isDesktopDesignPlatform &&
     !isLoaded &&
     !(sameDisplayOwner && displayed.current?.completed);
   const canStartBalancePreview =
@@ -322,7 +327,7 @@ export function useEarnDesktopHoldRows({
     !hasReadError &&
     currentLists?.key === listsKey;
   const displayLists =
-    isDesktop &&
+    isDesktopDesignPlatform &&
     isAccountAligned &&
     ownerCurrent &&
     sameDisplayOwner &&
@@ -340,7 +345,7 @@ export function useEarnDesktopHoldRows({
       retainedLendingOffers,
       accountNetworkIds,
     });
-    if (!isDesktop || isLoaded) return next;
+    if (!isDesktopDesignPlatform || isLoaded) return next;
     if (balanceOnly) {
       // A confirmed deposit target establishes eligibility. The highest rate
       // is unknown until public markets complete, so publish only the balance.
@@ -350,7 +355,7 @@ export function useEarnDesktopHoldRows({
     }
     return next.map((row) => ({ ...row, offersUnavailable: true }));
   }, [
-    isDesktop,
+    isDesktopDesignPlatform,
     isLoaded,
     balanceOnly,
     accountNetworkIds,
@@ -381,7 +386,7 @@ export function useEarnDesktopHoldRows({
   ]);
   const isDisplayReady =
     isLoaded ||
-    (isDesktop &&
+    (isDesktopDesignPlatform &&
       rows.length > 0 &&
       (sameDisplayOwner || canStartBalancePreview));
 
@@ -393,6 +398,7 @@ export function useEarnDesktopHoldRows({
     retry: run,
     isLoaded,
     isDisplayReady,
-    isDisplayUnavailable: isDesktop && hasReadError && !isDisplayReady,
+    isDisplayUnavailable:
+      isDesktopDesignPlatform && hasReadError && !isDisplayReady,
   };
 }

@@ -1,11 +1,16 @@
 /** @jest-environment jsdom */
 
 import { render, screen } from '@testing-library/react';
-import { IntlProvider } from 'react-intl';
+import { IntlProvider, createIntl } from 'react-intl';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { loadLocaleMessages } from '@onekeyhq/shared/src/locale/localeLoaders';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
+import {
+  createEarnDesktopHomeCopy,
+  useEarnDesktopHomeCopy,
+} from './earnDesktopHomeCopy';
 
 function Copy() {
   const copy = useEarnDesktopHomeCopy();
@@ -55,4 +60,24 @@ it('updates the guide and an interpolated loan receipt when the locale changes',
   );
   expect(screen.getByTestId('borrowed').textContent).toContain('100 USDC');
   expect(screen.getByTestId('borrowed').textContent).toContain('Aave');
+});
+
+it('uses the same no-loan message on every platform, native included', async () => {
+  const messages = await loadLocaleMessages('en-US');
+  const copy = createEarnDesktopHomeCopy(
+    createIntl({ locale: 'en-US', messages }),
+  );
+  expect(copy.assetSelectNoLoan).toBe(
+    messages[ETranslations.earn_loan_no_market_for_token__msg],
+  );
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = true;
+  try {
+    // P454 = D454: the phone's selector says what the desktop's does
+    expect(copy.assetSelectNoLoan).toBe(
+      messages[ETranslations.earn_loan_no_market_for_token__msg],
+    );
+  } finally {
+    platformEnv.isNative = wasNative;
+  }
 });

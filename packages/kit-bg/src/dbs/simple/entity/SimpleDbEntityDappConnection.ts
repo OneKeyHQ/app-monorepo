@@ -4,6 +4,7 @@ import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDeco
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountSelectorUtils from '@onekeyhq/shared/src/utils/accountSelectorUtils';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import { WalletConnectAccountSelectorNumStartAt } from '@onekeyhq/shared/src/walletConnect/constant';
 import type {
   IConnectionAccountInfo,
@@ -118,7 +119,7 @@ export class SimpleDbEntityDappConnection extends SimpleDbEntityBase<IDappConnec
   }): Promise<{
     committed: boolean;
   }> {
-    const transaction = await this.setRawDataTransaction({
+    const options: Parameters<typeof this.setRawDataTransaction>[0] = {
       afterPublish,
       beforePublish: (nextData) =>
         beforePublish(
@@ -195,10 +196,12 @@ export class SimpleDbEntityDappConnection extends SimpleDbEntityBase<IDappConnec
         return { data: nextData };
       },
       shouldCommit,
-    });
-    return {
-      committed: transaction.committed,
     };
+    const committed = await resetUtils.runSimpleDbCredentialWrite(
+      async () => (await this.setRawDataTransaction(options)).committed,
+      () => false,
+    );
+    return { committed };
   }
 
   @backgroundMethod()

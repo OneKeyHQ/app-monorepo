@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   buildRewardTokensFirstFrameKey,
-  keepFirstFrame,
   readFirstFrame,
   warmFirstFrame,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
@@ -68,14 +67,23 @@ export function readRewardTokens(target: IRewardTokensTarget) {
   return tokens?.length ? tokens : undefined;
 }
 
-// The details page has read the offer already
-export function keepRewardTokens(
+export interface IEarnRewardTokensSnapshot {
+  key: string;
+  tokens: string[];
+}
+
+export const EarnRewardTokensContext = createContext<
+  IEarnRewardTokensSnapshot | undefined
+>(undefined);
+
+export function buildEarnRewardTokensSnapshot(
   target: IRewardTokensTarget,
   detail?: Pick<IStakeEarnDetail, 'apyDetail'>,
-) {
-  if (detail) {
-    keepFirstFrame(buildKey(target), readRewardTokensFromDetail(detail));
+): IEarnRewardTokensSnapshot | undefined {
+  if (!detail) {
+    return undefined;
   }
+  return { key: buildKey(target), tokens: readRewardTokensFromDetail(detail) };
 }
 
 export function warmRewardTokens(target: IRewardTokensTarget) {
@@ -101,6 +109,7 @@ export function useEarnRewardTokens({
   ...target
 }: IRewardTokensTarget & { enabled?: boolean }) {
   const key = buildKey(target);
+  const detailSnapshot = useContext(EarnRewardTokensContext);
   const { networkId, providerName, symbol, vault } = target;
   const [read, setRead] = useState<{ key: string; tokens?: string[] }>(() => ({
     key,
@@ -122,9 +131,11 @@ export function useEarnRewardTokens({
       cancelled = true;
     };
   }, [enabled, key, networkId, providerName, symbol, vault]);
-  const tokens =
+  const cachedTokens =
     read.key === key
       ? read.tokens
       : readFirstFrame<string[]>(key, { orOlder: true });
+  const tokens =
+    detailSnapshot?.key === key ? detailSnapshot.tokens : cachedTokens;
   return enabled && tokens?.length ? tokens : undefined;
 }

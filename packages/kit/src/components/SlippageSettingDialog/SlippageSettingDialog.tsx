@@ -1,4 +1,4 @@
-import { memo, useCallback, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { debounce } from 'lodash';
@@ -51,62 +51,57 @@ const SlippageSettingDialog = ({
     status: ESwapSlippageCustomStatus;
     message: string;
   }>({ status: ESwapSlippageCustomStatus.NORMAL, message: '' });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const handleSlippageChange = useCallback(
-    debounce((value: string) => {
-      const valueBN = new BigNumber(value);
-      if (
-        valueBN.isNaN() ||
-        valueBN.isNegative() ||
-        valueBN.gt(swapSlippageMaxValue)
-      ) {
-        setCustomValueState({
-          status: ESwapSlippageCustomStatus.ERROR,
-          message: intl.formatMessage({
-            id: ETranslations.slippage_tolerance_error_message,
-          }),
+  const handleSlippageChange = useMemo(
+    () =>
+      debounce((value: string) => {
+        const valueBN = new BigNumber(value);
+        if (
+          valueBN.isNaN() ||
+          valueBN.isNegative() ||
+          valueBN.gt(swapSlippageMaxValue)
+        ) {
+          setCustomValueState({
+            status: ESwapSlippageCustomStatus.ERROR,
+            message: intl.formatMessage({
+              id: ETranslations.slippage_tolerance_error_message,
+            }),
+          });
+          return;
+        }
+        setSwapSlippageStatus({
+          key: ESwapSlippageSegmentKey.CUSTOM,
+          value: valueBN.toNumber(),
         });
-        return;
-      }
-      setSwapSlippageStatus({
-        key: ESwapSlippageSegmentKey.CUSTOM,
-        value: valueBN.toNumber(),
-      });
-      if (valueBN.lte(swapSlippageWillFailMinValue)) {
+        if (valueBN.lte(swapSlippageWillFailMinValue)) {
+          setCustomValueState({
+            status: ESwapSlippageCustomStatus.WRONG,
+            message: intl.formatMessage(
+              {
+                id: ETranslations.slippage_tolerance_warning_message_2,
+              },
+              { number: swapSlippageWillFailMinValue },
+            ),
+          });
+          return;
+        }
+        if (valueBN.gte(swapSlippageWillAheadMinValue)) {
+          setCustomValueState({
+            status: ESwapSlippageCustomStatus.WRONG,
+            message: intl.formatMessage(
+              {
+                id: ETranslations.slippage_tolerance_warning_message_1,
+              },
+              { number: swapSlippageWillAheadMinValue },
+            ),
+          });
+          return;
+        }
         setCustomValueState({
-          status: ESwapSlippageCustomStatus.WRONG,
-          message: intl.formatMessage(
-            {
-              id: ETranslations.slippage_tolerance_warning_message_2,
-            },
-            { number: swapSlippageWillFailMinValue },
-          ),
+          status: ESwapSlippageCustomStatus.NORMAL,
+          message: '',
         });
-        return;
-      }
-      if (valueBN.gte(swapSlippageWillAheadMinValue)) {
-        setCustomValueState({
-          status: ESwapSlippageCustomStatus.WRONG,
-          message: intl.formatMessage(
-            {
-              id: ETranslations.slippage_tolerance_warning_message_1,
-            },
-            { number: swapSlippageWillAheadMinValue },
-          ),
-        });
-        return;
-      }
-      setCustomValueState({
-        status: ESwapSlippageCustomStatus.NORMAL,
-        message: '',
-      });
-    }, 350),
-    [
-      intl,
-      swapSlippageMaxValue,
-      swapSlippageWillFailMinValue,
-      swapSlippageWillAheadMinValue,
-    ],
+      }, 350),
+    [intl],
   );
 
   return (

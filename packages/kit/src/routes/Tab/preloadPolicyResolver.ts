@@ -1,6 +1,7 @@
 import {
   EDeviceCpuTier,
   EDeviceMemoryClass,
+  type TDeviceCpuTier,
 } from '@onekeyhq/shared/src/performance/devicePerformanceTierTypes';
 
 export enum ETabPreloadMode {
@@ -31,7 +32,7 @@ export function resolveTabPreloadDecision({
   memoryClass,
   allowFullPreload = true,
 }: {
-  cpuTier: EDeviceCpuTier;
+  cpuTier: TDeviceCpuTier;
   memoryClass: EDeviceMemoryClass;
   allowFullPreload?: boolean;
 }): ITabPreloadDecision {

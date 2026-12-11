@@ -237,7 +237,6 @@ function TxHistoryListContainer(
       const openedPrivateSendHistory = await maybeOpenPrivateSendHistoryDetail({
         historyTx: history,
         navigation,
-        accountId: history.decodedTx.accountId,
         accountAddress: account.address,
         network,
         currencySymbol: settings.currencyInfo.symbol,

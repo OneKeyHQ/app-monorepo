@@ -49,6 +49,12 @@ jest.mock('../states/jotai/atoms/prime', () => ({
   },
 }));
 
+jest.mock('../states/jotai/atoms/devSettings', () => ({
+  devSettingsPersistAtom: {
+    get: jest.fn(async () => ({ enabled: false, settings: {} })),
+  },
+}));
+
 // eslint-disable-next-line import-js/order, import/first
 import type { IEncodedTx, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 // eslint-disable-next-line import-js/order, import/first
@@ -59,15 +65,15 @@ import type { ISendSelectedFeeInfo } from '@onekeyhq/shared/types/fee';
 import { ENFTType } from '@onekeyhq/shared/types/nft';
 // eslint-disable-next-line import-js/order, import/first
 import {
-  EParseTxComponentType,
   EParseTxComponentRole,
+  EParseTxComponentType,
   EParseTxType,
   ETransferDirection,
   type IDisplayComponent,
   type IDisplayComponentAddress,
   type IDisplayComponentApprove,
-  type IDisplayComponentSimulation,
   type IDisplayComponentNFT,
+  type IDisplayComponentSimulation,
   type IParseTransactionResp,
 } from '@onekeyhq/shared/types/signatureConfirm';
 // eslint-disable-next-line import-js/order, import/first

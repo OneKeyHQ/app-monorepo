@@ -3,6 +3,8 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
 
 jest.mock('@onekeyhq/components', () => {
@@ -11,13 +13,20 @@ jest.mock('@onekeyhq/components', () => {
     ref,
     testID,
     display,
+    position,
   }: {
     children?: ReactNode;
     ref?: ComponentProps<'div'>['ref'];
     testID?: string;
     display?: string;
+    position?: string;
   }) => (
-    <div ref={ref} data-testid={testID} hidden={display === 'none'}>
+    <div
+      ref={ref}
+      data-testid={testID}
+      data-position={position}
+      hidden={display === 'none'}
+    >
       {children}
     </div>
   );
@@ -54,7 +63,12 @@ jest.mock('react-intl', () => ({
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => false }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
+}));
+jest.mock('../../hooks/useEarnLayout', () => ({
+  isEarnDesktopDesignPlatform: () => true,
+  useIsEarnDesktopDesign: () => true,
+  useIsEarnWindowColumns: () => true,
 }));
 jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
   Currency: () => null,
@@ -87,8 +101,45 @@ jest.mock('../AprText', () => ({ AprText: () => null }));
 jest.mock('../NetworkFilterControl', () => ({
   NetworkFilterControl: () => null,
 }));
-jest.mock('../EarnListEmptyState', () => ({}));
-jest.mock('./EarnAccountMarketsError', () => ({}));
+jest.mock('../EarnListEmptyState', () => ({
+  EarnListEmptyState: ({
+    isFiltered,
+    ghost,
+  }: {
+    isFiltered?: boolean;
+    ghost?: ReactNode;
+  }) => (
+    <div
+      data-testid="earn-list-empty"
+      data-filtered={String(Boolean(isFiltered))}
+      data-ghost={ghost ? 'yes' : 'no'}
+    />
+  ),
+}));
+jest.mock('./EarnAccountMarketsError', () => ({
+  EarnAccountMarketsError: ({
+    testID,
+    title,
+    ghost,
+    onRetry,
+  }: {
+    testID?: string;
+    title?: string;
+    ghost?: ReactNode;
+    onRetry: () => Promise<void>;
+  }) => (
+    <button
+      type="button"
+      data-testid={testID}
+      data-ghost={ghost ? 'yes' : 'no'}
+      onClick={() => {
+        void onRetry();
+      }}
+    >
+      {title}
+    </button>
+  ),
+}));
 jest.mock('./EarnDesktopPillScroller', () => ({
   EarnDesktopPillScroller: jest.requireMock<{
     Stack: typeof import('@onekeyhq/components').Stack;
@@ -125,6 +176,8 @@ const props: ComponentProps<typeof EarnDesktopEarnTab> = {
   })),
   fixedRateAssets: [],
   catalogStates: { all: 'ready', trending: 'ready', fixedIncome: 'ready' },
+  onRetryCatalog: jest.fn(async () => undefined),
+  isRetryingCatalog: false,
   deposits: {
     byToken: new Map(),
     byPosition: new Map(),
@@ -197,4 +250,49 @@ it('keeps painted rows through a background ranking change and fades a user sear
   expect(usdc.closest('[hidden]')).toBeNull();
   expect(animated).toHaveLength(1);
   expect(animated[0].contains(usdc)).toBe(true);
+});
+
+it('pins its header, with no label over the tokens (D100)', () => {
+  render(<EarnDesktopEarnTab {...props} />);
+  const header = screen.getByTestId('earn-desktop-earn-header');
+  // Sticks to the top of the page once scrolled past (HOME-21)
+  expect(header.dataset.position).toBe('sticky');
+  // The token column has no label: the symbols name themselves (HOME-17)
+  expect(header.textContent).toContain('global.network');
+  expect(header.textContent).not.toContain('global.asset');
+});
+
+it('keeps the header over an empty list, the empty state where the rows go', () => {
+  render(
+    <EarnDesktopEarnTab {...props} trendingAssets={[]} fixedRateAssets={[]} />,
+  );
+  expect(screen.getByTestId('earn-desktop-earn-header')).toBeTruthy();
+  const empty = screen.getByTestId('earn-list-empty');
+  expect(empty.dataset.ghost).toBe('yes');
+  expect(empty.dataset.filtered).toBe('false');
+});
+
+it('says a token list that could not be read under its header, with Retry', () => {
+  const onRetryCatalog = jest.fn(async () => undefined);
+  render(
+    <EarnDesktopEarnTab
+      {...props}
+      trendingAssets={[]}
+      fixedRateAssets={[]}
+      catalogStates={{
+        all: 'unavailable',
+        trending: 'unavailable',
+        fixedIncome: 'unavailable',
+      }}
+      onRetryCatalog={onRetryCatalog}
+    />,
+  );
+  expect(screen.getByTestId('earn-desktop-earn-header')).toBeTruthy();
+  const retry = screen.getByTestId('earn-tokens-retry');
+  expect(retry.dataset.ghost).toBe('yes');
+  expect(retry.textContent).toBe(ETranslations.referral_perks_load_failed__msg);
+  // An error is no empty list
+  expect(screen.queryByTestId('earn-list-empty')).toBeNull();
+  fireEvent.click(retry);
+  expect(onRetryCatalog).toHaveBeenCalledTimes(1);
 });

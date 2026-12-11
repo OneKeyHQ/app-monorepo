@@ -75,6 +75,7 @@ async function main() {
       const targetPrime =
         appOrigin === productionApp ? 'https://prime.onekeycn.com' : prime;
       const calls = [];
+      const requestIds = new Set();
       const errors = [];
       const unexpected = [];
       const page = await context.newPage();
@@ -85,7 +86,7 @@ async function main() {
       const cors = {
         'access-control-allow-origin': appOrigin,
         'access-control-allow-headers':
-          'content-type,idempotency-key,apikey,authorization,x-client-info,x-supabase-api-version,x-onekey-keyless-result,x-onekey-request-locale',
+          'content-type,idempotency-key,apikey,authorization,x-client-info,x-supabase-api-version,x-onekey-keyless-result,x-onekey-request-locale,x-onekey-request-id,x-onekey-request-version,x-onekey-request-build-number,x-onekey-request-platform',
         'access-control-allow-methods': 'POST,OPTIONS',
         'access-control-expose-headers': 'Retry-After',
       };
@@ -186,6 +187,17 @@ async function main() {
           assert.equal(headers.cookie, undefined);
           assert.equal(headers.authorization, undefined);
           assert.equal(headers['x-onekey-instance-id'], undefined);
+          const requestId = headers['x-onekey-request-id'];
+          assert.match(
+            requestId ?? '',
+            /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+          );
+          assert.ok(!requestIds.has(requestId));
+          requestIds.add(requestId);
+          assert.equal(headers['x-onekey-request-platform'], 'web');
+          assert.equal(headers['x-onekey-request-platform-name'], undefined);
+          assert.equal(headers['x-onekey-request-device-name'], undefined);
+          assert.equal(headers['x-amzn-trace-id'], undefined);
           const requestLocale = headers['x-onekey-request-locale'];
           assert.match(requestLocale ?? '', /^[a-z]{2,3}(-[a-z0-9]+)*$/);
           if (endpoint === '/link-info') {

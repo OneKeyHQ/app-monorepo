@@ -12,7 +12,6 @@ import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
-  Badge,
   Icon,
   SizableText,
   Skeleton,
@@ -24,7 +23,6 @@ import type { IElement } from '@onekeyhq/components';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
@@ -33,6 +31,8 @@ import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 import { EarnNavigation } from '../../earnUtils';
 import { useEarnAllProtocols } from '../../hooks/useEarnAllProtocols';
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
+import { EarnGuidePulse } from '../phoneGuide/EarnGuidePulse';
+import { EarnGuideEntryCard } from '../phoneGuide/EarnPhoneGuideCard';
 
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import {
@@ -50,7 +50,9 @@ import {
 import {
   EARN_DESKTOP_LOAN_LTV,
   buildOfferRows,
-  collectNetworkOffers,
+  collectTokenOffers,
+  pickEarnHomeTrendingRows,
+  pickHomeOfferSlot,
   pickLoanPreviewPairs,
 } from './earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
@@ -60,6 +62,8 @@ import {
   buildKeyboardPressProps,
   usePressableSurface,
 } from './earnDesktopPressable';
+import { SkeletonLine } from './EarnDesktopProtocolSplit';
+import { findGuideEntryRowKey } from './earnGuide.utils';
 import { renderEarnBonusMark } from './renderEarnBonusMark';
 import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
 
@@ -72,9 +76,10 @@ import type {
   IEarnDesktopOfferKind,
   IEarnDesktopOfferRow,
 } from './earnDesktopHome.utils';
+import type { IEarnGuideHome } from './useEarnGuideHome';
 
 const ROW_LIMIT = 3;
-const ROW_HEIGHT = 50;
+const ROW_HEIGHT = 48;
 
 // A second line that repeats the first ("sUSD3" under "sUSD3") says nothing
 const distinctName = (name: string | undefined, symbol: string) =>
@@ -191,8 +196,9 @@ function TileHead({
   const head = (
     <XStack
       ai="center"
-      gap="$0.5"
+      gap="$1"
       alignSelf="flex-start"
+      // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- EarnHome only mounts these tiles outside native.
       {...(onPress
         ? {
             role: 'button' as const,
@@ -257,18 +263,17 @@ function TileRow({
   // rings take the row's color as it changes
   const { surface, isActive, handlers } = usePressableSurface(!!onPress);
   const reduceMotion = useReducedMotion();
-  const media = useMedia();
-  const isWideDesktop = platformEnv.isDesktop && media.gtMd;
   return (
     <EarnDesktopSurfaceProvider value={surface}>
       <XStack
         testID={testID}
         ai="center"
-        gap={isWideDesktop ? '$3' : '$2.5'}
-        minHeight={isWideDesktop ? 48 : ROW_HEIGHT}
+        gap="$3"
+        minHeight={ROW_HEIGHT}
         // Eases with the badges' rings, which ease the same way
         transition={reduceMotion ? undefined : 'quick'}
         animateOnly={ANIMATE_ONLY_BG_COLOR}
+        // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- EarnHome only mounts these tiles outside native.
         {...(onPress
           ? {
               // Highlights like the table rows. The negative margin lets the
@@ -327,23 +332,17 @@ function RowText({
 
 // A loaded tile's boxes, so the row keeps its height when the data lands
 function TileSkeleton() {
-  const media = useMedia();
-  const isWideDesktop = platformEnv.isDesktop && media.gtMd;
   return (
     <TileFrame>
-      <Skeleton w={88} h={14} my={3} borderRadius="$2" />
+      {/* In the title's line, then the rows' two lines */}
+      <SkeletonLine height={20} width={88} barHeight={14} />
       <YStack mt="$2">
         {Array.from({ length: ROW_LIMIT }).map((_, index) => (
-          <XStack
-            key={index}
-            ai="center"
-            gap={isWideDesktop ? '$3' : '$2.5'}
-            h={isWideDesktop ? 48 : ROW_HEIGHT}
-          >
+          <XStack key={index} ai="center" gap="$3" h={ROW_HEIGHT}>
             <Skeleton w="$8" h="$8" radius="round" />
-            <YStack flex={1} gap="$1.5">
-              <Skeleton w="70%" h={14} borderRadius="$2" />
-              <Skeleton w="40%" h={12} borderRadius="$2" />
+            <YStack flex={1}>
+              <SkeletonLine height={20} width="70%" barHeight={14} />
+              <SkeletonLine height={16} width="40%" barHeight={12} />
             </YStack>
           </XStack>
         ))}
@@ -369,7 +368,6 @@ function NetworkOfferRow({
   // The rate shown is the best offer's, so its badge (a bonus) is too
   const badges =
     best.kind === 'protocol' ? best.item.provider.badges : undefined;
-  const badge = badges?.[0];
   return (
     <TileRow
       testID={`earn-desktop-offer-${row.networkId}-${row.asset.symbol}`}
@@ -383,17 +381,11 @@ function NetworkOfferRow({
         />
       }
       primary={
-        <XStack ai="center" gap="$1.5" minWidth={0}>
+        <XStack ai="center" gap="$2" minWidth={0}>
           <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
             {symbol}
           </SizableText>
-          {platformEnv.isDesktop
-            ? renderEarnBonusMark(badges)
-            : badge && (
-                <Badge badgeType={badge.badgeType} badgeSize="sm">
-                  <Badge.Text>{badge.tag}</Badge.Text>
-                </Badge>
-              )}
+          {renderEarnBonusMark(badges)}
         </XStack>
       }
       secondary={
@@ -412,6 +404,20 @@ type IOfferLists = {
   loans: IEarnDesktopLoanPair[];
 };
 
+// The guide's entry card on its Trending row (D120)
+type IOfferTileGuideEntry = {
+  rowKey: string;
+  card: ReactNode;
+  /** While the card shows with a wallet, the row opens the guide's window */
+  onPressRow?: () => void;
+};
+
+// A Trending row's highlight reaches 8 px into the tile's padding; the
+// guide's ring goes round it
+const GUIDE_ROW_RING = { x: -8, y: 0 };
+// The entry card's pointer at the row's token
+const GUIDE_ENTRY_ARROW_OFFSET = 10;
+
 type IOfferTileActions = {
   /** The Trending card's title: the Earn tab */
   onOpenTokens: () => void;
@@ -419,7 +425,7 @@ type IOfferTileActions = {
   onOpenFixedIncome: () => void;
   /** The Loans card's title: the Loans tab */
   onOpenLoans: () => void;
-  /** A token row: the Earn window on that token and network */
+  /** A token row: the Earn window on every network, at the row's offer */
   onOpenOfferRow: (row: IEarnDesktopOfferRow) => void;
   onWarmOfferRow: (row: IEarnDesktopOfferRow) => void;
   /** A pair row: the Loans window on that pair */
@@ -432,10 +438,12 @@ function OfferTile({
   kind,
   lists,
   actions,
+  guideEntry,
 }: {
   kind: IEarnDesktopOfferKind;
   lists: IOfferLists;
   actions: IOfferTileActions;
+  guideEntry?: IOfferTileGuideEntry;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
@@ -460,14 +468,45 @@ function OfferTile({
           }
         />
         <YStack mt="$2">
-          {rows.map((row) => (
-            <NetworkOfferRow
-              key={row.key}
-              row={row}
-              onPress={() => actions.onOpenOfferRow(row)}
-              onWarm={() => actions.onWarmOfferRow(row)}
-            />
-          ))}
+          {rows.map((row) => {
+            const entry =
+              isTrending && row.key === guideEntry?.rowKey
+                ? guideEntry
+                : undefined;
+            const offerRow = (
+              <NetworkOfferRow
+                key={row.key}
+                row={row}
+                onPress={
+                  entry?.onPressRow ?? (() => actions.onOpenOfferRow(row))
+                }
+                onWarm={() => actions.onWarmOfferRow(row)}
+              />
+            );
+            if (!entry) return offerRow;
+            return (
+              // Over the rows and the sections below, the card hangs under
+              // its row
+              <YStack key={row.key} position="relative" zIndex={41}>
+                <EarnGuidePulse
+                  isActive
+                  ringInset={GUIDE_ROW_RING}
+                  testID="earn-guide-entry-ring"
+                >
+                  {offerRow}
+                </EarnGuidePulse>
+                <YStack
+                  position="absolute"
+                  top="100%"
+                  left={0}
+                  pt="$2"
+                  zIndex={70}
+                >
+                  {entry.card}
+                </YStack>
+              </YStack>
+            );
+          })}
         </YStack>
       </TileFrame>
     );
@@ -536,11 +575,13 @@ const OFFER_KINDS: IEarnDesktopOfferKind[] = [
 ];
 
 /**
- * What the wallet holds and can earn on comes first. A wallet with nothing
- * Earn takes gets the offers a new account sees instead.
+ * What the wallet holds and can earn on comes first. An account with no
+ * positions and nothing Earn takes gets the offers a new account sees
+ * instead; one with positions gets neither.
  */
 function BasicEarnDesktopTiles({
   holdRows,
+  hasPositions,
   isLoading,
   markets,
   isMarketsLoaded,
@@ -554,8 +595,11 @@ function BasicEarnDesktopTiles({
   onOpenFixedIncome,
   onOpenHoldRow,
   onOpenLoanPair,
+  guide,
 }: {
   holdRows: IEarnDesktopHoldRow[];
+  /** The offer cards are for an account without positions only */
+  hasPositions: boolean;
   /** Until the wallet, the Earn lists and the markets have each answered */
   isLoading: boolean;
   markets: IEarnDesktopMarketReserves[];
@@ -570,6 +614,8 @@ function BasicEarnDesktopTiles({
   onOpenFixedIncome: () => void;
   onOpenHoldRow: (row: IEarnDesktopHoldRow) => void;
   onOpenLoanPair: (pair: IEarnDesktopLoanPair) => void;
+  /** The guide: its entry card on the Trending USDC row (D120) */
+  guide?: IEarnGuideHome;
 }) {
   const media = useMedia();
   const navigation = useAppNavigation();
@@ -595,6 +641,7 @@ function BasicEarnDesktopTiles({
     hasStableListError,
     retryStableList,
   } = useEarnDesktopLoanPairs(markets);
+  const hasGuideEntry = Boolean(guide?.entry);
   const offerLists = useMemo<IOfferLists>(() => {
     const loans = isStableListIn
       ? pickLoanPreviewPairs(loanPairs, ROW_LIMIT)
@@ -603,15 +650,18 @@ function BasicEarnDesktopTiles({
       return { trending: [], fixed: [], loans };
     }
     return {
-      // The most deposited first; Fixed Income's best rate first
-      trending: buildOfferRows({
-        assets: trendingAssets,
-        protocolsBySymbol,
-        lendingOffers,
-        isFixedRate: false,
-      })
-        .toSorted((a, b) => b.tvl - a.tvl)
-        .slice(0, ROW_LIMIT),
+      // The most deposited first, the guide's USDC among them while its
+      // entry card shows (D120); Fixed Income's best rate first
+      trending: pickEarnHomeTrendingRows({
+        rows: buildOfferRows({
+          assets: trendingAssets,
+          protocolsBySymbol,
+          lendingOffers,
+          isFixedRate: false,
+        }),
+        count: ROW_LIMIT,
+        findPinnedKey: hasGuideEntry ? findGuideEntryRowKey : undefined,
+      }),
       fixed: buildOfferRows({
         assets: fixedRateAssets,
         protocolsBySymbol,
@@ -624,6 +674,7 @@ function BasicEarnDesktopTiles({
     };
   }, [
     fixedRateAssets,
+    hasGuideEntry,
     isStableListIn,
     lendingOffers,
     loanPairs,
@@ -631,13 +682,13 @@ function BasicEarnDesktopTiles({
     trendingAssets,
   ]);
 
-  // Every offer for a row's token on its network, of either kind: the
-  // window lists them all and opens on the one the row shows
-  const allOffersOf = useCallback(
+  // Every offer for a row's token on every network, of either kind: the
+  // window opens on All networks at the offer the row shows (D210), as a
+  // holding's row opens it
+  const tokenOffersOf = useCallback(
     (row: IEarnDesktopOfferRow): IEarnDesktopHoldOffer[] => {
       const symbolKey = row.asset.symbol.toLowerCase();
-      return collectNetworkOffers({
-        networkId: row.networkId,
+      return collectTokenOffers({
         protocols: (protocolsBySymbol.get(symbolKey) ?? []).filter(
           (item) =>
             item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly,
@@ -659,17 +710,19 @@ function BasicEarnDesktopTiles({
           networkId: row.networkId,
           logoURI: row.asset.logoURI,
           offerKey: row.offers[0]?.key,
-          wide: allOffersOf(row).length > 1,
+          allNetworks: true,
         }),
       onWarmOfferRow: (row) =>
         warmDeposit({
           symbol: row.asset.symbol,
           networkId: row.networkId,
-          offers: allOffersOf(row),
+          offers: tokenOffersOf(row),
+          offerKey: row.offers[0]?.key,
+          allNetworks: true,
         }),
     }),
     [
-      allOffersOf,
+      tokenOffersOf,
       navigation,
       onOpenFixedIncome,
       onOpenLoanPair,
@@ -679,19 +732,47 @@ function BasicEarnDesktopTiles({
     ],
   );
 
-  if (isLoading) {
+  const guideRowKey = useMemo(
+    () => findGuideEntryRowKey(offerLists.trending),
+    [offerLists.trending],
+  );
+  const renderGuideEntry = (isPointed: boolean) =>
+    guide?.entry ? (
+      <EarnGuideEntryCard
+        hasWallet={guide.entry === 'wallet'}
+        arrow={isPointed ? 'up' : undefined}
+        arrowOffset={GUIDE_ENTRY_ARROW_OFFSET}
+        onEarn={guide.onEarn}
+        onConnectWallet={guide.onConnectWallet}
+        onClose={guide.onFold}
+      />
+    ) : null;
+
+  const slot = pickHomeOfferSlot({
+    isLoading,
+    holdRowCount: holdRows.length,
+    hasPositions,
+  });
+  if (slot === 'skeleton') {
     return (
       <SwapHeightEase contentKey="loading">
         <EarnDesktopHoldCardSkeleton />
       </SwapHeightEase>
     );
   }
-  if (holdRows.length) {
+  if (slot === 'holdings') {
     return (
       <SwapHeightEase contentKey="holdings">
-        <EarnDesktopHoldCard rows={holdRows} onOpenRow={onOpenHoldRow} />
+        <YStack gap="$4">
+          <EarnDesktopHoldCard rows={holdRows} onOpenRow={onOpenHoldRow} />
+          {/* No Trending card here: the entry card stands on its own */}
+          {renderGuideEntry(false)}
+        </YStack>
       </SwapHeightEase>
     );
+  }
+  if (slot === 'none') {
+    return null;
   }
 
   // An offer whose list loaded empty, or failed, drops its card rather than
@@ -717,6 +798,20 @@ function BasicEarnDesktopTiles({
     }
     return true;
   };
+  // The entry card on the Trending USDC row; without one, under the cards
+  // once Trending has its rows
+  const isTrendingShown = !isOfferUnavailable('trending');
+  const guideEntry: IOfferTileGuideEntry | undefined =
+    guide?.entry && isTrendingShown && guideRowKey
+      ? {
+          rowKey: guideRowKey,
+          card: renderGuideEntry(true),
+          onPressRow: guide.entry === 'wallet' ? guide.onEarn : undefined,
+        }
+      : undefined;
+  const isTrendingPending = isTrendingShown && !offerLists.trending.length;
+  const looseGuideEntry =
+    guideEntry || isTrendingPending ? null : renderGuideEntry(false);
   const tiles = OFFER_KINDS.filter((kind) => !isOfferUnavailable(kind)).map(
     (kind) => (
       <TileSlot key={kind}>
@@ -727,7 +822,12 @@ function BasicEarnDesktopTiles({
           />
         ) : null}
         {kind !== 'borrow' || !hasStableListError || offerLists.loans.length ? (
-          <OfferTile kind={kind} lists={offerLists} actions={actions} />
+          <OfferTile
+            kind={kind}
+            lists={offerLists}
+            actions={actions}
+            guideEntry={kind === 'trending' ? guideEntry : undefined}
+          />
         ) : null}
       </TileSlot>
     ),
@@ -756,6 +856,7 @@ function BasicEarnDesktopTiles({
             )}
           </XStack>
         ))}
+        {looseGuideEntry}
       </YStack>
     </SwapHeightEase>
   );

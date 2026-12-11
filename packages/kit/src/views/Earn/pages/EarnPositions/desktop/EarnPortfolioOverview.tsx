@@ -7,8 +7,8 @@ import { ProtocolSplit } from '@onekeyhq/kit/src/views/Earn/components/desktopHo
 
 import type { IEarnProtocolView } from '../mobile/earnPositionModel';
 
-// What a protocol's cards hold (deposited and supplied rows, the most
-// valuable first, each symbol once) and what they owe
+// What a protocol's cards hold (deposited, activating and supplied rows, the
+// most valuable first, each symbol once) and what they owe
 function describeProtocolHoldings(protocol: IEarnProtocolView) {
   const held = new Map<string, IEarnDesktopShareToken & { value: number }>();
   let debtValue = 0;
@@ -20,7 +20,11 @@ function describeProtocolHoldings(protocol: IEarnProtocolView) {
         });
         return;
       }
-      if (section.kind !== 'deposited' && section.kind !== 'supplied') {
+      if (
+        section.kind !== 'deposited' &&
+        section.kind !== 'pendingActivation' &&
+        section.kind !== 'supplied'
+      ) {
         return;
       }
       section.assets.forEach((asset) => {
@@ -43,26 +47,12 @@ function describeProtocolHoldings(protocol: IEarnProtocolView) {
 }
 
 /**
- * The wide layout's allocation overview over the positions shown, from two
- * protocols up: the home hero's split bar (lightness steps, whole percents,
- * the rest as "N more"). Each protocol counts what its card's header reads,
- * so the bar and the cards agree. The wallet DeFi Portfolio's protocol tiles
- * stood under it until 11-12: every protocol's value is in its card's header
- * right below, and the tiles listed by network what the bar lists by
- * protocol.
+ * The positions shown split by protocol across networks, as the home splits
+ * its total, with what each holds and owes for the bar's hover cards. The
+ * phone design's bar and its Protocols sheet read the same (P150, P163)
  */
-export function EarnPortfolioOverview({
-  protocols,
-  onOpenSplitProtocols,
-}: {
-  /** the protocol cards shown, after the network filter */
-  protocols: IEarnProtocolView[];
-  /** a share of the bar: its protocol's cards across networks */
-  onOpenSplitProtocols?: (protocolKeys: string[]) => void;
-}) {
-  // By protocol across networks, as the home splits its total, with what
-  // each holds and owes for the bar's hover cards
-  const shares = useMemo(
+export function usePortfolioValueShares(protocols: IEarnProtocolView[]) {
+  return useMemo(
     () =>
       buildValueShares({
         items: protocols.map((protocol) => {
@@ -79,8 +69,30 @@ export function EarnPortfolioOverview({
       }),
     [protocols],
   );
+}
 
-  if (protocols.length < 2 || shares.top.length === 0) {
+/**
+ * The wide layout's allocation overview over the positions shown, from one
+ * protocol with a value up ("Morpho 100%", D173): the home hero's split bar
+ * (lightness steps, whole percents, the rest as "N more"). Each protocol counts what its card's header reads,
+ * so the bar and the cards agree. The wallet DeFi Portfolio's protocol tiles
+ * stood under it until 11-12: every protocol's value is in its card's header
+ * right below, and the tiles listed by network what the bar lists by
+ * protocol.
+ */
+export function EarnPortfolioOverview({
+  protocols,
+  onOpenSplitProtocols,
+}: {
+  /** the protocol cards shown, after the network filter */
+  protocols: IEarnProtocolView[];
+  /** a share of the bar: its protocol's cards across networks */
+  onOpenSplitProtocols?: (protocolKeys: string[]) => void;
+}) {
+  const shares = usePortfolioValueShares(protocols);
+
+  // Nothing valued yet (a first deposit still landing, D174): no bar
+  if (shares.top.length === 0) {
     return null;
   }
   return (

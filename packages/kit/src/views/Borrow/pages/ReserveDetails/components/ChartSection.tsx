@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import { YStack, useMedia } from '@onekeyhq/components';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
 
 import {
@@ -38,10 +38,10 @@ export function ChartSection({
 }: IChartSectionProps) {
   const intl = useIntl();
   const { gtMd } = useMedia();
-  const titleTextProps =
-    platformEnv.isDesktop && gtMd
-      ? ({ size: '$headingXl', color: '$text' } as const)
-      : undefined;
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const titleTextProps = isEarnDesktopDesign
+    ? ({ size: '$headingXl', color: '$text' } as const)
+    : undefined;
   const [supplyTimePeriod, setSupplyTimePeriod] = useState<ITimePeriod>('week');
   const [borrowTimePeriod, setBorrowTimePeriod] = useState<ITimePeriod>('week');
 

@@ -640,6 +640,17 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       : ESignedTxBroadcastStatus.Unknown;
   }
 
+  // Max recipients per OneToMany bulk send tx for this account. The vault
+  // setting is the chain-wide limit; a vault lowers it for what the signer
+  // of this account can take.
+  async getBulkSendMaxTransfersPerTx(_params: {
+    isNativeToken: boolean;
+    isSameAmount: boolean;
+  }): Promise<number | undefined> {
+    const { bulkSendMaxTransfersPerTx } = await this.getVaultSettings();
+    return bulkSendMaxTransfersPerTx;
+  }
+
   async buildBulkSendEncodedTxs(_params: {
     transfersInfo: ITransferInfo[];
   }): Promise<{
@@ -1025,6 +1036,9 @@ export abstract class VaultBase extends VaultBaseChainOnly {
           : {}),
 
         nativeAmount: vaultSettings.isUtxo ? historyValue : undefined,
+        utxoNetAmount: vaultSettings.isUtxo
+          ? onChainHistoryTx.value
+          : undefined,
 
         extraInfo: await this.buildOnChainHistoryTxExtraInfo({
           onChainHistoryTx,

@@ -228,15 +228,15 @@ describe('useMarketStockColumns', () => {
       tags: ['HK'],
     };
 
-    it('puts the market badge before the company name when enabled', () => {
+    it('puts the market badge before the ticker when enabled', () => {
       const { result } = renderHook(() =>
         useMarketStockColumns({ showMarketTags: true }),
       );
 
       expect(renderCompanyText(result.current, hkStock)).toEqual([
-        'XIAO',
-        'HK',
         'Xiaomi',
+        'HK',
+        'XIAO',
       ]);
     });
 
@@ -250,26 +250,26 @@ describe('useMarketStockColumns', () => {
       );
 
       expect(renderCompanyText(result.current, hkStock)).toEqual([
-        'XIAO',
-        'HK',
         'Xiaomi',
+        'HK',
+        'XIAO',
       ]);
     });
 
-    it('centers the compact company name on the badge row', () => {
+    it('centers the compact ticker on the badge row', () => {
       const { result } = renderHook(() =>
         useMarketStockColumns({ compact: true, showMarketTags: true }),
       );
       const cell = result.current[0]?.render?.(undefined, hkStock, 0);
-      const row = findElementByText(cell as ReactNode, 'Xiaomi');
+      const row = findElementByText(cell as ReactNode, 'XIAO');
 
-      // The compact name is 12/16 inside a 20px row; a fixed row height on
+      // The compact ticker is 12/16 inside a 20px row; a fixed row height on
       // the text would keep it from centering beside the 16px badge.
       expect(row?.props.height).toBeUndefined();
       expect(row?.props.size).toBe('$bodySm');
     });
 
-    it('keeps the untagged company name on its fixed line height', () => {
+    it('keeps the untagged ticker on its fixed line height', () => {
       const { result } = renderHook(() =>
         useMarketStockColumns({ compact: true, showMarketTags: true }),
       );
@@ -279,7 +279,7 @@ describe('useMarketStockColumns', () => {
         0,
       );
 
-      expect(findElementByText(cell as ReactNode, 'Xiaomi')?.props.height).toBe(
+      expect(findElementByText(cell as ReactNode, 'XIAO')?.props.height).toBe(
         16,
       );
     });
@@ -294,26 +294,45 @@ describe('useMarketStockColumns', () => {
           ...hkStock,
           variants: [{ tokenId: 'xiao-token', issuer: 'xstock' }],
         }),
-      ).toEqual(['XIAO', 'HK', 'Xiaomi', 'market.number_tokens']);
+      ).toEqual(['Xiaomi', 'HK', 'XIAO', 'market.number_tokens']);
     });
 
     it('hides the badge on surfaces that do not opt in', () => {
       const { result } = renderHook(() => useMarketStockColumns());
 
       expect(renderCompanyText(result.current, hkStock)).toEqual([
-        'XIAO',
         'Xiaomi',
+        'XIAO',
       ]);
     });
 
-    it('shows only the company name when the feed sends no tags', () => {
+    it('shows only the name and ticker when the feed sends no tags', () => {
       const { result } = renderHook(() =>
         useMarketStockColumns({ showMarketTags: true }),
       );
 
       expect(
         renderCompanyText(result.current, { ...hkStock, tags: [] }),
-      ).toEqual(['XIAO', 'Xiaomi']);
+      ).toEqual(['Xiaomi', 'XIAO']);
+    });
+
+    it('renders a banner fallback row without a company name by its ticker', () => {
+      const { result } = renderHook(() =>
+        useMarketStockColumns({ showMarketTags: true }),
+      );
+      // The banner keeps its raw rows when the batch enrichment fails; those
+      // carry no name despite the item type.
+      const nameless = {
+        ...hkStock,
+        name: undefined,
+      } as unknown as IMarketStockPublicItem;
+
+      // Title, badge, then the empty ticker line.
+      expect(renderCompanyText(result.current, nameless)).toEqual([
+        'XIAO',
+        'HK',
+        '',
+      ]);
     });
   });
 });

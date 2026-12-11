@@ -25,6 +25,7 @@ jest.mock('@onekeyhq/components', () => {
     w?: string;
     'aria-label'?: string;
     'aria-pressed'?: boolean;
+    'aria-disabled'?: boolean;
     testID?: string;
   }) =>
     onPress ? (
@@ -41,7 +42,11 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ) : (
-      <div data-testid={props.testID} data-width={props.w}>
+      <div
+        data-testid={props.testID}
+        data-width={props.w}
+        aria-disabled={props['aria-disabled']}
+      >
         {children}
       </div>
     );
@@ -81,28 +86,33 @@ jest.mock('@onekeyhq/shared/src/locale', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
   NetworkAvatarBase: () => null,
 }));
 jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
-  useEarnDesktopHomeCopy: () => ({}),
+  useEarnDesktopHomeCopy: () => ({
+    onNetwork: (network: string) => `on ${network}`,
+  }),
 }));
 jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
-  buildKeyboardPressProps: (onPress: () => void) => ({
-    tabIndex: 0,
-    onKeyDown: (event: React.KeyboardEvent) => {
-      if (
-        event.target === event.currentTarget &&
-        (event.key === 'Enter' || event.key === ' ')
-      ) {
-        event.preventDefault();
-        onPress();
-      }
-    },
-  }),
+  buildKeyboardPressProps: (onPress?: () => void) =>
+    onPress
+      ? {
+          tabIndex: 0,
+          onKeyDown: (event: React.KeyboardEvent) => {
+            if (
+              event.target === event.currentTarget &&
+              (event.key === 'Enter' || event.key === ' ')
+            ) {
+              event.preventDefault();
+              onPress();
+            }
+          },
+        }
+      : undefined,
 }));
 jest.mock('./EarnAssetLogos', () => ({ EarnAssetLogos: () => null }));
 jest.mock('./earnAssetSelectNetworkParents', () => ({
@@ -120,10 +130,10 @@ jest.mock('./earnAssetSelect.utils', () => ({
 const pick = { kind: 'token' as const, symbol: 'USDC' };
 
 beforeEach(() => {
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
 });
 
-it('hides desktop Earn captions while retaining accessible names and interactions', () => {
+it('hides desktop-design Earn captions while retaining accessible names and interactions', () => {
   const onPress = jest.fn();
   const onPickNetwork = jest.fn();
   render(
@@ -171,12 +181,12 @@ it('hides desktop Earn captions while retaining accessible names and interaction
 });
 
 it.each([
-  { desktop: false, purpose: 'earn' as const },
-  { desktop: true, purpose: 'loanSupply' as const },
+  { native: true, purpose: 'earn' as const },
+  { native: false, purpose: 'loanSupply' as const },
 ])(
-  'keeps the original check size outside desktop Earn: %j',
-  ({ desktop, purpose }) => {
-    platformEnv.isDesktop = desktop;
+  'keeps the original check size outside desktop-design Earn: %j',
+  ({ native, purpose }) => {
+    platformEnv.isNative = native;
     render(
       <EarnAssetPickTrigger
         variant="headerNetwork"
@@ -198,8 +208,8 @@ it.each([
   },
 );
 
-it('keeps captions on non-desktop Earn and desktop Loans', () => {
-  platformEnv.isDesktop = false;
+it('keeps captions on native Earn and on desktop-design Loans', () => {
+  platformEnv.isNative = true;
   const props = {
     variant: 'header' as const,
     pick,
@@ -209,7 +219,35 @@ it('keeps captions on non-desktop Earn and desktop Loans', () => {
   };
   const view = render(<EarnAssetPickTrigger {...props} purpose="earn" />);
   expect(screen.getByText('Supply')).toBeTruthy();
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   view.rerender(<EarnAssetPickTrigger {...props} purpose="loanSupply" />);
   expect(screen.getByText('Supply')).toBeTruthy();
+});
+
+it('holds the pick still while the window runs a deposit (EARN-09)', () => {
+  const onPress = jest.fn();
+  const props = { pick, tokens: [], purpose: 'earn' as const, onPress };
+  const view = render(
+    <>
+      <EarnAssetPickTrigger {...props} variant="pill" testID="pill" disabled />
+      <EarnAssetPickTrigger
+        {...props}
+        variant="title"
+        testID="title"
+        disabled
+      />
+    </>,
+  );
+  // Drawn as held, with neither a press nor a key wired to it
+  ['pill', 'title'].forEach((id) => {
+    const trigger = screen.getByTestId(id);
+    expect(trigger.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(trigger);
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+  });
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(onPress).not.toHaveBeenCalled();
+  view.rerender(<EarnAssetPickTrigger {...props} variant="pill" />);
+  fireEvent.click(screen.getByRole('button'));
+  expect(onPress).toHaveBeenCalledTimes(1);
 });

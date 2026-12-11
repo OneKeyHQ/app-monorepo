@@ -13,6 +13,7 @@ export const ReceiveTestIDs = {
   LocalWalletAddressFormTrigger: 'receive-local-wallet-address-form-trigger',
   Banner: 'receive-banner',
   PageHeading: 'receive-page-heading',
+  RequestedAmount: 'receive-requested-amount',
   CardHeaderNetworkEta: 'receive-card-network-eta',
   CardHeaderNetworkTrigger: 'receive-card-network-trigger',
   SwitchPlaceholder: 'receive-switch-placeholder',
@@ -42,6 +43,7 @@ export const ReceiveTestIDs = {
   ReceiveSelectorPage: 'receive-selector-page',
   BuyCryptoOption: 'receive-buy-crypto-option',
   ReceiveFromWalletOption: 'receive-from-wallet-option',
+  StockTopUpSwapOption: 'receive-stock-top-up-swap-option',
   ExchangeList: 'receive-exchange-list',
   ExchangeItem: 'receive-exchange-item',
 
