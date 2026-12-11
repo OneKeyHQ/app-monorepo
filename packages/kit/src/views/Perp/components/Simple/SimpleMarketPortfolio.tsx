@@ -1,7 +1,7 @@
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Button, IconButton, XStack, YStack } from '@onekeyhq/components';
+import { Button, XStack, YStack } from '@onekeyhq/components';
 import { perpsActiveAssetCtxAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -27,6 +27,7 @@ import {
 import { useOpenOrderActions } from '../OrderInfoPanel/hooks/useOpenOrderActions';
 import { canChasePerpsOrder } from '../OrderInfoPanel/utils';
 
+import { SimpleOrderList } from './SimpleOrderList';
 import { SimpleOrderSummary } from './SimpleOrderSummary';
 import { SimplePortfolioTabs } from './SimplePortfolioTabs';
 import { SimplePositionCard } from './SimplePositionCard';
@@ -128,21 +129,6 @@ export function SimpleMarketPortfolio({
         orderCount={orders.length + twapOrders.length}
         testIDPrefix="perps-simple-market"
         initialTab={initialTab}
-        renderHeaderAction={(tab) =>
-          tab === 'positions' && position ? (
-            <IconButton
-              testID={`perps-simple-position-share-${position.position.coin}`}
-              variant="tertiary"
-              size="small"
-              icon="UploadOutline"
-              iconSize="$5"
-              accessibilityLabel={intl.formatMessage({
-                id: ETranslations.perps_share_position_title,
-              })}
-              onPress={handleShare}
-            />
-          ) : null
-        }
       >
         {(activePortfolioTab) => (
           <>
@@ -150,10 +136,11 @@ export function SimpleMarketPortfolio({
               <SimplePositionCard
                 item={position}
                 accountAddress={positionAccountAddress}
+                onShare={handleShare}
               />
             ) : null}
             {activePortfolioTab === 'orders' ? (
-              <YStack gap="$3">
+              <SimpleOrderList>
                 {orders.map((order) => {
                   const summary = getSimpleOrderSummary(order);
                   const positionSized = isSimplePositionSizedOrder(order);
@@ -202,6 +189,7 @@ export function SimpleMarketPortfolio({
                     <SimpleOrderSummary
                       key={order.oid}
                       {...summary}
+                      accountAddress={accountAddress}
                       leverage={position?.position.leverage.value}
                       details={details}
                       actions={
@@ -247,7 +235,7 @@ export function SimpleMarketPortfolio({
                   );
                 })}
                 <SimpleTwapEntry count={twapOrders.length} />
-              </YStack>
+              </SimpleOrderList>
             ) : null}
           </>
         )}

@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import type {
@@ -15,14 +16,35 @@ type IConfirmationCallbacks<TSuccess, TError> = {
   onLateBroadcastAccepted: (txid: string) => boolean;
 };
 
-export function createEarnConfirmationLifecycle() {
+/**
+ * Ends a Confirm pressed again on a page whose attempt has already ended: the
+ * confirmation page closes instead of sending, and onRetryBlocked tells the
+ * user why (STK-02).
+ */
+export function createEarnRetryBlockedError(onRetryBlocked?: () => void) {
+  return new BeforeSendAbortError('Earn confirmation closed', () => {
+    onRetryBlocked?.();
+    return true;
+  });
+}
+
+export function createEarnConfirmationLifecycle({
+  onRetryBlocked,
+}: {
+  onRetryBlocked?: () => void;
+} = {}) {
   let closed = false;
   return {
     isClosed: () => closed,
     close: () => {
       closed = true;
     },
-    beforeSend: (check: () => Promise<void>) => check(),
+    // A failure whose outcome is unknown can leave the page open; sending
+    // from it again could repeat the transaction
+    beforeSend: (check: () => Promise<void>) =>
+      closed
+        ? Promise.reject(createEarnRetryBlockedError(onRetryBlocked))
+        : check(),
   };
 }
 

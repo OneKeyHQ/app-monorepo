@@ -1,0 +1,1 @@
+{"name":"sol_jupiter","about":"T2.6 · a real Jupiter swap (USDC → SOL)","request":{"path":"parse-transaction","networkId":"sol--101","accountAddress":"DemoAccount11111111111111111111111111111111","origin":"https://jup.ag"},"reply":{"code":0,"message":"Success","data":{}}}

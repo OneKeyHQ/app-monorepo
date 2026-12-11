@@ -48,7 +48,6 @@ import networkUtils, {
   isEnabledNetworksInAllNetworks,
 } from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
-import { isSwapEntryDisabledToken } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
   displayFiatValueOrUnavailable,
@@ -64,6 +63,7 @@ import { useTokenDetailsContext } from './TokenDetailsContext';
 import { TokenDetailsDeFiBlock } from './TokenDetailsDeFiBlock';
 import { pushSwapFromTokenDetails } from './TokenDetailsHeader';
 import { useAggregateTokenDetails } from './useAggregateTokenDetails';
+import { useTokenDetailsSwapEntry } from './useTokenDetailsSwapEntry';
 
 import type {
   NativeListActionAnchor,
@@ -415,69 +415,71 @@ function TokenDetailsOverview(props: IProps) {
     walletId,
   ]);
 
-  // Rows are sorted by fiat value, so use the first tradable member.
-  const swapMember = useMemo(() => {
-    const row = rows.find(
-      ({ token }) =>
-        !isSwapEntryDisabledToken({
-          contractAddress: token.address,
-          isNative: token.isNative,
-          networkId: token.networkId,
-        }),
-    );
-    if (!row) {
-      return undefined;
-    }
-    return {
-      token: row.token,
-      balanceMultiplier:
-        tokenRebaseUtils.pickBalanceMultiplier(row.tokenDetail) ??
-        row.token.balanceMultiplier,
-    };
-  }, [rows]);
-
-  const handleSwapPress = useCallback(async () => {
-    const member = swapMember?.token;
-    if (!member?.networkId) {
-      return;
-    }
-    const [memberNetwork, memberDeriveType] = await Promise.all([
-      backgroundApiProxy.serviceNetwork.getNetworkSafe({
-        networkId: member.networkId,
-      }),
-      backgroundApiProxy.serviceNetwork.getGlobalDeriveTypeOfNetwork({
-        networkId: member.networkId,
-      }),
-    ]);
-    pushSwapFromTokenDetails({
-      navigation,
-      token: {
-        address: member.address,
-        symbol: member.symbol,
-        isNative: member.isNative,
-        decimals: member.decimals,
-        name: member.name,
-        logoURI: member.logoURI ?? tokenInfo.logoURI,
-        balanceMultiplier: swapMember?.balanceMultiplier,
-      },
-      networkId: member.networkId,
-      networkLogoURI: memberNetwork?.logoURI,
-      deriveType: memberDeriveType,
-      walletType: wallet?.type,
-      isSoftwareWalletOnlyUser,
-    });
-  }, [
-    swapMember,
-    tokenInfo.logoURI,
-    wallet?.type,
-    isSoftwareWalletOnlyUser,
-    navigation,
-  ]);
-
-  const disableSwapAction = useMemo(
-    () => accountUtils.isUrlAccountFn({ accountId }) || !swapMember,
-    [accountId, swapMember],
+  // Rows are sorted by fiat value, so Swap opens with the first tradable member.
+  const swapCandidates = useMemo(
+    () =>
+      rows.map((row) => ({
+        networkId: row.token.networkId,
+        contractAddress: row.token.address,
+        isNative: row.token.isNative,
+        row,
+      })),
+    [rows],
   );
+  const { swapCandidate, swapUnavailableReason, pressSwap } =
+    useTokenDetailsSwapEntry({
+      candidates: swapCandidates,
+      isActive: pagerPage.isFocused && isRouteFocused,
+    });
+
+  const handleSwapPress = useCallback(
+    () =>
+      pressSwap(async ({ row }) => {
+        const member = row.token;
+        if (!member.networkId) {
+          return;
+        }
+        const [memberNetwork, memberDeriveType] = await Promise.all([
+          backgroundApiProxy.serviceNetwork.getNetworkSafe({
+            networkId: member.networkId,
+          }),
+          backgroundApiProxy.serviceNetwork.getGlobalDeriveTypeOfNetwork({
+            networkId: member.networkId,
+          }),
+        ]);
+        pushSwapFromTokenDetails({
+          navigation,
+          token: {
+            address: member.address,
+            symbol: member.symbol,
+            isNative: member.isNative,
+            decimals: member.decimals,
+            name: member.name,
+            logoURI: member.logoURI ?? tokenInfo.logoURI,
+            balanceMultiplier:
+              tokenRebaseUtils.pickBalanceMultiplier(row.tokenDetail) ??
+              member.balanceMultiplier,
+          },
+          networkId: member.networkId,
+          networkLogoURI: memberNetwork?.logoURI,
+          deriveType: memberDeriveType,
+          walletType: wallet?.type,
+          isSoftwareWalletOnlyUser,
+        });
+      }),
+    [
+      pressSwap,
+      tokenInfo.logoURI,
+      wallet?.type,
+      isSoftwareWalletOnlyUser,
+      navigation,
+    ],
+  );
+
+  // A URL account cannot trade at all; a token no member network can trade
+  // looks disabled and says why when pressed.
+  const isSwapBlockedAccount = accountUtils.isUrlAccountFn({ accountId });
+  const disableSwapAction = isSwapBlockedAccount || !swapCandidate;
 
   const disableBuyAction = isWatchOnly && !platformEnv.isDev;
 
@@ -872,6 +874,9 @@ function TokenDetailsOverview(props: IProps) {
           <RawActions.Swap
             onPress={handleSwapPress}
             disabled={disableSwapAction}
+            allowPressWhenDisabled={
+              !isSwapBlockedAccount && Boolean(swapUnavailableReason)
+            }
             trackID="wallet-token-details-overview-swap"
           />
           <ReviewControl>
@@ -891,6 +896,8 @@ function TokenDetailsOverview(props: IProps) {
         walletType={wallet?.type}
         tokenLogoURI={tokenInfo.logoURI}
         aggregateTokens={earnMembers}
+        balanceFiatValue={totalFiatValue}
+        balanceFiatCurrency={currency}
       />
       <SizableText px="$5" pb="$1" size="$headingSm" color="$textSubdued">
         {intl.formatMessage({ id: ETranslations.global_asset_allocation })}

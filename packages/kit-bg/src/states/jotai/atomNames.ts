@@ -80,6 +80,7 @@ export enum EAtomNames {
   keylessBackendShareV2MigrationPersistAtom = 'keylessBackendShareV2MigrationPersistAtom',
   accountSelectorAccountsListIsLoadingAtom = 'accountSelectorAccountsListIsLoadingAtom',
   accountSelectorStatusAtom = 'accountSelectorStatusAtom',
+  externalWalletDisconnectedAccountIdsAtom = 'externalWalletDisconnectedAccountIdsAtom',
   allNetworksPersistAtom = 'allNetworksPersistAtom',
   bulkExportHistorySupportedNetworksPersistAtom = 'bulkExportHistorySupportedNetworksPersistAtom',
   tokenSelectorFilterPersistAtom = 'tokenSelectorFilterPersistAtom',

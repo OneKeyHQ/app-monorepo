@@ -620,7 +620,12 @@ describe('mobile lockdown bootstrap', () => {
       path.join(os.tmpdir(), 'onekey-lockdown-cache-'),
     );
     try {
-      for (const filename of devVendorConfig.fingerprintFiles) {
+      for (const filename of [
+        ...devVendorConfig.fingerprintFiles,
+        ...devVendorConfig.metroLockfileWorkspaceManifests,
+        'package.json',
+        'yarn.lock',
+      ]) {
         const destination = path.join(repoRoot, filename);
         fs.mkdirSync(path.dirname(destination), { recursive: true });
         fs.copyFileSync(
@@ -628,7 +633,10 @@ describe('mobile lockdown bootstrap', () => {
           destination,
         );
       }
-      for (const directory of devVendorConfig.fingerprintDirectories) {
+      for (const directory of [
+        ...devVendorConfig.fingerprintDirectories,
+        'patches',
+      ]) {
         fs.mkdirSync(path.join(repoRoot, directory), { recursive: true });
       }
       const defaultEnv = {};

@@ -4,14 +4,16 @@ import { useIntl } from 'react-intl';
 
 import { SizableText, Skeleton, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { EARN_LIST_ROW_GAP } from '../earnListRhythm';
 import { EarnPhoneSectionTitle } from '../EarnPhoneSectionTitle';
 
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import {
+  EarnDesktopLoanFailedRow,
   EarnDesktopLoanPairRow,
+  EarnDesktopLoansGhostFrame,
   useEarnDesktopLoanPairs,
 } from './EarnDesktopBorrowTab';
 import {
@@ -46,7 +48,7 @@ function PreviewSkeleton() {
             gap="$3"
           >
             <Skeleton w={52} h={32} borderRadius="$full" />
-            <YStack flex={1} gap="$1.5">
+            <YStack flex={1} gap="$2">
               <Skeleton w={96} h={14} borderRadius="$2" />
               <Skeleton w={72} h={12} borderRadius="$2" />
             </YStack>
@@ -88,42 +90,53 @@ function BasicEarnPhoneLoansPreview({
     () => pickLoanPreviewPairs(pairs, PREVIEW_COUNT),
     [pairs],
   );
-  const failedMarkets = markets.filter((entry) => entry.reservesUnavailable);
   let error = null;
   if (hasListError && retryList) {
-    error = <EarnAccountMarketsError onRetry={retryList} />;
-  } else if (failedMarkets.length && retryFailedReserves) {
     error = (
       <EarnAccountMarketsError
-        onRetry={retryFailedReserves}
-        details={failedMarkets
-          .map(({ market }) => market.name || market.provider)
-          .join(', ')}
-        testID="earn-loans-reserves-retry"
+        title={earnCopy.loadFailed}
+        onRetry={retryList}
       />
     );
-  }
-  if (!error && hasStableListError) {
+  } else if (hasStableListError) {
     error = (
       <EarnAccountMarketsError
         testID="earn-loans-stable-retry"
+        title={earnCopy.loadFailed}
         onRetry={retryStableList}
       />
     );
   }
-  const hasVisiblePairs = Boolean(platformEnv.isDesktop && preview.length);
-  if (error && !hasVisiblePairs) return error;
-  if ((!isMarketsLoaded || !isStableListIn) && !hasVisiblePairs) {
+  // A market that failed keeps a row that names it (GLOBAL-08)
+  const failedRows =
+    !hasListError && retryFailedReserves
+      ? markets
+          .filter((entry) => entry.reservesUnavailable)
+          .map(({ market }) => (
+            <EarnDesktopLoanFailedRow
+              key={buildBorrowMarketKey(market)}
+              market={market}
+              isWide={false}
+              onRetry={retryFailedReserves}
+            />
+          ))
+      : [];
+  const hasVisiblePairs = preview.length > 0;
+  const hasFailure = Boolean(error || failedRows.length);
+  if (
+    !hasFailure &&
+    (!isMarketsLoaded || !isStableListIn) &&
+    !hasVisiblePairs
+  ) {
     return <PreviewSkeleton />;
   }
   // No market answered with a pair: the section leaves rather than stays
   // empty
-  if (!preview.length) {
+  if (!hasFailure && !hasVisiblePairs) {
     return null;
   }
   return (
     <YStack gap="$3">
-      {error}
       <EarnPhoneSectionTitle
         title={intl.formatMessage({ id: ETranslations.earn_loans__action })}
         testID="earn-phone-loans-title"
@@ -134,18 +147,35 @@ function BasicEarnPhoneLoansPreview({
           </SizableText>
         }
       />
-      <YStack gap={EARN_LIST_ROW_GAP}>
-        {preview.map((pair) => (
-          <EarnDesktopLoanPairRow
-            key={pair.key}
-            pair={pair}
+      {hasVisiblePairs || !error ? (
+        <YStack gap={EARN_LIST_ROW_GAP}>
+          {/* What failed and its Retry lead the rows that did load */}
+          {error ? <YStack px="$pagePadding">{error}</YStack> : null}
+          {failedRows}
+          {preview.map((pair) => (
+            <EarnDesktopLoanPairRow
+              key={pair.key}
+              pair={pair}
+              isWide={false}
+              // The home's other sections' rows end in their figure
+              hidesChevron
+              onOpenPair={onOpenPair}
+            />
+          ))}
+        </YStack>
+      ) : (
+        // A section that failed keeps its title and its rows' shapes
+        <YStack gap={EARN_LIST_ROW_GAP}>
+          {failedRows}
+          <EarnDesktopLoansGhostFrame
             isWide={false}
-            // The home's other sections' rows end in their figure
             hidesChevron
-            onOpenPair={onOpenPair}
-          />
-        ))}
-      </YStack>
+            testID="earn-phone-loans-failed"
+          >
+            {error}
+          </EarnDesktopLoansGhostFrame>
+        </YStack>
+      )}
     </YStack>
   );
 }

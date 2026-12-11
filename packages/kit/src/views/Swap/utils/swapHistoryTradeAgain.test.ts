@@ -4,6 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   swrCacheUtils,
   swrKeys,
@@ -244,12 +245,26 @@ describe('swap history Trade Again', () => {
           );
         expect(allowed(ESwapTabSwitchType.STOCK)).toBe(false);
         expect(allowed(ESwapTabSwitchType.BRIDGE)).toBe(true);
-        expect(allowed(ESwapTabSwitchType.LIMIT)).toBe(!isNative);
+        expect(allowed(ESwapTabSwitchType.LIMIT)).toBe(
+          !isSwapProModeActive(ESwapTabSwitchType.LIMIT, isNative),
+        );
       } finally {
         platform.restore();
       }
     },
   );
+
+  it('replays only Swap and Bridge orders in a Swap & Bridge-only dialog', () => {
+    const allowed = (swapTabSwitchType: ESwapTabSwitchType) =>
+      isTradeAgainAllowedInMarketModal(
+        { swapTabSwitchType },
+        { swapBridgeOnly: true, locale: 'en-us' },
+      );
+    expect(allowed(ESwapTabSwitchType.SWAP)).toBe(true);
+    expect(allowed(ESwapTabSwitchType.BRIDGE)).toBe(true);
+    expect(allowed(ESwapTabSwitchType.STOCK)).toBe(false);
+    expect(allowed(ESwapTabSwitchType.LIMIT)).toBe(false);
+  });
 
   it('keeps a controlled stock entry only for its own stock history', () => {
     const stockA = { ...toToken, isStock: true };

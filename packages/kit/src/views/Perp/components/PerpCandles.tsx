@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 import { BackHandler } from 'react-native';
@@ -19,6 +19,8 @@ import {
 import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext';
 import { getTradingViewNativeSourceKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import { TradingViewNativeTokenHeader } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader';
+import { useMobileChartAxes } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/useMobileChartAxes';
 import { TradingViewPerpsV2 } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
@@ -28,20 +30,27 @@ import {
   usePerpsLayoutStateAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IFloatingChartSize } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   formatSpotPairDisplayName,
+  getHyperliquidTokenImageUrl,
   getSpotTokenDisplayName,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { usePerpsChartCompareSymbolProvider } from '../hooks/usePerpsChartCompareSymbolProvider';
 
-import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
+import {
+  PerpFloatingChartButton,
+  PerpFloatingChartSizeContext,
+} from './FloatingChart/PerpFloatingChartButton';
 import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
 import { PerpNativeCandles, PerpNativeSplitCandles } from './PerpNativeCandles';
 import { PerpOrderBook } from './PerpOrderBook';
+import { PerpsMobileMarketChart } from './Simple/SimpleMarketChart';
 
 import type { IPerpNativeCandlesProps } from './PerpNativeCandles';
+import type { LayoutChangeEvent } from 'react-native';
 
 export function PerpCandles({
   chartMode,
@@ -73,6 +82,7 @@ export function PerpCandles({
   const [isChartInteracting, setIsChartInteracting] = useState(false);
   const { gtMd } = useMedia();
   const isDesktopLayout = gtMd && !platformEnv.isNative;
+  const isMobileMarketChart = useMobileChartAxes();
   const supportsDepthChart =
     isDesktopLayout &&
     activeTradeInstrument.mode === 'perp' &&
@@ -123,6 +133,14 @@ export function PerpCandles({
       displayCoin: getSpotTokenDisplayName(baseName),
     };
   }, [activeTradeInstrument]);
+
+  // The chart's size, controls included, which its floating window opens at.
+  const chartSizeRef = useRef<IFloatingChartSize | undefined>(undefined);
+  const getChartSize = useCallback(() => chartSizeRef.current, []);
+  const handleContentLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    chartSizeRef.current = { width, height };
+  }, []);
 
   const handleFullscreenChange = useCallback(
     (isFullscreen: boolean) => {
@@ -244,7 +262,9 @@ export function PerpCandles({
     onInteractionChange: setIsChartInteracting,
     enableNativeChartSettings: true,
     compareSymbolProvider,
-    enableDrawings: !platformEnv.isNative,
+    // Drawing tools are a desktop feature, as split view and Compare are: the
+    // mobile layout of a small web or desktop window has none, like the apps.
+    enableDrawings: isDesktopLayout,
     prioritizePageScroll: platformEnv.isNativeIOS,
     nativeControlsLayoutMode: isDesktopLayout ? 'desktop' : 'mobile',
     nativeChartSettingsInToolbar: platformEnv.isNative,
@@ -265,6 +285,8 @@ export function PerpCandles({
       flex={1}
       minHeight={0}
       display={showDepthChart ? 'none' : 'flex'}
+      // Only the large web and desktop layouts offer the floating window.
+      onLayout={isDesktopLayout ? handleContentLayout : undefined}
     >
       {!isTradingViewNative &&
       showChartModeSelect &&
@@ -284,7 +306,34 @@ export function PerpCandles({
           />
         </XStack>
       ) : null}
-      {isTradingViewNative && activeTradeInstrument.coin ? (
+      {isTradingViewNative &&
+      isMobileMarketChart &&
+      activeTradeInstrument.coin ? (
+        <PerpsMobileMarketChart
+          key={activeTradeInstrument.coin}
+          coin={activeTradeInstrument.coin}
+          active={isVisible}
+          variant="pro"
+          mobileToolbarExtra={mobileToolbarExtra}
+          fullscreen={isMobileChartFullscreen}
+          onFullscreenChange={handleFullscreenChange}
+          onInteractionChange={setIsChartInteracting}
+          nativeChartGrowsWithSubIndicators={nativeChartGrowsWithSubIndicators}
+          useFullscreenOverlay
+          onChartSwitch={showChartModeSelect ? handleChartSwitch : undefined}
+          nativeChartFullscreenHeader={
+            displayPair && displayCoin ? (
+              <TradingViewNativeTokenHeader
+                name={displayPair}
+                tokenImageUri={getHyperliquidTokenImageUrl(displayCoin)}
+              />
+            ) : undefined
+          }
+        />
+      ) : null}
+      {isTradingViewNative &&
+      !isMobileMarketChart &&
+      activeTradeInstrument.coin ? (
         <NativeCandles
           // The single chart is keyed by its token; split view keeps its grid
           // mounted and keys the panels itself.
@@ -333,7 +382,9 @@ export function PerpCandles({
     >
       <TradingViewChartModeSelectContext.Provider value={workspaceChartSelect}>
         <TradingViewDesktopChartToolsContext.Provider value={chartTradeTools}>
-          {content}
+          <PerpFloatingChartSizeContext.Provider value={getChartSize}>
+            {content}
+          </PerpFloatingChartSizeContext.Provider>
         </TradingViewDesktopChartToolsContext.Provider>
         {supportsDepthChart ? (
           <Stack

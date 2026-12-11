@@ -17,7 +17,10 @@ import { ESwapEventAPIStatus } from '@onekeyhq/shared/src/logger/scopes/swap/sce
 import type { ISwapQuoteProvideResult } from '@onekeyhq/shared/src/logger/scopes/swap/scenes/swapQuote';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
-import { getVisibleSwapTabSwitchType } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import {
+  getVisibleSwapTabSwitchType,
+  isSwapProModeActive,
+} from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
@@ -138,14 +141,15 @@ export function useSwapQuote({
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
   const [swapToToken] = useSwapSelectToTokenAtom();
   const [currentSelectNetwork] = useSwapSelectTokenNetworkAtom();
-  const shouldPauseQuote = Boolean(currentSelectNetwork?.networkId);
+  const shouldPauseQuote = Boolean(
+    currentSelectNetwork?.networkId ||
+    swapAddressInfo.isImportedSourceAccountUnresolved,
+  );
   const [multiplierStatus] = useSwapSelectedTokenMultiplierStatusAtom();
   const swapProInputToken = useSwapProInputToken();
   const swapProToToken = useSwapProToToken();
   const focusSwapPro = useMemo(() => {
-    return (
-      platformEnv.isNative && swapTabSwitchType === ESwapTabSwitchType.LIMIT
-    );
+    return isSwapProModeActive(swapTabSwitchType, platformEnv.isNative);
   }, [swapTabSwitchType]);
   const isProMarket =
     Boolean(focusSwapPro) && swapProTradeType === ESwapProTradeType.MARKET;

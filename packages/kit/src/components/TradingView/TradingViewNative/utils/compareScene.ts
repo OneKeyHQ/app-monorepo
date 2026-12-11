@@ -656,6 +656,7 @@ function appendCompareTagCommands({
   label,
   measureTextWidth,
   priceAxisFontSize,
+  tagRects,
   x,
   align,
 }: {
@@ -664,6 +665,7 @@ function appendCompareTagCommands({
   label: ICompareAxisLabel;
   measureTextWidth: (text: string) => number;
   priceAxisFontSize: number;
+  tagRects?: ITradingViewNativeChartSceneRect[];
   x: number;
 }) {
   'worklet';
@@ -675,15 +677,19 @@ function appendCompareTagCommands({
     measureTextWidth(label.tag) + COMPARE_TAG_HORIZONTAL_PADDING * 2;
   // One pixel apart from the value, as TradingView keeps them.
   const left = align === 'right' ? x - tagWidth - 1 : x + 1;
+  const tagRect = {
+    height: CURRENT_PRICE_LABEL_HEIGHT,
+    width: tagWidth,
+    x: left,
+    y: label.top,
+  };
+  tagRects?.push(tagRect);
   commands.push(
     {
+      ...tagRect,
       customPaintId: getCompareFillPaintId(label.key),
-      height: CURRENT_PRICE_LABEL_HEIGHT,
       kind: 'rect',
       paint: 'up',
-      width: tagWidth,
-      x: left,
-      y: label.top,
     },
     {
       customPaintId: getCompareTextPaintId(label.key),
@@ -721,6 +727,7 @@ export function appendTradingViewNativeCompareAxisCommands({
   prepared,
   priceAxisFontSize,
   showYAxis,
+  tagRects,
   visiblePointRange,
   width,
 }: {
@@ -738,6 +745,8 @@ export function appendTradingViewNativeCompareAxisCommands({
   prepared: ITradingViewNativePreparedCompareScene;
   priceAxisFontSize: number;
   showYAxis: boolean;
+  /** Takes where the symbols' names are drawn in the plot. */
+  tagRects?: ITradingViewNativeChartSceneRect[];
   visiblePointRange: ITradingViewNativeVisiblePointRange;
   width: number;
 }) {
@@ -876,6 +885,7 @@ export function appendTradingViewNativeCompareAxisCommands({
       label: placed,
       measureTextWidth,
       priceAxisFontSize,
+      tagRects,
       x: priceAxisX,
     });
   }
@@ -902,6 +912,7 @@ export function appendTradingViewNativeCompareAxisCommands({
       label: placed,
       measureTextWidth,
       priceAxisFontSize,
+      tagRects,
       x: 0,
     });
   }

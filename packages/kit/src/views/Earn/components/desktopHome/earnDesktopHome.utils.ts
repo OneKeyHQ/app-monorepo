@@ -156,6 +156,18 @@ export function getAssetSortApr(
   );
 }
 
+/**
+ * The Earn table's Default order: the tokens with a deposit first, the
+ * biggest first, then the catalog's own order. A wallet balance lifts no row
+ * (the holdings have their own section) and TVL reorders none; the sort is
+ * stable, so the rest keep the order the server gave
+ */
+export function sortEarnRowsByDefault<T extends { depositedFiatValue: number }>(
+  rows: T[],
+): T[] {
+  return rows.toSorted((a, b) => b.depositedFiatValue - a.depositedFiatValue);
+}
+
 // ---------- Hero split bar ----------
 
 export type IEarnDesktopShareToken = {
@@ -200,6 +212,20 @@ const DAYS_PER_YEAR = 365;
 // A share that rounds to 0% still holds money
 export const formatSharePercent = (percent: number) =>
   percent < 1 ? '<1%' : `${percent}%`;
+
+// A share's whole percent of a total. Under 1% it is 0, which
+// formatSharePercent writes "<1%", rather than a "1%" it never reaches; just
+// under 100% it is 99, so no share claims the whole of a total others share
+function toSharePercent(value: number, total: number) {
+  const percent = (value / total) * 100;
+  if (percent > 0 && percent < 1) {
+    return 0;
+  }
+  if (percent > 99 && percent < 100) {
+    return 99;
+  }
+  return Math.round(percent);
+}
 
 const positionKey = ({
   provider,
@@ -485,25 +511,6 @@ export function sortLoansByRisk<
   return loans.toSorted((a, b) => rank(a) - rank(b));
 }
 
-/** Interest the loans accrue in a day at today's borrow APYs, in fiat. */
-export function estimateBorrowInterest24h(
-  entries: IEarnDesktopMarketReserves[],
-) {
-  return entries.reduce(
-    (sum, { reserves }) =>
-      (reserves?.borrowed?.assets ?? []).reduce(
-        (marketSum, asset) =>
-          marketSum +
-          (toNumber(asset.borrowedAmount.fiatValue) *
-            parseAprPercentValue(asset.apyDetail.apy)) /
-            100 /
-            DAYS_PER_YEAR,
-        sum,
-      ),
-    0,
-  );
-}
-
 // The account's supply in the lending markets, which the Earn portfolio does
 // not report. A token the portfolio already holds for that provider on that
 // network (Kamino USDC has a staking config) is left out, so nothing counts
@@ -688,16 +695,19 @@ function rankShares(
   }
   const top = sorted.slice(0, topCount).map((item) => ({
     ...item,
-    percent: Math.round((item.value / total) * 100),
+    percent: toSharePercent(item.value, total),
   }));
   const restItems = sorted.slice(topCount);
   if (!restItems.length) {
     return { top, total };
   }
-  const restPercent = Math.max(
-    0,
-    100 - top.reduce((sum, item) => sum + item.percent, 0),
-  );
+  const restValue = restItems.reduce((sum, item) => sum + item.value, 0);
+  // Under 1% the rest reads "<1%" as a share does; from 1% what the top
+  // leaves, so the legend adds up to 100
+  const restPercent =
+    toSharePercent(restValue, total) === 0
+      ? 0
+      : Math.max(1, 100 - top.reduce((sum, item) => sum + item.percent, 0));
   return {
     top,
     rest: {
@@ -705,54 +715,11 @@ function rankShares(
       percent: restPercent,
       items: restItems.map((item) => ({
         ...item,
-        percent: Math.round((item.value / total) * 100),
+        percent: toSharePercent(item.value, total),
       })),
     },
     total,
   };
-}
-
-// The hero's bar without positions: the tokens that can earn here, by token
-// across networks, by what they are worth
-export function buildHoldingShares({
-  rows,
-  topCount = 3,
-}: {
-  rows: IEarnDesktopHoldRow[];
-  topCount?: number;
-}): IEarnDesktopShares {
-  const byToken = new Map<string, Omit<IEarnDesktopShare, 'percent'>>();
-  rows.forEach((row) => {
-    const value = toNumber(row.fiatValueUsd);
-    if (value <= 0) {
-      return;
-    }
-    const key = row.token.symbol.toUpperCase();
-    const current = byToken.get(key);
-    byToken.set(key, {
-      key,
-      name: current?.name ?? row.token.symbol,
-      logoURI: current?.logoURI ?? (row.token.logoURI || row.asset.logoURI),
-      value: (current?.value ?? 0) + value,
-    });
-  });
-  return rankShares(byToken.values(), topCount);
-}
-
-// What the same rows are worth, and about what they would earn in a year,
-// each at the rate its row shows, in USD
-export function sumHoldRows(rows: IEarnDesktopHoldRow[]) {
-  return rows.reduce(
-    (sum, row) => {
-      const value = toNumber(row.fiatValueUsd);
-      const apr = row.offers[0] ? toNumber(row.offers[0].apr) : 0;
-      return {
-        valueUsd: sum.valueUsd + value,
-        yearlyUsd: sum.yearlyUsd + (value * apr) / 100,
-      };
-    },
-    { valueUsd: 0, yearlyUsd: 0 },
-  );
 }
 
 // ---------- Tiles ----------
@@ -1284,11 +1251,6 @@ export type IEarnDesktopLoanPair = {
   market: IBorrowMarketItem;
   marketLabel: string;
   collateral: IEarnDesktopLoanPairToken;
-  /**
-   * Other forms of the same asset the market rates alike, such as cbBTC and
-   * tBTC beside WBTC, which the row stands for too
-   */
-  moreCollateral: IEarnDesktopLoanPairToken[];
   borrow: IEarnDesktopLoanPairToken;
   /** At the assumed loan, in %; see getLoanNetApy */
   netApy: number;
@@ -1299,11 +1261,6 @@ export type IEarnDesktopLoanPair = {
  * One loan size for every row, so the rows compare the same loan
  */
 export const EARN_DESKTOP_LOAN_LTV = 0.5;
-
-// The data has the liquidation LTV, not the Max LTV a market lends to, which
-// sits a few points under it. A loan that keeps the health factor at 1.1
-// stands for one the market takes
-const MIN_HEALTH_FACTOR = 1.1;
 
 /**
  * What the collateral earns less what the loan costs, a year, over what the
@@ -1323,23 +1280,41 @@ export function getLoanNetApy({
   return (supplyApy - borrowApy * ltv) / (1 - ltv);
 }
 
-// Aave writes the liquidation LTV as a percent, Kamino as a fraction
 /** A token's breadcrumb on its pages: its row on the home opens */
 export type IEarnDesktopOpenRequest = { symbol: string; at: number };
 
+// Aave writes the liquidation LTV as a percent, Kamino as a fraction
 export const toLtvFraction = (value?: string) => {
   const ltv = toNumber(value);
   return ltv > 1 ? ltv / 100 : ltv;
 };
 
-// ETH and WETH, BTC and WBTC: one asset, so never a pair
-export const isSameLoanAsset = (a: string, b: string) => {
-  const upperA = a.toUpperCase();
-  const upperB = b.toUpperCase();
-  return (
-    upperA === upperB || upperA === `W${upperB}` || upperB === `W${upperA}`
-  );
+// A network's own coin and its wrapped form (and BTC and WBTC): one asset at
+// one price, so one amount. Other "W" tokens are not on this list on purpose:
+// wstETH, weETH and the like are shares worth more than the token they wrap
+const ONE_TO_ONE_WRAPPED = new Map([
+  ['WETH', 'ETH'],
+  ['WBTC', 'BTC'],
+  ['WSOL', 'SOL'],
+  ['WBNB', 'BNB'],
+  ['WAVAX', 'AVAX'],
+  ['WMATIC', 'MATIC'],
+  ['WPOL', 'POL'],
+  ['WXDAI', 'XDAI'],
+  ['WMNT', 'MNT'],
+  ['WS', 'S'],
+  ['WFTM', 'FTM'],
+  ['WMETIS', 'METIS'],
+]);
+
+const toLoanAssetSymbol = (symbol: string) => {
+  const upper = symbol.toUpperCase();
+  return ONE_TO_ONE_WRAPPED.get(upper) ?? upper;
 };
+
+// ETH and WETH, BTC and WBTC: one asset, so never a pair
+export const isSameLoanAsset = (a: string, b: string) =>
+  toLoanAssetSymbol(a) === toLoanAssetSymbol(b);
 
 // Aave lists ETH beside WETH, one reserve twice; the wallet holds ETH, so it
 // stands for both
@@ -1350,109 +1325,10 @@ export const dropWrappedTwins = <T extends { token: { symbol: string } }>(
     assets.map((asset) => asset.token.symbol.toUpperCase()),
   );
   return assets.filter((asset) => {
-    const upper = asset.token.symbol.toUpperCase();
-    return !(upper.startsWith('W') && symbols.has(upper.slice(1)));
+    const unwrapped = ONE_TO_ONE_WRAPPED.get(asset.token.symbol.toUpperCase());
+    return !(unwrapped && symbols.has(unwrapped));
   });
 };
-
-/**
- * Every collateral of a market against every asset it lends, other than
- * itself, where the market takes the assumed loan. Forms of one asset at the
- * same supply rate (Aave's BTC tokens all earn 0%) read the same on every
- * column, so they share a row, led by the first the market lists
- */
-export function buildLoanPairs({
-  markets,
-  stableSymbols,
-}: {
-  markets: IEarnDesktopMarketReserves[];
-  stableSymbols: Set<string>;
-}): IEarnDesktopLoanPair[] {
-  const pairs: IEarnDesktopLoanPair[] = [];
-  markets.forEach(({ market, reserves }) => {
-    if (!reserves) {
-      return;
-    }
-    const marketKey = buildBorrowMarketKey(market);
-    const marketLabel = getBorrowMarketLabel(market);
-    const collateral = dropWrappedTwins(
-      filterUnsupportedAaveNativeReserveAssets({
-        assets: reserves.supply?.assets,
-        networkId: market.networkId,
-        providerName: market.provider,
-      }).filter(
-        (asset) =>
-          asset.canBeCollateral && toLtvFraction(asset.liquidationLtv) > 0,
-      ),
-    );
-    const borrow = dropWrappedTwins(
-      filterUnsupportedAaveNativeReserveAssets({
-        assets: reserves.borrow?.assets,
-        networkId: market.networkId,
-        providerName: market.provider,
-      }).filter(isBorrowAssetVisible),
-    );
-    borrow.forEach((lent) => {
-      // Kamino counts a loan at its borrow factor against the limit
-      const borrowFactor = toNumber(lent.borrowFactor) || 1;
-      const borrowApy = toNumber(lent.apyDetail.apy);
-      const borrowToken: IEarnDesktopLoanPairToken = {
-        symbol: lent.token.symbol,
-        logoURI: lent.token.logoURI,
-        reserveAddress: lent.reserveAddress,
-        type: getLoanAssetType(lent.token.symbol, stableSymbols),
-        apy: borrowApy,
-      };
-      const rows = new Map<string, IEarnDesktopLoanPair>();
-      collateral.forEach((supplied) => {
-        if (
-          isSameLoanAsset(lent.token.symbol, supplied.token.symbol) ||
-          (Boolean(lent.reserveAddress) &&
-            lent.reserveAddress === supplied.reserveAddress)
-        ) {
-          return;
-        }
-        if (
-          EARN_DESKTOP_LOAN_LTV * borrowFactor * MIN_HEALTH_FACTOR >
-          toLtvFraction(supplied.liquidationLtv)
-        ) {
-          return;
-        }
-        const supplyApy = toNumber(supplied.apyDetail.apy);
-        const token: IEarnDesktopLoanPairToken = {
-          symbol: supplied.token.symbol,
-          logoURI: supplied.token.logoURI,
-          reserveAddress: supplied.reserveAddress,
-          type: getLoanAssetType(supplied.token.symbol, stableSymbols),
-          apy: supplyApy,
-        };
-        // Tokens of no common asset never share a row
-        const rowKey =
-          token.type === 'other'
-            ? `other|${token.symbol}`
-            : `${token.type}|${supplyApy.toFixed(2)}`;
-        const row = rows.get(rowKey);
-        if (row) {
-          row.moreCollateral.push(token);
-          return;
-        }
-        rows.set(rowKey, {
-          key: `${marketKey}|${token.reserveAddress || token.symbol}|${
-            borrowToken.reserveAddress || borrowToken.symbol
-          }`,
-          market,
-          marketLabel,
-          collateral: token,
-          moreCollateral: [],
-          borrow: borrowToken,
-          netApy: getLoanNetApy({ supplyApy, borrowApy }),
-        });
-      });
-      pairs.push(...rows.values());
-    });
-  });
-  return pairs;
-}
 
 /** Each token the wallet holds, as `networkId|SYMBOL` */
 export function collectWalletTokenKeys(
@@ -1471,37 +1347,6 @@ export function collectWalletTokenKeys(
     });
   });
   return keys;
-}
-
-/**
- * The pairs whose collateral the wallet holds on the market's network. A row
- * that stands for several forms of an asset is led by the one held
- */
-export function pickWalletLoanPairs(
-  pairs: IEarnDesktopLoanPair[],
-  walletTokenKeys: Set<string>,
-): IEarnDesktopLoanPair[] {
-  return pairs.flatMap((pair) => {
-    const forms = [pair.collateral, ...pair.moreCollateral];
-    const held = forms.find((form) =>
-      walletTokenKeys.has(
-        `${pair.market.networkId}|${form.symbol.toUpperCase()}`,
-      ),
-    );
-    if (!held) {
-      return [];
-    }
-    return [
-      {
-        ...pair,
-        key: `${buildBorrowMarketKey(pair.market)}|${held.reserveAddress || held.symbol}|${
-          pair.borrow.reserveAddress || pair.borrow.symbol
-        }`,
-        collateral: held,
-        moreCollateral: forms.filter((form) => form !== held),
-      },
-    ];
-  });
 }
 
 export type IEarnDesktopLoanSort = 'net' | 'supply' | 'borrow';
@@ -1667,6 +1512,21 @@ export type IEarnDesktopHoldRow = {
   offers: IEarnDesktopHoldOffer[];
 };
 
+// A protocol offer's key in the Earn window and the token rows: the provider
+// as the protocol list writes it (a share link's lower case would not match)
+// and the vault, empty for a provider without one
+export function buildEarnStakeOfferKey({
+  networkId,
+  providerName,
+  vault,
+}: {
+  networkId: string;
+  providerName: string;
+  vault?: string;
+}): string {
+  return `${networkId}-${providerName}-${vault ?? ''}`;
+}
+
 // What Earn offers for one token on one network, the best rate first: the
 // protocol list's offers there (redeem-only and zero-rate ones left out) and
 // the lending markets' supply the list doesn't already offer
@@ -1686,7 +1546,11 @@ export function collectNetworkOffers({
     )
     .map((item) => ({
       kind: 'protocol' as const,
-      key: `${networkId}-${item.provider.name}-${item.provider.vault ?? ''}`,
+      key: buildEarnStakeOfferKey({
+        networkId,
+        providerName: item.provider.name,
+        vault: item.provider.vault,
+      }),
       apr: parseAprPercentValue(item.provider.aprWithoutFee),
       isFixedRate: isFixedRateProtocol(item),
       item,
@@ -1915,14 +1779,11 @@ export function buildHoldRows({
   );
 }
 
-export function getHoldRowImageUri(
-  row: IEarnDesktopHoldRow,
-  isDesktop: boolean,
-) {
+export function getHoldRowImageUri(row: IEarnDesktopHoldRow) {
   // An aggregate holding can change its largest network as balances arrive.
   const walletLogo = row.token.logoURI;
   const catalogLogo = row.asset.logoURI;
-  return isDesktop ? catalogLogo || walletLogo : walletLogo || catalogLogo;
+  return catalogLogo || walletLogo;
 }
 
 /**
@@ -1949,6 +1810,31 @@ export function getHoldRowTarget(row: IEarnDesktopHoldRow): {
 }
 
 // ---------- Offer cards ----------
+
+export type IEarnHomeOfferSlot = 'skeleton' | 'holdings' | 'offers' | 'none';
+
+/**
+ * What stands under the home's hero: the wallet's tokens that can earn
+ * (D100), or for an account with no positions the offer cards (D120). An
+ * account with positions and no holding to earn on gets neither
+ */
+export function pickHomeOfferSlot({
+  isLoading,
+  holdRowCount,
+  hasPositions,
+}: {
+  isLoading: boolean;
+  holdRowCount: number;
+  hasPositions: boolean;
+}): IEarnHomeOfferSlot {
+  if (isLoading) {
+    return 'skeleton';
+  }
+  if (holdRowCount > 0) {
+    return 'holdings';
+  }
+  return hasPositions ? 'none' : 'offers';
+}
 
 /** A listed token on one network, with what Earn offers for it there */
 export type IEarnDesktopOfferRow = {
@@ -2066,7 +1952,11 @@ export function buildTokenOffers({
     )
     .map((item) => ({
       kind: 'protocol' as const,
-      key: `${item.network.networkId}-${item.provider.name}-${item.provider.vault ?? ''}`,
+      key: buildEarnStakeOfferKey({
+        networkId: item.network.networkId,
+        providerName: item.provider.name,
+        vault: item.provider.vault,
+      }),
       apr: parseAprPercentValue(item.provider.aprWithoutFee),
       tvl: getProtocolTvl(item),
       item,
@@ -2206,4 +2096,320 @@ export function buildNetworkView({
     ...(aprColor ? { aprColor } : undefined),
     ...(shownBadges ? { badges: shownBadges } : undefined),
   };
+}
+
+// ---------- The phone home's Earn tab ----------
+
+/** The phone home's Earn tab categories: every token, a kind, Fixed Income */
+export type IEarnHomeListCategory =
+  | 'all'
+  | IEarnDesktopLoanAssetType
+  | 'fixedIncome';
+
+/** The sort sheet's rows (P473): Default, then by rate either way */
+export type IEarnHomeListSort = 'default' | 'aprDesc' | 'aprAsc';
+
+/** A token row of the phone home's Earn tab */
+export type IEarnHomeListRow = {
+  key: string;
+  asset: IEarnAvailableAsset;
+  isFixedRate: boolean;
+  /** Every network the token is offered on, which the network filter matches */
+  networkIds: string[];
+  /** What the account holds in the token, in Earn and supplied to a market */
+  depositedFiatValue: number;
+  tvl: number;
+};
+
+/**
+ * What the account has deposited in each token, by lowercased symbol: its
+ * portfolio principal plus what it supplies to a lending market, as the wide
+ * Earn table counts it
+ */
+export function sumEarnHomeDeposits({
+  deposits,
+  lendingOffers,
+}: {
+  deposits: IEarnDesktopPortfolioDeposits;
+  lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
+}): Map<string, number> {
+  const bySymbol = new Map(deposits.byToken);
+  lendingOffers.forEach((offers) =>
+    offers.forEach((offer) => {
+      if (offer.depositedFiatValue) {
+        const key = offer.symbol.toLowerCase();
+        bySymbol.set(key, (bySymbol.get(key) ?? 0) + offer.depositedFiatValue);
+      }
+    }),
+  );
+  return bySymbol;
+}
+
+/**
+ * The Earn tab's rows in the catalog's order: the flexible tokens, then the
+ * fixed-rate ones, each on every network a protocol or a lending market
+ * offers it
+ */
+export function buildEarnHomeListRows({
+  trendingAssets,
+  fixedRateAssets,
+  depositedBySymbol,
+  lendingOffers,
+  symbolTvl,
+}: {
+  trendingAssets: IEarnAvailableAsset[];
+  fixedRateAssets: IEarnAvailableAsset[];
+  /** By lowercased symbol (sumEarnHomeDeposits) */
+  depositedBySymbol: Map<string, number>;
+  lendingOffers: Map<string, IEarnDesktopLendingOffer[]>;
+  /** The protocol list's TVL, by lowercased symbol */
+  symbolTvl: Map<string, number>;
+}): IEarnHomeListRow[] {
+  const build = (
+    asset: IEarnAvailableAsset,
+    isFixedRate: boolean,
+  ): IEarnHomeListRow => {
+    const symbolKey = asset.symbol.toLowerCase();
+    const lendingNetworkIds = isFixedRate
+      ? []
+      : (lendingOffers.get(symbolKey) ?? []).map(
+          (offer) => offer.market.networkId,
+        );
+    return {
+      key: `${isFixedRate ? 'fixed' : 'earn'}:${asset.symbol}`,
+      asset,
+      isFixedRate,
+      networkIds: Array.from(
+        new Set([
+          ...asset.protocols.map((item) => item.networkId),
+          ...lendingNetworkIds,
+        ]),
+      ),
+      depositedFiatValue: depositedBySymbol.get(symbolKey) ?? 0,
+      tvl: symbolTvl.get(symbolKey) ?? 0,
+    };
+  };
+  return [
+    ...trendingAssets.map((asset) => build(asset, false)),
+    ...fixedRateAssets.map((asset) => build(asset, true)),
+  ];
+}
+
+/**
+ * The categories the rows have tokens of, in the given order (the pickers'
+ * EARN_ASSET_CLASS_ORDER), after All; Fixed Income last where it has rows
+ */
+export function getEarnHomeListCategories({
+  rows,
+  classOf,
+  order,
+}: {
+  rows: IEarnHomeListRow[];
+  classOf: (symbol: string) => IEarnDesktopLoanAssetType;
+  order: readonly IEarnDesktopLoanAssetType[];
+}): IEarnHomeListCategory[] {
+  const present = new Set(
+    rows
+      .filter((row) => !row.isFixedRate)
+      .map((row) => classOf(row.asset.symbol)),
+  );
+  return [
+    'all',
+    ...order.filter((type) => present.has(type)),
+    ...(rows.some((row) => row.isFixedRate) ? (['fixedIncome'] as const) : []),
+  ];
+}
+
+/** Whether a row belongs to a category: Fixed Income keeps the fixed-rate rows */
+export function isEarnHomeListRowInCategory({
+  row,
+  category,
+  classOf,
+}: {
+  row: IEarnHomeListRow;
+  category: IEarnHomeListCategory;
+  classOf: (symbol: string) => IEarnDesktopLoanAssetType;
+}): boolean {
+  if (category === 'all') {
+    return true;
+  }
+  if (category === 'fixedIncome') {
+    return row.isFixedRate;
+  }
+  return !row.isFixedRate && classOf(row.asset.symbol) === category;
+}
+
+/** How many rows each network has, for the network filter's counts */
+export function countEarnHomeListNetworks(
+  rows: IEarnHomeListRow[],
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  rows.forEach((row) =>
+    row.networkIds.forEach((networkId) => {
+      counts[networkId] = (counts[networkId] ?? 0) + 1;
+    }),
+  );
+  return counts;
+}
+
+/**
+ * The rows the network filter (P472) and the search (P474) keep: a row on a
+ * picked network, whose symbol or name holds the words typed
+ */
+export function filterEarnHomeListRows<T extends IEarnHomeListRow>(
+  rows: T[],
+  {
+    networkIds,
+    keyword,
+  }: {
+    /** The networks picked; none keeps every network */
+    networkIds?: string[];
+    keyword?: string;
+  },
+): T[] {
+  const picked = new Set(networkIds ?? []);
+  const words = keyword?.trim().toLowerCase() ?? '';
+  return rows.filter(
+    (row) =>
+      (!picked.size ||
+        row.networkIds.some((networkId) => picked.has(networkId))) &&
+      (!words ||
+        earnUtils.matchesSymbolKeyword(row.asset, words) ||
+        Boolean(row.asset.name?.toLowerCase().includes(words))),
+  );
+}
+
+/**
+ * The sort sheet's order (P473, HOME-18). Default: the rows with a position
+ * first, the biggest first, then the catalog's own order. By rate: the rate
+ * the row shows, highest or lowest first, the larger TVL first between
+ * equal rates
+ */
+export function sortEarnHomeListRows<T extends IEarnHomeListRow>(
+  rows: T[],
+  sort: IEarnHomeListSort,
+  getApr: (row: T) => number = (row) => getAssetSortApr(row.asset),
+): T[] {
+  if (sort === 'default') {
+    return sortEarnRowsByDefault(rows);
+  }
+  const sign = sort === 'aprDesc' ? -1 : 1;
+  return rows.toSorted(
+    (a, b) => sign * (getApr(a) - getApr(b)) || b.tvl - a.tvl,
+  );
+}
+
+/**
+ * Where a row of the phone home's Earn tab opens the Earn panel (P476): on
+ * its best offer of the row's kind (Fixed Income's buy offers for a fixed
+ * row), on the picked network when one is. Without the offers read yet there
+ * is no offer, and the panel picks the best rate itself
+ */
+export function getEarnHomeListRowTarget({
+  row,
+  protocols,
+  lendingOffers,
+  pickedNetworkIds,
+}: {
+  row: Pick<IEarnHomeListRow, 'isFixedRate' | 'networkIds'>;
+  /** The protocol list's offers for the token */
+  protocols: IStakeProtocolListItem[];
+  lendingOffers: IEarnDesktopLendingOffer[];
+  pickedNetworkIds?: string[];
+}): { networkId: string; offerKey?: string } {
+  const picked = pickedNetworkIds?.length
+    ? new Set(pickedNetworkIds)
+    : undefined;
+  const [best] = collectTokenOffers({
+    protocols: protocols.filter(
+      (item) => item.provider.group !== EStakeProtocolGroupEnum.WithdrawOnly,
+    ),
+    lendingOffers: row.isFixedRate ? [] : lendingOffers,
+    networkIds: picked,
+  }).filter((offer) => offer.isFixedRate === row.isFixedRate);
+  if (best) {
+    return { networkId: getHoldOfferNetworkId(best), offerKey: best.key };
+  }
+  return {
+    networkId:
+      row.networkIds.find((networkId) => !picked || picked.has(networkId)) ??
+      row.networkIds[0] ??
+      '',
+  };
+}
+
+/**
+ * Trending tokens for an account with nothing to earn on (P467), on the phone
+ * and the wide home alike: of the rows (buildOfferRows, each listed token once
+ * per network it earns on), the most deposited first
+ */
+export function pickEarnHomeTrendingRows({
+  rows,
+  count,
+  findPinnedKey,
+}: {
+  rows: IEarnDesktopOfferRow[];
+  count: number;
+  /**
+   * Finds the row the list must show, the guide's USDC (D120, P456): when
+   * the most deposited leave it out, it takes the last place
+   */
+  findPinnedKey?: (rows: IEarnDesktopOfferRow[]) => string | undefined;
+}): IEarnDesktopOfferRow[] {
+  const byTvl = rows.toSorted((a, b) => b.tvl - a.tvl);
+  const top = byTvl.slice(0, count);
+  if (!findPinnedKey || !count || findPinnedKey(top)) return top;
+  const pinnedKey = findPinnedKey(byTvl);
+  const pinned = pinnedKey
+    ? byTvl.find((row) => row.key === pinnedKey)
+    : undefined;
+  return pinned ? [...top.slice(0, count - 1), pinned] : top;
+}
+
+/** What the Earn tab shows where its rows go (P477, P192, P475) */
+export type IEarnHomeListState =
+  | 'loading'
+  | 'failed'
+  | 'noMatch'
+  | 'empty'
+  | 'rows';
+
+/**
+ * The Earn tab's rows or the state in their place: rows whenever any are
+ * kept; a failed read (the catalog, or the stable list a kind needs) once
+ * nothing is; the skeleton while the catalog or that list is coming; a
+ * search's miss; an empty filter. A catalog that answered with no token at
+ * all is a failed read too: the phone app reads a failed list as an empty one
+ */
+export function getEarnHomeListState({
+  catalogState,
+  isClassifying,
+  hasClassificationError,
+  catalogRowCount,
+  rowCount,
+  keyword,
+}: {
+  catalogState: 'loading' | 'unavailable' | 'ready';
+  /** A kind's rows wait on the stable list */
+  isClassifying: boolean;
+  hasClassificationError: boolean;
+  /** Every row the catalog gave, before the filters */
+  catalogRowCount: number;
+  /** The rows the category, the network and the search keep */
+  rowCount: number;
+  keyword: string;
+}): IEarnHomeListState {
+  if (rowCount > 0) {
+    return 'rows';
+  }
+  if (catalogState === 'unavailable' || hasClassificationError) {
+    return 'failed';
+  }
+  if (catalogState === 'loading' || isClassifying) {
+    return 'loading';
+  }
+  if (!catalogRowCount) {
+    return 'failed';
+  }
+  return keyword.trim() ? 'noMatch' : 'empty';
 }
