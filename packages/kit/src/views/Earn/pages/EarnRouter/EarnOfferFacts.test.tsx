@@ -12,7 +12,11 @@ import {
 import type { IStakeEarnDetail } from '@onekeyhq/shared/types/staking';
 
 import { resetEarnExitRows } from './earnExitWays';
-import { EarnOfferFacts } from './EarnOfferFacts';
+import {
+  EarnOfferFacts,
+  resetEarnOfferDetails,
+  warmEarnOfferFacts,
+} from './EarnOfferFacts';
 
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
 
@@ -23,6 +27,10 @@ jest.mock('react-intl', () => ({
     formatDate: () => '30 Jan 2027',
   }),
 }));
+// The zone's height transition: what it is told when it has shut, and
+// whether it still holds what it showed while it folds (as the real one)
+let mockExitFolded: ((height: number) => void) | undefined;
+let mockHoldsWhileFolding = false;
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
     children,
@@ -36,10 +44,17 @@ jest.mock('@onekeyhq/components', () => {
     HeightTransition: ({
       children,
       hide,
+      onHeightDidAnimate,
     }: {
       children?: ReactNode;
       hide?: boolean;
-    }) => (hide ? null : <div>{children}</div>),
+      onHeightDidAnimate?: (height: number) => void;
+    }) => {
+      mockExitFolded = onHeightDidAnimate;
+      return hide && !mockHoldsWhileFolding ? null : (
+        <div data-fold={hide ? 'shut' : 'open'}>{children}</div>
+      );
+    },
     Icon: () => null,
     Image: () => null,
     SizableText: ({
@@ -323,6 +338,111 @@ describe('the ways out in the card under the form', () => {
   afterEach(() => {
     delete proxy.serviceStaking;
     mockApyParts = undefined;
+    mockHoldsWhileFolding = false;
+  });
+  const settle = () =>
+    act(async () => {
+      for (let tick = 0; tick < 12; tick += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+    });
+  const drawShown = (offer: IEarnDesktopHoldOffer) => (
+    <EarnOfferFacts
+      offer={offer}
+      symbol="USDC"
+      isShown
+      accountId="hd-1--evm"
+      onDetails={jest.fn()}
+    />
+  );
+
+  it('keeps its lines while it folds away, and lets them go once it is shut', async () => {
+    mockHoldsWhileFolding = true;
+    proxy.serviceStaking = {
+      getProtocolDetailsV2: jest.fn().mockResolvedValue({} as IStakeEarnDetail),
+      getEarnAccount: jest.fn().mockResolvedValue({ accountAddress: '0xme' }),
+      getTransactionConfirmation: jest.fn(
+        async ({ vault: address }: { vault: string }) =>
+          address === '0xfold-from' ? twoWays : {},
+      ),
+    };
+    const view = render(drawShown(vaultAt('0xfold-from')));
+    await settle();
+    expect(exit().parentElement?.getAttribute('data-fold')).toBe('open');
+    // Another offer is picked, with no way out quoted: the zone shuts over
+    // the lines it showed, which leave with its edge and not ahead of it
+    view.rerender(drawShown(vaultAt('0xfold-to')));
+    await settle();
+    expect(exit().textContent).toContain('Receive immediately');
+    expect(exit().parentElement?.getAttribute('data-fold')).toBe('shut');
+    act(() => mockExitFolded?.(0));
+    expect(screen.queryByTestId('earn-offer-exit')).toBeNull();
+  });
+
+  it('reads the card under the pointer ahead, so a pick shows it whole at once', async () => {
+    resetEarnOfferDetails();
+    const getProtocolDetailsV2 = jest
+      .fn()
+      .mockResolvedValue({} as IStakeEarnDetail);
+    const getTransactionConfirmation = jest.fn().mockResolvedValue(twoWays);
+    proxy.serviceStaking = {
+      getProtocolDetailsV2,
+      getEarnAccount: jest.fn().mockResolvedValue({ accountAddress: '0xme' }),
+      getTransactionConfirmation,
+    };
+    const offer = vaultAt('0xwarm');
+    const warm = () =>
+      warmEarnOfferFacts({
+        offer,
+        symbol: 'USDC',
+        accountId: 'hd-1--evm',
+        locale: 'en-US',
+      });
+    warm();
+    // Under the pointer again before it is read: asked once
+    warm();
+    await settle();
+    expect(getProtocolDetailsV2).toHaveBeenCalledTimes(1);
+    expect(getTransactionConfirmation).toHaveBeenCalledTimes(1);
+    render(drawShown(offer));
+    // There at the card's first frame, and nothing more is asked
+    expect(exit().textContent).toContain('Receive immediately');
+    await settle();
+    expect(getProtocolDetailsV2).toHaveBeenCalledTimes(1);
+    expect(getTransactionConfirmation).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads nothing ahead for a market or a fixed rate, and says nothing of a page it could not read', async () => {
+    resetEarnOfferDetails();
+    const failure = Object.assign(new Error('down'), { autoToast: true });
+    const getProtocolDetailsV2 = jest.fn().mockRejectedValue(failure);
+    const getEarnAccount = jest
+      .fn()
+      .mockResolvedValue({ accountAddress: '0xme' });
+    proxy.serviceStaking = {
+      getProtocolDetailsV2,
+      getEarnAccount,
+      getTransactionConfirmation: jest.fn().mockResolvedValue({}),
+    };
+    const ahead = (offer: IEarnDesktopHoldOffer) =>
+      warmEarnOfferFacts({
+        offer,
+        symbol: 'USDC',
+        accountId: 'hd-1--evm',
+        locale: 'en-US',
+      });
+    ahead(market);
+    ahead({
+      ...vaultAt('0xfixed'),
+      isFixedRate: true,
+    } as IEarnDesktopHoldOffer);
+    expect(getProtocolDetailsV2).not.toHaveBeenCalled();
+    expect(getEarnAccount).not.toHaveBeenCalled();
+    ahead(vaultAt('0xdown'));
+    await settle();
+    expect(getProtocolDetailsV2).toHaveBeenCalledTimes(1);
+    expect(failure.autoToast).toBe(false);
   });
 
   it('lists each way with its time and its cost, as the withdraw window quotes them', async () => {

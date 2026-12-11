@@ -302,6 +302,7 @@ jest.mock('./earnFirstFrameCache', () => ({
   readFirstFrame: () => undefined,
 }));
 jest.mock('./EarnOfferFacts', () => ({
+  warmEarnOfferFacts: jest.fn(),
   EarnOfferFacts: ({
     offer,
     onDetails,

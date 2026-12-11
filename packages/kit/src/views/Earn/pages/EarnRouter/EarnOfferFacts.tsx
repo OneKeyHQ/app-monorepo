@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -17,6 +17,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type {
@@ -33,19 +34,29 @@ import {
   isYieldSheetAvailable,
 } from '../EarnProtocolDetails/mobile/yieldSegments.utils';
 
-import { readEarnUnstakingPeriod, useEarnExitRows } from './earnExitWays';
+import {
+  readEarnUnstakingPeriod,
+  useEarnExitRows,
+  warmEarnExitRows,
+} from './earnExitWays';
 import { getOfferSymbol } from './EarnRouterOffer';
 
 import type { IEarnExitRow } from './earnExitWays';
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Every line in the facts' panel, a figure's and the tip's
+// Every line in the facts' panel, a figure's and a way out's
 const FACT_ROW_HEIGHT = 24;
+// The card's first row stands as high with the offer's name alone as with
+// its figures (a 16 px name over a 24 px line, 4 between, 8 over and under):
+// the row keeps its height while a pick's figures are read, and from one
+// offer to the next, so the ways out under it never move
+const FACT_STRIP_MIN_HEIGHT = 60;
 
 // What a vault's details page says, read once an offer is picked and kept
 // while the app runs, so picking it again shows its facts at once
 const detailCache = new Map<string, IStakeEarnDetail>();
+const detailRequests = new Map<string, Promise<void>>();
 
 const getDetailParams = (offer: IEarnDesktopHoldOffer, symbol: string) => {
   if (offer.kind === 'lending') {
@@ -69,6 +80,65 @@ const getDetailKey = (
     '|',
   );
 
+// One read a vault at a time, whoever asks: the card picked, or the one
+// under the pointer
+const readOfferDetail = (
+  params: NonNullable<ReturnType<typeof getDetailParams>>,
+  key: string,
+) => {
+  let request = detailRequests.get(key);
+  if (!request) {
+    request = backgroundApiProxy.serviceStaking
+      .getProtocolDetailsV2(params)
+      .then((result) => {
+        detailCache.set(key, result);
+      })
+      .catch((error: unknown) => {
+        // Read ahead of any press: the form reads the same page, and it is
+        // the one to say what failed
+        errorToastUtils.toastIfErrorDisable(error);
+      })
+      .finally(() => {
+        detailRequests.delete(key);
+      });
+    detailRequests.set(key, request);
+  }
+  return request;
+};
+
+/**
+ * Reads an offer's card ahead, for the one under the pointer: its figures
+ * and its ways out, so a pick shows the card whole at once, with nothing
+ * growing in a moment later
+ */
+export function warmEarnOfferFacts({
+  offer,
+  symbol,
+  accountId,
+  indexedAccountId,
+  locale,
+}: {
+  offer: IEarnDesktopHoldOffer;
+  symbol: string;
+  accountId?: string;
+  indexedAccountId?: string;
+  locale: string;
+}) {
+  const params = offer.isFixedRate ? undefined : getDetailParams(offer, symbol);
+  if (!params) return;
+  const key = getDetailKey(params);
+  if (!detailCache.has(key)) {
+    void readOfferDetail(params, key);
+  }
+  warmEarnExitRows({ params, accountId, indexedAccountId, locale });
+}
+
+/** For tests: every offer's page is read again */
+export function resetEarnOfferDetails() {
+  detailCache.clear();
+  detailRequests.clear();
+}
+
 // A vault's details, for the card the window's form is on. Pendle's facts
 // are on its list row and a market's are in the form, so neither reads them.
 // A card no longer picked keeps what it read while it folds
@@ -89,15 +159,11 @@ function useOfferDetail({
       return undefined;
     }
     let isCurrent = true;
-    backgroundApiProxy.serviceStaking
-      .getProtocolDetailsV2(params)
-      .then((result) => {
-        detailCache.set(key, result);
-        if (isCurrent) {
-          setReadKey(key);
-        }
-      })
-      .catch(() => undefined);
+    void readOfferDetail(params, key).then(() => {
+      if (isCurrent && detailCache.has(key)) {
+        setReadKey(key);
+      }
+    });
     return () => {
       isCurrent = false;
     };
@@ -398,6 +464,20 @@ export function EarnOfferFacts({
   // There as the card mounts, they show at once (decided once: the height
   // transition lays its content out by it)
   const [hadExitAtFirst] = useState(Boolean(exit));
+  // What it last showed stays while the zone folds, so the lines leave with
+  // the card's edge and not ahead of it; shut, it is let go
+  const heldExit = useRef(exit);
+  if (exit) heldExit.current = exit;
+  const isExitOpen = useRef(Boolean(exit));
+  isExitOpen.current = Boolean(exit);
+  const [, setFoldCount] = useState(0);
+  const handleExitFolded = useCallback(() => {
+    if (!isExitOpen.current && heldExit.current) {
+      heldExit.current = undefined;
+      setFoldCount((count) => count + 1);
+    }
+  }, []);
+  const shownExit = exit ?? heldExit.current;
   let lead: ReactNode = cells;
   if (!cells.length) {
     lead = name ? (
@@ -426,6 +506,7 @@ export function EarnOfferFacts({
       pl="$3.5"
       pr="$2"
       py="$2"
+      minHeight={FACT_STRIP_MIN_HEIGHT}
       userSelect="none"
       cursor={disabled ? 'default' : 'pointer'}
       hoverStyle={disabled ? undefined : { bg: '$bgHover' }}
@@ -478,8 +559,14 @@ export function EarnOfferFacts({
       overflow="hidden"
     >
       {strip}
-      <HeightTransition hide={!exit} skipInitialAnimation={hadExitAtFirst}>
-        {exit ? <ExitWays label={exit.label} rows={exit.rows} /> : null}
+      <HeightTransition
+        hide={!exit}
+        skipInitialAnimation={hadExitAtFirst}
+        onHeightDidAnimate={handleExitFolded}
+      >
+        {shownExit ? (
+          <ExitWays label={shownExit.label} rows={shownExit.rows} />
+        ) : null}
       </HeightTransition>
     </YStack>
   );

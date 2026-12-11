@@ -137,6 +137,58 @@ async function fetchEarnExitRows({
   }
 }
 
+const isExitFresh = (key: string) => {
+  const cached = exitCache.get(key);
+  return Boolean(cached && Date.now() - cached.at < EXIT_TTL_MS);
+};
+
+// One read a vault at a time, whoever asks: the card picked, or the one
+// under the pointer
+function requestEarnExitRows({
+  key,
+  params,
+  accountId,
+  indexedAccountId,
+}: {
+  key: string;
+  params: IEarnExitParams;
+  accountId?: string;
+  indexedAccountId?: string;
+}) {
+  let request = exitRequests.get(key);
+  if (!request) {
+    request = fetchEarnExitRows({ params, accountId, indexedAccountId })
+      .then((rows) => {
+        if (rows) exitCache.set(key, { at: Date.now(), rows });
+        return rows ?? [];
+      })
+      .finally(() => exitRequests.delete(key));
+    exitRequests.set(key, request);
+  }
+  return request;
+}
+
+/**
+ * Reads an offer's ways out ahead, for the card under the pointer, so a pick
+ * shows them with the card and not a moment after it
+ */
+export function warmEarnExitRows({
+  params,
+  accountId,
+  indexedAccountId,
+  locale,
+}: {
+  params: IEarnExitParams;
+  accountId?: string;
+  indexedAccountId?: string;
+  locale: string;
+}) {
+  if (!accountId && !indexedAccountId) return;
+  const key = buildExitKey(params, locale);
+  if (isExitFresh(key)) return;
+  void requestEarnExitRows({ key, params, accountId, indexedAccountId });
+}
+
 /**
  * The picked offer's ways out, read once it is shown and kept while the app
  * runs, so picking it again shows them at once. Undefined until read
@@ -159,20 +211,14 @@ export function useEarnExitRows({
   const [, setVersion] = useState(0);
   useEffect(() => {
     if (!enabled || !params || !key || !hasAccount) return undefined;
-    const cached = exitCache.get(key);
-    if (cached && Date.now() - cached.at < EXIT_TTL_MS) return undefined;
+    if (isExitFresh(key)) return undefined;
     let isCurrent = true;
-    let request = exitRequests.get(key);
-    if (!request) {
-      request = fetchEarnExitRows({ params, accountId, indexedAccountId })
-        .then((rows) => {
-          if (rows) exitCache.set(key, { at: Date.now(), rows });
-          return rows ?? [];
-        })
-        .finally(() => exitRequests.delete(key));
-      exitRequests.set(key, request);
-    }
-    void request.then(() => {
+    void requestEarnExitRows({
+      key,
+      params,
+      accountId,
+      indexedAccountId,
+    }).then(() => {
       if (isCurrent) setVersion((version) => version + 1);
     });
     return () => {

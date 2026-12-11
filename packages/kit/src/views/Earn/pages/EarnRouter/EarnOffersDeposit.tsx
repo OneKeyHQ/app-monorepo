@@ -89,7 +89,7 @@ import {
   EarnFormRunningContext,
   useEarnFormRunningState,
 } from './earnFormRunning';
-import { EarnOfferFacts } from './EarnOfferFacts';
+import { EarnOfferFacts, warmEarnOfferFacts } from './EarnOfferFacts';
 import { EarnOfferOptionCard } from './EarnOfferOptionCard';
 import {
   EarnOfferCardsSkeleton,
@@ -1164,12 +1164,36 @@ function EarnOffersDepositContent({
     setStartAmount(typedAmountRef.current || undefined);
     setPickedKey(offer.key);
   }, []);
-  const warmOffer = useWarmOfferForm({
+  const warmOfferForm = useWarmOfferForm({
     networkId,
     symbol: tokenSymbol,
     logoURI,
     logoOf,
   });
+  // The card under the pointer is read ahead whole: its form, and the
+  // figures and ways out of the card under it, so a pick shows nothing
+  // arriving a moment late
+  const factsIndexedAccountId = activeAccount.indexedAccount?.id;
+  const factsLocale = intl.locale;
+  const warmOffer = useCallback(
+    (offer: IEarnDesktopHoldOffer) => {
+      warmOfferForm(offer);
+      warmEarnOfferFacts({
+        offer,
+        symbol: tokenSymbol,
+        accountId: activeAccountId,
+        indexedAccountId: factsIndexedAccountId,
+        locale: factsLocale,
+      });
+    },
+    [
+      activeAccountId,
+      factsIndexedAccountId,
+      factsLocale,
+      tokenSymbol,
+      warmOfferForm,
+    ],
+  );
 
   // One token's offers end on its whole kind (D200, D212): every token of
   // it on every network, as the home's list of the kind spans them, at the
