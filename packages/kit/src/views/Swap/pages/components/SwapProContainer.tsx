@@ -9,7 +9,7 @@ import {
   YStack,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
-import type { EPageType, IElement } from '@onekeyhq/components';
+import type { EPageType } from '@onekeyhq/components';
 import {
   useActiveAccount,
   useSelectedAccount,
@@ -56,7 +56,6 @@ import {
 import { SwapTestIDs } from '../../testIDs';
 import { getSwapProDepositAccountInfo } from '../../utils/swapProAccountUtils';
 
-import { useSwapAmountKeypadStore } from './SwapAmountKeypadContext';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from './SwapProTabListContainer';
 import SwapProTokenSelector from './SwapProTokenSelect';
@@ -134,18 +133,6 @@ const SwapProContainer = ({
   const [, setFromInputAmount] = useSwapFromTokenAmountAtom();
   const tabBarHeight = useScrollContentTabBarOffset();
   const scrollViewRef = useRef<ScrollViewInstance>(null);
-  const amountKeypadStore = useSwapAmountKeypadStore();
-  // Where this page's column is on screen, for the amount's keypad to keep
-  // to (an iPad split view's left column)
-  const paneRef = useRef<IElement | null>(null);
-  const measurePane = useCallback(() => {
-    paneRef.current?.measureInWindow((x, _y, width) => {
-      amountKeypadStore?.setState({
-        paneX: Math.round(x),
-        paneWidth: Math.round(width),
-      });
-    });
-  }, [amountKeypadStore]);
   useSwapHistoryScrollToTop(scrollViewRef);
   const { fetchTokenMarketDetailInfo } = useSwapProTokenDetailInfo();
   const [swapProErrorAlert] = useSwapProErrorAlertAtom();
@@ -328,7 +315,7 @@ const SwapProContainer = ({
       ],
     );
 
-  const page = (
+  return (
     <ScrollView
       testID={SwapTestIDs.proContainer}
       style={{ flex: 1 }}
@@ -342,9 +329,6 @@ const SwapProContainer = ({
       stickyHeaderIndices={[1]}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      // The in-app keypad isn't the system keyboard, which on-drag dismissal
-      // puts away
-      onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
       }
@@ -430,12 +414,6 @@ const SwapProContainer = ({
         supportNetworksReady={supportNetworksReady}
       />
     </ScrollView>
-  );
-  if (!amountKeypadStore) return page;
-  return (
-    <YStack flex={1} ref={paneRef} onLayout={measurePane}>
-      {page}
-    </YStack>
   );
 };
 

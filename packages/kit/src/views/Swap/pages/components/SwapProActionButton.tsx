@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -9,7 +9,6 @@ import {
   SizableText,
   YStack,
 } from '@onekeyhq/components';
-import type { IElement } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { useDebouncedCallback } from '@onekeyhq/kit/src/hooks/useDebounce';
 import {
@@ -60,11 +59,6 @@ import {
 } from '../../hooks/useSwapState';
 import { shouldOfferSwapDepositAction } from '../../utils/swapDepositActionUtils';
 import { ESwapProAccountStatus } from '../../utils/swapProAccountUtils';
-
-import {
-  useSwapAmountKeypadSelector,
-  useSwapAmountKeypadStore,
-} from './SwapAmountKeypadContext';
 
 /**
  * Format value with compact notation (k, M, B, T)
@@ -575,30 +569,19 @@ const SwapProActionButton = ({
   const showButtonLoading =
     isQuoting || isAccountPending || (shouldRetryQuote && quoteFetching);
 
-  // A market order's keypad keeps clear of the button: it learns where the
-  // button ends on screen, and holds a copy of it in its slot where it can't
-  // (this one hides meanwhile), as Swap's does
-  const amountKeypadStore = useSwapAmountKeypadStore();
-  const keypadStore = isProMarket ? amountKeypadStore : undefined;
-  const keypadSlotActive = useSwapAmountKeypadSelector(
-    keypadStore,
-    (state) => state.slotActive,
-  );
-  const actionButtonElement = useRef<IElement | null>(null);
-  const measureActionForKeypad = useCallback(() => {
-    if (!keypadStore) return;
-    actionButtonElement.current?.measureInWindow((_x, y, _width, height) => {
-      keypadStore.setState({ actionBottom: Math.round(y + height) });
-    });
-  }, [keypadStore]);
-  useEffect(
-    () => keypadStore?.registerActionMeasurer(measureActionForKeypad),
-    [keypadStore, measureActionForKeypad],
-  );
-
-  const buttonLabel = useMemo(
-    () =>
-      showButtonLoading ? null : (
+  return (
+    <Button
+      testID="swap-sub-value-btn"
+      disabled={actionButtonDisabled}
+      loading={showButtonLoading}
+      onPress={debouncedOnSwapProActionClick}
+      variant={buttonVariant}
+      size="small"
+      childrenAsText={false}
+      minHeight={50}
+      py={5}
+    >
+      {showButtonLoading ? null : (
         <YStack alignItems="center" width="100%" minWidth={0} flexShrink={1}>
           <SizableText
             size="$bodyMdMedium"
@@ -636,61 +619,7 @@ const SwapProActionButton = ({
             </SizableText>
           ) : null}
         </YStack>
-      ),
-    [actionButtonText, labelColor, showButtonLoading],
-  );
-
-  // The copy speaks once an amount is typed, or when the button acts rather
-  // than asks for one (Deposit to Trade)
-  useEffect(() => {
-    if (!keypadStore) return undefined;
-    keypadStore.setState({
-      slotAction: (
-        <Button
-          testID="swap-pro-keypad-slot-action"
-          disabled={actionButtonDisabled}
-          loading={showButtonLoading}
-          onPress={debouncedOnSwapProActionClick}
-          variant={buttonVariant}
-          size="small"
-          childrenAsText={false}
-          minHeight={50}
-          py={5}
-        >
-          {buttonLabel}
-        </Button>
-      ),
-      slotWanted: !actionButtonDisabled || Number(inputAmount) > 0,
-    });
-    return () => keypadStore.setState({ slotAction: null, slotWanted: false });
-  }, [
-    keypadStore,
-    actionButtonDisabled,
-    showButtonLoading,
-    debouncedOnSwapProActionClick,
-    buttonVariant,
-    buttonLabel,
-    inputAmount,
-  ]);
-
-  return (
-    <Button
-      ref={actionButtonElement}
-      testID="swap-sub-value-btn"
-      disabled={actionButtonDisabled}
-      loading={showButtonLoading}
-      onPress={debouncedOnSwapProActionClick}
-      variant={buttonVariant}
-      size="small"
-      childrenAsText={false}
-      minHeight={50}
-      py={5}
-      {...(keypadSlotActive && {
-        opacity: 0,
-        pointerEvents: 'none' as const,
-      })}
-    >
-      {buttonLabel}
+      )}
     </Button>
   );
 };
