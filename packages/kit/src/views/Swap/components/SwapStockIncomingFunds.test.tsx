@@ -166,4 +166,37 @@ describe('useSwapStockIncomingFunds', () => {
       totalAmount: '20',
     });
   });
+
+  it('keeps the other failures when one is opened', () => {
+    const { FAILED } = ESwapTxHistoryStatus;
+    mockPendingList = [
+      createOrder('a', PENDING, usdt, '10'),
+      createOrder('b', PENDING, usdt, '20'),
+    ];
+    const { result, rerender } = renderIncomingFunds();
+    mockPendingList = [
+      createOrder('a', FAILED, usdt, '10'),
+      createOrder('b', FAILED, usdt, '20'),
+    ];
+    rerender();
+    expect(result.current.funds).toMatchObject({
+      phase: 'failed',
+      totalAmount: '30',
+    });
+    const opened = result.current.funds?.orders[0]?.swapInfo.orderId;
+
+    act(() => {
+      result.current.onOpen();
+    });
+
+    expect(result.current.funds?.phase).toBe('failed');
+    expect(
+      result.current.funds?.orders.map((order) => order.swapInfo.orderId),
+    ).toEqual([opened === 'a' ? 'b' : 'a']);
+
+    act(() => {
+      result.current.onOpen();
+    });
+    expect(result.current.funds).toBeUndefined();
+  });
 });

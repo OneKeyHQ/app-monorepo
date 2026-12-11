@@ -16,10 +16,7 @@ import { useInAppNotificationAtom } from '@onekeyhq/kit-bg/src/states/jotai/atom
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
-import type {
-  ISwapToken,
-  ISwapTxHistory,
-} from '@onekeyhq/shared/types/swap/types';
+import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import { SwapTestIDs } from '../testIDs';
@@ -91,11 +88,15 @@ export function useSwapStockIncomingFunds({
       setWatchedKeys((prev) => addKeys(prev, pendingKeys.split('|')));
     }
   }, [pendingKeys]);
-  const dismiss = useCallback((items: ISwapTxHistory[]) => {
-    setDismissedKeys((prev) =>
-      addKeys(prev, items.map(getSwapHistoryOrderKey)),
-    );
-  }, []);
+  // Opening shows the newest order's detail, so only that failure is seen.
+  const onOpen = useCallback(() => {
+    if (funds?.phase === 'failed') {
+      const [latest] = funds.orders;
+      setDismissedKeys((prev) =>
+        addKeys(prev, [getSwapHistoryOrderKey(latest)]),
+      );
+    }
+  }, [funds]);
   // The arrival window opens once this screen is in front, so funds landing
   // under the top-up modal or on another tab still get seen.
   useEffect(() => {
@@ -108,7 +109,7 @@ export function useSwapStockIncomingFunds({
     );
     return () => clearTimeout(timer);
   }, [arrivedKeys, isFocused]);
-  return { funds, dismiss };
+  return { funds, onOpen };
 }
 
 // Funds still on their way to the shown balance (e.g. a cross-chain top-up),
@@ -116,11 +117,11 @@ export function useSwapStockIncomingFunds({
 export function SwapStockIncomingFunds({
   token,
   funds,
-  dismiss,
+  onOpen,
 }: {
   token: ISwapToken;
   funds: ISwapIncomingFunds;
-  dismiss: (orders: ISwapTxHistory[]) => void;
+  onOpen: () => void;
 }) {
   const intl = useIntl();
   const navigation =
@@ -146,9 +147,7 @@ export function SwapStockIncomingFunds({
         txHistoryList: orders,
       },
     });
-    if (phase === 'failed') {
-      dismiss(orders);
-    }
+    onOpen();
   };
   return (
     <XStack

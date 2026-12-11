@@ -1317,7 +1317,7 @@ function StockTradeTicket({
       <SwapStockIncomingFunds
         token={incomingFundsToken}
         funds={incomingFunds.funds}
-        dismiss={incomingFunds.dismiss}
+        onOpen={incomingFunds.onOpen}
       />
     ) : null;
   const stockActionGate = (
