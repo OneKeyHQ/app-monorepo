@@ -132,7 +132,6 @@ ipcRenderer.on(ipcMessageKeys.OPEN_DEEP_LINK_URL, (_event, data) => {
 // --- Channel whitelist for event subscriptions ---
 
 const validChannels = new Set([
-  ipcMessageKeys.UPDATE_DOWNLOAD_FILE_INFO,
   ipcMessageKeys.UPDATE_ERROR,
   ipcMessageKeys.UPDATE_DOWNLOADING,
   ipcMessageKeys.UPDATE_DOWNLOADED,
@@ -168,6 +167,7 @@ const platformInfo = ipcRenderer.sendSync(ipcMessageKeys.GET_PLATFORM_INFO) as {
   deskChannel: string;
   processStartAt: number;
   supportsShareImageFile: boolean;
+  supportsFloatingChart: boolean;
 };
 
 const isDev = ipcRenderer.sendSync(ipcMessageKeys.IS_DEV);
@@ -184,7 +184,12 @@ const isTrayWindow =
 // --- desktopApi: legacy API surface (plain object, contextBridge-compatible) ---
 
 const desktopApi = {
-  qrScanner: isTrayWindow ? undefined : createNativeQrScannerBridge(),
+  qrScanner: isTrayWindow
+    ? undefined
+    : createNativeQrScannerBridge({
+        platform: platformInfo?.platform,
+        isMainFrame: Boolean(platformInfo),
+      }),
   on: (channel: string, func: (...args: any[]) => any) => {
     if (validChannels.has(channel)) {
       const callback = (_: any, ...args: any[]) => func(...args);
@@ -212,6 +217,7 @@ const desktopApi = {
     }
   },
   supportsShareImageFile: platformInfo.supportsShareImageFile,
+  supportsFloatingChart: platformInfo.supportsFloatingChart,
   supportsCustomUserAgent: true,
   isDev,
   channel: platformInfo.channel,

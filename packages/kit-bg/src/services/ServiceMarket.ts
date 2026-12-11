@@ -17,6 +17,7 @@ import {
   promiseAllSettledEnhanced,
 } from '@onekeyhq/shared/src/utils/promiseUtils';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type {
@@ -70,6 +71,15 @@ async function withSearchAssetTimeout<T>(
   }
 }
 
+function filterMarketSearchTokens(tokens: IMarketSearchV2Token[]) {
+  return platformEnv.isWeb
+    ? tokens.filter(
+        ({ network, assetId }) =>
+          !isMarketXmrUnavailableOnWeb({ networkId: network, assetId }),
+      )
+    : tokens;
+}
+
 @backgroundClass()
 class ServiceMarket extends ServiceBase {
   constructor({ backgroundApi }: { backgroundApi: any }) {
@@ -118,7 +128,9 @@ class ServiceMarket extends ServiceBase {
 
   @backgroundMethod()
   async fetchTrendingV2(): Promise<IMarketSearchV2Token[]> {
-    return this.resolveSearchTokenAssets(await this._fetchTrendingV2());
+    return this.resolveSearchTokenAssets(
+      filterMarketSearchTokens(await this._fetchTrendingV2()),
+    );
   }
 
   _fetchMarketAssetIdentityList = memoizee(
@@ -550,11 +562,11 @@ class ServiceMarket extends ServiceBase {
           : {}),
       });
       const { data } = response.data;
-      if (Array.isArray(data) && data.length)
-        return options?.resolveNativeAssetId === false
-          ? data
-          : await this.resolveSearchTokenAssets(data);
-      return [];
+      if (!Array.isArray(data) || !data.length) return [];
+      const tokens = filterMarketSearchTokens(data);
+      return options?.resolveNativeAssetId === false
+        ? tokens
+        : await this.resolveSearchTokenAssets(tokens);
     } catch (error) {
       if (options?.autoHandleError === false)
         errorToastUtils.toastIfErrorDisable(error);

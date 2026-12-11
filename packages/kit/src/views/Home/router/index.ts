@@ -109,6 +109,8 @@ export const homeRouters: ITabSubNavigatorConfig<any, any>[] = [
     // translationId: 'wallet__wallet',
     rewrite: '/',
     headerShown: !platformEnv.isNative,
+    // dApp mode keeps the stack header on every width.
+    inPageHeaderOnSmallScreen: !platformEnv.isWebDappMode,
   },
   {
     // web refresh will match this route first, make sure it's different url from the home route

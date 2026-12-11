@@ -1,8 +1,11 @@
 import BigNumber from 'bignumber.js';
 
+import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
+import type { INativeListTokenFallbackTheme } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
 import { getSwapDisplayAmount } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import type { IFuseResult } from '@onekeyhq/shared/src/modules3rdParty/fuse';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -20,6 +23,8 @@ type ISwapTokenItem = ISwapToken | IFuseResult<ISwapToken>;
 type IBuildSwapTokenNativeListParams = {
   tokens: ISwapTokenItem[];
   theme: NativeListTheme;
+  // Inverse colors for a token's letter fallback (web lists only).
+  tokenFallbackTheme?: INativeListTokenFallbackTheme;
   disabledNetworkIds: string[];
   searchKeyword?: string;
   isMediumScreen: boolean;
@@ -30,7 +35,7 @@ type IBuildSwapTokenNativeListParams = {
   otherNetworkStartIndex: number;
   warningIndex: number;
   warningText: string;
-  warningBorderWidth: number;
+  warningIconColor: string;
   searchSectionTitles?: {
     selectedNetwork: string;
     otherNetworks: string;
@@ -64,6 +69,7 @@ export const SWAP_TOKEN_LIST_CONTENT_INSET = 8;
 export function buildSwapTokenNativeListSnapshot({
   tokens,
   theme,
+  tokenFallbackTheme,
   disabledNetworkIds,
   searchKeyword,
   isMediumScreen,
@@ -74,7 +80,7 @@ export function buildSwapTokenNativeListSnapshot({
   otherNetworkStartIndex,
   warningIndex,
   warningText,
-  warningBorderWidth,
+  warningIconColor,
   searchSectionTitles,
 }: IBuildSwapTokenNativeListParams): {
   snapshot: NativeListSnapshot;
@@ -136,15 +142,14 @@ export function buildSwapTokenNativeListSnapshot({
         pressDisabled: true,
         leading: {
           kind: 'icon',
-          name: 'InfoCircleOutline',
-          tintColor: theme.iconSubdued,
+          name: 'ErrorOutline',
+          tintColor: warningIconColor,
+          // The list puts icons on a disc; the alert's icon has none. On native
+          // the disc also has a ring, which would be left on its own.
+          ...(platformEnv.isNative ? {} : { backgroundColor: '#00000000' }),
         },
         style: {
-          container: {
-            backgroundColor: theme.subduedBackground,
-            borderWidth: warningBorderWidth,
-            borderColor: theme.separator,
-          },
+          container: { backgroundColor: theme.strongBackground },
           horizontalPadding: isDesktopSelector ? 20 : 12,
           verticalPadding: 14,
           leadingGap: 8,
@@ -217,10 +222,15 @@ export function buildSwapTokenNativeListSnapshot({
         networkImage: token.networkLogoURI
           ? { uri: token.networkLogoURI, width: 16, height: 16 }
           : undefined,
-        fallbackIcon: {
-          name: 'CryptoCoinOutline',
-          tintColor: theme.iconSubdued,
-        },
+        ...getNativeListTokenFallback({
+          symbol: token.symbol,
+          size: 40,
+          theme: tokenFallbackTheme ?? {},
+          fallbackIcon: {
+            name: 'CryptoCoinOutline',
+            tintColor: theme.iconSubdued,
+          },
+        }),
       },
       title: token.symbol,
       titleMatch,

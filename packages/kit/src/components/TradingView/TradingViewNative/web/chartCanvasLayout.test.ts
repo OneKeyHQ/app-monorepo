@@ -5,6 +5,7 @@
 import { formatTradingViewNativePriceTick } from '../utils/chartLayout';
 
 import {
+  fitTradingViewNativeCanvasCompareColumnWidths,
   getTradingViewNativeCanvasPriceAxisWidth,
   isTradingViewNativeCanvasMainPriceAxisPointer,
 } from './chartCanvasLayout';
@@ -165,5 +166,23 @@ describe('TradingViewNative web canvas layout', () => {
         priceAxisFontSize: 11,
       }),
     ).toBe(false);
+  });
+});
+
+describe('fitTradingViewNativeCanvasCompareColumnWidths', () => {
+  it('keeps the columns that leave the plot half the width', () => {
+    expect(
+      fitTradingViewNativeCanvasCompareColumnWidths([60, 60, 60, 60], 1000),
+    ).toEqual([60, 60, 60, 60]);
+    // A narrow split panel: the outer scales give way, the plot stays.
+    expect(
+      fitTradingViewNativeCanvasCompareColumnWidths([60, 60, 60, 60], 260),
+    ).toEqual([60, 60]);
+    expect(fitTradingViewNativeCanvasCompareColumnWidths([60], 100)).toEqual(
+      [],
+    );
+    expect(fitTradingViewNativeCanvasCompareColumnWidths([60], -40)).toEqual(
+      [],
+    );
   });
 });

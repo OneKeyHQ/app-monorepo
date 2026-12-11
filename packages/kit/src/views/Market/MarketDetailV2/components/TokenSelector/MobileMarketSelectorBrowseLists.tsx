@@ -21,6 +21,7 @@ import {
   useMarketWatchListV2Atom,
   useWatchListV2Actions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { MarketStockStar } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockStar';
 import { parseMarketStockNumber } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
 import { applyMarketTokenListLiveOverrides } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketHomeTokenListWebSocket';
@@ -31,7 +32,10 @@ import {
 } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketWatchlistTokenList';
 import { useWatchlistFilteredGroups } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useWatchlistFilteredGroups';
 import type { IMarketTokenListLiveOverride } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/MarketTokenListBase';
-import { getMarketWatchlistRowKind } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/utils/marketWatchlistRowKind';
+import {
+  getMarketWatchlistRowKind,
+  getStockListingLines,
+} from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/utils/marketWatchlistRowKind';
 import type { IMarketTimeRangeValue } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/types';
 import { isTrendingStyleSpotCategory } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/utils';
 import { MarketTestIDs } from '@onekeyhq/kit/src/views/Market/testIDs';
@@ -184,6 +188,7 @@ function BasicMobileMarketSelectorListItem({
   networkLogoUri,
   networkId,
   symbol,
+  title,
   communityRecognized,
   titleBadges,
   subtitle,
@@ -204,6 +209,8 @@ function BasicMobileMarketSelectorListItem({
   networkLogoUri?: string;
   networkId?: string;
   symbol: string;
+  /** First-line text; defaults to the symbol. Stock rows lead with the name. */
+  title?: string;
   communityRecognized?: boolean;
   /** Badges after the symbol, e.g. a perp's leverage and DEX. */
   titleBadges?: ReactNode;
@@ -298,6 +305,7 @@ function BasicMobileMarketSelectorListItem({
           size="md"
           tokenImageUri={tokenImageUri}
           tokenImageUris={tokenImageUris}
+          symbol={symbol}
           networkImageUri={networkId ? resolvedNetworkLogoUri : undefined}
           fallbackIcon="CryptoCoinOutline"
         />
@@ -305,7 +313,7 @@ function BasicMobileMarketSelectorListItem({
       <YStack flex={1} minWidth={0} gap={nameGap} justifyContent="center">
         <XStack alignItems="center" gap="$1" minWidth={0}>
           <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
-            {symbol}
+            {title || symbol}
           </SizableText>
           {titleBadges}
           {communityRecognized ? <CommunityRecognizedBadge /> : null}
@@ -385,9 +393,16 @@ const MobileSelectorTokenRow = memo(
     );
     let subtitle: ReactNode;
     let titleBadges: ReactNode;
+    // Stock listings lead with the company name, like the Stocks list.
+    const stockLines = getStockListingLines(item);
     switch (getMarketWatchlistRowKind(item)) {
       case 'stock':
-        subtitle = <StockSubtitle tags={item.stockTags} name={item.name} />;
+        subtitle = (
+          <StockSubtitle
+            tags={item.stockTags}
+            name={stockLines?.subtitle ?? ''}
+          />
+        );
         break;
       case 'perps':
         // A favorited perp reads by its alias, if any; the leverage and DEX
@@ -429,6 +444,7 @@ const MobileSelectorTokenRow = memo(
         networkLogoUri={item.networkLogoUri}
         networkId={item.networkId}
         symbol={item.symbol}
+        title={stockLines?.title}
         communityRecognized={item.communityRecognized}
         titleBadges={titleBadges}
         subtitle={subtitle}
@@ -854,12 +870,20 @@ export const MobileSelectorStockRow = memo(
     tableLayout?: boolean;
   }) => {
     const handlePress = useCallback(() => onPress(item), [item, onPress]);
+    const lines = formatMarketStockListingLines({
+      name: item.name,
+      ticker: item.symbol,
+    });
     return (
       <MobileMarketSelectorListItem
         testID={MarketTestIDs.stockRow(item.stockId)}
         tokenImageUri={item.logoUrl}
         symbol={item.symbol}
-        subtitle={<StockSubtitle tags={item.tags} name={item.name} />}
+        // The company name leads; the ticker follows the market tags below.
+        title={lines.title}
+        subtitle={
+          <StockSubtitle tags={item.tags} name={lines.subtitle ?? ''} />
+        }
         star={<MarketStockStar stock={item} from={EWatchlistFrom.Search} />}
         price={parseMarketStockNumber(item.price)}
         priceChange={parseMarketStockNumber(item.priceChange24hPercent)}

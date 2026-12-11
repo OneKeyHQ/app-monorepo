@@ -736,6 +736,8 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    // Search the installed ABI first when loading ARM64 libraries on x86_64 hosts.
+    implementation("com.facebook.soloader:soloader:0.13.0")
 
     // Used only by the bg-gated native migration module for durable barriers.
     implementation project(":mmkv")

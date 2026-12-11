@@ -5,12 +5,13 @@ import { useIntl } from 'react-intl';
 import { useDebouncedCallback } from 'use-debounce';
 
 import {
-  Alert,
   Dialog,
   Divider,
   Icon,
   IconButton,
   Image,
+  Notice,
+  NoticeGroup,
   NumberSizeableText,
   Popover,
   SegmentControl,
@@ -21,6 +22,10 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+} from '@onekeyhq/kit/src/components/EarnAlertContent';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import SlippageSettingDialog from '@onekeyhq/kit/src/components/SlippageSettingDialog';
@@ -28,12 +33,12 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
 import { EarnFormFooter } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
-import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
 import { StakeProgress } from '@onekeyhq/kit/src/views/Staking/components/StakeProgress';
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
 import StakingFormWrapper from '@onekeyhq/kit/src/views/Staking/components/StakingFormWrapper';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
+import { readEarnCheckAmountResponse } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -281,6 +286,7 @@ function RepayWithCollateralForm({
   setupReadyProgressKey,
   onSetupReadyProgressKeyChange,
   onRepayWithCollateralConfirm,
+  inputTitle,
 }: Omit<
   IBorrowRepayPositionProps,
   | 'onWalletConfirm'
@@ -289,6 +295,7 @@ function RepayWithCollateralForm({
 > & {
   setupReadyProgressKey: string;
   onSetupReadyProgressKeyChange: (progressKey: string) => void;
+  inputTitle: string;
 }) {
   // For collateral repay, use debt balance (how much user owes)
   // Fall back to wallet maxBalance (which is also debt) for backward compatibility
@@ -741,12 +748,21 @@ function RepayWithCollateralForm({
           return;
         }
 
-        if (Number(resp.code) === 0) {
+        const verdict = readEarnCheckAmountResponse(resp);
+        const result: unknown = resp.data?.result;
+        if (verdict.passed && typeof result === 'boolean') {
           setCheckAmountMessage('');
-          setCheckAmountAlerts(resp.data?.alerts ?? []);
-          setCheckAmountResult(resp.data?.result);
+          setCheckAmountAlerts(verdict.alerts);
+          setCheckAmountResult(result);
         } else {
-          setCheckAmountMessage(resp.message);
+          // A success that says neither yes nor no holds the repay as a
+          // failure does
+          setCheckAmountMessage(
+            (!verdict.passed && verdict.message) ||
+              intl.formatMessage({
+                id: ETranslations.global_an_error_occurred,
+              }),
+          );
           setCheckAmountAlerts([]);
           setCheckAmountResult(false);
         }
@@ -850,7 +866,8 @@ function RepayWithCollateralForm({
       !transactionConfirmation ||
       isRepayBlocked ||
       isCheckAmountMessageError ||
-      checkAmountResult === false ||
+      // Only a check that answered yes for this amount lets the repay through
+      checkAmountResult !== true ||
       checkAmountLoading
     );
   }, [
@@ -1034,7 +1051,7 @@ function RepayWithCollateralForm({
         <YStack gap="$3">
           <Stack position="relative" opacity={isDisabled ? 0.7 : 1}>
             <StakingAmountInput
-              title={intl.formatMessage({ id: ETranslations.defi_repay })}
+              title={inputTitle}
               disabled={!!isDisabled}
               hasError={isCheckAmountMessageError}
               value={amountValue}
@@ -1147,86 +1164,63 @@ function RepayWithCollateralForm({
             </Stack>
           </Stack>
 
-          {isCheckAmountMessageError ? (
-            <Alert
-              icon="InfoCircleOutline"
-              type="critical"
-              title={checkAmountMessage}
-            />
-          ) : null}
+          <NoticeGroup>
+            {isCheckAmountMessageError ? (
+              <Notice type="critical" announce title={checkAmountMessage} />
+            ) : null}
 
-          {isRepayBlocked ? (
-            <Alert
-              type="critical"
-              renderTitle={() => (
-                <YStack>
-                  <EarnText
-                    text={{
-                      text: intl.formatMessage({
-                        id: ETranslations.defi_liquidation_reminder,
-                      }),
-                    }}
-                    size="$bodyMdMedium"
+            {isRepayBlocked ? (
+              <Notice
+                type="critical"
+                announce
+                title={intl.formatMessage({
+                  id: ETranslations.defi_liquidation_reminder,
+                })}
+                description={intl.formatMessage({
+                  id: ETranslations.defi_liquidation_withdraw_desc,
+                })}
+              />
+            ) : null}
+
+            {effectiveNeedsSetupLut ? (
+              <Notice
+                type="info"
+                title={intl.formatMessage({
+                  id: ETranslations.defi_account_activation_fee_notice,
+                })}
+              />
+            ) : null}
+
+            {checkAmountAlerts.length > 0
+              ? checkAmountAlerts.map((alert, index) => (
+                  <Notice
+                    key={`${alert.type}-${index}`}
+                    {...getCheckAmountAlertProps(alert)}
+                    action={
+                      alert.button
+                        ? {
+                            primary: alert.button.text.text,
+                            onPrimaryPress: () => {
+                              if (alert.button?.data?.link) {
+                                handleOpenWebSite({
+                                  navigation,
+                                  useCurrentWindow: false,
+                                  webSite: {
+                                    url: alert.button.data.link,
+                                    title: alert.button.data.link,
+                                    logo: undefined,
+                                    sortIndex: undefined,
+                                  },
+                                });
+                              }
+                            },
+                          }
+                        : undefined
+                    }
                   />
-                  <EarnText
-                    text={{
-                      text: intl.formatMessage({
-                        id: ETranslations.defi_liquidation_withdraw_desc,
-                      }),
-                    }}
-                    size="$bodyMdMedium"
-                  />
-                </YStack>
-              )}
-            />
-          ) : null}
-
-          {effectiveNeedsSetupLut ? (
-            <Alert
-              icon="InfoCircleOutline"
-              type="info"
-              title={intl.formatMessage({
-                id: ETranslations.defi_account_activation_fee_notice,
-              })}
-            />
-          ) : null}
-
-          {checkAmountAlerts.length > 0
-            ? checkAmountAlerts.map((alert, index) => (
-                <Alert
-                  key={`${alert.type}-${index}`}
-                  type={alert.type}
-                  renderTitle={() => (
-                    <YStack>
-                      <EarnText text={alert.title} size="$bodyMdMedium" />
-                      <EarnText text={alert.text} size="$bodyMdMedium" />
-                      <EarnText text={alert.description} size="$bodyMdMedium" />
-                    </YStack>
-                  )}
-                  action={
-                    alert.button
-                      ? {
-                          primary: alert.button.text.text,
-                          onPrimaryPress: () => {
-                            if (alert.button?.data?.link) {
-                              handleOpenWebSite({
-                                navigation,
-                                useCurrentWindow: false,
-                                webSite: {
-                                  url: alert.button.data.link,
-                                  title: alert.button.data.link,
-                                  logo: undefined,
-                                  sortIndex: undefined,
-                                },
-                              });
-                            }
-                          },
-                        }
-                      : undefined
-                  }
-                />
-              ))
-            : null}
+                ))
+              : null}
+          </NoticeGroup>
 
           <YStack
             p="$3.5"
@@ -1370,6 +1364,10 @@ export function BorrowRepayPosition({
 }: IBorrowRepayPositionProps) {
   const intl = useIntl();
   const [mode, setMode] = useState<IRepayMode>('wallet');
+  // Both repay modes label the box "Amount" (D470, P273), not the action
+  const amountTitle =
+    props.inputTitle ??
+    intl.formatMessage({ id: ETranslations.content__amount });
   const [
     internalRepayWithCollateralSetupReadyProgressKey,
     setInternalRepayWithCollateralSetupReadyProgressKey,
@@ -1417,6 +1415,7 @@ export function BorrowRepayPosition({
     return (
       <ManagePosition
         {...props}
+        inputTitle={amountTitle}
         action="repay"
         debtBalance={debtBalance}
         onConfirm={onWalletConfirm}
@@ -1456,6 +1455,7 @@ export function BorrowRepayPosition({
       {mode === 'wallet' ? (
         <ManagePosition
           {...props}
+          inputTitle={amountTitle}
           action="repay"
           debtBalance={debtBalance}
           onConfirm={onWalletConfirm}
@@ -1463,6 +1463,7 @@ export function BorrowRepayPosition({
       ) : (
         <RepayWithCollateralForm
           {...props}
+          inputTitle={amountTitle}
           onRepayWithCollateralConfirm={onRepayWithCollateralConfirm}
           collateralAssets={collateralAssets}
           collateralLoading={collateralLoading}

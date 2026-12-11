@@ -25,7 +25,6 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { useFuse } from '@onekeyhq/shared/src/modules3rdParty/fuse';
 import type { IFuseResult } from '@onekeyhq/shared/src/modules3rdParty/fuse';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -77,6 +76,7 @@ import {
   getSwapTokenSelectorCacheEpoch,
   isSwapTokenSelectorAccountRemoved,
   subscribeSwapTokenSelectorCache,
+  supportsSwapFullChainLists,
 } from '../utils/swapTokenSelectorCacheUtils';
 import { createSwapTokenSelectorSession } from '../utils/swapTokenSelectorSession';
 
@@ -407,11 +407,7 @@ export function useSwapTokenList(
     networkId: tokenFetchParams.networkId,
   });
   const refreshFullChainLists =
-    Boolean(
-      platformEnv.isDesktop ||
-      platformEnv.isWeb ||
-      (platformEnv.isExtension && gtMd),
-    ) && from !== ESwapTabSwitchType.STOCK;
+    supportsSwapFullChainLists(gtMd) && from !== ESwapTabSwitchType.STOCK;
   const queryCoveredByWalletRefresh =
     refreshFullChainLists &&
     swapSupportAllAccounts.some(
@@ -1147,19 +1143,38 @@ export function useSwapSelectedTokenInfo({
     },
     [type, loadSwapSelectTokenDetailDeb],
   );
+  // One listener per hook, always calling the latest reload, and removed on
+  // unmount; a reload whose identity changed would otherwise stay subscribed.
+  const reloadSwapSelectTokenDetailRef = useRef(reloadSwapSelectTokenDetail);
+  reloadSwapSelectTokenDetailRef.current = reloadSwapSelectTokenDetail;
+  const onSwapTxHistoryStatusUpdate = useCallback(
+    (payload: Parameters<typeof reloadSwapSelectTokenDetail>[0]) => {
+      reloadSwapSelectTokenDetailRef.current(payload);
+    },
+    [],
+  );
+  useEffect(
+    () => () => {
+      appEventBus.off(
+        EAppEventBusNames.SwapTxHistoryStatusUpdate,
+        onSwapTxHistoryStatusUpdate,
+      );
+    },
+    [onSwapTxHistoryStatusUpdate],
+  );
   const isModalPage = useIsOverlayPage();
   useEffect(() => {
     if (isFocused && isModalPage) {
       appEventBus.off(
         EAppEventBusNames.SwapTxHistoryStatusUpdate,
-        reloadSwapSelectTokenDetail,
+        onSwapTxHistoryStatusUpdate,
       );
       appEventBus.on(
         EAppEventBusNames.SwapTxHistoryStatusUpdate,
-        reloadSwapSelectTokenDetail,
+        onSwapTxHistoryStatusUpdate,
       );
     }
-  }, [isFocused, isModalPage, reloadSwapSelectTokenDetail]);
+  }, [isFocused, isModalPage, onSwapTxHistoryStatusUpdate]);
 
   useEffect(() => {
     if (isFocused) {
@@ -1197,25 +1212,25 @@ export function useSwapSelectedTokenInfo({
         if (isFocus) {
           appEventBus.off(
             EAppEventBusNames.SwapTxHistoryStatusUpdate,
-            reloadSwapSelectTokenDetail,
+            onSwapTxHistoryStatusUpdate,
           );
           appEventBus.on(
             EAppEventBusNames.SwapTxHistoryStatusUpdate,
-            reloadSwapSelectTokenDetail,
+            onSwapTxHistoryStatusUpdate,
           );
         } else if (isHiddenModel) {
           appEventBus.off(
             EAppEventBusNames.SwapTxHistoryStatusUpdate,
-            reloadSwapSelectTokenDetail,
+            onSwapTxHistoryStatusUpdate,
           );
         } else {
           appEventBus.off(
             EAppEventBusNames.SwapTxHistoryStatusUpdate,
-            reloadSwapSelectTokenDetail,
+            onSwapTxHistoryStatusUpdate,
           );
           appEventBus.on(
             EAppEventBusNames.SwapTxHistoryStatusUpdate,
-            reloadSwapSelectTokenDetail,
+            onSwapTxHistoryStatusUpdate,
           );
         }
       }

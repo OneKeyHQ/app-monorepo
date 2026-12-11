@@ -14,8 +14,10 @@ import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import { withPublicAccountCreationContext } from '../publicAccountCreationContext';
 import {
   getPublicAccountSnapshotId,
+  normalizePublicAccountSnapshot,
   publicAccountSnapshotToAccount,
 } from '../publicAccountSnapshot';
+import { publicAccountAllChainFixtures } from '../publicAccountSnapshot.allChains.test-utils';
 import {
   PUBLIC_ACCOUNT_TEST_XFP,
   publicAccountTestSnapshot,
@@ -26,6 +28,7 @@ import { CloudSyncFlowManagerAccount } from './CloudSyncFlowManagerAccount';
 
 import type { IBackgroundApi } from '../../../apis/IBackgroundApi';
 import type {
+  IDBAccount,
   IDBCloudSyncItem,
   IDBSetAccountNameParams,
   IDBWallet,
@@ -643,51 +646,232 @@ describe('public account snapshot Cloud scene integration', () => {
     ).resolves.toEqual([]);
   });
 
-  test('explicit re-add rejects an unknown tombstone, a changed identity or a timestamp that does not advance', async () => {
+  test.each(['missing', 'mismatch', 'decrypt-failed'] as const)(
+    'explicit re-add records local creation when its credential is %s',
+    async (scenario) => {
+      const h = harness();
+      const snapshot = publicAccountTestSnapshot();
+      const record = await encryptedItem(h.manager, snapshot);
+      record.isDeleted = true;
+      if (scenario === 'mismatch') record.pwdHash = 'foreign-cloud-fixture';
+      if (scenario === 'decrypt-failed') record.data = 'invalid-ciphertext';
+      h.pool.set(record.id, record);
+      const saved = { ...record };
+      const creationTime = 1_750_000_000_100;
+      h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+        creationTime,
+      );
+      const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
+      const onDeferred = jest.fn();
+      await withPublicAccountCreationContext(async (creationContext) => {
+        await expect(
+          h.manager.buildSyncItemForExplicitAccountCreation({
+            target: {
+              targetId: account.id,
+              dataType: EPrimeCloudSyncDataType.Account,
+              account,
+            },
+            syncCredential: scenario === 'missing' ? undefined : credential,
+            creationContext,
+            onDeferred,
+          }),
+        ).resolves.toMatchObject({
+          item: {
+            id: record.id,
+            dataTime: creationTime,
+            isDeleted: false,
+            pwdHash: '',
+            data: undefined,
+            serverUploaded: false,
+            localSceneUpdated: true,
+          },
+        });
+      });
+      expect(onDeferred).not.toHaveBeenCalled();
+      expect(h.pool.get(record.id)).toEqual(saved);
+    },
+  );
+
+  test('explicit re-add defers when a pending removal belongs to a different Cloud key', async () => {
     const h = harness();
     const snapshot = publicAccountTestSnapshot();
+    const record = await encryptedItem(h.manager, snapshot);
+    record.pwdHash = 'foreign-cloud-fixture';
+    record.pendingPublicAccountDeletionAt = 1_750_000_000_050;
+    h.pool.set(record.id, record);
+    const saved = { ...record };
+    const requestedAt = 1_750_000_000_100;
+    h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+      requestedAt,
+    );
     const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
-    const target: ICloudSyncTargetAccount = {
-      targetId: account.id,
-      dataType: EPrimeCloudSyncDataType.Account,
-      account,
-    };
-    const future = await encryptedItem(h.manager, { ...snapshot, version: 2 });
-    future.isDeleted = true;
-    h.pool.set(future.id, future);
+    const onDeferred = jest.fn();
     await withPublicAccountCreationContext(async (creationContext) => {
       await expect(
         h.manager.buildSyncItemForExplicitAccountCreation({
-          target,
-          syncCredential: credential,
-          creationContext,
-        }),
-      ).rejects.toThrow('compatible App version');
-      const known = await encryptedItem(h.manager, snapshot);
-      known.isDeleted = true;
-      h.pool.set(known.id, known);
-      await expect(
-        h.manager.buildSyncItemForExplicitAccountCreation({
           target: {
-            ...target,
-            account: {
-              ...account,
-              address: '0x2222222222222222222222222222222222222222',
-            },
+            targetId: account.id,
+            dataType: EPrimeCloudSyncDataType.Account,
+            account,
           },
           syncCredential: credential,
           creationContext,
+          requestedAt,
+          onDeferred,
         }),
-      ).rejects.toThrow('different public data');
-      await expect(
+      ).resolves.toBeUndefined();
+    });
+    expect(onDeferred).toHaveBeenCalledWith(record.id);
+    expect(h.pool.get(record.id)).toEqual(saved);
+  });
+
+  test.each([true, false])(
+    'explicit re-add rebuilds an unsupported snapshot only when newer: %s',
+    async (isNewer) => {
+      const h = harness();
+      const snapshot = publicAccountTestSnapshot();
+      const account = {
+        ...publicAccountSnapshotToAccount(snapshot, h.wallet.id),
+        name: 'Fresh local name',
+      };
+      const old = await encryptedItem(h.manager, { ...snapshot, version: 3 });
+      old.isDeleted = true;
+      h.pool.set(old.id, old);
+      const requestedAt = (old.dataTime ?? 0) + (isNewer ? 100 : 0);
+      h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+        requestedAt,
+      );
+      const onDeferred = jest.fn();
+      const result = await withPublicAccountCreationContext((creationContext) =>
         h.manager.buildSyncItemForExplicitAccountCreation({
-          target,
+          target: {
+            targetId: account.id,
+            dataType: EPrimeCloudSyncDataType.Account,
+            account,
+          },
           syncCredential: credential,
           creationContext,
+          requestedAt,
+          onDeferred,
         }),
-      ).rejects.toThrow('newer Cloud timestamp');
-    });
+      );
+      if (isNewer) {
+        expect(result?.item).toMatchObject({
+          id: old.id,
+          dataTime: requestedAt,
+          isDeleted: false,
+        });
+        expect(result?.item.rawData).toContain(account.name);
+        expect(result?.item.data).toBeFalsy();
+        expect(onDeferred).not.toHaveBeenCalled();
+      } else {
+        expect(result).toBeUndefined();
+        expect(onDeferred).toHaveBeenCalledWith(old.id);
+      }
+      expect(h.pool.get(old.id)).toBe(old);
+    },
+  );
+
+  test('explicit re-add keeps a same-ID deletion with a conflicting public identity', async () => {
+    const h = harness();
+    const snapshot = publicAccountTestSnapshot();
+    const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
+    const old = await encryptedItem(h.manager, snapshot);
+    old.isDeleted = true;
+    h.pool.set(old.id, old);
+    const requestedAt = (old.dataTime ?? 0) + 100;
+    h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+      requestedAt,
+    );
+    const onDeferred = jest.fn();
+    const result = await withPublicAccountCreationContext((creationContext) =>
+      h.manager.buildSyncItemForExplicitAccountCreation({
+        target: {
+          targetId: account.id,
+          dataType: EPrimeCloudSyncDataType.Account,
+          account: {
+            ...account,
+            address: '0x2222222222222222222222222222222222222222',
+          },
+        },
+        syncCredential: credential,
+        creationContext,
+        requestedAt,
+        onDeferred,
+      }),
+    );
+    expect(result).toBeUndefined();
+    expect(onDeferred).toHaveBeenCalledWith(old.id);
+    expect(h.pool.get(old.id)).toBe(old);
   });
+
+  test.each([
+    { kind: 'uploaded-tombstone', changed: false },
+    { kind: 'uploaded-tombstone', changed: true },
+    { kind: 'local-tombstone', changed: false },
+    { kind: 'local-tombstone', changed: true },
+    { kind: 'pending-deletion', changed: false },
+    { kind: 'pending-deletion', changed: true },
+  ] as const)(
+    'only advances an explicit re-add past its initial $kind version (changed: $changed)',
+    async ({ kind, changed }) => {
+      const h = harness();
+      const snapshot = publicAccountTestSnapshot();
+      const observed = await encryptedItem(h.manager, snapshot);
+      const requestedAt = 1_750_000_000_000;
+      if (kind === 'pending-deletion') {
+        observed.isDeleted = false;
+        observed.dataTime = requestedAt - 10;
+        observed.pendingPublicAccountDeletionAt = requestedAt + 5;
+      } else {
+        observed.isDeleted = true;
+        observed.serverUploaded = kind === 'uploaded-tombstone';
+      }
+      const expectedFloor = Math.max(
+        observed.dataTime ?? 0,
+        observed.pendingPublicAccountDeletionAt ?? 0,
+      );
+      h.pool.set(
+        observed.id,
+        changed
+          ? {
+              ...observed,
+              ...(kind === 'pending-deletion'
+                ? { pendingPublicAccountDeletionAt: expectedFloor + 1 }
+                : { dataTime: expectedFloor + 1 }),
+            }
+          : { ...observed },
+      );
+      h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockResolvedValue(
+        requestedAt,
+      );
+      const account = publicAccountSnapshotToAccount(snapshot, h.wallet.id);
+      const restored = await withPublicAccountCreationContext(
+        (creationContext) =>
+          h.manager.buildSyncItemForExplicitAccountCreation({
+            target: {
+              targetId: account.id,
+              dataType: EPrimeCloudSyncDataType.Account,
+              account,
+            },
+            syncCredential: credential,
+            creationContext,
+            requestedAt,
+            observedVersions: new Map([[observed.id, observed]]),
+          }),
+      );
+      if (changed) {
+        expect(restored).toBeUndefined();
+      } else {
+        expect(restored?.item).toMatchObject({
+          dataTime: expectedFloor + 1,
+          isDeleted: false,
+        });
+        expect(restored?.item.pendingPublicAccountDeletionAt).toBeUndefined();
+        expect(restored?.item.data).toBeTruthy();
+      }
+    },
+  );
 
   test('explicit re-add recovers the legacy indexed display name when the account tombstone retained a default name', async () => {
     const h = harness();
@@ -1033,4 +1217,88 @@ describe('public account snapshot Cloud scene integration', () => {
       );
     }
   });
+
+  test.each(['lightning', 'tlightning'] as const)(
+    'skips %s accounts in isSupportSync and silently acknowledges legacy remote snapshots in syncToScene',
+    async (impl) => {
+      const h = harness();
+      const fixture = (await publicAccountAllChainFixtures()).find(
+        (entry) => entry.impl === impl,
+      );
+      if (!fixture) throw new OneKeyLocalError(`Missing ${impl} fixture`);
+      const account: IDBAccount = {
+        ...fixture.account,
+        id: fixture.account.id.replace(/^hw-[^-]+/, h.wallet.id),
+        indexedAccountId: `${h.wallet.id}--0`,
+      };
+      expect(
+        await h.manager.isSupportSync({
+          targetId: account.id,
+          dataType: EPrimeCloudSyncDataType.Account,
+          account,
+          wallet: h.wallet,
+        }),
+      ).toBe(false);
+
+      const legacySnapshot = normalizePublicAccountSnapshot({
+        schema: 'onekey-public-account',
+        version: 2,
+        capabilities: ['account-copy-v2'],
+        wallet: {
+          kind: 'hardware',
+          xfp: PUBLIC_ACCOUNT_TEST_XFP,
+          hidden: false,
+        },
+        account: {
+          impl: fixture.account.impl,
+          type: fixture.account.type,
+          networkId: fixture.networkId,
+          coinType: fixture.account.coinType,
+          path: fixture.account.path,
+          pathIndex: fixture.account.pathIndex,
+          template: fixture.account.template,
+          name: fixture.account.name,
+          address: fixture.account.address,
+          pub: fixture.account.pub || '',
+          relPath: fixture.account.relPath,
+          addresses:
+            'addresses' in fixture.account
+              ? fixture.account.addresses
+              : undefined,
+          networks: fixture.account.networks,
+          createAtNetwork: fixture.account.createAtNetwork,
+        },
+      });
+      const item = await encryptedItem(
+        h.manager,
+        legacySnapshot,
+        getPublicAccountSnapshotId(legacySnapshot),
+      );
+      item.localSceneUpdated = false;
+      h.pool.set(item.id, { ...item });
+
+      await h.manager.syncToScene({
+        syncCredential: credential,
+        items: [item],
+      });
+
+      expect(importPublicAccountSnapshots).not.toHaveBeenCalled();
+      expect(h.pool.get(item.id)?.localSceneUpdated).toBe(true);
+      expect(h.pool.get(item.id)?.data).toBe(item.data);
+      expect(
+        h.bg.servicePrimeCloudSync.publishPublicAccountSnapshotStatus,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          counts: expect.objectContaining({
+            needsUpdate: 0,
+            rejected: 0,
+            pending: 0,
+            added: 0,
+            deleted: 0,
+          }),
+          updates: [{ id: item.id, issue: undefined }],
+        }),
+      );
+    },
+  );
 });

@@ -566,6 +566,7 @@ export interface ICommonTableListViewProps<T = unknown> {
   ListEmptyComponent?: ReactElement | null;
   desktopEmptyStateTopInset?: number;
   minTableWidth?: number;
+  singleLineHeaders?: boolean;
   headerBgColor?: string;
   headerTextColor?: string;
   borderColor?: string;
@@ -602,6 +603,7 @@ export function CommonTableListView<T>({
   ListEmptyComponent,
   desktopEmptyStateTopInset = 0,
   minTableWidth: _minTableWidth,
+  singleLineHeaders,
   headerBgColor = '$bgApp',
   headerTextColor = '$textSubdued',
   borderColor = '$borderSubdued',
@@ -1038,6 +1040,7 @@ export function CommonTableListView<T>({
           renderTrigger={
             <SizableText
               size="$bodySmMedium"
+              numberOfLines={singleLineHeaders ? 1 : undefined}
               mr={column.headerRightPadding}
               hoverStyle={column.headerHoverStyle}
               borderBottomWidth="$px"
@@ -1058,6 +1061,7 @@ export function CommonTableListView<T>({
       ) : (
         <SizableText
           size="$bodySmMedium"
+          numberOfLines={singleLineHeaders ? 1 : undefined}
           mr={column.headerRightPadding}
           hoverStyle={column.headerHoverStyle}
           borderBottomWidth="$px"

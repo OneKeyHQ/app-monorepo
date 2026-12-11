@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -115,8 +115,8 @@ export function NoAddressWarning({
 
   if (!accountId && !indexedAccountId) {
     return (
-      <Alert
-        type="critical"
+      <Notice
+        type="warning"
         title={intl.formatMessage({
           id: ETranslations.swap_page_button_no_connected_wallet,
         })}
@@ -125,7 +125,7 @@ export function NoAddressWarning({
   }
 
   return (
-    <Alert
+    <Notice
       type="warning"
       title={content.title}
       description={content.description}

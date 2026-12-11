@@ -1,14 +1,26 @@
 /** @jest-environment jsdom */
 import type { PropsWithChildren, ReactNode } from 'react';
 
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
+
+import type { IDialogShowProps } from '@onekeyhq/components';
 
 const intl = createIntl({ locale: 'en', onError: () => {} });
 let content: ReactNode;
 let pressKey: (key: string) => void;
 const close = jest.fn();
+const dialogInstance = {
+  close,
+  preventClose: jest.fn(),
+  getForm: () => undefined,
+  isExist: () => true,
+};
+const showDialog = jest.fn((props: IDialogShowProps) => {
+  content = props.renderContent;
+  return { close };
+});
 const Box = ({
   children,
   testID,
@@ -47,16 +59,51 @@ const mocks = {
   'react-intl': { useIntl: () => intl },
   '@onekeyhq/components': {
     Button: Box,
-    Input: Box,
+    Input: ({
+      value,
+      onChangeText,
+      onSelectionChange,
+    }: {
+      value: string;
+      onChangeText: (text: string) => void;
+      onSelectionChange: (event: {
+        nativeEvent: { selection: { start: number; end: number } };
+      }) => void;
+    }) => (
+      <input
+        value={value}
+        onChange={(event) => onChangeText(event.currentTarget.value)}
+        onSelect={({ currentTarget }) =>
+          onSelectionChange({
+            nativeEvent: {
+              selection: {
+                start: currentTarget.selectionStart ?? 0,
+                end: currentTarget.selectionEnd ?? 0,
+              },
+            },
+          })
+        }
+      />
+    ),
     SizableText: Box,
     XStack: Box,
     YStack: Box,
-    useDialogInstance: () => ({ close }),
     Dialog: {
-      show: ({ renderContent }: { renderContent: ReactNode }) => {
-        content = renderContent;
-        return { close };
-      },
+      show: showDialog,
+      Footer: ({
+        cancelButtonProps,
+        confirmButtonProps,
+        onConfirm,
+      }: IDialogShowProps) => (
+        <>
+          <Box testID={cancelButtonProps?.testID} onPress={close} />
+          <Box
+            testID={confirmButtonProps?.testID}
+            disabled={confirmButtonProps?.disabled}
+            onPress={() => onConfirm?.(dialogInstance)}
+          />
+        </>
+      ),
     },
   },
   '@onekeyhq/shared/src/platformEnv': {
@@ -79,6 +126,64 @@ const { showSimpleOrderTypeDialog } = jest.requireActual<
   typeof import('./SimpleOrderTypeDialog')
 >('./SimpleOrderTypeDialog');
 
+it('keeps the actions pinned and discards the edited price when cancelled', () => {
+  const props = {
+    value: { type: 'limit' as const, price: '87' },
+    side: 'long' as const,
+    coin: 'BTC',
+    szDecimals: 2,
+    onConfirm: jest.fn(),
+  };
+  showSimpleOrderTypeDialog(props, intl);
+  expect(showDialog).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      boundedSheetLayout: true,
+      fixedHeaderFooterHeight: 'auto',
+      sheetDragArea: 'header',
+    }),
+  );
+  const view = render(<>{content}</>);
+  act(() => pressKey('9'));
+  expect(view.getByDisplayValue('9')).toBeTruthy();
+  fireEvent.click(view.getByTestId('perps-simple-order-type-cancel'));
+  expect(close).toHaveBeenCalled();
+  expect(props.onConfirm).not.toHaveBeenCalled();
+  view.unmount();
+  showSimpleOrderTypeDialog(props, intl);
+  expect(render(<>{content}</>).getByDisplayValue('87')).toBeTruthy();
+});
+
+it.each([
+  { type: 'market' as const, price: '', firstKey: '4', expected: '42' },
+  { type: 'limit' as const, price: '87', firstKey: '.', expected: '0.2' },
+])(
+  'enters a new price from the $type order without appending to a default',
+  ({ type, price, firstKey, expected }) => {
+    const onConfirm = jest.fn();
+    store.set(quotes, { BTC: '125' });
+    showSimpleOrderTypeDialog(
+      {
+        value: { type, price },
+        side: 'long',
+        coin: 'BTC',
+        szDecimals: 2,
+        onConfirm,
+      },
+      intl,
+    );
+    const view = render(<>{content}</>);
+    fireEvent.click(view.getByTestId('perps-simple-order-type-limit'));
+    const confirm = view.getByTestId('perps-simple-order-type-confirm');
+    expect(confirm.hasAttribute('disabled')).toBe(!price);
+    act(() => {
+      pressKey(firstKey);
+      pressKey('2');
+    });
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledWith({ type: 'limit', price: expected });
+  },
+);
+
 it.each(['', '125'])(
   'updates limit presets after opening with quote %s and retains the entered price when it disappears',
   (openingQuote) => {
@@ -98,7 +203,7 @@ it.each(['', '125'])(
     act(() => store.set(quotes, { BTC: '100' }));
     expect(preset.hasAttribute('disabled')).toBe(false);
     fireEvent.click(preset);
-    expect(view.getByText('99')).toBeTruthy();
+    expect(view.getByDisplayValue('99')).toBeTruthy();
     act(() => {
       pressKey('backspace');
       pressKey('7');
@@ -110,3 +215,33 @@ it.each(['', '125'])(
     expect(onConfirm).toHaveBeenCalledWith({ type: 'limit', price: '97' });
   },
 );
+
+it('edits at the native caret and replaces or deletes the selected range', () => {
+  showSimpleOrderTypeDialog(
+    {
+      value: { type: 'limit', price: '12.34' },
+      side: 'long',
+      coin: 'BTC',
+      szDecimals: 2,
+      onConfirm: jest.fn(),
+    },
+    intl,
+  );
+  render(<>{content}</>);
+  const input = screen.getByRole<HTMLInputElement>('textbox');
+  const select = (start: number, end: number) => {
+    input.setSelectionRange(start, end);
+    fireEvent.select(input);
+  };
+  select(1, 1);
+  act(() => pressKey('.'));
+  expect(input.value).toBe('12.34');
+  act(() => pressKey('8'));
+  expect(input.value).toBe('182.34');
+  select(1, 4);
+  act(() => pressKey('.'));
+  expect(input.value).toBe('1.34');
+  select(0, 2);
+  act(() => pressKey('backspace'));
+  expect(input.value).toBe('34');
+});

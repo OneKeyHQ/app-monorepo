@@ -13,6 +13,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { EdgeArrowScrollView } from '@onekeyhq/kit/src/components/EdgeArrowScrollView';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsActiveOpenOrdersAtom,
@@ -44,7 +45,6 @@ import { getPerpsAccountScopedListData } from '../../utils/accountScopedData';
 
 import { FundingHistoryFilterToolbar } from './Components/FundingHistoryFilterToolbar';
 import { HideSmallSpotHoldingsCheckbox } from './Components/HideSmallSpotHoldingsCheckbox';
-import { OrderInfoTabBar } from './Components/OrderInfoTabBar';
 import { TradesHistoryFilterToolbar } from './Components/TradesHistoryFilterToolbar';
 import {
   type IFundingHistoryMarketOption,
@@ -192,8 +192,6 @@ function TabBarItem({
       <XStack
         testID={`perp-info-panel-tab-${name}`}
         py="$3"
-        ml="$5"
-        mr="$2"
         position="relative"
         onPress={() => onPress(name)}
         onHoverIn={handleHoverIn}
@@ -359,8 +357,10 @@ function PerpOrderInfoPanel() {
       >
         {/* Scroll instead of clipping when the pane is narrower than the tab
             list (OK-61160). */}
-        <OrderInfoTabBar
+        <EdgeArrowScrollView
+          testID="perp-info-panel-tabs-scroll"
           horizontal
+          contentContainerStyle={{ px: '$4', gap: '$7' }}
           flex={1}
           minWidth={0}
           mr={hasTabBarTrailingContent ? '$3' : undefined}
@@ -374,9 +374,9 @@ function PerpOrderInfoPanel() {
               onPress={handleTabPress}
             />
           ))}
-        </OrderInfoTabBar>
+        </EdgeArrowScrollView>
         {activeTab === 'Balances' ? (
-          <XStack mr="$3" alignItems="center">
+          <XStack mr="$4" alignItems="center">
             <HideSmallSpotHoldingsCheckbox />
           </XStack>
         ) : null}
@@ -400,7 +400,7 @@ function PerpOrderInfoPanel() {
             childrenAsText={false}
             borderRadius="$full"
             h={28}
-            mr="$3"
+            mr="$4"
             onPress={handleShowUnifoldDepositTracker}
           >
             <Icon

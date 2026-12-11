@@ -27,6 +27,7 @@ import {
 } from '@onekeyhq/kit/src/components/AddressInput';
 import { ChainSelectorInput } from '@onekeyhq/kit/src/components/ChainSelectorInput';
 import { useValidateMemoField } from '@onekeyhq/kit/src/hooks/useValidateMemoField';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
 import { IMPL_ZCASH } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IOneKeyErrorI18nInfo } from '@onekeyhq/shared/src/errors/types/errorTypes';
@@ -97,6 +98,9 @@ export function CreateOrEditContent({
   lockRoutingFields,
 }: ICreateOrEditContentProps) {
   const intl = useIntl();
+  const retiredNetwork = lockRoutingFields
+    ? getRetiredPresetNetwork(item.networkId)
+    : undefined;
 
   const headerRight = useCallback(
     () =>
@@ -129,7 +133,9 @@ export function CreateOrEditContent({
           id: values.id,
           name: values.name,
           networkId: values.networkId,
-          address: values.address.resolved ?? '',
+          address: retiredNetwork
+            ? item.address
+            : (values.address.resolved ?? ''),
           memo: values.memo,
           note: values.note,
           isAllowListed: true,
@@ -144,6 +150,7 @@ export function CreateOrEditContent({
       item.networkId,
       item.note,
       onSubmit,
+      retiredNetwork,
     ],
   );
   const media = useMedia();
@@ -368,6 +375,7 @@ export function CreateOrEditContent({
             <ChainSelectorInput
               networkIds={addressBookEnabledNetworkIds}
               editable={!lockRoutingFields}
+              fixedNetwork={retiredNetwork}
             />
           </Form.Field>
           <Form.Field
@@ -436,9 +444,12 @@ export function CreateOrEditContent({
             label={intl.formatMessage({
               id: ETranslations.address_book_add_address_address,
             })}
-            name="address"
+            name={retiredNetwork ? 'address.raw' : 'address'}
             rules={{
               validate: async (output: IAddressInputValue) => {
+                if (retiredNetwork) {
+                  return;
+                }
                 if (output.pending) {
                   return;
                 }
@@ -464,17 +475,24 @@ export function CreateOrEditContent({
             }}
             testID={AddressBookTestIDs.formAddressField}
           >
-            <AddressInput
-              networkId={networkId}
-              placeholder={intl.formatMessage({
-                id: ETranslations.address_book_add_address_address,
-              })}
-              editable={!lockRoutingFields}
-              autoError={false}
-              testID={AddressBookTestIDs.formAddressInput}
-              enableNameResolve
-              enableAddressContract
-            />
+            {retiredNetwork ? (
+              <Input
+                editable={false}
+                testID={AddressBookTestIDs.formAddressInput}
+              />
+            ) : (
+              <AddressInput
+                networkId={networkId}
+                placeholder={intl.formatMessage({
+                  id: ETranslations.address_book_add_address_address,
+                })}
+                editable={!lockRoutingFields}
+                autoError={false}
+                testID={AddressBookTestIDs.formAddressInput}
+                enableNameResolve
+                enableAddressContract
+              />
+            )}
           </Form.Field>
           {renderMemoForm()}
           {renderNoteForm()}

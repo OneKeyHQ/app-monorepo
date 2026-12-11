@@ -7,12 +7,12 @@ import { useIntl } from 'react-intl';
 import type { IPageScreenProps } from '@onekeyhq/components';
 import {
   ActionList,
-  Alert,
   AnimatePresence,
   Icon,
   IconButton,
   Image,
   ImageCrop,
+  Notice,
   Page,
   SizableText,
   Spinner,
@@ -590,8 +590,7 @@ function LoadingStateView({
 
   if (errorMessage) {
     return (
-      <Alert
-        icon="ErrorOutline"
+      <Notice
         type="critical"
         title={errorMessage}
         action={{

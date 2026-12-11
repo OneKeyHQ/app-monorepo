@@ -1,4 +1,5 @@
 export * from './useBackHandler';
+export * from './useBackSwipeEdgeWidth';
 export * from './useClipboard';
 export * from './useColor';
 export * from './useDeepCompareEffect';

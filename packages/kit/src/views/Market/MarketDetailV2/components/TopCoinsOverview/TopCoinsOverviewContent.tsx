@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -18,7 +18,6 @@ import {
   buildAprText,
   formatRewardText,
 } from '@onekeyhq/kit/src/views/Earn/components/AprText.utils';
-import { EarnNavigation } from '@onekeyhq/kit/src/views/Earn/earnUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import type { IMarketTokenDetail as IMarketTokenDetailV2 } from '@onekeyhq/shared/types/marketV2';
@@ -26,7 +25,10 @@ import type { IRecommendAsset } from '@onekeyhq/shared/types/staking';
 
 import { PriceChangePercentage } from '../../../components/PriceChangePercentage';
 import { useTokenDetail } from '../../hooks/useTokenDetail';
-import { useTopCoinsDetail } from '../../hooks/useTopCoinsDetail';
+import {
+  openTopCoinsEarn,
+  useTopCoinsDetail,
+} from '../../hooks/useTopCoinsDetail';
 import {
   MARKET_CAP_FORMATTER,
   USD_CURRENCY_FORMATTER,
@@ -409,19 +411,19 @@ export function TopCoinsOverviewContent({
   const symbol = assetDetail?.asset.symbol ?? tokenDetail?.symbol ?? '';
   const about = assetDetail?.about?.trim();
   const earnProtocol = earnAsset?.protocols[0];
+  // Earn opens once the protocols are read: presses meanwhile would stack
+  // more windows
+  const isOpeningEarnRef = useRef(false);
 
   const handleEarnPress = useCallback(() => {
-    if (!earnAsset || !earnProtocol) {
+    if (!earnAsset || isOpeningEarnRef.current) {
       return;
     }
-    void EarnNavigation.pushToEarnProtocolDetails(navigation, {
-      networkId: earnProtocol.networkId,
-      symbol: earnAsset.symbol,
-      provider: earnProtocol.provider,
-      vault: earnProtocol.vault,
-      logoURI: earnAsset.logoURI,
+    isOpeningEarnRef.current = true;
+    void openTopCoinsEarn({ navigation, earnAsset }).finally(() => {
+      isOpeningEarnRef.current = false;
     });
-  }, [earnAsset, earnProtocol, navigation]);
+  }, [earnAsset, navigation]);
 
   if (isAssetDetailLoading && !assetDetail && !tokenDetail) {
     return (

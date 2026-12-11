@@ -36,6 +36,14 @@ const getChannel = (): string | undefined => {
   return channel;
 };
 
+// Native Wayland keeps no window above the others. A Wayland session runs
+// Electron natively unless it was started for X11.
+const isNativeWayland = () =>
+  process.platform === 'linux' &&
+  (process.env.XDG_SESSION_TYPE === 'wayland' ||
+    Boolean(process.env.WAYLAND_DISPLAY)) &&
+  !process.argv.includes('--ozone-platform=x11');
+
 export const buildDesktopPlatformInfo = (): IDesktopApiPlatformInfo => ({
   arch: process.arch,
   platform: process.platform,
@@ -53,6 +61,7 @@ export const buildDesktopPlatformInfo = (): IDesktopApiPlatformInfo => ({
   deskChannel: process.env.DESK_CHANNEL || '',
   processStartAt: getProcessStartAt(),
   supportsShareImageFile: process.platform === 'darwin',
+  supportsFloatingChart: !isNativeWayland(),
 });
 
 let cachedDesktopPlatformInfo: IDesktopApiPlatformInfo | undefined;

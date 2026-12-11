@@ -3,8 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
+  Notice,
   SizableText,
   Spinner,
   Toast,
@@ -149,7 +149,7 @@ export function RetainedTaskFallback({
       {assetsLoading ? (
         <Spinner />
       ) : (
-        <Alert
+        <Notice
           type="critical"
           title={intl.formatMessage({
             id: ETranslations.global_an_error_occurred,

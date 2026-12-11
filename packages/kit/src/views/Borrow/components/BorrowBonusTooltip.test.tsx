@@ -31,7 +31,7 @@ jest.mock('@onekeyhq/components', () => {
   }
 
   return {
-    Alert: () => null,
+    Notice: () => null,
     Divider: () => null,
     Icon: () => null,
     IconButton: () => null,
@@ -65,7 +65,7 @@ jest.mock('../../../components/Token', () => ({ Token: () => null }));
 jest.mock('../../Staking/components/ProtocolDetails/EarnIcon', () => ({
   EarnIcon: () => null,
 }));
-jest.mock('../../Staking/components/ProtocolDetails/EarnText', () => ({
+jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
   EarnText: ({ text }: { text?: { text?: string } }) => text?.text ?? null,
 }));
 jest.mock('../borrowUtils', () => ({ BorrowNavigation: {} }));

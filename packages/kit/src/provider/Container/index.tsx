@@ -37,6 +37,7 @@ import { LocalSecretEnvelopeErrorDialogContainer } from './LocalSecretEnvelopeEr
 import { MarketWidgetSync } from './MarketWidgetSync';
 import { NavigationContainer } from './NavigationContainer';
 import PageTrackerContainer from './PageTrackerContainer';
+import { PerpsFloatingChartContainer } from './PerpsFloatingChartContainer';
 import { PerpsUnifoldDepositTerminalDeliveryContainer } from './PerpsUnifoldDepositTerminalDeliveryContainer';
 import { PrevCheckBeforeSendingContainer } from './PrevCheckBeforeSendingContainer';
 import { PrimeGlobalEffectLazy } from './PrimeGlobalEffectLazy';
@@ -114,6 +115,7 @@ function DetailRouter() {
       <PageTrackerContainer />
       <ErrorToastContainer />
       <PerpsUnifoldDepositTerminalDeliveryContainer />
+      <PerpsFloatingChartContainer />
       <GlobalErrorHandlerContainer />
       <ForceFirmwareUpdateContainer />
       <ColdStartByNotification />

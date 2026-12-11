@@ -1,43 +1,25 @@
-import type { ElementRef, PropsWithChildren, RefObject } from 'react';
-import {
-  Suspense,
-  forwardRef,
-  lazy,
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import type { ElementRef, PropsWithChildren } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Pressable, StyleSheet } from 'react-native';
-import { globalRef } from 'react-native-draggable-flatlist/src/context/globalRef';
 
 import { useMedia } from '@onekeyhq/components/src/hooks/useStyle';
 import {
   getTokenValue,
-  useThemeName,
   withStaticProperties,
 } from '@onekeyhq/components/src/shared/tamagui';
-import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 
 import { IconButton } from '../../actions/IconButton';
 import { ListView } from '../../layouts/ListView';
 import { SizableText, Stack, XStack, YStack } from '../../primitives';
-import { Haptics, ImpactFeedbackStyle } from '../../primitives/Haptics';
 import { useScrollContentRegistration } from '../ScrollContentRegistration';
 
 import { Column, MemoHeaderColumn } from './components';
 
 import type { ITableProps } from './types';
 import type { IListViewRef } from '../../layouts';
-import type {
-  IRenderItemParams,
-  ISortableListViewProps,
-} from '../../layouts/SortableListView';
 import type { IXStackProps } from '../../primitives';
 import type {
   ListRenderItemInfo,
@@ -47,31 +29,6 @@ import type {
 
 const DEFAULT_ROW_HEIGHT = 60;
 const defaultEstimatedListSize = { width: 370, height: 525 };
-
-type ISortableListViewRuntime = typeof import('../../layouts/SortableListView');
-
-let sortableListViewRuntime: ISortableListViewRuntime | undefined;
-
-const SortableListViewLazyComponent = lazy(() =>
-  import('../../layouts/SortableListView').then((module) => {
-    sortableListViewRuntime = module;
-    return {
-      default: module.SortableListView as React.ComponentType<
-        ISortableListViewProps<any> & { ref?: React.Ref<any> }
-      >,
-    };
-  }),
-);
-
-const LazySortableListView = forwardRef<any, ISortableListViewProps<any>>(
-  (props, ref) => (
-    <Suspense fallback={null}>
-      <SortableListViewLazyComponent {...props} ref={ref} />
-    </Suspense>
-  ),
-);
-
-LazySortableListView.displayName = 'LazySortableListView';
 
 const resolveNumericStyleValue = (value: unknown) => {
   if (typeof value === 'number') {
@@ -101,22 +58,14 @@ const renderContent = (text?: string) => (
 
 function TableRow<T>({
   columns,
-  dataSet,
-  drag,
   index,
   item,
   onRow,
   pressStyle = false,
   rowProps,
   showSkeleton = false,
-  draggable = false,
-  isActive = false,
-  scrollAtRef,
 }: {
   columns: ITableProps<T>['columns'];
-  dataSet?: Record<string, any>;
-  drag?: () => void;
-  draggable?: boolean;
   index: number;
   item: T;
   onHeaderRow?: ITableProps<T>['onHeaderRow'];
@@ -124,18 +73,13 @@ function TableRow<T>({
   pressStyle?: boolean;
   rowProps?: ITableProps<T>['rowProps'];
   showSkeleton?: boolean;
-  isActive?: boolean;
-  scrollAtRef?: RefObject<number>;
 }) {
   const { md } = useMedia();
-  const themeName = useThemeName();
-  const isDarkMode = themeName?.includes('dark');
   const onRowEvents = useMemo(() => onRow?.(item, index), [index, item, onRow]);
   const hasRowActions = Boolean(
     onRowEvents?.onPress ||
     onRowEvents?.onLongPress ||
-    onRowEvents?.onContextMenu ||
-    draggable,
+    onRowEvents?.onContextMenu,
   );
   const mergedRowProps = useMemo(
     () => ({
@@ -146,7 +90,6 @@ function TableRow<T>({
   );
   const itemPressStyle =
     pressStyle && hasRowActions ? listItemPressStyle : undefined;
-  const isDragging = pressStyle && isActive;
   const pressTimeRef = useRef(0);
 
   const handlePressIn = useCallback(() => {
@@ -182,33 +125,11 @@ function TableRow<T>({
 
   const handleLongPress = useCallback(() => {
     if (platformEnv.isNative) {
-      if (draggable) {
-        drag?.();
-        setTimeout(() => {
-          if (
-            globalRef.translationY === 0 &&
-            Date.now() - (scrollAtRef?.current || 0) > 100
-          ) {
-            Haptics.impact(ImpactFeedbackStyle.Medium);
-            globalRef.reset();
-            onRowEvents?.onLongPress?.();
-          }
-        }, 650);
-      } else {
-        onRowEvents?.onLongPress?.();
-      }
+      onRowEvents?.onLongPress?.();
     } else if (getTimeDiff() >= 350) {
       onRowEvents?.onLongPress?.();
     }
-  }, [drag, draggable, getTimeDiff, scrollAtRef, onRowEvents]);
-
-  const nativeScaleAnimationProps: IXStackProps = platformEnv.isNativeIOS
-    ? {
-        scale: isDragging ? 0.9 : 1,
-        animateOnly: ANIMATE_ONLY_TRANSFORM,
-        transition: 'quick',
-      }
-    : {};
+  }, [getTimeDiff, onRowEvents]);
 
   // On native, use Pressable for scroll-vs-tap disambiguation (same as ListItem).
   const useNativePressable =
@@ -230,7 +151,6 @@ function TableRow<T>({
       minHeight={DEFAULT_ROW_HEIGHT}
       bg="$bgApp"
       borderRadius="$3"
-      dataSet={!platformEnv.isNative && draggable ? dataSet : undefined}
       onPressIn={
         !platformEnv.isNative && hasRowActions ? handlePressIn : undefined
       }
@@ -241,16 +161,9 @@ function TableRow<T>({
       {...(!platformEnv.isNative && {
         onContextMenu: hasRowActions ? (handleContextMenu as any) : undefined,
       })}
-      {...(!platformEnv.isNative &&
-        draggable && {
-          cursor: isDragging ? 'grabbing' : 'grab',
-        })}
-      {...nativeScaleAnimationProps}
       {...(!useNativePressable ? (itemPressStyle as IXStackProps) : undefined)}
       {...(mergedRowProps as IXStackProps)}
-      {...(nativePressed || (isDragging && isDarkMode)
-        ? { bg: '$bgActive' }
-        : undefined)}
+      {...(nativePressed ? { bg: '$bgActive' } : undefined)}
     >
       {columns.map((column) => {
         if (!column) {
@@ -401,15 +314,12 @@ function BasicTable<T>({
   contentContainerStyle,
   headerRowProps,
   renderScrollComponent,
-  onDragBegin,
-  onDragEnd,
   showHeader = true,
   estimatedItemSize = DEFAULT_ROW_HEIGHT,
   estimatedListSize = defaultEstimatedListSize,
   stickyHeader = true,
   stickyHeaderHiddenOnScroll = false,
   showBackToTopButton = false,
-  draggable = false,
   tabIntegrated,
   onEndReached,
   onEndReachedThreshold,
@@ -425,7 +335,6 @@ function BasicTable<T>({
   const tableRootRef = useRef<HTMLElement | null>(null);
   const isShowBackToTopButtonRef = useRef(isShowBackToTopButton);
   isShowBackToTopButtonRef.current = isShowBackToTopButton;
-  const scrollAtRef = useRef(0);
   const registerContent = useScrollContentRegistration();
 
   const dataSource = useMemo(() => {
@@ -440,7 +349,6 @@ function BasicTable<T>({
     if (isShowBackToTopButtonRef.current !== isShow) {
       setIsShowBackToTopButton(isShow);
     }
-    scrollAtRef.current = Date.now();
   }, []);
 
   const handleScroll = useCallback(
@@ -471,19 +379,6 @@ function BasicTable<T>({
     [columns, headerRowProps, onHeaderRow, rowProps, showHeader],
   );
 
-  const renderPlaceholder = useCallback(
-    () => <XStack h={DEFAULT_ROW_HEIGHT} borderRadius="$3" />,
-    [],
-  );
-
-  const handleDragBegin = useCallback(
-    (index: number) => {
-      Haptics.impact(ImpactFeedbackStyle.Medium);
-      onDragBegin?.(index);
-    },
-    [onDragBegin],
-  );
-
   const itemSize = useMemo<number | undefined>(() => {
     if (typeof estimatedItemSize === 'undefined') {
       return undefined;
@@ -509,7 +404,6 @@ function BasicTable<T>({
         <MemoTableRow
           pressStyle={!showSkeleton}
           showSkeleton={showSkeleton}
-          scrollAtRef={scrollAtRef}
           item={item}
           index={index}
           columns={columns}
@@ -624,46 +518,6 @@ function BasicTable<T>({
     webTabIntegratedRootHeight,
   ]);
 
-  const renderSortableItem = useCallback(
-    ({ item, drag, dragProps, index, isActive }: IRenderItemParams<T>) => {
-      const row = (
-        <MemoTableRow
-          pressStyle={!showSkeleton}
-          isActive={isActive}
-          draggable={draggable}
-          dataSet={dragProps}
-          showSkeleton={showSkeleton}
-          drag={drag}
-          scrollAtRef={scrollAtRef}
-          item={item}
-          index={index}
-          columns={columns}
-          onRow={showSkeleton ? undefined : onRow}
-          rowProps={rowProps}
-        />
-      );
-      if (platformEnv.isNative) {
-        const ShadowDecorator =
-          sortableListViewRuntime?.SortableListView.ShadowDecorator;
-        if (!ShadowDecorator) {
-          return row;
-        }
-        return <ShadowDecorator>{row}</ShadowDecorator>;
-      }
-      return row;
-    },
-    [columns, draggable, onRow, rowProps, showSkeleton],
-  );
-
-  const getItemLayout = useCallback(
-    (_: any, index: number) => ({
-      length: resolvedRowHeight,
-      offset: index * resolvedRowHeight,
-      index,
-    }),
-    [resolvedRowHeight],
-  );
-
   const listHeaderComponent = useMemo(
     () => (
       <>
@@ -675,78 +529,40 @@ function BasicTable<T>({
   );
 
   const list = useMemo(
-    () =>
-      draggable ? (
-        <LazySortableListView
-          enabled
-          tabIntegrated={tabIntegrated}
-          useFlashList={useFlashList}
-          scrollEnabled={scrollEnabled}
-          height={webTabIntegratedListHeight}
-          ref={listViewRef as any}
-          contentContainerStyle={contentContainerStyle}
-          stickyHeaderHiddenOnScroll={stickyHeaderHiddenOnScroll}
-          // @ts-ignore
-          estimatedListSize={estimatedListSize}
-          onScrollOffsetChange={handleScrollOffsetChange}
-          onScroll={handleScroll}
-          scrollEventThrottle={100}
-          data={dataSource}
-          renderItem={renderSortableItem}
-          getItemLayout={getItemLayout}
-          renderPlaceholder={renderPlaceholder}
-          ListHeaderComponent={listHeaderComponent}
-          onDragBegin={handleDragBegin}
-          onDragEnd={onDragEnd}
-          keyExtractor={keyExtractor}
-          ListFooterComponent={TableFooterComponent}
-          ListEmptyComponent={TableEmptyComponent}
-          extraData={extraData}
-          renderScrollComponent={renderScrollComponent}
-          onEndReached={onEndReached}
-          onEndReachedThreshold={onEndReachedThreshold}
-        />
-      ) : (
-        <ListView
-          useFlashList={useFlashList}
-          scrollEnabled={scrollEnabled}
-          height={webTabIntegratedListHeight}
-          ref={listViewRef as any}
-          contentContainerStyle={contentContainerStyle}
-          stickyHeaderHiddenOnScroll={stickyHeaderHiddenOnScroll}
-          estimatedItemSize={estimatedItemSize}
-          // @ts-ignore
-          estimatedListSize={estimatedListSize}
-          onScroll={handleScroll}
-          scrollEventThrottle={100}
-          data={dataSource}
-          renderItem={handleRenderItem}
-          keyExtractor={showSkeleton ? undefined : keyExtractor}
-          ListHeaderComponent={listHeaderComponent}
-          ListFooterComponent={TableFooterComponent}
-          ListEmptyComponent={TableEmptyComponent}
-          extraData={extraData}
-          renderScrollComponent={renderScrollComponent}
-          onEndReached={onEndReached}
-          onEndReachedThreshold={onEndReachedThreshold}
-        />
-      ),
+    () => (
+      <ListView
+        useFlashList={useFlashList}
+        scrollEnabled={scrollEnabled}
+        height={webTabIntegratedListHeight}
+        ref={listViewRef as any}
+        contentContainerStyle={contentContainerStyle}
+        stickyHeaderHiddenOnScroll={stickyHeaderHiddenOnScroll}
+        estimatedItemSize={estimatedItemSize}
+        // @ts-ignore
+        estimatedListSize={estimatedListSize}
+        onScroll={handleScroll}
+        scrollEventThrottle={100}
+        data={dataSource}
+        renderItem={handleRenderItem}
+        keyExtractor={showSkeleton ? undefined : keyExtractor}
+        ListHeaderComponent={listHeaderComponent}
+        ListFooterComponent={TableFooterComponent}
+        ListEmptyComponent={TableEmptyComponent}
+        extraData={extraData}
+        renderScrollComponent={renderScrollComponent}
+        onEndReached={onEndReached}
+        onEndReachedThreshold={onEndReachedThreshold}
+      />
+    ),
     [
-      draggable,
       scrollEnabled,
       contentContainerStyle,
       stickyHeaderHiddenOnScroll,
       estimatedListSize,
-      handleScrollOffsetChange,
       handleScroll,
       dataSource,
-      renderSortableItem,
-      getItemLayout,
-      renderPlaceholder,
-      listHeaderComponent,
-      handleDragBegin,
-      onDragEnd,
       keyExtractor,
+      listHeaderComponent,
       showSkeleton,
       TableFooterComponent,
       TableEmptyComponent,
@@ -757,7 +573,6 @@ function BasicTable<T>({
       useFlashList,
       estimatedItemSize,
       handleRenderItem,
-      tabIntegrated,
       webTabIntegratedListHeight,
     ],
   );

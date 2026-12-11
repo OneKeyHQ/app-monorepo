@@ -62,8 +62,6 @@ import { HomeStickyHeaderContext } from '../components/HomeStickyHeaderContext';
 import { HomeTokenListProviderMirrorWrapper } from '../components/HomeTokenListProvider';
 import { PullToRefresh, onHomePageRefresh } from '../components/PullToRefresh';
 import { RichBlock } from '../components/RichBlock/RichBlock';
-import { SupportHub } from '../components/SupportHub';
-import { Upgrade } from '../components/Upgrade';
 import { STICKY_TOP_OFFSET } from '../types';
 
 import {
@@ -72,6 +70,10 @@ import {
   isProtocolVisible,
   shouldQueueProtocolNavigation,
 } from './defiDesktopStickyDom';
+import {
+  HOME_PAGE_DOCKED_CONTENT_MAX_WIDTH,
+  useHomeTradeColumnDocked,
+} from './homePageContentMaxWidth';
 
 // Mirrors HomePageView's `homePageContentMaxWidthSx` so the DeFi tab content
 // stays in horizontal alignment with the wallet header / tab bar / alerts.
@@ -132,10 +134,14 @@ function scrollToAnchor(
 
 function DeFiContainer() {
   const media = useMedia();
+  const tradeColumnDocked = useHomeTradeColumnDocked();
   const reducedMotion = useReducedMotion();
   const intl = useIntl();
 
-  const tableLayout = media.gtMd;
+  // The protocol cards are web-only, so native keeps the list at any width:
+  // the media clamp keeps tablets under gtMd, but an unfolded foldable or the
+  // iPad onboarding's real-width mode still reports it.
+  const tableLayout = !platformEnv.isNative && media.gtMd;
 
   const { result: extensionActiveTabDAppInfo } = useActiveTabDAppInfo();
   const addPaddingOnListFooter = useMemo(
@@ -546,7 +552,7 @@ function DeFiContainer() {
   // protocols.length >= 2 but portfolioStats.slices === [] (exposure
   // total is zero, so buildPortfolioStats short-circuits). Without
   // the slice check, the bar would render its empty-state strip while
-  // the bento grid below shows N tiles all at $0 — two conflicting
+  // the chips below show N protocols all at $0 — two conflicting
   // statements about the same wallet. Require at least one slice so
   // the AllocationCard only appears when it has something to allocate.
   const shouldShowOverview =
@@ -996,13 +1002,20 @@ function DeFiContainer() {
       <>
         <YStack
           testID={DEFI_TAB_CONTENT_TEST_ID}
-          pt="$4"
+          // The title stays where the Perps title is, so it doesn't jump when
+          // switching between the tabs.
+          pt="$3"
           pb="$8"
           width="100%"
           $gtMd={{
             maxWidth: DEFI_CONTAINER_CONTENT_MAX_WIDTH,
             mx: 'auto',
           }}
+          $gtXl={
+            tradeColumnDocked
+              ? { maxWidth: HOME_PAGE_DOCKED_CONTENT_MAX_WIDTH }
+              : undefined
+          }
         >
           <RichBlock
             withTitleSeparator
@@ -1018,9 +1031,7 @@ function DeFiContainer() {
                 // approximate a typical "$XX,XXX.XX" measurement.
                 <Skeleton.HeadingXl w={120} />
               ) : (
-                <SizableText size="$headingXl" color="$textSubdued">
-                  {totalText}
-                </SizableText>
+                <SizableText size="$headingXl">{totalText}</SizableText>
               )
             }
             // pb=0 cancels RichBlockHeader's own py="$3" bottom padding so the
@@ -1031,7 +1042,7 @@ function DeFiContainer() {
             plainContentContainer
           />
           {shouldShowOverview ? (
-            <YStack px="$pagePadding" mt="$5">
+            <YStack px="$pagePadding" mt="$3">
               <DeFiAllocationCard
                 stats={portfolioStats}
                 protocols={protocols}
@@ -1043,7 +1054,7 @@ function DeFiContainer() {
               />
             </YStack>
           ) : null}
-          <YStack mt="$8" gap="$8">
+          <YStack mt="$8">
             <DeFiListBlock
               tableLayout
               hideInternalTitle
@@ -1051,8 +1062,6 @@ function DeFiContainer() {
               registerProtocol={registerProtocol}
               onCollapseToProtocol={handleCollapseToProtocol}
             />
-            <Upgrade />
-            <SupportHub />
           </YStack>
           {addPaddingOnListFooter ? <Stack h="$16" /> : null}
         </YStack>
@@ -1080,8 +1089,6 @@ function DeFiContainer() {
   return (
     <YStack testID={DEFI_TAB_CONTENT_TEST_ID} gap="$6" pb="$5">
       <DeFiListBlock />
-      <Upgrade />
-      <SupportHub />
       {addPaddingOnListFooter ? <Stack h="$16" /> : null}
     </YStack>
   );

@@ -12,7 +12,6 @@ import { IntlProvider } from 'react-intl';
 
 import type { IDialogInstance, IKeyOfIcons } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Dialog,
@@ -21,6 +20,7 @@ import {
   Image,
   Input,
   LottieView,
+  Notice,
   ScrollView,
   SizableText,
   Stack,
@@ -987,7 +987,7 @@ function Pro2PrimeGiftDemo() {
                   </YStack>
                 </SetupCard>
                 {state.claimError ? (
-                  <Alert
+                  <Notice
                     type="critical"
                     title={state.claimError}
                     description="本次未消耗领取资格，可重试。"

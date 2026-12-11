@@ -239,7 +239,9 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
       params.deriveInfo?.coinType ||
       settings.coinTypeDefault;
 
-    const networkInfo = await this.getCoreApiNetworkInfo();
+    const networkInfo = await this.getCoreApiNetworkInfo({
+      allowRetiredNetwork: params.allowRetiredNetwork,
+    });
 
     const privateKeyRaw = privateKey;
     const { address, addresses, publicKey } =
@@ -438,7 +440,10 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
   ): Promise<IExportAccountSecretKeysResult> {
     const { password, keyType, relPaths } = params;
     const account = await this.vault.getAccount();
-    const networkInfo = await this.getCoreApiNetworkInfo();
+    const networkInfo = await this.getCoreApiNetworkInfo({
+      allowRetiredNetwork:
+        this.isKeyringImported() && account.createAtNetwork === this.networkId,
+    });
 
     const credentials = await this.baseGetCredentialsInfo({
       password,

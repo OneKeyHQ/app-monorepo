@@ -168,6 +168,19 @@ export function createProductionConfig({
                 priority: 20,
                 reuseExistingChunk: true,
               },
+              // ethers' ABI and hashing helpers are shared by several async SDK
+              // chunks. Grouped by the chunks that share them they can fall
+              // under splitChunks.minSize, and then get inlined into each of
+              // them instead: a cold swap page loaded the ABI coder twice.
+              // Extract shared ones down to 10 KiB.
+              ethersprojectShared: {
+                test: /[\\/]node_modules[\\/](@ethersproject|js-sha3)[\\/]/,
+                chunks: 'async' as const,
+                minChunks: 2,
+                minSize: 10_240,
+                priority: 15,
+                reuseExistingChunk: true,
+              },
               // These UI primitives sit below splitChunks.minSize, so once no
               // initial module imports them they get re-inlined into every
               // async chunk that uses them (dozens of copies). Pin them to one

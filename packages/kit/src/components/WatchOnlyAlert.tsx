@@ -2,7 +2,7 @@ import { memo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, Stack } from '@onekeyhq/components';
+import { Notice, Stack } from '@onekeyhq/components';
 import { WALLET_TYPE_WATCHING } from '@onekeyhq/shared/src/consts/dbConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -20,9 +20,8 @@ function BasicWatchOnlyAlert() {
 
   return (
     <Stack pt="$2" px="$pagePadding" bg="$bgApp">
-      <Alert
+      <Notice
         type="warning"
-        icon="ErrorOutline"
         title={intl.formatMessage({
           id: ETranslations.watch_only_alert_do_not_send,
         })}

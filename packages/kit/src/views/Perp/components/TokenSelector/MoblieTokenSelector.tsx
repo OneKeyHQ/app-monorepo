@@ -25,6 +25,7 @@ import {
   XStack,
   YStack,
   usePageMounted,
+  useSafeAreaInsets,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
@@ -35,7 +36,6 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsAllAssetCtxsAtom,
-  usePerpsAllAssetsFilteredAtom,
   usePerpsTokenSearchAliasesAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { prewarmPerpsTokenSelectorImages } from '@onekeyhq/kit/src/utils/coldStartImagePreload';
@@ -135,6 +135,7 @@ import {
   SPOT_DEX_INDEX,
 } from './PerpTokenSelector';
 import { PerpTokenSelectorRow } from './PerpTokenSelectorRow';
+import { TokenSelectorSortIcon } from './TokenSelectorSortIcon';
 
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -288,6 +289,7 @@ const InitialRowsSnapshotRow = memo(
             {...(mockedToken.spotUniverse
               ? { tokenImageUri: getHyperliquidTokenImageUrl(imageName) }
               : { tokenImageUris: getHyperliquidTokenImageUris(tokenName) })}
+            symbol={displayName}
             fallbackIcon="CryptoCoinOutline"
           />
         </XStack>
@@ -373,11 +375,12 @@ function MobileTokenSelectorModal({
   onLoadingChange: (isLoading: boolean) => void;
 }) {
   usePerpTokenSelectorOpenAnalytics();
+  const { bottom } = useSafeAreaInsets();
   const tradingUiMode = usePerpsTradingUiMode();
   const [account] = usePerpsActiveAccountAtom();
   const intl = useIntl();
   const actions = useHyperliquidActions();
-  const { searchQuery, setSearchQuery } = usePerpTokenSelector();
+  const { assetsByDex, searchQuery, setSearchQuery } = usePerpTokenSelector();
   const includeSpot = tradingUiMode !== 'simple';
 
   // Spot data — try cache first, fallback to refresh if empty.
@@ -389,8 +392,6 @@ function MobileTokenSelectorModal({
   const [spotUniverses, setSpotUniverses] = useState<ISpotUniverse[]>([]);
   const [spotLoading, setSpotLoading] = useState(true);
 
-  const [{ assetsByDex, query: filteredQuery }] =
-    usePerpsAllAssetsFilteredAtom();
   const [{ assetCtxsByDex }] = usePerpsAllAssetCtxsAtom();
   const [tokenSearchAliases] = usePerpsTokenSearchAliasesAtom();
   const { favoriteItems: perpFavoriteItems, isReady: isPerpFavoritesReady } =
@@ -1026,7 +1027,7 @@ function MobileTokenSelectorModal({
         const dynamicItems = getPerpTokenSelectorDynamicTabItems({
           items: perpSortedList,
           tokens: dynamicTab.tokens,
-          filteredQuery,
+          filteredQuery: searchQuery,
         });
         if (activeDynamicTabUserSort && sortField) {
           result = dynamicItems
@@ -1088,7 +1089,6 @@ function MobileTokenSelectorModal({
   }, [
     displayActiveTab,
     displayPrimaryTab,
-    filteredQuery,
     activeDynamicTabUserSort,
     activeFavoritesTabUserSort,
     assetsByDex,
@@ -1250,14 +1250,7 @@ function MobileTokenSelectorModal({
     sortSource: selectorConfig?.sortSource,
     sortSourceTab: selectorConfig?.sortSourceTab,
   });
-  let iconName: string;
-  if (isVolumeSortActive && selectorConfig?.direction === 'asc') {
-    iconName = 'ChevronTopOutline';
-  } else if (isVolumeSortActive) {
-    iconName = 'ChevronBottomOutline';
-  } else {
-    iconName = 'ChevronGrabberVerOutline';
-  }
+  const headerSortDirection = selectorConfig?.direction ?? 'desc';
 
   let listEmptyComponent: ReactNode;
   const shouldShowSpotLoadingEmptyState =
@@ -1309,7 +1302,9 @@ function MobileTokenSelectorModal({
     !searchQuery &&
     isFavoritesReady
   ) {
-    listEmptyComponent = <FavoritesEmptyState isMobile />;
+    listEmptyComponent = (
+      <FavoritesEmptyState assetsByDex={assetsByDex} isMobile />
+    );
   } else {
     listEmptyComponent = (
       <XStack p="$5" justifyContent="center">
@@ -1327,7 +1322,7 @@ function MobileTokenSelectorModal({
   }
 
   return (
-    <Page>
+    <Page safeAreaEnabled={false}>
       <Page.Header
         title={intl.formatMessage({ id: ETranslations.global_search_asset })}
         headerSearchBarOptions={{
@@ -1410,7 +1405,9 @@ function MobileTokenSelectorModal({
               id: ETranslations.perp_token_selector_volume,
             })}
           </SizableText>
-          <Icon name={iconName as any} size="$3" color="$icon" />
+          <TokenSelectorSortIcon
+            direction={isVolumeSortActive ? headerSortDirection : undefined}
+          />
         </XStack>
         <XStack
           gap="$1"
@@ -1431,17 +1428,10 @@ function MobileTokenSelectorModal({
               id: ETranslations.perp_token_selector_24h_change,
             })}
           </SizableText>
-          {isChangeSortActive ? (
-            <Icon
-              name={
-                selectorConfig?.direction === 'asc'
-                  ? 'ChevronTopOutline'
-                  : 'ChevronBottomOutline'
-              }
-              size="$3"
-              color="$icon"
-            />
-          ) : null}
+          <TokenSelectorSortIcon
+            direction={isChangeSortActive ? headerSortDirection : undefined}
+            alignEnd
+          />
         </XStack>
       </XStack>
       <Page.Body>
@@ -1466,7 +1456,7 @@ function MobileTokenSelectorModal({
               nestedScrollEnabled={platformEnv.isNativeAndroid}
               {...tokenSelectorScrollBehaviorProps}
               contentContainerStyle={{
-                paddingBottom: 10,
+                paddingBottom: Math.max(bottom, 10),
               }}
               data={displayedListData}
               renderItem={renderItem}

@@ -77,7 +77,9 @@ Paths are relative to the repository root; use `.tmp/i18n/<task>/` for `<dir>`.
    the onekey-i18n PR (link in the receipt), waits for that PR's CI preview (about a
    minute or two), pulls it and verifies the generated files. Check the receipt and
    full generated diff, including unrelated changes; use recovery guidance if
-   interrupted. A rerun with the same hash reuses the opened PR.
+   interrupted. A rerun with the same hash reuses the opened PR. Jira keys (`OK-123`)
+   in the app-monorepo branch name are kept out of the onekey-i18n PR title, commit
+   and branch, and listed as `Jira:` links in its body, so the PR never moves the issue.
 7. The onekey-i18n PR needs its CI and one reviewer. Report its link.
 8. Wire generated keys into the requested module, rescan and run appropriate checks.
    Until the onekey-i18n PR merges, the generated files come from its preview and

@@ -104,7 +104,9 @@ export function arrangeIndicatorPanes(
         preferredHeight: Platform.select({
           ios: undefined,
           android: undefined,
-          default: height === undefined ? undefined : height * scale,
+          // A pane with a height of its own, e.g. a compared symbol's, keeps
+          // it until the user sizes the pane.
+          default: height === undefined ? pane.preferredHeight : height * scale,
         }),
       };
     })

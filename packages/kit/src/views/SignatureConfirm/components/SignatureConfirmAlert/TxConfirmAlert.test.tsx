@@ -1,4 +1,6 @@
 /** @jest-environment jsdom */
+import type { ReactNode } from 'react';
+
 import { cleanup, render } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -13,7 +15,10 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => ({
-  Alert: ({ title }: { title: string }) => <div>{title}</div>,
+  Notice: ({ title }: { title: string }) => <div>{title}</div>,
+  NoticeGroup: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => ({
   useAccountData: () => ({ network: { feeMeta: { decimals: 18 } } }),
@@ -134,5 +139,41 @@ describe('TxConfirmAlert Solana signing-window hint', () => {
     );
 
     expect(queryByText(SOL_SIGN_WINDOW_HINT)).toBeNull();
+  });
+});
+
+describe('TxConfirmAlert Tron free energy banner', () => {
+  const claimedSend = {
+    amountToSend: '0.1',
+    isMaxSend: false,
+    isNFT: false,
+    originalRecipient: 'TND6xqar5BvhzvnF8WcBPmKcPgn83j1obv',
+    isTronResourceAutoClaimed: true,
+  };
+
+  it('tells the old page the network fee is covered', () => {
+    const { queryByText } = render(
+      <TxConfirmAlert
+        accountId="hd-1--m/44'/195'/0'/0/0"
+        networkId="tron--0x2b6653dc"
+        transferPayload={claimedSend}
+      />,
+    );
+
+    expect(queryByText(ETranslations.wallet_banner_send_free)).not.toBeNull();
+  });
+
+  it('leaves it to the fee row on the new page', () => {
+    const { queryByText } = render(
+      <TxConfirmAlert
+        accountId="hd-1--m/44'/195'/0'/0/0"
+        networkId="tron--0x2b6653dc"
+        transferPayload={claimedSend}
+        isNewLayout
+      />,
+    );
+
+    expect(queryByText(ETranslations.wallet_banner_send_free)).toBeNull();
+    expect(queryByText(ETranslations.wallet_banner_discounted_send)).toBeNull();
   });
 });

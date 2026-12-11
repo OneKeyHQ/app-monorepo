@@ -8,6 +8,7 @@ import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 import ServiceTravelMode from './ServiceTravelMode';
 
 const mockGetPersistedEnabled = jest.fn(async () => true);
+const mockCloseFloatingChart = jest.fn(async () => undefined);
 const mockVerifyPassword = jest.fn(async (_params: unknown) => undefined);
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -34,6 +35,11 @@ jest.mock('@onekeyhq/shared/src/travelMode', () => ({
     markRestartFailed: jest.fn(),
     transition: jest.fn(async () => undefined),
   },
+}));
+
+jest.mock('@onekeyhq/shared/src/modules/FloatingChart', () => ({
+  __esModule: true,
+  default: { close: () => mockCloseFloatingChart() },
 }));
 
 jest.mock('@onekeyhq/shared/src/utils/miscUtils', () => ({
@@ -165,6 +171,12 @@ describe('ServiceTravelMode authentication boundary', () => {
     });
     expect(timerUtils.wait).toHaveBeenCalledWith(3000);
     expect(haltLocalWalletForTravelMode).toHaveBeenCalledTimes(1);
+    // Gone before the change is written, as it shows the wallet outside the
+    // app.
+    expect(mockCloseFloatingChart).toHaveBeenCalledTimes(1);
+    expect(mockCloseFloatingChart.mock.invocationCallOrder[0]).toBeLessThan(
+      jest.mocked(travelModeManager.transition).mock.invocationCallOrder[0],
+    );
   });
 
   it('enters recovery without restarting when Live Activity cleanup hangs', async () => {

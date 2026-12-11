@@ -52,7 +52,7 @@ jest.mock('@onekeyhq/components', () => {
     React.createElement('div', undefined, children);
   return {
     Accordion: Div,
-    Alert: () => null,
+    Notice: () => null,
     Dialog: { show: jest.fn() },
     Icon: () => null,
     Markdown: Div,

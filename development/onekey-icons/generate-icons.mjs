@@ -402,6 +402,20 @@ export async function generateOutputs(
       );
     }
   }
+  // An alert shows how severe it is by its icon alone, and may be there to say
+  // that the network is gone, so these never wait for a download.
+  if (web)
+    for (const name of [
+      'CheckRadioOutline',
+      'ErrorOutline',
+      'ErrorSolid',
+      'InfoCircleOutline',
+    ]) {
+      const asset = outputs.get(
+        path.join(outputRoot, 'web/assets', `${name}.svg`),
+      );
+      inlineSymbols.push(`  ${name}: ${JSON.stringify(asset.trimEnd())},`);
+    }
   outputs.set(
     path.join(outputRoot, 'native/icons/manifest.json'),
     `${JSON.stringify(manifest, null, 2)}\n`,

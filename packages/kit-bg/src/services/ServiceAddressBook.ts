@@ -7,6 +7,7 @@ import {
   backgroundMethod,
   toastIfError,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -76,8 +77,9 @@ class ServiceAddressBook extends ServiceBase {
   async getNetworkItems(params?: {
     networkId?: string;
     exact?: boolean;
+    includeRetiredNetworks?: boolean;
   }): Promise<{ items: IAddressNetworkItem[] }> {
-    const { networkId, exact } = params ?? {};
+    const { networkId, exact, includeRetiredNetworks } = params ?? {};
     let rawItems = await this.getRawItems();
     if (networkId) {
       if (exact) {
@@ -131,23 +133,28 @@ class ServiceAddressBook extends ServiceBase {
     };
 
     const promises = rawItems.map(async (item) => {
-      const network = await getNetworkCached(item.networkId);
+      const retiredNetwork = getRetiredPresetNetwork(item.networkId);
+      const network = retiredNetwork
+        ? includeRetiredNetworks && retiredNetwork
+        : await getNetworkCached(item.networkId);
       if (!network) {
         return undefined;
       }
       let isPortfolioSupported = false;
-      try {
-        const vaultSettings = await getVaultSettingsCached(item.networkId);
-        if (vaultSettings.watchingAccountEnabled) {
-          const watchingPattern =
-            vaultSettings.localWallet?.watchingAddressPattern ??
-            vaultSettings.localWallet?.publicAddressPattern;
-          isPortfolioSupported = watchingPattern
-            ? getWatchingRegex(watchingPattern).test(item.address.trim())
-            : true;
+      if (!retiredNetwork) {
+        try {
+          const vaultSettings = await getVaultSettingsCached(item.networkId);
+          if (vaultSettings.watchingAccountEnabled) {
+            const watchingPattern =
+              vaultSettings.localWallet?.watchingAddressPattern ??
+              vaultSettings.localWallet?.publicAddressPattern;
+            isPortfolioSupported = watchingPattern
+              ? getWatchingRegex(watchingPattern).test(item.address.trim())
+              : true;
+          }
+        } catch {
+          isPortfolioSupported = false;
         }
-      } catch {
-        isPortfolioSupported = false;
       }
       return {
         ...item,
@@ -208,7 +215,7 @@ class ServiceAddressBook extends ServiceBase {
   // Validation
   // ---------------------------------------------------------------------------
 
-  private async validateItem(item: IAddressItem) {
+  private async validateItem(item: IAddressItem, isUpdate = false) {
     const { serviceValidator } = this.backgroundApi;
     if (item.name.length > 24) {
       throw new OneKeyLocalError('Name is too long');
@@ -221,11 +228,25 @@ class ServiceAddressBook extends ServiceBase {
     if (result && (!item.id || result.id !== item.id)) {
       throw new OneKeyLocalError('Name already exist');
     }
-    const validStatus = await serviceValidator.validateAddress({
-      networkId: item.networkId,
-      address: item.address,
-    });
-    if (validStatus !== 'valid') {
+    const { networkId, address } = item;
+    if (getRetiredPresetNetwork(networkId)) {
+      const previous =
+        isUpdate && item.id && (await this.findItemById({ id: item.id }));
+      if (
+        !previous ||
+        previous.networkId !== networkId ||
+        previous.address !== address ||
+        !(await serviceValidator.localValidateAddress({ networkId, address }))
+          .isValid
+      ) {
+        throw new OneKeyLocalError('Invalid address');
+      }
+      return;
+    }
+    if (
+      (await serviceValidator.validateAddress({ networkId, address })) !==
+      'valid'
+    ) {
       throw new OneKeyLocalError('Invalid address');
     }
     if (item.memo) {
@@ -422,7 +443,7 @@ class ServiceAddressBook extends ServiceBase {
       throw new OneKeyLocalError('Missing id');
     }
 
-    await this.validateItem(obj);
+    await this.validateItem(obj, true);
 
     await this.updateItemFn(obj, {
       skipSaveLocalSyncItem: options.skipSaveLocalSyncItem,

@@ -121,6 +121,71 @@ beforeEach(() => {
   marketWatchlistDataCacheRef.current = undefined;
 });
 
+it.each([true, false])(
+  'uses stored NEAR identity with or without a contract quote (%s)',
+  async (hasContractQuote) => {
+    const chainId = 'near--0';
+    const contractAddress = 'usdt.tether-token.near';
+    const watchlist = [
+      { chainId, contractAddress: '', sortIndex: 1 },
+      { chainId, contractAddress, sortIndex: 0 },
+      {
+        chainId: 'evm--1',
+        contractAddress: '0xaave',
+        sortIndex: 2,
+      },
+    ];
+    mockBatch.mockResolvedValue({
+      list: [
+        {
+          address: 'native',
+          networkId: chainId,
+          name: 'NEAR',
+          symbol: 'NEAR',
+          isNative: true,
+        },
+        ...(hasContractQuote
+          ? [
+              {
+                address: contractAddress,
+                networkId: chainId,
+                name: 'Tether',
+                symbol: 'USDT',
+              },
+            ]
+          : []),
+        {
+          address: '0xaave',
+          networkId: 'evm--1',
+          name: 'Aave',
+          symbol: 'AAVE',
+        },
+      ],
+    });
+    const { result } = renderHook(() =>
+      useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(mockBatch).toHaveBeenCalledWith({
+      tokenAddressList: [
+        { chainId, contractAddress: '', isNative: true },
+        { chainId, contractAddress, isNative: false },
+        { chainId: 'evm--1', contractAddress: '0xaave', isNative: false },
+      ],
+    });
+    expect(result.current.data).toMatchObject([
+      ...(hasContractQuote
+        ? [{ address: contractAddress, symbol: 'USDT', isNative: false }]
+        : []),
+      { address: '', quoteAddress: 'native', symbol: 'NEAR', isNative: true },
+      { address: '0xaave', symbol: 'AAVE', isNative: false },
+    ]);
+    expect(new Set(result.current.data.map((item) => item.id)).size).toBe(
+      result.current.data.length,
+    );
+  },
+);
+
 it.each([false, true])(
   'settles failed requests until the watchlist identity changes, native=%s',
   async (isNative) => {

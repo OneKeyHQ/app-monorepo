@@ -1,7 +1,7 @@
 import { uniq } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components';
+import { Notice } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
@@ -79,7 +79,7 @@ const BabylonTracking = ({
     { pollingInterval: 30 * 1000 },
   );
   return (
-    <Alert
+    <Notice
       type="info"
       title={intl.formatMessage({
         id: ETranslations.earn_pending_transactions_data_out_of_sync,

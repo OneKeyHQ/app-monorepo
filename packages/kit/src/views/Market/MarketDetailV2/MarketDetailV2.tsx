@@ -12,7 +12,6 @@ import { useHeaderHeight } from '@react-navigation/elements';
 import {
   useFocusEffect,
   useIsFocused,
-  useNavigationState,
   useRoute,
 } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
@@ -20,12 +19,14 @@ import { useWindowDimensions } from 'react-native';
 
 import type { IPageScreenProps } from '@onekeyhq/components';
 import {
+  BACK_SWIPE_EDGE_WIDTH,
   Button,
   HeaderScrollGestureContext,
   Page,
   SizableText,
   Stack,
   rootNavigationRef,
+  useBackSwipeEdgeWidth,
   useIsModalPage,
   useIsOverlayPage,
   useMedia,
@@ -92,6 +93,7 @@ import {
 import { resolveSwapMarketAsset } from '../utils/resolveSwapMarketAsset';
 
 import { MarketDetailHeader } from './components/MarketDetailHeader';
+import { MarketDetailInvalidParamsFallback } from './components/MarketDetailInvalidParamsFallback';
 import {
   BtcMetadataProvider,
   StockDetailProvider,
@@ -113,12 +115,14 @@ import {
   buildMarketStockDetailPreview,
   hasValidMarketDetailPreview,
 } from './utils/marketDetailPreview';
+import {
+  getSafeMarketDetailRouteParams,
+  hasValidMarketDetailTarget,
+} from './utils/marketDetailRouteParams';
 import { isMatchingMarketTokenIdentity } from './utils/marketTokenIdentity';
 
 import type { IMarketWidgetQuoteTarget } from './hooks/marketWidgetQuote';
 import type { NavigationAction } from '@react-navigation/routers';
-
-const MARKET_DETAIL_BACK_SWIPE_EDGE_WIDTH = 32;
 
 function normalizeRouteBooleanParam(
   value: boolean | string | undefined,
@@ -654,18 +658,23 @@ function MarketDetail({
   );
 }
 
-function MarketDetailV2(
-  props: IPageScreenProps<
-    ITabMarketParamList,
-    | ETabMarketRoutes.MarketDetailV2
-    | ETabMarketRoutes.MarketStockDetail
-    | ETabMarketRoutes.MarketNativeDetail
-  > & { tabBarVisibilityManagedByRoute?: boolean },
-) {
+type IMarketDetailV2Props = IPageScreenProps<
+  ITabMarketParamList,
+  | ETabMarketRoutes.MarketDetailV2
+  | ETabMarketRoutes.MarketStockDetail
+  | ETabMarketRoutes.MarketNativeDetail
+> & { tabBarVisibilityManagedByRoute?: boolean };
+
+function MarketDetailV2Content({
+  routeParams,
+  ...props
+}: IMarketDetailV2Props & {
+  routeParams: IMarketDetailV2Props['route']['params'];
+}) {
   const { navigation } = props;
   const routeName = props.route.name;
   const routeKey = props.route.key;
-  const routeFrom = props.route.params?.from;
+  const routeFrom = routeParams.from;
   const isReturningToSwap = useCallback(
     () => routeFrom === EEnterWay.SwapStock && !isSwapStockTripEnded(routeKey),
     [routeFrom, routeKey],
@@ -693,34 +702,31 @@ function MarketDetailV2(
       });
     }, [routeName]),
   );
-  const hasPreviousScreen = useNavigationState((state) => state.index > 0);
-  const stockId =
-    'stockId' in props.route.params ? props.route.params.stockId : undefined;
+  const backSwipeEdgeWidth = useBackSwipeEdgeWidth();
+  const stockId = 'stockId' in routeParams ? routeParams.stockId : undefined;
   const stockPreview = buildMarketStockDetailPreview({
     stockId,
     symbol:
-      'stockPreviewSymbol' in props.route.params
-        ? props.route.params.stockPreviewSymbol
+      'stockPreviewSymbol' in routeParams
+        ? routeParams.stockPreviewSymbol
         : undefined,
     name:
-      'stockPreviewName' in props.route.params
-        ? props.route.params.stockPreviewName
+      'stockPreviewName' in routeParams
+        ? routeParams.stockPreviewName
         : undefined,
     quote:
-      'stockPreviewQuote' in props.route.params
-        ? props.route.params.stockPreviewQuote
+      'stockPreviewQuote' in routeParams
+        ? routeParams.stockPreviewQuote
         : undefined,
     logoUrl:
-      'stockPreviewLogoUrl' in props.route.params
-        ? props.route.params.stockPreviewLogoUrl
+      'stockPreviewLogoUrl' in routeParams
+        ? routeParams.stockPreviewLogoUrl
         : undefined,
   });
   const initialTokenAddress =
-    'tokenAddress' in props.route.params
-      ? props.route.params.tokenAddress
-      : undefined;
+    'tokenAddress' in routeParams ? routeParams.tokenAddress : undefined;
   const initialNetwork =
-    'network' in props.route.params ? props.route.params.network : undefined;
+    'network' in routeParams ? routeParams.network : undefined;
   const initialNetworkId = initialNetwork
     ? networkUtils.getNetworkIdFromShortCode({ shortCode: initialNetwork }) ||
       initialNetwork
@@ -729,7 +735,7 @@ function MarketDetailV2(
   const setSplitViewDetailFullscreen = useSetSplitViewDetailFullscreen();
   const [isChartFullscreen, setIsChartFullscreen] = useState(false);
   const { isTradingViewNative, toggleChartMode } = useMarketDetailChartMode();
-  const { detailKind } = resolveMarketDetailAnalyticsAsset(props.route.params);
+  const { detailKind } = resolveMarketDetailAnalyticsAsset(routeParams);
   const isDesktopChartLayout = media.gtLg && !platformEnv.isNative;
   // Mobile layouts can show the native chart while TradingView is preferred,
   // e.g. for a stock's share price, so they leave fullscreen themselves when
@@ -744,14 +750,11 @@ function MarketDetailV2(
   >(
     () => ({
       gestures: [],
-      excludeStartEdgeWidth:
-        platformEnv.isNativeIOS &&
-        hasPreviousScreen &&
-        !effectiveIsChartFullscreen
-          ? MARKET_DETAIL_BACK_SWIPE_EDGE_WIDTH
-          : 0,
+      excludeStartEdgeWidth: effectiveIsChartFullscreen
+        ? 0
+        : backSwipeEdgeWidth,
     }),
-    [effectiveIsChartFullscreen, hasPreviousScreen],
+    [backSwipeEdgeWidth, effectiveIsChartFullscreen],
   );
   const handleChartFullscreenChange = useCallback(
     (isFullscreen: boolean) => {
@@ -812,7 +815,7 @@ function MarketDetailV2(
       // Native stack checks the touch position after activation. Leave room
       // for the initial movement beyond the 32-point edge reserved by children.
       gestureResponseDistance: {
-        end: MARKET_DETAIL_BACK_SWIPE_EDGE_WIDTH * 2,
+        end: BACK_SWIPE_EDGE_WIDTH * 2,
       },
     });
   }, [navigation]);
@@ -885,6 +888,14 @@ function MarketDetailV2(
       </AccountSelectorProviderMirror>
     </HeaderScrollGestureContext.Provider>
   );
+}
+
+function MarketDetailV2(props: IMarketDetailV2Props) {
+  const safeParams = getSafeMarketDetailRouteParams(props.route?.params);
+  if (!hasValidMarketDetailTarget(safeParams)) {
+    return <MarketDetailInvalidParamsFallback navigation={props.navigation} />;
+  }
+  return <MarketDetailV2Content {...props} routeParams={safeParams} />;
 }
 
 export { MarketDetailV2 };

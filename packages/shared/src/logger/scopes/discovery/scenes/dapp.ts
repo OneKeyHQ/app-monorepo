@@ -1,3 +1,4 @@
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 
 import { BaseScene } from '../../../base/baseScene';
@@ -27,7 +28,14 @@ export class DappScene extends BaseScene {
     dappCatalog?: string;
     enterMethod: EEnterMethod;
   }) {
-    return params;
+    return {
+      ...params,
+      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
+      dappName: uriUtils.sanitizeTextForTelemetry(
+        params.dappName,
+        params.dappDomain,
+      ),
+    };
   }
 
   @LogToServer()
@@ -39,7 +47,14 @@ export class DappScene extends BaseScene {
     network?: string;
     failReason?: string;
   }) {
-    return params;
+    return {
+      ...params,
+      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
+      dappName: uriUtils.sanitizeTextForTelemetry(
+        params.dappName,
+        params.dappDomain,
+      ),
+    };
   }
 
   @LogToLocal({ level: 'info' })
@@ -72,7 +87,10 @@ export class DappScene extends BaseScene {
       | 'ExtPanel'
       | 'ExtFloatingTrigger';
   }) {
-    return params;
+    return {
+      ...params,
+      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
+    };
   }
 
   @LogToServer()

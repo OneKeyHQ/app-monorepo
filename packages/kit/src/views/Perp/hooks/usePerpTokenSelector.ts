@@ -2,17 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { debounce } from 'lodash';
 
-import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { usePerpsAllAssetsFilteredAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import {
+  usePerpsTokenSearchAliasesAtom,
+  usePerpsTokenSelectorUniverseAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import {
   usePerpTokenSelectorConfigPersistAtom,
   usePerpsActiveAccountAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { findTokensByAlias } from '@onekeyhq/shared/src/utils/perpsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
 import { DEFAULT_PERP_TOKEN_ACTIVE_TAB } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
@@ -55,31 +56,34 @@ export function usePerpTokenSelector() {
   const tradingUiMode = usePerpsTradingUiMode();
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
   const [searchQuery, setSearchQueryInternal] = useState('');
-  const searchQueryRef = useRef(searchQuery);
-  const actions = useHyperliquidActions();
-  const [{ assetsByDex, query: filteredQuery }] =
-    usePerpsAllAssetsFilteredAtom();
+  const [universe, setUniverse] = usePerpsTokenSelectorUniverseAtom();
+  const [aliases, setAliases] = usePerpsTokenSearchAliasesAtom();
   const [selectorConfig] = usePerpTokenSelectorConfigPersistAtom();
 
-  const allAssetsRef = useRef<IPerpsUniverse[][] | undefined>(undefined);
-  const tokenSearchAliasesRef = useRef<ITokenSearchAliases | undefined>(
-    undefined,
-  );
-  searchQueryRef.current = searchQuery;
+  const assetsByDex = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    const aliasMatches = new Set(
+      query ? findTokensByAlias(query, aliases) : [],
+    );
+    return universe.map((assets) =>
+      assets.filter(
+        (asset) =>
+          !asset.isDelisted &&
+          (!query ||
+            asset.name.toLowerCase().includes(query) ||
+            aliasMatches.has(asset.name)),
+      ),
+    );
+  }, [aliases, searchQuery, universe]);
 
   const refreshAllAssets = useCallback(async () => {
     const [{ universesByDex }, tokenSearchAliases] = await Promise.all([
       backgroundApiProxy.serviceHyperliquid.getTradingUniverse(),
       backgroundApiProxy.serviceHyperliquid.getTokenSearchAliases(),
     ]);
-    allAssetsRef.current = universesByDex || [];
-    tokenSearchAliasesRef.current = tokenSearchAliases;
-    actions.current.updateAllAssetsFiltered({
-      allAssetsByDex: allAssetsRef.current,
-      query: searchQueryRef.current,
-      tokenSearchAliases,
-    });
-  }, [actions]);
+    setUniverse(universesByDex ?? []);
+    if (tokenSearchAliases !== undefined) setAliases(tokenSearchAliases);
+  }, [setAliases, setUniverse]);
 
   useEffect(() => {
     void refreshAllAssets();
@@ -106,31 +110,7 @@ export function usePerpTokenSelector() {
           });
         });
     }
-    return () => {};
-  }, [actions, refreshAllAssets]);
-
-  // Trigger filter update when searchQuery changes
-  useEffect(() => {
-    if (allAssetsRef.current) {
-      actions.current.updateAllAssetsFiltered({
-        allAssetsByDex: allAssetsRef.current,
-        query: searchQuery,
-        tokenSearchAliases: tokenSearchAliasesRef.current,
-      });
-    }
-  }, [actions, searchQuery]);
-
-  // Keep cached data on unmount so re-open is instant; skip if fetch never completed.
-  useEffect(() => {
-    return () => {
-      if (!allAssetsRef.current) return;
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      actions.current.updateAllAssetsFiltered({
-        allAssetsByDex: allAssetsRef.current,
-        query: '',
-      });
-    };
-  }, [actions]);
+  }, [refreshAllAssets]);
 
   const clearSearch = useCallback(() => {
     setSearchQueryInternal('');
@@ -190,9 +170,8 @@ export function usePerpTokenSelector() {
     const sortField = selectorConfig?.field ?? '';
     const sortDirection = selectorConfig?.direction ?? 'desc';
 
-    const normalizedQuery = normalizeSearchQuery(filteredQuery ?? '');
     const current = {
-      query: normalizedQuery,
+      query: searchQuery,
       activeTab,
       sortField,
       sortDirection,
@@ -223,7 +202,7 @@ export function usePerpTokenSelector() {
     });
   }, [
     assetsByDex,
-    filteredQuery,
+    searchQuery,
     logSearchEvent,
     selectorConfig?.activeTab,
     selectorConfig?.direction,
@@ -238,6 +217,7 @@ export function usePerpTokenSelector() {
   );
 
   return {
+    assetsByDex,
     searchQuery,
     setSearchQuery,
     clearSearch,

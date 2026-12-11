@@ -25,6 +25,7 @@ const CANDLE_PARTS = new Set<ITradingViewNativeCandlePart>([
 const LINE_STYLES = ['solid', 'dashed'] as const;
 const BACKGROUND_STYLES = ['solid', 'gradient'] as const;
 const GRID_STYLES = ['both', 'horizontal', 'vertical', 'none'] as const;
+const DATA_PANEL_STYLES = ['window', 'top', 'none'] as const;
 const COLOR_MODES = ['modern', 'classic'] as const;
 const PRICE_COLOR_MODES = ['greenUpRedDown', 'redUpGreenDown'] as const;
 const THEME_COLORS = new Set<string>(
@@ -100,6 +101,10 @@ export function normalizeTradingViewNativeChartSettings(
   const shouldMigrateThemeColors = schemaVersion < 2;
   // Schema 5 saved navigation buttons as enabled by default.
   const shouldResetNavigationButtons = schemaVersion < 6;
+  // Up to schema 6 every install saved tap-to-show as off, its default then,
+  // whether or not the user had opened the settings. It is on by default in
+  // the iOS and Android apps now and stays off elsewhere.
+  const shouldResetClickInteraction = schemaVersion < 7;
 
   const normalizedSettings: ITradingViewNativeChartSettings = {
     schemaVersion: TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION,
@@ -137,10 +142,12 @@ export function normalizeTradingViewNativeChartSettings(
         options.pastEvents,
         fallback.options.pastEvents,
       ),
-      clickInteraction: normalizeBoolean(
-        options.clickInteraction,
-        fallback.options.clickInteraction,
-      ),
+      clickInteraction: shouldResetClickInteraction
+        ? fallback.options.clickInteraction
+        : normalizeBoolean(
+            options.clickInteraction,
+            fallback.options.clickInteraction,
+          ),
       crossLine: normalizeBoolean(
         options.crossLine,
         fallback.options.crossLine,
@@ -197,6 +204,12 @@ export function normalizeTradingViewNativeChartSettings(
         fallback.crossLine.style,
       ),
     },
+    // Settings saved before the data panel existed take the default.
+    dataPanel: normalizeStringUnion(
+      record.dataPanel,
+      DATA_PANEL_STYLES,
+      fallback.dataPanel,
+    ),
     colorMode: normalizeStringUnion(
       record.colorMode,
       COLOR_MODES,
@@ -364,6 +377,7 @@ export function getTradingViewChartSettingsValue(
     },
     grid: { ...normalizedSettings.grid },
     crossLine: { ...normalizedSettings.crossLine },
+    dataPanel: normalizedSettings.dataPanel,
     colorMode: normalizedSettings.colorMode,
     priceColorMode: normalizedSettings.priceColorMode,
   };
@@ -421,6 +435,7 @@ export function getTradingViewNativeChartSettings({
     },
     grid: { ...value.grid },
     crossLine: { ...value.crossLine },
+    dataPanel: value.dataPanel,
     colorMode: value.colorMode,
     priceColorMode: value.priceColorMode,
   };

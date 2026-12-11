@@ -1448,3 +1448,153 @@ test('request sizing accepts an exact-fit file and preflights metadata before wr
     );
   }
 });
+
+test('finalize finds the PR a plan opened under its earlier branch name', async () => {
+  const key = '0123456789ab';
+  const legacy = `i18n/app-feat-ok-1-x-${key}`;
+  const renamed = `i18n/app-feat-x-${key}`;
+  const proposal = {
+    title: 'feat: app copy from feat/x',
+    branchHint: 'app-feat-x',
+    key,
+    previous: [
+      {
+        branchHint: 'app-feat-ok-1-x',
+        title: 'feat: app copy from feat/ok-1-x',
+      },
+    ],
+  };
+  const lookup = (branch) =>
+    `GET ${REPO}/pulls?state=open&base=main&head=${encodeURIComponent(
+      `OneKeyHQ:${branch}`,
+    )}`;
+  const edit = (client) =>
+    client.updateTranslation(translationId('global::cancel', 'zh_CN'), '取消');
+  const probe = new CentralClient({
+    api: fakeApi({}),
+    source: sourceFixture(),
+  });
+  await edit(probe);
+  const zhSha = blobSha(probe.fileText('locales/zh_CN.json'));
+  const openPull = {
+    number: 7,
+    state: 'open',
+    base: { ref: 'main' },
+    html_url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/7',
+    user: { login: 'originalix' },
+    head: { sha: 'c5' },
+  };
+
+  // An earlier version opened the PR under the old name but its answer was lost.
+  const opened = fakeApi({
+    ...commitRoutes().routes,
+    refHead: () => 'c5',
+    [lookup(renamed)]: [],
+    [lookup(legacy)]: [openPull],
+    [`GET ${REPO}/pulls/7`]: openPull,
+    [`GET ${REPO}/compare/main...${legacy}`]: {
+      behind_by: 0,
+      ahead_by: 1,
+      commits: [{ sha: 'c5' }],
+      files: [{ filename: 'projects/app/locales/zh_CN.json', sha: zhSha }],
+    },
+  });
+  const rerun = new CentralClient({ api: opened, source: sourceFixture() });
+  await edit(rerun);
+  const reused = await rerun.finalize(proposal);
+  assert.equal(reused.number, 7);
+  assert.equal(reused.branch, legacy);
+  assert.deepEqual(
+    opened.calls.filter(([method]) => method !== 'GET'),
+    [],
+  );
+
+  // The old branch exists without a PR. Once it is shown to hold only this
+  // change (all of it or none yet), the change is replayed under the new name
+  // and title; the old branch is left alone.
+  const legacyPulls = `GET ${REPO}/pulls?state=open&head=${encodeURIComponent(
+    `OneKeyHQ:${legacy}`,
+  )}`;
+  const stranded = (compared, pulls = []) => {
+    const { routes, bodies } = commitRoutes();
+    const api = fakeApi({
+      ...routes,
+      [lookup(renamed)]: [],
+      [lookup(legacy)]: [],
+      [legacyPulls]: pulls,
+      [`GET ${REPO}/compare/main...${legacy}`]: {
+        behind_by: 0,
+        ahead_by: 1,
+        commits: [{ sha: 'c8' }],
+        files: [{ filename: 'projects/app/locales/zh_CN.json', sha: zhSha }],
+        merge_base_commit: { sha: 'c1' },
+        ...compared,
+      },
+    });
+    return {
+      api,
+      bodies,
+      client: new CentralClient({ api, source: sourceFixture() }),
+    };
+  };
+  for (const compared of [{}, { ahead_by: 0, commits: [], files: [] }]) {
+    const replayed = stranded(compared);
+    await edit(replayed.client);
+    assert.equal((await replayed.client.finalize(proposal)).branch, renamed);
+    assert.equal(replayed.bodies.ref.ref, `refs/heads/${renamed}`);
+    assert.deepEqual(replayed.bodies.commit.variables.input.message, {
+      headline: 'feat: app copy from feat/x',
+    });
+    assert.equal(replayed.bodies.pull.head, renamed);
+    assert.equal(
+      replayed.api.calls.some(
+        ([method, endpoint]) => method !== 'GET' && endpoint.includes(legacy),
+      ),
+      false,
+    );
+  }
+  for (const [compared, pulls, error] of [
+    [
+      { files: [{ filename: 'projects/app/locales/zh_CN.json', sha: 'b7' }] },
+      [],
+      /i18n\/app-feat-ok-1-x-0123456789ab from an earlier apply of this plan holds other content/,
+    ],
+    [
+      {},
+      [
+        {
+          number: 8,
+          html_url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/8',
+        },
+      ],
+      /has an open PR #8/,
+    ],
+  ]) {
+    const other = stranded(compared, pulls);
+    await edit(other.client);
+    await assert.rejects(other.client.finalize(proposal), error);
+    assert.deepEqual(
+      other.api.calls.filter(([method]) => method !== 'GET'),
+      [],
+    );
+  }
+
+  // No trace of the old name: the PR opens under the new one.
+  const { routes, bodies } = commitRoutes();
+  delete routes.refHead;
+  const fresh = new CentralClient({
+    api: fakeApi({
+      ...routes,
+      [lookup(renamed)]: [],
+      [lookup(legacy)]: [],
+      [`GET ${REPO}/git/ref/heads/${renamed}`]: {
+        object: { sha: 'c2abcdef0123' },
+      },
+    }),
+    source: sourceFixture(),
+  });
+  await edit(fresh);
+  assert.equal((await fresh.finalize(proposal)).branch, renamed);
+  assert.equal(bodies.ref.ref, `refs/heads/${renamed}`);
+  assert.equal(bodies.pull.title, 'feat: app copy from feat/x');
+});

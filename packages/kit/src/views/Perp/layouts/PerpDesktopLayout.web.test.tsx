@@ -2,12 +2,13 @@
 
 import type { ReactNode } from 'react';
 
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 
 import { PerpDesktopLayout } from './PerpDesktopLayout.web';
 
 type IMockLayoutState = {
   chartExpanded?: boolean;
+  marketSidebarCollapsed?: boolean;
   chartHeight?: number;
   orderBook?: { visible: boolean };
 };
@@ -23,6 +24,8 @@ type IMockAllotmentProps = {
   vertical?: boolean;
 };
 
+let mockExtraWide = false;
+let mockExtension = false;
 let mockLayoutState: IMockLayoutState;
 const mockMarketPanelMount = jest.fn();
 const mockMarketPanelUnmount = jest.fn();
@@ -64,14 +67,24 @@ jest.mock('@onekeyhq/components', () => {
   ));
   Container.displayName = 'MockContainer';
   return {
-    IconButton: () => <button type="button">toggle</button>,
+    IconButton: ({
+      accessibilityLabel,
+      onPress,
+    }: {
+      accessibilityLabel?: string;
+      onPress?: () => void;
+    }) => (
+      <button type="button" onClick={onPress} aria-label={accessibilityLabel}>
+        toggle
+      </button>
+    ),
     SizableText: ({ children }: { children?: ReactNode }) => (
       <span>{children}</span>
     ),
     Stack: Container,
     XStack: Container,
     YStack: Container,
-    useMedia: () => ({ gtXl: true }),
+    useMedia: () => ({ gtXl: true, gt2xl: mockExtraWide }),
     useTheme: () => mockTheme,
   };
 });
@@ -116,13 +129,17 @@ jest.mock('../components/FavoritesBar/FavoritesBar.web', () => ({
 }));
 jest.mock('../components/MarketDetail/PerpMarketWorkspacePanel', () => ({
   PerpDesktopOrderBookPanel: () => <div>Order book</div>,
-  PerpMarketWorkspacePanel: () => {
+  PerpMarketWorkspacePanel: ({
+    headerLeading,
+  }: {
+    headerLeading?: ReactNode;
+  }) => {
     const React = jest.requireActual<typeof import('react')>('react');
     React.useEffect(() => {
       mockMarketPanelMount();
       return mockMarketPanelUnmount;
     }, []);
-    return <div>Market workspace</div>;
+    return <div>{headerLeading}Market workspace</div>;
   },
 }));
 jest.mock('../components/OrderInfoPanel/PerpOrderInfoPanel', () => ({
@@ -135,8 +152,35 @@ jest.mock('../components/PerpsRecallBanner', () => ({
   PerpsRecallBanner: () => <div>Recall banner</div>,
 }));
 jest.mock('../components/PerpTips', () => ({ PerpTips: () => null }));
-jest.mock('../components/TickerBar/PerpTickerBar', () => ({
-  PerpTickerBar: () => <div>Ticker</div>,
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    get isWeb() {
+      return !mockExtension;
+    },
+    get isExtensionUi() {
+      return mockExtension;
+    },
+  },
+}));
+jest.mock('../components/TokenSelector/PerpTokenSelector', () => ({
+  PerpTokenSelectorSidebar: ({
+    collapsed,
+    onCollapse,
+  }: {
+    collapsed: boolean;
+    onCollapse: () => void;
+  }) => (
+    <div hidden={collapsed}>
+      <input />
+      <button type="button" onClick={onCollapse}>
+        Collapse market
+      </button>
+    </div>
+  ),
+}));
+jest.mock('../components/TickerBar/PerpTickerBarDesktop', () => ({
+  PerpTickerBarDesktop: () => <div>Ticker</div>,
 }));
 jest.mock('../components/TradingPanel/panels/PerpAccountPanel', () => ({
   PerpAccountDebugInfo: () => null,
@@ -150,6 +194,8 @@ jest.mock('../components/TradingPanel/PerpTradingPanel', () => ({
 describe('PerpDesktopLayout web chart split', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockExtraWide = false;
+    mockExtension = false;
     mockAllotmentProps.clear();
     mockAllotmentResize.clear();
     mockTheme = {
@@ -163,6 +209,48 @@ describe('PerpDesktopLayout web chart split', () => {
       orderBook: { visible: true },
     };
   });
+
+  it('mounts the sidebar only on extra-wide screens outside expanded chart mode', () => {
+    const view = render(<PerpDesktopLayout />);
+    expect(view.queryByRole('textbox')).toBeNull();
+
+    mockExtraWide = true;
+    view.rerender(<PerpDesktopLayout />);
+    const search = view.getByRole('textbox');
+    expect(
+      search.compareDocumentPosition(view.getByText('Market workspace')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    mockLayoutState = { ...mockLayoutState, chartExpanded: true };
+    view.rerender(<PerpDesktopLayout />);
+    expect(view.queryByRole('textbox')).toBeNull();
+    expect(mockMarketPanelMount).toHaveBeenCalledTimes(1);
+    expect(mockMarketPanelUnmount).not.toHaveBeenCalled();
+  });
+
+  it.each(['web', 'extension'])(
+    'preserves the search and chart when toggling the %s sidebar',
+    (platform) => {
+      mockExtension = platform === 'extension';
+      mockExtraWide = true;
+      const view = render(<PerpDesktopLayout />);
+      const input = view.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'ETH' } });
+      fireEvent.click(view.getByRole('button', { name: 'Collapse market' }));
+      expect(mockLayoutState.marketSidebarCollapsed).toBe(true);
+      view.rerender(<PerpDesktopLayout />);
+      expect(view.queryByRole('textbox')).toBeNull();
+      fireEvent.click(
+        view.getByRole('button', { name: 'shortcut.show_sidebar' }),
+      );
+      view.rerender(<PerpDesktopLayout />);
+      expect(view.getByDisplayValue('ETH')).toBe(input);
+      expect(view.getByRole('textbox')).toBe(input);
+      expect(mockMarketPanelMount).toHaveBeenCalledTimes(1);
+      expect(mockMarketPanelUnmount).not.toHaveBeenCalled();
+    },
+  );
 
   it('renders only the left chart boundary as draggable', () => {
     render(<PerpDesktopLayout />);

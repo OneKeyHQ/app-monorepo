@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Stack, YStack } from '@onekeyhq/components';
+import { Stack, XStack, YStack, useMedia } from '@onekeyhq/components';
+import type { IYStackProps } from '@onekeyhq/components';
 import { WALLET_TYPE_HD } from '@onekeyhq/shared/src/consts/dbConsts';
 import { IMPL_XMR } from '@onekeyhq/shared/src/engine/engineConsts';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -8,6 +9,7 @@ import type { IHomePageViewedState } from '@onekeyhq/shared/src/logger/scopes/ac
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
+import { HomeBalanceAccountTrigger } from '../../../components/TabPageHeader/components/WalletConnectionGroup';
 import { useHomeBalanceState } from '../../../hooks/useHomeBalanceState';
 import { useWalletTopBannersAtom } from '../../../states/jotai/contexts/accountOverview';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
@@ -17,6 +19,7 @@ import { WalletActions } from '../components/WalletActions';
 import WalletBanner from '../components/WalletBanner';
 import { HomeTestIDs } from '../testIDs';
 
+import { useHomeHeaderInMotion } from './homeHeaderMotion';
 import { HomeOverviewContainer } from './HomeOverviewContainer';
 
 import type { IHomePrivacyActionsPresentation } from '../components/HomePrivacyActions';
@@ -42,13 +45,18 @@ export function useHomeHeaderLayout() {
 
   // Mirror WalletBanner's own render condition so the placeholder height
   // matches what the banner will actually display. WalletBanner returns null
-  // when there's no banner content (no banners and no Tron-resource card);
-  // otherwise the banner band is ~110pt and the header settles at 292pt.
+  // when there are no banners; otherwise the banner band is ~110pt and the
+  // header settles at 292pt.
   const [{ banners }] = useWalletTopBannersAtom();
-  const hasTronCard = Boolean(
-    vaultSettings?.hasResource && account?.id && network?.id,
+  const hasWalletBannerContent = banners.length > 0;
+  // Mirrors HomeOverviewContainer: the energy / bandwidth line under the total
+  // adds a row, so its header height is measured and cached apart.
+  const hasResourceSummary = Boolean(
+    vaultSettings?.hasResource &&
+    account?.id &&
+    network?.id &&
+    !network.isAllNetworks,
   );
-  const hasWalletBannerContent = banners.length > 0 || hasTronCard;
 
   const isWalletNotBackedUp = useMemo(() => {
     if (wallet && wallet.type === WALLET_TYPE_HD && !wallet.backuped) {
@@ -102,6 +110,9 @@ export function useHomeHeaderLayout() {
   let variant = isWalletNotBackedUp
     ? 'backup:plain'
     : `home:${shouldShowBanner ? 'banner' : homeBalanceState}`;
+  if (hasResourceSummary) {
+    variant = `${variant}:resource`;
+  }
   // Zero-balance Enable and Add Money share the description-and-button layout.
   // Keep that measurement when activation completes instead of resetting the header.
   if (
@@ -140,6 +151,23 @@ export function useHomeHeaderLayout() {
   );
 }
 
+// Holds the native header open at its reserved height, except while a part
+// of it folds away (the last banner closing, see homeHeaderMotion): then the
+// header follows its content. Only this frame re-renders as the motion starts
+// and ends; the content inside stays the same.
+function HeaderFrame({
+  reservedHeight,
+  children,
+  ...props
+}: IYStackProps & { reservedHeight?: number }) {
+  const inMotion = useHomeHeaderInMotion();
+  return (
+    <YStack {...props} minHeight={inMotion ? undefined : reservedHeight}>
+      {children}
+    </YStack>
+  );
+}
+
 function BaseHomeHeaderContainer({ layout }: IHomeHeaderContainerProps) {
   const {
     wallet,
@@ -149,6 +177,10 @@ function BaseHomeHeaderContainer({ layout }: IHomeHeaderContainerProps) {
     nativeMinHeight,
     onActionsPresentationChange,
   } = layout;
+  // Wide desktop / web: the action row joins the total's row, on the right.
+  // From the large breakpoint up only: narrower, a long total runs under it.
+  const { gtLg } = useMedia();
+  const actionsInBalanceRow = !platformEnv.isNative && gtLg;
 
   // Funnel denominator for backup / receive completion rates: log once per
   // (walletId, state) tuple seen this session. Skip `unknown` so we don't
@@ -175,11 +207,12 @@ function BaseHomeHeaderContainer({ layout }: IHomeHeaderContainerProps) {
   }, [wallet?.id, wallet?.type, isWalletNotBackedUp, homeBalanceState]);
 
   return (
-    <YStack
-      pb="$8"
+    <HeaderFrame
+      // Small screens: the text tab row adds its own 14 above the labels.
+      pb="$4"
       gap="$5"
-      minHeight={nativeMinHeight}
-      $gtMd={{ gap: '$8' }}
+      reservedHeight={nativeMinHeight}
+      $gtMd={{ gap: '$8', pb: '$8' }}
       bg="$bgApp"
       pointerEvents="box-none"
     >
@@ -194,15 +227,39 @@ function BaseHomeHeaderContainer({ layout }: IHomeHeaderContainerProps) {
         bg="$bgApp"
         pointerEvents="box-none"
       >
-        <HomeHeaderGesture onRefresh={onHomePageRefresh}>
-          <Stack gap="$2.5">
-            <HomeOverviewContainer />
-          </Stack>
-        </HomeHeaderGesture>
-        {isWalletNotBackedUp ? null : (
-          <HomeHeaderGesture onRefresh={onHomePageRefresh}>
-            <WalletActions onPresentationChange={onActionsPresentationChange} />
-          </HomeHeaderGesture>
+        {actionsInBalanceRow ? (
+          <XStack alignItems="center" gap="$5">
+            <Stack gap="$2.5" flex={1} minWidth={0}>
+              <HomeOverviewContainer />
+            </Stack>
+            {isWalletNotBackedUp ? null : (
+              // On the total's 48 line, not the column's middle: networks
+              // with a frozen balance add a link under the total.
+              <WalletActions
+                inBalanceRow
+                onPresentationChange={onActionsPresentationChange}
+                flexShrink={0}
+                alignSelf="flex-start"
+                mt={5}
+              />
+            )}
+          </XStack>
+        ) : (
+          <>
+            <HomeHeaderGesture onRefresh={onHomePageRefresh}>
+              <Stack gap="$2.5">
+                {platformEnv.isNative ? <HomeBalanceAccountTrigger /> : null}
+                <HomeOverviewContainer />
+              </Stack>
+            </HomeHeaderGesture>
+            {isWalletNotBackedUp ? null : (
+              <HomeHeaderGesture onRefresh={onHomePageRefresh}>
+                <WalletActions
+                  onPresentationChange={onActionsPresentationChange}
+                />
+              </HomeHeaderGesture>
+            )}
+          </>
         )}
       </Stack>
       {/* Always mount so initLocalBanners + remote fetch effects run.
@@ -214,7 +271,7 @@ function BaseHomeHeaderContainer({ layout }: IHomeHeaderContainerProps) {
           zero-balance / not-backed-up still works via the `hidden`
           prop. */}
       <WalletBanner hidden={!shouldShowBanner} />
-    </YStack>
+    </HeaderFrame>
   );
 }
 

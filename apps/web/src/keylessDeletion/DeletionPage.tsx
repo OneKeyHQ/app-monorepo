@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components/src/actions/Alert';
+import { Notice } from '@onekeyhq/components/src/actions/Notice';
 import { Toast } from '@onekeyhq/components/src/actions/Toast';
 import { Checkbox } from '@onekeyhq/components/src/forms/Checkbox';
 import { type IInputRef, Input } from '@onekeyhq/components/src/forms/Input';
@@ -403,10 +403,8 @@ function ConfirmStep({
     ETranslations.keyless_deletion_precheck__desc,
   ];
   const warnings = (
-    <Alert
+    <Notice
       type="warning"
-      icon="ErrorOutline"
-      alignItems="flex-start"
       id="deletion-warnings"
       title={intl.formatMessage({
         id: ETranslations.keyless_deletion_scope__title,
@@ -415,12 +413,8 @@ function ConfirmStep({
         <YStack gap="$2" testID="deletion-warning-items">
           {warningItems.map((id) => (
             <XStack key={id} gap="$2">
-              <SizableText color="$textCautionStrong" aria-hidden>
-                •
-              </SizableText>
-              <SizableText color="$textCautionStrong" flex={1}>
-                {intl.formatMessage({ id })}
-              </SizableText>
+              <SizableText aria-hidden>•</SizableText>
+              <SizableText flex={1}>{intl.formatMessage({ id })}</SizableText>
             </XStack>
           ))}
         </YStack>

@@ -246,8 +246,9 @@ describe('useWatchlistColumnsDesktop', () => {
     expect(renderCell('name', spotToken).type).toBe(WatchlistTokenIdentity);
   });
 
-  test('stock listings show the company name and reveal the variant count on hover', () => {
+  test('stock listings lead with the company name over the ticker and reveal the variant count on hover', () => {
     const identity = expand<{
+      primary: ReactElement<{ children: string }>;
       subtitle: ReactElement<{
         resting: ReactElement<{ children: string }>;
         revealed?: ReactElement;
@@ -256,11 +257,12 @@ describe('useWatchlistColumnsDesktop', () => {
     const line = identity.props.subtitle;
 
     expect(line.type).toBe(MarketHoverRevealLine);
-    expect(line.props.resting.props.children).toBe('Apple Inc.');
+    expect(identity.props.primary.props.children).toBe('Apple Inc.');
+    expect(line.props.resting.props.children).toBe('AAPL');
     expect(line.props.revealed).toBeDefined();
   });
 
-  test('stock listings without variants keep the company name alone', () => {
+  test('stock listings without variants keep the ticker alone', () => {
     const identity = expand<{
       subtitle: ReactElement<{ revealed?: ReactElement }>;
     }>(renderCell('name', { ...stockListing, stockVariants: undefined }));
@@ -297,6 +299,35 @@ describe('useWatchlistColumnsDesktop', () => {
       expect(line.props.revealed?.props.address).toBe(spotToken.address);
     });
 
+    test.each([
+      ['evm--1', 'Ethereum', '0x0000000000000000000000000000000000000000'],
+      ['btc--0', 'Bitcoin', 'native'],
+    ])(
+      'does not reveal the %s native marker as a contract address',
+      (networkId, name, address) => {
+        const record = {
+          ...spotToken,
+          networkId,
+          chainId: networkId,
+          name,
+          isNative: true,
+          address,
+          quoteAddress: '',
+        };
+        const line = expand<{
+          resting: ReactElement<{ children: string }>;
+          revealed?: ReactElement;
+        }>(subtitleOf(record));
+
+        expect(line.props.resting.props.children).toBe(name);
+        expect(line.props.revealed).toBeUndefined();
+        const star = renderCell('star', record).props.children as ReactElement<{
+          contractAddress?: string;
+        }>;
+        expect(star.props.contractAddress).toBe(record.address);
+      },
+    );
+
     test('still shows a name that repeats the symbol', () => {
       const line = expand<{ resting: ReactElement<{ children: string }> }>(
         subtitleOf({ ...spotToken, name: 'CASHCAT' }),
@@ -304,6 +335,24 @@ describe('useWatchlistColumnsDesktop', () => {
       expect(line.type).toBe(MarketHoverRevealLine);
       expect(line.props.resting.props.children).toBe('CASHCAT');
     });
+
+    test.each(['0x2::sui::SUI', `0x${'0'.repeat(63)}2::sui::SUI`])(
+      'keeps the native SUI coin type %s copyable on hover',
+      (address) => {
+        const line = expand<{ revealed?: ReactElement<{ address: string }> }>(
+          subtitleOf({
+            ...spotToken,
+            name: 'Sui',
+            networkId: 'sui--mainnet',
+            chainId: 'sui--mainnet',
+            address,
+            isNative: true,
+          }),
+        );
+        expect(line.props.revealed?.type).toBe(TokenContractAddressLine);
+        expect(line.props.revealed?.props.address).toBe(address);
+      },
+    );
 
     test('lets the address take the line when the token has no name', () => {
       const line = expand<{ address: string }>(

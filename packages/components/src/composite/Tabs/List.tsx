@@ -4,6 +4,7 @@ import type {
   ComponentType,
   MouseEventHandler,
   ReactNode,
+  Ref,
 } from 'react';
 import {
   isValidElement,
@@ -34,6 +35,7 @@ import type { FlashListProps } from '@shopify/flash-list';
 import type {
   CollectionCellRendererParams,
   ListRowProps,
+  WindowScrollerChildProps,
 } from 'react-virtualized';
 
 type IListProps<Item> = FlashListProps<Item>;
@@ -110,7 +112,80 @@ const renderElement = (Element: ReactNode | ComponentType<any>) => {
   return <Component />;
 };
 
-export function List<Item>({
+export type IListViewport = Omit<WindowScrollerChildProps, 'children'> & {
+  updateListContainerHeight?: () => void;
+};
+
+type IWebListProps<Item> = Omit<
+  IListProps<Item>,
+  'ListEmptyComponent' | 'contentContainerStyle' | 'onEndReached'
+> &
+  Partial<
+    Pick<
+      ISectionListProps<Item>,
+      'sections' | 'renderSectionHeader' | 'renderSectionFooter'
+    >
+  > & {
+    ref?: Ref<{ recomputeLayout: () => void }>;
+    ListEmptyComponent?: ReactNode | ComponentType<any>;
+    contentContainerStyle?: CSSProperties;
+    horizontalPadding?: number;
+    onEndReached?: (info: { distanceFromEnd: number }) => void;
+    onEndReachedThreshold?: number;
+    onMouseEnter?: MouseEventHandler<HTMLDivElement>;
+    onMouseLeave?: MouseEventHandler<HTMLDivElement>;
+    /**
+     * Web-only fast path. See `IGetWebRowHeight` doc above. No-op on native.
+     */
+    getWebRowHeight?: IGetWebRowHeight<Item>;
+    webOverscanRowCount?: number;
+  };
+
+export function List<Item>(props: IWebListProps<Item>) {
+  const viewport = useTabsScrollContext();
+  const legacyRegisterChild = viewport.registerChild;
+  const currentTabName = useTabNameContext();
+  const { focusedTab, scrollTabElementsRef, requestRemeasure } =
+    useTabsContext();
+  const focusedTabValue = useConvertAnimatedToValue(focusedTab, '');
+  const registerChild = useCallback(
+    (element?: Element | null) => {
+      if (!element) {
+        legacyRegisterChild(element);
+        return;
+      }
+      const next = element as HTMLElement;
+      const previous = scrollTabElementsRef.current[currentTabName]?.element;
+      scrollTabElementsRef.current[currentTabName] = {
+        ...scrollTabElementsRef.current[currentTabName],
+        element: next,
+      };
+      legacyRegisterChild(element);
+      if (next && next !== previous) requestRemeasure?.();
+    },
+    [
+      currentTabName,
+      requestRemeasure,
+      scrollTabElementsRef,
+      legacyRegisterChild,
+    ],
+  );
+  const listViewport = useMemo(
+    () => ({ ...viewport, registerChild }),
+    [viewport, registerChild],
+  );
+  return (
+    <ScrollContainerList
+      {...props}
+      viewport={listViewport}
+      isVisible={focusedTabValue === currentTabName}
+    />
+  );
+}
+
+export function ScrollContainerList<Item>({
+  viewport,
+  isVisible,
   ref: parentRef,
   renderItem,
   data,
@@ -133,21 +208,10 @@ export function List<Item>({
   onMouseLeave,
   getWebRowHeight,
   webOverscanRowCount = 60,
-}: Omit<IListProps<Item>, 'ListEmptyComponent'> &
-  Omit<ISectionListProps<Item>, 'ListEmptyComponent'> & {
-    ListEmptyComponent?: ReactNode | ComponentType<any>;
-    contentContainerStyle?: CSSProperties;
-    horizontalPadding?: number;
-    onEndReached?: () => void;
-    onEndReachedThreshold?: number;
-    onMouseEnter?: MouseEventHandler<HTMLDivElement>;
-    onMouseLeave?: MouseEventHandler<HTMLDivElement>;
-    /**
-     * Web-only fast path. See `IGetWebRowHeight` doc above. No-op on native.
-     */
-    getWebRowHeight?: IGetWebRowHeight<Item>;
-    webOverscanRowCount?: number;
-  }) {
+}: IWebListProps<Item> & {
+  viewport: IListViewport;
+  isVisible: boolean;
+}) {
   const {
     registerChild,
     height,
@@ -156,20 +220,13 @@ export function List<Item>({
     onChildScroll,
     scrollTop,
     updateListContainerHeight,
-  } = useTabsScrollContext();
+  } = viewport;
 
   const width = useMemo(() => {
     return tabWidth - horizontalPadding;
   }, [tabWidth, horizontalPadding]);
-  const currentTabName = useTabNameContext();
-  const { focusedTab, requestRemeasure } = useTabsContext();
-
-  const focusedTabValue = useConvertAnimatedToValue(focusedTab, '');
-
   const ref = useRef<Element>(null);
   const [contentHeight, setContentHeight] = useState<number | undefined>();
-
-  const scrollTabElementsRef = useTabsContext().scrollTabElementsRef;
 
   const listData: IListData<Item>[] = useMemo(() => {
     if (!data?.length && !sections?.length) {
@@ -325,37 +382,10 @@ export function List<Item>({
     [listData, resolveStaticHeight, cache],
   );
 
-  const isVisible = useMemo(() => {
-    return focusedTabValue === currentTabName;
-  }, [focusedTabValue, currentTabName]);
-
   const prevIsVisibleRef = useRef(isVisible);
-
   useEffect(() => {
-    if (focusedTabValue === currentTabName) {
-      if (
-        scrollTabElementsRef?.current &&
-        !scrollTabElementsRef?.current[currentTabName]
-      ) {
-        scrollTabElementsRef.current[currentTabName] = {} as any;
-      }
-      const next = ref.current as HTMLElement;
-      const prev = scrollTabElementsRef.current[currentTabName].element;
-      scrollTabElementsRef.current[currentTabName].element = next;
-      registerChild(next);
-      // Notify the Container so it can attach its ResizeObserver to this
-      // element immediately, instead of polling for it.
-      if (next && next !== prev) {
-        requestRemeasure?.();
-      }
-    }
-  }, [
-    focusedTabValue,
-    currentTabName,
-    registerChild,
-    scrollTabElementsRef,
-    requestRemeasure,
-  ]);
+    if (isVisible && ref.current) registerChild(ref.current);
+  }, [isVisible, registerChild]);
 
   const listRef = useRef<typeof VirtualizedList>(null);
 
@@ -729,7 +759,12 @@ export function List<Item>({
         const scrollPosition = (currentScrollTop + clientHeight) / scrollHeight;
 
         if (scrollPosition >= 1 - threshold) {
-          onEndReached();
+          onEndReached({
+            distanceFromEnd: Math.max(
+              0,
+              scrollHeight - currentScrollTop - clientHeight,
+            ),
+          });
         }
       }
     },

@@ -8,6 +8,7 @@ import { Dialog } from '@onekeyhq/components';
 import {
   OneKeyLocalError,
   PrimeLoginDialogCancelError,
+  PrimeLoginDialogViewPrimeError,
 } from '@onekeyhq/shared/src/errors';
 import {
   EOneKeyIdLoginWithLocalKeylessPrepareStatus,
@@ -128,6 +129,7 @@ type ILoginDialogContentProps = {
   onReopenAfterOAuthFailure: (options?: {
     showKeylessLogoutAction?: boolean;
   }) => void;
+  onViewPrime: () => Promise<void>;
 };
 
 function getDialogContentProps(index: number): ILoginDialogContentProps {
@@ -227,6 +229,26 @@ describe('useOneKeyAuth login dialog lifecycle', () => {
     await expect(loginPromise).rejects.toBeInstanceOf(
       PrimeLoginDialogCancelError,
     );
+  });
+
+  test('settles a Get Prime press as view Prime, not as a cancel', async () => {
+    const { result } = renderHook(() => useOneKeyAuth());
+    const loginError = result.current.loginOneKeyId().catch((e: unknown) => e);
+
+    await waitFor(() => {
+      expect(Dialog.show).toHaveBeenCalledTimes(1);
+    });
+    const dialog = getDialogContentProps(0);
+    const options = jest.mocked(Dialog.show).mock.calls[0]?.[0];
+
+    await act(async () => {
+      await dialog.onViewPrime();
+      // Closing the dialog reports its own close afterwards.
+      await options?.onClose?.();
+    });
+
+    expect(mockDialogCloses[0]).toHaveBeenCalledTimes(1);
+    expect(await loginError).toBeInstanceOf(PrimeLoginDialogViewPrimeError);
   });
 
   test.each([

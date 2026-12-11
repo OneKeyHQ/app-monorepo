@@ -163,9 +163,9 @@ const CHIP_COLORS = {
     text: '$textCritical',
   },
   update: {
-    bg: '$bgInfoSubdued',
-    border: '$borderInfoSubdued',
-    text: '$textInfo',
+    bg: '$bgSuccessSubdued',
+    border: '$borderSuccessSubdued',
+    text: '$textSuccess',
   },
 } as const;
 
@@ -654,12 +654,14 @@ function DeviceManagementV2ListWeb() {
       void refreshHwQrWalletList();
     };
     appEventBus.on(EAppEventBusNames.WalletUpdate, refreshWallets);
+    appEventBus.on(EAppEventBusNames.WalletRemove, refreshWallets);
     appEventBus.on(
       EAppEventBusNames.FirmwareUpdateDetectStatusChanged,
       refreshFirmwareStatus,
     );
     return () => {
       appEventBus.off(EAppEventBusNames.WalletUpdate, refreshWallets);
+      appEventBus.off(EAppEventBusNames.WalletRemove, refreshWallets);
       appEventBus.off(
         EAppEventBusNames.FirmwareUpdateDetectStatusChanged,
         refreshFirmwareStatus,

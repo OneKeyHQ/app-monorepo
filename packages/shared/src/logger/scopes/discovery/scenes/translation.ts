@@ -1,3 +1,4 @@
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type {
   ETranslateDisplayMode,
   ETranslateEngine,
@@ -17,6 +18,9 @@ export class TranslationScene extends BaseScene {
     // Host name only, never the full URL.
     dappDomain: string;
   }) {
-    return params;
+    return {
+      ...params,
+      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
+    };
   }
 }

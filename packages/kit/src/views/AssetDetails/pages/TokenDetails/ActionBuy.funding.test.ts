@@ -9,10 +9,14 @@ const mockBackupCheck = jest.fn<Promise<boolean>, unknown[]>();
 const mockWidgetUrl = jest.fn<Promise<{ url: string }>, unknown[]>();
 const mockOpenUrl = jest.fn<void, unknown[]>();
 const mockIsTokenSupported = jest.fn<Promise<boolean>, unknown[]>();
+const mockTryOpenHeadlessBuy = jest.fn<Promise<boolean>, unknown[]>();
+const mockToastError = jest.fn();
 let mockSupportLoader: (() => Promise<unknown>) | undefined;
 let mockSupport = { buy: false, sell: false, resolved: true };
 
-jest.mock('@onekeyhq/components', () => ({}));
+jest.mock('@onekeyhq/components', () => ({
+  Toast: { error: (...args: unknown[]): unknown => mockToastError(...args) },
+}));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -41,7 +45,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock(
   '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless',
   () => ({
-    tryOpenHeadlessBuy: async () => false,
+    tryOpenHeadlessBuy: (...args: unknown[]) => mockTryOpenHeadlessBuy(...args),
   }),
 );
 jest.mock(
@@ -97,6 +101,8 @@ beforeEach(() => {
   mockSupport = { buy: false, sell: false, resolved: true };
   mockSupportLoader = undefined;
   mockIsTokenSupported.mockReset().mockResolvedValue(true);
+  mockTryOpenHeadlessBuy.mockReset().mockResolvedValue(false);
+  mockToastError.mockReset();
 });
 
 it('checks only buy support for a funding action', async () => {
@@ -169,7 +175,7 @@ it('does not open a buy URL after its owner becomes stale while the URL is loadi
   await started.promise;
   current = false;
   result.resolve({ url: 'https://example.test/buy' });
-  await pending;
+  await expect(pending).resolves.toBe(false);
   expect(mockOpenUrl).not.toHaveBeenCalled();
 });
 
@@ -188,18 +194,55 @@ it('does not request a buy URL after the owner changes during the backup check',
   await started.promise;
   current = false;
   result.resolve(false);
-  await pending;
+  await expect(pending).resolves.toBe(false);
   expect(mockWidgetUrl).not.toHaveBeenCalled();
   expect(mockOpenUrl).not.toHaveBeenCalled();
 });
 
 it('opens the buy URL when the same owner remains current', async () => {
-  await openFiatCryptoWidget({
-    ...params,
-    actionGuard: { isCurrent: () => true, verifyCurrent: async () => true },
-  });
+  await expect(
+    openFiatCryptoWidget({
+      ...params,
+      actionGuard: { isCurrent: () => true, verifyCurrent: async () => true },
+    }),
+  ).resolves.toBe(true);
   expect(mockWidgetUrl).toHaveBeenCalledWith(
     expect.objectContaining({ type: 'buy' }),
   );
   expect(mockOpenUrl).toHaveBeenCalledWith('https://example.test/buy');
+});
+
+// Earn's ways row keeps its state when nothing opened (useEarnWays)
+describe('what openFiatCryptoWidget resolves', () => {
+  it('is false for a wallet not backed up', async () => {
+    mockBackupCheck.mockResolvedValue(true);
+    await expect(openFiatCryptoWidget(params)).resolves.toBe(false);
+    expect(mockWidgetUrl).not.toHaveBeenCalled();
+  });
+
+  it('is false without a widget URL', async () => {
+    mockWidgetUrl.mockResolvedValue({ url: '' });
+    await expect(openFiatCryptoWidget(params)).resolves.toBe(false);
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+    expect(mockOpenUrl).not.toHaveBeenCalled();
+  });
+
+  it('is true once the native headless buy takes it', async () => {
+    mockTryOpenHeadlessBuy.mockResolvedValue(true);
+    await expect(openFiatCryptoWidget(params)).resolves.toBe(true);
+    expect(mockWidgetUrl).not.toHaveBeenCalled();
+  });
+
+  it('is false for an owner already stale', async () => {
+    await expect(
+      openFiatCryptoWidget({
+        ...params,
+        actionGuard: {
+          isCurrent: () => false,
+          verifyCurrent: async () => true,
+        },
+      }),
+    ).resolves.toBe(false);
+    expect(mockBackupCheck).not.toHaveBeenCalled();
+  });
 });

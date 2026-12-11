@@ -13,12 +13,12 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   IconButton,
-  PROPORTIONAL_NUMS,
   Skeleton,
   XStack,
   YStack,
 } from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
+import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletPasswordAlert';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   settingsValuePersistAtom,
@@ -52,8 +52,11 @@ import backgroundApiProxy from '../../../background/instance/backgroundApiProxy'
 import { getActiveWalletLocalSecretEnvelopeCredentialId } from '../../../components/AccountSelector/hooks/useWalletLocalSecretEnvelopePreflight';
 import { WalletLocalSecretEnvelopeStatus } from '../../../components/AccountSelector/WalletLocalSecretEnvelopeStatus';
 import NumberSizeableTextWrapper from '../../../components/NumberSizeableTextWrapper';
-import { HERO_BALANCE_FIT_PROPS } from '../../../components/NumberSizeableTextWrapper/heroBalanceFit';
-import { showResourceDetailsDialog } from '../../../components/Resource';
+import {
+  HERO_BALANCE_FIT_PROPS,
+  useHeroBalanceRowFit,
+} from '../../../components/NumberSizeableTextWrapper/heroBalanceFit';
+import { ResourceSummary } from '../../../components/Resource';
 import { useDebounce } from '../../../hooks/useDebounce';
 import {
   useAccountDeFiOverviewAtom,
@@ -70,7 +73,6 @@ import {
 import { buildOverviewOwnerKey } from '../../../states/jotai/contexts/accountOverview/atoms';
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
 import { convertFiat } from '../../../utils/fiatConvert';
-import { LocalWalletPasswordAlert } from '../../AssetDetails/pages/TokenDetails/LocalWalletPasswordAlert';
 import { showBalanceDetailsDialog } from '../components/BalanceDetailsDialog';
 import { roundPortfolioTotal } from '../components/DeFiListBlock/formatPortfolioTotal';
 import { useHomeWalletTabSupport } from '../hooks/useHomeWalletTabSupport';
@@ -106,22 +108,12 @@ function isHomeOverviewRefreshTab(
 
 function HomeOverviewContainer() {
   const num = 0;
+  const balanceFit = useHeroBalanceRowFit();
   const { activeAccount } = useActiveAccount({ num });
   const { account, network, wallet, deriveInfoItems, vaultSettings } =
     activeAccount;
   const localSecretEnvelopeCredentialId =
     getActiveWalletLocalSecretEnvelopeCredentialId(activeAccount);
-  const resourceDialogInstance = useRef<IDialogInstance | null>(null);
-  const handleResourceDetailsOnPress = useCallback(() => {
-    if (resourceDialogInstance.current) return;
-    resourceDialogInstance.current = showResourceDetailsDialog({
-      accountId: account?.id ?? '',
-      networkId: network?.id ?? '',
-      onClose: () => {
-        resourceDialogInstance.current = null;
-      },
-    });
-  }, [account?.id, network?.id]);
   const intl = useIntl();
 
   const [isRefreshingWorth, setIsRefreshingWorth] = useState(false);
@@ -651,13 +643,14 @@ function HomeOverviewContainer() {
       <IconButton
         icon="RefreshCcwOutline"
         variant="tertiary"
+        aria-label={intl.formatMessage({ id: ETranslations.global_refresh })}
         loading={isLoading}
         onPress={handleRefreshWorth}
         testID="wallet-refresh-manually"
         trackID="wallet-refresh-manually"
       />
     );
-  }, [handleRefreshWorth, isLoading, isWalletNotBackedUp]);
+  }, [handleRefreshWorth, intl, isLoading, isWalletNotBackedUp]);
 
   const handleBalanceOnPress = useCallback(async () => {
     const settingsValue = await settingsValuePersistAtom.get();
@@ -667,6 +660,18 @@ function HomeOverviewContainer() {
       hideValue: !settingsValue.hideValue,
     });
   }, []);
+
+  // Web: pressing the balance hides it, so it is a real button for the
+  // keyboard too; the amount it shows stays its spoken name.
+  const handleBalanceKeyDown = useCallback(
+    (event: { key: string; preventDefault: () => void }) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        void handleBalanceOnPress();
+      }
+    },
+    [handleBalanceOnPress],
+  );
 
   const handleBalanceDetailsOnPress = useCallback(() => {
     if (balanceDialogInstance?.current) {
@@ -1337,6 +1342,12 @@ function HomeOverviewContainer() {
                 outlineStyle: 'solid',
               }}
               onPress={handleBalanceOnPress}
+              {...(!platformEnv.isNative && {
+                role: 'button',
+                tabIndex: 0,
+                onKeyDown: handleBalanceKeyDown,
+              })}
+              ref={balanceFit.ref}
               testID={HomeTestIDs.totalBalance}
             >
               <NumberSizeableTextWrapper
@@ -1344,12 +1355,12 @@ function HomeOverviewContainer() {
                 splitDecimal
                 flexShrink={1}
                 minWidth={0}
-                fontSize={48}
+                fontSize={balanceFit.fontSize}
                 lineHeight={48}
                 fontWeight={500}
-                // Large hero balance reads better with the font's natural
-                // proportional figures than equal-width tabular ones.
-                fontVariant={PROPORTIONAL_NUMS}
+                // Tabular figures (the app default): every digit is as wide as
+                // the next, so the refresh button beside the total stays put as
+                // its digits change.
                 {...HERO_BALANCE_FIT_PROPS}
                 {...numberFormatter}
               >
@@ -1373,6 +1384,16 @@ function HomeOverviewContainer() {
           })}
         </Button>
       ) : undefined}
+      {vaultSettings?.hasResource &&
+      account?.id &&
+      network?.id &&
+      !network.isAllNetworks ? (
+        <ResourceSummary
+          key={`${account.id}-${network.id}`}
+          accountId={account.id}
+          networkId={network.id}
+        />
+      ) : null}
       {vaultSettings?.localWallet &&
       account?.id &&
       network?.id &&
@@ -1385,22 +1406,6 @@ function HomeOverviewContainer() {
           />
         </YStack>
       ) : null}
-      {isWalletNotBackedUp && vaultSettings?.hasResource ? (
-        <Button
-          testID="home-btn"
-          onPress={handleResourceDetailsOnPress}
-          variant="tertiary"
-          size="small"
-          iconAfter="InfoCircleOutline"
-          px="$1"
-          py="$0.5"
-          mx="$-1"
-        >
-          {intl.formatMessage({
-            id: vaultSettings.resourceKey,
-          })}
-        </Button>
-      ) : undefined}
     </YStack>
   );
 }

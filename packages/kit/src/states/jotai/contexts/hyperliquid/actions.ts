@@ -77,7 +77,6 @@ import {
   getPerpsOrderAmendKind,
 } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
 import {
-  findTokensByAlias,
   formatPriceToSignificantDigits,
   formatSpotAssetCtx,
   getTriggerEffectivePrice,
@@ -85,7 +84,6 @@ import {
   isSpotInstrument,
   resolveTradingSize,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
 import {
   getPerpsL2BookSnapshotCacheKeys,
   swrCacheUtils,
@@ -102,7 +100,9 @@ import {
   EPerpsSizeInputMode,
   ETriggerOrderType,
   type IL2BookOptions,
+  type IOrderOpenParams,
   type IPerpOrderBookTickOptionPersist,
+  type IPerpsPositionSession,
   type IPerpsTradeAnalyticsContext,
   type IPerpsTradingUiMode,
   type IPlaceOrderByCoinParams,
@@ -115,6 +115,8 @@ import {
   connectionStateAtom,
   contextAtomMethod,
   emptyPerpsPositions,
+  getPerpsPositionSession,
+  isCurrentPerpsPositionSession,
   l2BookAtom,
   limitPriceSeedAtom,
   openTokenSelectorsAtom,
@@ -124,11 +126,9 @@ import {
   perpsActivePositionAtom,
   perpsActiveTwapOrdersAtom,
   perpsAllAssetCtxsAtom,
-  perpsAllAssetsFilteredAtom,
   perpsAllMidsAtom,
   perpsL2BookColdCacheAtom,
   perpsLedgerUpdatesAtom,
-  perpsTokenSearchAliasesAtom,
   perpsTwapHistoryAtom,
   perpsTwapSliceFillsAtom,
   subscriptionActiveAtom,
@@ -153,6 +153,7 @@ import {
   getPerpsActiveAccountChangedMessage,
   getPerpsOrderChangedMessage,
   getPerpsOrderNoLongerEligibleForChaseMessage,
+  getPerpsPositionOrAccountChangedMessage,
   getPerpsTargetMarketDataChangedMessage,
   getPerpsTokenInfoNotFoundMessage,
   getPerpsTradingNotEnabledMessage,
@@ -810,59 +811,6 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     });
   });
 
-  updateAllAssetsFiltered = contextAtomMethod(
-    (
-      get,
-      set,
-      data: {
-        allAssetsByDex: HL.IPerpsUniverse[][];
-        query: string;
-        tokenSearchAliases?: ITokenSearchAliases;
-      },
-    ) => {
-      const { allAssetsByDex, query, tokenSearchAliases } = data;
-      const searchQuery = query?.trim()?.toLowerCase();
-
-      // Update tokenSearchAliases atom if provided
-      if (tokenSearchAliases !== undefined) {
-        set(perpsTokenSearchAliasesAtom(), tokenSearchAliases);
-      }
-
-      // Pre-compute alias matched symbols using server aliases
-      const currentAliases =
-        tokenSearchAliases ?? get(perpsTokenSearchAliasesAtom());
-      const aliasMatchedSymbols = searchQuery
-        ? new Set(findTokensByAlias(searchQuery, currentAliases))
-        : new Set<string>();
-
-      const assetsByDex = allAssetsByDex.map((assets) => {
-        if (!searchQuery) {
-          return assets.filter((token) => !token.isDelisted);
-        }
-        return assets.filter((token) => {
-          if (token.isDelisted) return false;
-
-          // 1. Match token.name (original logic)
-          if (token.name?.toLowerCase().includes(searchQuery)) {
-            return true;
-          }
-
-          // 2. Match alias
-          if (aliasMatchedSymbols.has(token.name)) {
-            return true;
-          }
-
-          return false;
-        });
-      });
-
-      set(perpsAllAssetsFilteredAtom(), {
-        assetsByDex,
-        query,
-      });
-    },
-  );
-
   updateWebData2 = contextAtomMethod(async (get, set, data: HL.IWsWebData2) => {
     this.updateAllAssetCtxs.call(set, data);
 
@@ -877,7 +825,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     }
     if (activeAccountAddress && activeAccountAddress === dataUser) {
       // Update active positions from webData2
-      if (data?.clearinghouseState) {
+      if (data?.clearinghouseState && getPerpsPositionSession() === undefined) {
         const positions = data.clearinghouseState.assetPositions || [];
         const activePositions = sortActivePerpsPositions(
           getActivePerpsPositions(positions),
@@ -986,8 +934,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
   });
 
   updateAllDexsClearinghouseState = contextAtomMethod(
-    async (get, set, data: HL.IWsAllDexsClearinghouseState) => {
+    async (
+      get,
+      set,
+      data: HL.IWsAllDexsClearinghouseState,
+      positionSession?: IPerpsPositionSession,
+      positionConfirmation?: string,
+    ) => {
       const activeAccount = await perpsActiveAccountAtom.get();
+      if (!isCurrentPerpsPositionSession(positionSession)) return;
       const activeAccountAddress = normalizePerpsAccountAddress(
         activeAccount?.accountAddress,
       );
@@ -1049,8 +1004,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
       set(perpsActivePositionAtom(), {
         accountAddress: activeAccountAddress,
+        positionSession,
         activePositions,
       });
+      if (positionSession && positionConfirmation) {
+        // The background keeps retrying until the current owner is accepted in main.
+        await backgroundApiProxy.serviceHyperliquidSubscription
+          .acknowledgePositionSnapshot(positionConfirmation)
+          .catch(() => undefined);
+      }
     },
   );
 
@@ -3410,6 +3372,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress?: string;
+        reviewedMarket?: IOrderOpenParams['reviewedMarket'];
         tradingUiMode?: IPerpsTradingUiMode;
         formData?: ITradingFormData;
         slippage?: number;
@@ -3455,6 +3418,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             const result =
               await backgroundApiProxy.serviceHyperliquidExchange.orderOpen({
                 assetId: params.assetId,
+                reviewedMarket: params.reviewedMarket,
                 tradingUiMode: params.tradingUiMode,
                 expectedAccountAddress: params.expectedAccountAddress,
                 isBuy: formData.side === 'long',
@@ -4046,6 +4010,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress?: string;
+        reviewedMarket?: IOrderOpenParams['reviewedMarket'];
         tradingUiMode?: IPerpsTradingUiMode;
         formData?: ITradingFormData;
         slippage?: number;
@@ -4140,6 +4105,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
       return this.orderOpen.call(set, {
         assetId: params.assetId,
+        reviewedMarket: params.reviewedMarket,
         expectedAccountAddress: params.expectedAccountAddress,
         tradingUiMode: params.tradingUiMode,
         formData,
@@ -4733,6 +4699,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ) => {
       return withToast({
         asyncFn: async () => {
+          const session = getPerpsPositionSession();
           const { activePositions: positions, accountAddress } = get(
             perpsActivePositionAtom(),
           );
@@ -4844,6 +4811,11 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             return;
           }
 
+          if (session !== getPerpsPositionSession()) {
+            const message = getPerpsPositionOrAccountChangedMessage();
+            Toast.error({ title: message });
+            throw new OneKeyLocalError(message);
+          }
           await this.ordersClose.call(set, positionsToClose, {
             expectedAccountAddress,
           });
@@ -5020,7 +4992,6 @@ export function useHyperliquidActions() {
   const setTradeRouteViewState = actions.setTradeRouteViewState.use();
   const setTokenSelectorOpen = actions.setTokenSelectorOpen.use();
   const changeActivePerpsAccount = actions.changeActivePerpsAccount.use();
-  const updateAllAssetsFiltered = actions.updateAllAssetsFiltered.use();
   const ensureTradingEnabled = actions.ensureTradingEnabled.use();
   const refreshAllPerpsData = actions.refreshAllPerpsData.use();
   const getTokenSzDecimals = actions.getTokenSzDecimals.use();
@@ -5036,7 +5007,6 @@ export function useHyperliquidActions() {
     actions.hydrateAllDexsAssetCtxsSnapshotCache.use();
 
   const currentActions = {
-    updateAllAssetsFiltered,
     updateAllMids,
     markAllAssetCtxsRequired,
     markAllAssetCtxsNotRequired,

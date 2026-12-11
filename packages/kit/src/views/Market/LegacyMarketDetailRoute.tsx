@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -15,6 +15,7 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 import type { ITabMarketParamList } from '@onekeyhq/shared/src/routes';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import type { IMarketTokenDetail } from '@onekeyhq/shared/types/market';
 
 import { MarketDetailV2 } from './MarketDetailV2';
@@ -34,15 +35,23 @@ export default function LegacyMarketDetailRoute(
   props: ILegacyMarketDetailRouteProps,
 ) {
   const intl = useIntl();
-  const { route } = props;
+  const { navigation, route } = props;
   const marketTokenId = route.params.token;
   const preferredToken = route.params.preferredToken;
+  const isUnavailable = isMarketXmrUnavailableOnWeb({
+    assetId: marketTokenId,
+    networkId: preferredToken?.networkId,
+  });
+  useLayoutEffect(() => {
+    if (isUnavailable) navigation.popTo(ETabMarketRoutes.TabMarket);
+  }, [isUnavailable, navigation]);
   const {
     result: legacyDetailResult,
     isLoading,
     run: retry,
   } = usePromiseResult<ILegacyDetailRequestState>(
     async () => {
+      if (isUnavailable) return { status: 'pending' };
       try {
         const data =
           await backgroundApiProxy.serviceMarket.fetchMarketTokenDetail(
@@ -53,7 +62,7 @@ export default function LegacyMarketDetailRoute(
         return { status: 'error' };
       }
     },
-    [marketTokenId],
+    [isUnavailable, marketTokenId],
     {
       initResult: { status: 'pending' },
       watchLoading: true,
@@ -81,6 +90,8 @@ export default function LegacyMarketDetailRoute(
       }),
     };
   }, [legacyDetail, marketTokenId, preferredToken, route]);
+
+  if (isUnavailable) return null;
 
   if (legacyDetailResult.status === 'error') {
     return (

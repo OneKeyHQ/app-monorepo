@@ -132,6 +132,7 @@ const RenderAddressBookItem: FC<IRenderAddressItemProps> = ({
           id={item.id}
           address={item.address}
           isPortfolioSupported={item.isPortfolioSupported}
+          networkId={item.networkId}
         />
       ) : null}
     </ListItem>

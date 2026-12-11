@@ -3,7 +3,12 @@ import type { RefObject } from 'react';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import type { ITradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
+import type {
+  ITradingViewNativeCompareLegendAction,
+  ITradingViewNativeCompareSymbol,
+} from './compare/types';
 import type { IDrawingHistoryLoader } from './drawings/drawingHistory';
+import type { IDrawingColorRestorer } from './drawings/model';
 import type { ITradingViewNativeChartRuntime } from './native/chartRuntime';
 import type {
   ITradingViewNativeCandleLabels,
@@ -14,6 +19,7 @@ import type {
   ITradingViewNativePriceSelection,
   ITradingViewNativeReferenceLineAction,
 } from './types';
+import type { ITradingViewNativeCompareRenderSeries } from './utils/chartCompare';
 import type {
   ITradingViewNativeIndicatorSeries,
   ITradingViewNativeSubIndicator,
@@ -34,9 +40,15 @@ export interface ITradingViewNativeChartProps {
    */
   indicatorPanesStorageKey?: string;
   loadDrawingHistory?: IDrawingHistoryLoader;
+  /**
+   * The hex color to show for a drawing color that was saved as a theme
+   * token; see `parseDrawings`.
+   */
+  restoreDrawingColor?: IDrawingColorRestorer;
   enableDrawings?: boolean;
   enableNavigationControls?: boolean;
   prioritizePageScroll?: boolean;
+  holdToInspect?: boolean;
   /** Owned by the data controller so native presentation changes retain the viewport. */
   runtimeRef?: RefObject<{
     runtime: SharedValue<ITradingViewNativeChartRuntime>;
@@ -51,12 +63,27 @@ export interface ITradingViewNativeChartProps {
   chartSettings: ITradingViewNativeChartSettings;
   chartType: ITradingViewNativeChartType;
   chartPictureVersion: number;
+  /** Symbols compared on the main chart. Desktop layouts only. */
+  compareSeries?: readonly ITradingViewNativeCompareRenderSeries[];
+  /** The main series' name on its price label while symbols are compared. */
+  compareMainSeriesLabel?: string;
+  /** Every compared symbol, also those in panes of their own. */
+  compareSymbols?: readonly ITradingViewNativeCompareSymbol[];
+  /** Hover actions of a compared symbol's legend row. */
+  onCompareLegendAction?: (
+    action: ITradingViewNativeCompareLegendAction,
+  ) => void;
   currentPriceLabel: string;
   priceAxisDecimalPlaces?: number;
   priceDecimalPlaces?: number;
   onPriceSelect?: (selection: ITradingViewNativePriceSelection) => void;
   priceSelectionLabel?: string;
   onInteractionChange?: (isInteracting: boolean) => void;
+  /**
+   * Reports when the native chart shows or hides its own crosshair, so
+   * controls floating over the plot can give way to the crosshair data panel.
+   */
+  onCrosshairVisibleChange?: (isVisible: boolean) => void;
   extendTimeAxisBorderToCanvasEdge?: boolean;
   hasVolume: boolean;
   indicatorSeries: ITradingViewNativeIndicatorSeries[];
@@ -70,6 +97,7 @@ export interface ITradingViewNativeChartProps {
   locale: string;
   priceAxisFontSize?: number;
   priceAxisTickCount?: number;
+  compactPriceLabels?: boolean;
   marketDetailLayout?: boolean;
   showLegend?: boolean;
   /**
@@ -82,8 +110,13 @@ export interface ITradingViewNativeChartProps {
   timeAxisBorderWidth?: number;
   onChartWidthChange?: (width: number) => void;
   onChartUnavailable?: () => void;
+  /**
+   * A press on an indicator pane's legend. `instanceId` names the pane, which
+   * tells the panes of an indicator shown more than once apart.
+   */
   onSubIndicatorSettingsPress: (
     indicator: ITradingViewNativeSubIndicator,
+    instanceId?: string,
   ) => void;
   onViewportRequestApplied?: (requestId: number) => void;
   onVisiblePointRangeChange?: (
@@ -91,6 +124,11 @@ export interface ITradingViewNativeChartProps {
   ) => void;
   candleLabels: ITradingViewNativeCandleLabels;
   points: IMarketTokenKLineDataPoint[];
+  /**
+   * The feed sends zero for a bar it has no volume for, as stock feeds do
+   * after hours. The candle summary then reads a zero as not reported.
+   */
+  zeroVolumeIsMissing?: boolean;
   subIndicatorPanes?: readonly ITradingViewNativeSubIndicatorRenderPane[];
   testID?: string;
   viewportRequest?: ITradingViewNativeViewportRequest | null;

@@ -80,8 +80,12 @@ function SessionProposalModal() {
   }>({});
 
   const isAllAccountsSelected = useMemo(() => {
+    // An empty list would settle empty namespaces, which the SDK rejects.
+    if (!sessionAccountsInfo?.length) {
+      return false;
+    }
     const accountChangedParamsValues = Object.values(accountChangedParamsMap);
-    if (accountChangedParamsValues.length !== sessionAccountsInfo?.length) {
+    if (accountChangedParamsValues.length !== sessionAccountsInfo.length) {
       return false;
     }
     const hasEmptyAddressAccount = accountChangedParamsValues.find(

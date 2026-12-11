@@ -8,8 +8,9 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import useConfigurableChainSelector from '@onekeyhq/kit/src/views/ChainSelector/hooks/useChainSelector';
 import { swrKeys } from '@onekeyhq/shared/src/utils/swrCacheUtils';
+import type { IServerNetwork } from '@onekeyhq/shared/types';
 
-import { NetworkAvatar } from '../NetworkAvatar';
+import { NetworkAvatar, NetworkAvatarBase } from '../NetworkAvatar';
 
 export type IChainSelectorInputProps = Pick<
   ComponentProps<typeof Input>,
@@ -21,6 +22,7 @@ export type IChainSelectorInputProps = Pick<
   title?: string;
   excludeAllNetworkItem?: boolean;
   miniMode?: boolean;
+  fixedNetwork?: IServerNetwork;
 } & Omit<ComponentProps<typeof Stack>, 'onChange'>;
 
 export const ChainSelectorInput: FC<IChainSelectorInputProps> = ({
@@ -34,6 +36,7 @@ export const ChainSelectorInput: FC<IChainSelectorInputProps> = ({
   networkIds,
   excludeAllNetworkItem,
   miniMode,
+  fixedNetwork,
   ...rest
 }) => {
   const swrKey = swrKeys.chainSelectorInputNetworks({
@@ -70,12 +73,12 @@ export const ChainSelectorInput: FC<IChainSelectorInputProps> = ({
   );
 
   const current = useMemo(() => {
-    const item = selectorNetworks.find((o) => o.id === value);
-    return item;
-  }, [selectorNetworks, value]);
+    return fixedNetwork ?? selectorNetworks.find((o) => o.id === value);
+  }, [fixedNetwork, selectorNetworks, value]);
   // A value is set but the list has not resolved yet: show a size-stable
   // placeholder rather than an empty selector.
-  const isResolvingCurrent = Boolean(value) && selectorNetworks.length === 0;
+  const isResolvingCurrent =
+    !current && Boolean(value) && selectorNetworks.length === 0;
 
   useEffect(() => {
     // Only a list resolved in this session may fall back; `isLoading` flips
@@ -100,7 +103,7 @@ export const ChainSelectorInput: FC<IChainSelectorInputProps> = ({
 
   const openChainSelector = useConfigurableChainSelector();
 
-  const isReadOnly = disabled || editable === false;
+  const isReadOnly = Boolean(fixedNetwork) || disabled || editable === false;
 
   const onPress = useCallback(() => {
     if (isReadOnly) {
@@ -121,10 +124,16 @@ export const ChainSelectorInput: FC<IChainSelectorInputProps> = ({
     onChange,
   ]);
 
+  const avatar = fixedNetwork ? (
+    <NetworkAvatarBase logoURI={fixedNetwork.logoURI} size="$6" />
+  ) : (
+    <NetworkAvatar networkId={current?.id} size="$6" />
+  );
+
   if (miniMode) {
     return (
       <Stack onPress={onPress} px="$3" py="$2.5" {...rest}>
-        <NetworkAvatar networkId={current?.id} size="$6" />
+        {avatar}
       </Stack>
     );
   }
@@ -161,11 +170,7 @@ export const ChainSelectorInput: FC<IChainSelectorInputProps> = ({
       })}
       {...rest}
     >
-      {isResolvingCurrent ? (
-        <Skeleton w="$6" h="$6" radius="round" />
-      ) : (
-        <NetworkAvatar networkId={current?.id} size="$6" />
-      )}
+      {isResolvingCurrent ? <Skeleton w="$6" h="$6" radius="round" /> : avatar}
       {isResolvingCurrent ? (
         <Stack px={sharedStyles.px} flex={1}>
           <Skeleton.BodyLg width="$24" />

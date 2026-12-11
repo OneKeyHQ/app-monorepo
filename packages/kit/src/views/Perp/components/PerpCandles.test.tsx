@@ -1,3 +1,4 @@
+import { Children, isValidElement } from 'react';
 import type { ContextType, ReactElement, ReactNode } from 'react';
 
 import { act, render, waitFor } from '@testing-library/react-native';
@@ -13,7 +14,10 @@ import {
   type ITradingViewNativeSource,
   TradingViewNative,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import type { ITradingViewNativeLayoutsProviderProps } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider';
 import type { ITradingViewPerpsV2Props } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
+import type { IActiveTradeInstrument } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { MobileSimpleChartFrame } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/layouts/MobileSimpleChart';
 import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
@@ -22,10 +26,10 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { ITradingViewNativeMultiChartLayout } from '@onekeyhq/shared/types/tradingViewNative';
 
-import { buildActiveTradeDisplay } from '../hooks/useActiveTradeDisplayUtils';
 import { PerpTestIDs } from '../testIDs';
 
 import { CtxPriceDisplay } from './FavoritesBar/FavoriteTokenItem';
+import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
 import {
   PerpDesktopOrderBookPanel,
   PerpMarketWorkspacePanel,
@@ -40,8 +44,10 @@ let mockAccountAddress: string | undefined;
 let mockCoin = 'ETH';
 let mockInstrumentMode: 'perp' | 'spot' = 'perp';
 let mockSzDecimals: number | undefined = 2;
-let mockTradeDisplay: ReturnType<typeof buildActiveTradeDisplay> | undefined;
+let mockHeaderInstrument: IActiveTradeInstrument | undefined;
 let mockRecentTradesForeground = true;
+// False in a window too small for the desktop layout.
+let mockGtMd = true;
 const mockChartMount = jest.fn();
 const mockChartUnmount = jest.fn();
 const mockRecentTrades = jest.fn<null, [{ active: boolean; visible: boolean }]>(
@@ -51,7 +57,7 @@ const mockChartUserAddress = jest.fn();
 const mockSetLayoutState = jest.fn();
 let mockCustomSettings: Pick<
   IPerpsCustomSettings,
-  'chartMode' | 'showChartLines'
+  'chartMode' | 'showChartLines' | 'simpleMarketChartMode'
 >;
 const mockSetCustomSettings = jest.fn(
   (
@@ -63,6 +69,10 @@ const mockSetCustomSettings = jest.fn(
 const mockNativeChart = jest.fn<null, [ITradingViewNativeProps]>(() => null);
 let mockMultiChartLayout: ITradingViewNativeMultiChartLayout;
 let mockMultiChartProps: ITradingViewNativeMultiChartProps | undefined;
+let mockLayoutsProviderProps:
+  | ITradingViewNativeLayoutsProviderProps
+  | undefined;
+const mockReplaceMultiChartLayout = jest.fn();
 // The panel selected on this page, which the host keeps for the grid.
 let mockSelectedPanelId: string | undefined;
 const mockSetSelectedPanelId = jest.fn<void, [string]>();
@@ -113,6 +123,34 @@ const mockChartModeSelect = jest.fn<
   [{ chartMode: ITradingViewChartMode; onChartSwitch: () => void }]
 >(() => null);
 
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway',
+  () => ({}),
+);
+jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
+  useThemeVariant: () => 'light',
+}));
+jest.mock('@onekeyhq/shared/src/utils/appVisibility', () => ({
+  getCurrentVisibilityState: () => true,
+  onVisibilityStateChange: () => () => {},
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/layouts/MobileSimpleChart',
+  () => ({
+    ChartModeButton: () => null,
+    MobileSimpleChartFrame: () => null,
+  }),
+);
+
+jest.mock('../hooks/usePerpsChartCompareSymbolProvider', () => ({
+  usePerpsChartCompareSymbolProvider: () => undefined,
+}));
+
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  BackHandler: { addEventListener: () => ({ remove: jest.fn() }) },
+}));
+
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -122,6 +160,7 @@ jest.mock('@onekeyhq/kit/src/components/Token', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  useTheme: () => ({ bgSubdued: { val: '#eee' } }),
   Stack: ({ children }: { children?: ReactNode }) => children,
   XStack: ({ children }: { children?: ReactNode }) => children,
   YStack: ({ children }: { children?: ReactNode }) => children,
@@ -133,7 +172,7 @@ jest.mock('@onekeyhq/components', () => ({
   IconButton: () => null,
   LottieView: () => null,
   DebugRenderTracker: ({ children }: { children?: ReactNode }) => children,
-  useMedia: () => ({ gtMd: true }),
+  useMedia: () => ({ gtMd: mockGtMd }),
 }));
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
@@ -150,7 +189,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
     mockSetSelectedPanelId,
   ],
   useActiveTradeInstrumentAtom: () => [
-    {
+    mockHeaderInstrument ?? {
       mode: mockInstrumentMode,
       coin: mockCoin,
       assetId: mockSzDecimals === undefined ? undefined : 1,
@@ -169,6 +208,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useAppIsLockedAtom: () => [false],
   usePerpsActiveAccountAtom: () => [{ accountAddress: mockAccountAddress }],
   usePerpsCandlesWebviewReloadHookAtom: () => [{ reloadHook: 1 }],
   usePerpsLayoutStateAtom: () => [{ chartExpanded: false }, mockSetLayoutState],
@@ -180,6 +220,8 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     mockMultiChartLayout,
     jest.fn(),
   ],
+  // The chart layouts, not read from storage yet.
+  usePerpsTradingViewLayoutsAtom: () => [null, jest.fn()],
 }));
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -225,6 +267,20 @@ jest.mock(
   }),
 );
 
+// Chart layouts are covered beside the component; here the page only has to
+// hand them its split view and its token.
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider',
+  () => ({
+    TradingViewNativeLayoutsProvider: (
+      props: ITradingViewNativeLayoutsProviderProps,
+    ) => {
+      mockLayoutsProviderProps = props;
+      return props.children;
+    },
+  }),
+);
+
 jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
   getTradingViewNativeSourceKey: jest.requireActual<
     typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/getTradingViewNativeSource')
@@ -246,6 +302,9 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
       );
     mockChartTools = useContext(ToolsContext);
     return mockNativeChart(props);
+  },
+  replaceTradingViewNativeMultiChartLayout: (...args: unknown[]) => {
+    mockReplaceMultiChartLayout(...args);
   },
   // The grid itself is covered beside the component; here it only has to hand
   // every visible panel to the host.
@@ -294,13 +353,12 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
 }));
 
 jest.mock('../hooks/useActiveTradeDisplay', () => ({
-  useActiveTradeDisplay: () =>
-    mockTradeDisplay ?? {
-      baseName: mockCoin,
-      coin: mockCoin,
-      displayName: mockCoin,
-      mode: 'perp',
-    },
+  useActiveTradeDisplay: () => ({
+    baseName: mockCoin,
+    coin: mockCoin,
+    displayName: mockCoin,
+    mode: 'perp',
+  }),
 }));
 
 jest.mock('./MarketDetail/PerpFundingChart', () => ({
@@ -407,9 +465,13 @@ beforeEach(() => {
   mockCoin = 'ETH';
   mockInstrumentMode = 'perp';
   mockSzDecimals = 2;
-  mockTradeDisplay = undefined;
+  mockHeaderInstrument = undefined;
   mockRecentTradesForeground = true;
-  mockCustomSettings = { showChartLines: false };
+  mockGtMd = true;
+  mockCustomSettings = {
+    showChartLines: false,
+    simpleMarketChartMode: 'candles',
+  };
   mockMultiChartLayout = { preset: '1', panels: {} };
   mockMultiChartProps = undefined;
   mockSelectedPanelId = undefined;
@@ -980,6 +1042,60 @@ describe('split view', () => {
     await expect(select?.(ethSource)).resolves.toBe(false);
   });
 
+  it('saves its split view and trade instrument with each chart layout', async () => {
+    renderTradingViewCandles();
+    const provider = mockLayoutsProviderProps;
+    expect(provider?.namespace).toBe('perps');
+    expect(provider?.source).toEqual(btcSource);
+    expect(provider?.multiChart?.layout).toBe(mockMultiChartLayout);
+
+    // An opened layout's split view replaces the saved one under its key, and
+    // its selected panel becomes this page's.
+    const next: ITradingViewNativeMultiChartLayout = {
+      preset: '4',
+      panels: {},
+    };
+    provider?.multiChart?.replaceLayout(next);
+    expect(mockReplaceMultiChartLayout).toHaveBeenLastCalledWith(
+      expect.objectContaining({ layout: next, layoutKey: 'perps' }),
+    );
+    provider?.multiChart?.onSelectedPanelIdChange?.('panel-3');
+    expect(mockSetSelectedPanelId).toHaveBeenLastCalledWith('panel-3');
+
+    // Its token becomes the trade instrument, as a selected panel's does.
+    await expect(provider?.onSourceChange?.(ethSource)).resolves.toBe(true);
+    expect(mockSwitchTradeInstrument).toHaveBeenLastCalledWith({
+      mode: 'perp',
+      coin: 'ETH',
+      requireSpotMetadata: true,
+    });
+    mockSwitchTradeInstrument.mockResolvedValueOnce(false);
+    await expect(provider?.onSourceChange?.(ethSource)).resolves.toBe(false);
+  });
+
+  it('names spot pairs in the layout list by their display name', async () => {
+    renderTradingViewCandles();
+    await expect(
+      Promise.resolve(
+        mockLayoutsProviderProps?.getSourceLabel?.({
+          ...ethSource,
+          coin: 'xyz:NVDA',
+        }),
+      ),
+    ).resolves.toBe('NVDA');
+    mockGetSymbolMeta.mockResolvedValueOnce({
+      spotUniverse: { baseName: 'PURR', quoteName: 'USDC' },
+    } as unknown as Awaited<ReturnType<typeof mockGetSymbolMeta>>);
+    await expect(
+      Promise.resolve(
+        mockLayoutsProviderProps?.getSourceLabel?.({
+          ...ethSource,
+          coin: '@1',
+        }),
+      ),
+    ).resolves.toBe('PURR/USDC');
+  });
+
   it('shows the trade instrument in every panel while the token is synced', () => {
     mockMultiChartLayout = { ...mockMultiChartLayout, sync: { symbol: true } };
     renderTradingViewCandles();
@@ -1079,43 +1195,35 @@ it.each([
 );
 
 it.each([
-  ['perp', 'ZEC', 'USDC', 'ZECUSDC', 'ZEC'],
-  ['perp', 'xyz:ZEC', 'USDC', 'ZECUSDC', 'xyzZEC'],
+  ['perp', 'ZEC', 'USDC', 'ZEC', 'ZEC'],
+  ['perp', 'xyz:ZEC', 'USDC', 'ZEC', 'xyzZEC'],
   ['spot', 'ZEC', 'USDC', 'ZEC/USDC', 'ZEC'],
   ['spot', 'LINK', 'USDT0', 'LINK/USDT0', 'LINK'],
 ] as const)(
-  'shows the complete %s pair for %s/%s with its base token icon',
+  'shows the mobile %s fullscreen label for %s/%s with its token icon',
   (mode, baseName, quoteName, name, imageName) => {
     const nativePlatform = jest.replaceProperty(platformEnv, 'isNative', true);
     mockCustomSettings.chartMode = 'native';
     mockCoin = mode === 'spot' ? '@143' : baseName;
-    mockTradeDisplay = buildActiveTradeDisplay({
-      tradeInstrument:
-        mode === 'spot'
-          ? {
-              mode,
-              coin: mockCoin,
+    mockHeaderInstrument =
+      mode === 'spot'
+        ? {
+            mode,
+            coin: mockCoin,
+            assetId: 10_143,
+            universe: {
+              name: mockCoin,
+              index: 143,
+              tokens: [1, 0],
+              isCanonical: true,
               assetId: 10_143,
-              universe: {
-                name: mockCoin,
-                index: 143,
-                tokens: [1, 0],
-                isCanonical: true,
-                assetId: 10_143,
-                baseName,
-                quoteName,
-                displayName: baseName,
-                baseSzDecimals: 2,
-              },
-            }
-          : { mode, coin: mockCoin, assetId: 1, universe: undefined },
-      perpsAsset: {
-        coin: mockCoin,
-        assetId: 1,
-        universe: undefined,
-        margin: undefined,
-      },
-    });
+              baseName,
+              quoteName,
+              displayName: baseName,
+              baseSzDecimals: 2,
+            },
+          }
+        : { mode, coin: mockCoin, assetId: 1, universe: undefined };
     try {
       renderTradingViewCandles();
       const image = `https://uni.onekey-asset.com/static/hyperliquid/${imageName}.png`;
@@ -1129,6 +1237,37 @@ it.each([
             : { tokenImageUris: [image] }),
         },
       });
+    } finally {
+      nativePlatform.restore();
+    }
+  },
+);
+
+it.each([
+  { layout: 'desktop', gtMd: true, isNative: false, enableDrawings: true },
+  // A small web, extension or desktop window.
+  { layout: 'mobile', gtMd: false, isNative: false, enableDrawings: false },
+  { layout: 'app', gtMd: false, isNative: true, enableDrawings: false },
+  { layout: 'tablet app', gtMd: true, isNative: true, enableDrawings: false },
+] as const)(
+  'offers drawing tools only in the desktop layout ($layout)',
+  ({ gtMd, isNative, enableDrawings }) => {
+    const nativePlatform = jest.replaceProperty(
+      platformEnv,
+      'isNative',
+      isNative,
+    );
+    mockGtMd = gtMd;
+    mockCustomSettings.chartMode = 'native';
+
+    try {
+      renderTradingViewCandles();
+
+      const chart = mockNativeChart.mock.lastCall?.[0];
+      expect(chart?.nativeControlsLayoutMode).toBe(
+        gtMd && !isNative ? 'desktop' : 'mobile',
+      );
+      expect(Boolean(chart?.enableDrawings)).toBe(enableDrawings);
     } finally {
       nativePlatform.restore();
     }
@@ -1156,6 +1295,112 @@ it.each([false, true])(
     }
   },
 );
+
+it.each(['app', 'narrow web'])(
+  'keeps the Pro toolbar and candles when Easy uses the line chart (%s)',
+  (platform) => {
+    const native = jest.replaceProperty(
+      platformEnv,
+      'isNative',
+      platform === 'app',
+    );
+    const web = jest.replaceProperty(
+      platformEnv,
+      'isWeb',
+      platform === 'narrow web',
+    );
+    mockGtMd = false;
+    try {
+      mockCustomSettings.simpleMarketChartMode = 'line';
+      const view = renderTradingViewCandles();
+      const props = mockNativeChart.mock.lastCall?.[0];
+      expect(props).toMatchObject({
+        compactPriceLabels: true,
+        holdToInspect: true,
+        defaultBackgroundColor: undefined,
+        maxSelectableSubIndicatorCount: 4,
+        mobileControlsAppearance: { denseIndicators: true },
+        prioritizePageScroll: true,
+        showNativeIndicatorQuickBar: true,
+      });
+      expect(props?.mobileControlsAppearance?.renderIntervals).toBeUndefined();
+      expect(props?.mobileControlsAppearance?.settingsButton).toBeUndefined();
+      expect(props?.mobileControlsPaddingHorizontal).toBeUndefined();
+      expect(props?.nativeChartSettingsInToolbar).toBe(platform === 'app');
+      if (platform === 'app') {
+        expect(props?.mobileToolbarExtra).toMatchObject({
+          type: PerpFloatingChartButton,
+        });
+      } else {
+        expect(props?.mobileToolbarExtra).toBeUndefined();
+      }
+      expect(view.UNSAFE_queryAllByType(MobileSimpleChartFrame)).toHaveLength(
+        0,
+      );
+      act(() =>
+        mockNativeChart.mock.lastCall?.[0].onNativeChartFullscreenChange?.(
+          true,
+        ),
+      );
+      expect(
+        mockNativeChart.mock.lastCall?.[0].compactPriceLabels,
+      ).toBeUndefined();
+      act(() =>
+        mockNativeChart.mock.lastCall?.[0].onNativeChartFullscreenChange?.(
+          false,
+        ),
+      );
+      expect(mockNativeChart.mock.lastCall?.[0].compactPriceLabels).toBe(true);
+    } finally {
+      web.restore();
+      native.restore();
+    }
+  },
+);
+
+it('offers the floating chart in the mobile TradingView toolbar', () => {
+  const native = jest.replaceProperty(platformEnv, 'isNative', true);
+  mockCustomSettings.chartMode = 'tradingView';
+  try {
+    const view = renderTradingViewCandles();
+    expect(
+      mockTradingViewChart.mock.lastCall?.[0].mobileToolbarExtra,
+    ).toMatchObject({
+      type: PerpFloatingChartButton,
+    });
+    native.replaceValue(false);
+    view.rerender(<PerpCandles />);
+    expect(
+      mockTradingViewChart.mock.lastCall?.[0].mobileToolbarExtra,
+    ).toBeUndefined();
+  } finally {
+    native.restore();
+  }
+});
+
+it('offers the floating chart at the end of the desktop toolbar in both chart modes', () => {
+  const native = jest.replaceProperty(platformEnv, 'isNative', false);
+  try {
+    mockCustomSettings.chartMode = 'tradingView';
+    const view = renderTradingViewCandles();
+    expect(
+      mockTradingViewChart.mock.lastCall?.[0].nativeControlsTrailing,
+    ).toMatchObject({ type: PerpFloatingChartButton });
+
+    mockCustomSettings.chartMode = 'native';
+    view.rerender(<PerpCandles />);
+    const trailing = mockNativeChart.mock.lastCall?.[0]
+      .nativeControlsTrailing as ReactElement<{ children?: ReactNode }>;
+    expect(
+      Children.toArray(trailing.props.children).some(
+        (child) =>
+          isValidElement(child) && child.type === PerpFloatingChartButton,
+      ),
+    ).toBe(true);
+  } finally {
+    native.restore();
+  }
+});
 
 describe('PerpCandles account switch', () => {
   it('leaves the rebuild decision to the chart instead of remounting it', () => {
@@ -1353,6 +1598,7 @@ describe.each([
     expect(mockCustomSettings).toEqual({
       chartMode: 'tradingView',
       showChartLines: false,
+      simpleMarketChartMode: 'candles',
     });
   });
 
@@ -1380,6 +1626,7 @@ describe.each([
     expect(mockCustomSettings).toEqual({
       chartMode: 'native',
       showChartLines: false,
+      simpleMarketChartMode: 'candles',
     });
     first.unmount();
 
@@ -1396,6 +1643,7 @@ describe.each([
     expect(mockCustomSettings).toEqual({
       chartMode: 'tradingView',
       showChartLines: false,
+      simpleMarketChartMode: 'candles',
     });
   });
 });

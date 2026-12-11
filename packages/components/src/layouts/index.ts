@@ -6,7 +6,6 @@ export * from './RefreshControl';
 export * from './ScrollView';
 export * from './SearchBar';
 export * from './SectionList';
-export * from './SortableCell';
 export * from './SwipeableCell';
 export * from './Swiper';
 export * from './UnorderedList';

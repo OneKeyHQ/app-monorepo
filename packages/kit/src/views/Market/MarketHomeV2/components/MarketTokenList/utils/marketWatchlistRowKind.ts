@@ -1,3 +1,6 @@
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
+import type { IMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
+
 import type { IMarketToken } from '../MarketTokenData';
 
 export type IMarketWatchlistRowKind = 'token' | 'asset' | 'stock' | 'perps';
@@ -41,4 +44,24 @@ export function getStockListingName(
     return undefined;
   }
   return record.name.trim() || undefined;
+}
+
+/**
+ * The two text lines of a stock listing row (see
+ * `formatMarketStockListingLines`). Non-stock rows get `undefined` and keep
+ * their symbol-first layout.
+ */
+export function getStockListingLines(
+  record: Pick<
+    IMarketToken,
+    'perpsCoin' | 'networkId' | 'stockId' | 'assetId' | 'name' | 'symbol'
+  >,
+): IMarketStockListingLines | undefined {
+  if (getMarketWatchlistRowKind(record) !== 'stock') {
+    return undefined;
+  }
+  return formatMarketStockListingLines({
+    name: record.name,
+    ticker: record.symbol,
+  });
 }

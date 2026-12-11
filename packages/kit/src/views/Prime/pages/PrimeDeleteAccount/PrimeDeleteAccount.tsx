@@ -3,7 +3,6 @@ import { useCallback, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Checkbox,
   Dialog,
   Illustration,
@@ -230,14 +229,13 @@ export default function PrimeDeleteAccount() {
             </SizableText>
           </YStack>
 
-          {/* Warning Alert */}
-          <Alert type="default" w="100%">
+          <Stack w="100%">
             <Markdown>
               {intl.formatMessage({
                 id: ETranslations.id_delete_onekey_id_detail_markdown,
               })}
             </Markdown>
-          </Alert>
+          </Stack>
         </YStack>
       </Page.Body>
       <Page.Footer>

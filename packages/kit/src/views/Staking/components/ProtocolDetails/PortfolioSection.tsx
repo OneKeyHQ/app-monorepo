@@ -2,16 +2,15 @@ import { useCallback, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import type { IBadgeType, IPopoverProps } from '@onekeyhq/components';
 import {
-  Alert,
   Badge,
   Button,
   Divider,
   Icon,
   IconButton,
+  Notice,
   NumberSizeableText,
   Popover,
   SizableText,
@@ -34,6 +33,36 @@ import { StakingTestIDs } from '../../testIDs';
 import { formatApy, formatStakingDistanceToNowStrict } from '../utils';
 
 import { ProtocolRewards } from './ProtocolRewards';
+
+/**
+ * How long new stake waits before it earns, for the pending activation
+ * tooltip: the provider's staking time, else the server's period when it is
+ * worded ('2 days'), as a bare number has no unit. Undefined without one,
+ * since the tooltip's sentence needs it; no reason for the wait is ever
+ * given, as the server reports none (B6).
+ */
+export function getPendingActivationDuration({
+  pendingActive,
+  stakingTime,
+  pendingActivatePeriod,
+}: {
+  pendingActive?: string;
+  stakingTime?: number;
+  pendingActivatePeriod?: string | number;
+}): string | undefined {
+  if (!(Number(pendingActive) > 0)) {
+    return undefined;
+  }
+  const duration = formatStakingDistanceToNowStrict(stakingTime);
+  if (duration) {
+    return duration;
+  }
+  const period =
+    typeof pendingActivatePeriod === 'string'
+      ? pendingActivatePeriod.trim()
+      : '';
+  return period && Number.isNaN(Number(period)) ? period : undefined;
+}
 
 type IPortfolioItemProps = {
   tokenImageUri?: string;
@@ -82,7 +111,7 @@ function PortfolioItem({
   return (
     <XStack minHeight={30} alignItems="center" justifyContent="space-between">
       <XStack alignItems="center" gap="$1.5">
-        <Token size="sm" tokenImageUri={tokenImageUri} />
+        <Token size="sm" tokenImageUri={tokenImageUri} symbol={tokenSymbol} />
         <NumberSizeableText
           size="$bodyLgMedium"
           formatter="balance"
@@ -680,11 +709,7 @@ function PortfolioInfo({
           ) : null}
 
           {Number(babylonOverflow) > 0 ? (
-            <Alert
-              fullBleed
-              borderRadius="$3"
-              borderWidth={StyleSheet.hairlineWidth}
-              borderColor="$borderCautionSubdued"
+            <Notice
               type="critical"
               title={intl.formatMessage(
                 {
@@ -692,12 +717,16 @@ function PortfolioInfo({
                 },
                 { number: babylonOverflow },
               )}
-              action={{
-                primary: intl.formatMessage({
-                  id: ETranslations.global_withdraw,
-                }),
-                onPrimaryPress: onWithdraw,
-              }}
+              action={
+                onWithdraw
+                  ? {
+                      primary: intl.formatMessage({
+                        id: ETranslations.global_withdraw,
+                      }),
+                      onPrimaryPress: onWithdraw,
+                    }
+                  : undefined
+              }
             />
           ) : null}
         </YStack>
@@ -738,20 +767,17 @@ export const PortfolioSection = ({
   const presentation = getEarnProtocol(
     details.provider.name,
   ).getDetailsPortfolioPresentation({ symbol: details.token.info.symbol });
-  if (presentation.pendingActivationTooltip === 'everstake-eth') {
-    pendingActiveTooltip = intl.formatMessage({
-      id: ETranslations.earn_pending_activation_tooltip_eth,
-    });
-  } else if (details.pendingActive && Number(details.pendingActive)) {
+  const pendingActivationDuration = getPendingActivationDuration({
+    pendingActive: details.pendingActive,
+    stakingTime: details.provider?.stakingTime,
+    pendingActivatePeriod: details.pendingActivatePeriod,
+  });
+  if (pendingActivationDuration) {
     pendingActiveTooltip = intl.formatMessage(
       {
         id: ETranslations.earn_pending_activation_tooltip,
       },
-      {
-        number:
-          formatStakingDistanceToNowStrict(details?.provider?.stakingTime) ||
-          details.pendingActivatePeriod,
-      },
+      { number: pendingActivationDuration },
     );
   }
   if (presentation.claimableTooltip === 'claim-together') {

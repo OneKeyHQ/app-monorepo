@@ -7,6 +7,8 @@ import {
 import type { IWalletConnectChainInfo } from '@onekeyhq/shared/src/walletConnect/types';
 import type { IConnectionAccountInfo } from '@onekeyhq/shared/types/dappConnection';
 
+import ServiceDApp from '../ServiceDApp';
+
 import ServiceWalletConnect from './ServiceWalletConnect';
 
 import type { WalletKitTypes } from '@reown/walletkit';
@@ -33,6 +35,12 @@ jest.mock('../ServiceBase', () => ({
   },
 }));
 
+jest.mock('../../providers/backgroundProviders', () => ({
+  providerApiLoaders: {},
+}));
+
+jest.mock('../../vaults/factory', () => ({ vaultFactory: {} }));
+
 jest.mock('./WalletConnectDappSide', () => ({
   WalletConnectDappSide: jest.fn(),
 }));
@@ -53,6 +61,11 @@ const evmNamespace: ProposalTypes.RequiredNamespace = {
   chains: ['eip155:1'],
   methods: ['eth_sendTransaction', 'personal_sign'],
   events: ['chainChanged', 'accountsChanged'],
+};
+
+const qualifiedEvmNamespace = {
+  methods: evmNamespace.methods,
+  events: evmNamespace.events,
 };
 
 const solanaChain = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
@@ -267,6 +280,144 @@ describe('ServiceWalletConnect namespace approval', () => {
     ).toBeNull();
   });
 
+  it.each([
+    { approvedChains: ['eip155:1'], networkIds: ['evm--1'] },
+    {
+      approvedChains: ['eip155:1', 'eip155:8453'],
+      networkIds: ['evm--1', 'evm--8453'],
+    },
+  ])(
+    'lists only $approvedChains for a connected site that requested Base',
+    async ({ approvedChains, networkIds }) => {
+      const topic = 'test-topic';
+      const { proposer, requiredNamespaces, optionalNamespaces } =
+        createProposal(
+          { 'eip155:8453': qualifiedEvmNamespace },
+          { eip155: evmNamespace },
+        ).params;
+      jest.spyOn(service, 'getActiveSessions').mockResolvedValue({
+        [topic]: {
+          topic,
+          pairingTopic: 'test-pairing-topic',
+          relay: { protocol: 'irn' },
+          expiry: 2_000_000_000,
+          acknowledged: true,
+          controller: 'test-controller',
+          requiredNamespaces,
+          optionalNamespaces,
+          self: proposer,
+          peer: proposer,
+          namespaces: {
+            eip155: {
+              ...qualifiedEvmNamespace,
+              accounts: approvedChains.map(
+                (chain) => `${chain}:${evmAccount.address}`,
+              ),
+            },
+          },
+        },
+      });
+      const serviceDApp = new ServiceDApp({
+        backgroundApi: {
+          serviceWalletConnect: service,
+          simpleDb: {
+            dappConnection: {
+              getRawData: async () => ({
+                data: {
+                  walletConnect: {
+                    [topic]: {
+                      origin: 'https://example.com',
+                      walletConnectTopic: topic,
+                      connectionMap: { 1000: evmAccount },
+                    },
+                  },
+                },
+              }),
+            },
+          },
+        },
+      });
+
+      await expect(serviceDApp.getAllConnectedList()).resolves.toMatchObject([
+        { availableNetworksMap: { 1000: { networkIds } } },
+      ]);
+    },
+  );
+
+  it.each(['required', 'optional'] as const)(
+    'approves a chain-qualified %s Ethereum namespace without a chains array',
+    async (kind) => {
+      const request = { 'eip155:1': qualifiedEvmNamespace };
+      const proposal =
+        kind === 'required'
+          ? createProposal({}, request)
+          : createProposal(request);
+
+      await expect(
+        service.getSessionProposalSupport(proposal),
+      ).resolves.toEqual({
+        canApprove: true,
+        unsupportedChain: undefined,
+      });
+      await expect(
+        service.getSessionApprovalAccountInfo(proposal),
+      ).resolves.toEqual([
+        { impl: 'evm', accountSelectorNum: 1000, networkIds: ['evm--1'] },
+      ]);
+      const namespaces = await service.buildWalletConnectNamespace({
+        proposal,
+        accountsInfo: [evmAccount],
+      });
+      expect(namespaces.eip155).toMatchObject({
+        chains: ['eip155:1'],
+        accounts: [`eip155:1:${evmAccount.address}`],
+      });
+      expect(isValidNamespaces(namespaces, 'approve()')).toBeNull();
+      expect(
+        isConformingNamespaces(
+          proposal.params.requiredNamespaces,
+          namespaces,
+          'approve()',
+        ),
+      ).toBeNull();
+    },
+  );
+
+  it('merges bare and chain-qualified requests into one account selector and namespace', async () => {
+    const proposal = createProposal(
+      {
+        'eip155:1': qualifiedEvmNamespace,
+        'eip155:8453': { ...evmNamespace, chains: ['eip155:1'] },
+        'eip155:999999': qualifiedEvmNamespace,
+      },
+      { eip155: evmNamespace },
+    );
+
+    await expect(
+      service.getSessionApprovalAccountInfo(proposal),
+    ).resolves.toEqual([
+      {
+        impl: 'evm',
+        accountSelectorNum: 1000,
+        networkIds: ['evm--1', 'evm--8453'],
+      },
+    ]);
+    await expect(
+      service.buildWalletConnectNamespace({
+        proposal,
+        accountsInfo: [evmAccount],
+      }),
+    ).resolves.toMatchObject({
+      eip155: {
+        chains: ['eip155:1', 'eip155:8453'],
+        accounts: [
+          `eip155:1:${evmAccount.address}`,
+          `eip155:8453:${evmAccount.address}`,
+        ],
+      },
+    });
+  });
+
   it.each([false, true])(
     'omits optional Algorand when every chain is unsupported (account selected: %s)',
     async (accountSelected) => {
@@ -399,6 +550,63 @@ describe('ServiceWalletConnect namespace approval', () => {
           'approve()',
         ),
       ).toBeNull();
+    },
+  );
+
+  // AppKit sends every chain as optional, so the required-chain check alone
+  // cannot catch a proposal with no chain the wallet supports.
+  it.each([
+    {
+      name: 'only unsupported optional namespaces',
+      proposal: createProposal({
+        solana: { chains: [solanaChain], methods: [], events: [] },
+        bip122: {
+          chains: ['bip122:000000000019d6689c085ae165831e93'],
+          methods: [],
+          events: [],
+        },
+      }),
+      expected: false,
+    },
+    {
+      name: 'only unsupported optional EVM chains',
+      proposal: createProposal({
+        eip155: { ...evmNamespace, chains: ['eip155:999999'] },
+      }),
+      expected: false,
+    },
+    {
+      name: 'an unsupported required namespace',
+      proposal: createProposal(
+        {},
+        { solana: { chains: [solanaChain], methods: [], events: [] } },
+      ),
+      expected: false,
+    },
+    {
+      name: 'a chain-qualified unsupported required EVM chain alongside a supported chain',
+      proposal: createProposal(
+        { eip155: evmNamespace },
+        { 'eip155:999999': qualifiedEvmNamespace },
+      ),
+      expected: false,
+    },
+    {
+      name: 'a supported optional EVM chain',
+      proposal: createProposal({
+        eip155: evmNamespace,
+        solana: { chains: [solanaChain], methods: [], events: [] },
+      }),
+      expected: true,
+    },
+  ])(
+    'reports approvable accounts for $name',
+    async ({ proposal, expected }) => {
+      await expect(
+        service.getSessionProposalSupport(proposal),
+      ).resolves.toMatchObject({
+        canApprove: expected,
+      });
     },
   );
 });

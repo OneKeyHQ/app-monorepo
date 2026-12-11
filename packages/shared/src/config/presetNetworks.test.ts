@@ -12,6 +12,7 @@ describe('Delisted preset networks', () => {
   it.each([
     { name: 'Blast', networkId: 'evm--81457' },
     { name: 'Aleph Zero EVM', networkId: 'evm--41455' },
+    { name: 'Manta Atlantic', networkId: 'dot--manta' },
   ])('does not offer $name as a preset or default network', ({ networkId }) => {
     expect(
       Object.values(presetNetworksMap).map((network) => network.id),

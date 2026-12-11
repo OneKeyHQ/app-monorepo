@@ -87,8 +87,10 @@ function JotaiContextRootProviderRendererCmp({
             return <SwapRootProvider key={key} />;
           }
           case EJotaiContextStoreNames.swapModal:
+          case EJotaiContextStoreNames.swapStockFunding:
           case EJotaiContextStoreNames.swapHomeMore:
-          case EJotaiContextStoreNames.swapHomeToken: {
+          case EJotaiContextStoreNames.swapHomeToken:
+          case EJotaiContextStoreNames.swapHomeTradePanel: {
             return <SwapModalRootProvider key={key} storeName={storeName} />;
           }
           case EJotaiContextStoreNames.swapTokenSelector:

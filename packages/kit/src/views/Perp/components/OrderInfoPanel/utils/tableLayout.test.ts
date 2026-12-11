@@ -7,8 +7,8 @@ import {
 
 describe('Perp desktop table layout', () => {
   it('uses the same horizontal padding for table headers and rows', () => {
-    expect(PERP_DESKTOP_TABLE_ROW_PADDING_LEFT).toBe(20);
-    expect(PERP_DESKTOP_TABLE_ROW_PADDING_RIGHT).toBe(12);
+    expect(PERP_DESKTOP_TABLE_ROW_PADDING_LEFT).toBe(16);
+    expect(PERP_DESKTOP_TABLE_ROW_PADDING_RIGHT).toBe(16);
     expect(PERP_DESKTOP_TABLE_ROW_HORIZONTAL_PADDING).toBe(32);
   });
 

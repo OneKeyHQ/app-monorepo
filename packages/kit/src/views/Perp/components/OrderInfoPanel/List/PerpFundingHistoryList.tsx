@@ -415,8 +415,7 @@ function FundingHistoryRow({
     <XStack
       flex={1}
       py="$1.5"
-      pl="$5"
-      pr="$3"
+      px="$4"
       alignItems="center"
       minHeight={48}
       minWidth={renderMode === 'full' ? cellMinWidth : undefined}

@@ -4599,6 +4599,23 @@ class ServicePrivacyChain extends ServiceBase {
   }
 
   @backgroundMethod()
+  async getLocalWalletAccountTotalForDisplay({
+    networkId,
+    accountId,
+  }: {
+    networkId: string;
+    accountId: string;
+  }): Promise<string> {
+    const capability = await this.requireAccountCapability(networkId);
+    if (!capability.getAccountTotalForDisplay) {
+      throw new OneKeyLocalError(
+        `privacyChain: local-wallet display total unavailable for ${networkId}`,
+      );
+    }
+    return capability.getAccountTotalForDisplay({ accountId });
+  }
+
+  @backgroundMethod()
   async getLocalWalletHasPendingSend({
     networkId,
     accountId,

@@ -130,4 +130,16 @@ describe('URL Wallet back navigation', () => {
     expect(state?.routes).toMatchObject([{ name: ETabHomeRoutes.TabHome }]);
     expect(state?.index).toBe(0);
   });
+
+  it('replaces a lone URL Wallet landing screen on non-native platforms', () => {
+    const landing = {
+      name: ETabHomeRoutes.TabHomeUrlAccountLanding,
+      key: 'url-account-landing',
+    };
+    const { action, state } = goBack([landing], false);
+
+    expect(action.type).toBe('REPLACE');
+    expect(state?.routes).toMatchObject([{ name: ETabHomeRoutes.TabHome }]);
+    expect(state?.index).toBe(0);
+  });
 });

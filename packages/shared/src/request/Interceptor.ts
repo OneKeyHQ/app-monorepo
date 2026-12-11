@@ -127,16 +127,35 @@ function getPlatformNameHeaderValue(): Promise<string> {
   return platformNameHeaderValuePromise;
 }
 
+function getRequestBuildHeaders() {
+  return {
+    [normalizeHeaderKey('X-Onekey-Request-Platform')]: headerPlatform,
+    [normalizeHeaderKey('X-Onekey-Request-Version')]: platformEnv.version,
+    [normalizeHeaderKey('X-Onekey-Request-Build-Number')]:
+      platformEnv.buildNumber,
+  };
+}
+
+function onlyStringHeaders(headers: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.entries(headers).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  );
+}
+
 export async function getRequestHeaders(options?: {
-  // A narrowly scoped App request can opt out of identifying/device headers.
+  // Isolated requests use only per-request tracing and non-identifying build metadata.
   getLocalePreference: () => ILocaleSymbol;
 }): Promise<Record<string, string>> {
   if (options) {
-    return {
+    return onlyStringHeaders({
+      [HEADER_REQUEST_ID_KEY]: generateUUID(),
       [HEADER_REQUEST_LOCALE_KEY]: formatRequestLocale(
         options.getLocalePreference(),
       ),
-    };
+      ...getRequestBuildHeaders(),
+    });
   }
   const platformNameHeaderValue = await getPlatformNameHeaderValue();
   const settings: ISettingsPersistAtom =
@@ -154,23 +173,17 @@ export async function getRequestHeaders(options?: {
     [normalizeHeaderKey('X-Onekey-Instance-Id')]: settings.instanceId,
     [HEADER_REQUEST_LOCALE_KEY]: formatRequestLocale(settings.locale),
     [normalizeHeaderKey('X-Onekey-Request-Theme')]: theme,
-    [normalizeHeaderKey('X-Onekey-Request-Platform')]: headerPlatform,
+    ...getRequestBuildHeaders(),
     [normalizeHeaderKey('X-Onekey-Request-Platform-Name')]:
       platformNameHeaderValue,
     [normalizeHeaderKey('X-Onekey-Request-Device-Name')]:
       platformEnv.appFullName,
-    [normalizeHeaderKey('X-Onekey-Request-Version')]:
-      platformEnv.version as string,
     [normalizeHeaderKey('X-Onekey-Hide-Asset-Details')]: (
       valueSettings?.hideValue ?? false
     )?.toString(),
-    [normalizeHeaderKey('X-Onekey-Request-Build-Number')]:
-      platformEnv.buildNumber as string,
     [normalizeHeaderKey('X-Onekey-Request-JSBundle-Version')]:
       platformEnv.bundleVersion as string,
   };
 
-  return Object.fromEntries(
-    Object.entries(headers).filter(([, value]) => typeof value === 'string'),
-  );
+  return onlyStringHeaders(headers);
 }

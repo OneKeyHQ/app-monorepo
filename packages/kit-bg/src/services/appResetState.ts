@@ -1,17 +1,34 @@
 import { openDB } from 'idb';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import {
+  broadcastAppReset,
+  createAppResetSummary,
+  listenForAppReset as listenForBrowserAppReset,
+} from './appResetBrowserEffects';
 
 export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
 const STORE = 'control';
 const KEY = 'pending';
+const WALLET_CONNECT_RESET_GENERATION_KEY = 'wallet-connect-reset-generation';
+const WALLET_MIGRATION_BLOCK_KEY = 'wallet-migration-block';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';
+
+export { broadcastAppReset };
+export const {
+  beginAppResetSummary,
+  getAppResetSummaryRecorder,
+  getAppResetSummaryLog,
+  saveAppResetSummary,
+} = createAppResetSummary(openResetControl, STORE);
 
 export type IAppResetMarker = {
   operationId: string;
   preserveBackupRecovery: boolean;
   desktopIndexedDBCleanup?: true;
+  desktopAutoCleanupAttempted?: true;
+  walletConnectRuntimeRestarted?: true;
 };
 
 export type IAppResetPrivacyCleanup = {
@@ -30,71 +47,109 @@ async function openResetControl() {
   });
 }
 
-export async function readAppResetMarker(): Promise<
-  IAppResetMarker | undefined
-> {
-  if (!globalThis.indexedDB) return undefined;
+async function withResetControl<T>(
+  callback: (db: Awaited<ReturnType<typeof openResetControl>>) => Promise<T>,
+): Promise<T> {
   const db = await openResetControl();
   try {
-    return (await db.get(STORE, KEY)) as IAppResetMarker | undefined;
+    return await callback(db);
   } finally {
     db.close();
   }
+}
+
+async function readResetControlValue<T>(key: string): Promise<T | undefined> {
+  if (!globalThis.indexedDB) return undefined;
+  return withResetControl(async (db) => (await db.get(STORE, key)) as T);
+}
+
+export function readAppResetMarker() {
+  return readResetControlValue<IAppResetMarker>(KEY);
 }
 
 export async function writeAppResetMarker(
   marker?: IAppResetMarker,
+  blockWalletMigration = false,
 ): Promise<void> {
   if (!globalThis.indexedDB) return;
-  const db = await openResetControl();
-  try {
+  return withResetControl(async (db) => {
     if (marker) {
-      await db.put(STORE, marker, KEY);
+      const tx = db.transaction(STORE, 'readwrite');
+      await Promise.all([
+        tx.store.put(marker, KEY),
+        blockWalletMigration
+          ? tx.store.put(marker.operationId, WALLET_MIGRATION_BLOCK_KEY)
+          : undefined,
+        blockWalletMigration
+          ? tx.store.put(
+              marker.operationId,
+              WALLET_CONNECT_RESET_GENERATION_KEY,
+            )
+          : undefined,
+        tx.done,
+      ]);
     } else {
       await db.delete(STORE, KEY);
     }
-  } finally {
-    db.close();
-  }
+  });
 }
 
-export async function readAppResetPrivacyCleanup(): Promise<
-  IAppResetPrivacyCleanup | undefined
-> {
-  if (!globalThis.indexedDB) return undefined;
-  const db = await openResetControl();
-  try {
-    return (await db.get(STORE, PRIVACY_CLEANUP_KEY)) as
-      | IAppResetPrivacyCleanup
-      | undefined;
-  } finally {
-    db.close();
-  }
+export async function readWalletConnectResetState(): Promise<{
+  pending: boolean;
+  generation: string | undefined;
+}> {
+  if (!globalThis.indexedDB) return { pending: false, generation: undefined };
+  return withResetControl(async (db) => {
+    const tx = db.transaction(STORE);
+    const [pending, generation] = await Promise.all([
+      tx.store.get(KEY),
+      tx.store.get(WALLET_CONNECT_RESET_GENERATION_KEY),
+    ]);
+    return {
+      pending: Boolean(pending),
+      generation: typeof generation === 'string' ? generation : undefined,
+    };
+  });
+}
+
+export async function isWalletMigrationBlockedByReset(): Promise<boolean> {
+  return Boolean(await readResetControlValue(WALLET_MIGRATION_BLOCK_KEY));
+}
+
+export async function unblockWalletMigrationAfterReset(
+  operationId: string,
+): Promise<void> {
+  if (!globalThis.indexedDB) return;
+  return withResetControl(async (db) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    if ((await tx.store.get(WALLET_MIGRATION_BLOCK_KEY)) === operationId) {
+      await tx.store.delete(WALLET_MIGRATION_BLOCK_KEY);
+    }
+    await tx.done;
+  });
+}
+
+export function readAppResetPrivacyCleanup() {
+  return readResetControlValue<IAppResetPrivacyCleanup>(PRIVACY_CLEANUP_KEY);
 }
 
 export async function writeAppResetPrivacyCleanup(
   cleanup: IAppResetPrivacyCleanup,
 ): Promise<void> {
-  const db = await openResetControl();
-  try {
+  return withResetControl(async (db) => {
     await db.put(STORE, cleanup, PRIVACY_CLEANUP_KEY);
-  } finally {
-    db.close();
-  }
+  });
 }
 
 export async function clearAppResetPrivacyCleanup(id: string): Promise<void> {
-  const db = await openResetControl();
-  try {
+  return withResetControl(async (db) => {
     const tx = db.transaction(STORE, 'readwrite');
     const current = (await tx.store.get(PRIVACY_CLEANUP_KEY)) as
       | IAppResetPrivacyCleanup
       | undefined;
     if (current?.id === id) await tx.store.delete(PRIVACY_CLEANUP_KEY);
     await tx.done;
-  } finally {
-    db.close();
-  }
+  });
 }
 
 export async function armAppRecoveryTestFaults(
@@ -103,55 +158,30 @@ export async function armAppRecoveryTestFaults(
   if (!globalThis.indexedDB) {
     throw new OneKeyLocalError('Fault simulation storage is unavailable');
   }
-  const db = await openResetControl();
-  try {
+  return withResetControl(async (db) => {
     const tx = db.transaction(STORE, 'readwrite');
     await Promise.all([
       ...faults.map((fault) => tx.store.put(true, fault)),
       tx.done,
     ]);
-  } finally {
-    db.close();
-  }
+  });
 }
 
 export async function consumeAppRecoveryTestFault(
   fault: IAppRecoveryTestFault,
 ): Promise<boolean> {
   if (!globalThis.indexedDB) return false;
-  const db = await openResetControl();
-  try {
+  return withResetControl(async (db) => {
     const tx = db.transaction(STORE, 'readwrite');
     const armed = (await tx.store.get(fault)) === true;
     if (armed) await tx.store.delete(fault);
     await tx.done;
     return armed;
-  } finally {
-    db.close();
-  }
+  });
 }
-
-let channel: BroadcastChannel | undefined;
 
 export function listenForAppReset(onIsolate: () => void) {
-  // Desktop sessions reset through the Electron restart path. Standalone web
-  // tabs can otherwise keep operating from their independent in-memory state.
-  if (
-    !platformEnv.isWeb ||
-    platformEnv.isJest ||
-    typeof BroadcastChannel === 'undefined' ||
-    channel
-  )
-    return;
-  channel = new BroadcastChannel(APP_RESET_CONTROL_NAME);
-  channel.onmessage = (event: MessageEvent<string>) => {
-    if (event.data === 'isolating') onIsolate();
-    if (event.data === 'completed') globalThis.location.reload();
-  };
-}
-
-export function broadcastAppReset(stage: 'isolating' | 'completed') {
-  channel?.postMessage(stage);
+  listenForBrowserAppReset(APP_RESET_CONTROL_NAME, onIsolate);
 }
 
 export async function runWithAppResetLock<T>(

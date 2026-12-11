@@ -100,6 +100,7 @@ jobs:
           MERGE_SHA="$(git -C source rev-parse HEAD)"
           python3 -I trusted/.github/scripts/trivy_gate.py \
             --repo source --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$MERGE_SHA" \
+            --policy-repo trusted --policy "$POLICY_SHA" \
             --output "$RUNNER_TEMP/trivy-evidence"
 
       - name: Retain sanitized evidence on success and failure

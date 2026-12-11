@@ -74,7 +74,7 @@ jest.mock('@onekeyhq/components', () => {
     },
   );
   return {
-    Alert: Empty,
+    Notice: Empty,
     Button: ({
       children,
       testID,

@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Icon, SizableText, XStack } from '@onekeyhq/components';
+import { Icon, XStack } from '@onekeyhq/components';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import type { ILoanLtvTone } from '@onekeyhq/kit/src/views/Earn/pages/EarnLoanRouter/loanLtvBar.types';
 import {
   LOAN_HEALTH_TEXT_COLOR,
@@ -19,7 +20,6 @@ import {
 import type { IEarnOutcome } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import { EARN_EMPTIED_HOLD_MS } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import type {
   IBorrowTransactionConfirmation,
@@ -52,17 +52,14 @@ export function BeforeAfter({
   current?: IEarnText;
   latest?: IEarnText;
 }) {
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const current = rowText(currentText);
   const latest = rowText(latestText);
   if (!latest) {
     return current ? <EarnText text={current} size="$bodyMdMedium" /> : null;
   }
   return (
-    <XStack
-      ai="center"
-      gap={platformEnv.isDesktop ? '$2' : '$1.5'}
-      flexShrink={1}
-    >
+    <XStack ai="center" gap={isEarnDesktopDesign ? '$2' : '$1'} flexShrink={1}>
       {current ? (
         <EarnText
           text={current}
@@ -118,12 +115,8 @@ export function EarnLendingSummary({
   isAmountComing,
   isDimmed = false,
   keepsFiguresWhenEmptied = true,
-  loanMarketLabel,
 }: {
   action?: 'supply' | 'withdraw';
-  // The market's name ("Aave Core"), for the line that says the supply
-  // backs the account's loans there
-  loanMarketLabel?: string;
   // The position's health factor now, from the market: shown until an
   // amount has its own (the answer for an empty amount doesn't carry it)
   currentHealthFactor?: IEarnText;
@@ -334,25 +327,11 @@ export function EarnLendingSummary({
   } else if (isHealthFigure(currentHealthFactor)) {
     healthValue = <BeforeAfter current={withHealthTone(currentHealthFactor)} />;
   }
-  // Supplied as collateral, the money also backs the account's loans here,
-  // which is why its Health Factor moves: said in words, as Earn is read as
-  // saving (demo 10-29)
-  const backsLoans =
-    hasLoans &&
-    confirmation?.canBeCollateral !== false &&
-    confirmation?.usageAsCollateral !== false;
   if (hasLoans) {
     rows.push(
       <EarnFormRow
         key="health-factor"
         label={intl.formatMessage({ id: ETranslations.defi_health_factor })}
-        caption={
-          backsLoans ? (
-            <SizableText size="$bodySm" color="$textSubdued">
-              {earnCopy.alsoBacksLoan(loanMarketLabel)}
-            </SizableText>
-          ) : undefined
-        }
         value={healthValue}
         // The same for every amount, so it stays as it is while the factor
         // above it changes
@@ -404,9 +383,15 @@ export function EarnLendingSummary({
       outcome={outcome}
       isLendingMarket
       // Worked out here once the supply rate is in (the first answer); the
-      // rows wait for each amount's answer
+      // rows wait for each amount's answer. An answer without a rate, or a
+      // rate of 0, shows the dash (MANAGE-16)
       isOutcomeLoading={
-        (!isWithdraw && isPositiveAmount && !apy.gt(0)) || isWaiting
+        (!isWithdraw &&
+          isPositiveAmount &&
+          apy.isNaN() &&
+          (Boolean(transactionConfirmationLoading) ||
+            Boolean(isAmountComing))) ||
+        isWaiting
       }
       // For the amount typed: the emptied box's own answer, on its way through
       // its moment, replaces nothing
