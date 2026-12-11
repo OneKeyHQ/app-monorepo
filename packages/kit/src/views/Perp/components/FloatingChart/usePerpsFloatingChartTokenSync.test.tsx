@@ -170,6 +170,35 @@ describe('floating chart on the token the page trades', () => {
     expect(mockOpen.mock.calls[0][0]).toMatchObject({ coin: 'ETH', interval });
   });
 
+  it('ends on the latest token when the window tells of an earlier one late', async () => {
+    const interval = { label: '4H', source: '4h', sourceSeconds: 14_400 };
+    mockState = { isOpen: true, coin: 'BTC', interval };
+    // A window the platform draws tells its state some time after a move.
+    mockOpen.mockImplementation(async () => undefined);
+    const { rerender } = render(<TokenSync />);
+    trade(rerender, { mode: 'perp', coin: 'ETH' });
+    trade(rerender, { mode: 'perp', coin: 'SOL' });
+    await settle();
+    expect(mockOpen.mock.calls.map(([{ coin }]) => coin)).toEqual([
+      'ETH',
+      'SOL',
+    ]);
+
+    // ETH is told while SOL is on its way: SOL is asked for once more, as it
+    // was, which a window already on it takes as no change.
+    act(() => publish({ isOpen: true, coin: 'ETH', interval }));
+    await settle();
+    act(() => publish({ isOpen: true, coin: 'SOL', interval }));
+    await settle();
+    expect(mockOpen.mock.calls.map(([{ coin }]) => coin)).toEqual([
+      'ETH',
+      'SOL',
+      'SOL',
+    ]);
+    expect(mockOpen.mock.calls[2][0]).toEqual(mockOpen.mock.calls[1][0]);
+    expect(mockState.coin).toBe('SOL');
+  });
+
   it('opens no window as the page trades another token', async () => {
     const { rerender } = render(<TokenSync />);
     trade(rerender, { mode: 'perp', coin: 'ETH' });
@@ -223,31 +252,40 @@ describe('floating chart on the token the page trades', () => {
     expect(mockOpen).not.toHaveBeenCalled();
   });
 
-  it('closes a window the platform opened for a move that came after a close', async () => {
-    mockState = { isOpen: true, coin: 'BTC' };
-    // The window closed while the move was on its way to it: the platform
-    // tells so first, then opens a new window for the instrument.
-    mockOpen.mockImplementation(async (instrument) => {
-      publish({ isOpen: false });
-      publish({ isOpen: true, coin: instrument.coin });
-    });
-    const { rerender } = render(<TokenSync />);
-    trade(rerender, { mode: 'perp', coin: 'ETH' });
-    await waitFor(() => expect(mockClose).toHaveBeenCalledTimes(1));
-    expect(mockOpen).toHaveBeenCalledTimes(1);
-  });
+  // The window closed while the move was on its way to it: the platform tells
+  // so first, then opens a new window for the instrument. Android tells of the
+  // new window before it answers the open, iOS after.
+  it.each([
+    ['Android', false],
+    ['iOS', true],
+  ])(
+    'closes a window the platform opened for a move after a close (%s order)',
+    async (_platform, isToldLater) => {
+      mockState = { isOpen: true, coin: 'BTC' };
+      mockOpen.mockImplementation(async (instrument) => {
+        publish({ isOpen: false });
+        const tellOpen = () => publish({ isOpen: true, coin: instrument.coin });
+        if (isToldLater) setTimeout(tellOpen, 0);
+        else tellOpen();
+      });
+      const { rerender } = render(<TokenSync />);
+      trade(rerender, { mode: 'perp', coin: 'ETH' });
+      await waitFor(() => expect(mockClose).toHaveBeenCalledTimes(1));
+      await settle();
+      expect(mockOpen).toHaveBeenCalledTimes(1);
+    },
+  );
 
-  it('leaves a window open that closes after its move', async () => {
+  it('leaves a window alone that closes after its move', async () => {
     mockState = { isOpen: true, coin: 'BTC' };
-    mockOpen.mockImplementation(async (instrument) => {
-      publish({ isOpen: true, coin: instrument.coin });
-      publish({ isOpen: false });
-    });
     const { rerender } = render(<TokenSync />);
     trade(rerender, { mode: 'perp', coin: 'ETH' });
     await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(1));
     await settle();
+    act(() => publish({ isOpen: false }));
+    await settle();
     expect(mockClose).not.toHaveBeenCalled();
+    expect(mockOpen).toHaveBeenCalledTimes(1);
   });
 
   describe('a move the window does not make', () => {

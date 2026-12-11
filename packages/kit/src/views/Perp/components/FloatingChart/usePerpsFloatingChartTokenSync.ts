@@ -35,9 +35,9 @@ async function moveFloatingChart(
   });
   try {
     await floatingChart.open(instrument, appearance);
-    if (hasClosed && floatingChart.getState().isOpen) {
-      await floatingChart.close();
-    }
+    // The new window may not have told its state yet: iOS answers the open
+    // first.
+    if (hasClosed) await floatingChart.close();
   } catch (error) {
     // The kind of error only: its text can quote what it failed on.
     const { name, className, code } = toPlainErrorObject(error);
