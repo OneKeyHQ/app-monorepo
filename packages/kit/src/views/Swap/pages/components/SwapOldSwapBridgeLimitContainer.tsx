@@ -75,6 +75,8 @@ interface ISwapOldSwapBridgeLimitContainerProps {
     quoteId: string;
   };
   isWrapped: boolean;
+  /** A swap opened for one job has no Limit to switch to. */
+  hideOrderTypeSelect?: boolean;
   onOpenOrdersClick?: (item: IFetchLimitOrderRes) => void;
   onSelectRecentTokenPairs: ({
     fromToken,
@@ -114,6 +116,7 @@ const SwapOldSwapBridgeLimitContainer = ({
   routeSwapType,
   alerts,
   isWrapped,
+  hideOrderTypeSelect,
   onOpenOrdersClick,
   onSelectRecentTokenPairs,
   fromTokenAmountValue,
@@ -172,7 +175,7 @@ const SwapOldSwapBridgeLimitContainer = ({
       })}
       pb="$5"
     >
-      {swapTypeSwitch !== ESwapTabSwitchType.STOCK ? (
+      {swapTypeSwitch !== ESwapTabSwitchType.STOCK && !hideOrderTypeSelect ? (
         <SwapOrderTypeSelect pageType={pageType} />
       ) : null}
       <LimitOrderOpenItem storeName={storeName} />

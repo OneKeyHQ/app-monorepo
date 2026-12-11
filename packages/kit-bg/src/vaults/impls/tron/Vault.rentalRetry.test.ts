@@ -480,3 +480,225 @@ describe('VaultTron.preActionsBeforeSending', () => {
     },
   );
 });
+
+describe('TRON energy on the confirmation page', () => {
+  function buildClaimVault({
+    availableEnergy,
+  }: { availableEnergy?: number } = {}) {
+    const sender = 'TSender';
+    const getLocalUserInfo = jest.fn().mockResolvedValue({ isLoggedIn: false });
+    const getTronClaimResourceInfo = jest.fn();
+    const updateTronClaimResourceInfo = jest.fn();
+    const sendProxyRequestWithTrxRes = jest.fn().mockResolvedValue({ code: 0 });
+    const vault = Object.create(VaultTron.prototype) as VaultTron;
+    Object.assign(vault, {
+      accountId,
+      networkId,
+      getAccountAddress: async () => sender,
+      getNetwork: async () => ({ isTestnet: false }),
+      backgroundApi: {
+        servicePrime: { getLocalUserInfo },
+        serviceGas: {
+          estimateFee: async () => ({
+            common: { nativeDecimals: 6, feeDecimals: 6 },
+            feeTron: [
+              {
+                requiredEnergy: '100',
+                feeLimit: '10',
+                accountInfo:
+                  availableEnergy === undefined
+                    ? undefined
+                    : { energyTotal: availableEnergy, energyUsed: 0 },
+              },
+            ],
+          }),
+        },
+        simpleDb: {
+          chainResource: {
+            getTronClaimResourceInfo,
+            updateTronClaimResourceInfo,
+          },
+        },
+        serviceAccountProfile: { sendProxyRequestWithTrxRes },
+      },
+    });
+    const request = { unsignedTxs: [unsignedTxOf('aa')] };
+    return {
+      vault,
+      request,
+      getLocalUserInfo,
+      getTronClaimResourceInfo,
+      updateTronClaimResourceInfo,
+      sendProxyRequestWithTrxRes,
+      sender,
+    };
+  }
+
+  it.each([
+    ['empty pool', { remaining: 0 }],
+    ['unavailable inventory', undefined],
+    ['rejected inventory', { remaining: 1, success: false }],
+    ['an address that claimed today', { remaining: 1, isReceived: true }],
+    ['a used-up address quota', { remaining: 1, monthRemain: 0 }],
+    ['a used-up IP quota', { remaining: 1, monthIPRemain: 0 }],
+  ])('skips the login offer for a guest with %s', async (_, inventory) => {
+    const {
+      vault,
+      request,
+      sendProxyRequestWithTrxRes,
+      updateTronClaimResourceInfo,
+    } = buildClaimVault();
+    if (inventory) {
+      sendProxyRequestWithTrxRes.mockResolvedValueOnce(inventory);
+    } else {
+      sendProxyRequestWithTrxRes.mockRejectedValueOnce(new Error('offline'));
+    }
+    await expect(
+      vault.preActionsBeforeConfirm(request),
+    ).resolves.toBeUndefined();
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledTimes(1);
+    expect(updateTronClaimResourceInfo).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a guest', { isLoggedIn: false }],
+    [
+      'a member',
+      { isLoggedIn: true, isLoggedInOnServer: true, onekeyUserId: 'member' },
+    ],
+  ])(
+    'leaves the claim alone for %s whose energy exactly covers the tx',
+    async (_, member) => {
+      const {
+        vault,
+        request,
+        getLocalUserInfo,
+        sendProxyRequestWithTrxRes,
+        updateTronClaimResourceInfo,
+      } = buildClaimVault({ availableEnergy: 100 });
+      getLocalUserInfo.mockResolvedValue(member);
+      await expect(
+        vault.preActionsBeforeConfirm(request),
+      ).resolves.toBeUndefined();
+      expect(sendProxyRequestWithTrxRes).not.toHaveBeenCalled();
+      expect(updateTronClaimResourceInfo).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still claims for a member one unit of energy short', async () => {
+    const { vault, request, getLocalUserInfo, sendProxyRequestWithTrxRes } =
+      buildClaimVault({ availableEnergy: 99 });
+    getLocalUserInfo.mockResolvedValue({
+      isLoggedIn: true,
+      isLoggedInOnServer: true,
+      onekeyUserId: 'member',
+    });
+    await expect(vault.preActionsBeforeConfirm(request)).resolves.toMatchObject(
+      { isTronResourceAutoClaimed: true },
+    );
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report a claim the supplier turned down in the body as delivered', async () => {
+    const { vault, request, getLocalUserInfo, sendProxyRequestWithTrxRes } =
+      buildClaimVault();
+    getLocalUserInfo.mockResolvedValue({
+      isLoggedIn: true,
+      isLoggedInOnServer: true,
+      onekeyUserId: 'member',
+    });
+    sendProxyRequestWithTrxRes.mockResolvedValueOnce({
+      code: 0,
+      message: 'Success',
+      data: { success: false, resMsg: 'rejected' },
+    });
+    await expect(vault.preActionsBeforeConfirm(request)).resolves.toMatchObject(
+      { isTronResourceAutoClaimed: false },
+    );
+  });
+
+  it('reports a claim answered with an empty body as delivered', async () => {
+    const { vault, request, getLocalUserInfo, sendProxyRequestWithTrxRes } =
+      buildClaimVault();
+    getLocalUserInfo.mockResolvedValue({
+      isLoggedIn: true,
+      isLoggedInOnServer: true,
+      onekeyUserId: 'member',
+    });
+    sendProxyRequestWithTrxRes.mockResolvedValueOnce({
+      code: 0,
+      message: 'Success',
+      data: null,
+    });
+    await expect(vault.preActionsBeforeConfirm(request)).resolves.toMatchObject(
+      { isTronResourceAutoClaimed: true },
+    );
+  });
+
+  it('opens without the login offer when the inventory is slow to answer', async () => {
+    const { vault, request, sendProxyRequestWithTrxRes } = buildClaimVault();
+    sendProxyRequestWithTrxRes.mockReturnValueOnce(new Promise(() => {}));
+    jest.useFakeTimers();
+    try {
+      const opening = vault.preActionsBeforeConfirm(request);
+      await jest.advanceTimersByTimeAsync(3000);
+      await expect(opening).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps the guest eligible and claims for the same sender after login', async () => {
+    const {
+      vault,
+      request,
+      sender,
+      getLocalUserInfo,
+      getTronClaimResourceInfo,
+      updateTronClaimResourceInfo,
+      sendProxyRequestWithTrxRes,
+    } = buildClaimVault();
+    sendProxyRequestWithTrxRes.mockResolvedValueOnce({ remaining: 1 });
+    await expect(vault.preActionsBeforeConfirm(request)).resolves.toEqual({
+      tronResourceLoginTxUuid: 'u1',
+    });
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledWith({
+      networkId,
+      body: {
+        method: 'post',
+        url: '/api/tronRent/isReceived',
+        data: { fromAddress: sender, sourceFlag: '1key' },
+        params: {},
+      },
+    });
+    sendProxyRequestWithTrxRes.mockClear();
+    getLocalUserInfo.mockResolvedValue({
+      isLoggedIn: true,
+      isLoggedInOnServer: true,
+      onekeyUserId: 'member',
+    });
+    expect(updateTronClaimResourceInfo).not.toHaveBeenCalled();
+
+    await expect(vault.preActionsBeforeConfirm(request)).resolves.toMatchObject(
+      {
+        isTronResourceAutoClaimed: true,
+      },
+    );
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledTimes(1);
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        issuedTo: { onekeyUserId: 'member' },
+        body: expect.objectContaining({
+          data: expect.objectContaining({ fromAddress: sender }),
+        }),
+      }),
+    );
+    expect(updateTronClaimResourceInfo).toHaveBeenCalledWith({
+      accountAddress: sender,
+      lastClaimTime: expect.any(Number),
+    });
+    getTronClaimResourceInfo.mockResolvedValue({ lastClaimTime: Date.now() });
+    await vault.preActionsBeforeConfirm(request);
+    expect(sendProxyRequestWithTrxRes).toHaveBeenCalledTimes(1);
+  });
+});
