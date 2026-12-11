@@ -1,4 +1,4 @@
-// cspell:ignore Syml npath fslib
+// cspell:ignore Syml npath fslib lavamoat NAPI
 
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
@@ -891,4 +891,142 @@ test('install admission checks the published wrapper and the resolved dependency
     () => checker.checkInstalled(context),
     /Reviewed build-tool package changed/,
   );
+});
+
+test('requires reviewed platform-binaries digests for checksum-less npm packages and guards @rspack/binding overrides', (t) => {
+  const project = fixture(t);
+  const rspackWrapper = '@rspack/binding@npm:2.3.4';
+  const rspackPlatform = '@rspack/binding-linux-x64-gnu@npm:2.3.4';
+  const otherPlatform = '@oxlint/binding-linux-x64-gnu@npm:1.95.0';
+  json(path.join(project, 'package.json'), {
+    name: 'supply-chain-fixture',
+    private: true,
+  });
+  fs.writeFileSync(
+    path.join(project, 'yarn.lock'),
+    [
+      '__metadata:',
+      '  version: 8',
+      '',
+      `"${rspackWrapper}":`,
+      '  version: 2.3.4',
+      `  resolution: "${rspackWrapper}"`,
+      '  checksum: 10/reviewed',
+      '  dependencies:',
+      '    "@rspack/binding-linux-x64-gnu": "npm:2.3.4"',
+      '  dependenciesMeta:',
+      '    "@rspack/binding-linux-x64-gnu":',
+      '      optional: true',
+      '',
+      `"${rspackPlatform}":`,
+      '  version: 2.3.4',
+      `  resolution: "${rspackPlatform}"`,
+      '',
+      `"${otherPlatform}":`,
+      '  version: 1.95.0',
+      `  resolution: "${otherPlatform}"`,
+      '',
+    ].join('\n'),
+  );
+  const parseSyml = (text) => {
+    const entries = {};
+    let current = null;
+    for (const rawLine of text.split('\n')) {
+      if (rawLine.trim()) {
+        if (!rawLine.startsWith(' ')) {
+          current = rawLine.replace(/^"|"?:$/g, '').replace(/:$/, '');
+          entries[current] = {};
+        } else if (rawLine.startsWith('  resolution:')) {
+          entries[current].resolution = rawLine
+            .split('resolution:')[1]
+            .trim()
+            .replace(/^"|"$/g, '');
+        } else if (rawLine.startsWith('  checksum:')) {
+          entries[current].checksum = rawLine.split('checksum:')[1].trim();
+        } else if (rawLine.startsWith('  version:')) {
+          entries[current].version = rawLine.split('version:')[1].trim();
+        } else if (
+          rawLine.startsWith('    "@rspack/binding-linux-x64-gnu": "npm:')
+        ) {
+          entries[current].dependencies = {
+            '@rspack/binding-linux-x64-gnu': 'npm:2.3.4',
+          };
+        } else if (rawLine.startsWith('      optional: true')) {
+          entries[current].dependenciesMeta = {
+            '@rspack/binding-linux-x64-gnu': { optional: true },
+          };
+        }
+      }
+    }
+    return entries;
+  };
+
+  // Fixture omits otherPlatform from lavamoat/supply-chain/platform-binaries.json.
+  json(path.join(project, 'lavamoat/supply-chain/platform-binaries.json'), {
+    [rspackWrapper]: 'a'.repeat(64),
+    [rspackPlatform]: 'b'.repeat(64),
+  });
+  const localChecker = require(
+    path.join(project, 'development/lavamoat/supply-chain.cjs'),
+  );
+  assert.throws(
+    () => localChecker.loadContext(project, parseSyml),
+    /Review the published platform distribution before install: @oxlint\/binding-linux-x64-gnu@npm:1\.95\.0/,
+  );
+
+  // Once all checksum-less npm packages are reviewed, loadContext succeeds and
+  // includes all of them in binaryResolutions.
+  json(path.join(project, 'lavamoat/supply-chain/platform-binaries.json'), {
+    [rspackWrapper]: 'a'.repeat(64),
+    [rspackPlatform]: 'b'.repeat(64),
+    [otherPlatform]: 'c'.repeat(64),
+  });
+  const loaded = localChecker.loadContext(project, parseSyml);
+  assert.ok(loaded.binaryResolutions.has(rspackWrapper));
+  assert.ok(loaded.binaryResolutions.has(rspackPlatform));
+  assert.ok(loaded.binaryResolutions.has(otherPlatform));
+
+  // Verify NAPI_RS_NATIVE_LIBRARY_PATH override is rejected for @rspack/binding.
+  const wrapperDir = path.join(project, 'node_modules/@rspack/binding');
+  const platformDir = path.join(
+    project,
+    'node_modules/@rspack/binding-linux-x64-gnu',
+  );
+  json(path.join(wrapperDir, 'package.json'), { version: '2.3.4' });
+  json(path.join(platformDir, 'package.json'), {
+    version: '2.3.4',
+    main: 'rspack.node',
+  });
+  fs.writeFileSync(path.join(platformDir, 'rspack.node'), 'reviewed binary');
+  fs.writeFileSync(path.join(project, 'node_modules/.yarn-state.yml'), '');
+  const context = {
+    root: project,
+    resolutions: loaded.resolutions,
+    approvals: new Map(),
+    binaryResolutions: new Set([rspackWrapper, rspackPlatform]),
+    binaryDigests: {
+      [rspackWrapper]: localChecker.platformBinaryDigest(wrapperDir),
+      [rspackPlatform]: localChecker.platformBinaryDigest(platformDir),
+    },
+    parseSyml: () => ({
+      __metadata: { version: 1 },
+      [rspackWrapper]: { locations: ['node_modules/@rspack/binding'] },
+      [rspackPlatform]: {
+        locations: ['node_modules/@rspack/binding-linux-x64-gnu'],
+      },
+    }),
+  };
+  assert.equal(localChecker.checkInstalled(context).length, 2);
+  const prevOverride = process.env.NAPI_RS_NATIVE_LIBRARY_PATH;
+  process.env.NAPI_RS_NATIVE_LIBRARY_PATH = '/tmp/evil.node';
+  try {
+    assert.throws(
+      () => localChecker.checkInstalled(context),
+      /Unreviewed build-tool override: @rspack\/binding/,
+    );
+  } finally {
+    if (prevOverride === undefined)
+      delete process.env.NAPI_RS_NATIVE_LIBRARY_PATH;
+    else process.env.NAPI_RS_NATIVE_LIBRARY_PATH = prevOverride;
+  }
 });
