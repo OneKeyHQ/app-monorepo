@@ -1088,6 +1088,8 @@ function TxFeeInfo(props: IProps) {
   lastEstimateResultRef.current = result;
 
   const txFeeCommon = txFee?.common ?? multiTxsFee?.common;
+  const effectiveNativeTokenPrice =
+    txFeeCommon?.nativeTokenPrice ?? nativeTokenInfo.price;
   const gasAccountFeeNative = useMemo(() => {
     if (!network) {
       return '0';
@@ -1101,9 +1103,9 @@ function TxFeeInfo(props: IProps) {
   const gasAccountFeeFiat = useMemo(
     () =>
       new BigNumber(gasAccountFeeNative || 0).times(
-        txFeeCommon?.nativeTokenPrice ?? 0,
+        effectiveNativeTokenPrice ?? 0,
       ),
-    [gasAccountFeeNative, txFeeCommon?.nativeTokenPrice],
+    [gasAccountFeeNative, effectiveNativeTokenPrice],
   );
   const isGasAccountFree = isGasAccountSponsored;
 
@@ -1789,7 +1791,7 @@ function TxFeeInfo(props: IProps) {
 
       const feeResult = calculateFeeForSend({
         feeInfo: txFeeInfo,
-        nativeTokenPrice: txFeeCommon?.nativeTokenPrice ?? 0,
+        nativeTokenPrice: effectiveNativeTokenPrice ?? 0,
         txSize: unsignedTx.txSize,
         estimateFeeParams,
       });
@@ -1886,7 +1888,7 @@ function TxFeeInfo(props: IProps) {
     networkId,
     sendSelectedFee.feeType,
     sendSelectedFee.presetIndex,
-    txFeeCommon?.nativeTokenPrice,
+    effectiveNativeTokenPrice,
     unsignedTxs,
   ]);
 
@@ -2557,7 +2559,7 @@ function TxFeeInfo(props: IProps) {
             extraInfos: decodedTxs.map((tx) => tx.extraInfo),
             decimals: network.feeMeta.decimals,
             networkFeeNative: starknetNetworkFee,
-            nativeTokenPrice: txFeeCommon?.nativeTokenPrice,
+            nativeTokenPrice: effectiveNativeTokenPrice,
           })
         : undefined,
     [
@@ -2565,7 +2567,7 @@ function TxFeeInfo(props: IProps) {
       network?.impl,
       network?.feeMeta.decimals,
       starknetNetworkFee,
-      txFeeCommon?.nativeTokenPrice,
+      effectiveNativeTokenPrice,
     ],
   );
   const displayedTotalNative = privacyFeeDisplay
