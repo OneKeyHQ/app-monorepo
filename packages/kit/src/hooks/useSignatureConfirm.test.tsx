@@ -1022,6 +1022,7 @@ describe('useSignatureConfirm', () => {
                     preview: unknown;
                     request: Promise<unknown>;
                     onLeave: () => void;
+                    onClosed: () => void;
                   };
                 };
               };
@@ -1108,6 +1109,13 @@ describe('useSignatureConfirm', () => {
 
         await act(async () => finishBuild(built));
         await expect(opening?.request).resolves.toBeUndefined();
+        // The sheet is still sliding down: opened under it now, the request that comes first would take the focus
+        // back to the form's modal and the stack would drop the sheet mid-way.
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+        expect(mockPush).toHaveBeenCalledTimes(1);
+        await act(async () => opening?.onClosed?.());
         await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(2));
         const [firstRoute, first] = mockPush.mock.calls[1];
         expect(firstRoute).toBe(EModalSignatureConfirmRoutes.TxConfirm);

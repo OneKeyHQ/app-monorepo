@@ -2,23 +2,17 @@ import { useEffect } from 'react';
 
 import BigNumber from 'bignumber.js';
 
-import {
-  Badge,
-  NumberSizeableText,
-  SizableText,
-  XStack,
-  YStack,
-} from '@onekeyhq/components';
+import { Badge, SizableText, XStack, YStack } from '@onekeyhq/components';
 import type { IBadgeType, ISizableTextProps } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
+import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
-import {
-  useConfirmValueSize,
-  useIsConfirmWide,
-} from '../ConfirmSheet/ConfirmModalSize';
+import { formatExactAmount } from '../../utils/exactAmount';
+import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 
 import {
   SignatureConfirmValueText,
@@ -129,25 +123,17 @@ export function NativeAmountValue({
   value: string;
 }) {
   const { network } = useAccountData({ networkId });
-  const valueSize = useConfirmValueSize();
   if (!network) {
     return null;
   }
   const amount = new BigNumber(value);
-  // A value that isn't a number is shown as it was written, never left out.
-  if (!amount.isFinite()) {
-    return (
-      <SignatureConfirmValueText>{`${value} ${network.symbol}`}</SignatureConfirmValueText>
-    );
-  }
+  // A value that isn't a number is shown as it was written, never left out. One that is shows in full, as the page's
+  // leading amount does: it is what the signature commits to.
+  const shown = amount.isFinite()
+    ? formatExactAmount(amount.shiftedBy(-network.decimals).toFixed())
+    : value;
   return (
-    <NumberSizeableText
-      size={valueSize}
-      formatter="balance"
-      formatterOptions={{ tokenSymbol: network.symbol, keepLeadingZero: true }}
-    >
-      {amount.shiftedBy(-network.decimals).toFixed()}
-    </NumberSizeableText>
+    <SignatureConfirmValueText>{`${shown} ${network.symbol}`}</SignatureConfirmValueText>
   );
 }
 
@@ -195,20 +181,65 @@ const TAG_BADGE: Record<ISignatureConfirmPageTag['tone'], IBadgeType> = {
   neutral: 'default',
 };
 
-// An address's tags, under it.
+// What the wallet itself knows an address by: its name in the address book, or the wallet account it belongs to. Read
+// from the device only, as today's page reads it.
+function useAddressLocalNames(local?: {
+  accountId: string;
+  networkId: string;
+  address: string;
+}) {
+  const { accountId, networkId, address } = local ?? {};
+  const { result } = usePromiseResult(async () => {
+    if (!networkId || !address) {
+      return undefined;
+    }
+    const info = await backgroundApiProxy.serviceAccountProfile.queryAddress({
+      accountId,
+      networkId,
+      address,
+      enableAddressBook: true,
+      enableWalletName: true,
+      skipValidateAddress: true,
+    });
+    return {
+      address,
+      walletAccountName: info.walletAccountName,
+      addressBookName: info.addressBookName,
+    };
+  }, [accountId, address, networkId]);
+  // The names read for another address (the next request in a row) aren't this one's.
+  if (!result || result.address !== address) {
+    return [];
+  }
+  return [result.walletAccountName, result.addressBookName].filter(
+    (name): name is string => Boolean(name),
+  );
+}
+
+// An address's tags, under it: the names the wallet knows it by first (a contact, one of the wallet's own accounts),
+// then what the server says of it.
 export function SignatureConfirmTags({
   tags,
   align,
+  local,
 }: {
   tags: ISignatureConfirmPageTag[];
   align?: 'flex-start' | 'flex-end';
+  // The address the tags are about, to name it from the address book and the wallet's accounts.
+  local?: { accountId: string; networkId: string; address: string };
 }) {
   const valueAlign = useSignatureConfirmValueAlign();
-  if (!tags.length) {
+  const localNames = useAddressLocalNames(local);
+  if (!tags.length && !localNames.length) {
     return null;
   }
   return (
     <XStack gap="$1" flexWrap="wrap" justifyContent={align ?? valueAlign.items}>
+      {localNames.map((name) => (
+        <Badge key={`local:${name}`} badgeType="default">
+          {name}
+        </Badge>
+      ))}
       {tags.map((tag) => (
         <Badge key={tag.text} badgeType={TAG_BADGE[tag.tone]}>
           {tag.text}

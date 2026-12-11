@@ -59,10 +59,7 @@ import {
   type IDisplayComponentSimulation,
 } from '@onekeyhq/shared/types/signatureConfirm';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
-import {
-  EDecodedTxActionType,
-  type IDecodedTx,
-} from '@onekeyhq/shared/types/tx';
+import { type IDecodedTx } from '@onekeyhq/shared/types/tx';
 
 import { getBorrowTxTitle } from '../../../Borrow/borrowUtils';
 import {
@@ -111,6 +108,7 @@ import { Address, Network } from '../../components/SignatureConfirmComponents';
 import { TxConfirmDetails } from '../../components/SignatureConfirmDetails';
 import { TxConfirmExtraInfo } from '../../components/SignatureConfirmExtraInfo';
 import { TxTronResourcesRow } from '../../components/SignatureConfirmExtraInfo/ExtraInfoTron';
+import { useZcashConfirmAccountAddress } from '../../components/SignatureConfirmExtraInfo/ExtraInfoZcash/useZcashConfirmAccountAddress';
 import {
   TxConfirmHeaderRight,
   TxMevProtectionRow,
@@ -144,6 +142,10 @@ import { TxFeeChoices, TxFeeCustom } from '../../components/TxFee/TxFeeChoices';
 import { usePreCheckTokenBalance } from '../../hooks/usePreCheckTokenBalance';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
 import {
+  getLocalParseType,
+  getLocalTransactionTitle,
+} from '../../pageModel/localTransactionRead';
+import {
   buildSignatureConfirmPageModel,
   buildTxValueLine,
   buildWalletSendPreviewModel,
@@ -161,18 +163,6 @@ type ITxConfirmRoute = RouteProp<
   IModalSignatureConfirmParamList,
   EModalSignatureConfirmRoutes.TxConfirm
 >;
-
-// A display the app built itself has no server type; its own decode says what the request does.
-function getLocalParseType(decodedTx: IDecodedTx) {
-  switch (decodedTx.actions?.[0]?.type) {
-    case EDecodedTxActionType.ASSET_TRANSFER:
-      return 'send';
-    case EDecodedTxActionType.TOKEN_APPROVE:
-      return 'approveToken';
-    default:
-      return undefined;
-  }
-}
 
 function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   const intl = useIntl();
@@ -533,6 +523,13 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   const isDeviceSigned =
     accountUtils.isHwAccount({ accountId }) ||
     accountUtils.isQrAccount({ accountId });
+  // A shielded Zcash spend leaves from the account's private address, which the From row shows and copies in place of
+  // its transparent one, as today's page does.
+  const zcashSpendAddress = useZcashConfirmAccountAddress({
+    accountId,
+    networkId,
+    encodedTx: decodedTxs?.[0]?.encodedTx,
+  });
   const [nativeTokenInfo] = useNativeTokenInfoAtom();
   // The network's coin as a line shows it, for an EVM call's own value.
   const txValueToken = useMemo(
@@ -553,7 +550,10 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       return undefined;
     }
     // Each transaction is read as one request would be; several are then put on one page.
+    const isSeveral = decodedTxs.length > 1;
+    const groupTitle = decodedTxs[0]?.txDisplay?.title;
     const models = decodedTxs.map((decodedTx, index) => {
+      const unsignedTx = reactiveUnsignedTxs?.[index] ?? unsignedTxs?.[index];
       const rent = (
         decodedTx.extraInfo as IDecodedTxExtraSol | null | undefined
       )?.createTokenAccountFee;
@@ -565,13 +565,14 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
                 | IEncodedTxEvm
                 | undefined
             )?.data;
-      return buildSignatureConfirmPageModel({
+      const model = buildSignatureConfirmPageModel({
         kind: 'transaction',
         display: decodedTx.txDisplay,
         accountRent: rent
           ? { amount: rent.amount, symbol: rent.symbol }
           : undefined,
-        parseType: decodedTx.txParseType ?? getLocalParseType(decodedTx),
+        parseType:
+          decodedTx.txParseType ?? getLocalParseType({ decodedTx, unsignedTx }),
         isLocalParsed: decodedTx.isLocalParsed,
         networkId,
         accountAddress: decodedTx.signer,
@@ -598,6 +599,18 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
             })
           : undefined,
       });
+      // Several are decoded on the device, where only the first carries a title and it names them all: each is named
+      // by what it does itself, so an approval isn't titled Swap and the swap after it isn't left without a name.
+      return isSeveral && decodedTx.isLocalParsed
+        ? {
+            ...model,
+            title: getLocalTransactionTitle({
+              decodedTx,
+              unsignedTx,
+              groupTitle,
+            }),
+          }
+        : model;
     });
     const model = combineSignatureConfirmPageModels(models);
     return walletSendKnown && model
@@ -616,6 +629,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     reactiveUnsignedTxs,
     sourceInfo?.origin,
     txValueToken,
+    unsignedTxs,
     walletSendKnown,
   ]);
   const pageModel = isNextRequestReading ? undefined : parsedPageModel;
@@ -669,6 +683,11 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     const swapTx = find(unsignedTxs, 'swapInfo');
     return swapTx?.swapInfo;
   }, [unsignedTxs]);
+  const isBridge = Boolean(
+    swapInfo &&
+    swapInfo.sender.accountInfo.networkId !==
+      swapInfo.receiver.accountInfo.networkId,
+  );
 
   const simulationComponents = useMemo(
     () =>
@@ -1208,6 +1227,8 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
                 ? () => <WalletBackupNote wallet={backupBlock.wallet} />
                 : undefined
             }
+            fromSpendAddress={zcashSpendAddress}
+            isBridge={isBridge}
             renderDetails={() => (
               <TxMoreRows
                 accountId={accountId}
@@ -1298,6 +1319,8 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
   }, [
     backupBlock.isNotBackedUp,
     backupBlock.wallet,
+    zcashSpendAddress,
+    isBridge,
     isQueueMode,
     queueIndex,
     inPlacePage,
@@ -1434,8 +1457,9 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     headerRight = renderHeaderRight;
   }
 
+  // A request that couldn't be read never gets a model: its header says what it is instead of loading forever.
   const isHeaderLoading =
-    isNewLayoutPage && !shownModel && !isNextRequestReading;
+    isNewLayoutPage && !shownModel && !isNextRequestReading && !errorKey;
   const confirmSheetScrollProps = useConfirmSheetScrollProps({
     isHeaderLoading,
   });
@@ -1531,6 +1555,7 @@ function useConfirmOpening(opening: ISignatureConfirmOpening | undefined) {
       if (!isSettled) {
         initialOpening.onLeave();
       }
+      initialOpening.onClosed?.();
     };
   }, [initialOpening]);
 }

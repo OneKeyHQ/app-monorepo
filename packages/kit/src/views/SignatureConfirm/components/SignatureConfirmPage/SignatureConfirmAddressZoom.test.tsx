@@ -90,6 +90,13 @@ jest.mock('@onekeyhq/components', () => {
     usePopoverContext: () => ({ closePopover: mockClosePopover }),
   };
 });
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {},
+}));
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
+  usePromiseResult: () => ({ result: undefined }),
+}));
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
   NetworkAvatar: () => null,
 }));
@@ -229,5 +236,26 @@ describe('SignatureConfirmAccountValue', () => {
     const zoom = openZoom(`From: ${ADDRESS}`);
     expect(within(zoom).queryByRole('button', { name: EXPLORER })).toBeNull();
     expect(within(zoom).getByRole('button', { name: COPY })).toBeTruthy();
+  });
+
+  it('shows and copies the address a shielded Zcash spend leaves from, never the transparent one', () => {
+    const shielded = 'u1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
+    render(
+      <SignatureConfirmAccountValue
+        accountId="hd-1--0"
+        networkId="zcash--mainnet"
+        label="From"
+        spendAddress={shielded}
+        onOpenExplorer={jest.fn()}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: `From: ${ADDRESS}` }),
+    ).toBeNull();
+    const zoom = openZoom(`From: ${shielded}`);
+    // A shielded address isn't sent to an explorer.
+    expect(within(zoom).queryByRole('button', { name: EXPLORER })).toBeNull();
+    fireEvent.click(within(zoom).getByRole('button', { name: COPY }));
+    expect(mockCopyText.mock.calls).toEqual([[shielded]]);
   });
 });

@@ -2,6 +2,7 @@
 /* cspell:ignore Infini */
 import type { ComponentProps, ReactNode } from 'react';
 
+import { NavigationContext } from '@react-navigation/core';
 import { act, cleanup, render } from '@testing-library/react';
 import { createIntl } from 'react-intl';
 
@@ -47,6 +48,17 @@ type IFooterActions = {
 
 const mockFooterActions = jest.fn<null, [IFooterActions]>(() => null);
 const mockBatchSend = jest.fn<Promise<unknown>, [unknown]>();
+const mockAbortGasAccountSubmit = jest.fn<Promise<void>, [unknown]>(
+  async () => undefined,
+);
+// The route the page sits in, for what it does as it starts to leave.
+const mockRouteListeners = new Map<string, () => void>();
+const mockRouteNavigation = {
+  addListener: (name: string, handler: () => void) => {
+    mockRouteListeners.set(name, handler);
+    return () => mockRouteListeners.delete(name);
+  },
+};
 const mockAllowance = jest.fn<
   Promise<{ allowanceParsed: string }>,
   [unknown]
@@ -194,7 +206,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         mockBroadcastFact(params),
       getBroadcastAcceptanceFactByUuid: (params: unknown) =>
         mockBroadcastFactByUuid(params),
-      abortGasAccountSubmit: jest.fn(async () => undefined),
+      abortGasAccountSubmit: (submitId: unknown) =>
+        mockAbortGasAccountSubmit(submitId),
     },
   },
 }));
@@ -3078,6 +3091,61 @@ describe('TxConfirmActions on the new page', () => {
   it('sends past a finding once it is accepted', async () => {
     await confirm({ isCard: true, isTickNeeded: true });
     expect(mockBatchSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Confirm switched off beside the way out for a request that could not be read', () => {
+    // No model, so no verdict ever comes: the guard's button would check forever.
+    mockGuard = { ...mockGuardReady, isChecking: true };
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        isNewLayout
+        decodeFailed
+      />,
+    );
+    const footer = getFooterActions();
+    expect(footer.confirmButton).toBeUndefined();
+    expect(footer.confirmButtonProps).toMatchObject({
+      disabled: true,
+      loading: false,
+    });
+    expect(typeof footer.onCancel).toBe('function');
+  });
+
+  it('stops a waiting Gas Account retry as the page starts to leave, not once it has unmounted', async () => {
+    // The send waits between retries (90212): it settles only once it is stopped.
+    mockBatchSend.mockImplementation(() => new Promise(() => {}));
+    const listeners = mockRouteListeners;
+    listeners.clear();
+    mockGuard = mockGuardReady;
+    render(
+      <NavigationContext.Provider value={mockRouteNavigation as never}>
+        <TxConfirmActions
+          accountId="hd-1--0"
+          networkId="evm--1"
+          securityCheckConfirmation="none"
+          securityCheckAcknowledgementKey="tx-1"
+          isNewLayout
+        />
+      </NavigationContext.Provider>,
+    );
+    await act(async () => {
+      getFooterActions().confirmButton?.props.onConfirm();
+    });
+    const { gasAccountSubmitId } = mockBatchSend.mock.calls[0][0] as {
+      gasAccountSubmitId: string;
+    };
+    expect(gasAccountSubmitId).toBeTruthy();
+    expect(mockAbortGasAccountSubmit).not.toHaveBeenCalled();
+
+    // ✕, back, Esc, the scrim or a drag: the route is about to go, the page still mounted while it animates out.
+    act(() => listeners.get('beforeRemove')?.());
+
+    expect(mockAbortGasAccountSubmit).toHaveBeenCalledTimes(1);
+    expect(mockAbortGasAccountSubmit).toHaveBeenCalledWith(gasAccountSubmitId);
   });
 });
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -25,6 +25,7 @@ import {
 } from '@onekeyhq/components';
 
 import { ANDROID_SHEET_HANDLE_HEIGHT } from './ConfirmSheetHeight';
+import { getConfirmSheetLeaveAction } from './confirmSheetLeave';
 
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -79,6 +80,7 @@ const styles = StyleSheet.create({
 // Android has no native sheet that holds the confirmation's own pages, so it draws one around them.
 export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
   const navigation = useNavigation();
+  const routeKey = useRoute().key;
   const theme = useTheme();
   const { height: windowHeight } = useWindowDimensions();
   const { bottom: navigationBarHeight } = useSafeAreaInsets();
@@ -117,12 +119,24 @@ export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
         }
         event.preventDefault();
         isLeavingRef.current = true;
-        const leave = () => navigation.dispatch(event.data.action);
+        const { action } = event.data;
+        // Runs once the slide ends, and also when it is cut short: by a drag, which would leave the sheet where it is
+        // with its request already given up, or by the sheet being taken away under it.
+        const leave = () => {
+          const leaveAction = getConfirmSheetLeaveAction({
+            state: navigation.getState(),
+            routeKey,
+            action,
+          });
+          if (leaveAction) {
+            navigation.dispatch(leaveAction);
+          }
+        };
         offset.value = withTiming(sheetHeight.value, LEAVE, () => {
           runOnJS(leave)();
         });
       }),
-    [navigation, offset, sheetHeight],
+    [navigation, offset, routeKey, sheetHeight],
   );
 
   // Closing the sheet is going back from the request, which rejects it.

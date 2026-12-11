@@ -217,6 +217,11 @@ type IProps = {
   renderNetworkNote?: () => ReactNode;
   // What stands in the way of the account, under the From row: a wallet that isn't backed up (S5.2).
   renderFromNote?: () => ReactNode;
+  // The address the request spends from when it isn't the account's own (Zcash's shielded one), for the From row.
+  fromSpendAddress?: string;
+  // A bridge moves what it takes on one network and gives on another: each asset names its network, as today's page
+  // names it. The Network row says only where the request is signed.
+  isBridge?: boolean;
   // A tap on an approval's amount opens its choices in place (T4.1), or in the desktop modal under the amount.
   onEditApproval?: (anchor: TamaguiElement | null) => void;
   // Rows of the page's own, after the request's under a line of their own: a batch's transactions (T2.10).
@@ -458,6 +463,8 @@ function SignatureConfirmPageBody(props: IProps) {
     renderMev,
     renderNetworkNote,
     renderFromNote,
+    fromSpendAddress,
+    isBridge,
     onEditApproval,
     renderGroup,
   } = props;
@@ -589,6 +596,7 @@ function SignatureConfirmPageBody(props: IProps) {
           networkId={networkId}
           hideLabel
           isHero
+          showNetwork={isBridge}
         />
       );
     }
@@ -600,6 +608,7 @@ function SignatureConfirmPageBody(props: IProps) {
           networkId={networkId}
           hideLabel
           isHero
+          showNetwork={isBridge}
           isSendNativeTokenOnly={isSendNativeTokenOnly}
           nativeTokenTransferAmountToUpdate={nativeTokenTransferAmountToUpdate}
         />
@@ -612,6 +621,7 @@ function SignatureConfirmPageBody(props: IProps) {
         networkId={networkId}
         hideLabel
         isHero
+        showNetwork={isBridge}
         isSendNativeTokenOnly={isSendNativeTokenOnly}
         nativeTokenTransferAmountToUpdate={nativeTokenTransferAmountToUpdate}
       />
@@ -833,7 +843,11 @@ function SignatureConfirmPageBody(props: IProps) {
                   align="left"
                   noteGap="$2"
                   note={
-                    <SignatureConfirmTags tags={line.tags} align="flex-start" />
+                    <SignatureConfirmTags
+                      tags={line.tags}
+                      align="flex-start"
+                      local={{ accountId, networkId, address: line.address }}
+                    />
                   }
                 />
               </YStack>
@@ -858,7 +872,11 @@ function SignatureConfirmPageBody(props: IProps) {
                 align="left"
                 noteGap="$2"
                 note={
-                  <SignatureConfirmTags tags={line.tags} align="flex-start" />
+                  <SignatureConfirmTags
+                    tags={line.tags}
+                    align="flex-start"
+                    local={{ accountId, networkId, address: line.address }}
+                  />
                 }
               />
             </YStack>
@@ -922,6 +940,7 @@ function SignatureConfirmPageBody(props: IProps) {
                 accountId={accountId}
                 networkId={networkId}
                 label={intl.formatMessage({ id: ETranslations.global_from })}
+                spendAddress={fromSpendAddress}
                 onOpenExplorer={openOwnAddressExplorer}
               />
             </Row>
@@ -952,7 +971,12 @@ function SignatureConfirmPageBody(props: IProps) {
                 address={row.address}
                 networkId={networkId}
                 isNavigable={row.isNavigable}
-                note={<SignatureConfirmTags tags={row.tags} />}
+                note={
+                  <SignatureConfirmTags
+                    tags={row.tags}
+                    local={{ accountId, networkId, address: row.address }}
+                  />
+                }
               />
             </Row>
           </YStack>
@@ -1230,7 +1254,13 @@ function SignatureConfirmPageBody(props: IProps) {
       networkId={networkId}
       isNavigable={recipient.isNavigable}
       align="left"
-      note={<SignatureConfirmTags tags={recipient.tags} align="flex-start" />}
+      note={
+        <SignatureConfirmTags
+          tags={recipient.tags}
+          align="flex-start"
+          local={{ accountId, networkId, address: recipient.address }}
+        />
+      }
     />
   );
   let recipientsBlock: ReactNode = null;

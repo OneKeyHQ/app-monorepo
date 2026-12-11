@@ -52,6 +52,7 @@ import {
 } from '@onekeyhq/shared/types/signatureConfirm';
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
+import { formatExactAmount } from '../../utils/exactAmount';
 import { showApproveEditor } from '../ApproveEditor';
 import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 import { SignatureConfirmItem } from '../SignatureConfirmItem';
@@ -116,16 +117,13 @@ type IAssetsProps = IAssetsCommonProps & {
 
 type ISignatureConfirmItemType = IYStackProps;
 
-// The new page's leading amount reads as a balance does, its leading zeros written out as the fee's are (0.00000914, not
-// 0.0₅914); text such as Unlimited passes through.
+// The new page's leading amount is the amount the request commits to, in full: grouped as the locale writes numbers,
+// never rounded or shortened, so nothing more can be signed than is shown. Text such as Unlimited passes through.
 export function formatHeroAmount(value: string, isHero?: boolean) {
-  if (!isHero || !new BigNumber(value).isFinite()) {
+  if (!isHero) {
     return value;
   }
-  return numberFormat(value, {
-    formatter: 'balance',
-    formatterOptions: { keepLeadingZero: true },
-  });
+  return formatExactAmount(value);
 }
 
 // What a hero amount is worth at its token's price, written as the app writes money; nothing without a price.
@@ -632,7 +630,12 @@ function SignatureAssetDetailItem({
             </SizableText>
           ) : null}
           {showNetwork ? (
-            <SizableText size="$bodyMd">{network?.name}</SizableText>
+            <SizableText
+              size="$bodyMd"
+              color={isHero ? '$textSubdued' : undefined}
+            >
+              {network?.name}
+            </SizableText>
           ) : null}
         </YStack>
       </XStack>

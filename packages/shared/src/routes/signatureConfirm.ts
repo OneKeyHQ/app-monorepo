@@ -87,6 +87,9 @@ export type ISignatureConfirmOpening = {
   >;
   // The page was left before the built request took it over.
   onLeave: () => void;
+  // The page is off the screen, whichever way it went: left, or closed for a request that comes first. On Android its
+  // sheet has slid down by then. Only an opening that goes on to open something else waits for it.
+  onClosed?: () => void;
 };
 
 export type IPreSendActionContext = {

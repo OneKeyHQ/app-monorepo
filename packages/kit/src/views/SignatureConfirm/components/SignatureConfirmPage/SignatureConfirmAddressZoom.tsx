@@ -285,11 +285,15 @@ export function SignatureConfirmAccountValue({
   accountId,
   networkId,
   label,
+  spendAddress,
   onOpenExplorer,
 }: {
   accountId: string;
   networkId: string;
   label: string;
+  // The address this request spends from, when it isn't the account's own (Zcash's shielded one): it is the one shown
+  // and copied, so the account's public address is never handed out for a private payment.
+  spendAddress?: string;
   onOpenExplorer?: (address: string) => void;
 }) {
   const intl = useIntl();
@@ -300,14 +304,21 @@ export function SignatureConfirmAccountValue({
     walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
   });
   const address =
-    account?.addressDetail?.displayAddress || account?.address || '';
+    spendAddress ||
+    account?.addressDetail?.displayAddress ||
+    account?.address ||
+    '';
   const name = [wallet?.name, account?.name].filter(Boolean).join(' / ');
+  // A shielded address has no page in an explorer, and isn't sent to one.
   const openExplorer = useMemo(
     () =>
-      address && onOpenExplorer && !vaultSettings?.hideBlockExplorer
+      address &&
+      !spendAddress &&
+      onOpenExplorer &&
+      !vaultSettings?.hideBlockExplorer
         ? () => onOpenExplorer(address)
         : undefined,
-    [address, onOpenExplorer, vaultSettings?.hideBlockExplorer],
+    [address, onOpenExplorer, spendAddress, vaultSettings?.hideBlockExplorer],
   );
   const zoom = useAddressZoom({
     label,
