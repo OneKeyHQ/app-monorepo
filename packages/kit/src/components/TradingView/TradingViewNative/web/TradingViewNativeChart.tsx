@@ -112,7 +112,7 @@ import {
 } from './drawings/useChartDrawings';
 import {
   drawTradingViewNativeCanvasChart,
-  drawTradingViewNativeCanvasLeftAxis,
+  drawTradingViewNativeCanvasCompareAxis,
 } from './drawTradingViewNativeCanvasChart';
 import { getOwnerWindow } from './ownerWindow';
 import { TradingViewNativeCompareLegendActions } from './TradingViewNativeCompareLegendActions';
@@ -284,8 +284,8 @@ export const TradingViewNativeChart = memo(
       fonts,
     );
     const canvasRef = useRef<HTMLCanvasElement>(null);
-    const leftAxisCanvasRef = useRef<HTMLCanvasElement>(null);
-    const [leftAxisWidth, setLeftAxisWidth] = useState(0);
+    const compareAxisCanvasRef = useRef<HTMLCanvasElement>(null);
+    const [compareAxisWidth, setCompareAxisWidth] = useState(0);
     const containerRef = useRef<HTMLDivElement>(null);
     const drawingRootRef = useRef<HTMLDivElement>(null);
     // In a split view the grid shows the selected chart's drawing tools at the
@@ -305,19 +305,12 @@ export const TradingViewNativeChart = memo(
     // single chart's tools, and in a split view also the width that
     // collapsing the tools column would give the chart. Revealing candles
     // then never rescales the plot.
-    // The left axis of compared symbols on scales of their own sits between
-    // the tools and the plot; it is no plot width to reveal candles in.
-    const leftAxisWidthRef = useRef(0);
     const getReferenceLeft = useCallback(
       (fallbackLeft: number) => {
         const root = drawingRootRef.current;
         if (!root) return fallbackLeft;
         const rect = root.getBoundingClientRect();
-        return (
-          rect.left -
-          (getDrawingToolsCollapseGain?.() ?? 0) +
-          leftAxisWidthRef.current
-        );
+        return rect.left - (getDrawingToolsCollapseGain?.() ?? 0);
       },
       [getDrawingToolsCollapseGain],
     );
@@ -729,18 +722,18 @@ export const TradingViewNativeChart = memo(
               priceAxisLabels,
               priceAxisFontSize,
             ),
-            // The width the plot and the left axis split, as laid out now.
+            // The width the plot and the columns split, as laid out now.
             canvasRect.width +
-              (leftAxisCanvasRef.current?.getBoundingClientRect().width ?? 0) -
+              (compareAxisCanvasRef.current?.getBoundingClientRect().width ??
+                0) -
               priceAxisWidth,
           );
-        const nextLeftAxisWidth = compareColumnWidths.reduce(
+        const nextCompareAxisWidth = compareColumnWidths.reduce(
           (total, columnWidth) => total + columnWidth,
           0,
         );
-        leftAxisWidthRef.current = nextLeftAxisWidth;
-        setLeftAxisWidth((current) =>
-          current === nextLeftAxisWidth ? current : nextLeftAxisWidth,
+        setCompareAxisWidth((current) =>
+          current === nextCompareAxisWidth ? current : nextCompareAxisWidth,
         );
         const scene = drawTradingViewNativeCanvasChart({
           fonts,
@@ -806,11 +799,11 @@ export const TradingViewNativeChart = memo(
           watermarkImage,
           watermarkOpacity,
         });
-        const leftAxisCanvas = leftAxisCanvasRef.current;
-        if (leftAxisCanvas && scene?.leftAxisCommands?.length) {
-          drawTradingViewNativeCanvasLeftAxis({
+        const compareAxisCanvas = compareAxisCanvasRef.current;
+        if (compareAxisCanvas && scene?.compareAxisCommands?.length) {
+          drawTradingViewNativeCanvasCompareAxis({
             fonts,
-            canvas: leftAxisCanvas,
+            canvas: compareAxisCanvas,
             colors: {
               axisText,
               badgeBackground,
@@ -823,10 +816,11 @@ export const TradingViewNativeChart = memo(
               timeAxisBorder,
               up: chartSettings.candles.body.upColor,
             },
-            commands: scene.leftAxisCommands,
+            commands: scene.compareAxisCommands,
             customPaintStyles: scene.customPaintStyles,
             priceAxisFontSize,
             timeAxisFontSize,
+            timeAxisBorderWidth,
           });
         }
         subIndicatorLegendHitRegionsRef.current =
@@ -2061,6 +2055,11 @@ export const TradingViewNativeChart = memo(
       [onCompareLegendAction],
     );
 
+    // The price scales of compared symbols, right of the main axis.
+    const shownCompareAxisWidth = chartSettings.options.yAxis
+      ? compareAxisWidth
+      : 0;
+
     return (
       <div
         ref={drawingRootRef}
@@ -2119,19 +2118,6 @@ export const TradingViewNativeChart = memo(
             }
           />
         ) : null}
-        {leftAxisWidth > 0 && chartSettings.options.yAxis ? (
-          <canvas
-            ref={leftAxisCanvasRef}
-            data-testid={`${testID ?? 'trading-view-native-canvas'}-left-axis`}
-            style={{
-              display: 'block',
-              flexShrink: 0,
-              height: '100%',
-              opacity: isSwitchingInterval ? SWITCHING_INTERVAL_OPACITY : 1,
-              width: leftAxisWidth,
-            }}
-          />
-        ) : null}
         <Stack
           ref={containerRef as unknown as Ref<IElement>}
           flex={1}
@@ -2145,6 +2131,7 @@ export const TradingViewNativeChart = memo(
             controller={indicatorPanes}
             timeAxisAboveIndicators={timeAxisAboveIndicators}
             timeAxisHeight={timeAxisHeight}
+            trailingWidth={shownCompareAxisWidth}
           />
           <canvas
             ref={canvasRef}
@@ -2403,6 +2390,19 @@ export const TradingViewNativeChart = memo(
             />
           ) : null}
         </Stack>
+        {shownCompareAxisWidth > 0 ? (
+          <canvas
+            ref={compareAxisCanvasRef}
+            data-testid={`${testID ?? 'trading-view-native-canvas'}-compare-axis`}
+            style={{
+              display: 'block',
+              flexShrink: 0,
+              height: '100%',
+              opacity: isSwitchingInterval ? SWITCHING_INTERVAL_OPACITY : 1,
+              width: shownCompareAxisWidth,
+            }}
+          />
+        ) : null}
         {drawingsEnabled && drawingController.state.panel ? (
           <ChartInspector controller={drawingController} />
         ) : null}
