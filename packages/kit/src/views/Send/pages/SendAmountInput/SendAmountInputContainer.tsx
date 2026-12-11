@@ -1686,15 +1686,24 @@ function SendAmountInputContainer({
       .toFixed();
   }, [isUseFiat, privateSendMaxTokenAmount, tokenDetails?.price]);
 
+  // On phones and tablets the in-app keypad replaces the system keyboard,
+  // whatever the width (as on the other amount pages). NFT counts and
+  // amounts fixed by an invoice keep the system field.
+  const isInAppKeypad = Boolean(
+    platformEnv.isNative && !isNFT && !isInvoiceAmountLocked,
+  );
+
   // Max in fiat sends exactly the balance it was set to: its fiat figure,
   // cut to six decimals, converts back a unit short. It holds while Max is
   // set and the amount is still that figure, so coins selected afterwards or
   // a balance that moves can't change what is sent. A private send of a
-  // native token keeps its own Max, which holds gas back.
+  // native token keeps its own Max, which holds gas back. A Starknet privacy
+  // send never sets Max, so on the keypad, whose 100% stands in for the Max
+  // button, the recorded figure alone marks it.
   const [fiatMax, setFiatMax] = useState<{ fiat: string; token: string }>();
   const activeFiatMax =
     isUseFiat &&
-    isMaxSend &&
+    (isMaxSend || (Boolean(starknetPrivacyKind) && isInAppKeypad)) &&
     !isPrivateSendNativeToken &&
     fiatMax?.fiat === amount
       ? fiatMax
@@ -2225,8 +2234,13 @@ function SendAmountInputContainer({
         ) {
           amountValue = fiatBN.toFixed(2, BigNumber.ROUND_FLOOR);
         }
-        // Max set in token mode stays the exact amount it was set to
-        if (isMaxSend) setFiatMax({ fiat: amountValue, token: amount });
+        // Max set in token mode stays the exact amount it was set to. A
+        // Starknet privacy send never sets Max: its whole balance stands for it
+        if (
+          isMaxSend ||
+          (starknetPrivacyKind && new BigNumber(amount).isEqualTo(maxBalance))
+        )
+          setFiatMax({ fiat: amountValue, token: amount });
         fiatRoundTripRef.current = { token: amount, fiat: amountValue };
       } else if (trip && trip.fiat === amount) {
         amountValue = trip.token;
@@ -2267,6 +2281,8 @@ function SendAmountInputContainer({
     linkedAmount.linkedAmount,
     linkedAmount.originalAmount,
     lnUnit,
+    maxBalance,
+    starknetPrivacyKind,
     tokenDetails?.info.decimals,
   ]);
 
@@ -5046,12 +5062,6 @@ function SendAmountInputContainer({
       : linkedAmount.linkedAmount;
   }
 
-  // On phones and tablets the in-app keypad replaces the system keyboard,
-  // whatever the width (as on the other amount pages). NFT counts and
-  // amounts fixed by an invoice keep the system field.
-  const isInAppKeypad = Boolean(
-    platformEnv.isNative && !isNFT && !isInvoiceAmountLocked,
-  );
   isInAppKeypadRef.current = isInAppKeypad;
   const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
     minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
