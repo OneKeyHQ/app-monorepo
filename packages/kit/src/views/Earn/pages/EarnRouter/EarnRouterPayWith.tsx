@@ -6,8 +6,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import BigNumber from 'bignumber.js';
-
 import { Dialog } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
@@ -419,19 +417,6 @@ export function usePayTokens({
         : pickDefaultPayToken(heldTokens),
     [acrossNetworks, depositSymbol, funding, heldTokens],
   );
-  // The wallet holds nothing at all on the network, of any token; across
-  // networks, nothing anywhere
-  const emptyGroups = acrossNetworks
-    ? wallet.networkGroups
-    : [group].filter(Boolean);
-  const isNetworkEmpty =
-    ownerMatchesForm &&
-    wallet.isLoaded &&
-    !emptyGroups.some((item) =>
-      (item?.tokens ?? []).some((token) =>
-        new BigNumber(item?.map[token.$key]?.balanceParsed ?? 0).gt(0),
-      ),
-    );
   // After a transaction: the wallet's balances, and the picks' own, which
   // the wallet's list doesn't carry
   const { accounts, refresh: refreshWallet } = wallet;
@@ -515,7 +500,6 @@ export function usePayTokens({
     isExternalOwner,
     owner,
     pickerOwnerKey,
-    isNetworkEmpty,
     refresh,
   };
 }

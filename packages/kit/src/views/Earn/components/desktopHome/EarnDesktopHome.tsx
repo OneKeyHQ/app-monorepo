@@ -787,6 +787,7 @@ export function EarnDesktopHome({
                   (isPortfolioSettled && (wallet.isLoaded || wallet.hasError))
                 }
                 showWalletColumn={!hasNoWallet}
+                isWalletKnown={wallet.isLoaded && !wallet.hasError}
                 openRequest={openRequest}
                 categoryRequest={categoryRequest}
               />

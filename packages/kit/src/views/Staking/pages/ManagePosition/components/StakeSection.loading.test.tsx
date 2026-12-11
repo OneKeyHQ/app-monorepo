@@ -102,7 +102,6 @@ jest.mock(
       hasError: mockPayHasError,
       isExternalOwner: mockPayExternal,
       owner: mockPayExternal && !mockPayOwnerMissing ? mockPayOwner : undefined,
-      isNetworkEmpty: false,
       refresh: mockPayRefresh,
     }),
   }),

@@ -328,6 +328,59 @@ function HeaderLabel({
 // token's columns still under the token's. A context, so connecting
 // re-renders the cells and not their rows
 const WalletColumnContext = createContext(true);
+// Whether the wallet's balances are read: a token not among them is then
+// none of it, not a balance still to come
+const WalletBalancesKnownContext = createContext(false);
+
+/**
+ * A token's balance in the wallet: its amount over its value, as the Borrow
+ * page's Assets to Supply shows one. None of it reads as a quiet 0 once the
+ * balances are read; until then the cell stays empty, an unread balance being
+ * no zero (QA 069: rows with a figure beside rows without one read as a list
+ * half loaded, and an empty wallet as a column that never came)
+ */
+function WalletBalanceCell({
+  balance,
+  fiatValueUsd,
+}: {
+  balance?: string;
+  fiatValueUsd?: string;
+}) {
+  const isKnown = useContext(WalletBalancesKnownContext);
+  if (new BigNumber(balance ?? 0).gt(0)) {
+    return (
+      <YStack ai="flex-end">
+        <NumberSizeableTextWrapper
+          hideValue
+          size="$bodyLgMedium"
+          formatter="balance"
+        >
+          {balance}
+        </NumberSizeableTextWrapper>
+        <Currency
+          hideValue
+          size="$bodySm"
+          color="$textSubdued"
+          formatter="value"
+          sourceCurrency={USD_CURRENCY_ID}
+        >
+          {fiatValueUsd}
+        </Currency>
+      </YStack>
+    );
+  }
+  return isKnown ? (
+    <NumberSizeableTextWrapper
+      testID="earn-desktop-wallet-none"
+      hideValue
+      size="$bodyLgMedium"
+      color="$textDisabled"
+      formatter="balance"
+    >
+      0
+    </NumberSizeableTextWrapper>
+  ) : null;
+}
 
 function WalletColumn({
   column: columnProps,
@@ -1336,30 +1389,10 @@ function BasicTokenRowCard({
           />
         </Stack>
         <WalletColumn column={COLUMNS.balance}>
-          {/* Empty when there's nothing to deposit, whether the balance is 0
-              or unknown: a dash on most rows would say nothing */}
-          {new BigNumber(row.balance ?? 0).gt(0) ? (
-            // The amount over its value, as the Borrow page's Assets to
-            // Supply shows a wallet balance
-            <YStack ai="flex-end">
-              <NumberSizeableTextWrapper
-                hideValue
-                size="$bodyLgMedium"
-                formatter="balance"
-              >
-                {row.balance}
-              </NumberSizeableTextWrapper>
-              <Currency
-                hideValue
-                size="$bodySm"
-                color="$textSubdued"
-                formatter="value"
-                sourceCurrency={USD_CURRENCY_ID}
-              >
-                {row.balanceFiatValueUsd}
-              </Currency>
-            </YStack>
-          ) : null}
+          <WalletBalanceCell
+            balance={row.balance}
+            fiatValueUsd={row.balanceFiatValueUsd}
+          />
         </WalletColumn>
         <Stack {...COLUMNS.apr}>
           {networkFilter ? (
@@ -1433,6 +1466,7 @@ function BasicEarnDesktopEarnTab({
   walletHoldings,
   accountRankReady,
   showWalletColumn,
+  isWalletKnown,
   openRequest,
   categoryRequest,
 }: {
@@ -1448,6 +1482,8 @@ function BasicEarnDesktopEarnTab({
   accountRankReady: boolean;
   /** False once it's known no wallet is connected */
   showWalletColumn: boolean;
+  /** The wallet's balances are read, none of them failing */
+  isWalletKnown: boolean;
   openRequest?: IEarnDesktopOpenRequest;
   categoryRequest?: IEarnDesktopCategoryRequest;
 }) {
@@ -1883,93 +1919,102 @@ function BasicEarnDesktopEarnTab({
       </XStack>
       <FixedIncomeOnlyContext.Provider value={category === 'fixedIncome'}>
         <WalletColumnContext.Provider value={showWalletColumn}>
-          <YStack mx="$-5">
-            <YStack testID="earn-desktop-earn-header" {...PINNED_HEADER_PROPS}>
-              <ListItem gap={ROW_GAP} minHeight="$8">
-                {/* No label over the tokens: their symbols name them (D100) */}
-                <Stack {...COLUMNS.asset} />
-                <Stack {...COLUMNS.network} {...WIDE_ONLY}>
-                  <HeaderLabel>
-                    {intl.formatMessage({ id: ETranslations.global_network })}
-                  </HeaderLabel>
-                </Stack>
-                <WalletColumn column={COLUMNS.balance}>
-                  <HeaderLabel align="right">
-                    {intl.formatMessage({
-                      id: ETranslations.global_wallet_balance,
-                    })}
-                  </HeaderLabel>
-                </WalletColumn>
-                <Stack {...COLUMNS.apr}>
-                  <EarnDesktopSortLabel
-                    sort="apr"
-                    current={tokenSort}
-                    onPress={handleTokenSort}
-                    testID="earn-desktop-earn-sort-apr"
+          <WalletBalancesKnownContext.Provider value={isWalletKnown}>
+            <YStack mx="$-5">
+              <YStack
+                testID="earn-desktop-earn-header"
+                {...PINNED_HEADER_PROPS}
+              >
+                <ListItem gap={ROW_GAP} minHeight="$8">
+                  {/* No label over the tokens: their symbols name them (D100) */}
+                  <Stack {...COLUMNS.asset} />
+                  <Stack {...COLUMNS.network} {...WIDE_ONLY}>
+                    <HeaderLabel>
+                      {intl.formatMessage({ id: ETranslations.global_network })}
+                    </HeaderLabel>
+                  </Stack>
+                  <WalletColumn column={COLUMNS.balance}>
+                    <HeaderLabel align="right">
+                      {intl.formatMessage({
+                        id: ETranslations.global_wallet_balance,
+                      })}
+                    </HeaderLabel>
+                  </WalletColumn>
+                  <Stack {...COLUMNS.apr}>
+                    <EarnDesktopSortLabel
+                      sort="apr"
+                      current={tokenSort}
+                      onPress={handleTokenSort}
+                      testID="earn-desktop-earn-sort-apr"
+                    >
+                      {intl.formatMessage({ id: ETranslations.defi_apr_apy })}
+                    </EarnDesktopSortLabel>
+                  </Stack>
+                  <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
+                </ListItem>
+              </YStack>
+              <YStack ref={listRef}>
+                {listError}
+                {isSearchEmpty ? (
+                  <EarnDesktopSearchEmpty
+                    query={searchText}
+                    kind="tokens"
+                    testID="earn-desktop-earn-clear-search"
+                    onClear={() => setSearchText('')}
                   >
-                    {intl.formatMessage({ id: ETranslations.defi_apr_apy })}
-                  </EarnDesktopSortLabel>
-                </Stack>
-                <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
-              </ListItem>
+                    {TABLE_GHOST_ROWS}
+                  </EarnDesktopSearchEmpty>
+                ) : null}
+                {isEmpty && !isSearchEmpty && !hasListError ? (
+                  <EarnListEmptyState
+                    isFiltered={isFiltered}
+                    onReset={isFiltered ? handleResetFilters : undefined}
+                    resetTestID="earn-desktop-earn-reset"
+                    ghost={TABLE_GHOST_ROWS}
+                  />
+                ) : null}
+                {!isSearchEmpty &&
+                !hasListError &&
+                isAssetsLoading &&
+                !rows.length
+                  ? Array.from({ length: 6 }).map((_, index) => (
+                      <ListItem
+                        key={index}
+                        minHeight={ROW_HEIGHT}
+                        gap={ROW_GAP}
+                      >
+                        <XStack {...COLUMNS.asset} ai="center" gap="$3">
+                          <Skeleton w="$8" h="$8" radius="round" />
+                          <Skeleton w={96} h={18} borderRadius="$2" />
+                        </XStack>
+                        <Stack {...COLUMNS.network} {...WIDE_ONLY}>
+                          <Skeleton w={64} h={18} borderRadius="$2" />
+                        </Stack>
+                        <Stack {...column(2.8, 'flex-end')}>
+                          <Skeleton w={96} h={18} borderRadius="$2" />
+                        </Stack>
+                        <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
+                      </ListItem>
+                    ))
+                  : null}
+                {!isSearchEmpty && (!isAssetsLoading || rows.length > 0)
+                  ? sortedRows.map((row) => (
+                      <TokenRow
+                        key={row.key}
+                        row={row}
+                        isHidden={!visibleKeys.has(row.key)}
+                        isOpen={row.key === openKey}
+                        onToggle={handleToggle}
+                        lendingOffers={lendingOffers.get(
+                          row.asset.symbol.toLowerCase(),
+                        )}
+                        deposits={deposits}
+                      />
+                    ))
+                  : null}
+              </YStack>
             </YStack>
-            <YStack ref={listRef}>
-              {listError}
-              {isSearchEmpty ? (
-                <EarnDesktopSearchEmpty
-                  query={searchText}
-                  kind="tokens"
-                  testID="earn-desktop-earn-clear-search"
-                  onClear={() => setSearchText('')}
-                >
-                  {TABLE_GHOST_ROWS}
-                </EarnDesktopSearchEmpty>
-              ) : null}
-              {isEmpty && !isSearchEmpty && !hasListError ? (
-                <EarnListEmptyState
-                  isFiltered={isFiltered}
-                  onReset={isFiltered ? handleResetFilters : undefined}
-                  resetTestID="earn-desktop-earn-reset"
-                  ghost={TABLE_GHOST_ROWS}
-                />
-              ) : null}
-              {!isSearchEmpty &&
-              !hasListError &&
-              isAssetsLoading &&
-              !rows.length
-                ? Array.from({ length: 6 }).map((_, index) => (
-                    <ListItem key={index} minHeight={ROW_HEIGHT} gap={ROW_GAP}>
-                      <XStack {...COLUMNS.asset} ai="center" gap="$3">
-                        <Skeleton w="$8" h="$8" radius="round" />
-                        <Skeleton w={96} h={18} borderRadius="$2" />
-                      </XStack>
-                      <Stack {...COLUMNS.network} {...WIDE_ONLY}>
-                        <Skeleton w={64} h={18} borderRadius="$2" />
-                      </Stack>
-                      <Stack {...column(2.8, 'flex-end')}>
-                        <Skeleton w={96} h={18} borderRadius="$2" />
-                      </Stack>
-                      <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
-                    </ListItem>
-                  ))
-                : null}
-              {!isSearchEmpty && (!isAssetsLoading || rows.length > 0)
-                ? sortedRows.map((row) => (
-                    <TokenRow
-                      key={row.key}
-                      row={row}
-                      isHidden={!visibleKeys.has(row.key)}
-                      isOpen={row.key === openKey}
-                      onToggle={handleToggle}
-                      lendingOffers={lendingOffers.get(
-                        row.asset.symbol.toLowerCase(),
-                      )}
-                      deposits={deposits}
-                    />
-                  ))
-                : null}
-            </YStack>
-          </YStack>
+          </WalletBalancesKnownContext.Provider>
         </WalletColumnContext.Provider>
       </FixedIncomeOnlyContext.Provider>
     </YStack>

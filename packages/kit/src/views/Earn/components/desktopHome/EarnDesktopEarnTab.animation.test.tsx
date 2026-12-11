@@ -78,7 +78,9 @@ jest.mock('@onekeyhq/kit/src/components/NetworkAvatar/NetworkAvatar', () => ({
 }));
 jest.mock(
   '@onekeyhq/kit/src/components/NumberSizeableTextWrapper',
-  () => () => null,
+  () =>
+    ({ children, testID }: { children?: ReactNode; testID?: string }) =>
+      testID ? <span data-testid={testID}>{children}</span> : null,
 );
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({}));
@@ -187,6 +189,7 @@ const props: ComponentProps<typeof EarnDesktopEarnTab> = {
   walletHoldings: new Map(),
   accountRankReady: true,
   showWalletColumn: false,
+  isWalletKnown: false,
 };
 const deposits = { ...props.deposits, byToken: new Map([['usdc', 10]]) };
 const getRows = () => screen.getAllByTestId(/^earn-desktop-row-earn:/);
@@ -295,4 +298,33 @@ it('says a token list that could not be read under its header, with Retry', () =
   expect(screen.queryByTestId('earn-list-empty')).toBeNull();
   fireEvent.click(retry);
   expect(onRetryCatalog).toHaveBeenCalledTimes(1);
+});
+
+// QA 069: rows with a balance beside rows without one read as a list half
+// loaded; a wallet with none on a network, as a column that never came
+it('says none of a token as a quiet 0 once the balances are read, and nothing before', () => {
+  const { rerender } = render(
+    <EarnDesktopEarnTab {...props} showWalletColumn isWalletKnown={false} />,
+  );
+  expect(screen.queryAllByTestId('earn-desktop-wallet-none')).toHaveLength(0);
+  rerender(<EarnDesktopEarnTab {...props} showWalletColumn isWalletKnown />);
+  expect(
+    screen
+      .getAllByTestId('earn-desktop-wallet-none')
+      .map((node) => node.textContent),
+  ).toEqual(['0', '0']);
+  // A token the wallet holds shows its balance, not the 0
+  rerender(
+    <EarnDesktopEarnTab
+      {...props}
+      showWalletColumn
+      isWalletKnown
+      walletHoldings={
+        new Map([
+          ['usdc', { amount: '12', fiatValueUsd: '12' }],
+        ]) as typeof props.walletHoldings
+      }
+    />,
+  );
+  expect(screen.getAllByTestId('earn-desktop-wallet-none')).toHaveLength(1);
 });

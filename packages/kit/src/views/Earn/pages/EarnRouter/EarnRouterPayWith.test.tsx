@@ -157,7 +157,6 @@ it('does not use the selected wallet owner for a different external form account
   expect(result.current.heldTokens).toEqual([]);
   expect(result.current.defaultToken).toBeUndefined();
   expect(result.current.isLoaded).toBe(false);
-  expect(result.current.isNetworkEmpty).toBe(false);
 });
 
 it('does not expose legacy picks when an external form outlives its selected wallet', async () => {
