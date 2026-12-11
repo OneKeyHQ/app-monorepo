@@ -184,32 +184,23 @@ function ReceiveSelectorContent() {
 
   const navigation = useAppNavigation();
 
-  const { result } = usePromiseResult(async () => {
+  // Only the support flag is kept from page load. The widget URL is signed
+  // for one use and expires, so it is fetched when Buy is pressed.
+  const { result: isSupported } = usePromiseResult(async () => {
     if (accountId && networkId && token) {
       try {
-        const { url, build } =
-          await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
-            networkId,
-            tokenAddress: token.address,
-            accountId,
-            type: 'buy',
-          });
-        return {
-          isSupported: url && build,
-          url,
-        };
+        return await backgroundApiProxy.serviceFiatCrypto.isTokenSupported({
+          networkId,
+          tokenAddress: token.address,
+          accountId,
+          type: 'buy',
+        });
       } catch (_error) {
-        return {
-          isSupported: false,
-        };
+        return false;
       }
     }
-    return {
-      isSupported: true,
-    };
+    return true;
   }, [accountId, networkId, token]);
-
-  const { isSupported, url } = result ?? {};
 
   const handleReceiveOnPress = useCallback(
     async ({ onPress }: { onPress: () => void }) => {
@@ -249,7 +240,7 @@ function ReceiveSelectorContent() {
 
   const handleBuyOnPress = useCallback(
     async ({ onPress }: { onPress: () => void }) => {
-      if (token && isSupported && url) {
+      if (token && isSupported) {
         if (
           await tryOpenHeadlessBuy({
             networkId: networkId ?? '',
@@ -260,16 +251,30 @@ function ReceiveSelectorContent() {
         ) {
           return;
         }
-        if (platformEnv.isDesktop || platformEnv.isNative) {
-          openFiatCryptoUrl(url);
-        } else {
-          openUrlExternal(url);
+        let url: string | undefined;
+        try {
+          ({ url } =
+            await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
+              networkId: networkId ?? '',
+              tokenAddress: token.address,
+              accountId,
+              type: 'buy',
+            }));
+        } catch (_error) {
+          // Falls back to the generic buy entry below.
         }
-      } else {
-        onPress();
+        if (url) {
+          if (platformEnv.isDesktop || platformEnv.isNative) {
+            openFiatCryptoUrl(url);
+          } else {
+            openUrlExternal(url);
+          }
+          return;
+        }
       }
+      onPress();
     },
-    [token, isSupported, url, networkId, accountId],
+    [token, isSupported, networkId, accountId],
   );
 
   const handleSwapOnPress = useCallback(() => {

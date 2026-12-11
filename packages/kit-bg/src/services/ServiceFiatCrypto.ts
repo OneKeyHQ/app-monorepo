@@ -46,6 +46,11 @@ import ServiceBase from './ServiceBase';
 // An id the backend could not resolve (unknown id, wrong key, upstream error)
 // comes back with `transaction: null` and `failed: true`.
 const ONRAMPER_TRANSACTIONS_PATH = '/wallet/v1/fiat-pay/onramper-transactions';
+// Asks the backend to sign the Onramper widget URL with Signature V2 instead
+// of the legacy HMAC. A V2 URL carries a one-time nonce, a 15-minute expiry
+// and a hash of the IP this request came from, so it must be fetched right
+// before it is opened and never cached or reused.
+const WIDGET_URL_SIGNATURE_VERSION = '2';
 const ONRAMPER_TRANSACTION_SOURCE = 'headless';
 // Backend cap per request; more ids are rejected with code 10422.
 const LOOKUP_MAX_IDS_PER_REQUEST = 20;
@@ -175,41 +180,58 @@ class ServiceFiatCrypto extends ServiceBase {
     super({ backgroundApi });
   }
 
-  _buildUriForFiatToken = memoizee(
-    async (params: IGenerateWidgetUrl) => {
-      const client = await this.getClient(EServiceEndpointEnum.Wallet);
-      const resp = await client.get<{
-        data: { url: string; build: boolean };
-      }>('/wallet/v1/fiat-pay/url', {
-        params,
-      });
-      return resp.data.data;
-    },
-    {
-      promise: true,
-      maxAge: timerUtils.getTimeDurationMs({ minute: 5 }),
-    },
-  );
-
-  @backgroundMethod()
-  public async generateWidgetUrl(
-    params: IGenerateWidgetUrlWithAccountId,
+  // Not memoized on purpose: a Signature V2 widget URL is single-use, expires
+  // and is bound to the caller's IP (see WIDGET_URL_SIGNATURE_VERSION).
+  private async fetchWidgetUrl(
+    params: IGenerateWidgetUrl,
   ): Promise<IGenerateWidgetUrlResponse> {
-    const { accountId, ...rest } = params;
+    const client = await this.getClient(EServiceEndpointEnum.Wallet);
+    const resp = await client.get<{
+      data: IGenerateWidgetUrlResponse;
+    }>('/wallet/v1/fiat-pay/url', {
+      params: { ...params, signatureVersion: WIDGET_URL_SIGNATURE_VERSION },
+    });
+    return resp.data.data;
+  }
+
+  private async resolveWidgetUrlParams(
+    params: IGenerateWidgetUrlWithAccountId,
+  ): Promise<IGenerateWidgetUrl> {
+    const { accountId, networkId, tokenAddress, type } = params;
     let address: string | undefined;
     if (accountId) {
       try {
         address =
           await this.backgroundApi.serviceAccount.getAccountAddressForApi({
-            networkId: rest.networkId,
+            networkId,
             accountId,
           });
       } catch (e) {
         console.error('generateWidgetUrl', e);
       }
     }
-    return this._buildUriForFiatToken({ ...rest, address });
+    return { networkId, tokenAddress, type, address };
   }
+
+  @backgroundMethod()
+  public async generateWidgetUrl(
+    params: IGenerateWidgetUrlWithAccountId,
+  ): Promise<IGenerateWidgetUrlResponse> {
+    return this.fetchWidgetUrl(await this.resolveWidgetUrlParams(params));
+  }
+
+  // Token support is read off the same endpoint (`build`). Only that flag is
+  // cached; the signed URL the probe came with is dropped, never opened.
+  _isTokenSupported = memoizee(
+    async (params: IGenerateWidgetUrl): Promise<boolean> => {
+      const res = await this.fetchWidgetUrl(params);
+      return Boolean(res.url && res.build);
+    },
+    {
+      promise: true,
+      maxAge: timerUtils.getTimeDurationMs({ minute: 5 }),
+    },
+  );
 
   _getTokensList = memoizee(
     async (params: {
@@ -319,9 +341,7 @@ class ServiceFiatCrypto extends ServiceBase {
   public async isTokenSupported(
     params: IGetTokensListParams & { tokenAddress: string },
   ): Promise<boolean> {
-    const res = await this.generateWidgetUrl(params);
-    const isSupported = Boolean(res.url && res.build);
-    return isSupported;
+    return this._isTokenSupported(await this.resolveWidgetUrlParams(params));
   }
 
   // Mint an Onramper Headless SDK session via the OneKey backend. The backend
