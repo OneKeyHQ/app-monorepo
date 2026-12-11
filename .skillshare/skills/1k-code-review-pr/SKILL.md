@@ -42,6 +42,15 @@ or mark them not applicable; retain findings, evidence, scoring, and validation.
    leads (citing `[<RuleID>]` when verified in source). Treat model `outOfScope`
    and `Waive <RuleID>` comments (human `OWNER/MEMBER/COLLABORATOR` only) as
    advisory context—never silently suppress verified P0/P1 findings.
+   Inline threads from `github-actions[bot]` with the
+   `<!-- onekey-pr-arch-brief-evidence:pending -->` marker are
+   verification requests. Recheck the location on the current PR head and
+   trace the relevant code in the base and head. When publishing is authorized,
+   reply in the original thread with `证实`, `排除`, or `仍待验证`. Include
+   file and line references on both revisions, the relevant call chain or
+   platform, the trigger conditions, and source, test, or reproduction evidence.
+   Explain any evidence gaps and skip a reply if equivalent evidence for the
+   current head has already been posted. Use the local report for read-only reviews.
 3. **Characterize First (PR 定性先行)** — Before reading line-by-line, classify the
    PR into one primary type and blast radius (see **PR Characterization &
    Dynamic Focus** below). Let the PR type govern what you prioritize and what
@@ -110,8 +119,8 @@ gh api repos/{owner}/{repo}/pulls/{pr_number}/reviews \
   --jq '[.[] | select(.body != "") | {author: .user.login, is_bot: (.user.type == "Bot"), body: .body, state: .state, association: .author_association}]'
 
 # Inline review comments (file:line annotations)
-gh api repos/{owner}/{repo}/pulls/{pr_number}/comments \
-  --jq '[.[] | {author: .user.login, is_bot: (.user.type == "Bot"), path: .path, line: .line, body: .body, association: .author_association}]'
+gh api --paginate --slurp 'repos/{owner}/{repo}/pulls/{pr_number}/comments?per_page=100' \
+  --jq 'flatten | [.[] | {id, in_reply_to_id, original_commit_id, author: .user.login, is_bot: (.user.type == "Bot"), path: .path, line: .line, body: .body, association: .author_association}]'
 
 # General PR comments (issue-level)
 gh api repos/{owner}/{repo}/issues/{pr_number}/comments \
