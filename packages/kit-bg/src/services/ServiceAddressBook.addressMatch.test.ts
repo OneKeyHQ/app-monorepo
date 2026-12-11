@@ -1,4 +1,4 @@
-import ServiceAddressBook, { isSameAddressText } from './ServiceAddressBook';
+import ServiceAddressBook, { isContactAddress } from './ServiceAddressBook';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => (target: unknown) => target,
@@ -24,12 +24,21 @@ jest.mock('./ServiceBase', () => ({
 const SOL_CONTACT = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
 // The same letters in another case: 32 other bytes, so another account.
 const SOL_OTHER = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgASU';
+// A key that happens to be written in one case throughout: base58 all the
+// same, and its capitals are 32 other bytes.
+const SOL_LOWER_CONTACT = '2bcdefghjkmnpqrstuvwxyz23456789abcdefghjkmnp';
 const EVM_CONTACT = '0x52908400098527886E0F7030069857D2E4169EE7';
 const BTC_CONTACT = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
 
 function setup() {
   const items = [
     { id: 'sol', name: 'Sol', networkId: 'sol--101', address: SOL_CONTACT },
+    {
+      id: 'sol-lower',
+      name: 'Sol lower',
+      networkId: 'sol--101',
+      address: SOL_LOWER_CONTACT,
+    },
     { id: 'evm', name: 'Evm', networkId: 'evm--1', address: EVM_CONTACT },
     { id: 'btc', name: 'Btc', networkId: 'btc--0', address: BTC_CONTACT },
   ];
@@ -51,6 +60,22 @@ describe('ServiceAddressBook address match', () => {
     });
     await expect(vouch(SOL_OTHER, 'sol--101')).resolves.toBeUndefined();
     await expect(vouch(SOL_OTHER)).resolves.toBeUndefined();
+  });
+
+  it('names a Solana contact written in one case only for its own public key', async () => {
+    const service = setup();
+    const vouch = (address: string, networkId?: string) =>
+      service.findItem({ networkId, address, strictAddressMatch: true });
+    await expect(vouch(SOL_LOWER_CONTACT, 'sol--101')).resolves.toMatchObject({
+      id: 'sol-lower',
+    });
+    await expect(
+      vouch(SOL_LOWER_CONTACT.toUpperCase(), 'sol--101'),
+    ).resolves.toBeUndefined();
+    // The saved record's network decides, also when the caller names none.
+    await expect(
+      vouch(SOL_LOWER_CONTACT.toUpperCase()),
+    ).resolves.toBeUndefined();
   });
 
   it('still takes an address that differs in case alone for the saved record, as the sync key does', async () => {
@@ -92,13 +117,29 @@ describe('ServiceAddressBook address match', () => {
     ).resolves.toMatchObject({ id: 'btc' });
   });
 
-  it('folds case for neither a mixed-case string nor one that only looks like hex', () => {
+  it('folds case only where the encoding of the saved network carries none', () => {
+    const same = (networkId: string, saved: string, address: string) =>
+      isContactAddress({ networkId, address: saved }, address);
     expect(
-      isSameAddressText(
+      same(
+        'tron--0x2b6653dc',
         'TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE',
         'tqn9y2khesljw1chvwfmsmerdow5kcblse',
       ),
     ).toBe(false);
-    expect(isSameAddressText('abcDEF', 'ABCdef')).toBe(false);
+    expect(same('evm--1', 'abcDEF', 'ABCdef')).toBe(false);
+    // Bech32 by its checksum, in either case and in no mix of the two.
+    expect(same('btc--0', BTC_CONTACT, BTC_CONTACT.toUpperCase())).toBe(true);
+    expect(same('btc--0', BTC_CONTACT.toUpperCase(), BTC_CONTACT)).toBe(true);
+    expect(
+      same('btc--0', BTC_CONTACT, BTC_CONTACT.replace('bc1q', 'bc1Q')),
+    ).toBe(false);
+    // One case throughout is not enough on a network that writes bech32
+    // either: the text has to be bech32.
+    expect(same('btc--0', 'abcdefgh', 'ABCDEFGH')).toBe(false);
+    // Nor is bech32 text on a network that does not write addresses in it.
+    expect(same('sol--101', BTC_CONTACT, BTC_CONTACT.toUpperCase())).toBe(
+      false,
+    );
   });
 });

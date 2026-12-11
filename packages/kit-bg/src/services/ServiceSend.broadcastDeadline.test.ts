@@ -790,6 +790,56 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
   });
 
+  test.each([
+    ['its first request', 1, 0],
+    ['a retry', 2, 1],
+  ])(
+    'sends nothing for a Gas Account submit cancelled while %s was being prepared',
+    async (_name, cancelledOnAttempt, expectedPosts) => {
+      const { service, vault, backgroundApi } = makeService();
+      const post = jest
+        .fn()
+        .mockRejectedValue({ code: 90_212, retryAfterSec: 1 });
+      let attempt = 0;
+      Object.assign(service, {
+        getClient: jest.fn().mockResolvedValue({ post }),
+      });
+      Object.assign(backgroundApi, {
+        serviceGas: {
+          // The page is left while the request headers are read: after the
+          // retry loop last looked, before the signed payload is posted.
+          getGasAccountRequestHeaders: jest.fn(async () => {
+            attempt += 1;
+            if (attempt === cancelledOnAttempt) {
+              await service.abortGasAccountSubmit('left-before-dispatch');
+            }
+            return {};
+          }),
+        },
+      });
+      // The vault hands the request to the service's transport, as VaultBase does.
+      vault.broadcastTransaction.mockImplementation(
+        async (params: Parameters<ServiceSend['broadcastTransaction']>[0]) => ({
+          txid: await service.broadcastTransaction(params),
+        }),
+      );
+
+      await expect(
+        signAndSend(service, {
+          gasAccountSubmitId: 'left-before-dispatch',
+          gasAccountUiState: {
+            selectedPayer: 'gasAccount',
+            gasAccountQuote: { quoteId: 'quote-1' },
+          } as IGasAccountUiState,
+        }),
+      ).rejects.toMatchObject({ name: 'GasAccountSubmitCancelledError' });
+      expect(vault.broadcastTransaction).toHaveBeenCalledTimes(
+        cancelledOnAttempt,
+      );
+      expect(post).toHaveBeenCalledTimes(expectedPosts);
+    },
+  );
+
   test('verifies and durably claims a native ETH payment before broadcasting', async () => {
     const { service, vault, backgroundApi } = makeService();
     const native = createNativePaymentFixture();

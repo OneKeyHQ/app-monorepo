@@ -4,6 +4,7 @@ import { EParseTxComponentType } from '@onekeyhq/shared/types/signatureConfirm';
 
 import {
   getZcashEncodedTx,
+  getZcashFromSpendAddress,
   isZcashShieldedSpend,
   replaceAccountAddressComponent,
 } from './zcashConfirmDisplay';
@@ -87,5 +88,33 @@ describe('replaceAccountAddressComponent', () => {
         address: U1,
       }),
     ).toBe(components);
+  });
+});
+
+describe('zcash From row address', () => {
+  const zcash = 'zec--0';
+  const from = (
+    networkId: string,
+    encodedTx: unknown,
+    shieldedAddress?: string,
+  ) => getZcashFromSpendAddress({ networkId, encodedTx, shieldedAddress });
+
+  it('offers no address while a Zcash request is not read yet', () => {
+    // The preview is up before the transaction is built: it may still turn
+    // out shielded, and the account's own address is its transparent one.
+    expect(from(zcash, undefined)).toBeNull();
+    expect(from(zcash, undefined, U1)).toBeNull();
+  });
+
+  it('offers a shielded spend only its private address, once that is read', () => {
+    expect(from(zcash, buildTx({}))).toBeNull();
+    expect(from(zcash, buildTx({}), U1)).toBe(U1);
+  });
+
+  it("keeps the account's own address for a transparent spend and for other networks", () => {
+    expect(from(zcash, buildTx({ zcashMode: 'transparent' }))).toBeUndefined();
+    expect(from('btc--0', undefined)).toBeUndefined();
+    expect(from('evm--1', { from: '0x1', to: '0x2' })).toBeUndefined();
+    expect(from('', undefined)).toBeUndefined();
   });
 });

@@ -1362,9 +1362,23 @@ class ServiceSend extends ServiceBase {
       rawTxType,
       tronResourceRentalInfo,
       gasAccountUiState,
+      gasAccountSubmitId,
       isPrivateSend,
       useDefaultRpc,
     } = params;
+    // The retry loop reads the cancel before it calls the vault, and this
+    // method then awaits (the custom RPC lookup, the client, the request
+    // headers) before the signed payload leaves. A cancel that lands in
+    // between is read again as the last step before each dispatch. A request
+    // already on its way is left to finish: its outcome is still recorded.
+    const throwIfGasAccountSubmitCancelled = () => {
+      if (
+        gasAccountSubmitId &&
+        this.gasAccountSubmitAborters.get(gasAccountSubmitId)?.signal.aborted
+      ) {
+        throw new GasAccountSubmitCancelledError();
+      }
+    };
 
     // check if the network has custom rpc
     const customRpcInfo =
@@ -1389,6 +1403,7 @@ class ServiceSend extends ServiceBase {
     if (customRpcInfo?.rpc && customRpcInfo?.enabled && !useDefaultRpc) {
       disableBroadcast = true;
       const vault = await vaultFactory.getVault({ accountId, networkId });
+      throwIfGasAccountSubmitCancelled();
       const result = await vault.broadcastTransactionFromCustomRpc({
         ...params,
         customRpcInfo,
@@ -1427,6 +1442,11 @@ class ServiceSend extends ServiceBase {
       reportingOnly: Boolean(disableBroadcast),
       rpcMode: disableBroadcast ? ('custom' as const) : ('default' as const),
     };
+    // With a custom RPC the payload is already out, and this request only
+    // reports it.
+    if (!disableBroadcast) {
+      throwIfGasAccountSubmitCancelled();
+    }
     logSolanaTxDiagnostic(signedTx.solanaTxDiagnostic, {
       ...requestDiagnostic,
       status: 'started',
@@ -2561,6 +2581,24 @@ class ServiceSend extends ServiceBase {
         );
       }
 
+      // 90212 GasAccountAdmissionOverloaded is a transient, idempotent retry
+      // signal. Prime + BFF guarantee that re-sending the same signedTx with
+      // the same quoteId + idempotencyKey will not double-charge or consume
+      // the quote, so we can deep-retry up to N times without re-signing and
+      // without re-estimating. Only engage when the user actually picked the
+      // gas account payer and we have a live quote.
+      const isGasAccountSubmit =
+        gasAccountUiState?.selectedPayer === 'gasAccount' &&
+        !!gasAccountUiState.gasAccountQuote?.quoteId;
+
+      // The controller registered for this submit before it was signed: the
+      // confirm page aborts it via `serviceSend.abortGasAccountSubmit(submitId)`
+      // to stop the first broadcast or break the retry sleep.
+      const abortController =
+        isGasAccountSubmit && gasAccountSubmitId
+          ? this.gasAccountSubmitAborters.get(gasAccountSubmitId)
+          : undefined;
+
       let hasAttemptedBroadcast = false;
       let hasUncertainBroadcast = false;
       // Set when an attempt failed without the node positively rejecting
@@ -2605,6 +2643,11 @@ class ServiceSend extends ServiceBase {
             rawTxType,
             tronResourceRentalInfo,
             gasAccountUiState,
+            // The transport reads this submit's cancel once more as its last
+            // step before the signed payload leaves.
+            gasAccountSubmitId: isGasAccountSubmit
+              ? gasAccountSubmitId
+              : undefined,
             isPrivateSend,
             useDefaultRpc,
             reviewQuoteValidUntil,
@@ -2659,24 +2702,6 @@ class ServiceSend extends ServiceBase {
           throw error;
         }
       };
-
-      // 90212 GasAccountAdmissionOverloaded is a transient, idempotent retry
-      // signal. Prime + BFF guarantee that re-sending the same signedTx with
-      // the same quoteId + idempotencyKey will not double-charge or consume
-      // the quote, so we can deep-retry up to N times without re-signing and
-      // without re-estimating. Only engage when the user actually picked the
-      // gas account payer and we have a live quote.
-      const isGasAccountSubmit =
-        gasAccountUiState?.selectedPayer === 'gasAccount' &&
-        !!gasAccountUiState.gasAccountQuote?.quoteId;
-
-      // The controller registered for this submit before it was signed: the
-      // confirm page aborts it via `serviceSend.abortGasAccountSubmit(submitId)`
-      // to stop the first broadcast or break the retry sleep.
-      const abortController =
-        isGasAccountSubmit && gasAccountSubmitId
-          ? this.gasAccountSubmitAborters.get(gasAccountSubmitId)
-          : undefined;
 
       const broadcastWithGasAccountRetry = async () => {
         let lastError: unknown;

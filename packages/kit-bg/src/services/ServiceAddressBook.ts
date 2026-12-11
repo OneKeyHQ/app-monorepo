@@ -1,4 +1,5 @@
 import { Semaphore } from 'async-mutex';
+import { bech32, bech32m } from 'bech32';
 
 import { decodeSensitiveTextAsync } from '@onekeyhq/core/src/secret';
 import { hash160 } from '@onekeyhq/core/src/secret/hash';
@@ -8,6 +9,15 @@ import {
   toastIfError,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
+import {
+  IMPL_ADA,
+  IMPL_BTC,
+  IMPL_CKB,
+  IMPL_COSMOS,
+  IMPL_LTC,
+  IMPL_TBTC,
+  IMPL_ZCASH,
+} from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -32,28 +42,57 @@ import { localWalletText } from '../vaults/localWallet/messages';
 import ServiceBase from './ServiceBase';
 
 const HEX_ADDRESS = /^0x[0-9a-f]+$/i;
-const isSingleCase = (text: string) =>
-  text === text.toLowerCase() || text === text.toUpperCase();
+// Networks that write addresses in bech32, where one address is valid in
+// lower case and in capitals (as a QR code writes it) and in no mix of them.
+const BECH32_ADDRESS_IMPLS = new Set<string>([
+  IMPL_BTC,
+  IMPL_TBTC,
+  IMPL_LTC,
+  IMPL_COSMOS,
+  IMPL_ADA,
+  IMPL_CKB,
+  IMPL_ZCASH,
+]);
+// Above any address here (BIP-173's own 90 is short of Cardano's and Nervos').
+const BECH32_LENGTH_LIMIT = 1023;
+// Read by its checksum, not by how the text looks: a base58 key can be written
+// in one case throughout too.
+const isBech32Text = (text: string) =>
+  Boolean(
+    bech32.decodeUnsafe(text, BECH32_LENGTH_LIMIT) ??
+    bech32m.decodeUnsafe(text, BECH32_LENGTH_LIMIT),
+  );
 
-// Whether two address strings name one address, asked before a contact's name
-// or allow-list status is put on an address it was not saved with. Case folds
-// only where the encoding carries none: 0x hex (EVM and the hex addresses of
-// other networks), and text written in one case throughout, which is how
-// bech32 and base32 are valid. In base58 and base64 it is part of the key:
-// Solana takes any 32 bytes as a public key, so a string that differs from a
-// contact's in case alone is another address, and must not be given the
-// contact's name. Which contact a record is stays the lowercased address, as
-// the sync key and the bulk import count it: see `strictAddressMatch`.
-export function isSameAddressText(a: string, b: string) {
-  if (a === b) {
+// Whether `address` names the address a contact holds, asked before the
+// contact's name or allow-list status is put on an address it was not saved
+// with. Case folds only where the encoding of the saved record's network
+// carries none: 0x hex (EVM and the hex addresses of other networks), and
+// bech32 on the networks that write addresses in it. Everywhere else it is
+// part of the key: Solana takes any 32 bytes as a public key, so a string that
+// differs from a contact's in case alone is another account, even when both
+// are written in one case throughout, and must not be given the contact's
+// name. Which contact a record is stays the lowercased address, as the sync
+// key and the bulk import count it: see `strictAddressMatch`.
+export function isContactAddress(
+  contact: Pick<IAddressItem, 'address' | 'networkId'>,
+  address: string,
+) {
+  const saved = contact.address;
+  if (saved === address) {
     return true;
   }
-  if (a.toLowerCase() !== b.toLowerCase()) {
+  if (saved.toLowerCase() !== address.toLowerCase()) {
     return false;
   }
+  if (HEX_ADDRESS.test(saved) && HEX_ADDRESS.test(address)) {
+    return true;
+  }
   return (
-    (HEX_ADDRESS.test(a) && HEX_ADDRESS.test(b)) ||
-    (isSingleCase(a) && isSingleCase(b))
+    BECH32_ADDRESS_IMPLS.has(
+      networkUtils.getNetworkImpl({ networkId: contact.networkId }),
+    ) &&
+    isBech32Text(saved) &&
+    isBech32Text(address)
   );
 }
 
@@ -606,7 +645,7 @@ class ServiceAddressBook extends ServiceBase {
       if (address) {
         conditions.push(() =>
           strictAddressMatch
-            ? isSameAddressText(item.address, address)
+            ? isContactAddress(item, address)
             : item.address.toLowerCase() === address.toLowerCase(),
         );
       }
