@@ -10,6 +10,11 @@ import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
 import type { IClaimableListResponse } from '@onekeyhq/shared/types/staking';
 
+import {
+  getWithdrawSendKey,
+  withdrawSendRegistry,
+} from '../../earnWithdrawTask/withdrawSendRegistry';
+
 import type { OptionList } from '../../components/OptionList';
 import type { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
 
@@ -99,11 +104,21 @@ jest.mock('@onekeyhq/components', () => {
   });
   return {
     Page,
+    YStack: Container,
     SectionList: {
       SectionHeader: ({ title }: { title: string }) => <p>{title}</p>,
     },
   };
 });
+
+jest.mock(
+  '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice',
+  () => ({
+    EarnFundingUnknownNotice: ({ testID }: { testID?: string }) => (
+      <p>{testID}</p>
+    ),
+  }),
+);
 
 jest.mock('../../components/PageFrame', () => ({
   PageFrame: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
@@ -234,6 +249,33 @@ describe('WithdrawOptions cancellation requests', () => {
     expect(screen.getByText(/2027-01-15T08:00:00.000Z/)).toBeTruthy();
     expect(mockWithdraw).not.toHaveBeenCalled();
     expect(mockGetStakingConfigs).not.toHaveBeenCalled();
+  });
+
+  // WD-FOREIGN-3: the same request cannot be sent twice while the outcome of
+  // a withdrawal of this position is unknown
+  it('holds the requests while a withdrawal of this position is unknown', async () => {
+    const key = getWithdrawSendKey({
+      accountId: 'account-1',
+      networkId: 'evm--1',
+      provider: 'etherfi',
+      vault,
+    });
+    withdrawSendRegistry.block(key, 'unknown-send', {
+      accountId: 'account-1',
+      networkId: 'evm--1',
+      uuids: ['u1'],
+    });
+    try {
+      const screen = render(<WithdrawOptions />);
+      expect(screen.getByText('withdraw-unknown')).toBeTruthy();
+      fireEvent.click(
+        screen.getByRole('button', { name: `global.cancel ${requestOne}` }),
+      );
+      await act(async () => undefined);
+      expect(mockWithdraw).not.toHaveBeenCalled();
+    } finally {
+      withdrawSendRegistry.settle(key, 'unknown-send');
+    }
   });
 
   it('keeps the route symbol for cancellation when tokenInfo is the receipt token', async () => {

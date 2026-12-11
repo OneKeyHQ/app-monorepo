@@ -6,7 +6,7 @@
   "private": true,
   "author": "OneKey <hi@onekey.so>",
   "scripts": {
-    "postinstall": "node ../../../node_modules/patch-package/index.js --patch-dir patches --error-on-fail"
+    "patch:runtime-dependencies": "node ../../../node_modules/patch-package/index.js --patch-dir patches --error-on-fail"
   },
   "dependencies": {
     "@onekeyfe/electron-mac-icloud": "1.2.6",
@@ -29,5 +29,25 @@
     "tmp": "0.2.7",
     "brace-expansion@^2.0.2": "2.1.6",
     "undici@^6.25.0": "6.29.1"
+  },
+  "dependenciesMeta": {
+    "@onekeyfe/electron-mac-icloud@1.2.6": {
+      "built": true
+    },
+    "@serialport/bindings-cpp@12.0.1": {
+      "built": true
+    },
+    "@stoprocent/bluetooth-hci-socket@2.2.6": {
+      "built": true
+    },
+    "@stoprocent/noble@2.3.16": {
+      "built": true
+    },
+    "electron-check-biometric-auth-changed@1.0.0": {
+      "built": true
+    },
+    "usb@2.16.0": {
+      "built": true
+    }
   }
 }

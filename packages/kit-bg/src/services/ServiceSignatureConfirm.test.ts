@@ -49,6 +49,12 @@ jest.mock('../states/jotai/atoms/prime', () => ({
   },
 }));
 
+jest.mock('../states/jotai/atoms/devSettings', () => ({
+  devSettingsPersistAtom: {
+    get: jest.fn(async () => ({ enabled: false, settings: {} })),
+  },
+}));
+
 // eslint-disable-next-line import-js/order, import/first
 import type { IEncodedTx, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 // eslint-disable-next-line import-js/order, import/first

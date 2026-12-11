@@ -217,8 +217,23 @@ export type IEarnPositionExtension = {
   protocolType?: IEarnProtocolType;
   providerLogoURI?: string;
   network: { networkId: string; name: string; logoURI: string };
-  /** principal still activating (staking providers); already inside the deposit asset */
-  pendingActivation?: { amount: string; fiatValue: string };
+  /**
+   * Principal still activating (staking providers), already inside the
+   * deposit asset: the card shows it apart from what earns, with no Withdraw
+   * until it does.
+   */
+  pendingActivation?: {
+    /** token units */
+    amount: string;
+    /** request currency */
+    fiatValue: string;
+    /** ms; when the stake starts earning, where the provider knows */
+    activatesAt?: number;
+    /** token units: the principal that earns now, where the server counts it */
+    activeAmount?: string;
+    /** request currency, with activeAmount */
+    activeFiatValue?: string;
+  };
   /** active positions with a cost basis: the PnL the card prints under its value */
   pnl?: IEarnPositionPnl;
   /** active positions under a campaign paid on OneKey deposits only (Spark) */

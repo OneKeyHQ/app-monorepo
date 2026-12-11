@@ -19,6 +19,10 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 
 import { showClaimWithKycDialog } from '../../Staking/components/ProtocolDetails/showKYCDialog';
+import {
+  getWithdrawSendKey,
+  useWithdrawSendBlocked,
+} from '../../Staking/earnWithdrawTask/withdrawSendRegistry';
 import { useEarnSignMessage } from '../../Staking/hooks/useEarnSignMessage';
 import { useUniversalWithdraw } from '../../Staking/hooks/useUniversalHooks';
 import { useHandleClaim } from '../../Staking/pages/ProtocolDetails/useHandleClaim';
@@ -105,6 +109,20 @@ export const usePortfolioAction = ({
     accountId: earnAccountId,
     networkId,
   });
+  // A withdrawal of this position whose send may be out holds a direct
+  // cancellation (WD-FOREIGN-3); the request picker holds its own requests
+  const blockedCancel = useWithdrawSendBlocked(
+    earnAccountId &&
+      getEarnProtocol(provider).getCancelWithdrawalRoute() === 'direct'
+      ? getWithdrawSendKey({
+          accountId: earnAccountId,
+          networkId,
+          provider,
+          vault,
+        })
+      : undefined,
+  );
+  const cancelWithdrawalBlocked = Boolean(blockedCancel);
   const signMessage = useEarnSignMessage({
     accountId: earnAccountId,
     networkId,
@@ -339,6 +357,7 @@ export const usePortfolioAction = ({
         });
         return;
       }
+      if (cancelWithdrawalBlocked) return;
       setLoading(true);
       try {
         await handleWithdraw({
@@ -369,6 +388,7 @@ export const usePortfolioAction = ({
     },
     [
       appNavigation,
+      cancelWithdrawalBlocked,
       earnAccountId,
       earnAccount,
       networkId,
@@ -452,5 +472,7 @@ export const usePortfolioAction = ({
     accountUnavailable: !accountId && !indexedAccountId,
     retryAccount: resolveAccount,
     handleAction,
+    // Disables the cancel-withdrawal button while the hold lasts
+    cancelWithdrawalBlocked,
   };
 };

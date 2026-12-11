@@ -138,7 +138,10 @@ it('composes sign, transaction and wait in one ordered task', () => {
   expect(task.steps[2].status).toEqual({ type: 'completed' });
 });
 
-it('never retries an uncertain external side effect without an explicit not-applied resolution', () => {
+// An uncertain external side effect is never started again: only its own
+// attempt's result settles it (STK-12 removed the unused retry and
+// not-applied actions)
+it('settles an uncertain external side effect only from its own attempt', () => {
   let task = createEarnWorkflowTask({
     taskId: 'task',
     identity,
@@ -155,18 +158,12 @@ it('never retries an uncertain external side effect without an explicit not-appl
   apply(event('push', 'p1', { kind: 'external', action: 'fail' }));
   expect(task.steps[0].status).toEqual({ type: 'unknown' });
   const unknown = task;
-  apply(event('push', 'p2', { kind: 'external', action: 'retry' }));
-  expect(task).toBe(unknown);
-  apply(
-    event('push', 'p1', { kind: 'external', action: 'resolvedNotApplied' }),
-  );
-  apply(event('push', 'p2', { kind: 'external', action: 'retry' }));
+  apply(event('push', 'p2', { kind: 'external', action: 'start' }));
   apply(event('push', 'p2', { kind: 'external', action: 'invoke' }));
-  const active = task;
-  apply(event('push', 'p1', { kind: 'external', action: 'accepted' }));
-  expect(task).toBe(active);
+  apply(event('push', 'p2', { kind: 'external', action: 'accepted' }));
+  expect(task).toBe(unknown);
   const accepted = Object.assign(
-    event('push', 'p2', { kind: 'external', action: 'accepted' }),
+    event('push', 'p1', { kind: 'external', action: 'accepted' }),
     { psbt: 'psbt-must-not-be-stored' },
   );
   apply(accepted);
@@ -313,7 +310,7 @@ it('rejects foreign task, wrong kind, empty attempt and duplicate side-effect ev
   );
   task = reduceEarnWorkflowTask(
     task,
-    event('push', 'p2', { kind: 'external', action: 'retry' }),
+    event('push', 'p2', { kind: 'external', action: 'start' }),
   );
   expect(task).toBe(executing);
   task = reduceEarnWorkflowTask(

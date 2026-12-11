@@ -11,8 +11,8 @@ export class EverstakeEarnProtocol extends EarnProtocol {
     const normalizedSymbol = symbol.toLowerCase();
     return {
       activePositions: 'standard',
-      pendingActivationTooltip:
-        normalizedSymbol === 'eth' ? 'everstake-eth' : 'standard',
+      // No ETH-only reason such as filling a 32 ETH validator (B6)
+      pendingActivationTooltip: 'standard',
       claimableTooltip:
         normalizedSymbol === 'atom' ? 'claim-together' : 'standard',
       claimableLabel: normalizedSymbol === 'pol' ? 'withdrawn' : 'standard',

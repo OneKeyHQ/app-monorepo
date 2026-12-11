@@ -54,6 +54,7 @@ export const JOTAI_CONTEXT_STORE_REGISTRATION_HEARTBEAT_MS = 20_000;
 // lease beyond two throttled heartbeat slots so another active runtime cannot
 // prune a live tab before its delayed heartbeat runs.
 export const JOTAI_CONTEXT_STORE_REGISTRATION_LEASE_MS = 150_000;
+export const EXT_JOTAI_RUNTIME_PORT_PREFIX = 'onekey@EXT_JOTAI_RUNTIME:';
 
 export type IJotaiContextStoreRuntimeRegistration = {
   data: IJotaiContextStoreData;
@@ -195,6 +196,19 @@ export class JotaiContextStoreRegistrationRegistry {
 
   pruneExpiredRegistrations() {
     this.pruneExpired(this.now());
+    return this.buildUpdateResult();
+  }
+
+  removeRuntime(runtimeId: string): IJotaiContextStoreRegistrationUpdateResult {
+    this.pruneExpired(this.now());
+    if (runtimeId) {
+      for (const [registrationId, registration] of this.registrations) {
+        if (registration.runtimeId === runtimeId) {
+          this.registrations.delete(registrationId);
+        }
+      }
+      this.runtimeRevisions.delete(runtimeId);
+    }
     return this.buildUpdateResult();
   }
 
@@ -400,4 +414,23 @@ export function updateJotaiContextStoreRegistration(
     () => undefined,
   );
   return updateTask;
+}
+
+export function removeJotaiContextStoreRuntimeRegistrations(
+  runtimeId: string,
+): Promise<IJotaiContextStoreRegistrationUpdateResult> {
+  const removeTask = backgroundRegistrationUpdateQueue.then(async () => {
+    const result = backgroundRegistrationRegistry.removeRuntime(runtimeId);
+    try {
+      await publishBackgroundRegistrationMap(result);
+    } finally {
+      scheduleBackgroundRegistrationExpiry();
+    }
+    return result;
+  });
+  backgroundRegistrationUpdateQueue = removeTask.then(
+    () => undefined,
+    () => undefined,
+  );
+  return removeTask;
 }

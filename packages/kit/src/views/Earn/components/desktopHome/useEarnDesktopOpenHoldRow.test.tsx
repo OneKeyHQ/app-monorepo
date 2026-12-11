@@ -4,10 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import {
-  useEarnDesktopOpenHoldRow,
-  useReadyToEarnSummary,
-} from './useEarnDesktopHoldData';
+import { useEarnDesktopOpenHoldRow } from './useEarnDesktopHoldData';
 
 import type { IEarnDesktopHoldRow } from './earnDesktopHome.utils';
 import type { IEarnDesktopHoldOwner } from './useEarnDesktopHoldRows';
@@ -29,7 +26,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true, isNative: false },
+  default: { isNative: false },
 }));
 jest.mock('../../earnUtils', () => ({
   EarnNavigation: {
@@ -85,7 +82,7 @@ const hold = { rows: [row], isLoaded: true, isPublicMarketCurrent: () => true };
 beforeEach(() => {
   mockNetworkId = 'evm--1';
   mockSelectorCurrent = true;
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
   mockOpen.mockClear();
 });
 
@@ -276,8 +273,8 @@ it('does not open after unmount or before an external owner is confirmed', async
   expect(mockOpen).not.toHaveBeenCalled();
 });
 
-it('keeps non-desktop navigation immediate without an owner check', () => {
-  platformEnv.isDesktop = false;
+it('keeps native navigation immediate without an owner check', () => {
+  platformEnv.isNative = true;
   const verify = jest.fn(async () => false);
   const view = renderHook(() =>
     useEarnDesktopOpenHoldRow({ ...owner, verifyOwnerCurrent: verify }, hold),
@@ -327,38 +324,4 @@ it('rechecks the live public market after the external owner resolves', async ()
   current = false;
   await act(async () => check.resolve(true));
   expect(mockOpen).not.toHaveBeenCalled();
-});
-
-it('holds a complete Ready to earn total across either pending read, until any source fails or the scope changes', () => {
-  const initial = {
-    rows: [row],
-    scope: 'account-a/evm--1/markets-a',
-    canDisplay: true,
-    marketsPending: false,
-  };
-  const view = renderHook((input) => useReadyToEarnSummary(input), {
-    initialProps: initial,
-  });
-  const full = view.result.current;
-  expect(full?.valueUsd).toBe(20);
-  const pending = {
-    ...initial,
-    marketsPending: true,
-    rows: [{ ...row, fiatValueUsd: '15' }],
-  };
-  view.rerender(pending);
-  expect(view.result.current).toBe(full);
-  view.rerender({ ...pending, canDisplay: false });
-  expect(view.result.current).toBeUndefined();
-  view.rerender(pending);
-  expect(view.result.current).toBeUndefined();
-  view.rerender({ ...pending, marketsPending: false });
-  expect(view.result.current?.valueUsd).toBe(15);
-  view.rerender({ ...pending, scope: 'account-b/evm--1/markets-a' });
-  expect(view.result.current).toBeUndefined();
-  view.rerender(pending);
-  expect(view.result.current).toBeUndefined();
-  view.rerender(initial);
-  view.rerender({ ...pending, scope: 'account-a/evm--1/markets-b' });
-  expect(view.result.current).toBeUndefined();
 });
