@@ -53,6 +53,7 @@ import type {
 } from './types';
 import type { IWebViewProps } from '../../WebView';
 import type { IElectronWebViewEvents, IWebViewRef } from '../../WebView/types';
+import type { ITradingViewNativeIntervalStorageNamespace } from '../TradingViewNative/data/tradingViewNativeIntervalStorage';
 import type { IJsBridgeReceiveHandler } from '@onekeyfe/cross-inpage-provider-types';
 import type { WebViewProps } from 'react-native-webview';
 import type {
@@ -73,6 +74,12 @@ interface IBaseTradingViewPerpsV2Props {
   onChartSwitch?: () => void;
   /** Extra control at the end of the desktop controls row. */
   nativeControlsTrailing?: ReactNode;
+  /**
+   * Where the native controls keep the chart's interval, by default the
+   * page's: a chart with an interval of its own, such as the floating
+   * window's, names its own.
+   */
+  intervalStorageNamespace?: ITradingViewNativeIntervalStorageNamespace;
   /** Extra control at the end of the mobile controls row. */
   mobileToolbarExtra?: ReactNode;
   webviewKey?: string;
@@ -303,6 +310,7 @@ export function TradingViewPerpsV2(
     onNativeChartFullscreenChange,
     onChartSwitch,
     nativeControlsTrailing,
+    intervalStorageNamespace,
     mobileToolbarExtra,
     reloadOnSymbolChange = false,
     collapseChartExpandSignal,
@@ -324,6 +332,7 @@ export function TradingViewPerpsV2(
     controlsProps,
   } = usePerpsNativeChartControls({
     enabled: enableNativeChartControls,
+    intervalStorageNamespace,
     webRef,
   });
   const showNativeIndicatorsDialog =

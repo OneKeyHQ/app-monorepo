@@ -107,6 +107,11 @@ export function buildPerpsFloatingChartInstrument({
  */
 export const PERPS_FLOATING_CHART_PANEL_ID = 'floating';
 
+/** Where the window's chart keeps its interval, whichever engine it is on. */
+export function getPerpsFloatingChartIntervalNamespace(coin: string) {
+  return getIntervalNamespace(coin, PERPS_FLOATING_CHART_PANEL_ID);
+}
+
 /**
  * Starts the floating window's chart on the interval of the chart it is opened
  * from. An interval only TradingView has leaves it on the one it was on.
@@ -118,6 +123,6 @@ export function startPerpsFloatingChartOnInterval(site: IPerpsChartSite) {
   if (!interval) return;
   void saveTradingViewNativeActiveInterval({
     interval,
-    namespace: getIntervalNamespace(site.coin, PERPS_FLOATING_CHART_PANEL_ID),
+    namespace: getPerpsFloatingChartIntervalNamespace(site.coin),
   });
 }

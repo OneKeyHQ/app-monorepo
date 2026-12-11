@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
+import { TradingViewChartModeSelectContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
 import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext';
 import { TradingViewNative } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type {
@@ -30,6 +31,11 @@ import { PerpTestIDs } from '../../testIDs';
 import { PerpChartTradeSettingsPopover } from '../PerpChartTradeSettingsPopover';
 
 import { PERPS_FLOATING_CHART_PANEL_ID } from './perpsFloatingChartInstrument';
+import {
+  PerpsFloatingDepthChart,
+  PerpsFloatingTradingViewChart,
+  usePerpsFloatingChartMode,
+} from './PerpsFloatingChartModes';
 import { usePerpsFloatingChartTokenSync } from './usePerpsFloatingChartTokenSync';
 
 // The account's lines and fills show read-only, so no quick order to offer.
@@ -73,21 +79,18 @@ function useDrawingToolsCollapse(): ITradingViewNativeDrawingToolsCollapse {
 }
 
 /**
- * A token's chart as the Perps page shows it, controls and drawing tools
- * included. It keeps an interval and compared symbols of its own, shares the
- * page's indicators, settings and drawings, and shows the account's lines and
- * fills read-only: orders stay on the page.
+ * A token's Original chart as the Perps page shows it, controls and drawing
+ * tools included. It keeps an interval and compared symbols of its own, shares
+ * the page's indicators, settings and drawings, and shows the account's lines
+ * and fills read-only: orders stay on the page.
  */
-function PerpsFloatingChart({
+function PerpsFloatingNativeChart({
   coin,
-  title,
+  onChartSwitch,
 }: {
   coin: string;
-  /** Heads the chart, in a window whose title bar does not show it. */
-  title?: string;
+  onChartSwitch?: () => void;
 }) {
-  // The window moves with the token the page trades.
-  usePerpsFloatingChartTokenSync();
   const { instrument } = usePerpsChartPanelInstrument(coin);
   const { chartComponents: lines } = usePerpsNativeChartLines(
     false,
@@ -112,6 +115,63 @@ function PerpsFloatingChart({
     [indicatorSettings, setIndicatorSettings],
   );
   return (
+    <TradingViewNativeMultiChartPanelContext.Provider value={panelScope}>
+      <TradingViewNative
+        // A chart of its own for each token the window moves to.
+        key={coin}
+        testID={PerpTestIDs.FloatingChartWindowChart}
+        source={source}
+        storageNamespace="perps"
+        priceDecimalPlaces={priceDecimalPlaces}
+        isPricePrecisionLoading={priceDecimalPlaces === undefined}
+        chartComponents={chartComponents}
+        compareSymbolProvider={compareSymbolProvider}
+        enableDrawings
+        drawingToolsCollapse={drawingToolsCollapse}
+        enableNativeChartSettings
+        nativeControlsLayoutMode="desktop"
+        onChartSwitch={onChartSwitch}
+      />
+    </TradingViewNativeMultiChartPanelContext.Provider>
+  );
+}
+
+/**
+ * A token's chart as the Perps page shows it, on an engine of the window's
+ * own: the Original chart, TradingView or the depth chart.
+ */
+function PerpsFloatingChart({
+  coin,
+  title,
+}: {
+  coin: string;
+  /** Heads the chart, in a window whose title bar does not show it. */
+  title?: string;
+}) {
+  // The window moves with the token the page trades.
+  usePerpsFloatingChartTokenSync();
+  const { engine, showsDepthChart, select, onChartSwitch } =
+    usePerpsFloatingChartMode(coin);
+  let chart = (
+    <PerpsFloatingNativeChart coin={coin} onChartSwitch={onChartSwitch} />
+  );
+  if (showsDepthChart) {
+    chart = (
+      <PerpsFloatingDepthChart
+        coin={coin}
+        engine={engine}
+        onChartSwitch={onChartSwitch}
+      />
+    );
+  } else if (engine === 'tradingView') {
+    chart = (
+      <PerpsFloatingTradingViewChart
+        coin={coin}
+        onChartSwitch={onChartSwitch}
+      />
+    );
+  }
+  return (
     <YStack
       flex={1}
       minHeight={0}
@@ -135,23 +195,9 @@ function PerpsFloatingChart({
         </XStack>
       ) : null}
       <TradingViewDesktopChartToolsContext.Provider value={CHART_TRADE_TOOLS}>
-        <TradingViewNativeMultiChartPanelContext.Provider value={panelScope}>
-          <TradingViewNative
-            // A chart of its own for each token the window moves to.
-            key={coin}
-            testID={PerpTestIDs.FloatingChartWindowChart}
-            source={source}
-            storageNamespace="perps"
-            priceDecimalPlaces={priceDecimalPlaces}
-            isPricePrecisionLoading={priceDecimalPlaces === undefined}
-            chartComponents={chartComponents}
-            compareSymbolProvider={compareSymbolProvider}
-            enableDrawings
-            drawingToolsCollapse={drawingToolsCollapse}
-            enableNativeChartSettings
-            nativeControlsLayoutMode="desktop"
-          />
-        </TradingViewNativeMultiChartPanelContext.Provider>
+        <TradingViewChartModeSelectContext.Provider value={select}>
+          {chart}
+        </TradingViewChartModeSelectContext.Provider>
       </TradingViewDesktopChartToolsContext.Provider>
     </YStack>
   );

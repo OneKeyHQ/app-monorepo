@@ -73,9 +73,13 @@ const InpageProviderWebView: FC<IInpageProviderWebViewProps> = forwardRef(
         }
       };
 
-      window.addEventListener('message', handleMessage);
+      // The frame posts to the window it is in, which is another window of
+      // the page when the app renders the frame there, e.g. a floating one.
+      const ownerWindow =
+        iframeRef.current?.ownerDocument.defaultView ?? globalThis;
+      ownerWindow.addEventListener('message', handleMessage);
       return () => {
-        window.removeEventListener('message', handleMessage);
+        ownerWindow.removeEventListener('message', handleMessage);
       };
     }, [receiveHandler]);
 

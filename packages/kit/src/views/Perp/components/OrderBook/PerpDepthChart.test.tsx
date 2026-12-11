@@ -639,3 +639,82 @@ describe.each([true, false])(
     });
   },
 );
+
+describe('depth chart in another window of the page', () => {
+  const observers: {
+    callback: () => void;
+    observe: jest.Mock;
+    disconnect: jest.Mock;
+  }[] = [];
+  class MockResizeObserver {
+    observe = jest.fn();
+
+    disconnect = jest.fn();
+
+    constructor(callback: () => void) {
+      observers.push({
+        callback,
+        observe: this.observe,
+        disconnect: this.disconnect,
+      });
+    }
+  }
+  let size = { width: 320, height: 228 };
+  const renderIn = (defaultView: unknown) => {
+    let view = {} as ReactTestRenderer;
+    act(() => {
+      view = create(
+        <PerpDepthChart
+          bids={[{ price: '99.9', cumSize: '1' }]}
+          asks={[{ price: '100.1', cumSize: '2' }]}
+          quoteSymbol="USDC"
+          priceDecimals={1}
+          sizeDecimals={2}
+          status="ready"
+          targetKey="BTC"
+          tickLabel="0.1"
+          showHeader={false}
+          referenceMidPrice={100}
+        />,
+        {
+          createNodeMock: () => ({
+            ownerDocument: { defaultView },
+            getBoundingClientRect: () => size,
+          }),
+        },
+      );
+    });
+    return view;
+  };
+  const plotWidth = (view: ReactTestRenderer) =>
+    view.root.findAllByType('Svg' as never)[0]?.props.width as
+      | number
+      | undefined;
+
+  beforeEach(() => {
+    mockNative = false;
+    observers.length = 0;
+    size = { width: 320, height: 228 };
+  });
+
+  it('follows the size of the window it is in, without the page drawing', () => {
+    const view = renderIn({ ResizeObserver: MockResizeObserver });
+    expect(observers).toHaveLength(1);
+    expect(observers[0].observe).toHaveBeenCalledTimes(1);
+
+    act(() => observers[0].callback());
+    expect(plotWidth(view)).toBe(320);
+    size = { width: 480.6, height: 300 };
+    act(() => observers[0].callback());
+    expect(plotWidth(view)).toBe(480);
+
+    act(() => view.unmount());
+    expect(observers[0].disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the page's own chart to its layout events", () => {
+    const view = renderIn(globalThis);
+    expect(observers).toHaveLength(0);
+    act(() => view.unmount());
+  });
+});
