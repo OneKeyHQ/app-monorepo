@@ -115,7 +115,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => {
   >('@onekeyhq/shared/src/platformEnv');
   return {
     __esModule: true,
-    default: { ...actual.default, isDesktop: true, isRuntimeBrowser: false },
+    default: { ...actual.default, isNative: false, isRuntimeBrowser: false },
   };
 });
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
@@ -188,6 +188,8 @@ jest.mock('@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenRiskCheck', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   EJotaiContextStoreNames: { swap: 'swap' },
+  // The phone design's phase, read by the picker since P451-P454
+  useDevSettingsPersistAtom: () => [{ enabled: false }],
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
   useTokenSelectorFilterPersistAtom: () => [
@@ -197,6 +199,12 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 }));
 jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
   useEarnDesktopHomeCopy: () => ({ payWith: 'Pay with' }),
+}));
+jest.mock('../../hooks/useEarnLayout', () => ({
+  ...jest.requireActual<typeof import('../../hooks/useEarnLayout')>(
+    '../../hooks/useEarnLayout',
+  ),
+  useIsEarnDesktopDesign: () => true,
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop',
@@ -418,6 +426,18 @@ it('retries an unavailable network address', async () => {
   fireEvent.click(await screen.findByTestId('earn-pay-with-address-retry'));
   await waitFor(() => expect(mockReadAddress).toHaveBeenCalledTimes(2));
   expect(await screen.findByTestId('picker-token')).toBeTruthy();
+});
+
+it('keeps the across-networks width for the risk reminder of the wide picker', async () => {
+  mockAcrossNetworks = true;
+  mockCheckRisk.mockResolvedValue(true);
+  render(<EarnPayWithTokenSelectPage />);
+  fireEvent.click(await screen.findByTestId('network-evm--8453'));
+  fireEvent.click(await screen.findByTestId('picker-token'));
+  await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
+  expect(mockPush.mock.calls[0]?.[1]).toEqual(
+    expect.objectContaining({ wideDesktopPicker: true }),
+  );
 });
 
 it('keeps network selection available when one network address fails', async () => {

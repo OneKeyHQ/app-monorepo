@@ -1,6 +1,7 @@
 import { useIntl } from 'react-intl';
 
 import {
+  GlassButtonCapsule,
   IconButton,
   Image,
   LinearGradient,
@@ -8,6 +9,7 @@ import {
   Skeleton,
   XStack,
   YStack,
+  isLiquidGlassAvailable,
   useTheme,
 } from '@onekeyhq/components';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -18,6 +20,18 @@ import type {
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
 
 import { SupportAvatars } from './SupportAvatar';
+
+// Both support tabs draw their close button here, so switching tabs never
+// moves it. Its center is 38 dp down, level with the home logo row: the iOS 26
+// glass circle (44 dp) sits 16 dp in like the navigation bar's buttons on the
+// other support pages; a plain tertiary button reaches 7 dp past its box, so
+// it starts further in.
+const GLASS_CLOSE_INSET = { top: 16, side: 16 } as const;
+const PLAIN_CLOSE_INSET = { top: 27, side: 24 } as const;
+export function getSupportCloseInset() {
+  return isLiquidGlassAvailable() ? GLASS_CLOSE_INSET : PLAIN_CLOSE_INSET;
+}
+const LOGO_ROW_TOP = 22;
 
 export function SupportHomeHeader({
   appearance,
@@ -71,7 +85,7 @@ export function SupportHomeHeader({
         <YStack
           testID="support-home-header-skeleton"
           px="$10"
-          pt="$9"
+          pt={LOGO_ROW_TOP}
           pb="$7"
           gap="$16"
         >
@@ -86,7 +100,7 @@ export function SupportHomeHeader({
           </YStack>
         </YStack>
       ) : (
-        <YStack px="$10" pt="$9" pb="$7" gap="$16">
+        <YStack px="$10" pt={LOGO_ROW_TOP} pb="$7" gap="$16">
           <XStack height={32} alignItems="center" gap="$3">
             {logo ? (
               <Image
@@ -122,18 +136,48 @@ export function SupportHomeHeader({
           </YStack>
         </YStack>
       )}
-      <IconButton
-        testID="support-close"
-        position="absolute"
-        top="$8"
-        right="$6"
-        icon="CrossedLargeOutline"
-        variant="tertiary"
-        accessibilityLabel={intl.formatMessage({
-          id: ETranslations.global_close,
-        })}
-        onPress={onClose}
-      />
+      <SupportCloseButton onPress={onClose} floating />
+    </YStack>
+  );
+}
+
+export function SupportCloseButton({
+  onPress,
+  floating = false,
+}: {
+  onPress: () => void;
+  // Laid over the home header, or in the flow of a header row that already
+  // sits at this spot.
+  floating?: boolean;
+}) {
+  const intl = useIntl();
+  const label = intl.formatMessage({ id: ETranslations.global_close });
+  const inset = getSupportCloseInset();
+  return (
+    <YStack
+      {...(floating && {
+        position: 'absolute',
+        top: inset.top,
+        right: inset.side,
+      })}
+    >
+      {/* On iOS 26 the same Liquid Glass circle as the navigation bar's
+          buttons on the other support pages; elsewhere a plain button. */}
+      <GlassButtonCapsule circular>
+        <IconButton
+          testID="support-close"
+          icon="CrossedLargeOutline"
+          variant="tertiary"
+          // Without a border the glass circle is 44 dp and the whole of it
+          // presses the button, as with the app's other glass buttons.
+          {...(isLiquidGlassAvailable() && { borderWidth: 0, hitSlop: 4 })}
+          // The apps read `accessibilityLabel`; on web only `aria-label`
+          // reaches the element.
+          accessibilityLabel={label}
+          aria-label={label}
+          onPress={onPress}
+        />
+      </GlassButtonCapsule>
     </YStack>
   );
 }

@@ -9,6 +9,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useEarnDesktopWalletHoldings } from './useEarnDesktopHomeData';
 
@@ -106,6 +107,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  // The screen sits in an account selector
+  useAccountSelectorContextData: () => ({ store: {} }),
   useSelectedAccount: () => ({
     selectedAccount: { othersWalletAccountId: mockSelectedAccountId },
   }),
@@ -125,16 +128,11 @@ jest.mock(
     }),
   }),
 );
-jest.mock('../../hooks/useVerifiedExternalWalletOwner', () =>
-  jest.requireActual<
-    typeof import('../../hooks/useVerifiedExternalWalletOwner.desktop')
-  >('../../hooks/useVerifiedExternalWalletOwner.desktop'),
-);
 jest.mock('@onekeyhq/shared/src/platformEnv', () => {
   const actual = jest.requireActual<
     typeof import('@onekeyhq/shared/src/platformEnv')
   >('@onekeyhq/shared/src/platformEnv');
-  return { __esModule: true, default: { ...actual.default, isDesktop: true } };
+  return { __esModule: true, default: { ...actual.default, isNative: false } };
 });
 
 beforeEach(() => {
@@ -156,7 +154,7 @@ beforeEach(() => {
   mockFetchAccountTokens.mockReset().mockImplementation(async () => fresh('3'));
   act(() => void appEventBus.emit(EAppEventBusNames.WalletClear, undefined));
 });
-jest.mock('../../hooks/useEarnSelectorRevision.desktop', () => {
+jest.mock('../../hooks/useEarnSelectorRevision', () => {
   const { useCallback, useRef } =
     jest.requireActual<typeof import('react')>('react');
   return {
@@ -201,6 +199,22 @@ it('hides old external-wallet holdings while the selected address changes', asyn
   expect(mockGetAllNetworkAccounts).toHaveBeenLastCalledWith(
     expect.objectContaining({ skipCache: true }),
   );
+});
+
+it('keeps an external account on the shared wallet path on native', async () => {
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = true;
+  try {
+    const view = renderHook(() =>
+      useEarnDesktopWalletHoldings({ isActive: true, refreshNetworkIds: [] }),
+    );
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(view.result.current.isExternalOwner).toBe(false);
+    expect(view.result.current.holdings.get('usdc')?.amount).toBe('1');
+    view.unmount();
+  } finally {
+    platformEnv.isNative = wasNative;
+  }
 });
 
 it('hides an old external account while the selector switches to an imported account', async () => {
@@ -329,7 +343,7 @@ it('does not publish an old fresh response after switching A to B to A', async (
   expect(view.result.current.holdings.get('usdc')?.amount).toBe('3');
 });
 
-it('keeps the later request when two views finish in reverse order', async () => {
+it('keeps a later forced read when the original shared read finishes last', async () => {
   const old = Promise.withResolvers<ReturnType<typeof fresh>>();
   mockFetchAccountTokens
     .mockReturnValueOnce(old.promise)
@@ -344,6 +358,9 @@ it('keeps the later request when two views finish in reverse order', async () =>
       refreshNetworkIds: ['evm--1'],
     }),
   ]);
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(view.result.current[1]?.accounts).toHaveLength(1));
+  await act(async () => view.result.current[1]?.refresh());
   await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(2));
   await waitFor(() =>
     expect(view.result.current[1]?.holdings.get('usdc')?.amount).toBe('5'),
@@ -355,6 +372,34 @@ it('keeps the later request when two views finish in reverse order', async () =>
   await waitFor(() =>
     expect(view.result.current[0]?.holdings.get('usdc')?.amount).toBe('5'),
   );
+});
+
+it('shares a pending token list between two views of the same wallet', async () => {
+  mockActiveAccountId = 'imported--holdings-overlap--0';
+  mockSelectedAccountId = '';
+  const pending = Promise.withResolvers<ReturnType<typeof fresh>>();
+  mockFetchAccountTokens.mockReturnValue(pending.promise);
+  const useHoldings = () =>
+    useEarnDesktopWalletHoldings({
+      isActive: true,
+      refreshNetworkIds: ['evm--1'],
+    });
+  const first = renderHook(useHoldings);
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(1));
+  const second = renderHook(useHoldings);
+  await waitFor(() =>
+    expect(mockGetAccountsLocalTokens).toHaveBeenCalledTimes(2),
+  );
+
+  await act(async () => {
+    pending.resolve(fresh('5'));
+    await pending.promise;
+  });
+  await waitFor(() => {
+    expect(first.result.current.holdings.get('usdc')?.amount).toBe('5');
+    expect(second.result.current.holdings.get('usdc')?.amount).toBe('5');
+  });
+  expect(mockFetchAccountTokens).toHaveBeenCalledTimes(1);
 });
 
 it('restores the same verified owner cache while its next read is pending', async () => {
@@ -443,6 +488,9 @@ it('does not let an older success hide a newer failed network request', async ()
       refreshNetworkIds: ['evm--1'],
     }),
   ]);
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(view.result.current[1]?.accounts).toHaveLength(1));
+  await act(async () => view.result.current[1]?.refresh());
   await waitFor(() => expect(view.result.current[1]?.hasError).toBe(true));
   await act(async () => {
     old.resolve(fresh('99'));
@@ -494,6 +542,11 @@ it('propagates a newer network failure to another already loaded view', async ()
   await waitFor(() =>
     expect(view.result.current[0]?.holdings.get('usdc')?.amount).toBe('5'),
   );
+  await waitFor(() =>
+    expect(view.result.current[1]?.holdings.get('usdc')?.amount).toBe('5'),
+  );
+  await act(async () => view.result.current[1]?.refresh());
+  await waitFor(() => expect(mockFetchAccountTokens).toHaveBeenCalledTimes(2));
   await act(async () => {
     later.reject(new Error('offline'));
     await later.promise.catch(() => undefined);
@@ -569,8 +622,7 @@ it('preserves a forced wallet refresh across retained effect reconnection', asyn
   const pending = Promise.withResolvers<ReturnType<typeof fresh>>();
   mockFetchAccountTokens
     .mockResolvedValueOnce(fresh('3'))
-    .mockReturnValueOnce(pending.promise)
-    .mockResolvedValue(fresh('5'));
+    .mockReturnValue(pending.promise);
   const resultRef: {
     current?: ReturnType<typeof useEarnDesktopWalletHoldings>;
   } = {};
@@ -603,17 +655,14 @@ it('preserves a forced wallet refresh across retained effect reconnection', asyn
       <Probe />
     </WalletActivity>,
   );
-  await waitFor(() =>
-    expect(mockFetchAccountTokens.mock.calls.length).toBeGreaterThanOrEqual(3),
-  );
+  await act(async () => {
+    pending.resolve(fresh('5'));
+    await pending.promise;
+  });
   await waitFor(() =>
     expect(resultRef.current?.holdings.get('usdc')?.amount).toBe('5'),
   );
-  await act(async () => {
-    pending.resolve(fresh('99'));
-    await pending.promise;
-  });
-  expect(resultRef.current?.holdings.get('usdc')?.amount).toBe('5');
+  expect(mockFetchAccountTokens).toHaveBeenCalledTimes(2);
   view.unmount();
 });
 

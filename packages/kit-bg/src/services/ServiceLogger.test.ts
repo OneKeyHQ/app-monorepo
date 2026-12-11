@@ -1,5 +1,9 @@
+import 'fake-indexeddb/auto';
 import { unzipSync } from 'fflate';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import { beginAppResetSummary, saveAppResetSummary } from './appResetState';
 import { BrowserLogStore } from './logger/BrowserLogStore';
 import ServiceLogger from './ServiceLogger';
 
@@ -54,7 +58,13 @@ function createInMemoryLogDatabase(): IBrowserLogDatabase & {
 }
 
 describe('ServiceLogger reset diagnostic export', () => {
-  it('blocks export while reset is running and exports only post-reset diagnostic logs after failure', async () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('blocks export during reset and exports post-reset diagnostics and the summary after failure', async () => {
+    jest.replaceProperty(platformEnv, 'isWeb', true);
+    jest.replaceProperty(platformEnv, 'isDesktop', false);
     const database = createInMemoryLogDatabase();
     const service = new ServiceLogger({ backgroundApi: {} });
     (service as unknown as { persistentLogs: BrowserLogStore }).persistentLogs =
@@ -75,6 +85,9 @@ describe('ServiceLogger reset diagnostic export', () => {
       'Log export unavailable during app reset',
     );
 
+    const recordSummary = beginAppResetSummary();
+    recordSummary('walletDatabase', 'timeout', 15_000);
+    await saveAppResetSummary('reset-failed');
     service.markResetFailed();
 
     const started = await service.beginLogExport({ scope: 'recent' });
@@ -102,6 +115,9 @@ describe('ServiceLogger reset diagnostic export', () => {
     expect(content).not.toContain('pre-reset secret wallet log');
     expect(content).toContain('stage=otherIndexedDBs event=blocked');
     expect(content).toContain('stage=otherIndexedDBs event=timeout');
+    expect(content).toContain('[Last Reset App summary]');
+    expect(content).toContain('"outcome":"reset-failed"');
+    expect(content).toContain('"stage":"walletDatabase","result":"timeout"');
 
     service.beginResetAttempt();
     await expect(service.beginLogExport({ scope: 'recent' })).rejects.toThrow(

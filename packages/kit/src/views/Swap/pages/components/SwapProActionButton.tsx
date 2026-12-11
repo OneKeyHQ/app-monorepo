@@ -298,9 +298,11 @@ const SwapProActionButton = ({
     [currentQuoteRes, isZeroProviderQuoteCompleted, swapProTradeType],
   );
   const swapProAccountAddress = swapProAccount?.result?.addressDetail.address;
-  // Same verdict as the Swap page (OK-63470): a loaded zero pay-token balance
-  // turns the button into the deposit entry, whatever the amount or the
-  // execution route. Missing account and unsupported pairs still win. Pro
+  // Same verdict as the Swap page (OK-63470, OK-65255): a loaded pay-token
+  // balance that is zero, or below the typed amount, turns the button into
+  // the top-up entry, whatever the execution route. Selling a stock token
+  // keeps the insufficient-balance label. Missing account and unsupported
+  // pairs still win. Pro
   // stamps the balance with the account it was fetched for, so only a stamp
   // matching the current account counts (a fresh pick or another account's
   // figure stays unknown until the next sync lands).
@@ -312,12 +314,20 @@ const SwapProActionButton = ({
           networkAccountAddress: swapProAccountAddress,
           token: inputToken as ISwapToken | undefined,
         }),
+        amount: rawFromAmount || undefined,
+        isStockSell: Boolean(inputToken?.isStock),
         hasFromToken: !!inputToken,
         hasToToken: !!toToken,
         hasFromAddress: !!swapProAccountAddress,
         noProviderSupportsTrade: shouldShowNoProviderSupport,
       }),
-    [inputToken, shouldShowNoProviderSupport, swapProAccountAddress, toToken],
+    [
+      inputToken,
+      rawFromAmount,
+      shouldShowNoProviderSupport,
+      swapProAccountAddress,
+      toToken,
+    ],
   );
   const shouldRetryQuote =
     isProMarket &&
@@ -413,9 +423,10 @@ const SwapProActionButton = ({
 
     if (shouldDepositToTrade) {
       return {
-        plainText: intl.formatMessage({
-          id: ETranslations.perp_trade_deposit_to_trade__action,
-        }),
+        plainText: intl.formatMessage(
+          { id: ETranslations.swap_top_up_token__action },
+          { token: inputToken?.symbol ?? '' },
+        ),
         subValue: '',
       };
     }

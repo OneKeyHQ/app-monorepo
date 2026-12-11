@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import type { RefObject } from 'react';
 
 import { openDrawingDocument } from './drawingDocument';
-import { hitTestDrawings } from './geometry';
+import { getDrawingGeometry, hitTestDrawings } from './geometry';
 import {
   DEFAULT_DRAWING_STYLE,
   DRAWING_TOOLS,
@@ -27,6 +27,7 @@ import type { IDrawingDocument } from './drawingDocument';
 import type { IDrawingHistoryLoader } from './drawingHistory';
 import type {
   IDrawing,
+  IDrawingColorRestorer,
   IDrawingHistory,
   IDrawingPoint,
   IDrawingProjection,
@@ -67,6 +68,8 @@ export type IDrawingRenderState = {
 };
 
 let nextDrawingId = 0;
+// How near a mouse press must be to a drawing, its handles included.
+const DRAWING_HIT_TOLERANCE = 8;
 
 type IDrawingDraft = { drawing: IDrawing; anchors: IDrawingPoint[] };
 type IDrawingDrag = {
@@ -104,6 +107,8 @@ export function useChartDrawings({
   enabled,
   loadHistory,
   historyContext,
+  restoreColor,
+  measureText,
 }: {
   projectionRef: RefObject<IDrawingProjection | null>;
   redrawRef: RefObject<() => void>;
@@ -111,6 +116,10 @@ export function useChartDrawings({
   enabled: boolean;
   loadHistory?: IDrawingHistoryLoader;
   historyContext?: Pick<IDrawingProjection, 'points' | 'interval'>;
+  /** For saved drawings whose color is a theme token; see `parseDrawings`. */
+  restoreColor?: IDrawingColorRestorer;
+  /** How labels' text is measured where the drawings are painted. */
+  measureText?: (text: string, size: number) => number;
 }) {
   const [, refresh] = useReducer((version: number) => version + 1, 0);
   const state = useRef({
@@ -139,6 +148,12 @@ export function useChartDrawings({
     data: null as IDataWindowSnapshot | null,
   });
   const documentRef = useRef<IDrawingDocument | null>(null);
+  // Read when the saved drawings load. A new restorer, e.g. after a theme
+  // change, does not load them again.
+  const restoreColorRef = useRef(restoreColor);
+  useEffect(() => {
+    restoreColorRef.current = restoreColor;
+  }, [restoreColor]);
   const update = useCallback(() => {
     refresh();
     redrawRef.current();
@@ -163,27 +178,31 @@ export function useChartDrawings({
     model.ready = false;
     // Charts showing the same key share one document, so an edit made in
     // another chart arrives here.
-    const drawingDocument = openDrawingDocument(key, () => {
-      if (!model.ready) return;
-      const { history } = drawingDocument;
-      // A drag moves the drawings as they were when it began. Once another
-      // chart has changed one of them the drag ends, so releasing it cannot
-      // put the old drawing back over that change.
-      const { drag } = model;
-      if (
-        drag?.original &&
-        [drag.original, ...(drag.companions ?? [])].some(
-          (drawing) => !history.present.includes(drawing),
-        )
-      ) {
-        model.drag = null;
-        model.preview = null;
-        model.companionPreviews = [];
-      }
-      showDrawingHistory(model, history);
-      model.saveFailed = drawingDocument.saveFailed;
-      update();
-    });
+    const drawingDocument = openDrawingDocument(
+      key,
+      () => {
+        if (!model.ready) return;
+        const { history } = drawingDocument;
+        // A drag moves the drawings as they were when it began. Once another
+        // chart has changed one of them the drag ends, so releasing it cannot
+        // put the old drawing back over that change.
+        const { drag } = model;
+        if (
+          drag?.original &&
+          [drag.original, ...(drag.companions ?? [])].some(
+            (drawing) => !history.present.includes(drawing),
+          )
+        ) {
+          model.drag = null;
+          model.preview = null;
+          model.companionPreviews = [];
+        }
+        showDrawingHistory(model, history);
+        model.saveFailed = drawingDocument.saveFailed;
+        update();
+      },
+      (color) => restoreColorRef.current?.(color),
+    );
     documentRef.current = drawingDocument;
     const load = async () => {
       await drawingDocument.loaded;
@@ -328,7 +347,8 @@ export function useChartDrawings({
               point,
               projection,
               model.selectedId,
-              event.touch ? 18 : 8,
+              event.touch ? 18 : DRAWING_HIT_TOLERANCE,
+              measureText,
             );
         const previousSelection = model.selectedIds;
         if (hit && (event.ctrlKey || event.metaKey)) {
@@ -452,7 +472,7 @@ export function useChartDrawings({
       update();
       return true;
     },
-    [completeDraft, enabled, projectionRef, update],
+    [completeDraft, enabled, measureText, projectionRef, update],
   );
 
   const onPointerMove = useCallback(
@@ -551,7 +571,8 @@ export function useChartDrawings({
               point,
               projection,
               model.selectedId,
-              event.touch ? 18 : 8,
+              event.touch ? 18 : DRAWING_HIT_TOLERANCE,
+              measureText,
             );
       if (hit && !hit.drawing.locked) {
         event.setCursor?.(
@@ -563,7 +584,7 @@ export function useChartDrawings({
       }
       return false;
     },
-    [enabled, projectionRef, redraw],
+    [enabled, measureText, projectionRef, redraw],
   );
 
   const onPointerUp = useCallback(
@@ -666,6 +687,8 @@ export function useChartDrawings({
         { x: event.x, y: event.y },
         projection,
         model.selectedId,
+        DRAWING_HIT_TOLERANCE,
+        measureText,
       );
       if (!hit) return false;
       model.selectedId = hit.drawing.id;
@@ -674,7 +697,7 @@ export function useChartDrawings({
       update();
       return true;
     },
-    [finishPath, projectionRef, update],
+    [finishPath, measureText, projectionRef, update],
   );
 
   const editPoint = useCallback(
@@ -1076,6 +1099,39 @@ export function useChartDrawings({
     };
   }, [enabled, drawingHistory, historyContext]);
 
+  // Whether a drawing in view is drawn at the point, as a press there would
+  // select it, and the handles of every selected drawing. Drawings are drawn
+  // over the rest of the chart, so a press there is theirs.
+  const hasDrawingAt = useCallback(
+    (point: IScreenPoint) => {
+      const projection = projectionRef.current;
+      if (!projection || !isInDrawingPane(point, projection)) return false;
+      const { drawings, selectedId, selectedIds } = getRenderState();
+      return (
+        hitTestDrawings(
+          drawings,
+          point,
+          projection,
+          selectedId,
+          DRAWING_HIT_TOLERANCE,
+          measureText,
+        ) !== null ||
+        drawings.some(
+          (drawing) =>
+            selectedIds.includes(drawing.id) &&
+            !drawing.hidden &&
+            !drawing.locked &&
+            getDrawingGeometry(drawing, projection).handles.some(
+              (handle) =>
+                Math.hypot(handle.x - point.x, handle.y - point.y) <=
+                DRAWING_HIT_TOLERANCE,
+            ),
+        )
+      );
+    },
+    [getRenderState, measureText, projectionRef],
+  );
+
   return {
     state: state.current,
     selectDrawing,
@@ -1085,6 +1141,7 @@ export function useChartDrawings({
     togglePanel,
     updateData,
     getRenderState,
+    hasDrawingAt,
     cancel,
     selectTool,
     onPointerDown,

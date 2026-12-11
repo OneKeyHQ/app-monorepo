@@ -20,11 +20,12 @@ import {
   EDeviceMemoryClass,
   EDevicePerformanceTier,
   type IDevicePerformanceProfile,
+  type TDeviceCpuTier,
   type TKnownDeviceCpuTier,
 } from './devicePerformanceTierTypes';
 
 export { EDeviceCpuTier, EDeviceMemoryClass, EDevicePerformanceTier };
-export type { IDevicePerformanceProfile };
+export type { IDevicePerformanceProfile, TDeviceCpuTier };
 
 // Cache per JS context so repeated consumers do not reread bridged or browser
 // capability inputs. Each desktop renderer keeps its own deserialized snapshot.
@@ -69,12 +70,12 @@ export function getDevicePerformanceProfile(): IDevicePerformanceProfile {
   return cachedProfile;
 }
 
-export function getDeviceCpuTier(): EDeviceCpuTier {
+export function getDeviceCpuTier(): TDeviceCpuTier {
   return getDevicePerformanceProfile().cpu.tier;
 }
 
 function cpuTierToLegacyPerformanceTier(
-  tier: EDeviceCpuTier,
+  tier: TDeviceCpuTier,
 ): EDevicePerformanceTier {
   if (tier === EDeviceCpuTier.high) {
     return EDevicePerformanceTier.high;

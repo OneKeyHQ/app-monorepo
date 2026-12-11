@@ -34,6 +34,7 @@ export function EarnHeaderPickCell({
   onPress,
   showLabel = true,
   disabled = false,
+  locked = false,
   loading,
 }: {
   testID?: string;
@@ -42,15 +43,19 @@ export function EarnHeaderPickCell({
   value: string;
   onPress: () => void;
   showLabel?: boolean;
+  /** Nothing to pick: dimmed */
   disabled?: boolean;
+  /** While a form runs: it keeps its look and takes no press (LOANS-17) */
+  locked?: boolean;
   loading?: boolean;
 }) {
+  const isInert = disabled || locked;
   return (
     <YStack
       testID={testID}
       role="button"
-      aria-disabled={disabled}
-      disabled={disabled}
+      aria-disabled={isInert}
+      disabled={isInert}
       aria-label={
         showLabel ? undefined : [label, value].filter(Boolean).join(', ')
       }
@@ -61,19 +66,20 @@ export function EarnHeaderPickCell({
       borderRadius="$2"
       borderCurve="continuous"
       userSelect="none"
-      cursor={disabled ? 'default' : 'pointer'}
+      cursor={isInert ? 'default' : 'pointer'}
       opacity={disabled ? 0.5 : 1}
-      hoverStyle={disabled ? undefined : { bg: '$bgHover' }}
-      pressStyle={disabled ? undefined : { bg: '$bgActive' }}
-      onPress={disabled ? undefined : onPress}
-      {...buildKeyboardPressProps(disabled ? undefined : onPress, 2)}
+      hoverStyle={isInert ? undefined : { bg: '$bgHover' }}
+      pressStyle={isInert ? undefined : { bg: '$bgActive' }}
+      onPress={isInert ? undefined : onPress}
+      {...buildKeyboardPressProps(isInert ? undefined : onPress, 2)}
     >
       {showLabel ? (
         <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
           {label}
         </SizableText>
       ) : null}
-      <XStack ai="center" gap="$1.5" h="$6" minWidth={0}>
+      {/* The logo 8 px from the value, the chevron 4 px after it (D200) */}
+      <XStack ai="center" gap="$2" h="$6" minWidth={0}>
         {logo}
         <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
           {value}
@@ -86,7 +92,7 @@ export function EarnHeaderPickCell({
             size="$4"
             color="$iconSubdued"
             flexShrink={0}
-            ml="$-0.5"
+            ml="$-1"
           />
         )}
       </XStack>

@@ -362,6 +362,13 @@ export interface IDeviceStageProps {
    */
   confirmCount?: { current: number; total: number };
   /**
+   * When the request on the device stops being valid (epoch ms), for one
+   * that lasts only so long once signing starts (a Solana blockhash): the
+   * confirm capsule counts down to it in place of the device's name, then
+   * says it expired. Confirm bursts only.
+   */
+  confirmExpiresAt?: number;
+  /**
    * Payload of the code the showQr step presents for the device to scan.
    * Multi-part rotation for large payloads belongs to the integration
    * layer, inside the same step.

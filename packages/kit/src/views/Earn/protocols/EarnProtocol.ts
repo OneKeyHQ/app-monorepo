@@ -25,7 +25,7 @@ export type IEarnApyHistoryPresentation = Readonly<{
 }>;
 export type IEarnDetailsPortfolioPresentation = Readonly<{
   activePositions: 'standard' | 'split-falcon';
-  pendingActivationTooltip: 'standard' | 'everstake-eth';
+  pendingActivationTooltip: 'standard';
   claimableTooltip: 'standard' | 'claim-together';
   claimableLabel: 'standard' | 'withdrawn';
 }>;

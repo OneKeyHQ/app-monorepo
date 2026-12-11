@@ -3,14 +3,7 @@ import { useMemo } from 'react';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import {
-  Button,
-  Empty,
-  SizableText,
-  Spinner,
-  Stack,
-  YStack,
-} from '@onekeyhq/components';
+import { SizableText, Spinner, Stack, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { ProtocolValueCell } from '@onekeyhq/kit/src/components/DeFi/ProtocolValueCell';
@@ -20,12 +13,10 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioPosition } from '@onekeyhq/shared/types/earn/portfolioPositions';
 import type { IEarnRewardsPortfolioGroup } from '@onekeyhq/shared/types/staking';
 
 import { WrappedActionButton } from '../../../components/PortfolioTabContent';
-import { EarnTestIDs } from '../../../testIDs';
 import {
   buildPortfolioClaimSymbolMap,
   getPortfolioProtocolIdentityKey,
@@ -42,14 +33,13 @@ import { GroupRow, useGroupExpansion } from './GroupRow';
 import {
   buildClaimSourceCandidates,
   buildNetworkInfoMap,
-  hasPositionDetailPage,
   mergeRewardGroups,
   toLedgerClaimAsset,
   toPositionRewardClaim,
 } from './myPortfolio.utils';
+import { PortfolioListEmpty } from './PortfolioEmptyRows';
 import { usePortfolioTableLayout } from './portfolioTableLayout';
 
-import type { IEarnPositionCardHandlers } from './EarnPositionCard';
 import type {
   IEarnPositionRewardGroup,
   IEarnPositionRewardRow,
@@ -90,7 +80,7 @@ export function RewardsGroupTotal({ group }: { group: IRewardsStageGroup }) {
   if (group.amountOnly) {
     return (
       <NumberSizeableTextWrapper
-        hideValue={Boolean(platformEnv.isDesktop)}
+        hideValue
         size={size}
         formatter="balance"
         formatterOptions={{ tokenSymbol: group.amountOnly.symbol }}
@@ -115,62 +105,37 @@ export function RewardsGroupTotal({ group }: { group: IRewardsStageGroup }) {
   );
 }
 
-/** Whether a reward row has its action: its claim, or the way to its detail page */
-function hasPositionRewardAction(
-  row: IEarnPositionRewardRow,
-  canManage: boolean,
-): boolean {
-  if (row.position.isReadOnly) return false;
-  const { source, action } = row.position;
-  if (row.asset.claim) {
-    return true;
-  }
-  const opensDetail = action?.kind === 'manage' || action?.kind === 'unstake';
-  return opensDetail && canManage && hasPositionDetailPage(source);
+/**
+ * Whether a reward row has its action: the claim the server attached to it.
+ * A reward without one has no button here (Q10): it is collected where its
+ * holding is managed
+ */
+function hasPositionRewardAction(row: IEarnPositionRewardRow): boolean {
+  return !row.position.isReadOnly && Boolean(row.asset.claim);
 }
 
 /**
  * The row's action: the claim the server attached to the reward, or Lista's
  * Check, run by the button the wide layout runs on that row (enabled or
- * not, as sent; the button carries its own label). A reward without a claim
- * of its own is collected on the detail page, so the way there stays on the
- * row.
+ * not, as sent; the button carries its own label)
  */
-function PositionRewardAction({
-  row,
-  onManage,
-}: { row: IEarnPositionRewardRow } & IEarnPositionCardHandlers) {
-  const intl = useIntl();
+function PositionRewardAction({ row }: { row: IEarnPositionRewardRow }) {
   const { position, asset } = row;
-  const { source, action } = position;
-  if (asset.claim) {
-    const claim = toPositionRewardClaim(source, {
-      ...asset,
-      claim: asset.claim,
-    });
-    return (
-      <WrappedActionButton
-        asset={claim.asset}
-        reward={claim.reward}
-        rewardSymbol={claim.rewardSymbol}
-        // A button in the wide layout too: every row action reads the same
-        isAlwaysButton
-      />
-    );
-  }
-  const opensDetail = action?.kind === 'manage' || action?.kind === 'unstake';
-  if (!opensDetail || !onManage || !hasPositionDetailPage(source)) {
+  if (!asset.claim) {
     return null;
   }
+  const claim = toPositionRewardClaim(position.source, {
+    ...asset,
+    claim: asset.claim,
+  });
   return (
-    <Button
-      testID={EarnTestIDs.portfolioRewardManageButton}
-      size="small"
-      variant="secondary"
-      onPress={() => onManage(action.target)}
-    >
-      {intl.formatMessage({ id: ETranslations.global_manage })}
-    </Button>
+    <WrappedActionButton
+      asset={claim.asset}
+      reward={claim.reward}
+      rewardSymbol={claim.rewardSymbol}
+      // A button in the wide layout too: every row action reads the same
+      isAlwaysButton
+    />
   );
 }
 
@@ -193,7 +158,6 @@ export function RewardsClaimableList({
   isLoading = false,
   isUnavailable = false,
   emptyTitle,
-  onManage,
 }: {
   positionGroups: IEarnPositionRewardGroup[];
   positions: IEarnPortfolioPosition[];
@@ -202,7 +166,7 @@ export function RewardsClaimableList({
   isLoading?: boolean;
   isUnavailable?: boolean;
   emptyTitle: string;
-} & IEarnPositionCardHandlers) {
+}) {
   const expansion = useGroupExpansion();
   const isTableLayout = usePortfolioTableLayout();
   // A ledger amount comes formatted from the server: hidden as a whole.
@@ -245,7 +209,8 @@ export function RewardsClaimableList({
       );
     }
     if (isUnavailable) return null;
-    return <Empty illustration="BlockCoins" title={emptyTitle} />;
+    // The list's shape stays (dev-doc §3.8)
+    return <PortfolioListEmpty title={emptyTitle} />;
   }
 
   return (
@@ -283,9 +248,8 @@ export function RewardsClaimableList({
         );
         const columns = isTableLayout
           ? rewardTableColumns(
-              group.positionRows.some((row) =>
-                hasPositionRewardAction(row, Boolean(onManage)),
-              ) || ledgerRows.some(({ asset, reward }) => asset && reward),
+              group.positionRows.some(hasPositionRewardAction) ||
+                ledgerRows.some(({ asset, reward }) => asset && reward),
             )
           : undefined;
         return (
@@ -334,8 +298,8 @@ export function RewardsClaimableList({
                     }
                     isValueUnknown={isCheck}
                     action={
-                      hasPositionRewardAction(row, Boolean(onManage)) ? (
-                        <PositionRewardAction row={row} onManage={onManage} />
+                      hasPositionRewardAction(row) ? (
+                        <PositionRewardAction row={row} />
                       ) : null
                     }
                     columns={columns}

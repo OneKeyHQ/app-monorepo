@@ -85,6 +85,8 @@ export interface IResolveVerifiedSwapBalanceParams {
   // mismatch drops the figure even while the address lookup is pending.
   accountIdentity?: string;
   isAddressInfoReady: boolean;
+  // An explicit source can change addresses within the same indexed account.
+  isSourceAccountUnresolved?: boolean;
 }
 
 // The stored balance as the current selection may read it, or undefined when
@@ -104,8 +106,9 @@ export function resolveVerifiedSwapBalance({
   accountAddress,
   accountIdentity,
   isAddressInfoReady,
+  isSourceAccountUnresolved,
 }: IResolveVerifiedSwapBalanceParams): string | undefined {
-  if (balanceMeta.unverified) return undefined;
+  if (isSourceAccountUnresolved || balanceMeta.unverified) return undefined;
   const tokenKey = getTokenIdentityKey(token);
   if (!tokenKey || balanceMeta.tokenKey !== tokenKey) return undefined;
   if (accountIdentity && balanceMeta.accountIdentity !== accountIdentity) {

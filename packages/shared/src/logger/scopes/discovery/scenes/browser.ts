@@ -27,6 +27,16 @@ export type IBrowserToolbarAction =
   | 'disconnect'
   | 'closeTab';
 
+// A tab or a bookmark is logged by its domain, also as `dappName`. Its title
+// is not logged: a web search results page is titled with the typed text, and
+// a tab can hold a new address with the previous page's title while it loads.
+function sanitizeOpenPage<T extends { dappName: string; dappDomain: string }>(
+  params: T,
+): T {
+  const dappDomain = uriUtils.sanitizeUrlForTelemetry(params.dappDomain);
+  return { ...params, dappDomain, dappName: dappDomain };
+}
+
 export class BrowserScene extends BaseScene {
   @LogToLocal({ level: 'info' })
   public tabsData(tabs: IWebTab[]) {
@@ -54,27 +64,13 @@ export class BrowserScene extends BaseScene {
   @LogToServer()
   @LogToLocal()
   public addBookmark(params: { dappName: string; dappDomain: string }) {
-    return {
-      ...params,
-      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(
-        params.dappName,
-        params.dappDomain,
-      ),
-    };
+    return sanitizeOpenPage(params);
   }
 
   @LogToServer()
   @LogToLocal()
   public removeBookmark(params: { dappName: string; dappDomain: string }) {
-    return {
-      ...params,
-      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(
-        params.dappName,
-        params.dappDomain,
-      ),
-    };
+    return sanitizeOpenPage(params);
   }
 
   @LogToServer()
@@ -84,14 +80,7 @@ export class BrowserScene extends BaseScene {
     dappDomain: string;
     pinnedTabsAmount: number;
   }) {
-    return {
-      ...params,
-      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(
-        params.dappName,
-        params.dappDomain,
-      ),
-    };
+    return sanitizeOpenPage(params);
   }
 
   @LogToServer()
@@ -101,14 +90,7 @@ export class BrowserScene extends BaseScene {
     dappDomain: string;
     pinnedTabsAmount: number;
   }) {
-    return {
-      ...params,
-      dappDomain: uriUtils.sanitizeUrlForTelemetry(params.dappDomain),
-      dappName: uriUtils.sanitizeTextForTelemetry(
-        params.dappName,
-        params.dappDomain,
-      ),
-    };
+    return sanitizeOpenPage(params);
   }
 
   @LogToServer()

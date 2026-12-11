@@ -89,13 +89,17 @@ export function BannerDetailStockFlatList({
   return (
     <Stack flex={1} onLayout={onListLayout}>
       <BannerDetailListColumnHeader
-        // Same label as the mobile home lists: the row's second line is the
-        // company name and the volume.
-        primaryColumnTitle={`${intl.formatMessage({
-          id: ETranslations.global_name,
-        })} / ${intl.formatMessage({
-          id: ETranslations.market_stock_volume__title,
-        })}`}
+        // Compact rows show only the company name under the ticker; the
+        // two-column rows add the volume after it.
+        primaryColumnTitle={
+          columnMode === 'compact'
+            ? intl.formatMessage({ id: ETranslations.global_name })
+            : `${intl.formatMessage({
+                id: ETranslations.global_name,
+              })} / ${intl.formatMessage({
+                id: ETranslations.market_stock_volume__title,
+              })}`
+        }
         changeSortType={changeSortType}
         change24hColumnTitle={intl.formatMessage({
           id: ETranslations.market_stock_change__title,

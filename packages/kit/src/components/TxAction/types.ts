@@ -16,6 +16,7 @@ import type { ListItem } from '../ListItem';
 export type ITxActionProps = {
   action: IDecodedTxAction;
   decodedTx: IDecodedTx;
+  isIndexedHistory?: boolean;
   tableLayout?: boolean;
   componentProps?: ComponentProps<typeof ListItem>;
   isSendNativeToken?: boolean;

@@ -6,6 +6,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import systemTimeUtils from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import type {
   IWalletConnectSession,
@@ -39,32 +40,40 @@ it('registers one set of session handlers for concurrent cold-start callers', as
   // Only the session event interface is exercised here.
   const client = events as unknown as IWalletConnectSignClient;
   jest.mocked(walletConnectClient.getDappSideClient).mockResolvedValue(client);
-  const dapp = new WalletConnectDappSide({ backgroundApi: {} });
-  const update = jest
-    .spyOn(dapp, 'updateAccountByNamespaces')
-    .mockResolvedValue();
-  const event = jest.spyOn(dapp, 'updateAccountByEvents').mockResolvedValue();
-  const remove = jest.spyOn(dapp, 'removeAccount').mockResolvedValue();
-  const disconnect = jest.spyOn(dapp, 'disconnectProvider').mockResolvedValue();
+  const originalIsWebDappMode = platformEnv.isWebDappMode;
+  platformEnv.isWebDappMode = true;
+  try {
+    const dapp = new WalletConnectDappSide({ backgroundApi: {} });
+    const update = jest
+      .spyOn(dapp, 'updateAccountByNamespaces')
+      .mockResolvedValue();
+    const event = jest.spyOn(dapp, 'updateAccountByEvents').mockResolvedValue();
+    const remove = jest.spyOn(dapp, 'removeAccount').mockResolvedValue();
+    const disconnect = jest
+      .spyOn(dapp, 'disconnectProvider')
+      .mockResolvedValue();
 
-  expect(
-    await Promise.all([dapp.getSharedClient(), dapp.getSharedClient()]),
-  ).toEqual([client, client]);
-  await dapp.getSharedClient();
-  for (const name of ['session_update', 'session_event', 'session_delete']) {
-    const listeners = events.listeners(name) as Array<
-      (args: unknown) => Promise<void>
-    >;
-    await Promise.all(
-      listeners.map((listener) =>
-        listener({ topic: 'test-topic', params: { namespaces: {} } }),
-      ),
-    );
+    expect(
+      await Promise.all([dapp.getSharedClient(), dapp.getSharedClient()]),
+    ).toEqual([client, client]);
+    await dapp.getSharedClient();
+    for (const name of ['session_update', 'session_event', 'session_delete']) {
+      const listeners = events.listeners(name) as Array<
+        (args: unknown) => Promise<void>
+      >;
+      await Promise.all(
+        listeners.map((listener) =>
+          listener({ topic: 'test-topic', params: { namespaces: {} } }),
+        ),
+      );
+    }
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(event).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  } finally {
+    platformEnv.isWebDappMode = originalIsWebDappMode;
   }
-  expect(update).toHaveBeenCalledTimes(1);
-  expect(event).toHaveBeenCalledTimes(1);
-  expect(remove).toHaveBeenCalledTimes(1);
-  expect(disconnect).toHaveBeenCalledTimes(1);
 });
 
 it('allows shared client initialization to retry after failure', async () => {
@@ -379,5 +388,90 @@ describe('WalletConnect clock diagnosis after connection failure', () => {
     await expect(first).resolves.toMatchObject({ autoToast: false });
     expect(closeModal).toHaveBeenCalledTimes(closeCount);
     expect(refreshTime).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('WalletConnectDappSide.handleSessionDelete', () => {
+  const originalIsWebDappMode = platformEnv.isWebDappMode;
+
+  afterEach(() => {
+    platformEnv.isWebDappMode = originalIsWebDappMode;
+    jest.restoreAllMocks();
+  });
+
+  it('removes all topic accounts in Web DApp mode', async () => {
+    platformEnv.isWebDappMode = true;
+    const accounts = [
+      { id: 'external--wc--topic-1--evm' },
+      { id: 'external--wc--topic-1--sol--101' },
+    ];
+    const removeAccount = jest.fn().mockResolvedValue(undefined);
+    const markExternalAccountsDisconnected = jest.fn();
+    const clearWalletConnectConnectorCache = jest.fn();
+    const dapp = new WalletConnectDappSide({
+      backgroundApi: {
+        serviceAccount: {
+          getWalletConnectDBAccounts: jest.fn().mockResolvedValue({ accounts }),
+          removeAccount,
+        },
+        serviceDappSide: {
+          markExternalAccountsDisconnected,
+          clearWalletConnectConnectorCache,
+        },
+      },
+    });
+    const disconnectProvider = jest
+      .spyOn(dapp, 'disconnectProvider')
+      .mockResolvedValue();
+
+    await dapp.handleSessionDelete({ id: 1, topic: 'topic-1' });
+
+    expect(removeAccount).toHaveBeenCalledTimes(2);
+    expect(removeAccount).toHaveBeenNthCalledWith(1, { account: accounts[0] });
+    expect(removeAccount).toHaveBeenNthCalledWith(2, { account: accounts[1] });
+    expect(markExternalAccountsDisconnected).not.toHaveBeenCalled();
+    expect(clearWalletConnectConnectorCache).toHaveBeenCalledWith({
+      topic: 'topic-1',
+    });
+    expect(disconnectProvider).toHaveBeenCalledWith({ topic: 'topic-1' });
+  });
+
+  it('keeps topic accounts and marks them disconnected in Wallet mode', async () => {
+    platformEnv.isWebDappMode = false;
+    const accounts = [
+      { id: 'external--wc--topic-2--evm' },
+      { id: 'external--wc--topic-2--sol--101' },
+    ];
+    const removeAccount = jest.fn();
+    const markExternalAccountsDisconnected = jest
+      .fn()
+      .mockResolvedValue(undefined);
+    const clearWalletConnectConnectorCache = jest.fn();
+    const dapp = new WalletConnectDappSide({
+      backgroundApi: {
+        serviceAccount: {
+          getWalletConnectDBAccounts: jest.fn().mockResolvedValue({ accounts }),
+          removeAccount,
+        },
+        serviceDappSide: {
+          markExternalAccountsDisconnected,
+          clearWalletConnectConnectorCache,
+        },
+      },
+    });
+    const disconnectProvider = jest
+      .spyOn(dapp, 'disconnectProvider')
+      .mockResolvedValue();
+
+    await dapp.handleSessionDelete({ id: 2, topic: 'topic-2' });
+
+    expect(removeAccount).not.toHaveBeenCalled();
+    expect(markExternalAccountsDisconnected).toHaveBeenCalledWith({
+      accountIds: accounts.map((account) => account.id),
+    });
+    expect(clearWalletConnectConnectorCache).toHaveBeenCalledWith({
+      topic: 'topic-2',
+    });
+    expect(disconnectProvider).toHaveBeenCalledWith({ topic: 'topic-2' });
   });
 });

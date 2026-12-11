@@ -12,6 +12,7 @@ import {
   TradingViewChartModeSelectContext,
 } from './TradingViewChartControls';
 import { TradingViewDesktopChartToolsContext } from './TradingViewDesktopChartToolsContext';
+import { TradingViewDesktopToolbarContext } from './TradingViewDesktopToolbarContext';
 
 const mockWorkspaceSelect = {
   value: 'depth',
@@ -218,6 +219,19 @@ jest.mock('@onekeyhq/components', () => ({
   },
 }));
 
+jest.mock('@onekeyhq/kit/src/components/EdgeArrowScrollView', () => ({
+  EdgeArrowScrollView: ({
+    children,
+    testID,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+  }) => (
+    <div data-edge-arrows="true" data-testid={testID}>
+      {children}
+    </div>
+  ),
+}));
 jest.mock('./calendarControls/CalendarPanelPopover', () => ({
   CalendarPanelPopover: () => null,
 }));
@@ -730,6 +744,58 @@ describe('TradingView chart controls', () => {
       </TradingViewDesktopChartToolsContext.Provider>,
     );
     expect(screen.queryByTestId('host-chart-tools')).toBeNull();
+  });
+
+  it('puts the edge arrows on the part of the desktop row that scrolls', () => {
+    const desktopProps: ComponentProps<typeof TradingViewChartControls> = {
+      ...BASE_PROPS,
+      chartMode: 'native',
+      layoutMode: 'desktop',
+      onChartSwitch: jest.fn(),
+      onFullscreenToggle: jest.fn(),
+    };
+    const { unmount } = render(<TradingViewChartControls {...desktopProps} />);
+
+    // The intervals and tools scroll; the trailing controls stay in view.
+    const toolGroup = screen.getByTestId('trading-view-desktop-tool-group');
+    expect(toolGroup.getAttribute('data-edge-arrows')).toBe('true');
+    expect(
+      screen
+        .getByTestId('trading-view-desktop-toolbar')
+        .getAttribute('data-edge-arrows'),
+    ).toBeNull();
+    expect(toolGroup.contains(screen.getByTestId('interval-selector'))).toBe(
+      true,
+    );
+    expect(
+      toolGroup.contains(
+        screen.getByTestId('trading-view-chart-switch-trigger'),
+      ),
+    ).toBe(false);
+    expect(
+      toolGroup.contains(
+        screen.getByTestId('trading-view-native-fullscreen-toggle'),
+      ),
+    ).toBe(false);
+    unmount();
+
+    // A host toolbar makes the whole row scroll instead.
+    render(
+      <TradingViewDesktopToolbarContext.Provider value={HOST_CHART_TOOLS}>
+        <TradingViewChartControls {...desktopProps} />
+      </TradingViewDesktopToolbarContext.Provider>,
+    );
+    const toolbar = screen.getByTestId('trading-view-desktop-toolbar');
+    expect(toolbar.getAttribute('data-edge-arrows')).toBe('true');
+    expect(
+      screen
+        .getByTestId('trading-view-desktop-tool-group')
+        .getAttribute('data-edge-arrows'),
+    ).toBeNull();
+    expect(
+      toolbar.contains(screen.getByTestId('trading-view-chart-switch-trigger')),
+    ).toBe(true);
+    expect(toolbar.contains(screen.getByTestId('host-chart-tools'))).toBe(true);
   });
 
   it('keeps a desktop row that only has host chart tools', () => {

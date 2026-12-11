@@ -1,3 +1,4 @@
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IBorrowMarketItem,
   IStakeProtocolListItem,
@@ -11,9 +12,13 @@ import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
 import {
   EARN_ROUTER_SWAP_IDLE,
+  canFundEarnDepositOnNetwork,
+  canVerifyEarnSwapOutput,
+  capEarnSwapCredit,
   earnRouterSwapReducer,
   findOffer,
   findPayToken,
+  getEarnBridgeStepAmount,
   getEarnContractBalance,
   getEarnOfferTipText,
   getEarnSwapDepositAmount,
@@ -34,6 +39,7 @@ import {
   listWithPayTokens,
   matchesPayTokenKeyword,
   mergePickedPayTokens,
+  parseEarnProtocolOfferKey,
   pickBetterOffer,
   pickDefaultPayToken,
   pickDefaultPayTokenAcrossNetworks,
@@ -156,6 +162,11 @@ it('sums balances only for the selected contract and network', () => {
   expect(getEarnContractBalance(groups, 'evm--8453', USDC)).toEqual({
     balance: '345',
     fiatValue: 345,
+  });
+  // No address names no contract
+  expect(getEarnContractBalance(groups, 'evm--1', ' ')).toEqual({
+    balance: undefined,
+    fiatValue: undefined,
   });
 });
 
@@ -1319,16 +1330,17 @@ describe('getEarnSwapDepositAmount', () => {
   });
 
   it('does not infer the received amount from a balance change or quote', () => {
+    // What older callers passed: the reader takes none of it
+    const balanceBefore = { balanceBefore: '1' };
+    const quote = { minToAmount: '2.4' };
     expect(
       getEarnSwapDepositAmount({
-        balanceBefore: '1',
+        ...balanceBefore,
         balanceAfter: '3.44',
         decimals: 6,
       }),
     ).toBe('');
-    expect(getEarnSwapDepositAmount({ minToAmount: '2.4', decimals: 6 })).toBe(
-      '',
-    );
+    expect(getEarnSwapDepositAmount({ ...quote, decimals: 6 })).toBe('');
   });
 
   it('requires a readable available balance before continuing', () => {
@@ -1347,7 +1359,7 @@ describe('getEarnSwapDepositAmount', () => {
   it('gives nothing when nothing came in', () => {
     expect(
       getEarnSwapDepositAmount({
-        balanceBefore: '3',
+        receivedAmount: '0',
         balanceAfter: '3',
         decimals: 6,
       }),
@@ -1467,6 +1479,29 @@ describe('isUsableEarnSwapQuote', () => {
     expect(getEarnSwapSpender(USDC_TOKEN, { allowanceResult })).toBe(
       '0xspender',
     );
+  });
+
+  // As Dust Sweep reads it: no spender named for a token already approved
+  // means nothing to approve, not a trade no provider supports (EARN-15)
+  it('needs no approval where the service reads the token as approved', () => {
+    expect(
+      getEarnSwapSpender(USDC_TOKEN, { approvedInfo: { isApproved: true } }),
+    ).toBeNull();
+    expect(
+      getEarnSwapSpender(USDC_TOKEN, { approvedInfo: { isApproved: false } }),
+    ).toBeUndefined();
+    expect(
+      getEarnSwapSpender(USDC_TOKEN, {
+        approvedInfo: { isApproved: true, allowanceTarget: '0xspender' },
+      }),
+    ).toBe('0xspender');
+    // An allowance still asked for keeps its spender to be named
+    expect(
+      getEarnSwapSpender(USDC_TOKEN, {
+        approvedInfo: { isApproved: true },
+        allowanceResult: { allowanceTarget: '', amount: '1' },
+      }),
+    ).toBeUndefined();
   });
 
   it('leaves out a quote for another token or amount', () => {
@@ -1644,6 +1679,109 @@ describe('Pay with across networks (11-05)', () => {
     ]);
   });
 
+  // A bridge before the deposit isn't offered (#312): Pay with starts where
+  // the deposit can run (EARN-01)
+  const funding = {
+    depositNetworkId: 'evm--1',
+    depositToken: { address: USDC, decimals: 6 },
+  };
+
+  it('starts on the deposit token on its own network over a larger holding elsewhere', () => {
+    const tokens = listPayTokensAcrossNetworks({
+      depositToken: { address: USDC },
+      groups: [arbitrum, ethereum],
+      depositSymbol: 'USDC',
+      depositNetworkId: 'evm--1',
+    });
+    const start = pickDefaultPayTokenAcrossNetworks(tokens, 'USDC', funding);
+    expect([
+      start?.token.symbol,
+      start?.networkId,
+      start?.isDepositToken,
+    ]).toEqual(['USDC', 'evm--1', true]);
+  });
+
+  it('starts on a token that swaps into the deposit on its network when none of it is held', () => {
+    const WBTC = '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599';
+    const tokens = listPayTokensAcrossNetworks({
+      depositToken: { address: WBTC },
+      groups: [arbitrum, ethereum],
+      depositSymbol: 'WBTC',
+      depositNetworkId: 'evm--1',
+    });
+    const wbtcFunding = {
+      depositNetworkId: 'evm--1',
+      depositToken: { address: WBTC, decimals: 8 },
+    };
+    const start = pickDefaultPayTokenAcrossNetworks(
+      tokens,
+      'WBTC',
+      wbtcFunding,
+    );
+    // The largest holding there that a swap can turn into the deposit
+    expect([start?.token.symbol, start?.networkId]).toEqual(['USDC', 'evm--1']);
+    // Where the protocol takes no swapped funds, the 10-21 rule stands
+    const unswappable = pickDefaultPayTokenAcrossNetworks(tokens, 'WBTC', {
+      ...wbtcFunding,
+      supportsSwapFunding: false,
+    });
+    expect([unswappable?.token.symbol, unswappable?.networkId]).toEqual([
+      'ETH',
+      'evm--42161',
+    ]);
+  });
+
+  it('tells which holdings pay for the deposit on its own network', () => {
+    const tokens = listPayTokensAcrossNetworks({
+      depositToken: { address: USDC },
+      groups: [arbitrum, ethereum],
+      depositSymbol: 'USDC',
+      depositNetworkId: 'evm--1',
+    });
+    const find = (symbol: string, networkId: string) => {
+      const item = tokens.find(
+        (token) =>
+          token.token.symbol === symbol && token.networkId === networkId,
+      );
+      if (!item) throw new OneKeyLocalError(`no ${symbol} on ${networkId}`);
+      return item;
+    };
+    const ethUsdc = find('USDC', 'evm--1');
+    const ethUsdt = find('USDT', 'evm--1');
+    const arbUsdc = find('USDC', 'evm--42161');
+    expect(canFundEarnDepositOnNetwork(ethUsdc, funding)).toBe(true);
+    expect(canFundEarnDepositOnNetwork(ethUsdt, funding)).toBe(true);
+    expect(canFundEarnDepositOnNetwork(arbUsdc, funding)).toBe(false);
+    expect(
+      canFundEarnDepositOnNetwork(ethUsdt, {
+        ...funding,
+        supportsSwapFunding: false,
+      }),
+    ).toBe(false);
+    // A swap's output that its receipt can't prove: a native coin, or a
+    // token whose decimals aren't known
+    expect(
+      canFundEarnDepositOnNetwork(ethUsdt, {
+        depositNetworkId: 'evm--1',
+        depositToken: { address: '', isNative: true, decimals: 18 },
+      }),
+    ).toBe(false);
+    expect(
+      canFundEarnDepositOnNetwork(ethUsdt, {
+        depositNetworkId: 'evm--1',
+        depositToken: { address: USDC },
+      }),
+    ).toBe(false);
+    // A token the provider takes in itself pays without a swap
+    expect(
+      canFundEarnDepositOnNetwork(ethUsdt, {
+        depositNetworkId: 'evm--1',
+        zapInputs: [{ address: USDT }],
+        supportsSwapFunding: false,
+      }),
+    ).toBe(true);
+  });
+
   it('bridges a token on another network, the deposit token too', () => {
     const tokens = listPayTokensAcrossNetworks({
       depositToken: { address: USDC },
@@ -1746,6 +1884,89 @@ describe('bridge quotes (11-05)', () => {
   });
 });
 
+describe('capEarnSwapCredit (#328, #336)', () => {
+  it('continues with the receipt credit, never more than the quote', () => {
+    expect(
+      capEarnSwapCredit({ credit: '3.25', quoted: '4', decimals: 6 }),
+    ).toBe('3.25');
+    expect(capEarnSwapCredit({ credit: '5', quoted: '4', decimals: 6 })).toBe(
+      '4',
+    );
+    expect(
+      capEarnSwapCredit({
+        credit: '123.456789012345678901',
+        quoted: '200',
+        decimals: 18,
+      }),
+    ).toBe('123.456789012345678901');
+  });
+
+  it('rounds down to the token decimals', () => {
+    expect(
+      capEarnSwapCredit({ credit: '1.2345679', quoted: '2', decimals: 6 }),
+    ).toBe('1.234567');
+    expect(
+      capEarnSwapCredit({ credit: '0.0000009', quoted: '2', decimals: 6 }),
+    ).toBeUndefined();
+  });
+
+  it.each<[string, Parameters<typeof capEarnSwapCredit>[0]]>([
+    ['no quote', { credit: '1', decimals: 6 }],
+    ['an empty quote', { credit: '1', quoted: '', decimals: 6 }],
+    ['a zero quote', { credit: '1', quoted: '0', decimals: 6 }],
+    ['an unreadable quote', { credit: '1', quoted: 'abc', decimals: 6 }],
+    ['no credit', { quoted: '1', decimals: 6 }],
+    ['a negative credit', { credit: '-1', quoted: '1', decimals: 6 }],
+    ['fractional decimals', { credit: '1', quoted: '1', decimals: 6.5 }],
+    ['negative decimals', { credit: '1', quoted: '1', decimals: -1 }],
+  ])('leaves %s to the user', (_case, params) => {
+    expect(capEarnSwapCredit(params)).toBeUndefined();
+  });
+});
+
+describe('canVerifyEarnSwapOutput', () => {
+  type IOutput = Parameters<typeof canVerifyEarnSwapOutput>[0]['token'];
+  const output: IOutput = {
+    networkId: 'evm--1',
+    contractAddress: USDC,
+    isNative: false,
+    decimals: 6,
+  };
+
+  it('accepts an ERC-20 with plain balances on the paying EVM network', () => {
+    expect(
+      canVerifyEarnSwapOutput({ payNetworkId: 'evm--1', token: output }),
+    ).toBe(true);
+    expect(
+      canVerifyEarnSwapOutput({
+        payNetworkId: 'evm--1',
+        token: { ...output, balanceMultiplier: '1' },
+      }),
+    ).toBe(true);
+  });
+
+  it.each<[string, IOutput, string]>([
+    [
+      'a native coin',
+      { ...output, contractAddress: '', isNative: true },
+      'evm--1',
+    ],
+    ['an output on another network', output, 'evm--8453'],
+    ['a non-EVM output', { ...output, networkId: 'sol--101' }, 'sol--101'],
+    ['an invalid contract', { ...output, contractAddress: '0xone' }, 'evm--1'],
+    ['fractional decimals', { ...output, decimals: 6.5 }, 'evm--1'],
+    ['out-of-range decimals', { ...output, decimals: 256 }, 'evm--1'],
+    ['a scaled balance', { ...output, balanceMultiplier: '1.5' }, 'evm--1'],
+    [
+      'an unreadable multiplier',
+      { ...output, balanceMultiplier: '0' },
+      'evm--1',
+    ],
+  ])('rejects %s', (_case, token, payNetworkId) => {
+    expect(canVerifyEarnSwapOutput({ payNetworkId, token })).toBe(false);
+  });
+});
+
 describe('Pay with across networks: the picker and the fetches (11-05)', () => {
   it('lists the networks Earn offers on once each, sorted', () => {
     expect(
@@ -1790,5 +2011,89 @@ describe('Pay with across networks: the picker and the fetches (11-05)', () => {
     });
     expect(native.contractAddress).toBe('');
     expect(native.isNative).toBe(true);
+  });
+});
+
+describe('parseEarnProtocolOfferKey (VAULT-07)', () => {
+  it('reads the network, the protocol and the vault an offer key names', () => {
+    expect(
+      parseEarnProtocolOfferKey('evm--1-morpho-0xvault', 'evm--1'),
+    ).toEqual({ networkId: 'evm--1', provider: 'morpho', vault: '0xvault' });
+    // A protocol with no vault of its own, and one whose name has a dash
+    expect(parseEarnProtocolOfferKey('evm--1-lido-', 'evm--1')).toEqual({
+      networkId: 'evm--1',
+      provider: 'lido',
+      vault: undefined,
+    });
+    expect(
+      parseEarnProtocolOfferKey('evm--8453-spark-savings-0xv', 'evm--8453'),
+    ).toEqual({
+      networkId: 'evm--8453',
+      provider: 'spark-savings',
+      vault: '0xv',
+    });
+  });
+
+  it("reads nothing from a market's key or another network's", () => {
+    expect(
+      parseEarnProtocolOfferKey('0xmarket:0xreserve', 'evm--1'),
+    ).toBeUndefined();
+    expect(
+      parseEarnProtocolOfferKey('evm--1-aave-0xm:0xr', 'evm--1'),
+    ).toBeUndefined();
+    expect(
+      parseEarnProtocolOfferKey('evm--56-morpho-0xvault', 'evm--1'),
+    ).toBeUndefined();
+    expect(parseEarnProtocolOfferKey('evm--1-', 'evm--1')).toBeUndefined();
+    expect(parseEarnProtocolOfferKey('a', '')).toBeUndefined();
+  });
+});
+
+// The bridge step (two steps, #312): what the offer's network has to hold
+describe('getEarnBridgeStepAmount', () => {
+  const base = {
+    paySymbol: 'USDC',
+    payPriceUsd: '1',
+    depositSymbol: 'usdc',
+    depositPriceUsd: '1',
+  };
+
+  it('takes the same coin one for one', () => {
+    expect(getEarnBridgeStepAmount({ ...base, amount: '100' })).toBe('100');
+    expect(
+      getEarnBridgeStepAmount({ ...base, amount: '2', payPriceUsd: undefined }),
+    ).toBe('2');
+  });
+
+  it('weighs another coin at the two USD prices', () => {
+    expect(
+      getEarnBridgeStepAmount({
+        ...base,
+        amount: '2',
+        paySymbol: 'ETH',
+        payPriceUsd: '3000',
+      }),
+    ).toBe('6000');
+  });
+
+  it('asks nothing without an amount or a price', () => {
+    expect(getEarnBridgeStepAmount({ ...base, amount: '' })).toBeUndefined();
+    expect(getEarnBridgeStepAmount({ ...base, amount: '0' })).toBeUndefined();
+    expect(
+      getEarnBridgeStepAmount({
+        ...base,
+        amount: '2',
+        paySymbol: 'USDT',
+        payPriceUsd: '0',
+      }),
+    ).toBeUndefined();
+    expect(
+      getEarnBridgeStepAmount({
+        ...base,
+        amount: '2',
+        paySymbol: 'USDT',
+        depositPriceUsd: undefined,
+      }),
+    ).toBeUndefined();
   });
 });
