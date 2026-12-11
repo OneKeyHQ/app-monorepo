@@ -55,7 +55,9 @@ jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({ replace: mockReplace }),
 }));
-jest.mock('../../Earn/earnUtils', () => ({}));
+jest.mock('../../Earn/earnUtils', () => ({
+  useCanOpenEarnOffersPanel: () => false,
+}));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({}));
 jest.mock('../../FiatCrypto/utils/openFiatCryptoOrHeadless', () => ({}));
 const mockFetchNetworks = jest.fn<Promise<ISwapNetwork[]>, []>();

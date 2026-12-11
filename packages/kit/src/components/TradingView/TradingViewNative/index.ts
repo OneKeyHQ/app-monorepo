@@ -16,6 +16,7 @@ export type {
   ITradingViewNativeChartComponentNode,
   ITradingViewNativeChartDisplayMode,
   ITradingViewNativeDataState,
+  ITradingViewNativeDrawingToolsCollapse,
   ITradingViewNativeIntervalChangeData,
   ITradingViewNativePriceChartAnchor,
   ITradingViewNativePriceUpdateData,
