@@ -15,6 +15,8 @@ const mockGetProtocolList = jest.fn<
   [unknown]
 >();
 const mockOpenEarnForToken = jest.fn<Promise<void>, unknown[]>();
+let mockGtMd = true;
+let mockEarnPhoneSheet = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -41,10 +43,24 @@ jest.mock('../../../states/jotai/contexts/accountSelector', () => {
   };
   return { useActiveAccount: () => ({ activeAccount }) };
 });
-jest.mock('../../Earn/earnUtils', () => ({
-  EarnNavigation: {
-    openEarnForToken: (...args: unknown[]) => mockOpenEarnForToken(...args),
-  },
+jest.mock('../../Earn/earnUtils', () => {
+  const { isEarnOffersPanelEligible, useCanOpenEarnOffersPanel } =
+    jest.requireActual<typeof import('../../Earn/earnUtils')>(
+      '../../Earn/earnUtils',
+    );
+  return {
+    isEarnOffersPanelEligible,
+    useCanOpenEarnOffersPanel,
+    EarnNavigation: {
+      openEarnForToken: (...args: unknown[]) => mockOpenEarnForToken(...args),
+    },
+  };
+});
+jest.mock('../../Earn/hooks/useEarnLayout', () => ({
+  useIsEarnDesktopDesign: () => !platformEnv.isNative && mockGtMd,
+}));
+jest.mock('../../Earn/earnPhoneRollout', () => ({
+  useIsEarnPhoneSheet: () => mockEarnPhoneSheet,
 }));
 jest.mock('../../FiatCrypto/utils/openFiatCryptoOrHeadless', () => ({}));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({}));
@@ -91,6 +107,8 @@ async function pressEarn() {
 const initialIsNative = platformEnv.isNative;
 
 beforeEach(() => {
+  mockGtMd = true;
+  mockEarnPhoneSheet = false;
   mockGetProtocolList.mockReset();
   mockOpenEarnForToken.mockReset();
 });
@@ -104,12 +122,14 @@ afterEach(() => {
 // tested beside it on every platform
 describe('Market Earn entry', () => {
   it.each([
-    ['a phone', true],
-    ['web, desktop and the extension', false],
+    ['a phone', true, false, false],
+    ['a narrow web window', false, false, false],
+    ['wide web, desktop and the extension', false, true, true],
   ])(
     "opens Earn with every network's protocols on %s",
-    async (_platform, isNative) => {
+    async (_platform, isNative, gtMd, useOffersPanel) => {
       platformEnv.isNative = isNative;
+      mockGtMd = gtMd;
       mockGetProtocolList.mockResolvedValue([withdrawOnly, depositOffer]);
       await pressEarn();
 
@@ -121,6 +141,7 @@ describe('Market Earn entry', () => {
         logoURI: token.image,
         protocolList: [withdrawOnly, depositOffer],
         allNetworks: true,
+        useOffersPanel,
       });
     },
   );
