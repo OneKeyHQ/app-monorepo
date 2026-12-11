@@ -1,25 +1,34 @@
 /* eslint-disable onekey/no-raw-error */
+// cspell:ignore lavamoat
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
 const parser = require('@babel/parser');
 
+const {
+  CHROMIUM_BASELINE_LABEL,
+  CHROMIUM_BASELINE_VERSION,
+} = require('./browser-compat-baseline');
+
+const DEFAULT_CHROMIUM_BASELINE = 67;
 const buildDir = path.resolve(__dirname, '../web-build');
-const indexHtmlPath = path.join(buildDir, 'index.html');
 const unsupportedNodeTypes = new Set([
   'ClassAccessorProperty',
   'ClassPrivateMethod',
-  'ClassPrivateProperty',
-  'ClassProperty',
   'DecimalLiteral',
-  'ExportNamespaceSpecifier',
   'ModuleExpression',
-  'OptionalCallExpression',
-  'OptionalMemberExpression',
-  'PrivateName',
   'RecordExpression',
   'StaticBlock',
   'TupleExpression',
+]);
+const chromium67OnlyUnsupportedNodeTypes = new Set([
+  'ClassPrivateProperty',
+  'ClassProperty',
+  'ExportNamespaceSpecifier',
+  'OptionalCallExpression',
+  'OptionalMemberExpression',
+  'PrivateName',
 ]);
 const unsupportedAssignmentOperators = new Set(['&&=', '||=', '??=']);
 const functionNodeTypes = new Set([
@@ -52,8 +61,18 @@ function collectJavaScriptFiles(directoryPath) {
     });
 }
 
-function getUnsupportedReason(node, functionDepth) {
+function getUnsupportedReason(
+  node,
+  functionDepth,
+  baseline = DEFAULT_CHROMIUM_BASELINE,
+) {
   if (unsupportedNodeTypes.has(node.type)) {
+    return node.type;
+  }
+  if (
+    baseline < CHROMIUM_BASELINE_VERSION &&
+    chromium67OnlyUnsupportedNodeTypes.has(node.type)
+  ) {
     return node.type;
   }
   if (node.type === 'AwaitExpression' && functionDepth === 0) {
@@ -82,10 +101,15 @@ function getUnsupportedReason(node, functionDepth) {
   ) {
     return `assignment operator ${node.operator}`;
   }
-  if (node.type === 'LogicalExpression' && node.operator === '??') {
+  if (
+    baseline < CHROMIUM_BASELINE_VERSION &&
+    node.type === 'LogicalExpression' &&
+    node.operator === '??'
+  ) {
     return 'nullish coalescing';
   }
   if (
+    baseline < CHROMIUM_BASELINE_VERSION &&
     (node.type === 'NumericLiteral' || node.type === 'BigIntLiteral') &&
     node.extra?.raw?.includes('_')
   ) {
@@ -100,18 +124,24 @@ function getUnsupportedReason(node, functionDepth) {
   return undefined;
 }
 
-function findUnsupportedSyntax(node, filePath, failures, functionDepth = 0) {
+function findUnsupportedSyntax(
+  node,
+  filePath,
+  failures,
+  functionDepth = 0,
+  baseline = DEFAULT_CHROMIUM_BASELINE,
+) {
   if (!node || typeof node !== 'object') {
     return;
   }
   if (Array.isArray(node)) {
     node.forEach((item) =>
-      findUnsupportedSyntax(item, filePath, failures, functionDepth),
+      findUnsupportedSyntax(item, filePath, failures, functionDepth, baseline),
     );
     return;
   }
   if (typeof node.type === 'string') {
-    const reason = getUnsupportedReason(node, functionDepth);
+    const reason = getUnsupportedReason(node, functionDepth, baseline);
     if (reason) {
       failures.push({
         filePath,
@@ -126,7 +156,13 @@ function findUnsupportedSyntax(node, filePath, failures, functionDepth = 0) {
     : functionDepth;
   Object.entries(node).forEach(([key, value]) => {
     if (!ignoredTraversalKeys.has(key)) {
-      findUnsupportedSyntax(value, filePath, failures, childFunctionDepth);
+      findUnsupportedSyntax(
+        value,
+        filePath,
+        failures,
+        childFunctionDepth,
+        baseline,
+      );
     }
   });
 }
@@ -138,12 +174,17 @@ function getScriptAttribute(attributes, name) {
   return match?.[1] ?? match?.[2] ?? match?.[3];
 }
 
-function inspectJavaScript(source, filePath, failures) {
+function inspectJavaScript(
+  source,
+  filePath,
+  failures,
+  { baseline = DEFAULT_CHROMIUM_BASELINE } = {},
+) {
   try {
     const ast = parser.parse(source, {
       sourceType: 'unambiguous',
     });
-    findUnsupportedSyntax(ast, filePath, failures);
+    findUnsupportedSyntax(ast, filePath, failures, 0, baseline);
   } catch (error) {
     failures.push({
       filePath,
@@ -239,30 +280,45 @@ function extractHtmlScripts(html) {
   return scripts;
 }
 
-function inspectHtmlScripts(failures) {
-  const html = fs.readFileSync(indexHtmlPath, 'utf8');
+function inspectHtmlScripts(
+  failures,
+  {
+    baseline = DEFAULT_CHROMIUM_BASELINE,
+    protectedCandidate = false,
+    targetBuildDir = buildDir,
+  } = {},
+) {
+  const html = fs.readFileSync(path.join(targetBuildDir, 'index.html'), 'utf8');
   const scripts = extractHtmlScripts(html);
   const entryScripts = scripts.filter((script) =>
     getScriptAttribute(script.attributes, 'src'),
   );
-  if (entryScripts.length !== 5) {
+  const expectedSources = protectedCandidate
+    ? ['lavamoat-runtime', 'web-embed-sentry', 'main'].map(
+        (name) => new RegExp(`^\\./${name}\\.[a-f0-9]{10}\\.bundle\\.js$`),
+      )
+    : [
+        /^\.\/release-meta\.js$/,
+        /^\.\/web-embed\.runtime\./,
+        /^\.\/web-embed\.vendor\./,
+        /^\.\/web-embed\.sentry\./,
+        /^\.\/web-embed\.main\./,
+      ];
+  if (entryScripts.length !== expectedSources.length) {
     throw new Error(
-      `Expected release metadata, runtime, vendor and two web-embed entry scripts, found ${entryScripts.length}`,
+      protectedCandidate
+        ? `Expected ${expectedSources.length} protected web-embed entry scripts, found ${entryScripts.length}`
+        : `Expected release metadata, runtime, vendor and two web-embed entry scripts, found ${entryScripts.length}`,
     );
   }
-  const expectedSources = [
-    './release-meta.js',
-    './web-embed.runtime.',
-    './web-embed.vendor.',
-    './web-embed.sentry.',
-    './web-embed.main.',
-  ];
   entryScripts.forEach((script, index) => {
     const source = getScriptAttribute(script.attributes, 'src');
     const type = getScriptAttribute(script.attributes, 'type');
-    if (!source?.startsWith(expectedSources[index])) {
+    if (!source || !expectedSources[index].test(source)) {
       throw new Error(
-        `Web-embed scripts must load in release metadata, runtime, vendor, Sentry and main order: ${source}`,
+        protectedCandidate
+          ? `Protected web-embed entry script ${index} has an invalid relative URL or order: ${source}`
+          : `Web-embed scripts must load in release metadata, runtime, vendor, Sentry and main order: ${source}`,
       );
     }
     if (type?.toLowerCase() === 'module') {
@@ -270,8 +326,27 @@ function inspectHtmlScripts(failures) {
         `Web-embed entry scripts must be classic scripts: ${source}`,
       );
     }
-    if (!fs.existsSync(path.resolve(buildDir, source))) {
+    const scriptFilePath = path.resolve(targetBuildDir, source);
+    if (!fs.existsSync(scriptFilePath)) {
       throw new Error(`Web-embed entry script is missing: ${source}`);
+    }
+    if (protectedCandidate) {
+      const integrity = getScriptAttribute(script.attributes, 'integrity');
+      const sriMatch = integrity?.match(/^sha(256|384|512)-([A-Za-z0-9+/=]+)$/);
+      if (!sriMatch) {
+        throw new Error(
+          `Protected web-embed entry script must include SRI integrity: ${source}`,
+        );
+      }
+      const actualHash = crypto
+        .createHash(`sha${sriMatch[1]}`)
+        .update(fs.readFileSync(scriptFilePath))
+        .digest('base64');
+      if (actualHash !== sriMatch[2]) {
+        throw new Error(
+          `Protected web-embed entry script SRI mismatch: ${source}`,
+        );
+      }
     }
   });
 
@@ -293,28 +368,73 @@ function inspectHtmlScripts(failures) {
         script.source,
         `index.html:inline-script-${inlineScriptIndex}`,
         failures,
+        { baseline },
       );
     }
   });
   return inlineScriptIndex;
 }
 
+function resolveCliOptions(args = process.argv.slice(2)) {
+  let baseline = DEFAULT_CHROMIUM_BASELINE;
+  let protectedCandidate = false;
+  let targetBuildDir = buildDir;
+  for (const arg of args) {
+    if (
+      arg === `--baseline=${CHROMIUM_BASELINE_VERSION}` ||
+      arg === '--lavamoat'
+    ) {
+      baseline = CHROMIUM_BASELINE_VERSION;
+      protectedCandidate = true;
+    } else if (arg === `--baseline=${DEFAULT_CHROMIUM_BASELINE}`) {
+      baseline = DEFAULT_CHROMIUM_BASELINE;
+      protectedCandidate = false;
+    } else if (arg.startsWith('--build-dir=')) {
+      const customDir = arg.slice('--build-dir='.length);
+      if (!customDir) {
+        throw new Error('Missing value for --build-dir');
+      }
+      targetBuildDir = path.resolve(customDir);
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+  return { baseline, protectedCandidate, targetBuildDir };
+}
+
 function main() {
-  if (!fs.existsSync(indexHtmlPath)) {
-    throw new Error(`Web-embed build output is missing: ${indexHtmlPath}`);
+  const { baseline, protectedCandidate, targetBuildDir } = resolveCliOptions();
+  const targetIndexHtmlPath = path.join(targetBuildDir, 'index.html');
+  const baselineLabel =
+    baseline === CHROMIUM_BASELINE_VERSION
+      ? CHROMIUM_BASELINE_LABEL
+      : `Chromium ${baseline}`;
+  if (!fs.existsSync(targetIndexHtmlPath)) {
+    throw new Error(
+      `Web-embed build output is missing: ${targetIndexHtmlPath}`,
+    );
   }
   const failures = [];
-  const inlineScriptCount = inspectHtmlScripts(failures);
-  const javaScriptFiles = collectJavaScriptFiles(buildDir);
+  const inlineScriptCount = inspectHtmlScripts(failures, {
+    baseline,
+    protectedCandidate,
+    targetBuildDir,
+  });
+  const javaScriptFiles = collectJavaScriptFiles(targetBuildDir);
   javaScriptFiles.forEach((filePath) => {
     const source = fs.readFileSync(filePath, 'utf8');
-    inspectJavaScript(source, path.relative(buildDir, filePath), failures);
+    inspectJavaScript(
+      source,
+      path.relative(targetBuildDir, filePath),
+      failures,
+      { baseline },
+    );
   });
 
   if (failures.length > 0) {
     failures.slice(0, 20).forEach((failure) => {
       console.error(
-        `${failure.filePath}:${failure.line}:${failure.column} uses unsupported Chromium 67 syntax (${failure.reason})`,
+        `${failure.filePath}:${failure.line}:${failure.column} uses unsupported ${baselineLabel} syntax (${failure.reason})`,
       );
     });
     if (failures.length > 20) {
@@ -327,7 +447,7 @@ function main() {
   }
 
   console.log(
-    `Verified ${javaScriptFiles.length} web-embed JavaScript assets and ${inlineScriptCount} inline scripts for Chromium 67 syntax compatibility.`,
+    `Verified ${javaScriptFiles.length} web-embed JavaScript assets and ${inlineScriptCount} inline scripts for ${baselineLabel} syntax compatibility.`,
   );
 }
 
