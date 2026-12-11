@@ -5,6 +5,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { sidePanelState } from '@onekeyhq/shared/src/utils/sidePanelUtils';
 
 import { EAppEventBusNames, appEventBus } from '../eventBus/appEventBus';
+import { defaultLogger } from '../logger/logger';
 
 import { generateUUID } from './miscUtils';
 import { buildModalRouteParams } from './routeUtils';
@@ -259,28 +260,48 @@ export function isExpandTabTradingPath(path: string | undefined) {
 }
 
 async function findExpandTabId() {
-  if (typeof chrome.runtime.getContexts !== 'function') {
-    // A live renderer can identify its own tab after the worker restarts.
-    const tabId: unknown = await chrome.runtime
-      .sendMessage(EXPANDED_TAB_LOOKUP)
-      .catch(() => undefined);
-    return typeof tabId === 'number' && Number.isInteger(tabId) && tabId >= 0
-      ? tabId
-      : undefined;
-  }
+  const supportsContexts = typeof chrome.runtime.getContexts === 'function';
+  try {
+    if (!supportsContexts) {
+      // A live renderer can identify its own tab after the worker restarts.
+      const tabId: unknown =
+        await chrome.runtime.sendMessage(EXPANDED_TAB_LOOKUP);
+      return typeof tabId === 'number' && Number.isInteger(tabId) && tabId >= 0
+        ? tabId
+        : undefined;
+    }
 
-  // The service worker's cached ID can be lost on suspension. Contexts expose
-  // our own document URLs without requiring the tabs permission.
-  const expandPageUrl = chrome.runtime.getURL(`/${EXT_HTML_FILES.uiExpandTab}`);
-  const contexts = await chrome.runtime.getContexts({ frameIds: [0] });
-  const expandTabs = contexts.filter(
-    ({ tabId, documentUrl }) =>
-      tabId >= 0 && documentUrl?.split(/[?#]/, 1)[0] === expandPageUrl,
-  );
-  return (
-    expandTabs.find(({ tabId }) => tabId === expandTabId)?.tabId ??
-    expandTabs[0]?.tabId
-  );
+    // Contexts expose our own document URLs without requiring the tabs permission.
+    const expandPageUrl = chrome.runtime.getURL(
+      `/${EXT_HTML_FILES.uiExpandTab}`,
+    );
+    const contexts = await chrome.runtime.getContexts({ frameIds: [0] });
+    const expandTabs = contexts.filter(
+      ({ tabId, documentUrl }) =>
+        tabId >= 0 && documentUrl?.split(/[?#]/, 1)[0] === expandPageUrl,
+    );
+    return (
+      expandTabs.find(({ tabId }) => tabId === expandTabId)?.tabId ??
+      expandTabs[0]?.tabId
+    );
+  } catch (error) {
+    // Chrome rejects messaging when no expanded renderer is open.
+    if (
+      !supportsContexts &&
+      error instanceof Error &&
+      error.message ===
+        'Could not establish connection. Receiving end does not exist.'
+    ) {
+      return undefined;
+    }
+    defaultLogger.app.router.extensionExpandTabFallback({
+      step: 'lookup',
+      reason: supportsContexts
+        ? 'context-query-failed'
+        : 'renderer-message-failed',
+    });
+    return undefined;
+  }
 }
 async function openExpandTab(
   routeInfo: IOpenUrlRouteInfo,
@@ -291,7 +312,18 @@ async function openExpandTab(
     if (tabId !== undefined) {
       const tab = await new Promise<chrome.tabs.Tab | undefined>((resolve) => {
         chrome.tabs.update(tabId, { url, active: true }, (updatedTab) => {
-          resolve(chrome.runtime.lastError ? undefined : updatedTab);
+          const lastError = chrome.runtime.lastError;
+          if (lastError || !updatedTab) {
+            defaultLogger.app.router.extensionExpandTabFallback({
+              step: 'activate',
+              reason: lastError?.message?.startsWith('No tab with id:')
+                ? 'tab-closed'
+                : 'update-failed',
+            });
+            resolve(undefined);
+            return;
+          }
+          resolve(updatedTab);
         });
       });
       if (tab) {
