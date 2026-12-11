@@ -6744,9 +6744,18 @@ function SendAmountInputContainer({
             value={lnUnit}
             onChange={(v) => {
               setLnUnit(v as ELightningUnit);
-              // The token amount kept for switching back from fiat is in the
-              // old unit
-              fiatRoundTripRef.current = null;
+              // The token amount kept for switching back from fiat moves to
+              // the new unit with the display, so it still comes back exact
+              const trip = fiatRoundTripRef.current;
+              if (trip) {
+                fiatRoundTripRef.current = {
+                  ...trip,
+                  token:
+                    v === ELightningUnit.BTC
+                      ? chainValueUtils.convertSatsToBtc(trip.token)
+                      : chainValueUtils.convertBtcToSats(trip.token),
+                };
+              }
               if (!isUseFiat) {
                 form.setValue(
                   'amount',
