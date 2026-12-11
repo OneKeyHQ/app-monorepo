@@ -50,6 +50,8 @@ describe('Haptics', () => {
     jest.clearAllMocks();
     Haptics.setEnabled(true);
     mockOS = 'android';
+    performAndroidHapticsAsyncMock.mockResolvedValue(undefined);
+    selectionAsyncMock.mockResolvedValue(undefined);
   });
 
   it('forwards feedback to the native haptics module when enabled', () => {
@@ -114,5 +116,22 @@ describe('Haptics', () => {
 
     expect(selectionAsyncMock).toHaveBeenCalledTimes(1);
     expect(performAndroidHapticsAsyncMock).not.toHaveBeenCalled();
+  });
+
+  it('lets a keypad tick that fails to play go unreported', async () => {
+    performAndroidHapticsAsyncMock.mockRejectedValueOnce(new Error('busy'));
+    selectionAsyncMock.mockRejectedValueOnce(new Error('busy'));
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+
+    Haptics.keyboardTap();
+    mockOS = 'ios';
+    Haptics.keyboardTap();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+
+    process.off('unhandledRejection', unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
   });
 });
