@@ -584,6 +584,13 @@ function SignatureConfirmPageBody(props: IProps) {
     [heroStep, amountCount],
   );
 
+  // A bridge's two networks are the Network row's to show. Its leading amounts name none and carry no network mark,
+  // whatever the reading of the request asks for.
+  const withoutBridgeNetwork = <T extends { showNetwork: boolean }>(
+    component: T,
+  ): T =>
+    bridgeToNetworkId ? { ...component, showNetwork: false } : component;
+
   const renderAsset = (
     asset: ISignatureConfirmPageAsset,
     key: string | number,
@@ -593,7 +600,7 @@ function SignatureConfirmPageBody(props: IProps) {
         // oxlint-disable-next-line react/jsx-pascal-case -- NFT is an acronym
         <Assets.NFT
           key={key}
-          component={asset}
+          component={withoutBridgeNetwork(asset)}
           networkId={networkId}
           hideLabel
           isHero
@@ -616,7 +623,7 @@ function SignatureConfirmPageBody(props: IProps) {
     return (
       <Assets.Token
         key={key}
-        component={asset}
+        component={withoutBridgeNetwork(asset)}
         networkId={networkId}
         hideLabel
         isHero
@@ -663,7 +670,7 @@ function SignatureConfirmPageBody(props: IProps) {
         return (
           <Assets.TokenApproval
             key={index}
-            component={line.approval}
+            component={withoutBridgeNetwork(line.approval)}
             accountId={accountId}
             networkId={networkId}
             approveInfo={approveInfo}
