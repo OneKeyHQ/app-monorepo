@@ -142,4 +142,49 @@ describe('ServiceAddressBook address match', () => {
       false,
     );
   });
+
+  it('still finds a prefixed base32 address written in capitals, as its network takes it', () => {
+    const same = (networkId: string, saved: string, address: string) =>
+      isContactAddress({ networkId, address: saved }, address);
+    const nexa = 'nexa:nqtsq5g50nmzhzsnzjc9ncjaq6jyrcpd43z962rjffhrvpe0';
+    const bch = 'bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a';
+    const kaspa =
+      'kaspa:qz6ey0j433zey0txecm7e4as4q44jnafqxtclxj5xfl3559lft0p78rdmumy9';
+    const cfx = 'cfx:aarc9abycue0hhzgyrr53m6cxedgccrmmyybjgh4xg';
+    for (const [networkId, address] of [
+      ['nexa--0', nexa],
+      ['bch--0', bch],
+      ['kaspa--kaspa', kaspa],
+      ['cfx--1029', cfx],
+    ]) {
+      expect(same(networkId, address, address.toUpperCase())).toBe(true);
+      expect(same(networkId, address.toUpperCase(), address)).toBe(true);
+    }
+    // No mix of the two cases is an address there.
+    expect(same('nexa--0', nexa, nexa.replace('nqtsq', 'nQtsq'))).toBe(false);
+    // A base58 legacy address carries no prefix, and its case is part of it.
+    expect(
+      same(
+        'bch--0',
+        '1bpei6dfdaufd7gtittlsdbeyjvcoavggu',
+        '1BPEI6DFDAUFD7GTITTLSDBEYJVCOAVGGU',
+      ),
+    ).toBe(false);
+    // Nor does the prefixed form fold on a network that does not write it.
+    expect(same('sol--101', nexa, nexa.toUpperCase())).toBe(false);
+  });
+
+  it("still finds TON's raw hex form written in capitals, and no other form of it", () => {
+    const same = (saved: string, address: string) =>
+      isContactAddress({ networkId: 'ton--mainnet', address: saved }, address);
+    const raw = `0:${'ab12cd34'.repeat(8)}`;
+    expect(same(raw, raw.toUpperCase())).toBe(true);
+    // The base64 form is case-sensitive.
+    expect(
+      same(
+        'uqbvhlzfvzdr1xanwvkpe8uvnvh2rftwlq3lcvjxbwanqtv3',
+        'UQBVHLZFVZDR1XANWVKPE8UVNVH2RFTWLQ3LCVJXBWANQTV3',
+      ),
+    ).toBe(false);
+  });
 });

@@ -11,11 +11,16 @@ import {
 import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
   IMPL_ADA,
+  IMPL_BCH,
   IMPL_BTC,
+  IMPL_CFX,
   IMPL_CKB,
   IMPL_COSMOS,
+  IMPL_KASPA,
   IMPL_LTC,
+  IMPL_NEXA,
   IMPL_TBTC,
+  IMPL_TON,
   IMPL_ZCASH,
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -62,16 +67,45 @@ const isBech32Text = (text: string) =>
     bech32.decodeUnsafe(text, BECH32_LENGTH_LIMIT) ??
     bech32m.decodeUnsafe(text, BECH32_LENGTH_LIMIT),
   );
+// Networks that write addresses as `prefix:payload` in base32 (CashAddr, and
+// Conflux's CIP-37), which their validators take in lower case and in capitals
+// and in no mix of them. The prefix sets these apart from the base58 legacy
+// addresses of the same networks, which never carry one.
+const PREFIXED_BASE32_ADDRESS_IMPLS = new Set<string>([
+  IMPL_BCH,
+  IMPL_NEXA,
+  IMPL_KASPA,
+  IMPL_CFX,
+]);
+const PREFIXED_BASE32_ADDRESS = /^[a-z\d.]+(:[a-z\d.]+)+$/i;
+const isPrefixedBase32Text = (text: string) =>
+  PREFIXED_BASE32_ADDRESS.test(text) &&
+  (text === text.toLowerCase() || text === text.toUpperCase());
+// TON's raw form, `workchain:hex`: hex without the 0x.
+const TON_RAW_ADDRESS = /^-?\d+:[\da-f]{64}$/i;
+
+function isCaseFoldedAddressPair(impl: string, saved: string, address: string) {
+  if (BECH32_ADDRESS_IMPLS.has(impl)) {
+    return isBech32Text(saved) && isBech32Text(address);
+  }
+  if (PREFIXED_BASE32_ADDRESS_IMPLS.has(impl)) {
+    return isPrefixedBase32Text(saved) && isPrefixedBase32Text(address);
+  }
+  if (impl === IMPL_TON) {
+    return TON_RAW_ADDRESS.test(saved) && TON_RAW_ADDRESS.test(address);
+  }
+  return false;
+}
 
 // Whether `address` names the address a contact holds, asked before the
 // contact's name or allow-list status is put on an address it was not saved
 // with. Case folds only where the encoding of the saved record's network
 // carries none: 0x hex (EVM and the hex addresses of other networks), and
-// bech32 on the networks that write addresses in it. Everywhere else it is
-// part of the key: Solana takes any 32 bytes as a public key, so a string that
-// differs from a contact's in case alone is another account, even when both
-// are written in one case throughout, and must not be given the contact's
-// name. Which contact a record is stays the lowercased address, as the sync
+// bech32, prefixed base32 and TON's raw hex on the networks that write
+// addresses in them. Everywhere else it is part of the key: Solana takes any
+// 32 bytes as a public key, so a string that differs from a contact's in case
+// alone is another account, even when both are written in one case throughout,
+// and must not be given the contact's name. Which contact a record is stays the lowercased address, as the sync
 // key and the bulk import count it: see `strictAddressMatch`.
 export function isContactAddress(
   contact: Pick<IAddressItem, 'address' | 'networkId'>,
@@ -87,12 +121,10 @@ export function isContactAddress(
   if (HEX_ADDRESS.test(saved) && HEX_ADDRESS.test(address)) {
     return true;
   }
-  return (
-    BECH32_ADDRESS_IMPLS.has(
-      networkUtils.getNetworkImpl({ networkId: contact.networkId }),
-    ) &&
-    isBech32Text(saved) &&
-    isBech32Text(address)
+  return isCaseFoldedAddressPair(
+    networkUtils.getNetworkImpl({ networkId: contact.networkId }),
+    saved,
+    address,
   );
 }
 
