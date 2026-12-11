@@ -178,6 +178,8 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         balance: string;
         isLoading: boolean;
         info: IToken | undefined;
+        price?: number;
+        priceCurrency?: string;
       },
     ) => {
       set(nativeTokenInfoAtom(), payload);
