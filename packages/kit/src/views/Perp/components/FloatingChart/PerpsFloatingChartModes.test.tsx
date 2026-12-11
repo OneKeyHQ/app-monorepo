@@ -90,7 +90,6 @@ jest.mock('./perpsFloatingChartInstrument', () => ({
 
 describe('the floating window chart mode', () => {
   beforeEach(() => {
-    mockIsDesktop = false;
     startPerpsFloatingChartOnEngine('native');
   });
 
@@ -137,31 +136,11 @@ describe('the floating window chart mode', () => {
     rerender({ coin: 'ETH' });
     expect(result.current.showsDepthChart).toBe(false);
   });
-
-  it('offers no TradingView where the window cannot frame it', () => {
-    mockIsDesktop = true;
-    startPerpsFloatingChartOnEngine('tradingView');
-    const { result, rerender } = renderHook(
-      ({ coin }) => usePerpsFloatingChartMode(coin),
-      { initialProps: { coin: 'BTC' } },
-    );
-    expect(result.current.engine).toBe('native');
-    expect(result.current.select.items.map((item) => item.value)).toEqual([
-      'native',
-      'depth',
-    ]);
-    act(() => result.current.select.onChange('tradingView'));
-    expect(result.current.engine).toBe('native');
-
-    // Nothing to switch to on a spot pair: no switch.
-    rerender({ coin: '@107' });
-    expect(result.current.select.items).toHaveLength(1);
-    expect(result.current.onChartSwitch).toBeUndefined();
-  });
 });
 
 describe('the floating window views', () => {
   beforeEach(() => {
+    mockIsDesktop = false;
     mockTradeInstrument = { mode: 'perp', coin: 'BTC' };
     mockTradingViewProps = undefined;
     mockDepthProps = undefined;
@@ -184,10 +163,22 @@ describe('the floating window views', () => {
       intervalStorageNamespace: 'perps:panel:floating',
       onChartSwitch,
       webviewKey: '100',
+      webFrame: false,
     });
     // No full screen and no floating button inside the window.
     expect(mockTradingViewProps?.onNativeChartFullscreenChange).toBeUndefined();
     expect(mockTradingViewProps?.nativeControlsTrailing).toBeUndefined();
+  });
+
+  it("frames the TradingView chart as the web does in the desktop app's window", () => {
+    // The desktop app's window takes no `<webview>`.
+    mockIsDesktop = true;
+    render(<PerpsFloatingTradingViewChart coin="BTC" />);
+    expect(mockTradingViewProps).toMatchObject({
+      symbol: 'BTC',
+      enablePerpsTradingUi: false,
+      webFrame: true,
+    });
   });
 
   it("names a spot pair as the page does once it trades the window's token", () => {

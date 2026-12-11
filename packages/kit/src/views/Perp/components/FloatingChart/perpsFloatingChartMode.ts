@@ -1,17 +1,8 @@
 import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 export type IPerpsFloatingChartEngine = NonNullable<
   IPerpsCustomSettings['chartMode']
 >;
-
-/**
- * Whether the window can show the TradingView chart, a page of its own that
- * the window frames. The desktop app's window takes no such page yet.
- */
-export function isPerpsFloatingTradingViewSupported() {
-  return !platformEnv.isDesktop;
-}
 
 // The engine of the chart the window was last opened from.
 let startEngine: IPerpsFloatingChartEngine = 'native';
@@ -26,9 +17,7 @@ export function startPerpsFloatingChartOnEngine(
   startEngine = engine;
 }
 
-/** The engine a window starts on: the Original chart where it has no other. */
+/** The engine a window starts on. */
 export function getPerpsFloatingChartStartEngine(): IPerpsFloatingChartEngine {
-  return startEngine === 'tradingView' && !isPerpsFloatingTradingViewSupported()
-    ? 'native'
-    : startEngine;
+  return startEngine;
 }

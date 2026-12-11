@@ -16,10 +16,15 @@ interface IUseTradingViewUrlOptions {
   additionalParams?: Record<string, string>;
   disabledFeatures?: readonly ITradingViewDisabledFeature[];
   theme: 'light' | 'dark';
+  /**
+   * The page shows in a plain frame, as on the web: it talks to the app as
+   * on the web and takes its theme from its address.
+   */
+  webFrame?: boolean;
 }
 
 export function useTradingViewUrl(options: IUseTradingViewUrlOptions) {
-  const { additionalParams, disabledFeatures, theme } = options;
+  const { additionalParams, disabledFeatures, theme, webFrame } = options;
 
   const calendars = useCalendars();
   const systemLocale = useLocaleVariant();
@@ -45,7 +50,10 @@ export function useTradingViewUrl(options: IUseTradingViewUrlOptions) {
     const url = new URL(baseUrl);
     url.searchParams.set('timezone', timezone);
     url.searchParams.set('locale', locale);
-    url.searchParams.set('platform', platformEnv.appPlatform ?? 'web');
+    url.searchParams.set(
+      'platform',
+      webFrame ? 'web' : (platformEnv.appPlatform ?? 'web'),
+    );
     if (platformEnv.version) {
       url.searchParams.set('appVersion', platformEnv.version);
     }
@@ -70,12 +78,22 @@ export function useTradingViewUrl(options: IUseTradingViewUrlOptions) {
     }
 
     return url.toString();
-  }, [additionalParams, baseUrl, disabledFeatures, systemLocale, timezone]);
+  }, [
+    additionalParams,
+    baseUrl,
+    disabledFeatures,
+    systemLocale,
+    timezone,
+    webFrame,
+  ]);
 
   // Desktop/native update the loaded chart in place. Keeping the URL stable
   // prevents a theme-only change from navigating or recreating the WebView.
+  // A frame takes no scripts from the app, so it reloads on a new theme.
   const urlTheme =
-    platformEnv.isDesktop || platformEnv.isNative ? undefined : theme;
+    !webFrame && (platformEnv.isDesktop || platformEnv.isNative)
+      ? undefined
+      : theme;
   const finalUrl = useMemo(() => {
     const url = new URL(finalUrlWithoutTheme);
     url.searchParams.set('theme', urlTheme ?? latestThemeRef.current);

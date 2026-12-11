@@ -122,6 +122,11 @@ export interface IInpageProviderWebViewProps
    * `will-redirect` / `will-navigate` without renderer registration races.
    */
   partition?: string;
+  /** @platform desktop
+   * @description Show the page in a plain frame, as on the web, instead of a
+   * `<webview>`, in a window that takes none: the Perps floating chart's.
+   */
+  webFrame?: boolean;
 }
 
 export type IWebViewRef = {

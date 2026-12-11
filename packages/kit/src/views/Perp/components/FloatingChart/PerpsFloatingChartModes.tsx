@@ -21,6 +21,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   formatSpotPairDisplayName,
   getSpotTokenDisplayName,
@@ -31,10 +32,7 @@ import { PerpTestIDs } from '../../testIDs';
 import { PerpDepthChartContent } from '../PerpOrderBook';
 
 import { getPerpsFloatingChartIntervalNamespace } from './perpsFloatingChartInstrument';
-import {
-  getPerpsFloatingChartStartEngine,
-  isPerpsFloatingTradingViewSupported,
-} from './perpsFloatingChartMode';
+import { getPerpsFloatingChartStartEngine } from './perpsFloatingChartMode';
 
 import type { IPerpsFloatingChartEngine } from './perpsFloatingChartMode';
 
@@ -52,7 +50,6 @@ export function usePerpsFloatingChartMode(coin: string) {
   const [engine, setEngine] = useState(getPerpsFloatingChartStartEngine);
   const [depthSelected, setDepthSelected] = useState(false);
   const supportsDepthChart = !isSpotInstrument(coin);
-  const supportsTradingView = isPerpsFloatingTradingViewSupported();
   const showsDepthChart = supportsDepthChart && depthSelected;
   // As on the page, a spot pair leaves the depth chart for its engine.
   useEffect(() => {
@@ -69,9 +66,7 @@ export function usePerpsFloatingChartMode(coin: string) {
             id: ETranslations.market_chart_original,
           }),
         },
-        ...(supportsTradingView
-          ? [{ value: 'tradingView', label: 'TradingView' }]
-          : []),
+        { value: 'tradingView', label: 'TradingView' },
         ...(supportsDepthChart
           ? [
               {
@@ -86,29 +81,23 @@ export function usePerpsFloatingChartMode(coin: string) {
       onChange: (value) => {
         if (value === 'depth') {
           setDepthSelected(true);
-        } else if (
-          value === 'native' ||
-          (value === 'tradingView' && supportsTradingView)
-        ) {
+        } else if (value === 'native' || value === 'tradingView') {
           setDepthSelected(false);
           setEngine(value);
         }
       },
     }),
-    [engine, intl, showsDepthChart, supportsDepthChart, supportsTradingView],
+    [engine, intl, showsDepthChart, supportsDepthChart],
   );
   const switchEngine = useCallback(() => {
     setDepthSelected(false);
-    setEngine((current) =>
-      current === 'native' && supportsTradingView ? 'tradingView' : 'native',
-    );
-  }, [supportsTradingView]);
+    setEngine((current) => (current === 'native' ? 'tradingView' : 'native'));
+  }, []);
   return {
     engine,
     showsDepthChart,
     select,
-    // With nothing to switch to, the chart offers no switch.
-    onChartSwitch: select.items.length > 1 ? switchEngine : undefined,
+    onChartSwitch: switchEngine,
   };
 }
 
@@ -154,6 +143,8 @@ export function PerpsFloatingTradingViewChart({
       enableNativeChartControls
       onChartSwitch={onChartSwitch}
       intervalStorageNamespace={getPerpsFloatingChartIntervalNamespace(coin)}
+      // The desktop app's window takes no web view of its own.
+      webFrame={platformEnv.isDesktop}
       w="100%"
     />
   );

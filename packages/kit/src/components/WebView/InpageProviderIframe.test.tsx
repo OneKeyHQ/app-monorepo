@@ -2,7 +2,7 @@
 
 import { act, cleanup, render } from '@testing-library/react';
 
-import InpageProviderWebView from './InpageProviderWebView';
+import InpageProviderIframe from './InpageProviderIframe';
 
 /** Another window of the page, such as a floating one the app renders into. */
 function createOtherWindow() {
@@ -36,7 +36,7 @@ describe('web frame of a page in another window of the app', () => {
     const receiveHandler = jest.fn();
     const { otherWindow, container } = createOtherWindow();
     const { unmount } = render(
-      <InpageProviderWebView
+      <InpageProviderIframe
         src="about:blank"
         receiveHandler={receiveHandler}
       />,
@@ -65,7 +65,7 @@ describe('web frame of a page in another window of the app', () => {
     delete (globalThis as { addEventListener?: unknown }).addEventListener;
     const receiveHandler = jest.fn();
     const { container } = render(
-      <InpageProviderWebView
+      <InpageProviderIframe
         src="about:blank"
         receiveHandler={receiveHandler}
       />,
