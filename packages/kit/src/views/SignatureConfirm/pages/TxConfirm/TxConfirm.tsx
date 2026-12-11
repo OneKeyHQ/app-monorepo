@@ -194,12 +194,15 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
       const balance =
         transferPayload?.selectedUtxoTotalAmount ??
         tokenResp?.[0]?.balanceParsed;
+      const normalizedPrice = parsePositiveNativePrice(tokenResp?.[0]?.price);
       updateNativeTokenInfo({
         isLoading: false,
         balance,
         logoURI: tokenResp?.[0]?.info.logoURI ?? '',
         info: tokenResp?.[0]?.info,
-        price: parsePositiveNativePrice(tokenResp?.[0]?.price),
+        price: normalizedPrice,
+        priceCurrency:
+          normalizedPrice === undefined ? undefined : tokenResp?.[0]?.currency,
       });
     },
     // The policy state is an intentional invalidation signal; bg computes the final value.
@@ -234,6 +237,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
         logoURI: '',
         info: undefined,
         price: undefined,
+        priceCurrency: undefined,
       });
 
       try {

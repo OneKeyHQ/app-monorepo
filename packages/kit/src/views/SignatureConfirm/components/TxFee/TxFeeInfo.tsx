@@ -63,7 +63,10 @@ import {
   applyEvmThorSwapGasLimit,
   getEvmThorSwapGasLimit,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapGasUtils';
-import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useCurrencyPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import {
   tronTokenAddressMainnet,
@@ -104,6 +107,7 @@ import {
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import { convertFiatStrictToDisplayCurrency } from '@onekeyhq/shared/src/utils/portfolioPayload';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { ALGO_TX_MIN_FEE } from '@onekeyhq/shared/types/algo';
 import {
@@ -187,6 +191,7 @@ function TxFeeInfo(props: IProps) {
   const [sendSelectedFee] = useSendSelectedFeeAtom();
   const [customFee] = useCustomFeeAtom();
   const [settings] = useSettingsPersistAtom();
+  const [{ currencyMap }] = useCurrencyPersistAtom();
   const [sendFeeStatus] = useSendFeeStatusAtom();
   const [nativeTokenInfo] = useNativeTokenInfoAtom();
   const [unsignedTxs] = useUnsignedTxsAtom();
@@ -1088,8 +1093,29 @@ function TxFeeInfo(props: IProps) {
   lastEstimateResultRef.current = result;
 
   const txFeeCommon = txFee?.common ?? multiTxsFee?.common;
+  const fallbackNativeTokenPrice = useMemo(() => {
+    if (nativeTokenInfo.price === undefined) {
+      return undefined;
+    }
+    const converted = convertFiatStrictToDisplayCurrency({
+      currencyMap,
+      sourceCurrency: nativeTokenInfo.priceCurrency,
+      targetCurrency: settings.currencyInfo.id,
+      value: nativeTokenInfo.price,
+    });
+    if (converted.value === null) {
+      return undefined;
+    }
+    const parsed = Number(converted.value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }, [
+    currencyMap,
+    nativeTokenInfo.price,
+    nativeTokenInfo.priceCurrency,
+    settings.currencyInfo.id,
+  ]);
   const effectiveNativeTokenPrice =
-    txFeeCommon?.nativeTokenPrice ?? nativeTokenInfo.price;
+    txFeeCommon?.nativeTokenPrice ?? fallbackNativeTokenPrice;
   const gasAccountFeeNative = useMemo(() => {
     if (!network) {
       return '0';
