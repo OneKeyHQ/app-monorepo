@@ -29,7 +29,8 @@ export default function useListenTabFocusState(
     const fullModalRoutes = state?.routes.find(
       ({ name }) =>
         name === ERootRoutes.iOSFullScreen ||
-        name === ERootRoutes.WalletConnectApproval,
+        name === ERootRoutes.WalletConnectApproval ||
+        name === ERootRoutes.ConfirmSheet,
     )?.key;
     const fullScreenPushRoutes = state?.routes.find(
       ({ name }) => name === ERootRoutes.FullScreenPush,

@@ -10,6 +10,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
+import { AppState, type AppStateStatus } from 'react-native';
 
 import { Toast } from '@onekeyhq/components';
 import {
@@ -18,6 +19,8 @@ import {
 } from '@onekeyhq/kit/src/views/Perp/__fixtures__/perpsTestExchange';
 import { showCloseAllPositionsDialog } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/CloseAllPositionsModal';
 import { useFirstDepositAction } from '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback';
+import { usePerpsAccountScopedPositionsState } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsAccountScopedActivePositions';
+import { PerpsRootProvider } from '@onekeyhq/kit/src/views/Perp/PerpsProvider';
 import {
   perpsActiveAccountAtom,
   perpsActiveAccountIsAgentReadyAtom,
@@ -42,7 +45,10 @@ import type {
   ISpotActiveAssetAtom,
   ISpotActiveAssetCtxAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   formatPriceToSignificantDigits,
   formatSpotAssetCtx,
@@ -55,6 +61,7 @@ import type * as HL from '@onekeyhq/shared/types/hyperliquid/sdk';
 import {
   EPerpsSizeInputMode,
   ETriggerOrderType,
+  type IPerpsPositionSession,
 } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { useHyperliquidActions } from './actions';
@@ -81,6 +88,18 @@ type IDialogMockInstance = {
   isExist: () => boolean;
 };
 
+const mockPositionStore = createStore();
+jest.mock(
+  '@onekeyhq/kit/src/states/jotai/utils/useJotaiContextRootStore',
+  () => ({ useJotaiContextRootStore: () => mockPositionStore }),
+);
+const mockAcknowledgePositionSnapshot = jest
+  .fn<Promise<void>, [string]>()
+  .mockResolvedValue(undefined);
+const mockRequestPositionSnapshot = jest.fn<
+  Promise<void>,
+  [IPerpsPositionSession]
+>();
 const mockOrdersClose = jest.fn<
   Promise<unknown>,
   Parameters<ReturnType<typeof createPerpsTestExchange>['ordersClose']>
@@ -363,6 +382,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       },
     },
     serviceHyperliquidSubscription: {
+      acknowledgePositionSnapshot: (confirmation: string) =>
+        mockAcknowledgePositionSnapshot(confirmation),
+      requestPositionSnapshot: (session: IPerpsPositionSession) =>
+        mockRequestPositionSnapshot(session),
       updateSubscriptions: async () => undefined,
       recoverSubscriptionsAfterLivenessProof: async () => true,
     },
@@ -3164,7 +3187,7 @@ describe('useHyperliquidActions.chaseOrder', () => {
   );
 });
 
-describe('bulk close confirmed account', () => {
+describe('position owner and foreground session', () => {
   const owner = '0xAbCd';
   const positions: HL.IPerpsAssetPosition[] = [
     ['BTC', '0.1'],
@@ -3226,6 +3249,252 @@ describe('bulk close confirmed account', () => {
       confirm: () => fireEvent.click(view.getByTestId('perp-btn')),
     };
   }
+
+  function restorePositionCache(snapshot: {
+    accountAddress?: string;
+    activePositions: HL.IPerpsAssetPosition[];
+    positionSession?: unknown;
+  }) {
+    const globals = globalThis as {
+      __ONEKEY_CTX_ATOM_SNAPSHOT__?: Record<string, unknown>;
+    };
+    const original = globals.__ONEKEY_CTX_ATOM_SNAPSHOT__;
+    const scope = 'store:perps';
+    globals.__ONEKEY_CTX_ATOM_SNAPSHOT__ = {
+      [`${scope}::${CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActivePositionAtom}`]:
+        snapshot,
+    };
+    try {
+      const restored = Object.assign(createStore(), {
+        __ONEKEY_JOTAI_COLD_START_SCOPE_KEY__: scope,
+      });
+      // Read in the child's very first render, before any root lifecycle effect.
+      const { result } = renderHook(usePerpsAccountScopedPositionsState, {
+        wrapper: createWrapper(restored),
+      });
+      return result.current;
+    } finally {
+      globals.__ONEKEY_CTX_ATOM_SNAPSHOT__ = original;
+    }
+  }
+
+  it('hides persisted same-owner positions on the first native render of a new main runtime', () => {
+    const native = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      const legacy = { accountAddress: owner, activePositions: positions };
+      for (const snapshot of [
+        legacy,
+        {
+          ...legacy,
+          positionSession: { runtimeId: 'previous-main', revision: 42 },
+        },
+      ]) {
+        expect(restorePositionCache(snapshot).activePositions).toEqual([]);
+      }
+    } finally {
+      platformEnv.isNative = native;
+    }
+  });
+
+  it('keeps a backgrounded position hidden until its owner sends a new foreground snapshot', async () => {
+    const native = platformEnv.isNative;
+    const store = mockPositionStore;
+    const listeners = new Set<(state: AppStateStatus) => void>();
+    const appState = (state: AppStateStatus) =>
+      act(() => listeners.forEach((fn) => fn(state)));
+    const account = jest
+      .spyOn(perpsActiveAccountAtom, 'get')
+      .mockResolvedValue(initialAccount);
+    const previousListener = Object.getOwnPropertyDescriptor(
+      AppState,
+      'addEventListener',
+    );
+    const onChange: typeof AppState.addEventListener<'change'> = (
+      _event,
+      fn,
+    ) => {
+      listeners.add(fn);
+      return { remove: () => listeners.delete(fn) };
+    };
+    Object.defineProperty(AppState, 'addEventListener', {
+      configurable: true,
+      value: onChange,
+    });
+    const summary = {
+      accountValue: '20',
+      totalNtlPos: '10',
+      totalRawUsd: '20',
+      totalMarginUsed: '5',
+    };
+    const frame = (
+      user: HL.IHex,
+      size?: string,
+    ): HL.IWsAllDexsClearinghouseState => ({
+      user,
+      clearinghouseStates: [
+        [
+          '',
+          {
+            marginSummary: summary,
+            crossMarginSummary: summary,
+            crossMaintenanceMarginUsed: '0',
+            withdrawable: '15',
+            time: 1000,
+            assetPositions: size
+              ? [
+                  {
+                    ...positions[0],
+                    position: { ...positions[0].position, szi: size },
+                  },
+                ]
+              : [],
+          },
+        ],
+      ],
+    });
+    const old = frame(owner, '0.1');
+    platformEnv.isNative = true;
+    try {
+      const { result } = renderHook(
+        () => ({
+          actions: useHyperliquidActions(),
+          position: usePerpsAccountScopedPositionsState(),
+        }),
+        {
+          wrapper: ({ children }) => (
+            <>
+              <PerpsRootProvider />
+              <ProviderJotaiContextHyperliquid store={store}>
+                {children}
+              </ProviderJotaiContextHyperliquid>
+            </>
+          ),
+        },
+      );
+      const publish = (
+        snapshot: HL.IWsAllDexsClearinghouseState,
+        session?: IPerpsPositionSession,
+        confirmation?: string,
+      ) =>
+        act(() =>
+          result.current.actions.current.updateAllDexsClearinghouseState(
+            snapshot,
+            session,
+            confirmation,
+          ),
+        );
+      const visible = () =>
+        result.current.position.activePositions.map((p) => p.position.szi);
+      const firstSession = mockRequestPositionSnapshot.mock.calls.at(-1)?.[0];
+      expect(firstSession).toMatchObject({
+        runtimeId: expect.any(String),
+        revision: 1,
+      });
+      await publish(old);
+      expect(visible()).toEqual([]);
+      await publish(old, firstSession);
+      expect(visible()).toEqual(['0.1']);
+      const cached = store.get(perpsActivePositionAtom());
+      const price = createDeferred<string>();
+      mockGetMarketOrderReferencePrice.mockReturnValueOnce(price.promise);
+      const close = () =>
+        result.current.actions.current.closeAllPositions(
+          'market',
+          'BTC',
+          owner,
+        );
+      const pendingClose = close();
+      await waitFor(() =>
+        expect(mockGetMarketOrderReferencePrice).toHaveBeenCalledWith('BTC'),
+      );
+
+      appState('background');
+      // The desktop closes the position while the mobile account stream is suspended.
+      appState('inactive');
+      appState('active');
+      expect(visible()).toEqual([]);
+      expect(result.current.position.accountAddress).toBeUndefined();
+      const session = mockRequestPositionSnapshot.mock.calls.at(-1)?.[0];
+      expect(session).toEqual({
+        runtimeId: firstSession?.runtimeId,
+        revision: 2,
+      });
+      await publish(old, firstSession);
+      expect(visible()).toEqual([]);
+
+      expect(restorePositionCache(cached).activePositions).toEqual([]);
+      await publish(old);
+      await act(() =>
+        result.current.actions.current.updateWebData2({
+          user: owner,
+          clearinghouseState: old.clearinghouseStates[0][1],
+          leadingVaults: [],
+          totalVaultEquity: '0',
+          openOrders: [],
+          agentAddress: null,
+          agentValidUntil: null,
+          cumLedger: '0',
+          meta: { universe: [], marginTables: [], collateralToken: 0 },
+          assetCtxs: [],
+          serverTime: 1000,
+          isVault: false,
+          twapStates: [],
+          spotAssetCtxs: [],
+        }),
+      );
+      for (let i = 0; i < 50; i += 1) {
+        act(() =>
+          result.current.actions.current.updateAllMids({
+            mids: { BTC: String(100 + i) },
+          }),
+        );
+        expect(visible()).toEqual([]);
+      }
+      await publish(frame('0xbeef', '2'), session, 'wrong-user');
+      expect(mockAcknowledgePositionSnapshot).not.toHaveBeenCalled();
+      expect(visible()).toEqual([]);
+      await publish({ user: owner, clearinghouseStates: [] }, session, 'fresh');
+      expect(mockAcknowledgePositionSnapshot).toHaveBeenCalledWith('fresh');
+      expect(result.current.position.accountAddress).toBe(owner.toLowerCase());
+      expect(visible()).toEqual([]);
+      await publish(old);
+      expect(visible()).toEqual([]);
+      await publish(frame(owner, '1.25'), session);
+      expect(visible()).toEqual(['1.25']);
+      price.resolve('100');
+      await act(async () => {
+        await expect(pendingClose).rejects.toThrow(
+          ETranslations.position_or_account_changed__msg,
+        );
+      });
+      expect(Toast.error).toHaveBeenCalledWith({
+        title: ETranslations.position_or_account_changed__msg,
+      });
+      expect(mockOrdersClose).not.toHaveBeenCalled();
+      await act(close);
+      expect(mockOrdersClose).toHaveBeenCalledWith(
+        [{ assetId: 0, isBuy: true, size: '1.25', midPx: '100' }],
+        { expectedAccountAddress: owner },
+      );
+
+      account.mockResolvedValue({
+        ...initialAccount,
+        accountAddress: '0xbeef',
+      });
+      mockGetScopedAccountAddress.mockReturnValue('0xbeef');
+      await publish(frame('0xbeef', '-2'), session);
+      await publish(old, session);
+      expect(visible()).toEqual(['-2']);
+    } finally {
+      if (previousListener) {
+        Object.defineProperty(AppState, 'addEventListener', previousListener);
+      } else {
+        Reflect.deleteProperty(AppState, 'addEventListener');
+      }
+      platformEnv.isNative = native;
+    }
+  });
 
   it('preserves the confirmed owner through an account switch during pricing', async () => {
     const previousScope = globalThis.$onekeyIsInBackground;

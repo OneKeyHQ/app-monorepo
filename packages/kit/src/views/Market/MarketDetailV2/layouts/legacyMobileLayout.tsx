@@ -42,10 +42,6 @@ import { TradingViewNative } from '@onekeyhq/kit/src/components/TradingView/Trad
 import { TRADING_VIEW_NATIVE_SUB_INDICATOR_PANE_HEIGHT } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartConstants';
 import { getTradingViewNativeIntervalStorageNamespace } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
 import type { ITradingViewNativeIntervalStorageNamespace } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
-import {
-  getTradingViewNativeSubIndicatorInstances,
-  normalizeTradingViewNativeIndicatorSettings,
-} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/indicatorSettingsAdapter';
 import { shouldReserveTradingViewNativeIndicatorQuickBar } from '@onekeyhq/kit/src/components/TradingView/TradingViewV2';
 import type { ITradingViewNativeIndicatorQuickBarState } from '@onekeyhq/kit/src/components/TradingView/TradingViewV2';
 import {
@@ -56,7 +52,6 @@ import type { IMarketKLineDataFallback } from '@onekeyhq/kit/src/components/Trad
 import { useMobileTabTouchScrollBridge } from '@onekeyhq/kit/src/hooks/useMobileTabTouchScrollBridge';
 import {
   EJotaiContextStoreNames,
-  useMarketTradingViewIndicatorSettingsPersistAtom,
   useMarketTradingViewSubIndicatorCountPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IMarketTradingViewStorageNamespace } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -82,6 +77,7 @@ import { PerpetualTradingBanner } from '../components/PerpetualTradingBanner/Per
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
 import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
+import { useMarketNativeChartLayout } from '../hooks/useMarketNativeChartLayout';
 import { useMarketNativeChartPriceUpdate } from '../hooks/useMarketNativeChartPriceUpdate';
 import { useMarketTradingViewParams } from '../hooks/useTokenDetail';
 import { useTradingViewSubIndicatorCount } from '../hooks/useTradingViewSubIndicatorCount';
@@ -496,17 +492,8 @@ export function MobileLayout({
         storageNamespace: marketTradingViewStorageNamespace,
       })
     : undefined;
-  const [nativeIndicatorSettings] =
-    useMarketTradingViewIndicatorSettingsPersistAtom();
-  // Size the container from the same settings the native chart renders. Its
-  // count callback runs after paint, which would resize the chart a frame late.
-  const nativeSubIndicatorCount = useMemo(
-    () =>
-      getTradingViewNativeSubIndicatorInstances(
-        normalizeTradingViewNativeIndicatorSettings(nativeIndicatorSettings),
-      ).length,
-    [nativeIndicatorSettings],
-  );
+  const { subIndicatorCount: nativeSubIndicatorCount, plotProps } =
+    useMarketNativeChartLayout(isChartFullscreen);
   let initialSubIndicatorCount =
     MARKET_DETAIL_TRADING_VIEW_DEFAULT_SUB_INDICATOR_COUNT;
   if (isTradingViewNative) {
@@ -931,6 +918,7 @@ export function MobileLayout({
                     <TradingViewNative
                       key={marketTradingViewKey}
                       testID={MarketTestIDs.detailChart}
+                      {...plotProps}
                       source={tradingViewNativeSource}
                       accountMarksContext={accountMarksContext}
                       onPriceUpdate={handleNativeChartPriceUpdate}
@@ -1051,6 +1039,7 @@ export function MobileLayout({
     marketTradingViewParams,
     marketTradingViewStorageNamespace,
     nativeIndicatorQuickBarContent,
+    plotProps,
     networkId,
     onChartFullscreenChange,
     onChartSwitch,

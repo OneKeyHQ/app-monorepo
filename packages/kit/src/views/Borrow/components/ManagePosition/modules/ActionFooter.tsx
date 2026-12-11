@@ -6,19 +6,38 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import { Keyboard } from 'react-native';
 
-import { Stack } from '@onekeyhq/components';
+import { Stack, YStack } from '@onekeyhq/components';
+import type { IButtonProps } from '@onekeyhq/components';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import {
+  EarnFeeShortReason,
+  EarnWaysFundingValue,
+  EarnWaysRow,
+  buildEarnBalanceNeed,
+  resolveEarnFeeRowState,
+  shouldEstimateEarnFee,
+  useEarnFeeShortReason,
+  useEarnFeeShortfall,
+  useEarnWays,
+} from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow';
+import { useEarnWaysNeed } from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/useEarnWaysNeed';
+import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
+import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
+import {
   EarnFormActionPlacementContext,
   EarnFormFooter,
+  useIsEarnActionInline,
 } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
 import { EstimateNetworkFee } from '@onekeyhq/kit/src/views/Staking/components/EstimateNetworkFee';
+import { useEarnFeeSponsored } from '@onekeyhq/kit/src/views/Staking/components/EstimateNetworkFee/useEarnFeeSponsored';
 import {
   EStakeProgressStep,
   StakeProgress,
@@ -26,7 +45,6 @@ import {
 import {
   EarnFormCompactContext,
   EarnFormRow,
-  EarnFormSwitchingContext,
 } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import {
   EAppEventBusNames,
@@ -38,10 +56,8 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { BorrowTestIDs } from '../../../testIDs';
 import { showLiquidationRiskDialog } from '../../showLiquidationRiskDialog';
+import { useExternalFundsBalance } from '../hooks/useExternalFundsBalance';
 import { useManagePositionContext } from '../ManagePositionContext';
-
-import { EarnAddFunds } from './EarnAddFunds';
-import { EarnExternalFundsGate } from './EarnExternalFundsGate';
 
 import type { IActionFooterProps, IBorrowActionType } from '../types';
 
@@ -83,6 +99,7 @@ export function ActionFooter({
   const {
     checkAmountLoading,
     estimateFeeResp,
+    feePayerAddress,
     isCheckAmountMessageError,
     checkAmountResult,
     riskOfLiquidationAlert,
@@ -157,9 +174,8 @@ export function ActionFooter({
   // rows go to dashes
   const isFiguresComing =
     keepsLookWhileChecking && transactionConfirmationLoading;
-  const isUnconfirmedDesktopCheck = Boolean(
-    platformEnv.isDesktop && !checkAmountLoading && checkAmountResult !== true,
-  );
+  // Only the amount check's explicit pass lets the action go
+  const isUnconfirmedCheck = !checkAmountLoading && checkAmountResult !== true;
 
   // Disable state
   // Borrow action doesn't check isInsufficientBalance because it's borrowing from protocol
@@ -170,7 +186,7 @@ export function ActionFooter({
       BigNumber(amountValue).isLessThanOrEqualTo(0) ||
       isCheckAmountMessageError ||
       checkAmountResult === false ||
-      isUnconfirmedDesktopCheck ||
+      isUnconfirmedCheck ||
       (checkAmountLoading && !keepsLookWhileChecking) ||
       isFiguresComing;
 
@@ -191,8 +207,142 @@ export function ActionFooter({
     checkAmountLoading,
     keepsLookWhileChecking,
     isFiguresComing,
-    isUnconfirmedDesktopCheck,
+    isUnconfirmedCheck,
   ]);
+
+  // What is short, the amount's token or the fee's coin, and the ways to
+  // bring it (WAYS-01/02): the desktop design's fee row and ways row; the
+  // phone design's ways row (large) once its panel ships. They keep out of a
+  // press that runs
+  const isDesktopDesign = isEarnDesktopDesignPlatform();
+  const isEarnPhoneSheet = useIsEarnPhoneSheet();
+  const canUseWays =
+    (isDesktopDesign || isEarnPhoneSheet) &&
+    !isDisabled &&
+    !submitting &&
+    !approving &&
+    !approvalProgressStarted &&
+    !isFormInteractionLocked;
+  const amount = new BigNumber(amountValue);
+  const amountDecimals = amount.decimalPlaces();
+  // Supply and repay spend the wallet's own token, a repay up to the debt
+  const spendsWalletToken =
+    action === 'supply' ||
+    (action === 'repay' && amount.lte(state.debtBalance ?? ''));
+  const canFundAmount = Boolean(
+    canUseWays &&
+    spendsWalletToken &&
+    !isAmountInvalid &&
+    amount.isFinite() &&
+    amount.gt(0) &&
+    (state.decimals === undefined ||
+      (amountDecimals !== null && amountDecimals <= state.decimals)) &&
+    state.token?.symbol,
+  );
+  const isExternal = isEarnOwnerGuardedAccount(state.accountId);
+  const externalFunds = useExternalFundsBalance({
+    enabled: isExternal && canFundAmount,
+    accountId: isExternal ? state.accountId : undefined,
+    action: action === 'repay' ? 'repay' : 'supply',
+    networkId: state.networkId,
+    provider: state.providerName,
+    marketAddress: state.borrowMarketAddress,
+    reserveAddress: state.borrowReserveAddress,
+    token: state.token,
+    formBalance: state.balance,
+    ownerCapability,
+  });
+  // What is short counts only from a balance read for this account and
+  // network (an external wallet's: read for its current owner)
+  const formBalance = new BigNumber(state.balance);
+  let verifiedBalance: string | undefined;
+  if (isExternal) {
+    verifiedBalance = externalFunds.balance;
+  } else if (
+    state.tokenInfo?.balanceVerified &&
+    state.tokenInfo.accountId === state.accountId &&
+    state.tokenInfo.networkId === state.networkId &&
+    formBalance.isFinite() &&
+    !formBalance.isNegative() &&
+    formBalance.eq(state.tokenInfo.balanceParsed)
+  ) {
+    verifiedBalance = state.balance;
+  }
+  const balanceNeed = useMemo(
+    () =>
+      canFundAmount && state.token && verifiedBalance !== undefined
+        ? buildEarnBalanceNeed({
+            token: state.token,
+            networkId: state.networkId,
+            accountId: state.accountId,
+            walletId: accountUtils.getWalletIdFromAccountId({
+              accountId: state.accountId,
+            }),
+            indexedAccountId: state.tokenInfo?.indexedAccountId,
+            amount: amountValue,
+            balance: verifiedBalance,
+          })
+        : undefined,
+    [
+      amountValue,
+      canFundAmount,
+      state.accountId,
+      state.networkId,
+      state.token,
+      state.tokenInfo?.indexedAccountId,
+      verifiedBalance,
+    ],
+  );
+  // "OneKey Sponsored" in the fee's place when every transaction the press
+  // signs is sponsored (WAYS-05)
+  const isFeeSponsored = useEarnFeeSponsored({
+    accountId: state.accountId,
+    networkId: state.networkId,
+    sponsor: estimateFeeResp?.sponsor,
+    needsApproval: shouldApprove,
+  });
+  // A borrow draws on the market: only the other actions need the amount in
+  // hand before their fee means anything
+  const canEstimateFee = shouldEstimateEarnFee({
+    amount: amountValue,
+    isInsufficientBalance: action !== 'borrow' && isInsufficientBalance,
+    isAmountInvalid,
+  });
+  const feeShortfall = useEarnFeeShortfall({
+    accountId: canUseWays ? state.accountId : undefined,
+    networkId: canUseWays ? state.networkId : undefined,
+    feePayerAddress: canUseWays ? feePayerAddress : undefined,
+    feeFiatValue: estimateFeeResp?.feeFiatValue,
+    // Supplying or repaying the network's coin spends it besides the fee
+    reservedNativeAmount:
+      spendsWalletToken && state.token?.isNative ? amountValue : undefined,
+    isSponsored: isFeeSponsored,
+    enabled: canUseWays && canEstimateFee,
+  });
+  const feeShortReason = useEarnFeeShortReason(feeShortfall.feeShortfall);
+  const wayPick = useEarnWaysNeed({
+    balanceNeed,
+    feeNeed: feeShortfall.need,
+    isFeeShort: feeShortfall.isFeeShort,
+  });
+  const ways = useEarnWays({
+    need: canUseWays ? wayPick.need : undefined,
+    purpose: wayPick.purpose,
+    refresh:
+      wayPick.purpose === 'balance'
+        ? state.onRefreshBalance
+        : feeShortfall.refresh,
+    isCurrent: externalFunds.isCurrent,
+    verifyCurrent: externalFunds.verifyCurrent,
+    enabled: canUseWays,
+  });
+  // While the ways have the button it runs the way picked, and says so
+  const waysButton = canUseWays && ways.active ? ways.button : undefined;
+  // The fee can't be paid: the ways run instead, or nothing
+  const isFeeShort = canUseWays && feeShortfall.isFeeShort;
+  // What keeps a press that waited (a check, a handoff) from going
+  const isConfirmBlocked =
+    isButtonDisabled || isFeeShort || Boolean(waysButton);
 
   const confirmBorrowLiquidationRisk = useCallback(async () => {
     if (action !== 'borrow' || !riskOfLiquidationAlert) {
@@ -228,14 +378,9 @@ export function ActionFooter({
     setSubmitting,
   ]);
 
-  const isSwitchingOffer = useContext(EarnFormSwitchingContext);
   const handleConfirm = useCallback(async () => {
     if (ownerCapability && !ownerCapability.isCurrent()) return;
-    if (isUnconfirmedDesktopCheck) return;
-    // Picked another protocol a moment ago: this form is the one being left
-    if (isSwitchingOffer) {
-      return;
-    }
+    if (isUnconfirmedCheck || isFeeShort) return;
     if (keepsLookWhileChecking && checkAmountLoading) {
       setWaitingCheckIntent({ intent: checkIntent, owner: ownerCapability });
       return;
@@ -255,8 +400,8 @@ export function ActionFooter({
     checkIntent,
     confirmBorrowLiquidationRisk,
     handleSubmit,
-    isSwitchingOffer,
-    isUnconfirmedDesktopCheck,
+    isFeeShort,
+    isUnconfirmedCheck,
     keepsLookWhileChecking,
     onApprove,
     ownerCapability,
@@ -279,7 +424,7 @@ export function ActionFooter({
       return;
     }
     setWaitingCheckIntent(undefined);
-    if (checkAmountResult === true && !isButtonDisabled && !isBusy) {
+    if (checkAmountResult === true && !isConfirmBlocked && !isBusy) {
       void handleConfirm();
     }
   }, [
@@ -287,7 +432,7 @@ export function ActionFooter({
     checkAmountResult,
     handleConfirm,
     isBusy,
-    isButtonDisabled,
+    isConfirmBlocked,
     isPressWaitingCheck,
     waitingCheckIntent,
   ]);
@@ -317,8 +462,7 @@ export function ActionFooter({
     if (
       !autoSubmitAmount ||
       !new BigNumber(amountValue).eq(autoSubmitAmount) ||
-      autoSubmitIntentRef.current.intent !== checkIntent ||
-      isSwitchingOffer
+      autoSubmitIntentRef.current.intent !== checkIntent
     ) {
       autoSubmittedKeyRef.current = autoSubmitKey;
       onAutoSubmit?.();
@@ -327,7 +471,7 @@ export function ActionFooter({
     if (
       checkAmountLoading ||
       checkAmountResult !== true ||
-      isButtonDisabled ||
+      isConfirmBlocked ||
       isConfirmLoading
     )
       return;
@@ -343,10 +487,9 @@ export function ActionFooter({
     checkAmountLoading,
     checkAmountResult,
     handleConfirm,
-    isButtonDisabled,
+    isConfirmBlocked,
     isConfirmLoading,
     isAutoSubmitCurrent,
-    isSwitchingOffer,
     onAutoSubmit,
   ]);
 
@@ -362,9 +505,10 @@ export function ActionFooter({
   }, [autoSubmitKey, handleConfirm, onAutoSubmit]);
 
   // The press approves, then carries on with the action by itself
-  const confirmText = shouldApprove
+  const actionText = shouldApprove
     ? earnCopy.approveAnd(businessActionLabel)
     : businessActionLabel;
+  const confirmText = waysButton?.label ?? actionText;
 
   // The steps show as soon as the button names them ("Approve and
   // Supply"), before the press as well as while it runs. A window that
@@ -392,108 +536,98 @@ export function ActionFooter({
     />
   ) : null;
 
-  const amount = new BigNumber(amountValue);
-  const balance = new BigNumber(state.balance);
-  const amountDecimals = amount.decimalPlaces();
-  const isExternal = Boolean(
-    platformEnv.isDesktop &&
-    accountUtils.isExternalAccount({ accountId: state.accountId }),
-  );
-  const canFundAction =
-    (action === 'supply' && isEarnForm) ||
-    (action === 'repay' && amount.lte(state.debtBalance ?? ''));
-  const canCheckExternalFunds = Boolean(
-    isExternal &&
-    canFundAction &&
-    isInModalContext &&
-    !isDisabled &&
-    !isAmountInvalid &&
-    !isBusy &&
-    !approving &&
-    !approvalProgressStarted &&
-    !isSwitchingOffer &&
-    amount.isFinite() &&
-    amount.isPositive() &&
-    (state.decimals === undefined ||
-      (amountDecimals !== null && amountDecimals <= state.decimals)) &&
-    state.token?.symbol,
-  );
-  const canAddFunds = Boolean(
-    !isExternal &&
-    platformEnv.isDesktop &&
-    canFundAction &&
-    isInModalContext &&
-    isInsufficientBalance &&
-    !isDisabled &&
-    !isAmountInvalid &&
-    !isBusy &&
-    !approving &&
-    !approvalProgressStarted &&
-    !isSwitchingOffer &&
-    amount.isFinite() &&
-    amount.isPositive() &&
-    balance.isFinite() &&
-    !balance.isNegative() &&
-    amount.gt(balance) &&
-    state.tokenInfo?.balanceVerified &&
-    state.tokenInfo.accountId === state.accountId &&
-    state.tokenInfo.networkId === state.networkId &&
-    balance.eq(state.tokenInfo.balanceParsed) &&
-    (state.decimals === undefined ||
-      (amountDecimals !== null && amountDecimals <= state.decimals)) &&
-    state.token?.symbol,
-  );
-
-  if (canAddFunds && state.token) {
-    return (
-      <>
-        {beforeFooter ?? state.beforeFooter}
-        <EarnAddFunds
-          accountId={state.accountId}
-          networkId={state.networkId}
-          token={state.token}
-          shortfall={amount.minus(balance).toFixed()}
-          ownerCapability={ownerCapability}
-        />
-      </>
-    );
+  const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  const feeRowState = resolveEarnFeeRowState({
+    canEstimate: canEstimateFee,
+    feeFiatValue: estimateFeeResp?.feeFiatValue,
+    isSponsored: isFeeSponsored,
+    isFunding: canUseWays && ways.phase === 'funding' && ways.purpose === 'fee',
+    isFeeShort,
+  });
+  // What stands in for the fee: why it can't be paid, or the way bringing
+  // its coin
+  let feeStandIn: ReactNode;
+  if (feeRowState === 'short') {
+    feeStandIn = <EarnFeeShortReason>{feeShortReason}</EarnFeeShortReason>;
+  } else if (feeRowState === 'funding') {
+    feeStandIn = <EarnWaysFundingValue ways={ways} />;
   }
+  const showsFeeValue =
+    feeStandIn !== undefined ||
+    feeRowState === 'sponsored' ||
+    (feeRowState === 'amount' && Number(estimateFeeResp?.feeFiatValue) > 0);
+  const showsWaysRow = canUseWays && ways.visible;
+  // Every action's fee on the desktop design, over the ways and the button,
+  // 16 px inside the button's edges (D473)
+  const feeInset = isActionInline ? '$4' : '$9';
+  const feeRow = isDesktopDesign ? (
+    <Stack
+      testID="earn-offer-network-fee"
+      pl={feeInset}
+      pr={typeof formActionPlacement === 'number' ? '$8' : feeInset}
+      pb={isActionInline && !showsWaysRow ? '$5' : undefined}
+    >
+      {showsFeeValue && estimateFeeResp ? (
+        <EstimateNetworkFee
+          isVisible
+          estimateFeeResp={estimateFeeResp}
+          value={feeStandIn}
+          isSponsored={feeRowState === 'sponsored'}
+        />
+      ) : (
+        <EarnFormRow
+          label={intl.formatMessage({
+            id: ETranslations.global_est_network_fee,
+          })}
+        />
+      )}
+    </Stack>
+  ) : null;
 
-  const normalFooter = (
+  // The steps belong to the action; a way on the button has none
+  const waysProgress = waysButton ? null : progressContent;
+  const confirmButtonProps: IButtonProps = waysButton
+    ? {
+        testID: BorrowTestIDs.actionConfirmBtn,
+        onPress: () => {
+          void ways.run();
+        },
+        loading: waysButton.loading,
+        disabled: waysButton.disabled,
+        ...(waysButton.icon ? { icon: waysButton.icon } : null),
+      }
+    : {
+        testID: BorrowTestIDs.actionConfirmBtn,
+        onPress: handleManualConfirm,
+        loading: isConfirmLoading,
+        disabled: isButtonDisabled || isFeeShort,
+      };
+
+  return (
     <>
+      {beforeFooter ?? state.beforeFooter}
       {/* As every Earn form's: one button the form's full width, in the
           modal's footer or under the form, the steps above it */}
       <EarnFormFooter
         isInModalContext={Boolean(isInModalContext)}
         extraContent={
-          platformEnv.isDesktop &&
-          isEarnForm &&
-          action === 'supply' &&
-          typeof formActionPlacement === 'number' ? (
-            <Stack pl={36} pr="$8" testID="earn-offer-network-fee">
-              {estimateFeeResp && Number(estimateFeeResp.feeFiatValue) > 0 ? (
-                <EstimateNetworkFee
-                  isVisible
-                  estimateFeeResp={estimateFeeResp}
+          feeRow || showsWaysRow ? (
+            <YStack>
+              {feeRow}
+              {showsWaysRow ? (
+                <EarnWaysRow
+                  ways={ways}
+                  pt={feeRow ? '$4' : undefined}
+                  pb={isActionInline ? '$3' : undefined}
+                  px={isActionInline ? undefined : '$5'}
                 />
-              ) : (
-                <EarnFormRow
-                  label={intl.formatMessage({
-                    id: ETranslations.global_est_network_fee,
-                  })}
-                />
-              )}
-            </Stack>
+              ) : null}
+            </YStack>
           ) : undefined
         }
-        progress={progressContent}
+        progress={waysProgress}
         confirmText={confirmText}
-        confirmButtonProps={{
-          testID: BorrowTestIDs.actionConfirmBtn,
-          onPress: handleManualConfirm,
-          loading: isConfirmLoading,
-          disabled: isButtonDisabled,
-        }}
+        confirmButtonProps={confirmButtonProps}
         keyboardStage={
           platformEnv.isNativeIOSPhone ? null : (
             <PercentageStageOnKeyboard
@@ -509,30 +643,6 @@ export function ActionFooter({
           )
         }
       />
-    </>
-  );
-
-  return (
-    <>
-      {beforeFooter ?? state.beforeFooter}
-      {canCheckExternalFunds && state.token ? (
-        <EarnExternalFundsGate
-          action={action === 'repay' ? 'repay' : 'supply'}
-          accountId={state.accountId}
-          networkId={state.networkId}
-          provider={state.providerName}
-          marketAddress={state.borrowMarketAddress}
-          reserveAddress={state.borrowReserveAddress}
-          token={state.token}
-          amount={amountValue}
-          formBalance={state.balance}
-          ownerCapability={ownerCapability}
-        >
-          {normalFooter}
-        </EarnExternalFundsGate>
-      ) : (
-        normalFooter
-      )}
     </>
   );
 }

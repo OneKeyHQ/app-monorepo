@@ -352,6 +352,7 @@ function DepositWithdrawContent({
   const [depositInputUnit, setDepositInputUnit] = useState<'token' | 'usd'>(
     'usd',
   );
+  const submittingRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showMinAmountError, setShowMinAmountError] = useState(false);
   const [
@@ -1010,6 +1011,12 @@ function DepositWithdrawContent({
 
   const isUsdInput = selectedAction === 'deposit' && depositInputUnit === 'usd';
   const shouldUseNativeAmountKeypad = platformEnv.isNative;
+  const canEditAmount =
+    !isSubmitting && (selectedAction === 'withdraw' || checkAccountSupport);
+  const amountDecimals =
+    selectedAction === 'withdraw'
+      ? USDC_TOKEN_INFO.decimals
+      : currentPerpsDepositSelectedToken?.decimals;
 
   const tokenAmount = useMemo(
     () =>
@@ -1221,20 +1228,13 @@ function DepositWithdrawContent({
 
   const handleAmountChange = useCallback(
     (value: string) => {
-      const decimals =
-        selectedAction === 'deposit' && depositInputUnit === 'usd'
-          ? 2
-          : currentPerpsDepositSelectedToken?.decimals;
-      if (!validateAmountInput(value, decimals)) return false;
+      if (!validateAmountInput(value, isUsdInput ? 2 : amountDecimals)) {
+        return false;
+      }
       setAmount(value);
       return true;
     },
-    [
-      currentPerpsDepositSelectedToken?.decimals,
-      selectedAction,
-      depositInputUnit,
-      setAmount,
-    ],
+    [amountDecimals, isUsdInput, setAmount],
   );
 
   // The keys build on the latest amount, so two taps before the next render
@@ -1246,13 +1246,6 @@ function DepositWithdrawContent({
   // instead, as on the other amount pages
   const handleNativeAmountKeyPress = useCallback(
     (key: string) => {
-      if (
-        !shouldUseNativeAmountKeypad ||
-        isSubmitting ||
-        !checkAccountSupport
-      ) {
-        return false;
-      }
       const current = keypadAmountRef.current;
       let nextValue: string;
       if (key === 'backspace') {
@@ -1270,26 +1263,13 @@ function DepositWithdrawContent({
       Haptics.warning();
       return false;
     },
-    [
-      checkAccountSupport,
-      handleAmountChange,
-      isSubmitting,
-      shouldUseNativeAmountKeypad,
-    ],
+    [handleAmountChange],
   );
 
   const handleNativeAmountBackspaceLongPress = useCallback(() => {
-    if (!shouldUseNativeAmountKeypad || isSubmitting || !checkAccountSupport) {
-      return;
-    }
     keypadAmountRef.current = '';
     setAmount('');
-  }, [
-    checkAccountSupport,
-    isSubmitting,
-    setAmount,
-    shouldUseNativeAmountKeypad,
-  ]);
+  }, [setAmount]);
   const handleAmountBlur = useCallback(() => {
     if (amount && !amountBN.isNaN() && amountBN.gt(0)) {
       if (selectedAction === 'deposit' && !checkFromTokenFiatValue.value) {
@@ -1530,6 +1510,7 @@ function DepositWithdrawContent({
 
   const handleConfirm = useCallback(async () => {
     if (
+      submittingRef.current ||
       !isValidAmount ||
       !selectedAccount.accountAddress ||
       !checkAccountSupport ||
@@ -1539,19 +1520,6 @@ function DepositWithdrawContent({
 
     const canSubmit = validateAmountBeforeSubmit();
     if (!canSubmit) return;
-
-    // Bot Wallet deactivated warning
-    if (selectedAccount.accountId) {
-      const isDeactivatedBot = await isAccountIdDeactivatedBotWallet({
-        accountId: selectedAccount.accountId,
-      });
-      if (isDeactivatedBot) {
-        const confirmed = await showBotWalletDeactivatedWarningDialog();
-        if (!confirmed) {
-          return;
-        }
-      }
-    }
 
     const directDepositAmount = tokenAmount || amount;
     const directDepositToken =
@@ -1588,7 +1556,22 @@ function DepositWithdrawContent({
       });
     };
 
+    submittingRef.current = true;
+    let withdrawalSubmitted = false;
     try {
+      setIsSubmitting(true);
+      // Bot Wallet deactivated warning
+      if (selectedAccount.accountId) {
+        const isDeactivatedBot = await isAccountIdDeactivatedBotWallet({
+          accountId: selectedAccount.accountId,
+        });
+        if (isDeactivatedBot) {
+          const confirmed = await showBotWalletDeactivatedWarningDialog();
+          if (!confirmed) {
+            return;
+          }
+        }
+      }
       if (isDepositQuotePendingDebounce) {
         return;
       }
@@ -1602,7 +1585,6 @@ function DepositWithdrawContent({
       ) {
         return;
       }
-      setIsSubmitting(true);
       if (selectedAction === 'deposit') {
         if (isArbitrumUsdcToken) {
           await normalizeTxConfirm({
@@ -1673,6 +1655,7 @@ function DepositWithdrawContent({
           expectedCctpFee:
             withdrawRoute === 'cctp' ? cctpFeeComponent?.amount : undefined,
         });
+        withdrawalSubmitted = true;
         void backgroundApiProxy.serviceHyperliquidSubscription.enableLedgerUpdatesSubscription();
         onClose?.();
       }
@@ -1691,7 +1674,11 @@ function DepositWithdrawContent({
       console.error(`[DepositWithdrawModal.${selectedAction}] Failed:`, error);
       throw error;
     } finally {
-      setIsSubmitting(false);
+      // A successful withdrawal stays locked until the closing form unmounts.
+      if (!withdrawalSubmitted) {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+      }
     }
   }, [
     tradingUiMode,
@@ -1767,6 +1754,11 @@ function DepositWithdrawContent({
   }, [selectedAccount.accountId]);
 
   const buttonText = useMemo(() => {
+    if (selectedAction === 'withdraw' && !checkAccountSupport) {
+      return intl.formatMessage({
+        id: ETranslations.tx_confirm_watch_only_cant_sign__title,
+      });
+    }
     if (isInsufficientBalance)
       return intl.formatMessage({
         id: ETranslations.earn_insufficient_balance,
@@ -1810,6 +1802,7 @@ function DepositWithdrawContent({
       ? depositActionText
       : intl.formatMessage({ id: ETranslations.perp_trade_withdraw });
   }, [
+    checkAccountSupport,
     isInsufficientBalance,
     intl,
     multipleStepText,
@@ -2422,6 +2415,7 @@ function DepositWithdrawContent({
   );
 
   const withdrawSubmitDisabled =
+    !checkAccountSupport ||
     !isValidAmount ||
     isSubmitting ||
     shouldShowWithdrawableSkeleton ||
@@ -2815,9 +2809,9 @@ function DepositWithdrawContent({
       <AmountKeypadKeys
         testID="perp-native-amount-keypad"
         activation="release"
-        // The keys take nothing while submitting or for a watch-only
-        // account, so they look it and stay still
-        disabled={isSubmitting || !checkAccountSupport}
+        // The keys take nothing while the amount can't be edited (submitting,
+        // or a deposit from a watch-only account), so they look it
+        disabled={!canEditAmount}
         hasDecimal={amount.includes('.')}
         isEmpty={!amount}
         onKeyPress={handleNativeAmountKeyPress}
@@ -3272,9 +3266,7 @@ function DepositWithdrawContent({
                 inputProps={{
                   ...nativeInputProps,
                   placeholder: '0',
-                  editable: shouldUseNativeAmountKeypad
-                    ? false
-                    : !isSubmitting && checkAccountSupport,
+                  editable: !shouldUseNativeAmountKeypad && canEditAmount,
                   onBlur: handleAmountBlur,
                   keyboardType: 'decimal-pad',
                   ...(isUsdInput && {
@@ -3342,9 +3334,7 @@ function DepositWithdrawContent({
                 inputProps={{
                   ...nativeInputProps,
                   placeholder: '0',
-                  editable: shouldUseNativeAmountKeypad
-                    ? false
-                    : !isSubmitting && checkAccountSupport,
+                  editable: !shouldUseNativeAmountKeypad && canEditAmount,
                   onBlur: handleAmountBlur,
                   keyboardType: 'decimal-pad',
                 }}

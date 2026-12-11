@@ -4041,6 +4041,8 @@ function SendAmountInputContainer({
             await signatureConfirm.navigationToTxConfirm({
               transfersInfo,
               sameModal: true,
+              // It is still this form's send, though made as a swap: its confirmation floats over the form too.
+              floatsOverForm: true,
               isNavigationCurrent: isPrivateSendActionCurrent,
               onSuccess: async (data: ISendTxOnSuccessData[]) => {
                 try {
@@ -4177,7 +4179,13 @@ function SendAmountInputContainer({
               memo: recipientTextMemo,
               paymentId: recipientPaymentId,
               note: recipientNote,
-              tokenInfo: tokenDetails?.info,
+              // The confirmation opens on what this page showed, so it keeps the token's image from the list: the
+              // fetched details can carry the chain's image for its own coin (ETH on Blast).
+              tokenInfo:
+                tokenDetails?.info && tokenInfo?.logoURI
+                  ? { ...tokenDetails.info, logoURI: tokenInfo.logoURI }
+                  : tokenDetails?.info,
+              tokenPrice: tokenDetails?.price?.toString(),
               isCustomHexData: !!(
                 submitRecipientIsContract &&
                 settings.isCustomTxMessageEnabled &&

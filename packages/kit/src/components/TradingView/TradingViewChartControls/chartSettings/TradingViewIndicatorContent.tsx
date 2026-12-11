@@ -21,6 +21,10 @@ import {
   groupTradingViewIndicatorParameters,
 } from './TradingViewIndicatorFields';
 import {
+  getTradingViewIndicatorInstanceLabel,
+  getTradingViewIndicatorInstanceTitle,
+} from './TradingViewIndicatorInstances';
+import {
   TradingViewIndicatorScopeTabs,
   TradingViewIndicatorSidebar,
 } from './TradingViewIndicatorNavigation';
@@ -45,6 +49,7 @@ const TRADING_VIEW_INDICATOR_FOCUSED_SETTINGS_VERTICAL_MARGIN = 16;
 function TradingViewIndicatorContent({
   mobileLayout = false,
   indicator,
+  title,
   onToggleLine,
   onLinePeriodChange,
   onLineStyleChange,
@@ -56,6 +61,8 @@ function TradingViewIndicatorContent({
 }: {
   mobileLayout?: boolean;
   indicator: ITradingViewSettingsMockIndicator | undefined;
+  /** Shown instead of the indicator's own title, e.g. a numbered instance's. */
+  title?: string;
   onToggleLine: (lineId: string, enabled: boolean) => void;
   onLinePeriodChange: (lineId: string, period: number) => void;
   onLineStyleChange: (
@@ -95,7 +102,7 @@ function TradingViewIndicatorContent({
       {/* The mobile settings page prints the indicator name in its own
           header, so the group only carries the title on desktop. */}
       <SettingsGroup
-        title={mobileLayout ? undefined : indicator.title}
+        title={mobileLayout ? undefined : (title ?? indicator.title)}
         description={indicator.description}
       >
         {parameterRows.map((parameters) => (
@@ -165,6 +172,8 @@ export function TradingViewIndicatorSettingsDialog({
   onOpacityChange,
   onOpacityColorChange,
   onParameterChange,
+  onAddIndicatorInstance,
+  onRemoveIndicatorInstance,
   onReset,
   onResetIndicator,
   onConfirm,
@@ -201,6 +210,9 @@ export function TradingViewIndicatorSettingsDialog({
     color: string,
   ) => void;
   onParameterChange: (parameterId: string, value: number) => void;
+  /** Set where a sub-indicator can be shown in more than one pane. */
+  onAddIndicatorInstance?: (indicatorId: string) => void;
+  onRemoveIndicatorInstance?: (indicatorId: string) => void;
   /** Resets every indicator in the full dialog, or the focused one. */
   onReset: () => void;
   /** Resets only the selected indicator in the draft. */
@@ -301,7 +313,13 @@ export function TradingViewIndicatorSettingsDialog({
                   {
                     id: ETranslations.market_chart_indicator_reset_only__action,
                   },
-                  { name: selectedIndicator.label },
+                  {
+                    // The name its row has, numbered for an added instance.
+                    name: getTradingViewIndicatorInstanceLabel(
+                      visibleIndicators,
+                      selectedIndicator,
+                    ),
+                  },
                 ),
                 onPress: () => onResetIndicator(),
               },
@@ -348,12 +366,22 @@ export function TradingViewIndicatorSettingsDialog({
                   selectedIndicatorId={selectedIndicatorId}
                   onSelect={onSelectIndicator}
                   onToggle={onToggleIndicator}
+                  onAddInstance={onAddIndicatorInstance}
+                  onRemoveInstance={onRemoveIndicatorInstance}
                 />
               </YStack>
             )}
             <YStack flex={1} minWidth={0} minHeight={0}>
               <TradingViewIndicatorContent
                 indicator={selectedIndicator}
+                title={
+                  selectedIndicator
+                    ? getTradingViewIndicatorInstanceTitle(
+                        visibleIndicators,
+                        selectedIndicator,
+                      )
+                    : undefined
+                }
                 onToggleLine={onToggleLine}
                 onLinePeriodChange={onLinePeriodChange}
                 onLineStyleChange={onLineStyleChange}

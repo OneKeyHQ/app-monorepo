@@ -241,7 +241,7 @@ export function ClaimableRewardRow({
 
   return (
     <XStack minHeight={44} ai="center" jc="space-between" gap="$3">
-      <XStack ai="center" gap="$2.5" flex={1} minWidth={0}>
+      <XStack ai="center" gap="$3" flex={1} minWidth={0}>
         <Token
           size="md"
           tokenImageUri={logoURI}
@@ -249,7 +249,7 @@ export function ClaimableRewardRow({
           showNetworkIcon
           networkId={networkId}
         />
-        <YStack flex={1} minWidth={0} gap="$0.5">
+        <YStack flex={1} minWidth={0}>
           {titleNode}
           {subtitleNode}
         </YStack>

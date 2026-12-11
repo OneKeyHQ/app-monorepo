@@ -8,9 +8,9 @@ import {
   SizableText,
   XStack,
   YStack,
-  useMedia,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
@@ -58,7 +58,9 @@ export const ReserveProtocolHeader = ({
   managers,
 }: IReserveProtocolHeaderProps) => {
   const intl = useIntl();
-  const { gtMd } = useMedia();
+  // The page's own design decides, not the width alone: an iPad's app shows
+  // the phone page, managers and all
+  const isDesktopDesign = useIsEarnDesktopDesign();
 
   const labels = {
     oraclePrice: intl.formatMessage({
@@ -76,7 +78,7 @@ export const ReserveProtocolHeader = ({
   };
 
   // Mobile layout: managers section, large token/symbol, 2x2 stats grid
-  if (!gtMd) {
+  if (!isDesktopDesign) {
     return (
       <YStack>
         <YStack jc="center">

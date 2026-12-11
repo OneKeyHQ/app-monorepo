@@ -221,6 +221,57 @@ under separate owners:
     just its prices leaves the lead where it is. When the leading chart
     unmounts, as on an interval change, the first panel or else another one
     carries on, and the panel's next chart lines up with it.
+- The candle under the chart's own crosshair is described as the chart
+  settings say (`dataPanel`): in a floating window (`window`, the default),
+  in the legend at the top (`top`) or not at all (`none`). The values are
+  time, open, high, low, close, change, change %, amplitude and volume, or
+  the close alone for a chart type that draws closes. The change rows go with
+  the settings' price change option, and a zero volume of a stock feed, which
+  sends zero for a bar it has no volume for, reads as not reported. The shared
+  scene draws them, so the Skia and the browser renderer show the same on
+  every platform and layout, and a chart that only follows another one's
+  crosshair in a split view shows neither.
+  - `window` (`utils/chartDataPanel`) sits under the legend rows in the top
+    corner of the plot away from the crosshair: at the left while the
+    crosshair is in the right half, at the right otherwise. A plot too small
+    for it shows none. A market detail chart shows its price row only for the
+    candle under the crosshair; the window replaces that row where it fits.
+    The native chart reports its crosshair (`onCrosshairVisibleChange`), and
+    the mobile fullscreen button, which floats over a corner the window can
+    reach, hides until the crosshair is gone. The window lies over the order
+    lines, as a fill's tooltip does, so the browser chart takes no order press
+    on what they cover (`overlayRects`): the pointer there moves the
+    crosshair, and the window leaves the corner or the tooltip closes. The
+    legend rows, the fill markers and the names of compared symbols lie over
+    the lines and under their labels (`referenceLineCoverRects`): a line takes
+    no press there, so a drag from one of them pans the chart, and a label
+    still takes its own. A label that takes no press, e.g. a position's,
+    covers the lines under it the same way. Drawings are drawn over all of
+    it, so an order takes no press where a press would select one
+    (`hasDrawingAt`: its lines, fills and labels, with the labels' text as the
+    canvas measures it, and the handles of every selected drawing): the press
+    selects or moves the drawing. The drawings take the canvas measure for
+    their own presses too, so a press on a note's painted edge selects it. A
+    line or fill at 0% is not painted and, as a background turned off, takes
+    no press there. With drawings on, a press
+    with Shift measures and is no order's either. Lines close together share
+    their margins: a press there goes to the nearest line, and to none when
+    two are as near, e.g. orders at one price, which keep their labels, or
+    when the nearest takes no press, e.g. a pending order's or the latest
+    price's.
+  - `top` adds what the price row lacks (amplitude, volume, time) to that row
+    while the crosshair is on a candle; the row wraps as it does for any
+    width. A chart without the price row, e.g. a compact one, has no place
+    for it and shows the window.
+- On iOS and Android a crosshair stays after the long press that showed it,
+  except on a hold-to-inspect chart (the market detail layout), where it goes
+  with the finger. While it stays, a drag on the plot moves it and the chart
+  does not pan; a tap dismisses it, also with tap-to-show on (the chart
+  settings' `clickInteraction`, on by default in the apps), where the next
+  tap shows it again; and it hides by itself after
+  `TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY` without a touch on it.
+  Pinching and dragging an axis still move the chart and hide it. Browser
+  charts keep the crosshair under the pointer.
 - `layouts` keeps named chart layouts per Market and Perps namespace, as
   TradingView does: a page that manages them wraps its charts in
   `TradingViewNativeLayoutsProvider`, and every chart of that namespace

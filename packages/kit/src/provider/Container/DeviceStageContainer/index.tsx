@@ -638,6 +638,12 @@ function DeviceStageContainerCmp() {
       confirmDescription={stage?.confirmDescription}
       confirmDescriptionDanger={stage?.confirmDescriptionDanger}
       confirmCount={stage?.confirmCount}
+      // The countdown comes with the new confirm page; today's prompt shows the device's name.
+      confirmExpiresAt={
+        devSettings.enabled && devSettings.settings?.newConfirmLayout
+          ? stage?.confirmExpiresAt
+          : undefined
+      }
       qrValueUr={stage?.qrValueUr}
       qrNoticeI18n={stage?.qrNoticeI18n}
       qrSessionId={stage?.qrSessionId}

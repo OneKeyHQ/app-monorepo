@@ -5,17 +5,26 @@ import {
   selectionAsync,
 } from 'expo-haptics';
 
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
-
 import {
+  AndroidHaptics,
   Haptics,
   ImpactFeedbackStyle,
   NotificationFeedbackType,
 } from './index.native';
 
+let mockOS = 'android';
+jest.mock('react-native', () => ({
+  Platform: {
+    get OS() {
+      return mockOS;
+    },
+  },
+}));
 jest.mock('expo-haptics', () => ({
   AndroidHaptics: {
+    Clock_Tick: 'clock-tick',
     Keyboard_Tap: 'keyboard-tap',
+    Segment_Tick: 'segment-tick',
   },
   ImpactFeedbackStyle: {
     Medium: 'medium',
@@ -30,10 +39,6 @@ jest.mock('expo-haptics', () => ({
   performAndroidHapticsAsync: jest.fn(),
   selectionAsync: jest.fn(),
 }));
-jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
-  __esModule: true,
-  default: { isNativeAndroid: false },
-}));
 
 const impactAsyncMock = jest.mocked(impactAsync);
 const notificationAsyncMock = jest.mocked(notificationAsync);
@@ -44,7 +49,7 @@ describe('Haptics', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     Haptics.setEnabled(true);
-    platformEnv.isNativeAndroid = false;
+    mockOS = 'android';
   });
 
   it('forwards feedback to the native haptics module when enabled', () => {
@@ -61,7 +66,6 @@ describe('Haptics', () => {
 
   it('suppresses all custom feedback when disabled', () => {
     Haptics.setEnabled(false);
-    platformEnv.isNativeAndroid = true;
 
     Haptics.impact(ImpactFeedbackStyle.Medium);
     Haptics.selection();
@@ -70,15 +74,34 @@ describe('Haptics', () => {
     Haptics.success();
     Haptics.warning();
     Haptics.error();
+    Haptics.android(AndroidHaptics.Segment_Tick);
 
     expect(impactAsyncMock).not.toHaveBeenCalled();
     expect(selectionAsyncMock).not.toHaveBeenCalled();
-    expect(performAndroidHapticsAsyncMock).not.toHaveBeenCalled();
     expect(notificationAsyncMock).not.toHaveBeenCalled();
+    expect(performAndroidHapticsAsyncMock).not.toHaveBeenCalled();
+  });
+
+  it("plays Android's own constant, and the fallback on a phone too old for it", async () => {
+    performAndroidHapticsAsyncMock
+      .mockRejectedValueOnce(new Error('not supported'))
+      .mockResolvedValueOnce(undefined);
+
+    Haptics.android(AndroidHaptics.Segment_Tick, AndroidHaptics.Clock_Tick);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(performAndroidHapticsAsyncMock).toHaveBeenNthCalledWith(
+      1,
+      AndroidHaptics.Segment_Tick,
+    );
+    expect(performAndroidHapticsAsyncMock).toHaveBeenNthCalledWith(
+      2,
+      AndroidHaptics.Clock_Tick,
+    );
   });
 
   it('plays the system keyboard tap for a keypad key on Android', () => {
-    platformEnv.isNativeAndroid = true;
     Haptics.keyboardTap();
 
     expect(performAndroidHapticsAsyncMock).toHaveBeenCalledWith('keyboard-tap');
@@ -86,6 +109,7 @@ describe('Haptics', () => {
   });
 
   it('keeps the selection tick for a keypad key on iOS', () => {
+    mockOS = 'ios';
     Haptics.keyboardTap();
 
     expect(selectionAsyncMock).toHaveBeenCalledTimes(1);
