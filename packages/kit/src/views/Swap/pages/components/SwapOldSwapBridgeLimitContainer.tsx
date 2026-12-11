@@ -19,11 +19,14 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import type {
   ESwapDirectionType,
+  IFetchLimitOrderRes,
   IFetchQuoteResult,
   ISwapAlertState,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import LimitDesktopOrderPanel from '../../components/LimitDesktopOrderPanel';
+import SwapOrderTypeSelect from '../../components/SwapOrderTypeSelect';
 import SwapProviderListPanel from '../../components/SwapProviderListPanel';
 import SwapRecentTokenPairsGroup from '../../components/SwapRecentTokenPairsGroup';
 import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
@@ -72,6 +75,7 @@ interface ISwapOldSwapBridgeLimitContainerProps {
     quoteId: string;
   };
   isWrapped: boolean;
+  onOpenOrdersClick?: (item: IFetchLimitOrderRes) => void;
   onSelectRecentTokenPairs: ({
     fromToken,
     toToken,
@@ -110,6 +114,7 @@ const SwapOldSwapBridgeLimitContainer = ({
   routeSwapType,
   alerts,
   isWrapped,
+  onOpenOrdersClick,
   onSelectRecentTokenPairs,
   fromTokenAmountValue,
   swapRecentTokenPairs,
@@ -130,39 +135,20 @@ const SwapOldSwapBridgeLimitContainer = ({
     id: ETranslations.perps_token_selector_stocks,
   });
 
-  // Plain static title: the swap/bridge halves used to be emphasized by the
-  // current route type, which users read as a clickable toggle. Share the
-  // header tab's key so the label and its connector stay locale-correct
-  // (OK-58055).
-  let swapTitleContent = (
-    <SizableText size="$headingLg" numberOfLines={1}>
-      {intl.formatMessage({ id: ETranslations.swap_history_title })}
-    </SizableText>
-  );
+  let swapTitleContent: ReactNode = <SwapOrderTypeSelect pageType={pageType} />;
   if (swapTypeSwitch === ESwapTabSwitchType.STOCK) {
     swapTitleContent = (
       <SizableText size="$headingLg">{stockLabel}</SizableText>
     );
-  } else if (swapTypeSwitch === ESwapTabSwitchType.LIMIT) {
-    swapTitleContent = (
-      <SizableText size="$headingLg">
-        {intl.formatMessage({ id: ETranslations.swap_page_limit })}
-      </SizableText>
-    );
   }
 
-  // Desktop: show provider panel on the right side
-  // Show when: on large desktop (gtLg), not in modal, and not in Limit mode
-  const showDesktopProviderPanel =
+  // Desktop: two-column layout for both Market (provider panel) and Limit
+  // (Open orders / Order history panel, Figma A2).
+  const showDesktopTwoColumn =
     gtLg &&
     pageType !== EPageType.modal &&
-    swapTypeSwitch !== ESwapTabSwitchType.LIMIT &&
     swapTypeSwitch !== ESwapTabSwitchType.STOCK;
-
-  const showLimitDesktopCard =
-    gtLg &&
-    pageType !== EPageType.modal &&
-    swapTypeSwitch === ESwapTabSwitchType.LIMIT;
+  const isLimitMode = swapTypeSwitch === ESwapTabSwitchType.LIMIT;
 
   const thirdPartyNotice = showThirdPartyNotice ? (
     <SwapThirdPartyNotice />
@@ -186,6 +172,9 @@ const SwapOldSwapBridgeLimitContainer = ({
       })}
       pb="$5"
     >
+      {swapTypeSwitch !== ESwapTabSwitchType.STOCK ? (
+        <SwapOrderTypeSelect pageType={pageType} />
+      ) : null}
       <LimitOrderOpenItem storeName={storeName} />
       <SwapQuoteInput
         autoFocusFromInput={autoFocusFromInput}
@@ -194,9 +183,7 @@ const SwapOldSwapBridgeLimitContainer = ({
         onSelectPercentageStage={onSelectPercentageStage}
         onBalanceMaxPress={onBalanceMaxPress}
       />
-      {swapTypeSwitch === ESwapTabSwitchType.LIMIT && !isWrapped ? (
-        <LimitInfoContainer />
-      ) : null}
+      {isLimitMode && !isWrapped ? <LimitInfoContainer /> : null}
       <SwapActionsState
         onPreSwap={onPreSwap}
         privacyRegion={privacyRegion}
@@ -208,7 +195,7 @@ const SwapOldSwapBridgeLimitContainer = ({
         hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
         onOpenProviderList={
-          showDesktopProviderPanel ? undefined : onOpenProviderList
+          showDesktopTwoColumn ? undefined : onOpenProviderList
         }
         quoteResult={quoteResult}
       />
@@ -235,12 +222,10 @@ const SwapOldSwapBridgeLimitContainer = ({
   );
 
   useSwapHistoryScrollToTop(
-    showDesktopProviderPanel || showLimitDesktopCard
-      ? desktopScrollViewRef
-      : scrollViewRef,
+    showDesktopTwoColumn ? desktopScrollViewRef : scrollViewRef,
   );
 
-  if (showDesktopProviderPanel) {
+  if (showDesktopTwoColumn) {
     // Clone mainContent with card styling for desktop
     const mainContentWithCard = (
       <YStack
@@ -263,7 +248,7 @@ const SwapOldSwapBridgeLimitContainer = ({
             routeSwapType={routeSwapType}
           />
         </XStack>
-        <LimitOrderOpenItem storeName={storeName} />
+        {isLimitMode ? null : <LimitOrderOpenItem storeName={storeName} />}
         <SwapQuoteInput
           autoFocusFromInput={autoFocusFromInput}
           onSelectToken={onSelectToken}
@@ -271,6 +256,7 @@ const SwapOldSwapBridgeLimitContainer = ({
           onSelectPercentageStage={onSelectPercentageStage}
           onBalanceMaxPress={onBalanceMaxPress}
         />
+        {isLimitMode && !isWrapped ? <LimitInfoContainer /> : null}
         <SwapActionsState
           onPreSwap={onPreSwap}
           privacyRegion={privacyRegion}
@@ -329,101 +315,16 @@ const SwapOldSwapBridgeLimitContainer = ({
             {thirdPartyNotice}
           </YStack>
           <YStack p="$5" flexBasis="50%">
-            <SwapProviderListPanel
-              refreshAction={refreshAction}
-              hasXmrQuoteAddresses={hasXmrQuoteAddresses}
-            />
-          </YStack>
-        </XStack>
-      </ScrollView>
-    );
-  }
-
-  if (showLimitDesktopCard) {
-    return (
-      <ScrollView
-        ref={desktopScrollViewRef}
-        flex={1}
-        contentContainerStyle={{ flexGrow: 1 }}
-      >
-        {hideSwapTips ? null : <SwapTipsContainer pageType={pageType} />}
-        {headerContent && !hasExternalHeader ? (
-          <YStack pt="$8" pb="$4">
-            {headerContent}
-          </YStack>
-        ) : null}
-        <YStack
-          px="$5"
-          pt="$6"
-          pb="$5"
-          gap="$4"
-          width="100%"
-          maxWidth={600}
-          marginHorizontal="auto"
-        >
-          <YStack
-            p="$6"
-            gap="$5"
-            borderRadius="$6"
-            borderWidth={1}
-            borderColor="$borderSubdued"
-            elevationAndroid="$1"
-            $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
-            style={SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
-          >
-            <XStack alignItems="center" justifyContent="space-between">
-              {swapTitleContent}
-              <SwapHeaderRightActionContainer
-                storeName={storeName}
-                pageType={pageType}
-                iconSize="$5"
-                iconColor="$iconStrong"
-                routeSwapType={routeSwapType}
-              />
-            </XStack>
-            <LimitOrderOpenItem storeName={storeName} />
-            <SwapQuoteInput
-              autoFocusFromInput={autoFocusFromInput}
-              onSelectToken={onSelectToken}
-              selectLoading={fetchLoading}
-              onSelectPercentageStage={onSelectPercentageStage}
-              onBalanceMaxPress={onBalanceMaxPress}
-            />
-            {!isWrapped ? <LimitInfoContainer /> : null}
-            <SwapActionsState
-              onPreSwap={onPreSwap}
-              privacyRegion={privacyRegion}
-              xmrPaymentStatus={xmrPaymentStatus}
-              onOpenRecipientAddress={onToAnotherAddressModal}
-              onSelectPercentageStage={onSelectPercentageStage}
-            />
-            <SwapQuoteResult
-              hasXmrQuoteAddresses={hasXmrQuoteAddresses}
-              refreshAction={refreshAction}
-              onOpenProviderList={undefined}
-              quoteResult={quoteResult}
-            />
-            <SwapQuoteStockMarketStatusAlert onMarketReopen={refreshAction} />
-            {alerts.states.length > 0 &&
-            !quoteLoading &&
-            !quoteEventFetching &&
-            alerts?.quoteId === (quoteResult?.quoteId ?? '') ? (
-              <SwapAlertContainer alerts={alerts.states} />
-            ) : null}
-            {hideRecentTokenPairs ? null : (
-              <SwapRecentTokenPairsGroup
-                onSelectTokenPairs={onSelectRecentTokenPairs}
-                tokenPairs={swapRecentTokenPairs}
-                fromTokenAmount={fromTokenAmountValue}
+            {isLimitMode && onOpenOrdersClick ? (
+              <LimitDesktopOrderPanel onOpenOrdersClick={onOpenOrdersClick} />
+            ) : (
+              <SwapProviderListPanel
+                refreshAction={refreshAction}
+                hasXmrQuoteAddresses={hasXmrQuoteAddresses}
               />
             )}
-            <SwapPendingHistoryListComponent
-              pageType={pageType}
-              storeName={storeName}
-            />
           </YStack>
-          {thirdPartyNotice}
-        </YStack>
+        </XStack>
       </ScrollView>
     );
   }
