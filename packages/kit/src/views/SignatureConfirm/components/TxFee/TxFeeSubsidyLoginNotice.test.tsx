@@ -226,7 +226,9 @@ describe('the login button on the network fee notice', () => {
     expect(within(notice).getByText(balanceNotice.title)).toBeTruthy();
     expect(notice.dataset.type).toBe('success');
     expect(notice.dataset.icon).toBe('GiftOutline');
-    expect(within(notice).queryByTestId('notice-description')).toBeNull();
+    expect(within(notice).getByTestId('notice-description').textContent).toBe(
+      balanceNotice.description,
+    );
     expect(
       within(notice)
         .getAllByRole('button')

@@ -154,6 +154,7 @@ export function TxFeeSubsidyLoginNotice({
         type="success"
         icon="GiftOutline"
         title={balanceNotice.title}
+        description={balanceNotice.description}
         action={
           onTopUp
             ? {
