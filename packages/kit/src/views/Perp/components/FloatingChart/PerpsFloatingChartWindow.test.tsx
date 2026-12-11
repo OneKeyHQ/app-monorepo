@@ -4,6 +4,11 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { act, cleanup, render } from '@testing-library/react';
 
+import type {
+  ITradingViewNativeMultiChartProps,
+  ITradingViewNativeProps,
+} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import type { IActiveTradeInstrument } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import type { IFloatingChartHost } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 import { FLOATING_CHART_TITLE_HEIGHT } from '@onekeyhq/shared/src/modules/FloatingChart/web/floatingChartWindowModule';
 
@@ -22,6 +27,25 @@ const mockStorageSet = jest.fn((key: string, value: unknown) =>
   mockStorage.set(key, value),
 );
 const mockTokenSync = jest.fn<void, []>();
+// Off: a stand-in for the window's split view. On: its real split view and
+// panels, down to the props of each chart.
+let mockRendersCharts = false;
+// The last props of each chart on screen, by its test ID.
+const mockCharts = new Map<string, ITradingViewNativeProps>();
+// The window's saved split view; none opens a single chart.
+let mockSavedLayout: string | null = null;
+// The page's trade instrument, which the window's first chart follows.
+let mockTradeInstrument: IActiveTradeInstrument = {
+  mode: 'perp',
+  coin: 'BTC',
+  assetId: undefined,
+  universe: undefined,
+};
+const mockTradeInstrumentListeners = new Set<() => void>();
+// A token's metadata stays on its way unless a test hands it over.
+const mockGetSymbolMeta = jest.fn(
+  (_: { coin: string }) => new Promise<unknown>(() => {}),
+);
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
@@ -39,15 +63,177 @@ jest.mock('@onekeyhq/components', () => {
   );
   return { SizableText: Box, XStack: Box, YStack: Box };
 });
-jest.mock('./PerpsFloatingSplitChart', () => ({
-  PerpsFloatingSplitChart: (
-    props: ComponentProps<typeof PerpsFloatingSplitChart>,
-  ) => {
-    mockChartProps = props;
-    return (
-      <div data-testid={props.chartProps.testID}>chart of {props.coin}</div>
-    );
+jest.mock('./PerpsFloatingSplitChart', () => {
+  const actual = jest.requireActual<typeof import('./PerpsFloatingSplitChart')>(
+    './PerpsFloatingSplitChart',
+  );
+  return {
+    PerpsFloatingSplitChart: (
+      props: ComponentProps<typeof PerpsFloatingSplitChart>,
+    ) => {
+      mockChartProps = props;
+      return mockRendersCharts ? (
+        <actual.PerpsFloatingSplitChart {...props} />
+      ) : (
+        <div data-testid={props.chartProps.testID}>chart of {props.coin}</div>
+      );
+    },
+  };
+});
+// The grid itself is covered beside it; here it hands each panel of the saved
+// preset to the window, its first panel on the page's token.
+jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
+  TradingViewNative: (props: ITradingViewNativeProps) => {
+    mockCharts.set(props.testID ?? '', props);
+    return null;
   },
+  TradingViewNativeMultiChart: ({
+    activeSource,
+    layout,
+    renderPanel,
+  }: ITradingViewNativeMultiChartProps) => {
+    const { Fragment } = jest.requireActual<typeof import('react')>('react');
+    const { getTradingViewNativeMultiChartPanelIds } = jest.requireActual<
+      typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/multiChartLayout')
+    >(
+      '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/multiChartLayout',
+    );
+    const ids = getTradingViewNativeMultiChartPanelIds(layout.preset);
+    return ids.map((id, index) => {
+      const source = index === 0 ? activeSource : layout.panels[id]?.source;
+      return source ? (
+        <Fragment key={id}>
+          {renderPanel({
+            id,
+            index,
+            isMain: index === 0,
+            isActive: index === 0,
+            isSplit: ids.length > 1,
+            isSymbolSynced: false,
+            source,
+            layoutControl: null,
+            intervalControl: null,
+            selectSource: () => undefined,
+          })}
+        </Fragment>
+      ) : null;
+    });
+  },
+  getTradingViewNativeSourceKey: (source: { coin: string }) => source.coin,
+  replaceTradingViewNativeMultiChartLayout: () => undefined,
+}));
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartLocalStorage',
+  () => ({
+    readChartLocalStorage: async () => mockSavedLayout,
+    writeChartLocalStorage: async () => undefined,
+  }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/chartVisibility',
+  () => ({
+    getChartVisibilityState: () => true,
+    onChartVisibilityStateChange: () => () => undefined,
+  }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider',
+  () => ({ TradingViewNativeLayoutsProvider: () => null }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader',
+  () => ({ TradingViewNativeTokenHeader: () => null }),
+);
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceHyperliquid: {
+      getSymbolMeta: (params: { coin: string }) => mockGetSymbolMeta(params),
+    },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => {
+  // The page's trade instrument, followed as the atom is.
+  const useTradeInstrument = () => {
+    const { useSyncExternalStore } =
+      jest.requireActual<typeof import('react')>('react');
+    return useSyncExternalStore(
+      (listener: () => void) => {
+        mockTradeInstrumentListeners.add(listener);
+        return () => {
+          mockTradeInstrumentListeners.delete(listener);
+        };
+      },
+      () => mockTradeInstrument,
+    );
+  };
+  return {
+    useActiveTradeInstrumentAtom: () => [useTradeInstrument()],
+    useChartSelectedPanelIdAtom: () => [undefined, () => undefined],
+    useHyperliquidActions: () => ({
+      current: {
+        markAllAssetCtxsNotRequired: () => undefined,
+        markAllAssetCtxsRequired: () => undefined,
+        setTradeRouteViewState: () => undefined,
+        switchTradeInstrument: async () => true,
+      },
+    }),
+    useTradeInstrument,
+  };
+});
+// Named from the trade instrument, as the hook names it.
+jest.mock('../../hooks/useActiveTradeDisplay', () => ({
+  useActiveTradeDisplay: () => {
+    const { useTradeInstrument } = jest.requireMock<{
+      useTradeInstrument: () => IActiveTradeInstrument;
+    }>('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid');
+    const tradeInstrument = useTradeInstrument();
+    return jest
+      .requireActual<typeof import('../../hooks/useActiveTradeDisplayUtils')>(
+        '../../hooks/useActiveTradeDisplayUtils',
+      )
+      .buildActiveTradeDisplay({
+        tradeInstrument,
+        perpsAsset: {
+          coin: tradeInstrument.coin,
+          assetId: undefined,
+          universe: undefined,
+          margin: undefined,
+        },
+      });
+  },
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  usePerpsTradingViewIndicatorSettingsPersistAtom: () => [{}],
+}));
+jest.mock('../../hooks/usePerpLatestTrade', () => ({
+  usePerpLatestTrade: () => ({ trade: undefined }),
+}));
+jest.mock('../../hooks/usePerpMarketForeground', () => ({
+  usePerpMarketForeground: () => true,
+}));
+jest.mock('../../hooks/usePerpsChartOrderMenu', () => ({
+  usePerpsChartOrderMenu: () => ({}),
+}));
+jest.mock('../../hooks/usePerpsNativeChartLines', () => ({
+  usePerpsNativeChartLines: () => ({ chartComponents: [] }),
+}));
+jest.mock('../../hooks/usePerpsNativeChartMarks', () => ({
+  usePerpsNativeChartMarks: () => [],
+}));
+jest.mock('../../hooks/usePerpsNativeChartMetadata', () => ({
+  usePerpsNativeChartMetadata: () => ({ priceDecimalPlaces: 2 }),
+}));
+jest.mock('../FavoritesBar/FavoriteTokenItem', () => ({
+  CtxPriceDisplay: () => null,
+  TABULAR_NUMS_STYLE: {},
+  getStablePriceMinWidth: () => undefined,
+}));
+jest.mock('../TokenSelector/PerpChartTokenSelector', () => ({
+  PerpChartTokenSelector: () => null,
+}));
+jest.mock('./PerpFloatingChartButton', () => ({
+  PerpFloatingChartButton: () => null,
 }));
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
@@ -109,6 +295,7 @@ describe('floating chart window of the web and the desktop app', () => {
     jest.clearAllMocks();
     mockStorage.clear();
     mockChartProps = undefined;
+    mockRendersCharts = false;
   });
   afterEach(cleanup);
 
@@ -200,5 +387,134 @@ describe('floating chart window of the web and the desktop app', () => {
     unmount();
     render(<PerpsFloatingChartWindow coin="ETH" host={createHost(true)} />);
     expect(mockChartProps?.drawingToolsCollapse.isCollapsed).toBe(false);
+  });
+
+  // The window renders its real split view here: each chart's name comes from
+  // its panel, as on the page.
+  describe('the name on the price label among compared symbols', () => {
+    const spotUniverse = (coin: string, baseName: string) => ({
+      name: coin,
+      index: Number(coin.slice(1)),
+      tokens: [1, 0] as [number, number],
+      isCanonical: false,
+      assetId: 10_000 + Number(coin.slice(1)),
+      baseName,
+      quoteName: 'USDC',
+      displayName: baseName,
+      baseSzDecimals: 2,
+    });
+    const hyperliquid = (coin: string) => ({
+      source: { kind: 'hyperliquid', coin, environment: 'mainnet' },
+    });
+    const setTradeInstrument = (next: IActiveTradeInstrument) =>
+      act(() => {
+        mockTradeInstrument = next;
+        for (const listener of mockTradeInstrumentListeners) listener();
+      });
+    const getName = (testID: string) =>
+      mockCharts.get(testID)?.compareMainSymbolLabel;
+    const renderWindow = async (coin: string) => {
+      render(<PerpsFloatingChartWindow coin={coin} host={createHost(true)} />);
+      // The window's own split view is read first.
+      await act(async () => {});
+    };
+
+    beforeEach(() => {
+      mockRendersCharts = true;
+      mockCharts.clear();
+      mockSavedLayout = null;
+      mockTradeInstrumentListeners.clear();
+      mockGetSymbolMeta.mockImplementation(
+        () => new Promise<unknown>(() => {}),
+      );
+    });
+
+    it('is the one in the chart header of the page', async () => {
+      mockTradeInstrument = {
+        mode: 'perp',
+        coin: 'xyz:NVDA',
+        assetId: undefined,
+        universe: undefined,
+      };
+      await renderWindow('xyz:NVDA');
+      // The default single chart.
+      expect([...mockCharts.keys()]).toEqual([
+        'perp-floating-chart-window-chart',
+      ]);
+      expect(getName('perp-floating-chart-window-chart')).toBe('NVDAUSDC');
+    });
+
+    it('names every chart of the split view by its own token', async () => {
+      mockTradeInstrument = {
+        mode: 'perp',
+        coin: 'BTC',
+        assetId: undefined,
+        universe: undefined,
+      };
+      mockSavedLayout = JSON.stringify({
+        preset: '4',
+        panels: {
+          'panel-2': hyperliquid('ETH'),
+          'panel-3': hyperliquid('xyz:NVDA'),
+          'panel-4': hyperliquid('@143'),
+        },
+      });
+      mockGetSymbolMeta.mockImplementation(async ({ coin }) => ({
+        coin,
+        assetId: 7,
+        universe: { szDecimals: 3 },
+        spotUniverse: spotUniverse(coin, 'ZEC'),
+      }));
+      await renderWindow('BTC');
+      await act(async () => {});
+
+      expect(getName('perp-floating-chart-window-chart')).toBe('BTCUSDC');
+      expect(getName('perp-native-chart-panel-panel-2')).toBe('ETHUSDC');
+      expect(getName('perp-native-chart-panel-panel-3')).toBe('NVDAUSDC');
+      expect(getName('perp-native-chart-panel-panel-4')).toBe('ZEC/USDC');
+    });
+
+    // OK-68471: a reopened spot chart was named by its index, `@107`.
+    it('waits for the spot pair rather than show it by its index', async () => {
+      // The page trades a spot pair whose markets are still loading.
+      mockTradeInstrument = {
+        mode: 'spot',
+        coin: '@107',
+        assetId: undefined,
+        universe: undefined,
+      };
+      mockSavedLayout = JSON.stringify({
+        preset: '2h',
+        panels: { 'panel-2': hyperliquid('@143') },
+      });
+      let loadMeta: (meta: unknown) => void = () => {};
+      const panelMeta = new Promise((resolve) => {
+        loadMeta = resolve;
+      });
+      mockGetSymbolMeta.mockImplementation(({ coin }) =>
+        coin === '@143' ? panelMeta : new Promise<unknown>(() => {}),
+      );
+      await renderWindow('@107');
+      // An empty name leaves the label without one.
+      expect(getName('perp-floating-chart-window-chart')).toBe('');
+      expect(getName('perp-native-chart-panel-panel-2')).toBe('');
+
+      setTradeInstrument({
+        mode: 'spot',
+        coin: '@107',
+        assetId: 10_107,
+        universe: spotUniverse('@107', 'HYPE'),
+      });
+      expect(getName('perp-floating-chart-window-chart')).toBe('HYPE/USDC');
+
+      await act(async () =>
+        loadMeta({
+          coin: '@143',
+          assetId: 10_143,
+          spotUniverse: spotUniverse('@143', 'ZEC'),
+        }),
+      );
+      expect(getName('perp-native-chart-panel-panel-2')).toBe('ZEC/USDC');
+    });
   });
 });
