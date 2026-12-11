@@ -242,6 +242,14 @@ export function ActionButton({
     activeAccount?.indexedAccount?.id,
   ]);
 
+  const { result: createAddressNetworkName } = usePromiseResult(async () => {
+    if (!networkId) return undefined;
+    const network = await backgroundApiProxy.serviceNetwork.getNetworkSafe({
+      networkId,
+    });
+    return network?.name;
+  }, [networkId]);
+
   // Check for insufficient balance for both buy and sell operations
   const hasAmount = amountBN.gt(0);
   const isInsufficientBalance = Boolean(
@@ -294,9 +302,14 @@ export function ActionButton({
   }
 
   if (shouldCreateAddress?.result || createAddressLoading) {
-    buttonText = intl.formatMessage({
-      id: ETranslations.global_create_address,
-    });
+    // Same wording as the Swap action button (OK-69130); the generic label
+    // only covers the moment before the network name resolves.
+    buttonText = createAddressNetworkName
+      ? intl.formatMessage(
+          { id: ETranslations.swap_enable_network_trading__action },
+          { network: createAddressNetworkName },
+        )
+      : intl.formatMessage({ id: ETranslations.global_create_address });
   }
 
   if (noAccount) {

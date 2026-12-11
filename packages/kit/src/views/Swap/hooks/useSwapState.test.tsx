@@ -11,6 +11,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
   EProtocolOfExchange,
+  ESwapAlertActionType,
   ESwapAlertLevel,
   ESwapDirectionType,
   ESwapQuoteKind,
@@ -53,10 +54,15 @@ type IUnsupportedContext = NonNullable<
 let mockFromAddressInfo: ISwapAddressInfo;
 let mockToAddressInfo: ISwapAddressInfo;
 const mockIntl = {
-  formatMessage: ({ id }: { id: string }) => id,
+  formatMessage: ({ id }: { id: string }, _values?: Record<string, string>) =>
+    id,
+};
+let mockManualCreating: { isLoading: boolean; key?: string } = {
+  isLoading: false,
 };
 const mockInvalidateSwapWarningCheck = jest.fn();
 const mockCheckSwapWarning = jest.fn();
+let mockIsFocused = false;
 
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('../../../states/jotai/contexts/swap/actions', () => ({
@@ -72,7 +78,7 @@ jest.mock('../../../states/jotai/contexts/accountSelector', () => ({
   useIsAccountSelectorActiveAccountInitDone: () => true,
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
-  useRouteIsFocused: () => false,
+  useRouteIsFocused: () => mockIsFocused,
 }));
 jest.mock('../../../hooks/usePromiseResult', () => ({
   usePromiseResult: () => ({ result: { wallets: [] }, isLoading: false }),
@@ -85,6 +91,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms')
   >('@onekeyhq/kit-bg/src/states/jotai/atoms'),
   useSettingsAtom: () => [{ swapIncognitoMode: false }],
+  useAccountManualCreatingAtom: () => [mockManualCreating],
   useInAppNotificationAtom: () => [{ swapApprovingLoading: false }],
 }));
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
@@ -210,6 +217,8 @@ function createWrapper(alerts: ISwapAlertState[] = []) {
 beforeEach(() => {
   globalJotaiStorageReadyHandler.resolveReady(true);
   jest.clearAllMocks();
+  mockIsFocused = false;
+  mockManualCreating = { isLoading: false };
   mockFromAddressInfo = {
     address: fromAccountInfo.account?.address,
     networkId: payToken.networkId,
@@ -777,5 +786,329 @@ describe('useSwapActionState zero-balance deposit gate', () => {
     expect(store.get(swapAlertsAtom())).toBe(alerts);
     expect(result.current.shouldDepositToTrade).toBe(false);
     expect(result.current.disabled).toBe(true);
+  });
+});
+
+describe('useSwapActionState missing-address action', () => {
+  const btcToken: ISwapToken = {
+    networkId: 'btc--0',
+    contractAddress: '',
+    symbol: 'BTC',
+    decimals: 8,
+    isNative: true,
+  };
+  const markerKey = 'btc--0-default-hd-2-hd-2--0';
+  const toMarker: ISwapAlertState = {
+    alertLevel: ESwapAlertLevel.INFO,
+    action: {
+      actionType: ESwapAlertActionType.CREATE_ADDRESS,
+      directionType: ESwapDirectionType.TO,
+      actionData: {
+        num: 0,
+        key: markerKey,
+        networkName: 'Bitcoin',
+        account: {
+          walletId: 'hd-2',
+          indexedAccountId: 'hd-2--0',
+          deriveType: 'default',
+          networkId: btcToken.networkId,
+        },
+      },
+    },
+  };
+
+  function setup(alerts: ISwapAlertState[] = [toMarker]) {
+    const { store, Wrapper } = createWrapper(alerts);
+    store.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+    store.set(swapSelectToTokenAtom(), btcToken);
+    store.set(swapSelectedFromTokenBalanceAtom(), '100');
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      address: undefined,
+      networkId: btcToken.networkId,
+      accountInfo: { ...toAccountInfo, account: undefined },
+    };
+    return { store, Wrapper };
+  }
+
+  it('turns the button into the enable-trading entry before any amount is typed', () => {
+    const { Wrapper } = setup();
+    const formatMessage = jest.spyOn(mockIntl, 'formatMessage');
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    // The copy names the network the address is missing on, not the token.
+    expect(formatMessage).toHaveBeenCalledWith(
+      { id: ETranslations.swap_enable_network_trading__action },
+      { network: 'Bitcoin' },
+    );
+    formatMessage.mockRestore();
+
+    expect(result.current.label).toBe(
+      ETranslations.swap_enable_network_trading__action,
+    );
+    expect(result.current.disabled).toBe(false);
+    expect(result.current.createAddressAction?.directionType).toBe(
+      ESwapDirectionType.TO,
+    );
+    expect(result.current.createAddressAction?.account.networkId).toBe(
+      btcToken.networkId,
+    );
+    expect(result.current.isCreatingAddress).toBe(false);
+    expect(result.current.shouldDepositToTrade).toBe(false);
+    expect(result.current.shouldEnterRecipient).toBe(false);
+  });
+
+  it('outranks the top-up entry', () => {
+    const { store, Wrapper } = setup();
+    store.set(swapSelectedFromTokenBalanceAtom(), '0');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: payToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.createAddressAction).toBeDefined();
+    expect(result.current.shouldDepositToTrade).toBe(false);
+    expect(result.current.label).toBe(
+      ETranslations.swap_enable_network_trading__action,
+    );
+  });
+
+  it('reports the creation in progress and steps back once it finished', () => {
+    const { Wrapper } = setup();
+    mockManualCreating = { isLoading: true, key: markerKey };
+    const { result, rerender } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.createAddressAction).toBeDefined();
+    expect(result.current.isCreatingAddress).toBe(true);
+
+    // Created: the marker is still there until the next warning check.
+    mockManualCreating = { isLoading: false, key: markerKey };
+    act(() => rerender());
+
+    expect(result.current.createAddressAction).toBeUndefined();
+    expect(result.current.isCreatingAddress).toBe(false);
+    expect(result.current.label).toBe(
+      ETranslations.swap_page_button_enter_amount,
+    );
+    expect(result.current.disabled).toBe(true);
+  });
+
+  it('keeps the entry for a retry after a failed creation', () => {
+    const { Wrapper } = setup();
+    mockManualCreating = { isLoading: true, key: markerKey };
+    const { result, rerender } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    mockManualCreating = { isLoading: false, key: undefined };
+    act(() => rerender());
+
+    expect(result.current.createAddressAction).toBeDefined();
+    expect(result.current.disabled).toBe(false);
+  });
+
+  it('leaves the button alone without a marker', () => {
+    const { Wrapper } = setup([]);
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.createAddressAction).toBeUndefined();
+    expect(result.current.label).toBe(
+      ETranslations.swap_page_button_enter_amount,
+    );
+  });
+
+  it('holds the top-up entry until the marker for a missing address arrives', () => {
+    // After a token or tab switch the address is already known to be missing
+    // while the debounced warning check has not left its marker yet.
+    const { store, Wrapper } = setup([]);
+    store.set(swapSelectedFromTokenBalanceAtom(), '0');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: payToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+    const { result, rerender } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.createAddressAction).toBeUndefined();
+    expect(result.current.shouldDepositToTrade).toBe(false);
+    expect(result.current.label).toBe(
+      ETranslations.swap_page_button_enter_amount,
+    );
+
+    act(() => {
+      store.set(swapAlertsAtom(), { states: [toMarker], quoteId: '' });
+    });
+    act(() => rerender());
+
+    expect(result.current.label).toBe(
+      ETranslations.swap_enable_network_trading__action,
+    );
+  });
+
+  it('runs the warning check at once while the marker for a missing address is pending', () => {
+    mockIsFocused = true;
+    const { Wrapper } = setup([]);
+    renderHook(() => useSwapActionState(), { wrapper: Wrapper });
+
+    expect(mockCheckSwapWarning).toHaveBeenCalledTimes(1);
+  });
+
+  it('debounces the warning check once the marker is in place', () => {
+    // Typing and quote events re-run the check; they must not skip the
+    // debounce for as long as an address is missing.
+    jest.useFakeTimers();
+    try {
+      mockIsFocused = true;
+      const { Wrapper } = setup();
+      renderHook(() => useSwapActionState(), { wrapper: Wrapper });
+
+      expect(mockCheckSwapWarning).not.toHaveBeenCalled();
+      act(() => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(mockCheckSwapWarning).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  function setZeroPayBalance(store: ReturnType<typeof setup>['store']) {
+    store.set(swapSelectedFromTokenBalanceAtom(), '0');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: payToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+  }
+
+  it('holds a new top-up entry while the receive address is still looked up', () => {
+    // Arriving on the pair: the lookup may end in a missing address.
+    const { store, Wrapper } = setup([]);
+    setZeroPayBalance(store);
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      isAddressInfoReady: false,
+      isRecipientValidationReady: false,
+    };
+    const { result, rerender } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(false);
+    expect(result.current.label).toBe(
+      ETranslations.swap_page_button_enter_amount,
+    );
+
+    // The address exists after all: the entry shows.
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      isAddressInfoReady: true,
+      isRecipientValidationReady: true,
+      address: 'bc1-existing',
+      accountInfo: toAccountInfo,
+    };
+    act(() => rerender());
+
+    expect(result.current.shouldDepositToTrade).toBe(true);
+  });
+
+  it('offers the top-up entry when the receive address lookup failed', () => {
+    // A failed lookup never becomes ready; the entry must not wait on it.
+    const { store, Wrapper } = setup([]);
+    setZeroPayBalance(store);
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      isAddressInfoReady: false,
+      isRecipientValidationReady: true,
+    };
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.createAddressAction).toBeUndefined();
+    expect(result.current.shouldDepositToTrade).toBe(true);
+  });
+
+  it('keeps a top-up entry on the button while another receive address is looked up', () => {
+    const { store, Wrapper } = setup([]);
+    setZeroPayBalance(store);
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      address: 'bc1-existing',
+      accountInfo: toAccountInfo,
+    };
+    const { result, rerender } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.shouldDepositToTrade).toBe(true);
+
+    // Only the receive token changes: its lookup starts over.
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      address: undefined,
+      isAddressInfoReady: false,
+      isRecipientValidationReady: false,
+      accountInfo: { ...toAccountInfo, account: undefined },
+    };
+    act(() => rerender());
+
+    expect(result.current.shouldDepositToTrade).toBe(true);
+    expect(result.current.label).toBe(ETranslations.swap_top_up_token__action);
+  });
+
+  it('offers the top-up entry once the missing address exists', () => {
+    const { store, Wrapper } = setup([]);
+    store.set(swapSelectedFromTokenBalanceAtom(), '0');
+    store.set(swapSelectedTokenBalanceMetaAtom(), (meta) => ({
+      ...meta,
+      from: {
+        ...buildSwapBalanceOwner({
+          token: payToken,
+          accountAddress: mockFromAddressInfo.address,
+          accountIdentity: buildSwapBalanceAccountIdentity(fromAccountInfo),
+        }),
+        unverified: false,
+      },
+    }));
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      address: 'bc1-created',
+      accountInfo: toAccountInfo,
+    };
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.shouldDepositToTrade).toBe(true);
+    expect(result.current.label).toBe(ETranslations.swap_top_up_token__action);
   });
 });

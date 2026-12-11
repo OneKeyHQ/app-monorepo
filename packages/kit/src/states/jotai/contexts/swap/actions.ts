@@ -30,6 +30,7 @@ import {
   buildSwapDefaultSelectedTokensForNetwork,
   resolveSwapTokenNetworkLogoURI,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapColdStartTokenCacheUtils';
+import { getSwapMissingAddressSides } from '@onekeyhq/kit/src/views/Swap/utils/swapCreateAddressActionUtils';
 import { buildSwapNetworkReadyKey } from '@onekeyhq/kit/src/views/Swap/utils/swapNetworkCacheUtils';
 import {
   isCurrentSwapAccountNetworkUnsupportedAlert,
@@ -3514,6 +3515,8 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     }
   };
 
+  // Marker only, no notice copy: the action button reads it and offers to
+  // create the address itself (getSwapCreateAddressAction, OK-69130).
   checkAddressNeedCreate = (
     swapSupportAllNetworks: ISwapNetwork[],
     token: ISwapToken,
@@ -3538,28 +3541,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         ? [networkId, deriveType, walletId, indexedAccountId].join('-')
         : Math.random().toString();
     return {
-      // eslint-disable-next-line onekey/no-app-locale-main-thread
-      title: appLocale.intl.formatMessage(
-        {
-          id: ETranslations.swap_page_no_address,
-        },
-        { network: netInfo?.name ?? '' },
-      ),
-      // eslint-disable-next-line onekey/no-app-locale-main-thread
-      message: appLocale.intl.formatMessage({
-        id: ETranslations.swap_page_create_to_enable_network,
-      }),
       alertLevel: ESwapAlertLevel.INFO,
       action: {
         actionType: ESwapAlertActionType.CREATE_ADDRESS,
-        // eslint-disable-next-line onekey/no-app-locale-main-thread
-        actionLabel: appLocale.intl.formatMessage({
-          id: ETranslations.global_create,
-        }),
         directionType,
         actionData: {
           num: 0,
           key,
+          networkName: netInfo?.name,
           account,
         } as ISwapAlertActionData,
       },
@@ -3966,20 +3955,21 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         }
       }
       // check from address
-      if (
-        fromToken &&
-        swapFromAddressInfo.isAddressInfoReady &&
-        !swapFromAddressInfo.address &&
-        (accountUtils.isHdWallet({
+      const missingAddressSides = getSwapMissingAddressSides({
+        fromToken,
+        toToken,
+        from: {
+          isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+          address: swapFromAddressInfo.address,
           walletId: swapFromAddressInfo.accountInfo?.wallet?.id,
-        }) ||
-          accountUtils.isHwWallet({
-            walletId: swapFromAddressInfo.accountInfo?.wallet?.id,
-          }) ||
-          accountUtils.isQrWallet({
-            walletId: swapFromAddressInfo.accountInfo?.wallet?.id,
-          }))
-      ) {
+        },
+        to: {
+          isAddressInfoReady: swapToAddressInfo.isAddressInfoReady,
+          address: swapToAddressInfo.address,
+          walletId: swapToAddressInfo.accountInfo?.wallet?.id,
+        },
+      });
+      if (fromToken && missingAddressSides.from) {
         const alertAction: ISwapAlertState = this.checkAddressNeedCreate(
           swapSupportAllNetworks,
           fromToken,
@@ -3989,29 +3979,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         alertsRes = [...alertsRes, alertAction];
       }
       // check to address
-      if (
-        toToken &&
-        swapToAddressInfo.isAddressInfoReady &&
-        !swapToAddressInfo.address &&
-        (accountUtils.isHdWallet({
-          walletId: swapToAddressInfo.accountInfo?.wallet?.id,
-        }) ||
-          accountUtils.isHwWallet({
-            walletId: swapToAddressInfo.accountInfo?.wallet?.id,
-          }) ||
-          accountUtils.isQrWallet({
-            walletId: swapToAddressInfo.accountInfo?.wallet?.id,
-          }))
-      ) {
-        if (!(fromToken && fromToken.networkId === toToken.networkId)) {
-          const alertAction = this.checkAddressNeedCreate(
-            swapSupportAllNetworks,
-            toToken,
-            swapToAddressInfo,
-            ESwapDirectionType.TO,
-          );
-          alertsRes = [...alertsRes, alertAction];
-        }
+      if (toToken && missingAddressSides.to) {
+        const alertAction = this.checkAddressNeedCreate(
+          swapSupportAllNetworks,
+          toToken,
+          swapToAddressInfo,
+          ESwapDirectionType.TO,
+        );
+        alertsRes = [...alertsRes, alertAction];
       }
 
       const limitPriceUseRate = get(swapLimitPriceUseRateAtom());
