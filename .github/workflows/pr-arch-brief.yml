@@ -1,7 +1,7 @@
 name: pr-arch-brief
 
 on:
-  pull_request:
+  pull_request_target:
     branches:
       - 'x'
     types:
@@ -9,21 +9,25 @@ on:
       - synchronize
       - ready_for_review
       - reopened
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open or merged fork PR targeting x
+        required: true
+        type: number
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: pr-arch-brief-${{ github.event.pull_request.number }}
+  group: pr-arch-brief-${{ github.event.pull_request.number || inputs.pr_number }}
   cancel-in-progress: true
 
 jobs:
   analyze:
     name: 架构简报检查
     if: >-
-      github.event.pull_request.base.ref == 'x' &&
       github.actor != 'github-actions[bot]' &&
-      !github.event.pull_request.draft
+      (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,75 +37,90 @@ jobs:
       should_post: ${{ steps.brief.outputs.should_post }}
       has_existing: ${{ steps.brief.outputs.has_existing }}
     steps:
-      - name: Checkout PR head (read-only for repo context)
-        uses: actions/checkout@v4
+      - name: Checkout the trusted workflow revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
+          sparse-checkout: |
+            development/scripts/arch-brief-rules.js
+            development/scripts/pr-arch-brief.js
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22'
+          package-manager-cache: false
 
       - name: Run read-only OneKey PR architecture brief from trusted base
         id: brief
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           OPENAI_API_REVIEW_VERIFY_KEY: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENAI_API_REVIEW_VERIFY_KEY || '' }}
           OPENAI_ARCH_BRIEF_MODEL: ${{ vars.OPENAI_ARCH_BRIEF_MODEL || vars.OPENAI_VERIFY_MODEL }}
           OPENAI_ARCH_BRIEF_REASONING_EFFORT: ${{ vars.OPENAI_ARCH_BRIEF_REASONING_EFFORT || vars.OPENAI_VERIFY_REASONING_EFFORT }}
           REPO: ${{ github.repository }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
         run: |
           API_KEY="$OPENAI_API_REVIEW_VERIFY_KEY"
           unset OPENAI_API_REVIEW_VERIFY_KEY
-          git fetch origin "$PR_BASE:refs/remotes/origin/$PR_BASE" --depth=1 --no-tags
-          if ! git cat-file -e "origin/$PR_BASE:development/scripts/pr-arch-brief.js" 2>/dev/null; then
-            echo "pr-arch-brief.js is not yet installed on origin/$PR_BASE; skipping."
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "should_post=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          BRIEF_DIR=$(mktemp -d "$RUNNER_TEMP/pr-arch-brief.XXXXXX")
-          for script in arch-brief-rules.js pr-arch-brief.js; do
-            git show "origin/$PR_BASE:development/scripts/$script" > "$BRIEF_DIR/$script"
-          done
-          CACHE_ARGS=()
-          HAS_EXISTING=false
-          if [ "$IS_SAME_REPO" = "true" ]; then
-            if gh api --paginate --slurp \
-              "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" | \
-              jq -r 'flatten | map(select(.user.login == "github-actions[bot]" and (.body | test("^\\s*<!-- onekey-pr-arch-brief -->")))) | first | .body // empty' \
-              > "$BRIEF_DIR/cache.md"; then
-              CACHE_ARGS=(--cache-file "$BRIEF_DIR/cache.md")
-              if [ -s "$BRIEF_DIR/cache.md" ]; then
-                HAS_EXISTING=true
-              fi
-            else
-              # Fail safe: if comment lookup fails, allow report job to check.
-              HAS_EXISTING=true
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+            EVENT_HEAD_SHA=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '
+              select(.base.ref == "x" and .head.repo.id != .base.repo.id and
+                ((.state == "open" and (.draft | not)) or .merged)) | .head.sha')
+            if [ -z "$EVENT_HEAD_SHA" ]; then
+              echo '::error::Select an open, ready-for-review or merged fork PR targeting x.'
+              exit 1
             fi
           fi
-          OPENAI_API_REVIEW_VERIFY_KEY="$API_KEY" node "$BRIEF_DIR/pr-arch-brief.js" \
+
+          BRIEF_DIR=$(mktemp -d "$RUNNER_TEMP/pr-arch-brief.XXXXXX")
+          PR_GIT_DIR="$BRIEF_DIR/head.git"
+          # Fetch Git objects only. All executable files come from the trusted checkout.
+          git init --quiet --bare --initial-branch=pr "$PR_GIT_DIR"
+          git -C "$PR_GIT_DIR" -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            fetch --quiet --no-tags --depth=1 "$REPO_URL" "refs/pull/$PR_NUMBER/head:refs/heads/pr"
+
+          BRIEF_ARGS=()
+          if [ "$IS_SAME_REPO" != "true" ]; then
+            BRIEF_ARGS+=(--layer-a-only)
+          fi
+          HAS_EXISTING=false
+          if gh api --paginate --slurp \
+            "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" | \
+            jq -r 'flatten | map(select(.user.login == "github-actions[bot]" and (.body | test("^\\s*<!-- onekey-pr-arch-brief -->")))) | first | .body // empty' \
+            > "$BRIEF_DIR/cache.md"; then
+            BRIEF_ARGS+=(--cache-file "$BRIEF_DIR/cache.md")
+            if [ -s "$BRIEF_DIR/cache.md" ]; then
+              HAS_EXISTING=true
+            fi
+          else
+            # Let the publisher retry the sticky comment lookup.
+            HAS_EXISTING=true
+          fi
+          OPENAI_API_REVIEW_VERIFY_KEY="$API_KEY" node development/scripts/pr-arch-brief.js \
             --github-repo "$REPO" \
             --pr "$PR_NUMBER" \
             --expected-head-sha "$EVENT_HEAD_SHA" \
-            --repo "$GITHUB_WORKSPACE" \
-            "${CACHE_ARGS[@]}" \
+            --repo "$PR_GIT_DIR" \
+            "${BRIEF_ARGS[@]}" \
             --out-json /tmp/pr-arch-brief.json \
             --out-md /tmp/pr-arch-brief.md
           IS_STALE=$(node -p 'String(Boolean(JSON.parse(require("node:fs").readFileSync("/tmp/pr-arch-brief.json", "utf8")).stale))')
           if [ "$IS_STALE" = "true" ]; then
             echo "Skipping stale workflow run; PR head changed since event dispatch."
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "should_post=false" >> "$GITHUB_OUTPUT"
-            echo "has_existing=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "available=false"
+              echo "should_post=false"
+              echo "has_existing=false"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           SHOULD_POST=$(node -p '
@@ -109,14 +128,17 @@ jobs:
             const hasFail = (b.items || []).some((item) => item.status === "FAIL");
             const hasAttention = (b.items || []).some((item) => item.status !== "PASS");
             const nonTrivial = b.summary?.overallRisk !== "LOW" || b.mode === "full_llm" || b.mode === "partial_llm" || (b.stats?.additions || 0) + (b.stats?.deletions || 0) >= 250;
-            String(Boolean(hasFail || b.hasAnchoredPrivacyLead || (hasAttention && nonTrivial)));
+            // Post fork findings beyond the baseline root-cause check, even on small diffs.
+            const hasForkFinding = process.env.IS_SAME_REPO !== "true" &&
+              (b.items || []).some((item) => item.ruleId !== "ROOT-01" && item.status !== "PASS");
+            String(Boolean(hasFail || b.hasAnchoredPrivacyLead || hasForkFinding || (hasAttention && nonTrivial)));
           ')
-          echo "available=true" >> "$GITHUB_OUTPUT"
-          echo "should_post=$SHOULD_POST" >> "$GITHUB_OUTPUT"
-          echo "has_existing=$HAS_EXISTING" >> "$GITHUB_OUTPUT"
-          if [ "$IS_SAME_REPO" != "true" ]; then
-            BRIEF_STATUS='已检查，结果仅在 Actions 可见。'
-          elif [ "$SHOULD_POST" = "true" ] || [ "$HAS_EXISTING" = "true" ]; then
+          {
+            echo "available=true"
+            echo "should_post=$SHOULD_POST"
+            echo "has_existing=$HAS_EXISTING"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$SHOULD_POST" = "true" ] || [ "$HAS_EXISTING" = "true" ]; then
             BRIEF_STATUS='已检查，留言结果见「架构简报发布」。'
           else
             BRIEF_STATUS='已检查，本次无需留言。'
@@ -126,13 +148,14 @@ jobs:
 
       - name: Upload architecture brief artifact
         if: steps.brief.outputs.available == 'true' && (steps.brief.outputs.should_post == 'true' || steps.brief.outputs.has_existing == 'true')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pr-arch-brief-report
           path: |
             /tmp/pr-arch-brief.json
             /tmp/pr-arch-brief.md
           retention-days: 1
+          if-no-files-found: error
 
   # Design intent (CI performance):
   # Skip booting the write-permission `report` VM (and avoiding a second queue wait)
@@ -142,14 +165,13 @@ jobs:
     needs: analyze
     if: >-
       needs.analyze.outputs.available == 'true' &&
-      (needs.analyze.outputs.should_post == 'true' || needs.analyze.outputs.has_existing == 'true') &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      (needs.analyze.outputs.should_post == 'true' || needs.analyze.outputs.has_existing == 'true')
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
     steps:
       - name: Download architecture brief artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: pr-arch-brief-report
           path: /tmp
@@ -162,8 +184,10 @@ jobs:
           script: |
             const fs = require('fs');
             const marker = '<!-- onekey-pr-arch-brief -->';
+            const manual = context.eventName === 'workflow_dispatch';
             const pullRequest = context.payload.pull_request;
-            const prNumber = pullRequest.number;
+            const prNumber = Number(manual ? context.payload.inputs.pr_number : pullRequest.number);
+            if (!Number.isSafeInteger(prNumber) || prNumber < 1) throw new Error('Invalid PR number');
             const { owner, repo } = context.repo;
             const pull = { owner, repo, pull_number: prNumber };
 
@@ -195,12 +219,15 @@ jobs:
             }
 
             const isCurrent = async () => {
-              if (brief.stale || !brief.headSha || brief.headSha !== pullRequest.head.sha) {
+              if (brief.stale || !brief.headSha || (!manual && brief.headSha !== pullRequest.head.sha)) {
                 return false;
               }
               const { data: currentPr } = await github.rest.pulls.get(pull);
-              return currentPr.state === 'open' && !currentPr.draft &&
-                currentPr.head.sha === brief.headSha;
+              const isOpen = currentPr.state === 'open' && !currentPr.draft;
+              const isFork = currentPr.head.repo?.id !== currentPr.base.repo.id;
+              return currentPr.base.ref === 'x' &&
+                currentPr.head.sha === brief.headSha &&
+                (manual ? isFork && (isOpen || currentPr.merged) : isOpen);
             };
             if (!(await isCurrent())) {
               core.info('Skipping architecture brief publication because the PR changed or the run is stale.');
