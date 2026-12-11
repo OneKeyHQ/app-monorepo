@@ -2,6 +2,7 @@ import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tra
 
 import {
   drawTradingViewNativeCanvasScene,
+  getChartCanvasFonts,
   getTradingViewNativeCanvasFont,
 } from './chartCanvasRenderer';
 import { drawTradingViewNativeCanvasChart } from './drawTradingViewNativeCanvasChart';
@@ -190,14 +191,30 @@ describe('TradingViewNative web canvas scene renderer', () => {
     },
   );
 
-  it('uses a regular sans-serif font for price-axis and reference labels on web', () => {
-    expect(getTradingViewNativeCanvasFont('priceAxis', 14)).toBe(
-      '14px sans-serif',
-    );
-    expect(getTradingViewNativeCanvasFont('referenceLineLabel', 14)).toBe(
-      '14px sans-serif',
-    );
-  });
+  it.each([
+    ['axis', '12px'],
+    ['priceAxis', '14px'],
+    ['referenceLineLabel', '14px'],
+    ['legend', '11px'],
+    ['legendBadge', '8.75px'],
+    ['orderLineLabel', '12px'],
+    ['tradingLineLabel', '600 12px'],
+  ] as const)(
+    'keeps desktop metrics and uses the mobile font only for mobile %s text',
+    (role, prefix) => {
+      expect(
+        getTradingViewNativeCanvasFont(
+          role,
+          14,
+          12,
+          getChartCanvasFonts(false),
+        ),
+      ).toBe(`${prefix} sans-serif`);
+      expect(
+        getTradingViewNativeCanvasFont(role, 14, 12, getChartCanvasFonts(true)),
+      ).toMatch(`${prefix} OneKeyChartDigits,`);
+    },
+  );
 
   it('uses custom paint styles before the semantic fallback', () => {
     const context = createCanvasContext();

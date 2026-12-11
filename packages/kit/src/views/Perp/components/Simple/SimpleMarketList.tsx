@@ -19,14 +19,12 @@ import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsM
 import type { IPerpsMarketRowItem } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useSimpleMarketAssetCtxs } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
-import { perpsFavoritesOrderPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getDexIndexByAssetId,
   toCtxIndex,
 } from '@onekeyhq/shared/src/utils/perpsDexUtils';
-import { dedupeTokenSelectorFavoritesOrder } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import {
   getHyperliquidTokenImageUris,
   getTokenSubtitle,
@@ -40,8 +38,7 @@ import type {
 
 import { getSimpleMarketQuote } from '../../utils/simpleDisplay';
 
-import { useSimpleMarketFavorites } from './useSimpleMarketFavorites';
-
+import type { useSimpleMarketFavorites } from './useSimpleMarketFavorites';
 import type { CollapsiblePagerViewOnPageScrollEvent } from 'react-native-pager-view';
 import type { SharedValue } from 'react-native-reanimated';
 
@@ -63,15 +60,6 @@ type IMarketPageProps = {
   refreshing: boolean;
   onRefresh: () => void;
 };
-
-async function movePerpFavoriteToTop(coinName: string) {
-  await perpsFavoritesOrderPersistAtom.set((prev) => ({
-    sequence: dedupeTokenSelectorFavoritesOrder([
-      { mode: 'perp', coinName },
-      ...prev.sequence,
-    ]),
-  }));
-}
 
 const SimpleMarketPage = memo(function SimpleMarketPage({
   favorites,
@@ -135,7 +123,7 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
         isSelected || (swipeRevision ?? 0) > 0 ? pendingQuoteText : undefined
       }
       onMoveFavoriteToTop={
-        category.id === 'favorites' ? movePerpFavoriteToTop : undefined
+        category.id === 'favorites' ? favorites.moveToTop : undefined
       }
       onOpen={onOpen}
       listContainerProps={{ paddingBottom: (tabOffset ?? 0) + 16 }}
@@ -155,6 +143,7 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
 });
 
 type ISimpleMarketListProps = {
+  favorites: IMarketPageProps['favorites'];
   overview: ReactElement;
   categories: IMarketCategory[];
   selectedCategoryId: string;
@@ -172,6 +161,7 @@ type ISimpleMarketListProps = {
 };
 
 export function SimpleMarketList({
+  favorites,
   overview,
   categories,
   selectedCategoryId,
@@ -188,7 +178,6 @@ export function SimpleMarketList({
   const pendingQuoteText = intl.formatMessage({
     id: ETranslations.tray_loading_title,
   });
-  const favorites = useSimpleMarketFavorites();
   const pagerRef = useRef<CollapsiblePagerView>(null);
   const [overviewHeight, setOverviewHeight] = useState<number | null>(null);
   const [categoriesHeight, setCategoriesHeight] = useState<number | null>(null);
