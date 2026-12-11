@@ -21,6 +21,7 @@ import {
   Stack,
   XStack,
 } from '@onekeyhq/components';
+import { EdgeArrowScrollView } from '@onekeyhq/kit/src/components/EdgeArrowScrollView';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ITradingViewChartMode } from '@onekeyhq/shared/src/routes/market';
@@ -602,8 +603,8 @@ export const TradingViewChartControls = memo(
     ) : null;
 
     if (isDesktopLayout) {
-      const ToolbarContainer = desktopToolbar ? ScrollView : Stack;
-      const IntervalContainer = desktopToolbar ? Stack : ScrollView;
+      const ToolbarContainer = desktopToolbar ? EdgeArrowScrollView : Stack;
+      const IntervalContainer = desktopToolbar ? Stack : EdgeArrowScrollView;
       return (
         <Stack
           testID="trading-view-chart-controls"
@@ -657,16 +658,19 @@ export const TradingViewChartControls = memo(
                 pointerEvents={isControlsReady ? 'auto' : 'none'}
               >
                 <IntervalContainer
+                  testID="trading-view-desktop-tool-group"
                   {...(desktopToolbar
-                    ? {}
+                    ? {
+                        flexGrow: 1,
+                        flexShrink: 0,
+                        flexBasis: 'auto' as const,
+                        minWidth: 0,
+                      }
                     : {
+                        // EdgeArrowScrollView fills the rest of the row.
                         horizontal: true,
                         showsHorizontalScrollIndicator: false,
                       })}
-                  flexGrow={1}
-                  flexShrink={desktopToolbar ? 0 : 1}
-                  flexBasis={desktopToolbar ? 'auto' : 0}
-                  minWidth={0}
                 >
                   <XStack alignItems="center" gap="$2" flexShrink={0}>
                     {intervalSelector}

@@ -74,7 +74,7 @@ export function appendPatternGeometry(
       text: Math.abs(
         (third.price - second.price) / (second.price - first.price),
       ).toFixed(3),
-      color: drawing.color,
+      color: drawing.textColor ?? drawing.color,
       fontSize: drawing.fontSize,
     });
   };

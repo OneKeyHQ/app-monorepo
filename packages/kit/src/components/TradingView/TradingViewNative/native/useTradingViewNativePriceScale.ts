@@ -93,32 +93,9 @@ function getRuntimeWithCrosshairHidden(
   };
 }
 
-function getTradingViewNativeRuntimeAutoPriceRange({
-  chartWidth,
-  runtime,
-}: {
-  chartWidth: number;
-  runtime: ITradingViewNativeChartRuntime;
-}) {
-  'worklet';
-
-  const visiblePointRange = getTradingViewNativeVisiblePointRange({
-    chartWidth,
-    initialRightOffset: runtime.viewport.initialRightOffset,
-    offset: runtime.viewport.offset,
-    pointCount: runtime.points.length,
-    zoomScale: runtime.viewport.zoomScale,
-  });
-  return getTradingViewNativeMainPriceRange({
-    chartType: runtime.chartType,
-    indicatorSeries: runtime.indicatorSeries,
-    points: runtime.points,
-    ...visiblePointRange,
-  });
-}
-
 export function useTradingViewNativePriceScale({
   defaultPriceRangeScale = 1,
+  floatingPriceAxis = false,
   chartRuntime,
   chartSize,
   chartWidth,
@@ -131,6 +108,7 @@ export function useTradingViewNativePriceScale({
   timeAxisHeight,
 }: {
   defaultPriceRangeScale?: number;
+  floatingPriceAxis?: boolean;
   chartRuntime: SharedValue<ITradingViewNativeChartRuntime>;
   chartSize: ITradingViewNativeChartSize;
   chartWidth: number;
@@ -294,6 +272,23 @@ export function useTradingViewNativePriceScale({
     mode,
   ]);
 
+  const getVisibleRange = useCallback(
+    (runtime: ITradingViewNativeChartRuntime) => {
+      'worklet';
+      const axisWidth = priceAxisWidth.value;
+      return getTradingViewNativeVisiblePointRange({
+        ...runtime.viewport,
+        chartWidth: getTradingViewNativeChartWidth(
+          runtime.size.width,
+          axisWidth,
+        ),
+        pointCount: runtime.points.length,
+        rightOverlayWidth: floatingPriceAxis ? axisWidth : 0,
+      });
+    },
+    [floatingPriceAxis, priceAxisWidth],
+  );
+
   const handleAutoScalePress = useCallback(() => {
     if (isTouchVisible) {
       showForTouch(activePaneId);
@@ -312,14 +307,7 @@ export function useTradingViewNativePriceScale({
         const previous = runtime.subIndicatorPriceScales[activePaneId];
         const range = getTradingViewNativeSubIndicatorAutoPriceRange({
           pane,
-          ...getTradingViewNativeVisiblePointRange({
-            chartWidth: getTradingViewNativeChartWidth(
-              runtime.size.width,
-              priceAxisWidth.value,
-            ),
-            ...runtime.viewport,
-            pointCount: runtime.points.length,
-          }),
+          ...getVisibleRange(runtime),
         });
         if (!nextIsAutoScale && !range) return;
         chartRuntime.value = {
@@ -345,12 +333,11 @@ export function useTradingViewNativePriceScale({
         scheduleOnRN(handleAutoScaleStateChange, true);
         return;
       }
-      const pinnedPriceRange = getTradingViewNativeRuntimeAutoPriceRange({
-        chartWidth: getTradingViewNativeChartWidth(
-          runtime.size.width,
-          priceAxisWidth.value,
-        ),
-        runtime,
+      const pinnedPriceRange = getTradingViewNativeMainPriceRange({
+        chartType: runtime.chartType,
+        indicatorSeries: runtime.indicatorSeries,
+        points: runtime.points,
+        ...getVisibleRange(runtime),
       });
       if (!pinnedPriceRange) {
         return;
@@ -369,7 +356,7 @@ export function useTradingViewNativePriceScale({
     defaultPriceRangeScale,
     isAutoScale,
     isTouchVisible,
-    priceAxisWidth,
+    getVisibleRange,
     showForTouch,
   ]);
 
@@ -440,7 +427,7 @@ export function useTradingViewNativePriceScale({
       const runtime = chartRuntime.value;
       if (
         !isTradingViewNativePriceAxisTouch({
-          priceAxisHeight: runtime.size.height - timeAxisHeight,
+          priceAxisHeight: runtime.size.height,
           priceAxisWidth: priceAxisWidth.value,
           width: runtime.size.width,
           x,
@@ -455,6 +442,7 @@ export function useTradingViewNativePriceScale({
       });
       if (y < main.height) return { height: main.height, paneId: null, top: 0 };
       const pane = getTradingViewNativeSubIndicatorPriceAxisLayouts({
+        timeAxisAboveIndicators: true,
         height: runtime.size.height,
         panes: runtime.subIndicatorPanes,
         timeAxisHeight,
@@ -552,14 +540,7 @@ export function useTradingViewNativePriceScale({
           );
           if (!pane) return;
           const previous = runtime.subIndicatorPriceScales[target.paneId];
-          const visibleRange = getTradingViewNativeVisiblePointRange({
-            chartWidth: getTradingViewNativeChartWidth(
-              runtime.size.width,
-              priceAxisWidth.value,
-            ),
-            ...runtime.viewport,
-            pointCount: runtime.points.length,
-          });
+          const visibleRange = getVisibleRange(runtime);
           const range = getTradingViewNativeSubIndicatorValueRange({
             pane,
             ...visibleRange,
@@ -594,12 +575,11 @@ export function useTradingViewNativePriceScale({
         }
         const pinnedPriceRange =
           runtime.pinnedPriceRange ??
-          getTradingViewNativeRuntimeAutoPriceRange({
-            chartWidth: getTradingViewNativeChartWidth(
-              runtime.size.width,
-              priceAxisWidth.value,
-            ),
-            runtime,
+          getTradingViewNativeMainPriceRange({
+            chartType: runtime.chartType,
+            indicatorSeries: runtime.indicatorSeries,
+            points: runtime.points,
+            ...getVisibleRange(runtime),
           });
         if (!pinnedPriceRange) {
           return;
@@ -670,6 +650,7 @@ export function useTradingViewNativePriceScale({
     defaultPriceRangeScale,
     onInteractionChange,
     isEnabled,
+    getVisibleRange,
     priceAxisWidth,
     resetTarget,
     excludeStartEdgeWidth,
@@ -696,6 +677,7 @@ export function useTradingViewNativePriceScale({
   const subIndicatorAxisLayouts = useMemo(
     () =>
       getTradingViewNativeSubIndicatorPriceAxisLayouts({
+        timeAxisAboveIndicators: true,
         height: chartSize.height,
         panes: subIndicatorPanes,
         timeAxisHeight,
@@ -712,7 +694,7 @@ export function useTradingViewNativePriceScale({
     ({ x, y }: { x: number; y: number }): string | null | undefined => {
       if (
         !isTradingViewNativePriceAxisTouch({
-          priceAxisHeight: chartSize.height - timeAxisHeight,
+          priceAxisHeight: chartSize.height,
           priceAxisWidth: priceAxisControlWidth,
           width: chartSize.width,
           x,
@@ -731,7 +713,6 @@ export function useTradingViewNativePriceScale({
       priceAxisControlWidth,
       mainPriceAxisLayout.height,
       subIndicatorAxisLayouts,
-      timeAxisHeight,
     ],
   );
   const updateHovered = useCallback((nextIsHovered: boolean) => {

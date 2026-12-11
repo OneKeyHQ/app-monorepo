@@ -130,8 +130,16 @@ function chunkBulkSendTransfers<T>(
     : [transfersInfo];
 }
 
+// Whether every transfer carries the same amount, which is what selects the
+// cheaper same-amount method of the bulk send contract.
+function isSameAmountTransfers(transfersInfo: { amount: string }[]) {
+  const firstAmount = transfersInfo[0]?.amount;
+  return transfersInfo.every((transfer) => transfer.amount === firstAmount);
+}
+
 export default {
   chunkBulkSendTransfers,
+  isSameAmountTransfers,
   fixBulkSendSupportedNetworkId,
   getBulkSendExcludedNetworkIds,
   getBulkSendSupportedEVMNetworkIds,

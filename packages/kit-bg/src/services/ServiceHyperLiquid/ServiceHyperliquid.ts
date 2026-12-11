@@ -3032,15 +3032,22 @@ export default class ServiceHyperliquid extends ServiceBase {
         activeAddress
     )
       return;
-    await perpsSpotBalancesAtom.set((prev) =>
-      sequence !== this.spotBalanceSequence
-        ? prev
-        : {
-            accountAddress: activeAddress as IHex,
-            balances: holdings,
-            ...this.getMarkedSpotTotals(holdings),
-          },
-    );
+    await perpsSpotBalancesAtom.set((prev) => {
+      if (sequence !== this.spotBalanceSequence) return prev;
+      const { spotTotalUsd, spotTokenTotalUsd } =
+        this.getMarkedSpotTotals(holdings);
+      return {
+        accountAddress: activeAddress as IHex,
+        balances: holdings,
+        spotTotalUsd:
+          spotTotalUsd === undefined &&
+          spotTokenTotalUsd !== undefined &&
+          prev?.accountAddress?.toLowerCase() === activeAddress
+            ? prev.spotTotalUsd
+            : spotTotalUsd,
+        spotTokenTotalUsd,
+      };
+    });
     await this.recalculateSpotTotalUsd({ force: true, balancesChanged: true });
   }
 
@@ -3100,14 +3107,16 @@ export default class ServiceHyperliquid extends ServiceBase {
     if (this.needsSpotTokenPrices(balances)) {
       return { spotTotalUsd: undefined, spotTokenTotalUsd: undefined };
     }
-    const { totalUsd, spotTokenTotalUsd } = calculateSpotBalancesTotalUsd({
-      balances,
-      getMarkPrice: (coin) => this.spotValuationPrices?.[coin],
-      fallbackOutcomes: this.fallbackOutcomeIds,
-    });
+    const { totalUsd, spotTokenTotalUsd, missingPriceCoins } =
+      calculateSpotBalancesTotalUsd({
+        balances,
+        getMarkPrice: (coin) => this.spotValuationPrices?.[coin],
+        fallbackOutcomes: this.fallbackOutcomeIds,
+      });
     const awaitingOutcomes =
-      (!this.spotValuationPrices || !this.fallbackOutcomeIds) &&
-      hasSpotOutcomeBalances(balances);
+      ((!this.spotValuationPrices || !this.fallbackOutcomeIds) &&
+        hasSpotOutcomeBalances(balances)) ||
+      missingPriceCoins.some((coin) => coin.startsWith('+'));
     return {
       spotTotalUsd: awaitingOutcomes ? undefined : totalUsd,
       spotTokenTotalUsd,
@@ -3162,14 +3171,16 @@ export default class ServiceHyperliquid extends ServiceBase {
         return prev;
       const { spotTotalUsd, spotTokenTotalUsd } =
         this.getMarkedSpotTotals(balances);
-      if (spotTotalUsd === undefined || spotTokenTotalUsd === undefined)
-        return prev;
+      if (spotTokenTotalUsd === undefined) return prev;
+      const nextSpotTotalUsd = spotTotalUsd ?? prev.spotTotalUsd;
       const changed =
         spotTokenTotalUsd !== prev.spotTokenTotalUsd ||
-        spotTotalUsd !== prev.spotTotalUsd;
-      if (balancesChanged || changed)
+        nextSpotTotalUsd !== prev.spotTotalUsd;
+      if (spotTotalUsd !== undefined && (balancesChanged || changed))
         cacheTotals = { spotTotalUsd, spotTokenTotalUsd };
-      return changed ? { ...prev, spotTotalUsd, spotTokenTotalUsd } : prev;
+      return changed
+        ? { ...prev, spotTotalUsd: nextSpotTotalUsd, spotTokenTotalUsd }
+        : prev;
     });
     if (cacheTotals) {
       await Promise.all([
