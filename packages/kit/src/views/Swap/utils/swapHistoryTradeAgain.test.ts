@@ -11,6 +11,7 @@ import {
 } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 import type { IMarketStockTokenVariantsResponse } from '@onekeyhq/shared/types/marketV2';
 import { privateSendProvider } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
   EProtocolOfExchange,
   ESwapLimitOrderStatus,
@@ -35,6 +36,7 @@ import {
 import {
   buildLimitOrderTradeAgainParams,
   buildSwapHistoryTradeAgainParams,
+  buildTwapOrderTradeAgainParams,
 } from './swapHistoryTradeAgain';
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -264,6 +266,43 @@ describe('swap history Trade Again', () => {
     expect(allowed(ESwapTabSwitchType.BRIDGE)).toBe(true);
     expect(allowed(ESwapTabSwitchType.STOCK)).toBe(false);
     expect(allowed(ESwapTabSwitchType.LIMIT)).toBe(false);
+    expect(allowed(ESwapTabSwitchType.TWAP)).toBe(false);
+  });
+
+  it('replays a TWAP order on the TWAP tab with its amount, which a Swap & Bridge-only form turns down', () => {
+    const order: Pick<
+      ISwapTwapLocalOrder,
+      | 'fromToken'
+      | 'toToken'
+      | 'fromTokenAmount'
+      | 'numberOfParts'
+      | 'timeBetweenParts'
+      | 'priceProtectionPercent'
+    > = {
+      fromToken,
+      toToken,
+      fromTokenAmount: '1.5',
+      numberOfParts: 4,
+      timeBetweenParts: 60,
+      priceProtectionPercent: 1,
+    };
+    const params = buildTwapOrderTradeAgainParams(order as ISwapTwapLocalOrder);
+    expect(params).toEqual({
+      importFromToken: fromToken,
+      importToToken: toToken,
+      fromAmount: '1.5',
+      swapTabSwitchType: ESwapTabSwitchType.TWAP,
+      tradeAgainFromHistory: true,
+    });
+    expect(
+      isTradeAgainAllowedInMarketModal(params, {
+        swapBridgeOnly: true,
+        locale: 'en-us',
+      }),
+    ).toBe(false);
+    expect(isTradeAgainAllowedInMarketModal(params, { locale: 'en-us' })).toBe(
+      true,
+    );
   });
 
   it('keeps a controlled stock entry only for its own stock history', () => {
