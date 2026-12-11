@@ -6489,6 +6489,8 @@
   "swap.total_saved": "Total yang Disimpan",
   "swap_account.to_address_edit_button": "Atur Ulang",
   "swap_button_trade_again": "Tukar Lagi",
+  "swap_enable_network_trading__action": "Aktifkan perdagangan di jaringan {network}",
+  "swap_enable_token_trading__action": "Aktifkan perdagangan {token}",
   "swap_history.all_history": "Semua riwayat",
   "swap_history.all_history_title": "Hapus semua riwayat",
   "swap_history.pending_history": "Riwayat tertunda",

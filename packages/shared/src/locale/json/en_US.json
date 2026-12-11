@@ -6489,6 +6489,8 @@
   "swap.total_saved": "Total Saved",
   "swap_account.to_address_edit_button": "Reset",
   "swap_button_trade_again": "Trade Again",
+  "swap_enable_network_trading__action": "Enable trading on {network}",
+  "swap_enable_token_trading__action": "Enable {token} trading",
   "swap_history.all_history": "All history",
   "swap_history.all_history_title": "Clear all history",
   "swap_history.pending_history": "Pending history",

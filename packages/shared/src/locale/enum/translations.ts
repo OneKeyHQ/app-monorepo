@@ -6494,6 +6494,8 @@ export enum ETranslations {
   swap_total_saved = 'swap.total_saved',
   swap_account_to_address_edit_button = 'swap_account.to_address_edit_button',
   swap_button_trade_again = 'swap_button_trade_again',
+  swap_enable_network_trading__action = 'swap_enable_network_trading__action',
+  swap_enable_token_trading__action = 'swap_enable_token_trading__action',
   swap_history_all_history = 'swap_history.all_history',
   swap_history_all_history_title = 'swap_history.all_history_title',
   swap_history_pending_history = 'swap_history.pending_history',
