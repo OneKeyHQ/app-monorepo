@@ -16,8 +16,13 @@ if (LOCKDOWN_ON) {
 
   hardenIntrinsics();
 } else {
+  if (typeof Compartment === 'undefined') {
+    throw new Error(
+      'LavaMoatRspackPlugin (Fail-Closed): SES runtime (repairIntrinsics / Compartment) is missing; refusing to execute unprotected bundle.',
+    );
+  }
   warn(
-    'LavaMoatRspackPlugin: runtime execution started without SES present, switching to no-op.',
+    'LavaMoatRspackPlugin: repairIntrinsics is absent; using ambient Compartment.',
   );
 }
 

@@ -2,7 +2,7 @@ import path from 'path';
 
 import { rspack } from '@rspack/core';
 
-import { LavaMoatRspackPlugin } from '../lavamoat-rspack';
+import { LavaMoatRspackPlugin } from '../lavamoat-rspack/index.cjs';
 
 import type { ILavaMoatLockdownOptions } from '../lavamoat-rspack';
 import type { RspackOptions } from '@rspack/core';

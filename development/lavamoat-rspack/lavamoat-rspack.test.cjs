@@ -1160,3 +1160,32 @@ test('analyzeRspackModules recognizes Rspack ExternalModule without externalType
   assert.equal(analysis.excludedModuleIds.has(777), true);
   assert.equal(analysis.unenforceableModuleIds.includes(777), false);
 });
+
+test('runtime-kernel fails closed when SES (repairIntrinsics and Compartment) is missing', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const kernelSrc = fs.readFileSync(
+    path.join(__dirname, 'runtime-kernel.js'),
+    'utf8',
+  );
+  const run = new Function('globalThis', 'LAVAMOAT', 'Compartment', kernelSrc);
+  assert.throws(
+    () =>
+      run(
+        {
+          Object,
+          Proxy,
+          Math,
+          Date,
+          Error,
+        },
+        {
+          options: { lockdown: {} },
+          policy: { resources: {} },
+          ENUM: {},
+        },
+        undefined,
+      ),
+    /Fail-Closed[\s\S]*SES runtime/,
+  );
+});
