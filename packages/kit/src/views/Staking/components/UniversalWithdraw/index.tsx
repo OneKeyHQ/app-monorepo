@@ -3375,7 +3375,9 @@ export function UniversalWithdraw({
             <AmountKeypadShortcut
               key={stage}
               testID={`earn-withdraw-amount-shortcut-${stage}`}
-              disabled={amountInputDisabled || !(Number(balance) > 0)}
+              disabled={
+                amountInputDisabled || isTransacting || !(Number(balance) > 0)
+              }
               onPress={() =>
                 stage === 100 ? onMax() : onSelectPercentageStage(stage)
               }
@@ -3390,7 +3392,8 @@ export function UniversalWithdraw({
             onChange={onChangeAmountValue}
             maxDecimals={decimals}
             onReject={handleAmountReject}
-            disabled={amountInputDisabled}
+            // The keys stay on screen while submitting, so they stop with it
+            disabled={amountInputDisabled || isTransacting}
             accessibilityAnnouncement={`${typedAmountValue || '0'} ${
               inputSymbol ?? ''
             }`}

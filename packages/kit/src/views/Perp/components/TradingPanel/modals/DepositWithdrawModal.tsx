@@ -15,6 +15,7 @@ import {
   Button,
   DashText,
   Dialog,
+  Haptics,
   Icon,
   IconButton,
   Image,
@@ -1224,9 +1225,9 @@ function DepositWithdrawContent({
         selectedAction === 'deposit' && depositInputUnit === 'usd'
           ? 2
           : currentPerpsDepositSelectedToken?.decimals;
-      if (validateAmountInput(value, decimals)) {
-        setAmount(value);
-      }
+      if (!validateAmountInput(value, decimals)) return false;
+      setAmount(value);
+      return true;
     },
     [
       currentPerpsDepositSelectedToken?.decimals,
@@ -1236,6 +1237,13 @@ function DepositWithdrawContent({
     ],
   );
 
+  // The keys build on the latest amount, so two taps before the next render
+  // don't both start from the same one
+  const keypadAmountRef = useRef(amount);
+  keypadAmountRef.current = amount;
+
+  // false (no tick) for a key the amount refused, which plays a warning
+  // instead, as on the other amount pages
   const handleNativeAmountKeyPress = useCallback(
     (key: string) => {
       if (
@@ -1243,24 +1251,26 @@ function DepositWithdrawContent({
         isSubmitting ||
         !checkAccountSupport
       ) {
-        return;
+        return false;
       }
+      const current = keypadAmountRef.current;
+      let nextValue: string;
       if (key === 'backspace') {
-        handleAmountChange(amount.slice(0, -1));
-        return;
+        nextValue = current.slice(0, -1);
+      } else if (key === '.') {
+        if (current.includes('.')) return false;
+        nextValue = current ? `${current}.` : '0.';
+      } else {
+        nextValue = current === '0' ? key : `${current}${key}`;
       }
-      if (key === '.') {
-        if (amount.includes('.')) {
-          return;
-        }
-        handleAmountChange(amount ? `${amount}.` : '0.');
-        return;
+      if (handleAmountChange(nextValue)) {
+        keypadAmountRef.current = nextValue;
+        return true;
       }
-      const nextValue = amount === '0' ? key : `${amount}${key}`;
-      handleAmountChange(nextValue);
+      Haptics.warning();
+      return false;
     },
     [
-      amount,
       checkAccountSupport,
       handleAmountChange,
       isSubmitting,
@@ -1272,6 +1282,7 @@ function DepositWithdrawContent({
     if (!shouldUseNativeAmountKeypad || isSubmitting || !checkAccountSupport) {
       return;
     }
+    keypadAmountRef.current = '';
     setAmount('');
   }, [
     checkAccountSupport,
@@ -2804,6 +2815,9 @@ function DepositWithdrawContent({
       <AmountKeypadKeys
         testID="perp-native-amount-keypad"
         activation="release"
+        // The keys take nothing while submitting or for a watch-only
+        // account, so they look it and stay still
+        disabled={isSubmitting || !checkAccountSupport}
         hasDecimal={amount.includes('.')}
         isEmpty={!amount}
         onKeyPress={handleNativeAmountKeyPress}

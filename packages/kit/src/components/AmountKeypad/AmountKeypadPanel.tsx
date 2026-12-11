@@ -1,12 +1,20 @@
+import { useEffect, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 
 import Animated, { LayoutAnimationConfig } from 'react-native-reanimated';
 
-import { Button, XStack, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  ButtonPressHapticProvider,
+  ImpactFeedbackStyle,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import {
   MOTION_MICRO_ENTERING,
   MOTION_MICRO_EXITING,
 } from '@onekeyhq/kit/src/views/FiatCrypto/components/Headless/motionTokens';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 // The slot is as tall as a page's button block (Page.FooterActions:
 // 20pt padding, a 50pt button, 20pt padding)
@@ -23,6 +31,10 @@ const COMPACT_SHORTCUT_HEIGHT = 40;
 const COMPACT_SLOT_HEIGHT = COMPACT_SHORTCUT_HEIGHT + 40;
 // Touch room up to 48pt, short of the keys below
 const COMPACT_SHORTCUT_HIT_SLOP = { top: 4, bottom: 4 } as const;
+// A quick amount brings the button into the slot right under the finger: it
+// takes no touch for a double tap's length, so a second tap meant for the
+// quick amount can't press it (Perps withdraw submits straight away)
+const ACTION_ARM_DELAY_MS = 300;
 
 // How far the slot reaches above the keys
 export const AMOUNT_KEYPAD_SLOT_ROOM = {
@@ -48,7 +60,8 @@ type IAmountKeypadPanelProps = {
 // amounts while the amount is empty and the primary action once there is
 // one. The swap changes neither size nor position, so it never moves the
 // keys or the amount; the two cross-fade in place (the buy page's slot
-// fade), and whichever the page opens with is simply there.
+// fade), and whichever the page opens with is simply there. The slot's
+// buttons answer a press with a light tap, as the keys tick.
 export function AmountKeypadPanel({
   shortcuts,
   action,
@@ -57,33 +70,50 @@ export function AmountKeypadPanel({
   compact,
   testID,
 }: IAmountKeypadPanelProps) {
+  // The button the page opens with is ready at once
+  const [actionArmed, setActionArmed] = useState(showAction);
+  useEffect(() => {
+    if (!showAction) {
+      setActionArmed(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setActionArmed(true), ACTION_ARM_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [showAction]);
+
   return (
     <YStack testID={testID}>
       <YStack
         height={compact && !showAction ? COMPACT_SLOT_HEIGHT : SLOT_HEIGHT}
         justifyContent="center"
       >
-        <LayoutAnimationConfig skipEntering>
-          {showAction ? (
-            <Animated.View
-              key="action"
-              entering={MOTION_MICRO_ENTERING}
-              exiting={MOTION_MICRO_EXITING}
-            >
-              {action}
-            </Animated.View>
-          ) : (
-            <Animated.View
-              key="shortcuts"
-              entering={MOTION_MICRO_ENTERING}
-              exiting={MOTION_MICRO_EXITING}
-            >
-              <XStack gap="$2" px="$5">
-                {shortcuts}
-              </XStack>
-            </Animated.View>
-          )}
-        </LayoutAnimationConfig>
+        <ButtonPressHapticProvider value={ImpactFeedbackStyle.Light}>
+          <LayoutAnimationConfig skipEntering>
+            {showAction ? (
+              <Animated.View
+                key="action"
+                entering={MOTION_MICRO_ENTERING}
+                exiting={MOTION_MICRO_EXITING}
+                pointerEvents={actionArmed ? 'auto' : 'none'}
+                // Kept unflattened, so the toggle can't reshape the Android
+                // view tree mid-transition
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
+              >
+                {action}
+              </Animated.View>
+            ) : (
+              <Animated.View
+                key="shortcuts"
+                entering={MOTION_MICRO_ENTERING}
+                exiting={MOTION_MICRO_EXITING}
+              >
+                <XStack gap="$2" px="$5">
+                  {shortcuts}
+                </XStack>
+              </Animated.View>
+            )}
+          </LayoutAnimationConfig>
+        </ButtonPressHapticProvider>
       </YStack>
       <YStack px="$5" mt={KEYS_PULL_UP}>
         {children}

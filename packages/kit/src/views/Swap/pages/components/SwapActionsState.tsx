@@ -1622,7 +1622,10 @@ const SwapActionsState = ({
       slotAction: (
         <Button
           testID={SwapTestIDs.keypadSlotAction}
-          onPress={onActionHandlerBefore}
+          onPress={() => {
+            amountKeypadStore.lower();
+            void onActionHandlerBefore();
+          }}
           size="large"
           variant="primary"
           disabled={isActionDisabled}
@@ -1677,6 +1680,9 @@ const SwapActionsState = ({
             {...(keypadSlotActive && {
               opacity: 0,
               pointerEvents: 'none' as const,
+              // Its copy in the keypad slot is the one screen readers get
+              accessibilityElementsHidden: true,
+              importantForAccessibility: 'no-hide-descendants' as const,
             })}
           >
             <SwapActionContentMotion

@@ -4457,6 +4457,11 @@ function SendAmountInputContainer({
         p="$0.5"
         // 22pt icon → 44pt target
         hitSlop={{ top: 11, bottom: 11, left: 11, right: 11 }}
+        accessible
+        role="button"
+        aria-label={intl.formatMessage({
+          id: ETranslations.balance_detail_button_balance,
+        })}
         onPress={openBalanceDetails}
         hoverStyle={{ opacity: 0.7 }}
         pressStyle={{ opacity: 0.5 }}
@@ -5335,27 +5340,35 @@ function SendAmountInputContainer({
     nftDetails?.amount,
   ]);
 
+  // Only show the skeleton before the first balance load. During polling /
+  // event-driven refreshes `isLoadingAssets` toggles true again, but the
+  // existing balance stays visible and updates silently to avoid a periodic
+  // skeleton flash. The `balanceAccountId` clause covers in-place account
+  // switches (auto derive-type switch): the previous account's balance stays
+  // in `tokenDetails` until the new fetch lands, and without it that stale
+  // balance — and a tappable Max fed by it — would briefly render as if it
+  // belonged to the new account. Regular polls keep `balanceAccountId ===
+  // currentAccountId`, so they never re-trigger the skeleton.
+  const isBalanceRowLoading =
+    (isLoadingAssets && !tokenDetails && !nftDetails) ||
+    balanceAccountId !== currentAccountId ||
+    !isSendPoolReady ||
+    (isPrivateBalanceUnavailable && isPrivateBalanceLoading);
+  // Private send of a native token: Max waits for the config that says how
+  // much gas to keep back
+  const isMaxWaitingForPrivateSendConfig =
+    isPrivateSendNativeToken &&
+    (isPrivateSendNativeTokenConfigLoading ||
+      !isPrivateSendNativeTokenConfigReady);
+  // Max, and the keypad's quick amounts in its place (100% is Max), wait
+  // for the same: a balance still loading may be the previous account's
+  const isMaxUnavailable =
+    isBalanceRowLoading ||
+    !canUseMax ||
+    isMaxWaitingForPrivateSendConfig ||
+    (isPrivateSendNativeToken && privateSendMaxInputAmount === undefined);
+
   const renderBalanceRowContent = useCallback(() => {
-    // Only show the skeleton before the first balance load. During polling /
-    // event-driven refreshes `isLoadingAssets` toggles true again, but the
-    // existing balance stays visible and updates silently to avoid a periodic
-    // skeleton flash. The `balanceAccountId` clause covers in-place account
-    // switches (auto derive-type switch): the previous account's balance stays
-    // in `tokenDetails` until the new fetch lands, and without it that stale
-    // balance — and a tappable Max fed by it — would briefly render as if it
-    // belonged to the new account. Regular polls keep `balanceAccountId ===
-    // currentAccountId`, so they never re-trigger the skeleton.
-    const isBalanceRowLoading =
-      (isLoadingAssets && !tokenDetails && !nftDetails) ||
-      balanceAccountId !== currentAccountId ||
-      !isSendPoolReady ||
-      (isPrivateBalanceUnavailable && isPrivateBalanceLoading);
-    // Private send of a native token: Max waits for the config that says how
-    // much gas to keep back
-    const isMaxWaitingForPrivateSendConfig =
-      isPrivateSendNativeToken &&
-      (isPrivateSendNativeTokenConfigLoading ||
-        !isPrivateSendNativeTokenConfigReady);
     // While loading, only the balance gives way: line for line as tall as
     // the label and balance it stands in for, so the card keeps its height,
     // and the private send switch and Max (disabled) keep their places
@@ -5489,14 +5502,7 @@ function SendAmountInputContainer({
             variant="secondary"
             size="small"
             ml="$2"
-            disabled={
-              // A balance still loading may be the previous account's
-              isBalanceRowLoading ||
-              !canUseMax ||
-              isMaxWaitingForPrivateSendConfig ||
-              (isPrivateSendNativeToken &&
-                privateSendMaxInputAmount === undefined)
-            }
+            disabled={isMaxUnavailable}
             // Large screens leave out the spinner: it would widen Max for a
             // moment each time private send is turned on. Max stays disabled
             // until the config is ready either way.
@@ -5555,33 +5561,26 @@ function SendAmountInputContainer({
       </>
     );
   }, [
-    balanceAccountId,
     balanceInfoContent,
-    currentAccountId,
     form,
     intl,
-    isLoadingAssets,
-    isSendPoolReady,
+    isBalanceRowLoading,
+    isMaxUnavailable,
+    isMaxWaitingForPrivateSendConfig,
     isPrivateBalanceUnavailable,
-    isPrivateBalanceLoading,
     isStarknetNativeDeposit,
     isInAppKeypad,
     media.gtMd,
     showPrivateSendModeSwitch,
     handleSendModeChange,
     starknetPrivacyKind,
-    canUseMax,
     isPrivateSendNativeToken,
-    isPrivateSendNativeTokenConfigLoading,
-    isPrivateSendNativeTokenConfigReady,
     isUseFiat,
     maxBalance,
     maxBalanceFiat,
     network?.logoURI,
-    nftDetails,
     privateSendMaxInputAmount,
     sendMode,
-    tokenDetails,
     tokenInfo?.logoURI,
     tokenSymbol,
   ]);
@@ -7010,7 +7009,7 @@ function SendAmountInputContainer({
             <AmountKeypadShortcut
               key={stage}
               testID={`send-amount-shortcut-${stage}`}
-              disabled={!canUseMax}
+              disabled={isMaxUnavailable}
               onPress={() => handleKeypadShortcut(stage)}
             >
               {`${stage}%`}

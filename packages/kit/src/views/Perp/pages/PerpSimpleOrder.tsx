@@ -26,9 +26,11 @@ import Animated, {
 
 import {
   Button,
+  ButtonPressHapticProvider,
   Dialog,
   Haptics,
   Icon,
+  ImpactFeedbackStyle,
   Page,
   SizableText,
   Switch,
@@ -621,7 +623,12 @@ function SimpleOrderContent() {
     [inputUnit, scope, setDraft, side, submitting, validateAmount],
   );
   const handleAmountKey = useCallback(
-    (key: string) => setAmount(applySimpleAmountKey(amountRef.current, key)),
+    (key: string) => {
+      const next = applySimpleAmountKey(amountRef.current, key);
+      // A key that changes nothing (another leading zero) still ticks
+      if (next === amountRef.current) return true;
+      return setAmount(next);
+    },
     [setAmount],
   );
   const clearAmount = useCallback(() => {
@@ -1194,42 +1201,46 @@ function SimpleOrderContent() {
               />
             </YStack>
           ) : null}
+          {/* The keypad's button answers a press with a light tap, as on
+              the other amount pages */}
           <YStack height={48} minHeight={48} flexShrink={0}>
-            <TradingGuardWrapper
-              disabled={!selectionResolved}
-              buttonSize="large"
-              bypassEnableTradingGuard={tradingDisabled}
-            >
-              <PerpActionButton
-                testID={
-                  validationMessage
-                    ? 'perps-simple-validation'
-                    : 'perps-simple-submit'
-                }
-                size="medium"
-                height={48}
-                minHeight={48}
-                variant={showDeposit ? 'primary' : tradeButtonVariant}
-                borderRadius="$full"
-                disabled={
-                  showDeposit ? submitting || isDepositDisabled : !canSubmit
-                }
-                loading={submitting}
-                accessibilityLabel={
-                  tradingDisabledLabel || depositLabel || validationMessage
-                }
-                onPress={
-                  showDeposit
-                    ? () => showDepositWithdrawModal('deposit')
-                    : reviewOrder
-                }
+            <ButtonPressHapticProvider value={ImpactFeedbackStyle.Light}>
+              <TradingGuardWrapper
+                disabled={!selectionResolved}
+                buttonSize="large"
+                bypassEnableTradingGuard={tradingDisabled}
               >
-                {tradingDisabledLabel ||
-                  depositLabel ||
-                  validationMessage ||
-                  (ready ? `${directionLabel} ${coinLabel}` : readinessLabel)}
-              </PerpActionButton>
-            </TradingGuardWrapper>
+                <PerpActionButton
+                  testID={
+                    validationMessage
+                      ? 'perps-simple-validation'
+                      : 'perps-simple-submit'
+                  }
+                  size="medium"
+                  height={48}
+                  minHeight={48}
+                  variant={showDeposit ? 'primary' : tradeButtonVariant}
+                  borderRadius="$full"
+                  disabled={
+                    showDeposit ? submitting || isDepositDisabled : !canSubmit
+                  }
+                  loading={submitting}
+                  accessibilityLabel={
+                    tradingDisabledLabel || depositLabel || validationMessage
+                  }
+                  onPress={
+                    showDeposit
+                      ? () => showDepositWithdrawModal('deposit')
+                      : reviewOrder
+                  }
+                >
+                  {tradingDisabledLabel ||
+                    depositLabel ||
+                    validationMessage ||
+                    (ready ? `${directionLabel} ${coinLabel}` : readinessLabel)}
+                </PerpActionButton>
+              </TradingGuardWrapper>
+            </ButtonPressHapticProvider>
           </YStack>
         </YStack>
       </Page.Footer>

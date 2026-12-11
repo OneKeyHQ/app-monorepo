@@ -11,6 +11,7 @@ import {
   withStaticProperties,
 } from '@onekeyhq/components/src/shared/tamagui';
 
+import { Haptics } from '../Haptics';
 import { Icon } from '../Icon';
 import { SizableText } from '../SizeableText';
 import { Spinner } from '../Spinner';
@@ -19,9 +20,11 @@ import {
   GLASS_HEADER_BAREIFY_RESET,
   useInGlassHeader,
 } from './GlassHeaderContext';
+import { useButtonPressHaptic } from './PressHapticContext';
 import { useSharedPress } from './useEvent';
 
 import type { IIconProps, IKeyOfIcons } from '../Icon';
+import type { GestureResponderEvent } from 'react-native';
 
 export interface IButtonProps extends ThemeableStackProps {
   'aria-controls'?: string;
@@ -333,9 +336,22 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
     // Effective label color: caller override wins over the variant default.
     const buttonTextColor = outerColor || color;
 
+    // Inside a zone that asks for it, a handled press plays a haptic first
+    const pressHaptic = useButtonPressHaptic();
+    const onPressWithHaptic = useMemo(
+      () =>
+        pressHaptic !== undefined && onPressProp
+          ? (event: GestureResponderEvent) => {
+              Haptics.impact(pressHaptic);
+              return onPressProp(event);
+            }
+          : onPressProp,
+      [onPressProp, pressHaptic],
+    );
+
     const { onLongPress, onPress } = useSharedPress({
       ...rest,
-      onPress: onPressProp,
+      onPress: onPressWithHaptic,
     });
 
     const mergedHoverStyle = useMemo(

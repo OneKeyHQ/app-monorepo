@@ -105,6 +105,8 @@ function AmountInputBridge({
       spellCheck={false}
       autoComplete="off"
       keyboardType="decimal-pad"
+      // A hardware Enter keeps the focus, so typing goes on after it
+      submitBehavior="submit"
       // The amount above it is the accessible element
       accessible={false}
       accessibilityElementsHidden

@@ -74,6 +74,12 @@ export function createSwapAmountKeypadStore() {
     handleScrollBeginDrag: () => {
       if (raised) Keyboard.dismiss();
     },
+    // For the slot's copy of the button as it acts: its touch never reaches
+    // the page, and on Android nothing else puts the keys away, so what the
+    // button opens (the review sheet) would open under them
+    lower: () => {
+      if (raised) Keyboard.dismiss();
+    },
     // The button is measured again each time the keypad rises: a page laid
     // out while it wasn't in front can have reported a stale position
     registerActionMeasurer: (measure: () => void) => {

@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo } from 'react';
 
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -96,13 +96,16 @@ export const AmountKeypadKey = memo(function AmountKeypadKey({
     return Gesture.Simultaneous(key, clear);
   }, [activation, disabled, onClear, press, pressed, value]);
   const feedbackStyle = useAnimatedStyle(() => ({ opacity: pressed.value }));
-  const actions = useMemo(
-    () =>
-      value === 'backspace'
-        ? [{ name: 'activate' as const }, { name: 'clear', label: clearLabel }]
-        : [{ name: 'activate' as const }],
-    [clearLabel, value],
-  );
+  const actions = useMemo(() => {
+    // TalkBack activates a key through 'activate'. iOS lists every action as
+    // a custom one VoiceOver offers by name, while its double tap arrives
+    // through onAccessibilityTap, so there only backspace's "clear" is listed
+    const activate =
+      Platform.OS === 'android' ? [{ name: 'activate' as const }] : [];
+    return value === 'backspace'
+      ? [...activate, { name: 'clear', label: clearLabel }]
+      : activate;
+  }, [clearLabel, value]);
 
   let face;
   if (value === 'backspace') {

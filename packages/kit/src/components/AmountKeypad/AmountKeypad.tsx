@@ -79,8 +79,9 @@ export function useAmountKeypadFit({
 }
 
 export type IAmountKeypadKeysProps = {
-  // A key the finger took. Return false when the value didn't take it: the
-  // key then skips its tick, and the field plays its own cue.
+  // A key the finger took. Return false only when the value refused it and
+  // the field plays its own cue (a warning): the key then skips its tick. A
+  // key that changes nothing (another leading zero) still ticks.
   onKeyPress: (key: IAmountKeypadKey) => boolean | void;
   // Holding backspace
   onClear: () => void;
@@ -123,7 +124,7 @@ function BasicAmountKeypadKeys({
   latest.current = { onKeyPress, onClear, disabled };
   const press = useCallback((key: IAmountKeypadKey) => {
     if (latest.current.disabled) return;
-    if (latest.current.onKeyPress(key) !== false) Haptics.selection();
+    if (latest.current.onKeyPress(key) !== false) Haptics.keyboardTap();
   }, []);
   const clear = useCallback(() => {
     if (latest.current.disabled) return;
@@ -131,7 +132,11 @@ function BasicAmountKeypadKeys({
     latest.current.onClear();
   }, []);
 
-  const deleteLabel = intl.formatMessage({ id: ETranslations.global_delete });
+  // "Delete last digit", not the bare "Delete": several languages translate
+  // that the same as the "Clear" action below
+  const deleteLabel = intl.formatMessage({
+    id: ETranslations.perp_simple_delete_digit__action,
+  });
   const clearLabel = intl.formatMessage({ id: ETranslations.global_clear });
 
   return (
@@ -187,7 +192,8 @@ export type IAmountKeypadProps = {
   // defaultValue) to let the keypad keep the amount itself.
   value?: string;
   defaultValue?: string;
-  // Every edit made on the keypad, the long-press clear ('') included
+  // Every edit made on the keypad, the long-press clear ('') included. A
+  // controlled parent takes the value as sent: the keypad has checked it.
   onChange?: (value: string) => void;
   // Digits allowed after the decimal point; 0 leaves the decimal key out
   maxDecimals?: number;
@@ -223,23 +229,41 @@ function BasicAmountKeypad({
   const isControlled = valueProp !== undefined;
   const value = isControlled ? valueProp : innerValue;
 
+  // Amounts sent to a controlled parent that it hasn't shown back yet. The
+  // keys build on the last of them: a parent can show an amount a render
+  // late (Swap's keypad lives in an overlay fed by the page), and a key
+  // typed meanwhile must not build on the old amount and lose a digit. An
+  // amount the parent sets itself (a quick amount, Max) is taken as it comes.
+  const awaitingEcho = useRef<string[]>([]);
+  const shownValue = useRef(value);
+  if (isControlled && value !== shownValue.current) {
+    shownValue.current = value;
+    const echoed = awaitingEcho.current.indexOf(value);
+    awaitingEcho.current =
+      echoed >= 0 ? awaitingEcho.current.slice(echoed + 1) : [];
+  }
+  // Caught up with the last one sent (it may skip the ones between)
+  if (awaitingEcho.current.at(-1) === value) awaitingEcho.current = [];
+  const current = awaitingEcho.current.at(-1) ?? value;
+
   // The amount is updated as soon as a key is taken, so two taps before the
   // next render build on each other
-  const latestValue = useRef(value);
-  latestValue.current = value;
+  const latestValue = useRef(current);
+  latestValue.current = current;
   const latest = useRef({ maxDecimals, onChange, onReject });
   latest.current = { maxDecimals, onChange, onReject };
   const pendingAnnouncement = useRef(false);
-  // A controlled parent may refuse an edit and keep its value; rendering
-  // again (in the same batch as its own update) puts latestValue back on
-  // whatever value it kept
-  const [, resync] = useReducer((count: number) => count + 1, 0);
+  // Renders again after a key, so the dimmed keys follow what was typed
+  // before a parent that shows it late does
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
 
   const commit = useCallback(
     (next: string) => {
       latestValue.current = next;
-      if (isControlled) resync();
-      else setInnerValue(next);
+      if (isControlled) {
+        awaitingEcho.current.push(next);
+        rerender();
+      } else setInnerValue(next);
       latest.current.onChange?.(next);
       pendingAnnouncement.current = true;
     },
@@ -251,7 +275,8 @@ function BasicAmountKeypad({
       const result = applyAmountKey(latestValue.current, key, {
         maxDecimals: latest.current.maxDecimals,
       });
-      if (result.status === 'unchanged') return false;
+      // The finger was heard even when the amount stays as it is
+      if (result.status === 'unchanged') return true;
       if (result.status === 'rejected') {
         Haptics.warning();
         latest.current.onReject?.();
@@ -289,8 +314,8 @@ function BasicAmountKeypad({
       testID={testID}
       onKeyPress={press}
       onClear={clear}
-      hasDecimal={value.includes('.')}
-      isEmpty={value === ''}
+      hasDecimal={current.includes('.')}
+      isEmpty={current === ''}
       showDecimal={maxDecimals !== 0}
       disabled={disabled}
       size={size}

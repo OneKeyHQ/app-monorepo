@@ -2,7 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
-import { Keyboard, StyleSheet, View, useWindowDimensions } from 'react-native';
+import {
+  BackHandler,
+  Keyboard,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -144,6 +150,10 @@ function SwapAmountKeypadPanel({
       >
         <Animated.View
           pointerEvents={visible ? 'auto' : 'none'}
+          // Lowered, it's off screen: screen readers skip it too, or its keys
+          // would stay in the swipe order and still type
+          accessibilityElementsHidden={!visible}
+          importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
           // Android reports its layout only unflattened
           collapsable={platformEnv.isNativeAndroid ? false : undefined}
           onLayout={(event) => {
@@ -271,6 +281,20 @@ export function SwapAmountKeypad({
     store?.setRaised(visible);
     return () => store?.setRaised(false);
   }, [store, visible]);
+
+  // Android back puts the keys away before it leaves the page, as it does
+  // the system keyboard (which isn't up to take it)
+  useEffect(() => {
+    if (!visible || !platformEnv.isNativeAndroid) return undefined;
+    const subscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        Keyboard.dismiss();
+        return true;
+      },
+    );
+    return () => subscription.remove();
+  }, [visible]);
 
   const maxDecimals = getSwapDisplayDecimals(
     token?.decimals,

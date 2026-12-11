@@ -349,7 +349,8 @@ const mocks = {
   },
   '@onekeyhq/components': {
     LinearGradient: Empty,
-    ImpactFeedbackStyle: { Medium: 'medium' },
+    ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },
+    ButtonPressHapticProvider: Mirror,
     Badge: Box,
     Checkbox: Empty,
     DashText: Box,
@@ -734,7 +735,8 @@ it.each([
     tapPercentage(view, 0);
     expect(getByText('0')).toBeTruthy();
     act(() => {
-      for (const key of '7.25') expect(pressAmountKey(key)).toBe(true);
+      // The second zero changes nothing but is still a key heard (a tick)
+      for (const key of '007.25') expect(pressAmountKey(key)).toBe(true);
     });
     expect(view.getByTestId('perps-simple-amount').textContent).toBe('7.25');
   },

@@ -91,3 +91,14 @@ it('a stale measurer leaving does not unregister the current one', () => {
   expect(first).not.toHaveBeenCalled();
   expect(second).toHaveBeenCalledTimes(1);
 });
+
+it('the slot button puts the raised keypad away as it acts, and leaves a lowered one alone', () => {
+  const store = createSwapAmountKeypadStore();
+
+  store.lower();
+  expect(dismiss).not.toHaveBeenCalled();
+
+  store.setRaised(true);
+  store.lower();
+  expect(dismiss).toHaveBeenCalledTimes(1);
+});
