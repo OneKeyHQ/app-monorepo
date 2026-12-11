@@ -68,8 +68,10 @@ export function GridItem({
         flexBasis: '33.33%',
       }}
     >
+      {/* 8 px between the label and the value, as the D and P vault
+          pages draw a cell */}
       {tooltip && tooltipTrigger === 'title' ? (
-        <XStack mb="$1.5">
+        <XStack mb="$2">
           <EarnTooltip
             title={title.text}
             tooltip={tooltip}
@@ -81,7 +83,7 @@ export function GridItem({
           />
         </XStack>
       ) : (
-        <XStack gap="$1" mb="$1.5">
+        <XStack gap="$1" mb="$2">
           <EarnText text={title} size="$bodyMd" color="$textSubdued" />
           <EarnTooltip title={title.text} tooltip={tooltip} />
         </XStack>

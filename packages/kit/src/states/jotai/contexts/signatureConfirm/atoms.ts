@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import type {
   IFeeInfoUnit,
@@ -114,6 +116,8 @@ export const { atom: nativeTokenInfoAtom, use: useNativeTokenInfoAtom } =
     balance: string;
     logoURI: string;
     info: IToken | undefined;
+    // What the coin is worth, for the new page's line of an EVM call's own value.
+    price?: number;
   }>({
     isLoading: false,
     balance: '0',
@@ -131,6 +135,8 @@ export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
     fillUpTokenBalance?: string;
     isBaseOnEstimateMaxFee?: boolean;
     maxFeeNative?: string;
+    // Why a fee that was to be sponsored is paid after all (the new confirm page says it under the fee).
+    sponsorFallbackReason?: string;
   }>({
     isInsufficientNativeBalance: false,
     isInsufficientTokenBalance: false,
@@ -141,6 +147,39 @@ export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
     isSendNativeTokenOnly: false,
     fillUpNativeBalance: '0',
   });
+
+// The network fee's choices on the new confirm page, published by the fee row (which estimates them) for the page that
+// lists them in place.
+export type ITxFeeChoice = {
+  key: string;
+  label: string;
+  isSelected: boolean;
+  // Opens the custom fields rather than picking.
+  isCustom?: boolean;
+  totalNative?: string;
+  totalFiat?: string;
+};
+
+export type ITxFeeChoices = {
+  choices: ITxFeeChoice[];
+  nativeSymbol: string;
+  onPick: (key: string) => void;
+  // The custom fields, pushed over the choices; onSaved runs once Save has applied them.
+  renderCustom: (onSaved: () => void) => ReactNode;
+};
+
+export const { atom: feeChoicesAtom, use: useFeeChoicesAtom } = contextAtom<
+  ITxFeeChoices | undefined
+>(undefined);
+
+// The custom fee's Save, which the page's footer carries while the custom fields are open.
+export type ITxFeeCustomSave = {
+  isDisabled: boolean;
+  onSave: () => void;
+};
+
+export const { atom: feeCustomSaveAtom, use: useFeeCustomSaveAtom } =
+  contextAtom<ITxFeeCustomSave | undefined>(undefined);
 
 export const { atom: preCheckTxStatusAtom, use: usePreCheckTxStatusAtom } =
   contextAtom<{

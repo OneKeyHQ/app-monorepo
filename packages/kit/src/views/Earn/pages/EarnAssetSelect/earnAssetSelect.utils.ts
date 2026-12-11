@@ -384,6 +384,30 @@ export const isAddressKeyword = (keyword: string) => {
   return EVM_ADDRESS.test(value) || BASE58_ADDRESS.test(value);
 };
 
+export type IEarnAssetSelectEmpty =
+  | 'noTokens'
+  | 'noLoan'
+  | 'noEarnOnNetwork'
+  | 'noEarnAnywhere';
+
+// What a search that finds nothing says, in one title, the same in every
+// selector and on every platform (D453, D454, P452-P454): a pasted address
+// names what it has no offer in, anything else found no token
+export function getAssetSelectEmpty({
+  keyword,
+  purpose,
+  hasNetwork,
+}: {
+  keyword: string;
+  purpose: IEarnAssetSelectPurpose;
+  // One network picked in the selector
+  hasNetwork: boolean;
+}): IEarnAssetSelectEmpty {
+  if (!isAddressKeyword(keyword)) return 'noTokens';
+  if (purpose !== 'earn') return 'noLoan';
+  return hasNetwork ? 'noEarnOnNetwork' : 'noEarnAnywhere';
+}
+
 export type IEarnAssetSearchToken = {
   token: IEarnAssetSelectToken;
   // The contract the pasted address matched, shown under the name

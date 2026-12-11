@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -14,9 +15,11 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IOnDialogConfirm } from '@onekeyhq/components/src/composite/Dialog/type';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnEstimateFeeResp } from '@onekeyhq/shared/types/staking';
 
 import { CalculationListItem } from '../CalculationList';
@@ -241,11 +244,15 @@ export const useShowClaimEstimateGasAlert = () => {
 
 function EstimateNetworkFeeListItem({
   estFiatValue,
+  value,
+  isSponsored,
   onPress,
   labelTextProps,
   valueTextProps,
 }: {
   estFiatValue: string;
+  value?: ReactNode;
+  isSponsored?: boolean;
   onPress?: () => void;
   labelTextProps?: ISizableTextProps;
   valueTextProps?: ISizableTextProps;
@@ -257,8 +264,39 @@ function EstimateNetworkFeeListItem({
     },
   ] = useSettingsPersistAtom();
 
-  return Number(estFiatValue) > 0 ? (
-    <CalculationListItem onPress={onPress}>
+  let content: ReactNode;
+  if (value !== undefined) {
+    content = value;
+  } else if (isSponsored) {
+    content = (
+      <SizableText size="$bodyMdMedium" color="$textSuccess">
+        {intl.formatMessage({
+          id: ETranslations.wallet_onekey_sponsored__title,
+        })}
+      </SizableText>
+    );
+  } else if (Number(estFiatValue) > 0) {
+    content = (
+      <NumberSizeableText
+        size="$bodyMdMedium"
+        formatter="value"
+        formatterOptions={{ currency: fiatSymbol }}
+        {...valueTextProps}
+      >
+        {estFiatValue}
+      </NumberSizeableText>
+    );
+  } else {
+    return null;
+  }
+  // The desktop design's fee is plain text (WAYS-08); a value standing in
+  // for the fee has nothing to explain either
+  const handlePress =
+    isEarnDesktopDesignPlatform() || value !== undefined || isSponsored
+      ? undefined
+      : onPress;
+  return (
+    <CalculationListItem onPress={handlePress}>
       <CalculationListItem.Label size="$bodyMd" {...labelTextProps}>
         {intl.formatMessage({
           id: ETranslations.global_est_network_fee,
@@ -266,18 +304,11 @@ function EstimateNetworkFeeListItem({
       </CalculationListItem.Label>
       <XStack
         alignItems="center"
-        cursor={onPress ? 'pointer' : undefined}
-        mr={onPress ? -6 : undefined}
+        cursor={!platformEnv.isNative && handlePress ? 'pointer' : undefined}
+        mr={handlePress ? -6 : undefined}
       >
-        <NumberSizeableText
-          size="$bodyMdMedium"
-          formatter="value"
-          formatterOptions={{ currency: fiatSymbol }}
-          {...valueTextProps}
-        >
-          {estFiatValue}
-        </NumberSizeableText>
-        {onPress ? (
+        {content}
+        {handlePress ? (
           <Icon
             name="ChevronRightSmallOutline"
             size="$5"
@@ -286,7 +317,7 @@ function EstimateNetworkFeeListItem({
         ) : null}
       </XStack>
     </CalculationListItem>
-  ) : null;
+  );
 }
 
 export const calcDaysSpent = (
@@ -301,6 +332,8 @@ export const calcDaysSpent = (
 
 export const EstimateNetworkFee = ({
   estimateFeeResp,
+  value,
+  isSponsored,
   onPress,
   isVisible,
   labelTextProps,
@@ -308,6 +341,11 @@ export const EstimateNetworkFee = ({
   loading,
 }: {
   estimateFeeResp?: IEarnEstimateFeeResp;
+  // Stands in for the fee: why it can't be paid, the way bringing its coin,
+  // or a dash for an amount that won't be sent
+  value?: ReactNode;
+  // "OneKey Sponsored" in place of the fee, even one of 0 (WAYS-05)
+  isSponsored?: boolean;
   isVisible?: boolean;
   onPress?: () => void;
   labelTextProps?: ISizableTextProps;
@@ -330,6 +368,8 @@ export const EstimateNetworkFee = ({
   return (
     <EstimateNetworkFeeListItem
       estFiatValue={estimateFeeResp.feeFiatValue}
+      value={value}
+      isSponsored={isSponsored}
       onPress={onPress}
       labelTextProps={labelTextProps}
       valueTextProps={valueTextProps}

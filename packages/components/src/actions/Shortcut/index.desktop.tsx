@@ -1,45 +1,8 @@
-import { useMemo } from 'react';
+import { XStack } from '../../primitives';
 
-import { shortcutsMap } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
+import { ShortcutContent, ShortcutKey } from './ShortcutKeys';
 
-import { SizableText, Stack, XStack } from '../../primitives';
-
-import type {
-  IShortcutContentProps,
-  IShortcutKeyProps,
-  IShortcutProps,
-} from './type';
-
-function ShortcutKey(props: IShortcutKeyProps) {
-  const { children, ...rest } = props;
-
-  return (
-    <Stack
-      justifyContent="center"
-      px="$0.5"
-      borderRadius="$1"
-      minWidth="$4"
-      bg="$bgStrong"
-      borderCurve="continuous"
-    >
-      <SizableText
-        size="$headingXs"
-        color="$textPlaceholder"
-        textAlign="center"
-        {...rest}
-      >
-        {children}
-      </SizableText>
-    </Stack>
-  );
-}
-
-function ShortcutContent({ shortcutKey }: IShortcutContentProps) {
-  return useMemo(() => {
-    const keys = shortcutsMap[shortcutKey].keys;
-    return keys.map((key) => <ShortcutKey key={key}>{key}</ShortcutKey>);
-  }, [shortcutKey]);
-}
+import type { IShortcutProps } from './type';
 
 export function Shortcut(props: IShortcutProps) {
   const { children, shortcutKey, ...rest } = props;
@@ -53,4 +16,5 @@ export function Shortcut(props: IShortcutProps) {
 
 Shortcut.Key = ShortcutKey;
 
+export { ShortcutKeys } from './ShortcutKeys';
 export * from './type';

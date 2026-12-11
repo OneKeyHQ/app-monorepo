@@ -3,6 +3,7 @@
 import type { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
 import type {
   EPrimeFeatures,
+  IPrimeDashboardFreeTrialReason,
   ISubscriptionPeriod,
 } from '@onekeyhq/shared/src/routes/prime';
 import { sanitizeCaptchaDiagnostic } from '@onekeyhq/shared/src/utils/captchaDiagnostics';
@@ -338,7 +339,7 @@ export class PrimeSubscriptionScene extends BaseScene {
     isPrimeActive: boolean;
     // Set when the dashboard is opened by the free-trial flow
     entitlementSource?: IPrimeEntitlementSource;
-    freeTrialReason?: 'exhausted' | 'notOpen';
+    freeTrialReason?: IPrimeDashboardFreeTrialReason;
   }) {
     return {
       featureName,
@@ -572,17 +573,21 @@ export class PrimeSubscriptionScene extends BaseScene {
     featureName,
     isLoggedIn,
     paymentMethod,
+    freeTrialReason,
   }: {
     subscriptionPeriod: ISubscriptionPeriod;
     featureName?: EPrimeFeatures;
     isLoggedIn: boolean;
     paymentMethod?: IPrimePaymentMethod;
+    // Set when a free-trial entry opened the dashboard
+    freeTrialReason?: IPrimeDashboardFreeTrialReason;
   }) {
     return {
       subscriptionPeriod,
       featureName,
       isLoggedIn,
       paymentMethod,
+      freeTrialReason,
     };
   }
 

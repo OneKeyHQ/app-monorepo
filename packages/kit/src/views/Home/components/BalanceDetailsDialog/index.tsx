@@ -20,6 +20,7 @@ import {
 } from '@onekeyhq/components';
 import type { IDialogShowProps } from '@onekeyhq/components/src/composite/Dialog/type';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { LocalWalletFrozenLines } from '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletFrozenLines';
 import { useHelpLink } from '@onekeyhq/kit/src/hooks/useHelpLink';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useInscriptionProtectionStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -37,8 +38,6 @@ import {
   openUrlInDiscovery,
 } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { IFetchAccountDetailsResp } from '@onekeyhq/shared/types/address';
-
-import { LocalWalletFrozenLines } from '../../../AssetDetails/pages/TokenDetails/LocalWalletFrozenLines';
 
 import type { IntlShape } from 'react-intl';
 

@@ -33,6 +33,11 @@ export const SignatureConfirmTestIDs = {
   // -- Fee info --
   TxFeeInfo: 'sig-confirm-fee-info',
   TxFeeSelectorTrigger: 'sig-confirm-fee-selector-trigger',
+  TxFeeRowRetry: 'sig-confirm-fee-row-retry',
+  TxFeeCustomSave: 'sig-confirm-fee-custom-save',
+  TxFeeCustomDefault: 'sig-confirm-fee-custom-default',
+  ApprovalAmountInput: 'sig-confirm-approval-amount-input',
+  ApprovalAmountCustomSave: 'sig-confirm-approval-amount-custom-save',
 
   // -- Advanced settings --
   TxAdvancedSettings: 'sig-confirm-tx-advanced',
@@ -81,6 +86,7 @@ export const SignatureConfirmTestIDs = {
   TaskQueuePrevButton: 'sig-confirm-task-queue-prev-btn',
   TaskQueueNextButton: 'sig-confirm-task-queue-next-btn',
   TaskQueueLabel: 'sig-confirm-task-queue-label',
+  TaskQueueSkipButton: 'sig-confirm-task-queue-skip-btn',
 
   // -- Sponsored fees dialog --
   TxFeeSponsoredGotItButton: 'sig-confirm-fee-sponsored-got-it-btn',

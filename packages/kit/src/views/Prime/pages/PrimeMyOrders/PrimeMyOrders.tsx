@@ -31,6 +31,7 @@ import {
   ONEKEY_SHOP_URL,
 } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import openUrlUtils from '@onekeyhq/shared/src/utils/openUrlUtils';
@@ -118,7 +119,7 @@ export default function PrimeMyOrders() {
             onPress: () => handleOrderDetails(),
             hoverStyle: { bg: '$bgHover' },
             pressStyle: { bg: '$bgActive' },
-            cursor: 'pointer',
+            cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
           })}
         >
           {/* Product Image */}

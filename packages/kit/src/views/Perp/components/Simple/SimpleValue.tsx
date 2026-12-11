@@ -1,10 +1,11 @@
-import { Icon, SizableText, XStack } from '@onekeyhq/components';
+import { Icon, SizableText, Skeleton, XStack } from '@onekeyhq/components';
 import type { IIconProps } from '@onekeyhq/components';
 
 export function SimpleValue({
   label,
   value,
   compact = false,
+  loading = false,
   singleLine = false,
   showChevron = true,
   actionIcon,
@@ -15,6 +16,7 @@ export function SimpleValue({
   label: string;
   value: string;
   compact?: boolean;
+  loading?: boolean;
   singleLine?: boolean;
   showChevron?: boolean;
   actionIcon?: IIconProps['name'];
@@ -53,21 +55,25 @@ export function SimpleValue({
           justifyContent: 'flex-end',
         })}
       >
-        <SizableText
-          size={compact ? '$bodyMdMedium' : '$bodyLgMedium'}
-          color="$text"
-          {...(singleLine && {
-            flexShrink: 1,
-            minWidth: 0,
-            numberOfLines: 1,
-            adjustsFontSizeToFit: true,
-            minimumFontScale: 0.65,
-            textAlign: 'right',
-            accessibilityLabel: value,
-          })}
-        >
-          {value}
-        </SizableText>
+        {loading ? (
+          <Skeleton width="$14" height="$4" />
+        ) : (
+          <SizableText
+            size={compact ? '$bodyMdMedium' : '$bodyLgMedium'}
+            color="$text"
+            {...(singleLine && {
+              flexShrink: 1,
+              minWidth: 0,
+              numberOfLines: 1,
+              adjustsFontSizeToFit: true,
+              minimumFontScale: 0.65,
+              textAlign: 'right',
+              accessibilityLabel: value,
+            })}
+          >
+            {value}
+          </SizableText>
+        )}
         {onPress && (actionIcon || showChevron) ? (
           <Icon
             name={actionIcon ?? 'ChevronRightSmallOutline'}

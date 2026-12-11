@@ -240,6 +240,12 @@ it('hides individual account issues during hardware sync and keeps update guidan
   mockSettings.publicAccountSnapshotStatus.needsUpdate = 1;
   view.rerender(<PagePrimeCloudSync />);
   expect(screen.getByText(ETranslations.update_update_required)).toBeTruthy();
+  expect(
+    screen.getByText(ETranslations.backup_please_upgrade_app_to_import_data),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText(ETranslations.update_app_update_latest_version),
+  ).toBeNull();
 });
 
 it('offers the chooser to a former ID user when both key types are supported', async () => {

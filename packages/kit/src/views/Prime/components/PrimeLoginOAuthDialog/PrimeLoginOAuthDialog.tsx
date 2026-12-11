@@ -1,5 +1,11 @@
 /* cspell:ignore hoverable */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  isValidElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -24,6 +30,7 @@ import {
 } from '@onekeyhq/kit/src/components/OneKeyAuth/extOneKeyIdAuthExpandTab';
 import { OneKeyOAuthButton } from '@onekeyhq/kit/src/components/OneKeyAuth/OneKeyOAuthButton';
 import { useIdentityExitFlow } from '@onekeyhq/kit/src/components/OneKeyAuth/useIdentityExitFlow';
+import { usePrimeFreeTrialAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
 import {
   EExtOneKeyIdAuthFlow,
   EOAuthSocialLoginProvider,
@@ -46,6 +53,10 @@ import type {
 } from '@onekeyhq/shared/types/prime/identityExitTypes';
 import type { IPrimeFreeTrialFeatureId } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 
+import {
+  PRIME_FREE_USE_LOGIN_TITLE,
+  getPrimeFreeUseLoginSubtitle,
+} from '../../utils/primeFreeUseLoginCopy';
 import {
   getSanitizedAuthErrorText,
   isDeliberateOAuthCancel,
@@ -88,8 +99,10 @@ function PrimeLoginOAuthDialog(props: {
   localKeylessLoginPrepareResult?: IOneKeyIdLoginWithLocalKeylessPrepareResult;
   localKeylessLoginPrepareErrorMessage?: string;
   toOneKeyIdPageOnLoginSuccess?: boolean;
-  // Analytics only: the Prime free trial that asked for this login.
+  // The Prime free trial that asked for this login: free use title and
+  // subtitle instead of the OneKey ID purpose, plus a way to Prime.
   freeTrialFeatureId?: IPrimeFreeTrialFeatureId;
+  onViewPrime?: () => void | Promise<void>;
 }) {
   const {
     onComplete,
@@ -101,8 +114,10 @@ function PrimeLoginOAuthDialog(props: {
     localKeylessLoginPrepareErrorMessage,
     toOneKeyIdPageOnLoginSuccess,
     freeTrialFeatureId,
+    onViewPrime,
   } = props;
   const intl = useIntl();
+  const [{ config: freeTrialConfig }] = usePrimeFreeTrialAtom();
   const { run: runIdentityExit } = useIdentityExitFlow();
   const [loggingInProvider, setLoggingInProvider] =
     useState<EOAuthSocialLoginProvider | null>(null);
@@ -749,10 +764,58 @@ function PrimeLoginOAuthDialog(props: {
   const titleContent = (
     <Dialog.Title testID="prime-login-title">
       {intl.formatMessage({
-        id: ETranslations.sign_in_to_onekey_id__title,
+        id: freeTrialFeatureId
+          ? PRIME_FREE_USE_LOGIN_TITLE[freeTrialFeatureId]
+          : ETranslations.sign_in_to_onekey_id__title,
       })}
     </Dialog.Title>
   );
+
+  // Free use entry only: Prime is the other answer to "sign in to use this
+  // feature", so it sits below the sign-in methods as its own row.
+  const handleViewPrime = () => {
+    if (isLoginBusy || !onViewPrime) {
+      return;
+    }
+    void onViewPrime();
+  };
+  // Free use entry only: the subtitle ends with a dashed link to Prime, in
+  // the place where the OneKey ID purpose shows "Learn more".
+  const freeUseSubtitle = freeTrialFeatureId
+    ? getPrimeFreeUseLoginSubtitle({
+        featureId: freeTrialFeatureId,
+        config: freeTrialConfig.data,
+      })
+    : undefined;
+  // Every locale ends these messages with the link, like the OneKey ID
+  // purpose above.
+  const freeUseSubtitleParts = freeUseSubtitle
+    ? [
+        intl.formatMessage(
+          { id: freeUseSubtitle.id },
+          {
+            count: freeUseSubtitle.count,
+            link: (chunks: ReactNode[]) => (
+              <SizableText
+                key="view-prime-link"
+                testID="prime-login-free-use-get-prime"
+                size="$bodyLg"
+                color="$textSubdued"
+                cursor="pointer"
+                onPress={handleViewPrime}
+              >
+                {chunks}
+              </SizableText>
+            ),
+          },
+        ),
+      ].flat()
+    : [];
+  // DashText dashes only its children, so the link has to be the last part;
+  // anything else (a locale with trailing text, a missing key) renders plain.
+  const freeUseLink = freeUseSubtitleParts[freeUseSubtitleParts.length - 1];
+  const isFreeUseLinkLast =
+    isValidElement(freeUseLink) && freeUseLink.key === 'view-prime-link';
 
   return (
     <Stack>
@@ -771,20 +834,43 @@ function PrimeLoginOAuthDialog(props: {
           ) : (
             titleContent
           )}
-          <YStack mt="$1.5">
-            <DashText
-              size="$bodyLg"
-              color="$textSubdued"
-              leadingText={purposeLeadingText}
-              dashColor="$textDisabled"
-              dashLength={3}
-              dashGap={2}
-              dashThickness={1}
-              dashSpacing={2}
-            >
-              {purposeLink}
-            </DashText>
-          </YStack>
+          {freeTrialFeatureId ? (
+            <YStack mt="$1.5">
+              {isFreeUseLinkLast ? (
+                <DashText
+                  size="$bodyLg"
+                  color="$textSubdued"
+                  leadingText={freeUseSubtitleParts.slice(0, -1)}
+                  dashColor="$textDisabled"
+                  dashLength={3}
+                  dashGap={2}
+                  dashThickness={1}
+                  dashSpacing={2}
+                >
+                  {freeUseLink}
+                </DashText>
+              ) : (
+                <SizableText size="$bodyLg" color="$textSubdued">
+                  {freeUseSubtitleParts}
+                </SizableText>
+              )}
+            </YStack>
+          ) : (
+            <YStack mt="$1.5">
+              <DashText
+                size="$bodyLg"
+                color="$textSubdued"
+                leadingText={purposeLeadingText}
+                dashColor="$textDisabled"
+                dashLength={3}
+                dashGap={2}
+                dashThickness={1}
+                dashSpacing={2}
+              >
+                {purposeLink}
+              </DashText>
+            </YStack>
+          )}
         </Dialog.Header>
       )}
       <YStack gap="$3">

@@ -6,6 +6,7 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { IEarnRewardsPortfolioResponse } from '@onekeyhq/shared/types/staking';
 
 const mockGetRewards = jest.fn<Promise<IEarnRewardsPortfolioResponse>, []>();
+let mockIsFocused = true;
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: { serviceStaking: { getRewardsPortfolio: () => mockGetRewards() } },
@@ -15,11 +16,11 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true, isNative: false },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => true,
-  useRouteIsFocusedWhenEnabled: () => true,
+  useRouteIsFocusedWhenEnabled: () => mockIsFocused,
 }));
 jest.mock('@onekeyhq/components', () => {
   const deferred = require('../../../../../../../components/src/hooks/useDeferredPromise');
@@ -41,6 +42,32 @@ const empty = {
   totals: { claimable: '0', pending: '0', rewards: '0' },
   groups: [],
 };
+
+beforeEach(() => {
+  mockGetRewards.mockReset();
+  mockIsFocused = true;
+});
+
+it('reads the first rewards page once when a covering modal closes', async () => {
+  mockGetRewards.mockResolvedValue(empty);
+  const view = renderHook(
+    ({ active }: { active: boolean }) =>
+      useRewardsPortfolio({
+        stage: 'claimable',
+        networkIds,
+        isActive: active,
+      }),
+    { initialProps: { active: true } },
+  );
+  await waitFor(() => expect(view.result.current.rewards).toEqual(empty));
+  mockIsFocused = false;
+  view.rerender({ active: false });
+  mockIsFocused = true;
+  view.rerender({ active: true });
+  await waitFor(() => expect(mockGetRewards).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(view.result.current.isLoading).toBe(false));
+  expect(mockGetRewards).toHaveBeenCalledTimes(2);
+});
 
 it('recovers a failed first ledger read after StrictMode effects reconnect', async () => {
   mockGetRewards.mockRejectedValue(new Error('offline'));

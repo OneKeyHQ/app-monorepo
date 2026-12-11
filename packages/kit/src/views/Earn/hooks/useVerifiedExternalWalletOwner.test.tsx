@@ -6,6 +6,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import {
   getExternalAccountIdentity,
@@ -13,7 +14,7 @@ import {
   hasExternalWalletOwner,
   invalidateExternalWalletOwner,
 } from './externalWalletOwnerRegistry';
-import { useVerifiedExternalWalletOwner } from './useVerifiedExternalWalletOwner.desktop';
+import { useVerifiedExternalWalletOwner } from './useVerifiedExternalWalletOwner';
 
 const accountId = 'external--wc--test--0';
 const mockGetDBAccount = jest.fn<
@@ -25,6 +26,8 @@ let mockSelectorVersion = 0;
 let mockSelected = 0;
 let mockAligned = true;
 let mockDbMissing = false;
+let mockHasStore = true;
+let mockSelectorReads = 0;
 
 function account(selected: number) {
   return {
@@ -49,15 +52,34 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceAccount: { getDBAccount: (args: unknown) => mockGetDBAccount(args) },
   },
 }));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: {
+    ...jest.requireActual<{ default: Record<string, unknown> }>(
+      '@onekeyhq/shared/src/platformEnv',
+    ).default,
+    isNative: false,
+  },
+}));
+// Read when the hooks run, so a test can switch the platform
+const mockPlatformEnv = jest.requireMock<{ default: { isNative: boolean } }>(
+  '@onekeyhq/shared/src/platformEnv',
+).default;
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useAccountSelectorContextData: () => ({
+    store: mockHasStore ? {} : undefined,
+  }),
   useSelectedAccount: () => ({
     selectedAccount: { othersWalletAccountId: accountId },
   }),
-  useActiveAccount: () => ({
-    activeAccount: {
-      dbAccount: mockDbMissing ? undefined : account(mockSelected),
-    },
-  }),
+  useActiveAccount: () => {
+    mockSelectorReads += 1;
+    return {
+      activeAccount: {
+        dbAccount: mockDbMissing ? undefined : account(mockSelected),
+      },
+    };
+  },
 }));
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions',
@@ -67,7 +89,7 @@ jest.mock(
     }),
   }),
 );
-jest.mock('./useEarnSelectorRevision.desktop', () => {
+jest.mock('./useEarnSelectorRevision', () => {
   const { useCallback } = jest.requireActual<typeof import('react')>('react');
   return {
     useEarnSelectorRevision: () => {
@@ -110,6 +132,9 @@ function emit(
 }
 
 beforeEach(() => {
+  mockHasStore = true;
+  mockPlatformEnv.isNative = false;
+  mockSelectorReads = 0;
   mockSelectorVersion = 0;
   mockSelected = 0;
   mockAligned = true;
@@ -340,4 +365,92 @@ it('preserves external owner tokens when an unrelated indexed account is removed
   act(() => emit('AccountRemove', { indexedAccountId: 'hd--index-1' }));
   expect(hasExternalWalletOwner(token)).toBe(true);
   await waitFor(() => expect(view.result.current.ownerToken).toBe(token));
+});
+
+describe('outside an account selector', () => {
+  it("keeps native's earlier answer: every check passes", async () => {
+    mockPlatformEnv.isNative = true;
+    mockHasStore = false;
+    const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+    expect(view.result.current.isReady).toBe(true);
+    expect(view.result.current.hasError).toBe(false);
+    expect(view.result.current.ownerToken).toBeUndefined();
+    expect(view.result.current.isCurrent()).toBe(true);
+    await expect(view.result.current.verifyCurrent()).resolves.toBe(true);
+    await expect(view.result.current.retry()).resolves.toBe(false);
+    // The selector's hooks, which need its store, never ran
+    expect(mockSelectorReads).toBe(0);
+    expect(mockGetDBAccount).not.toHaveBeenCalled();
+  });
+
+  it('runs the checks on native inside an account selector', async () => {
+    mockPlatformEnv.isNative = true;
+    const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+    await waitFor(() => expect(view.result.current.isReady).toBe(true));
+    expect(view.result.current.ownerToken).toBeDefined();
+    expect(mockGetDBAccount).toHaveBeenCalled();
+  });
+
+  it('takes the checked path on the web even without a store', () => {
+    mockHasStore = false;
+    renderHook(() => useVerifiedExternalWalletOwner(accountId));
+    expect(mockSelectorReads).toBeGreaterThan(0);
+  });
+});
+
+it('logs sanitized workflowDiagnostic once per retry cycle and on verify/retry failures without PII', async () => {
+  const spy = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
+  jest.useFakeTimers();
+  try {
+    mockGetDBAccount.mockRejectedValue(new Error('db unavailable'));
+    const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+    await act(async () => {});
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(16_000);
+    });
+    expect(
+      spy.mock.calls.filter(([payload]) => payload.reason === 'resolveFailed'),
+    ).toHaveLength(1);
+    view.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+
+  spy.mockClear();
+  mockGetDBAccount.mockResolvedValue(account(0));
+  const verified = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(verified.result.current.isReady).toBe(true));
+
+  mockGetDBAccount.mockRejectedValueOnce(new Error('verify failed'));
+  await act(async () => {
+    await expect(verified.result.current.verifyCurrent()).resolves.toBe(false);
+  });
+  expect(spy).toHaveBeenCalledWith(
+    {
+      flow: 'earn',
+      step: 'verifyExternalWalletOwner',
+      reason: 'verifyFailed',
+    },
+    expect.any(Error),
+  );
+
+  mockReloadActiveAccountInfo.mockRejectedValueOnce(new Error('reload failed'));
+  await act(async () => {
+    await expect(verified.result.current.retry()).resolves.toBe(false);
+  });
+  expect(spy).toHaveBeenCalledWith(
+    {
+      flow: 'earn',
+      step: 'verifyExternalWalletOwner',
+      reason: 'retryFailed',
+    },
+    expect.any(Error),
+  );
+
+  const serializedCalls = JSON.stringify(
+    spy.mock.calls.map(([payload]) => payload),
+  );
+  expect(serializedCalls).not.toContain(accountId);
+  expect(serializedCalls).not.toContain('0xaaa');
+  spy.mockRestore();
 });

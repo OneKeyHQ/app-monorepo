@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 import { Icon, SizableText, Spinner, XStack } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
@@ -14,6 +13,7 @@ import {
   EarnHeaderPickCell,
   EarnHeaderPickRow,
 } from '../../components/desktopHome/EarnHeaderPick';
+import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
 
 import { getEarnAssetClassLabel } from './earnAssetClassLabel';
 import { EarnAssetLogos } from './EarnAssetLogos';
@@ -51,6 +51,7 @@ export function EarnAssetPickTrigger({
   testID = 'earn-asset-pick-trigger',
   onPress,
   loading,
+  disabled = false,
   onPickNetwork,
 }: {
   // The wide Earn window's header, fields without boxes: 'header' is the
@@ -78,6 +79,9 @@ export function EarnAssetPickTrigger({
   testID?: string;
   onPress: () => void;
   loading?: boolean;
+  // A deposit or a swap is running in the window: the pick holds until it
+  // ends, drawn as the Loans window's header picks are meanwhile
+  disabled?: boolean;
   // 'headerNetwork': the pick moved to another network (none, every one)
   onPickNetwork?: (networkId?: string) => void;
 }) {
@@ -136,6 +140,8 @@ export function EarnAssetPickTrigger({
       : (token?.symbol ?? pick.symbol);
   // The logos' rings take the pill's color as it changes
   const [isHovered, setIsHovered] = useState(false);
+  // The desktop design's Earn window names its header fields without captions
+  const isDesktopEarn = isEarnDesktopDesignPlatform() && purpose === 'earn';
   if (variant === 'header') {
     return (
       <EarnHeaderPickRow>
@@ -143,11 +149,11 @@ export function EarnAssetPickTrigger({
           testID={testID}
           label={
             lead ??
-            (platformEnv.isDesktop && purpose === 'earn'
+            (isDesktopEarn
               ? intl.formatMessage({ id: ETranslations.earn_title })
               : '')
           }
-          showLabel={!(platformEnv.isDesktop && purpose === 'earn')}
+          showLabel={!isDesktopEarn}
           logo={
             pick.kind === 'class' ? (
               <EarnAssetLogos logos={kindLogos} size="xs" />
@@ -160,6 +166,7 @@ export function EarnAssetPickTrigger({
           }
           value={label}
           loading={loading}
+          disabled={disabled}
           onPress={onPress}
         />
       </EarnHeaderPickRow>
@@ -175,8 +182,8 @@ export function EarnAssetPickTrigger({
     return (
       <EarnHeaderNetworkMenu
         testID={`${testID}-network`}
-        desktopEarn={Boolean(platformEnv.isDesktop && purpose === 'earn')}
-        showLabel={!(platformEnv.isDesktop && purpose === 'earn')}
+        desktopEarn={isDesktopEarn}
+        showLabel={!isDesktopEarn}
         selectedId={pickNetworkId}
         selected={{ name: networkWords, logoURI: badgeLogoURI }}
         networks={(menuNetworks?.networks ?? []).map((network) => ({
@@ -187,6 +194,7 @@ export function EarnAssetPickTrigger({
         }))}
         allFigure={figureOf(menuNetworks?.all.rate)}
         figureColor={purpose === 'earn' ? '$text' : undefined}
+        disabled={disabled}
         onSelect={(networkId) => onPickNetwork?.(networkId)}
       />
     );
@@ -196,6 +204,7 @@ export function EarnAssetPickTrigger({
       <XStack
         testID={testID}
         role="button"
+        aria-disabled={disabled ? true : undefined}
         ai="center"
         gap="$2"
         h="$10"
@@ -206,18 +215,19 @@ export function EarnAssetPickTrigger({
         borderRadius="$full"
         borderCurve="continuous"
         bg="$bgStrong"
-        hoverStyle={{ bg: '$bgStrongHover' }}
-        pressStyle={{ bg: '$bgStrongActive' }}
+        hoverStyle={disabled ? undefined : { bg: '$bgStrongHover' }}
+        pressStyle={disabled ? undefined : { bg: '$bgStrongActive' }}
         userSelect="none"
-        cursor="pointer"
+        cursor={disabled ? 'default' : 'pointer'}
+        opacity={disabled ? 0.5 : 1}
         maxWidth="100%"
         minWidth={0}
         flexShrink={1}
         alignSelf="flex-start"
-        onHoverIn={() => setIsHovered(true)}
+        onHoverIn={disabled ? undefined : () => setIsHovered(true)}
         onHoverOut={() => setIsHovered(false)}
-        onPress={onPress}
-        {...buildKeyboardPressProps(onPress, 2)}
+        onPress={disabled ? undefined : onPress}
+        {...buildKeyboardPressProps(disabled ? undefined : onPress, 2)}
       >
         {lead ? (
           <SizableText size="$bodyLg" color="$textSubdued" flexShrink={0}>
@@ -270,19 +280,21 @@ export function EarnAssetPickTrigger({
       // the whole label
       ml={isLeading ? '$-2' : undefined}
       mr={isLeading ? '$2' : undefined}
+      aria-disabled={disabled ? true : undefined}
       px="$2"
       py="$1"
       borderRadius="$2"
       borderCurve="continuous"
       userSelect="none"
-      cursor="pointer"
+      cursor={disabled ? 'default' : 'pointer'}
+      opacity={disabled ? 0.5 : 1}
       maxWidth="100%"
       minWidth={0}
       flexShrink={1}
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ bg: '$bgActive' }}
-      onPress={onPress}
-      {...buildKeyboardPressProps(onPress, 2)}
+      hoverStyle={disabled ? undefined : { bg: '$bgHover' }}
+      pressStyle={disabled ? undefined : { bg: '$bgActive' }}
+      onPress={disabled ? undefined : onPress}
+      {...buildKeyboardPressProps(disabled ? undefined : onPress, 2)}
     >
       {pick.kind === 'class' ? (
         <EarnAssetLogos logos={kindLogos} size="xs" />

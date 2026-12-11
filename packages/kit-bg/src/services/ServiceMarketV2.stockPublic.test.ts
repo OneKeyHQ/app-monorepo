@@ -833,30 +833,45 @@ describe('ServiceMarketV2 public stock APIs', () => {
     );
   });
 
-  it('sends Pro intervals and time bounds without injecting a default period', async () => {
-    const service = createService();
-    mockGet.mockResolvedValue({
-      data: {
-        data: {
-          stockId: 'AAPL',
-          interval: '5min',
-          currency: 'USD',
-          points: [],
-        },
+  it.each([
+    [undefined, { interval: '5min', from: 1_786_041_000, to: 1_786_132_800 }],
+    [
+      '1d',
+      {
+        period: '1d',
+        interval: '5min',
+        from: 1_786_041_000,
+        to: 1_786_132_800,
       },
-    });
-    await service.fetchMarketStockChart({
-      stockId: 'AAPL',
-      interval: '5min',
-      from: 1_786_041_000,
-      to: 1_786_132_800,
-    });
-    expect(mockGet).toHaveBeenCalledWith('/utility/v1/stocks/AAPL/chart', {
-      headers: { 'x-onekey-request-currency': 'usd' },
-      params: { interval: '5min', from: 1_786_041_000, to: 1_786_132_800 },
-      autoHandleError: false,
-    });
-  });
+    ],
+  ] as const)(
+    'sends Pro chart bounds with period %s when requested',
+    async (period, expectedParams) => {
+      const service = createService();
+      mockGet.mockResolvedValue({
+        data: {
+          data: {
+            stockId: 'AAPL',
+            interval: '5min',
+            currency: 'USD',
+            points: [],
+          },
+        },
+      });
+      await service.fetchMarketStockChart({
+        stockId: 'AAPL',
+        interval: '5min',
+        period,
+        from: 1_786_041_000,
+        to: 1_786_132_800,
+      });
+      expect(mockGet).toHaveBeenCalledWith('/utility/v1/stocks/AAPL/chart', {
+        headers: { 'x-onekey-request-currency': 'usd' },
+        params: expectedParams,
+        autoHandleError: false,
+      });
+    },
+  );
 
   it('defaults Simple to one day without requesting a point limit', async () => {
     const service = createService();

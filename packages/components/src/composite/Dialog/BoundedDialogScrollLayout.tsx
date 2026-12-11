@@ -10,8 +10,14 @@ import {
 } from '../../hooks/useKeyboardController';
 import { Stack } from '../../primitives';
 
-import { getBoundedDialogScrollMaxHeight } from './boundedDialogLayout';
+import {
+  DIALOG_CARD_MAX_HEIGHT_PERCENT,
+  getBoundedDialogScrollMaxHeight,
+} from './boundedDialogLayout';
 import { DialogScrollView } from './DialogScrollView';
+import { useDialogSheetLayout } from './hooks';
+
+import type { IDialogProps } from './type';
 
 /**
  * Native-only opt-in body for a Dialog that must stay below the status bar
@@ -45,12 +51,13 @@ export function BoundedDialogScrollLayout({
   keyboardPaddingBottom: number;
   isCentered?: boolean;
   centeredInset?: number;
-  fixedHeaderFooterHeight?: number;
+  fixedHeaderFooterHeight?: IDialogProps['fixedHeaderFooterHeight'];
   header?: ReactNode;
   footer?: ReactNode;
 }) {
   const { height: windowHeight } = useWindowDimensions();
   const { top: topInset } = useSafeAreaInsets();
+  const { maxHeight: sheetMaxHeight } = useDialogSheetLayout();
   // Android adjustPan would lift the window on top of Dialog's own keyboard
   // padding. Adjust-nothing while this layout is mounted; restore on leave.
   useEffect(() => {
@@ -65,16 +72,29 @@ export function BoundedDialogScrollLayout({
     keyboardPaddingBottom,
     isCentered,
   });
-  const fixedHeight =
-    fixedHeaderFooterHeight !== undefined
+  const hasFixedChrome = fixedHeaderFooterHeight !== undefined;
+  const fitsContent = fixedHeaderFooterHeight === 'auto';
+  // The overlay can clip the sheet or card below the safe-area viewport.
+  const fitMaxHeight = fitsContent
+    ? Math.min(
+        scrollMaxHeight,
+        isCentered
+          ? (windowHeight * DIALOG_CARD_MAX_HEIGHT_PERCENT) / 100
+          : (sheetMaxHeight ?? scrollMaxHeight),
+      )
+    : undefined;
+  const frameHeight =
+    typeof fixedHeaderFooterHeight === 'number'
       ? Math.min(fixedHeaderFooterHeight, scrollMaxHeight)
       : undefined;
+  const scrollFlex = frameHeight === undefined ? 0 : 1;
 
   return (
     <Stack
-      testID={fixedHeight === undefined ? undefined : 'dialog-bounded-frame'}
+      testID={hasFixedChrome ? 'dialog-bounded-frame' : undefined}
       position="relative"
-      height={fixedHeight}
+      height={frameHeight}
+      maxHeight={fitMaxHeight}
     >
       {header ? <Stack flexShrink={0}>{header}</Stack> : null}
       <DialogScrollView
@@ -82,9 +102,11 @@ export function BoundedDialogScrollLayout({
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
         bounces={false}
-        flex={fixedHeight === undefined ? 0 : 1}
-        minHeight={fixedHeight === undefined ? undefined : 0}
-        maxHeight={fixedHeight === undefined ? scrollMaxHeight : undefined}
+        flex={fitsContent ? undefined : scrollFlex}
+        flexGrow={fitsContent ? 0 : undefined}
+        flexShrink={fitsContent ? 1 : undefined}
+        minHeight={hasFixedChrome ? 0 : undefined}
+        maxHeight={hasFixedChrome ? undefined : scrollMaxHeight}
       >
         {children}
       </DialogScrollView>

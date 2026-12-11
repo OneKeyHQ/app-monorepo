@@ -264,6 +264,7 @@ function buildHistoryActivityRowUnchecked({
       ? buildPrivateSendDisplaySends({
           decodedTx,
           sends: info.sends,
+          isIndexedHistory: history.isLocalCreated === false,
           networkLogoURI: decodedTx.networkLogoURI,
         })
       : info.sends;

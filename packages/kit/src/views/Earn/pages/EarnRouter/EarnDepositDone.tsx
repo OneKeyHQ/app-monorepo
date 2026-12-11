@@ -7,7 +7,6 @@ import {
   ANIMATE_ONLY_OPACITY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
 import { EarnFooterFade } from '../../../Staking/components/EarnFooterFade';
@@ -17,6 +16,7 @@ import {
 } from '../../../Staking/components/EarnFormFooter';
 import { EarnOutcomeRow } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 
 import { EarnDoneReceiptRow } from './EarnDoneReceiptRow';
 
@@ -28,6 +28,9 @@ export type IEarnDepositDoneInfo = {
   // Where it went: the protocol, and its vault where it has one
   target?: string;
   targetLogoURI?: string;
+  // The protocol the deposit went to (its provider name), for My portfolio
+  // to scroll to
+  provider?: string;
   // The result the form showed for the amount
   outcome?: IEarnOutcome;
 };
@@ -95,7 +98,8 @@ export function EarnDoneHeader({
 }
 
 // The deposit modal once the deposit is out: what went where, and the
-// result the form showed for it. Closed only by its own buttons
+// result the form showed for it, as receipt rows on every platform (P416).
+// Closed only by its own buttons
 export function EarnDepositDone({
   info,
   onPortfolio,
@@ -108,8 +112,8 @@ export function EarnDepositDone({
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   const reduceMotion = useReducedMotion();
-  const isDesktop = platformEnv.isDesktop;
-  const buttonProps = isDesktop
+  const isWide = useIsEarnDesktopDesign();
+  const buttonProps = isWide
     ? { ...EARN_HALF_BUTTON, minHeight: 50 }
     : EARN_HALF_BUTTON;
   const deposited = formatDoneAmount(info.amount, info.symbol);
@@ -135,27 +139,23 @@ export function EarnDepositDone({
   ) : null;
   return (
     <>
-      <YStack px="$5" pt="$5" pb="$5" gap={isDesktop ? '$7' : '$8'}>
-        <EarnDoneHeader line={isDesktop ? undefined : description} />
-        {isDesktop ? (
-          <YStack gap="$2" ml="$0.5" mr="$-0.5">
-            <EarnDoneReceiptRow
-              target={info.target}
-              targetLogoURI={info.targetLogoURI}
-              amount={deposited}
-              accessibilityLabel={description}
-            />
-            {outcomeRow}
-          </YStack>
-        ) : (
-          outcomeRow
-        )}
+      <YStack px="$5" pt="$5" pb="$5" gap={isWide ? '$7' : '$8'}>
+        <EarnDoneHeader />
+        <YStack gap="$2" ml="$0.5" mr="$-0.5">
+          <EarnDoneReceiptRow
+            target={info.target}
+            targetLogoURI={info.targetLogoURI}
+            amount={deposited}
+            accessibilityLabel={description}
+          />
+          {outcomeRow}
+        </YStack>
       </YStack>
       <Page.Footer>
         <EarnFooterFade fadesIn>
           <Page.FooterActions
-            pr={isDesktop ? 18 : undefined}
-            pb={isDesktop ? '$2.5' : undefined}
+            pr={isWide ? 18 : undefined}
+            pb={isWide ? '$2.5' : undefined}
             onCancelText={intl.formatMessage({
               id: ETranslations.earn_my_portfolio__title,
             })}
@@ -165,7 +165,7 @@ export function EarnDepositDone({
             })}
             onConfirm={onDone}
             buttonContainerProps={
-              isDesktop
+              isWide
                 ? { ...EARN_FULL_WIDTH_BUTTONS, gap: '$3.5' }
                 : EARN_FULL_WIDTH_BUTTONS
             }
