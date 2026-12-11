@@ -3,6 +3,7 @@ const test = require('node:test');
 
 const {
   applyEnsureStripeHostedPatch,
+  assertStripeOrigin,
   evaluateResourceChecks,
   extractStripeIframeHtmlPaths,
   extractStripeScriptUrls,
@@ -181,6 +182,48 @@ test('hasExpectedInlineScript only exempts known inline iframes with real script
       '<script>!function(){}()</script>',
     ),
     false,
+  );
+});
+
+test('evaluateResourceChecks fails when age check is enabled and Last-Modified is missing', () => {
+  const result = evaluateResourceChecks(
+    [
+      {
+        kind: 'iframe-script',
+        url: 'https://js.stripe.com/v3/fingerprinted/js/a.js',
+        status: 200,
+        lastModified: null,
+      },
+    ],
+    { maxAgeDays: 35, now: Date.parse('2026-12-10T12:00:00Z') },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.missingLastModified, true);
+
+  const disabledAge = evaluateResourceChecks(
+    [
+      {
+        kind: 'iframe-script',
+        url: 'https://js.stripe.com/v3/fingerprinted/js/a.js',
+        status: 200,
+        lastModified: null,
+      },
+    ],
+    { maxAgeDays: null, now: Date.parse('2026-12-10T12:00:00Z') },
+  );
+  assert.equal(disabledAge.ok, true);
+  assert.equal(disabledAge.missingLastModified, false);
+});
+
+test('assertStripeOrigin rejects non-HTTPS or non-Stripe redirect destinations', () => {
+  assert.doesNotThrow(() => assertStripeOrigin('https://js.stripe.com/v3/'));
+  assert.throws(
+    () => assertStripeOrigin('http://js.stripe.com/v3/'),
+    /Unexpected Stripe redirect or host/,
+  );
+  assert.throws(
+    () => assertStripeOrigin('https://evil.example/v3/'),
+    /Unexpected Stripe redirect or host/,
   );
 });
 

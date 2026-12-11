@@ -95,12 +95,19 @@ function evaluateResourceChecks(
   const ageDays = hasLastModified
     ? Number(((now - oldestTimestamp) / (1000 * 60 * 60 * 24)).toFixed(1))
     : null;
+  const missingLastModified =
+    maxAgeDays !== null && results.length > 0 && !hasLastModified;
   const stale = maxAgeDays !== null && ageDays !== null && ageDays > maxAgeDays;
 
   return {
-    ok: failed.length === 0 && missingScripts.length === 0 && !stale,
+    ok:
+      failed.length === 0 &&
+      missingScripts.length === 0 &&
+      !missingLastModified &&
+      !stale,
     failed,
     missingScripts,
+    missingLastModified,
     stale,
     oldestLastModified,
     ageDays,
@@ -124,14 +131,39 @@ async function runWithConcurrency(items, limit, worker) {
   return results;
 }
 
-async function fetchWithTimeout(url, options = {}) {
+function assertStripeOrigin(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Invalid Stripe URL: ${url}`);
+  }
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'js.stripe.com') {
+    throw new Error(
+      `Unexpected Stripe redirect or host (${parsed.origin}) for ${url}`,
+    );
+  }
+}
+
+async function fetchStripeResource(
+  url,
+  { method = 'GET', readBody = false } = {},
+) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    return await fetch(url, {
-      ...options,
+    const response = await fetch(url, {
+      method,
       signal: controller.signal,
     });
+    assertStripeOrigin(response.url || url);
+    const body =
+      readBody && response.status === 200 ? await response.text() : '';
+    return {
+      status: response.status,
+      lastModified: response.headers.get('last-modified'),
+      body,
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -153,15 +185,17 @@ async function checkStripeSource(
     MAX_CONCURRENCY,
     async (relativePath) => {
       const url = `${STRIPE_V3_BASE_URL}${relativePath}`;
-      const response = await fetchWithTimeout(url);
-      const html = response.status === 200 ? await response.text() : '';
+      const {
+        status,
+        lastModified,
+        body: html,
+      } = await fetchStripeResource(url, { readBody: true });
       return {
         kind: 'iframe-html',
         url,
-        status: response.status,
-        lastModified: response.headers.get('last-modified'),
-        scriptUrls:
-          response.status === 200 ? extractStripeScriptUrls(html) : [],
+        status,
+        lastModified,
+        scriptUrls: status === 200 ? extractStripeScriptUrls(html) : [],
         inlineScript: hasExpectedInlineScript(relativePath, html),
       };
     },
@@ -175,12 +209,14 @@ async function checkStripeSource(
     scriptUrls,
     MAX_CONCURRENCY,
     async (url) => {
-      const response = await fetchWithTimeout(url, { method: 'HEAD' });
+      const { status, lastModified } = await fetchStripeResource(url, {
+        method: 'HEAD',
+      });
       return {
         kind: 'iframe-script',
         url,
-        status: response.status,
-        lastModified: response.headers.get('last-modified'),
+        status,
+        lastModified,
       };
     },
   );
@@ -259,6 +295,11 @@ function printSummary(label, summary, maxAgeDays) {
       console.error(`  - ${item.url}`);
     }
   }
+  if (summary.missingLastModified) {
+    console.error(
+      '[stripe-v3] No checked resource provided a valid Last-Modified header; unable to verify resource age.',
+    );
+  }
   if (summary.stale) {
     console.error(
       `[stripe-v3] Vendored Stripe.js is ${summary.ageDays} days old (threshold: ${maxAgeDays} days). Run "yarn stripe:update" before Stripe retires its iframe scripts.`,
@@ -273,13 +314,13 @@ async function runCli(argv = process.argv.slice(2)) {
     console.log(
       `[stripe-v3] Downloading latest Stripe.js from ${STRIPE_V3_BASE_URL} ...`,
     );
-    const response = await fetchWithTimeout(STRIPE_V3_BASE_URL);
-    if (response.status !== 200) {
-      throw new Error(
-        `Failed to fetch ${STRIPE_V3_BASE_URL}: HTTP ${response.status}`,
-      );
+    const { status, body: rawSource } = await fetchStripeResource(
+      STRIPE_V3_BASE_URL,
+      { readBody: true },
+    );
+    if (status !== 200) {
+      throw new Error(`Failed to fetch ${STRIPE_V3_BASE_URL}: HTTP ${status}`);
     }
-    const rawSource = await response.text();
     const patchedSource = applyEnsureStripeHostedPatch(rawSource);
 
     const summary = await checkStripeSource(patchedSource, { maxAgeDays });
@@ -323,6 +364,7 @@ module.exports = {
   STRIPE_V3_BASE_URL,
   STRIPE_V3_PATH,
   applyEnsureStripeHostedPatch,
+  assertStripeOrigin,
   checkStripeSource,
   evaluateResourceChecks,
   extractStripeIframeHtmlPaths,
