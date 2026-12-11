@@ -1,0 +1,515 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+import memoizee from 'memoizee';
+import { useIntl } from 'react-intl';
+
+import type { IActionListItemProps } from '@onekeyhq/components';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import {
+  getMarketWatchlistKey,
+  isLegacyNativeFavorite,
+} from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
+import type { IMarketBasicConfigToken } from '@onekeyhq/shared/types/marketV2';
+import type {
+  ISwapNetwork,
+  ISwapToken,
+} from '@onekeyhq/shared/types/swap/types';
+
+import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import { useMarketWatchListV2Atom } from '../../../states/jotai/contexts/marketV2';
+import { useWatchListV2Action } from '../../Market/components/watchListHooksV2';
+import {
+  buildSwapFavoriteAssetListing,
+  buildSwapFavoriteListItems,
+  buildSwapFavoriteStockListing,
+  buildSwapFavoriteSuggestionItem,
+  buildSwapFavoriteWatchlistItem,
+  filterSwapFavoriteEntries,
+  findSwapFavoriteToken,
+  findSwapTokenFavorites,
+  findSwapTokenListingFavorites,
+  getSwapFavoriteSuggestions,
+  getSwapTokenFavoriteKey,
+  getSwapWatchlistFavorites,
+  isSwapListingFavorite,
+  resolveSwapFavoriteEntries,
+  stripSwapTokenAccountFields,
+} from '../pages/modal/SwapTokenSelectModal.favorites';
+
+import type { ISwapFavoriteListing } from '../pages/modal/SwapTokenSelectModal.favorites';
+
+const SWAP_FAVORITE_LOOKUP_CONCURRENCY = 6;
+// More rows than the Favorites view shows before it is scrolled.
+const SWAP_FAVORITE_PREFETCH_ROWS = 12;
+const EMPTY_FAVORITES: IMarketWatchListItemV2[] = [];
+const EMPTY_SUGGESTIONS: IMarketBasicConfigToken[] = [];
+const EMPTY_TOKEN_DETAILS: ReadonlyMap<string, ISwapToken | null> = new Map();
+const EMPTY_LISTINGS: ReadonlyMap<string, ISwapFavoriteListing | null> =
+  new Map();
+const EMPTY_GROUP_KEYS: ReadonlySet<string> = new Set();
+
+export type ISwapFavoriteWatchlist = {
+  // Market's favorites that Swap can show, in watchlist order. Undefined
+  // until the watchlist store has loaded.
+  items: IMarketWatchListItemV2[] | undefined;
+  toggle: (token: ISwapToken) => Promise<boolean>;
+  // Appends the favorites in the given order.
+  add: (favorites: IMarketWatchListItemV2[]) => Promise<boolean>;
+  remove: (favorite: IMarketWatchListItemV2) => Promise<boolean>;
+};
+
+/**
+ * Reads and writes Market's watchlist for Swap tokens. It needs Market's
+ * watchlist store, so only mount it under MarketWatchListProviderMirrorV2.
+ */
+export function useSwapFavoriteWatchlist(): ISwapFavoriteWatchlist {
+  const [{ data, isMounted }] = useMarketWatchListV2Atom();
+  const { addIntoWatchListV2, removeFromWatchListV2 } = useWatchListV2Action();
+  const items = useMemo(
+    () => (isMounted ? getSwapWatchlistFavorites(data) : undefined),
+    [data, isMounted],
+  );
+  const toggle = useCallback(
+    async (token: ISwapToken) => {
+      const saved = findSwapTokenFavorites(items ?? EMPTY_FAVORITES, token);
+      if (!saved.length) {
+        return addIntoWatchListV2([buildSwapFavoriteWatchlistItem(token)]);
+      }
+      // Remove by the saved identity, and every one of them: a native favorite
+      // made in Market can carry another address alias than the Swap token.
+      // One write at a time: each reads the saved list.
+      let removed = false;
+      for (const alias of saved) {
+        removed =
+          (await removeFromWatchListV2(alias.chainId, alias.contractAddress)) ||
+          removed;
+      }
+      return removed;
+    },
+    [addIntoWatchListV2, items, removeFromWatchListV2],
+  );
+  const add = useCallback(
+    (favorites: IMarketWatchListItemV2[]) =>
+      addIntoWatchListV2(favorites, { preserveOrder: true }),
+    [addIntoWatchListV2],
+  );
+  const remove = useCallback(
+    (favorite: IMarketWatchListItemV2) =>
+      removeFromWatchListV2(
+        favorite.chainId,
+        favorite.contractAddress,
+        isSwapListingFavorite(favorite)
+          ? { assetId: favorite.assetId, stockId: favorite.stockId }
+          : undefined,
+      ),
+    [removeFromWatchListV2],
+  );
+  return useMemo(
+    () => ({ items, toggle, add, remove }),
+    [items, toggle, add, remove],
+  );
+}
+
+// Answers outlive one selector session, so reopening the selector does not
+// ask again. A request that fails or finds nothing rejects, and is not kept.
+// The hook's own session maps stay the source of the rows: an answer evicted
+// here never turns a listed row back into a pending one.
+const cacheSwapFavoriteRequests = <T>(
+  request: (favorite: IMarketWatchListItemV2, currency: string) => Promise<T>,
+) =>
+  memoizee(request, {
+    promise: true,
+    max: 300,
+    maxAge: timerUtils.getTimeDurationMs({ minute: 5 }),
+    normalizer: ([favorite, currency]) =>
+      `${currency}:${getMarketWatchlistKey(favorite)}`,
+  });
+
+// The token of a per-contract favorite, without account fields.
+const fetchSwapFavoriteToken = cacheSwapFavoriteRequests(
+  async (favorite, currency) => {
+    const networkId = favorite.chainId;
+    const contractAddress = isLegacyNativeFavorite(favorite)
+      ? await backgroundApiProxy.serviceToken.getNativeTokenAddress({
+          networkId,
+        })
+      : favorite.contractAddress;
+    // No `direction`: it would abort the selected token's own detail request.
+    const tokens = await backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
+      networkId,
+      contractAddress,
+      currency,
+    });
+    const token = findSwapFavoriteToken(tokens ?? [], favorite);
+    if (!token) {
+      throw new OneKeyLocalError('Swap has no token for the favorite');
+    }
+    return stripSwapTokenAccountFields(token);
+  },
+);
+
+// The tokens an asset or stock favorite is traded as. They do not depend on
+// the display currency.
+const SWAP_FAVORITE_LISTING_CURRENCY = 'usd';
+const fetchSwapFavoriteListing = cacheSwapFavoriteRequests(
+  async (favorite, currency): Promise<ISwapFavoriteListing> => {
+    if (favorite.assetId) {
+      return buildSwapFavoriteAssetListing(
+        await backgroundApiProxy.serviceMarket.fetchMarketAssetDetail({
+          assetId: favorite.assetId,
+          currency,
+          autoHandleError: false,
+        }),
+      );
+    }
+    const stockId = favorite.stockId ?? '';
+    const [stock, variants] = await Promise.all([
+      backgroundApiProxy.serviceMarketV2.fetchMarketStockDetail({ stockId }),
+      backgroundApiProxy.serviceMarketV2.fetchMarketStockTokenVariants({
+        stockId,
+      }),
+    ]);
+    if (!stock) {
+      throw new OneKeyLocalError('Market has no such stock');
+    }
+    return buildSwapFavoriteStockListing({ stock, variants: variants.items });
+  },
+);
+
+const lookupSwapFavoriteListing = (favorite: IMarketWatchListItemV2) =>
+  fetchSwapFavoriteListing(favorite, SWAP_FAVORITE_LISTING_CURRENCY);
+
+// Answers one batch of pending favorites at a time; saving it yields the next.
+// A lookup that rejects answers null, so the queue always moves on.
+function useSwapFavoriteLookups<T>({
+  active,
+  pending,
+  lookup,
+  save,
+}: {
+  active: boolean;
+  pending: IMarketWatchListItemV2[];
+  lookup: (favorite: IMarketWatchListItemV2) => Promise<T>;
+  save: (answers: (readonly [string, T | null])[]) => void;
+}) {
+  const batch = useMemo(
+    () => pending.slice(0, SWAP_FAVORITE_LOOKUP_CONCURRENCY),
+    [pending],
+  );
+  const batchKey = batch.map(getMarketWatchlistKey).join(',');
+  useEffect(() => {
+    if (!active || !batch.length) {
+      return;
+    }
+    void Promise.all(
+      batch.map(
+        async (favorite) =>
+          [
+            getMarketWatchlistKey(favorite),
+            await lookup(favorite).catch(() => null),
+          ] as const,
+      ),
+    ).then(save);
+    // The batch key stands for the batch content.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, batchKey, lookup, save]);
+}
+
+/**
+ * Favorites of the token selector. `items` are the rows of its Favorites view
+ * in watchlist order, with the balances of the account the selector is using:
+ * a favorite with one Swap token on an offered network is that token, and an
+ * asset or stock traded as several tokens is a group the user expands.
+ * A user without favorites is offered Market's recommended tokens as a first
+ * batch (`suggestions`). `toggleTokenFavorite` is what a token row's star
+ * does, `getMenuItem` the same action as an entry of the row's menu, and
+ * `removeGroup` takes a group out of the favorites.
+ */
+export function useSwapTokenSelectorFavorites({
+  watchlist,
+  active,
+  networks,
+  walletTokens,
+  currency,
+  searchKeyword,
+}: {
+  // Undefined where the selector offers no favorites.
+  watchlist: ISwapFavoriteWatchlist | undefined;
+  // The Favorites view is shown.
+  active: boolean;
+  networks: ISwapNetwork[];
+  walletTokens: ISwapToken[] | undefined;
+  currency: string;
+  searchKeyword: string;
+}) {
+  const intl = useIntl();
+  const favorites = watchlist?.items;
+  const toggleFavorite = watchlist?.toggle;
+  const removeFavorite = watchlist?.remove;
+  const addFavorites = watchlist?.add;
+  // Looked-up token metadata for this selector session, by display currency
+  // because prices follow it.
+  const [lookups, setLookups] = useState<
+    Record<string, ReadonlyMap<string, ISwapToken | null> | undefined>
+  >({});
+  const tokenDetails = lookups[currency] ?? EMPTY_TOKEN_DETAILS;
+  const saveTokenDetails = useCallback(
+    (entries: (readonly [string, ISwapToken | null])[]) => {
+      setLookups((previous) => ({
+        ...previous,
+        [currency]: new Map([...(previous[currency] ?? []), ...entries]),
+      }));
+    },
+    [currency],
+  );
+
+  // What each asset or stock favorite is traded as, for this selector session.
+  const [listings, setListings] = useState(EMPTY_LISTINGS);
+  const saveListings = useCallback(
+    (answers: (readonly [string, ISwapFavoriteListing | null])[]) => {
+      setListings((previous) => new Map([...previous, ...answers]));
+    },
+    [],
+  );
+
+  const {
+    entries,
+    pendingListings,
+    pendingLookups,
+    prefetchListings,
+    prefetchLookups,
+  } = useMemo(
+    () =>
+      resolveSwapFavoriteEntries({
+        favorites: favorites ?? EMPTY_FAVORITES,
+        networks,
+        walletTokens,
+        listings,
+        tokenDetails,
+        prefetchRows: SWAP_FAVORITE_PREFETCH_ROWS,
+      }),
+    [favorites, listings, networks, tokenDetails, walletTokens],
+  );
+  const hasPendingRequests =
+    pendingListings.length > 0 || pendingLookups.length > 0;
+
+  const hasNoFavorites =
+    active &&
+    favorites !== undefined &&
+    entries.length === 0 &&
+    !hasPendingRequests;
+  // Undefined until Market's recommended tokens are known; empty when they
+  // could not be loaded.
+  const [recommendedTokens, setRecommendedTokens] =
+    useState<IMarketBasicConfigToken[]>();
+  const needsRecommendedTokens = hasNoFavorites && !recommendedTokens;
+  useEffect(() => {
+    if (!needsRecommendedTokens) {
+      return;
+    }
+    let cancelled = false;
+    void backgroundApiProxy.serviceMarketV2
+      .fetchMarketBasicConfig()
+      .then((response) => response?.data?.recommendTokens ?? [])
+      .catch(() => [])
+      .then((recommended) => {
+        if (!cancelled) {
+          setRecommendedTokens(recommended);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsRecommendedTokens]);
+  const suggestions = useMemo(
+    () =>
+      hasNoFavorites && recommendedTokens
+        ? getSwapFavoriteSuggestions({ recommendedTokens, networks })
+        : EMPTY_SUGGESTIONS,
+    [hasNoFavorites, networks, recommendedTokens],
+  );
+
+  const addSuggestions = useCallback(
+    async (selected: IMarketBasicConfigToken[]) =>
+      Boolean(
+        await addFavorites?.(selected.map(buildSwapFavoriteSuggestionItem)),
+      ),
+    [addFavorites],
+  );
+
+  // Before the Favorites view is opened its first rows are made ready, so it
+  // opens on them and not on a loading list. Only what those rows need is
+  // asked, and balances have to be known first: a held token needs no request.
+  const prefetching = !active && walletTokens !== undefined;
+  // A token row anywhere in the selector tells whether an asset favorite
+  // already stands for it, so assets are asked about as soon as the selector
+  // has favorites.
+  const listingRequests = useMemo(
+    () =>
+      active
+        ? pendingListings
+        : pendingListings.filter(
+            (favorite) =>
+              favorite.assetId ||
+              (prefetching && prefetchListings.includes(favorite)),
+          ),
+    [active, pendingListings, prefetchListings, prefetching],
+  );
+  useSwapFavoriteLookups({
+    active: true,
+    pending: listingRequests,
+    lookup: lookupSwapFavoriteListing,
+    save: saveListings,
+  });
+  const lookupToken = useCallback(
+    (favorite: IMarketWatchListItemV2) =>
+      fetchSwapFavoriteToken(favorite, currency),
+    [currency],
+  );
+  useSwapFavoriteLookups({
+    active: active || prefetching,
+    pending: active ? pendingLookups : prefetchLookups,
+    lookup: lookupToken,
+    save: saveTokenDetails,
+  });
+
+  // The favorites that stand for a token: its own, and the asset or stock
+  // favorites it is the one token of.
+  const findTokenFavorites = useCallback(
+    (token: ISwapToken) =>
+      favorites
+        ? [
+            ...findSwapTokenFavorites(favorites, token),
+            ...findSwapTokenListingFavorites({
+              token,
+              favorites,
+              listings,
+              entries,
+            }),
+          ]
+        : [],
+    [entries, favorites, listings],
+  );
+  const toggleTokenFavorite = useCallback(
+    async (token: ISwapToken) => {
+      if (!toggleFavorite || !favorites) {
+        return;
+      }
+      const saved = findTokenFavorites(token);
+      if (!saved.length) {
+        // The row being favorited is already a complete token: keep it so
+        // its Favorites row needs no lookup.
+        saveTokenDetails([
+          [getSwapTokenFavoriteKey(token), stripSwapTokenAccountFields(token)],
+        ]);
+        await toggleFavorite(token);
+        return;
+      }
+      // One press takes the token out of Favorites, whichever favorites
+      // stand for it. One write at a time: each reads the saved list.
+      if (saved.some((favorite) => !isSwapListingFavorite(favorite))) {
+        await toggleFavorite(token);
+      }
+      for (const favorite of saved.filter(isSwapListingFavorite)) {
+        await removeFavorite?.(favorite);
+      }
+    },
+    [
+      favorites,
+      findTokenFavorites,
+      removeFavorite,
+      saveTokenDetails,
+      toggleFavorite,
+    ],
+  );
+  const getMenuItem = useCallback(
+    (token: ISwapToken): IActionListItemProps | undefined => {
+      if (!toggleFavorite) {
+        return undefined;
+      }
+      const isFavorite = findTokenFavorites(token).length > 0;
+      return {
+        icon: isFavorite ? 'StarSolid' : 'StarOutline',
+        label: intl.formatMessage({
+          id: isFavorite
+            ? ETranslations.market_remove_from_favorites
+            : ETranslations.market_add_to_favorites,
+        }),
+        disabled: !favorites,
+        onPress: () => toggleTokenFavorite(token),
+      };
+    },
+    [favorites, findTokenFavorites, intl, toggleFavorite, toggleTokenFavorite],
+  );
+
+  const removeGroup = useCallback(
+    (groupKey: string) => {
+      const favorite = entries.find(
+        (entry) =>
+          entry.kind === 'group' &&
+          getMarketWatchlistKey(entry.favorite) === groupKey,
+      )?.favorite;
+      if (favorite) {
+        void removeFavorite?.(favorite);
+      }
+    },
+    [entries, removeFavorite],
+  );
+
+  const [expandedGroupKeys, setExpandedGroupKeys] = useState(EMPTY_GROUP_KEYS);
+  // Counts the groups the user opened or closed: each is one list animation.
+  const [groupToggleCount, setGroupToggleCount] = useState(0);
+  const searching = Boolean(searchKeyword.trim());
+  const toggleGroup = useCallback(
+    (groupKey: string) => {
+      // A search shows every group open, so there is nothing to toggle.
+      if (searching) {
+        return;
+      }
+      setGroupToggleCount((count) => count + 1);
+      setExpandedGroupKeys((previous) => {
+        const next = new Set(previous);
+        if (!next.delete(groupKey)) {
+          next.add(groupKey);
+        }
+        return next;
+      });
+    },
+    [searching],
+  );
+
+  const items = useMemo(
+    () =>
+      buildSwapFavoriteListItems({
+        entries: filterSwapFavoriteEntries(entries, searchKeyword),
+        expandedGroupKeys,
+        // A search shows the tokens it matched.
+        expandAll: searching,
+      }),
+    [entries, expandedGroupKeys, searchKeyword, searching],
+  );
+
+  return {
+    items,
+    // Known to have no row to show. False while a search hides every row of
+    // a list that has favorites.
+    hasNoFavorites,
+    loading:
+      favorites === undefined || hasPendingRequests || needsRecommendedTokens,
+    // Offered with the empty state; empty once the user has a favorite.
+    suggestions,
+    addSuggestions,
+    toggleTokenFavorite,
+    getMenuItem,
+    removeGroup,
+    toggleGroup,
+    // Names the latest group the user opened or closed, for the list to
+    // animate that change and no other.
+    groupTransitionId: groupToggleCount
+      ? `favorite-group:${groupToggleCount}`
+      : undefined,
+  };
+}

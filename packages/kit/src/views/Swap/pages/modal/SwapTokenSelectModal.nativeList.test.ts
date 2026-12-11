@@ -2,7 +2,10 @@ import type { IFuseResult } from '@onekeyhq/shared/src/modules3rdParty/fuse';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import { buildSwapTokenNativeListSnapshot } from './SwapTokenSelectModal.nativeList';
+import {
+  buildSwapTokenNativeListSnapshot,
+  getSwapTokenListGroupKey,
+} from './SwapTokenSelectModal.nativeList';
 
 import type {
   IdentityRow,
@@ -303,5 +306,214 @@ describe('Swap NativeList row adapter', () => {
     } finally {
       platformEnv.isNative = isNative;
     }
+  });
+
+  it('opens the menu of a native token when the selector has an action for it', () => {
+    const built = buildSwapTokenNativeListSnapshot({
+      tokens: [
+        { ...token('ETH', 'evm--1', ''), isNative: true },
+        token('USDC', 'evm--1', '0x1234'),
+      ],
+      theme,
+      disabledNetworkIds: [],
+      isMediumScreen: false,
+      isDesktopSelector: true,
+      currencySymbol: '$',
+      otherNetworkStartIndex: -1,
+      warningIndex: -1,
+      warningText: 'Unknown token',
+      warningIconColor: '#8b6b00',
+      nativeTokenMenuEnabled: true,
+    });
+    const [nativeRow, contractRow] = rows(built.snapshot);
+    expect(nativeRow?.trailing?.[1]).toEqual(
+      expect.objectContaining({ actionKey: 'menu', disabled: false }),
+    );
+    expect(contractRow?.trailing?.[1]).toEqual(
+      expect.objectContaining({ actionKey: 'menu' }),
+    );
+    expect(contractRow?.trailing?.[1]).not.toEqual(
+      expect.objectContaining({ disabled: true }),
+    );
+  });
+
+  describe('a favorite traded as several tokens', () => {
+    const members = [
+      {
+        token: token('GOOGLon', 'evm--56', '0xa1'),
+        subtitle: 'Ondo · BNB Chain',
+      },
+      {
+        token: { ...token('GOOGLx', 'sol--101', 'Xs1'), fiatValue: '7.5' },
+        subtitle: 'xStocks · Solana',
+      },
+    ];
+    const buildParams = (
+      expanded: boolean,
+      favorites?: { favoriteStarColor: string; structuralTransitionId: string },
+    ): Parameters<typeof buildSwapTokenNativeListSnapshot>[0] => ({
+      ...favorites,
+      tokens: [
+        {
+          kind: 'group',
+          key: 'stock:GOOGL',
+          symbol: 'GOOGL',
+          name: 'Alphabet',
+          expanded,
+          members,
+        },
+        token('USDC', 'evm--1', '0x1234'),
+      ],
+      theme,
+      disabledNetworkIds: [],
+      isMediumScreen: false,
+      isDesktopSelector: true,
+      currencySymbol: '$',
+      otherNetworkStartIndex: -1,
+      warningIndex: -1,
+      warningText: 'Unknown token',
+      warningIconColor: '#8b6b00',
+    });
+    const build = (
+      expanded: boolean,
+      favorites?: { favoriteStarColor: string; structuralTransitionId: string },
+    ) => buildSwapTokenNativeListSnapshot(buildParams(expanded, favorites));
+
+    it('is one row with the value held across its tokens while collapsed', () => {
+      const built = build(false);
+      const [groupRow, tokenRow] = rows(built.snapshot);
+
+      expect(rows(built.snapshot)).toHaveLength(2);
+      expect(groupRow).toMatchObject({
+        key: 'group:stock:GOOGL',
+        title: 'GOOGL',
+        subtitle: 'Alphabet',
+        titleIcon: { name: 'ChevronRightSmallOutline' },
+      });
+      expect(groupRow?.trailing?.[0]).toMatchObject({ primary: '$50.00' });
+      expect(groupRow?.trailing?.[1]).toMatchObject({ actionKey: 'menu' });
+      expect(tokenRow?.title).toBe('USDC');
+      // A press reaches the group, not a token.
+      expect(getSwapTokenListGroupKey(groupRow?.key ?? '')).toBe('stock:GOOGL');
+      expect(built.tokensByKey.has('group:stock:GOOGL')).toBe(false);
+    });
+
+    it('lists its tokens under it as one card while expanded', () => {
+      const built = build(true);
+      const [groupRow, firstMember, lastMember, tokenRow] = rows(
+        built.snapshot,
+      );
+
+      expect(groupRow).toMatchObject({
+        titleIcon: { name: 'ChevronDownSmallOutline' },
+        groupId: 'group:stock:GOOGL',
+        groupPosition: 'first',
+      });
+      expect(firstMember).toMatchObject({
+        title: 'GOOGLon',
+        subtitle: 'Ondo · BNB Chain',
+        groupId: 'group:stock:GOOGL',
+        groupPosition: 'middle',
+      });
+      expect(lastMember).toMatchObject({
+        title: 'GOOGLx',
+        subtitle: 'xStocks · Solana',
+        groupPosition: 'last',
+      });
+      expect(tokenRow).not.toHaveProperty('groupId');
+      // Its tokens are set in from the header and from ordinary rows.
+      expect(firstMember?.style?.leadingInset).toBe(36);
+      expect(lastMember?.style?.leadingInset).toBe(36);
+      expect(groupRow?.style).not.toHaveProperty('leadingInset');
+      expect(tokenRow?.style).not.toHaveProperty('leadingInset');
+      // A press on a listed token selects that token.
+      expect(built.tokensByKey.get(firstMember?.key ?? '')?.symbol).toBe(
+        'GOOGLon',
+      );
+      expect(built.tokensByKey.get(lastMember?.key ?? '')?.symbol).toBe(
+        'GOOGLx',
+      );
+    });
+
+    it('leads a favorite with the star that removes it', () => {
+      const built = build(true, {
+        favoriteStarColor: '#111111',
+        structuralTransitionId: 'favorite-group:1',
+      });
+      const [groupRow, firstMember, lastMember, tokenRow] = rows(
+        built.snapshot,
+      );
+      const star = {
+        name: 'StarSolid',
+        actionKey: 'unfavorite',
+        tintColor: '#111111',
+      };
+
+      expect(groupRow?.leadingAction).toMatchObject(star);
+      expect(tokenRow?.leadingAction).toMatchObject(star);
+      // The star is the one action a group's menu held.
+      expect(groupRow?.trailing?.[1]).toMatchObject({
+        actionKey: 'menu',
+        disabled: true,
+      });
+      // The size of Market's own star.
+      expect(groupRow?.style?.leadingActionSize).toBe(16);
+      expect(tokenRow?.style?.leadingActionSize).toBe(16);
+      // A group's tokens are not favorites themselves: they stand clear of
+      // the star column, under the group's image.
+      expect(firstMember).not.toHaveProperty('leadingAction');
+      expect(lastMember).not.toHaveProperty('leadingAction');
+      expect(firstMember?.style?.leadingInset).toBe(64);
+    });
+
+    it('says what it holds under the pointer while closed', () => {
+      const formatGroupTokenCount = (count: number) => `${count} tokens`;
+      const closed = buildSwapTokenNativeListSnapshot({
+        ...buildParams(false),
+        formatGroupTokenCount,
+      });
+      const open = buildSwapTokenNativeListSnapshot({
+        ...buildParams(true),
+        formatGroupTokenCount,
+      });
+
+      expect(rows(closed.snapshot)[0]).toMatchObject({
+        subtitle: 'Alphabet',
+        hoverSubtitle: { text: '2 tokens' },
+      });
+      // Open, its tokens are in sight.
+      expect(rows(open.snapshot)[0]).not.toHaveProperty('hoverSubtitle');
+      expect(rows(build(false).snapshot)[0]).not.toHaveProperty(
+        'hoverSubtitle',
+      );
+    });
+
+    it('has no star outside the favorites', () => {
+      const [groupRow, , , tokenRow] = rows(build(true).snapshot);
+
+      expect(groupRow).not.toHaveProperty('leadingAction');
+      expect(tokenRow).not.toHaveProperty('leadingAction');
+    });
+
+    it('keeps row keys across a toggle and names it for the animation', () => {
+      const collapsed = build(false, {
+        favoriteStarColor: '#111111',
+        structuralTransitionId: 'favorite-group:1',
+      }).snapshot;
+      const expanded = build(true, {
+        favoriteStarColor: '#111111',
+        structuralTransitionId: 'favorite-group:2',
+      }).snapshot;
+
+      // Rows that stay are the same rows: only then do they slide.
+      const expandedKeys = rows(expanded).map((row) => row.key);
+      rows(collapsed).forEach((row) => {
+        expect(expandedKeys).toContain(row.key);
+      });
+      expect(expanded.structuralTransition).toEqual({
+        id: 'favorite-group:2',
+      });
+      expect(build(true).snapshot).not.toHaveProperty('structuralTransition');
+    });
   });
 });
