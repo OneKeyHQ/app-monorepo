@@ -26,6 +26,7 @@ const {
 
 test('builds inline review comments only for actionable items anchored in the diff', () => {
   const filePath = 'packages/kit/src/example.ts';
+  const otherPath = 'packages/kit/src/other.ts';
   const diffFiles = parsePrDiff(
     [
       `diff --git a/${filePath} b/${filePath}`,
@@ -37,9 +38,13 @@ test('builds inline review comments only for actionable items anchored in the di
       '+const updated = true;',
       '+const added = true;',
       ' run();',
-      '@@ -25 +26 @@',
+      '@@ -25 +26,2 @@',
       '-runAgain();',
       '+runLater();',
+      '+// A comment is not evidence of a runtime change.',
+      `diff --git a/${otherPath} b/${otherPath}`,
+      '@@ -0,0 +1 @@',
+      '+const added = true;',
     ].join('\n'),
   );
   const item = {
@@ -48,34 +53,61 @@ test('builds inline review comments only for actionable items anchored in the di
     severity: 'P2',
     title: '状态检查',
     owner: 'fixer',
+    files: [filePath],
+    changeEvidence: '新增重试入口后，旧状态没有清空。',
     finding: '重试状态不一致',
     directive: '恢复重试入口',
   };
+  const anchor = (line, side, quote, anchorPath = filePath) => ({
+    path: anchorPath,
+    line,
+    side,
+    quote,
+  });
   const comments = buildInlineReviewComments(
     {
       items: [
-        { ...item, diffAnchor: { path: filePath, line: 6, side: 'RIGHT' } },
-        { ...item, diffAnchor: { path: filePath, line: 25, side: 'LEFT' } },
+        { ...item, diffAnchor: anchor(6, 'RIGHT', 'const added = true;') },
+        { ...item, diffAnchor: anchor(25, 'LEFT', 'runAgain();') },
         {
           ...item,
           status: 'NEEDS_VERIFY',
           questionForFinder: '确认重试时机',
-          diffAnchor: { path: filePath, line: 7, side: 'RIGHT' },
+          diffAnchor: anchor(5, 'RIGHT', 'const updated = true;'),
         },
         {
           ...item,
           status: 'NEEDS_DECISION',
           decisionQuestion: '是否拆分改动？',
-          diffAnchor: { path: filePath, line: 26, side: 'RIGHT' },
+          diffAnchor: anchor(26, 'RIGHT', 'runLater();'),
         },
-        { ...item, diffAnchor: { path: filePath, line: 25, side: 'RIGHT' } },
-        { ...item, diffAnchor: { path: filePath, line: 4, side: 'LEFT' } },
-        { ...item, diffAnchor: { path: 'other.ts', line: 6, side: 'RIGHT' } },
+        { ...item, diffAnchor: anchor(25, 'RIGHT', 'runAgain();') },
+        { ...item, diffAnchor: anchor(7, 'RIGHT', 'run();') },
+        { ...item, diffAnchor: anchor(6, 'RIGHT', 'const updated = true;') },
+        {
+          ...item,
+          diffAnchor: anchor(1, 'RIGHT', 'const added = true;', otherPath),
+        },
+        {
+          ...item,
+          diffAnchor: anchor(
+            27,
+            'RIGHT',
+            '// A comment is not evidence of a runtime change.',
+          ),
+        },
+        {
+          ...item,
+          status: 'NEEDS_VERIFY',
+          changeEvidence: null,
+          questionForFinder: '核对改动前后的重试状态',
+          diffAnchor: anchor(6, 'RIGHT', 'const added = true;'),
+        },
         { ...item, diffAnchor: null },
         {
           ...item,
           status: 'PASS',
-          diffAnchor: { path: filePath, line: 4, side: 'RIGHT' },
+          diffAnchor: anchor(6, 'RIGHT', 'const added = true;'),
         },
       ],
     },
@@ -91,13 +123,19 @@ test('builds inline review comments only for actionable items anchored in the di
     [
       [filePath, 6, 'RIGHT'],
       [filePath, 25, 'LEFT'],
-      [filePath, 7, 'RIGHT'],
+      [filePath, 5, 'RIGHT'],
       [filePath, 26, 'RIGHT'],
+      [filePath, 6, 'RIGHT'],
     ],
   );
   assert.match(comments[0].body, /ROOT-02:FAIL.*\n[\s\S]+恢复重试入口/);
+  assert.match(comments[0].body, /改动依据.*新增重试入口/);
   assert.match(comments[2].body, /待核查.*确认重试时机/);
+  assert.match(comments[2].body, /证据可能不足/);
   assert.match(comments[3].body, /待决策.*是否拆分改动/);
+  assert.match(comments[4].body, /onekey-pr-arch-brief-evidence:pending/);
+  assert.match(comments[4].body, /请在本线程完整举证/);
+  assert.match(comments[4].body, /基线与当前提交.*证实.*排除.*仍待验证/);
 });
 
 function createFixtureRepo(t, { initGit = true } = {}) {
@@ -301,10 +339,11 @@ test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixe
             output: [
               {
                 type: 'function_call',
-                name: 'search_code',
+                name: 'read_pr_diff',
                 arguments: JSON.stringify({
-                  query: 'SegmentControl',
-                  glob: 'packages/**/*.tsx',
+                  path: 'packages/components/src/actions/SegmentControl/index.tsx',
+                  startLine: 1,
+                  endLine: 8,
                 }),
                 call_id: 'call-1',
               },
@@ -341,6 +380,14 @@ test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixe
                           files: [
                             'packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
                           ],
+                          diffAnchor: {
+                            path: 'packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+                            line: 2,
+                            side: 'RIGHT',
+                            quote:
+                              'export const store = "onekey-app-storage-v1";',
+                          },
+                          changeEvidence: '新增实体指向已有的共享存储。',
                           finding: 'SimpleDbEntityEarn 写入共享大 MMKV。',
                           directive:
                             '迁移到独立 MMKV instance 或 SQLite tableStore。',
@@ -362,7 +409,10 @@ test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixe
                             path: 'packages/components/src/actions/SegmentControl/index.tsx',
                             line: 2,
                             side: 'RIGHT',
+                            quote: 'export const compact = true;',
                           },
+                          changeEvidence:
+                            '新增共享组件的 compact 选项，需要核对调用方。',
                           finding: '修改了公共 SegmentControl 样式。',
                           directive: null,
                           questionForFinder:
@@ -426,6 +476,10 @@ test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixe
   assert.equal(brief.schema, SCHEMA_VERSION);
   assert.equal(brief.mode, 'full_llm');
   assert.equal(requests.length, 2);
+  assert.match(
+    requests[1].input.at(-1).output,
+    /\[head:2\] \+export const compact/,
+  );
 
   const md = renderArchBriefComment(brief);
   assert.match(md, /Fixer 必改架构红线/);
@@ -455,9 +509,9 @@ test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixe
     cachedBrief,
     facts.diffFiles,
   );
-  assert.equal(inlineComments.length, 1);
-  assert.equal(inlineComments[0].line, 2);
-  assert.match(inlineComments[0].body, /XPLAT-03:NEEDS_VERIFY/);
+  assert.equal(inlineComments.length, 2);
+  assert.equal(inlineComments[1].line, 2);
+  assert.match(inlineComments[1].body, /XPLAT-03:NEEDS_VERIFY/);
 });
 
 test('falls back cleanly to Layer A brief when API key is missing or rate-limited', async (t) => {
@@ -756,7 +810,7 @@ test('handles ++/-- hunk lines, allows hd-core import type, detects web-only asy
   assert.equal(stor01.status, 'NEEDS_VERIFY');
   assert.equal(stor01.owner, 'finder');
 
-  const partialBrief = await analyzeArchWithModel(facts, triggered, {
+  const focusedBrief = await analyzeArchWithModel(facts, triggered, {
     repoRoot,
     apiKey: 'mock-key',
     fetchImpl: async () => ({
@@ -775,7 +829,7 @@ test('handles ++/-- hunk lines, allows hd-core import type, detects web-only asy
                     oneLineIntent: 'Web notify update.',
                     rootCauseAssessment: 'root_cause',
                     rootCauseRationale: 'Direct update.',
-                    overallRisk: 'MEDIUM',
+                    overallRisk: 'HIGH',
                   },
                   items: [
                     {
@@ -789,6 +843,42 @@ test('handles ++/-- hunk lines, allows hd-core import type, detects web-only asy
                       questionForFinder: null,
                       decisionQuestion: null,
                       verifyHint: 'None.',
+                    },
+                    {
+                      ruleId: 'ROOT-02',
+                      status: 'FAIL',
+                      severity: 'P0',
+                      owner: 'fixer',
+                      files: ['packages/kit/src/views/Earn/notify.web.ts'],
+                      diffAnchor: {
+                        path: 'packages/kit/src/views/Earn/notify.web.ts',
+                        line: 4,
+                        side: 'RIGHT',
+                        quote: 'incorrect quote',
+                      },
+                      changeEvidence: 'Claims a changed failure path.',
+                      finding: 'Potential retry regression.',
+                      directive: 'Fix the retry.',
+                      verifyHint: 'Inspect the retry path.',
+                    },
+                    {
+                      ruleId: 'STOR-01',
+                      status: 'FAIL',
+                      severity: 'P0',
+                      owner: 'fixer',
+                      files: [
+                        'packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+                      ],
+                      diffAnchor: {
+                        path: 'packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+                        line: 1,
+                        side: 'RIGHT',
+                        quote: 'export class SimpleDbEntityEarn {}',
+                      },
+                      changeEvidence: null,
+                      finding: 'Potential storage regression.',
+                      directive: 'Fix storage.',
+                      verifyHint: 'Inspect the runtime ownership.',
                     },
                   ],
                   contextForFinders: {
@@ -805,8 +895,26 @@ test('handles ++/-- hunk lines, allows hd-core import type, detects web-only asy
       }),
     }),
   });
-  assert.equal(partialBrief.mode, 'partial_llm');
-  assert.equal(partialBrief.items.length, triggered.length);
+  assert.equal(focusedBrief.mode, 'full_llm');
+  assert.deepEqual(
+    focusedBrief.items.map((item) => item.ruleId),
+    ['ROOT-01', 'ROOT-02', 'STOR-01'],
+  );
+  assert.equal(focusedBrief.items[1].status, 'NEEDS_VERIFY');
+  assert.equal(focusedBrief.items[1].severity, 'P2');
+  assert.equal(focusedBrief.items[1].directive, null);
+  assert.equal(focusedBrief.items[1].diffAnchor, null);
+  assert.equal(focusedBrief.items[2].status, 'NEEDS_VERIFY');
+  assert.equal(focusedBrief.items[2].severity, 'P2');
+  assert.equal(focusedBrief.items[2].diffAnchor.line, 1);
+  assert.equal(focusedBrief.summary.overallRisk, 'MEDIUM');
+  const pendingEvidence = buildInlineReviewComments(
+    focusedBrief,
+    facts.diffFiles,
+  );
+  assert.equal(pendingEvidence.length, 1);
+  assert.match(pendingEvidence[0].body, /STOR-01:NEEDS_VERIFY/);
+  assert.match(pendingEvidence[0].body, /请在本线程完整举证/);
 
   const fakeCached = {
     ...staticBrief,
