@@ -180,6 +180,7 @@ const mockBorrowHandoff = jest.fn<
         verifyCurrent: () => Promise<boolean>;
       };
       inputTitle?: string;
+      actionLabel?: string;
     },
   ]
 >();
@@ -389,6 +390,7 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
     isDisabled,
     ownerCapability,
     inputTitle,
+    actionLabel,
   }: {
     onConfirm?: (
       params: import('@onekeyhq/kit/src/views/Borrow/components/ManagePosition').IManagePositionConfirmParams,
@@ -406,6 +408,7 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
       verifyCurrent: () => Promise<boolean>;
     };
     inputTitle?: string;
+    actionLabel?: string;
   }) => {
     mockBorrowConfirm(onConfirm);
     mockBorrowHandoff({
@@ -419,6 +422,7 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
       isDisabled,
       ownerCapability,
       inputTitle,
+      actionLabel,
     });
     return null;
   },
@@ -2274,46 +2278,55 @@ it('rechecks a landed handoff before automatic submission on native, without the
   });
 });
 
-// A lending market's own token is supplied: its box says so, in the word its
-// button and its list action use (12-10)
-it("titles a lending market's amount box Supply", async () => {
-  mockPayToken = {
-    key: 'weth',
-    token: { ...weth, $key: 'weth' },
-    networkId: 'evm--1',
-    amount: '1',
-    fiatValueUsd: '1',
-    priceUsd: '1',
-    isDepositToken: true,
-  };
-  mockBorrowContext = {
-    isBorrow: true,
-    isEarn: false,
-    borrowApiParams: {
+// A lending market's own token is supplied: its box says so, in its button's
+// own word (12-10): the server's for the market where it sends one, so the
+// box and the button under it never say two things (12-11)
+it.each([
+  { serverWord: undefined, title: 'defi.supply' },
+  { serverWord: 'Lend', title: 'Lend' },
+])(
+  "titles a lending market's amount box as its button ($title)",
+  async ({ serverWord, title }) => {
+    mockPayToken = {
+      key: 'weth',
+      token: { ...weth, $key: 'weth' },
       networkId: 'evm--1',
-      accountId: 'account-1',
-      provider: 'aave',
-      marketAddress: '0xmarket',
-      reserveAddress: '0xreserve',
-      action: 'supply',
-    },
-  };
-  render(
-    <StakeSection
-      accountId="account-1"
-      networkId="evm--1"
-      tokenInfo={tokenInfo}
-      protocolInfo={{ ...nativeProtocol, provider: 'aave' }}
-      useBorrowApi
-      borrowMarketAddress="0xmarket"
-      borrowReserveAddress="0xreserve"
-      borrowAction="supply"
-      payWith={{}}
-    />,
-  );
-  await waitFor(() => expect(mockBorrowHandoff).toHaveBeenCalled());
-  expect(mockBorrowHandoff.mock.lastCall?.[0].inputTitle).toBe('defi.supply');
-});
+      amount: '1',
+      fiatValueUsd: '1',
+      priceUsd: '1',
+      isDepositToken: true,
+    };
+    mockBorrowContext = {
+      isBorrow: true,
+      isEarn: false,
+      borrowApiParams: {
+        networkId: 'evm--1',
+        accountId: 'account-1',
+        provider: 'aave',
+        marketAddress: '0xmarket',
+        reserveAddress: '0xreserve',
+        action: 'supply',
+      },
+    };
+    render(
+      <StakeSection
+        accountId="account-1"
+        networkId="evm--1"
+        tokenInfo={tokenInfo}
+        protocolInfo={{ ...nativeProtocol, provider: 'aave' }}
+        useBorrowApi
+        borrowMarketAddress="0xmarket"
+        borrowReserveAddress="0xreserve"
+        borrowAction="supply"
+        borrowActionLabel={serverWord}
+        payWith={{}}
+      />,
+    );
+    await waitFor(() => expect(mockBorrowHandoff).toHaveBeenCalled());
+    expect(mockBorrowHandoff.mock.lastCall?.[0].inputTitle).toBe(title);
+    expect(mockBorrowHandoff.mock.lastCall?.[0].actionLabel).toBe(serverWord);
+  },
+);
 
 it('keeps the supply callback stable when only the handoff auto-submit is consumed', async () => {
   const externalAccountId = 'external--wc--test--0';

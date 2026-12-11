@@ -406,8 +406,16 @@ jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
   EARN_BUTTON_LOOK_TRANSITION: {},
   EarnFormCompactContext: createContext(false),
   EarnFormOffersInlineContext: createContext(false),
-  EarnFormRow: ({ label, value }: { label: string; value?: ReactNode }) => (
-    <div>
+  EarnFormRow: ({
+    label,
+    value,
+    testID,
+  }: {
+    label: string;
+    value?: ReactNode;
+    testID?: string;
+  }) => (
+    <div data-testid={testID}>
       {label}
       {value}
     </div>
@@ -2110,6 +2118,37 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     expect(screen.queryByTestId('earn-ways-row')).toBeNull();
     expect(button().textContent).toBe('Deposit');
     expect(button().disabled).toBe(false);
+  });
+
+  it('says a payment on its way in the fee line, until it lands (12-11)', async () => {
+    mockQuote.mockResolvedValue({
+      toAmount: '0.99',
+      fee: { percentageFee: 0, estimatedFeeFiatValue: 0.42 },
+    } as IFetchQuoteResult);
+    const draw = () =>
+      inWindow(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+        />,
+      );
+    const view = render(draw());
+    await flushQuote();
+    expect(screen.getByText('global.est_network_fee')).toBeTruthy();
+    expect(screen.queryByTestId('earn-transfer-wait')).toBeNull();
+    // Sent: the line is the bridge's own, where it comes from and its wait
+    mockWaysPhase = 'funding';
+    view.rerender(draw());
+    expect(screen.getByTestId('earn-transfer-wait').textContent).toBe(
+      'swap_page.bridge',
+    );
+    expect(screen.queryByText('global.est_network_fee')).toBeNull();
+    // Landed and taken up: the deposit's fee has the line again
+    mockWaysPhase = 'idle';
+    view.rerender(draw());
+    expect(screen.queryByTestId('earn-transfer-wait')).toBeNull();
+    expect(screen.getByText('global.est_network_fee')).toBeTruthy();
   });
 
   it('holds the swap on a fee the wallet cannot pay, and runs its way', async () => {

@@ -4720,12 +4720,19 @@ export function UniversalStake({
       return true;
     return !['waiting', 'ready', 'preparing'].includes(step.status.type);
   });
+  // A window that keeps its form short leaves the steps to its button
+  // ("Approve and Deposit") until the press, as its lending form and its
+  // bridge do (11-10): the path says nothing the button doesn't, until a
+  // step runs
+  const hasStartedSetup =
+    approving || Boolean(showStakeProgressRef.current[amountValue]);
   const showsSetupProgress =
     !activeDepositTask &&
     isPositiveAmount &&
     (isWrapStake ||
       (useApprove &&
-        (shouldApprove || showStakeProgressRef.current[amountValue])));
+        (shouldApprove || showStakeProgressRef.current[amountValue]))) &&
+    (!isCompact || hasStartedSetup);
   const isShowStakeProgress =
     Boolean(hasVisibleTaskSetup) ||
     showsSetupProgress ||

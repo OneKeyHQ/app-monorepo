@@ -6397,6 +6397,27 @@ describe('EtherFi USDT approval reset', () => {
     await screen.findByTestId('task-progress');
   });
 
+  it('leaves the steps to the button in the Earn window until the press (11-10)', async () => {
+    const overrides = directApprovalOverrides(async () => true);
+    const screen = render(
+      <EarnFormCompactContext.Provider value>
+        <StakeTaskHarness {...overrides} isInModalContext />
+      </EarnFormCompactContext.Provider>,
+    );
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '2' },
+    });
+    const approve = await screen.findByRole('button', {
+      name: 'earn.approve_deposit',
+    });
+    await waitFor(() => expect(approve.hasAttribute('disabled')).toBe(false));
+    // The button names both steps; the path comes with the press, as the
+    // window's lending form and its bridge bring theirs
+    expect(screen.queryByTestId('legacy-stake-progress')).toBeNull();
+    fireEvent.click(approve);
+    await screen.findByTestId('task-progress');
+  });
+
   it('disables asset selection while a deposit task is active', async () => {
     const onSelectAsset = jest.fn();
     const overrides = directApprovalOverrides(async () => true);

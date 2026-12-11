@@ -688,18 +688,22 @@ const StakeSectionContent = ({
   ]);
   // The amount box says what it takes, so the action's name stays on the tab
   // and the button: with Pay with on, the deposit itself on its own token,
-  // what is paid on another (12-10). A lending market's is a supply, in the
-  // word its button and its list action use
+  // what is paid on another (12-10). A lending market's is a supply, in its
+  // button's own word: the server's for the market where it sends one (its
+  // Chinese is not the app's "Supply"), so the box and the button under it
+  // never say two things (12-11)
   let payInputTitle = intl.formatMessage({ id: ETranslations.content__amount });
   if (canPayWith) {
-    let ownTitle = ETranslations.earn_deposit;
-    if (isBorrowStake) ownTitle = ETranslations.defi_supply;
-    payInputTitle = intl.formatMessage({
-      id:
-        payToken && !payToken.isDepositToken
-          ? ETranslations.global_pay
-          : ownTitle,
-    });
+    let ownTitle = intl.formatMessage({ id: ETranslations.earn_deposit });
+    if (isBorrowStake) {
+      ownTitle =
+        borrowActionLabel ??
+        intl.formatMessage({ id: ETranslations.defi_supply });
+    }
+    payInputTitle =
+      payToken && !payToken.isDepositToken
+        ? intl.formatMessage({ id: ETranslations.global_pay })
+        : ownTitle;
   }
   // Told to the deposit modal, which marks the protocols a swap comes before
   const onPayTokenChange = payWith?.onTokenChange;
