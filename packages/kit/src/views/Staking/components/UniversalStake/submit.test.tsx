@@ -288,6 +288,7 @@ jest.mock('../StakeProgress', () => ({
   StakeProgress: () => null,
   StakeTaskProgress: () => null,
 }));
+jest.mock('../TradeOrBuy', () => ({ TradeOrBuy: () => null }));
 jest.mock('../ManagePageV2ReceiveInput', () => ({
   ManagePageV2ReceiveInput: () => null,
 }));

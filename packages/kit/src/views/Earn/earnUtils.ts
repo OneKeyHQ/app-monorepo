@@ -1,6 +1,9 @@
 import { type NavigationState, StackActions } from '@react-navigation/native';
 
 import { rootNavigationRef, switchTab } from '@onekeyhq/components';
+import { devSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import type { IEarnPhonePhaseName } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import {
   WEB_APP_URL,
   WEB_APP_URL_DEV,
@@ -32,7 +35,15 @@ import {
   requestEarnHomeCategory,
   requestEarnHomeLoansTab,
 } from './components/phoneHome/earnHomeRequestStore';
-import { isEarnDesktopDesignPlatform } from './hooks/useEarnLayout';
+import {
+  isEarnPhonePhaseInEffect,
+  useIsEarnPhoneSheet,
+} from './earnPhoneRollout';
+import {
+  isEarnDesktopDesignPlatform,
+  isEarnWideDesktopDesign,
+  useIsEarnDesktopDesign,
+} from './hooks/useEarnLayout';
 import {
   type IEarnExpandTabTarget,
   openExtensionEarnInExpandTab,
@@ -245,6 +256,52 @@ export function getEarnExpandTabTargetForRoute(
     }
   }
   return { kind: 'home' };
+}
+
+function readDevEarnPhonePhaseOverrides():
+  | Partial<Record<IEarnPhonePhaseName, boolean>>
+  | undefined {
+  if (
+    typeof jotaiDefaultStore?.get !== 'function' ||
+    typeof devSettingsPersistAtom?.atom !== 'function'
+  ) {
+    return undefined;
+  }
+  const devSettings = jotaiDefaultStore.get(devSettingsPersistAtom.atom());
+  return devSettings?.enabled
+    ? devSettings.settings?.earnPhonePhases
+    : undefined;
+}
+
+export function isEarnOffersPanelEligible({
+  isDesktopDesign,
+  isEarnPhoneSheet,
+  handToExpandTab = shouldHandEarnWindowsToExpandTab(),
+}: {
+  isDesktopDesign: boolean;
+  isEarnPhoneSheet: boolean;
+  handToExpandTab?: boolean;
+}): boolean {
+  return handToExpandTab || isDesktopDesign || isEarnPhoneSheet;
+}
+
+export function useCanOpenEarnOffersPanel(): boolean {
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isEarnPhoneSheet = useIsEarnPhoneSheet();
+  return isEarnOffersPanelEligible({
+    isDesktopDesign: isEarnDesktopDesign,
+    isEarnPhoneSheet,
+  });
+}
+
+export function canOpenEarnOffersPanel(
+  phaseOverride?: Partial<Record<IEarnPhonePhaseName, boolean>>,
+): boolean {
+  const effectiveOverride = phaseOverride ?? readDevEarnPhonePhaseOverrides();
+  return isEarnOffersPanelEligible({
+    isDesktopDesign: isEarnWideDesktopDesign(),
+    isEarnPhoneSheet: isEarnPhonePhaseInEffect('earnSheet', effectiveOverride),
+  });
 }
 
 export const EarnNetworkUtils = {
@@ -801,6 +858,7 @@ export const EarnNavigation = {
       allNetworks,
       filterNetworkId,
       inSheet,
+      useOffersPanel,
     }: {
       symbol: string;
       logoURI?: string;
@@ -814,8 +872,36 @@ export const EarnNavigation = {
       filterNetworkId?: string;
       // The panel is pushed in the caller's modal sheet (P501)
       inSheet?: boolean;
+      // Whether the Earn offers window/sheet is active on this surface
+      useOffersPanel?: boolean;
     },
   ): Promise<void> {
+    const offersPanelEnabled = useOffersPanel ?? canOpenEarnOffersPanel();
+    if (!offersPanelEnabled) {
+      if (protocolList.length === 1) {
+        const protocol = protocolList[0];
+        await EarnNavigation.pushToEarnProtocolDetails(navigation, {
+          networkId: protocol.network?.networkId ?? networkId ?? '',
+          symbol,
+          provider: protocol.provider.name,
+          vault: earnUtils.shouldSendEarnProtocolVault({
+            providerName: protocol.provider.name,
+          })
+            ? protocol.provider.vault
+            : undefined,
+          logoURI,
+        });
+        return;
+      }
+
+      EarnNavigation.pushToEarnProtocols(navigation, {
+        symbol,
+        filterNetworkId,
+        logoURI: logoURI ? encodeURIComponent(logoURI) : undefined,
+      });
+      return;
+    }
+
     const entry = getEarnTokenEntry({ protocolList, networkId });
     if (entry.kind === 'panel') {
       EarnNavigation.pushToEarnOffersDeposit(navigation, {
