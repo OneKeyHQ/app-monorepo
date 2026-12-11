@@ -31,6 +31,7 @@ import {
 
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnWithdrawForm } from '../../components/EarnProtocolForms/Withdraw';
+import { useIsEarnPhoneWithdraw } from '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
 import { useWithdrawSendHold } from '../../earnWithdrawTask/useWithdrawSendHold';
 import { useEarnWithdrawAssets } from '../../hooks/useEarnWithdrawAssets';
 import { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
@@ -119,10 +120,13 @@ const WithdrawPage = () => {
   const actionTag = protocolInfo?.stakeTag || '';
   const appNavigation = useAppNavigation();
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isPhoneWithdraw = useIsEarnPhoneWithdraw();
   // An order's withdrawal (Everstake, Stakefish) ends on the withdraw done
-  // view, its tokens waiting to be claimed (STAKE-04). Babylon's early
-  // withdrawal and a cancellation keep closing at once
+  // view on wide desktop and once the phone withdraw sheet ships (STAKE-04).
+  // Babylon's early withdrawal, cancellations, and legacy phone/narrow flows
+  // keep closing at once
   const showsDone =
+    (isEarnDesktopDesign || isPhoneWithdraw) &&
     fromPage === EModalStakingRoutes.WithdrawOptions &&
     !isCancelWithdrawal &&
     getEarnProtocol(providerName).getWithdrawOrderPresentation() !==

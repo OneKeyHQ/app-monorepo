@@ -18,6 +18,8 @@ import {
   Dialog,
   HeightTransition,
   IconButton,
+  Notice,
+  NoticeGroup,
   NumberSizeableText,
   SizableText,
   Skeleton,
@@ -52,7 +54,7 @@ import {
   useEarnFeeShortfall,
   useEarnWays,
 } from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow';
-import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
+import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { readFirstFrame } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { createEarnConfirmationTaskAdapter } from '@onekeyhq/kit/src/views/Earn/tasks/confirmationTaskAdapter';
@@ -72,6 +74,7 @@ import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import {
   EApproveType,
   ECheckAmountActionType,
+  EClaimType,
   EStakingActionType,
 } from '@onekeyhq/shared/types/staking';
 import type {
@@ -107,13 +110,21 @@ import {
 } from '../../utils/utils';
 import { CalculationListItem } from '../CalculationList';
 import { EarnFormFooter, useIsEarnActionInline } from '../EarnFormFooter';
+import { EstimateNetworkFee } from '../EstimateNetworkFee';
 import { useEarnFeeSponsored } from '../EstimateNetworkFee/useEarnFeeSponsored';
 import {
   type IManagePageV2ReceiveInputConfig,
   ManagePageV2ReceiveInput,
 } from '../ManagePageV2ReceiveInput';
-import { ActionPopupContent } from '../ProtocolDetails/EarnActionIcon';
-import { EarnText } from '../ProtocolDetails/EarnText';
+import {
+  ActionPopupContent,
+  EarnActionIcon,
+} from '../ProtocolDetails/EarnActionIcon';
+import {
+  EarnText,
+  getCheckAmountAlertProps,
+  resolveEarnAlertType,
+} from '../ProtocolDetails/EarnText';
 import { usePendleTransactionDetails } from '../ProtocolDetails/PendleSharedComponents';
 import {
   calcPriceImpactInfo,
@@ -157,6 +168,8 @@ import {
 import { WithdrawFormLine, getCheckAmountAlertLine } from './WithdrawFormLine';
 import {
   type IWithdrawPathBox,
+  LegacyWithdrawPathCards,
+  LegacyWithdrawPathCardsPlaceholder,
   WithdrawPathCards,
   WithdrawPathCardsPlaceholder,
   WithdrawPathClaim,
@@ -431,8 +444,10 @@ export function UniversalWithdraw({
   );
   const { isAmountFocused, onAmountFocusChange } = useAmountInputFocus();
   const navigation = useAppNavigation();
+  const isEarnDesktopDesign = useIsEarnWideDesktop();
   // The phone design's withdraw sheet, once Phase 2 ships (P251-P270)
   const isPhoneWithdraw = useIsEarnPhoneWithdraw();
+  const usesWithdrawRedesign = isEarnDesktopDesign || isPhoneWithdraw;
   const smallButtonHitSlop = isPhoneWithdraw
     ? EARN_PHONE_SMALL_BUTTON_HIT_SLOP
     : undefined;
@@ -824,6 +839,32 @@ export function UniversalWithdraw({
       isCancelWithdrawalHeld,
       smallButtonHitSlop,
     ],
+  );
+
+  const buildTipAlertAction = useCallback(
+    (tip?: IEarnTransactionTip) => {
+      const button = tip?.button;
+      if (!button) {
+        return undefined;
+      }
+      if (button.type === EStakingActionType.CancelWithdrawal) {
+        return {
+          primary: button.text?.text ?? '',
+          isPrimaryDisabled: isCancelWithdrawalHeld(button),
+          onPrimaryPress: () => {
+            void handleTipAction(tip);
+          },
+        };
+      }
+      if (button.type === 'popup' && button.text?.text) {
+        return {
+          primary: button.text.text,
+          onPrimaryPress: () => handleShowTipPopup(button),
+        };
+      }
+      return undefined;
+    },
+    [handleShowTipPopup, handleTipAction, isCancelWithdrawalHeld],
   );
 
   const approveAmountValue = useMemo(
@@ -2701,6 +2742,21 @@ export function UniversalWithdraw({
     return isDisabled || initialAmount !== undefined || isCancelWithdrawal;
   }, [isDisabled, initialAmount, isCancelWithdrawal]);
 
+  // EtherFi shares hold a placeholder over a fee shown for this quote while
+  // the next one loads
+  const showFeePlaceholder =
+    isEtherFiShareWithdrawal &&
+    lastFeeScope === quoteScope &&
+    (receiveQuoteLoading || isEstimatingFee);
+  // A fee the server pays shows as sponsored and never holds the withdrawal
+  // back
+  const isFeeSponsored = useEarnFeeSponsored({
+    accountId: accountId ?? '',
+    networkId: networkId ?? '',
+    sponsor: estimateFeeResp?.sponsor,
+    needsApproval: Boolean(shouldApprove),
+  });
+
   const accordionContent = useMemo(() => {
     const items: ReactElement[] = [];
     if (!isCancelWithdrawal && Number(amountValue) <= 0) {
@@ -2785,16 +2841,7 @@ export function UniversalWithdraw({
   // of the old top-up hint: the desktop design's, and the phone withdraw
   // sheet's once it ships; until then native keeps its fee row. A non-EVM,
   // non-Solana fee (Babylon's) is never short
-  const canUseFeeWays =
-    (isEarnDesktopDesignPlatform() || isPhoneWithdraw) && !isDisabled;
-  // A fee the server pays shows as sponsored and never holds the withdrawal
-  // back
-  const isFeeSponsored = useEarnFeeSponsored({
-    accountId: accountId ?? '',
-    networkId: networkId ?? '',
-    sponsor: estimateFeeResp?.sponsor,
-    needsApproval: Boolean(shouldApprove),
-  });
+  const canUseFeeWays = usesWithdrawRedesign && !isDisabled;
   const feeShortfall = useEarnFeeShortfall({
     accountId,
     networkId,
@@ -3063,6 +3110,7 @@ export function UniversalWithdraw({
   const isAmountEmpty = !new BigNumber(amountValue).gt(0);
   const previewVault = shouldSendProtocolVault ? protocolVault : undefined;
   const waysPreviewScope =
+    usesWithdrawRedesign &&
     isAmountEmpty &&
     !isCancelWithdrawal &&
     !isDisabled &&
@@ -3282,7 +3330,9 @@ export function UniversalWithdraw({
   // A single way's claim, on its own line under the result it holds back,
   // Claim on it whatever its state (WD-16, P0R-4)
   const claimRows =
-    isTransactionConfirmationCurrent && !showWithdrawPathRows
+    usesWithdrawRedesign &&
+    isTransactionConfirmationCurrent &&
+    !showWithdrawPathRows
       ? withdrawPathConfirmBoxes.flatMap((box, index) =>
           getClaimTipButton(box.tip) && protocolInfo && tokenInfo
             ? [
@@ -3325,111 +3375,141 @@ export function UniversalWithdraw({
         );
       });
       rows.push(...pendleDisplayRows);
-      return rows;
-    }
-    rows.push(
-      ...buildRewardNoteRows({
-        transactionConfirmation: summaryConfirmation,
-        withoutValues: !displayConfirmation,
-      }),
-    );
-    // Before an amount, a single way's wait (B17)
-    const singleWayWait =
-      previewWays?.length === 1
-        ? getWithdrawWayWaitText(intl, previewWays[0]?.waitSeconds, {
-            upTo: true,
-          })
-        : undefined;
-    if (singleWayWait) {
+    } else {
       rows.push(
-        <EarnFormRow
-          key="withdraw-way-preview"
-          // Interim until earn_withdraw_claim_available__title ('Claim
-          // available') lands
-          label={intl.formatMessage({ id: ETranslations.earn_claimable })}
-          value={
-            <SizableText size="$bodyMdMedium" textAlign="right">
-              {singleWayWait}
-            </SizableText>
-          }
-        />,
+        ...buildRewardNoteRows({
+          transactionConfirmation: summaryConfirmation,
+          withoutValues: !displayConfirmation,
+        }),
       );
+      // Before an amount, a single way's wait (B17)
+      const singleWayWait =
+        previewWays?.length === 1
+          ? getWithdrawWayWaitText(intl, previewWays[0]?.waitSeconds, {
+              upTo: true,
+            })
+          : undefined;
+      if (singleWayWait) {
+        rows.push(
+          <EarnFormRow
+            key="withdraw-way-preview"
+            // Interim until earn_withdraw_claim_available__title ('Claim
+            // available') lands
+            label={intl.formatMessage({ id: ETranslations.earn_claimable })}
+            value={
+              <SizableText size="$bodyMdMedium" textAlign="right">
+                {singleWayWait}
+              </SizableText>
+            }
+          />,
+        );
+      }
+      if (
+        withdrawPathConfirmBoxes.length === 1 &&
+        displaySelectedPath &&
+        !(
+          displaySelectedPath.withdrawType === 'instant' &&
+          displaySelectedPath.subtitleDescription?.color === '$textSuccess'
+        )
+      ) {
+        rows.push(
+          <EarnFormRow
+            key="withdraw-path"
+            label={displaySelectedPath.title.text}
+            value={
+              <YStack ai="flex-end">
+                {displaySelectedPath.subtitle?.text ? (
+                  <SizableText size="$bodyMdMedium" textAlign="right">
+                    {displaySelectedPath.subtitle.text}
+                  </SizableText>
+                ) : null}
+                {displaySelectedPath.subtitleDescription?.text ? (
+                  <SizableText
+                    size="$bodySm"
+                    color={
+                      displaySelectedPath.subtitleDescription.color ||
+                      '$textSubdued'
+                    }
+                    textAlign="right"
+                  >
+                    {displaySelectedPath.subtitleDescription.text}
+                  </SizableText>
+                ) : null}
+              </YStack>
+            }
+          />,
+        );
+      }
+      const liquidity = summaryConfirmation?.availableLiquidity;
+      // Before an amount, what the way picked can pay out now
+      const previewLiquidity =
+        previewWays?.[previewSelectedIndex]?.availableLiquidity;
+      if (liquidity) {
+        rows.push(
+          <EarnFormRow
+            key="available-liquidity"
+            label={liquidity.title.text}
+            tooltip={liquidity.tooltip}
+            value={
+              <EarnText
+                text={liquidity.description}
+                size="$bodyMdMedium"
+                textAlign="right"
+              />
+            }
+          />,
+        );
+      } else if (previewLiquidity) {
+        rows.push(
+          <EarnFormRow
+            key="available-liquidity"
+            label={intl.formatMessage({
+              id: ETranslations.defi_available_liquidity,
+            })}
+            value={
+              <NumberSizeableText
+                size="$bodyMdMedium"
+                formatter="balance"
+                formatterOptions={{ tokenSymbol: inputSymbol }}
+              >
+                {previewLiquidity}
+              </NumberSizeableText>
+            }
+          />,
+        );
+      }
+      rows.push(...accordionContent);
     }
-    if (
-      withdrawPathConfirmBoxes.length === 1 &&
-      displaySelectedPath &&
-      !(
-        displaySelectedPath.withdrawType === 'instant' &&
-        displaySelectedPath.subtitleDescription?.color === '$textSuccess'
-      )
-    ) {
-      rows.push(
-        <EarnFormRow
-          key="withdraw-path"
-          label={displaySelectedPath.title.text}
-          value={
-            <YStack ai="flex-end">
-              {displaySelectedPath.subtitle?.text ? (
-                <SizableText size="$bodyMdMedium" textAlign="right">
-                  {displaySelectedPath.subtitle.text}
-                </SizableText>
-              ) : null}
-              {displaySelectedPath.subtitleDescription?.text ? (
-                <SizableText
-                  size="$bodySm"
-                  color={
-                    displaySelectedPath.subtitleDescription.color ||
-                    '$textSubdued'
-                  }
-                  textAlign="right"
-                >
-                  {displaySelectedPath.subtitleDescription.text}
-                </SizableText>
-              ) : null}
-            </YStack>
-          }
-        />,
-      );
+    if (!usesWithdrawRedesign) {
+      const hasInlineFee =
+        (isCancelWithdrawal || Number(amountValue) > 0) &&
+        (showFeePlaceholder ||
+          (estimateFeeResp &&
+            (!isEtherFiShareWithdrawal || isTransactionConfirmationCurrent)));
+      if (hasInlineFee) {
+        rows.push(
+          <EstimateNetworkFee
+            key="network-fee"
+            estimateFeeResp={estimateFeeResp}
+            isSponsored={!showFeePlaceholder && isFeeSponsored}
+            loading={showFeePlaceholder}
+            isVisible
+          />,
+        );
+      } else if (
+        !earnUtils.isLidoProvider({ providerName: providerName ?? '' })
+      ) {
+        rows.push(
+          <EarnFormRow
+            key="network-fee"
+            label={intl.formatMessage({
+              id: ETranslations.global_est_network_fee,
+            })}
+            isLoading={isSummaryUpdating}
+          />,
+        );
+      }
     }
-    const liquidity = summaryConfirmation?.availableLiquidity;
-    // Before an amount, what the way picked can pay out now
-    const previewLiquidity =
-      previewWays?.[previewSelectedIndex]?.availableLiquidity;
-    if (liquidity) {
-      rows.push(
-        <EarnFormRow
-          key="available-liquidity"
-          label={liquidity.title.text}
-          tooltip={liquidity.tooltip}
-          value={
-            <EarnText
-              text={liquidity.description}
-              size="$bodyMdMedium"
-              textAlign="right"
-            />
-          }
-        />,
-      );
-    } else if (previewLiquidity) {
-      rows.push(
-        <EarnFormRow
-          key="available-liquidity"
-          label={intl.formatMessage({
-            id: ETranslations.defi_available_liquidity,
-          })}
-          value={
-            <NumberSizeableText
-              size="$bodyMdMedium"
-              formatter="balance"
-              formatterOptions={{ tokenSymbol: inputSymbol }}
-            >
-              {previewLiquidity}
-            </NumberSizeableText>
-          }
-        />,
-      );
-    }
-    rows.push(...accordionContent);
     return rows;
   })();
   // Claim and Cancel stay in their rows while the ways are held, disabled,
@@ -3451,12 +3531,6 @@ export function UniversalWithdraw({
     !isDisabled &&
     !skipWithdrawFeeEstimate &&
     (isCancelWithdrawal || new BigNumber(amountValue).gt(0));
-  // EtherFi shares hold a placeholder over a fee shown for this quote while
-  // the next one loads
-  const showFeePlaceholder =
-    isEtherFiShareWithdrawal &&
-    lastFeeScope === quoteScope &&
-    (receiveQuoteLoading || isEstimatingFee);
   const shownFeeFiatValue =
     !showFeePlaceholder &&
     estimateFeeResp &&
@@ -3772,75 +3846,270 @@ export function UniversalWithdraw({
       </Stack>
 
       {offerSwitch}
-      {waysOutStandIn ? (
-        <WithdrawPathCardsPlaceholder boxes={waysOutStandIn} />
-      ) : null}
-      {showPreviewWays ? (
-        <WithdrawPathCards
-          boxes={previewBoxes}
-          selectedIndex={previewSelectedIndex}
-          onSelect={handleSelectPreviewWay}
-          disabled={Boolean(isDisabled)}
-          hasInlineClaim={() => false}
-          renderInlineAction={() => null}
-        />
-      ) : null}
-      {showWithdrawPathSummary &&
-      withdrawPathConfirmBoxes.length > 1 &&
-      showWithdrawPathPlaceholder &&
-      !isWaysHeld &&
-      !showPreviewWays ? (
-        <WithdrawPathCardsPlaceholder boxes={withdrawPathConfirmBoxes} />
-      ) : null}
-      {showWithdrawPathRows ? (
-        <WithdrawPathCards
-          boxes={withdrawPathConfirmBoxes}
-          selectedIndex={effectiveSelectedWithdrawPathIndex}
-          onSelect={handleSelectWithdrawPath}
-          // Held between answers, the ways keep their look but take no pick
-          disabled={
-            Boolean(isDisabled) || showWithdrawPathPlaceholder || isWaysHeld
-          }
-          hasInlineClaim={canInlinePathClaim}
-          renderInlineAction={(box, index) => {
-            const tip = box.tip;
-            if (canInlinePathClaim(box)) {
-              return (
-                <WithdrawPathClaim
-                  placement="row"
-                  hitSlop={smallButtonHitSlop}
-                  testID={`earn-withdraw-path-claim-${box.withdrawType ?? index}`}
-                  tip={tip}
-                  protocolInfo={protocolInfo}
-                  tokenInfo={tokenInfo}
-                  isLocked={isActionLocked || isWaysHeld}
-                  onClaimed={handleClaimed}
-                />
-              );
-            }
-            if (!isTransactionConfirmationCurrent && !isWaysHeld) return null;
-            return renderTipAction(
-              tip,
-              `earn-withdraw-path-${
-                tip?.button?.type === EStakingActionType.CancelWithdrawal
-                  ? 'cancel'
-                  : 'detail'
-              }-${box.withdrawType ?? index}`,
-              { isHeld: isWaysHeld },
-            );
-          }}
-        />
-      ) : null}
-      {/* Always there, so its lines come and go: its margin takes back the
-          form's gap while it is empty. The lines keep the amount box's own
-          14 px inset, as the rows under them do */}
-      <YStack mb="$-4">
-        <HeightTransition duration={200} hide={!formLines.length}>
-          <YStack pb="$4" px="$3.5" gap="$3">
-            {formLines}
+      {usesWithdrawRedesign ? (
+        <>
+          {waysOutStandIn ? (
+            <WithdrawPathCardsPlaceholder boxes={waysOutStandIn} />
+          ) : null}
+          {showPreviewWays ? (
+            <WithdrawPathCards
+              boxes={previewBoxes}
+              selectedIndex={previewSelectedIndex}
+              onSelect={handleSelectPreviewWay}
+              disabled={Boolean(isDisabled)}
+              hasInlineClaim={() => false}
+              renderInlineAction={() => null}
+            />
+          ) : null}
+          {showWithdrawPathSummary &&
+          withdrawPathConfirmBoxes.length > 1 &&
+          showWithdrawPathPlaceholder &&
+          !isWaysHeld &&
+          !showPreviewWays ? (
+            <WithdrawPathCardsPlaceholder boxes={withdrawPathConfirmBoxes} />
+          ) : null}
+          {showWithdrawPathRows ? (
+            <WithdrawPathCards
+              boxes={withdrawPathConfirmBoxes}
+              selectedIndex={effectiveSelectedWithdrawPathIndex}
+              onSelect={handleSelectWithdrawPath}
+              // Held between answers, the ways keep their look but take no pick
+              disabled={
+                Boolean(isDisabled) || showWithdrawPathPlaceholder || isWaysHeld
+              }
+              hasInlineClaim={canInlinePathClaim}
+              renderInlineAction={(box, index) => {
+                const tip = box.tip;
+                if (canInlinePathClaim(box)) {
+                  return (
+                    <WithdrawPathClaim
+                      placement="row"
+                      hitSlop={smallButtonHitSlop}
+                      testID={`earn-withdraw-path-claim-${box.withdrawType ?? index}`}
+                      tip={tip}
+                      protocolInfo={protocolInfo}
+                      tokenInfo={tokenInfo}
+                      isLocked={isActionLocked || isWaysHeld}
+                      onClaimed={handleClaimed}
+                    />
+                  );
+                }
+                if (!isTransactionConfirmationCurrent && !isWaysHeld)
+                  return null;
+                return renderTipAction(
+                  tip,
+                  `earn-withdraw-path-${
+                    tip?.button?.type === EStakingActionType.CancelWithdrawal
+                      ? 'cancel'
+                      : 'detail'
+                  }-${box.withdrawType ?? index}`,
+                  { isHeld: isWaysHeld },
+                );
+              }}
+            />
+          ) : null}
+          {/* Always there, so its lines come and go: its margin takes back the
+              form's gap while it is empty. The lines keep the amount box's own
+              14 px inset, as the rows under them do */}
+          <YStack mb="$-4">
+            <HeightTransition duration={200} hide={!formLines.length}>
+              <YStack pb="$4" px="$3.5" gap="$3">
+                {formLines}
+              </YStack>
+            </HeightTransition>
           </YStack>
-        </HeightTransition>
-      </YStack>
+        </>
+      ) : (
+        <>
+          {waysOutStandIn ? (
+            <LegacyWithdrawPathCardsPlaceholder boxes={waysOutStandIn} />
+          ) : null}
+          {showWithdrawPathSummary &&
+          withdrawPathConfirmBoxes.length > 1 &&
+          showWithdrawPathPlaceholder ? (
+            <LegacyWithdrawPathCardsPlaceholder
+              boxes={withdrawPathConfirmBoxes}
+            />
+          ) : null}
+          {showWithdrawPathSummary &&
+          withdrawPathConfirmBoxes.length > 1 &&
+          !showWithdrawPathPlaceholder ? (
+            <LegacyWithdrawPathCards
+              boxes={withdrawPathConfirmBoxes}
+              selectedIndex={effectiveSelectedWithdrawPathIndex}
+              onSelect={handleSelectWithdrawPath}
+              disabled={Boolean(isDisabled) || showWithdrawPathPlaceholder}
+            />
+          ) : null}
+          {isTransactionConfirmationCurrent
+            ? withdrawPathConfirmBoxes.map((box, index) => {
+                const claimButton = box.tip?.button;
+                if (
+                  claimButton?.type !== EClaimType.Claim ||
+                  !claimButton.data ||
+                  !box.tip?.text ||
+                  !protocolInfo ||
+                  !tokenInfo
+                ) {
+                  return null;
+                }
+                const claimData = claimButton.data;
+                return (
+                  <EarnActionIcon
+                    key={`claim-${box.withdrawType ?? index}`}
+                    actionIcon={claimButton}
+                    protocolInfo={{
+                      ...protocolInfo,
+                      claimable: claimData.balance,
+                    }}
+                    tokenInfo={tokenInfo}
+                    token={claimData.token.info}
+                    onActionSuccess={handleClaimed}
+                    trigger={({ onPress: onClaimPress, disabled }) => (
+                      <Notice
+                        type={resolveEarnAlertType(box.tip?.type)}
+                        renderTitle={() => (
+                          <EarnText text={box.tip?.text} size="$bodyMdMedium" />
+                        )}
+                        action={
+                          disabled || isActionLocked
+                            ? undefined
+                            : {
+                                primary: claimButton.text.text,
+                                onPrimaryPress: onClaimPress,
+                              }
+                        }
+                      />
+                    )}
+                  />
+                );
+              })
+            : null}
+          <HeightTransition duration={200}>
+            {isCheckAmountMessageError && !checkAmountFetchFailed ? (
+              <YStack pt="$2" px="$3.5">
+                <SizableText
+                  testID="earn-amount-error"
+                  size="$bodyMd"
+                  color="$textCritical"
+                >
+                  {amountErrorText}
+                </SizableText>
+              </YStack>
+            ) : null}
+          </HeightTransition>
+          {isCheckAmountMessageError && checkAmountFetchFailed ? (
+            <Notice
+              type="critical"
+              announce
+              title={amountErrorText}
+              action={
+                !isOverBalance
+                  ? {
+                      primary: retryLabel,
+                      onPrimaryPress: () =>
+                        setCheckAmountRetrySequence((n) => n + 1),
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
+          <NoticeGroup>
+            {[
+              { key: 'path-tip', tip: inlinePathTip },
+              ...(isTransactionConfirmationCurrent
+                ? withdrawPathConfirmBoxes
+                    .map((box, index) => ({
+                      key: `cancel-path-tip-${box.withdrawType ?? index}`,
+                      tip: box.tip,
+                    }))
+                    .filter(
+                      ({ tip }) =>
+                        tip &&
+                        tip !== inlinePathTip &&
+                        tip.button?.type ===
+                          EStakingActionType.CancelWithdrawal,
+                    )
+                : []),
+              { key: 'form-tip', tip: formTransactionTip },
+            ].map(({ key, tip }) =>
+              tip?.text &&
+              !(
+                key === 'form-tip' &&
+                pendleTipText?.text &&
+                tip.text.text?.trim() === pendleTipText.text.trim() &&
+                !tip.button &&
+                !tip.description
+              ) &&
+              !(
+                key === 'path-tip' &&
+                isTransactionConfirmationCurrent &&
+                tip.button?.type === EClaimType.Claim &&
+                tip.button.data &&
+                protocolInfo &&
+                tokenInfo
+              ) ? (
+                <Notice
+                  key={key}
+                  type={resolveEarnAlertType(tip.type)}
+                  renderTitle={() => (
+                    <EarnText text={tip.text} size="$bodyMdMedium" />
+                  )}
+                  descriptionComponent={
+                    tip.description ? (
+                      <EarnText
+                        text={tip.description}
+                        size="$bodyMd"
+                        color="$textSubdued"
+                      />
+                    ) : undefined
+                  }
+                  action={buildTipAlertAction(tip)}
+                />
+              ) : null,
+            )}
+            {remainingLessThanMinAmountWarning ? (
+              <Notice
+                type="warning"
+                announce
+                description={intl.formatMessage(
+                  { id: ETranslations.earn_unstake_all_due_to_min_withdrawal },
+                  { number: minAmount, symbol: inputSymbol },
+                )}
+              />
+            ) : null}
+            {hasCurrentCheckAmountAlerts
+              ? checkAmountAlerts.map((alert, index) => (
+                  <Notice
+                    key={index}
+                    {...getCheckAmountAlertProps(alert)}
+                    action={
+                      alert.button
+                        ? {
+                            primary: alert.button.text.text,
+                            onPrimaryPress: () => {
+                              if (alert.button?.data?.link) {
+                                handleOpenWebSite({
+                                  navigation,
+                                  useCurrentWindow: false,
+                                  webSite: {
+                                    url: alert.button.data.link,
+                                    title: alert.button.data.link,
+                                    logo: undefined,
+                                    sortIndex: undefined,
+                                  },
+                                });
+                              }
+                            },
+                          }
+                        : undefined
+                    }
+                  />
+                ))
+              : null}
+          </NoticeGroup>
+        </>
+      )}
       <EarnFormSummary
         outcome={outcome}
         isLoading={isSummaryUpdating}
@@ -3848,31 +4117,70 @@ export function UniversalWithdraw({
         rows={summaryRows}
         footnote={summaryFootnote}
       />
+      {!usesWithdrawRedesign &&
+      amountUnit === 'shares' &&
+      !isCancelWithdrawal &&
+      (withdrawAssetsStatus === 'error' || withdrawAssetsStatus === 'empty') ? (
+        <Notice
+          type="critical"
+          title={intl.formatMessage({
+            id:
+              withdrawAssetsStatus === 'empty'
+                ? ETranslations.global_no_data
+                : ETranslations.global_an_error_occurred,
+          })}
+          action={
+            onRetryWithdrawAssets
+              ? {
+                  primary: retryLabel,
+                  onPrimaryPress: onRetryWithdrawAssets,
+                }
+              : undefined
+          }
+        />
+      ) : null}
+      {!usesWithdrawRedesign &&
+      requiresConfirmedWithdrawal &&
+      useApprove &&
+      allowanceError ? (
+        <Notice
+          type="critical"
+          title={intl.formatMessage({
+            id: ETranslations.global_an_error_occurred,
+          })}
+          action={{
+            primary: retryLabel,
+            onPrimaryPress: retryAllowance,
+          }}
+        />
+      ) : null}
       {beforeFooter}
       <EarnFormFooter
         isInModalContext={isInModalContext}
         // The fee, and the ways that bring in its coin, over the steps and
         // the button, in the column of the rows above them
         extraContent={
-          <YStack>
-            {isActionInline ? (
-              <Stack px="$3.5" pb="$3">
-                {feeRow}
-              </Stack>
-            ) : (
-              <Stack px="$5" pt="$5">
-                <Stack px="$3.5">{feeRow}</Stack>
-              </Stack>
-            )}
-            {showsFeeWaysRow ? (
-              <EarnWaysRow
-                ways={feeWays}
-                pt={isActionInline ? undefined : '$4'}
-                pb={isActionInline ? '$3' : undefined}
-                px={isActionInline ? undefined : '$5'}
-              />
-            ) : null}
-          </YStack>
+          usesWithdrawRedesign ? (
+            <YStack>
+              {isActionInline ? (
+                <Stack px="$3.5" pb="$3">
+                  {feeRow}
+                </Stack>
+              ) : (
+                <Stack px="$5" pt="$5">
+                  <Stack px="$3.5">{feeRow}</Stack>
+                </Stack>
+              )}
+              {showsFeeWaysRow ? (
+                <EarnWaysRow
+                  ways={feeWays}
+                  pt={isActionInline ? undefined : '$4'}
+                  pb={isActionInline ? '$3' : undefined}
+                  px={isActionInline ? undefined : '$5'}
+                />
+              ) : null}
+            </YStack>
+          ) : undefined
         }
         progress={
           shouldShowPendleWithdrawProgress ? (
