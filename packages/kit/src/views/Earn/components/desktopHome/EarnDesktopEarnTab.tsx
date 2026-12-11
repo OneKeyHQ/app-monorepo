@@ -735,7 +735,7 @@ function TokenOffers({
   if (hasError && !offers.length) return null;
   if (!isWaiting && !offers.length) {
     return (
-      <YStack>
+      <YStack key="none">
         <XStack h={ROW_HEIGHT} ai="center">
           <SizableText size="$bodyMd" color="$textSubdued">
             {intl.formatMessage({ id: ETranslations.global_no_data })}
@@ -747,7 +747,7 @@ function TokenOffers({
   }
 
   return (
-    <YStack>
+    <YStack key="offers">
       <XStack
         h="$8"
         ai="center"
@@ -767,6 +767,11 @@ function TokenOffers({
               {intl.formatMessage({ id: ETranslations.earn_deposited })}
             </HeaderLabel>
           ) : null}
+  // The two frames below are keyed apart. The line that says there is nothing
+  // takes no motion and the header row does: left to share a place, the view
+  // that stood for one would become the other once offers land (the lending
+  // markets can answer after the protocols), take its first transition after
+  // it has drawn, and bring the screen down with "Rendered more hooks"
         </WalletColumn>
         <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
           <EarnDesktopSortLabel
