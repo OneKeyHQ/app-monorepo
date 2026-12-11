@@ -93,7 +93,7 @@ jobs:
           while IFS= read -r -d '' f; do
             case "$f" in
               .github/workflows/*|.github/actions/*|action.yml|action.yaml|*/action.yml|*/action.yaml|\
-              *.js|*.jsx|*.ts|*.tsx|*.cjs|*.mjs|*.cts|*.mts|*.html|*.ejs|package.json|*/package.json|yarn.lock|*/yarn.lock|\
+              *.js|*.jsx|*.ts|*.tsx|*.cjs|*.mjs|*.cts|*.mts|*.html|*.ejs|*tsconfig*.json|package.json|*/package.json|yarn.lock|*/yarn.lock|\
               *.java|*.kt|*.kts|*.gradle|*.gradle.kts|gradle.properties|*/gradle.properties|*/AndroidManifest.xml|apps/mobile/android/*|\
               *.rs|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock)
                 HAS_CODEQL_CHANGES=true
