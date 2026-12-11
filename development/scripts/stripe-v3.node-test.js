@@ -7,6 +7,7 @@ const {
   evaluateResourceChecks,
   extractStripeIframeHtmlPaths,
   extractStripeScriptUrls,
+  fetchStripeResource,
   hasExpectedInlineScript,
   parseArgs,
 } = require('./stripe-v3');
@@ -225,6 +226,63 @@ test('assertStripeOrigin rejects non-HTTPS or non-Stripe redirect destinations',
     () => assertStripeOrigin('https://evil.example/v3/'),
     /Unexpected Stripe redirect or host/,
   );
+});
+
+test('fetchStripeResource validates redirects manually and blocks cross-origin hops', async () => {
+  const sameOriginCalls = [];
+  const sameOriginResult = await fetchStripeResource(
+    'https://js.stripe.com/v3/',
+    {
+      readBody: true,
+      fetchImpl: async (requestedUrl, options) => {
+        sameOriginCalls.push({ requestedUrl, redirect: options.redirect });
+        if (sameOriginCalls.length === 1) {
+          return {
+            status: 302,
+            headers: new Headers({ location: '/v3/redirected.js' }),
+            text: async () => '',
+          };
+        }
+        return {
+          status: 200,
+          url: requestedUrl,
+          headers: new Headers({
+            'last-modified': 'Wed, 09 Dec 2026 22:16:00 GMT',
+          }),
+          text: async () => 'stripe-body',
+        };
+      },
+    },
+  );
+  assert.equal(sameOriginResult.status, 200);
+  assert.equal(sameOriginResult.body, 'stripe-body');
+  assert.deepEqual(sameOriginCalls, [
+    { requestedUrl: 'https://js.stripe.com/v3/', redirect: 'manual' },
+    {
+      requestedUrl: 'https://js.stripe.com/v3/redirected.js',
+      redirect: 'manual',
+    },
+  ]);
+
+  const crossOriginCalls = [];
+  await assert.rejects(
+    () =>
+      fetchStripeResource('https://js.stripe.com/v3/', {
+        readBody: true,
+        fetchImpl: async (requestedUrl, options) => {
+          crossOriginCalls.push({ requestedUrl, redirect: options.redirect });
+          return {
+            status: 302,
+            headers: new Headers({
+              location: 'https://evil.example/payload.js',
+            }),
+            text: async () => '',
+          };
+        },
+      }),
+    /Unexpected Stripe redirect or host/,
+  );
+  assert.equal(crossOriginCalls.length, 1);
 });
 
 test('parseArgs parses mode and max-age-days flags', () => {

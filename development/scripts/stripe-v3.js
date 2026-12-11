@@ -13,6 +13,7 @@ const STRIPE_V3_PATH = path.resolve(
 const DEFAULT_MAX_AGE_DAYS = 35;
 const FETCH_TIMEOUT_MS = 20000;
 const MAX_CONCURRENCY = 8;
+const MAX_REDIRECTS = 3;
 
 const CRITICAL_IFRAME_HTML_PATTERN =
   /(?:controller(?:-[a-z0-9-]+)?|elements-inner-(?:payment|card)(?:-[a-z0-9-]+)?)-[a-f0-9]{32}\.html/g;
@@ -145,25 +146,57 @@ function assertStripeOrigin(url) {
   }
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
 async function fetchStripeResource(
   url,
-  { method = 'GET', readBody = false } = {},
+  { method = 'GET', readBody = false, fetchImpl = fetch } = {},
 ) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
-      method,
-      signal: controller.signal,
-    });
-    assertStripeOrigin(response.url || url);
-    const body =
-      readBody && response.status === 200 ? await response.text() : '';
-    return {
-      status: response.status,
-      lastModified: response.headers.get('last-modified'),
-      body,
-    };
+    let currentUrl = url;
+    for (
+      let redirectCount = 0;
+      redirectCount <= MAX_REDIRECTS;
+      redirectCount += 1
+    ) {
+      assertStripeOrigin(currentUrl);
+      const response = await fetchImpl(currentUrl, {
+        method,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+
+      if (REDIRECT_STATUSES.has(response.status)) {
+        const location = response.headers.get('location');
+        if (!location) {
+          throw new Error(
+            `Stripe redirect (${response.status}) missing Location header for ${currentUrl}`,
+          );
+        }
+        if (redirectCount === MAX_REDIRECTS) {
+          throw new Error(
+            `Exceeded maximum Stripe redirects (${MAX_REDIRECTS}) for ${url}`,
+          );
+        }
+        currentUrl = new URL(location, currentUrl).toString();
+        assertStripeOrigin(currentUrl);
+        continue;
+      }
+
+      if (response.url) {
+        assertStripeOrigin(response.url);
+      }
+      const body =
+        readBody && response.status === 200 ? await response.text() : '';
+      return {
+        status: response.status,
+        lastModified: response.headers.get('last-modified'),
+        body,
+      };
+    }
+    throw new Error(`Unexpected redirect termination for ${url}`);
   } finally {
     clearTimeout(timer);
   }
@@ -369,6 +402,7 @@ module.exports = {
   evaluateResourceChecks,
   extractStripeIframeHtmlPaths,
   extractStripeScriptUrls,
+  fetchStripeResource,
   hasExpectedInlineScript,
   parseArgs,
 };
