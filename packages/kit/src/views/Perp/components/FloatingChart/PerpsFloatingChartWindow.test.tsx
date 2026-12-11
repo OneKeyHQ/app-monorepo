@@ -20,6 +20,7 @@ const mockStorage = new Map<string, unknown>();
 const mockStorageSet = jest.fn((key: string, value: unknown) =>
   mockStorage.set(key, value),
 );
+const mockTokenSync = jest.fn<void, []>();
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
@@ -98,6 +99,9 @@ jest.mock('../PerpChartTradeSettingsPopover', () => ({
 jest.mock('./perpsFloatingChartInstrument', () => ({
   PERPS_FLOATING_CHART_PANEL_ID: 'floating',
 }));
+jest.mock('./usePerpsFloatingChartTokenSync', () => ({
+  usePerpsFloatingChartTokenSync: () => mockTokenSync(),
+}));
 
 /** An empty window of the page, as the floating chart module hands it over. */
 function createHost(titleBarShowsTitle: boolean): IFloatingChartHost {
@@ -157,6 +161,20 @@ describe('floating chart window of the web and the desktop app', () => {
     unmount();
     expect(host.window.document.body.childElementCount).toBe(0);
     expect(mockStopMirror).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows the token the page trades', () => {
+    const host = createHost(true);
+    const { rerender } = render(
+      <PerpsFloatingChartWindow coin="BTC" host={host} />,
+    );
+    expect(mockTokenSync).toHaveBeenCalled();
+
+    // Moved to the page's next token, it shows that token's chart.
+    rerender(<PerpsFloatingChartWindow coin="ETH" host={host} />);
+    expect(find(host, 'perp-floating-chart-window-chart')?.textContent).toBe(
+      'chart of ETH',
+    );
   });
 
   it('offers the compare symbols of the Perps page', () => {

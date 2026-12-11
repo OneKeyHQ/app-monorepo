@@ -30,6 +30,7 @@ import { PerpTestIDs } from '../../testIDs';
 import { PerpChartTradeSettingsPopover } from '../PerpChartTradeSettingsPopover';
 
 import { PERPS_FLOATING_CHART_PANEL_ID } from './perpsFloatingChartInstrument';
+import { usePerpsFloatingChartTokenSync } from './usePerpsFloatingChartTokenSync';
 
 // The account's lines and fills show read-only, so no quick order to offer.
 const CHART_TRADE_TOOLS = (
@@ -85,6 +86,8 @@ function PerpsFloatingChart({
   /** Heads the chart, in a window whose title bar does not show it. */
   title?: string;
 }) {
+  // The window moves with the token the page trades.
+  usePerpsFloatingChartTokenSync();
   const { instrument } = usePerpsChartPanelInstrument(coin);
   const { chartComponents: lines } = usePerpsNativeChartLines(
     false,
