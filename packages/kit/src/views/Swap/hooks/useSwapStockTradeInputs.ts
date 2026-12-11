@@ -27,6 +27,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { parseNetworkId } from '@onekeyhq/shared/src/utils/networkIdUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { shouldReserveSwapGas } from '@onekeyhq/shared/src/utils/swapEntryUtils';
@@ -187,15 +188,51 @@ function useStockInputTokenBalance({
   const accountNetworkReady = Boolean(
     !hasActiveAccount || activeAccount?.ready,
   );
-  const balanceOwnerScope = `${tokenScope}:${balanceAccountKey ?? ''}`;
+  // Key on what the lookup reads: the indexed account and the pay network's
+  // global derive type. Not the selector's current account or derive type,
+  // which a funding modal on top can switch to another chain.
+  const indexedAccountId = activeAccount?.indexedAccount?.id ?? '';
+  const lookupAccountId = indexedAccountId
+    ? undefined
+    : activeAccount?.account?.id;
+  const tokenNetworkImpl = tokenNetworkId
+    ? parseNetworkId({ networkId: tokenNetworkId }).impl
+    : '';
+  const [deriveTypeRevision, setDeriveTypeRevision] = useState(0);
+  useEffect(() => {
+    if (!tokenNetworkImpl) {
+      return;
+    }
+    const onGlobalDeriveTypeUpdate = ({
+      networkImpl,
+    }: {
+      networkImpl: string;
+    }) => {
+      if (networkImpl === tokenNetworkImpl) {
+        setDeriveTypeRevision((value) => value + 1);
+      }
+    };
+    appEventBus.on(
+      EAppEventBusNames.GlobalDeriveTypeUpdate,
+      onGlobalDeriveTypeUpdate,
+    );
+    return () => {
+      appEventBus.off(
+        EAppEventBusNames.GlobalDeriveTypeUpdate,
+        onGlobalDeriveTypeUpdate,
+      );
+    };
+  }, [tokenNetworkImpl]);
+  const balanceAccountOwner = `${activeAccount?.wallet?.id ?? ''}|${indexedAccountId}|${
+    lookupAccountId ?? ''
+  }|${deriveTypeRevision}`;
+  const balanceOwnerScope = `${tokenScope}:${balanceAccountOwner}`;
   const shouldFetchNetworkAccount = Boolean(
     enabled && tokenNetworkId && hasActiveAccount && accountNetworkReady,
   );
   const networkAccountScope = `${
     shouldFetchNetworkAccount ? '1' : '0'
-  }:${tokenNetworkId}:${activeAccount?.indexedAccount?.id ?? ''}:${
-    activeAccount?.account?.id ?? ''
-  }`;
+  }:${tokenNetworkId}:${balanceAccountOwner}`;
   const {
     result: networkAccountState,
     isLoading: networkAccountLoading,
@@ -215,10 +252,8 @@ function useStockInputTokenBalance({
           });
         const account =
           await backgroundApiProxy.serviceAccount.getNetworkAccount({
-            accountId: activeAccount?.indexedAccount?.id
-              ? undefined
-              : activeAccount?.account?.id,
-            indexedAccountId: activeAccount?.indexedAccount?.id ?? '',
+            accountId: lookupAccountId,
+            indexedAccountId,
             networkId: tokenNetworkId,
             deriveType: defaultDeriveType ?? 'default',
           });
@@ -234,8 +269,8 @@ function useStockInputTokenBalance({
       }
     },
     [
-      activeAccount?.account?.id,
-      activeAccount?.indexedAccount?.id,
+      indexedAccountId,
+      lookupAccountId,
       networkAccountScope,
       shouldFetchNetworkAccount,
       tokenNetworkId,

@@ -560,11 +560,30 @@ export function useSwapStockPayTokens({
         hasActiveAccount && result.cacheable && result.tokens.length > 0,
     },
   );
-  const payTokenDetailsReady =
-    payTokenDetailsState.scope === payTokenDetailsScope;
-  const payTokens = payTokenDetailsReady
-    ? payTokenDetailsState.tokens
-    : EMPTY_STOCK_PAY_TOKENS;
+  // The request scope follows the shared `num: 0` account, which a funding
+  // modal can switch to another chain while this panel cannot refetch. Pay
+  // token balances belong to the wallet, so show its last result meanwhile.
+  const payTokenDetailsOwnerScope = `${
+    shouldLoadPayTokenDetails ? '1' : '0'
+  }:${rawPayTokenKeys}:${
+    activeAccount?.indexedAccount?.id || activeAccount?.account?.id || ''
+  }:${stockNetworkId}`;
+  const lastPayTokenDetailsRef = useRef<{
+    ownerScope: string;
+    result: IStockPayTokenDetailsResult;
+  }>(undefined);
+  if (payTokenDetailsState.scope === payTokenDetailsScope) {
+    lastPayTokenDetailsRef.current = {
+      ownerScope: payTokenDetailsOwnerScope,
+      result: payTokenDetailsState,
+    };
+  }
+  const shownPayTokenDetails =
+    lastPayTokenDetailsRef.current?.ownerScope === payTokenDetailsOwnerScope
+      ? lastPayTokenDetailsRef.current.result
+      : undefined;
+  const payTokenDetailsReady = Boolean(shownPayTokenDetails);
+  const payTokens = shownPayTokenDetails?.tokens ?? EMPTY_STOCK_PAY_TOKENS;
   const selectablePayTokens = useMemo(
     () =>
       disableNativePayToken
@@ -580,9 +599,7 @@ export function useSwapStockPayTokens({
       }),
     [payToken, selectablePayTokens],
   );
-  const payTokenBalances = payTokenDetailsReady
-    ? payTokenDetailsState.balances
-    : undefined;
+  const payTokenBalances = shownPayTokenDetails?.balances;
   const displayPayTokenCandidate = useMemo(
     () =>
       resolveStockPayTokenDisplaySeed({
