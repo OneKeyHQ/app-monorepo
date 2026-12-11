@@ -230,13 +230,43 @@ export function getExtensionIndexHtml() {
 
 let expandTabId: number | undefined;
 
+const EXPANDED_TAB_LOOKUP = 'ONEKEY_EXPANDED_TAB_LOOKUP';
+
+export function setupExpandedTabLookup() {
+  if (typeof chrome.runtime.getContexts === 'function') return;
+
+  chrome.runtime.onMessage.addListener(
+    (message: unknown, sender, sendResponse) => {
+      if (
+        message !== EXPANDED_TAB_LOOKUP ||
+        sender.id !== chrome.runtime.id ||
+        sender.tab
+      ) {
+        return;
+      }
+
+      void chrome.tabs.getCurrent().then(
+        (tab) => sendResponse(tab?.id),
+        () => sendResponse(),
+      );
+      return true;
+    },
+  );
+}
+
 export function isExpandTabTradingPath(path: string | undefined) {
   return path === '/market' || path === '/perps';
 }
 
 async function findExpandTabId() {
-  if (!chrome.runtime.getContexts) {
-    return expandTabId;
+  if (typeof chrome.runtime.getContexts !== 'function') {
+    // A live renderer can identify its own tab after the worker restarts.
+    const tabId: unknown = await chrome.runtime
+      .sendMessage(EXPANDED_TAB_LOOKUP)
+      .catch(() => undefined);
+    return typeof tabId === 'number' && Number.isInteger(tabId) && tabId >= 0
+      ? tabId
+      : undefined;
   }
 
   // The service worker's cached ID can be lost on suspension. Contexts expose
@@ -265,14 +295,15 @@ async function openExpandTab(
         });
       });
       if (tab) {
-        expandTabId = tab.id;
+        // Wallet handoffs must not inherit a tab now showing Market or Perps.
+        if (expandTabId === tab.id) {
+          expandTabId = undefined;
+        }
         focusExistWindow({ windowId: tab.windowId });
         return tab;
       }
     }
-    const tab = await openUrlInTab(url);
-    expandTabId = tab?.id;
-    return tab;
+    return openUrlInTab(url);
   }
 
   const tab = await openUrlInTab(url, { tabId: expandTabId });

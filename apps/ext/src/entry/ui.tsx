@@ -28,6 +28,13 @@ function setupUiRuntimeLate() {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-require-imports
     require('@onekeyhq/shared/src/platformEnv').default;
 
+  if (platformEnv.isExtensionUiExpandTab) {
+    const { setupExpandedTabLookup } =
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('@onekeyhq/shared/src/utils/extUtils') as typeof import('@onekeyhq/shared/src/utils/extUtils');
+    setupExpandedTabLookup();
+  }
+
   if (platformEnv.isExtensionUiSidePanel) {
     const { setupSidePanelPortInUI } =
       // eslint-disable-next-line @typescript-eslint/no-require-imports

@@ -2,7 +2,7 @@
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
-import extUtils from './extUtils';
+import extUtils, { setupExpandedTabLookup } from './extUtils';
 
 const mockValues: Record<string, string> = {};
 let mockUuid = 0;
@@ -119,6 +119,8 @@ describe('expand tab trading navigation', () => {
   const origin = 'chrome-extension://onekey';
   const windowId = 12;
   const getContexts = jest.fn();
+  const getTab = jest.fn();
+  const sendMessage = jest.fn();
   const updateTab = jest.fn();
   const createTab = jest.fn();
   const updateWindow = jest.fn();
@@ -128,8 +130,10 @@ describe('expand tab trading navigation', () => {
       runtime: {
         getURL: (path: string) => origin + path,
         getContexts,
+        sendMessage,
       },
       tabs: {
+        get: getTab,
         update: updateTab,
         create: createTab,
       },
@@ -183,5 +187,103 @@ describe('expand tab trading navigation', () => {
       expect.any(Function),
     );
     expect(updateTab).not.toHaveBeenCalled();
+  });
+
+  it('finds a live expanded renderer when getContexts is unavailable', async () => {
+    Object.assign(chrome.runtime, { getContexts: undefined });
+    sendMessage.mockResolvedValueOnce(23);
+    const tab = { id: 23, windowId };
+    updateTab.mockImplementationOnce(
+      (_id, _options, callback: (result: typeof tab) => void) => callback(tab),
+    );
+
+    await expect(extUtils.openExpandTab({ path: '/perps' })).resolves.toBe(tab);
+
+    expect(sendMessage).toHaveBeenCalledWith('ONEKEY_EXPANDED_TAB_LOOKUP');
+    expect(updateTab).toHaveBeenCalledWith(
+      23,
+      { url: `${origin}/ui-expand-tab.html#/perps`, active: true },
+      expect.any(Function),
+    );
+    expect(createTab).not.toHaveBeenCalled();
+  });
+
+  it('opens a new tab when no expanded renderer responds on older Chrome', async () => {
+    Object.assign(chrome.runtime, { getContexts: undefined });
+    sendMessage.mockRejectedValueOnce(new OneKeyLocalError('No receiver'));
+    const tab = { id: 24, windowId };
+    createTab.mockImplementationOnce(
+      (_options, callback: (result: typeof tab) => void) => callback(tab),
+    );
+
+    await expect(extUtils.openExpandTab({ path: '/market' })).resolves.toBe(
+      tab,
+    );
+
+    expect(updateTab).not.toHaveBeenCalled();
+    expect(createTab).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not give wallet handoffs a rediscovered trading tab', async () => {
+    const tradingTab = { id: 23, windowId };
+    const walletTab = { id: 24, windowId };
+    getContexts.mockResolvedValueOnce([
+      { tabId: tradingTab.id, documentUrl: `${origin}/ui-expand-tab.html#/` },
+    ]);
+    updateTab.mockImplementationOnce(
+      (_id, _options, callback: (result: typeof tradingTab) => void) =>
+        callback(tradingTab),
+    );
+    getTab.mockImplementationOnce(
+      (_id, callback: (result: typeof tradingTab) => void) =>
+        callback(tradingTab),
+    );
+    createTab.mockImplementationOnce(
+      (_options, callback: (result: typeof walletTab) => void) =>
+        callback(walletTab),
+    );
+
+    await expect(extUtils.openExpandTab({ path: '/perps' })).resolves.toBe(
+      tradingTab,
+    );
+    await expect(
+      extUtils.openExpandTab({ path: '/approval-list' }),
+    ).resolves.toBe(walletTab);
+
+    expect(updateTab).toHaveBeenCalledTimes(1);
+    expect(getTab).not.toHaveBeenCalled();
+    expect(createTab).toHaveBeenCalledWith(
+      { url: `${origin}/ui-expand-tab.html#/approval-list` },
+      expect.any(Function),
+    );
+  });
+});
+
+describe('expanded tab lookup responder', () => {
+  it('returns its own tab ID only for an internal caller outside tabs', async () => {
+    type Listener = Parameters<typeof chrome.runtime.onMessage.addListener>[0];
+    const addListener = jest.fn<void, [Listener]>();
+    const getCurrent = jest.fn(async () => ({ id: 23 }));
+    Object.assign(chrome, {
+      runtime: { id: 'onekey', onMessage: { addListener } },
+      tabs: { getCurrent },
+    });
+    setupExpandedTabLookup();
+    const listen = addListener.mock.lastCall?.[0];
+    if (!listen) throw new OneKeyLocalError('Missing lookup listener');
+
+    const answer = jest.fn();
+    expect(listen('unrelated', { id: 'onekey' }, answer)).toBeUndefined();
+    expect(
+      listen('ONEKEY_EXPANDED_TAB_LOOKUP', { id: 'external' }, answer),
+    ).toBeUndefined();
+    expect(getCurrent).not.toHaveBeenCalled();
+
+    const tabId = await new Promise((resolve) => {
+      expect(
+        listen('ONEKEY_EXPANDED_TAB_LOOKUP', { id: 'onekey' }, resolve),
+      ).toBe(true);
+    });
+    expect(tabId).toBe(23);
   });
 });
