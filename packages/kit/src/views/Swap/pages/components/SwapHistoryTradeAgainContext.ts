@@ -10,6 +10,7 @@ import type { RefObject } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ISwapHistoryTradeAgainHandler } from '@onekeyhq/shared/src/routes/swap';
+import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   swrCacheUtils,
   swrKeys,
@@ -148,10 +149,7 @@ export function isTradeAgainAllowedInMarketModal(
   if (marketNonStockTrade) {
     return (
       params.swapTabSwitchType !== ESwapTabSwitchType.STOCK &&
-      !(
-        platformEnv.isNative &&
-        params.swapTabSwitchType === ESwapTabSwitchType.LIMIT
-      )
+      !isSwapProModeActive(params.swapTabSwitchType, platformEnv.isNative)
     );
   }
   if (!marketStockTrade) return true;

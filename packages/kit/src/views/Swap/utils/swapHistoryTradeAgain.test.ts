@@ -4,6 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   swrCacheUtils,
   swrKeys,
@@ -244,7 +245,9 @@ describe('swap history Trade Again', () => {
           );
         expect(allowed(ESwapTabSwitchType.STOCK)).toBe(false);
         expect(allowed(ESwapTabSwitchType.BRIDGE)).toBe(true);
-        expect(allowed(ESwapTabSwitchType.LIMIT)).toBe(!isNative);
+        expect(allowed(ESwapTabSwitchType.LIMIT)).toBe(
+          !isSwapProModeActive(ESwapTabSwitchType.LIMIT, isNative),
+        );
       } finally {
         platform.restore();
       }
