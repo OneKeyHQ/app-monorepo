@@ -159,7 +159,7 @@ afterEach(() => {
 
 describe('AppResetStartupGate', () => {
   describe('with no reset marker in the control store', () => {
-    it('renders the app in its first commit and never asks the background', async () => {
+    it('renders the app in its first commit when the answer is in before the first render, as on native', async () => {
       setStartupRead('clear');
 
       renderGate();
@@ -180,7 +180,7 @@ describe('AppResetStartupGate', () => {
       expect(mockTakeStartupRead).toHaveBeenCalledTimes(1);
     });
 
-    it('renders nothing while the read is still running, then the app, without the background', async () => {
+    it('renders nothing until the read made at mount answers, as on web, then the app without the background', async () => {
       const read = Promise.withResolvers<IAppResetStartupRead>();
       mockPeekStartupRead.mockReturnValue(undefined);
       mockTakeStartupRead.mockReturnValue(read.promise);

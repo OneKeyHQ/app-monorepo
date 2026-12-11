@@ -21689,6 +21689,7 @@
     "packages/kit-bg/src/apis/RemoteApiProxyBase.ts": 3859,
     "packages/kit-bg/src/apis/TravelModeCommandDispatcher.ts": 17846,
     "packages/kit-bg/src/apis/TravelModeDappRequestIngress.ts": 22392,
+    "packages/kit-bg/src/apis/appResetStartupMarker.ts": 18234,
     "packages/kit-bg/src/apis/backgroundApiPermissions.ts": 23879,
     "packages/kit-bg/src/apis/backgroundApiRuntimeLaunch.ts": 14638,
     "packages/kit-bg/src/apis/lazyServiceProxy.ts": 14377,

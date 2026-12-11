@@ -22,8 +22,9 @@ import {
 export function AppResetStartupGate({ children }: PropsWithChildren) {
   const intl = useIntl();
   // `null` renders the app, `undefined` is still checking. Without a marker
-  // in the control store there is no reset to resolve, so the app is in the
-  // first commit instead of waiting for the background service to say so.
+  // in the control store there is no reset to resolve, so the app does not
+  // wait for the background service to say so. Native has that answer before
+  // the first render and puts the app in the first commit.
   const [operationId, setOperationId] = useState<string | null | undefined>(
     () => (peekAppResetStartupRead() === 'clear' ? null : undefined),
   );

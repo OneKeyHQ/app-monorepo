@@ -1,7 +1,6 @@
-// The startup gate has to read the reset marker the way the background does,
-// before the background service can answer.
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports
-import { readAppResetMarker } from '@onekeyhq/kit-bg/src/services/appResetState';
+import { readAppResetStartupMarker } from '@onekeyhq/kit-bg/src/apis/appResetStartupMarker';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 /**
  * What the reset control store says, read without the background service.
@@ -11,34 +10,49 @@ import { readAppResetMarker } from '@onekeyhq/kit-bg/src/services/appResetState'
  */
 export type IAppResetStartupRead = 'clear' | 'check';
 
+// Only the kind of failure is logged: the message of a parse error can quote
+// the stored value.
+function describeReadFailure(error: unknown) {
+  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+  return `name=${typeof name === 'string' ? name : 'unknown'} code=${
+    typeof code === 'string' || typeof code === 'number' ? code : 'none'
+  }`;
+}
+
 async function readControlStore(): Promise<IAppResetStartupRead> {
   try {
-    return (await readAppResetMarker()) ? 'check' : 'clear';
-  } catch {
+    return (await readAppResetStartupMarker()) ? 'check' : 'clear';
+  } catch (error) {
+    defaultLogger.app.error.log(
+      `[AppResetStartupGate] control store read failed: ${describeReadFailure(error)}`,
+    );
     return 'check';
   }
 }
 
-// The first mount's read starts while the bundle is still being evaluated, so
-// its answer is normally in before React renders the gate: on web, desktop and
-// the extension the IndexedDB request runs alongside the rest of startup, and
-// on native MMKV answers within the same task.
-const initialRead = readControlStore();
-let startupRead: Promise<IAppResetStartupRead> | undefined = initialRead;
+// Only native decides from a read taken before the gate mounts. There this
+// process is the store's only writer and a reset starts from the mounted app,
+// so the answer cannot change in between, and MMKV gives it within the task
+// that loads this module. Elsewhere other pages share the store (web tabs,
+// extension pages) and can start a reset at any time, so the gate reads the
+// store when it mounts.
+const initialRead = platformEnv.isNative ? readControlStore() : undefined;
+let startupRead = initialRead;
 let startupResult: IAppResetStartupRead | undefined;
-void initialRead.then((result) => {
+void initialRead?.then((result) => {
   if (startupRead === initialRead) startupResult = result;
 });
 
-/** The answer of the startup read if it is already in. Never waits. */
+/** The answer of the read taken at module load if it is in. Never waits. */
 export function peekAppResetStartupRead(): IAppResetStartupRead | undefined {
   return startupResult;
 }
 
 /**
- * The read one mount of the startup gate decides from. The first mount takes
- * the read started at module load. A later mount is not app startup any more,
- * so it reads the store again instead of reusing that answer.
+ * The read one mount of the startup gate decides from: a read of the store
+ * made now, except for the first mount on native, which takes the read started
+ * at module load. A later mount is not app startup any more, so it never
+ * reuses that answer.
  */
 export function takeAppResetStartupRead(): Promise<IAppResetStartupRead> {
   const read = startupRead ?? readControlStore();
