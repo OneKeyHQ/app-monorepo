@@ -19,6 +19,7 @@ import createWebModalNavigator from './createWebModalNavigator';
 type IModalFixture = {
   key: string;
   stackBackdrop?: 'shared' | 'separate';
+  dimsWhenCovered?: boolean;
   instant?: boolean;
 };
 
@@ -56,6 +57,7 @@ jest.mock('@react-navigation/core', () => ({
           render: () => null,
           options: {
             stackBackdrop: modal.stackBackdrop,
+            dimsWhenCovered: modal.dimsWhenCovered,
             disableEnterExitAnimation: modal.instant,
           },
         },
@@ -263,4 +265,110 @@ it('resyncs an open modal across the breakpoint and uses the latest layout when 
     mockIsWide = true;
     mockScreenHeight = 800;
   }
+});
+
+// QA 086: every modal that could open over an Earn window had to ask for the
+// backdrop itself, and the wallet's confirmation never did
+describe('a window that asks to be dimmed under whatever covers it', () => {
+  const windowUnder: IModalFixture = { key: 'window', dimsWhenCovered: true };
+  const confirmation: IModalFixture = { key: 'confirmation' };
+  const activeState = (modals: IModalFixture[]) => ({
+    index: modals.length,
+    routes: [
+      { key: 'main', name: ERootRoutes.Main },
+      ...modals.map(({ key }) => ({ key, name: ERootRoutes.Modal })),
+    ],
+  });
+  // The fixtures arrive as arguments, so no prop is made where it is passed
+  const renderModals = (testRoot: IRootFixture, modals: IModalFixture[]) => (
+    <TestModals root={testRoot} modals={modals} />
+  );
+  const mount = (initial: IModalFixture[]) => {
+    let state: IRootState = activeState(initial);
+    const listeners = new Set<() => void>();
+    const root = {
+      getState: () => state,
+      addListener: (_name: string, callback: () => void) => {
+        listeners.add(callback);
+        return () => listeners.delete(callback);
+      },
+    };
+    const frames: FrameRequestCallback[] = [];
+    const originalRequestFrame = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      frames.push(callback);
+    const view = render(renderModals(root, initial));
+    act(() => frames.splice(0).forEach((frame) => frame(0)));
+    return {
+      view,
+      update: (active: IModalFixture[]) => {
+        state = activeState(active);
+        act(() => listeners.forEach((listener) => listener()));
+        view.rerender(renderModals(root, active));
+        act(() => frames.splice(0).forEach((frame) => frame(0)));
+      },
+      inModal: (modal: IModalFixture) => within(view.getByTestId(modal.key)),
+      done: () => {
+        view.unmount();
+        globalThis.requestAnimationFrame = originalRequestFrame;
+      },
+    };
+  };
+
+  it('gives a modal with no flag of its own the backdrop, and keeps the window in place', () => {
+    const { update, inModal, done } = mount([windowUnder]);
+    try {
+      update([windowUnder, confirmation]);
+      expect(
+        inModal(confirmation).getByTestId('app-modal-stacked-backdrop').style
+          .opacity,
+      ).toBe('1');
+      // Under a window over it, as under a page: no step back, no shrink
+      expect(
+        inModal(windowUnder).getByTestId('APP-Modal-Screen').style.transform,
+      ).toBe('');
+    } finally {
+      done();
+    }
+  });
+
+  it('does so for a modal mounted in the same pass as the window', () => {
+    const { inModal, done } = mount([windowUnder, confirmation]);
+    try {
+      expect(
+        inModal(confirmation).queryByTestId('app-modal-stacked-backdrop'),
+      ).not.toBeNull();
+    } finally {
+      done();
+    }
+  });
+
+  it('leaves a window that does not ask as it was', () => {
+    const plain: IModalFixture = { key: 'plain' };
+    const { update, inModal, done } = mount([plain]);
+    try {
+      update([plain, confirmation]);
+      expect(
+        inModal(confirmation).queryByTestId('app-modal-stacked-backdrop'),
+      ).toBeNull();
+      expect(
+        inModal(plain).getByTestId('APP-Modal-Screen').style.transform,
+      ).toBe('translateY(-30px) scale(0.95)');
+    } finally {
+      done();
+    }
+  });
+
+  it("keeps a covering modal's own choice of a shared backdrop", () => {
+    const shared: IModalFixture = { key: 'shared', stackBackdrop: 'shared' };
+    const { update, inModal, done } = mount([windowUnder]);
+    try {
+      update([windowUnder, shared]);
+      expect(
+        inModal(shared).queryByTestId('app-modal-stacked-backdrop'),
+      ).toBeNull();
+    } finally {
+      done();
+    }
+  });
 });

@@ -162,7 +162,7 @@ const EarnTokenSelectModal = LazyLoad(
     ),
 );
 
-export const StakingModalRouter: IModalFlowNavigatorConfig<
+const stakingModalRoutes: IModalFlowNavigatorConfig<
   EModalStakingRoutes | EModalAssetDetailRoutes,
   IModalStakingParamList & IModalAssetDetailsParamList
 >[] = [
@@ -332,3 +332,13 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     IModalStakingParamList & IModalAssetDetailsParamList
   >[]),
 ];
+
+// Every DeFi window dims under whatever opens over it: its own pickers, the
+// wallet's confirmation, Swap, Receive, the account selector. Said here once
+// for the windows, rather than by each modal that may open over one, where
+// the next one is always forgotten (QA 086: the confirmation over an Earn
+// window had no backdrop of its own)
+export const StakingModalRouter = stakingModalRoutes.map((route) => ({
+  ...route,
+  dimsWhenCovered: route.dimsWhenCovered ?? true,
+}));
