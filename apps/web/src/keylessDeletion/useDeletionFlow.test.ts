@@ -203,6 +203,46 @@ it('blocks the old challenge after the server reports expiry and the resend is l
   expect(result.current.screen.step).toBe('email');
 });
 
+it('refreshes OTP expiry on a successful resend using server time, separately from the cooldown', async () => {
+  const client = createClientFixture();
+  const challenge = {
+    challengeId: 'fixture-challenge',
+    maskedEmail: 'd***@example.invalid',
+    serverTime,
+    expiresAt: '2030-01-01T00:09:58Z',
+    resendAfterSeconds: 60,
+  };
+  client.sendDeletionOtp
+    .mockResolvedValueOnce(challenge)
+    .mockResolvedValueOnce({
+      ...challenge,
+      challengeId: 'fixture-resend',
+      serverTime: '2030-01-01T00:01:00Z',
+      expiresAt: '2030-01-01T00:10:57Z',
+    });
+  const { result } = renderFlow(client);
+  await waitFor(() => expect(result.current.screen.step).toBe('identity'));
+  const now = jest.spyOn(globalThis.performance, 'now').mockReturnValue(1000);
+  try {
+    await act(async () => result.current.signIn('google'));
+    expect(result.current.screen).toMatchObject({
+      step: 'confirm',
+      challengeExpiresAt: 599_000,
+      resendAt: 61_000,
+    });
+    now.mockReturnValue(61_000);
+    await act(async () => result.current.sendDeletionOtp());
+    expect(result.current.screen).toMatchObject({
+      step: 'confirm',
+      challenge: { challengeId: 'fixture-resend' },
+      challengeExpiresAt: 658_000,
+      resendAt: 121_000,
+    });
+  } finally {
+    now.mockRestore();
+  }
+});
+
 it('reports a delete error directly and respects the server cooldown', async () => {
   const client = createClientFixture();
   client.deleteShare
@@ -539,49 +579,136 @@ it('distinguishes a failed result request from a successful unknown result', asy
   expect(client.deleteShare).not.toHaveBeenCalled();
 });
 
-it('only checks an uncertain delete when requested and never submits it again', async () => {
-  const client = createClientFixture();
-  client.deleteShare.mockRejectedValueOnce(
-    new DOMException('Request timed out', 'TimeoutError'),
-  );
-  client.getResult
-    .mockResolvedValueOnce({ status: 'not_submitted' })
-    .mockResolvedValueOnce({
-      ...historicalReceipt,
+it.each([
+  new TypeError('Failed to fetch'),
+  new SyntaxError('Unknown deletion success response.'),
+  new DeletionError({ code: 'SERVICE_UNAVAILABLE' }),
+])(
+  'reports an unconfirmed delete and preserves the key for an explicit retry: %p',
+  async (failure) => {
+    const client = createClientFixture();
+    const timeout = new DOMException('Request timed out', 'TimeoutError');
+    client.deleteShare
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(timeout);
+    const onNotSubmitted = jest.fn();
+    const onUnconfirmed = jest.fn();
+    client.getResult
+      .mockResolvedValueOnce({ status: 'not_submitted' })
+      .mockResolvedValueOnce({
+        ...historicalReceipt,
+        currentShareStatus: 'absent',
+      });
+    const { result, history } = renderFlow(client);
+    await waitFor(() => expect(result.current.screen.step).toBe('identity'));
+    await act(async () => result.current.signIn('google'));
+    await act(async () =>
+      result.current.submit('01234567', [...WARNING_CODES], onUnconfirmed),
+    );
+    const key = client.deleteShare.mock.calls[0]?.[1];
+
+    expect(onUnconfirmed).toHaveBeenCalledTimes(1);
+    expect(client.getResult).not.toHaveBeenCalled();
+    expect(history.has(token)).toBe(false);
+    expect(result.current.screen).toMatchObject({
+      step: 'confirm',
+      key,
+      uncertainDeletion: 'unconfirmed',
+    });
+
+    await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
+    expect(result.current.screen).toMatchObject({
+      step: 'confirm',
+      key,
+      uncertainDeletion: undefined,
+    });
+
+    expect(onNotSubmitted).toHaveBeenCalledTimes(1);
+    expect(client.deleteShare).toHaveBeenCalledTimes(1);
+
+    await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
+    expect(client.getResult).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      result.current.submit('01234567', [...WARNING_CODES], onUnconfirmed),
+    );
+    expect(onUnconfirmed).toHaveBeenCalledTimes(2);
+    expect(client.deleteShare.mock.calls[1]?.[1]).toBe(key);
+    await act(async () => result.current.checkDeleteOutcome(onNotSubmitted));
+    expect(onNotSubmitted).toHaveBeenCalledTimes(1);
+    expect(result.current.screen.step).toBe('result');
+    expect(history.get(token)?.result).toMatchObject({
       currentShareStatus: 'absent',
     });
-  const { result, history } = renderFlow(client);
-  await waitFor(() => expect(result.current.screen.step).toBe('identity'));
-  await act(async () => result.current.signIn('google'));
-  await act(async () => result.current.submit('01234567', [...WARNING_CODES]));
-  const key = client.deleteShare.mock.calls[0]?.[1];
+    expect(client.getResult).toHaveBeenCalledTimes(2);
+    expect(client.deleteShare).toHaveBeenCalledTimes(2);
+  },
+);
 
-  expect(client.getResult).not.toHaveBeenCalled();
-  expect(history.has(token)).toBe(false);
-  expect(result.current.screen).toMatchObject({
-    step: 'confirm',
-    key,
-    uncertainDeletion: 'unconfirmed',
-  });
+it.each(['delete', 'resend'] as const)(
+  'preserves the delete key and retry deadline when %s requires sign-in after not_submitted',
+  async (source) => {
+    const now = jest.spyOn(globalThis.performance, 'now').mockReturnValue(1000);
+    try {
+      const client = createClientFixture();
+      const authExpired = new DeletionError({ code: 'AUTH_EXPIRED' });
+      client.deleteShare.mockRejectedValueOnce(
+        source === 'delete'
+          ? new TypeError('Failed to fetch')
+          : new DeletionError({
+              code: 'SERVICE_UNAVAILABLE',
+              retryAfterSeconds: 120,
+            }),
+      );
+      if (source === 'delete') {
+        client.deleteShare.mockRejectedValueOnce(
+          new DeletionError({ code: 'AUTH_EXPIRED', retryAfterSeconds: 60 }),
+        );
+      }
+      client.getResult.mockResolvedValueOnce({ status: 'not_submitted' });
+      const { result } = renderFlow(client);
+      const submit = async () =>
+        act(async () => result.current.submit('01234567', [...WARNING_CODES]));
+      await waitFor(() => expect(result.current.screen.step).toBe('identity'));
+      await act(async () => result.current.signIn('google'));
+      await submit();
+      const key = client.deleteShare.mock.calls[0]?.[1];
 
-  await act(async () => result.current.checkDeleteOutcome());
-  expect(result.current.screen).toMatchObject({
-    step: 'confirm',
-    key,
-    uncertainDeletion: 'not_found',
-  });
+      await act(async () => result.current.checkDeleteOutcome());
+      expect(result.current.screen).toMatchObject({
+        step: 'confirm',
+        uncertainDeletion: undefined,
+      });
+      if (source === 'delete') {
+        await submit();
+      } else {
+        now.mockReturnValue(61_000);
+        client.sendDeletionOtp.mockRejectedValueOnce(authExpired);
+        await act(async () => result.current.sendDeletionOtp());
+      }
 
-  await act(async () => result.current.sendDeletionOtp());
-  expect(client.sendDeletionOtp).toHaveBeenCalledTimes(1);
+      expect(result.current.screen.step).toBe('identity');
+      await act(async () => result.current.signIn('google'));
+      const deadline = source === 'delete' ? 61_000 : 121_000;
+      expect(result.current.screen).toMatchObject({
+        step: 'confirm',
+        key,
+        deleteRetryAt: deadline,
+      });
 
-  await act(async () => result.current.checkDeleteOutcome());
-  expect(result.current.screen.step).toBe('result');
-  expect(history.get(token)?.result).toMatchObject({
-    currentShareStatus: 'absent',
-  });
-  expect(client.getResult).toHaveBeenCalledTimes(2);
-  expect(client.deleteShare).toHaveBeenCalledTimes(1);
-});
+      const attempts = client.deleteShare.mock.calls.length;
+      now.mockReturnValue(deadline - 1);
+      await submit();
+      expect(client.deleteShare).toHaveBeenCalledTimes(attempts);
+      now.mockReturnValue(deadline);
+      await submit();
+      expect(client.deleteShare).toHaveBeenCalledTimes(attempts + 1);
+      expect(client.deleteShare.mock.lastCall?.[1]).toBe(key);
+    } finally {
+      now.mockRestore();
+    }
+  },
+);
 
 it('ends an uncertain deletion when a manual result check rejects the link', async () => {
   const client = createClientFixture();
