@@ -16,6 +16,7 @@ export function useEarnAccountTotalEarned(
     IAccountSelectorActiveAccountInfo,
     'account' | 'indexedAccount'
   >,
+  options?: { enabled?: boolean },
 ) {
   const indexedAccountId =
     activeAccount.account?.indexedAccountId || activeAccount.indexedAccount?.id;
@@ -28,6 +29,7 @@ export function useEarnAccountTotalEarned(
       account: activeAccount.account,
       indexedAccountId,
     }),
+    enabled: options?.enabled,
   });
   return { totalEarned: account, refreshTotalEarned: refresh };
 }

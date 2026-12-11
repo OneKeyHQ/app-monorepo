@@ -20,6 +20,10 @@ import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import { SupportAvatar } from './SupportAvatar';
 
+// A softer corner where a bubble meets the next one of its group.
+const BUBBLE_RADIUS = 18;
+const GROUPED_RADIUS = 6;
+
 // A one-line bubble on the side its author would take once loaded.
 export function MessagePartSkeleton({
   isAdmin,
@@ -39,7 +43,7 @@ export function MessagePartSkeleton({
       {isAdmin ? (
         <Skeleton w={28} h={28} radius="round" flexShrink={0} />
       ) : null}
-      <Skeleton w={width} h={48} radius={20} flexShrink={1} />
+      <Skeleton w={width} h={44} radius={BUBBLE_RADIUS} flexShrink={1} />
     </XStack>
   );
 }
@@ -137,6 +141,9 @@ export function MessagePart({
     <XStack
       alignSelf={part.isAdmin ? 'flex-start' : 'flex-end'}
       maxWidth={part.isAdmin ? '96%' : '85%'}
+      // A bubble sizes to its text, and a form field has none: it would
+      // collapse to the width of its label.
+      width={part.form ? '96%' : undefined}
       alignItems="flex-end"
       gap="$2"
       mb={lastInGroup ? '$4' : '$1'}
@@ -151,18 +158,32 @@ export function MessagePart({
           <SupportAvatar avatar={part.avatar} size={28} />
         </YStack>
       ) : null}
-      <YStack flexShrink={1} minWidth={0} gap="$1.5">
+      <YStack
+        flexShrink={1}
+        flexGrow={part.form ? 1 : 0}
+        minWidth={0}
+        gap="$1.5"
+      >
         <YStack
-          borderRadius={20}
-          borderTopLeftRadius={part.isAdmin && !firstInGroup ? 4 : 20}
-          borderTopRightRadius={!part.isAdmin && !firstInGroup ? 4 : 20}
-          borderBottomLeftRadius={part.isAdmin && !lastInGroup ? 4 : 20}
-          borderBottomRightRadius={!part.isAdmin && !lastInGroup ? 4 : 20}
-          bg={part.isAdmin ? '$bgApp' : '$bgInverse'}
-          borderWidth={part.isAdmin ? 1 : 0}
-          borderColor="$borderSubdued"
-          px="$4"
-          py="$3"
+          borderRadius={BUBBLE_RADIUS}
+          borderCurve="continuous"
+          borderTopLeftRadius={
+            part.isAdmin && !firstInGroup ? GROUPED_RADIUS : BUBBLE_RADIUS
+          }
+          borderTopRightRadius={
+            !part.isAdmin && !firstInGroup ? GROUPED_RADIUS : BUBBLE_RADIUS
+          }
+          borderBottomLeftRadius={
+            part.isAdmin && !lastInGroup ? GROUPED_RADIUS : BUBBLE_RADIUS
+          }
+          borderBottomRightRadius={
+            !part.isAdmin && !lastInGroup ? GROUPED_RADIUS : BUBBLE_RADIUS
+          }
+          // A quiet fill instead of an outline: replies read as one surface,
+          // and the translucent token stays visible in dark mode.
+          bg={part.isAdmin ? '$bgStrong' : '$bgInverse'}
+          px="$3.5"
+          py="$2.5"
           gap="$2"
         >
           {part.blocks.map((block, index) => (
