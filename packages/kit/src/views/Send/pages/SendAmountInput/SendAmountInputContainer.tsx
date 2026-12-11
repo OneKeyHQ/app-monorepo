@@ -1686,14 +1686,20 @@ function SendAmountInputContainer({
       .toFixed();
   }, [isUseFiat, privateSendMaxTokenAmount, tokenDetails?.price]);
 
-  // Max in fiat stands for the exact spendable balance: its fiat figure,
-  // converted back and floored to the token's decimals, can fall a unit
-  // short. A private send of a native token keeps its own Max, which holds
-  // gas back.
-  const fiatMaxTokenAmount =
-    isUseFiat && isMaxSend && !isPrivateSendNativeToken
-      ? maxBalance
+  // Max in fiat sends exactly the balance it was set to: its fiat figure,
+  // cut to six decimals, converts back a unit short. It holds while Max is
+  // set and the amount is still that figure, so coins selected afterwards or
+  // a balance that moves can't change what is sent. A private send of a
+  // native token keeps its own Max, which holds gas back.
+  const [fiatMax, setFiatMax] = useState<{ fiat: string; token: string }>();
+  const activeFiatMax =
+    isUseFiat &&
+    isMaxSend &&
+    !isPrivateSendNativeToken &&
+    fiatMax?.fiat === amount
+      ? fiatMax
       : undefined;
+  const fiatMaxTokenAmount = activeFiatMax?.token;
   const linkedAmount = useMemo(() => {
     const amountBN = new BigNumber(amount || 0);
     // For Lightning in BTC mode, the input is in BTC but price is per-sat.
@@ -2454,7 +2460,7 @@ function SendAmountInputContainer({
       // here matches the value submitted to the vault. Without this, fiat
       // mode could pass min/balance checks against the raw fiat/price result
       // while the user actually sends a smaller, floored value.
-      const tokenAmountBN =
+      let tokenAmountBN =
         isUseFiat && priceBN.isGreaterThan(0)
           ? floorFiatDerivedTokenAmount({
               amount: amountBN.dividedBy(priceBN),
@@ -2462,6 +2468,15 @@ function SendAmountInputContainer({
               decimals: tokenDetails?.info.decimals,
             })
           : amountBN;
+      // Max in fiat is checked as the balance it sends, in the unit checked
+      // here (sats for Lightning)
+      if (activeFiatMax && value === activeFiatMax.fiat) {
+        tokenAmountBN = new BigNumber(
+          isLightningNetwork && lnUnit === ELightningUnit.BTC
+            ? chainValueUtils.convertBtcToSats(activeFiatMax.token)
+            : activeFiatMax.token,
+        );
+      }
 
       if (starknetPrivacyKind) {
         if (isUseFiat && (!priceBN.isFinite() || !priceBN.gt(0))) {
@@ -2623,6 +2638,7 @@ function SendAmountInputContainer({
       return undefined;
     },
     [
+      activeFiatMax,
       intl,
       isLightningNetwork,
       lnUnit,
@@ -2676,6 +2692,12 @@ function SendAmountInputContainer({
     if (!form.getValues('amount')) return;
     void form.trigger('amount');
   }, [form, maxBalance, tokenDetails?.balanceParsed]);
+
+  // Max in fiat was validated as its fiat figure before it took effect:
+  // check it again as the balance it sends
+  useEffect(() => {
+    if (activeFiatMax) void form.trigger('amount');
+  }, [activeFiatMax, form]);
 
   // The check before signing found a higher Binance minimum: the amount the
   // user comes back to is held against it right away.
@@ -2922,6 +2944,8 @@ function SendAmountInputContainer({
         decimals,
         compactResult: true,
       });
+      if (isUseFiat && stage === 100)
+        setFiatMax({ fiat: result, token: maxBalance });
       form.setValue('amount', result, { shouldValidate: true });
       setIsMaxSend(stage === 100 && !starknetPrivacyKind);
     },
@@ -5547,6 +5571,8 @@ function SendAmountInputContainer({
               if (maxInputAmount === undefined) {
                 return;
               }
+              if (isUseFiat && !isPrivateSendNativeToken)
+                setFiatMax({ fiat: maxInputAmount, token: maxBalance });
               form.setValue('amount', maxInputAmount, {
                 shouldValidate: true,
               });
