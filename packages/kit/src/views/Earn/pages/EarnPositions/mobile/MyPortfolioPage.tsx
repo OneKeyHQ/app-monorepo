@@ -1301,6 +1301,14 @@ export function MyPortfolioPage({
                               isPositionsUnavailable={positionsError}
                               isPositionsLoading={shouldWaitForPositions}
                               onRetryLedger={refreshRewards}
+                              // The page's own failure line gives way to the
+                              // refresh beside Net Worth once protocols show:
+                              // the tab then says a failed read itself
+                              onRetryPositions={
+                                settledError && retryFromNetWorth
+                                  ? retryPortfolioSources
+                                  : undefined
+                              }
                               isLoadingMore={isRewardsLoadingMore}
                               claimableGroups={claimableGroups}
                               pendingGroups={pendingGroups}
