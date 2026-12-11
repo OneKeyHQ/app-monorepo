@@ -241,6 +241,22 @@ function ReceiveSelectorContent() {
   const handleBuyOnPress = useCallback(
     async ({ onPress }: { onPress: () => void }) => {
       if (token && isSupported) {
+        // This branch returns before the WalletActionBuy trigger, which owns
+        // the backup gate for the generic entry. Callers may pass an empty
+        // walletId, so the owner wallet is derived from the account first.
+        const ownerWalletId =
+          (accountId
+            ? accountUtils.getWalletIdFromAccountId({ accountId })
+            : '') ||
+          walletId ||
+          '';
+        if (
+          await backgroundApiProxy.serviceAccount.checkIsWalletNotBackedUp({
+            walletId: ownerWalletId,
+          })
+        ) {
+          return;
+        }
         if (
           await tryOpenHeadlessBuy({
             networkId: networkId ?? '',
@@ -274,7 +290,7 @@ function ReceiveSelectorContent() {
       }
       onPress();
     },
-    [token, isSupported, networkId, accountId],
+    [token, isSupported, networkId, accountId, walletId],
   );
 
   const handleSwapOnPress = useCallback(() => {
