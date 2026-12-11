@@ -14,7 +14,7 @@
  * Human Architect (`owner: architect`).
  */
 
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -354,8 +354,15 @@ function buildPlatformMatrix(changedFiles, repoRoot) {
         const match = entry.files[0].match(PLATFORM_EXT_RE);
         if (match) {
           const sibling = `${match[1]}.${expected}${match[3]}`;
-          // Only report a missing sibling when a real checkout confirms it exists.
-          if (repoRoot && fs.existsSync(path.join(repoRoot, sibling))) {
+          // Read the committed tree so this check also works without a worktree.
+          const type =
+            repoRoot &&
+            spawnSync('git', ['cat-file', '-t', `HEAD:${sibling}`], {
+              cwd: repoRoot,
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'ignore'],
+            }).stdout;
+          if (type === 'blob\n') {
             missingSiblings.push(sibling);
           }
         }
@@ -1966,9 +1973,8 @@ async function runCli(argv) {
   const apiHeadSha = prContext.headRefOid ?? prContext.headSha ?? null;
   let repoRoot = typeof args.repo === 'string' && args.repo ? args.repo : null;
 
-  // Verify event head, live PR API head, and local checkout HEAD all agree
-  // before inspecting the worktree or emitting artifacts (prevents stale re-runs
-  // from mixing an older checkout with a newer PR head).
+  // Verify the event head, live PR API head, and local Git tree all agree
+  // before inspecting repository context or emitting artifacts.
   let staleReason = null;
   if (expectedHeadSha && apiHeadSha && expectedHeadSha !== apiHeadSha) {
     staleReason = `event_head_mismatch (${expectedHeadSha.slice(0, 10)} != ${apiHeadSha.slice(0, 10)})`;

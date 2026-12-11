@@ -339,8 +339,10 @@ function createFixtureRepo(t, { initGit = true } = {}) {
   return repo;
 }
 
-test('extractArchFacts activates targeted OneKey rules without firing unrelated rules', (t) => {
-  const repoRoot = createFixtureRepo(t);
+test('extractArchFacts activates targeted OneKey rules from a bare PR repository', (t) => {
+  const fixtureRepo = createFixtureRepo(t);
+  const repoRoot = path.join(path.dirname(fixtureRepo), 'head.git');
+  execFileSync('git', ['clone', '--quiet', '--bare', fixtureRepo, repoRoot]);
   const diffText = [
     'diff --git a/packages/kit/src/views/Earn/EarnHome.tsx b/packages/kit/src/views/Earn/EarnHome.tsx',
     '--- /dev/null',
@@ -910,6 +912,10 @@ test('handles ++/-- hunk lines, allows hd-core import type, detects web-only asy
     path.join(repoRoot, 'packages/kit/src/views/Earn/notify.desktop.ts'),
     'export const desktop = 1;\n',
   );
+  execFileSync('git', ['add', 'packages'], { cwd: repoRoot });
+  execFileSync('git', ['commit', '-q', '-m', 'add platform siblings'], {
+    cwd: repoRoot,
+  });
 
   const diffText = [
     'diff --git a/packages/kit/src/views/Earn/notify.web.ts b/packages/kit/src/views/Earn/notify.web.ts',
