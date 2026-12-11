@@ -33,11 +33,22 @@ const GLOBAL_THIS_REPAIR = `
       windowProtoChain.pop();
       const considerKeys = windowProtoChain.flatMap((proto) => getOwnPropertyNames(proto));
       const globalKeys = new Set(globalProtoChain.flatMap((proto) => getOwnPropertyNames(proto)));
+      const warn = typeof console === 'object' && console.warn ? console.warn : null;
+      let loggedFailure = false;
       for (const key of considerKeys) {
         if (!globalKeys.has(key) && key in globalThis && typeof win[key] !== 'undefined') {
+          const desc = Object.getOwnPropertyDescriptor(globalRef, key);
+          if (desc && desc.writable === false && !desc.set) {
+            continue;
+          }
           try {
             globalRef[key] = globalRef[key];
-          } catch {}
+          } catch (err) {
+            if (warn && !loggedFailure) {
+              loggedFailure = true;
+              warn('LavaMoat globalThis repair skipped property:', err && err.name ? err.name : 'Error');
+            }
+          }
         }
       }
     }
@@ -228,6 +239,7 @@ const MESSAGE_EVENT_REPAIR = `
           true,
         );
         let wrappedListener = bucket.get(capture);
+        const created = !wrappedListener;
         if (!wrappedListener) {
           const isOnce = Boolean(
             typeof options === 'object' && options !== null && options.once,
@@ -250,9 +262,12 @@ const MESSAGE_EVENT_REPAIR = `
             }
             return undefined;
           };
+        }
+        const res = originalListener.call(realGlobal, type, wrappedListener, options);
+        if (created) {
           bucket.set(capture, wrappedListener);
         }
-        return originalListener.call(realGlobal, type, wrappedListener, options);
+        return res;
       }
       return originalListener.call(packageCompartmentGlobal, type, listener, options);
     };

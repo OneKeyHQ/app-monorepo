@@ -889,6 +889,46 @@ test('message listener repair isolates MessageEvent.source per compartment and n
     () => capturedEventA.source.postMessage('ping', 'https://example.com'),
     (err) => err instanceof Error && !err.isForeignError,
   );
+
+  // If host addEventListener throws, wrapper must NOT be cached so retry with new `once` succeeds cleanly
+  let shouldThrow = true;
+  const retryListeners = [];
+  const retryRealGlobal = {
+    ...realGlobal,
+    addEventListener(type, fn, opts) {
+      if (shouldThrow) {
+        shouldThrow = false;
+        throw new TypeError('invalid options');
+      }
+      retryListeners.push({ type, fn, opts });
+    },
+    removeEventListener(type, fn) {
+      const idx = retryListeners.findIndex(
+        (l) => l.type === type && l.fn === fn,
+      );
+      if (idx >= 0) retryListeners.splice(idx, 1);
+    },
+  };
+  const retryEndowments = {
+    addEventListener: retryRealGlobal.addEventListener,
+    removeEventListener: retryRealGlobal.removeEventListener,
+  };
+  const retryComp = { name: 'compRetry' };
+  exportsObj.addEventListener(retryEndowments, retryRealGlobal, retryComp);
+  exportsObj.removeEventListener(retryEndowments, retryRealGlobal, retryComp);
+  const retryCb = () => {};
+  assert.throws(
+    () => retryEndowments.addEventListener('message', retryCb, { once: true }),
+    /invalid options/,
+  );
+  retryEndowments.addEventListener('message', retryCb, { once: false });
+  assert.equal(retryListeners.length, 1);
+  // Firing event with once:false must keep wrapper cached so removeEventListener still removes it
+  retryListeners[0].fn(
+    new FakeMessageEvent('message', { source: retryRealGlobal }),
+  );
+  retryEndowments.removeEventListener('message', retryCb);
+  assert.equal(retryListeners.length, 0);
 });
 
 test('SES source transforms preserve string and template literals while transforming code', () => {
