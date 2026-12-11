@@ -114,3 +114,74 @@ it('retries after session storage becomes available again', async () => {
   await expect(extUtils.getBrowserSessionId()).resolves.toBeUndefined();
   await expect(extUtils.getBrowserSessionId()).resolves.toBe('browser-1');
 });
+
+describe('expand tab trading navigation', () => {
+  const origin = 'chrome-extension://onekey';
+  const windowId = 12;
+  const getContexts = jest.fn();
+  const updateTab = jest.fn();
+  const createTab = jest.fn();
+  const updateWindow = jest.fn();
+
+  beforeEach(() => {
+    Object.assign(chrome, {
+      runtime: {
+        getURL: (path: string) => origin + path,
+        getContexts,
+      },
+      tabs: {
+        update: updateTab,
+        create: createTab,
+      },
+      windows: {
+        get: (_id: number, callback: (win: { state: string }) => void) =>
+          callback({ state: 'minimized' }),
+        update: updateWindow,
+      },
+    });
+  });
+
+  it.each(['/market', '/perps'])(
+    'activates an existing expand tab and restores its window for %s',
+    async (path) => {
+      getContexts.mockResolvedValueOnce([
+        { tabId: 22, documentUrl: `${origin}/ui-popup.html` },
+        { tabId: 23, documentUrl: `${origin}/ui-expand-tab.html#/` },
+      ]);
+      const tab = { id: 23, windowId };
+      updateTab.mockImplementationOnce(
+        (_id, _options, callback: (result: typeof tab) => void) =>
+          callback(tab),
+      );
+
+      await expect(extUtils.openExpandTab({ path })).resolves.toBe(tab);
+
+      expect(updateTab).toHaveBeenCalledWith(
+        23,
+        { url: `${origin}/ui-expand-tab.html#${path}`, active: true },
+        expect.any(Function),
+      );
+      expect(updateWindow).toHaveBeenCalledWith(windowId, {
+        focused: true,
+        state: 'normal',
+      });
+      expect(createTab).not.toHaveBeenCalled();
+    },
+  );
+
+  it('opens a new expand tab when none exists', async () => {
+    getContexts.mockResolvedValueOnce([]);
+    const tab = { id: 24, windowId };
+    createTab.mockImplementationOnce(
+      (_options, callback: (result: typeof tab) => void) => callback(tab),
+    );
+
+    await expect(extUtils.openExpandTab({ path: '/perps' })).resolves.toBe(tab);
+
+    expect(createTab).toHaveBeenCalledWith(
+      { url: `${origin}/ui-expand-tab.html#/perps` },
+      expect.any(Function),
+    );
+    expect(updateTab).not.toHaveBeenCalled();
+  });
+});
