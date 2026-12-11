@@ -41,6 +41,12 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+const mockLogError = jest.fn<void, [string]>();
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (message: string) => mockLogError(message) } },
+  },
+}));
 
 it('labels saved market and HIP-3 comparisons from their source before the picker loads', () => {
   const { result } = renderHook(() => usePerpsChartCompareSymbolProvider(true));
@@ -115,6 +121,7 @@ it.each([
       spotAssetCtxs: { '@267': { markPx: '2', dayNtlVlm } },
     });
     mockGetPerpChartTokenItems.mockReturnValue([]);
+    mockLogError.mockClear();
     const { result } = renderHook(() =>
       usePerpsChartCompareSymbolProvider(true),
     );
@@ -140,18 +147,27 @@ it.each([
     expect(mockGetPerpChartTokenItems).not.toHaveBeenCalledWith(
       expect.objectContaining({ universe: lastOpening }),
     );
+    // The service logs its own timeout and resolves with the cache.
+    expect(mockLogError).not.toHaveBeenCalled();
   },
 );
 
-it('loads again for the next search after a load fails', async () => {
+it('logs a failed load once and loads again for the next search', async () => {
   mockGetPerpChartTokenItems.mockReturnValue([]);
   const { result } = renderHook(() => usePerpsChartCompareSymbolProvider(true));
+  mockLogError.mockClear();
   mockLoadPerpChartTokenUniverse
     .mockClear()
     .mockRejectedValueOnce(new OneKeyLocalError('Catalog unavailable'));
-  // The dialog lists nothing for it.
-  await expect(result.current?.searchSymbols('xr')).rejects.toThrow(
-    'Catalog unavailable',
+  // A query typed as the dialog opens waits on the same load, and the dialog
+  // lists nothing for either.
+  const opening = result.current?.getDefaultSymbols();
+  const search = result.current?.searchSymbols('xr');
+  await expect(opening).rejects.toThrow('Catalog unavailable');
+  await expect(search).rejects.toThrow('Catalog unavailable');
+  expect(mockLogError).toHaveBeenCalledTimes(1);
+  expect(mockLogError).toHaveBeenCalledWith(
+    'Compare catalog failed to load: {"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}',
   );
   // The query is edited without being cleared once the backend is back.
   const loaded: IPerpChartTokenUniverse = {
@@ -165,6 +181,7 @@ it('loads again for the next search after a load fails', async () => {
   expect(mockGetPerpChartTokenItems).toHaveBeenLastCalledWith(
     expect.objectContaining({ query: 'xrp', universe: loaded }),
   );
+  expect(mockLogError).toHaveBeenCalledTimes(1);
 });
 
 it('keeps a later load when an earlier one fails', async () => {
