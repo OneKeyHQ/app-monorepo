@@ -19,6 +19,10 @@ import {
 import { EarnTotalEarnedValue } from '@onekeyhq/kit/src/views/Earn/components/EarnTotalEarned/EarnTotalEarnedValue';
 import { EarnTotalEarnedWindow } from '@onekeyhq/kit/src/views/Earn/components/EarnTotalEarned/EarnTotalEarnedWindow';
 import type { IEarnPositionTotalEarned } from '@onekeyhq/kit/src/views/Earn/hooks/usePortfolioEarnings';
+import {
+  PROTOCOL_TABLE_COLUMN_GAP,
+  positionTableColumns,
+} from '@onekeyhq/kit/src/views/Earn/pages/EarnPositions/desktop/positionTableLayout';
 import { DottedUnderlineText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/DottedUnderline';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -291,12 +295,11 @@ function PositionCells({
   );
 }
 
-// The wide table's columns (D340): the token, then the amount, the value
-const COLUMN = {
-  token: { width: 352, flexGrow: 0, flexShrink: 1, minWidth: 160 },
-  amount: { flex: 3, minWidth: 72 },
-  value: { flex: 2, minWidth: 72, ai: 'flex-end' },
-} as const;
+// The wide table's columns (D340): My portfolio's and the vault page's own
+// (positionTableLayout), so a holding reads the same on every page: the
+// token, its way out at the end of that column with the same room after it,
+// then the amount and the value from the same x (12-11)
+const COLUMN = positionTableColumns({ hasActions: true });
 
 function WideHolding({
   title,
@@ -322,9 +325,15 @@ function WideHolding({
     ) : null;
   return (
     <YStack>
-      <XStack h="$8" px="$2" gap="$5" ai="center" bg="$bgSubdued">
-        <XStack {...COLUMN.token}>{strip(title)}</XStack>
-        <XStack {...COLUMN.amount}>
+      <XStack
+        h="$8"
+        {...COLUMN.inset}
+        gap={PROTOCOL_TABLE_COLUMN_GAP}
+        ai="center"
+        bg="$bgSubdued"
+      >
+        <XStack {...COLUMN.first}>{strip(title)}</XStack>
+        <XStack {...COLUMN.second}>
           {strip(
             withColumnTitles
               ? intl.formatMessage({ id: ETranslations.content__amount })
@@ -339,18 +348,29 @@ function WideHolding({
           )}
         </XStack>
       </XStack>
-      <XStack px="$2" py="$2" minHeight="$9" gap="$5" ai="center">
-        <XStack {...COLUMN.token} gap="$2" ai="center">
+      <XStack
+        {...COLUMN.inset}
+        py="$2"
+        minHeight="$9"
+        gap={PROTOCOL_TABLE_COLUMN_GAP}
+        ai="center"
+      >
+        <XStack {...COLUMN.first} gap="$2" ai="center">
           <Token
             size="sm"
             tokenImageUri={row.token.logoURI}
             symbol={row.token.symbol}
           />
-          <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
+          <SizableText
+            size="$bodyMdMedium"
+            numberOfLines={1}
+            flex={1}
+            minWidth={0}
+          >
             {row.token.symbol}
           </SizableText>
           {/* As a holding's Redeem stands on its row in My portfolio and on
-              a vault's page: the same button, in the same place */}
+              a vault's page: the same button, at the end of the column */}
           {exit && onAction ? (
             <Button
               testID={`borrow-reserve-${exit.action}`}
@@ -368,7 +388,7 @@ function WideHolding({
             </Button>
           ) : null}
         </XStack>
-        <XStack {...COLUMN.amount}>
+        <XStack {...COLUMN.second}>
           <AmountText
             balance={row.balance}
             symbol={row.token.symbol}
