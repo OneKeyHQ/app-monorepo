@@ -112,8 +112,8 @@ function resolveRows(
 }
 
 const GOOGL_ONDO_ADDRESS = '0x00000000000000000000000000000000000000a1';
-const GOOGL_BSTOCK_ADDRESS = '0x00000000000000000000000000000000000000b2';
-const GOOGL_XSTOCK_ADDRESS = 'XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN';
+const GOOGL_B_STOCK_ADDRESS = '0x00000000000000000000000000000000000000b2';
+const GOOGL_X_STOCK_ADDRESS = 'XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN';
 const googlOnEth = swapToken({
   contractAddress: GOOGL_ONDO_ADDRESS,
   symbol: 'GOOGLon',
@@ -127,13 +127,13 @@ const googlOnBsc = swapToken({
 });
 const googlX = swapToken({
   networkId: 'sol--101',
-  contractAddress: GOOGL_XSTOCK_ADDRESS,
+  contractAddress: GOOGL_X_STOCK_ADDRESS,
   symbol: 'GOOGLx',
   name: 'Alphabet xStock',
 });
 const googlB = swapToken({
   networkId: 'evm--56',
-  contractAddress: GOOGL_BSTOCK_ADDRESS,
+  contractAddress: GOOGL_B_STOCK_ADDRESS,
   symbol: 'GOOGLB',
   name: 'Alphabet bStock',
 });
@@ -157,12 +157,12 @@ const googlListing = buildSwapFavoriteStockListing({
     },
     {
       networkId: 'sol--101',
-      contractAddress: GOOGL_XSTOCK_ADDRESS,
+      contractAddress: GOOGL_X_STOCK_ADDRESS,
       issuer: 'xstock',
     },
     {
       networkId: 'evm--56',
-      contractAddress: GOOGL_BSTOCK_ADDRESS,
+      contractAddress: GOOGL_B_STOCK_ADDRESS,
       issuer: 'bstock',
     },
   ],
