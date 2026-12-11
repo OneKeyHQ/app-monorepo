@@ -1,3 +1,4 @@
+import { buildBorrowMarketKey } from '@onekeyhq/kit/src/views/Borrow/borrowMarketKey';
 import { resolvePortfolioClaimProtocolIdentity } from '@onekeyhq/kit/src/views/Earn/utils/portfolioClaimUtils';
 import { buildLocalTxStatusSyncId } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -9,6 +10,7 @@ import type {
   IEarnRewardsPortfolioItem,
 } from '@onekeyhq/shared/types/staking';
 
+import { EARN_LENDING_MARKET_SOURCE } from './earnLendingPositions';
 import { buildEarnPortfolioView } from './earnPositionModel';
 import {
   CLAIM_BUTTON,
@@ -16,16 +18,23 @@ import {
   LISTA_VAULT,
   NATIVE_USDT_VAULT,
   SUSDE_VAULT,
+  position as fixtureOf,
+  token as tokenOf,
 } from './earnPositionModel.fixtures';
 import {
   buildClaimSourceCandidates,
   buildNetworkInfoMap,
   canRedeemFromCard,
+  failedLendingMarketKeys,
   getEtherFiManagedRedeem,
+  hasActivePrincipal,
   hasPositionDetailPage,
   holdingRowActionOf,
+  isActivationPending,
+  isFailedLendingMarketPosition,
   isLoanPositionCard,
   isPositiveAmountText,
+  markFailedLendingCards,
   mergeRewardGroups,
   positionMatured,
   positionPendingTag,
@@ -757,5 +766,251 @@ describe('isLoanPositionCard', () => {
 
   it('leaves a holding without a loan its detail page', () => {
     expect(isLoanPositionCard(cardOf('everstake:evm--1:eth'))).toBe(false);
+  });
+});
+
+describe('a stake still activating (STAKE-01)', () => {
+  const SOL_PRICE = 135.3;
+  const translate = (id: ETranslations) => id as string;
+  const cardOf = (positions: IEarnPortfolioPosition[]) =>
+    buildEarnPortfolioView({
+      response: {
+        positions: { [positions[0].networkId]: positions },
+        protocolSummaries: [],
+        errors: [],
+      },
+      translate,
+    }).protocols[0].positions[0];
+  const everstakeSol = (amount: string, activating?: string) =>
+    fixtureOf({
+      networkId: 'sol--101',
+      chain: 'sol',
+      protocol: 'everstake',
+      protocolName: 'Everstake',
+      category: 'staked',
+      groupId: 'everstake:sol--101:SOL',
+      name: 'Everstake SOL',
+      assets: [tokenOf({ symbol: 'SOL', amount, price: SOL_PRICE })],
+      earn: {
+        // the server leaves Withdraw on for a stake that is all activating
+        redeem: { disabled: false, byOrder: true },
+        ...(activating
+          ? {
+              pendingActivation: {
+                amount: activating,
+                fiatValue: String(Number(activating) * SOL_PRICE),
+              },
+            }
+          : {}),
+      },
+    });
+
+  it('offers no Withdraw while all of the principal is still activating', () => {
+    const card = cardOf([everstakeSol('1', '1')]);
+    expect(hasActivePrincipal(card)).toBe(false);
+    expect(isActivationPending(card)).toBe(true);
+    expect(canRedeemFromCard(card)).toBe(false);
+  });
+
+  it('offers Withdraw once part of the stake earns, as for a stake that earns in full', () => {
+    const partly = cardOf([everstakeSol('2', '1')]);
+    expect([
+      hasActivePrincipal(partly),
+      isActivationPending(partly),
+      canRedeemFromCard(partly),
+    ]).toEqual([true, false, true]);
+    const earning = cardOf([everstakeSol('2')]);
+    expect([
+      hasActivePrincipal(earning),
+      isActivationPending(earning),
+      canRedeemFromCard(earning),
+    ]).toEqual([true, false, true]);
+  });
+
+  it('reads a holding with only a withdrawal in progress as neither earning nor activating', () => {
+    const locked = cardOf([
+      fixtureOf({
+        networkId: 'sol--101',
+        chain: 'sol',
+        protocol: 'everstake',
+        protocolName: 'Everstake',
+        category: 'staked',
+        groupId: 'everstake:sol--101:SOL:unstaking:0',
+        name: 'Everstake SOL',
+        assets: [
+          tokenOf({
+            symbol: 'SOL',
+            amount: '1',
+            price: SOL_PRICE,
+            category: 'unstaking',
+          }),
+        ],
+      }),
+    ]);
+    expect(hasActivePrincipal(locked)).toBe(false);
+    expect(isActivationPending(locked)).toBe(false);
+    expect(canRedeemFromCard(locked)).toBe(false);
+  });
+
+  // Babylon takes no deposits any more: Withdraw is its only way out and
+  // stays on the card, whatever stake rows the server lists beside it
+  it('keeps Withdraw on a Babylon holding that earns, with or without a stake still activating', () => {
+    const babylon = (
+      assetsStatus?: NonNullable<
+        IEarnPortfolioPosition['earn']['investment']['assetsStatus']
+      >,
+    ) =>
+      fixtureOf({
+        networkId: 'btc--0',
+        chain: 'btc',
+        protocol: 'babylon',
+        protocolName: 'Babylon',
+        category: 'staked',
+        groupId: 'babylon:btc--0:BTC',
+        name: 'Babylon BTC',
+        assets: [tokenOf({ symbol: 'BTC', amount: '0.5', price: 90_000 })],
+        earn: {
+          redeem: { disabled: false, byOrder: true },
+          investment: {
+            totalFiatValue: '45000',
+            earnings24hFiatValue: '0',
+            ...(assetsStatus ? { assetsStatus } : {}),
+          },
+        },
+      });
+    const earning = cardOf([babylon()]);
+    expect(earning.sections.map((section) => section.kind)).toEqual([
+      'deposited',
+    ]);
+    expect(canRedeemFromCard(earning)).toBe(true);
+
+    const beside = cardOf([
+      babylon([
+        {
+          kind: 'active',
+          amount: '0.4',
+          fiatValue: '36000',
+          title: { text: 'Active' },
+          description: { text: '0.4 BTC' },
+        },
+        {
+          kind: 'pendingActivation',
+          amount: '0.1',
+          fiatValue: '9000',
+          title: { text: 'Pending activation' },
+          description: { text: '0.1 BTC' },
+        },
+      ]),
+    ]);
+    expect(
+      beside.sections.map((section) => [
+        section.kind,
+        section.assets.map((asset) => asset.amount),
+      ]),
+    ).toEqual([
+      ['deposited', ['0.4']],
+      ['pendingActivation', ['0.1']],
+    ]);
+    expect(isActivationPending(beside)).toBe(false);
+    expect(canRedeemFromCard(beside)).toBe(true);
+  });
+});
+
+describe('a lending market whose read failed (PORT-06)', () => {
+  const translate = (id: ETranslations) => id as string;
+  const market = {
+    provider: 'aave',
+    networkId: 'evm--1',
+    marketAddress: '0xPOOL',
+    name: 'Core',
+    logoURI: '',
+    network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
+  };
+  const otherMarket = { ...market, marketAddress: '0xOTHER' };
+  const marketKey = buildBorrowMarketKey(market);
+  const otherKey = buildBorrowMarketKey(otherMarket);
+  const lendingHolding = (groupId: string, name: string) => {
+    const holding = fixtureOf({
+      networkId: 'evm--1',
+      chain: 'evm',
+      protocol: 'aave',
+      protocolName: 'Aave',
+      category: 'lending',
+      groupId,
+      name,
+      assets: [tokenOf({ symbol: 'USDC', amount: '10', price: 1 })],
+      // each market its own holding
+      earn: { vault: groupId },
+    });
+    return {
+      ...holding,
+      source: { ...holding.source, provider: EARN_LENDING_MARKET_SOURCE },
+    };
+  };
+
+  it('keys the markets whose account data or identity could not be read, and no others', () => {
+    const keys = failedLendingMarketKeys([
+      { market, accountDataUnavailable: true },
+      { market: otherMarket },
+      {
+        market: { ...market, marketAddress: '0xUNVERIFIED' },
+        accountIdentityUnverified: true,
+      },
+    ]);
+    expect([...keys]).toEqual([
+      marketKey,
+      buildBorrowMarketKey({ ...market, marketAddress: '0xUNVERIFIED' }),
+    ]);
+    expect(failedLendingMarketKeys([{ market: otherMarket }]).size).toBe(0);
+  });
+
+  it('matches only the failed market read from the markets, not a vault under the same id', () => {
+    const keys = new Set([marketKey]);
+    expect(
+      isFailedLendingMarketPosition(lendingHolding(marketKey, 'Core'), keys),
+    ).toBe(true);
+    expect(
+      isFailedLendingMarketPosition(lendingHolding(otherKey, 'Other'), keys),
+    ).toBe(false);
+    const vault = fixtureOf({
+      networkId: 'evm--1',
+      chain: 'evm',
+      protocol: 'aave',
+      protocolName: 'Aave',
+      category: 'lending',
+      groupId: marketKey,
+      name: 'Core',
+    });
+    expect(isFailedLendingMarketPosition(vault, keys)).toBe(false);
+  });
+
+  it("marks the failed market's card for its own Retry and leaves the others and an all-read list as they are", () => {
+    const { protocols } = buildEarnPortfolioView({
+      response: {
+        positions: {
+          'evm--1': [
+            lendingHolding(marketKey, 'Core'),
+            lendingHolding(otherKey, 'Other'),
+          ],
+        },
+        protocolSummaries: [],
+        errors: [],
+      },
+      translate,
+    });
+    const flags = markFailedLendingCards(protocols, new Set([marketKey]))
+      .flatMap((protocol) => protocol.positions)
+      .map((card) => [card.name, Boolean(card.isLoadFailed)]);
+    expect(flags).toEqual(
+      expect.arrayContaining([
+        ['Core', true],
+        ['Other', false],
+      ]),
+    );
+    expect(flags).toHaveLength(2);
+    expect(markFailedLendingCards(protocols, new Set())).toBe(protocols);
+    expect(
+      markFailedLendingCards(protocols, new Set(['aave:evm--1:0xnone']))[0],
+    ).toBe(protocols[0]);
   });
 });

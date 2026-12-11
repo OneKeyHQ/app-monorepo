@@ -1,0 +1,6 @@
+monero-symbol.png is the unmodified Monero Symbol (White M) by The Monero Project.
+
+Source: https://www.getmonero.org/press-kit/symbols/monero-symbol-on-white-480.png
+Copyright notice: https://www.getmonero.org/legal/#copyright
+License: Creative Commons Attribution-ShareAlike 4.0 International
+https://creativecommons.org/licenses/by-sa/4.0/

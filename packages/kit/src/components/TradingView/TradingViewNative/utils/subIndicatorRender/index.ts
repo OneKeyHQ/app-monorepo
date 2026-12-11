@@ -27,8 +27,8 @@ export {
 export {
   getTradingViewNativeSubIndicatorLegendHitRegions,
   getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint,
-  getTradingViewNativeSubIndicatorLegendIndicatorAtPoint,
   getTradingViewNativeSubIndicatorLegendLayouts,
+  getTradingViewNativeSubIndicatorLegendPaneAtPoint,
 } from './legend';
 export {
   getTradingViewNativeSubIndicatorPaneHeights,

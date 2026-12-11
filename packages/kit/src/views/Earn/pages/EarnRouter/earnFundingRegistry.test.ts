@@ -23,8 +23,12 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import {
   getEarnFunding,
+  getEarnFundingRevision,
+  holdEarnFundingSend,
+  isEarnFundingSendHeld,
   refreshEarnFunding,
   reserveEarnFunding,
+  subscribeEarnFunding,
 } from './earnFundingRegistry';
 
 beforeEach(() => {
@@ -157,4 +161,51 @@ it('publishes the fresh read after retrying a safe cancellation', async () => {
   );
   await expect(refreshEarnFunding(scope)).resolves.toEqual(replacement);
   expect(getEarnFunding(scope)).toEqual(replacement);
+});
+
+describe('live funding sends', () => {
+  it('counts a send as live from its hold until each hold is released', async () => {
+    const scope = 'live-send';
+    const listener = jest.fn();
+    const unsubscribe = subscribeEarnFunding(listener);
+    const revision = getEarnFundingRevision();
+    const first = await holdEarnFundingSend(scope);
+    const second = await holdEarnFundingSend(scope);
+    expect(isEarnFundingSendHeld(scope)).toBe(true);
+    expect(isEarnFundingSendHeld('other-scope')).toBe(false);
+    first();
+    first();
+    expect(isEarnFundingSendHeld(scope)).toBe(true);
+    second();
+    expect(isEarnFundingSendHeld(scope)).toBe(false);
+    // Rendering surfaces hear about each change
+    expect(listener).toHaveBeenCalledTimes(4);
+    expect(getEarnFundingRevision()).toBe(revision + 4);
+    unsubscribe();
+  });
+});
+
+// PR-30: the send's nonce is kept with the record, so a recheck can tell
+// when the transaction and its History replacements can no longer run
+describe('the nonce of a funding send', () => {
+  it('goes with the submitted transaction', async () => {
+    const scope = 'nonce-at-submit';
+    mockChange.mockImplementation(async (_scope, change) => ({
+      applied: true,
+      funding:
+        change.type === 'claim'
+          ? { status: 'unknown' }
+          : { status: 'submitted', txId: '0xa', nonce: 3 },
+    }));
+    const reservation = reserveEarnFunding(scope);
+    if (!reservation) throw new OneKeyLocalError('Missing reservation');
+    await reservation.markUnknown();
+    await reservation.markSubmitted('0xa', { nonce: 3 });
+    expect(mockChange).toHaveBeenLastCalledWith(scope, {
+      type: 'submitted',
+      attemptId: expect.any(String),
+      txId: '0xa',
+      nonce: 3,
+    });
+  });
 });

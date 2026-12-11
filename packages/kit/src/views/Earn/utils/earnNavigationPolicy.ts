@@ -4,10 +4,12 @@ const preservedChildRoutes: Partial<
   Record<ETabEarnRoutes, ReadonlySet<ETabEarnRoutes>>
 > = {
   [ETabEarnRoutes.EarnProtocols]: new Set([ETabEarnRoutes.EarnProtocolDetails]),
-  // A lending supply opens its details (demo 10-28); back returns to My
-  // portfolio
+  // A lending supply opens its reserve page (12-04); back returns to My
+  // portfolio. EarnLendingDetails is that page's retired name, kept until the
+  // Earn callers push BorrowReserveDetails
   [ETabEarnRoutes.EarnPositions]: new Set([
     ETabEarnRoutes.EarnProtocolDetails,
+    ETabEarnRoutes.BorrowReserveDetails,
     ETabEarnRoutes.EarnLendingDetails,
   ]),
   // The phone app's Borrow page (retired on web, demo 11-10)

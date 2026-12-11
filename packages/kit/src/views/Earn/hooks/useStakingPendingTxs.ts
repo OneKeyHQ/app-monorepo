@@ -815,7 +815,7 @@ export const useStakingPendingTxsByInfo = ({
   });
 
   const pendingNetworkIds = useMemo(
-    () => Object.keys(networkAccountMap).sort(),
+    () => Object.keys(networkAccountMap).toSorted(),
     [networkAccountMap],
   );
 
@@ -1220,10 +1220,17 @@ export const useStakingPendingTxsByInfo = ({
       previousPendingRef.current = { scope: completionScope, networks: {} };
     }
     const observed = previousPendingRef.current.networks;
+    // Networks that settle in the same read share one timer. It stops only
+    // when the last of them leaves the batch.
     const cancelTimer = (networkId: string) => {
       const timer = completionTimersRef.current.get(networkId);
-      if (timer) clearTimeout(timer);
       completionTimersRef.current.delete(networkId);
+      if (
+        timer !== undefined &&
+        ![...completionTimersRef.current.values()].includes(timer)
+      ) {
+        clearTimeout(timer);
+      }
     };
     for (const [networkId, prior] of Object.entries(observed)) {
       const target = networkAccountTargets?.[networkId];
@@ -1256,12 +1263,11 @@ export const useStakingPendingTxsByInfo = ({
     if (!completionTimersRef.current.size && !completionInFlightRef.current) {
       setIsCompletionRevalidating(false);
     }
-    newlySettled.forEach((networkId) => {
-      cancelTimer(networkId);
+    if (newlySettled.length) {
+      newlySettled.forEach((networkId) => cancelTimer(networkId));
       const attempt = completionRefreshGenerationRef.current;
       setIsCompletionRevalidating(true);
       const refreshAfterPending = async () => {
-        completionTimersRef.current.delete(networkId);
         completionInFlightRef.current += 1;
         try {
           const refresh = onRefreshRef.current?.();
@@ -1287,13 +1293,20 @@ export const useStakingPendingTxsByInfo = ({
       };
       if (onRefreshDelayMs > 0) {
         const timer = setTimeout(() => {
+          newlySettled.forEach((networkId) => {
+            if (completionTimersRef.current.get(networkId) === timer) {
+              completionTimersRef.current.delete(networkId);
+            }
+          });
           void refreshAfterPending();
         }, onRefreshDelayMs);
-        completionTimersRef.current.set(networkId, timer);
+        newlySettled.forEach((networkId) => {
+          completionTimersRef.current.set(networkId, timer);
+        });
       } else {
         void refreshAfterPending();
       }
-    });
+    }
   }, [
     completionScope,
     effectiveNetworkIds,

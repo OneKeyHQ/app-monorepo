@@ -3,21 +3,32 @@ import {
   type IReferralBlockingOverlayContinueParams,
   showReferralBlockingOverlayToast,
 } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingOverlayGuard';
+import {
+  showAcceptInviteDialog,
+  takeAcceptInvitePrefetch,
+} from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import {
-  EModalReferFriendsRoutes,
-  EModalRoutes,
   ERootRoutes,
   ETabHomeRoutes,
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 
-import { openReferralInvitedByFriendModalWithGuard } from './referralLandingModalGuard';
+import { openReferralAcceptInviteWithGuard } from './referralLandingModalGuard';
 
 jest.mock(
   '@onekeyhq/kit/src/routes/config/deeplink/referralLandingOverlayGuard',
   () => ({
     showReferralBlockingOverlayToast: jest.fn(),
+  }),
+);
+
+jest.mock(
+  '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog',
+  () => ({
+    showAcceptInviteDialog: jest.fn(),
+    prefetchAcceptInvite: jest.fn(),
+    takeAcceptInvitePrefetch: jest.fn(),
   }),
 );
 
@@ -30,12 +41,23 @@ jest.mock('@react-navigation/native', () => ({
   },
 }));
 
+const PREFETCHED = {
+  lookup: { validity: 'valid' as const, profile: null },
+  postConfig: undefined,
+};
+const mockedTakeAcceptInvitePrefetch =
+  takeAcceptInvitePrefetch as jest.MockedFunction<
+    typeof takeAcceptInvitePrefetch
+  >;
+const flushPromises = () => new Promise((resolve) => setImmediate(resolve));
+const mockedShowAcceptInviteDialog =
+  showAcceptInviteDialog as jest.MockedFunction<typeof showAcceptInviteDialog>;
 const mockedShowReferralBlockingOverlayToast =
   showReferralBlockingOverlayToast as jest.MockedFunction<
     typeof showReferralBlockingOverlayToast
   >;
 
-type IReferralModalNavigationMock = Pick<IAppNavigation, 'pushModal' | 'reset'>;
+type IReferralModalNavigationMock = Pick<IAppNavigation, 'reset'>;
 type IRootNavigationRouteMock = {
   key?: string;
   name: string;
@@ -66,7 +88,6 @@ type IResetActionMock = {
 
 function createNavigation(): IReferralModalNavigationMock {
   return {
-    pushModal: jest.fn(),
     reset: jest.fn(),
   };
 }
@@ -143,48 +164,45 @@ function createRootStateWithReferralLanding(): IRootNavigationStateMock {
   };
 }
 
-describe('openReferralInvitedByFriendModalWithGuard', () => {
+describe('openReferralAcceptInviteWithGuard', () => {
   const originalNavigationRef = appGlobals.$navigationRef;
 
   beforeEach(() => {
     appGlobals.$navigationRef =
       undefined as unknown as typeof appGlobals.$navigationRef;
     mockedShowReferralBlockingOverlayToast.mockReset();
+    mockedShowAcceptInviteDialog.mockReset();
+    mockedTakeAcceptInvitePrefetch.mockReset();
+    mockedTakeAcceptInvitePrefetch.mockResolvedValue(PREFETCHED);
   });
 
   afterEach(() => {
     appGlobals.$navigationRef = originalNavigationRef;
   });
 
-  it('opens the invitation modal immediately when no overlay blocks it', () => {
+  it('opens the accept-invite dialog immediately when no overlay blocks it', async () => {
     mockedShowReferralBlockingOverlayToast.mockReturnValue(false);
     const navigation = createNavigation();
 
-    const blocked = openReferralInvitedByFriendModalWithGuard({
+    const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
-      page: 'perps',
       navigation: asAppNavigation(navigation),
       shouldContinue: () => true,
     });
 
     expect(blocked).toBe(false);
-    expect(navigation.pushModal).toHaveBeenCalledWith(
-      EModalRoutes.ReferFriendsModal,
-      {
-        screen: EModalReferFriendsRoutes.InvitedByFriend,
-        params: {
-          code: 'R7EKUT',
-          page: 'perps',
-        },
-      },
-    );
+    expect(mockedTakeAcceptInvitePrefetch).toHaveBeenCalledWith('R7EKUT');
+    expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
+      referralCode: 'R7EKUT',
+      prefetched: PREFETCHED,
+    });
     expect(navigation.reset).toHaveBeenCalledWith({
       index: 0,
       routes: [{ name: ETabHomeRoutes.TabHome }],
     });
   });
 
-  it('waits for the toast action before opening the invitation modal', async () => {
+  it('waits for the toast action before opening the accept-invite dialog', async () => {
     let continueBinding:
       | ((
           params: IReferralBlockingOverlayContinueParams,
@@ -198,15 +216,14 @@ describe('openReferralInvitedByFriendModalWithGuard', () => {
     );
     const navigation = createNavigation();
 
-    const blocked = openReferralInvitedByFriendModalWithGuard({
+    const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
-      page: 'perps',
       navigation: asAppNavigation(navigation),
       shouldContinue: () => true,
     });
 
     expect(blocked).toBe(true);
-    expect(navigation.pushModal).not.toHaveBeenCalled();
+    expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
     expect(navigation.reset).not.toHaveBeenCalled();
     const toastGuardParams =
       mockedShowReferralBlockingOverlayToast.mock.calls[0]?.[0];
@@ -214,20 +231,85 @@ describe('openReferralInvitedByFriendModalWithGuard', () => {
 
     await continueBinding?.({ shouldContinue: () => true });
 
-    expect(navigation.pushModal).toHaveBeenCalledWith(
-      EModalRoutes.ReferFriendsModal,
-      {
-        screen: EModalReferFriendsRoutes.InvitedByFriend,
-        params: {
-          code: 'R7EKUT',
-          page: 'perps',
-        },
-      },
-    );
+    expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
+      referralCode: 'R7EKUT',
+      prefetched: PREFETCHED,
+    });
     expect(navigation.reset).toHaveBeenCalledWith({
       index: 0,
       routes: [{ name: ETabHomeRoutes.TabHome }],
     });
+  });
+
+  // OK-68798: the toast can wait an hour; a rate read that long ago may
+  // since have been paused, so the dialog reads it again.
+  it('reads the header again when the toast action comes much later', async () => {
+    let continueBinding:
+      | ((
+          params: IReferralBlockingOverlayContinueParams,
+        ) => void | Promise<void>)
+      | undefined;
+    mockedShowReferralBlockingOverlayToast.mockImplementation(
+      ({ onContinue }) => {
+        continueBinding = onContinue;
+        return true;
+      },
+    );
+    const fresh = {
+      lookup: { validity: 'unknown' as const, profile: null },
+      postConfig: undefined,
+    };
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      await openReferralAcceptInviteWithGuard({
+        code: 'R7EKUT',
+        navigation: asAppNavigation(createNavigation()),
+        shouldContinue: () => true,
+      });
+      mockedTakeAcceptInvitePrefetch.mockResolvedValue(fresh);
+      mockedShowReferralBlockingOverlayToast.mockReturnValue(false);
+      now.mockReturnValue(1000 + 61_000);
+
+      await continueBinding?.({ shouldContinue: () => true });
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(mockedTakeAcceptInvitePrefetch).toHaveBeenCalledTimes(2);
+    expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
+      referralCode: 'R7EKUT',
+      prefetched: fresh,
+    });
+  });
+
+  it('asks again when an overlay opened while the header was read again', async () => {
+    let continueBinding:
+      | ((
+          params: IReferralBlockingOverlayContinueParams,
+        ) => void | Promise<void>)
+      | undefined;
+    mockedShowReferralBlockingOverlayToast.mockImplementation(
+      ({ onContinue }) => {
+        continueBinding = onContinue;
+        return true;
+      },
+    );
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      await openReferralAcceptInviteWithGuard({
+        code: 'R7EKUT',
+        navigation: asAppNavigation(createNavigation()),
+        shouldContinue: () => true,
+      });
+      now.mockReturnValue(1000 + 61_000);
+
+      await continueBinding?.({ shouldContinue: () => true });
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(mockedShowReferralBlockingOverlayToast).toHaveBeenCalledTimes(2);
+    expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
   });
 
   it('uses root navigation after closing overlays instead of stale local navigation', async () => {
@@ -249,40 +331,29 @@ describe('openReferralInvitedByFriendModalWithGuard', () => {
     appGlobals.$navigationRef =
       rootNavigationRef as unknown as typeof appGlobals.$navigationRef;
 
-    const blocked = openReferralInvitedByFriendModalWithGuard({
+    const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
-      page: 'perps',
       navigation: asAppNavigation(staleNavigation),
       shouldContinue: () => true,
     });
 
     expect(blocked).toBe(true);
-    expect(staleNavigation.pushModal).not.toHaveBeenCalled();
+    expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
     expect(staleNavigation.reset).not.toHaveBeenCalled();
 
     await continueBinding?.({ shouldContinue: () => true });
 
-    expect(staleNavigation.pushModal).not.toHaveBeenCalled();
     expect(staleNavigation.reset).not.toHaveBeenCalled();
     expect(rootNavigationRef.current.dispatch).toHaveBeenCalledTimes(1);
+    expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
+      referralCode: 'R7EKUT',
+      prefetched: PREFETCHED,
+    });
 
     const resetAction = rootNavigationRef.current.dispatch.mock
       .calls[0]?.[0] as IResetActionMock;
     expect(resetAction?.type).toBe('RESET');
-    expect(resetAction?.payload?.index).toBe(1);
-    expect(resetAction?.payload?.routes?.[1]).toEqual({
-      name: ERootRoutes.Modal,
-      params: {
-        screen: EModalRoutes.ReferFriendsModal,
-        params: {
-          screen: EModalReferFriendsRoutes.InvitedByFriend,
-          params: {
-            code: 'R7EKUT',
-            page: 'perps',
-          },
-        },
-      },
-    });
+    expect(resetAction?.payload?.routes).toHaveLength(1);
     const homeRoute = resetAction?.payload?.routes?.[0].state?.routes.find(
       (route) => route.name === ETabRoutes.Home,
     );
@@ -295,37 +366,81 @@ describe('openReferralInvitedByFriendModalWithGuard', () => {
     ]);
   });
 
-  it('does not open the invitation modal after unmount', () => {
+  it('checks for blocking overlays only after the header data is read', async () => {
+    mockedShowReferralBlockingOverlayToast.mockReturnValue(true);
+    let resolvePrefetch: (value: typeof PREFETCHED) => void = () => {};
+    mockedTakeAcceptInvitePrefetch.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePrefetch = resolve;
+      }),
+    );
+    const navigation = createNavigation();
+
+    const result = openReferralAcceptInviteWithGuard({
+      code: 'R7EKUT',
+      navigation: asAppNavigation(navigation),
+      shouldContinue: () => true,
+    });
+    await flushPromises();
+    expect(mockedShowReferralBlockingOverlayToast).not.toHaveBeenCalled();
+
+    resolvePrefetch(PREFETCHED);
+    await expect(result).resolves.toBe(true);
+    expect(mockedShowReferralBlockingOverlayToast).toHaveBeenCalledTimes(1);
+    expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
+  });
+
+  it('stays on the landing page when the request goes stale while reading', async () => {
+    mockedShowReferralBlockingOverlayToast.mockReturnValue(false);
+    const navigation = createNavigation();
+    let isActive = true;
+    mockedTakeAcceptInvitePrefetch.mockImplementation(async () => {
+      isActive = false;
+      return PREFETCHED;
+    });
+
+    await openReferralAcceptInviteWithGuard({
+      code: 'R7EKUT',
+      navigation: asAppNavigation(navigation),
+      shouldContinue: () => isActive,
+    });
+    await flushPromises();
+
+    expect(navigation.reset).not.toHaveBeenCalled();
+    expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
+  });
+
+  it('does not open the accept-invite dialog after unmount', async () => {
     mockedShowReferralBlockingOverlayToast.mockReturnValue(false);
     const navigation = createNavigation();
 
-    const blocked = openReferralInvitedByFriendModalWithGuard({
+    const blocked = await openReferralAcceptInviteWithGuard({
       code: 'R7EKUT',
-      page: 'perps',
       navigation: asAppNavigation(navigation),
       shouldContinue: () => false,
     });
 
     expect(blocked).toBe(true);
+    expect(mockedTakeAcceptInvitePrefetch).not.toHaveBeenCalled();
     expect(mockedShowReferralBlockingOverlayToast).not.toHaveBeenCalled();
-    expect(navigation.pushModal).not.toHaveBeenCalled();
+    expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
     expect(navigation.reset).not.toHaveBeenCalled();
   });
 
   it.each([
     {
-      name: 'unmounted before the toast action continues',
-      shouldContinueModal: () => false,
+      name: 'the landing page unmounted before the toast action',
+      unmountLanding: true,
       shouldContinueToast: () => true,
     },
     {
-      name: 'the referral request is stale',
-      shouldContinueModal: () => true,
+      name: 'the toast is stale',
+      unmountLanding: false,
       shouldContinueToast: () => false,
     },
   ])(
-    'does not open the invitation modal when $name',
-    async ({ shouldContinueModal, shouldContinueToast }) => {
+    'does not open the accept-invite dialog when $name',
+    async ({ unmountLanding, shouldContinueToast }) => {
       let continueBinding:
         | ((
             params: IReferralBlockingOverlayContinueParams,
@@ -338,17 +453,22 @@ describe('openReferralInvitedByFriendModalWithGuard', () => {
         },
       );
       const navigation = createNavigation();
+      let isLandingMounted = true;
 
-      openReferralInvitedByFriendModalWithGuard({
+      await openReferralAcceptInviteWithGuard({
         code: 'R7EKUT',
-        page: 'perps',
         navigation: asAppNavigation(navigation),
-        shouldContinue: shouldContinueModal,
+        shouldContinue: () => isLandingMounted,
       });
+      expect(continueBinding).toBeDefined();
 
+      if (unmountLanding) {
+        isLandingMounted = false;
+      }
       await continueBinding?.({ shouldContinue: shouldContinueToast });
+      await flushPromises();
 
-      expect(navigation.pushModal).not.toHaveBeenCalled();
+      expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
       expect(navigation.reset).not.toHaveBeenCalled();
     },
   );

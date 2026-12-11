@@ -1,0 +1,219 @@
+import { useEffect } from 'react';
+
+import BigNumber from 'bignumber.js';
+
+import {
+  Badge,
+  NumberSizeableText,
+  SizableText,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
+import type { IBadgeType, ISizableTextProps } from '@onekeyhq/components';
+import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
+import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+
+import {
+  useConfirmValueSize,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
+
+import {
+  SignatureConfirmValueText,
+  useSignatureConfirmValueAlign,
+} from './SignatureConfirmRow';
+
+import type { ISignatureConfirmPageTag } from '../../pageModel/signatureConfirmPageModel';
+
+const ADDRESS_LINE_MAX = 22;
+// In the desktop modal, a row has room for 48 characters: an address reads on one line, and only a longer one (a
+// taproot address) breaks, into even lines.
+const ADDRESS_LINE_MAX_WIDE = 48;
+export const ADDRESS_TAIL = 6;
+
+// The ends of an address people compare, which the page darkens: past an 0x, six characters each.
+export function getAddressHead(address: string) {
+  return address.startsWith('0x') ? 8 : 6;
+}
+
+// An address cut to the ends the page darkens in it, so a short mention reads against its full row at a glance.
+export function shortenComparedAddress(address: string) {
+  const head = getAddressHead(address);
+  if (address.length <= head + ADDRESS_TAIL + 1) {
+    return address;
+  }
+  return `${address.slice(0, head)}…${address.slice(-ADDRESS_TAIL)}`;
+}
+
+// Every address reads one way: the ends people compare in $text, the middle subdued, and no color that could read as
+// "verified". Long addresses break into even lines of at most 22 characters. A row's address lines up as its value does.
+export function AddressText({
+  address,
+  size = '$bodyMd',
+  align,
+}: {
+  address: string;
+  size?: ISizableTextProps['size'];
+  align?: 'left' | 'right';
+}) {
+  const isWide = useIsConfirmWide();
+  const valueAlign = useSignatureConfirmValueAlign();
+  const isLeft = (align ?? valueAlign.text) === 'left';
+  const lineMax = isWide ? ADDRESS_LINE_MAX_WIDE : ADDRESS_LINE_MAX;
+  const head = getAddressHead(address);
+  const tailStart = Math.max(head, address.length - ADDRESS_TAIL);
+  const lineSize = Math.ceil(
+    address.length / Math.ceil(address.length / lineMax),
+  );
+  const lines: string[][] = [];
+  for (let start = 0; start < address.length; start += lineSize) {
+    const end = Math.min(start + lineSize, address.length);
+    lines.push([
+      address.slice(start, Math.min(end, head)),
+      address.slice(Math.max(start, head), Math.min(end, tailStart)),
+      address.slice(Math.max(start, tailStart), end),
+    ]);
+  }
+  return (
+    <YStack alignItems={isLeft ? 'flex-start' : 'flex-end'}>
+      {lines.map(([lead, middle, trail], index) => (
+        <SizableText
+          key={index}
+          size={size}
+          fontFamily="$monoRegular"
+          color="$text"
+          // In the desktop modal a line too long for its room (a recipient's, beside what it gets) breaks into even
+          // lines instead of running past it.
+          style={
+            isWide ? { wordBreak: 'break-all', textWrap: 'balance' } : undefined
+          }
+        >
+          {lead}
+          {middle ? (
+            <SizableText
+              size={size}
+              fontFamily="$monoRegular"
+              color="$textSubdued"
+            >
+              {middle}
+            </SizableText>
+          ) : null}
+          {trail}
+        </SizableText>
+      ))}
+    </YStack>
+  );
+}
+
+// The names the page last showed. A page that takes over (the read request after its preview) shows them at once rather
+// than emptying its rows while it reads them again.
+const shownNames = new Map<string, string>();
+
+function useShownName(key: string, name: string | undefined) {
+  useEffect(() => {
+    if (name) {
+      shownNames.set(key, name);
+    }
+  }, [key, name]);
+  return name || shownNames.get(key);
+}
+
+// An amount of the network's own coin, given in its smallest unit (what a multisig sends, T5.12).
+export function NativeAmountValue({
+  networkId,
+  value,
+}: {
+  networkId: string;
+  value: string;
+}) {
+  const { network } = useAccountData({ networkId });
+  const valueSize = useConfirmValueSize();
+  if (!network) {
+    return null;
+  }
+  const amount = new BigNumber(value);
+  // A value that isn't a number is shown as it was written, never left out.
+  if (!amount.isFinite()) {
+    return (
+      <SignatureConfirmValueText>{`${value} ${network.symbol}`}</SignatureConfirmValueText>
+    );
+  }
+  return (
+    <NumberSizeableText
+      size={valueSize}
+      formatter="balance"
+      formatterOptions={{ tokenSymbol: network.symbol, keepLeadingZero: true }}
+    >
+      {amount.shiftedBy(-network.decimals).toFixed()}
+    </NumberSizeableText>
+  );
+}
+
+export function NetworkValue({ networkId }: { networkId: string }) {
+  const { network } = useAccountData({ networkId });
+  // A built-in network's name is known before the network is read.
+  const name =
+    useShownName(`network:${networkId}`, network?.name) ??
+    networkUtils.getLocalNetworkInfo(networkId)?.name;
+  return (
+    <XStack gap="$2" alignItems="center">
+      <NetworkAvatar size="$5" networkId={networkId} />
+      <SignatureConfirmValueText>{name}</SignatureConfirmValueText>
+    </XStack>
+  );
+}
+
+export function FromValue({
+  accountId,
+  networkId,
+}: {
+  accountId: string;
+  networkId: string;
+}) {
+  const { account, wallet } = useAccountData({
+    accountId,
+    networkId,
+    walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
+  });
+  const name = useShownName(
+    `account:${accountId}`,
+    [wallet?.name, account?.name].filter(Boolean).join(' / '),
+  );
+  const valueAlign = useSignatureConfirmValueAlign();
+  return (
+    <SignatureConfirmValueText textAlign={valueAlign.text}>
+      {name}
+    </SignatureConfirmValueText>
+  );
+}
+
+const TAG_BADGE: Record<ISignatureConfirmPageTag['tone'], IBadgeType> = {
+  risk: 'critical',
+  caution: 'warning',
+  neutral: 'default',
+};
+
+// An address's tags, under it.
+export function SignatureConfirmTags({
+  tags,
+  align,
+}: {
+  tags: ISignatureConfirmPageTag[];
+  align?: 'flex-start' | 'flex-end';
+}) {
+  const valueAlign = useSignatureConfirmValueAlign();
+  if (!tags.length) {
+    return null;
+  }
+  return (
+    <XStack gap="$1" flexWrap="wrap" justifyContent={align ?? valueAlign.items}>
+      {tags.map((tag) => (
+        <Badge key={tag.text} badgeType={TAG_BADGE[tag.tone]}>
+          {tag.text}
+        </Badge>
+      ))}
+    </XStack>
+  );
+}

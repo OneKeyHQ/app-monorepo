@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { isEqual, isNaN, isNil, omit, pickBy } from 'lodash';
@@ -17,6 +17,7 @@ import {
   SegmentControl,
   SizableText,
   Stack,
+  Switch,
   XStack,
   YStack,
   useDialogInstance,
@@ -25,6 +26,7 @@ import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import type { IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { REPLACE_TX_FEE_UP_RATIO } from '@onekeyhq/shared/src/consts/walletConsts';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -33,6 +35,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   calculateCkbTotalFee,
   calculateNeoN3TotalFee,
@@ -43,6 +46,7 @@ import {
   calculateTotalFeeNative,
   getStarknetFeeForBudget,
 } from '@onekeyhq/shared/src/utils/feeUtils';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { ALGO_TX_MIN_FEE } from '@onekeyhq/shared/types/algo';
 import type {
   IEstimateFeeParams,
@@ -53,6 +57,21 @@ import type {
 import { EFeeType } from '@onekeyhq/shared/types/fee';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import {
+  CONFIRM_HAIRLINE,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
+import {
+  SignatureConfirmFieldRow,
+  getSignatureConfirmPressProps,
+  markInertOnWeb,
+} from '../SignatureConfirmPage/SignatureConfirmRow';
+
+import { TxFeeAmount } from './TxFeeChoices';
+
+// A keyboard and pointer rather than a touch screen.
+const CAN_AUTO_FOCUS_FIELD =
+  !platformEnv.isNative && !platformEnv.isWebTouchable;
 
 type IFeeInfoItem = {
   label: string;
@@ -89,7 +108,14 @@ type IProps = {
   replaceTxMode?: boolean;
   replaceTxOriginalFeeInfo?: IFeeInfoUnit;
   minimumGasLimit?: string;
+  // The new confirm page: only the custom fields, each a row, pushed in place (T3.3). Save sits in the page's footer,
+  // which onSaveChange keeps up to date; onSaved runs once Save has applied the fee.
+  layout?: 'rows';
+  onSaveChange?: (save: ITxFeeCustomSave | undefined) => void;
+  onSaved?: () => void;
 };
+
+export type ITxFeeEditorProps = IProps;
 
 const DEFAULT_GAS_LIMIT_MIN = 21_000;
 const _DEFAULT_GAS_LIMIT_MAX = 15_000_000;
@@ -176,6 +202,35 @@ function FeeInfoItem({
   );
 }
 
+// What the custom fee comes to, as a row under its fields: the fee (and its worth), or a rate.
+const CUSTOM_VALUE_TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
+
+function CustomFeeValueRow({ feeInfo }: { feeInfo: IFeeInfoItem }) {
+  return (
+    <XStack py="$3" alignItems="center" justifyContent="space-between" gap="$4">
+      <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
+        {feeInfo.label}
+      </SizableText>
+      {isNil(feeInfo.nativeValue) ? (
+        <NumberSizeableText
+          size="$bodyMd"
+          formatter="balance"
+          formatterOptions={{ tokenSymbol: feeInfo.customSymbol }}
+          fontVariant={CUSTOM_VALUE_TABULAR_NUMS}
+        >
+          {feeInfo.customValue ?? '-'}
+        </NumberSizeableText>
+      ) : (
+        <TxFeeAmount
+          native={feeInfo.nativeValue}
+          nativeSymbol={feeInfo.nativeSymbol}
+          fiat={feeInfo.fiatValue}
+        />
+      )}
+    </XStack>
+  );
+}
+
 function TxFeeEditor(props: IProps) {
   const {
     networkId,
@@ -189,11 +244,21 @@ function TxFeeEditor(props: IProps) {
     replaceTxMode,
     replaceTxOriginalFeeInfo,
     minimumGasLimit: requestedMinimumGasLimit,
+    layout,
+    onSaveChange,
+    onSaved,
   } = props;
   const minimumGasLimit = unsignedTxs[0]?.revokeDelegation
     ? BigNumber.max(46_000, requestedMinimumGasLimit ?? 0).toFixed()
     : requestedMinimumGasLimit;
+  const isRowsLayout = layout === 'rows';
+  // Today's dialog keeps its words: a minimum reads "greater than", and a value at 0 or less only turns its field red.
+  const atLeastMessageId = isRowsLayout
+    ? ETranslations.tx_confirm_fee_at_least__msg
+    : ETranslations.form_must_greater_then_value;
   const intl = useIntl();
+  // In the desktop modal, the switch is the library's small one, as its fields are.
+  const isConfirmWide = useIsConfirmWide();
   const dialog = useDialogInstance();
   const [defaultCustomFeeInfoEnabled, setDefaultCustomFeeInfoEnabled] =
     useState(false);
@@ -216,8 +281,10 @@ function TxFeeEditor(props: IProps) {
     sendSelectedFee.feeType,
   );
   const customFee = (originalCustomFee ?? selectedFee?.feeInfo) as IFeeInfoUnit;
+  // A replacement's fee is for that one send: it never becomes, or clears, the network's default. (The editor used to
+  // offer it here too; this holds with the new page off as well.)
   const canSaveDefaultCustomFee =
-    !isDappSuggestedFeeInfo && !customFee?.feeStarknet;
+    !isDappSuggestedFeeInfo && !replaceTxMode && !customFee?.feeStarknet;
 
   const { feeSymbol, feeDecimals, nativeSymbol, nativeTokenPrice } =
     customFee?.common ?? {};
@@ -306,8 +373,10 @@ function TxFeeEditor(props: IProps) {
         .toFixed(),
       starknetMaxFee: originalStarknetMaxFee,
     },
-    mode: 'onChange',
-    reValidateMode: 'onBlur',
+    // The new page's fields say what is wrong once one is left, not while a number is still being typed ("2" on the way
+    // to 25000); after that, every change, so a fix clears it at once. Save stays off meanwhile all the same.
+    mode: isRowsLayout ? 'onTouched' : 'onChange',
+    reValidateMode: isRowsLayout ? 'onChange' : 'onBlur',
   });
 
   const watchAllFields = form.watch();
@@ -509,7 +578,7 @@ function TxFeeEditor(props: IProps) {
           .toFixed();
         if (maxBaseFee.isLessThan(minReplaceTxBaseFeePerGas)) {
           return intl.formatMessage(
-            { id: ETranslations.form_must_greater_then_value },
+            { id: atLeastMessageId },
             {
               value: minReplaceTxBaseFeePerGas,
             },
@@ -565,6 +634,7 @@ function TxFeeEditor(props: IProps) {
       intl,
       feeSelectorItems,
       customFee?.gasEIP1559?.baseFeePerGas,
+      atLeastMessageId,
     ],
   );
 
@@ -580,7 +650,7 @@ function TxFeeEditor(props: IProps) {
           .toFixed();
         if (priorityFee.isLessThan(minReplaceTxMaxPriorityFeePerGas)) {
           return intl.formatMessage(
-            { id: ETranslations.form_must_greater_then_value },
+            { id: atLeastMessageId },
             {
               value: minReplaceTxMaxPriorityFeePerGas,
             },
@@ -631,6 +701,7 @@ function TxFeeEditor(props: IProps) {
       return true;
     },
     [
+      atLeastMessageId,
       intl,
       recommendPriorityFee.max,
       recommendPriorityFee.min,
@@ -646,7 +717,7 @@ function TxFeeEditor(props: IProps) {
       if (vaultSettings?.gasLimitValidationEnabled) {
         if (gasLimit.isNaN() || gasLimit.isLessThan(DEFAULT_GAS_LIMIT_MIN)) {
           return intl.formatMessage(
-            { id: ETranslations.form_must_greater_then_value },
+            { id: atLeastMessageId },
             {
               value: DEFAULT_GAS_LIMIT_MIN,
             },
@@ -663,14 +734,19 @@ function TxFeeEditor(props: IProps) {
 
       if (minimumGasLimit && gasLimit.isLessThan(minimumGasLimit)) {
         return intl.formatMessage(
-          { id: ETranslations.form_must_greater_then_value },
+          { id: atLeastMessageId },
           { value: minimumGasLimit },
         );
       }
 
       return true;
     },
-    [intl, minimumGasLimit, vaultSettings?.gasLimitValidationEnabled],
+    [
+      atLeastMessageId,
+      intl,
+      minimumGasLimit,
+      vaultSettings?.gasLimitValidationEnabled,
+    ],
   );
 
   const handleValidateGasPrice = useCallback(
@@ -685,7 +761,7 @@ function TxFeeEditor(props: IProps) {
           .toFixed();
         if (gasPrice.isLessThan(minReplaceTxGasPrice)) {
           return intl.formatMessage(
-            { id: ETranslations.form_must_greater_then_value },
+            { id: atLeastMessageId },
             {
               value: minReplaceTxGasPrice,
             },
@@ -742,7 +818,13 @@ function TxFeeEditor(props: IProps) {
 
       return true;
     },
-    [feeSelectorItems, intl, replaceTxMode, replaceTxOriginalFeeInfo?.gas],
+    [
+      atLeastMessageId,
+      feeSelectorItems,
+      intl,
+      replaceTxMode,
+      replaceTxOriginalFeeInfo?.gas,
+    ],
   );
 
   const handleValidateFeeRate = useCallback(
@@ -809,7 +891,7 @@ function TxFeeEditor(props: IProps) {
       if (vaultSettings?.gasLimitValidationEnabled) {
         if (gasLimit.isNaN() || gasLimit.isLessThan(BENFEN_MIN_GAS_BUDGET)) {
           return intl.formatMessage(
-            { id: ETranslations.form_must_greater_then_value },
+            { id: atLeastMessageId },
             {
               value: BENFEN_MIN_GAS_BUDGET,
             },
@@ -826,7 +908,7 @@ function TxFeeEditor(props: IProps) {
 
       return true;
     },
-    [intl, vaultSettings?.gasLimitValidationEnabled],
+    [atLeastMessageId, intl, vaultSettings?.gasLimitValidationEnabled],
   );
 
   const handleValidateSuiGasPrice = useCallback(
@@ -835,7 +917,7 @@ function TxFeeEditor(props: IProps) {
 
       if (gasPrice.isNaN() || gasPrice.isLessThan(BENFEN_MIN_GAS_PRICE)) {
         return intl.formatMessage(
-          { id: ETranslations.form_must_greater_then_value },
+          { id: atLeastMessageId },
           {
             value: BENFEN_MIN_GAS_PRICE,
           },
@@ -844,35 +926,60 @@ function TxFeeEditor(props: IProps) {
 
       return true;
     },
-    [intl],
+    [atLeastMessageId, intl],
   );
 
-  const handleValidateComputeUnitPrice = useCallback((value: string) => {
-    const feeRate = new BigNumber(value || 0);
-    if (feeRate.isNaN() || feeRate.isLessThanOrEqualTo(0)) {
-      return false;
-    }
-    return true;
-  }, []);
+  // A value the field can't take says what it can, never just a red ring.
+  const handleValidateComputeUnitPrice = useCallback(
+    (value: string) => {
+      const feeRate = new BigNumber(value || 0);
+      if (feeRate.isNaN() || feeRate.isLessThanOrEqualTo(0)) {
+        if (!isRowsLayout) {
+          return false;
+        }
+        return intl.formatMessage(
+          { id: ETranslations.form_must_greater_then_value },
+          { value: 0 },
+        );
+      }
+      return true;
+    },
+    [intl, isRowsLayout],
+  );
 
-  const handleValidateFeeRateCkb = useCallback((value: string) => {
-    const feeRate = new BigNumber(value || 0);
-    if (feeRate.isNaN() || feeRate.isLessThanOrEqualTo(0)) {
-      return false;
-    }
-    return true;
-  }, []);
+  const handleValidateFeeRateCkb = useCallback(
+    (value: string) => {
+      const feeRate = new BigNumber(value || 0);
+      if (feeRate.isNaN() || feeRate.isLessThanOrEqualTo(0)) {
+        if (!isRowsLayout) {
+          return false;
+        }
+        return intl.formatMessage(
+          { id: ETranslations.form_must_greater_then_value },
+          { value: 0 },
+        );
+      }
+      return true;
+    },
+    [intl, isRowsLayout],
+  );
 
   const handleValidateFlatFee = useCallback(
     (value: string) => {
       const flatFee = new BigNumber(value || 0);
       if (flatFee.isNaN() || flatFee.isLessThanOrEqualTo(0)) {
-        return false;
+        if (!isRowsLayout) {
+          return false;
+        }
+        return intl.formatMessage(
+          { id: ETranslations.form_must_greater_then_value },
+          { value: 0 },
+        );
       }
 
       if (flatFee.isLessThan(algoMinFee)) {
         return intl.formatMessage(
-          { id: ETranslations.form_must_greater_then_value },
+          { id: atLeastMessageId },
           {
             value: ALGO_TX_MIN_FEE,
           },
@@ -881,7 +988,7 @@ function TxFeeEditor(props: IProps) {
 
       return true;
     },
-    [algoMinFee, intl],
+    [algoMinFee, atLeastMessageId, intl, isRowsLayout],
   );
 
   const handleValidateNeoN3Fees = useCallback(
@@ -889,15 +996,12 @@ function TxFeeEditor(props: IProps) {
       const fee = new BigNumber(value || 0);
 
       if (fee.isNaN() || fee.isLessThan(0)) {
-        return intl.formatMessage(
-          { id: ETranslations.form_must_greater_then_value },
-          { value: 0 },
-        );
+        return intl.formatMessage({ id: atLeastMessageId }, { value: 0 });
       }
 
       return true;
     },
-    [intl],
+    [atLeastMessageId, intl],
   );
 
   const handleApplyFeeInfo = useCallback(async () => {
@@ -942,6 +1046,10 @@ function TxFeeEditor(props: IProps) {
       customFeeInfo,
       source,
     });
+    if (isRowsLayout) {
+      onSaved?.();
+      return;
+    }
     await dialog?.close();
   }, [
     canSaveDefaultCustomFee,
@@ -951,11 +1059,39 @@ function TxFeeEditor(props: IProps) {
     defaultCustomFeeInfoEnabled,
     dialog,
     isDappSuggestedFeeInfo,
+    isRowsLayout,
     networkId,
     onApplyFeeInfo,
+    onSaved,
     originalCustomFee,
     sendSelectedFee.source,
   ]);
+
+  // On the new page, Save is the footer's button: it follows whether the fields can be saved, and saves what they hold.
+  const applyFeeInfoRef = useRef(handleApplyFeeInfo);
+  applyFeeInfoRef.current = handleApplyFeeInfo;
+  useEffect(() => {
+    if (!isRowsLayout) {
+      return;
+    }
+    onSaveChange?.({
+      isDisabled: isSaveFeeDisabled,
+      onSave: () => {
+        void applyFeeInfoRef.current();
+      },
+    });
+  }, [isRowsLayout, isSaveFeeDisabled, onSaveChange]);
+  useEffect(() => {
+    if (!isRowsLayout) {
+      return undefined;
+    }
+    return () => onSaveChange?.(undefined);
+  }, [isRowsLayout, onSaveChange]);
+  // Enter in a field saves as Save does, once every field holds what it takes; else the first that doesn't says so and
+  // takes the focus.
+  const submitFields = useCallback(() => {
+    void form.handleSubmit(() => applyFeeInfoRef.current())();
+  }, [form]);
 
   const renderFeeTypeSelector = useCallback(() => {
     if (replaceTxMode) return null;
@@ -1045,20 +1181,29 @@ function TxFeeEditor(props: IProps) {
       intRequired?: boolean;
     }) => {
       const filedName = name as IWatchAllFieldsKeys;
+      // A value rewritten here ("01" to "1", a letter dropped) misses the form's own check of that change, so on the new
+      // page a field already saying what is wrong went on saying it, with Save off, over a value that had become fine. A
+      // field being checked (left once, or in error) is checked again on what it now holds.
+      const setCleanValue = (cleanValue: string) => {
+        const fieldState = form.getFieldState(filedName);
+        form.setValue(filedName, cleanValue, {
+          shouldValidate:
+            isRowsLayout &&
+            cleanValue !== value &&
+            (fieldState.isTouched || fieldState.invalid),
+        });
+      };
       const valueBN = new BigNumber(value ?? 0);
       if (valueBN.isNaN()) {
         const formattedValue = parseFloat(value ?? '');
-        form.setValue(
-          filedName,
-          isNaN(formattedValue) ? '' : String(formattedValue),
-        );
+        setCleanValue(isNaN(formattedValue) ? '' : String(formattedValue));
         return;
       }
 
       if (intRequired) {
-        form.setValue(filedName, valueBN.toFixed(0));
+        setCleanValue(valueBN.toFixed(0));
       } else if (!value?.includes('.')) {
-        form.setValue(filedName, valueBN.toFixed());
+        setCleanValue(valueBN.toFixed());
       } else if (value?.includes('.') && !skipFixFeeInfoDecimal) {
         const dp = valueBN.decimalPlaces();
         if (dp && dp > feeDecimals) {
@@ -1070,14 +1215,20 @@ function TxFeeEditor(props: IProps) {
         }
       }
     },
-    [feeDecimals, form, skipFixFeeInfoDecimal],
+    [feeDecimals, form, isRowsLayout, skipFixFeeInfoDecimal],
   );
 
   const handleValidateDotExtraTip = useCallback(
     (value: string) => {
       const extraTip = new BigNumber(value || 0);
       if (extraTip.isNaN() || extraTip.isLessThanOrEqualTo(0)) {
-        return false;
+        if (!isRowsLayout) {
+          return false;
+        }
+        return intl.formatMessage(
+          { id: ETranslations.form_must_greater_then_value },
+          { value: 0 },
+        );
       }
 
       const minExtraTip = new BigNumber(1).shiftedBy(-feeDecimals);
@@ -1094,8 +1245,246 @@ function TxFeeEditor(props: IProps) {
       }
       return true;
     },
-    [feeDecimals, feeSymbol, intl],
+    [feeDecimals, feeSymbol, intl, isRowsLayout],
   );
+
+  const handleValidateStarknetMaxFee = useCallback(
+    (value: string) =>
+      getCustomStarknetFee(value)
+        ? true
+        : intl.formatMessage({
+            id: ETranslations.defi_action_invalid_amount__msg,
+          }),
+    [getCustomStarknetFee, intl],
+  );
+
+  // The custom fields as the new page lists them, one row each (T3.3): the same fields and checks as the form below.
+  const customFeeFields = useMemo<
+    {
+      name: keyof typeof watchAllFields;
+      label: string;
+      description?: string;
+      unit?: string;
+      isInteger?: boolean;
+      // Kept from the form below, which asks some fields for at least 0 besides their own check.
+      min?: number;
+      validate: (value: string) => string | boolean;
+      alert?: string;
+      testID: string;
+    }[]
+  >(() => {
+    if (!isRowsLayout || !customFee) {
+      return [];
+    }
+    const feeLabel = intl.formatMessage({ id: ETranslations.fee_fee });
+    const priorityFeeLabel = intl.formatMessage({
+      id: ETranslations.form__priority_fee,
+    });
+    const gasPriceLabel = intl.formatMessage({
+      id: ETranslations.global_gas_price,
+    });
+    const gasLimitLabel = intl.formatMessage({
+      id: ETranslations.content__gas_limit,
+    });
+    const feeRateLabel = intl.formatMessage({ id: ETranslations.fee_fee_rate });
+    if (customFee.feeStarknet) {
+      return [
+        {
+          name: 'starknetMaxFee',
+          label: intl.formatMessage({ id: ETranslations.fee_max_fee }),
+          unit: feeSymbol,
+          validate: handleValidateStarknetMaxFee,
+          testID: 'sig-confirm-starknet-max-fee',
+        },
+      ];
+    }
+    if (customFee.feeAlgo) {
+      return [
+        {
+          name: 'flatFee',
+          label: feeLabel,
+          unit: feeSymbol,
+          validate: handleValidateFlatFee,
+          testID: 'signature-confirm-render-fee-editor-form-input',
+        },
+      ];
+    }
+    if (customFee.feeDot) {
+      return [
+        {
+          name: 'dotExtraTip',
+          label: priorityFeeLabel,
+          unit: feeSymbol,
+          min: 0,
+          validate: handleValidateDotExtraTip,
+          testID: SignatureConfirmTestIDs.FeeDotExtraTipInput,
+        },
+      ];
+    }
+    if (customFee.gasEIP1559) {
+      return [
+        {
+          name: 'maxBaseFee',
+          label: intl.formatMessage({
+            id: ETranslations.transaction_max_base_fee,
+          }),
+          // The current base fee to read against, at a balance's precision rather than all nine places.
+          description: replaceTxMode
+            ? undefined
+            : `${intl.formatMessage({ id: ETranslations.global_current })}: ${numberFormat(
+                customFee.gasEIP1559.baseFeePerGas,
+                {
+                  formatter: 'balance',
+                  formatterOptions: { keepLeadingZero: true },
+                },
+              )} ${feeSymbol}`,
+          unit: feeSymbol,
+          min: 0,
+          validate: handleValidateMaxBaseFee,
+          alert: feeAlert,
+          testID: SignatureConfirmTestIDs.FeeMaxBaseFeeInput,
+        },
+        {
+          name: 'priorityFee',
+          label: priorityFeeLabel,
+          unit: feeSymbol,
+          min: 0,
+          validate: handleValidatePriorityFee,
+          alert: priorityFeeAlert,
+          testID: SignatureConfirmTestIDs.FeePriorityFeeInput,
+        },
+        {
+          name: 'gasEIP1559Limit',
+          label: gasLimitLabel,
+          isInteger: true,
+          validate: handleValidateGasLimit,
+          testID: SignatureConfirmTestIDs.FeeGasEIP1559LimitInput,
+        },
+      ];
+    }
+    if (customFee.feeBudget) {
+      return [
+        {
+          name: 'gasSuiPrice',
+          label: gasPriceLabel,
+          unit: feeSymbol,
+          min: 0,
+          validate: handleValidateSuiGasPrice,
+          testID: SignatureConfirmTestIDs.FeeGasSuiPriceInput,
+        },
+        {
+          name: 'gasSuiBudget',
+          label: gasLimitLabel,
+          isInteger: true,
+          validate: handleValidateSuiGasBudget,
+          testID: SignatureConfirmTestIDs.FeeGasSuiBudgetInput,
+        },
+      ];
+    }
+    if (customFee.gas) {
+      return [
+        {
+          name: 'gasPrice',
+          label: gasPriceLabel,
+          unit: feeSymbol,
+          min: 0,
+          validate: handleValidateGasPrice,
+          testID: SignatureConfirmTestIDs.FeeGasPriceInput,
+        },
+        {
+          name: 'gasLimitLegacy',
+          label: gasLimitLabel,
+          isInteger: true,
+          validate: handleValidateGasLimit,
+          testID: SignatureConfirmTestIDs.FeeGasLimitLegacyInput,
+        },
+      ];
+    }
+    if (customFee.feeUTXO) {
+      return [
+        {
+          name: 'feeRate',
+          label: feeRateLabel,
+          unit: 'sat/vB',
+          validate: handleValidateFeeRate,
+          testID: SignatureConfirmTestIDs.FeeRateUtxoInput,
+        },
+      ];
+    }
+    if (customFee.feeSol) {
+      return [
+        {
+          name: 'computeUnitPrice',
+          label: priorityFeeLabel,
+          unit: 'micro-lamports',
+          isInteger: true,
+          validate: handleValidateComputeUnitPrice,
+          testID: SignatureConfirmTestIDs.FeeComputeUnitPriceInput,
+        },
+      ];
+    }
+    if (customFee.feeCkb) {
+      return [
+        {
+          name: 'feeRateCkb',
+          label: feeRateLabel,
+          unit: 'shannons/kB',
+          isInteger: true,
+          validate: handleValidateFeeRateCkb,
+          testID: SignatureConfirmTestIDs.FeeRateCkbInput,
+        },
+      ];
+    }
+    if (customFee.feeNeoN3) {
+      return [
+        {
+          name: 'neoN3PriorityFee',
+          label: priorityFeeLabel,
+          unit: feeSymbol,
+          validate: handleValidateNeoN3Fees,
+          testID: SignatureConfirmTestIDs.FeeNeoN3PriorityFeeInput,
+        },
+        {
+          name: 'neoN3NetworkFee',
+          label: intl.formatMessage({
+            id: ETranslations.swap_history_detail_network_fee,
+          }),
+          unit: feeSymbol,
+          validate: handleValidateNeoN3Fees,
+          testID: SignatureConfirmTestIDs.FeeNeoN3NetworkFeeInput,
+        },
+        {
+          name: 'neoN3SystemFee',
+          label: intl.formatMessage({ id: ETranslations.global_system_fee }),
+          unit: feeSymbol,
+          validate: handleValidateNeoN3Fees,
+          testID: SignatureConfirmTestIDs.FeeNeoN3SystemFeeInput,
+        },
+      ];
+    }
+    return [];
+  }, [
+    customFee,
+    feeAlert,
+    feeSymbol,
+    handleValidateComputeUnitPrice,
+    handleValidateDotExtraTip,
+    handleValidateFeeRate,
+    handleValidateFeeRateCkb,
+    handleValidateFlatFee,
+    handleValidateGasLimit,
+    handleValidateGasPrice,
+    handleValidateMaxBaseFee,
+    handleValidateNeoN3Fees,
+    handleValidatePriorityFee,
+    handleValidateStarknetMaxFee,
+    handleValidateSuiGasBudget,
+    handleValidateSuiGasPrice,
+    intl,
+    isRowsLayout,
+    priorityFeeAlert,
+    replaceTxMode,
+  ]);
 
   const renderFeeEditorForm = useCallback(() => {
     if (!vaultSettings?.editFeeEnabled) return null;
@@ -1109,12 +1498,7 @@ function TxFeeEditor(props: IProps) {
             name="starknetMaxFee"
             rules={{
               required: true,
-              validate: (value: string) =>
-                getCustomStarknetFee(value)
-                  ? true
-                  : intl.formatMessage({
-                      id: ETranslations.defi_action_invalid_amount__msg,
-                    }),
+              validate: handleValidateStarknetMaxFee,
             }}
           >
             <Input
@@ -1649,7 +2033,6 @@ function TxFeeEditor(props: IProps) {
     feeAlert,
     feeSymbol,
     form,
-    getCustomStarknetFee,
     feeSelectorItems,
     handleFormValueOnChange,
     handleValidateComputeUnitPrice,
@@ -1661,6 +2044,7 @@ function TxFeeEditor(props: IProps) {
     handleValidateGasPrice,
     handleValidateMaxBaseFee,
     handleValidatePriorityFee,
+    handleValidateStarknetMaxFee,
     handleValidateSuiGasBudget,
     handleValidateSuiGasPrice,
     handleValidateNeoN3Fees,
@@ -1672,7 +2056,7 @@ function TxFeeEditor(props: IProps) {
     vaultSettings?.editFeeEnabled,
   ]);
 
-  const renderFeeOverview = useCallback(() => {
+  const feeOverviewItems = useMemo(() => {
     let feeInfoItems: IFeeInfoItem[] = [];
 
     const fee =
@@ -2080,19 +2464,7 @@ function TxFeeEditor(props: IProps) {
       ];
     }
 
-    return (
-      <>
-        {feeInfoItems.map((feeInfo, index) => (
-          <FeeInfoItem
-            feeInfo={feeInfo}
-            key={index}
-            {...(index !== 0 && {
-              pt: '$2',
-            })}
-          />
-        ))}
-      </>
-    );
+    return feeInfoItems;
   }, [
     currentFeeType,
     customFee,
@@ -2123,8 +2495,24 @@ function TxFeeEditor(props: IProps) {
     feeDecimals,
     unsignedTxs,
   ]);
+  const renderFeeOverview = useCallback(
+    () => (
+      <>
+        {feeOverviewItems.map((feeInfo, index) => (
+          <FeeInfoItem
+            feeInfo={feeInfo}
+            key={index}
+            {...(index !== 0 && {
+              pt: '$2',
+            })}
+          />
+        ))}
+      </>
+    ),
+    [feeOverviewItems],
+  );
 
-  const renderFeeDetails = useCallback(() => {
+  const feeDetailsItems = useMemo(() => {
     const feeInfoItems: IFeeInfoItem[] = [];
 
     const fee =
@@ -2170,9 +2558,19 @@ function TxFeeEditor(props: IProps) {
       });
     }
 
-    return (
+    return feeInfoItems;
+  }, [
+    currentFeeIndex,
+    currentFeeType,
+    customFee,
+    feeSelectorItems,
+    intl,
+    isMultiTxs,
+  ]);
+  const renderFeeDetails = useCallback(
+    () => (
       <>
-        {feeInfoItems.map((feeInfo, index) => (
+        {feeDetailsItems.map((feeInfo, index) => (
           <FeeInfoItem
             {...(index !== 0 && {
               pt: '$2',
@@ -2182,15 +2580,9 @@ function TxFeeEditor(props: IProps) {
           />
         ))}
       </>
-    );
-  }, [
-    currentFeeIndex,
-    currentFeeType,
-    customFee,
-    feeSelectorItems,
-    intl,
-    isMultiTxs,
-  ]);
+    ),
+    [feeDetailsItems],
+  );
 
   useEffect(() => {
     const callback = (
@@ -2206,6 +2598,108 @@ function TxFeeEditor(props: IProps) {
 
   if (!customFee?.common) {
     return null;
+  }
+
+  if (isRowsLayout) {
+    const setAsDefaultText = intl.formatMessage(
+      { id: ETranslations.tx_confirm_fee_set_as_default__title },
+      { network: (network as { name?: string } | undefined)?.name ?? '' },
+    );
+    return (
+      <YStack>
+        <YStack>
+          {customFeeFields.map((customFeeField, index) => (
+            <SignatureConfirmFieldRow
+              key={customFeeField.name}
+              // With a keyboard at hand the first field is ready to type in; on a touch screen that would only throw up the
+              // keyboard over the fee.
+              autoFocus={index === 0 && CAN_AUTO_FOCUS_FIELD}
+              onSubmit={submitFields}
+              control={form.control}
+              name={customFeeField.name}
+              rules={{
+                // Left empty, the field just keeps Save off; a value under the least it takes says so.
+                required: true,
+                ...(isNil(customFeeField.min)
+                  ? {}
+                  : {
+                      min: {
+                        value: customFeeField.min,
+                        message: intl.formatMessage(
+                          { id: ETranslations.tx_confirm_fee_at_least__msg },
+                          { value: customFeeField.min },
+                        ),
+                      },
+                    }),
+                validate: customFeeField.validate,
+                onChange: (e: { target: { name: string; value: string } }) =>
+                  handleFormValueOnChange({
+                    name: e.target.name,
+                    value: e.target.value,
+                    intRequired: customFeeField.isInteger,
+                  }),
+              }}
+              label={customFeeField.label}
+              description={customFeeField.description}
+              unit={customFeeField.unit}
+              isInteger={customFeeField.isInteger}
+              alert={customFeeField.alert}
+              testID={customFeeField.testID}
+            />
+          ))}
+        </YStack>
+        <YStack mt="$4" pt="$1">
+          {/* A line of its own rather than this block's top border: iOS drops a one-sided hairline border when what is
+              above ends on a part of a point, as the words under a field can. */}
+          <YStack
+            position="absolute"
+            top={0}
+            left={0}
+            right={0}
+            {...CONFIRM_HAIRLINE}
+            pointerEvents="none"
+          />
+          {[...feeDetailsItems, ...(isMultiTxs ? [] : feeOverviewItems)].map(
+            (feeInfo, index) => (
+              <CustomFeeValueRow feeInfo={feeInfo} key={index} />
+            ),
+          )}
+          {canSaveDefaultCustomFee ? (
+            // The whole line is the switch: its words name it for a screen reader, and a tap on them toggles it.
+            <XStack
+              {...getSignatureConfirmPressProps(() =>
+                setDefaultCustomFeeInfoEnabled(!defaultCustomFeeInfoEnabled),
+              )}
+              role="switch"
+              aria-checked={defaultCustomFeeInfoEnabled}
+              aria-label={setAsDefaultText}
+              tabIndex={0}
+              py="$3"
+              mx="$-2"
+              px="$2"
+              borderRadius="$2"
+              alignItems="center"
+              justifyContent="space-between"
+              gap="$4"
+            >
+              <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
+                {setAsDefaultText}
+              </SizableText>
+              {/* Only the line's picture of the switch: the line is the one reached with Tab (the switch always takes a tab
+              stop of its own on the web, so it is made inert). */}
+              <YStack ref={markInertOnWeb} pointerEvents="none" aria-hidden>
+                <Switch
+                  testID={SignatureConfirmTestIDs.TxFeeCustomDefault}
+                  size={isConfirmWide ? 'small' : undefined}
+                  value={defaultCustomFeeInfoEnabled}
+                  onChange={setDefaultCustomFeeInfoEnabled}
+                />
+              </YStack>
+            </XStack>
+          ) : null}
+        </YStack>
+      </YStack>
+    );
   }
 
   return (

@@ -1,8 +1,10 @@
 import type { IDBAccount } from '@onekeyhq/kit-bg/src/dbs/local/types';
 
+import { getExternalAccountIdentity } from '../../hooks/externalWalletOwnerRegistry';
+
 export function getEarnDraftExternalIdentity(
-  _account: IDBAccount | undefined,
-  _accountId: string,
-): string | undefined {
-  return undefined;
+  account: IDBAccount | undefined,
+  accountId: string,
+) {
+  return getExternalAccountIdentity(account, accountId);
 }

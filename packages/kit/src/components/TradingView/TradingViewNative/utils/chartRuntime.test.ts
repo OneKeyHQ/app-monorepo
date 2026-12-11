@@ -361,6 +361,7 @@ describe('TradingViewNative chart runtime', () => {
         state,
       }),
     ).toEqual({
+      centerIndex: 78,
       endIndex: 100,
       followsLive: true,
       startIndex: 57,

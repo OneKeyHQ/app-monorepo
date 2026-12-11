@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -9,16 +10,34 @@ import {
   Skeleton,
   XStack,
   YStack,
+  getFontSize,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { Currency } from '@onekeyhq/kit/src/components/Currency';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
-import { EarnNavigation } from '@onekeyhq/kit/src/views/Earn/earnUtils';
-import { isEarnDepositOffer } from '@onekeyhq/kit/src/views/Earn/utils/availableAssetsUtils';
+import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
+import { ASTERISK_DROP } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnTickingTotal';
+import {
+  EarnNavigation,
+  useCanOpenEarnOffersPanel,
+} from '@onekeyhq/kit/src/views/Earn/earnUtils';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
+import {
+  getEarnDepositOffersMaxApr,
+  getEarnYearlyEstimate,
+} from '@onekeyhq/kit/src/views/Earn/utils/availableAssetsUtils';
+import {
+  useCurrencyPersistAtom,
+  useSettingsPersistAtom,
+  useSettingsValuePersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -34,6 +53,10 @@ interface ITokenDetailsDeFiBlockProps {
   // network, so the banner shows the highest APY across all networks and taps
   // into the cross-network protocol list.
   aggregateTokens?: { networkId: string; address: string }[];
+  // The balance's value, in balanceFiatCurrency: the second line is what it
+  // earns in a year at the best rate (P500)
+  balanceFiatValue?: string;
+  balanceFiatCurrency?: string;
 }
 
 type ITokenDetailsDeFiBlockResult = {
@@ -65,16 +88,74 @@ const earnResultCache = new cacheUtils.LRUCache<
   ttlAutopurge: true,
 });
 
+// The year's earnings on the balance, written as the home writes its
+// holdings' (EarnDesktopHoldCard): "≈" in front, but under a cent, where the
+// value already reads "< 0.01"; hidden, it stays, or its absence would tell
+function YearlyEstimateLine({
+  yearly,
+  sourceCurrency,
+}: {
+  yearly: string;
+  sourceCurrency?: string;
+}) {
+  const intl = useIntl();
+  const [{ currencyMap }] = useCurrencyPersistAtom();
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  const [{ hideValue: isHidden }] = useSettingsValuePersistAtom();
+  const shown = new BigNumber(
+    convertFiat({
+      value: yearly,
+      sourceCurrency: sourceCurrency ?? currencyInfo.id,
+      targetCurrency: currencyInfo.id,
+      currencyMap,
+    }),
+  );
+  const isUnderCent = shown.gt(0) && shown.lt(0.01);
+  return (
+    <XStack ai="baseline" gap="$1">
+      {isHidden || !isUnderCent ? (
+        <SizableText size="$bodyMd" color="$textSubdued">
+          ≈
+        </SizableText>
+      ) : null}
+      <Currency
+        hideValue
+        size="$bodyMd"
+        color="$textSubdued"
+        formatter="value"
+        sourceCurrency={sourceCurrency}
+        numberOfLines={1}
+        y={
+          isHidden
+            ? Math.round(getFontSize('$bodyMd') * ASTERISK_DROP)
+            : undefined
+        }
+      >
+        {yearly}
+      </Currency>
+      <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
+        {intl.formatMessage({ id: ETranslations.earn_a_year__title })}
+      </SizableText>
+    </XStack>
+  );
+}
+
 export function TokenDetailsDeFiBlock({
   networkId,
   tokenAddress,
   walletType,
   tokenLogoURI,
   aggregateTokens,
+  balanceFiatValue,
+  balanceFiatCurrency,
 }: ITokenDetailsDeFiBlockProps) {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
+  // Where the phone design runs, the Earn panel is pushed in the token's
+  // sheet (P501); the desktop design's window opens over it
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const usesOffersPanel = useCanOpenEarnOffersPanel();
   const requestIdRef = useRef(generateUUID());
   const isUnmountedRef = useRef(false);
 
@@ -144,10 +225,9 @@ export function TokenDetailsDeFiBlock({
         earnResultCache.set(cacheKey, { result: null });
         return null;
       }
-      const aprItems = protocolList
-        .map((o) => Number(o.provider.aprWithoutFee))
-        .filter((n) => n > 0);
-      const maxApr = Math.max(0, ...aprItems);
+      // "Earn up to x%" promises only what a deposit can earn: with no offer
+      // taking deposits (withdraw-only, redeem) the block stays hidden
+      const maxApr = getEarnDepositOffersMaxApr(protocolList);
       if (maxApr === 0) {
         earnResultCache.set(cacheKey, { result: null });
         return null;
@@ -228,45 +308,29 @@ export function TokenDetailsDeFiBlock({
       networkId,
       source: 'tokenDetails',
       isSoftwareWalletOnlyUser,
+      layout: getEarnAnalyticsLayout(isEarnDesktopDesign),
     });
 
-    const depositOffer = platformEnv.isDesktop
-      ? protocolList.find(isEarnDepositOffer)
-      : undefined;
-    if (depositOffer) {
-      EarnNavigation.pushToEarnOffersDeposit(navigation, {
-        networkId: protocolFilterNetworkId ?? depositOffer.network.networkId,
-        symbol,
-        logoURI: tokenLogoURI,
-        allNetworks: !protocolFilterNetworkId,
-      });
-      return;
-    }
-
-    if (protocolList.length === 1) {
-      const protocol = protocolList[0];
-      await EarnNavigation.pushToEarnProtocolDetails(navigation, {
-        // In aggregate mode `networkId` is the mock aggregate id; the
-        // protocol's own network is the routable one (they are equal in the
-        // single-network mode because the list is network-filtered there).
-        networkId: protocol.network?.networkId ?? networkId,
-        symbol,
-        provider: protocol.provider.name,
-        vault: protocol.provider.vault,
-      });
-    } else {
-      EarnNavigation.pushToEarnProtocols(navigation, {
-        symbol,
-        filterNetworkId: protocolFilterNetworkId,
-        logoURI: tokenLogoURI ? encodeURIComponent(tokenLogoURI) : undefined,
-      });
-    }
+    // In aggregate mode `networkId` is the mock aggregate id: the panel
+    // opens on the deposit offer's network and lists every network's offers
+    await EarnNavigation.openEarnForToken(navigation, {
+      symbol,
+      logoURI: tokenLogoURI,
+      protocolList,
+      networkId: protocolFilterNetworkId,
+      allNetworks: !protocolFilterNetworkId,
+      filterNetworkId: protocolFilterNetworkId,
+      inSheet: !isEarnDesktopDesign,
+      useOffersPanel: usesOffersPanel,
+    });
   }, [
     earnResult,
     intl,
     networkId,
     walletType,
     isSoftwareWalletOnlyUser,
+    isEarnDesktopDesign,
+    usesOffersPanel,
     navigation,
     tokenLogoURI,
     protocolFilterNetworkId,
@@ -301,6 +365,13 @@ export function TokenDetailsDeFiBlock({
     return null;
   }
 
+  const yearlyEstimate = usesOffersPanel
+    ? getEarnYearlyEstimate({
+        fiatValue: balanceFiatValue,
+        apr: earnResult.maxApr,
+      })
+    : undefined;
+
   return (
     <XStack
       bg="$bgSubdued"
@@ -324,9 +395,16 @@ export function TokenDetailsDeFiBlock({
             { number: `${earnResult.maxApr.toFixed(1)}%` },
           )}
         </SizableText>
-        <SizableText color="$textSubdued">
-          {intl.formatMessage({ id: ETranslations.wallet_banner_defi_desc })}
-        </SizableText>
+        {yearlyEstimate ? (
+          <YearlyEstimateLine
+            yearly={yearlyEstimate}
+            sourceCurrency={balanceFiatCurrency}
+          />
+        ) : (
+          <SizableText color="$textSubdued">
+            {intl.formatMessage({ id: ETranslations.wallet_banner_defi_desc })}
+          </SizableText>
+        )}
       </YStack>
     </XStack>
   );
