@@ -2353,11 +2353,24 @@ class ServiceHistory extends ServiceBase {
         const advanced = isHistoryCursorAdvanced(prevCursor, nextCursor, {
           indexerTimestampCursor: !!response.isIndexer,
         });
+        // With a period, indexer chains only take an upper bound: a derive
+        // type whose on-chain page went past the start has nothing more in
+        // range, while the others keep paging. A first page also carries the
+        // saved transactions of any age, so only later pages can tell.
+        const pastStart =
+          isLoadMore &&
+          minTimestampMs !== undefined &&
+          response.txs.some(
+            (tx) =>
+              (tx.decodedTx.updatedAt ?? tx.decodedTx.createdAt ?? 0) <
+              minTimestampMs,
+          );
         const keepCursor =
           response.hasMoreOnChainHistory &&
           response.txs.length > 0 &&
           nextCursor &&
-          advanced;
+          advanced &&
+          !pastStart;
         nextCursorMap[deriveType] = keepCursor
           ? nextCursor
           : MERGE_DERIVE_EXHAUSTED;

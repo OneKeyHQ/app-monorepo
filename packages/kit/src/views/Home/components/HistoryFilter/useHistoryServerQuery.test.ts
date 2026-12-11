@@ -123,6 +123,31 @@ describe('useHistoryServerQuery', () => {
     );
   });
 
+  it('follows the merged answer past a derive type that went out of range', async () => {
+    mockMergeFetch.mockResolvedValueOnce({
+      txs: [tx('in-range', 300)],
+      hasMoreOnChainHistory: true,
+      next: 'm1',
+    });
+    // Page 2: one derive type reached an older row, another still has more.
+    mockMergeFetch.mockResolvedValueOnce({
+      txs: [tx('older', 50), tx('in-range-2', 250)],
+      hasMoreOnChainHistory: true,
+      next: 'm2',
+    });
+    mockMergeFetch.mockResolvedValueOnce(page([tx('in-range-3', 150)]));
+    const { result } = renderQuery({
+      refreshKey: 'r1',
+      rangeStart: 100,
+      mergeDeriveIndexedAccountId: 'indexed-1',
+    });
+    await waitFor(() => expect(mockMergeFetch).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(result.current.txs).toHaveLength(4));
+    expect(mockMergeFetch.mock.calls[2]?.[0]).toEqual(
+      expect.objectContaining({ page: 3, cursor: 'm2' }),
+    );
+  });
+
   it('asks the merged history of every derive type when the list merges them', async () => {
     mockMergeFetch.mockResolvedValueOnce(page([tx('legacy', 5)]));
     const { result } = renderQuery({

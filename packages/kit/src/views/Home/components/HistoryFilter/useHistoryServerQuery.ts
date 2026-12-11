@@ -136,8 +136,10 @@ export function useHistoryServerQuery({
         hasMore = !!r.hasMoreOnChainHistory && !!cursor;
         // Indexer chains only take an upper bound: stop once an on-chain page
         // is past the start. The first page also carries the locally saved
-        // transactions, whatever their age, so it can't tell.
+        // transactions, whatever their age, so it can't tell. Merged derive
+        // types are stopped one by one by the service instead.
         if (
+          !mergeDeriveIndexedAccountId &&
           page > 1 &&
           rangeStart !== undefined &&
           r.txs.some((tx) => getHistoryTxTime(tx) < rangeStart)
