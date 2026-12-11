@@ -1,7 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
-import { getPathFromState as getPathFromStateDefault } from '@react-navigation/core';
+import {
+  getActionFromState,
+  getPathFromState as getPathFromStateDefault,
+} from '@react-navigation/core';
 import { createURL } from 'expo-linking';
 import { useIntl } from 'react-intl';
 
@@ -22,7 +25,10 @@ import {
   ETabRoutes,
   ETabSwapRoutes,
 } from '@onekeyhq/shared/src/routes';
-import { getExtensionIndexHtml } from '@onekeyhq/shared/src/utils/extUtils';
+import {
+  getExtensionIndexHtml,
+  isExpandTabTradingPath,
+} from '@onekeyhq/shared/src/utils/extUtils';
 import { marketTokenPreviewRouteConfig } from '@onekeyhq/shared/src/utils/marketTokenPreviewRoute';
 import type { IScreenPathConfig } from '@onekeyhq/shared/src/utils/routeUtils';
 import { buildAllowList } from '@onekeyhq/shared/src/utils/routeUtils';
@@ -182,7 +188,9 @@ const onGetStateFromPath = (path: string, options?: any) => {
 const useBuildLinking = (): LinkingOptions<any> => {
   const routes = useRootRouter();
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
-  return useMemo(() => {
+  const linking = useMemo<
+    LinkingOptions<Record<string, object | undefined>>
+  >(() => {
     const screenHierarchyConfig = resolveScreens(routes);
     if (!screenHierarchyConfig) {
       return { prefixes: [routerPrefix] };
@@ -307,6 +315,32 @@ const useBuildLinking = (): LinkingOptions<any> => {
       },
     };
   }, [perpDisabled, perpTabShowWeb, routes]);
+
+  useEffect(() => {
+    if (!platformEnv.isExtensionUiExpandTab || !linking.config) {
+      return;
+    }
+    const config = linking.config;
+    // An update from the compact extension changes the fragment of the
+    // existing document. The linking history only listens to popstate.
+    const navigateToTradingTab = () => {
+      const [path] = globalThis.location.hash.slice(1).split('?');
+      if (!isExpandTabTradingPath(path)) {
+        return;
+      }
+      const state = getStateFromPath(path, config);
+      const action = state && getActionFromState(state, config);
+      if (action) {
+        rootNavigationRef.current?.dispatch(action);
+      }
+    };
+    globalThis.addEventListener('hashchange', navigateToTradingTab);
+    return () => {
+      globalThis.removeEventListener('hashchange', navigateToTradingTab);
+    };
+  }, [linking.config]);
+
+  return linking;
 };
 
 const TAB_TITLE_TRANSLATION_MAP: Record<ETabRoutes, ETranslations | null> = {

@@ -229,10 +229,52 @@ export function getExtensionIndexHtml() {
 }
 
 let expandTabId: number | undefined;
+
+export function isExpandTabTradingPath(path: string | undefined) {
+  return path === '/market' || path === '/perps';
+}
+
+async function findExpandTabId() {
+  if (!chrome.runtime.getContexts) {
+    return expandTabId;
+  }
+
+  // The service worker's cached ID can be lost on suspension. Contexts expose
+  // our own document URLs without requiring the tabs permission.
+  const expandPageUrl = chrome.runtime.getURL(`/${EXT_HTML_FILES.uiExpandTab}`);
+  const contexts = await chrome.runtime.getContexts({ frameIds: [0] });
+  const expandTabs = contexts.filter(
+    ({ tabId, documentUrl }) =>
+      tabId >= 0 && documentUrl?.split(/[?#]/, 1)[0] === expandPageUrl,
+  );
+  return (
+    expandTabs.find(({ tabId }) => tabId === expandTabId)?.tabId ??
+    expandTabs[0]?.tabId
+  );
+}
 async function openExpandTab(
   routeInfo: IOpenUrlRouteInfo,
 ): Promise<chrome.tabs.Tab | undefined> {
   const url = buildExtRouteUrl(EXT_HTML_FILES.uiExpandTab, routeInfo);
+  if (isExpandTabTradingPath(routeInfo.path)) {
+    const tabId = await findExpandTabId();
+    if (tabId !== undefined) {
+      const tab = await new Promise<chrome.tabs.Tab | undefined>((resolve) => {
+        chrome.tabs.update(tabId, { url, active: true }, (updatedTab) => {
+          resolve(chrome.runtime.lastError ? undefined : updatedTab);
+        });
+      });
+      if (tab) {
+        expandTabId = tab.id;
+        focusExistWindow({ windowId: tab.windowId });
+        return tab;
+      }
+    }
+    const tab = await openUrlInTab(url);
+    expandTabId = tab?.id;
+    return tab;
+  }
+
   const tab = await openUrlInTab(url, { tabId: expandTabId });
   expandTabId = tab?.id;
   return tab;
