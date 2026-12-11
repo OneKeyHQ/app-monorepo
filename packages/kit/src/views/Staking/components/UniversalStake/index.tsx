@@ -1610,8 +1610,10 @@ export function UniversalStake({
     if (shouldShowPostWrapApproveStep) {
       return ETranslations.global_approve;
     }
+    // A market's stake is a purchase (Pendle's PT): "Buy", as its page and
+    // its position say, not the trade behind it (12-11)
     return stakePresentation.action === 'swap'
-      ? ETranslations.global_swap
+      ? ETranslations.global_buy
       : undefined;
   }, [stakePresentation.action, shouldShowPostWrapApproveStep]);
 
@@ -4979,7 +4981,7 @@ export function UniversalStake({
       return intl.formatMessage({
         id:
           stakePresentation.action === 'swap'
-            ? ETranslations.global_swap
+            ? ETranslations.global_buy
             : ETranslations.earn_deposit,
       });
     }
@@ -4991,21 +4993,21 @@ export function UniversalStake({
       if (isWrapStake) {
         return intl.formatMessage({ id: ETranslations.global_approve });
       }
-      return intl.formatMessage({
-        id:
-          stakePresentation.action === 'swap'
-            ? ETranslations.swap_page_approve_and_swap
-            : ETranslations.earn_approve_deposit,
-      });
+      return stakePresentation.action === 'swap'
+        ? earnCopy.approveAnd(
+            intl.formatMessage({ id: ETranslations.global_buy }),
+          )
+        : intl.formatMessage({ id: ETranslations.earn_approve_deposit });
     }
     return intl.formatMessage({
       id:
         stakePresentation.action === 'swap'
-          ? ETranslations.global_swap
+          ? ETranslations.global_buy
           : ETranslations.earn_deposit,
     });
   }, [
     activeDepositTask,
+    earnCopy,
     depositRecordingCanFinish,
     depositRecording?.status,
     isRecoveryOnly,
@@ -5256,7 +5258,7 @@ export function UniversalStake({
     loadingConfirmText = intl.formatMessage({
       id:
         stakePresentation.action === 'swap'
-          ? ETranslations.global_swap
+          ? ETranslations.global_buy
           : ETranslations.earn_deposit,
     });
   }

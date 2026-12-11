@@ -4409,7 +4409,8 @@ describe('EtherFi USDT approval reset', () => {
         target: { value: '2' },
       });
       const button = await view.findByRole('button', {
-        name: allowance === '0' ? 'swap_page.approve_and_swap' : 'global.swap',
+        // A market's stake is a purchase: "Buy", and "Approve and Buy"
+        name: allowance === '0' ? 'earn_approve_and__action' : 'global.buy',
       });
       await waitFor(() => expect(mockConfirmation).toHaveBeenCalled());
       await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));

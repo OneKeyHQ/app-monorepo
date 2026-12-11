@@ -1180,6 +1180,12 @@ export function ManagePositionContent({
         showApyDetail={showApyDetail}
         ongoingValidator={ongoingValidator}
         managePageData={managePageData}
+        // One side alone where the window is for one (12-11): the Deposit
+        // window buys, and Sell early opens from the position it sells
+        depositOnly={depositOnly}
+        withdrawOnly={withdrawOnly}
+        onHeaderRightChange={onHeaderRightChange}
+        hidesTabLine={hidesTabLine}
       />,
     );
   }

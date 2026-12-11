@@ -42,7 +42,6 @@ import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms'
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import { normalizeToEarnProvider } from '@onekeyhq/shared/types/earn/earnProvider.constants';
@@ -409,33 +408,11 @@ const getTokenOfferNetworkId = (offer: IEarnDesktopTokenOffer) =>
     ? offer.offer.market.networkId
     : offer.item.network.networkId;
 
-// The word on an option's button is the one on the Earn window's button it
-// opens (demo 10-29: an entry names what it opens)
-const getTokenOfferVerbId = (offer: IEarnDesktopTokenOffer) => {
-  if (offer.kind === 'lending') {
-    return ETranslations.defi_supply;
-  }
-  return earnUtils.isPendleProvider({ providerName: offer.item.provider.name })
-    ? ETranslations.global_buy
-    : ETranslations.earn_deposit;
-};
-
-// An option that takes nothing in (closed to deposits, or Redeemable) isn't
-// in the window. Its button takes out instead, under the word the withdraw
-// window's own button says: Withdraw, or for Pendle Redeem after maturity
-// and Sell early before it (demo 10-29)
-const isTakeOutOnlyOffer = (item: IStakeProtocolListItem) =>
-  item.provider.group === EStakeProtocolGroupEnum.WithdrawOnly ||
-  item.aprInfo?.button?.type === 'redeem';
-
-const getTakeOutVerbId = (item: IStakeProtocolListItem) => {
-  if (!earnUtils.isPendleProvider({ providerName: item.provider.name })) {
-    return ETranslations.global_withdraw;
-  }
-  return item.aprInfo?.button?.type === 'redeem'
-    ? ETranslations.global_redeem
-    : ETranslations.defi_sell_early;
-};
+// The list is where money goes in (12-11): every option's button says the
+// one word, the name of the window it opens (an entry names what it opens,
+// demo 10-29), whatever the protocol calls the step inside. Taking money
+// out is found with the position it comes from: its page, and My portfolio
+const OFFER_VERB_ID = ETranslations.earn_deposit;
 
 // An option's button: the Earn window on that option, where the row opens
 // its details page. Its own Tab stop, as the two lead to different places
@@ -697,57 +674,25 @@ function TokenOffers({
       }),
     [asset.logoURI, asset.symbol, navigation],
   );
-  // A take-out-only option's button: the withdraw window, which sends an
-  // order provider on to its order list by itself
-  const handleOfferWithdraw = useCallback(
-    (item: IStakeProtocolListItem) =>
-      navigation.pushModal(EModalRoutes.StakingModal, {
-        screen: EModalStakingRoutes.ManagePosition,
-        params: {
-          networkId: item.network.networkId,
-          symbol: asset.symbol,
-          provider: item.provider.name,
-          vault: shouldSendVault(item.provider.name)
-            ? item.provider.vault
-            : undefined,
-          tab: 'withdraw',
-        },
-      }),
-    [asset.symbol, navigation],
-  );
   const renderOfferAction = (offer: IEarnDesktopTokenOffer) => {
     if (windowOfferKeys.has(offer.key)) {
       return (
         <OfferActionButton
-          label={intl.formatMessage({ id: getTokenOfferVerbId(offer) })}
+          label={intl.formatMessage({ id: OFFER_VERB_ID })}
           testID={`earn-desktop-offer-action-${offer.key}`}
           onPress={() => handleOfferDeposit(offer)}
           onWarm={() => handleOfferWarm(offer)}
         />
       );
     }
-    // Something to take out of an option that takes nothing in
-    if (
-      offer.kind === 'protocol' &&
-      isTakeOutOnlyOffer(offer.item) &&
-      (offer.item.aprInfo?.button?.type === 'redeem' ||
-        (depositByKey.get(offer.key) ?? 0) > 0)
-    ) {
-      const { item } = offer;
-      return (
-        <OfferActionButton
-          label={intl.formatMessage({ id: getTakeOutVerbId(item) })}
-          testID={`earn-desktop-offer-withdraw-${offer.key}`}
-          disabled={hasError || item.aprInfo?.button?.disabled}
-          onPress={() => handleOfferWithdraw(item)}
-        />
-      );
-    }
+    // An option that takes nothing in (closed to deposits, or redeemable)
+    // has no button here: its row still opens its page, where its position
+    // is taken out
     return <Stack w={END_COLUMN_WIDTH} flexShrink={0} />;
   };
 
-  // A row opens its option's details page, a Redeemable one's too: taking
-  // out is that row's button (demo 10-30)
+  // A row opens its option's details page, a redeemable one's too: taking
+  // out is on that page, with the position
   const handleProtocolPress = useCallback(
     (item: IStakeProtocolListItem) => {
       void EarnNavigation.pushToEarnProtocolDetails(navigation, {
