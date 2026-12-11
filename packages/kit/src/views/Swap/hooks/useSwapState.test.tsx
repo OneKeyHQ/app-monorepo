@@ -147,7 +147,13 @@ function buildAccountInfo(
   return {
     ready: true,
     account,
-    indexedAccount: undefined,
+    indexedAccount: {
+      id: `${walletId}--0`,
+      name: accountId,
+      walletId,
+      index: 0,
+      idHash: '',
+    },
     dbAccount: undefined,
     accountName: accountId,
     wallet: {
@@ -887,6 +893,39 @@ describe('useSwapActionState missing-address action', () => {
     );
   });
 
+  it('drops the entry of the account the user just left', () => {
+    const { Wrapper } = setup();
+    const { result, rerender } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.createAddressAction).toBeDefined();
+
+    // Another account on the same network: its lookup is still running and
+    // the marker of the previous account has not been replaced yet.
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      isAddressInfoReady: false,
+      isRecipientValidationReady: false,
+      accountInfo: {
+        ...toAccountInfo,
+        account: undefined,
+        indexedAccount: {
+          id: 'hd-2--1',
+          name: 'to-account-2',
+          walletId: 'hd-2',
+          index: 1,
+          idHash: '',
+        },
+      },
+    };
+    act(() => rerender());
+
+    expect(result.current.createAddressAction).toBeUndefined();
+    expect(result.current.label).not.toBe(
+      ETranslations.swap_enable_network_trading__action,
+    );
+  });
+
   it('reports the creation in progress and steps back once it finished', () => {
     const { Wrapper } = setup();
     mockManualCreating = { isLoading: true, key: markerKey };
@@ -1108,6 +1147,43 @@ describe('useSwapActionState missing-address action', () => {
       accountInfo: { ...toAccountInfo, account: undefined },
     };
     act(() => rerender());
+
+    expect(result.current.shouldDepositToTrade).toBe(true);
+    expect(result.current.label).toBe(ETranslations.swap_top_up_token__action);
+  });
+
+  it('keeps the top-up entry when the receive token moves to another network', () => {
+    const { store, Wrapper } = setup([]);
+    setZeroPayBalance(store);
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      address: 'bc1-existing',
+      accountInfo: toAccountInfo,
+    };
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current.shouldDepositToTrade).toBe(true);
+
+    // The pay token still has no balance, so the entry stays valid while the
+    // new receive network's address is looked up: hiding it would flash
+    // another label before "Enable trading" or the same entry comes back.
+    // The token and its address lookup change in the same render.
+    mockToAddressInfo = {
+      ...mockToAddressInfo,
+      address: undefined,
+      networkId: 'ltc--0',
+      isAddressInfoReady: false,
+      isRecipientValidationReady: false,
+      accountInfo: { ...toAccountInfo, account: undefined },
+    };
+    act(() => {
+      store.set(swapSelectToTokenAtom(), {
+        ...btcToken,
+        networkId: 'ltc--0',
+        symbol: 'LTC',
+      });
+    });
 
     expect(result.current.shouldDepositToTrade).toBe(true);
     expect(result.current.label).toBe(ETranslations.swap_top_up_token__action);

@@ -49,16 +49,25 @@ function buildSide(
     isRecipientValidationReady?: boolean;
     usesCustomRecipient?: boolean;
     walletId?: string;
+    indexedAccountId?: string;
   } = {},
 ) {
-  const { walletId = 'hd-1', address, ...rest } = overrides;
+  const {
+    walletId = 'hd-1',
+    indexedAccountId = 'hd-1--0',
+    address,
+    ...rest
+  } = overrides;
   return {
     networkId,
     address,
     isAddressInfoReady: true,
     isRecipientValidationReady: true,
     usesCustomRecipient: false,
-    accountInfo: { wallet: { id: walletId } },
+    accountInfo: {
+      wallet: { id: walletId },
+      indexedAccount: { id: indexedAccountId },
+    },
     ...rest,
   };
 }
@@ -122,6 +131,26 @@ describe('getSwapCreateAddressAction', () => {
         to: buildSide('sol--101'),
       }),
     ).toBeUndefined();
+  });
+
+  it('ignores a marker left over from another account', () => {
+    // The account changed on the same network and its lookup is still
+    // running: the marker names the account the user just left.
+    const otherAccounts = [
+      { indexedAccountId: 'hd-1--1' },
+      { walletId: 'hd-2', indexedAccountId: 'hd-2--0' },
+    ];
+    for (const account of otherAccounts) {
+      expect(
+        getSwapCreateAddressAction({
+          ...pair,
+          alerts: [fromMarker, toMarker],
+          manualCreating: idle,
+          from: buildSide('evm--1', { ...account, isAddressInfoReady: false }),
+          to: buildSide('btc--0', { ...account, isAddressInfoReady: false }),
+        }),
+      ).toBeUndefined();
+    }
   });
 
   it('ignores a receive-side marker when the user enters the recipient', () => {
@@ -304,6 +333,20 @@ describe('isSwapCreateAddressMarkerPending', () => {
         alerts: [toMarker],
         from: fromReady,
         to: buildSide('ltc--0'),
+      }),
+    ).toBe(true);
+  });
+
+  it('does not accept a marker left over from another account', () => {
+    expect(
+      isSwapCreateAddressMarkerPending({
+        ...pair,
+        alerts: [toMarker],
+        from: buildSide('evm--1', {
+          address: '0xdef',
+          indexedAccountId: 'hd-1--1',
+        }),
+        to: buildSide('btc--0', { indexedAccountId: 'hd-1--1' }),
       }),
     ).toBe(true);
   });

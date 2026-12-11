@@ -20,7 +20,9 @@ interface ISwapSideAddressInfo {
   // The user enters the receive address ("send to another address"): the
   // wallet's own address on that network is not needed, so never created.
   usesCustomRecipient: boolean;
-  accountInfo: { wallet?: { id: string } } | undefined;
+  accountInfo:
+    | { wallet?: { id: string }; indexedAccount?: { id: string } }
+    | undefined;
 }
 
 interface ISwapTradeSides {
@@ -36,6 +38,22 @@ function getSideNetworkId(
   token: { networkId: string } | undefined,
 ): string | undefined {
   return side.networkId || token?.networkId;
+}
+
+// Markers are refreshed by an async check, so one can outlive a token or
+// account switch. It belongs to a side only while that side is still on the
+// marker's network and account: a stale one would create the address for the
+// account the user just left.
+function isMarkerForSide(
+  marker: ISwapCreateAddressAction,
+  side: ISwapSideAddressInfo,
+  token: { networkId: string } | undefined,
+): boolean {
+  return (
+    getSideNetworkId(side, token) === marker.account.networkId &&
+    side.accountInfo?.wallet?.id === marker.account.walletId &&
+    side.accountInfo?.indexedAccount?.id === marker.account.indexedAccountId
+  );
 }
 
 // The warning check leaves one copy-less marker per side that lacks an
@@ -82,13 +100,12 @@ export function getSwapCreateAddressAction({
     const isReceiveSide = marker.directionType === ESwapDirectionType.TO;
     const side = isReceiveSide ? to : from;
     const token = isReceiveSide ? toToken : fromToken;
-    // Markers are refreshed by an async check, so one can outlive a token,
-    // account or recipient switch: it counts only while its side still lacks
-    // an address of its own on the same network.
+    // A marker counts only while its side still lacks an address of its own
+    // on the same network and account.
     if (
       side.address ||
       side.usesCustomRecipient ||
-      getSideNetworkId(side, token) !== marker.account.networkId
+      !isMarkerForSide(marker, side, token)
     ) {
       return false;
     }
@@ -176,24 +193,18 @@ export function isSwapCreateAddressMarkerPending({
   const markers = readCreateAddressMarkers(alerts);
   const hasMarker = (
     directionType: ESwapDirectionType,
-    networkId: string | undefined,
+    side: ISwapSideAddressInfo,
+    token: { networkId: string } | undefined,
   ) =>
     markers.some(
       (marker) =>
         marker.directionType === directionType &&
-        marker.account.networkId === networkId,
+        isMarkerForSide(marker, side, token),
     );
   return (
     (missing.from &&
-      !hasMarker(
-        ESwapDirectionType.FROM,
-        getSideNetworkId(sides.from, sides.fromToken),
-      )) ||
-    (missing.to &&
-      !hasMarker(
-        ESwapDirectionType.TO,
-        getSideNetworkId(sides.to, sides.toToken),
-      ))
+      !hasMarker(ESwapDirectionType.FROM, sides.from, sides.fromToken)) ||
+    (missing.to && !hasMarker(ESwapDirectionType.TO, sides.to, sides.toToken))
   );
 }
 
