@@ -212,6 +212,7 @@ describe('TradingViewIndicatorInstances', () => {
       edited,
       createTradingViewIndicatorSettingsValue(),
       added.instanceId,
+      { keepActive: true },
     );
 
     expect(
