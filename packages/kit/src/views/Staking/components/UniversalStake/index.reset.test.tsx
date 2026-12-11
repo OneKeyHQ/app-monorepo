@@ -603,6 +603,7 @@ jest.mock('../StakingAmountInput', () => ({
   },
   useOnBlurAmountValue: () => jest.fn(),
 }));
+jest.mock('../TradeOrBuy', () => ({ TradeOrBuy: () => null }));
 
 const token = {
   uniqueKey: 'usdt',
@@ -7551,14 +7552,13 @@ describe('EtherFi USDT approval reset', () => {
     }
   });
 
-  // The phone design gets the same row (P499, P483), whether its panel has
-  // shipped or not: the row is the form's only way to a short balance
-  // (WAYS-02)
+  // The phone design gets the same row (P499, P483) once its panel phase is
+  // active; while the phase is off, native keeps TradeOrBuy instead
   it.each([
     { isPhoneSheet: true, showsWays: true },
-    { isPhoneSheet: false, showsWays: true },
+    { isPhoneSheet: false, showsWays: false },
   ])(
-    'runs the ways on native, the phone panel shipped or not: $isPhoneSheet',
+    'runs the ways on native only when the phone panel phase is on: $isPhoneSheet',
     ({ isPhoneSheet, showsWays }) => {
       const initialNative = platformEnv.isNative;
       platformEnv.isNative = true;

@@ -156,6 +156,9 @@ jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => {
     useIsEarnDesktopDesign: () => React.useContext(mockEnvironment).wide,
   };
 });
+jest.mock('@onekeyhq/kit/src/views/Earn/earnPhoneRollout', () => ({
+  useEarnPhonePhase: () => false,
+}));
 jest.mock('react-native-pager-view', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {

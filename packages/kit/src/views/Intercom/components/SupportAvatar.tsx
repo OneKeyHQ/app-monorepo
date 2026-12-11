@@ -1,3 +1,5 @@
+import { StyleSheet } from 'react-native';
+
 import { Icon, Image, SizableText, XStack, YStack } from '@onekeyhq/components';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import type { IIntercomAvatar } from '@onekeyhq/shared/src/modules3rdParty/intercom/messengerTypes';
@@ -24,7 +26,27 @@ export function SupportAvatar({
       accessibilityLabel={avatar?.label}
     >
       {uri ? (
-        <Image source={{ uri }} width={size} height={size} resizeMode="cover" />
+        <>
+          <Image
+            source={{ uri }}
+            width={size}
+            height={size}
+            resizeMode="cover"
+          />
+          {/* A hairline keeps a photo's edge where it matches the page, like
+              a dark avatar in dark mode. */}
+          <YStack
+            position="absolute"
+            top={0}
+            left={0}
+            right={0}
+            bottom={0}
+            borderRadius={size / 2}
+            borderWidth={StyleSheet.hairlineWidth}
+            borderColor="$borderSubdued"
+            pointerEvents="none"
+          />
+        </>
       ) : null}
       {!uri && avatar?.initials ? (
         <SizableText size="$bodyMdMedium">{avatar.initials}</SizableText>

@@ -22,12 +22,14 @@ import {
   YStack,
   getFontSize,
 } from '@onekeyhq/components';
+import type { IElement } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { EModalMarketRoutes } from '@onekeyhq/kit/src/views/Market/router/types';
 import {
   useSwapTradingViewChartSettingsPersistAtom,
   useSwapTradingViewIndicatorSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -196,20 +198,45 @@ export function TradingViewNativeChartArea({
   onSizeChange: (layout: LayoutRectangle) => void;
 }>) {
   const isActive = useContext(TradingViewNativeChartActiveContext);
+  const hostDocument = useHostDocument();
+  const areaRef = useRef<IElement>(null);
   const layoutRef = useRef<LayoutRectangle | undefined>(undefined);
-  const handleLayout = useCallback(
-    ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+  const reportLayout = useCallback(
+    (layout: LayoutRectangle) => {
       layoutRef.current = layout;
       if (isActive) onSizeChange(layout);
     },
     [isActive, onSizeChange],
   );
+  const handleLayout = useCallback(
+    ({ nativeEvent: { layout } }: LayoutChangeEvent) => reportLayout(layout),
+    [reportLayout],
+  );
   useLayoutEffect(() => {
     // The retained inline chart may become active without another layout event.
     if (isActive && layoutRef.current) onSizeChange(layoutRef.current);
   }, [isActive, onSizeChange]);
+  useLayoutEffect(() => {
+    // Another window of the page measures for itself: the app's own layout
+    // events stop while its page is in the background.
+    const element = areaRef.current as Element | null;
+    const Observer = hostDocument?.defaultView?.ResizeObserver;
+    if (!element || !Observer) return;
+    const observer = new Observer(([entry]) => {
+      const { width, height } = entry.contentRect;
+      reportLayout({ x: 0, y: 0, width, height });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hostDocument, reportLayout]);
   return (
-    <Stack flex={1} position="relative" mx={inset} onLayout={handleLayout}>
+    <Stack
+      ref={areaRef}
+      flex={1}
+      position="relative"
+      mx={inset}
+      onLayout={handleLayout}
+    >
       {children}
     </Stack>
   );
@@ -328,6 +355,7 @@ const TradingViewNativeContent = memo(
     compareSymbolProvider,
     compareMainSymbolLabel,
     enableDrawings = false,
+    drawingToolsCollapse,
     prioritizePageScroll = false,
     holdToInspect,
     nativeChartSettingsInToolbar = false,
@@ -365,6 +393,7 @@ const TradingViewNativeContent = memo(
   }: ITradingViewNativeContentProps) => {
     const intl = useIntl();
     const navigation = useAppNavigation();
+    const hostDocument = useHostDocument();
     const themeColors = useTradingViewSettingsThemeColors();
     const controlsSlot = useContext(TradingViewNativeMultiChartControlsContext);
     const layoutsController = useContext(TradingViewNativeLayoutsContext);
@@ -554,6 +583,7 @@ const TradingViewNativeContent = memo(
       viewportRequest,
     } = useTradingViewNativeKLine({
       active,
+      hostDocument,
       onRealtimePoint: handleRealtimePoint,
       panelId,
       source,
@@ -735,6 +765,7 @@ const TradingViewNativeContent = memo(
     const compareSeriesData = useTradingViewNativeCompareSeries({
       activeInterval: activeKLineInterval,
       displayedInterval,
+      hostDocument,
       mainPoints: points,
       symbols: chartCompareSymbols,
     });
@@ -793,6 +824,7 @@ const TradingViewNativeContent = memo(
             title: intl.formatMessage({
               id: ETranslations.market_chart_compare__title,
             }),
+            hostDocument,
             mainSourceKey,
             onAdd: addCompareSymbol,
             onRemove: removeCompareSymbol,
@@ -805,6 +837,7 @@ const TradingViewNativeContent = memo(
       addCompareSymbol,
       compareState.symbols,
       compareSymbolProvider,
+      hostDocument,
       intl,
       mainSourceKey,
       removeCompareSymbol,
@@ -1200,6 +1233,7 @@ const TradingViewNativeContent = memo(
         }
         showTradingViewNativeIndicatorSettingsDialog({
           displayMode: 'full',
+          hostDocument,
           // The pressed pane's own entry when its indicator has several.
           initialIndicatorId: instanceId ?? indicator,
           intl,
@@ -1211,6 +1245,7 @@ const TradingViewNativeContent = memo(
       [
         dataProviderKey,
         handleExitFullscreen,
+        hostDocument,
         indicatorSettingsValue,
         intl,
         isNativeChartFullscreen,
@@ -1536,6 +1571,7 @@ const TradingViewNativeContent = memo(
             !isCompactDisplayMode &&
             storageNamespace !== 'swap'
           }
+          drawingToolsCollapse={drawingToolsCollapse}
           enableNavigationControls={!isCompactDisplayMode}
           drawingStorageKey={drawingStorageKey}
           indicatorPanesStorageKey={indicatorPanesStorageKey}

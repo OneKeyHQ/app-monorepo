@@ -450,7 +450,49 @@ describe('market native list rows', () => {
     expect(withoutName.subtitlePrefix).toBeUndefined();
   });
 
-  it('names a favorited stock listing by its company alone, without a volume', () => {
+  it('labels a volume subtitle when the list asks for it', () => {
+    const labeled: IMarketNativeListPresentation = {
+      ...presentation,
+      volumeSubtitleLabel: (volume) => `Vol ${volume}`,
+    };
+    expect(
+      buildTokenMarketRow({ item: token, presentation: labeled }),
+    ).toMatchObject({
+      subtitle: 'Vol $123.46K',
+      subtitlePrefix: { text: 'Tiny Corp' },
+    });
+    // The Perps tab leads with the asset name and leaves its volume bare.
+    expect(
+      buildPerpsMarketRow({ item: perp, presentation: labeled }).subtitle,
+    ).toBe('$123.46M');
+    const listing: IMarketToken = {
+      ...token,
+      id: 'stock:AAPL',
+      stockId: 'AAPL',
+      name: 'Apple',
+      address: '',
+      networkId: '',
+      stock: undefined,
+    };
+    // A favorited stock listing shows its ticker under the company name, not
+    // a volume.
+    expect(
+      buildTokenMarketRow({
+        item: listing,
+        presentation: labeled,
+        watchlist: true,
+      }),
+    ).toMatchObject({ title: 'Apple', subtitle: listing.symbol });
+    // No volume, no label.
+    expect(
+      buildTokenMarketRow({
+        item: { ...token, turnover: 0 },
+        presentation: labeled,
+      }).subtitle,
+    ).toBeUndefined();
+  });
+
+  it('leads a favorited stock listing with its company, the ticker under it and no volume', () => {
     const listing: IMarketToken = {
       ...token,
       id: 'stock:AAPL',
@@ -467,8 +509,16 @@ describe('market native list rows', () => {
       presentation,
       watchlist: true,
     });
-    expect(stockRow.subtitle).toBe('Apple');
+    expect(stockRow.title).toBe('Apple');
+    expect(stockRow.subtitle).toBe('AAPL');
     expect(stockRow.subtitlePrefix).toBeUndefined();
+    const namelessRow = buildTokenMarketRow({
+      item: { ...listing, name: ' ' },
+      presentation,
+      watchlist: true,
+    });
+    expect(namelessRow.title).toBe('AAPL');
+    expect(namelessRow.subtitle).toBeUndefined();
     const assetRow = buildTokenMarketRow({
       item: {
         ...listing,
@@ -579,6 +629,27 @@ describe('market native list rows', () => {
     ]);
   });
 
+  it('keeps the ticker as the title of a stock without a name', () => {
+    const stock = buildStockMarketRow({
+      item: {
+        stockId: 'SPY',
+        symbol: 'SPY',
+        name: '  ',
+        logoUrl: 'https://example.com/spy.png',
+        assetType: 'etf',
+        currency: 'USD',
+        price: '762',
+        priceChange24hPercent: '-0.24',
+        volume24h: '45000000000',
+      },
+      presentation,
+    });
+
+    expect(stock.title).toBe('SPY');
+    expect(stock.subtitlePrefix).toBeUndefined();
+    expect(stock.subtitle).toBeUndefined();
+  });
+
   it('gives stock rows the token row frame', () => {
     const stock = buildStockMarketRow({
       item: {
@@ -593,18 +664,26 @@ describe('market native list rows', () => {
         volume24h: '45000000000',
       },
       presentation,
+      responsive: true,
     });
     const tokenRow = buildTokenMarketRow({ item: token, presentation });
 
-    // The second line is the watchlist stock row's: the capped name, then the
+    // The company name leads and the ticker sits under it. Compact rows show
+    // no volume: it is the shares' own trading, not the tokenized variants.
+    expect(stock.title).toBe('SPDR S&P 500 ETF Trust');
+    expect(stock.subtitle).toBe('SPY');
+    expect(stock.subtitlePrefix).toBeUndefined();
+    // Wide rows, under a Name / Volume header, keep the capped ticker and the
     // volume.
-    expect(stock.subtitlePrefix).toEqual({
-      text: 'SPDR S&P 500 ETF Trust',
-      gap: 6,
-      maxWidth: 66,
-      style: { fontSize: 12, fontWeight: 'regular', lineHeight: 16 },
+    expect(stock.wideSubtitle).toEqual({
+      subtitle: '$45B',
+      subtitlePrefix: {
+        text: 'SPY',
+        gap: 6,
+        maxWidth: 66,
+        style: { fontSize: 12, fontWeight: 'regular', lineHeight: 16 },
+      },
     });
-    expect(stock.subtitle).toBe('$45B');
 
     expect(stock.leading).toMatchObject({
       kind: 'token',
