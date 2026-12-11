@@ -85,7 +85,12 @@ function PerpsFloatingChart({
   /** Heads the chart, in a window whose title bar does not show it. */
   title?: string;
 }) {
-  const { instrument } = usePerpsChartPanelInstrument(coin);
+  const { display, instrument } = usePerpsChartPanelInstrument(coin);
+  // As on the page: a spot pair gets its name with its metadata. Until that
+  // loads its label is its index, e.g. `@107`, which the chart's price label
+  // leaves out.
+  const isTokenNamed =
+    instrument.mode !== 'spot' || instrument.spotName !== undefined;
   const { chartComponents: lines } = usePerpsNativeChartLines(
     false,
     instrument,
@@ -138,6 +143,7 @@ function PerpsFloatingChart({
             key={coin}
             testID={PerpTestIDs.FloatingChartWindowChart}
             source={source}
+            compareMainSymbolLabel={isTokenNamed ? display.label : ''}
             storageNamespace="perps"
             priceDecimalPlaces={priceDecimalPlaces}
             isPricePrecisionLoading={priceDecimalPlaces === undefined}
