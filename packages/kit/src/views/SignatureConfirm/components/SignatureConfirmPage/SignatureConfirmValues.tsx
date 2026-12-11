@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { useIntl } from 'react-intl';
 
 import {
   Badge,
+  Icon,
   NumberSizeableText,
   SizableText,
   XStack,
@@ -14,6 +16,8 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
@@ -154,16 +158,50 @@ export function NativeAmountValue({
   );
 }
 
-export function NetworkValue({ networkId }: { networkId: string }) {
+function useNetworkName(networkId: string) {
   const { network } = useAccountData({ networkId });
   // A built-in network's name is known before the network is read.
-  const name =
+  return (
     useShownName(`network:${networkId}`, network?.name) ??
-    networkUtils.getLocalNetworkInfo(networkId)?.name;
+    networkUtils.getLocalNetworkInfo(networkId)?.name
+  );
+}
+
+export function NetworkValue({ networkId }: { networkId: string }) {
+  const name = useNetworkName(networkId);
   return (
     <XStack gap="$2" alignItems="center">
       <NetworkAvatar size="$5" networkId={networkId} />
       <SignatureConfirmValueText>{name}</SignatureConfirmValueText>
+    </XStack>
+  );
+}
+
+// A bridge's two networks, the one it is signed on and the one it is received on: their marks with an arrow between
+// them. A screen reader gets the two names, read as one value.
+export function NetworkRouteValue({
+  fromNetworkId,
+  toNetworkId,
+}: {
+  fromNetworkId: string;
+  toNetworkId: string;
+}) {
+  const intl = useIntl();
+  const fromName = useNetworkName(fromNetworkId);
+  const toName = useNetworkName(toNetworkId);
+  const label = `${intl.formatMessage({ id: ETranslations.global_from })} ${fromName ?? ''}, ${intl.formatMessage({ id: ETranslations.global_to })} ${toName ?? ''}`;
+  return (
+    <XStack
+      gap="$1.5"
+      alignItems="center"
+      role="img"
+      aria-label={label}
+      testID="signature-confirm-network-route"
+      {...(platformEnv.isNative ? { accessible: true } : null)}
+    >
+      <NetworkAvatar size="$5" networkId={fromNetworkId} />
+      <Icon name="ArrowRightOutline" size="$4" color="$iconSubdued" />
+      <NetworkAvatar size="$5" networkId={toNetworkId} />
     </XStack>
   );
 }

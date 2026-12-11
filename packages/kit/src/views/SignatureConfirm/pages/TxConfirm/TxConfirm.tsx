@@ -691,11 +691,13 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     const swapTx = find(unsignedTxs, 'swapInfo');
     return swapTx?.swapInfo;
   }, [unsignedTxs]);
-  const isBridge = Boolean(
+  // The wallet's own swap that is received on another network than it is sent from: that network.
+  const bridgeToNetworkId =
     swapInfo &&
     swapInfo.sender.accountInfo.networkId !==
-      swapInfo.receiver.accountInfo.networkId,
-  );
+      swapInfo.receiver.accountInfo.networkId
+      ? swapInfo.receiver.accountInfo.networkId
+      : undefined;
 
   const simulationComponents = useMemo(
     () =>
@@ -1236,7 +1238,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
                 : undefined
             }
             fromSpendAddress={zcashSpendAddress}
-            isBridge={isBridge}
+            bridgeToNetworkId={bridgeToNetworkId}
             renderDetails={() => (
               <TxMoreRows
                 accountId={accountId}
@@ -1328,7 +1330,7 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
     backupBlock.isNotBackedUp,
     backupBlock.wallet,
     zcashSpendAddress,
-    isBridge,
+    bridgeToNetworkId,
     isQueueMode,
     queueIndex,
     inPlacePage,

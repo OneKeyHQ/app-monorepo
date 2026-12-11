@@ -4,7 +4,10 @@ import type { ReactNode } from 'react';
 
 import { render, screen, waitFor } from '@testing-library/react';
 
-import { SignatureConfirmTags } from './SignatureConfirmValues';
+import {
+  NetworkRouteValue,
+  SignatureConfirmTags,
+} from './SignatureConfirmValues';
 
 const mockQueryAddress = jest.fn<Promise<unknown>, [unknown]>();
 
@@ -12,7 +15,13 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: {},
 }));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({
+    formatMessage: ({ id }: { id: string }) => id,
+  }),
+}));
 jest.mock('@onekeyhq/components', () => ({
+  Icon: ({ name }: { name: string }) => <i data-icon={name} />,
   Badge: ({
     badgeType,
     children,
@@ -23,8 +32,20 @@ jest.mock('@onekeyhq/components', () => ({
   SizableText: ({ children }: { children?: ReactNode }) => (
     <span>{children}</span>
   ),
-  XStack: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="tags">{children}</div>
+  XStack: ({
+    children,
+    role,
+    testID,
+    'aria-label': label,
+  }: {
+    children?: ReactNode;
+    role?: string;
+    testID?: string;
+    'aria-label'?: string;
+  }) => (
+    <div data-testid={testID ?? 'tags'} role={role} aria-label={label}>
+      {children}
+    </div>
   ),
   YStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
@@ -37,10 +58,18 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
-  NetworkAvatar: () => null,
+  NetworkAvatar: ({ networkId }: { networkId: string }) => (
+    <i data-network={networkId} />
+  ),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => ({
-  useAccountData: () => ({}),
+  useAccountData: ({ networkId }: { networkId?: string }) => ({
+    network: networkId
+      ? { 'evm--56': { name: 'BNB Chain' }, 'evm--1': { name: 'Ethereum' } }[
+          networkId
+        ]
+      : undefined,
+  }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -63,6 +92,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
 });
 jest.mock('../ConfirmSheet/ConfirmModalSize', () => ({
   useIsConfirmWide: () => false,
+  useConfirmValueSize: () => '$bodyLg',
 }));
 jest.mock('./SignatureConfirmRow', () => ({
   SignatureConfirmValueText: ({ children }: { children?: ReactNode }) => (
@@ -131,5 +161,24 @@ describe('SignatureConfirmTags', () => {
       'critical',
     );
     expect(mockQueryAddress).not.toHaveBeenCalled();
+  });
+});
+
+describe('NetworkRouteValue', () => {
+  it('draws a bridge as the mark it is signed on, an arrow, and the mark it is received on, and names both to a screen reader', () => {
+    render(<NetworkRouteValue fromNetworkId="evm--56" toNetworkId="evm--1" />);
+    const route = screen.getByTestId('signature-confirm-network-route');
+    expect(
+      Array.from(
+        route.children,
+        (node) =>
+          node.getAttribute('data-network') ?? node.getAttribute('data-icon'),
+      ),
+    ).toEqual(['evm--56', 'ArrowRightOutline', 'evm--1']);
+    // The marks alone say nothing to a screen reader: the names do.
+    expect(route.textContent).toBe('');
+    expect(route.getAttribute('aria-label')).toBe(
+      'global.from BNB Chain, global.to Ethereum',
+    );
   });
 });

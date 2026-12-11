@@ -64,6 +64,7 @@ import {
 import {
   AddressText,
   NativeAmountValue,
+  NetworkRouteValue,
   NetworkValue,
   SignatureConfirmTags,
   shortenComparedAddress,
@@ -219,9 +220,9 @@ type IProps = {
   renderFromNote?: () => ReactNode;
   // The address the request spends from when it isn't the account's own (Zcash's shielded one), for the From row.
   fromSpendAddress?: string | null;
-  // A bridge moves what it takes on one network and gives on another: each asset names its network, as today's page
-  // names it. The Network row says only where the request is signed.
-  isBridge?: boolean;
+  // A bridge moves what it takes on one network and gives on another: the network it is received on. The Network row
+  // then shows the way from the network the request is signed on to this one, and the amounts name no network.
+  bridgeToNetworkId?: string;
   // A tap on an approval's amount opens its choices in place (T4.1), or in the desktop modal under the amount.
   onEditApproval?: (anchor: TamaguiElement | null) => void;
   // Rows of the page's own, after the request's under a line of their own: a batch's transactions (T2.10).
@@ -464,7 +465,7 @@ function SignatureConfirmPageBody(props: IProps) {
     renderNetworkNote,
     renderFromNote,
     fromSpendAddress,
-    isBridge,
+    bridgeToNetworkId,
     onEditApproval,
     renderGroup,
   } = props;
@@ -596,7 +597,6 @@ function SignatureConfirmPageBody(props: IProps) {
           networkId={networkId}
           hideLabel
           isHero
-          showNetwork={isBridge}
         />
       );
     }
@@ -608,7 +608,6 @@ function SignatureConfirmPageBody(props: IProps) {
           networkId={networkId}
           hideLabel
           isHero
-          showNetwork={isBridge}
           isSendNativeTokenOnly={isSendNativeTokenOnly}
           nativeTokenTransferAmountToUpdate={nativeTokenTransferAmountToUpdate}
         />
@@ -621,7 +620,6 @@ function SignatureConfirmPageBody(props: IProps) {
         networkId={networkId}
         hideLabel
         isHero
-        showNetwork={isBridge}
         isSendNativeTokenOnly={isSendNativeTokenOnly}
         nativeTokenTransferAmountToUpdate={nativeTokenTransferAmountToUpdate}
       />
@@ -927,7 +925,14 @@ function SignatureConfirmPageBody(props: IProps) {
             <Row
               label={intl.formatMessage({ id: ETranslations.global_network })}
             >
-              <NetworkValue networkId={row.networkId} />
+              {bridgeToNetworkId ? (
+                <NetworkRouteValue
+                  fromNetworkId={row.networkId}
+                  toNetworkId={bridgeToNetworkId}
+                />
+              ) : (
+                <NetworkValue networkId={row.networkId} />
+              )}
             </Row>
             {renderNetworkNote?.()}
           </YStack>
