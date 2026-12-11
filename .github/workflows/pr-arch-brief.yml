@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   analyze:
+    name: 架构简报检查
     if: >-
       github.event.pull_request.base.ref == 'x' &&
       github.actor != 'github-actions[bot]' &&
@@ -113,6 +114,14 @@ jobs:
           echo "available=true" >> "$GITHUB_OUTPUT"
           echo "should_post=$SHOULD_POST" >> "$GITHUB_OUTPUT"
           echo "has_existing=$HAS_EXISTING" >> "$GITHUB_OUTPUT"
+          if [ "$IS_SAME_REPO" != "true" ]; then
+            BRIEF_STATUS='已检查，结果仅在 Actions 可见。'
+          elif [ "$SHOULD_POST" = "true" ] || [ "$HAS_EXISTING" = "true" ]; then
+            BRIEF_STATUS='已检查，留言结果见「架构简报发布」。'
+          else
+            BRIEF_STATUS='已检查，本次无需留言。'
+          fi
+          printf '**%s**\n\n' "$BRIEF_STATUS" >> "$GITHUB_STEP_SUMMARY"
           cat /tmp/pr-arch-brief.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload architecture brief artifact
@@ -129,6 +138,7 @@ jobs:
   # Skip booting the write-permission `report` VM (and avoiding a second queue wait)
   # when the PR is below the posting threshold and has no existing sticky brief comment.
   report:
+    name: 架构简报发布
     needs: analyze
     if: >-
       needs.analyze.outputs.available == 'true' &&
@@ -180,6 +190,7 @@ jobs:
             // Avoid posting noise on trivial low-risk PRs unless updating an existing brief.
             if (process.env.SHOULD_POST !== 'true' && !existing) {
               core.info('PR is below architecture brief posting threshold and has no existing sticky comment; skipping.');
+              await core.summary.addRaw('**本次无需留言。**', true).write();
               return;
             }
 
@@ -193,6 +204,7 @@ jobs:
             };
             if (!(await isCurrent())) {
               core.info('Skipping architecture brief publication because the PR changed or the run is stale.');
+              await core.summary.addRaw('**本次跳过发布，PR 状态或提交已变化。**', true).write();
               return;
             }
 
@@ -213,6 +225,7 @@ jobs:
               });
               summary = data;
             }
+            await core.summary.addRaw(`**简报汇总已发布。** [查看 PR 评论](${summary.html_url})`, true).write();
 
             if (!brief.inlineComments?.length) return;
 
