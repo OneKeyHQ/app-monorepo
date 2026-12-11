@@ -85,6 +85,7 @@ import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 import { PerpActionButton } from '../components/PerpActionButton';
 import { PerpsNativeAmountKeypad } from '../components/PerpsNativeAmountKeypad';
 import { DottedSlider } from '../components/Simple/DottedSlider/DottedSlider';
+import { resolveDottedSliderColor } from '../components/Simple/DottedSlider/dottedSliderUtils';
 import { useSimpleScope } from '../components/Simple/PerpsMobileMode';
 import { showSimpleLeverageDialog } from '../components/Simple/SimpleLeverageDialog';
 import { SimpleMarketHeader } from '../components/Simple/SimpleMarketHeader';
@@ -280,6 +281,28 @@ function SimpleOrderContent() {
   const theme = useTheme();
   const headerBackgroundColor =
     themeVariant === 'light' ? theme.bgSubdued.val : theme.bgApp.val;
+  const sliderFillColors = useMemo<[string, string, string]>(
+    () =>
+      themeVariant === 'light'
+        ? [theme.neutral2.val, theme.neutral3.val, theme.neutral4.val]
+        : [theme.neutral1.val, theme.neutral2.val, theme.neutral3.val],
+    [
+      themeVariant,
+      theme.neutral1.val,
+      theme.neutral2.val,
+      theme.neutral3.val,
+      theme.neutral4.val,
+    ],
+  );
+  const sliderFillBackground = useMemo(
+    () =>
+      resolveDottedSliderColor(
+        '#00000000',
+        theme.neutral3.val,
+        headerBackgroundColor,
+      ),
+    [theme.neutral3.val, headerBackgroundColor],
+  );
   const headerStyle = useMemo(
     () => ({ backgroundColor: headerBackgroundColor }),
     [headerBackgroundColor],
@@ -954,7 +977,7 @@ function SimpleOrderContent() {
     <Button
       testID="perps-simple-leverage"
       variant="secondary"
-      bg="$neutral2"
+      bg="$neutral3"
       borderRadius="$full"
       size="small"
       minHeight={28}
@@ -1228,7 +1251,9 @@ function SimpleOrderContent() {
           </ScrollView>
           <YStack mt={compactLayout ? '$2' : '$4'}>
             <DottedSlider
-              activeColor={theme.neutral2.val}
+              activeColor={theme.neutral3.val}
+              fillColors={sliderFillColors}
+              fillBackgroundColor={sliderFillBackground}
               aria-label={intl.formatMessage({
                 id: ETranslations.content__amount,
               })}

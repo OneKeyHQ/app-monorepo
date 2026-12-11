@@ -11,7 +11,7 @@ import { useIsDialogSheetPresentation } from '../../composite/Dialog/hooks';
 import { useMedia } from '../../hooks';
 import { Stack, XStack, YStack } from '../../primitives';
 
-import type { IPopoverContent, IPopoverProps } from '../../actions';
+import type { IPopoverProps } from '../../actions';
 import type { IDialogFloatingPanelProps } from '../../composite/Dialog/type';
 import type { IYStackProps } from '../../primitives';
 
@@ -695,12 +695,12 @@ export function ColorPicker({
     ],
   );
 
-  const renderContent = useCallback(
-    ({ closePopover }: IPopoverContent) => renderPaletteContent(closePopover),
-    [renderPaletteContent],
-  );
-
-  const dialogContent = useMemo(
+  // The popover gets the palette as an element, like the dialog, and not as a
+  // render function: it mounts a function as a component of its own, and this
+  // one would be new on every render, so the palette remounted whenever the
+  // host re-rendered. A press that re-renders the host then replaced the
+  // pressed swatch before the release, and the pick was lost.
+  const paletteContent = useMemo(
     () => renderPaletteContent(handleClosePicker),
     [handleClosePicker, renderPaletteContent],
   );
@@ -714,7 +714,7 @@ export function ColorPicker({
           showFooter={false}
           open={effectiveOpen}
           onClose={handleDialogClose}
-          renderContent={dialogContent}
+          renderContent={paletteContent}
           contentContainerProps={defaultDialogContentContainerProps}
           sheetProps={sheetProps}
           floatingPanelProps={dialogFloatingPanelProps}
@@ -723,7 +723,7 @@ export function ColorPicker({
       </>
     ),
     [
-      dialogContent,
+      paletteContent,
       effectiveOpen,
       handleDialogClose,
       dialogFloatingPanelProps,
@@ -755,7 +755,7 @@ export function ColorPicker({
       onOpenChange={handleOpenChange}
       placement={placement}
       renderTrigger={trigger}
-      renderContent={renderContent}
+      renderContent={paletteContent}
       floatingPanelProps={mergedFloatingPanelProps}
       sheetProps={sheetProps}
     />

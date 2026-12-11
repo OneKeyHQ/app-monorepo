@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   OneKeyImage,
@@ -312,15 +319,16 @@ export function ImageV2({
       ),
     [fallback],
   );
-  const handleLoad = useCallback(
-    (event: OneKeyImageLoadEvent) => {
-      onLoad?.({
-        cacheType: event.cacheType,
-        source: event.source,
-      });
-    },
-    [onLoad],
-  );
+  const onLoadRef = useRef(onLoad);
+  useLayoutEffect(() => {
+    onLoadRef.current = onLoad;
+  }, [onLoad]);
+  const handleLoad = useCallback((event: OneKeyImageLoadEvent) => {
+    onLoadRef.current?.({
+      cacheType: event.cacheType,
+      source: event.source,
+    });
+  }, []);
   const handleError = useCallback(
     (event: OneKeyImageErrorEvent) => {
       if (scheduleRetry()) {
@@ -331,9 +339,14 @@ export function ImageV2({
     [onError, scheduleRetry],
   );
 
+  const isIOS = Platform.OS === 'ios';
+  // Keep the callback attached on iOS because Nitro cannot parse Fabric's null
+  // value when the callback is removed from a mounted image.
+  const nativeOnLoad = isIOS || onLoad ? handleLoad : undefined;
+
   // Fabric clears removed props with null, which Nitro's optional string
   // converter rejects. Unmount the iOS image before clearing its source URI.
-  if (Platform.OS === 'ios' && !activeSource?.uri?.trim()) {
+  if (isIOS && !activeSource?.uri?.trim()) {
     return (
       <View {...(viewProps as ViewProps)} style={style}>
         {fallbackOverlay}
@@ -357,7 +370,7 @@ export function ImageV2({
       optimizeTos={!hasCustomSourceIdentity(rawSource)}
       loadingStrategy={LOADING_STRATEGIES[loadingStrategy]}
       onError={handleError}
-      onLoad={onLoad ? handleLoad : undefined}
+      onLoad={nativeOnLoad}
       onLoadEnd={onLoadEnd}
       onLoadStart={onLoadStart}
       onDisplay={onDisplay}
