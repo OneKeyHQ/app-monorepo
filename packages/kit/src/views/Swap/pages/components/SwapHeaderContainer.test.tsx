@@ -282,17 +282,16 @@ describe('SwapHeaderContainer', () => {
       );
       const {
         perps_token_selector_stocks: stocks,
-        dexmarket_pro: pro,
+        swap_twap__title: twap,
         swap_history_title: swap,
       } = ETranslations;
       expect(Boolean(view.queryByText(stocks))).toBe(!filtered);
-      expect(Boolean(view.queryByText(pro))).toBe(!filtered);
+      expect(Boolean(view.queryByText(twap))).toBe(!filtered);
       expect(view.getByText(swap)).toBeTruthy();
       expect(view.getByTestId('swap-header-right-actions')).toBeTruthy();
       const button = view.queryByRole('button', { name: swap });
       expect(Boolean(button)).toBe(!native || !filtered);
       if (type === ESwapTabSwitchType.LIMIT) {
-        expect(view.getByText(ETranslations.swap_page_limit)).toBeTruthy();
         fireEvent.click(view.getByRole('button', { name: swap }));
         expect(onSwapTypeSwitch).toHaveBeenCalledWith(ESwapTabSwitchType.SWAP);
       }

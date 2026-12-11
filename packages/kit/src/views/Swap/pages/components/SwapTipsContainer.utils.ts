@@ -33,5 +33,9 @@ export function shouldShowSwapTips({
     return effectiveTab.includes(ESwapTipsEffectiveTab.LIMIT);
   }
 
+  if (swapType === ESwapTabSwitchType.TWAP) {
+    return effectiveTab.some((tab) => String(tab).toLowerCase() === 'twap');
+  }
+
   return false;
 }
