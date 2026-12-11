@@ -315,8 +315,14 @@ function MobileLayoutComponent({
 
   // Watchlist state — used to hide category selector when empty
   const [watchlistState] = useMarketWatchListV2Atom();
+  // The list also shows its empty state when favorites resolve to no rows,
+  // so it reports that state here for the sub-header.
+  const [watchlistShowsEmptyState, setWatchlistShowsEmptyState] =
+    useState(false);
   const isWatchlistEmpty =
-    !watchlistState.data || watchlistState.data.length === 0;
+    !watchlistState.data ||
+    watchlistState.data.length === 0 ||
+    watchlistShowsEmptyState;
 
   // Watchlist category filter state
   const [watchlistFilter, setWatchlistFilter] = useMarketHomeSelection(
@@ -476,7 +482,10 @@ function MobileLayoutComponent({
             key: 'watchlist',
             name: watchlistTabName,
             children: (
-              <MobileMarketWatchlistFlatList selectedFilter={watchlistFilter} />
+              <MobileMarketWatchlistFlatList
+                selectedFilter={watchlistFilter}
+                onEmptyStateChange={setWatchlistShowsEmptyState}
+              />
             ),
           },
         ]
