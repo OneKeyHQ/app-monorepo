@@ -1686,6 +1686,14 @@ function SendAmountInputContainer({
       .toFixed();
   }, [isUseFiat, privateSendMaxTokenAmount, tokenDetails?.price]);
 
+  // Max in fiat stands for the exact spendable balance: its fiat figure,
+  // converted back and floored to the token's decimals, can fall a unit
+  // short. A private send of a native token keeps its own Max, which holds
+  // gas back.
+  const fiatMaxTokenAmount =
+    isUseFiat && isMaxSend && !isPrivateSendNativeToken
+      ? maxBalance
+      : undefined;
   const linkedAmount = useMemo(() => {
     const amountBN = new BigNumber(amount || 0);
     // For Lightning in BTC mode, the input is in BTC but price is per-sat.
@@ -1704,6 +1712,13 @@ function SendAmountInputContainer({
     if (isUseFiat) {
       if (!hasPrice) {
         return { originalAmount: '0', linkedAmount: '0' };
+      }
+      // Already in the display unit (BTC for Lightning when lnUnit is BTC)
+      if (fiatMaxTokenAmount !== undefined) {
+        return {
+          originalAmount: fiatMaxTokenAmount,
+          linkedAmount: amountBN.toFixed(),
+        };
       }
       // fiat / pricePerSat = sats. Convert to BTC if lnUnit is BTC.
       let originalAmt = floorFiatDerivedTokenAmount({
@@ -1731,6 +1746,7 @@ function SendAmountInputContainer({
     };
   }, [
     amount,
+    fiatMaxTokenAmount,
     isLightningNetwork,
     isUseFiat,
     lnUnit,
@@ -3629,7 +3645,9 @@ function SendAmountInputContainer({
           } else {
             realAmount = amount;
 
-            if (isUseFiat) {
+            if (fiatMaxTokenAmount !== undefined) {
+              realAmount = fiatMaxTokenAmount;
+            } else if (isUseFiat) {
               if (
                 new BigNumber(amount).isGreaterThan(
                   tokenDetails?.fiatValue ?? 0,
@@ -4212,6 +4230,7 @@ function SendAmountInputContainer({
       selectedUtxoTotalAmount,
       displayTxMessageForm,
       form,
+      fiatMaxTokenAmount,
       isLightningNetwork,
       isMaxSend,
       isNFT,
