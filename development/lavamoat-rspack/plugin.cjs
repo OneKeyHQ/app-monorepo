@@ -1,0 +1,271 @@
+/* eslint-disable no-continue, onekey/no-raw-error -- standalone build plugin */
+
+const { rspack } = require('@rspack/core');
+
+const {
+  buildCanonicalNameMap,
+  analyzeRspackModules,
+  generateRspackPolicy,
+  loadRspackPolicy,
+  generateIdentifierLookup,
+} = require('./policy.cjs');
+const {
+  DEFAULT_LOCKDOWN_OPTIONS,
+  createLavaMoatRuntimeModules,
+  getSesPreludeSource,
+} = require('./runtime.cjs');
+const { wrapChunkAssets } = require('./wrapAssets.cjs');
+
+const PLUGIN_NAME = 'LavaMoatRspackPlugin';
+
+class LavaMoatRspackPlugin {
+  constructor(options = {}) {
+    this.options = {
+      rootDir: options.rootDir,
+      policyLocation: options.policyLocation,
+      policy: options.policy,
+      generatePolicy: Boolean(options.generatePolicy),
+      generatePolicyOnly: Boolean(options.generatePolicyOnly),
+      readableResourceIds: options.readableResourceIds ?? true,
+      lockdown: options.lockdown || DEFAULT_LOCKDOWN_OPTIONS,
+      lockdownWorkerChildCompilations: Boolean(
+        options.lockdownWorkerChildCompilations,
+      ),
+      staticShims: options.staticShims || [],
+      swcTarget: options.swcTarget || null,
+      excludeMatchers: options.excludeMatchers || [],
+      isBuiltin: options.isBuiltin || (() => false),
+      onMetrics: options.onMetrics || null,
+    };
+  }
+
+  apply(compiler) {
+    // Mandatory: disable scope hoisting so every module keeps its own compartment boundary
+    if (compiler.options.optimization) {
+      compiler.options.optimization.concatenateModules = false;
+    } else {
+      compiler.options.optimization = { concatenateModules: false };
+    }
+
+    const store = {
+      canonicalNameMap: null,
+      moduleAnalysis: null,
+      identifierLookup: null,
+      runtimeOptimizedPolicy: null,
+      metrics: {},
+    };
+
+    compiler.hooks.beforeRun.tapAsync(PLUGIN_NAME, (_compiler, callback) => {
+      const t0 = performance.now();
+      buildCanonicalNameMap({
+        rootDir: this.options.rootDir || compiler.context,
+      })
+        .then((map) => {
+          store.canonicalNameMap = map;
+          store.metrics.canonicalNameMapMs = performance.now() - t0;
+          callback();
+        })
+        .catch(callback);
+    });
+
+    if (this.options.lockdownWorkerChildCompilations) {
+      compiler.hooks.compilation.tap(
+        `${PLUGIN_NAME}_workerLockdown`,
+        (compilation) => {
+          if (
+            compilation.compiler === compiler ||
+            !compilation.compiler?.name?.startsWith('worker-loader ')
+          ) {
+            return;
+          }
+          compilation.hooks.processAssets.tap(
+            {
+              name: `${PLUGIN_NAME}_workerSesInject`,
+              stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING - 1,
+            },
+            (assets) => {
+              const sesSource = getSesPreludeSource(this.options.swcTarget);
+              const lockdownCall = `\n;if (typeof repairIntrinsics === 'function') { repairIntrinsics(${JSON.stringify(this.options.lockdown)}); hardenIntrinsics(); }\n;\n`;
+              for (const [filename, orig] of Object.entries(assets)) {
+                if (!filename.endsWith('.js')) continue;
+                compilation.updateAsset(
+                  filename,
+                  new rspack.sources.ConcatSource(
+                    new rspack.sources.RawSource(`${sesSource}${lockdownCall}`),
+                    orig,
+                  ),
+                );
+                store.metrics.lockedWorkerAssets = [
+                  ...(store.metrics.lockedWorkerAssets || []),
+                  `${compilation.compiler.name} -> ${filename}`,
+                ];
+              }
+            },
+          );
+        },
+      );
+    }
+
+    compiler.hooks.thisCompilation.tap(PLUGIN_NAME, (compilation) => {
+      if (compilation.compiler !== compiler) return;
+
+      let analyzed = false;
+      const runtimeInjectedChunks = new WeakSet();
+
+      compilation.hooks.additionalTreeRuntimeRequirements.tap(
+        PLUGIN_NAME,
+        (chunk, set) => {
+          if (compilation.compiler !== compiler) return;
+
+          if (!analyzed) {
+            analyzed = true;
+            const tAnalyze = performance.now();
+            const moduleAnalysis = analyzeRspackModules(compilation, {
+              excludeMatchers: this.options.excludeMatchers,
+            });
+            store.metrics.analyzeModulesMs = performance.now() - tAnalyze;
+            store.moduleAnalysis = moduleAnalysis;
+
+            const tPolicy = performance.now();
+            const policyToApply = this.options.generatePolicy
+              ? generateRspackPolicy({
+                  compilation,
+                  canonicalNameMap: store.canonicalNameMap,
+                  policyLocation: this.options.policyLocation,
+                  isBuiltin: this.options.isBuiltin,
+                  modulesToInspect: moduleAnalysis.inspectable,
+                  writePolicy: true,
+                }).finalPolicy
+              : loadRspackPolicy({
+                  policyFromOptions: this.options.policy,
+                  policyLocation: this.options.policyLocation,
+                });
+            store.metrics.policyMs = performance.now() - tPolicy;
+
+            if (this.options.generatePolicyOnly) {
+              return;
+            }
+
+            const identifierLookup = generateIdentifierLookup({
+              paths: moduleAnalysis.knownPaths,
+              policy: policyToApply,
+              canonicalNameMap: store.canonicalNameMap,
+              contextModules: moduleAnalysis.contextModules,
+              readableResourceIds: this.options.readableResourceIds,
+            });
+
+            store.identifierLookup = identifierLookup;
+            store.runtimeOptimizedPolicy =
+              identifierLookup.getTranslatedPolicy();
+          }
+
+          if (this.options.generatePolicyOnly) return;
+
+          if (chunk.hasRuntime() && !runtimeInjectedChunks.has(chunk)) {
+            runtimeInjectedChunks.add(chunk);
+            // Ensure standalone single-module Worker chunks also emit __webpack_require__ and __webpack_modules__
+            if (set) {
+              set.add(rspack.RuntimeGlobals.require);
+              set.add(rspack.RuntimeGlobals.moduleFactories);
+            }
+            const tRuntime = performance.now();
+            const runtimeModules = createLavaMoatRuntimeModules({
+              root: store.identifierLookup.root,
+              identifiersForModuleIds:
+                store.identifierLookup.identifiersForModuleIds,
+              unenforceableModuleIds:
+                store.moduleAnalysis.unenforceableModuleIds,
+              contextModuleIds: store.moduleAnalysis.contextModules.map(
+                (c) => c.moduleId,
+              ),
+              chunkIds: store.moduleAnalysis.chunkIds,
+              externals: store.moduleAnalysis.externals,
+              policyData: store.runtimeOptimizedPolicy,
+              lockdownOptions: this.options.lockdown,
+              staticShims: this.options.staticShims,
+            });
+            for (const rtMod of runtimeModules) {
+              compilation.addRuntimeModule(chunk, rtMod);
+            }
+            store.metrics.runtimeInjectMs =
+              (store.metrics.runtimeInjectMs || 0) +
+              (performance.now() - tRuntime);
+          }
+        },
+      );
+
+      if (this.options.generatePolicyOnly) return;
+
+      // Stage 1: After SWC minification and SourceMapDevToolPlugin (DEV_TOOLING = 500)
+      // so all .js.map files are emitted natively before wrapping (and before SRI hashing),
+      // AST-scan and wrap all protectable modules + Fail-Closed assertion.
+      compilation.hooks.processAssets.tap(
+        {
+          name: `${PLUGIN_NAME}_wrapAssets`,
+          stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING + 1,
+        },
+        (assets) => {
+          if (compilation.compiler !== compiler) return;
+          const wrapMetrics = wrapChunkAssets({
+            compilation,
+            assets,
+            moduleAnalysis: store.moduleAnalysis,
+            identifierLookup: store.identifierLookup,
+          });
+          store.metrics.wrapAssets = wrapMetrics;
+        },
+      );
+
+      // Stage 2: After wrapping (still before SRI hashing), prepend untouched SES prelude to runtime chunk(s)
+      compilation.hooks.processAssets.tap(
+        {
+          name: `${PLUGIN_NAME}_inlineSes`,
+          stage: rspack.Compilation.PROCESS_ASSETS_STAGE_DEV_TOOLING + 2,
+        },
+        (assets) => {
+          if (compilation.compiler !== compiler) return;
+          const tSes = performance.now();
+          const sesSource = getSesPreludeSource(this.options.swcTarget);
+          const runtimeChunks = [...compilation.chunks].filter((c) =>
+            c.hasRuntime(),
+          );
+          const runtimeJsFiles = runtimeChunks.flatMap((c) =>
+            [...c.files].filter((f) => f.endsWith('.js')),
+          );
+          if (runtimeJsFiles.length === 0) {
+            throw new Error(
+              `${PLUGIN_NAME} (Fail-Closed): No runtime JS chunk found to inject SES prelude.`,
+            );
+          }
+          for (const filename of runtimeJsFiles) {
+            const orig = assets[filename];
+            if (!orig) {
+              throw new Error(
+                `${PLUGIN_NAME} (Fail-Closed): Runtime JS asset "${filename}" missing from compilation assets.`,
+              );
+            }
+            compilation.updateAsset(
+              filename,
+              new rspack.sources.ConcatSource(
+                new rspack.sources.RawSource(`${sesSource}\n;\n`),
+                orig,
+              ),
+            );
+          }
+          store.metrics.sesInjectMs = performance.now() - tSes;
+          store.metrics.runtimeJsFiles = runtimeJsFiles;
+        },
+      );
+    });
+
+    compiler.hooks.done.tap(PLUGIN_NAME, () => {
+      if (typeof this.options.onMetrics === 'function') {
+        this.options.onMetrics(store.metrics);
+      }
+    });
+  }
+}
+
+module.exports = {
+  LavaMoatRspackPlugin,
+};

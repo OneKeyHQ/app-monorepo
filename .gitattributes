@@ -6,3 +6,6 @@
 # Patch hunks can contain line endings from the original files.
 /patches/*.patch -text
 /apps/desktop/app/patches/*.patch -text
+
+# Generated LavaMoat Rspack policy snapshots (collapsed in GitHub PR diffs).
+lavamoat/rspack/**/policy.json linguist-generated=true

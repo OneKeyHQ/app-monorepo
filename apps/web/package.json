@@ -8,13 +8,18 @@
     "clean": "yarn clean:build",
     "clean:build": "rimraf ./web-build && rimraf .generated && rimraf .tamagui && rimraf ./node_modules/.cache",
     "build": "yarn clean && node ./scripts/fetch-market-home-token-seed.js && cross-env NODE_ENV=production rspack build --config-loader jiti && cp ./web-build/index.html ./web-build/404.html && bash ./postbuild.sh",
+    "build:lavamoat": "cross-env ONEKEY_LAVAMOAT=1 yarn build",
+    "lavamoat:policy": "yarn clean && cross-env NODE_OPTIONS=\"--max-old-space-size=10240\" NODE_ENV=production ONEKEY_LAVAMOAT=1 ONEKEY_LAVAMOAT_GENERATE_POLICY=1 rspack build --config-loader jiti",
     "build:webpack": "yarn clean && node ./scripts/fetch-market-home-token-seed.js && cross-env NODE_ENV=production webpack build -c ./webpack.config.kill-switch.js && cp ./web-build/index.html ./web-build/404.html && bash ./postbuild.sh",
     "stats": "cross-env NODE_ENV=production RSPACK_FULL_STATS=1 rspack build --config-loader jiti --json=web-build/stats.json",
     "check:startup-graph-budget": "node scripts/check-startup-graph-budget.js"
   },
   "dependencies": {
     "@onekeyhq/components": "*",
+    "@onekeyhq/core": "*",
     "@onekeyhq/kit": "*",
+    "@onekeyhq/kit-bg": "*",
+    "@onekeyhq/qr-wallet-sdk": "*",
     "@onekeyhq/shared": "*"
   },
   "devDependencies": {

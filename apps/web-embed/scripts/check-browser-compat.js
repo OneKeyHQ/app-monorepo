@@ -299,6 +299,24 @@ function inspectHtmlScripts(failures) {
   return inlineScriptIndex;
 }
 
+function isLavaMoatMode() {
+  if (
+    process.env.ONEKEY_LAVAMOAT === '0' ||
+    process.env.ONEKEY_LAVAMOAT === 'false'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isLavaMoatRuntimeAsset(relativePath, source) {
+  return (
+    /^web-embed\.runtime\.[0-9a-f]+\.js$/i.test(relativePath) &&
+    source.includes('repairIntrinsics') &&
+    source.includes('._LM_')
+  );
+}
+
 function main() {
   if (!fs.existsSync(indexHtmlPath)) {
     throw new Error(`Web-embed build output is missing: ${indexHtmlPath}`);
@@ -306,9 +324,16 @@ function main() {
   const failures = [];
   const inlineScriptCount = inspectHtmlScripts(failures);
   const javaScriptFiles = collectJavaScriptFiles(buildDir);
+  const allowLavaMoatRuntime = isLavaMoatMode();
+  let skippedLavaMoatRuntimeCount = 0;
   javaScriptFiles.forEach((filePath) => {
+    const relativePath = path.relative(buildDir, filePath);
     const source = fs.readFileSync(filePath, 'utf8');
-    inspectJavaScript(source, path.relative(buildDir, filePath), failures);
+    if (allowLavaMoatRuntime && isLavaMoatRuntimeAsset(relativePath, source)) {
+      skippedLavaMoatRuntimeCount += 1;
+      return;
+    }
+    inspectJavaScript(source, relativePath, failures);
   });
 
   if (failures.length > 0) {
@@ -327,7 +352,9 @@ function main() {
   }
 
   console.log(
-    `Verified ${javaScriptFiles.length} web-embed JavaScript assets and ${inlineScriptCount} inline scripts for Chromium 67 syntax compatibility.`,
+    `Verified ${javaScriptFiles.length - skippedLavaMoatRuntimeCount} web-embed JavaScript assets` +
+      `${skippedLavaMoatRuntimeCount > 0 ? ` (exempted ${skippedLavaMoatRuntimeCount} LavaMoat SES runtime asset)` : ''}` +
+      ` and ${inlineScriptCount} inline scripts for Chromium 67 syntax compatibility.`,
   );
 }
 

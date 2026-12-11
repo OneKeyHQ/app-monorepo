@@ -3,6 +3,7 @@ import path from 'path';
 import { merge } from 'webpack-merge';
 
 import { nodeEnv, publicUrl } from './constant';
+import { applyLavaMoatToRspackConfig } from './lavamoat';
 import { createBaseConfig } from './rspack.base.config';
 import { createDevelopmentConfig } from './rspack.development.config';
 import { createProductionConfig } from './rspack.prod.config';
@@ -84,7 +85,16 @@ export function createWebEmbedConfig({
           },
         },
       };
-      return config;
+      return applyLavaMoatToRspackConfig(config, {
+        target: 'web-embed',
+        context: basePath,
+        // Keep SRI disabled for web-embed: native mobile release builds run
+        // `sentry-cli sourcemaps inject` after Rspack emits assets, which
+        // modifies JS bytes and would invalidate precomputed SRI hashes.
+        enableSri: false,
+        swcTarget: 'es2017',
+        lockdownWorkerChildCompilations: true,
+      });
     }
     case 'development':
     default:
