@@ -1237,6 +1237,22 @@ describe('devVendor', () => {
   });
 
   it('installs ABI inputs before resolving native shell OCI tags', () => {
+    const dispatcher = fs.readFileSync(
+      path.join(repoRoot, '.github/workflows/dev-artifacts-dispatch.yml'),
+      'utf8',
+    );
+    expect(dispatcher).toContain('schedule:');
+    const dispatchInstallIndex = dispatcher.indexOf(
+      'uses: ./.github/actions/install-dependencies',
+    );
+    expect(dispatchInstallIndex).toBeGreaterThan(-1);
+    expect(
+      dispatcher.indexOf('Resolve exact Android dev shell OCI tag'),
+    ).toBeGreaterThan(dispatchInstallIndex);
+    expect(
+      dispatcher.indexOf('Resolve exact iOS Simulator dev shell OCI tag'),
+    ).toBeGreaterThan(dispatchInstallIndex);
+
     for (const workflowName of [
       'mobile-dev-shell-android.yml',
       'mobile-dev-shell-ios-simulator.yml',
@@ -1251,7 +1267,7 @@ describe('devVendor', () => {
       const resolveIndex = workflow.indexOf('Resolve exact OCI shell');
       expect(installIndex).toBeGreaterThan(-1);
       expect(resolveIndex).toBeGreaterThan(installIndex);
-      expect(workflow).toContain('schedule:');
+      expect(workflow).toContain('workflow_call:');
       expect(workflow).not.toContain("jq -er '.exists'");
       expect(workflow).toContain(
         'if (.exists | type) == "boolean" then .exists',
