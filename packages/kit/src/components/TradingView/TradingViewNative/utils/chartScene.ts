@@ -17,6 +17,10 @@ import {
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LABEL_TEXT_COLOR as CURRENT_PRICE_LABEL_TEXT_COLOR,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LINE_DASH_GAP as CURRENT_PRICE_LINE_DASH_GAP,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LINE_DASH_LENGTH as CURRENT_PRICE_LINE_DASH_LENGTH,
+  TRADING_VIEW_NATIVE_DATA_PANEL_BACKGROUND_OPACITY as DATA_PANEL_BACKGROUND_OPACITY,
+  TRADING_VIEW_NATIVE_DATA_PANEL_BORDER_OPACITY as DATA_PANEL_BORDER_OPACITY,
+  TRADING_VIEW_NATIVE_DATA_PANEL_TINT_OPACITY as DATA_PANEL_TINT_OPACITY,
+  TRADING_VIEW_NATIVE_DATA_PANEL_TOP_GAP as DATA_PANEL_TOP_GAP,
   TRADING_VIEW_NATIVE_FLOATING_PRICE_LABEL_HORIZONTAL_PADDING as FLOATING_PRICE_LABEL_HORIZONTAL_PADDING,
   TRADING_VIEW_NATIVE_GRID_LINE_DASH_GAP as GRID_LINE_DASH_GAP,
   TRADING_VIEW_NATIVE_GRID_LINE_DASH_LENGTH as GRID_LINE_DASH_LENGTH,
@@ -28,6 +32,7 @@ import {
   TRADING_VIEW_NATIVE_INDICATOR_SAR_COLOR as INDICATOR_SAR_COLOR,
   TRADING_VIEW_NATIVE_INDICATOR_SAR_POINT_RADIUS as INDICATOR_SAR_POINT_RADIUS,
   TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_OPACITY as LEGEND_BACKGROUND_OPACITY,
+  TRADING_VIEW_NATIVE_LEGEND_BACKGROUND_VERTICAL_PADDING as LEGEND_BACKGROUND_VERTICAL_PADDING,
   TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE as LEGEND_FONT_SIZE,
   MARKET_CHART_TIME_LABEL_BOTTOM_INSET,
   MARKET_DETAIL_BADGE_HEIGHT,
@@ -39,6 +44,7 @@ import {
   TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH,
   TRADING_VIEW_NATIVE_CANDLE_STEP,
   TRADING_VIEW_NATIVE_LINE_WIDTH,
+  TRADING_VIEW_NATIVE_PRICE_AXIS_EXTRA_WIDTH,
   TRADING_VIEW_NATIVE_VOLUME_LEGEND_TOP_PADDING as VOLUME_LEGEND_TOP_PADDING,
   TRADING_VIEW_NATIVE_VOLUME_OPACITY as VOLUME_OPACITY,
 } from '../chartConstants';
@@ -52,8 +58,15 @@ import {
   formatTradingViewNativePercent,
   getTradingViewNativePercentChange,
 } from './chartCompare';
-import { appendTradingViewNativeChartComponentCommands } from './chartComponentScene';
+import {
+  appendTradingViewNativeChartComponentCommands,
+  getTradingViewNativeLineHitRect,
+} from './chartComponentScene';
 import { getTradingViewNativeChartComponentPriceAxisLabel } from './chartComponentTree';
+import {
+  appendTradingViewNativeDataPanelCommands,
+  getTradingViewNativeDataPanelLayout,
+} from './chartDataPanel';
 import {
   type ITradingViewNativeIndicatorPaint,
   type ITradingViewNativeIndicatorSeries,
@@ -62,12 +75,14 @@ import {
 import {
   type ITradingViewNativeChartLayout,
   formatTradingViewNativeCrosshairTime,
+  formatTradingViewNativeDataPanelTime,
   formatTradingViewNativePriceTick,
   getTradingViewNativeChartLayout,
   getTradingViewNativeChartWidth,
   getTradingViewNativeCurrentPriceAxisLabel,
   getTradingViewNativeCurrentPriceLabel,
   getTradingViewNativeCurrentPriceLayout,
+  getTradingViewNativeMaxVolume,
   getTradingViewNativePriceAtY,
   getTradingViewNativePriceAxisLabel,
   getTradingViewNativePriceAxisWidth,
@@ -80,9 +95,11 @@ import {
 } from './chartLayout';
 import {
   type ITradingViewNativeChartLegendRowLayout,
+  type ITradingViewNativeLegendItem,
   formatTradingViewNativeVolume,
   getTradingViewNativeChartLegend,
   getTradingViewNativeChartLegendRowLayouts,
+  getTradingViewNativeDataPanelRows,
   getTradingViewNativeVolumeAxisLabel,
 } from './chartLegend';
 import { isTradingViewNativePriceUp } from './chartStyle';
@@ -161,6 +178,10 @@ export type ITradingViewNativeChartScenePaint =
   | 'crosshairLabelText'
   | 'crosshairLine'
   | 'currentPriceLabelText'
+  | 'dataPanelBackground'
+  | 'dataPanelBorder'
+  | 'dataPanelText'
+  | 'dataPanelTint'
   | 'down'
   | 'downCurrentPriceLine'
   | 'downVolume'
@@ -299,7 +320,9 @@ export type ITradingViewNativeChartSceneCommand =
 
 export interface ITradingViewNativeSceneComponents {
   nodes: readonly ITradingViewNativeChartLeafComponent[];
+  priceLabelRight?: number;
   marketDetailLayout?: boolean;
+  compactPriceLabels?: boolean;
   priceChartTop?: number;
 }
 
@@ -320,6 +343,9 @@ export interface IBuildTradingViewNativeChartSceneOptions {
    */
   comparePriceAxisWidths?: readonly number[];
   crosshair: ITradingViewNativeChartRuntimeCrosshair;
+  timeAxisAboveIndicators?: boolean;
+  drawTimeAxisBorders?: boolean;
+  pixelRatio?: number;
   extendTimeAxisBorderToCanvasEdge?: boolean;
   hasVolume: boolean;
   height: number;
@@ -341,6 +367,7 @@ export interface IBuildTradingViewNativeChartSceneOptions {
   priceAxisWidth?: number;
   priceAxisTickCount?: number;
   marketDetailLayout?: boolean;
+  compactPriceLabels?: boolean;
   showLegend?: boolean;
   showPriceLegend?: boolean;
   timeAxisFontSize?: number;
@@ -356,6 +383,11 @@ export interface IBuildTradingViewNativeChartSceneOptions {
   viewport: ITradingViewNativeChartRuntimeViewport;
   watermarkOpacity: number;
   width: number;
+  /**
+   * The feed sends zero for a bar it has no volume for, as stock feeds do
+   * after hours, so the candle summary reads a zero as not reported.
+   */
+  zeroVolumeIsMissing?: boolean;
 }
 
 const CROSSHAIR_PAINT_ID = 'chart.crosshair';
@@ -365,6 +397,7 @@ const LATEST_PRICE_LINE_PAINT_IDS = {
   down: 'chart.latestPrice.line.down',
   up: 'chart.latestPrice.line.up',
 } as const;
+const LATEST_PRICE_LINE_HIT_REGION_ID = 'chart.latestPrice.line';
 const LATEST_PRICE_LABEL_PAINT_IDS = {
   down: 'chart.latestPrice.label.down',
   up: 'chart.latestPrice.label.up',
@@ -394,6 +427,17 @@ export interface ITradingViewNativeChartScene {
   customPaintStyles: Record<string, ITradingViewNativeChartScenePaintStyle>;
   priceAxisWidth: number;
   subIndicatorLegendHitRegions: ITradingViewNativeSubIndicatorLegendHitRegion[];
+  /**
+   * What the chart draws over the order lines and their labels: a fill's
+   * tooltip and the candle summary window. What they cover takes no press.
+   */
+  overlayRects?: ITradingViewNativeChartSceneRect[];
+  /**
+   * What the chart draws over the order lines and under their labels: the
+   * legend rows, the fill markers and the names of compared symbols. A line
+   * takes no press there. Its label does.
+   */
+  referenceLineCoverRects?: ITradingViewNativeChartSceneRect[];
   referenceLineHitRegions?: ITradingViewNativeReferenceLineHitRegion[];
   /**
    * Every order or position line drawn, its labels and cancel buttons, also
@@ -453,6 +497,20 @@ export function getTradingViewNativeChartScenePaintStyles(
       color: CURRENT_PRICE_LABEL_TEXT_COLOR,
       opacity: 1,
     },
+    // The panel stands out from the plot in either theme: the chart's
+    // background, tinted and outlined with the text color.
+    dataPanelBackground: {
+      color: background,
+      opacity: DATA_PANEL_BACKGROUND_OPACITY,
+    },
+    dataPanelBorder: {
+      color: line,
+      drawStyle: 'stroke',
+      opacity: DATA_PANEL_BORDER_OPACITY,
+      strokeWidth: 1,
+    },
+    dataPanelText: { color: line, opacity: 1 },
+    dataPanelTint: { color: line, opacity: DATA_PANEL_TINT_OPACITY },
     down: { color: down, opacity: 1 },
     downCurrentPriceLine: {
       color: down,
@@ -826,6 +884,9 @@ export function buildTradingViewNativeChartScene({
   compareSeries = [],
   comparePriceAxisWidths = [],
   crosshair,
+  timeAxisAboveIndicators = false,
+  drawTimeAxisBorders = true,
+  pixelRatio = 1,
   extendTimeAxisBorderToCanvasEdge = false,
   hasVolume,
   height,
@@ -843,6 +904,7 @@ export function buildTradingViewNativeChartScene({
   priceAxisWidth,
   priceAxisTickCount,
   marketDetailLayout = false,
+  compactPriceLabels = marketDetailLayout,
   showLegend = true,
   showPriceLegend = true,
   timeAxisFontSize = AXIS_FONT_SIZE,
@@ -854,6 +916,7 @@ export function buildTradingViewNativeChartScene({
   viewport,
   watermarkOpacity,
   width,
+  zeroVolumeIsMissing = false,
 }: IBuildTradingViewNativeChartSceneOptions): ITradingViewNativeChartScene {
   'worklet';
 
@@ -927,7 +990,10 @@ export function buildTradingViewNativeChartScene({
     pointCount: points.length,
     zoomScale,
   });
+  // The floating axis reveals more bars without moving the viewport anchor.
+  const axisOverlayWidth = compactPriceLabels ? resolvedPriceAxisWidth : 0;
   const visiblePointRange = getTradingViewNativeVisiblePointRange({
+    rightOverlayWidth: axisOverlayWidth,
     chartWidth,
     initialRightOffset: viewport.initialRightOffset,
     offset,
@@ -938,6 +1004,7 @@ export function buildTradingViewNativeChartScene({
     getTradingViewNativeSubIndicatorPaneStackLayout({
       height,
       paneCount: visibleSubIndicatorPanes.length,
+      timeAxisAboveIndicators,
       panes: visibleSubIndicatorPanes,
       timeAxisHeight,
     });
@@ -1008,7 +1075,7 @@ export function buildTradingViewNativeChartScene({
   const watermarkRect = getTradingViewNativeWatermarkLayout({
     canvasWidth: chartWidth,
     isMobileLayout,
-    mainChartBottom: subIndicatorPaneStackLayout.top,
+    mainChartBottom: height - timeAxisHeight - subIndicatorPaneStackHeight,
   });
   if (watermarkRect) {
     commands.push({
@@ -1045,6 +1112,23 @@ export function buildTradingViewNativeChartScene({
   }
 
   const priceAxisX = CHART_HORIZONTAL_PADDING + chartWidth;
+  const seriesWidth = chartWidth + axisOverlayWidth;
+  const gridRight = axisOverlayWidth ? width : priceAxisX + 4;
+  const overlayTicks: ITradingViewNativeChartSceneCommand[] = [];
+  const axisTickCommands = axisOverlayWidth ? overlayTicks : commands;
+  const priceLabelRight =
+    compactPriceLabels && !marketDetailLayout
+      ? width - TRADING_VIEW_NATIVE_PRICE_AXIS_EXTRA_WIDTH
+      : undefined;
+  const getAxisTickX = (text: string) => {
+    'worklet';
+    return priceLabelRight === undefined
+      ? priceAxisX + PRICE_AXIS_LABEL_LEFT_PADDING
+      : priceLabelRight -
+          FLOATING_PRICE_LABEL_HORIZONTAL_PADDING -
+          measureTextWidth(text, 'priceAxis');
+  };
+
   const scalePointRange = autoScalePointRange ?? visiblePointRange;
   const compareScene = compareSeries.length
     ? prepareTradingViewNativeCompareScene({
@@ -1080,7 +1164,9 @@ export function buildTradingViewNativeChartScene({
     }),
     candleIntervalSeconds,
     chartType,
+    timeAxisAboveIndicators,
     contentBottomInset: subIndicatorPaneStackHeight,
+
     // Leave the expand and scale controls a clear strip beneath the candles.
     priceChartBottomPadding: marketDetailLayout && !hasVolume ? 40 : undefined,
     // The held quote overlays the plot so inspecting a candle cannot move it.
@@ -1133,6 +1219,9 @@ export function buildTradingViewNativeChartScene({
     stackTop: subIndicatorPaneStackLayout.top,
     startIndex: scalePointRange.startIndex,
   });
+  const indicatorsBelowTimeAxis =
+    timeAxisAboveIndicators && subIndicatorLayouts.length > 0;
+  const plotBottom = indicatorsBelowTimeAxis ? height : timeAxisY;
   const getPointX = (index: number) =>
     getTradingViewNativeCandleX({
       index,
@@ -1144,7 +1233,7 @@ export function buildTradingViewNativeChartScene({
     });
   const chartClip = {
     height,
-    width: chartWidth,
+    width: seriesWidth,
     x: CHART_HORIZONTAL_PADDING,
     y: 0,
   };
@@ -1155,12 +1244,32 @@ export function buildTradingViewNativeChartScene({
     y: 0,
   };
 
-  if (!marketDetailLayout) {
+  const dividerRightEdgeX =
+    timeAxisAboveIndicators || extendTimeAxisBorderToCanvasEdge
+      ? width
+      : priceAxisX;
+  const hairline = 1 / pixelRatio;
+  const timeAxisTopEdge = Math.round(timeAxisY * pixelRatio) / pixelRatio;
+  const timeAxisBottomEdge =
+    Math.round((timeAxisY + timeAxisHeight) * pixelRatio) / pixelRatio;
+  const timeAxisCenterY = (timeAxisTopEdge + timeAxisBottomEdge) / 2;
+  if (timeAxisAboveIndicators && drawTimeAxisBorders) {
+    for (const y of [timeAxisTopEdge, timeAxisBottomEdge - hairline]) {
+      commands.push({
+        kind: 'rect',
+        paint: 'gridSolidLine',
+        x: CHART_HORIZONTAL_PADDING,
+        y,
+        width: dividerRightEdgeX - CHART_HORIZONTAL_PADDING,
+        height: hairline,
+      });
+    }
+  } else if (!timeAxisAboveIndicators && !marketDetailLayout) {
     commands.push({
       kind: 'line',
       paint: 'gridSolidLine',
       x1: CHART_HORIZONTAL_PADDING,
-      x2: extendTimeAxisBorderToCanvasEdge ? width : priceAxisX,
+      x2: dividerRightEdgeX,
       y1: timeAxisY,
       y2: timeAxisY,
     });
@@ -1207,19 +1316,19 @@ export function buildTradingViewNativeChartScene({
         kind: 'line',
         paint: 'gridLine',
         x1: CHART_HORIZONTAL_PADDING,
-        x2: priceAxisX + 4,
+        x2: gridRight,
         y1: y,
         y2: y,
       });
     }
     if (showYAxis && marketDetailLayout) detailPriceTicks.push({ text, y });
     if (showYAxis && !marketDetailLayout) {
-      commands.push({
+      axisTickCommands.push({
         font: 'priceAxis',
         kind: 'text',
         paint: 'axisText',
         text,
-        x: priceAxisX + PRICE_AXIS_LABEL_LEFT_PADDING,
+        x: getAxisTickX(text),
         y: y + priceAxisFontSize / 2 + PRICE_AXIS_TEXT_BASELINE_OFFSET,
       });
     }
@@ -1232,26 +1341,50 @@ export function buildTradingViewNativeChartScene({
         kind: 'line',
         paint: 'gridLine',
         x1: CHART_HORIZONTAL_PADDING,
-        x2: priceAxisX + 4,
+        x2: gridRight,
         y1: y,
         y2: y,
       });
     }
     if (showYAxis) {
-      commands.push({
+      axisTickCommands.push({
         font: 'priceAxis',
         kind: 'text',
         paint: 'axisText',
         text,
-        x: priceAxisX + PRICE_AXIS_LABEL_LEFT_PADDING,
+        x: getAxisTickX(text),
         y: y + priceAxisFontSize / 2 + PRICE_AXIS_TEXT_BASELINE_OFFSET,
       });
     }
   }
 
   commands.push({ kind: 'clip', rect: chartClip });
+  function appendVerticalLine(
+    x: number,
+    paint: 'gridLine' | 'crosshairLine',
+    paintId: string,
+    top: number,
+  ) {
+    const line = {
+      ...(chartSettings ? { customPaintId: paintId } : {}),
+      kind: 'line' as const,
+      paint,
+      x1: x,
+      x2: x,
+      y1: top,
+      y2: timeAxisY,
+    };
+    commands.push(line);
+    if (indicatorsBelowTimeAxis) {
+      commands.push({
+        ...line,
+        y1: subIndicatorPaneStackLayout.top,
+        y2: plotBottom,
+      });
+    }
+  }
   const timeTextY = marketDetailLayout
-    ? height - MARKET_CHART_TIME_LABEL_BOTTOM_INSET
+    ? timeAxisY + timeAxisHeight - MARKET_CHART_TIME_LABEL_BOTTOM_INSET
     : timeAxisY + (timeAxisHeight + timeAxisFontSize) / 2;
   let lastTimeLabelRight = -Infinity;
   for (const tick of timeTicks) {
@@ -1259,15 +1392,12 @@ export function buildTradingViewNativeChartScene({
     const labelWidth = measureTextWidth(tick.label, 'axis');
     const labelX = x - labelWidth / 2;
     if (showVerticalGrid) {
-      commands.push({
-        ...(chartSettings ? { customPaintId: GRID_VERTICAL_PAINT_ID } : {}),
-        kind: 'line',
-        paint: 'gridLine',
-        x1: x,
-        x2: x,
-        y1: marketDetailLayout ? (layout.priceChartTop ?? 0) : 0,
-        y2: timeAxisY,
-      });
+      appendVerticalLine(
+        x,
+        'gridLine',
+        GRID_VERTICAL_PAINT_ID,
+        marketDetailLayout ? (layout.priceChartTop ?? 0) : 0,
+      );
     }
     const textLeft = marketDetailLayout
       ? Math.max(0, Math.min(labelX, priceAxisX - labelWidth))
@@ -1281,9 +1411,10 @@ export function buildTradingViewNativeChartScene({
         font: 'axis',
         kind: 'text',
         paint: 'axisText',
+        ...(timeAxisAboveIndicators && { centerInk: 'vertical' as const }),
         text: tick.label,
         x: textLeft,
-        y: timeTextY,
+        y: timeAxisAboveIndicators ? timeAxisCenterY : timeTextY,
       });
     }
   }
@@ -1294,7 +1425,7 @@ export function buildTradingViewNativeChartScene({
     kind: 'clip',
     rect: {
       height: mainChartBottom,
-      width: chartWidth,
+      width: seriesWidth,
       x: CHART_HORIZONTAL_PADDING,
       y: 0,
     },
@@ -1378,13 +1509,20 @@ export function buildTradingViewNativeChartScene({
 
   appendTradingViewNativeSubIndicatorCommands({
     candleBodyWidth,
-    chartWidth,
+    chartWidth: seriesWidth,
+    axisTickCommands,
+    gridRight,
     commands,
     customPaintStyles,
-    dividerRightEdgeX: extendTimeAxisBorderToCanvasEdge ? width : priceAxisX,
+    dividerRightEdgeX,
+    skipFirstDivider: indicatorsBelowTimeAxis,
+    priceAxisFontSize: timeAxisAboveIndicators
+      ? priceAxisFontSize
+      : AXIS_FONT_SIZE,
     endIndex: visiblePointRange.endIndex,
     getPointX,
     layouts: subIndicatorLayouts,
+    getAxisTickX,
     priceAxisX,
     startIndex: visiblePointRange.startIndex,
   });
@@ -1409,7 +1547,7 @@ export function buildTradingViewNativeChartScene({
         (!marketDetailLayout ||
           (y >= (layout.priceChartTop ?? 0) && y <= mainChartBottom)) &&
         anchorX >= CHART_HORIZONTAL_PADDING - pointRadius &&
-        anchorX <= priceAxisX + pointRadius;
+        anchorX <= priceAxisX + axisOverlayWidth + pointRadius;
       if (isPointVisible) {
         const text = formatTradingViewNativePriceTick(
           extremum.price,
@@ -1419,7 +1557,9 @@ export function buildTradingViewNativeChartScene({
         const horizontalLayout =
           getTradingViewNativePriceExtremumHorizontalLayout({
             anchorX,
-            canvasWidth: marketDetailLayout ? priceAxisX : width,
+            canvasWidth: marketDetailLayout
+              ? priceAxisX + axisOverlayWidth
+              : width,
             textWidth: measureTextWidth(text, 'legend'),
           });
         const labelY = marketDetailLayout
@@ -1506,7 +1646,7 @@ export function buildTradingViewNativeChartScene({
               : getTradingViewNativePriceY(crosshair.price, layout),
             0,
           ),
-          timeAxisY,
+          plotBottom,
         );
   } else if (isCrossLineEnabled && syncedCrosshair) {
     const slot = getTradingViewNativeCandleSlotAtTime({
@@ -1539,27 +1679,22 @@ export function buildTradingViewNativeChartScene({
   const showCrosshairTimeLine =
     crosshairX !== null && (crosshairY !== null || isFollowingCrosshair);
   if (crosshairX !== null && showCrosshairTimeLine) {
-    commands.push(
-      {
-        kind: 'clip',
-        rect: {
-          height: timeAxisY,
-          width: chartWidth,
-          x: CHART_HORIZONTAL_PADDING,
-          y: 0,
-        },
+    commands.push({
+      kind: 'clip',
+      rect: {
+        height: plotBottom,
+        width: chartWidth,
+        x: CHART_HORIZONTAL_PADDING,
+        y: 0,
       },
-      {
-        ...(chartSettings ? { customPaintId: CROSSHAIR_PAINT_ID } : {}),
-        kind: 'line',
-        paint: 'crosshairLine',
-        x1: crosshairX,
-        x2: crosshairX,
-        y1: 0,
-        y2: timeAxisY,
-      },
-    );
-    if (crosshairY !== null) {
+    });
+    appendVerticalLine(crosshairX, 'crosshairLine', CROSSHAIR_PAINT_ID, 0);
+    if (
+      crosshairY !== null &&
+      (!indicatorsBelowTimeAxis ||
+        crosshairY <= timeAxisY ||
+        crosshairY >= subIndicatorPaneStackLayout.top)
+    ) {
       commands.push({
         ...(chartSettings ? { customPaintId: CROSSHAIR_PAINT_ID } : {}),
         kind: 'line',
@@ -1598,7 +1733,69 @@ export function buildTradingViewNativeChartScene({
   // Emitted after the plot's lines, the latest price line among them, so a
   // line crossing a legend row passes under its background and text.
   const legendCommands: ITradingViewNativeChartSceneCommand[] = [];
+  // The candle under the chart's own crosshair is described in a floating
+  // window or in the legend at the top, as the settings say. A crosshair
+  // followed from another chart shows neither: that chart has it.
+  const dataPanelStyle = chartSettings?.dataPanel ?? 'window';
+  // The top style goes in the price row. A chart without that row, e.g. a
+  // compact one, has no place for it and shows the window.
+  const showsDataPanelWindow =
+    dataPanelStyle === 'window' ||
+    (dataPanelStyle === 'top' && !(showLegend && showPriceLegend));
+  const dataPanelLabels =
+    dataPanelStyle === 'none' ? undefined : candleLabels.dataPanel;
+  const dataPanelRows =
+    dataPanelLabels && isOwnCrosshairVisible && crosshairPointIndex !== null
+      ? getTradingViewNativeDataPanelRows({
+          chartType,
+          labels: dataPanelLabels,
+          point: legendPoint,
+          previousClose: previousLegendPoint?.c,
+          priceDecimalPlaces,
+          showChange: chartSettings?.options.priceChange !== false,
+          // Decided by the candles in view, so the panel keeps its rows while
+          // the crosshair moves over a candle without trades.
+          showVolume:
+            getTradingViewNativeMaxVolume({ ...visiblePointRange, points }) > 0,
+          time: formatTradingViewNativeDataPanelTime(
+            legendPoint.t,
+            candleIntervalSeconds,
+            dateFormatTemplate,
+          ),
+          zeroVolumeIsMissing,
+        })
+      : null;
+  const getDataPanelLayout = (top: number) =>
+    showsDataPanelWindow && dataPanelRows && crosshairX !== null
+      ? getTradingViewNativeDataPanelLayout({
+          crosshairX,
+          maxBottom: timeAxisY,
+          measureTextWidth: measureLegendTextWidth,
+          plotLeft: CHART_HORIZONTAL_PADDING,
+          plotRight: priceAxisX,
+          rows: dataPanelRows,
+          top,
+        })
+      : null;
+  // A market detail chart shows its price row only for the candle under the
+  // crosshair. The window says the same and more, so it replaces that row
+  // wherever it fits, which does not depend on where it starts.
+  const showHeldPriceLegend =
+    marketDetailLayout &&
+    crosshairPointIndex !== null &&
+    getDataPanelLayout(0) === null;
+  // The top style lists what the price row lacks after it.
+  const topDataPanelItems: ITradingViewNativeLegendItem[] = [];
+  if (dataPanelStyle === 'top' && dataPanelRows) {
+    for (const key of ['amplitude', 'volume', 'time'] as const) {
+      const row = dataPanelRows.find((candidate) => candidate.key === key);
+      if (row) topDataPanelItems.push({ label: row.label, value: row.value });
+    }
+  }
+  // Where the rows of the main legend end, for the data panel under them.
+  let mainLegendBottom = PRICE_LEGEND_TOP - LEGEND_BACKGROUND_VERTICAL_PADDING;
   let compareLegendHitRegions: ITradingViewNativeCompareLegendHitRegion[] = [];
+  const referenceLineCoverRects: ITradingViewNativeChartSceneRect[] = [];
   const appendLegendRows = (
     layouts: ITradingViewNativeChartLegendRowLayout[],
     maxBottom = Number.POSITIVE_INFINITY,
@@ -1610,6 +1807,7 @@ export function buildTradingViewNativeChartScene({
       ) {
         return;
       }
+      referenceLineCoverRects.push(rowLayout.backgroundRect);
       appendLegendCommands({
         commands: legendCommands,
         layout: rowLayout,
@@ -1623,15 +1821,17 @@ export function buildTradingViewNativeChartScene({
     // run past the main chart, onto the time axis or the sub-indicator panes,
     // are left out; a short chart with many indicators shows the first ones.
     const priceLegendLayouts =
-      showPriceLegend && (!marketDetailLayout || crosshairPointIndex !== null)
+      showPriceLegend && (!marketDetailLayout || showHeldPriceLegend)
         ? getTradingViewNativeChartLegendRowLayouts({
             separateChange: marketDetailLayout,
-            items:
-              chartSettings?.options.priceChange === false
+            items: [
+              ...(chartSettings?.options.priceChange === false
                 ? legend.priceItems.filter(
                     (item) => item.valueColorRole !== 'trend',
                   )
-                : legend.priceItems,
+                : legend.priceItems),
+              ...topDataPanelItems,
+            ],
             maxX: marketDetailLayout ? width : priceAxisX,
             measureTextWidth: measureLegendTextWidth,
             top: PRICE_LEGEND_TOP,
@@ -1689,8 +1889,10 @@ export function buildTradingViewNativeChartScene({
         0,
       );
     }
+    mainLegendBottom =
+      mainIndicatorLegendTop - LEGEND_BACKGROUND_VERTICAL_PADDING;
     if (compareScene) {
-      compareLegendHitRegions = appendTradingViewNativeCompareLegendCommands({
+      const compareLegend = appendTradingViewNativeCompareLegendCommands({
         commands: legendCommands,
         maxBottom: mainChartBottom,
         maxX: priceAxisX,
@@ -1698,7 +1900,12 @@ export function buildTradingViewNativeChartScene({
         pointIndex: legendPointIndex,
         prepared: compareScene,
         top: mainIndicatorLegendTop,
-      }).hitRegions;
+      });
+      compareLegendHitRegions = compareLegend.hitRegions;
+      for (const region of compareLegendHitRegions) {
+        referenceLineCoverRects.push(region.rect);
+      }
+      mainLegendBottom = compareLegend.bottom;
     }
     if (hasVolume) {
       appendLegendRows(
@@ -1724,7 +1931,9 @@ export function buildTradingViewNativeChartScene({
   const showLatestPrice = chartSettings?.options.latestPrice ?? true;
   const chartComponents = {
     nodes: componentNodes,
+    priceLabelRight,
     marketDetailLayout,
+    compactPriceLabels,
     priceChartTop: layout.priceChartTop,
   };
   const chartComponentCommandLayers =
@@ -1791,24 +2000,19 @@ export function buildTradingViewNativeChartScene({
 
   const currentPriceLabelCommands: ITradingViewNativeChartSceneCommand[] = [];
   let mainPriceLabelTop: number | null = null;
+  // The latest price's line is drawn over the order lines. It takes no press,
+  // and a press nearest it is no order's.
+  let latestPriceLineHitRegion:
+    | ITradingViewNativeReferenceLineHitRegion
+    | undefined;
   if (currentPriceLayout && showLatestPrice) {
     const direction = isTradingViewNativePriceUp(latestPoint) ? 'up' : 'down';
-    commands.push({
-      ...(chartSettings
-        ? { customPaintId: LATEST_PRICE_LINE_PAINT_IDS[direction] }
-        : {}),
-      kind: 'line',
-      paint: direction === 'up' ? 'upCurrentPriceLine' : 'downCurrentPriceLine',
-      x1: CHART_HORIZONTAL_PADDING,
-      x2: priceAxisX,
-      y1: currentPriceLayout.lineY,
-      y2: currentPriceLayout.lineY,
-    });
+    let lineEndX = priceAxisX;
     if (showYAxis) {
       const labelPadding = marketDetailLayout
         ? MARKET_DETAIL_BADGE_PADDING_X
         : FLOATING_PRICE_LABEL_HORIZONTAL_PADDING;
-      const labelHeight = marketDetailLayout
+      const labelHeight = compactPriceLabels
         ? MARKET_DETAIL_BADGE_HEIGHT
         : CURRENT_PRICE_LABEL_HEIGHT;
       const currentPriceLabelText =
@@ -1820,10 +2024,12 @@ export function buildTradingViewNativeChartScene({
             );
       const labelWidth =
         measureTextWidth(currentPriceLabelText, 'priceAxis') + labelPadding * 2;
-      const rightAlignedX = width - labelWidth;
-      const labelLeft = marketDetailLayout
-        ? rightAlignedX
-        : Math.min(priceAxisX, rightAlignedX);
+      const rightAlignedX = (priceLabelRight ?? width) - labelWidth;
+      const labelLeft =
+        marketDetailLayout || priceLabelRight !== undefined
+          ? rightAlignedX
+          : Math.min(priceAxisX, rightAlignedX);
+      if (priceLabelRight !== undefined) lineEndX = labelLeft;
       const labelTop =
         chartComponentCommandLayers.currentPriceLabelTop ??
         currentPriceLayout.labelTop;
@@ -1833,17 +2039,21 @@ export function buildTradingViewNativeChartScene({
         const tagWidth =
           measureTextWidth(mainSeriesLabel, 'priceAxis') +
           COMPARE_TAG_HORIZONTAL_PADDING * 2;
+        const tagRect = {
+          height: CURRENT_PRICE_LABEL_HEIGHT,
+          width: tagWidth,
+          x: priceAxisX - tagWidth,
+          y: labelTop,
+        };
+        referenceLineCoverRects.push(tagRect);
         currentPriceLabelCommands.push(
           {
+            ...tagRect,
             ...(chartSettings
               ? { customPaintId: LATEST_PRICE_LABEL_PAINT_IDS[direction] }
               : {}),
-            height: CURRENT_PRICE_LABEL_HEIGHT,
             kind: 'rect',
             paint: direction,
-            width: tagWidth,
-            x: priceAxisX - tagWidth,
-            y: labelTop,
           },
           {
             font: 'priceAxis',
@@ -1865,7 +2075,7 @@ export function buildTradingViewNativeChartScene({
             ? { customPaintId: LATEST_PRICE_LABEL_PAINT_IDS[direction] }
             : {}),
           height: labelHeight,
-          ...(marketDetailLayout
+          ...(compactPriceLabels
             ? { kind: 'roundRect' as const, radius: 4 }
             : { kind: 'rect' as const }),
           paint: direction,
@@ -1878,21 +2088,46 @@ export function buildTradingViewNativeChartScene({
           kind: 'text',
           paint: 'currentPriceLabelText',
           text: currentPriceLabelText,
-          centerInk: marketDetailLayout,
-          x: labelLeft + (marketDetailLayout ? labelWidth / 2 : labelPadding),
+          centerInk:
+            priceLabelRight === undefined ? compactPriceLabels : 'vertical',
+          x:
+            labelLeft +
+            (marketDetailLayout && compactPriceLabels
+              ? labelWidth / 2
+              : labelPadding),
           y:
             labelTop +
             CURRENT_PRICE_LABEL_HEIGHT / 2 +
-            (marketDetailLayout
+            (compactPriceLabels
               ? 0
               : priceAxisFontSize / 2 + PRICE_AXIS_TEXT_BASELINE_OFFSET),
         },
       );
     }
+    commands.push({
+      ...(chartSettings
+        ? { customPaintId: LATEST_PRICE_LINE_PAINT_IDS[direction] }
+        : {}),
+      kind: 'line',
+      paint: direction === 'up' ? 'upCurrentPriceLine' : 'downCurrentPriceLine',
+      x1: CHART_HORIZONTAL_PADDING,
+      x2: lineEndX,
+      y1: currentPriceLayout.lineY,
+      y2: currentPriceLayout.lineY,
+    });
+    latestPriceLineHitRegion = {
+      id: LATEST_PRICE_LINE_HIT_REGION_ID,
+      action: 'drag',
+      price: latestPoint.c,
+      rect: getTradingViewNativeLineHitRect(currentPriceLayout.lineY, lineEndX),
+      isLine: true,
+      disabled: true,
+    };
   }
   commands.push(...legendCommands);
 
   const tradeMarkTooltipCommands: ITradingViewNativeChartSceneCommand[] = [];
+  const overlayRects: ITradingViewNativeChartSceneRect[] = [];
   appendTradingViewNativeTradeMarkCommands({
     candleIntervalSeconds,
     candleTimeMode,
@@ -1901,18 +2136,22 @@ export function buildTradingViewNativeChartScene({
     crosshair,
     customPaintStyles,
     getPointX,
+    markRects: referenceLineCoverRects,
     maxPrice,
     measureTextWidth,
     minPrice,
     points,
     priceAxisX,
+    plotRight: isMobileLayout ? chartClip.x + chartClip.width : priceAxisX,
     priceChartHeight,
     priceScaleMode: resolvedPriceScaleMode,
     priceSource: primarySeries.priceSource,
     tooltipCommands: tradeMarkTooltipCommands,
+    tooltipRects: overlayRects,
   });
 
   commands.push(
+    ...overlayTicks,
     ...chartComponentCommandLayers.priceLabelCommands,
     ...currentPriceLabelCommands,
   );
@@ -1945,6 +2184,7 @@ export function buildTradingViewNativeChartScene({
       prepared: compareScene,
       priceAxisFontSize,
       showYAxis,
+      tagRects: referenceLineCoverRects,
       visiblePointRange,
       width,
     });
@@ -1995,12 +2235,15 @@ export function buildTradingViewNativeChartScene({
     if (showYAxis && crosshairValueText !== null) {
       const labelTop = Math.min(
         Math.max(crosshairY - CROSSHAIR_LABEL_HEIGHT / 2, 0),
-        timeAxisY - CROSSHAIR_LABEL_HEIGHT,
+        plotBottom - CROSSHAIR_LABEL_HEIGHT,
       );
       const labelWidth =
         measureTextWidth(crosshairValueText, 'priceAxis') +
         FLOATING_PRICE_LABEL_HORIZONTAL_PADDING * 2;
-      const labelLeft = Math.min(priceAxisX, width - labelWidth);
+      const labelLeft =
+        priceLabelRight === undefined
+          ? Math.min(priceAxisX, width - labelWidth)
+          : priceLabelRight - labelWidth;
       commands.push(
         {
           height: CROSSHAIR_LABEL_HEIGHT,
@@ -2045,8 +2288,10 @@ export function buildTradingViewNativeChartScene({
         Math.max(crosshairX - timeLabelWidth / 2, CHART_HORIZONTAL_PADDING),
         Math.max(priceAxisX - timeLabelWidth, CHART_HORIZONTAL_PADDING),
       );
-      const timeLabelTop =
-        timeAxisY + (timeAxisHeight - CROSSHAIR_LABEL_HEIGHT) / 2;
+      const labelCenterY = timeAxisAboveIndicators
+        ? timeAxisCenterY
+        : timeAxisY + timeAxisHeight / 2;
+      const timeLabelTop = labelCenterY - CROSSHAIR_LABEL_HEIGHT / 2;
       commands.push(
         {
           height: CROSSHAIR_LABEL_HEIGHT,
@@ -2060,13 +2305,12 @@ export function buildTradingViewNativeChartScene({
           font: 'axis',
           kind: 'text',
           paint: 'crosshairLabelText',
+          ...(timeAxisAboveIndicators && { centerInk: 'vertical' as const }),
           text: timeLabel,
           x: timeLabelLeft + (timeLabelWidth - timeTextWidth) / 2,
-          y:
-            timeLabelTop +
-            CROSSHAIR_LABEL_HEIGHT / 2 +
-            timeAxisFontSize / 2 -
-            1,
+          y: timeAxisAboveIndicators
+            ? labelCenterY
+            : labelCenterY + timeAxisFontSize / 2 - 1,
         },
       );
     }
@@ -2080,6 +2324,18 @@ export function buildTradingViewNativeChartScene({
       pointIndex: legendPointIndex,
       priceAxisX,
     });
+
+  const dataPanelLayout = getDataPanelLayout(
+    mainLegendBottom + DATA_PANEL_TOP_GAP,
+  );
+  if (dataPanelLayout) {
+    appendTradingViewNativeDataPanelCommands({
+      commands,
+      layout: dataPanelLayout,
+      trendValuePaint,
+    });
+    overlayRects.push(dataPanelLayout.rect);
+  }
 
   commands.push(...tradeMarkTooltipCommands);
 
@@ -2099,7 +2355,11 @@ export function buildTradingViewNativeChartScene({
     customPaintStyles,
     priceAxisWidth: resolvedPriceAxisWidth,
     subIndicatorLegendHitRegions,
-    referenceLineHitRegions: chartComponentCommandLayers.hitRegions,
+    overlayRects,
+    referenceLineCoverRects,
+    referenceLineHitRegions: latestPriceLineHitRegion
+      ? [latestPriceLineHitRegion, ...chartComponentCommandLayers.hitRegions]
+      : chartComponentCommandLayers.hitRegions,
     referenceLineRects: chartComponentCommandLayers.lineRects,
     viewport: normalizedViewport,
     visiblePointRange,

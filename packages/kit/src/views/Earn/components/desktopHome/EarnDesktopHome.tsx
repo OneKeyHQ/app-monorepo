@@ -1,22 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { SizableText, XStack, YStack, useMedia } from '@onekeyhq/components';
-import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPageBannerListItem } from '@onekeyhq/shared/types/earn';
 
-import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
-import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
+import { getEarnHomeLayout } from '../../EarnHome.utils';
+import { useEarnPhonePhase } from '../../earnPhoneRollout';
 import { EarnNavigation } from '../../earnUtils';
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { EarnHomeBanner } from '../EarnHomeBanner';
+import { EarnEarningsPeriodProvider } from '../EarnTotalEarned/EarnEarningsPeriodContext';
 import { FAQContent } from '../FAQContent';
+import {
+  answerEarnHomeRequest,
+  isEarnHomeRequestAnswered,
+} from '../phoneHome/earnHomeRequestStore';
+import { EarnPhoneHomePage } from '../phoneHome/EarnPhoneHomePage';
+import { EarnPhoneHomeLoansTab } from '../phoneHome/EarnPhoneLoansTab';
+import { useEarnHomeModel } from '../phoneHome/useEarnHomeModel';
 import { PortfolioPendingTxsProvider } from '../PortfolioTabContent';
 
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
@@ -25,63 +30,33 @@ import {
   useEarnDesktopOpenLoanPair,
 } from './EarnDesktopBorrowTab';
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
-import { EarnDesktopGuideCard } from './EarnDesktopGuideCard';
 import { EarnDesktopGuideController } from './EarnDesktopGuideController';
 import { EarnDesktopHero } from './EarnDesktopHero';
-import {
-  buildProtocolShares,
-  collectTileRows,
-  computeNetWorth,
-  deriveLendingSupply,
-  estimateBorrowInterest24h,
-  getAirdropPrincipal,
-  isHomeSubtotalUpdating,
-  sumBorrowedFiat,
-  sumPortfolioDeposits,
-} from './earnDesktopHome.utils';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
 import { EarnDesktopRewardPills } from './EarnDesktopRewardPills';
 import { EarnDesktopTiles } from './EarnDesktopTiles';
-import { useEarnDesktopOpenYourLoan } from './EarnDesktopYourLoans';
-import {
-  clearHomeNetWorth,
-  getHomeNetWorthAccountKey,
-  publishHomeNetWorth,
-} from './earnNetWorthStore';
+import { useEarnDesktopYourLoansProps } from './EarnDesktopYourLoans';
 import { EarnPhoneHome } from './EarnPhoneHome';
-import { useContentStable } from './useContentStable';
+import { EarnPhoneLoansPreview } from './EarnPhoneLoansPreview';
 import { useEarnDesktopFadeIn } from './useEarnDesktopFadeIn';
-import { useEarnDesktopGuide } from './useEarnDesktopGuide';
-import { useEarnDesktopGuideScope } from './useEarnDesktopGuideScope';
-import {
-  useEarnDesktopHoldData,
-  useEarnDesktopOpenHoldRow,
-  useReadyToEarnSummary,
-} from './useEarnDesktopHoldData';
-import { useEarnGuideScroll } from './useEarnGuideScroll';
-import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard';
-import { useEarnPageAvailableAssets } from './useEarnPageAvailableAssets';
+import { useEarnDesktopOpenHoldRow } from './useEarnDesktopHoldData';
+import { useEarnGuideHome } from './useEarnGuideHome';
+import { useEarnHomeCategoryRequest } from './useEarnHomeCategoryRequest';
 import { useEarnRouterEntries } from './useEarnRouterEntries';
 
 import type { IEarnDesktopCategoryRequest } from './EarnDesktopEarnTab';
 import type { IEarnDesktopOpenRequest } from './earnDesktopHome.utils';
+import type { IEarnDesktopHomeCategoryRequest } from './useEarnHomeCategoryRequest';
 import type { IUseEarnPortfolioReturn } from '../../hooks/useEarnPortfolio';
 
 type IHomeTab = 'earn' | 'loans';
-
-// Whether an account held tokens for Earns on your holding when the phone
-// layout last loaded: while it loads again, the section keeps placeholder
-// rows unless the account is known to have none, so they don't show and
-// then leave
-const hadHoldRowsByAccount = new Map<string, boolean>();
 
 const BROWSE_ANCHOR_ID = 'earn-desktop-browse';
 const BANNER_WIDTH = 460;
 // The banner block's own room around its card, each side
 const BANNER_INSET = 20;
-// Web matches the measured hero height. Desktop uses the portfolio state.
+// Beside the hero of an account with positions
 const DESKTOP_POSITION_BANNER_HEIGHT = 264;
-const BANNER_CARD_HEIGHT = 232;
 // The banner art's own height: a shorter hero (an account without positions)
 // must not crop it
 const BANNER_MIN_HEIGHT = 200;
@@ -239,9 +214,9 @@ export function EarnDesktopHome({
   onRegisterRefresh,
   onRegisterBorrowRefresh,
   onBorrowNetworksChange,
-  onRegisterGuideScroll,
   openRequest,
   loansRequestAt,
+  openCategoryRequest,
 }: {
   portfolioData: IUseEarnPortfolioReturn;
   displayTotalFiatValue?: string;
@@ -252,7 +227,7 @@ export function EarnDesktopHome({
   isFaqLoading: boolean;
   isActive: boolean;
   isRefreshing?: boolean;
-  onOpenPortfolio: () => void;
+  onOpenPortfolio: (options?: { focusProtocols?: string[] }) => void;
   /** The page's refresh, for the button beside Net Worth */
   onRefresh?: () => void;
   /** The page's refresh (pull or a settled Earn transaction) asks this too */
@@ -260,7 +235,6 @@ export function EarnDesktopHome({
   /** Asked once a Borrow transaction on one of these networks settles */
   onRegisterBorrowRefresh?: (handler: (() => Promise<void>) | null) => void;
   onBorrowNetworksChange?: (networkIds: string[]) => void;
-  onRegisterGuideScroll?: (handler: ((offset: number) => void) | null) => void;
   /** A token's breadcrumb on its pages: its row opens in the Earn tab */
   openRequest?: IEarnDesktopOpenRequest;
   /**
@@ -269,436 +243,83 @@ export function EarnDesktopHome({
    * from the next
    */
   loansRequestAt?: number;
+  /**
+   * A link that asked for one kind of token (the Earn window's Compare
+   * all): the Earn tab opens on that category
+   */
+  openCategoryRequest?: IEarnDesktopHomeCategoryRequest;
 }) {
   const intl = useIntl();
   const media = useMedia();
   const navigation = useAppNavigation();
+  const isWideDesktop = useIsEarnDesktopDesign();
+  // The phone design's home below 768 px once its phase is on (Phase 4);
+  // today's phone-wide home until then
+  const isPhoneHome = useEarnPhonePhase('home');
+  const isLoansPhase = useEarnPhonePhase('loans');
+  const isPhoneLayout =
+    getEarnHomeLayout({ isDesktopDesign: isWideDesktop, isPhoneHome }) ===
+    'phone';
+  const model = useEarnHomeModel({
+    portfolioData,
+    displayTotalFiatValue,
+    displayEarnings24h,
+    isActive,
+    onRegisterRefresh,
+    onRegisterBorrowRefresh,
+    onBorrowNetworksChange,
+  });
   const {
     trendingAssets,
     fixedRateAssets,
-    trendingLoading: isAssetsLoading,
-    fixedRateLoading: isFixedRateLoading,
+    isAssetsLoading,
+    isFixedRateLoading,
     hasAssetError,
     hasMissingAssetError,
     isRetryingAssets,
     tableStates,
     retryAssets,
-  } = useEarnPageAvailableAssets({ isHome: true, enabled: isActive });
-  const { isSettled: isPortfolioSettled, refresh } = portfolioData;
-  const investments = useContentStable(portfolioData.investments);
-  const { activeAccount } = useActiveAccount({ num: 0 });
-  // With no wallet there is nothing held or deposited to wait for: the hero
-  // and the offer cards show as they are, not under a wallet's skeletons
-  const hasNoWallet =
-    activeAccount.ready &&
-    !activeAccount.account &&
-    !activeAccount.indexedAccount;
-
-  const {
-    isAccountAligned,
-    marketList,
+    hasNoWallet,
+    isPortfolioSettled,
+    refresh,
+    totalEarned,
     markets,
     isMarketsLoaded,
-    hasFailedReserves,
     hasListError,
     retryList,
     retryFailedReserves,
     accountMarkets,
     wallet,
-    lending,
     lendingOffers,
     hold,
-  } = useEarnDesktopHoldData({
-    isActive,
-    investments,
-    trendingAssets,
-    fixedRateAssets,
-    isAssetsLoading: isAssetsLoading || isFixedRateLoading,
-  });
-
-  const refreshAccountMarkets = accountMarkets.refresh;
-  const refreshWallet = wallet.refresh;
-  useEffect(() => {
-    // A settled transaction moves the wallet's balances as well as the
-    // lending positions
-    const handler = async () => {
-      await Promise.all([refreshAccountMarkets(), refreshWallet()]);
-    };
-    onRegisterRefresh?.(handler);
-    onRegisterBorrowRefresh?.(handler);
-    return () => {
-      onRegisterRefresh?.(null);
-      onRegisterBorrowRefresh?.(null);
-    };
-  }, [
-    onRegisterBorrowRefresh,
-    onRegisterRefresh,
-    refreshAccountMarkets,
-    refreshWallet,
-  ]);
-  const marketNetworksKey = Array.from(
-    new Set(marketList.map((market) => market.networkId)),
-  ).join(',');
-  useEffect(() => {
-    onBorrowNetworksChange?.(
-      marketNetworksKey ? marketNetworksKey.split(',') : [],
-    );
-  }, [marketNetworksKey, onBorrowNetworksChange]);
-
-  const isWideDesktop = platformEnv.isDesktop && media.gtMd;
-  const airdropPrincipal = useMemo(
-    () => getAirdropPrincipal(platformEnv.isDesktop ? investments : []),
-    [investments],
-  );
-  const availableAirdropPrincipal = useMemo(
-    () =>
-      portfolioData.availableInvestments
-        ? getAirdropPrincipal(portfolioData.availableInvestments)
-        : airdropPrincipal,
-    [portfolioData.availableInvestments, airdropPrincipal],
-  );
-  const hasMarketReadError = Boolean(
-    platformEnv.isDesktop && accountMarkets.hasError,
-  );
-  const useVerifiedMarketEntries =
-    platformEnv.isDesktop &&
-    (!accountMarkets.hasPositionSnapshot || hasMarketReadError);
-  const visibleInvestments = platformEnv.isDesktop
-    ? (portfolioData.availableInvestments ?? investments)
-    : investments;
-  const currentMarkets = useMemo(
-    () =>
-      useVerifiedMarketEntries
-        ? accountMarkets.entries.filter(
-            (entry) =>
-              !entry.accountDataUnavailable && !entry.accountIdentityUnverified,
-          )
-        : accountMarkets.entries,
-    [accountMarkets.entries, useVerifiedMarketEntries],
-  );
-  const visibleLending = useMemo(
-    () =>
-      useVerifiedMarketEntries || portfolioData.availableInvestments
-        ? deriveLendingSupply({
-            entries: currentMarkets,
-            investments: visibleInvestments,
-          })
-        : lending,
-    [
-      useVerifiedMarketEntries,
-      portfolioData.availableInvestments,
-      currentMarkets,
-      visibleInvestments,
-      lending,
-    ],
-  );
-  const valuedSupply = visibleLending.lendingTotal;
-  const currentLoans = useVerifiedMarketEntries
-    ? currentMarkets
-    : accountMarkets.loans;
-  const valuedDebt = useMemo(
-    () => sumBorrowedFiat(currentLoans),
-    [currentLoans],
-  );
-  const borrowInterest24h = useMemo(
-    () => estimateBorrowInterest24h(currentLoans),
-    [currentLoans],
-  );
-  const shares = useMemo(
-    () =>
-      buildProtocolShares({
-        investments: visibleInvestments.map((investment) => {
-          const extra = availableAirdropPrincipal.byInvestment.get(investment);
-          return extra
-            ? {
-                ...investment,
-                totalFiatValue: extra
-                  .plus(investment.totalFiatValue || 0)
-                  .toFixed(),
-              }
-            : investment;
-        }),
-        lendingSupplies: visibleLending.lendingSupplies,
-      }),
-    [
-      visibleInvestments,
-      visibleLending.lendingSupplies,
-      availableAirdropPrincipal,
-    ],
-  );
-  const totalFiatValue = computeNetWorth({
-    depositsFiatValue: availableAirdropPrincipal.value
-      .plus(displayTotalFiatValue || 0)
-      .toFixed(),
-    lendingTotal: valuedSupply,
-    borrowedTotal: valuedDebt,
-  });
-  // The supply counted in net worth earns too
-  // Airdrop details can contain principal or rewards, but never contribute
-  // estimated daily yield. Only normal positions and lending supply own it.
-  const earningsAvailable =
-    !platformEnv.isDesktop ||
-    (isPortfolioSettled &&
-      (portfolioData.principalRead === 'complete' ||
-        portfolioData.principalRead === 'airdropIncomplete') &&
-      accountMarkets.hasPositionSnapshot &&
-      !hasMarketReadError);
-  const earnings24h = earningsAvailable
-    ? new BigNumber(displayEarnings24h ?? 0)
-        .plus(visibleLending.interest24h)
-        .toFixed()
-    : undefined;
-  const portfolioDeposits = useMemo(
-    () => sumPortfolioDeposits(investments),
-    [investments],
-  );
-  // The rewards ready to claim now, the largest first
-  const claimableRewards = useMemo(
-    () =>
-      collectTileRows(investments).rewards.rows.filter(
-        (row) => !row.isPending && row.action,
-      ),
-    [investments],
-  );
-  const hasUnpricedLending =
-    platformEnv.isDesktop &&
-    accountMarkets.entries.some(({ market, reserves }) => {
-      const marketKey = buildBorrowMarketKey(market);
-      return (
-        reserves?.supplied?.assets?.some(
-          (asset) =>
-            lending.supplied.has(
-              `${marketKey}:${asset.reserveAddress.toLowerCase()}`,
-            ) &&
-            hasPositiveBorrowBalance(asset.suppliedAmount) &&
-            !new BigNumber(asset.suppliedAmount.fiatValue ?? '').gt(0),
-        ) ||
-        reserves?.borrowed?.assets?.some(
-          (asset) =>
-            hasPositiveBorrowBalance(asset.borrowedAmount) &&
-            !new BigNumber(asset.borrowedAmount.fiatValue ?? '').gt(0),
-        )
-      );
-    });
-  const hasPositions = platformEnv.isDesktop
-    ? airdropPrincipal.hasPrincipal ||
-      lending.lendingTotal > 0 ||
-      investments.some(
-        (investment) =>
-          investment.assets.length > 0 ||
-          new BigNumber(investment.totalFiatValue).gt(0),
-      ) ||
-      accountMarkets.entries.some(({ reserves }) =>
-        reserves?.supplied?.assets?.some((asset) =>
-          hasPositiveBorrowBalance(asset.suppliedAmount),
-        ),
-      ) ||
-      accountMarkets.loans.length > 0
-    : investments.length > 0 ||
-      lending.lendingTotal > 0 ||
-      accountMarkets.loans.length > 0;
-  const isPrincipalVerified =
-    !platformEnv.isDesktop || portfolioData.principalRead === 'complete';
-  const hasPrincipalError =
-    platformEnv.isDesktop &&
-    (portfolioData.principalRead === 'failed' ||
-      portfolioData.principalRead === 'airdropIncomplete');
-  const hasUnavailableTotal =
-    hasUnpricedLending ||
-    airdropPrincipal.hasMissingPrice ||
-    portfolioData.hasUnpricedPrincipal ||
-    hasPrincipalError ||
-    hasMarketReadError;
-
-  const hasPricedPrincipal =
-    availableAirdropPrincipal.value.gt(0) ||
-    valuedSupply > 0 ||
-    valuedDebt.gt(0) ||
-    new BigNumber(displayTotalFiatValue ?? 0).gt(0);
-  const hasCurrentDesktopOwner = Boolean(
-    platformEnv.isDesktop &&
-    activeAccount.ready &&
-    isAccountAligned &&
-    (!wallet.isExternalOwner || (wallet.ownerToken && wallet.isOwnerCurrent())),
-  );
-  const isValueUpdating = isHomeSubtotalUpdating({
-    canDisplay: hasCurrentDesktopOwner && !hasNoWallet,
-    hasPricedPrincipal,
-    principalRead: portfolioData.principalRead,
-    isPortfolioSettled,
-    hasPositionSnapshot: accountMarkets.hasPositionSnapshot,
-    hasReadError: hasMarketReadError,
-  });
-
-  // The wide desktop's empty portfolio is independent of the guide's
-  // visibility and of the separate wallet holdings lookup.
-  const showEmptyPortfolioHome =
-    isWideDesktop &&
-    hasCurrentDesktopOwner &&
-    !hasPositions &&
-    (hasNoWallet ||
-      (isPortfolioSettled &&
-        isPrincipalVerified &&
-        accountMarkets.hasPositionSnapshot &&
-        !accountMarkets.hasError));
-  const canShowReadyToEarn =
-    !isWideDesktop &&
-    !hasPositions &&
-    isPrincipalVerified &&
-    isPortfolioSettled &&
-    hold.isLoaded &&
-    hold.rows.length > 0 &&
-    !hasAssetError &&
-    !hold.failedSymbols?.length &&
-    !hasFailedReserves &&
-    !accountMarkets.hasError &&
-    !wallet.hasError;
-  const marketsPending = !isMarketsLoaded || !accountMarkets.isLoaded;
-  const readyToEarn = useReadyToEarnSummary({
-    rows: hold.rows,
-    scope: hold.summaryScope,
-    canDisplay: canShowReadyToEarn,
-    marketsPending,
-  });
-  // Publishing the account total still requires every source to settle.
-  const isHeroLoading =
-    !hasNoWallet &&
-    (!isPortfolioSettled ||
-      !isPrincipalVerified ||
-      !accountMarkets.isLoaded ||
-      (!hasPositions && !hasMissingAssetError && !hold.isLoaded));
-  // A retained Ready to earn total is for this hero only. Publishing wallet
-  // net worth still waits for the current account-market read.
-  const isHeroDisplayLoading = platformEnv.isDesktop
-    ? !hasNoWallet &&
-      !readyToEarn &&
-      !isValueUpdating &&
-      (!isPortfolioSettled ||
-        !isPrincipalVerified ||
-        !accountMarkets.hasPositionSnapshot ||
-        (!hasPositions &&
-          !showEmptyPortfolioHome &&
-          !hasMissingAssetError &&
-          !hold.isLoaded))
-    : !readyToEarn && (isHeroLoading || (canShowReadyToEarn && marketsPending));
-  const isBalanceLoading =
-    (platformEnv.isDesktop && !hasCurrentDesktopOwner) ||
-    (isHeroDisplayLoading && !hasPrincipalError && !hasMarketReadError);
-  const { scope: currentGuideScope, isPending: isGuideScopePending } =
-    useEarnDesktopGuideScope({
-      accountId: activeAccount.account?.id,
-      indexedAccountId: activeAccount.indexedAccount?.id,
-    });
-  const guidePositionsLoading = platformEnv.isDesktop
-    ? !hasCurrentDesktopOwner ||
-      !isPortfolioSettled ||
-      !isPrincipalVerified ||
-      !accountMarkets.hasPositionSnapshot
-    : isHeroLoading;
-  const { guide, handleOpenGuide } = useEarnDesktopGuide({
-    accountId: activeAccount.account?.id,
-    indexedAccountId: activeAccount.indexedAccount?.id,
-    walletId: activeAccount.wallet?.id,
-    hasWallet: !hasNoWallet,
-    hasPositions,
-    isLoading:
-      !activeAccount.ready ||
-      (!hasNoWallet && (guidePositionsLoading || !wallet.isGuideBalanceReady)),
-    walletNetworkGroups: wallet.networkGroups,
-    isActive,
-    isWide: media.gtMd,
-    resolvedScope: currentGuideScope,
-    isScopePending: isGuideScopePending,
-  });
-  const guideSelectorGuard = useEarnGuideSelectorGuard({
-    scope: guide.scope,
-    currentScope: currentGuideScope,
-    isScopePending: isGuideScopePending,
-  });
-  useEarnGuideScroll({
-    currentScope: currentGuideScope,
-    isActive,
-    selectorGuard: guideSelectorGuard,
-    onRegister: onRegisterGuideScroll,
-  });
-  // This controller stays mounted while the modal covers the home.
-  const floatingGuide = platformEnv.isDesktop ? (
-    <EarnDesktopGuideController
-      guide={guide}
-      currentScope={currentGuideScope}
-      isScopePending={isGuideScopePending}
-      isActive={isActive}
-      onOpenPortfolio={onOpenPortfolio}
-    />
-  ) : null;
-
-  // What the tiles slot shows: the holdings section (loading or loaded) or,
-  // for a wallet with nothing to earn on, the offer cards
-  const hideUnavailableHoldings = !hasNoWallet && hold.isDisplayUnavailable;
-  const showsHoldings =
-    !hideUnavailableHoldings &&
-    !showEmptyPortfolioHome &&
-    ((!hasNoWallet && !hold.isLoaded) || hold.rows.length > 0);
-  // My portfolio's total shows this figure, once it is whole
-  const netWorthAccountKey = getHomeNetWorthAccountKey({
-    accountId: activeAccount.account?.id,
-    indexedAccountId:
-      activeAccount.account?.indexedAccountId ||
-      activeAccount.indexedAccount?.id,
-    accountMarketsScope: accountMarkets.accountScope,
-  });
-  const { id: netWorthCurrencyId } = useCurrency();
-  useEffect(() => {
-    if (platformEnv.isDesktop && !hasCurrentDesktopOwner) return;
-    if (
-      hasUnavailableTotal &&
-      netWorthAccountKey &&
-      earnings24h !== undefined &&
-      hasPositions
-    ) {
-      publishHomeNetWorth({
-        accountKey: netWorthAccountKey,
-        currencyId: netWorthCurrencyId,
-        earnings24h,
-      });
-    } else if (hasUnavailableTotal && netWorthAccountKey) {
-      clearHomeNetWorth(netWorthAccountKey, netWorthCurrencyId);
-    } else if (!isHeroLoading && !hasNoWallet && netWorthAccountKey) {
-      publishHomeNetWorth({
-        accountKey: netWorthAccountKey,
-        currencyId: netWorthCurrencyId,
-        value: totalFiatValue,
-        earnings24h,
-        change24h:
-          (new BigNumber(earnings24h ?? 0).toNumber() || 0) - borrowInterest24h,
-      });
-    }
-  }, [
-    borrowInterest24h,
-    earnings24h,
-    hasNoWallet,
-    hasPositions,
-    hasCurrentDesktopOwner,
-    hasUnavailableTotal,
-    isHeroLoading,
-    netWorthAccountKey,
-    netWorthCurrencyId,
+    shares,
     totalFiatValue,
-  ]);
-  const holdAccountKey = `${activeAccount.account?.id ?? ''}|${
-    activeAccount.indexedAccount?.id ?? ''
-  }`;
-  useEffect(() => {
-    if (hold.isLoaded) {
-      hadHoldRowsByAccount.set(holdAccountKey, hold.rows.length > 0);
-    }
-  }, [hold.isLoaded, hold.rows.length, holdAccountKey]);
-  // The phone layout has nothing to put in the section's place
-  const phoneShowsHoldings =
-    hold.rows.length > 0 ||
-    (!hasNoWallet &&
-      !hold.isLoaded &&
-      hadHoldRowsByAccount.get(holdAccountKey) !== false);
+    earnings24h,
+    portfolioDeposits,
+    claimableRewards,
+    rewardsReadOnly,
+    hasPositions,
+    hasPrincipalError,
+    hasUnavailableTotal,
+    hasPricedPrincipal,
+    isValueUpdating,
+    isEmptyPortfolio,
+    arePositionsSettled,
+    isBalanceLoading,
+    canShowPortfolioValue,
+    hasHeroReadError,
+    hideUnavailableHoldings,
+    showsHoldings,
+    phoneShowsHoldings,
+  } = model;
+  // The guide: always in the desktop design; in the phone design with its
+  // phase (PHONE-BUILD-PLAN Phase 6)
+  const isGuidePhase = useEarnPhonePhase('guide');
+  const guideHome = useEarnGuideHome({
+    model,
+    isActive,
+    enabled: isWideDesktop || (isPhoneLayout && isGuidePhase),
+  });
 
   const [tab, setTab] = useState<IHomeTab>('earn');
   // Earn mounts with the page, Loans once its markets are in and the page
@@ -736,7 +357,6 @@ export function EarnDesktopHome({
     fadesOnMount: true,
   });
   const faqRef = useEarnDesktopFadeIn(tab, { isEnabled: tab === 'earn' });
-  const [heroHeight, setHeroHeight] = useState<number>();
   const [stackedBannerWidth, setStackedBannerWidth] = useState<number>();
 
   const scrollToBrowse = useCallback(() => {
@@ -771,28 +391,10 @@ export function EarnDesktopHome({
     }
   }, [openRequest]);
   const handleOpenHoldRow = useEarnDesktopOpenHoldRow(wallet, hold);
-  const handleOpenYourLoan = useEarnDesktopOpenYourLoan();
   const handleOpenLoanPair = useEarnDesktopOpenLoanPair();
   // The account's loans over the Loans list, each opening its market's card
   // on My portfolio
-  const yourLoans = useMemo(
-    () => ({
-      loans: accountMarkets.loans,
-      isLoaded: accountMarkets.isLoaded,
-      hasError: accountMarkets.hasError,
-      onRetry: accountMarkets.refresh,
-      accountScope: accountMarkets.accountScope,
-      onOpenMarket: handleOpenYourLoan,
-    }),
-    [
-      accountMarkets.accountScope,
-      accountMarkets.isLoaded,
-      accountMarkets.hasError,
-      accountMarkets.refresh,
-      accountMarkets.loans,
-      handleOpenYourLoan,
-    ],
-  );
+  const yourLoans = useEarnDesktopYourLoansProps(accountMarkets);
 
   // The "+N" reward pill: My portfolio on its Rewards tab, where the rest
   // of the rewards are (demo 10-29)
@@ -814,19 +416,41 @@ export function EarnDesktopHome({
   // A link that asked for the borrow side opens the Loans tab, and at a
   // phone's width, where the home has no tabs, the Loans page (demo 11-10:
   // the market's own page, where such links went, is retired)
-  const isWideHome = media.gtMd;
-  const handledLoansRequestRef = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!loansRequestAt || handledLoansRequestRef.current === loansRequestAt) {
+    if (!loansRequestAt || isEarnHomeRequestAnswered('loans', loansRequestAt)) {
       return;
     }
-    handledLoansRequestRef.current = loansRequestAt;
-    if (isWideHome) {
+    answerEarnHomeRequest('loans', loansRequestAt);
+    if (isWideDesktop) {
       handleOpenLoansTab();
-    } else {
+    } else if (!isPhoneLayout) {
+      // The phone design's home opens its own Loans tab
       handleOpenLoansPage();
     }
-  }, [handleOpenLoansPage, handleOpenLoansTab, isWideHome, loansRequestAt]);
+  }, [
+    handleOpenLoansPage,
+    handleOpenLoansTab,
+    isPhoneLayout,
+    isWideDesktop,
+    loansRequestAt,
+  ]);
+  // A link that asked for one kind of token opens the Earn tab on it, the
+  // other filters let go
+  const handleOpenCategory = useCallback(
+    (request: IEarnDesktopHomeCategoryRequest) => {
+      setTab('earn');
+      setCategoryRequest({ category: request.category, at: request.at });
+      scrollToBrowse();
+    },
+    [scrollToBrowse],
+  );
+  useEarnHomeCategoryRequest({
+    // The phone design's home opens the kind's list itself
+    request: isPhoneLayout ? undefined : openCategoryRequest,
+    isWide: isWideDesktop,
+    onOpenTab: handleOpenCategory,
+    onOpenTokensPage: handleOpenTokensPage,
+  });
   const handleOpenProtocolsPage = useCallback(
     () => EarnNavigation.pushToEarnAllProtocols(navigation),
     [navigation],
@@ -842,14 +466,6 @@ export function EarnDesktopHome({
     walletGroups: wallet.networkGroups,
     markets,
   });
-  // A share of the split opens My portfolio at its protocols' cards
-  const handleOpenProtocols = useCallback(
-    (protocols: string[]) =>
-      EarnNavigation.pushToEarnPositions(navigation, {
-        focusProtocols: protocols,
-      }),
-    [navigation],
-  );
   const bannerCount = bannerList.filter(
     (banner) =>
       Boolean(banner.bannerId) && Boolean(banner.backgroundImage?.trim()),
@@ -859,12 +475,9 @@ export function EarnDesktopHome({
   // banner goes under it, as on the phone
   const hasBanner = media.gtLg && hasBannerContent;
   const hasStackedBanner = !media.gtLg && hasBannerContent;
-  const desktopBannerHeight = showEmptyPortfolioHome
+  const bannerCardHeight = isEmptyPortfolio
     ? BANNER_MIN_HEIGHT
     : DESKTOP_POSITION_BANNER_HEIGHT;
-  const bannerCardHeight = platformEnv.isDesktop
-    ? desktopBannerHeight
-    : Math.max(heroHeight ?? BANNER_CARD_HEIGHT, BANNER_MIN_HEIGHT);
   // Under the hero the card keeps the art's proportions, so the art shows
   // whole: as wide as the page, up to the width of the card beside the hero
   // on a wide screen. Narrower than the art, it keeps the art's height, as
@@ -877,9 +490,6 @@ export function EarnDesktopHome({
     : BANNER_MIN_HEIGHT;
   const pendingTxsValue = useMemo(() => ({ onRefresh: refresh }), [refresh]);
   // One element across renders, so the memoized hero keeps it
-  const rewardsReadOnly = Boolean(
-    platformEnv.isDesktop && portfolioData.principalRead === 'failed',
-  );
   const rewardPills = useMemo(
     () => (
       <EarnDesktopRewardPills
@@ -906,20 +516,9 @@ export function EarnDesktopHome({
         isRetrying={isRetryingAssets || hold.isRetrying}
       />
     ) : null;
-  const canShowPortfolioValue =
-    showEmptyPortfolioHome ||
-    isValueUpdating ||
-    (hasCurrentDesktopOwner &&
-      !hasNoWallet &&
-      isPortfolioSettled &&
-      hasPricedPrincipal &&
-      (isPrincipalVerified || hasPrincipalError));
-  const replaceHeroWithReadError =
-    (accountMarkets.hasError && !canShowPortfolioValue) ||
-    (wallet.hasError && !canShowPortfolioValue && media.gtMd);
   const homeReadError =
     (accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
-    (replaceHeroWithReadError || !canShowPortfolioValue || !onRefresh) ? (
+    (!canShowPortfolioValue || !onRefresh) ? (
       <EarnAccountMarketsError
         testID="earn-home-data-retry"
         onRetry={async () => {
@@ -932,23 +531,74 @@ export function EarnDesktopHome({
       />
     ) : null;
   // A phone-wide screen gets the phone's arrangement of the same data
-  if (!media.gtMd) {
-    const phoneHero = replaceHeroWithReadError ? (
-      homeReadError
-    ) : (
+  if (!isWideDesktop) {
+    const stackedBanner = hasBannerContent ? (
+      // Capped as under the hero on a wider screen, so the art keeps its
+      // proportions and the card its weight; centered there, so the space
+      // beside it is even
+      <YStack
+        w="100%"
+        maxWidth={BANNER_WIDTH}
+        alignSelf="center"
+        onLayout={(event) =>
+          setStackedBannerWidth(Math.round(event.nativeEvent.layout.width))
+        }
+      >
+        <EarnHomeBanner
+          banners={bannerList}
+          isLoading={isBannerLoading}
+          cardHeight={stackedBannerCardHeight}
+        />
+      </YStack>
+    ) : null;
+    if (isPhoneLayout) {
+      return (
+        <EarnPhoneHomePage
+          model={model}
+          isActive={isActive}
+          guide={guideHome}
+          banner={stackedBanner}
+          faqList={faqList}
+          isFaqLoading={isFaqLoading}
+          isRefreshing={isRefreshing}
+          onRefresh={onRefresh}
+          onOpenPortfolio={onOpenPortfolio}
+          // The Loans phase's tab; before it, a preview over the Loans page
+          loansContent={
+            isLoansPhase ? (
+              <EarnPhoneHomeLoansTab model={model} />
+            ) : (
+              <EarnPhoneLoansPreview
+                markets={markets}
+                isMarketsLoaded={isMarketsLoaded}
+                hasListError={hasListError}
+                retryList={retryList}
+                retryFailedReserves={retryFailedReserves}
+                onOpenPair={handleOpenLoanPair}
+                onOpenAll={handleOpenLoansPage}
+              />
+            )
+          }
+          loansRequestAt={loansRequestAt}
+          openCategoryRequest={openCategoryRequest}
+        />
+      );
+    }
+    const phoneHero = (
       <EarnDesktopHero
         totalFiatValue={totalFiatValue}
         hasUnpricedPosition={hasUnavailableTotal}
         isValueUpdating={isValueUpdating}
         hasPricedPrincipal={hasPricedPrincipal}
         earnings24h={earnings24h}
-        borrowInterest24h={borrowInterest24h}
+        totalEarned={totalEarned}
+        isTotalEarnedPaused={!isActive}
         shares={shares}
-        readyToEarn={readyToEarn}
         isLoading={isBalanceLoading}
         isRefreshing={isRefreshing}
         hasPositions={hasPositions}
-        isActive={isActive}
+        isEmptyPortfolio={isEmptyPortfolio}
+        hasReadError={hasHeroReadError}
         onOpenPortfolio={onOpenPortfolio}
         onRefresh={onRefresh}
         rewards={rewardPills}
@@ -956,34 +606,119 @@ export function EarnDesktopHome({
       />
     );
     return (
-      <PortfolioPendingTxsProvider value={pendingTxsValue}>
-        {floatingGuide}
-        <EarnPhoneHome
-          headerKind={
-            !platformEnv.isDesktop && guide.isShown ? 'guide' : 'totals'
-          }
-          header={
-            !platformEnv.isDesktop && guide.isShown ? (
-              <EarnDesktopGuideCard
-                state={guide.state}
-                onOpen={handleOpenGuide}
-              />
-            ) : (
+      // One Total earned period for the page, back to All once it is left
+      <EarnEarningsPeriodProvider>
+        <PortfolioPendingTxsProvider value={pendingTxsValue}>
+          <EarnPhoneHome
+            header={
               <>
                 {phoneHero}
-                {!replaceHeroWithReadError ? homeReadError : null}
+                {homeReadError}
               </>
-            )
-          }
-          banner={
-            hasBannerContent ? (
-              // Capped as under the hero on a wider screen, so the art keeps
-              // its proportions and the card its weight; centered there, so
-              // the space beside it is even
+            }
+            banner={stackedBanner}
+            assetsError={assetError}
+            showsHoldings={
+              phoneShowsHoldings &&
+              !isEmptyPortfolio &&
+              !hideUnavailableHoldings &&
+              (!hasMissingAssetError || hold.rows.length > 0)
+            }
+            isHoldLoading={!hasNoWallet && !hold.isDisplayReady}
+            holdRows={hold.rows}
+            markets={markets}
+            isMarketsLoaded={isMarketsLoaded}
+            hasListError={hasListError}
+            retryList={retryList}
+            retryFailedReserves={retryFailedReserves}
+            faqList={faqList}
+            isFaqLoading={isFaqLoading}
+            onOpenTokens={handleOpenTokensPage}
+            onOpenLoans={handleOpenLoansPage}
+            onOpenEarnRouter={openEarnRouter}
+            onOpenLoansRouter={openLoansRouter}
+            onOpenProtocols={handleOpenProtocolsPage}
+            onOpenHoldRow={handleOpenHoldRow}
+            onOpenHoldings={handleOpenHoldingsPage}
+            onOpenLoanPair={handleOpenLoanPair}
+          />
+        </PortfolioPendingTxsProvider>
+      </EarnEarningsPeriodProvider>
+    );
+  }
+
+  const desktopHero = (
+    <EarnDesktopHero
+      totalFiatValue={totalFiatValue}
+      hasUnpricedPosition={hasUnavailableTotal}
+      isValueUpdating={isValueUpdating}
+      hasPricedPrincipal={hasPricedPrincipal}
+      earnings24h={earnings24h}
+      totalEarned={totalEarned}
+      isTotalEarnedPaused={!isActive}
+      shares={shares}
+      isLoading={isBalanceLoading}
+      isRefreshing={isRefreshing}
+      hasPositions={hasPositions}
+      isEmptyPortfolio={isEmptyPortfolio}
+      hasReadError={hasHeroReadError}
+      minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
+      onOpenPortfolio={onOpenPortfolio}
+      onRefresh={onRefresh}
+      rewards={rewardPills}
+      useDesktopHomeHint
+    />
+  );
+  return (
+    <EarnEarningsPeriodProvider>
+      <PortfolioPendingTxsProvider value={pendingTxsValue}>
+        {/* This controller stays mounted while the modal covers the home. */}
+        <EarnDesktopGuideController guide={guideHome} />
+        <YStack px="$pagePadding" pt="$2" pb="$10">
+          {/* Sections sit the same distance apart: from the last line of one to
+            the title of the next is 48 px, here and before the tabs below */}
+          <YStack gap="$8">
+            {/* The dots sit below the card, outside the height of this row. */}
+            <XStack gap="$5" ai="flex-start">
+              {desktopHero}
+              {hasBanner ? (
+                // As tall as the card only: the dots under it (several banners)
+                // hang into the gap above the tiles instead of pushing them down.
+                // The wider right margin puts the card's edge on the tiles' edge
+                <YStack
+                  w={BANNER_WIDTH}
+                  h={bannerCardHeight}
+                  flexShrink={0}
+                  ml="$-3"
+                  mr="$-5"
+                  overflow="visible"
+                >
+                  <EarnHomeBanner
+                    banners={bannerList}
+                    isLoading={isBannerLoading}
+                    cardHeight={bannerCardHeight}
+                  />
+                </YStack>
+              ) : null}
+            </XStack>
+            {hasStackedBanner ? (
+              // The banner block pads itself out to the page edge, so it takes
+              // the page padding back; capped, it stays on the page's left edge.
+              // It counts as tall as its card, dots included when there are
+              // several; the room it keeps under them hangs into the gap, so
+              // the offer cards below follow as closely as the banner follows
+              // the hero. The holdings section is a titled section of its own
+              // and keeps the full gap, as on wide screens
               <YStack
-                w="100%"
+                mx="$-5"
                 maxWidth={BANNER_WIDTH}
-                alignSelf="center"
+                mt="$-3"
+                mb={showsHoldings ? 0 : '$-3'}
+                h={
+                  stackedBannerCardHeight +
+                  (bannerCount > 1 ? BANNER_DOTS_HEIGHT : 0)
+                }
+                overflow="visible"
                 onLayout={(event) =>
                   setStackedBannerWidth(
                     Math.round(event.nativeEvent.layout.width),
@@ -996,220 +731,103 @@ export function EarnDesktopHome({
                   cardHeight={stackedBannerCardHeight}
                 />
               </YStack>
-            ) : null
-          }
-          assetsError={assetError}
-          showsHoldings={
-            phoneShowsHoldings &&
-            !hideUnavailableHoldings &&
-            (!hasMissingAssetError || hold.rows.length > 0)
-          }
-          isHoldLoading={!hasNoWallet && !hold.isDisplayReady}
-          holdRows={hold.rows}
-          markets={markets}
-          isMarketsLoaded={isMarketsLoaded}
-          hasListError={hasListError}
-          retryList={retryList}
-          retryFailedReserves={retryFailedReserves}
-          faqList={faqList}
-          isFaqLoading={isFaqLoading}
-          onOpenTokens={handleOpenTokensPage}
-          onOpenLoans={handleOpenLoansPage}
-          onOpenEarnRouter={openEarnRouter}
-          onOpenLoansRouter={openLoansRouter}
-          onOpenProtocols={handleOpenProtocolsPage}
-          onOpenHoldRow={handleOpenHoldRow}
-          onOpenHoldings={handleOpenHoldingsPage}
-          onOpenLoanPair={handleOpenLoanPair}
-        />
-      </PortfolioPendingTxsProvider>
-    );
-  }
-
-  const desktopHero = replaceHeroWithReadError ? (
-    homeReadError
-  ) : (
-    <EarnDesktopHero
-      totalFiatValue={totalFiatValue}
-      hasUnpricedPosition={hasUnavailableTotal}
-      isValueUpdating={isValueUpdating}
-      hasPricedPrincipal={hasPricedPrincipal}
-      earnings24h={earnings24h}
-      borrowInterest24h={borrowInterest24h}
-      shares={shares}
-      readyToEarn={readyToEarn}
-      isLoading={isBalanceLoading}
-      isRefreshing={isRefreshing}
-      hasPositions={hasPositions}
-      isActive={isActive}
-      isEmptyPortfolio={showEmptyPortfolioHome}
-      minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
-      onOpenPortfolio={onOpenPortfolio}
-      onRefresh={onRefresh}
-      rewards={rewardPills}
-      onOpenProtocols={handleOpenProtocols}
-      onHeightChange={platformEnv.isDesktop ? undefined : setHeroHeight}
-      useDesktopHomeHint={Boolean(platformEnv.isDesktop)}
-    />
-  );
-  return (
-    <PortfolioPendingTxsProvider value={pendingTxsValue}>
-      {floatingGuide}
-      <YStack px="$pagePadding" pt="$2" pb="$10">
-        {/* Sections sit the same distance apart: from the last line of one to
-            the title of the next is 48 px, here and before the tabs below */}
-        <YStack gap="$8">
-          {/* The dots sit below the card, outside the height of this row. */}
-          <XStack gap="$5" ai="flex-start">
-            {!platformEnv.isDesktop && guide.isShown ? (
-              <EarnDesktopGuideCard
-                state={guide.state}
-                minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
-                onOpen={handleOpenGuide}
-                onHeightChange={setHeroHeight}
+            ) : null}
+            {homeReadError}
+            {assetError}
+            {isEmptyPortfolio || !hideUnavailableHoldings ? (
+              <EarnDesktopTiles
+                holdRows={isEmptyPortfolio ? [] : hold.rows}
+                hasPositions={hasPositions}
+                isLoading={
+                  !isEmptyPortfolio &&
+                  !hasNoWallet &&
+                  (!hold.isDisplayReady ||
+                    (!hold.rows.length && !arePositionsSettled))
+                }
+                markets={markets}
+                isMarketsLoaded={isMarketsLoaded}
+                trendingAssets={trendingAssets}
+                fixedRateAssets={fixedRateAssets}
+                isTrendingLoading={isAssetsLoading}
+                isFixedRateLoading={isFixedRateLoading}
+                lendingOffers={lendingOffers}
+                onOpenLoans={handleOpenLoansTab}
+                onOpenTokens={handleOpenTokens}
+                onOpenFixedIncome={handleOpenFixedIncome}
+                onOpenHoldRow={handleOpenHoldRow}
+                onOpenLoanPair={handleOpenLoanPair}
+                guide={guideHome}
               />
-            ) : (
-              desktopHero
-            )}
-            {hasBanner ? (
-              // As tall as the card only: the dots under it (several banners)
-              // hang into the gap above the tiles instead of pushing them down.
-              // The wider right margin puts the card's edge on the tiles' edge
+            ) : null}
+          </YStack>
+          {/* 28 px, plus the room under the "N more" line and over the tab
+            labels in their boxes, makes the same 48 px */}
+          <YStack id={BROWSE_ANCHOR_ID} gap="$5" mt="$7">
+            <HomeTabs
+              value={tab}
+              onChange={setTab}
+              onPreload={handlePreloadTab}
+            />
+            <YStack
+              ref={earnPanelRef}
+              display={tab === 'earn' ? 'flex' : 'none'}
+            >
+              <EarnDesktopEarnTab
+                catalogStates={tableStates}
+                onRetryCatalog={retryAssets}
+                isRetryingCatalog={isRetryingAssets}
+                trendingAssets={trendingAssets}
+                fixedRateAssets={fixedRateAssets}
+                deposits={portfolioDeposits}
+                lendingOffers={lendingOffers}
+                walletHoldings={wallet.holdings}
+                accountRankReady={
+                  hasNoWallet ||
+                  (isPortfolioSettled && (wallet.isLoaded || wallet.hasError))
+                }
+                showWalletColumn={!hasNoWallet}
+                openRequest={openRequest}
+                categoryRequest={categoryRequest}
+              />
+            </YStack>
+            {isLoansMounted ? (
               <YStack
-                w={BANNER_WIDTH}
-                h={bannerCardHeight}
-                flexShrink={0}
-                ml="$-3"
-                mr="$-5"
-                overflow="visible"
+                ref={loansPanelRef}
+                display={tab === 'loans' ? 'flex' : 'none'}
               >
-                <EarnHomeBanner
-                  banners={bannerList}
-                  isLoading={isBannerLoading}
-                  cardHeight={bannerCardHeight}
+                <EarnDesktopBorrowTab
+                  markets={markets}
+                  isLoaded={isMarketsLoaded}
+                  hasListError={hasListError}
+                  retryList={retryList}
+                  retryFailedReserves={retryFailedReserves}
+                  walletNetworkGroups={wallet.networkGroups}
+                  isWalletLoaded={wallet.isLoaded}
+                  hasWalletError={wallet.hasError}
+                  retryWallet={wallet.refresh}
+                  onOpenPair={handleOpenLoanPair}
+                  yourLoans={yourLoans}
                 />
               </YStack>
             ) : null}
-          </XStack>
-          {hasStackedBanner ? (
-            // The banner block pads itself out to the page edge, so it takes
-            // the page padding back; capped, it stays on the page's left edge.
-            // It counts as tall as its card, dots included when there are
-            // several; the room it keeps under them hangs into the gap, so
-            // the offer cards below follow as closely as the banner follows
-            // the hero. The holdings section is a titled section of its own
-            // and keeps the full gap, as on wide screens
-            <YStack
-              mx="$-5"
-              maxWidth={BANNER_WIDTH}
-              mt="$-3"
-              mb={showsHoldings ? 0 : '$-3'}
-              h={
-                stackedBannerCardHeight +
-                (bannerCount > 1 ? BANNER_DOTS_HEIGHT : 0)
-              }
-              overflow="visible"
-              onLayout={(event) =>
-                setStackedBannerWidth(
-                  Math.round(event.nativeEvent.layout.width),
-                )
-              }
-            >
-              <EarnHomeBanner
-                banners={bannerList}
-                isLoading={isBannerLoading}
-                cardHeight={stackedBannerCardHeight}
-              />
-            </YStack>
-          ) : null}
-          {!replaceHeroWithReadError ? homeReadError : null}
-          {assetError}
-          {showEmptyPortfolioHome || !hideUnavailableHoldings ? (
-            <EarnDesktopTiles
-              holdRows={showEmptyPortfolioHome ? [] : hold.rows}
-              isLoading={
-                !showEmptyPortfolioHome && !hasNoWallet && !hold.isDisplayReady
-              }
-              markets={markets}
-              isMarketsLoaded={isMarketsLoaded}
-              trendingAssets={trendingAssets}
-              fixedRateAssets={fixedRateAssets}
-              isTrendingLoading={isAssetsLoading}
-              isFixedRateLoading={isFixedRateLoading}
-              lendingOffers={lendingOffers}
-              onOpenLoans={handleOpenLoansTab}
-              onOpenTokens={handleOpenTokens}
-              onOpenFixedIncome={handleOpenFixedIncome}
-              onOpenHoldRow={handleOpenHoldRow}
-              onOpenLoanPair={handleOpenLoanPair}
-            />
-          ) : null}
-        </YStack>
-        {/* 28 px, plus the room under the "N more" line and over the tab
-            labels in their boxes, makes the same 48 px */}
-        <YStack id={BROWSE_ANCHOR_ID} gap="$5" mt="$7">
-          <HomeTabs
-            value={tab}
-            onChange={setTab}
-            onPreload={handlePreloadTab}
-          />
-          <YStack ref={earnPanelRef} display={tab === 'earn' ? 'flex' : 'none'}>
-            <EarnDesktopEarnTab
-              catalogStates={tableStates}
-              trendingAssets={trendingAssets}
-              fixedRateAssets={fixedRateAssets}
-              deposits={portfolioDeposits}
-              lendingOffers={lendingOffers}
-              walletHoldings={wallet.holdings}
-              accountRankReady={
-                hasNoWallet ||
-                (isPortfolioSettled && (wallet.isLoaded || wallet.hasError))
-              }
-              showWalletColumn={
-                !hasNoWallet && (!platformEnv.isDesktop || hasPositions)
-              }
-              openRequest={openRequest}
-              categoryRequest={categoryRequest}
-            />
           </YStack>
-          {isLoansMounted ? (
-            <YStack
-              ref={loansPanelRef}
-              display={tab === 'loans' ? 'flex' : 'none'}
-            >
-              <EarnDesktopBorrowTab
-                markets={markets}
-                isLoaded={isMarketsLoaded}
-                hasListError={hasListError}
-                retryList={retryList}
-                retryFailedReserves={retryFailedReserves}
-                isActive={tab === 'loans'}
-                walletNetworkGroups={wallet.networkGroups}
-                isWalletLoaded={!platformEnv.isDesktop || wallet.isLoaded}
-                hasWalletError={wallet.hasError}
-                retryWallet={wallet.refresh}
-                onOpenPair={handleOpenLoanPair}
-                yourLoans={yourLoans}
-              />
-            </YStack>
-          ) : null}
-        </YStack>
-        {/* The questions are about Earn; Borrow's are per reserve and live on
+          {/* The questions are about Earn; Borrow's are per reserve and live on
             its pages */}
-        {faqList.length || isFaqLoading ? (
-          <YStack
-            ref={faqRef}
-            gap="$3"
-            mt="$10"
-            display={tab === 'earn' ? 'flex' : 'none'}
-          >
-            <SizableText size="$headingXl">
-              {intl.formatMessage({ id: ETranslations.global_faqs })}
-            </SizableText>
-            <FAQContent faqList={faqList} isLoading={isFaqLoading} />
-          </YStack>
-        ) : null}
-      </YStack>
-    </PortfolioPendingTxsProvider>
+          {faqList.length || isFaqLoading ? (
+            <YStack
+              ref={faqRef}
+              gap="$3"
+              mt="$10"
+              display={tab === 'earn' ? 'flex' : 'none'}
+            >
+              <SizableText size="$headingXl">
+                {intl.formatMessage({ id: ETranslations.global_faqs })}
+              </SizableText>
+              <FAQContent faqList={faqList} isLoading={isFaqLoading} />
+            </YStack>
+          ) : null}
+        </YStack>
+      </PortfolioPendingTxsProvider>
+    </EarnEarningsPeriodProvider>
   );
 }

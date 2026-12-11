@@ -1008,7 +1008,9 @@ export function StockAmountInput({
           )}
           percentageInputDisabled={!balanceActionsReady}
           showActionBuy={showActionBuy && !contentLoading}
-          actionBuyHighlighted={!isBalanceLoadedZero}
+          // Buy side only, where a zero or short balance already turns the
+          // action button into the top-up entry.
+          actionBuyHighlighted={false}
           onSelectStage={onSelectPercentageStage}
         />
       </XStack>

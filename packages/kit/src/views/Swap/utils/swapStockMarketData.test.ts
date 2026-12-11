@@ -20,6 +20,7 @@ import {
   getCachedSwapStockAssetPreview,
   getCachedSwapStockDisplayVariants,
   getCachedSwapStockId,
+  getCachedSwapStockSelection,
   resolveSwapStockAutoVariant,
   resolveSwapStockAvailability,
   resolveSwapStockLoadingScopes,
@@ -730,6 +731,139 @@ describe('Swap stock selection caches', () => {
     expect(fetchDetailMock).not.toHaveBeenCalled();
   });
 
+  describe('with pay balances', () => {
+    // The backend default is the Solana xStocks token; the account can only
+    // pay on Ethereum, where the Ondo token lives.
+    const funded = new Set(['evm--1']);
+    function seedWarmTicker({ variants = true } = {}) {
+      if (variants) {
+        swrCacheUtils.set(variantsKey, {
+          stockId: 'APPLE',
+          items: [buildVariant(), defaultVariant],
+          defaultTokenId: defaultVariant.tokenId,
+        });
+      }
+      seedDetail();
+      seedDetail(
+        buildDetail({
+          address: SOLANA_ADDRESS,
+          networkId: defaultVariant.networkId,
+          symbol: 'AAPLx',
+        }),
+        Date.now(),
+        `${getTokenIdentityKey({ ...defaultVariant, isNative: false })}:${locale}`,
+      );
+    }
+
+    it('offers a cached pick only once the balances for its list are known', () => {
+      seedWarmTicker();
+      const peek = jest.fn<ReadonlySet<string> | undefined, [string[]]>();
+      const lookup = { peek, resolve: jest.fn() };
+      expect(
+        getCachedSwapStockSelection(
+          stock,
+          undefined,
+          locale,
+          undefined,
+          lookup,
+        ),
+      ).toBeUndefined();
+      expect(peek).toHaveBeenCalledWith(['evm--1', 'sol--101']);
+
+      peek.mockReturnValue(funded);
+      expect(
+        getCachedSwapStockSelection(
+          stock,
+          undefined,
+          locale,
+          undefined,
+          lookup,
+        ),
+      ).toMatchObject({ networkId: 'evm--1', symbol: 'AAPLon' });
+      peek.mockReturnValue(new Set());
+      expect(
+        getCachedSwapStockSelection(
+          stock,
+          undefined,
+          locale,
+          undefined,
+          lookup,
+        ),
+      ).toMatchObject({ networkId: 'sol--101', symbol: 'AAPLx' });
+      expect(lookup.resolve).not.toHaveBeenCalled();
+      // Without a lookup the pick does not depend on the account.
+      expect(
+        getCachedSwapStockSelection(stock, undefined, locale),
+      ).toMatchObject({ networkId: 'sol--101' });
+    });
+
+    it('waits for the balances before picking from a warm list', async () => {
+      seedWarmTicker();
+      const resolve = jest
+        .fn<Promise<ReadonlySet<string> | undefined>, [string[]]>()
+        .mockResolvedValue(funded);
+      await expect(
+        fetchSwapStockSelection(
+          stock,
+          undefined,
+          locale,
+          undefined,
+          undefined,
+          { peek: jest.fn(), resolve },
+        ),
+      ).resolves.toMatchObject({ networkId: 'evm--1', symbol: 'AAPLon' });
+      expect(resolve).toHaveBeenCalledWith(['evm--1', 'sol--101']);
+      expect(fetchVariantsMock).not.toHaveBeenCalled();
+    });
+
+    it('waits for the balances of a freshly fetched list, and decides without them when they stay unknown', async () => {
+      seedWarmTicker({ variants: false });
+      fetchVariantsMock.mockResolvedValue({
+        stockId: 'APPLE',
+        items: [buildVariant(), defaultVariant],
+        defaultTokenId: defaultVariant.tokenId,
+      });
+      const resolve = jest
+        .fn<Promise<ReadonlySet<string> | undefined>, [string[]]>()
+        .mockResolvedValueOnce(funded)
+        .mockResolvedValueOnce(undefined);
+      const lookup = { peek: jest.fn(), resolve };
+      await expect(
+        fetchSwapStockSelection(
+          stock,
+          undefined,
+          locale,
+          undefined,
+          undefined,
+          lookup,
+        ),
+      ).resolves.toMatchObject({ networkId: 'evm--1' });
+      expect(fetchVariantsMock).toHaveBeenCalledTimes(1);
+      // The wait ran out: decide without balances.
+      await expect(
+        fetchSwapStockSelection(
+          stock,
+          undefined,
+          locale,
+          undefined,
+          undefined,
+          lookup,
+        ),
+      ).resolves.toMatchObject({ networkId: 'sol--101' });
+      expect(resolve).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps a token the user named, whatever the balances', async () => {
+      seedWarmTicker();
+      await expect(
+        fetchSwapStockSelection(stock, 'AAPLx', locale, undefined, undefined, {
+          peek: jest.fn(),
+          resolve: jest.fn().mockResolvedValue(funded),
+        }),
+      ).resolves.toMatchObject({ networkId: 'sol--101', symbol: 'AAPLx' });
+    });
+  });
+
   it.each([
     { networkId: 'evm--56' },
     { address: '0x1111111111111111111111111111111111111111' },
@@ -1187,5 +1321,88 @@ describe('issuer preference in Swap stock defaults', () => {
         current: ondo,
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('pay balances in Swap stock defaults', () => {
+  const ondo = buildVariant();
+  const ondoBsc = buildVariant({
+    tokenId: 'apple-ondo-bsc',
+    networkId: 'evm--56',
+    contractAddress: '0x0000000000000000000000000000000000000056',
+  });
+  const bStocks = buildVariant({
+    tokenId: 'apple-bstocks-bsc',
+    issuer: 'bStocks',
+    symbol: 'AAPLB',
+    networkId: 'evm--56',
+    contractAddress: '0x00000000000000000000000000000000000000b5',
+  });
+  const ethereum = new Set(['evm--1']);
+  const bsc = new Set(['evm--56']);
+
+  it('switches stocks to the variant the account can pay for', () => {
+    expect(
+      selectSwapStockVariant({
+        items: [ondo, bStocks],
+        fundedNetworkIds: ethereum,
+      }),
+    ).toBe(ondo);
+    expect(
+      selectSwapStockVariant({
+        items: [ondo, bStocks],
+        fundedNetworkIds: new Set(),
+      }),
+    ).toBe(bStocks);
+  });
+
+  it('moves a restored bStocks token to a funded network', () => {
+    expect(
+      resolveSwapStockAutoVariant({
+        variants: [bStocks, ondo],
+        current: bStocks,
+        fundedNetworkIds: ethereum,
+      }),
+    ).toBe(ondo);
+  });
+
+  it('moves within the same issuer when only its other network is funded', () => {
+    expect(
+      resolveSwapStockAutoVariant({
+        variants: [ondo, ondoBsc],
+        current: ondo,
+        preferredIssuer: 'ondo',
+        fundedNetworkIds: bsc,
+      }),
+    ).toBe(ondoBsc);
+  });
+
+  it('keeps a token that is already on a funded network of the chosen issuer', () => {
+    expect(
+      resolveSwapStockAutoVariant({
+        variants: [ondo, ondoBsc, bStocks],
+        current: ondoBsc,
+        defaultTokenId: ondo.tokenId,
+        preferredIssuer: 'ondo',
+        fundedNetworkIds: new Set(['evm--1', 'evm--56']),
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveSwapStockAutoVariant({
+        variants: [ondo, bStocks],
+        current: ondo,
+        fundedNetworkIds: ethereum,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('follows the issuer rule alone when nothing is funded', () => {
+    expect(
+      resolveSwapStockAutoVariant({
+        variants: [ondo, bStocks],
+        current: ondo,
+        fundedNetworkIds: new Set(),
+      }),
+    ).toBe(bStocks);
   });
 });

@@ -11,12 +11,14 @@ import hmac
 import json
 import os
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import secrets
 import shutil
 import subprocess
+import tarfile
 import tempfile
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 VERSION = '0.71.0'
 SECRET_CONFIG = Path(__file__).resolve().with_name('trivy-secret.yaml')
@@ -29,7 +31,7 @@ POLICY = {
     'yarnCoverage': 'complete-npm-inventory',
     'yarnProjection': 'omit-non-runtime-dependency-metadata',
     'yarnPatchEdges': 'reject-unsupported-reachability',
-    'yarnLocalSources': 'reject',
+    'yarnLocalSources': 'unchanged-file-tarballs-from-trusted-policy',
     'yarnGitPromotion': 'reject',
     'yarnProduction': 'trivy-or-manifest-lockfile-reachability',
     'yarnAliases': 'per-selector-instances-assessed-by-resolved-name',
@@ -39,7 +41,8 @@ POLICY = {
 }
 # Go's unicode.IsSpace set, which strings.TrimSpace removes in the IaC parser.
 GO_SPACE = '\t\n\v\f\r \x85\xa0                　'
-# Trivy silently skips file:, link: and portal: entries; they fail closed.
+# Trivy skips these protocols. Validate file tarballs before projecting them
+# into the Yarn scan. Other local protocols remain unsupported.
 YARN_PROTOCOLS = {'npm', 'workspace', 'patch'}
 YARN_NAME = r'((?:@[^/@\s:]+/)?[^/@\s:]+)'
 # JavaScript's \s as a regex character-class body; semver trims and splits
@@ -336,8 +339,88 @@ def yarn_files(root):
         yield str(file.relative_to(root)), data, headers
 
 
-def yarn_git_entries(root):
-    entries = {}
+def yarn_relative_path(encoded):
+    require(not re.search(r'%(?![0-9a-fA-F]{2})', encoded), 'unsupported_yarn_source')
+    try:
+        value = unquote(encoded, errors='strict')
+    except UnicodeError:
+        raise GateError('unsupported_yarn_source') from None
+    path = PurePosixPath(value)
+    require(bool(value) and not path.is_absolute() and not re.match(r'^[A-Za-z]:', value)
+            and not re.search(r'[\\\x00-\x1f]', value), 'unsupported_yarn_source')
+    return path
+
+
+def yarn_file_reference(reference, relative, resolved=False):
+    match = re.fullmatch(YARN_NAME + r'@file:([^#:\\\x00]+)(?:#([^#:\\\x00]+))?::(.+)', reference)
+    require(match is not None, 'unsupported_yarn_source')
+    name, source, selector, bindings = match.groups()
+    path = yarn_relative_path(source)
+    require(path.suffix == '.tgz' and (selector is not None) == resolved,
+            'unsupported_yarn_source')
+    if selector is not None:
+        require(yarn_relative_path(selector) == path, 'unsupported_yarn_source')
+    try:
+        pairs = parse_qsl(bindings, keep_blank_values=True, strict_parsing=True, errors='strict')
+    except ValueError:
+        raise GateError('unsupported_yarn_source') from None
+    params = dict(pairs)
+    require(len(params) == len(pairs)
+            and params.keys() == ({'hash', 'locator'} if resolved else {'locator'}),
+            'unsupported_yarn_source')
+    workspace = re.fullmatch(YARN_NAME + r'@workspace:([^#:\\\x00]+)', params['locator'])
+    require(workspace is not None, 'unsupported_yarn_source')
+    workspace_path = yarn_relative_path(workspace[2])
+    require('..' not in workspace_path.parts, 'unsupported_yarn_source')
+    archive = posixpath.normpath(str(PurePosixPath(relative).parent / workspace_path / path))
+    require('..' not in PurePosixPath(archive).parts, 'unsupported_yarn_source')
+    return name, archive, params.get('hash')
+
+
+def yarn_file_tarball(root, relative, header, block):
+    try:
+        selector, suffix = json.JSONDecoder().raw_decode(header)
+    except ValueError:
+        raise GateError('unsupported_yarn_source') from None
+    require(isinstance(selector, str) and header[suffix:].strip() == ':', 'unsupported_yarn_source')
+    resolution = re.findall(r'(?m)^  resolution: ("(?:[^"\\]|\\.)*")$', block)
+    versions = re.findall(r'(?m)^  version: (.+)$', block)
+    require(len(resolution) == 1 and len(versions) == 1, 'unsupported_yarn_source')
+    name, path, short_hash = yarn_file_reference(json.loads(resolution[0]), relative, resolved=True)
+    require(all(yarn_file_reference(pattern, relative)[:2] == (name, path)
+                for pattern in selector.split(', ')), 'unsupported_yarn_source')
+    version = versions[0].strip('"')
+    require(bool(re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z.+-]*', version)), 'unsupported_yarn_source')
+    archive = source_file(root, path)
+    require(archive.resolve() == root.resolve() / path, 'unsupported_yarn_source')
+    return archive, name, version, short_hash
+
+
+def yarn_file_scan_identity(root, relative, header, block):
+    archive, name, version, _ = yarn_file_tarball(root, relative, header, block)
+    # Yarn strips one leading archive component. Read the resulting manifest
+    # directly, without extracting files or running Yarn/package scripts.
+    try:
+        with tarfile.open(archive, 'r:gz') as tar:
+            manifests = []
+            for member in tar:
+                member_path = PurePosixPath(member.name)
+                require(not member_path.is_absolute() and '..' not in member_path.parts,
+                        'invalid_yarn_tarball')
+                if member_path.parts[1:] == ('package.json',):
+                    manifests.append(member)
+            require(len(manifests) == 1 and manifests[0].isreg(), 'invalid_yarn_tarball')
+            with tar.extractfile(manifests[0]) as source:
+                manifest = json.load(source)
+    except (tarfile.TarError, OSError, ValueError):
+        raise GateError('invalid_yarn_tarball') from None
+    require(isinstance(manifest, dict) and manifest.get('name') == name
+            and manifest.get('version') == version, 'yarn_tarball_identity_mismatch')
+    return f'{name}@npm:{version}'
+
+
+def yarn_source_entries(root):
+    entries, files = {}, {}
     for relative, data, headers in yarn_files(root):
         covered = []
         for match in headers:
@@ -346,12 +429,24 @@ def yarn_git_entries(root):
             protocols -= YARN_PROTOCOLS
             if not protocols:
                 continue
-            # Trivy skips Git sources. Admit only unchanged, commit-pinned
-            # GitHub entries; new/edited opaque code cannot be assessed safely.
-            require(protocols == {'https'}, 'unsupported_yarn_source')
             end = data.find('\n\n', match.start())
             end = end if end >= 0 else len(data)
             block = data[match.start():end].rstrip('\r\n')
+            if protocols == {'file'}:
+                identity = (relative, header)
+                require(identity not in files, 'unsupported_yarn_source')
+                archive, _, _, short_hash = yarn_file_tarball(root, relative, header, block)
+                with archive.open('rb') as source:
+                    archive_digest = hashlib.file_digest(source, 'sha512').hexdigest()
+                require(short_hash == archive_digest[:6], 'yarn_tarball_hash_mismatch')
+                files[identity] = (digest(block.encode()), archive_digest)
+                covered.append((match.start(), match.end()))
+                resolution = re.search(r'(?m)^  resolution: .+$', block)
+                covered.append((match.start() + resolution.start(), match.start() + resolution.end()))
+                continue
+            # Trivy skips Git sources. Admit only unchanged, commit-pinned
+            # GitHub entries; new/edited opaque code cannot be assessed safely.
+            require(protocols == {'https'}, 'unsupported_yarn_source')
             resolutions = re.findall(r'(?m)^  resolution: ("(?:[^"\\]|\\.)*")$', block)
             require(len(resolutions) == 1, 'unsupported_yarn_source')
             try:
@@ -396,18 +491,26 @@ def yarn_git_entries(root):
             if protocols - YARN_PROTOCOLS:
                 require(any(start <= match.start() < end for start, end in covered),
                         'unsupported_yarn_source')
-    return entries
+    return entries, files
 
 
-def yarn_git_warnings(base, merge):
-    entries = {name: yarn_git_entries(root) for name, root in (('base', base), ('merge', merge))}
-    require(all(entries['base'].get(identity) == value
-                for identity, value in entries['merge'].items()),
+def yarn_git_warnings(base, merge, policy):
+    base_git, base_file = yarn_source_entries(base)
+    merge_git, merge_file = yarn_source_entries(merge)
+    require(all(base_git.get(identity) == value for identity, value in merge_git.items()),
             'changed_unsupported_dependency')
+    require(all(base_file.get(identity) == value for identity, value in merge_file.items()),
+            'unverified_yarn_tarball')
+    if base_file or merge_file:
+        # A target branch can advance independently of the trusted workflow.
+        # Only its policy revision can approve the lock entries and archives.
+        _, approved = yarn_source_entries(policy)
+        require(all(approved.get(identity) == value for identity, value in base_file.items()),
+                'unapproved_yarn_tarball')
     # Trivy strips the opening header quote before formatting this warning.
     return {name: Counter("unknown protocol: 'https', line: " + header.removeprefix('"')
                           for _, header in inventory)
-            for name, inventory in entries.items()}
+            for name, inventory in (('base', base_git), ('merge', merge_git))}
 
 
 def yarn_range(value):
@@ -472,7 +575,7 @@ def yarn_resolutions(manifest):
     return patterns
 
 
-def yarn_edge(patterns, parent, name, constraint):
+def yarn_edge(patterns, parent, name, constraint, project_locator=None):
     """Return the lockfile descriptor Yarn resolves for a dependency edge.
 
     Mirrors Project's reduceDependency: the first pattern whose parent
@@ -483,27 +586,52 @@ def yarn_edge(patterns, parent, name, constraint):
         if parent_name is not None and (parent_name, reference or parent[1]) != parent:
             continue
         if child == name and child_range in (None, constraint):
-            return name + '@' + value
+            constraint = value
+            binding = project_locator
+            break
+    else:
+        binding = '@'.join(parent) if parent[1].startswith('workspace:') else None
+    # Yarn binds a file descriptor to its declaring workspace. A top-level
+    # resolution is instead bound to the root workspace.
+    if binding and constraint.startswith('file:') and '::' not in constraint:
+        constraint += '::locator=' + quote(binding, safe="-_.!~*'()")
     return name + '@' + constraint
 
 
+def walk_yarn_graph(blocks, descriptors, patterns, project_locator, roots, blocked=frozenset()):
+    queue = list(roots)
+    seen = set()
+    while queue:
+        node = queue.pop()
+        if node in seen or node in blocked:
+            continue
+        seen.add(node)
+        block = blocks[node[0]]
+        for edge, constraint in block['edges']:
+            descriptor = yarn_edge(patterns, block['locator'], edge, constraint, project_locator)
+            require(descriptor in descriptors, 'unsupported_yarn_reachability')
+            queue.append(descriptors[descriptor])
+    return seen
+
+
 def yarn_production(root, inventory):
-    """Return (lockfile, ID) instances and admitted Git entries in production.
+    """Return production packages, production Git entries and dev-only projected packages.
 
     Trivy's dev classification can lose production edges: it skips Git blocks
     and edges to them, matches a renamed alias by its resolved name in later
     workspaces, and does not decode JSON-escaped ranges. Reachability is
     computed independently from workspace manifests and decoded lockfile
-    edges, seeded also with every package Trivy itself classifies as
-    production (a package missing from the inventory counts as production).
+    edges. Trivy production hints supplement the original graph for nodes
+    whose reachability is unaffected by the local tarball projection.
     """
-    git_entries = set(yarn_git_entries(root))
-    instances, git = set(), set()
+    git_entries, _ = yarn_source_entries(root)
+    instances, git, dev_only = set(), set(), set()
     for relative, data, _ in yarn_files(root):
         results = [r for r in inventory['Results'] if r.get('Target') == relative
                    and r.get('Class') == 'lang-pkgs' and r.get('Type') == 'yarn']
         dev = {text(p, 'ID'): p.get('Dev') is True for r in results for p in list_field(r, 'Packages')}
         blocks, descriptors = [], {}
+        project_locator = None
         manifest = PurePosixPath(relative).parent / 'package.json'
         manifest = read_json(source_file(root, str(manifest))) if (root / manifest).is_file() else {}
         require(isinstance(manifest, dict), 'unsupported_yarn_source')
@@ -528,6 +656,8 @@ def yarn_production(root, inventory):
                     edges.append((name, json.loads(edge[2])))
             workspace = re.fullmatch(r'workspace:(.+)', locator[2])
             if workspace:
+                if workspace[1] == '.':
+                    project_locator = locator[1] + '@' + locator[2]
                 # Workspace blocks merge dev and production edges; the manifest decides.
                 manifest = read_json(source_file(root, str(PurePosixPath(relative).parent
                                                            / workspace[1] / 'package.json')))
@@ -539,51 +669,57 @@ def yarn_production(root, inventory):
             for pattern in selector.split(', '):
                 descriptors[pattern] = (len(blocks), yarn_selector_name(pattern))
             blocks.append({'git': (relative, header) if (relative, header) in git_entries else None,
-                           'workspace': bool(workspace), 'version': version, 'edges': edges,
+                           'workspace': bool(workspace), 'file': locator[2].startswith('file:'),
+                           'version': version, 'edges': edges,
                            'locator': (locator[1], locator[2]),
                            'names': {yarn_selector_name(p) for p in selector.split(', ')}})
-        queue = []
-        for index, block in enumerate(blocks):
-            if block['workspace']:
-                queue.append((index, None))
-            elif not block['git']:
-                queue += [(index, name) for name in block['names']
-                          if not dev.get(name + '@' + block['version'], False)]
-        seen = set()
-        while queue:
-            index, name = queue.pop()
-            if (index, name) in seen:
-                continue
-            seen.add((index, name))
-            block = blocks[index]
-            if block['git']:
-                git.add(block['git'])
-            elif name:
-                instances.add((relative, name + '@' + block['version']))
-            for edge, constraint in block['edges']:
-                descriptor = yarn_edge(patterns, block['locator'], edge, constraint)
-                require(descriptor in descriptors, 'unsupported_yarn_reachability')
-                queue.append(descriptors[descriptor])
-    return instances, git
+        ids = {(index, name): name + '@' + block['version']
+               for index, block in enumerate(blocks) if not (block['workspace'] or block['git'])
+               for name in block['names']}
+        workspaces = [(index, None) for index, block in enumerate(blocks) if block['workspace']]
+        graph = (blocks, descriptors, patterns, project_locator)
+        actual = walk_yarn_graph(*graph, workspaces)
+        tarballs = [node for node in ids if blocks[node[0]]['file']]
+        if tarballs:
+            require(project_locator is not None, 'missing_yarn_workspace')
+        # The scanner's synthetic npm descriptors may detach a dev-only
+        # archive (and its dependencies) from the edges that mark it as dev.
+        # Use only the original workspace graph for these nodes.
+        projected_only = walk_yarn_graph(*graph, tarballs) - actual
+        hints = (node for node, package_id in ids.items()
+                 if node not in projected_only and not dev.get(package_id, False))
+        seen = actual | walk_yarn_graph(*graph, hints, blocked=projected_only | actual)
+        reachable = {ids[node] for node in seen if node in ids}
+        instances.update((relative, package_id) for package_id in reachable)
+        git.update(blocks[index]['git'] for index, _ in seen if blocks[index]['git'])
+        dev_only.update((relative, ids[node]) for node in projected_only
+                        if node in ids and ids[node] not in reachable)
+    return instances, git, dev_only
 
 
-def promote_yarn_reachability(root, inventory, production):
-    """Treat every production-reachable package instance as production.
+def reconcile_yarn_reachability(root, inventory, production):
+    """Apply the original Yarn graph to the scanner's production report.
 
-    Returns the corrected production report and the admitted Git entries
-    reachable from production. Promoted instances take their findings from
-    the complete inventory scan, which includes development dependencies.
+    Promoted instances take findings from the complete inventory. Dev-only
+    projected instances are removed even if Trivy classified them as production.
     """
-    instances, git = yarn_production(root, inventory)
+    instances, git, dev_only = yarn_production(root, inventory)
     results = []
     for result in production['Results']:
         if (isinstance(result, dict) and result.get('Class') == 'lang-pkgs'
                 and result.get('Type') == 'yarn'):
+            target = result.get('Target')
+            excluded = {i for t, i in dev_only if t == target}
+            if excluded:
+                result = dict(result, Packages=[p for p in list_field(result, 'Packages')
+                                                if text(p, 'ID') not in excluded],
+                              Vulnerabilities=[v for v in list_field(result, 'Vulnerabilities')
+                                               if not isinstance(v, dict) or v.get('PkgID') not in excluded])
             assessed = {text(p, 'ID') for p in list_field(result, 'Packages')}
-            missing = {i for t, i in instances if t == result.get('Target')} - assessed
+            missing = {i for t, i in instances if t == target} - assessed
             if missing:
                 source = [r for r in inventory['Results'] if isinstance(r, dict)
-                          and r.get('Target') == result.get('Target')
+                          and r.get('Target') == target
                           and r.get('Class') == 'lang-pkgs' and r.get('Type') == 'yarn']
                 require(len(source) == 1, 'missing_lockfile_inventory')
                 packages = [dict(p, Dev=False) for p in list_field(source[0], 'Packages')
@@ -594,7 +730,7 @@ def promote_yarn_reachability(root, inventory, production):
                               + [v for v in list_field(source[0], 'Vulnerabilities')
                                  if isinstance(v, dict) and v.get('PkgID') in missing])
         results.append(result)
-    return dict(production, Results=results), git
+    return dict(production, Results=results), git, dev_only
 
 
 def supported_yarn_dependency(constraint):
@@ -657,7 +793,20 @@ def project_yarn(root, destination):
             for constraint in dependencies.values():
                 supported_yarn_dependency(constraint)
         target.write_bytes(source.read_bytes())
-    for relative, data, _ in yarn_files(root):
+    for relative, data, headers in yarn_files(root):
+        # Give Trivy a package identity for the approved archive. Reachability
+        # still uses the original lockfile, including its actual file edges.
+        for match in reversed(headers):
+            header = match.group().rstrip()
+            if '@file:' not in header:
+                continue
+            end = data.find('\n\n', match.start())
+            end = end if end >= 0 else len(data)
+            block = data[match.start():end]
+            resolved = json.dumps(yarn_file_scan_identity(root, relative, header, block))
+            body = re.sub(r'(?m)^  resolution: .+$', '  resolution: ' + resolved,
+                          data[match.end():end])
+            data = data[:match.start()] + resolved + ':\n' + body + data[end:]
         lines = []
         skipping = False
         in_dependencies = False
@@ -705,6 +854,8 @@ def yarn_packages(root):
             resolutions = re.findall(r'(?m)^  resolution: ("(?:[^"\\]|\\.)*")$', block)
             require(len(resolutions) == 1, 'unsupported_yarn_source')
             resolution = json.loads(resolutions[0])
+            if '@file:' in resolution:
+                selector = resolution = yarn_file_scan_identity(root, relative, header, block)
             if '@workspace:' in resolution:
                 continue
             names = {pattern.split('@npm:', 1)[0] for pattern in selector.split(', ')
@@ -745,7 +896,7 @@ def yarn_packages(root):
     return expected
 
 
-def verify_yarn_coverage(root, inventory, production):
+def verify_yarn_coverage(root, inventory, production, dev_only=frozenset()):
     """Return production alias instances Trivy did not assess by resolved name."""
     for report in (inventory, production):
         require(isinstance(report, dict) and report.get('SchemaVersion') == 2
@@ -768,7 +919,8 @@ def verify_yarn_coverage(root, inventory, production):
         require(expected.keys() <= seen, 'missing_yarn_package')
         production_ids = {(text(p, 'ID'), p.get('Version', '')) for p in matches[1]}
         require(all((text(p, 'ID'), p.get('Version', '')) in production_ids
-                    for p in matches[0] if not p.get('Dev')), 'missing_production_package')
+                    for p in matches[0] if not p.get('Dev') and (target, text(p, 'ID')) not in dev_only),
+                'missing_production_package')
         # Trivy renames only direct aliases. Transitive or resolutions-only
         # aliases keep the selector Name, so advisories would be looked up for
         # the wrong package.
@@ -872,7 +1024,7 @@ def inline_suppression(data):
     return False
 
 
-def export_tree(repo, revision, destination):
+def export_tree(repo, revision, destination, yarn_only=False):
     destination.mkdir()
     # git archive honors export-ignore attributes. Export tracked blobs instead,
     # so a PR cannot hide a new dependency/file via .gitattributes.
@@ -884,6 +1036,8 @@ def export_tree(repo, revision, destination):
         mode, object_type, oid = header.split()
         relative = Path(os.fsdecode(name))
         require(not relative.is_absolute() and '..' not in relative.parts, 'invalid_git_path')
+        if yarn_only and relative.name != 'yarn.lock' and relative.suffix != '.tgz':
+            continue
         require(object_type == b'blob', 'unsupported_submodule')
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -923,8 +1077,10 @@ def run(args):
     try:
         repo = Path(args.repo).resolve()
         verify_revisions(repo, args.base, args.head, args.merge)
+        require(bool(re.fullmatch('[0-9a-f]{40}', args.policy)), 'invalid_policy_revision')
         expected = {name: getattr(args, name) for name in ('base', 'head', 'merge')}
         result['revisions'] = expected
+        result['policyRevision'] = args.policy
         binary = Path(shutil.which(args.trivy) or args.trivy).resolve()
         require(binary.is_file(), 'missing_scanner')
         binary_hash = digest(binary.read_bytes())
@@ -953,7 +1109,10 @@ def run(args):
                 result['phase'] = name
                 roots[name] = private / name
                 export_tree(repo, expected[name], roots[name])
-            allowed_warnings = yarn_git_warnings(roots['base'], roots['merge'])
+            result['phase'] = 'yarn_sources'
+            policy_root = private / 'policy'
+            export_tree(Path(args.policy_repo).resolve(), args.policy, policy_root, yarn_only=True)
+            allowed_warnings = yarn_git_warnings(roots['base'], roots['merge'], policy_root)
             result['opaqueGitDependencyCount'] = sum(allowed_warnings['merge'].values())
             result['phase'] = 'database'
             cache = private / 'cache'
@@ -990,9 +1149,9 @@ def run(args):
                 production = scan(binary, projected, private / (name + '-production.json'),
                                   cache, config, env, allowed_warnings=allowed_warnings[name],
                                   scanners='vuln')
-                production, git_production[name] = promote_yarn_reachability(
+                production, git_production[name], dev_only = reconcile_yarn_reachability(
                     root, inventory, production)
-                aliases = verify_yarn_coverage(root, inventory, production)
+                aliases = verify_yarn_coverage(root, inventory, production, dev_only)
                 if any(aliases.values()):
                     production = assess_yarn_aliases(binary, production, aliases,
                                                      private / (name + '-aliases'),
@@ -1034,7 +1193,7 @@ def run(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    for argument in ('repo', 'base', 'head', 'merge', 'output'):
+    for argument in ('repo', 'base', 'head', 'merge', 'policy-repo', 'policy', 'output'):
         parser.add_argument('--' + argument, required=True)
     parser.add_argument('--trivy', default='trivy')
     raise SystemExit(run(parser.parse_args()))

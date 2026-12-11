@@ -16,7 +16,6 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
 import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useManagePositionContext } from '../ManagePositionContext';
 
@@ -194,7 +193,8 @@ export function AmountInputSection({
     </Stack>
   );
 
-  // The line brings its own space, so no line leaves no gap
+  // The line brings its own space, so no line leaves no gap. Its 14 px inset
+  // is the amount box's own (StakingAmountInput), so the text lines up
   const amountErrorLine = (
     <HeightTransition duration={200}>
       {amountErrorText ? (
@@ -217,14 +217,15 @@ export function AmountInputSection({
       {isEarnForm ? (
         <YStack>
           {amountBox}
-          {!afterInput || platformEnv.isDesktop ? amountErrorLine : null}
+          {!afterInput ? amountErrorLine : null}
         </YStack>
       ) : (
         amountBox
       )}
       {afterInput}
-      {/* Keep the phone's protocol list in place when the error changes. */}
-      {isEarnForm && afterInput && !platformEnv.isDesktop ? (
+      {/* Under the protocol row or the offers, so they stay in place as
+          the error comes and goes */}
+      {isEarnForm && afterInput ? (
         <YStack mt="$-4">{amountErrorLine}</YStack>
       ) : null}
 

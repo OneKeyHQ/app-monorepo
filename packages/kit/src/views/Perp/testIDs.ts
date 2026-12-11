@@ -19,6 +19,8 @@ export const PerpTestIDs = {
   TokenSelectorSearch: 'perp-token-selector-search',
   TokenSelectorRow: (coin: string) =>
     `perp-token-selector-row-${coin.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
+  TokenSelectorQuickAddCheckbox: (coin: string) =>
+    `perp-token-selector-quick-add-checkbox-${coin.toLowerCase()}`,
   ActiveDexBadge: 'perp-active-dex-badge',
   TokenSelectorDexBadge: (coin: string) =>
     `perp-token-selector-${coin.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-dex-badge`,

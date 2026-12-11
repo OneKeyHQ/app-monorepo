@@ -26,6 +26,7 @@ import {
   EthereumWETH,
 } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import { UserCancel } from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -284,6 +285,7 @@ function createFundingGuard() {
   return {
     beforeSend: jest.fn(async () => undefined),
     onAccepted: jest.fn(async (_txid: string) => undefined),
+    onSent: jest.fn(),
     onSafeCancel: jest.fn(async () => undefined),
     onNotStarted: jest.fn(async () => undefined),
     onUncertain: jest.fn(async () => undefined),
@@ -340,6 +342,8 @@ describe('useUniversalStake deposits and wrapping', () => {
     });
   });
 
+  // STK-02: a known pre-send failure keeps the page usable, and closing it
+  // then ends the deposit as failed; an unknown one closes a page pressed again
   it.each([
     ['onSafePreSendFail', 'failed'],
     ['onConfirmationFail', 'unknown'],
@@ -353,8 +357,14 @@ describe('useUniversalStake deposits and wrapping', () => {
         confirmation[failureCallback]?.(new Error('confirmation failed'));
         if (failureCallback === 'onConfirmationFail') {
           confirmation.onSafePreSendFail?.(new Error('late safe failure'));
+          await expect(confirmation.onBeforeSend?.()).rejects.toBeInstanceOf(
+            BeforeSendAbortError,
+          );
+          return;
         }
-        await expect(confirmation.onBeforeSend?.()).rejects.toThrow();
+        await expect(confirmation.onBeforeSend?.()).resolves.toBeUndefined();
+        confirmation.onSafePreSendFail?.(new Error('cancelled again'));
+        confirmation.onCancel?.();
       });
       const workflow = createPermitStakeWorkflow({
         taskId: `permit-${failureCallback}`,
@@ -395,6 +405,55 @@ describe('useUniversalStake deposits and wrapping', () => {
       expect(mockTrackOrder).not.toHaveBeenCalled();
     },
   );
+
+  it('sends a permit deposit once when the same page tries again after a cancelled password', async () => {
+    const spender = EtherFiLiquidReferContract;
+    const onFail = jest.fn();
+    const cancelled = new Error('password cancelled');
+    const { result } = renderHook(() => useUniversalStake(account));
+    mockNavigate.mockImplementationOnce(async (confirmation) => {
+      await confirmation.onBeforeSend?.();
+      confirmation.onSafePreSendFail?.(cancelled);
+      await confirmation.onBeforeSend?.();
+      await confirmation.onSuccess?.(successData('deposit-tx'));
+    });
+    const workflow = createPermitStakeWorkflow({
+      taskId: 'permit-retry',
+      identity: {
+        ...account,
+        accountAddress: owner,
+        provider: 'etherfi',
+        action: 'stake',
+        intent: {
+          amount: '1',
+          symbol: 'ETH',
+          inputTokenAddress: '',
+          protocolVault: vault,
+          spenderAddress: spender,
+        },
+      },
+      sign: async () => 'permit',
+      submit: async (signed, workflowHandoff) => {
+        await result.current({
+          ...params,
+          stakeType: undefined,
+          workflowHandoff,
+          workflowSpenderAddress: spender,
+          permitSignature: signed,
+          onFail,
+        });
+      },
+      isCurrent: () => true,
+      isResultCurrent: () => true,
+      onSubmitted: jest.fn(),
+      onAsyncError: jest.fn(),
+    });
+    await workflow.run();
+    await waitFor(() => expect(mockTrackOrder).toHaveBeenCalledTimes(1));
+    expect(onFail).toHaveBeenCalledTimes(1);
+    expect(onFail).toHaveBeenCalledWith(cancelled);
+    expect(workflow.getTask().steps.at(-1)?.status.type).toBe('handedOff');
+  });
 
   it('runs Stakefish validator signing and deposit in the same task after the fee gate', async () => {
     const steps: string[] = [];
@@ -1463,11 +1522,20 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(onStepChange).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])(
-    'preserves the platform-specific outcome when a wrap pre-action is cancelled (desktop=%s)',
-    async (isDesktop) => {
-      const wasDesktop = platformEnv.isDesktop;
-      platformEnv.isDesktop = isDesktop;
+  // STK-11: the same outcome on every platform
+  it.each([
+    { platform: 'web', flags: { isWeb: true } },
+    { platform: 'extension', flags: { isExtension: true } },
+    { platform: 'native', flags: { isNative: true } },
+  ])(
+    'records a cancelled wrap pre-action as unknown on $platform',
+    async ({ flags }) => {
+      const original = {
+        isWeb: platformEnv.isWeb,
+        isExtension: platformEnv.isExtension,
+        isNative: platformEnv.isNative,
+      };
+      Object.assign(platformEnv, flags);
       try {
         mockNavigate.mockImplementation(
           async ({ onPreActionsLifecycle, onCancel }) => {
@@ -1488,16 +1556,12 @@ describe('useUniversalStake deposits and wrapping', () => {
           }),
         ).resolves.toBe(false);
         const task = onDepositTaskReady.mock.calls[0][0];
-        expect(task.getTask().steps[0].status.type).toBe(
-          isDesktop ? 'unknown' : 'cancelled',
-        );
-        if (isDesktop) {
-          await task.retry();
-          await task.retryStatus();
-          expect(mockNavigate).toHaveBeenCalledTimes(1);
-        }
+        expect(task.getTask().steps[0].status.type).toBe('unknown');
+        await task.retry();
+        await task.retryStatus();
+        expect(mockNavigate).toHaveBeenCalledTimes(1);
       } finally {
-        platformEnv.isDesktop = wasDesktop;
+        Object.assign(platformEnv, original);
       }
     },
   );
@@ -3855,6 +3919,33 @@ describe('useUniversalStake deposits and wrapping', () => {
     );
     expect(mockTrackOrder).toHaveBeenCalledTimes(1);
     expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  // STK-02: a page left open by a failure whose outcome is unknown closes on
+  // another Confirm and says why, instead of sending the stake again
+  it('closes an ordinary stake confirmation pressed again after an unknown failure', async () => {
+    mockNavigate.mockResolvedValueOnce(undefined);
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalStake(account));
+    await result.current({ ...params, stakeType: 'normal', onSuccess });
+    const confirmation = mockNavigate.mock.calls[0][0];
+    await confirmation.onBeforeSend?.();
+    confirmation.onConfirmationFail?.(new Error('broadcast timed out'));
+    const retry = await Promise.resolve()
+      .then(() => confirmation.onBeforeSend?.())
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    if (!(retry instanceof BeforeSendAbortError))
+      throw new OneKeyLocalError('Expected the closed confirmation to close');
+    expect(mockToastError).not.toHaveBeenCalled();
+    expect(retry.onAbort()).toBe(true);
+    expect(mockToastError).toHaveBeenCalledWith({
+      title: 'wallet_transaction_maybe_already_submitted_check_activity__msg',
+    });
+    expect(mockTrackOrder).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 
   it('allows stake retry after the confirmation precheck fails before any send', async () => {

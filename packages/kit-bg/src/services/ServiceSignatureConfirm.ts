@@ -68,6 +68,7 @@ import {
   type IRecentRecipientEntry,
   RECENT_RECIPIENTS_BUCKET_CAP,
 } from '../dbs/simple/entity/SimpleDbEntityRecentRecipients';
+import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
 import { primePersistAtom } from '../states/jotai/atoms/prime';
 import { vaultFactory } from '../vaults/factory';
 import {
@@ -576,11 +577,16 @@ class ServiceSignatureConfirm extends ServiceBase {
     const serverAlerts = localDisplayExtras.alerts;
 
     const vault = await vaultFactory.getVault({ networkId, accountId });
+    const devSettings = await devSettingsPersistAtom.get();
     const decodedTx = await vault.buildDecodedTx({
       unsignedTx,
       transferPayload,
       saveToLocalHistory,
       isToContract: parsedTx?.parsedTx?.to?.isContract,
+      // Only the new page shows it, and only before the transaction is sent.
+      withRecipientActivation:
+        !saveToLocalHistory &&
+        Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
     });
 
     if (feeInfo && !requiresPrivacyReview) {

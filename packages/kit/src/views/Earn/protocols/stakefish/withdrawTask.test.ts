@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import type { IStakeTxResponse } from '@onekeyhq/shared/types/staking';
 
 import { createEarnWithdrawApprovalTask } from '../../tasks/earnWithdrawApprovalTask';
@@ -963,6 +964,31 @@ it('uses the send owner after confirmation handoff even if the form aborts', asy
   ).resolves.toBe(true);
   abort.abort();
   expect(() => confirmation?.onBeforeSend?.()).not.toThrow();
+});
+
+// STK-02: the send of a failure whose outcome is unknown may be out
+it('refuses a Confirm pressed again after an unknown failure and says why', async () => {
+  const { params } = setup('retry-blocked');
+  const onRetryBlocked = jest.fn();
+  let confirmation: Parameters<IParams['navigate']>[0] | undefined;
+  await runStakefishWithdrawTask({
+    ...params,
+    isExitBroadcast: () => false,
+    onFail: jest.fn(),
+    onRetryBlocked,
+    navigate: async (value) => {
+      confirmation = value;
+    },
+  });
+  confirmation?.onFail?.(new OneKeyLocalError('RPC timeout'));
+  const retry = await Promise.resolve()
+    .then(() => confirmation?.onBeforeSend?.())
+    .catch((error: unknown) => error);
+  expect(retry).toBeInstanceOf(BeforeSendAbortError);
+  expect(onRetryBlocked).not.toHaveBeenCalled();
+  // The confirmation page runs the abort when it closes
+  expect((retry as BeforeSendAbortError).onAbort()).toBe(true);
+  expect(onRetryBlocked).toHaveBeenCalledTimes(1);
 });
 
 it.each(['prepare', 'navigate'] as const)(

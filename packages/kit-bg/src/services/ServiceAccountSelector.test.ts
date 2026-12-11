@@ -1,9 +1,12 @@
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
+  WALLET_TYPE_EXTERNAL,
   WALLET_TYPE_HD,
   WALLET_TYPE_IMPORTED,
 } from '@onekeyhq/shared/src/consts/dbConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 
@@ -206,6 +209,50 @@ function buildService({
 }
 
 describe('ServiceAccountSelector', () => {
+  it('distinguishes a connected wallet with no account on the linked network from an empty wallet list', async () => {
+    const connectedAccount = { ...evmDbAccount, id: 'external--60--0x1234' };
+    const getSingletonAccountsOfWallet = jest
+      .fn()
+      .mockResolvedValueOnce({ accounts: [connectedAccount] })
+      .mockResolvedValueOnce({ accounts: [] });
+    const service = new ServiceAccountSelector({
+      backgroundApi: {
+        serviceAccount: {
+          getWallet: jest.fn(async () => ({ id: WALLET_TYPE_EXTERNAL })),
+          getSingletonAccountsOfWallet,
+        },
+        serviceNetwork: {
+          getNetworkSafe: jest.fn(async () => ({ name: 'TRON' })),
+        },
+      },
+    });
+    const readSections = () =>
+      service.getAccountSelectorAccountsListSectionData({
+        focusedWallet: WALLET_TYPE_EXTERNAL,
+        linkedNetworkId: getNetworkIdsMap().trx,
+        deriveType: 'default',
+      });
+    const formatMessage = jest
+      .spyOn(appLocale.intl, 'formatMessage')
+      .mockImplementation(({ id }) => String(id));
+    try {
+      expect((await readSections())[0]).toMatchObject({
+        data: [],
+        emptyText: ETranslations.no_network_account__msg,
+      });
+      expect(formatMessage).toHaveBeenCalledWith(
+        { id: ETranslations.no_network_account__msg },
+        { network: 'TRON' },
+      );
+      expect((await readSections())[0]).toMatchObject({
+        data: [],
+        emptyText: ETranslations.no_external_wallet_message,
+      });
+    } finally {
+      formatMessage.mockRestore();
+    }
+  });
+
   it('does not expose an all-networks mock account when the indexed account has no chain addresses', async () => {
     const {
       service,

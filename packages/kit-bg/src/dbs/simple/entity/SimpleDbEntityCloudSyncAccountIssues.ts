@@ -4,7 +4,9 @@ import type {
   ICloudSyncAccountIssueUpdate,
 } from '@onekeyhq/shared/types/prime/cloudSyncReconciliationState';
 
+import { getEnvironmentScopedCloudSyncStorageKey } from '../../../states/jotai/jotaiStorageConsts';
 import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
+import { getSimpleDbEntityKey } from '../base/simpleDbFacadeCompatibility';
 
 type ICloudSyncAccountIssues = {
   spaceId: string;
@@ -15,6 +17,12 @@ export class SimpleDbEntityCloudSyncAccountIssues extends SimpleDbEntityBase<ICl
   entityName = 'cloudSyncAccountIssues';
 
   override enableCache = true;
+
+  override get entityKey() {
+    return getEnvironmentScopedCloudSyncStorageKey(
+      getSimpleDbEntityKey(this.entityName),
+    );
+  }
 
   // Background-only: UI receives counts, never this potentially large ID map.
   async updateIssues({

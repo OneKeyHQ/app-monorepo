@@ -137,9 +137,6 @@ jest.mock('@onekeyhq/kit/src/components/SlippageSettingDialog', () => ({
 jest.mock('../../../hooks/useQuoteCountdown', () => ({
   useQuoteCountdown: () => ({ isExpired: false, reset: () => {} }),
 }));
-jest.mock('../../../components/UniversalWithdraw/warmWithdrawWaysOut', () => ({
-  warmWithdrawWaysOut: jest.fn(),
-}));
 jest.mock('../hooks/useManagePage', () => ({
   EManagePositionType: {
     Staking: 'staking',
@@ -150,6 +147,11 @@ jest.mock('../hooks/useManagePage', () => ({
   },
 }));
 jest.mock('./HeaderRight', () => ({ HeaderRight: () => null }));
+// The phone withdraw sheet's touch areas are the phone module's own tests'
+jest.mock(
+  '../../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw',
+  () => ({ useIsEarnPhoneWithdraw: () => false }),
+);
 jest.mock('./StakeSection', () => ({
   StakeSection: () => <div data-testid="stake-section" />,
 }));
@@ -250,6 +252,21 @@ describe('NormalManageContent keyboard handoff', () => {
           price: '1.25',
         }),
       }),
+    );
+  });
+
+  // WD-FOREIGN-3: a Recheck of an unknown withdrawal reads the position again
+  it('hands the position refresh to the withdrawal form', () => {
+    const onIndicatorRefresh = jest.fn();
+    render(
+      <NormalManageContent
+        {...defaultProps}
+        defaultTab="withdraw"
+        onIndicatorRefresh={onIndicatorRefresh}
+      />,
+    );
+    expect(mockWithdrawSection).toHaveBeenLastCalledWith(
+      expect.objectContaining({ onRefreshTokenInfo: onIndicatorRefresh }),
     );
   });
 
@@ -442,13 +459,20 @@ describe('NormalManageContent keyboard handoff', () => {
   });
 
   it('does not report a timeout when the target changes to an order flow', () => {
-    const view = render(<NormalManageContent {...defaultProps} />);
+    // Babylon's early withdrawal opens the order picker on every platform
+    const view = render(
+      <NormalManageContent {...defaultProps} provider="babylon" />,
+    );
     fireEvent.click(screen.getByTestId('tab-1'));
     const protocolInfo = {
       withdrawAction: { type: EStakingActionType.WithdrawOrder },
     } as unknown as IProtocolInfo;
     view.rerender(
-      <NormalManageContent {...defaultProps} protocolInfo={protocolInfo} />,
+      <NormalManageContent
+        {...defaultProps}
+        provider="babylon"
+        protocolInfo={protocolInfo}
+      />,
     );
     act(() => {
       jest.advanceTimersByTime(1500);
@@ -475,6 +499,67 @@ describe('NormalManageContent keyboard handoff', () => {
     fireEvent.click(screen.getByTestId('tab-1'));
     expect(screen.getByTestId('withdraw-section')).toBeTruthy();
     expect(mockDismiss).not.toHaveBeenCalled();
+    expect(onTabChange).toHaveBeenCalledWith('withdraw');
+  });
+
+  it('keeps an order provider with closed deposits on Deposit (G2.4)', () => {
+    const onTabChange = jest.fn();
+    const push = jest.fn();
+    const pushModal = jest.fn();
+    const protocolInfo = {
+      withdrawAction: { type: EStakingActionType.WithdrawOrder },
+    } as unknown as IProtocolInfo;
+    render(
+      <NormalManageContent
+        {...defaultProps}
+        // Babylon's early withdrawal keeps its own two pages
+        provider="babylon"
+        appNavigation={{ push, pushModal } as unknown as IAppNavigation}
+        protocolInfo={protocolInfo}
+        depositDisabled
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByTestId('stake-section')).toBeTruthy();
+    expect(screen.queryByTestId('withdraw-section')).toBeNull();
+    expect(onTabChange).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(pushModal).not.toHaveBeenCalled();
+  });
+
+  it('moves a per-stake provider with closed deposits to its in-window stake list (STAKE-03)', () => {
+    const onTabChange = jest.fn();
+    const pushModal = jest.fn();
+    const protocolInfo = {
+      withdrawAction: { type: EStakingActionType.WithdrawOrder },
+    } as unknown as IProtocolInfo;
+    render(
+      <NormalManageContent
+        {...defaultProps}
+        provider="everstake"
+        appNavigation={
+          { push: jest.fn(), pushModal } as unknown as IAppNavigation
+        }
+        protocolInfo={protocolInfo}
+        depositDisabled
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByTestId('withdraw-section')).toBeTruthy();
+    expect(onTabChange).toHaveBeenCalledWith('withdraw');
+    expect(pushModal).not.toHaveBeenCalled();
+  });
+
+  it('moves an amount withdraw with closed deposits to its Withdraw side', () => {
+    const onTabChange = jest.fn();
+    render(
+      <NormalManageContent
+        {...defaultProps}
+        depositDisabled
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByTestId('withdraw-section')).toBeTruthy();
     expect(onTabChange).toHaveBeenCalledWith('withdraw');
   });
 

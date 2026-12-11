@@ -11,7 +11,6 @@ import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IStakingInfo } from '@onekeyhq/shared/types/staking';
@@ -367,18 +366,10 @@ export async function runDirectDepositTask({
         },
         onSendStarted: onBeforeSend,
         onSendBlocked,
-        onPreActionsUncertain: platformEnv.isDesktop
-          ? () => onConfirmationCancelled('unknown')
-          : undefined,
-        onSafeCancel: platformEnv.isDesktop
-          ? () => onConfirmationCancelled('beforeSend')
-          : undefined,
-        onCancelledPreActionsPending: platformEnv.isDesktop
-          ? onCancelledPreActionsPending
-          : undefined,
-        onCancelledPreActionsResolvedSafe: platformEnv.isDesktop
-          ? onCancelledPreActionsResolvedSafe
-          : undefined,
+        onPreActionsUncertain: () => onConfirmationCancelled('unknown'),
+        onSafeCancel: () => onConfirmationCancelled('beforeSend'),
+        onCancelledPreActionsPending,
+        onCancelledPreActionsResolvedSafe,
         onLateBroadcastAccepted: async (fact) => {
           if (
             fact.accountId !== identity.accountId ||

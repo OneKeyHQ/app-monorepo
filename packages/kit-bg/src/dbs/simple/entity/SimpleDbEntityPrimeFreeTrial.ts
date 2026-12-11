@@ -144,16 +144,19 @@ export class SimpleDbEntityPrimeFreeTrial extends SimpleDbEntityBase<IPrimeFreeT
   }
 
   // Removes the slot only when it still matches `predicate`, so a newer
-  // action written meanwhile is kept.
+  // action written meanwhile is kept. Returns the action it removed.
   async clearPendingAction(
     predicate?: (pendingAction: IPrimeFreeTrialPendingAction) => boolean,
-  ) {
+  ): Promise<IPrimeFreeTrialPendingAction | undefined> {
+    let removed: IPrimeFreeTrialPendingAction | undefined;
     await this.setRawData((rawData) => {
       const current = rawData?.pendingAction;
       if (current && predicate && !predicate(current)) {
         return { ...rawData };
       }
+      removed = current;
       return { ...rawData, pendingAction: undefined };
     });
+    return removed;
   }
 }

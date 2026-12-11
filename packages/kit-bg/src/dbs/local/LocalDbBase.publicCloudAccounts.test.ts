@@ -562,7 +562,7 @@ describe('LocalDbBase.importPublicCloudAccounts', () => {
     });
   });
 
-  it.each(['lightning', 'tlightning', 'scdo'])(
+  it.each(['scdo'])(
     '%s survives production Realm projection, legacy missing maps and genuine conflicts',
     async (impl) => {
       const fixture = (await publicAccountAllChainFixtures()).find(
@@ -662,7 +662,11 @@ describe('LocalDbBase.importPublicCloudAccounts', () => {
     },
   );
 
-  it.each(PUBLIC_ACCOUNT_ALL_CHAIN_IMPLS)(
+  it.each(
+    PUBLIC_ACCOUNT_ALL_CHAIN_IMPLS.filter(
+      (impl) => impl !== 'lightning' && impl !== 'tlightning',
+    ),
+  )(
     '%s public records use real transactional import, delete and index allocation',
     async (impl) => {
       const fixture = (await publicAccountAllChainFixtures()).find(

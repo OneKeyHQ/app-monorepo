@@ -15,8 +15,7 @@ export function markMarketPerf(name: string, detail?: Record<string, unknown>) {
     return;
   }
 
-  const perfGlobal = globalThis as IMarketPerfGlobal;
-  const entries = (perfGlobal.__onekeyMarketPerf ??= []);
+  const entries = ((globalThis as IMarketPerfGlobal).__onekeyMarketPerf ??= []);
   entries.push({
     name,
     time: performance.now(),

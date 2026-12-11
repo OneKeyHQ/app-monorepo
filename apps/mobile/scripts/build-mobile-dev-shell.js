@@ -251,6 +251,13 @@ function refreshStaleIosPodspecs(iosDirectory) {
 const LOCKFILE_CHANGE_IN_DEPLOYMENT =
   'There were changes to the lockfile in deployment mode:';
 
+function readSpecRepoPods(iosDirectory) {
+  const lockPath = path.join(iosDirectory, 'Podfile.lock');
+  if (!fs.existsSync(lockPath)) return new Set();
+  const lock = yaml.parse(fs.readFileSync(lockPath, 'utf8'));
+  return new Set(Object.values(lock?.['SPEC REPOS'] || {}).flat());
+}
+
 function hasSpecRepoChecksumChange(iosDirectory, output) {
   const diff = output.split(LOCKFILE_CHANGE_IN_DEPLOYMENT)[1];
   if (!diff) return false;
@@ -263,11 +270,24 @@ function hasSpecRepoChecksumChange(iosDirectory, output) {
     const name = line.match(/^ {2}([^\s:]+):$/u)?.[1];
     if (name) changedPods.push(name);
   }
-  const lock = yaml.parse(
-    fs.readFileSync(path.join(iosDirectory, 'Podfile.lock'), 'utf8'),
-  );
-  const specRepoPods = new Set(Object.values(lock['SPEC REPOS'] || {}).flat());
+  const specRepoPods = readSpecRepoPods(iosDirectory);
   return changedPods.some((name) => specRepoPods.has(name));
+}
+
+function hasMissingSpecRepoPod(iosDirectory, output) {
+  const patterns = [
+    /CocoaPods could not find compatible versions for pod ["'`]([^\s"'`(/]+)/gu,
+    /Unable to find a specification for [`'"]([^\s`'"(/]+)/gu,
+  ];
+  const missingPods = [];
+  for (const pattern of patterns) {
+    for (const match of output.matchAll(pattern)) {
+      if (match[1]) missingPods.push(match[1]);
+    }
+  }
+  if (missingPods.length === 0) return false;
+  const specRepoPods = readSpecRepoPods(iosDirectory);
+  return missingPods.some((name) => specRepoPods.has(name));
 }
 
 function normalizePrivacyAccessedApis(plist) {
@@ -361,20 +381,19 @@ function installIosPods(
     return result;
   };
   let result = install([]);
+  const combinedOutput = `${result.stdout || ''}\n${result.stderr || ''}`;
   if (
     deployment &&
     result.status !== 0 &&
     !result.error &&
-    hasSpecRepoChecksumChange(
-      iosDirectory,
-      `${result.stdout}\n${result.stderr}`,
-    )
+    (hasSpecRepoChecksumChange(iosDirectory, combinedOutput) ||
+      hasMissingSpecRepoPod(iosDirectory, combinedOutput))
   ) {
-    // A Specs checkout older or newer than the lockfile hashes changed podspecs (such as trunk deprecations)
-    // differently. Refresh the spec repos once; the retry still verifies the lockfile.
-    // Local podspec checksum changes are not retried because a repo update cannot fix them.
+    // A cached Specs checkout older or newer than the lockfile can lack a newly locked pod
+    // version or hash changed podspecs differently. Refresh the spec repos once only after
+    // deployment install fails so matching cached specs are never overwritten unnecessarily.
     console.log(
-      '[buildMobileDevShell] Spec checksums differ from the local spec repos; updating them and retrying once.',
+      '[buildMobileDevShell] Local spec repos are out of date for locked pods; updating them and retrying once.',
     );
     result = install(['--repo-update']);
   }

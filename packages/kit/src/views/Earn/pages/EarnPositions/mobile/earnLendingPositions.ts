@@ -286,18 +286,36 @@ function estimateSuppliedEarnings24h(supplied: IEarnLendingSuppliedReserve) {
   return value.times(apy).div(100).div(365);
 }
 
+/**
+ * The reported positions that are this market's own: on its network and
+ * provider, in this very market when the position names its vault (one
+ * provider runs several markets on a network, as Aave's Core and Prime), and
+ * the entry account's when both name an owner. A position without a vault
+ * still matches on network and provider alone.
+ */
 function reportedInMarket(
   positions: IEarnPortfolioPosition[],
   market: IBorrowMarketItem,
+  accountAddress?: string,
 ) {
-  return positions.filter(
-    (position) =>
-      position.networkId === market.networkId &&
-      isSameProvider(
-        position.earn.manage.provider || position.protocol,
-        market.provider,
-      ),
+  const { networkId } = market;
+  const marketAddress = normalizeTaskAccountAddress(
+    networkId,
+    market.marketAddress,
   );
+  const owner = normalizeTaskAccountAddress(networkId, accountAddress);
+  return positions.filter((position) => {
+    const { provider, vault } = position.earn.manage;
+    return (
+      position.networkId === networkId &&
+      isSameProvider(provider || position.protocol, market.provider) &&
+      (!vault ||
+        normalizeTaskAccountAddress(networkId, vault) === marketAddress) &&
+      (!owner ||
+        !position.owner ||
+        normalizeTaskAccountAddress(networkId, position.owner) === owner)
+    );
+  });
 }
 
 function unreportedSupplies(
@@ -354,13 +372,14 @@ export function getPortfolioEarnings24h(
   }
   for (const {
     market,
+    accountAddress,
     reserves,
     accountDataUnavailable,
     accountIdentityUnverified,
   } of entries) {
     if (accountDataUnavailable || accountIdentityUnverified) return undefined;
     for (const asset of unreportedSupplies(
-      reportedInMarket(positions, market),
+      reportedInMarket(positions, market, accountAddress),
       reserves,
     )) {
       const yield24h = estimateSuppliedEarnings24h(asset);
@@ -407,7 +426,7 @@ export function withLendingMarketPositions({
           summary: buildLendingMarketSummary({ reserves, healthFactor }),
         }
       : undefined;
-    const own = reportedInMarket(reported, market);
+    const own = reportedInMarket(reported, market, accountAddress);
     const isLoanReported = own.some(
       (position) =>
         position.category === 'lending' && position.debts.length > 0,

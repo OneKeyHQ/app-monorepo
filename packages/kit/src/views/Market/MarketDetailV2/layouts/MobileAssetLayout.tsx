@@ -534,8 +534,8 @@ export function MobileLayout({
         storageNamespace: marketTradingViewStorageNamespace,
       })
     : undefined;
-  const { subIndicatorCount: nativeSubIndicatorCount } =
-    useMarketNativeChartLayout();
+  const { subIndicatorCount: nativeSubIndicatorCount, plotProps } =
+    useMarketNativeChartLayout(isChartFullscreen);
   let initialSubIndicatorCount =
     MARKET_DETAIL_TRADING_VIEW_DEFAULT_SUB_INDICATOR_COUNT;
   if (isTradingViewNative) {
@@ -977,6 +977,7 @@ export function MobileLayout({
                     <TradingViewNative
                       key={marketTradingViewKey}
                       testID={MarketTestIDs.detailChart}
+                      {...plotProps}
                       source={tradingViewNativeSource}
                       useFullscreenOverlay={platformEnv.isWeb || undefined}
                       accountMarksContext={
@@ -988,7 +989,6 @@ export function MobileLayout({
                       enablePreviousClose={isStockDetailChart}
                       previousClose={stockPreviousClose}
                       enableNativeChartSettings
-                      enableDrawings={!platformEnv.isNative}
                       prioritizePageScroll
                       nativeChartSettingsInToolbar={
                         platformEnv.isNative || platformEnv.isWeb
@@ -1158,6 +1158,7 @@ export function MobileLayout({
     marketTradingViewParams,
     marketTradingViewStorageNamespace,
     nativeIndicatorQuickBarContent,
+    plotProps,
     networkId,
     onChartFullscreenChange,
     onChartSwitch,

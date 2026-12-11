@@ -60,7 +60,6 @@ it('loads offers after React reconnects effects in Strict Mode', async () => {
         accountId: 'a',
         networkId: 'n',
         symbol: 'ETH',
-        isDesktop: true,
       }),
     { wrapper: StrictMode },
   );
@@ -90,7 +89,6 @@ it('refreshes after a suspended desktop offer is revealed', async () => {
       accountId: 'a',
       networkId: 'n',
       symbol: 'ETH',
-      isDesktop: true,
     });
     if (hidden) throw never;
     return (
@@ -129,7 +127,6 @@ it('clears old desktop offers immediately and rejects late A–B–A responses',
     accountId: 'a',
     networkId: 'n',
     symbol: 'ETH',
-    isDesktop: true,
   };
   const first: IStakeProtocolListItem[] = [];
   const latest: IStakeProtocolListItem[] = [];
@@ -161,7 +158,6 @@ it('keeps a same-scope result while refreshing and leaves loading after a failur
     accountId: 'a',
     networkId: 'n',
     symbol: 'ETH',
-    isDesktop: true,
   };
   const list: IStakeProtocolListItem[] = [];
   const view = renderHook(() => useTokenOfferProtocols(options));
@@ -190,7 +186,6 @@ it('does not apply the first A request after returning to A', async () => {
     accountId: 'a',
     networkId: 'n',
     symbol: 'ETH',
-    isDesktop: true,
   };
   const first: IStakeProtocolListItem[] = [];
   const latest: IStakeProtocolListItem[] = [];
@@ -208,30 +203,9 @@ it('does not apply the first A request after returning to A', async () => {
   await act(async () => mockReads[1].resolve([]));
 });
 
-it('retains the existing non-desktop offer while a new account loads', async () => {
-  const options = {
-    scopeKey: 'a',
-    accountId: 'a',
-    networkId: 'n',
-    symbol: 'ETH',
-    isDesktop: false,
-  };
-  const list: IStakeProtocolListItem[] = [];
-  const view = renderHook((input) => useTokenOfferProtocols(input), {
-    initialProps: options,
-  });
-  await waitFor(() => expect(mockReads).toHaveLength(1));
-  expect(mockReads[0].strict).toBe(false);
-  await act(async () => mockReads[0].resolve(list));
-  view.rerender({ ...options, scopeKey: 'b', accountId: 'b' });
-  expect(view.result.current.protocols).toBe(list);
-  await waitFor(() => expect(mockReads).toHaveLength(2));
-  await act(async () => mockReads[1].resolve([]));
-});
-
 it('distinguishes a desktop read failure from a successful empty retry', async () => {
   const view = renderHook(() =>
-    useTokenOfferProtocols({ scopeKey: 'a', symbol: 'ETH', isDesktop: true }),
+    useTokenOfferProtocols({ scopeKey: 'a', symbol: 'ETH' }),
   );
   await waitFor(() => expect(mockReads).toHaveLength(1));
   expect(mockReads[0].strict).toBe(true);

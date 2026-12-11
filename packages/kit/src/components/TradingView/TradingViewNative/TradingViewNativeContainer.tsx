@@ -20,6 +20,7 @@ import {
   Toast,
   XStack,
   YStack,
+  getFontSize,
 } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { EModalMarketRoutes } from '@onekeyhq/kit/src/views/Market/router/types';
@@ -38,7 +39,10 @@ import {
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
-import { useTradingViewSettingsThemeColors } from '../TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors';
+import {
+  getTradingViewSettingsThemeColorHex,
+  useTradingViewSettingsThemeColors,
+} from '../TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors';
 import {
   canToggleTradingViewNativeIndicatorOn,
   getAppNativeIndicators,
@@ -74,6 +78,7 @@ import {
   getTradingViewNativeDebugErrorMessage,
 } from './data/tradingViewNativeDebugLogger';
 import {
+  buildTradingViewNativeCalendarInitialTimeRange,
   buildTradingViewNativeGoToDateTimeRange,
   getTradingViewNativeKLineInterval,
   getTradingViewNativeKLineIntervalForTimeRange,
@@ -86,6 +91,9 @@ import {
   getTradingViewNativeIndicatorSettingsValue,
   getTradingViewNativeMainIndicatorSettings,
   getTradingViewNativeSubIndicatorInstances,
+  getTradingViewNativeSubIndicatorPaneCounts,
+  getTradingViewNativeSubIndicatorPaneLabels,
+  isTradingViewNativeSubIndicatorPaneVisible,
   normalizeTradingViewNativeIndicatorSettings,
   reconcileTradingViewNativeIndicatorActiveState,
   updateTradingViewNativeIndicatorActiveState,
@@ -119,6 +127,7 @@ import {
   TradingViewNativePresentation,
   pushTradingViewNativeFullscreenModal,
 } from './TradingViewNativePresentation';
+import { useMobileChartAxes } from './useMobileChartAxes';
 import { useTradingViewNativeChartComponents } from './useTradingViewNativeChartComponents';
 import {
   useTradingViewNativeChartSettings,
@@ -320,6 +329,7 @@ const TradingViewNativeContent = memo(
     compareMainSymbolLabel,
     enableDrawings = false,
     prioritizePageScroll = false,
+    holdToInspect,
     nativeChartSettingsInToolbar = false,
     mobileToolbarExtra,
     mobileControlsAppearance,
@@ -327,6 +337,9 @@ const TradingViewNativeContent = memo(
     defaultPriceRangeScale,
     initialZoomScale,
     nativeChartDisplayMode,
+    compactPriceLabels,
+    extendTimeAxisBorderToCanvasEdge,
+    timeAxisBorderWidth,
     showCompactMainIndicators = false,
     maxSelectableSubIndicatorCount,
     nativeControlsLayoutMode,
@@ -382,6 +395,7 @@ const TradingViewNativeContent = memo(
     const [chartWidth, setChartWidth] = useState(0);
     const [chartAreaWidth, setChartAreaWidth] = useState(0);
     const [chartHeight, setChartHeight] = useState(0);
+    const [isCrosshairVisible, setIsCrosshairVisible] = useState(false);
     const [subIndicatorCalculationCache] = useState(() =>
       createTradingViewNativeSubIndicatorCalculationCache(),
     );
@@ -445,6 +459,7 @@ const TradingViewNativeContent = memo(
       () => stableStringify(mainIndicatorSettings),
       [mainIndicatorSettings],
     );
+    const mobileAxes = useMobileChartAxes();
     const unresolvedSubIndicatorInstances = useMemo(
       () =>
         getTradingViewNativeSubIndicatorInstances(subIndicatorSettingsSnapshot),
@@ -458,18 +473,34 @@ const TradingViewNativeContent = memo(
         ),
       [themeColors, unresolvedSubIndicatorInstances],
     );
+    const visiblePaneInstances = useMemo(
+      () =>
+        subIndicatorInstances.filter(
+          isTradingViewNativeSubIndicatorPaneVisible,
+        ),
+      [subIndicatorInstances],
+    );
+    const selectableInstances = mobileAxes
+      ? visiblePaneInstances
+      : subIndicatorInstances;
     const activeIndicatorValues = useMemo(() => {
       const values = new Set<string>(activeMainIndicatorValues);
-      subIndicatorInstances.forEach((instance) => {
+      selectableInstances.forEach((instance) => {
         if (instance.isVisible !== false) {
           values.add(instance.indicator);
         }
       });
       return values;
-    }, [activeMainIndicatorValues, subIndicatorInstances]);
+    }, [activeMainIndicatorValues, selectableInstances]);
     const { mainIndicators, subIndicators } = useMemo(
       () => getIndicatorSections(getAppNativeIndicators(activeIndicatorValues)),
       [activeIndicatorValues],
+    );
+    // Every control that turns sub-indicators on counts panes, like the save
+    // in `updateTradingViewNativeIndicatorActiveState` does.
+    const subIndicatorPaneCounts = useMemo(
+      () => getTradingViewNativeSubIndicatorPaneCounts(selectableInstances),
+      [selectableInstances],
     );
     const canToggleIndicatorOn = useCallback(
       (indicatorValue: string) =>
@@ -477,8 +508,13 @@ const TradingViewNativeContent = memo(
           indicatorValue,
           activeIndicatorValues,
           maxSelectableSubIndicatorCount,
+          subIndicatorPaneCounts,
         }),
-      [activeIndicatorValues, maxSelectableSubIndicatorCount],
+      [
+        activeIndicatorValues,
+        maxSelectableSubIndicatorCount,
+        subIndicatorPaneCounts,
+      ],
     );
     useLayoutEffect(() => {
       onPriceUpdateRef.current = onPriceUpdate;
@@ -562,10 +598,10 @@ const TradingViewNativeContent = memo(
       () =>
         isCompactDisplayMode
           ? []
-          : subIndicatorInstances
-              .filter((instance) => instance.isVisible !== false)
-              .map(resolveTradingViewNativeSubIndicatorInstance),
-      [isCompactDisplayMode, subIndicatorInstances],
+          : visiblePaneInstances.map(
+              resolveTradingViewNativeSubIndicatorInstance,
+            ),
+      [isCompactDisplayMode, visiblePaneInstances],
     );
     const visibleSubIndicatorCount = visibleSubIndicatorInstances.length;
     const subIndicatorCalculationEntries = useMemo(
@@ -606,6 +642,34 @@ const TradingViewNativeContent = memo(
         open: intl.formatMessage({
           id: ETranslations.market_open_abbr,
         }),
+        dataPanel: {
+          amplitude: intl.formatMessage({
+            id: ETranslations.market_chart_amplitude__title,
+          }),
+          change: intl.formatMessage({
+            id: ETranslations.market_stock_change__title,
+          }),
+          changePercent: intl.formatMessage({
+            id: ETranslations.market_drawing_change_percent__title,
+          }),
+          close: intl.formatMessage({
+            id: ETranslations.market_chart_indicator_source_close__option,
+          }),
+          high: intl.formatMessage({
+            id: ETranslations.market_drawing_high__title,
+          }),
+          low: intl.formatMessage({
+            id: ETranslations.market_drawing_low__title,
+          }),
+          open: intl.formatMessage({
+            id: ETranslations.market_chart_indicator_source_open__option,
+          }),
+          price: intl.formatMessage({ id: ETranslations.global_price }),
+          time: intl.formatMessage({ id: ETranslations.global_time }),
+          volume: intl.formatMessage({
+            id: ETranslations.market_chart_indicator_vol__title,
+          }),
+        },
       }),
       [intl],
     );
@@ -968,10 +1032,11 @@ const TradingViewNativeContent = memo(
             indicator,
             maxSelectableSubIndicatorCount,
             settings: currentSettings,
+            requireVisiblePlots: mobileAxes,
           }),
         );
       },
-      [maxSelectableSubIndicatorCount, setIndicatorSettings],
+      [maxSelectableSubIndicatorCount, mobileAxes, setIndicatorSettings],
     );
     const handleQuickBarIndicatorPress = useCallback(
       (indicator: ITradingViewIndicatorOption) => {
@@ -996,10 +1061,11 @@ const TradingViewNativeContent = memo(
             replaceMainIndicators,
             replaceSubIndicators,
             settings: currentSettings,
+            requireVisiblePlots: mobileAxes,
           }),
         );
       },
-      [setIndicatorSettings],
+      [mobileAxes, setIndicatorSettings],
     );
     const handleExitFullscreen = useCallback(() => {
       if (isNativeChartFullscreen) {
@@ -1110,7 +1176,7 @@ const TradingViewNativeContent = memo(
       openFullscreenIndicatorPanel();
     }, [openFullscreenIndicatorPanel]);
     const handleIndicatorSettingsPress = useCallback(
-      (indicator?: ITradingViewNativeAnyIndicator) => {
+      (indicator?: ITradingViewNativeAnyIndicator, instanceId?: string) => {
         if (nativeControlsLayoutMode !== 'desktop') {
           pendingIndicatorSettingsRef.current = undefined;
           // Native fullscreen edits in place: a modal route would leave
@@ -1133,7 +1199,8 @@ const TradingViewNativeContent = memo(
         }
         showTradingViewNativeIndicatorSettingsDialog({
           displayMode: 'full',
-          initialIndicatorId: indicator,
+          // The pressed pane's own entry when its indicator has several.
+          initialIndicatorId: instanceId ?? indicator,
           intl,
           storageNamespace,
           onConfirm: (nextValue) => setIndicatorSettings(nextValue),
@@ -1152,6 +1219,17 @@ const TradingViewNativeContent = memo(
         setIndicatorSettings,
         storageNamespace,
       ],
+    );
+
+    const getCalendarInitialTimeRange = useCallback(
+      () =>
+        buildTradingViewNativeCalendarInitialTimeRange({
+          interval: intervalConfig.activeInterval,
+          // With no candle in view there is no range to open on. The time
+          // range then starts on today, and going to it shows candles again.
+          visibleRange: getVisibleTimeRange({ requireCandleInView: true }),
+        }),
+      [getVisibleTimeRange, intervalConfig.activeInterval],
     );
 
     const handleCalendarPanelSubmit = useCallback(
@@ -1235,6 +1313,19 @@ const TradingViewNativeContent = memo(
       onNativeSubIndicatorCountChange?.(visibleSubIndicatorCount);
     }, [onNativeSubIndicatorCountChange, visibleSubIndicatorCount]);
 
+    const indicatorLabelSize = mobileControlsAppearance?.denseIndicators
+      ? '$bodySm'
+      : '$bodyMd';
+    const priceAxisFontSize = mobileAxes
+      ? getFontSize('$bodyXs')
+      : PRICE_AXIS_FONT_SIZE_BY_MODE[nativeChartDisplayMode ?? 'default'];
+    let timeAxisFontSize =
+      isCompactDisplayMode || isMarketDetail
+        ? TRADING_VIEW_NATIVE_COMPACT_TIME_AXIS_FONT_SIZE
+        : undefined;
+    if (mobileAxes) {
+      timeAxisFontSize = priceAxisFontSize;
+    }
     const isMobileControlsLayout = nativeControlsLayoutMode !== 'desktop';
     const nativeIndicatorQuickBar = useMemo(
       () =>
@@ -1245,6 +1336,9 @@ const TradingViewNativeContent = memo(
             backgroundColor={defaultBackgroundColor}
             activeIndicatorValues={activeIndicatorValues}
             dense={mobileControlsAppearance?.denseIndicators}
+            labelSize={mobileAxes ? indicatorLabelSize : undefined}
+            selectedFontWeight={mobileAxes ? '600' : undefined}
+            itemGap={mobileAxes ? '$5' : undefined}
             mainIndicators={mainIndicators}
             subIndicators={subIndicators}
             canToggleIndicatorOn={canToggleIndicatorOn}
@@ -1278,6 +1372,8 @@ const TradingViewNativeContent = memo(
         isCompactDisplayMode,
         isMobileControlsLayout,
         mainIndicators,
+        mobileAxes,
+        indicatorLabelSize,
         mobileControlsAppearance,
         showNativeIndicatorQuickBar,
         subIndicators,
@@ -1416,6 +1512,12 @@ const TradingViewNativeContent = memo(
       layoutId,
       storageNamespace,
     });
+    // A drawing color saved as a theme token is shown as the theme has it now.
+    const restoreDrawingColor = useCallback(
+      (color: string) =>
+        getTradingViewSettingsThemeColorHex(color, themeColors),
+      [themeColors],
+    );
     // Pane order and heights follow the indicator settings they arrange: one
     // set per namespace, plus one per split-view panel.
     const indicatorPanesStorageKey = `${storageNamespace ?? 'market'}${
@@ -1437,6 +1539,7 @@ const TradingViewNativeContent = memo(
           drawingStorageKey={drawingStorageKey}
           indicatorPanesStorageKey={indicatorPanesStorageKey}
           loadDrawingHistory={loadDrawingHistory}
+          restoreDrawingColor={restoreDrawingColor}
           prioritizePageScroll={
             prioritizePageScroll && !isNativeChartFullscreen
           }
@@ -1471,6 +1574,7 @@ const TradingViewNativeContent = memo(
           priceSelectionLabel={priceSelectionLabel}
           onInteractionChange={onInteractionChange}
           extendTimeAxisBorderToCanvasEdge={
+            extendTimeAxisBorderToCanvasEdge ||
             isCompactDisplayMode ||
             Boolean(platformEnv.isWeb || platformEnv.isDesktop)
           }
@@ -1496,23 +1600,22 @@ const TradingViewNativeContent = memo(
               ? TRADING_VIEW_NATIVE_COMPACT_PRICE_AXIS_TICK_COUNT
               : undefined
           }
-          priceAxisFontSize={
-            PRICE_AXIS_FONT_SIZE_BY_MODE[nativeChartDisplayMode ?? 'default']
-          }
+          priceAxisFontSize={priceAxisFontSize}
           // A compact chart has no room for the candle's price row; it keeps
           // the full chart's indicator rows.
           marketDetailLayout={isMarketDetail}
+          holdToInspect={holdToInspect}
+          compactPriceLabels={compactPriceLabels}
           showLegend={showMainIndicators}
           showPriceLegend={!isCompactDisplayMode}
-          timeAxisFontSize={
-            isCompactDisplayMode || isMarketDetail
-              ? TRADING_VIEW_NATIVE_COMPACT_TIME_AXIS_FONT_SIZE
-              : undefined
-          }
+          timeAxisFontSize={timeAxisFontSize}
           timeAxisHeight={timeAxisHeight}
-          timeAxisBorderWidth={isCompactDisplayMode ? 0.5 : undefined}
+          timeAxisBorderWidth={
+            timeAxisBorderWidth ?? (isCompactDisplayMode ? 0.5 : undefined)
+          }
           onChartWidthChange={setChartWidth}
           onChartUnavailable={handleChartUnavailable}
+          onCrosshairVisibleChange={setIsCrosshairVisible}
           onSubIndicatorSettingsPress={handleIndicatorSettingsPress}
           onViewportRequestApplied={handleViewportRequestApplied}
           onVisiblePointRangeChange={handleVisiblePointRangeChange}
@@ -1521,6 +1624,7 @@ const TradingViewNativeContent = memo(
           subIndicatorPanes={chartSubIndicatorPanes}
           testID={testID}
           viewportRequest={viewportRequest}
+          zeroVolumeIsMissing={source.kind === 'stock'}
         />
         {!isChartUnavailable && showChartLoadingMask ? (
           <TradingViewChartLoadingMask
@@ -1570,10 +1674,12 @@ const TradingViewNativeContent = memo(
             onChartSwitch={onChartSwitch}
           />
         ) : null}
+        {/* The crosshair data panel takes the corner the button sits in. */}
         {!isChartUnavailable &&
         !showChartLoadingMask &&
         isMobileControlsLayout &&
         !isNativeChartFullscreen &&
+        !isCrosshairVisible &&
         onNativeChartFullscreenChange ? (
           <TradingViewNativeFullscreenButton
             appearance={mobileControlsAppearance?.fullscreenButton}
@@ -1602,6 +1708,7 @@ const TradingViewNativeContent = memo(
       getSourceLabel: layoutsController?.getSourceLabel,
       interval: '',
       source,
+      subIndicatorSettings: subIndicatorSettingsSnapshot,
     });
     exportContextRef.current = {
       getSourceLabel: layoutsController?.getSourceLabel,
@@ -1611,6 +1718,7 @@ const TradingViewNativeContent = memo(
           (option) => option.value === displayedInterval.value,
         )?.label ?? displayedInterval.value,
       source,
+      subIndicatorSettings: subIndicatorSettingsSnapshot,
     };
     const handleExportChartData = useCallback(() => {
       void (async () => {
@@ -1620,7 +1728,13 @@ const TradingViewNativeContent = memo(
           getTradingViewNativeChartDataFileName,
           saveTradingViewNativeChartDataCsv,
         } = await import('./layouts/chartDataExport');
-        const csv = buildTradingViewNativeChartDataCsv(chartDataRef.current);
+        const csv = buildTradingViewNativeChartDataCsv({
+          ...chartDataRef.current,
+          // Worked out at the press: only an export needs the panes' names.
+          subIndicatorPaneLabels: getTradingViewNativeSubIndicatorPaneLabels(
+            exportContextRef.current.subIndicatorSettings,
+          ),
+        });
         if (!csv) {
           Toast.error({
             title: intl.formatMessage({ id: ETranslations.global_no_data }),
@@ -1669,6 +1783,7 @@ const TradingViewNativeContent = memo(
         storageNamespace={storageNamespace}
         activeChartType={chartType}
         calendarAvailableTimeRange={calendarAvailableTimeRange}
+        getCalendarInitialTimeRange={getCalendarInitialTimeRange}
         compactMobileLayout={isCompactDisplayMode}
         mobileControlsPaddingHorizontal={mobileControlsPaddingHorizontal}
         enableNativeChartSettings={enableNativeChartSettings}
@@ -1678,7 +1793,7 @@ const TradingViewNativeContent = memo(
             : undefined
         }
         mobileSettingsControl={
-          mobileSettingsControl && mobileControlsAppearance ? (
+          mobileSettingsControl && mobileControlsAppearance?.settingsButton ? (
             <TradingViewToolbarButtonAppearanceContext.Provider
               value={mobileControlsAppearance.settingsButton}
             >
@@ -1693,6 +1808,7 @@ const TradingViewNativeContent = memo(
         intervalConfig={intervalConfig}
         activeIndicatorValues={activeIndicatorValues}
         maxSelectableSubIndicatorCount={maxSelectableSubIndicatorCount}
+        subIndicatorPaneCounts={subIndicatorPaneCounts}
         layoutMode={nativeControlsLayoutMode}
         flushDesktopControls={nativeControlsFlushHorizontalInset}
         leadingControl={nativeControlsLeading}

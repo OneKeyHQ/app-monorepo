@@ -1,17 +1,46 @@
 import { useCallback, useMemo, useRef } from 'react';
 
+import BigNumber from 'bignumber.js';
+
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
-import type { IBorrowReserveItem } from '@onekeyhq/shared/types/staking';
+import type {
+  IBorrowBalance,
+  IBorrowReserveItem,
+  IBorrowToken,
+} from '@onekeyhq/shared/types/staking';
 
 import { hasPositiveBorrowBalance } from '../../../components/borrowBalance.utils';
 import { getBorrowAssetByReserveAddress } from '../../../components/borrowReserve.utils';
 
+// One line of the page's Your position (12-04): the token, what is held of
+// it and, for a supply, the rate it earns
+export type IReservePositionRow = {
+  token: IBorrowToken;
+  balance: IBorrowBalance;
+  apy?: string;
+};
+
+// What the account supplies as collateral in the market, the largest first:
+// the Loans window starts its pair on it (P293)
+export type IReserveMarketCollateral = {
+  symbol: string;
+  reserveAddress: string;
+  contractAddress: string;
+};
+
+const fiatOf = (balance?: Partial<IBorrowBalance>) => {
+  const value = new BigNumber(balance?.fiatValue ?? '');
+  return value.isFinite() ? value : new BigNumber(0);
+};
+
 /**
  * What the account holds of the reserve, from the market's own list (the
- * Borrow page's My Supply and My Borrow): whether it supplies it and whether
- * it borrows it. A failed read keeps the last one for the same account
+ * Borrow page's My Supply and My Borrow): whether and how much it supplies
+ * and borrows of it, whether it owes anything in the market (the Health
+ * Factor applies) and what it supplies there as collateral. A failed read
+ * keeps the last one for the same account
  */
 export function useReserveAccountPosition({
   accountId,
@@ -93,9 +122,49 @@ export function useReserveAccountPosition({
       assets: reserves?.borrowed?.assets,
       reserveAddress,
     });
+    const hasSupplied = hasPositiveBorrowBalance(supplied?.suppliedAmount);
+    const hasBorrowed = hasPositiveBorrowBalance(borrowed?.borrowedAmount);
+    // Another token than this one: the loan is this token
+    const collateral = (reserves?.supplied?.assets ?? [])
+      .filter(
+        (asset) =>
+          asset !== supplied &&
+          hasPositiveBorrowBalance(asset.suppliedAmount) &&
+          asset.usageAsCollateral !== false &&
+          asset.canBeCollateral !== false,
+      )
+      .toSorted(
+        (a, b) =>
+          fiatOf(b.suppliedAmount).comparedTo(fiatOf(a.suppliedAmount)) ?? 0,
+      )[0];
+    const suppliedRow: IReservePositionRow | undefined =
+      supplied && hasSupplied
+        ? {
+            token: supplied.token,
+            balance: supplied.suppliedAmount,
+            apy: supplied.apyDetail?.apy,
+          }
+        : undefined;
+    const borrowedRow: IReservePositionRow | undefined =
+      borrowed && hasBorrowed
+        ? { token: borrowed.token, balance: borrowed.borrowedAmount }
+        : undefined;
+    const marketCollateral: IReserveMarketCollateral | undefined = collateral
+      ? {
+          symbol: collateral.token.symbol,
+          reserveAddress: collateral.reserveAddress,
+          contractAddress: collateral.token.address,
+        }
+      : undefined;
     return {
-      hasSupplied: hasPositiveBorrowBalance(supplied?.suppliedAmount),
-      hasBorrowed: hasPositiveBorrowBalance(borrowed?.borrowedAmount),
+      hasSupplied,
+      hasBorrowed,
+      supplied: suppliedRow,
+      borrowed: borrowedRow,
+      hasMarketDebt: (reserves?.borrowed?.assets ?? []).some((asset) =>
+        hasPositiveBorrowBalance(asset.borrowedAmount),
+      ),
+      marketCollateral,
     };
   }, [reserveAddress, reserves]);
 

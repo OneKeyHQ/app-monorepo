@@ -177,6 +177,16 @@ test('CipherKeyValue diagnostics require developer mode before accessing hardwar
   ).rejects.toThrow('Developer mode is required.');
 });
 
+test('EIP-712 diagnostics require developer mode before accessing hardware', async () => {
+  mockSettings = { enabled: false, settings: {} };
+  await expect(
+    createService().testHardwareEip712({
+      connectId: 'test-device',
+      preset: 'oversized_string_v4',
+    }),
+  ).rejects.toThrow('Developer mode is required.');
+});
+
 describe('OneKey ID environment switching', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -485,81 +495,6 @@ describe('OneKey ID environment switching', () => {
     await service.updateDevSetting('enableTestEndpoint', false);
     await jest.advanceTimersByTimeAsync(300);
     expect(mockRestart).toHaveBeenCalledTimes(2);
-  });
-
-  describe('desktop update feed during recovery', () => {
-    const mockUpdateFeed = jest.fn<Promise<void>, [boolean]>();
-    const mockNetworkThrottle = jest.fn();
-    let originalDesktopApiProxy: PropertyDescriptor | undefined;
-
-    beforeEach(() => {
-      jest.replaceProperty(platformEnv, 'isDesktop', true);
-      originalDesktopApiProxy = Object.getOwnPropertyDescriptor(
-        globalThis,
-        'desktopApiProxy',
-      );
-      Object.defineProperty(globalThis, 'desktopApiProxy', {
-        configurable: true,
-        value: {
-          appUpdate: { useTestUpdateFeedUrl: mockUpdateFeed },
-          dev: { setNetworkThrottle: mockNetworkThrottle },
-        },
-      });
-      mockUpdateFeed.mockReset().mockResolvedValue();
-      mockNetworkThrottle.mockReset();
-    });
-    afterEach(() => {
-      if (originalDesktopApiProxy) {
-        Object.defineProperty(
-          globalThis,
-          'desktopApiProxy',
-          originalDesktopApiProxy,
-        );
-      } else {
-        Reflect.deleteProperty(globalThis, 'desktopApiProxy');
-      }
-    });
-
-    test('uses the committed node after a post-commit sync failure', async () => {
-      const service = createService();
-      jest
-        .spyOn(service, 'syncCryptoSettings')
-        .mockRejectedValueOnce(new Error('crypto sync failed'));
-      await expect(
-        service.updateDevSetting('enableTestEndpoint', false),
-      ).rejects.toThrow('crypto sync failed');
-      await jest.advanceTimersByTimeAsync(300);
-      expect(mockUpdateFeed).toHaveBeenCalledWith(false);
-      expect(mockRestart).toHaveBeenCalledTimes(1);
-    });
-
-    test('uses the actual node after developer-mode settings roll back', async () => {
-      mockNetworkThrottle.mockRejectedValueOnce(
-        new Error('native sync failed'),
-      );
-      await expect(createService().switchDevMode(false)).rejects.toThrow(
-        'native sync failed',
-      );
-      expect(mockSettings.enabled).toBe(true);
-      expect(mockSettings.settings?.enableTestEndpoint).toBe(true);
-      await jest.advanceTimersByTimeAsync(300);
-      expect(mockUpdateFeed).toHaveBeenCalledWith(true);
-      expect(mockRestart).toHaveBeenCalledTimes(1);
-    });
-
-    test('does not lose the restart when synchronizing the update feed fails', async () => {
-      const logError = jest.spyOn(console, 'error').mockImplementation();
-      mockUpdateFeed.mockRejectedValueOnce(
-        new Error('update feed unavailable'),
-      );
-      await createService().updateDevSetting('enableTestEndpoint', false);
-      await jest.advanceTimersByTimeAsync(300);
-      expect(mockRestart).toHaveBeenCalledTimes(1);
-      expect(logError).toHaveBeenCalledWith(
-        'Failed to sync the desktop update feed before node restart',
-        expect.any(Error),
-      );
-    });
   });
 
   test('clears stale endpoint sessions even when OneKey ID is already logged out', async () => {

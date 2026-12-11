@@ -23,10 +23,18 @@ function deferred<T>(): IDeferred<T> {
   return { promise, resolve, reject };
 }
 
+type IAccountReadParams = {
+  accountId: string;
+  networkId: string;
+  indexedAccountId: string;
+  requireComplete?: boolean;
+};
+
 // Every positions read the hook sends, in the order it sent them; the test
 // settles them in whatever order the scenario needs.
 const reads: IDeferred<IEarnPortfolioPositionsResponse>[] = [];
 const accountReads: string[] = [];
+const accountReadParams: IAccountReadParams[] = [];
 let mockAccountId = 'acc-1';
 let mockIndexedAccountId = 'idx-1';
 let mockSelectedAddress = 0;
@@ -51,14 +59,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
                 ? []
                 : [{ type: 'normal', networkId: 'evm--1', provider: 'morpho' }],
             )),
-      getEarnAvailableAccountsParams: ({
-        accountId,
-      }: {
-        accountId: string;
-      }) => {
-        accountReads.push(accountId);
+      getEarnAvailableAccountsParams: (params: IAccountReadParams) => {
+        accountReads.push(params.accountId);
+        accountReadParams.push(params);
         return Promise.resolve([
-          { networkId: 'evm--1', accountAddress: accountId },
+          { networkId: 'evm--1', accountAddress: params.accountId },
         ]);
       },
       getPortfolioPositions: () => {
@@ -102,6 +107,12 @@ jest.mock('../../../hooks/useEarnAccountKey', () => ({
 
 import { act, render, renderHook } from '@testing-library/react-native';
 
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
 import { useEarnPortfolioPositions } from './useEarnPortfolioPositions';
@@ -144,6 +155,7 @@ describe('useEarnPortfolioPositions read order', () => {
   beforeEach(() => {
     reads.length = 0;
     accountReads.length = 0;
+    accountReadParams.length = 0;
     mockAccountId = 'acc-1';
     mockIndexedAccountId = 'idx-1';
     mockSelectedAddress = 0;
@@ -153,6 +165,34 @@ describe('useEarnPortfolioPositions read order', () => {
     mockDiscoveryFailure = false;
     mockAssetReadQueue = [];
   });
+
+  it.each([
+    { platform: 'Electron, web and extension', isNative: false, strict: true },
+    { platform: 'native', isNative: true, strict: false },
+  ])(
+    'requires a complete earn account read only off native: $platform',
+    async ({ isNative, strict }) => {
+      const wasNative = platformEnv.isNative;
+      platformEnv.isNative = isNative;
+      try {
+        const { unmount } = renderHook(() =>
+          useEarnPortfolioPositions({ isActive: true }),
+        );
+        await act(flush);
+        unmount();
+      } finally {
+        platformEnv.isNative = wasNative;
+      }
+      expect(accountReadParams).toStrictEqual([
+        {
+          ...(strict && { requireComplete: true }),
+          accountId: 'acc-1',
+          networkId: getNetworkIdsMap().onekeyall,
+          indexedAccountId: 'idx-1',
+        },
+      ]);
+    },
+  );
 
   it('distinguishes a failed first positions read from a successful empty portfolio and clears the error on retry', async () => {
     const { result } = renderHook(() =>
@@ -795,6 +835,110 @@ describe('useEarnPortfolioPositions read order', () => {
     await act(flush);
     expect(reads).toHaveLength(1);
   });
+
+  it('does not reread 21 complete scopes on reopen, while explicit refresh bypasses them', async () => {
+    const assets = Array.from({ length: 21 }, (_, index) => ({
+      type: 'normal',
+      networkId: 'evm--1',
+      provider: `provider-${index}`,
+    }));
+    mockAssetReadQueue = [assets, assets, assets].map((rows) =>
+      Promise.resolve(rows),
+    );
+    const first = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    for (const offset of [0, 8, 16]) {
+      await act(async () => {
+        await flush();
+        reads.slice(offset, offset + 8).forEach((read) => {
+          read.resolve({ positions: {}, protocolSummaries: [], errors: [] });
+        });
+        await flush();
+      });
+    }
+    expect(reads).toHaveLength(21);
+    expect(first.result.current.hasError).toBe(false);
+    mockInitialCache = mockLatestCache;
+    first.unmount();
+
+    const reopened = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    expect(accountReads).toHaveLength(2);
+    expect(reads).toHaveLength(21);
+    expect(reopened.result.current.isLoading).toBe(false);
+    expect(reopened.result.current.hasError).toBe(false);
+
+    await act(async () => {
+      void reopened.result.current.refresh();
+      await flush();
+    });
+    expect(reads).toHaveLength(29);
+    reopened.unmount();
+  });
+
+  it('coalesces a position scope still reading when the page is reopened', async () => {
+    const first = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    mockInitialCache = mockLatestCache;
+    first.unmount();
+    const reopened = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    expect(reads).toHaveLength(1);
+    await act(async () => {
+      reads[0].resolve(response('complete'));
+      await flush();
+    });
+    expect(amountsOf(reopened.result.current.response)).toEqual(['complete']);
+  });
+
+  it.each(['expiry', 'settlement'] as const)(
+    'revalidates complete scopes on reopen after %s',
+    async (reason) => {
+      const first = renderHook(() =>
+        useEarnPortfolioPositions({ isActive: true }),
+      );
+      await act(flush);
+      await act(async () => {
+        reads[0].resolve(response('cached'));
+        await flush();
+      });
+      mockInitialCache = mockLatestCache;
+      first.unmount();
+
+      const now = Date.now();
+      const clock =
+        reason === 'expiry'
+          ? jest.spyOn(Date, 'now').mockReturnValue(now + 21_000)
+          : undefined;
+      try {
+        if (reason === 'settlement') {
+          appEventBus.emit(EAppEventBusNames.EarnServerOrderSettled, {
+            accountId: 'acc-1',
+            indexedAccountId: 'idx-1',
+            provider: 'morpho',
+            networkId: 'evm--1',
+            orderId: 'settled-order',
+            status: 'success',
+          });
+        }
+        const reopened = renderHook(() =>
+          useEarnPortfolioPositions({ isActive: true }),
+        );
+        await act(flush);
+        expect(reads).toHaveLength(2);
+        expect(amountsOf(reopened.result.current.response)).toEqual(['cached']);
+      } finally {
+        clock?.mockRestore();
+      }
+    },
+  );
 
   it('does not let a retained account A refresh publish into account B', async () => {
     const { result, rerender } = renderHook(() =>
