@@ -11,6 +11,7 @@ type IPage = {
 };
 
 const mockFetch = jest.fn<Promise<IPage>, [unknown]>();
+const mockMergeFetch = jest.fn<Promise<IPage>, [unknown]>();
 const mockFilterQueryFailed = jest.fn<void, [unknown]>();
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -18,6 +19,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceHistory: {
       fetchAccountHistory: (params: unknown) => mockFetch(params),
+      fetchAccountHistoryForMergeDerive: (params: unknown) =>
+        mockMergeFetch(params),
     },
   },
 }));
@@ -58,7 +61,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-type IProps = { tokenIdOnNetwork?: string; refreshKey: string };
+type IProps = {
+  tokenIdOnNetwork?: string;
+  refreshKey: string;
+  rangeStart?: number;
+  mergeDeriveIndexedAccountId?: string;
+};
 
 function renderQuery(initialProps: IProps) {
   return renderHook(
@@ -67,8 +75,9 @@ function renderQuery(initialProps: IProps) {
         enabled: true,
         accountId: 'account',
         networkId: 'evm--1',
+        mergeDeriveIndexedAccountId: props.mergeDeriveIndexedAccountId,
         tokenIdOnNetwork: props.tokenIdOnNetwork,
-        rangeStart: undefined,
+        rangeStart: props.rangeStart,
         rangeEnd: undefined,
         filterScam: true,
         filterLowValue: true,
@@ -82,7 +91,42 @@ function renderQuery(initialProps: IProps) {
 describe('useHistoryServerQuery', () => {
   beforeEach(() => {
     mockFetch.mockReset();
+    mockMergeFetch.mockReset();
     mockFilterQueryFailed.mockReset();
+  });
+
+  it('keeps paging when only the first page holds older saved rows', async () => {
+    // The first page mixes in locally saved transactions of any age.
+    mockFetch.mockResolvedValueOnce({
+      txs: [tx('saved-old', 10), tx('in-range', 300)],
+      hasMoreOnChainHistory: true,
+      next: 'c1',
+    });
+    mockFetch.mockResolvedValueOnce(page([tx('page-2', 200)]));
+    const { result } = renderQuery({ refreshKey: 'r1', rangeStart: 100 });
+    await waitFor(() => expect(result.current.txs).toHaveLength(3));
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls[1]?.[0]).toEqual(
+      expect.objectContaining({ page: 2, cursor: 'c1', minTimestampMs: 100 }),
+    );
+  });
+
+  it('asks the merged history of every derive type when the list merges them', async () => {
+    mockMergeFetch.mockResolvedValueOnce(page([tx('legacy', 5)]));
+    const { result } = renderQuery({
+      refreshKey: 'r1',
+      rangeStart: 1,
+      mergeDeriveIndexedAccountId: 'indexed-1',
+    });
+    await waitFor(() => expect(result.current.txs).toHaveLength(1));
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(mockMergeFetch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        indexedAccountId: 'indexed-1',
+        networkId: 'evm--1',
+        minTimestampMs: 1,
+      }),
+    );
   });
 
   it('keeps the last answer up while a refresh loads and when it fails', async () => {

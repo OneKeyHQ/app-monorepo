@@ -84,6 +84,8 @@ export function useHistoryFilteredList(
     isAllNetworks: boolean;
     accountId?: string;
     networkId?: string;
+    // Set when the list merges every derive type's history (BTC, LTC).
+    mergeDeriveIndexedAccountId?: string;
     loadMore?: () => unknown;
     isLoadingMore?: boolean;
   },
@@ -105,6 +107,7 @@ export function useHistoryFilteredList(
     isAllNetworks,
     accountId,
     networkId,
+    mergeDeriveIndexedAccountId,
     loadMore,
     isLoadingMore,
   } = list;
@@ -185,6 +188,7 @@ export function useHistoryFilteredList(
       enabled && !isAllNetworks && (!!serverToken || rangeStart !== undefined),
     accountId,
     networkId,
+    mergeDeriveIndexedAccountId,
     tokenIdOnNetwork: serverToken?.tokenIdOnNetwork,
     rangeStart,
     rangeEnd,

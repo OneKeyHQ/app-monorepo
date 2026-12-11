@@ -32,6 +32,7 @@ export function useHistoryServerQuery({
   enabled,
   accountId,
   networkId,
+  mergeDeriveIndexedAccountId,
   tokenIdOnNetwork,
   rangeStart,
   rangeEnd,
@@ -43,6 +44,9 @@ export function useHistoryServerQuery({
   enabled: boolean;
   accountId?: string;
   networkId?: string;
+  // BTC and LTC wallets that list every derive type's history together ask
+  // for all of them, as the list does.
+  mergeDeriveIndexedAccountId?: string;
   // undefined = any token; '' = the native coin.
   tokenIdOnNetwork?: string;
   rangeStart?: number;
@@ -60,6 +64,7 @@ export function useHistoryServerQuery({
       ? [
           accountId,
           networkId,
+          mergeDeriveIndexedAccountId ?? '',
           tokenIdOnNetwork ?? '*',
           rangeStart ?? '',
           rangeEnd ?? '',
@@ -95,8 +100,7 @@ export function useHistoryServerQuery({
       let hasMore = true;
       for (let page = 1; page <= MAX_PAGES && hasMore; page += 1) {
         reachedPage = page;
-        const r = await backgroundApiProxy.serviceHistory.fetchAccountHistory({
-          accountId,
+        const common = {
           networkId,
           tokenIdOnNetwork,
           filterScam,
@@ -106,13 +110,24 @@ export function useHistoryServerQuery({
           minTimestampMs: rangeStart,
           maxTimestampMs: rangeEnd,
           ...(page > 1 ? { page, cursor } : {}),
-        });
+        };
+        const r = mergeDeriveIndexedAccountId
+          ? await backgroundApiProxy.serviceHistory.fetchAccountHistoryForMergeDerive(
+              { ...common, indexedAccountId: mergeDeriveIndexedAccountId },
+            )
+          : await backgroundApiProxy.serviceHistory.fetchAccountHistory({
+              ...common,
+              accountId,
+            });
         if (cancelled) return;
         r.txs.forEach((tx) => rows.set(tx.id, tx));
         cursor = r.next;
         hasMore = !!r.hasMoreOnChainHistory && !!cursor;
-        // Indexer chains only take an upper bound: stop once past the start.
+        // Indexer chains only take an upper bound: stop once an on-chain page
+        // is past the start. The first page also carries the locally saved
+        // transactions, whatever their age, so it can't tell.
         if (
+          page > 1 &&
           rangeStart !== undefined &&
           r.txs.some((tx) => getHistoryTxTime(tx) < rangeStart)
         ) {
@@ -153,6 +168,7 @@ export function useHistoryServerQuery({
     queryKey,
     accountId,
     networkId,
+    mergeDeriveIndexedAccountId,
     tokenIdOnNetwork,
     rangeStart,
     rangeEnd,

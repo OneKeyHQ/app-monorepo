@@ -836,6 +836,9 @@ function TxHistoryListContainer(
       isAllNetworks: isAllNetworksList,
       accountId: account?.id,
       networkId: network?.id,
+      mergeDeriveIndexedAccountId: mergeDeriveAddressData
+        ? indexedAccount?.id
+        : undefined,
       loadMore: loadMoreEnabled ? loadMore : undefined,
       isLoadingMore,
     },
