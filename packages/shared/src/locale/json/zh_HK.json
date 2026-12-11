@@ -6489,6 +6489,8 @@
   "swap.total_saved": "總共節省",
   "swap_account.to_address_edit_button": "重設",
   "swap_button_trade_again": "再次交易",
+  "swap_enable_network_trading__action": "啟用 {network} 網絡交易",
+  "swap_enable_token_trading__action": "啟用 {token} 交易",
   "swap_history.all_history": "所有交易紀錄",
   "swap_history.all_history_title": "清除所有交易紀錄",
   "swap_history.pending_history": "待成交的交易紀錄",

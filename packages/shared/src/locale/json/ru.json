@@ -6489,6 +6489,8 @@
   "swap.total_saved": "Всего сэкономлено",
   "swap_account.to_address_edit_button": "Сброс",
   "swap_button_trade_again": "Повторить",
+  "swap_enable_network_trading__action": "Включить торговлю в сети {network}",
+  "swap_enable_token_trading__action": "Включить торговлю {token}",
   "swap_history.all_history": "Вся история",
   "swap_history.all_history_title": "Очистить всю историю",
   "swap_history.pending_history": "История ожидания",
