@@ -5380,6 +5380,8 @@ export enum ETranslations {
   receive_from_another_wallet_desc = 'receive_from_another_wallet_desc',
   receive_from_exchange = 'receive_from_exchange',
   receive_other_exchanges = 'receive_other_exchanges',
+  receive_swap_to_token__title = 'receive_swap_to_token__title',
+  receive_swap_use_other_tokens__desc = 'receive_swap_use_other_tokens__desc',
   receive_token__title = 'receive_token__title',
   receive_token_list_footer_text = 'receive_token_list_footer_text',
   receive_token_tab__title = 'receive_token_tab__title',

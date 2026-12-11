@@ -5375,6 +5375,8 @@
   "receive_from_another_wallet_desc": "Ricevi usando il tuo indirizzo del wallet",
   "receive_from_exchange": "Ricevi dall’exchange",
   "receive_other_exchanges": "Altre borse",
+  "receive_swap_to_token__title": "Scambia in {token}",
+  "receive_swap_use_other_tokens__desc": "Usa i tuoi altri token",
   "receive_token__title": "Ricevi {token}",
   "receive_token_list_footer_text": "Non riesci a trovare il token? Prova a cercare",
   "receive_token_tab__title": "Token",
