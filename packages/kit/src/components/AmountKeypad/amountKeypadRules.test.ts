@@ -1,3 +1,5 @@
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+
 import {
   applyAmountKey,
   fitAmountKeypadRowHeight,
@@ -92,6 +94,30 @@ describe('parseAmountText', () => {
     expect(parseAmountText('-3', { decimalSeparator: '.' })).toBeUndefined();
     expect(parseAmountText('abc', { decimalSeparator: '.' })).toBeUndefined();
     expect(parseAmountText('.', { decimalSeparator: '.' })).toBeUndefined();
+  });
+
+  it('refuses a negative whichever minus sign it carries', () => {
+    // Hyphen-minus, minus sign, en dash, full-width and small hyphen-minus
+    for (const text of ['-5', '−5', '–5', '－5', '﹣5', '- 5']) {
+      expect(parseAmountText(text, { decimalSeparator: '.' })).toBeUndefined();
+    }
+  });
+
+  it('reads the app language groups: spaces and Indian grouping', () => {
+    const { locale } = appLocale.intl;
+    try {
+      appLocale.intl.locale = 'fr-FR';
+      expect(parseAmountText('1 234,50')).toBe('1234.5');
+      expect(parseAmountText('1 234,50')).toBe('1234.5');
+      expect(parseAmountText('1.234,5')).toBe('1234.5');
+      expect(parseAmountText('1 23')).toBeUndefined();
+      appLocale.intl.locale = 'hi-IN';
+      expect(parseAmountText('1,23,456.78')).toBe('123456.78');
+      expect(parseAmountText('1,234,567')).toBe('1234567');
+      expect(parseAmountText('1,5')).toBeUndefined();
+    } finally {
+      appLocale.intl.locale = locale;
+    }
   });
 
   it('rounds extra decimals down to maxDecimals', () => {

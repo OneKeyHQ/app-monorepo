@@ -1086,7 +1086,11 @@ function HeadlessBuyPage() {
                         </LayoutAnimationConfig>
                       </Stack>
                     }
-                    onExternalInput={handleAmountExternalInput}
+                    // Only while the amount is being edited: in review a key
+                    // must not change the amount under the order
+                    onExternalInput={
+                      mode === 'input' ? handleAmountExternalInput : undefined
+                    }
                     width="100%"
                   />
                 </AmountRejectShake>

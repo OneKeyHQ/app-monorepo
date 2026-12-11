@@ -74,30 +74,95 @@ export function getAppDecimalSeparator(): string {
   return LOCALE_SEPARATORS[appLocale.intl.locale]?.decimal ?? '.';
 }
 
+// The space-like group separators the app's locales use (and a plain space
+// typed for them)
+const SPACE_GROUP_SEPARATORS = new Set([' ', '\u00A0', '\u202F']);
+// Signs a pasted negative can carry: the hyphen-minus, hyphens and dashes,
+// the minus sign, and the small and full-width hyphen-minus
+const MINUS_SIGNS = '\\-\\u2010-\\u2015\\u2212\\uFE58\\uFE63\\uFF0D';
+
+const escapeRegExp = (value: string) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The number's digits with its groups and decimal separator taken out, if it
+// reads as one number with this group separator
+function readGroupedNumber(
+  numberText: string,
+  {
+    decimalSeparator,
+    groupSeparator,
+    indianGrouping,
+  }: {
+    decimalSeparator: string;
+    groupSeparator: string;
+    indianGrouping: boolean;
+  },
+): string | undefined {
+  const text = SPACE_GROUP_SEPARATORS.has(groupSeparator)
+    ? numberText.replace(/[ \u00A0\u202F]/g, groupSeparator)
+    : numberText;
+  const group = escapeRegExp(groupSeparator);
+  const decimal = escapeRegExp(decimalSeparator);
+  const integerParts = [`\\d{1,3}(?:${group}\\d{3})+`, '\\d+'];
+  // 1,23,456: threes at the end, then twos
+  if (indianGrouping)
+    integerParts.push(`\\d{1,2}(?:${group}\\d{2})*${group}\\d{3}`);
+  const readsAsNumber = new RegExp(
+    `^(?:${integerParts.join('|')})?(?:${decimal}\\d*)?$`,
+  ).test(text);
+  if (!readsAsNumber) return undefined;
+  return text.split(groupSeparator).join('').replace(decimalSeparator, '.');
+}
+
 // Reads pasted text as one amount in the app's number format, or returns
 // undefined. Exactly one number is taken, so "1,5" in English can't become
-// 15 and "0.5 SOL (≈ $33)" can't merge into 0.533. Group separators must
-// come in threes; extra decimals are dropped (rounded down).
+// 15 and "0.5 SOL (≈ $33)" can't merge into 0.533; a negative is refused
+// whichever minus sign it carries. Groups are the app language's own (a
+// space in French, Indian grouping in Hindi) or the other of "." and ","
+// from the decimal separator, in threes; extra decimals are dropped
+// (rounded down).
 export function parseAmountText(
   text: string,
   {
     maxDecimals,
-    decimalSeparator = getAppDecimalSeparator(),
+    decimalSeparator,
   }: { maxDecimals?: number; decimalSeparator?: string } = {},
 ): string | undefined {
-  const numbers = (text.match(/-?[\d.,]+/g) ?? []).filter((part) =>
-    /\d/.test(part),
-  );
-  if (numbers.length !== 1 || numbers[0].startsWith('-')) return undefined;
+  // An explicit decimal separator brings only its counterpart as the group
+  const locale =
+    decimalSeparator === undefined
+      ? LOCALE_SEPARATORS[appLocale.intl.locale]
+      : undefined;
+  const decimal = decimalSeparator ?? getAppDecimalSeparator();
+  const counterpart = decimal === ',' ? '.' : ',';
+  const localeGroup = locale?.grouping ?? counterpart;
+  const spaceGap = SPACE_GROUP_SEPARATORS.has(localeGroup)
+    ? '(?:[ \\u00A0\\u202F][\\d.,]+)*'
+    : '';
+  const numbers = (
+    text.match(new RegExp(`[${MINUS_SIGNS}]?\\s*[\\d.,]+${spaceGap}`, 'g')) ??
+    []
+  )
+    .map((part) => part.trim())
+    .filter((part) => /\d/.test(part));
+  if (numbers.length !== 1) return undefined;
   const [numberText] = numbers;
-  const groupSeparator = decimalSeparator === ',' ? '.' : ',';
-  const readsAsNumber = new RegExp(
-    `^(?:\\d{1,3}(?:\\${groupSeparator}\\d{3})+|\\d+)?(?:\\${decimalSeparator}\\d*)?$`,
-  ).test(numberText);
-  if (!readsAsNumber) return undefined;
-  const amount = new BigNumber(
-    numberText.split(groupSeparator).join('').replace(decimalSeparator, '.'),
-  );
+  if (new RegExp(`^[${MINUS_SIGNS}]`).test(numberText)) return undefined;
+  const digits =
+    readGroupedNumber(numberText, {
+      decimalSeparator: decimal,
+      groupSeparator: localeGroup,
+      indianGrouping: Boolean(locale?.indianGrouping),
+    }) ??
+    (localeGroup === counterpart
+      ? undefined
+      : readGroupedNumber(numberText, {
+          decimalSeparator: decimal,
+          groupSeparator: counterpart,
+          indianGrouping: false,
+        }));
+  if (digits === undefined) return undefined;
+  const amount = new BigNumber(digits);
   if (amount.isNaN()) return undefined;
   if (
     maxDecimals !== undefined &&

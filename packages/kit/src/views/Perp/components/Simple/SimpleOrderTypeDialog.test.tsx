@@ -10,6 +10,7 @@ import type { IDialogShowProps } from '@onekeyhq/components';
 const intl = createIntl({ locale: 'en', onError: () => {} });
 let content: ReactNode;
 let pressKey: (key: string) => void;
+let keysHaveDecimal: boolean | undefined;
 const close = jest.fn();
 const dialogInstance = {
   close,
@@ -113,10 +114,13 @@ const mocks = {
   '@onekeyhq/kit/src/components/AmountKeypad': {
     AmountKeypadKeys: ({
       onKeyPress,
+      hasDecimal,
     }: {
       onKeyPress: (key: string) => void;
+      hasDecimal?: boolean;
     }) => {
       pressKey = onKeyPress;
+      keysHaveDecimal = hasDecimal;
       return null;
     },
   },
@@ -234,11 +238,14 @@ it('edits at the native caret and replaces or deletes the selected range', () =>
     fireEvent.select(input);
   };
   select(1, 1);
+  expect(keysHaveDecimal).toBe(true);
   act(() => pressKey('.'));
   expect(input.value).toBe('12.34');
   act(() => pressKey('8'));
   expect(input.value).toBe('182.34');
   select(1, 4);
+  // The selection holds the only decimal point, so a new one may replace it
+  expect(keysHaveDecimal).toBe(false);
   act(() => pressKey('.'));
   expect(input.value).toBe('1.34');
   select(0, 2);

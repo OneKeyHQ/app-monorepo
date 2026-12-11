@@ -218,7 +218,10 @@ function OrderTypeContent({
             <YStack mt="$2">
               <AmountKeypadKeys
                 testID="perps-limit-price-keypad"
-                hasDecimal={edit.price.includes('.')}
+                hasDecimal={(
+                  edit.price.slice(0, edit.selection.start) +
+                  edit.price.slice(edit.selection.end)
+                ).includes('.')}
                 isEmpty={!edit.price}
                 onKeyPress={pressPriceKey}
                 onClear={() => replacePrice('')}

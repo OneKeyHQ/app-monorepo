@@ -7,7 +7,7 @@ import {
 } from 'react';
 
 import { AutoSizeInputView } from '@onekeyfe/react-native-auto-size-input';
-import { StyleSheet, TextInput } from 'react-native';
+import { Platform, StyleSheet, TextInput } from 'react-native';
 import {
   type HybridView,
   callback as nitroCallback,
@@ -126,7 +126,11 @@ function AmountInputBridge({
         const added = text.split(INPUT_SENTINEL).join('');
         if (!text) {
           sendKey('Backspace');
-        } else if (added.length === 1) {
+        } else if (added.length === 1 && Platform.OS === 'android') {
+          // Android reports no hardware keys, so a lone character there is
+          // taken as typed. On iOS every typed key was reported above, so a
+          // change it didn't report is a paste, one digit included: it
+          // replaces the amount rather than adding to it.
           sendKey(added);
         } else if (added) {
           onExternalInput({ type: 'paste', text: added });
@@ -284,6 +288,13 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
             nativeInputRef.current = hybridViewRef;
           })}
         />
+        {/* A read-only amount still takes a paste and a hardware keyboard */}
+        {editable === false && onExternalInput ? (
+          <AmountInputBridge
+            fontSize={maxFontSize}
+            onExternalInput={onExternalInput}
+          />
+        ) : null}
       </Stack>
     );
   },

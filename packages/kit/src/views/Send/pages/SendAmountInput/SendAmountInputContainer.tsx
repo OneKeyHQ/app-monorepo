@@ -5122,8 +5122,10 @@ function SendAmountInputContainer({
     (stage: number) => {
       setIsAmountTyped(false);
       onSelectPercentageStage(stage);
-      // Fiat amounts stay at cents, like the keypad
-      if (!isUseFiat) return;
+      // Fiat amounts stay at cents, like the keypad. 100% is Max: its fiat
+      // value keeps every digit, so it converts back to the whole balance
+      // rather than leave the cents it would round off unsent.
+      if (!isUseFiat || stage === 100) return;
       const fiatBN = new BigNumber(form.getValues('amount') ?? '');
       if (!fiatBN.isNaN() && (fiatBN.decimalPlaces() ?? 0) > 2) {
         form.setValue('amount', fiatBN.toFixed(2, BigNumber.ROUND_FLOOR), {
