@@ -6489,6 +6489,8 @@
   "swap.total_saved": "Tổng số tiền đã tiết kiệm",
   "swap_account.to_address_edit_button": "Đặt lại",
   "swap_button_trade_again": "Đổi tiếp",
+  "swap_enable_network_trading__action": "Bật giao dịch trên mạng {network}",
+  "swap_enable_token_trading__action": "Bật giao dịch {token}",
   "swap_history.all_history": "Tất cả lịch sử",
   "swap_history.all_history_title": "Xóa tất cả lịch sử",
   "swap_history.pending_history": "Lịch sử đang chờ",
