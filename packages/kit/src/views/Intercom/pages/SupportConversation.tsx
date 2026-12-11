@@ -333,8 +333,12 @@ function SupportComposer({
             bg="transparent"
             px="$1"
             // One line fills the 32 dp box on web (24 dp line height), level
-            // with the buttons.
-            py="$1"
+            // with the buttons. Android draws the text about 1.5 dp above the
+            // middle of its line box (measured against the button icons), so
+            // there more of the same 8 dp of padding goes on top.
+            {...(platformEnv.isNativeAndroid
+              ? { pt: 5.5, pb: 2.5 }
+              : { py: '$1' })}
             // The outline reset is web-only. On Android a focus style drops the
             // field's padding while it is focused.
             focusStyle={platformEnv.isNative ? undefined : { outlineWidth: 0 }}
