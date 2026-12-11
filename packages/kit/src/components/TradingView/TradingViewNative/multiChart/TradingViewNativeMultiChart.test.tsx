@@ -3,12 +3,13 @@
  */
 
 import { Fragment, useContext, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { createPortal } from 'react-dom';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { HostDocumentProvider } from '@onekeyhq/shared/src/hostDocument';
 import { createTradingViewNativeIndicatorSettings } from '@onekeyhq/shared/types/tradingViewNative';
 import type {
   ITradingViewNativeMultiChartLayout,
@@ -22,7 +23,10 @@ import {
   TradingViewNativeMultiChart,
   replaceTradingViewNativeMultiChartLayout,
 } from './TradingViewNativeMultiChart';
-import { TradingViewNativeMultiChartControlsContext } from './TradingViewNativeMultiChartPanelContext';
+import {
+  TradingViewNativeMultiChartControlsContext,
+  TradingViewNativeMultiChartPanelContext,
+} from './TradingViewNativeMultiChartPanelContext';
 import { useMultiChartIntervalSync } from './useMultiChartIntervalSync';
 
 import type {
@@ -41,6 +45,7 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/components', () => ({
   Stack: ({
     children,
+    ref,
     testID,
     'data-selected': selected,
     'data-maximized': maximized,
@@ -51,6 +56,7 @@ jest.mock('@onekeyhq/components', () => ({
     pointerEvents,
   }: {
     children?: ReactNode;
+    ref?: Ref<HTMLDivElement>;
     testID?: string;
     'data-selected'?: string;
     'data-maximized'?: string;
@@ -61,6 +67,7 @@ jest.mock('@onekeyhq/components', () => ({
     pointerEvents?: 'none' | 'auto';
   }) => (
     <div
+      ref={ref}
       data-testid={testID}
       data-selected={selected}
       data-maximized={maximized}
@@ -164,6 +171,8 @@ const viewportEndingAt = (toTime: number) => ({
   fromTime: toTime - 3600,
   span: 0.8,
 });
+// The scope each panel's chart keeps its interval and panes in, by panel id.
+const mockPanelScopes = new Map<string, string | undefined>();
 // What each panel's chart can do to maximize its panel, by panel id.
 const mockMaximize = new Map<
   string,
@@ -206,6 +215,8 @@ function Chart({ panel }: { panel: ITradingViewNativeMultiChartPanel }) {
   };
   // Stands in for the chart's controls row, as `TradingViewNative` places it.
   const controlsSlot = useContext(TradingViewNativeMultiChartControlsContext);
+  const panelScope = useContext(TradingViewNativeMultiChartPanelContext);
+  mockPanelScopes.set(panel.id, panelScope?.panelId);
   mockPanels.set(panel.id, panel);
   if (controlsSlot) mockDrawingTools.set(panel.id, controlsSlot.drawingTools);
   mockMaximize.set(panel.id, controlsSlot?.maximize);
@@ -309,8 +320,16 @@ function renderGrid({
   keepsSelectedPanel = false,
   layoutKey,
   renderHostPanel = renderPanel,
+  gridProps,
+  container,
 }: {
   activeSource?: ITradingViewNativeSource;
+  // Where the grid renders, e.g. in another window of the page.
+  container?: HTMLElement;
+  gridProps?: Pick<
+    ITradingViewNativeMultiChartProps,
+    'drawingToolsCollapse' | 'hostSourcePanel' | 'panelScopePrefix'
+  >;
   // The host keeps the panel selected on its page, as one whose saved layout
   // other pages share.
   keepsSelectedPanel?: boolean;
@@ -422,12 +441,24 @@ function renderGrid({
         defaultIndicatorSettings={indicatorSettings}
         getDefaultPanelSource={() => coin('SOL')}
         renderPanel={renderHostPanel}
+        {...gridProps}
       />
     );
   }
   harness.remount = (layoutGeneration = hostGeneration) => {
     hostGeneration = layoutGeneration;
-    const { unmount } = render(<Host />);
+    // Another window of the page tells the grid its document, as the
+    // floating window does.
+    const { unmount } = render(
+      container ? (
+        <HostDocumentProvider value={container.ownerDocument}>
+          <Host />
+        </HostDocumentProvider>
+      ) : (
+        <Host />
+      ),
+      container ? { container } : {},
+    );
     harness.unmount = () => {
       setHostLayout = undefined;
       setHostSource = undefined;
@@ -477,6 +508,7 @@ beforeEach(() => {
   mockFallBackInterval.clear();
   mockViewportEnds.clear();
   mockMaximize.clear();
+  mockPanelScopes.clear();
 });
 
 // Sizes jsdom does not lay out.
@@ -3223,5 +3255,286 @@ describe('maximizing a panel', () => {
 
     expect(mockMaximize.has('main')).toBe(true);
     expect(mockMaximize.get('main')).toBeUndefined();
+  });
+});
+
+describe('a host whose source stays in the first panel', () => {
+  // A window that follows another page's token, with panel-2 on ETH.
+  const renderWindowGrid = ({
+    layout,
+    onSelectPanel = jest.fn(async () => true),
+    gridProps,
+  }: {
+    layout?: ITradingViewNativeMultiChartLayout;
+    onSelectPanel?: (source: ITradingViewNativeSource) => Promise<boolean>;
+    gridProps?: Parameters<typeof renderGrid>[0]['gridProps'];
+  } = {}) => {
+    const harness = renderGrid({
+      layout,
+      keepsSelectedPanel: true,
+      onSelectPanel,
+      gridProps: { hostSourcePanel: 'main', ...gridProps },
+    });
+    return { harness, onSelectPanel };
+  };
+
+  it('moves only the controls to a pressed panel and asks the host nothing', async () => {
+    const { harness, onSelectPanel } = renderWindowGrid();
+    expectScreen({ main: 'BTC', 'panel-2': 'ETH' }, 'main');
+
+    await act(async () => press('panel-2'));
+
+    expect(onSelectPanel).not.toHaveBeenCalled();
+    expectScreen({ main: 'BTC', 'panel-2': 'ETH' }, 'panel-2');
+    expect(
+      screen
+        .getByTestId('trading-view-multi-chart-controls')
+        .contains(screen.getByTestId('controls-panel-2')),
+    ).toBe(true);
+    expect(harness.layout.activePanelId).toBe('panel-2');
+    // The first panel stores no token: it shows the host's.
+    expect(harness.layout.panels.main).toBeUndefined();
+
+    await act(async () => press('main'));
+    expect(onSelectPanel).not.toHaveBeenCalled();
+    expectScreen({ main: 'BTC', 'panel-2': 'ETH' }, 'main');
+    expect(mockChartUnmount).not.toHaveBeenCalled();
+  });
+
+  it('moves the first panel with the host, whichever panel is selected', async () => {
+    const { harness } = renderWindowGrid();
+    await act(async () => press('panel-2'));
+
+    act(() => harness.setActiveSource(coin('DOGE')));
+
+    expectScreen({ main: 'DOGE', 'panel-2': 'ETH' }, 'panel-2');
+    // Only the first panel's chart is mounted anew, for its new token.
+    expect(
+      mockChartUnmount.mock.calls.filter(([label]) =>
+        label.startsWith('panel-2:'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('keeps a token picked in another panel with that panel', async () => {
+    const { harness, onSelectPanel } = renderWindowGrid();
+
+    await act(async () => mockPanels.get('panel-2')?.selectSource(coin('SOL')));
+
+    expect(onSelectPanel).not.toHaveBeenCalled();
+    expectScreen({ main: 'BTC', 'panel-2': 'SOL' }, 'panel-2');
+    expect(harness.layout.panels['panel-2']?.source).toEqual(coin('SOL'));
+    expect(harness.layout.activePanelId).toBe('panel-2');
+  });
+
+  it('asks the host for a token picked in the first panel', async () => {
+    const { harness, onSelectPanel } = renderWindowGrid();
+    await act(async () => press('panel-2'));
+
+    await act(async () => mockPanels.get('main')?.selectSource(coin('SOL')));
+
+    expect(onSelectPanel).toHaveBeenCalledWith(coin('SOL'), harness);
+    expect(harness.layout.activePanelId).toBe('main');
+    expect(harness.layout.panels.main).toBeUndefined();
+  });
+
+  it('shows the host token in every panel while the tokens are synced, and asks the host for one picked in any', async () => {
+    const layout: ITradingViewNativeMultiChartLayout = {
+      preset: '2h',
+      sync: { symbol: true },
+      panels: { 'panel-2': { source: coin('ETH'), indicatorSettings } },
+    };
+    const { harness, onSelectPanel } = renderWindowGrid({ layout });
+    expectScreen({ main: 'BTC', 'panel-2': 'BTC' }, 'main');
+
+    await act(async () => press('panel-2'));
+    expect(onSelectPanel).not.toHaveBeenCalled();
+    expectScreen({ main: 'BTC', 'panel-2': 'BTC' }, 'panel-2');
+
+    await act(async () => mockPanels.get('panel-2')?.selectSource(coin('SOL')));
+    expect(onSelectPanel).toHaveBeenCalledWith(coin('SOL'), harness);
+    // Its own token waits for when the option is turned off.
+    expect(harness.layout.panels['panel-2']?.source).toEqual(coin('ETH'));
+
+    act(() => harness.setActiveSource(coin('DOGE')));
+    expectScreen({ main: 'DOGE', 'panel-2': 'DOGE' }, 'panel-2');
+  });
+
+  it('shows the host token alone while the preset hides the selected panel', () => {
+    renderWindowGrid({
+      layout: {
+        preset: '1',
+        activePanelId: 'panel-2',
+        panels: { 'panel-2': { source: coin('ETH'), indicatorSettings } },
+      },
+    });
+    expect(screen.getByTestId('chart-main').dataset.coin).toBe('BTC');
+
+    fireEvent.click(screen.getByTestId('preset-2h'));
+    // The split comes back with the selection, each panel on its own token.
+    expectScreen({ main: 'BTC', 'panel-2': 'ETH' }, 'panel-2');
+  });
+
+  it('gives a selected panel a token of its own, and the first panel none', () => {
+    const { harness } = renderWindowGrid({
+      layout: { preset: '2h', activePanelId: 'panel-2', panels: {} },
+    });
+
+    expect(harness.layout.panels['panel-2']).toEqual({
+      source: coin('SOL'),
+      indicatorSettings,
+    });
+    expect(harness.layout.panels.main).toBeUndefined();
+    expectScreen({ main: 'BTC', 'panel-2': 'SOL' }, 'panel-2');
+  });
+
+  it('scopes the extra panels apart from another grid of the same IDs', () => {
+    renderWindowGrid({
+      layout: {
+        preset: '4',
+        panels: {
+          'panel-2': { source: coin('ETH'), indicatorSettings },
+          'panel-3': { source: coin('SOL'), indicatorSettings },
+          'panel-4': { source: coin('HYPE'), indicatorSettings },
+        },
+      },
+      gridProps: { panelScopePrefix: 'floating-' },
+    });
+
+    // The first panel keeps the host's own scope.
+    expect(Object.fromEntries(mockPanelScopes)).toEqual({
+      main: undefined,
+      'panel-2': 'floating-panel-2',
+      'panel-3': 'floating-panel-3',
+      'panel-4': 'floating-panel-4',
+    });
+  });
+});
+
+it('keeps the drawing tools collapse state of a host that keeps its own', async () => {
+  const onCollapsedChange = jest.fn();
+  renderGrid({
+    onSelectPanel: async (source, { setActiveSource }) => {
+      setActiveSource(source);
+      return true;
+    },
+    gridProps: {
+      drawingToolsCollapse: { isCollapsed: true, onCollapsedChange },
+    },
+  });
+  expect(mockDrawingTools.get('main')?.isCollapsed).toBe(true);
+
+  act(() => mockDrawingTools.get('main')?.onCollapsedChange(false));
+  expect(onCollapsedChange).toHaveBeenCalledWith(false);
+
+  await act(async () => press('panel-2'));
+  expect(mockDrawingTools.get('panel-2')?.isCollapsed).toBe(true);
+});
+
+describe('a grid in another window of the page', () => {
+  // The window's nodes are no instances of the page's classes.
+  const renderInFrame = (onSelectPanel: () => Promise<boolean>) => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const frameWindow = frame.contentWindow as Window & typeof globalThis;
+    frameWindow.PointerEvent =
+      frameWindow.MouseEvent as unknown as typeof PointerEvent;
+    const container = frameWindow.document.createElement('div');
+    frameWindow.document.body.append(container);
+    const harness = renderGrid({ onSelectPanel, container });
+    const find = (testID: string) => {
+      const element = container.querySelector(`[data-testid="${testID}"]`);
+      if (!element) throw new OneKeyLocalError(`Missing ${testID}`);
+      return element;
+    };
+    return { find, frame, harness };
+  };
+
+  it('selects a panel pressed there', async () => {
+    const onSelectPanel = jest.fn(async () => true);
+    const { find, frame, harness } = renderInFrame(onSelectPanel);
+    expect(find('chart-panel-2') instanceof Element).toBe(false);
+
+    await act(async () => {
+      fireEvent.pointerDown(find('chart-panel-2'), { button: 0 });
+    });
+
+    expect(onSelectPanel).toHaveBeenCalledWith(coin('ETH'), harness);
+    harness.unmount();
+    frame.remove();
+  });
+
+  // The page's own layout events stop while it is in the background, but the
+  // window stays on screen and can be resized.
+  it('keeps every panel above its minimum width as that window resizes', () => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const frameWindow = frame.contentWindow as Window & typeof globalThis;
+    const observed: { target: Element; report: ResizeObserverCallback }[] = [];
+    frameWindow.ResizeObserver = class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+
+      observe(target: Element) {
+        observed.push({ target, report: this.report });
+      }
+
+      unobserve() {}
+
+      disconnect() {
+        observed.splice(
+          observed.findIndex((item) => item.report === this.report),
+          1,
+        );
+      }
+    } as unknown as typeof ResizeObserver;
+    const container = frameWindow.document.createElement('div');
+    frameWindow.document.body.append(container);
+    const harness = renderGrid({
+      layout: {
+        preset: '2h',
+        sizes: { '2h': { columns: [0.85, 0.15], rows: [1] } },
+        panels: { 'panel-2': { source: coin('ETH'), indicatorSettings } },
+      },
+      onSelectPanel: async () => true,
+      container,
+    });
+    const panel = () =>
+      container.querySelector<HTMLElement>(
+        '[data-testid="trading-view-multi-chart-panel-panel-2"]',
+      );
+    expect(panel()?.style.width).toBe('15%');
+    expect(observed).toHaveLength(1);
+
+    const [{ target, report }] = observed;
+    act(() =>
+      report(
+        [
+          {
+            target,
+            contentRect: { width: 1000, height: 600 },
+          } as unknown as ResizeObserverEntry,
+        ],
+        {} as ResizeObserver,
+      ),
+    );
+    // 150 px would be under the 240 px minimum.
+    expect(panel()?.style.width).toBe('24%');
+
+    harness.unmount();
+    expect(observed).toHaveLength(0);
+    frame.remove();
+  });
+
+  it('selects a panel from the keyboard there', async () => {
+    const onSelectPanel = jest.fn(async () => true);
+    const { find, frame, harness } = renderInFrame(onSelectPanel);
+
+    await act(async () => {
+      fireEvent.keyDown(find('canvas-panel-2'), { key: 'Enter' });
+    });
+
+    expect(onSelectPanel).toHaveBeenCalledWith(coin('ETH'), harness);
+    harness.unmount();
+    frame.remove();
   });
 });

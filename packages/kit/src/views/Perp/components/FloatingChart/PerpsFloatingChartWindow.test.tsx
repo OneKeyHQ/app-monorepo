@@ -1,21 +1,22 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { act, cleanup, render } from '@testing-library/react';
 
-import type { ITradingViewNativeProps } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { IFloatingChartHost } from '@onekeyhq/shared/src/modules/FloatingChart/types';
 import { FLOATING_CHART_TITLE_HEIGHT } from '@onekeyhq/shared/src/modules/FloatingChart/web/floatingChartWindowModule';
 
 import { PerpsFloatingChartWindow } from './PerpsFloatingChartWindow';
+
+import type { PerpsFloatingSplitChart } from './PerpsFloatingSplitChart';
 
 const mockStopMirror = jest.fn();
 const mockMirrorDocument = jest.fn(
   (_source: Document, _target: Window) => mockStopMirror,
 );
 const mockCompareSymbolProvider = { getDefaultSymbols: jest.fn() };
-let mockChartProps: ITradingViewNativeProps | undefined;
+let mockChartProps: ComponentProps<typeof PerpsFloatingSplitChart> | undefined;
 const mockStorage = new Map<string, unknown>();
 const mockStorageSet = jest.fn((key: string, value: unknown) =>
   mockStorage.set(key, value),
@@ -38,13 +39,14 @@ jest.mock('@onekeyhq/components', () => {
   );
   return { SizableText: Box, XStack: Box, YStack: Box };
 });
-jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
-  TradingViewNative: (props: ITradingViewNativeProps) => {
+jest.mock('./PerpsFloatingSplitChart', () => ({
+  PerpsFloatingSplitChart: (
+    props: ComponentProps<typeof PerpsFloatingSplitChart>,
+  ) => {
     mockChartProps = props;
-    const { source, testID } = props as ITradingViewNativeProps & {
-      source: { coin: string };
-    };
-    return <div data-testid={testID}>chart of {source.coin}</div>;
+    return (
+      <div data-testid={props.chartProps.testID}>chart of {props.coin}</div>
+    );
   },
 }));
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
@@ -72,20 +74,6 @@ jest.mock(
       mockMirrorDocument(source, target),
   }),
 );
-jest.mock('../../hooks/usePerpsChartPanelInstrument', () => ({
-  usePerpsChartPanelInstrument: (coin: string) => ({
-    instrument: { mode: 'perp', coin },
-  }),
-}));
-jest.mock('../../hooks/usePerpsNativeChartLines', () => ({
-  usePerpsNativeChartLines: () => ({ chartComponents: [] }),
-}));
-jest.mock('../../hooks/usePerpsNativeChartMarks', () => ({
-  usePerpsNativeChartMarks: () => [],
-}));
-jest.mock('../../hooks/usePerpsNativeChartMetadata', () => ({
-  usePerpsNativeChartMetadata: () => ({ priceDecimalPlaces: 2 }),
-}));
 jest.mock('../../PerpsProviderMirror', () => ({
   PerpsProviderMirror: ({ children }: { children: ReactNode }) => children,
 }));
@@ -179,20 +167,30 @@ describe('floating chart window of the web and the desktop app', () => {
 
   it('offers the compare symbols of the Perps page', () => {
     render(<PerpsFloatingChartWindow coin="BTC" host={createHost(true)} />);
-    expect(mockChartProps?.compareSymbolProvider).toBe(
+    expect(mockChartProps?.chartProps.compareSymbolProvider).toBe(
       mockCompareSymbolProvider,
     );
+  });
+
+  it('shows the charts as the Perps page does, in its own scope', () => {
+    render(<PerpsFloatingChartWindow coin="BTC" host={createHost(true)} />);
+    expect(mockChartProps?.chartProps).toMatchObject({
+      storageNamespace: 'perps',
+      enableDrawings: true,
+      enableNativeChartSettings: true,
+      nativeControlsLayoutMode: 'desktop',
+    });
   });
 
   it('keeps its drawing tools collapsed until opened there, apart from the page', () => {
     const { unmount } = render(
       <PerpsFloatingChartWindow coin="BTC" host={createHost(true)} />,
     );
-    expect(mockChartProps?.enableDrawings).toBe(true);
-    expect(mockChartProps?.drawingToolsCollapse?.isCollapsed).toBe(true);
+    expect(mockChartProps?.chartProps.enableDrawings).toBe(true);
+    expect(mockChartProps?.drawingToolsCollapse.isCollapsed).toBe(true);
 
-    act(() => mockChartProps?.drawingToolsCollapse?.onCollapsedChange(false));
-    expect(mockChartProps?.drawingToolsCollapse?.isCollapsed).toBe(false);
+    act(() => mockChartProps?.drawingToolsCollapse.onCollapsedChange(false));
+    expect(mockChartProps?.drawingToolsCollapse.isCollapsed).toBe(false);
     expect(mockStorageSet).toHaveBeenCalledWith(
       'onekey_floating_chart_drawing_toolbar_collapsed',
       false,
@@ -201,6 +199,6 @@ describe('floating chart window of the web and the desktop app', () => {
     // The next window opens them as they were left.
     unmount();
     render(<PerpsFloatingChartWindow coin="ETH" host={createHost(true)} />);
-    expect(mockChartProps?.drawingToolsCollapse?.isCollapsed).toBe(false);
+    expect(mockChartProps?.drawingToolsCollapse.isCollapsed).toBe(false);
   });
 });

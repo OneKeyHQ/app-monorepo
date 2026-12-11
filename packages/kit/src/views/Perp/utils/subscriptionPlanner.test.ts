@@ -20,6 +20,7 @@ const baseViewState: ITradeRouteViewState = {
   infoPanelTab: 'Positions',
   favoritesBarSpotActive: false,
   chartPanelsSpotActive: false,
+  floatingChartPanelsSpotActive: false,
 };
 
 describe('planTradeSubscriptions', () => {
@@ -149,6 +150,23 @@ describe('planTradeSubscriptions', () => {
         hasAccount: true,
         orderBookOptions: { coin: 'BTC', assetId: 0 },
         viewState: { ...viewState, chartPanelsSpotActive },
+      });
+
+    expect(plan(false).spotAssetCtxsEnabled).toBe(false);
+    expect(plan(true).spotAssetCtxsEnabled).toBe(true);
+    expect(plan(true).subscriptionStateKey).not.toBe(
+      plan(false).subscriptionStateKey,
+    );
+  });
+
+  it('keeps spot ctxs live while a floating window chart shows a spot token', () => {
+    const plan = (floatingChartPanelsSpotActive: boolean) =>
+      planTradeSubscriptions({
+        activeInstrument: baseInstrument,
+        hasAccount: true,
+        orderBookOptions: { coin: 'BTC', assetId: 0 },
+        // The window shows its charts wherever the page is.
+        viewState: { ...baseViewState, floatingChartPanelsSpotActive },
       });
 
     expect(plan(false).spotAssetCtxsEnabled).toBe(false);

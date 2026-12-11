@@ -60,7 +60,8 @@ export function planTradeSubscriptions(params: {
     isSpotSelectorOpen ||
     isAllSelectorOpen ||
     viewState.favoritesBarSpotActive ||
-    viewState.chartPanelsSpotActive;
+    viewState.chartPanelsSpotActive ||
+    viewState.floatingChartPanelsSpotActive;
   const enableLedgerUpdates =
     hasAccount && viewState.infoPanelTab === 'Account';
 

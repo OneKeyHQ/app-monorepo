@@ -30,6 +30,10 @@ import type {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
+import {
+  getOwnerWindow,
+  isHTMLElement,
+} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/web/ownerWindow';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { usePerpsAllAssetCtxsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
@@ -406,7 +410,8 @@ function PerpChartTokenSearch({
   }, [activeIndex, items, listMaxHeight, query]);
   const rows = useRef(new Map<number, HTMLElement>());
   const registerRow = useCallback((index: number, node: unknown) => {
-    if (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement) {
+    // The row can be in a floating window, another window of the page.
+    if (isHTMLElement(node)) {
       rows.current.set(index, node);
     } else {
       rows.current.delete(index);
@@ -549,7 +554,8 @@ export const PerpChartTokenSelector = memo(
         const rect = trigger?.getBoundingClientRect();
         const fieldTop = (rect?.top ?? 0) + SEARCH_FIELD_TOP;
         const chrome = SEARCH_ROW_HEIGHT + VIEWPORT_PADDING;
-        const below = window.innerHeight - fieldTop - chrome;
+        // The window that shows the trigger, e.g. a floating one.
+        const below = getOwnerWindow(trigger).innerHeight - fieldTop - chrome;
         const above = fieldTop + SEARCH_FIELD_HEIGHT - chrome;
         const openUp = below < MIN_LIST_HEIGHT && above > below;
         setLayout({

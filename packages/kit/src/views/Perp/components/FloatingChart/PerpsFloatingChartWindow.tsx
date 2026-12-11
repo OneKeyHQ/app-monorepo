@@ -4,10 +4,9 @@ import { createPortal } from 'react-dom';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext';
-import { TradingViewNative } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type {
   ITradingViewNativeDrawingToolsCollapse,
-  ITradingViewNativeSource,
+  ITradingViewNativeProps,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { TradingViewNativeMultiChartPanelContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartPanelContext';
 import type { ITradingViewNativeMultiChartPanelScope } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartPanelContext';
@@ -20,16 +19,13 @@ import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
 
 import { usePerpsChartCompareSymbolProvider } from '../../hooks/usePerpsChartCompareSymbolProvider';
-import { usePerpsChartPanelInstrument } from '../../hooks/usePerpsChartPanelInstrument';
-import { usePerpsNativeChartLines } from '../../hooks/usePerpsNativeChartLines';
-import { usePerpsNativeChartMarks } from '../../hooks/usePerpsNativeChartMarks';
-import { usePerpsNativeChartMetadata } from '../../hooks/usePerpsNativeChartMetadata';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { PerpTestIDs } from '../../testIDs';
 import { PerpChartTradeSettingsPopover } from '../PerpChartTradeSettingsPopover';
 
 import { PERPS_FLOATING_CHART_PANEL_ID } from './perpsFloatingChartInstrument';
+import { PerpsFloatingSplitChart } from './PerpsFloatingSplitChart';
 import { usePerpsFloatingChartTokenSync } from './usePerpsFloatingChartTokenSync';
 
 // The account's lines and fills show read-only, so no quick order to offer.
@@ -74,9 +70,10 @@ function useDrawingToolsCollapse(): ITradingViewNativeDrawingToolsCollapse {
 
 /**
  * A token's chart as the Perps page shows it, controls and drawing tools
- * included. It keeps an interval and compared symbols of its own, shares the
- * page's indicators, settings and drawings, and shows the account's lines and
- * fills read-only: orders stay on the page.
+ * included, which the user can split into several charts there. It keeps an
+ * interval, compared symbols and a split view of its own, shares the page's
+ * indicators, settings and drawings, and shows the account's lines and fills
+ * read-only: orders stay on the page.
  */
 function PerpsFloatingChart({
   coin,
@@ -88,20 +85,19 @@ function PerpsFloatingChart({
 }) {
   // The window moves with the token the page trades.
   usePerpsFloatingChartTokenSync();
-  const { instrument } = usePerpsChartPanelInstrument(coin);
-  const { chartComponents: lines } = usePerpsNativeChartLines(
-    false,
-    instrument,
-  );
-  const marks = usePerpsNativeChartMarks(true, instrument);
-  const { priceDecimalPlaces } = usePerpsNativeChartMetadata(instrument);
-  const chartComponents = useMemo(() => [...lines, ...marks], [lines, marks]);
-  const source = useMemo<ITradingViewNativeSource>(
-    () => ({ kind: 'hyperliquid', coin, environment: 'mainnet' }),
-    [coin],
-  );
   const compareSymbolProvider = usePerpsChartCompareSymbolProvider(true);
   const drawingToolsCollapse = useDrawingToolsCollapse();
+  const chartProps = useMemo<Omit<ITradingViewNativeProps, 'source'>>(
+    () => ({
+      testID: PerpTestIDs.FloatingChartWindowChart,
+      storageNamespace: 'perps',
+      compareSymbolProvider,
+      enableDrawings: true,
+      enableNativeChartSettings: true,
+      nativeControlsLayoutMode: 'desktop',
+    }),
+    [compareSymbolProvider],
+  );
   const [indicatorSettings, setIndicatorSettings] =
     useTradingViewNativeIndicatorSettings('perps');
   const panelScope = useMemo<ITradingViewNativeMultiChartPanelScope>(
@@ -135,21 +131,13 @@ function PerpsFloatingChart({
         </XStack>
       ) : null}
       <TradingViewDesktopChartToolsContext.Provider value={CHART_TRADE_TOOLS}>
+        {/* The first panel's chart: its interval and panes are the window's
+            own, apart from the page's charts. */}
         <TradingViewNativeMultiChartPanelContext.Provider value={panelScope}>
-          <TradingViewNative
-            // A chart of its own for each token the window moves to.
-            key={coin}
-            testID={PerpTestIDs.FloatingChartWindowChart}
-            source={source}
-            storageNamespace="perps"
-            priceDecimalPlaces={priceDecimalPlaces}
-            isPricePrecisionLoading={priceDecimalPlaces === undefined}
-            chartComponents={chartComponents}
-            compareSymbolProvider={compareSymbolProvider}
-            enableDrawings
+          <PerpsFloatingSplitChart
+            coin={coin}
+            chartProps={chartProps}
             drawingToolsCollapse={drawingToolsCollapse}
-            enableNativeChartSettings
-            nativeControlsLayoutMode="desktop"
           />
         </TradingViewNativeMultiChartPanelContext.Provider>
       </TradingViewDesktopChartToolsContext.Provider>

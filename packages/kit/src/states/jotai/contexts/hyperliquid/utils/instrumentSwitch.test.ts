@@ -211,6 +211,7 @@ describe('shouldSyncSubscriptionsAfterInstrumentChange', () => {
             infoPanelTab: 'Positions',
             favoritesBarSpotActive: false,
             chartPanelsSpotActive: false,
+            floatingChartPanelsSpotActive: false,
           },
           recoveryProof: {
             disabledCount: 3,

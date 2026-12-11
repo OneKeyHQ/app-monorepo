@@ -36,6 +36,7 @@ import {
 } from './MarketDetail/PerpMarketWorkspacePanel';
 import { PerpCandles } from './PerpCandles';
 import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
+import { PerpNativeSplitPanel } from './PerpNativeCandles';
 
 let mockWorkspaceSelect: ContextType<typeof TradingViewChartModeSelectContext>;
 // What the page adds to the chart tools of the desktop controls row.
@@ -1133,6 +1134,61 @@ describe('split view', () => {
     } finally {
       nativePlatform.restore();
     }
+  });
+
+  describe('a panel of the floating window', () => {
+    function renderPanel(isInFloatingWindow: boolean) {
+      return render(
+        <PerpNativeSplitPanel
+          activeDisplay={{ label: 'BTC' }}
+          enableTradingUi={false}
+          hostProps={{ storageNamespace: 'perps' }}
+          isInFloatingWindow={isInFloatingWindow}
+          isVisible
+          panel={{
+            id: 'panel-2',
+            index: 1,
+            isMain: false,
+            isActive: false,
+            isSplit: true,
+            isSymbolSynced: false,
+            source: ethSource,
+            layoutControl: null,
+            intervalControl: null,
+            selectSource: jest.fn(),
+          }}
+        />,
+      );
+    }
+
+    function offersFloatingWindow() {
+      const trailing = mockNativeChart.mock.lastCall?.[0]
+        .nativeControlsTrailing as ReactElement<{ children?: ReactNode }>;
+      return Children.toArray(trailing.props.children).some(
+        (child) =>
+          isValidElement(child) && child.type === PerpFloatingChartButton,
+      );
+    }
+
+    // The window stays open over another page, or while the page is in the
+    // background, and its quotes must keep going there.
+    it('streams its quote while it is visible, wherever the page is', () => {
+      mockRecentTradesForeground = false;
+      renderPanel(true);
+
+      expect(mockUseLatestTrade).toHaveBeenLastCalledWith('ETH', true);
+      expect(mockStreamedTrades).toEqual(['ETH']);
+      expect(offersFloatingWindow()).toBe(false);
+    });
+
+    it('follows the page and offers the floating window on the page', () => {
+      mockRecentTradesForeground = false;
+      renderPanel(false);
+
+      expect(mockUseLatestTrade).toHaveBeenLastCalledWith('ETH', false);
+      expect(mockStreamedTrades).toEqual([]);
+      expect(offersFloatingWindow()).toBe(true);
+    });
   });
 });
 
