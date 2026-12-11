@@ -47,8 +47,6 @@ export interface ITradingViewNativeCompareSymbolProvider {
   defaultListTitle?: string;
   /** Filters offered when browsing or searching; all of them when absent. */
   categories?: ITradingViewNativeCompareSymbolCategory[];
-  /** The host's name for a chart's own symbol, e.g. a split-view panel's. */
-  getSymbolLabel?: (source: ITradingViewNativeSource) => string | undefined;
   /** Labels shown after a compared symbol, such as its market type and DEX. */
   getLegendLabels?: (source: ITradingViewNativeSource) => readonly string[];
 }
