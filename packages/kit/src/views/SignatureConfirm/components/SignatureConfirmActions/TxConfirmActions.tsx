@@ -1741,7 +1741,8 @@ function TxConfirmActions(props: IProps) {
     if (isNewLayout && (isWatchOnly || props.isWalletNotBackedUp)) return true;
     if (!txFeeInfoInit || !decodedTxsInit) return true;
 
-    if (sendTxStatus.isSubmitting) return true;
+    if (sendTxStatus.isSubmitting || sendTxStatus.isSubsidyLoginPending)
+      return true;
     // A result-unknown Gas Account send may already be on chain: never allow
     // a second attempt from this page.
     if (gasAccountSubmitResultUnknown) return true;
@@ -1776,6 +1777,7 @@ function TxConfirmActions(props: IProps) {
     txFeeInfoInit,
     decodedTxsInit,
     sendTxStatus.isSubmitting,
+    sendTxStatus.isSubsidyLoginPending,
     gasAccountSubmitResultUnknown,
     sendTxStatus.isInsufficientNativeBalance,
     sendTxStatus.isInsufficientTokenBalance,

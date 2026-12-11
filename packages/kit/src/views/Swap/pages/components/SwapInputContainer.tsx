@@ -504,7 +504,8 @@ const SwapInputContainer = ({
     if (
       rateDifference &&
       direction === ESwapDirectionType.TO &&
-      swapTypeSwitch !== ESwapTabSwitchType.LIMIT
+      swapTypeSwitch !== ESwapTabSwitchType.LIMIT &&
+      swapTypeSwitch !== ESwapTabSwitchType.TWAP
     ) {
       return (
         <SwapRateDifferenceText
