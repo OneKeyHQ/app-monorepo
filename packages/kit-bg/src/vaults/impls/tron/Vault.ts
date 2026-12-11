@@ -1946,7 +1946,9 @@ export default class Vault extends VaultBase {
       feeInfo.feeTron.accountInfo?.energyTotal ?? 0,
     ).minus(feeInfo.feeTron.accountInfo?.energyUsed ?? 0);
 
-    if (availableEnergy.gt(feeInfo.feeTron.requiredEnergy)) {
+    // Energy that exactly covers the tx is enough: a claim would spend the
+    // address's daily allowance for nothing.
+    if (availableEnergy.gte(feeInfo.feeTron.requiredEnergy)) {
       return;
     }
 
@@ -2013,8 +2015,7 @@ export default class Vault extends VaultBase {
         await this.backgroundApi.serviceAccountProfile.sendProxyRequestWithTrxRes<{
           code: number;
           message: string;
-          success: boolean;
-          error?: string;
+          data?: { success?: boolean } | null;
         }>({
           networkId: this.networkId,
           body: {
@@ -2040,22 +2041,27 @@ export default class Vault extends VaultBase {
         },
       );
 
+      // A delivered claim comes back with an empty body, and the proxy turns
+      // a supplier rejection into a thrown error. A body that says so
+      // explicitly is still a rejection, as the manual claim reads it.
+      const isClaimed = resp.code === 0 && resp.data?.success !== false;
+
       defaultLogger.reward.tronReward.claimResource({
         networkId: this.networkId,
         address: accountAddress,
         sourceFlag: claimSource ?? '',
-        isSuccess: resp.code === 0,
+        isSuccess: isClaimed,
         resourceType: 'energy',
         isAutoClaimed: true,
       });
 
-      if (resp.code === 0) {
+      if (isClaimed) {
         await timerUtils.wait(1000);
       }
 
       // 5. Return the claim flag, which will be used for special status display at the transaction confirm page
       return {
-        isTronResourceAutoClaimed: resp.code === 0,
+        isTronResourceAutoClaimed: isClaimed,
         txOriginalFee: {
           totalNative: feeResult.totalNative,
           totalFiat: feeResult.totalFiat,
