@@ -1,8 +1,11 @@
-import type { ExecuteTransactionRequestType } from '@mysten/sui/jsonRpc';
+export type ISuiExecuteTransactionRequestType =
+  | 'WaitForEffectsCert'
+  | 'WaitForLocalExecution';
 
 export type IEncodedTxSui = {
   rawTx: string;
+  fixedProposal?: true;
   // TODO IFeeInfoUnit
-  requestType?: ExecuteTransactionRequestType;
+  requestType?: ISuiExecuteTransactionRequestType;
   sender: string;
 };
