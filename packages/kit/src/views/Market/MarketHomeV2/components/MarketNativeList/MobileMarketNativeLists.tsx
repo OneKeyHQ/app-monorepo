@@ -37,16 +37,13 @@ import {
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu';
 import {
   useMarketWatchListV2Atom,
+  useRefreshWatchListV2OnEvents,
   useWatchListV2Actions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -260,7 +257,9 @@ function MobileMarketNativeTokenListImpl({
 }: IMobileMarketNativeTokenListProps) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
-  const presentation = useMarketNativeListPresentation();
+  const presentation = useMarketNativeListPresentation({
+    labelVolumeSubtitle: true,
+  });
   const toMarketDetailPage = useToDetailPage({
     marketTokenCategory: selectedCategory,
     from: EEnterWay.MarketList,
@@ -402,6 +401,9 @@ export const MobileMarketNativeTokenList = memo(
 export type IMobileMarketNativeWatchlistProps = ISharedListProps & {
   selectedFilter?: IWatchlistFilterType;
   dataCacheRef?: RefObject<IMarketWatchlistDataCache | undefined>;
+  // Reports whether the list renders its empty state, so the owning layout
+  // can hide the watchlist sub-header in step with the list body.
+  onEmptyStateChange?: (showsEmptyState: boolean) => void;
 };
 
 function MobileMarketNativeWatchlistImpl({
@@ -410,10 +412,13 @@ function MobileMarketNativeWatchlistImpl({
   listContainerProps,
   onColumnModeChange,
   shouldSuppressItemPress,
+  onEmptyStateChange,
 }: IMobileMarketNativeWatchlistProps) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
-  const presentation = useMarketNativeListPresentation();
+  const presentation = useMarketNativeListPresentation({
+    labelVolumeSubtitle: true,
+  });
   const toMarketDetailPage = useToDetailPage({
     from: EEnterWay.MarketList,
     entryCategory: EMarketEntryCategory.Watchlist,
@@ -425,17 +430,7 @@ function MobileMarketNativeWatchlistImpl({
   const portalRef = useRef<IPortalManager | null>(null);
   const menuAnchorRef = useRef<NativeListActionAnchor | undefined>(undefined);
 
-  useEffect(() => {
-    const refresh = async () => {
-      await actions.current.refreshWatchListV2();
-    };
-    appEventBus.on(EAppEventBusNames.RefreshMarketWatchList, refresh);
-    appEventBus.on(EAppEventBusNames.MarketWatchListV2Changed, refresh);
-    return () => {
-      appEventBus.off(EAppEventBusNames.RefreshMarketWatchList, refresh);
-      appEventBus.off(EAppEventBusNames.MarketWatchListV2Changed, refresh);
-    };
-  }, [actions]);
+  useRefreshWatchListV2OnEvents(actions);
 
   useEffect(() => {
     void backgroundApiProxy.serviceMarketV2.reconcilePerpsFavorites();
@@ -451,6 +446,12 @@ function MobileMarketNativeWatchlistImpl({
     pageSize: 999,
     dataCacheRef,
   });
+  const { showsEmptyState } = result;
+  useEffect(() => {
+    onEmptyStateChange?.(showsEmptyState);
+  }, [onEmptyStateChange, showsEmptyState]);
+  useEffect(() => () => onEmptyStateChange?.(false), [onEmptyStateChange]);
+
   const filteredGroups = useWatchlistFilteredGroups(result.data);
   const filteredData = filteredGroups[selectedFilter];
   const contextMenus = useWatchlistContextMenus();
@@ -653,7 +654,7 @@ function MobileMarketNativeWatchlistImpl({
   if (!watchlistState.isMounted) {
     return <ScrollView style={NATIVE_LIST_STYLE.fill} />;
   }
-  if (watchlist.length === 0 || (!showSkeleton && result.data.length === 0)) {
+  if (showsEmptyState) {
     const paddingTop = listContainerProps.emptyContentPaddingTop ?? 16;
     const recommendations = (
       <Stack alignItems="center">
@@ -736,7 +737,9 @@ function MobileMarketNativeStockListImpl({
 }: IMobileMarketNativeStockListProps) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
-  const presentation = useMarketNativeListPresentation();
+  const presentation = useMarketNativeListPresentation({
+    labelVolumeSubtitle: true,
+  });
   const toMarketStockDetailPage = useToMarketStockDetailPage({
     from: EEnterWay.MarketList,
     entryCategory: EMarketEntryCategory.Stocks,
@@ -861,7 +864,9 @@ function MobileMarketNativeTopCoinsListImpl({
 }: IMobileMarketNativeTopCoinsListProps) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
-  const presentation = useMarketNativeListPresentation();
+  const presentation = useMarketNativeListPresentation({
+    labelVolumeSubtitle: true,
+  });
   const { data, handleItemPress, isLoading, isError, refresh } =
     useMarketTopCoins({ categoryId: selectedCategoryId, dataCacheRef });
   const isFavoriteMenuOn = isFavoriteMenuEnabled();

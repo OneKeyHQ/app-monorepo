@@ -10,6 +10,11 @@ import {
 } from '@onekeyhq/components';
 import type { IButtonProps, IXStackProps } from '@onekeyhq/components';
 
+import { EarnWaysRow } from '../../Earn/components/EarnWaysRow';
+import { EarnGuideFooterSlotContext } from '../../Earn/components/phoneGuide/earnGuideFooterSlot';
+import { EarnPhoneGuideCard } from '../../Earn/components/phoneGuide/EarnPhoneGuideCard';
+import { EarnPhoneContentWidthContext } from '../../Earn/pages/EarnRouter/phone/earnSheetPageContext';
+
 import { EarnFooterFade } from './EarnFooterFade';
 import { EARN_BUTTON_LOOK_TRANSITION } from './UniversalStake/EarnFormSummary';
 
@@ -37,11 +42,15 @@ export const EARN_HALF_BUTTON: IButtonProps = {
   flexBasis: 0,
 };
 
+// The guide's pointer at the wide window's button: the card stands 12 px
+// over the footer's edge, the 50 px button's middle 37 px over it
+const GUIDE_ARROW_BOTTOM = 19;
+
 // The steps above the button come and go as its words change (an amount
 // that needs an approval, a token picked in Pay with), as the form's rows do
 const PATH_EASE_MS = 200;
-// In the column of the rows' text above it (the summary's inset), close
-// over the button it explains
+// In the column of the rows' text above it (the summary's inset: the
+// amount box's own 14 px), close over the button it explains
 const PATH_INSET = '$3.5';
 
 // The steps above the button, easing in and out: they stay drawn while
@@ -100,6 +109,9 @@ export function EarnFormFooter({
 }) {
   const isInline = useIsEarnActionInline(isInModalContext);
   const placement = useContext(EarnFormActionPlacementContext);
+  const maxContentWidth = useContext(EarnPhoneContentWidthContext);
+  // The Earn guide's step card and ways row at the button (D121 to D124)
+  const guideSlot = useContext(EarnGuideFooterSlotContext);
   const isWide = typeof placement === 'number';
   // Every form's button eases between its looks, the loading form's too:
   // the footer that follows it reuses the same button, which must not take
@@ -112,6 +124,12 @@ export function EarnFormFooter({
   if (isInline) {
     return (
       <YStack bg="$bgApp">
+        {guideSlot?.card ? (
+          <YStack pb="$3">
+            <EarnPhoneGuideCard {...guideSlot.card} arrow="down" fill />
+          </YStack>
+        ) : null}
+        {guideSlot?.ways ? <EarnWaysRow ways={guideSlot.ways} pb="$3" /> : null}
         {extraContent}
         <FooterPath progress={progress} animate={animateProgress}>
           {(path) => (
@@ -133,15 +151,20 @@ export function EarnFormFooter({
       </YStack>
     );
   }
-  let footerPaddingBottom: '$2.5' | '$3' | undefined;
-  if (isWide) {
-    footerPaddingBottom = '$2.5';
-  } else if (placement === 'fixed') {
-    footerPaddingBottom = '$3';
-  }
+  // The button 12 px over the window's edge (D200, D400: at 578 of 640)
+  const footerPaddingBottom =
+    isWide || placement === 'fixed' ? '$3' : undefined;
   const actions = (
     <EarnFooterFade>
       <YStack bg="$bgApp">
+        {guideSlot?.card && !isWide ? (
+          <YStack px="$5" pt="$3">
+            <EarnPhoneGuideCard {...guideSlot.card} arrow="down" fill />
+          </YStack>
+        ) : null}
+        {guideSlot?.ways ? (
+          <EarnWaysRow ways={guideSlot.ways} px="$5" pt="$3" />
+        ) : null}
         {extraContent}
         <FooterPath progress={progress} animate={animateProgress}>
           {(path) => (
@@ -164,18 +187,33 @@ export function EarnFormFooter({
       {keyboardStage}
     </EarnFooterFade>
   );
-  return (
-    <Page.Footer>
-      {isWide ? (
-        <XStack>
-          <YStack flex={1} minWidth={0}>
-            {actions}
-          </YStack>
-          <Stack w={placement} flexShrink={0} />
-        </XStack>
-      ) : (
-        actions
-      )}
-    </Page.Footer>
-  );
+  let footer = actions;
+  if (isWide) {
+    footer = (
+      <XStack>
+        <YStack flex={1} minWidth={0}>
+          {actions}
+        </YStack>
+        <Stack w={placement} flexShrink={0} position="relative">
+          {/* Beside the button, over the offers' column, pointing at it */}
+          {guideSlot?.card ? (
+            <Stack position="absolute" left="$3" bottom="$3" zIndex={1}>
+              <EarnPhoneGuideCard
+                {...guideSlot.card}
+                arrow="left"
+                arrowOffset={GUIDE_ARROW_BOTTOM}
+              />
+            </Stack>
+          ) : null}
+        </Stack>
+      </XStack>
+    );
+  } else if (maxContentWidth) {
+    footer = (
+      <YStack w="100%" maxWidth={maxContentWidth} alignSelf="center">
+        {actions}
+      </YStack>
+    );
+  }
+  return <Page.Footer>{footer}</Page.Footer>;
 }

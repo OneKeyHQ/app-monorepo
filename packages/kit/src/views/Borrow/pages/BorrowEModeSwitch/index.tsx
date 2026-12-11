@@ -35,7 +35,6 @@ import { useEarnAccount } from '../../../Staking/hooks/useEarnAccount';
 
 import { EModeAssetsTable } from './EModeAssetsTable';
 import { EModeCategorySelect } from './EModeCategorySelect';
-import { EModeDescription } from './EModeDescription';
 import { EModeImpactSection } from './EModeImpactSection';
 import {
   E_MODE_PENDING_GUARD_ACTIONS,
@@ -549,7 +548,6 @@ function BorrowEModeSwitchView() {
         ) : null}
         {!showInitialSkeleton && selectedRow ? (
           <>
-            <EModeDescription />
             {/* The verdict on the selected category belongs to the selector, so
                 it sits right under it on the selector's own tighter spacing
                 rather than out in the page's rhythm. */}

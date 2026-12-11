@@ -30,6 +30,7 @@ const TAB_PARAM_MAP: Record<string, ESwapTabSwitchType> = {
   bridge: ESwapTabSwitchType.BRIDGE,
   crosschain: ESwapTabSwitchType.BRIDGE,
   limit: ESwapTabSwitchType.LIMIT,
+  twap: ESwapTabSwitchType.TWAP,
   stock: ESwapTabSwitchType.STOCK,
 };
 

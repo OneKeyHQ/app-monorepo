@@ -16,7 +16,7 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/components', () => ({
   Toast: {
@@ -65,23 +65,24 @@ const managePageData = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
 });
 
 it.each([
-  { desktop: true, result: true, toast: undefined, expected: 'global.success' },
+  { native: false, result: true, toast: undefined, expected: 'global.success' },
   {
-    desktop: true,
+    native: false,
     result: true,
     toast: { text: { text: 'Activated' } },
     expected: 'Activated',
   },
-  { desktop: true, result: false, toast: undefined, expected: undefined },
-  { desktop: false, result: true, toast: undefined, expected: undefined },
+  { native: false, result: false, toast: undefined, expected: undefined },
+  { native: true, result: true, toast: undefined, expected: 'global.success' },
+  { native: true, result: false, toast: undefined, expected: undefined },
 ])(
   'preserves activation feedback for %j',
-  async ({ desktop, result, toast, expected }) => {
-    platformEnv.isDesktop = desktop;
+  async ({ native, result, toast, expected }) => {
+    platformEnv.isNative = native;
     mockActivate.mockResolvedValue({ result, toast });
     const onActionSuccess = jest.fn();
     render(

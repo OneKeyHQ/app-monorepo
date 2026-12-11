@@ -8,7 +8,6 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalReceiveRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
@@ -189,7 +188,7 @@ export function USDEManageContent({
             Toast.success({
               title: resp.toast.text.text,
             });
-          } else if (platformEnv.isDesktop && resp.result === true) {
+          } else if (resp.result === true) {
             Toast.success({
               title: intl.formatMessage({ id: ETranslations.global_success }),
             });

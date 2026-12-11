@@ -29,6 +29,7 @@ import {
   handleDeepLinkUrl,
   tryHandleOneKeyUniversalLink,
 } from '../../../routes/config/deeplink';
+import { useIsEarnDesktopDesign } from '../hooks/useEarnLayout';
 import { EarnTestIDs } from '../testIDs';
 
 import { buildKeyboardPressProps } from './desktopHome/earnDesktopPressable';
@@ -135,10 +136,14 @@ const BANNER_SUBTITLE_MAX_BOUND_PAIR = 20;
 // After this long without artwork the bar shows anyway: a stalled image takes
 // ~30s to fail on iOS and never fails on Android (no network timeout).
 const BANNER_ARTWORK_PATIENCE_MS = 3000;
+// The desktop design keeps the card covered until its artwork shows, but not
+// forever: a stalled image would leave it a skeleton no one can tap
+const BANNER_DESKTOP_ARTWORK_PATIENCE_MS = 8000;
 
 type IBannerArtworkState = {
   uri: string;
-  // 'slow': still loading after BANNER_ARTWORK_PATIENCE_MS.
+  // 'slow': still loading after the layout's wait: BANNER_ARTWORK_PATIENCE_MS,
+  // or BANNER_DESKTOP_ARTWORK_PATIENCE_MS on the desktop design.
   status: 'displayed' | 'failed' | 'slow';
 };
 
@@ -220,6 +225,7 @@ function EarnHomeBannerInfoGlass() {
 }
 
 function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
   const shouldSuppressPress = useCarouselPressSuppressor();
   const isDarkTheme = useThemeName() === 'dark';
   const reducedMotion = useReducedMotion();
@@ -260,8 +266,11 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
   const handleArtworkError = useCallback(() => {
     setArtwork({ uri: item.backgroundImage, status: 'failed' });
   }, [item.backgroundImage]);
+  const artworkPatienceMs = isDesktopDesign
+    ? BANNER_DESKTOP_ARTWORK_PATIENCE_MS
+    : BANNER_ARTWORK_PATIENCE_MS;
   useEffect(() => {
-    if (platformEnv.isDesktop || artworkStatus !== 'loading') {
+    if (artworkStatus !== 'loading') {
       return undefined;
     }
     const timer = setTimeout(() => {
@@ -270,17 +279,17 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
           ? current
           : { uri: item.backgroundImage, status: 'slow' },
       );
-    }, BANNER_ARTWORK_PATIENCE_MS);
+    }, artworkPatienceMs);
     return () => clearTimeout(timer);
-  }, [artworkStatus, item.backgroundImage]);
+  }, [artworkPatienceMs, artworkStatus, item.backgroundImage]);
   const hasArtwork = artworkStatus === 'displayed';
   const showInfoContent = artworkStatus !== 'loading';
-  const hideDesktopArtwork = platformEnv.isDesktop && !hasArtwork;
+  const hideDesktopArtwork = isDesktopDesign && !hasArtwork;
   const showImageCopy = hasArtwork;
   const isPressable = Boolean(item.href) && showInfoContent;
   // On desktop the artwork and both text layers replace the placeholder together.
   const contentTransition =
-    reducedMotion || platformEnv.isDesktop ? undefined : 'quick';
+    reducedMotion || isDesktopDesign ? undefined : 'quick';
 
   const hasImageCopy = Boolean(item.imageTitle || item.imageSubtitle);
 
@@ -355,9 +364,9 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
             h="100%"
             src={item.backgroundImage}
             resizeMode="cover"
-            fadeDuration={platformEnv.isDesktop ? 0 : undefined}
+            fadeDuration={isDesktopDesign ? 0 : undefined}
             placeholder={
-              platformEnv.isDesktop ? undefined : (
+              isDesktopDesign ? undefined : (
                 <Skeleton w="100%" h="100%" radius="square" />
               )
             }
@@ -507,7 +516,7 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
             </XStack>
           </YStack>
         </Theme>
-        {platformEnv.isDesktop && !showInfoContent ? (
+        {isDesktopDesign && !showInfoContent ? (
           <Skeleton
             position="absolute"
             top={0}
@@ -536,6 +545,7 @@ export function EarnHomeBanner({
   /** Height reserved by the desktop home layout. */
   cardHeight?: number;
 }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
   const [isAppActive, setIsAppActive] = useState(
     () => AppState.currentState === 'active',
   );
@@ -598,8 +608,8 @@ export function EarnHomeBanner({
       <Carousel
         data={validBanners}
         renderItem={renderItem}
-        layoutPlaceholder={platformEnv.isDesktop ? cardPlaceholder : undefined}
-        preservePageOnHeightChange={Boolean(platformEnv.isDesktop)}
+        layoutPlaceholder={isDesktopDesign ? cardPlaceholder : undefined}
+        preservePageOnHeightChange={isDesktopDesign}
         autoPlayInterval={5000}
         autoPlayEnabled={autoPlayEnabled && isAppActive}
         loop={validBanners.length > 1}

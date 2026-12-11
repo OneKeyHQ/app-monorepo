@@ -1,0 +1,244 @@
+import {
+  ESwapTwapOrderStatus,
+  ESwapTwapPartStatus,
+  SWAP_TWAP_PROVIDER,
+} from '@onekeyhq/shared/types/swap/twapTypes';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapQuoteResult,
+} from '@onekeyhq/shared/types/swap/twapTypes';
+import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+
+import {
+  buildTwapSchedulePreviewRows,
+  evaluateTwapNextPartWarning,
+  formatTwapCurrentRate,
+  formatTwapNextPartCountdown,
+  getTwapOrderStatusBadgeConfig,
+  getTwapPartStatusBadgeConfig,
+  resolveTwapEffectiveOrderState,
+} from './twapDisplayUtils';
+
+const usdcToken: ISwapToken = {
+  networkId: 'evm--1',
+  contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+  symbol: 'USDC',
+  name: 'USD Coin',
+  decimals: 6,
+  price: '1',
+};
+
+const wbtcToken: ISwapToken = {
+  networkId: 'evm--1',
+  contractAddress: '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599',
+  symbol: 'WBTC',
+  name: 'Wrapped BTC',
+  decimals: 8,
+  price: '110500',
+};
+
+describe('twapDisplayUtils', () => {
+  it('formats current rate with stablecoin as quote asset by default and supports inversion', () => {
+    expect(
+      formatTwapCurrentRate({
+        fromToken: usdcToken,
+        toToken: wbtcToken,
+      }),
+    ).toBe('1 WBTC = 110,500 USDC');
+
+    expect(
+      formatTwapCurrentRate({
+        fromToken: usdcToken,
+        toToken: wbtcToken,
+        inverted: true,
+      }),
+    ).toBe('1 USDC = 0.000009 WBTC');
+  });
+
+  it('prefers server cowTwap schedule and cowSwapQuoteToAmount over frontend division when quote is present', () => {
+    const serverQuote: ISwapTwapQuoteResult = {
+      provider: SWAP_TWAP_PROVIDER,
+      fromTokenInfo: usdcToken,
+      toTokenInfo: wbtcToken,
+      fromAmount: '10',
+      toAmount: '0.00009000',
+      quoteResultCtx: {
+        cowSwapQuoteToAmount: '9000',
+        cowTwap: {
+          numberOfParts: 3,
+          timeBetweenParts: 3600,
+          // Server floors 10_000_000 / 3 = 3_333_333 atoms (3.333333 USDC).
+          partSellAmount: '3333333',
+          minPartLimit: '2850',
+          totalSellAmount: '9999999',
+          appDataHash: '0xhash',
+          fullAppData: '{}',
+        },
+      },
+      raw: {},
+    };
+
+    const rows = buildTwapSchedulePreviewRows({
+      fromToken: usdcToken,
+      toToken: wbtcToken,
+      // Deliberately pass mismatched local amount/price so test proves server fields win.
+      fromAmount: '999',
+      toAmount: '9.99',
+      quote: serverQuote,
+      numberOfParts: 3,
+      intervalSeconds: 3600,
+    });
+
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toEqual({
+      partNumber: 1,
+      offsetLabel: undefined,
+      sellAmountText: '3.3333 USDC',
+      buyEstimateText: '0.00003 WBTC',
+    });
+    expect(rows[2]?.offsetLabel).toBe('+2h');
+  });
+
+  it('falls back to frontend division and token price only when server quote has no cowTwap', () => {
+    const rows = buildTwapSchedulePreviewRows({
+      fromToken: usdcToken,
+      toToken: wbtcToken,
+      fromAmount: '120000',
+      toAmount: '1.0812',
+      numberOfParts: 6,
+      intervalSeconds: 3600,
+    });
+    expect(rows).toHaveLength(6);
+    expect(rows[0]).toEqual({
+      partNumber: 1,
+      offsetLabel: undefined,
+      sellAmountText: '20,000 USDC',
+      buyEstimateText: '0.1802 WBTC',
+    });
+    expect(rows[5]?.offsetLabel).toBe('+5h');
+  });
+
+  it('evaluates C3 balance and allowance warnings for the next pending part', () => {
+    const baseOrder: ISwapTwapLocalOrder = {
+      id: 'order-1',
+      networkId: 'evm--1',
+      userAddress: '0x1111111111111111111111111111111111111111',
+      twapSalt: '0x01',
+      twapStaticInput: '0x02',
+      createTxId: '0x03',
+      createdAt: 1_700_000_000_000,
+      fromToken: usdcToken,
+      toToken: wbtcToken,
+      fromTokenAmount: '120000',
+      numberOfParts: 6,
+      timeBetweenParts: 3600,
+      priceProtectionPercent: 5,
+      lastState: {
+        singleOrderHash: '0xhash',
+        active: true,
+        status: ESwapTwapOrderStatus.OPEN,
+        numberOfParts: 6,
+        timeBetweenParts: 3600,
+        filledParts: 2,
+        totalSellAmount: '120000000000',
+        executedSellAmount: '40000000000',
+        executedBuyAmount: '36180000',
+        partSellAmount: '20000000000',
+        minPartLimit: '17237600',
+        t0: 1_700_000_000,
+        endTime: 1_700_021_600,
+        sellToken: usdcToken.contractAddress,
+        buyToken: wbtcToken.contractAddress,
+        receiver: '0x1111111111111111111111111111111111111111',
+        parts: [
+          {
+            index: 4,
+            validFrom: 1_700_010_800,
+            validTo: 1_700_014_400,
+            orderUid: '0xuid4',
+            status: ESwapTwapPartStatus.OPEN,
+            sellAmount: '20000000000',
+            buyAmount: '17237600',
+            executedSellAmount: '0',
+            executedBuyAmount: '0',
+          },
+          {
+            index: 5,
+            validFrom: 1_700_014_400,
+            validTo: 1_700_018_000,
+            orderUid: '0xuid5',
+            status: ESwapTwapPartStatus.PENDING,
+            sellAmount: '20000000000',
+            buyAmount: '17237600',
+            executedSellAmount: '0',
+            executedBuyAmount: '0',
+          },
+        ],
+      },
+    };
+
+    const balanceWarning = evaluateTwapNextPartWarning({
+      order: baseOrder,
+      walletBalance: '8240',
+      allowance: '80000',
+    });
+    expect(balanceWarning?.kind).toBe('balance');
+    expect(balanceWarning?.partNumber).toBe(5);
+    expect(balanceWarning?.deficitDisplayAmount).toBe('11,760 USDC');
+
+    const allowanceWarning = evaluateTwapNextPartWarning({
+      order: baseOrder,
+      walletBalance: '50000',
+      allowance: '10000',
+    });
+    expect(allowanceWarning?.kind).toBe('allowance');
+    expect(allowanceWarning?.partNumber).toBe(5);
+    expect(allowanceWarning?.requiredApproveAmount).toBe('80000');
+
+    expect(
+      evaluateTwapNextPartWarning({
+        order: baseOrder,
+        walletBalance: '25000',
+        allowance: '20000',
+      }),
+    ).toBeUndefined();
+  });
+
+  it('maps status badges and fallback order state accurately', () => {
+    expect(
+      getTwapOrderStatusBadgeConfig(ESwapTwapOrderStatus.CANCELLED).badgeType,
+    ).toBe('critical');
+    expect(
+      getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.CANCELLED).badgeType,
+    ).toBe('default');
+    expect(
+      getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.PENDING, true).badgeType,
+    ).toBe('warning');
+
+    const fallbackState = resolveTwapEffectiveOrderState({
+      id: 'order-2',
+      networkId: 'evm--1',
+      userAddress: '0x1111111111111111111111111111111111111111',
+      twapSalt: '0x01',
+      twapStaticInput: '0x02',
+      createTxId: '0x03',
+      createdAt: 1_700_000_000_000,
+      fromToken: usdcToken,
+      toToken: wbtcToken,
+      fromTokenAmount: '120000',
+      numberOfParts: 6,
+      timeBetweenParts: 3600,
+      priceProtectionPercent: 5,
+    });
+    expect(fallbackState.parts).toHaveLength(6);
+    expect(fallbackState.partSellAmount).toBe('20000000000');
+  });
+
+  it('formats next part countdown in minutes and hours', () => {
+    const countdown = formatTwapNextPartCountdown({
+      validFromSeconds: 1_700_002_280,
+      nowMs: 1_700_000_000_000,
+    });
+    expect(countdown).toContain('in 38 min');
+  });
+});

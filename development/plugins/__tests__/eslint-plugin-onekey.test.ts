@@ -28,6 +28,22 @@ describe('onekey/no-raw-error', () => {
   });
 });
 
+describe('onekey/no-direct-app-update-atom-write', () => {
+  const rule = 'no-direct-app-update-atom-write';
+  tester.run(rule, plugin.rules[rule], {
+    valid: ['appUpdatePersistAtom.get();', 'anotherAtom.set(update);'],
+    invalid: [
+      'appUpdatePersistAtom.set(update);',
+      'appUpdatePersistAtom?.["set"](update);',
+      'atoms.appUpdatePersistAtom.set(update);',
+      'updateAtom.set(update); import { appUpdatePersistAtom as updateAtom } from "./atoms";',
+    ].map((code) => ({
+      code,
+      errors: [{ message: /Write appUpdatePersistAtom/ }],
+    })),
+  });
+});
+
 describe('onekey/no-app-locale-main-thread', () => {
   tester.run(
     'no-app-locale-main-thread',

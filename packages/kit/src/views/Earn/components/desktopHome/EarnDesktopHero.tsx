@@ -15,30 +15,23 @@ import { useReducedMotion } from 'react-native-reanimated';
 import {
   Icon,
   IconButton,
-  Popover,
   SizableText,
   XStack,
   YStack,
-  getFontSize,
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_HEIGHT } from '@onekeyhq/components/src/utils/animationConstants';
-import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import {
   settingsValuePersistAtom,
-  useCurrencyPersistAtom,
   useSettingsPersistAtom,
   useSettingsValuePersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnTestIDs } from '../../testIDs';
+import { EarnAccountTotalEarnedLine } from '../EarnTotalEarned/EarnAccountTotalEarned';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
-import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
 import {
   ProtocolSplit,
@@ -51,13 +44,10 @@ import {
   EarnEarnings24hLine,
   TEXT_BEFORE_ICON_SPACE,
 } from './EarnEarnings24hLine';
-import {
-  ASTERISK_DROP,
-  TickingTotalValue,
-  TotalValue,
-} from './EarnTickingTotal';
+import { TotalValue } from './EarnTickingTotal';
 
 import type { IEarnDesktopShares } from './earnDesktopHome.utils';
+import type { IEarnAccountTotalEarned } from '../../hooks/usePortfolioEarnings';
 
 // The wallet home's balance size, with the same line height. A total too long
 // for the hero beside the banner takes the largest of these that fits, the way
@@ -73,11 +63,11 @@ const CHEVRON_SIZE = {
   40: { token: '$6', px: 24 },
 } as const;
 // The entry's left padding and the gap before the chevron
-const ENTRY_PADDING_WIDTH = 14;
+const ENTRY_PADDING_WIDTH = 16;
 // The refresh button after the entry (36px) and the gap before it, as the
 // wallet home places its own
 const REFRESH_WIDTH = 12 + 36;
-// Growing back needs this much room, so a total ticking over the edge of a
+// Growing back needs this much room, so a total moving over the edge of a
 // size does not flip between two
 const GROW_SPARE_WIDTH = 8;
 // The hero's gap between its rows ($6). The rewards row takes the one above
@@ -88,8 +78,6 @@ const REWARDS_EASE = ['smooth', { duration: REWARDS_EASE_MS }] as [
   'smooth',
   { duration: number },
 ];
-// Past the ease and its last layout report
-const REWARDS_SETTLE_MS = REWARDS_EASE_MS + 100;
 // Whether an account had rewards to claim when its hero last loaded: while
 // it loads again, their row keeps its place unless they are known to be none
 const hadRewardsByAccount = new Map<string, boolean>();
@@ -104,15 +92,12 @@ function RewardsRow({
   isLoading,
   isReserved,
   onHasRow,
-  onEase,
   children,
 }: {
   isLoading: boolean;
   isReserved: boolean;
   /** Known once loaded: whether there is a row */
   onHasRow: (hasRow: boolean) => void;
-  /** The height the hero is about to gain or lose as the row eases */
-  onEase: (delta: number) => void;
   children: ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
@@ -133,17 +118,6 @@ function RewardsRow({
     }
   }, [children, isLoading, isReserved]);
   const height = rowHeight ? HERO_GAP + rowHeight : 0;
-  const heightRef = useRef<number | undefined>(undefined);
-  useLayoutEffect(() => {
-    if (rowHeight === undefined) {
-      return;
-    }
-    const previous = heightRef.current;
-    heightRef.current = height;
-    if (previous !== undefined && previous !== height && !reduceMotion) {
-      onEase(height - previous);
-    }
-  }, [height, onEase, reduceMotion, rowHeight]);
   useEffect(() => {
     if (!isLoading && rowHeight !== undefined) {
       onHasRow(rowHeight > 0);
@@ -177,21 +151,19 @@ function BasicEarnDesktopHero({
   isValueUpdating,
   hasPricedPrincipal,
   earnings24h,
-  borrowInterest24h,
+  totalEarned,
+  isTotalEarnedPaused,
   shares,
-  readyToEarn,
   isLoading,
   isRefreshing,
   hasPositions,
   isEmptyPortfolio,
-  isActive,
+  hasReadError,
   minHeight,
   onOpenPortfolio,
   onRefresh,
   rewards,
-  onOpenProtocols,
   hidesSplit,
-  onHeightChange,
   useDesktopHomeHint,
 }: {
   totalFiatValue: string;
@@ -199,25 +171,25 @@ function BasicEarnDesktopHero({
   isValueUpdating: boolean;
   hasPricedPrincipal: boolean;
   earnings24h?: string;
-  borrowInterest24h: number;
-  shares: IEarnDesktopShares;
   /**
-   * Without positions: what the wallet's tokens that can earn here are
-   * worth, about what they would earn in a year at their rows' rates (USD),
-   * and the split by token. The hero shows these in place of a zero
+   * The account's Total earned once the server counts every position
+   * (state C): it takes the 24h estimate's place
    */
-  readyToEarn?: {
-    valueUsd: number;
-    yearlyUsd: number;
-    shares: IEarnDesktopShares;
-  };
+  totalEarned?: IEarnAccountTotalEarned;
+  /** Total earned stands still while the page is off screen */
+  isTotalEarnedPaused?: boolean;
+  shares: IEarnDesktopShares;
   /** Until every source has answered for this account once */
   isLoading: boolean;
   isRefreshing?: boolean;
   hasPositions: boolean;
-  /** Confirmed empty wide Desktop home (D120). */
+  /** A confirmed empty portfolio (D120): every figure at zero */
   isEmptyPortfolio?: boolean;
-  isActive: boolean;
+  /**
+   * A source failed to answer: the hero keeps its rows, a dash where a
+   * figure is missing, and the error with Retry sits under it
+   */
+  hasReadError?: boolean;
   /** The banner card's shortest height, when the banner sits beside */
   minHeight?: number;
   onOpenPortfolio: () => void;
@@ -225,46 +197,23 @@ function BasicEarnDesktopHero({
   onRefresh?: () => void;
   /** The rewards to claim, in the row under the totals */
   rewards?: ReactNode;
-  /** A share of the split opens its protocols' positions */
-  onOpenProtocols?: (keys: string[]) => void;
   /** The phone layout leaves the split by protocol out */
   hidesSplit?: boolean;
-  onHeightChange?: (height: number) => void;
   useDesktopHomeHint?: boolean;
 }) {
-  const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
   const [settings] = useSettingsPersistAtom();
   const currency = settings.currencyInfo.symbol;
   const total = new BigNumber(totalFiatValue).toNumber() || 0;
-  const earnings = new BigNumber(earnings24h ?? 0).toNumber() || 0;
   const [{ hideValue: isHidden }] = useSettingsValuePersistAtom();
-  // Net worth grows by the earnings less what the loans accrue
-  const change24h = earnings - borrowInterest24h;
   const hasIncompleteValue = hasUnpricedPosition || isValueUpdating;
-  const isTicking = isActive && !isHidden && !isLoading && !hasIncompleteValue;
-  const [{ currencyMap }] = useCurrencyPersistAtom();
-  const isReadyToEarn = !isLoading && !hasPositions && Boolean(readyToEarn);
-  const toShownCurrency = (usd: number) =>
-    new BigNumber(
-      convertFiat({
-        value: usd,
-        sourceCurrency: USD_CURRENCY_ID,
-        targetCurrency: settings.currencyInfo.id,
-        currencyMap,
-      }),
-    ).toNumber() || 0;
-  const readyValue =
-    isReadyToEarn && readyToEarn ? toShownCurrency(readyToEarn.valueUsd) : 0;
   const handleToggleHideValue = useCallback(async () => {
     const current = await settingsValuePersistAtom.get();
     await settingsValuePersistAtom.set({ hideValue: !current.hideValue });
   }, []);
-  const label = isReadyToEarn
-    ? earnCopy.readyToEarn
-    : intl.formatMessage({
-        id: ETranslations.defi_net_worth,
-      });
+  const label = intl.formatMessage({
+    id: ETranslations.defi_net_worth,
+  });
   const reduceMotion = useReducedMotion();
 
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -273,32 +222,6 @@ function BasicEarnDesktopHero({
   const handleHasRewards = useCallback(
     (hasRow: boolean) => hadRewardsByAccount.set(accountKey, hasRow),
     [accountKey],
-  );
-  // While the rewards row eases, the banner beside keeps one height:
-  // following every frame would lay its carousel out again at each one. A
-  // row closing gives the banner its new height at once, as the hero shrinks
-  // to it; one opening gives it once the hero has grown, since a banner
-  // taller than the hero would push the page down ahead of the ease
-  const heroHeightRef = useRef(0);
-  const easeUntilRef = useRef(0);
-  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
-  useEffect(() => () => clearTimeout(settleTimerRef.current), []);
-  const handleRewardsEase = useCallback(
-    (delta: number) => {
-      if (!onHeightChange) return;
-      easeUntilRef.current = Date.now() + REWARDS_SETTLE_MS;
-      if (delta < 0) {
-        onHeightChange(heroHeightRef.current + delta);
-      }
-      clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = setTimeout(
-        () => onHeightChange(heroHeightRef.current),
-        REWARDS_SETTLE_MS,
-      );
-    },
-    [onHeightChange],
   );
 
   // The size comes from an unseen copy of the total at 64px: the text scales
@@ -310,7 +233,8 @@ function BasicEarnDesktopHero({
   if (heroWidth && fullWidth) {
     const fits = (size: ITotalFontSize) =>
       (fullWidth * size) / TOTAL_FONT_SIZE +
-        (isReadyToEarn ? 0 : ENTRY_PADDING_WIDTH + CHEVRON_SIZE[size].px) +
+        ENTRY_PADDING_WIDTH +
+        CHEVRON_SIZE[size].px +
         (onRefresh ? REFRESH_WIDTH : 0) +
         (size > fontSize ? GROW_SPARE_WIDTH : 0) <=
       heroWidth;
@@ -323,8 +247,17 @@ function BasicEarnDesktopHero({
   let earningsRow: ReactNode = null;
   if (isLoading) {
     earningsRow = <SkeletonLine height={20} width={180} barHeight={14} />;
-  } else if (hasPositions || isEmptyPortfolio) {
-    earningsRow = (
+  } else if (hasPositions || isEmptyPortfolio || hasReadError) {
+    earningsRow = totalEarned ? (
+      <EarnAccountTotalEarnedLine
+        totalEarned={totalEarned}
+        currency={currency}
+        paused={isTotalEarnedPaused}
+        // Masked, it is subdued and lowered as the figures above it are
+        hiddenColor="$textSubdued"
+        lowerHiddenAsterisks
+      />
+    ) : (
       <EarnEarnings24hLine
         earnings24h={isEmptyPortfolio ? '0' : earnings24h}
         currency={currency}
@@ -334,73 +267,15 @@ function BasicEarnDesktopHero({
     );
   }
 
-  if (isReadyToEarn && readyToEarn) {
-    const yearly = toShownCurrency(readyToEarn.yearlyUsd);
-    // Under a cent the value formatter writes "< 0.01", a bound already, so
-    // no "≈" goes in front, as on the rows below
-    const isUnderCent = yearly > 0 && yearly < 0.01;
-    earningsRow = (
-      <XStack ai="center" gap="$1.5">
-        <XStack ai="baseline" gap="$1">
-          {isHidden || !isUnderCent ? (
-            <SizableText size="$bodyMdMedium">≈</SizableText>
-          ) : null}
-          <NumberSizeableTextWrapper
-            hideValue
-            size="$bodyMdMedium"
-            formatter="value"
-            formatterOptions={{ currency }}
-            y={
-              isHidden
-                ? Math.round(getFontSize('$bodyMdMedium') * ASTERISK_DROP)
-                : undefined
-            }
-          >
-            {String(yearly)}
-          </NumberSizeableTextWrapper>
-        </XStack>
-        <SizableText
-          size="$bodyMd"
-          color="$textSubdued"
-          mr={TEXT_BEFORE_ICON_SPACE}
-        >
-          {earnCopy.aYear}
-        </SizableText>
-        <Popover
-          placement="bottom-start"
-          renderTrigger={
-            <IconButton
-              testID="earn-desktop-ready-to-earn-info"
-              hotKey
-              aria-label={intl.formatMessage({ id: ETranslations.global_info })}
-              variant="tertiary"
-              size="small"
-              icon="InfoCircleOutline"
-              transition={reduceMotion ? undefined : 'quick'}
-              animateOnly={ANIMATE_ONLY_BG_COLOR}
-            />
-          }
-          title={earnCopy.readyToEarn}
-          renderContent={
-            <SizableText px="$pagePadding" py="$4">
-              {earnCopy.readyToEarnInfo}
-            </SizableText>
-          }
-        />
-      </XStack>
-    );
-  }
-
   const renderNetWorth = (size: ITotalFontSize) =>
     hasIncompleteValue && !hasPricedPrincipal ? (
       <SizableText fontSize={size} fontWeight="600">
         {isHidden ? '****' : '—'}
       </SizableText>
     ) : (
-      <TickingTotalValue
-        total={total}
-        change24h={change24h}
-        isRunning={isTicking}
+      // Net Worth stands still between reads, as the wallet home's balance
+      <TotalValue
+        value={total}
         currency={currency}
         fontSize={size}
         isHidden={isHidden}
@@ -414,15 +289,8 @@ function BasicEarnDesktopHero({
   } else if (isEmptyPortfolio) {
     split = <YStack h={10} borderRadius={5} bg="$neutral4" />;
   } else if (shares.top.length) {
-    split = (
-      <ProtocolSplit
-        shares={shares}
-        onOpenProtocols={onOpenProtocols}
-        onWarm={warmEarnPositions}
-      />
-    );
-  } else if (isReadyToEarn && readyToEarn?.shares.top.length) {
-    split = <ProtocolSplit shares={readyToEarn.shares} />;
+    // The home's split answers hover only (D100): My portfolio's opens
+    split = <ProtocolSplit shares={shares} />;
   }
 
   return (
@@ -434,14 +302,9 @@ function BasicEarnDesktopHero({
       minHeight={minHeight}
       jc="space-between"
       gap="$6"
-      onLayout={(event) => {
-        const { height, width } = event.nativeEvent.layout;
-        setHeroWidth(Math.round(width));
-        heroHeightRef.current = Math.round(height);
-        if (Date.now() >= easeUntilRef.current) {
-          onHeightChange?.(heroHeightRef.current);
-        }
-      }}
+      onLayout={(event) =>
+        setHeroWidth(Math.round(event.nativeEvent.layout.width))
+      }
     >
       {/* Unseen, at full size, so the total's size is picked before it shows */}
       {isLoading ? null : (
@@ -456,16 +319,7 @@ function BasicEarnDesktopHero({
             setFullWidth(Math.ceil(event.nativeEvent.layout.width))
           }
         >
-          {isReadyToEarn ? (
-            <TotalValue
-              value={readyValue}
-              currency={currency}
-              fontSize={TOTAL_FONT_SIZE}
-              isHidden={isHidden}
-            />
-          ) : (
-            renderNetWorth(TOTAL_FONT_SIZE)
-          )}
+          {renderNetWorth(TOTAL_FONT_SIZE)}
         </XStack>
       )}
       <YStack gap="$2">
@@ -507,64 +361,46 @@ function BasicEarnDesktopHero({
         ) : (
           // The refresh button follows the total, as on the wallet home
           <XStack ai="center" gap="$3" alignSelf="flex-start" maxWidth="100%">
-            {isReadyToEarn ? (
-              // Not a way into My portfolio, which has nothing yet
+            <XStack
+              testID={EarnTestIDs.portfolioEntry}
+              role="button"
+              aria-label={label}
+              ai="center"
+              gap="$1"
+              minWidth={0}
+              flexShrink={1}
+              pl="$3"
+              ml="$-3"
+              py="$1"
+              my="$-1"
+              borderRadius="$3"
+              cursor="pointer"
+              userSelect="none"
+              hoverStyle={{ bg: '$bgHover' }}
+              pressStyle={{ bg: '$bgActive' }}
+              transition={reduceMotion ? undefined : 'quick'}
+              animateOnly={ANIMATE_ONLY_BG_COLOR}
+              onPress={onOpenPortfolio}
+              onHoverIn={warmEarnPositions}
+              onFocus={warmEarnPositions}
+              {...buildKeyboardPressProps(onOpenPortfolio)}
+            >
+              {/* Every size keeps the 48px line, so nothing below moves */}
               <YStack
-                testID="earn-desktop-ready-to-earn"
                 h={TOTAL_FONT_SIZE}
                 jc="center"
                 minWidth={0}
                 flexShrink={1}
               >
-                <TotalValue
-                  value={readyValue}
-                  currency={currency}
-                  fontSize={fontSize}
-                  isHidden={isHidden}
-                />
+                {renderNetWorth(fontSize)}
               </YStack>
-            ) : (
-              <XStack
-                testID={EarnTestIDs.portfolioEntry}
-                role="button"
-                aria-label={label}
-                ai="center"
-                gap="$1"
-                minWidth={0}
-                flexShrink={1}
-                pl="$2.5"
-                ml="$-2.5"
-                py="$1"
-                my="$-1"
-                borderRadius="$3"
-                cursor="pointer"
-                userSelect="none"
-                hoverStyle={{ bg: '$bgHover' }}
-                pressStyle={{ bg: '$bgActive' }}
-                transition={reduceMotion ? undefined : 'quick'}
-                animateOnly={ANIMATE_ONLY_BG_COLOR}
-                onPress={onOpenPortfolio}
-                onHoverIn={warmEarnPositions}
-                onFocus={warmEarnPositions}
-                {...buildKeyboardPressProps(onOpenPortfolio)}
-              >
-                {/* Every size keeps the 48px line, so nothing below moves */}
-                <YStack
-                  h={TOTAL_FONT_SIZE}
-                  jc="center"
-                  minWidth={0}
-                  flexShrink={1}
-                >
-                  {renderNetWorth(fontSize)}
-                </YStack>
-                <Icon
-                  name="ChevronRightSmallOutline"
-                  size={CHEVRON_SIZE[fontSize].token}
-                  color="$iconSubdued"
-                  flexShrink={0}
-                />
-              </XStack>
-            )}
+              <Icon
+                name="ChevronRightSmallOutline"
+                size={CHEVRON_SIZE[fontSize].token}
+                color="$iconSubdued"
+                flexShrink={0}
+              />
+            </XStack>
             {onRefresh ? (
               <IconButton
                 testID="earn-desktop-refresh"
@@ -588,9 +424,8 @@ function BasicEarnDesktopHero({
         isLoading={isLoading || isValueUpdating}
         isReserved={hadRewardsByAccount.get(accountKey) !== false}
         onHasRow={handleHasRewards}
-        onEase={handleRewardsEase}
       >
-        {isReadyToEarn && !platformEnv.isDesktop ? null : rewards}
+        {rewards}
       </RewardsRow>
       {split}
     </YStack>

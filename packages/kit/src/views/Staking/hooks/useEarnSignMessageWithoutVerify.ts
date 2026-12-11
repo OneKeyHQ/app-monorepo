@@ -101,7 +101,13 @@ export function useEarnSignMessageWithoutVerify() {
           walletInternalSign: true,
         })) as string;
 
-      return { signature, message: unsignedMessage.message };
+      // The provider's expiry decides whether a kept signature may be sent
+      // again (STK-10)
+      return {
+        signature,
+        message: unsignedMessage.message,
+        expiredAt: unsignedMessage.expiredAt,
+      };
     },
     [],
   );

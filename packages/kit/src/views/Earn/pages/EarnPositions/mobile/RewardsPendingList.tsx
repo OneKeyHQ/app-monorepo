@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { Empty, Spinner, Stack, YStack } from '@onekeyhq/components';
+import { Spinner, Stack, YStack } from '@onekeyhq/components';
 import { isProtocolAssetValueUnavailable } from '@onekeyhq/kit/src/components/DeFi/protocolValueUtils';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
@@ -19,6 +19,7 @@ import {
   ledgerTimeOf,
 } from './LedgerRewardCard';
 import { mergeRewardGroups } from './myPortfolio.utils';
+import { PortfolioListEmpty } from './PortfolioEmptyRows';
 import { usePortfolioTableLayout } from './portfolioTableLayout';
 import {
   REWARD_ROWS_BOX_PROPS,
@@ -70,7 +71,8 @@ export function RewardsPendingList({
       );
     }
     if (isUnavailable) return null;
-    return <Empty illustration="BlockCoins" title={emptyTitle} />;
+    // The list's shape stays (dev-doc §3.8)
+    return <PortfolioListEmpty title={emptyTitle} />;
   }
 
   return (

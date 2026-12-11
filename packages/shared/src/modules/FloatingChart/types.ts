@@ -63,18 +63,52 @@ export interface IFloatingChartAppearance {
   locale: string;
 }
 
+/**
+ * The open window where the app renders the chart itself: the web's and the
+ * desktop app's. iOS and Android draw their windows natively.
+ */
+export interface IFloatingChartHost {
+  /** An empty window of the app's own page. */
+  window: Window;
+  /** The instrument's name, which is also the window's page title. */
+  title: string;
+  /**
+   * Whether the window's own title bar shows `title`, as the desktop app's
+   * does. A browser's shows the site's address instead, which a page cannot
+   * change.
+   */
+  titleBarShowsTitle: boolean;
+}
+
+export interface IFloatingChartSize {
+  width: number;
+  height: number;
+}
+
+export interface IFloatingChartOpenOptions {
+  /**
+   * The size of the chart on the page, controls included. The web's and the
+   * desktop app's window first opens at it, so the chart comes out of the page
+   * as it is.
+   */
+  chartSize?: IFloatingChartSize;
+}
+
 export interface IFloatingChartState {
   isOpen: boolean;
   /** The coin the open window shows. */
   coin?: string;
+  host?: IFloatingChartHost;
 }
 
 /**
  * A live chart in a system window above the app's own pages and other apps: a
  * picture in picture on iOS, a system overlay on Android, a Document
  * Picture-in-Picture window on the web and a window kept on top on desktop.
- * The window draws itself and gets its candles from the exchange, as the app's
- * JavaScript stops or slows its timers in the background.
+ * The iOS and Android windows draw themselves and get their candles from the
+ * exchange, as the app's JavaScript stops in the background. The web's and the
+ * desktop app's are empty windows of the app's own page, which the app renders
+ * its chart into (see `IFloatingChartHost`).
  */
 export interface IFloatingChartModule {
   isSupported: () => boolean;
@@ -86,8 +120,9 @@ export interface IFloatingChartModule {
   open: (
     instrument: IFloatingChartInstrument,
     appearance: IFloatingChartAppearance,
+    options?: IFloatingChartOpenOptions,
   ) => Promise<void>;
-  /** Restyles the open window. */
+  /** Restyles the window a platform draws itself. */
   update: (appearance: IFloatingChartAppearance) => Promise<void>;
   close: () => Promise<void>;
   getState: () => IFloatingChartState;

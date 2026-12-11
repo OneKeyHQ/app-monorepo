@@ -6,7 +6,6 @@ import { useDebouncedCallback } from 'use-debounce';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IBorrowTransactionConfirmation,
   ICheckAmountAlert,
@@ -21,6 +20,7 @@ import {
 import {
   EARN_EMPTIED_HOLD_MS,
   getTypedAmountValue,
+  readEarnCheckAmountResponse,
 } from '../../../Staking/utils/utils';
 
 export type IBorrowActionType = 'supply' | 'withdraw' | 'borrow' | 'repay';
@@ -620,27 +620,27 @@ export function useUniversalBorrowAction({
           return;
         }
 
-        if (Number(response.code) === 0) {
-          const invalidResult =
-            platformEnv.isDesktop && typeof response.data?.result !== 'boolean';
+        // Read as the other Earn checks read it: only a well-formed success
+        // passes, and only listed alerts are shown
+        const verdict = readEarnCheckAmountResponse(response);
+        const result = response.data?.result;
+        if (verdict.passed && typeof result === 'boolean') {
           setCheckAmountState({
             requestKey,
-            checkAmountMessage: invalidResult
-              ? intl.formatMessage({
-                  id: ETranslations.global_an_error_occurred,
-                })
-              : '',
-            checkAmountAlerts: invalidResult ? [] : response.data?.alerts || [],
+            checkAmountMessage: '',
+            checkAmountAlerts: verdict.alerts,
             checkAmountLoading: false,
-            checkAmountResult: invalidResult ? false : response.data?.result,
-            riskOfLiquidationAlert: invalidResult
-              ? undefined
-              : response.data?.riskOfLiquidationAlert,
+            checkAmountResult: result,
+            riskOfLiquidationAlert: response.data?.riskOfLiquidationAlert,
           });
         } else {
           setCheckAmountState({
             requestKey,
-            checkAmountMessage: response.message,
+            checkAmountMessage:
+              (!verdict.passed && verdict.message) ||
+              intl.formatMessage({
+                id: ETranslations.global_an_error_occurred,
+              }),
             checkAmountAlerts: [],
             checkAmountLoading: false,
             checkAmountResult: false,

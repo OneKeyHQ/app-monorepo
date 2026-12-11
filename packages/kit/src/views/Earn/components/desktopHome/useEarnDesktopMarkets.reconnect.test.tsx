@@ -71,8 +71,8 @@ const Activity = (
 ).Activity;
 
 it('refreshes reserves after a retained desktop surface reconnects effects', async () => {
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = true;
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = false;
   mockFetch.mockResolvedValue([market]);
   mockReserves.mockResolvedValue({
     supply: { assets: [] },
@@ -113,6 +113,6 @@ it('refreshes reserves after a retained desktop surface reconnects effects', asy
     expect(resultRef.current?.markets).toHaveLength(1);
     view.unmount();
   } finally {
-    platformEnv.isDesktop = wasDesktop;
+    platformEnv.isNative = wasNative;
   }
 });

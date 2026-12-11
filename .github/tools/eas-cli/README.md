@@ -10,6 +10,9 @@ node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
 node node_modules/eas-cli/bin/run --version
 ```
 
+Review dependency lifecycle changes in `lavamoat/supply-chain/install-scripts.json`.
+The inherited admission plugin uses this project's own policy and lockfile.
+
 To update, change the exact version in `package.json`, run the same install
 without `--immutable`, and review the manifest and lockfile together. Install
 scripts and the parent app's postinstall hook are disabled. Newly resolved npm

@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { EarnEarnings24hLine } from './EarnEarnings24hLine';
@@ -13,13 +12,6 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => false }));
-jest.mock('@onekeyhq/kit/src/components/NumberSizeableTextWrapper', () => ({
-  __esModule: true,
-  default: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-}));
-jest.mock('../../utils/getNumberColor', () => ({
-  getNumberColor: () => '$text',
-}));
 jest.mock('./EarnTickingTotal', () => ({ ASTERISK_DROP: 0.1 }));
 
 jest.mock('./earnDesktopPressable', () => ({
@@ -123,14 +115,20 @@ jest.mock('@onekeyhq/components', () => {
   };
   const SizableText = ({
     children,
+    size,
     textDecorationLine,
     textDecorationStyle,
   }: {
     children?: ReactNode;
+    size?: string;
     textDecorationLine?: string;
     textDecorationStyle?: string;
   }) => (
-    <span data-line={textDecorationLine} data-style={textDecorationStyle}>
+    <span
+      data-size={size}
+      data-line={textDecorationLine}
+      data-style={textDecorationStyle}
+    >
       {children}
     </span>
   );
@@ -159,73 +157,43 @@ const pointer = (element: HTMLElement, type: string) =>
   );
 
 it('announces both desktop sort directions while preserving the hint', () => {
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = true;
-  try {
-    const onPress = jest.fn();
-    const view = render(
-      <EarnDesktopSortLabel
-        sort="net"
-        current={{ key: 'net', direction: 'desc' }}
-        onPress={onPress}
-        hint={hint}
-      >
-        Net APY
-      </EarnDesktopSortLabel>,
-    );
-    const button = screen.getByRole('button');
-    expect(button.getAttribute('aria-label')).toContain(
-      ETranslations.high_to_low__action,
-    );
-    expect(button.getAttribute('aria-label')).toContain(hint);
-    view.rerender(
-      <EarnDesktopSortLabel
-        sort="net"
-        current={{ key: 'net', direction: 'asc' }}
-        onPress={onPress}
-        hint={hint}
-      >
-        Net APY
-      </EarnDesktopSortLabel>,
-    );
-    expect(button.getAttribute('aria-label')).toContain(
-      ETranslations.low_to_high__action,
-    );
-    expect(button.getAttribute('aria-label')).toContain(hint);
-    view.rerender(
-      <EarnDesktopSortLabel sort="net" current={undefined} onPress={onPress}>
-        Net APY
-      </EarnDesktopSortLabel>,
-    );
-    expect(screen.getByRole('button').getAttribute('aria-label')).toBeNull();
-    expect(screen.getByRole('button').getAttribute('aria-pressed')).toBe(
-      'false',
-    );
-  } finally {
-    platformEnv.isDesktop = wasDesktop;
-  }
-});
-
-it('retains the existing accessible name outside desktop', () => {
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = false;
-  try {
-    render(
-      <EarnDesktopSortLabel
-        sort="net"
-        current={{ key: 'net', direction: 'desc' }}
-        onPress={jest.fn()}
-        hint={hint}
-      >
-        Net APY
-      </EarnDesktopSortLabel>,
-    );
-    expect(screen.getByRole('button').getAttribute('aria-label')).toBe(
-      `Net APY. ${hint}`,
-    );
-  } finally {
-    platformEnv.isDesktop = wasDesktop;
-  }
+  const onPress = jest.fn();
+  const view = render(
+    <EarnDesktopSortLabel
+      sort="net"
+      current={{ key: 'net', direction: 'desc' }}
+      onPress={onPress}
+      hint={hint}
+    >
+      Net APY
+    </EarnDesktopSortLabel>,
+  );
+  const button = screen.getByRole('button');
+  expect(button.getAttribute('aria-label')).toContain(
+    ETranslations.high_to_low__action,
+  );
+  expect(button.getAttribute('aria-label')).toContain(hint);
+  view.rerender(
+    <EarnDesktopSortLabel
+      sort="net"
+      current={{ key: 'net', direction: 'asc' }}
+      onPress={onPress}
+      hint={hint}
+    >
+      Net APY
+    </EarnDesktopSortLabel>,
+  );
+  expect(button.getAttribute('aria-label')).toContain(
+    ETranslations.low_to_high__action,
+  );
+  expect(button.getAttribute('aria-label')).toContain(hint);
+  view.rerender(
+    <EarnDesktopSortLabel sort="net" current={undefined} onPress={onPress}>
+      Net APY
+    </EarnDesktopSortLabel>,
+  );
+  expect(screen.getByRole('button').getAttribute('aria-label')).toBeNull();
+  expect(screen.getByRole('button').getAttribute('aria-pressed')).toBe('false');
 });
 
 it('shows the full explanation on hover and keyboard focus while retaining keyboard sorting', () => {
@@ -326,12 +294,28 @@ it('uses a focusable dotted 24-hour explanation only for the opted-in desktop ho
   view.rerender(
     <EarnEarnings24hLine earnings24h="1" currency="$" isHidden={false} />,
   );
-  expect(view.container.firstElementChild?.getAttribute('data-gap')).toBe(
-    '$1.5',
-  );
+  // The phone's line keeps the same 8 px between its parts (P100's .ph-e24)
+  expect(view.container.firstElementChild?.getAttribute('data-gap')).toBe('$2');
   expect(screen.getByTestId('legacy-popover')).toBeTruthy();
   expect(screen.getByTestId('earn-desktop-24h-earnings-info')).toBeTruthy();
   expect(
     screen.queryByTestId('earn-desktop-home-24h-earnings-info'),
   ).toBeNull();
+});
+
+it("states the day's earnings at Total earned's size in the phone design's My portfolio (P150)", () => {
+  const view = render(
+    <EarnEarnings24hLine earnings24h="1" currency="$" isHidden={false} />,
+  );
+  expect(screen.getByText('+$1.00').dataset.size).toBe('$bodyMdMedium');
+  expect(screen.getByText(ETranslations.earn_24h_earnings).dataset.size).toBe(
+    '$bodyMd',
+  );
+  view.rerender(
+    <EarnEarnings24hLine earnings24h="1" currency="$" isHidden={false} large />,
+  );
+  expect(screen.getByText('+$1.00').dataset.size).toBe('$bodyLgMedium');
+  expect(screen.getByText(ETranslations.earn_24h_earnings).dataset.size).toBe(
+    '$bodyLg',
+  );
 });

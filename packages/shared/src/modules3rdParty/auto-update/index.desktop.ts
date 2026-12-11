@@ -424,25 +424,37 @@ export const BundleUpdate: IBundleUpdate = {
     ),
   listLocalBundles: () =>
     globalThis.desktopApiProxy.bundleUpdate.listLocalBundles(),
-  clearBundle: () =>
-    runUpdateOperation('cleanup', () =>
+  clearBundle: async () => {
+    bundleInstallPromise = undefined;
+    bundleInstallTarget = undefined;
+    await runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.clearBundle(),
-    ),
-  clearDownload: () =>
-    runUpdateOperation('cleanup', () =>
+    );
+  },
+  clearDownload: async () => {
+    bundleInstallPromise = undefined;
+    bundleInstallTarget = undefined;
+    await runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.clearDownload(),
-    ),
-  resetToBuiltInBundle: () =>
-    runUpdateOperation('cleanup', () =>
+    );
+  },
+  resetToBuiltInBundle: async () => {
+    bundleInstallPromise = undefined;
+    bundleInstallTarget = undefined;
+    await runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.resetToBuiltInBundle(),
-    ),
+    );
+  },
   restart: () => {
     return globalThis.desktopApiProxy.bundleUpdate.restart();
   },
-  clearAllJSBundleData: () =>
-    runUpdateOperation('cleanup', () =>
+  clearAllJSBundleData: () => {
+    bundleInstallPromise = undefined;
+    bundleInstallTarget = undefined;
+    return runUpdateOperation('cleanup', () =>
       globalThis.desktopApiProxy.bundleUpdate.clearAllJSBundleData(),
-    ),
+    );
+  },
   testVerification: () =>
     globalThis.desktopApiProxy.bundleUpdate.testVerification(),
   testSkipVerification: () =>
