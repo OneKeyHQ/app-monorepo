@@ -22,6 +22,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   hasXmrMainnetPrimaryAddressShape,
   isXmrSwapNetwork,
@@ -30,13 +31,11 @@ import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type {
+  ESwapTabSwitchType,
   ISwapInitParams,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
-import {
-  ESwapDirectionType,
-  ESwapTabSwitchType,
-} from '@onekeyhq/shared/types/swap/types';
+import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useDebouncedCallback } from '../../../hooks/useDebounce';
@@ -563,9 +562,7 @@ export function useSwapAddressInfo(
     }>();
 
   const focusSwapPro = useMemo(() => {
-    return (
-      platformEnv.isNative && swapTabSwitchType === ESwapTabSwitchType.LIMIT
-    );
+    return isSwapProModeActive(swapTabSwitchType, platformEnv.isNative);
   }, [swapTabSwitchType]);
 
   const isAllNetwork = useMemo(() => {
