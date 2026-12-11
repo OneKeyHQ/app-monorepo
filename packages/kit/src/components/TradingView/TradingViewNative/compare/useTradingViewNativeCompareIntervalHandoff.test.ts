@@ -43,7 +43,7 @@ function compared(
   points = status === 'ready' ? [candle(0, 1)] : [],
 ) {
   return new Map<string, ITradingViewNativeCompareSeriesSnapshot>([
-    ['hyperliquid:mainnet:ETH', { points, status }],
+    ['hyperliquid:mainnet:ETH', { points, status, unloadedRanges: [] }],
   ]);
 }
 
@@ -53,7 +53,11 @@ function comparedSymbols(
   return new Map<string, ITradingViewNativeCompareSeriesSnapshot>(
     Object.entries(statuses).map(([coin, status]) => [
       `hyperliquid:mainnet:${coin}`,
-      { points: status === 'ready' ? [candle(0, 1)] : [], status },
+      {
+        points: status === 'ready' ? [candle(0, 1)] : [],
+        status,
+        unloadedRanges: [],
+      },
     ]),
   );
 }

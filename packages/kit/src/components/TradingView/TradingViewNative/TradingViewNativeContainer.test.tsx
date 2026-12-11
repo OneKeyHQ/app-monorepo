@@ -3138,7 +3138,10 @@ describe('TradingViewNativeContainer', () => {
     const compared = (
       status: ITradingViewNativeCompareSeriesSnapshot['status'],
       points: IMarketTokenKLineDataPoint[],
-    ) => new Map([['hyperliquid:mainnet:ETH', { points, status }]]);
+    ) =>
+      new Map<string, ITradingViewNativeCompareSeriesSnapshot>([
+        ['hyperliquid:mainnet:ETH', { points, status, unloadedRanges: [] }],
+      ]);
     const chart = () => (
       <TradingViewNativeContainer
         source={{ kind: 'hyperliquid', coin: 'SOL', environment: 'mainnet' }}
