@@ -353,12 +353,28 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
 }));
 
 jest.mock('../hooks/useActiveTradeDisplay', () => ({
-  useActiveTradeDisplay: () => ({
-    baseName: mockCoin,
-    coin: mockCoin,
-    displayName: mockCoin,
-    mode: 'perp',
-  }),
+  useActiveTradeDisplay: () =>
+    // Named from the trade instrument a test sets, as the hook names it.
+    mockHeaderInstrument
+      ? jest
+          .requireActual<typeof import('../hooks/useActiveTradeDisplayUtils')>(
+            '../hooks/useActiveTradeDisplayUtils',
+          )
+          .buildActiveTradeDisplay({
+            tradeInstrument: mockHeaderInstrument,
+            perpsAsset: {
+              coin: 'BTC',
+              assetId: 0,
+              universe: undefined,
+              margin: undefined,
+            },
+          })
+      : {
+          baseName: mockCoin,
+          coin: mockCoin,
+          displayName: mockCoin,
+          mode: 'perp',
+        },
 }));
 
 jest.mock('./MarketDetail/PerpFundingChart', () => ({
@@ -837,22 +853,12 @@ describe('split view', () => {
     });
     const showSpotTradeInstrument = (hasMarkets: boolean) => {
       mockCoin = '@107';
-      mockInstrumentMode = 'spot';
-      mockSzDecimals = hasMarkets ? 2 : undefined;
-      mockTradeDisplay = buildActiveTradeDisplay({
-        tradeInstrument: {
-          mode: 'spot',
-          coin: mockCoin,
-          assetId: hasMarkets ? 10_107 : undefined,
-          universe: hasMarkets ? getSpotUniverse(mockCoin, 'HYPE') : undefined,
-        },
-        perpsAsset: {
-          coin: 'BTC',
-          assetId: 0,
-          universe: undefined,
-          margin: undefined,
-        },
-      });
+      mockHeaderInstrument = {
+        mode: 'spot',
+        coin: mockCoin,
+        assetId: hasMarkets ? 10_107 : undefined,
+        universe: hasMarkets ? getSpotUniverse(mockCoin, 'HYPE') : undefined,
+      };
     };
     const getPriceLabelName = (coin: string) =>
       getChartProps(coin)?.compareMainSymbolLabel;
