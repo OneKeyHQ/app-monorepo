@@ -1686,29 +1686,6 @@ function SendAmountInputContainer({
       .toFixed();
   }, [isUseFiat, privateSendMaxTokenAmount, tokenDetails?.price]);
 
-  // On phones and tablets the in-app keypad replaces the system keyboard,
-  // whatever the width (as on the other amount pages). NFT counts and
-  // amounts fixed by an invoice keep the system field.
-  const isInAppKeypad = Boolean(
-    platformEnv.isNative && !isNFT && !isInvoiceAmountLocked,
-  );
-
-  // Max in fiat sends exactly the balance it was set to: its fiat figure,
-  // cut to six decimals, converts back a unit short. It holds while Max is
-  // set and the amount is still that figure, so coins selected afterwards or
-  // a balance that moves can't change what is sent. A private send of a
-  // native token keeps its own Max, which holds gas back. A Starknet privacy
-  // send never sets Max, so on the keypad, whose 100% stands in for the Max
-  // button, the recorded figure alone marks it.
-  const [fiatMax, setFiatMax] = useState<{ fiat: string; token: string }>();
-  const activeFiatMax =
-    isUseFiat &&
-    (isMaxSend || (Boolean(starknetPrivacyKind) && isInAppKeypad)) &&
-    !isPrivateSendNativeToken &&
-    fiatMax?.fiat === amount
-      ? fiatMax
-      : undefined;
-  const fiatMaxTokenAmount = activeFiatMax?.token;
   const linkedAmount = useMemo(() => {
     const amountBN = new BigNumber(amount || 0);
     // For Lightning in BTC mode, the input is in BTC but price is per-sat.
@@ -1727,13 +1704,6 @@ function SendAmountInputContainer({
     if (isUseFiat) {
       if (!hasPrice) {
         return { originalAmount: '0', linkedAmount: '0' };
-      }
-      // Already in the display unit (BTC for Lightning when lnUnit is BTC)
-      if (fiatMaxTokenAmount !== undefined) {
-        return {
-          originalAmount: fiatMaxTokenAmount,
-          linkedAmount: amountBN.toFixed(),
-        };
       }
       // fiat / pricePerSat = sats. Convert to BTC if lnUnit is BTC.
       let originalAmt = floorFiatDerivedTokenAmount({
@@ -1761,7 +1731,6 @@ function SendAmountInputContainer({
     };
   }, [
     amount,
-    fiatMaxTokenAmount,
     isLightningNetwork,
     isUseFiat,
     lnUnit,
@@ -2224,24 +2193,18 @@ function SendAmountInputContainer({
       fiatRoundTripRef.current = null;
       if (!isUseFiat) {
         const fiatBN = new BigNumber(amountValue);
-        // A private send of a native token keeps every fiat digit of its Max,
-        // as its own 100% does, so it converts back to that Max exactly
-        const keepsEveryDigit = isMaxSend && isPrivateSendNativeToken;
+        // Max keeps every fiat digit, as the Max button writes it, so it
+        // converts back to that amount exactly. A Starknet privacy send never
+        // sets Max, so its whole balance counts as Max here too.
+        const isMaxAmount =
+          isMaxSend || new BigNumber(amount).isEqualTo(maxBalance);
         if (
-          !keepsEveryDigit &&
+          !isMaxAmount &&
           !fiatBN.isNaN() &&
           (fiatBN.decimalPlaces() ?? 0) > 2
         ) {
           amountValue = fiatBN.toFixed(2, BigNumber.ROUND_FLOOR);
         }
-        // Max set in token mode stays the exact amount it was set to. A
-        // Starknet privacy send never sets Max: its whole balance stands for it
-        const isMaxAmount =
-          isMaxSend ||
-          (starknetPrivacyKind && new BigNumber(amount).isEqualTo(maxBalance));
-        setFiatMax(
-          isMaxAmount ? { fiat: amountValue, token: amount } : undefined,
-        );
         fiatRoundTripRef.current = { token: amount, fiat: amountValue };
       } else if (trip && trip.fiat === amount) {
         amountValue = trip.token;
@@ -2277,13 +2240,11 @@ function SendAmountInputContainer({
     hasUsablePrice,
     isLightningNetwork,
     isMaxSend,
-    isPrivateSendNativeToken,
     isUseFiat,
     linkedAmount.linkedAmount,
     linkedAmount.originalAmount,
     lnUnit,
     maxBalance,
-    starknetPrivacyKind,
     tokenDetails?.info.decimals,
   ]);
 
@@ -2488,7 +2449,7 @@ function SendAmountInputContainer({
       // here matches the value submitted to the vault. Without this, fiat
       // mode could pass min/balance checks against the raw fiat/price result
       // while the user actually sends a smaller, floored value.
-      let tokenAmountBN =
+      const tokenAmountBN =
         isUseFiat && priceBN.isGreaterThan(0)
           ? floorFiatDerivedTokenAmount({
               amount: amountBN.dividedBy(priceBN),
@@ -2496,15 +2457,6 @@ function SendAmountInputContainer({
               decimals: tokenDetails?.info.decimals,
             })
           : amountBN;
-      // Max in fiat is checked as the balance it sends, in the unit checked
-      // here (sats for Lightning)
-      if (activeFiatMax && value === activeFiatMax.fiat) {
-        tokenAmountBN = new BigNumber(
-          isLightningNetwork && lnUnit === ELightningUnit.BTC
-            ? chainValueUtils.convertBtcToSats(activeFiatMax.token)
-            : activeFiatMax.token,
-        );
-      }
 
       if (starknetPrivacyKind) {
         if (isUseFiat && (!priceBN.isFinite() || !priceBN.gt(0))) {
@@ -2666,7 +2618,6 @@ function SendAmountInputContainer({
       return undefined;
     },
     [
-      activeFiatMax,
       intl,
       isLightningNetwork,
       lnUnit,
@@ -2720,12 +2671,6 @@ function SendAmountInputContainer({
     if (!form.getValues('amount')) return;
     void form.trigger('amount');
   }, [form, maxBalance, tokenDetails?.balanceParsed]);
-
-  // Max in fiat was validated as its fiat figure before it took effect:
-  // check it again as the balance it sends
-  useEffect(() => {
-    if (activeFiatMax) void form.trigger('amount');
-  }, [activeFiatMax, form]);
 
   // The check before signing found a higher Binance minimum: the amount the
   // user comes back to is held against it right away.
@@ -2948,7 +2893,6 @@ function SendAmountInputContainer({
         if (privateSendMaxInputAmount === undefined) {
           return;
         }
-        setFiatMax(undefined);
         form.setValue('amount', privateSendMaxInputAmount, {
           shouldValidate: true,
         });
@@ -2973,13 +2917,6 @@ function SendAmountInputContainer({
         decimals,
         compactResult: true,
       });
-      // Only Max keeps a record; any other amount drops the earlier one, so
-      // a figure that happens to match it can't send its token amount
-      setFiatMax(
-        isUseFiat && stage === 100
-          ? { fiat: result, token: maxBalance }
-          : undefined,
-      );
       form.setValue('amount', result, { shouldValidate: true });
       setIsMaxSend(stage === 100 && !starknetPrivacyKind);
     },
@@ -3079,7 +3016,6 @@ function SendAmountInputContainer({
   const handleAmountInputChange = useCallback(
     (e: { target: { name: string; value: string } }) => {
       setIsMaxSend(false);
-      setFiatMax(undefined);
       const rawInputValue = e.target?.value ?? '';
       const normalizedInputValue = normalizeAmountInputValue(rawInputValue);
       if (normalizedInputValue !== rawInputValue) {
@@ -3704,9 +3640,7 @@ function SendAmountInputContainer({
           } else {
             realAmount = amount;
 
-            if (fiatMaxTokenAmount !== undefined) {
-              realAmount = fiatMaxTokenAmount;
-            } else if (isUseFiat) {
+            if (isUseFiat) {
               if (
                 new BigNumber(amount).isGreaterThan(
                   tokenDetails?.fiatValue ?? 0,
@@ -4289,7 +4223,6 @@ function SendAmountInputContainer({
       selectedUtxoTotalAmount,
       displayTxMessageForm,
       form,
-      fiatMaxTokenAmount,
       isLightningNetwork,
       isMaxSend,
       isNFT,
@@ -5070,6 +5003,12 @@ function SendAmountInputContainer({
       : linkedAmount.linkedAmount;
   }
 
+  // On phones and tablets the in-app keypad replaces the system keyboard,
+  // whatever the width (as on the other amount pages). NFT counts and
+  // amounts fixed by an invoice keep the system field.
+  const isInAppKeypad = Boolean(
+    platformEnv.isNative && !isNFT && !isInvoiceAmountLocked,
+  );
   isInAppKeypadRef.current = isInAppKeypad;
   const { keypadSize, onAmountAreaLayout } = useAmountKeypadFit({
     minAmountRoom: KEYPAD_MIN_AMOUNT_ROOM,
@@ -5135,7 +5074,6 @@ function SendAmountInputContainer({
   const handleKeypadAmountChange = useCallback(
     (next: string) => {
       setIsMaxSend(false);
-      setFiatMax(undefined);
       setIsAmountTyped(true);
       // An emptied amount isn't an error while editing. Validating it adds
       // the blank hint row that pushes the centered amount up (as OK-63409).
@@ -5177,7 +5115,6 @@ function SendAmountInputContainer({
         return;
       }
       setIsMaxSend(false);
-      setFiatMax(undefined);
       setIsAmountTyped(false);
       form.setValue('amount', pasted, {
         shouldValidate: true,
@@ -5192,14 +5129,42 @@ function SendAmountInputContainer({
       keypadMaxDecimals,
     ],
   );
+  // The Max button's action. The keypad's 100% takes Max's place and runs
+  // it unchanged: in fiat it writes every digit of the fiat balance, which
+  // converts back to the whole balance.
+  const applyMax = useCallback(() => {
+    let maxInputAmount: string | undefined = isUseFiat
+      ? maxBalanceFiat
+      : maxBalance;
+    if (isPrivateSendNativeToken) {
+      maxInputAmount = privateSendMaxInputAmount;
+    }
+    if (maxInputAmount === undefined) {
+      return;
+    }
+    form.setValue('amount', maxInputAmount, {
+      shouldValidate: true,
+    });
+    setIsMaxSend(!starknetPrivacyKind);
+  }, [
+    form,
+    isPrivateSendNativeToken,
+    isUseFiat,
+    maxBalance,
+    maxBalanceFiat,
+    privateSendMaxInputAmount,
+    starknetPrivacyKind,
+  ]);
   const handleKeypadShortcut = useCallback(
     (stage: number) => {
       setIsAmountTyped(false);
+      if (stage === 100) {
+        applyMax();
+        return;
+      }
       onSelectPercentageStage(stage);
-      // Fiat amounts stay at cents, like the keypad. 100% is Max: its fiat
-      // value keeps every digit, so it converts back to the whole balance
-      // rather than leave the cents it would round off unsent.
-      if (!isUseFiat || stage === 100) return;
+      // Fiat amounts stay at cents, like the keypad
+      if (!isUseFiat) return;
       const fiatBN = new BigNumber(form.getValues('amount') ?? '');
       if (!fiatBN.isNaN() && (fiatBN.decimalPlaces() ?? 0) > 2) {
         form.setValue('amount', fiatBN.toFixed(2, BigNumber.ROUND_FLOOR), {
@@ -5207,7 +5172,7 @@ function SendAmountInputContainer({
         });
       }
     },
-    [form, isUseFiat, onSelectPercentageStage],
+    [applyMax, form, isUseFiat, onSelectPercentageStage],
   );
   const keypadAmountValue: string = form.watch('amount') ?? '';
   let amountInputAnimation: 'typing' | 'instant' | undefined;
@@ -5592,26 +5557,7 @@ function SendAmountInputContainer({
             // moment each time private send is turned on. Max stays disabled
             // until the config is ready either way.
             loading={!media.gtMd && isMaxWaitingForPrivateSendConfig}
-            onPress={() => {
-              let maxInputAmount: string | undefined = isUseFiat
-                ? maxBalanceFiat
-                : maxBalance;
-              if (isPrivateSendNativeToken) {
-                maxInputAmount = privateSendMaxInputAmount;
-              }
-              if (maxInputAmount === undefined) {
-                return;
-              }
-              setFiatMax(
-                isUseFiat && !isPrivateSendNativeToken
-                  ? { fiat: maxInputAmount, token: maxBalance }
-                  : undefined,
-              );
-              form.setValue('amount', maxInputAmount, {
-                shouldValidate: true,
-              });
-              setIsMaxSend(!starknetPrivacyKind);
-            }}
+            onPress={applyMax}
           >
             {intl.formatMessage({ id: ETranslations.send_max })}
           </Button>
@@ -5651,8 +5597,8 @@ function SendAmountInputContainer({
       </>
     );
   }, [
+    applyMax,
     balanceInfoContent,
-    form,
     intl,
     isBalanceRowLoading,
     isMaxUnavailable,
@@ -5663,13 +5609,8 @@ function SendAmountInputContainer({
     media.gtMd,
     showPrivateSendModeSwitch,
     handleSendModeChange,
-    starknetPrivacyKind,
-    isPrivateSendNativeToken,
-    isUseFiat,
     maxBalance,
-    maxBalanceFiat,
     network?.logoURI,
-    privateSendMaxInputAmount,
     sendMode,
     tokenInfo?.logoURI,
     tokenSymbol,
