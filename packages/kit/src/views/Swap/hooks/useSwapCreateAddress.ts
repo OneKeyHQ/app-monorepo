@@ -24,14 +24,14 @@ export function useSwapCreateAddressPress(
     let created = false;
     setAccountManualCreating((prev) => ({ ...prev, key, isLoading: true }));
     try {
-      // Resolves without a result when the account cannot be created; it has
+      // Resolves without an account when it cannot be created; it has
       // reported that itself.
       const result = await createAddress({
         num,
         account,
         selectAfterCreate: false,
       });
-      created = Boolean(result);
+      created = Boolean(result?.accounts?.length);
       if (created) {
         Toast.success({
           title: intl.formatMessage({
@@ -49,11 +49,12 @@ export function useSwapCreateAddressPress(
       // The key outlives a successful creation so the button does not offer
       // the same address again before the next warning check drops its
       // marker. A failed creation clears it: the button stays for a retry.
-      setAccountManualCreating((prev) => ({
-        ...prev,
-        key: created ? key : undefined,
-        isLoading: false,
-      }));
+      // A creation started meanwhile for another address owns the state now.
+      setAccountManualCreating((prev) =>
+        prev.key === key
+          ? { ...prev, key: created ? key : undefined, isLoading: false }
+          : prev,
+      );
     }
   }, [action, createAddress, intl, setAccountManualCreating]);
 }

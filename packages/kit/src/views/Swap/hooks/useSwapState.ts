@@ -185,6 +185,7 @@ function useSwapWarningCheck() {
       activeAccount: undefined,
       isAddressInfoReady: false,
       isRecipientValidationReady: false,
+      usesCustomRecipient: false,
       validationScopeKey: '',
     },
     swapToAddressInfo: {
@@ -194,6 +195,7 @@ function useSwapWarningCheck() {
       activeAccount: undefined,
       isAddressInfoReady: false,
       isRecipientValidationReady: false,
+      usesCustomRecipient: false,
       validationScopeKey: '',
     },
   });
@@ -236,6 +238,7 @@ function useSwapWarningCheck() {
       isAddressInfoReady: swapToAddressInfo.isAddressInfoReady,
       address: swapToAddressInfo.address,
       walletId: swapToAddressInfo.accountInfo?.wallet?.id,
+      usesCustomRecipient: swapToAddressInfo.usesCustomRecipient,
     },
   });
   // A side lacks an address and the check below has not left its marker yet.
@@ -848,6 +851,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
         to: {
           networkId: swapToAddressInfo.networkId || toToken?.networkId,
           hasAddress: Boolean(swapToAddressInfo.address),
+          usesCustomRecipient: swapToAddressInfo.usesCustomRecipient,
         },
       }),
     [
@@ -858,6 +862,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       swapFromAddressInfo.networkId,
       swapToAddressInfo.address,
       swapToAddressInfo.networkId,
+      swapToAddressInfo.usesCustomRecipient,
       toToken?.networkId,
     ],
   );
@@ -875,6 +880,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
         isLookupSettled: swapToAddressInfo.isRecipientValidationReady,
         address: swapToAddressInfo.address,
         walletId: swapToAddressInfo.accountInfo?.wallet?.id,
+        usesCustomRecipient: swapToAddressInfo.usesCustomRecipient,
       },
     });
   const depositOfferKey = [

@@ -20,11 +20,17 @@ export interface ISwapCreateAddressSide {
   hasAddress: boolean;
 }
 
+export interface ISwapCreateAddressReceiveSide extends ISwapCreateAddressSide {
+  // The user enters the receive address ("send to another address"): the
+  // wallet's own address on that network is not needed, so never created.
+  usesCustomRecipient: boolean;
+}
+
 export interface IGetSwapCreateAddressActionParams {
   alerts: ISwapAlertState[];
   manualCreating: ISwapManualCreatingState;
   from: ISwapCreateAddressSide;
-  to: ISwapCreateAddressSide;
+  to: ISwapCreateAddressReceiveSide;
 }
 
 // A missing address is created from the action button ("Enable trading on
@@ -52,6 +58,9 @@ export function getSwapCreateAddressAction({
     // the same network.
     const side = directionType === ESwapDirectionType.TO ? to : from;
     if (side.hasAddress || side.networkId !== account.networkId) {
+      return [];
+    }
+    if (directionType === ESwapDirectionType.TO && to.usesCustomRecipient) {
       return [];
     }
     const key = action.actionData?.key;
@@ -82,11 +91,16 @@ export interface ISwapMissingAddressSide {
   walletId: string | undefined;
 }
 
+export interface ISwapMissingAddressReceiveSide extends ISwapMissingAddressSide {
+  // See ISwapCreateAddressReceiveSide.
+  usesCustomRecipient: boolean;
+}
+
 export interface IGetSwapMissingAddressSidesParams {
   fromToken: { networkId: string } | undefined;
   toToken: { networkId: string } | undefined;
   from: ISwapMissingAddressSide;
-  to: ISwapMissingAddressSide;
+  to: ISwapMissingAddressReceiveSide;
 }
 
 // Only these wallets derive their own addresses; a watched or imported
@@ -121,6 +135,7 @@ export function getSwapMissingAddressSides({
     // On one network the receive side uses the pay side's address.
     to:
       Boolean(toToken) &&
+      !to.usesCustomRecipient &&
       isSwapAddressMissing(to) &&
       fromToken?.networkId !== toToken?.networkId,
   };
@@ -129,7 +144,7 @@ export function getSwapMissingAddressSides({
 export interface IIsSwapReceiveAddressLookupPendingParams {
   fromToken: { networkId: string } | undefined;
   toToken: { networkId: string } | undefined;
-  to: ISwapMissingAddressSide & {
+  to: ISwapMissingAddressReceiveSide & {
     // The lookup has ended, a failed one included. A failed lookup never
     // becomes ready, and nothing may wait on it.
     isLookupSettled: boolean;
@@ -146,6 +161,7 @@ export function isSwapReceiveAddressLookupPending({
 }: IIsSwapReceiveAddressLookupPendingParams): boolean {
   return (
     Boolean(toToken) &&
+    !to.usesCustomRecipient &&
     !to.isAddressInfoReady &&
     !to.isLookupSettled &&
     canSwapWalletCreateAddress(to.walletId) &&

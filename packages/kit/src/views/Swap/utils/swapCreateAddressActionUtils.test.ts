@@ -45,7 +45,11 @@ function buildMarker(
 const fromMarker = buildMarker(ESwapDirectionType.FROM, 'evm--1', 'Ethereum');
 const toMarker = buildMarker(ESwapDirectionType.TO, 'btc--0', 'Bitcoin');
 const fromSide = { networkId: 'evm--1', hasAddress: false };
-const toSide = { networkId: 'btc--0', hasAddress: false };
+const toSide = {
+  networkId: 'btc--0',
+  hasAddress: false,
+  usesCustomRecipient: false,
+};
 
 describe('getSwapCreateAddressAction', () => {
   it('returns nothing without a missing-address marker', () => {
@@ -88,9 +92,30 @@ describe('getSwapCreateAddressAction', () => {
         alerts: [toMarker],
         manualCreating: idle,
         from: { networkId: 'evm--1', hasAddress: true },
-        to: { networkId: 'sol--101', hasAddress: false },
+        to: { ...toSide, networkId: 'sol--101' },
       }),
     ).toBeUndefined();
+  });
+
+  it('ignores a receive-side marker when the user enters the recipient', () => {
+    // The marker is from before "send to another address" was turned on.
+    expect(
+      getSwapCreateAddressAction({
+        alerts: [toMarker],
+        manualCreating: idle,
+        from: { networkId: 'evm--1', hasAddress: true },
+        to: { ...toSide, usesCustomRecipient: true },
+      }),
+    ).toBeUndefined();
+    // The pay side still needs this wallet's own address.
+    expect(
+      getSwapCreateAddressAction({
+        alerts: [fromMarker, toMarker],
+        manualCreating: idle,
+        from: fromSide,
+        to: { ...toSide, usesCustomRecipient: true },
+      })?.directionType,
+    ).toBe(ESwapDirectionType.FROM);
   });
 
   it('ignores a marker once the address exists', () => {
@@ -99,7 +124,7 @@ describe('getSwapCreateAddressAction', () => {
         alerts: [toMarker],
         manualCreating: idle,
         from: { networkId: 'evm--1', hasAddress: true },
-        to: { networkId: 'btc--0', hasAddress: true },
+        to: { ...toSide, hasAddress: true },
       }),
     ).toBeUndefined();
   });
@@ -154,6 +179,7 @@ describe('getSwapMissingAddressSides', () => {
     isAddressInfoReady: true,
     address: '0xabc',
     walletId: 'hd-1',
+    usesCustomRecipient: false,
   };
   const missing = { ...ready, address: undefined };
 
@@ -211,6 +237,19 @@ describe('getSwapMissingAddressSides', () => {
       }),
     ).toEqual({ from: false, to: false });
   });
+
+  it('leaves the receive side alone when the user enters the recipient', () => {
+    // "Send to another address" is on and no recipient is entered yet: the
+    // address is the user's to give, not this wallet's to create.
+    expect(
+      getSwapMissingAddressSides({
+        fromToken: ethToken,
+        toToken: btcToken,
+        from: missing,
+        to: { ...missing, usesCustomRecipient: true },
+      }),
+    ).toEqual({ from: true, to: false });
+  });
 });
 
 describe('isSwapCreateAddressMarkerPending', () => {
@@ -267,6 +306,7 @@ describe('isSwapReceiveAddressLookupPending', () => {
     isLookupSettled: false,
     address: undefined,
     walletId: 'hd-1',
+    usesCustomRecipient: false,
   };
 
   it('is pending while a cross-network receive address is looked up', () => {
@@ -320,6 +360,16 @@ describe('isSwapReceiveAddressLookupPending', () => {
         fromToken: ethToken,
         toToken: btcToken,
         to: { ...pending, walletId: 'watching' },
+      }),
+    ).toBe(false);
+  });
+
+  it('does not wait when the user enters the recipient', () => {
+    expect(
+      isSwapReceiveAddressLookupPending({
+        fromToken: ethToken,
+        toToken: btcToken,
+        to: { ...pending, usesCustomRecipient: true },
       }),
     ).toBe(false);
   });

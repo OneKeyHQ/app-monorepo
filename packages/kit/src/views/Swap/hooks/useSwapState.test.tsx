@@ -226,6 +226,7 @@ beforeEach(() => {
     activeAccount: fromAccountInfo,
     isAddressInfoReady: true,
     isRecipientValidationReady: true,
+    usesCustomRecipient: false,
     validationScopeKey: '',
   };
   mockToAddressInfo = {
@@ -235,6 +236,7 @@ beforeEach(() => {
     activeAccount: toAccountInfo,
     isAddressInfoReady: true,
     isRecipientValidationReady: true,
+    usesCustomRecipient: false,
     validationScopeKey: '',
   };
 });
@@ -930,6 +932,32 @@ describe('useSwapActionState missing-address action', () => {
     expect(result.current.label).toBe(
       ETranslations.swap_page_button_enter_amount,
     );
+  });
+
+  it('leaves the recipient prompt alone when the user enters the recipient', () => {
+    // "Send to another address" is on and the receive token moved to another
+    // network: the address is empty until the user enters one. A marker from
+    // before the switch must not take over the button.
+    const { Wrapper } = setup();
+    mockToAddressInfo = { ...mockToAddressInfo, usesCustomRecipient: true };
+    const { result } = renderHook(() => useSwapActionState(), {
+      wrapper: Wrapper,
+    });
+
+    expect(result.current.createAddressAction).toBeUndefined();
+    expect(result.current.label).not.toBe(
+      ETranslations.swap_enable_network_trading__action,
+    );
+  });
+
+  it('does not rush the warning check when the user enters the recipient', () => {
+    mockIsFocused = true;
+    const { Wrapper } = setup([]);
+    mockToAddressInfo = { ...mockToAddressInfo, usesCustomRecipient: true };
+    renderHook(() => useSwapActionState(), { wrapper: Wrapper });
+
+    // No marker is on its way, so the check is debounced as usual.
+    expect(mockCheckSwapWarning).not.toHaveBeenCalled();
   });
 
   it('holds the top-up entry until the marker for a missing address arrives', () => {

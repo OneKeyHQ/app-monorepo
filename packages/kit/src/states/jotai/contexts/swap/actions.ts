@@ -3967,6 +3967,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           isAddressInfoReady: swapToAddressInfo.isAddressInfoReady,
           address: swapToAddressInfo.address,
           walletId: swapToAddressInfo.accountInfo?.wallet?.id,
+          usesCustomRecipient: swapToAddressInfo.usesCustomRecipient,
         },
       });
       if (fromToken && missingAddressSides.from) {
