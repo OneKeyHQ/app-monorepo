@@ -6,6 +6,7 @@ const {
   evaluateResourceChecks,
   extractStripeIframeHtmlPaths,
   extractStripeScriptUrls,
+  hasExpectedInlineScript,
   parseArgs,
 } = require('./stripe-v3');
 
@@ -104,6 +105,83 @@ test('evaluateResourceChecks flags non-200 status and stale resources', () => {
   assert.equal(stale.ok, false);
   assert.equal(stale.stale, true);
   assert.ok(stale.ageDays > 50);
+});
+
+test('evaluateResourceChecks fails when an iframe page exposes no scripts', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const lastModified = 'Wed, 09 Dec 2026 22:16:00 GMT';
+  const html = (name, scriptCount) => ({
+    kind: 'iframe-html',
+    url: `https://js.stripe.com/v3/${name}`,
+    status: 200,
+    lastModified,
+    scriptCount,
+  });
+  const script = {
+    kind: 'iframe-script',
+    url: 'https://js.stripe.com/v3/fingerprinted/js/a.js',
+    status: 200,
+    lastModified,
+  };
+
+  const healthy = evaluateResourceChecks(
+    [
+      html('controller-a.html', 2),
+      html('elements-inner-payment-b.html', 2),
+      script,
+    ],
+    { maxAgeDays: 35, now },
+  );
+  assert.equal(healthy.ok, true);
+  assert.equal(healthy.missingScripts.length, 0);
+
+  const noneExtracted = evaluateResourceChecks(
+    [html('controller-a.html', 0), html('elements-inner-payment-b.html', 0)],
+    { maxAgeDays: 35, now },
+  );
+  assert.equal(noneExtracted.ok, false);
+  assert.equal(noneExtracted.missingScripts.length, 2);
+
+  const partiallyExtracted = evaluateResourceChecks(
+    [
+      html('controller-a.html', 2),
+      html('elements-inner-payment-b.html', 0),
+      script,
+    ],
+    { maxAgeDays: 35, now },
+  );
+  assert.equal(partiallyExtracted.ok, false);
+  assert.deepEqual(
+    partiallyExtracted.missingScripts.map((item) => item.url),
+    ['https://js.stripe.com/v3/elements-inner-payment-b.html'],
+  );
+
+  const inlineException = evaluateResourceChecks(
+    [
+      { ...html('elements-inner-payment-api-c.html', 0), inlineScript: true },
+      script,
+    ],
+    { maxAgeDays: 35, now },
+  );
+  assert.equal(inlineException.ok, true);
+});
+
+test('hasExpectedInlineScript only exempts known inline iframes with real script', () => {
+  const name =
+    'elements-inner-payment-api-000e714fa751d1cb35998be8750cfc5d.html';
+  assert.equal(
+    hasExpectedInlineScript(name, '<html><script>!function(){}()</script>'),
+    true,
+  );
+  assert.equal(hasExpectedInlineScript(name, '<html></html>'), false);
+  assert.equal(hasExpectedInlineScript(name, '<script>  </script>'), false);
+  assert.equal(
+    hasExpectedInlineScript(
+      'elements-inner-payment-4a403ccb6ce52db4df181d4fb6cb6f63.html',
+      '<script>!function(){}()</script>',
+    ),
+    false,
+  );
 });
 
 test('parseArgs parses mode and max-age-days flags', () => {

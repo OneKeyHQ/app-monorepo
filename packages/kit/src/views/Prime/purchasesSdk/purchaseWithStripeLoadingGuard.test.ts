@@ -145,6 +145,70 @@ it('retries an early HTTP 403 after the SDK enables its close control', async ()
   await checkout.finish();
 });
 
+// Android web-embed calls purchase() without an app-owned session, so the SDK
+// mounts its own root and the guard must locate that root at failure time.
+function startSessionlessCheckout({ ready }: { ready: boolean }) {
+  const onClose = jest.fn();
+  let failure: unknown;
+  let resolvePurchase: (() => void) | undefined;
+  const complete = purchaseWithStripeLoadingGuard(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const root = document.createElement('div');
+        root.id = 'rcb-ui-root';
+        root.className = 'rcb-ui-root';
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'close-button';
+        close.onclick = () => {
+          onClose();
+          root.replaceChildren();
+          root.remove();
+          reject(Object.assign(new Error('User cancelled'), { errorCode: 1 }));
+        };
+        root.append(close);
+        document.body.append(root);
+        resolvePurchase = () => {
+          root.remove();
+          resolve();
+        };
+        stripeHost.Stripe?.().elements().create('payment');
+        if (ready) paymentEvents.ready();
+      }),
+  ).catch((error: unknown) => {
+    failure = error;
+  });
+  return {
+    onClose,
+    complete,
+    finish: async () => {
+      resolvePurchase?.();
+      await complete;
+    },
+    getFailure: () => failure,
+  };
+}
+
+it('times out a later sessionless attempt after an earlier one became ready', async () => {
+  const first = startSessionlessCheckout({ ready: true });
+  await first.finish();
+  expect(first.onClose).not.toHaveBeenCalled();
+  expect(first.getFailure()).toBeUndefined();
+
+  // PageWebEmbedPrimePurchase begins a new attempt before every purchase.
+  beginStripePaymentElementAttempt();
+  const second = startSessionlessCheckout({ ready: false });
+  await jest.advanceTimersByTimeAsync(29_999);
+  expect(second.onClose).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  await second.complete;
+  expect(second.onClose).toHaveBeenCalledTimes(1);
+  expect(second.getFailure()).toMatchObject({
+    message: PRIME_STRIPE_FORM_LOAD_FAILED_MESSAGE,
+  });
+  expect(jest.getTimerCount()).toBe(0);
+});
+
 it('does not retry after the payment element becomes ready', async () => {
   const checkout = startCheckout('disabled');
   paymentEvents.loaderror();

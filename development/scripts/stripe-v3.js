@@ -33,6 +33,20 @@ function extractStripeScriptUrls(html) {
   return [...new Set(matches)].toSorted();
 }
 
+// Iframe pages known to ship their runtime as an inline <script> instead of
+// a fingerprinted file. They are exempt from the script-coverage check only
+// when the inline script is actually present.
+const INLINE_SCRIPT_IFRAME_PATTERN =
+  /^elements-inner-payment-api-[a-f0-9]{32}\.html$/;
+const NON_EMPTY_INLINE_SCRIPT_PATTERN = /<script>\s*[^\s<]/;
+
+function hasExpectedInlineScript(relativePath, html) {
+  return (
+    INLINE_SCRIPT_IFRAME_PATTERN.test(relativePath) &&
+    NON_EMPTY_INLINE_SCRIPT_PATTERN.test(html)
+  );
+}
+
 function applyEnsureStripeHostedPatch(source) {
   const matches = [...source.matchAll(ENSURE_STRIPE_HOSTED_PATTERN)];
   if (matches.length === 1) {
@@ -54,6 +68,15 @@ function evaluateResourceChecks(
   { maxAgeDays = DEFAULT_MAX_AGE_DAYS, now = Date.now() } = {},
 ) {
   const failed = results.filter((item) => item.status !== 200);
+  // An iframe page that loads but exposes no fingerprinted script would let
+  // the check pass without verifying any JS, so treat it as a coverage gap.
+  const missingScripts = results.filter(
+    (item) =>
+      item.kind === 'iframe-html' &&
+      item.status === 200 &&
+      item.scriptCount === 0 &&
+      !item.inlineScript,
+  );
 
   let oldestTimestamp = Number.POSITIVE_INFINITY;
   for (const item of results) {
@@ -75,8 +98,9 @@ function evaluateResourceChecks(
   const stale = maxAgeDays !== null && ageDays !== null && ageDays > maxAgeDays;
 
   return {
-    ok: failed.length === 0 && !stale,
+    ok: failed.length === 0 && missingScripts.length === 0 && !stale,
     failed,
+    missingScripts,
     stale,
     oldestLastModified,
     ageDays,
@@ -138,6 +162,7 @@ async function checkStripeSource(
         lastModified: response.headers.get('last-modified'),
         scriptUrls:
           response.status === 200 ? extractStripeScriptUrls(html) : [],
+        inlineScript: hasExpectedInlineScript(relativePath, html),
       };
     },
   );
@@ -161,12 +186,16 @@ async function checkStripeSource(
   );
 
   const allResults = [
-    ...htmlResults.map(({ kind, url, status, lastModified }) => ({
-      kind,
-      url,
-      status,
-      lastModified,
-    })),
+    ...htmlResults.map(
+      ({ kind, url, status, lastModified, scriptUrls, inlineScript }) => ({
+        kind,
+        url,
+        status,
+        lastModified,
+        scriptCount: scriptUrls.length,
+        inlineScript,
+      }),
+    ),
     ...scriptResults,
   ];
   const evaluation = evaluateResourceChecks(allResults, { maxAgeDays });
@@ -220,6 +249,14 @@ function printSummary(label, summary, maxAgeDays) {
     );
     for (const item of summary.failed) {
       console.error(`  - [${item.status}] (${item.kind}) ${item.url}`);
+    }
+  }
+  if (summary.missingScripts.length > 0) {
+    console.error(
+      `[stripe-v3] ${summary.missingScripts.length} iframe page(s) returned 200 but no fingerprinted script was extracted:`,
+    );
+    for (const item of summary.missingScripts) {
+      console.error(`  - ${item.url}`);
     }
   }
   if (summary.stale) {
@@ -290,5 +327,6 @@ module.exports = {
   evaluateResourceChecks,
   extractStripeIframeHtmlPaths,
   extractStripeScriptUrls,
+  hasExpectedInlineScript,
   parseArgs,
 };
