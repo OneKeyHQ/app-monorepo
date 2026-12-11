@@ -175,11 +175,9 @@ export function EarnAssetPickTrigger({
   }
   if (variant === 'headerNetwork') {
     // Where the pick is: every network, or the one it is kept to. Its menu
-    // changes the network alone; what is picked stays (11-11)
-    const figureOf = (rate?: number) =>
-      rate !== undefined && purpose !== 'loanSupply'
-        ? `${rate.toFixed(2)}%`
-        : undefined;
+    // changes the network alone; what is picked stays (11-11). It names the
+    // networks and no rate: the offers beside it each say their own, on
+    // every network by default (QA 074)
     return (
       <EarnHeaderNetworkMenu
         testID={`${testID}-network`}
@@ -191,10 +189,7 @@ export function EarnAssetPickTrigger({
           id: network.id,
           name: network.name,
           logoURI: network.logoURI,
-          figure: figureOf(network.rate),
         }))}
-        allFigure={figureOf(menuNetworks?.all.rate)}
-        figureColor={purpose === 'earn' ? '$text' : undefined}
         disabled={disabled}
         onSelect={(networkId) => onPickNetwork?.(networkId)}
       />
