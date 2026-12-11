@@ -240,14 +240,15 @@ function ReceiveSelectorContent() {
 
   const handleBuyOnPress = useCallback(
     async ({ onPress }: { onPress: () => void }) => {
-      if (token && isSupported) {
+      // Without an account or network the support probe is skipped and
+      // reports true, but there is no address to pay out to: the generic buy
+      // entry handles that case.
+      if (token && isSupported && accountId && networkId) {
         // This branch returns before the WalletActionBuy trigger, which owns
         // the backup gate for the generic entry. Callers may pass an empty
         // walletId, so the owner wallet is derived from the account first.
         const ownerWalletId =
-          (accountId
-            ? accountUtils.getWalletIdFromAccountId({ accountId })
-            : '') ||
+          accountUtils.getWalletIdFromAccountId({ accountId }) ||
           walletId ||
           '';
         if (
@@ -259,7 +260,7 @@ function ReceiveSelectorContent() {
         }
         if (
           await tryOpenHeadlessBuy({
-            networkId: networkId ?? '',
+            networkId,
             tokenAddress: token.address,
             accountId,
             entryFrom: EHeadlessBuyEntry.ReceiveSelector,
@@ -271,7 +272,7 @@ function ReceiveSelectorContent() {
         try {
           ({ url } =
             await backgroundApiProxy.serviceFiatCrypto.generateWidgetUrl({
-              networkId: networkId ?? '',
+              networkId,
               tokenAddress: token.address,
               accountId,
               type: 'buy',
