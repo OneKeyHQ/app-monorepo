@@ -450,6 +450,48 @@ describe('market native list rows', () => {
     expect(withoutName.subtitlePrefix).toBeUndefined();
   });
 
+  it('labels a volume subtitle when the list asks for it', () => {
+    const labeled: IMarketNativeListPresentation = {
+      ...presentation,
+      volumeSubtitleLabel: (volume) => `Vol ${volume}`,
+    };
+    expect(
+      buildTokenMarketRow({ item: token, presentation: labeled }),
+    ).toMatchObject({
+      subtitle: 'Vol $123.46K',
+      subtitlePrefix: { text: 'Tiny Corp' },
+    });
+    // The Perps tab leads with the asset name and leaves its volume bare.
+    expect(
+      buildPerpsMarketRow({ item: perp, presentation: labeled }).subtitle,
+    ).toBe('$123.46M');
+    const listing: IMarketToken = {
+      ...token,
+      id: 'stock:AAPL',
+      stockId: 'AAPL',
+      name: 'Apple',
+      address: '',
+      networkId: '',
+      stock: undefined,
+    };
+    // A favorited stock listing shows its ticker under the company name, not
+    // a volume.
+    expect(
+      buildTokenMarketRow({
+        item: listing,
+        presentation: labeled,
+        watchlist: true,
+      }),
+    ).toMatchObject({ title: 'Apple', subtitle: listing.symbol });
+    // No volume, no label.
+    expect(
+      buildTokenMarketRow({
+        item: { ...token, turnover: 0 },
+        presentation: labeled,
+      }).subtitle,
+    ).toBeUndefined();
+  });
+
   it('leads a favorited stock listing with its company, the ticker under it and no volume', () => {
     const listing: IMarketToken = {
       ...token,
@@ -605,7 +647,7 @@ describe('market native list rows', () => {
 
     expect(stock.title).toBe('SPY');
     expect(stock.subtitlePrefix).toBeUndefined();
-    expect(stock.subtitle).toBe('$45B');
+    expect(stock.subtitle).toBeUndefined();
   });
 
   it('gives stock rows the token row frame', () => {
@@ -622,19 +664,26 @@ describe('market native list rows', () => {
         volume24h: '45000000000',
       },
       presentation,
+      responsive: true,
     });
     const tokenRow = buildTokenMarketRow({ item: token, presentation });
 
-    // The company name leads; the second line is the capped ticker, then the
-    // volume.
+    // The company name leads and the ticker sits under it. Compact rows show
+    // no volume: it is the shares' own trading, not the tokenized variants.
     expect(stock.title).toBe('SPDR S&P 500 ETF Trust');
-    expect(stock.subtitlePrefix).toEqual({
-      text: 'SPY',
-      gap: 6,
-      maxWidth: 66,
-      style: { fontSize: 12, fontWeight: 'regular', lineHeight: 16 },
+    expect(stock.subtitle).toBe('SPY');
+    expect(stock.subtitlePrefix).toBeUndefined();
+    // Wide rows, under a Name / Volume header, keep the capped ticker and the
+    // volume.
+    expect(stock.wideSubtitle).toEqual({
+      subtitle: '$45B',
+      subtitlePrefix: {
+        text: 'SPY',
+        gap: 6,
+        maxWidth: 66,
+        style: { fontSize: 12, fontWeight: 'regular', lineHeight: 16 },
+      },
     });
-    expect(stock.subtitle).toBe('$45B');
 
     expect(stock.leading).toMatchObject({
       kind: 'token',

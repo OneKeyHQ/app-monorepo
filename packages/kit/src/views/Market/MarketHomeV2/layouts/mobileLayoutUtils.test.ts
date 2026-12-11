@@ -115,7 +115,7 @@ describe('getMarketEmptyWatchlistContainerProps', () => {
         isNativeAndroid: true,
         isWeb: false,
       }),
-    ).toEqual({ y: -72 });
+    ).toEqual({ y: -40 });
   });
 
   it('uses the recommendation list intrinsic spacing on mobile Web', () => {
@@ -133,7 +133,7 @@ describe('getMarketEmptyWatchlistContainerProps', () => {
         isNativeAndroid: false,
         isWeb: false,
       }),
-    ).toEqual({ y: -72 });
+    ).toEqual({ y: -40 });
   });
 });
 
@@ -149,7 +149,7 @@ describe('getMarketRecommendContainerPaddingTop', () => {
 
 describe('getMarketMobileSecondaryHeaderHeight', () => {
   it('keeps one stable height while the pager changes tabs', () => {
-    expect(getMarketMobileSecondaryHeaderHeight()).toBe(88);
+    expect(getMarketMobileSecondaryHeaderHeight()).toBe(56);
   });
 });
 
@@ -165,7 +165,7 @@ describe('getMarketWebSecondaryHeaderHeight', () => {
     ).toBe(0);
   });
 
-  it('leaves a 12px lead above the column header for tabs without controls', () => {
+  it('removes the secondary header for tabs without controls', () => {
     expect(
       getMarketWebSecondaryHeaderHeight({
         isWatchlistEmpty: false,
@@ -173,7 +173,7 @@ describe('getMarketWebSecondaryHeaderHeight', () => {
         showSpotSubHeader: true,
         hasSpotSecondaryControls: false,
       }),
-    ).toBe(44);
+    ).toBe(0);
   });
 
   it('keeps the full height when spot controls are visible', () => {
@@ -184,7 +184,7 @@ describe('getMarketWebSecondaryHeaderHeight', () => {
         showSpotSubHeader: true,
         hasSpotSecondaryControls: true,
       }),
-    ).toBe(88);
+    ).toBe(56);
   });
 
   it('keeps the full height for non-spot tabs with secondary controls', () => {
@@ -195,6 +195,6 @@ describe('getMarketWebSecondaryHeaderHeight', () => {
         showSpotSubHeader: false,
         hasSpotSecondaryControls: false,
       }),
-    ).toBe(88);
+    ).toBe(56);
   });
 });
