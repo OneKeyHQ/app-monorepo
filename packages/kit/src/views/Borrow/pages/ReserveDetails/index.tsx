@@ -1,16 +1,22 @@
-import { Fragment, useMemo } from 'react';
+import { Fragment, useCallback, useMemo } from 'react';
+
+import { useIntl } from 'react-intl';
 
 import {
+  IconButton,
   Image,
+  Page,
   SizableText,
   Stack,
   XStack,
   YStack,
+  useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
@@ -18,9 +24,11 @@ import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnPageContainer } from '../../../Earn/components/EarnPageContainer';
 import { EarnEarningsPeriodProvider } from '../../../Earn/components/EarnTotalEarned/EarnEarningsPeriodContext';
+import { useEarnPhonePhase } from '../../../Earn/earnPhoneRollout';
 import { EarnProviderMirror } from '../../../Earn/EarnProviderMirror';
 import { useIsEarnDesktopDesign } from '../../../Earn/hooks/useEarnLayout';
 import { StickyFormColumn } from '../../../Earn/pages/EarnProtocolDetails/components/StickyFormColumn';
+import { isUnsupportedAaveNativeReserve } from '../../components/borrowNativeReserve.utils';
 
 import { DetailsPart } from './components/DetailsPart';
 import { ReservePositionSection } from './components/ReservePositionSection';
@@ -79,7 +87,86 @@ const ReserveDetailsPage = () => {
     handleAction,
     handleOpenPortfolio,
   } = page;
+  const intl = useIntl();
+  const tabBarHeight = useScrollContentTabBarOffset();
   const isWide = useIsEarnDesktopDesign();
+  const isSheetsPhaseOn = useEarnPhonePhase('sheets');
+  const shareUrl = page.shareUrl;
+
+  const narrowHeaderTitle = useCallback(
+    () => (
+      <XStack gap="$2" alignItems="center">
+        <Token size="sm" tokenImageUri={logoURI} symbol={symbol} />
+        <SizableText size="$headingLg" numberOfLines={1}>
+          {symbol}
+        </SizableText>
+      </XStack>
+    ),
+    [logoURI, symbol],
+  );
+
+  const narrowHeaderRight = useCallback(
+    () => (
+      <IconButton
+        testID="borrow-header-right-icon-btn"
+        icon="ShareOutline"
+        size="small"
+        variant="tertiary"
+        iconColor="$iconSubdued"
+        disabled={!shareUrl || !isShareMetadataReady}
+        onPress={handleShare}
+      />
+    ),
+    [handleShare, isShareMetadataReady, shareUrl],
+  );
+
+  const narrowPageFooter = useMemo(() => {
+    if (isWide || isModalPage || !details) {
+      return null;
+    }
+    const isNativeActionUnsupported = isUnsupportedAaveNativeReserve({
+      networkId,
+      providerName: provider,
+      reserveAddress,
+    });
+    const canBorrow = Boolean(details.borrow?.canBeBorrowed);
+    return (
+      <Page.Footer
+        onConfirmText={intl.formatMessage({ id: ETranslations.defi_supply })}
+        confirmButtonProps={{
+          testID: 'borrow-reserve-footer-supply',
+          variant: 'primary',
+          disabled: isNativeActionUnsupported,
+          onPress: () => handleAction('supply'),
+          mb: tabBarHeight,
+        }}
+        {...(canBorrow
+          ? {
+              onCancelText: intl.formatMessage({
+                id: ETranslations.global_borrow,
+              }),
+              cancelButtonProps: {
+                testID: 'borrow-reserve-footer-borrow',
+                variant: 'secondary',
+                disabled: isNativeActionUnsupported,
+                onPress: () => handleAction('borrow'),
+                mb: tabBarHeight,
+              },
+            }
+          : {})}
+      />
+    );
+  }, [
+    details,
+    handleAction,
+    intl,
+    isModalPage,
+    isWide,
+    networkId,
+    provider,
+    reserveAddress,
+    tabBarHeight,
+  ]);
 
   const { breadcrumbProps } = useBorrowReserveDetailBreadcrumb({
     symbol,
@@ -133,7 +220,33 @@ const ReserveDetailsPage = () => {
   );
 
   if (!isWide) {
-    return <ReserveDetailsPhone page={page} />;
+    if (isSheetsPhaseOn) {
+      return <ReserveDetailsPhone page={page} />;
+    }
+    return (
+      <Page>
+        <Page.Header
+          headerTitle={narrowHeaderTitle}
+          headerRight={narrowHeaderRight}
+        />
+        <Page.Body>
+          <YStack flex={1}>
+            <DetailsPart
+              details={details}
+              isLoading={isLoading}
+              onRefresh={refreshData}
+              networkId={networkId}
+              provider={provider}
+              marketAddress={marketAddress}
+              reserveAddress={reserveAddress}
+              symbol={symbol}
+              logoURI={logoURI}
+            />
+          </YStack>
+        </Page.Body>
+        {narrowPageFooter}
+      </Page>
+    );
   }
 
   return (

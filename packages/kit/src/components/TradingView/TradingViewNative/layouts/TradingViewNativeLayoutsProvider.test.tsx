@@ -24,6 +24,7 @@ import type {
 } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { writeChartLocalStorage } from '../chartLocalStorage';
+import { saveTradingViewNativeActiveInterval } from '../data/tradingViewNativeIntervalStorage';
 
 import {
   deleteTradingViewNativeLayout,
@@ -646,6 +647,49 @@ describe('TradingViewNativeLayoutsProvider', () => {
       ),
     ).toMatchObject({ perps: { interval: '240' } });
     expect(screen.getByTestId('chart')).toBeTruthy();
+  });
+
+  it('leaves the interval of the Perps floating window out of the layouts', async () => {
+    await addSavedLayout(coin('SOL'));
+    renderProvider();
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    await act(async () => {
+      await getController().setAutoSave(false);
+    });
+    // The chart in the floating window keeps an interval of its own.
+    await act(async () => {
+      await saveTradingViewNativeActiveInterval({
+        interval: '5',
+        namespace: 'perps:panel:floating',
+      });
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    });
+    expect(getController().isDirty).toBe(false);
+
+    // Opening a layout leaves it as it is.
+    await act(async () => {
+      await getController().openLayout('saved');
+    });
+    expect(
+      mockStorage.syncStore.get(
+        'onekey_perps_trading_view_native_active_intervals_v1',
+      ),
+    ).toEqual({
+      'perps:panel:floating': expect.objectContaining({ interval: '5' }),
+    });
+
+    // A page chart's interval is a change of the open layout.
+    await act(async () => {
+      await saveTradingViewNativeActiveInterval({
+        interval: '5',
+        namespace: 'perps',
+      });
+    });
+    await waitFor(() => expect(getController().isDirty).toBe(true), {
+      timeout: 3000,
+    });
   });
 
   it('opens a layout before the page has switched to its symbol', async () => {

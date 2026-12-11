@@ -56,6 +56,7 @@ let mockRouteParams:
       chartMode?: 'native' | 'tradingView';
       isChartSwitchDisabled?: boolean;
       onChartSwitch?: () => void;
+      hostGroups?: ReactNode;
     }
   | undefined;
 
@@ -238,6 +239,17 @@ describe('MarketChartSettingsModal', () => {
     const props = mockTradingViewChartSettings.mock.calls[0][0];
     expect(props.mobileLayout).toBe(false);
     expect(props.showChartType).toBe(true);
+  });
+
+  it('passes the host page groups to the settings', () => {
+    const hostGroups = <div />;
+    mockIsMobileLayout = true;
+    mockRouteParams = { hostGroups };
+    render(<MarketChartSettingsModal />);
+
+    expect(mockTradingViewChartSettings.mock.calls[0][0].hostGroups).toBe(
+      hostGroups,
+    );
   });
 
   it('omits the chart switch when the chart cannot switch source', () => {
