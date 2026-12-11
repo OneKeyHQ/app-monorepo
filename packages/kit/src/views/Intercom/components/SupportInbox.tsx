@@ -428,7 +428,8 @@ export function SupportInbox({
               open.data?.canCreateConversation ? startConversation : undefined
             }
             alignItems="center"
-            px="$4"
+            // Same 20 dp inset as the text of the other cards.
+            px="$5"
             py="$4"
             gap="$4"
             {...CARD_STYLE}
@@ -523,7 +524,7 @@ export function SupportInbox({
                 role="button"
                 onPress={() => openUrlExternal(link.url)}
                 alignItems="center"
-                px="$4"
+                px="$5"
                 py="$4"
                 gap="$3"
                 {...CARD_STYLE}
