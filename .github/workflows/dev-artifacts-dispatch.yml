@@ -1,0 +1,324 @@
+# cspell:words prebundle
+name: Dev Artifacts Dispatch
+
+# Design intent (post-merge CI performance):
+# Consolidates the push/schedule triggers of all 4 dev-cache artifact workflows:
+#   1. web-embed-prebundle.yml
+#   2. metro-dev-prebundle.yml
+#   3. mobile-dev-shell-android.yml
+#   4. mobile-dev-shell-ios-simulator.yml
+#
+# Previously, each workflow booted its own runner and ran a full ~6 min strict
+# `yarn install` on every push to `x` just to compute an OCI tag, only to skip
+# the build 60-80% of the time when the tag already existed in GHCR.
+#
+# This dispatcher runs ONE lightweight `detect` job:
+#   - Stage 1 (~8s, zero install): fast git-diff path filter via
+#     `.github/scripts/detect-dev-artifacts.js`. Exits immediately if none of
+#     the 4 path sets changed.
+#   - Stage 2 (~35s, 1 shared SquashFS mount): mounts `mode: snapshot` ONCE on
+#     a single Ubuntu runner and resolves exact OCI tags against GHCR ONLY for
+#     the path-matched targets.
+#   - Stage 3 (targeted fan-out): invokes ONLY the original reusable workflow(s)
+#     whose OCI tag is missing from GHCR via `workflow_call`, preserving each
+#     workflow's exact Sigstore `--signer-workflow` identity and per-artifact
+#     `concurrency` cancellation without letting unrelated merges cancel an
+#     in-flight build of another artifact.
+
+# Do NOT add a workflow-level `push.paths:` filter here: GitHub evaluates
+# `paths:` against at most the first 300 changed files on large pushes.
+# Stage 1 (`detect-dev-artifacts.js`) inspects the complete git diff in ~8s
+# with zero installs and exits immediately if none of the 4 path sets changed.
+on:
+  push:
+    branches:
+      - x
+  schedule:
+    - cron: '0 18 * * 0'
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # Public GHCR dev artifacts must never contain licensed brand fonts.
+  ONEKEY_FONTS_FORCE_FALLBACK: '1'
+  YARN_ENABLE_GLOBAL_CACHE: true
+
+jobs:
+  detect:
+    name: Detect & resolve dev artifacts
+    if: >-
+      github.repository == 'OneKeyHQ/app-monorepo' &&
+      (github.ref == 'refs/heads/x' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: read
+      packages: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      run_web_embed: ${{ steps.web-embed.outputs.run || 'false' }}
+      web_embed_tag: ${{ steps.web-embed.outputs.tag || '' }}
+      run_metro: ${{ steps.metro.outputs.run || 'false' }}
+      metro_tag: ${{ steps.metro.outputs.tag || '' }}
+      run_android: ${{ steps.android.outputs.run || 'false' }}
+      android_tag: ${{ steps.android.outputs.tag || '' }}
+      run_ios: ${{ steps.ios.outputs.run || 'false' }}
+      ios_tag: ${{ steps.ios.outputs.tag || '' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          lfs: false
+          persist-credentials: false
+
+      - name: Detect changed artifact path sets
+        id: paths
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: node .github/scripts/detect-dev-artifacts.js
+
+      - name: Use Node.js 24
+        if: steps.paths.outputs.any_match == 'true'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+          check-latest: true
+          registry-url: https://npm.pkg.github.com
+          scope: '@onekeyhq'
+
+      # Read-only tag resolution mounts the clean x SquashFS snapshot once (~15s).
+      # install-dependencies locates and restores the Yarn archive cache internally
+      # when needed, so no separate cache restore step is required here.
+      # Downstream build jobs still perform full strict installs before publishing.
+      - name: Mount shared dependency snapshot for tag resolution
+        if: steps.paths.outputs.any_match == 'true'
+        id: dependencies
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE_OPTIONS: --max_old_space_size=8192
+        uses: ./.github/actions/install-dependencies
+        with:
+          mode: snapshot
+
+      - name: Install ORAS
+        if: steps.paths.outputs.check_metro == 'true' || steps.paths.outputs.check_web_embed == 'true'
+        uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d # v2.0.1
+        with:
+          version: 1.3.1
+
+      - name: Log in to GHCR for prebundle lookup
+        if: steps.paths.outputs.check_metro == 'true' || steps.paths.outputs.check_web_embed == 'true'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          printf '%s' "$GHCR_TOKEN" |
+          oras login ghcr.io
+          --username "$GITHUB_ACTOR"
+          --password-stdin
+
+      - name: Resolve Metro dev prebundle OCI tag
+        if: steps.paths.outputs.check_metro == 'true'
+        id: metro
+        env:
+          OCI_ARTIFACT_TYPE: application/vnd.onekey.metro-dev-prebundle.v2
+          OCI_REGISTRY: ghcr.io
+          OCI_REPOSITORY: onekeyhq/metro-dev-prebundle
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const config = require('./apps/mobile/dev-vendor.config');
+          for (const name of ['OCI_ARTIFACT_TYPE', 'OCI_REGISTRY', 'OCI_REPOSITORY']) {
+            if (process.env[name] !== config[name]) {
+              throw new Error(`${name} does not match dev-vendor.config.js.`);
+            }
+          }
+          NODE
+          tag="$(node apps/mobile/scripts/metro-dev-prebundle.js tag)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          reference="$OCI_REGISTRY/$OCI_REPOSITORY:$tag"
+          if descriptor="$(oras manifest fetch --descriptor "$reference" 2>&1)"; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Metro dev prebundle already exists: $reference"
+          elif grep -Eiq 'manifest unknown|not found' <<< "$descriptor"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Metro dev prebundle missing; scheduling build: $reference"
+          else
+            printf '%s\n' "$descriptor" >&2
+            exit 1
+          fi
+
+      - name: Resolve web-embed prebundle OCI tag
+        if: steps.paths.outputs.check_web_embed == 'true'
+        id: web-embed
+        env:
+          OCI_ARTIFACT_TYPE: application/vnd.onekey.web-embed-prebundle.v1
+          OCI_REGISTRY: ghcr.io
+          OCI_REPOSITORY: onekeyhq/web-embed-prebundle
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const config = require('./apps/web-embed/scripts/web-embed-prebundle');
+          for (const name of ['OCI_ARTIFACT_TYPE', 'OCI_REGISTRY', 'OCI_REPOSITORY']) {
+            if (process.env[name] !== config[name]) {
+              throw new Error(`${name} does not match web-embed-prebundle.js.`);
+            }
+          }
+          NODE
+          tag="$(node apps/web-embed/scripts/web-embed-prebundle.js tag)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          reference="$OCI_REGISTRY/$OCI_REPOSITORY:$tag"
+          if descriptor="$(oras manifest fetch --descriptor "$reference" 2>&1)"; then
+            oras logout "$OCI_REGISTRY" >/dev/null
+            if ! public_descriptor="$(oras manifest fetch --descriptor "$reference" 2>&1)"; then
+              printf '%s\n' "$public_descriptor" >&2
+              echo "::error::The web-embed prebundle exists but is not publicly readable. Set the GHCR package visibility to public."
+              exit 1
+            fi
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Web-embed prebundle already exists: $reference"
+          elif grep -Eiq 'manifest unknown|not found' <<< "$descriptor"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Web-embed prebundle missing; scheduling build: $reference"
+          else
+            printf '%s\n' "$descriptor" >&2
+            exit 1
+          fi
+
+      - name: Resolve exact Android dev shell OCI tag
+        if: steps.paths.outputs.check_android == 'true'
+        id: android
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          status_file="$RUNNER_TEMP/mobile-dev-shell-android.json"
+          node apps/mobile/scripts/native-dev-shell.js resolve \
+            --platform android \
+            --output "$status_file"
+          exists="$(jq -r 'if (.exists | type) == "boolean" then .exists else error("invalid exists value") end' "$status_file")"
+          tag="$(jq -er '.tag' "$status_file")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$exists" = "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve exact iOS Simulator dev shell OCI tag
+        if: steps.paths.outputs.check_ios == 'true'
+        id: ios
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          status_file="$RUNNER_TEMP/mobile-dev-shell-ios-simulator.json"
+          node apps/mobile/scripts/native-dev-shell.js resolve \
+            --platform ios \
+            --output "$status_file"
+          exists="$(jq -r 'if (.exists | type) == "boolean" then .exists else error("invalid exists value") end' "$status_file")"
+          tag="$(jq -er '.tag' "$status_file")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$exists" = "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write dispatch summary
+        if: always() && steps.paths.outcome == 'success'
+        env:
+          CHECK_WEB_EMBED: ${{ steps.paths.outputs.check_web_embed }}
+          RUN_WEB_EMBED: ${{ steps.web-embed.outputs.run || 'false' }}
+          TAG_WEB_EMBED: ${{ steps.web-embed.outputs.tag || '-' }}
+          CHECK_METRO: ${{ steps.paths.outputs.check_metro }}
+          RUN_METRO: ${{ steps.metro.outputs.run || 'false' }}
+          TAG_METRO: ${{ steps.metro.outputs.tag || '-' }}
+          CHECK_ANDROID: ${{ steps.paths.outputs.check_android }}
+          RUN_ANDROID: ${{ steps.android.outputs.run || 'false' }}
+          TAG_ANDROID: ${{ steps.android.outputs.tag || '-' }}
+          CHECK_IOS: ${{ steps.paths.outputs.check_ios }}
+          RUN_IOS: ${{ steps.ios.outputs.run || 'false' }}
+          TAG_IOS: ${{ steps.ios.outputs.tag || '-' }}
+        run: |
+          {
+            echo "### Dev Artifacts Dispatch"
+            echo "| Artifact | Path matched | Build scheduled | Resolved tag |"
+            echo "|---|---|---|---|"
+            echo "| Web Embed Prebundle | \`$CHECK_WEB_EMBED\` | \`$RUN_WEB_EMBED\` | \`$TAG_WEB_EMBED\` |"
+            echo "| Metro Dev Prebundle | \`$CHECK_METRO\` | \`$RUN_METRO\` | \`$TAG_METRO\` |"
+            echo "| Mobile Dev Shell Android | \`$CHECK_ANDROID\` | \`$RUN_ANDROID\` | \`$TAG_ANDROID\` |"
+            echo "| Mobile Dev Shell iOS Simulator | \`$CHECK_IOS\` | \`$RUN_IOS\` | \`$TAG_IOS\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Unmount dependency image
+        if: always() && steps.dependencies.outcome != 'skipped'
+        run: python3 .github/scripts/ci-dependencies.py cleanup
+
+  # Design intent (reusable workflow concurrency):
+  # Do NOT declare `concurrency` on these caller jobs; each called reusable
+  # workflow owns its own per-artifact concurrency group so (1) the callee never
+  # self-cancels its own caller, and (2) dispatched builds coordinate with direct
+  # manual `workflow_dispatch` runs of the same artifact.
+  web-embed-prebundle:
+    name: Web Embed Prebundle
+    needs: detect
+    if: needs.detect.outputs.run_web_embed == 'true'
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/web-embed-prebundle.yml
+    with:
+      resolved_tag: ${{ needs.detect.outputs.web_embed_tag }}
+
+  metro-dev-prebundle:
+    name: Metro Dev Prebundle
+    needs: detect
+    if: needs.detect.outputs.run_metro == 'true'
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/metro-dev-prebundle.yml
+    with:
+      resolved_tag: ${{ needs.detect.outputs.metro_tag }}
+
+  mobile-dev-shell-android:
+    name: Mobile Dev Shell Android
+    needs:
+      - detect
+      - web-embed-prebundle
+    if: always() && !cancelled() && needs.detect.result == 'success' && needs.detect.outputs.run_android == 'true'
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/mobile-dev-shell-android.yml
+    with:
+      resolved_tag: ${{ needs.detect.outputs.android_tag }}
+    secrets: inherit
+
+  mobile-dev-shell-ios-simulator:
+    name: Mobile Dev Shell iOS Simulator
+    needs:
+      - detect
+      - web-embed-prebundle
+    if: always() && !cancelled() && needs.detect.result == 'success' && needs.detect.outputs.run_ios == 'true'
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/mobile-dev-shell-ios-simulator.yml
+    with:
+      resolved_tag: ${{ needs.detect.outputs.ios_tag }}
+    secrets: inherit
