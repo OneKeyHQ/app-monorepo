@@ -91,16 +91,16 @@ import {
   useSendConfirmActions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/sendConfirm';
 import { convertTokenFiatToCurrency } from '@onekeyhq/kit/src/utils/fiatConvert';
-import { formatPrivacyChainPoolKindLabel } from '@onekeyhq/kit/src/utils/privacyChainEndpointLabel';
-import { confirmLocalWalletVerify } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletFrozenLines';
-import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletPasswordAlert';
 import {
   MOTION_BLOCK_ENTERING,
   MOTION_EASE_IN_OUT,
   MOTION_ENTER_MS,
   MOTION_MICRO_ENTERING_AFTER_EXIT,
   MOTION_MICRO_EXITING,
-} from '@onekeyhq/kit/src/views/FiatCrypto/components/Headless/motionTokens';
+} from '@onekeyhq/kit/src/utils/motionTokens';
+import { formatPrivacyChainPoolKindLabel } from '@onekeyhq/kit/src/utils/privacyChainEndpointLabel';
+import { confirmLocalWalletVerify } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletFrozenLines';
+import { LocalWalletPasswordAlert } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/LocalWalletPasswordAlert';
 import { tryOpenHeadlessBuy } from '@onekeyhq/kit/src/views/FiatCrypto/utils/openFiatCryptoOrHeadless';
 import { SendTestIDs } from '@onekeyhq/kit/src/views/Send/testIDs';
 import type { IStarknetPrivateBalances } from '@onekeyhq/kit/src/views/StarknetPrivacy/hooks/useStarknetPrivacy';

@@ -13,7 +13,7 @@ import {
 import {
   MOTION_MICRO_ENTERING,
   MOTION_MICRO_EXITING,
-} from '@onekeyhq/kit/src/views/FiatCrypto/components/Headless/motionTokens';
+} from '@onekeyhq/kit/src/utils/motionTokens';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 // The slot is as tall as a page's button block (Page.FooterActions:
@@ -33,7 +33,8 @@ const COMPACT_SLOT_HEIGHT = COMPACT_SHORTCUT_HEIGHT + 40;
 const COMPACT_SHORTCUT_HIT_SLOP = { top: 4, bottom: 4 } as const;
 // A quick amount brings the button into the slot right under the finger: it
 // takes no touch for a double tap's length, so a second tap meant for the
-// quick amount can't press it (Perps withdraw submits straight away)
+// quick amount can't press it (Perps withdraw submits straight away). Screen
+// readers can't reach it in that time either.
 const ACTION_ARM_DELAY_MS = 300;
 
 // How far the slot reaches above the keys
@@ -95,6 +96,7 @@ export function AmountKeypadPanel({
                 entering={MOTION_MICRO_ENTERING}
                 exiting={MOTION_MICRO_EXITING}
                 pointerEvents={actionArmed ? 'auto' : 'none'}
+                aria-hidden={!actionArmed}
                 // Kept unflattened, so the toggle can't reshape the Android
                 // view tree mid-transition
                 collapsable={platformEnv.isNativeAndroid ? false : undefined}

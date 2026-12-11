@@ -63,10 +63,10 @@ jest.mock('react-native-reanimated', () => {
     LayoutAnimationConfig: Box,
   };
 });
-jest.mock(
-  '@onekeyhq/kit/src/views/FiatCrypto/components/Headless/motionTokens',
-  () => ({ MOTION_MICRO_ENTERING: {}, MOTION_MICRO_EXITING: {} }),
-);
+jest.mock('@onekeyhq/kit/src/utils/motionTokens', () => ({
+  MOTION_MICRO_ENTERING: {},
+  MOTION_MICRO_EXITING: {},
+}));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));

@@ -54,6 +54,18 @@ import {
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
+import {
+  MOTION_BLOCK_ENTERING,
+  MOTION_BLOCK_EXITING,
+  MOTION_EASE_IN_OUT,
+  MOTION_EASE_OUT,
+  MOTION_EASE_PRESS,
+  MOTION_ENTER_MS,
+  MOTION_EXIT_MS,
+  MOTION_MICRO_ENTERING_AFTER_EXIT,
+  MOTION_MICRO_EXITING,
+  MOTION_PRESS_MS,
+} from '@onekeyhq/kit/src/utils/motionTokens';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
 import { SendAutoSizeAmountInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
 import type { IAutoSizeExternalInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput/AutoSizeInput.types';
@@ -77,18 +89,6 @@ import type {
 
 import { BuyActionZone } from '../../components/Headless/BuyActionZone';
 import { CheckoutInfoCard } from '../../components/Headless/CheckoutInfoCard';
-import {
-  MOTION_BLOCK_ENTERING,
-  MOTION_BLOCK_EXITING,
-  MOTION_EASE_IN_OUT,
-  MOTION_EASE_OUT,
-  MOTION_EASE_PRESS,
-  MOTION_ENTER_MS,
-  MOTION_EXIT_MS,
-  MOTION_MICRO_ENTERING_AFTER_EXIT,
-  MOTION_MICRO_EXITING,
-  MOTION_PRESS_MS,
-} from '../../components/Headless/motionTokens';
 import { getProviderDisplayName } from '../../components/Headless/ProviderLogo';
 import { EBuyActionState } from '../../components/Headless/types';
 import { useOnramperCheckout } from '../../components/Headless/useOnramperCheckout';
