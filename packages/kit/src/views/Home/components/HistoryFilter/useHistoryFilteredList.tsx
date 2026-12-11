@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -191,12 +191,12 @@ export function useHistoryFilteredList(
   // an empty result. The last owner lives in the provider: this list remounts
   // when the account or network changes, and a ref here would start over.
   const ownerKey = `${accountId ?? ''}|${networkId ?? ''}`;
-  const localOwnerRef = useRef<string | undefined>(undefined);
-  const ownerRef = filter?.listOwnerRef ?? localOwnerRef;
+  // Present whenever the filter is enabled (it comes with the provider).
+  const ownerRef = filter?.listOwnerRef;
   const ownerChanged =
-    enabled && ownerRef.current !== undefined && ownerRef.current !== ownerKey;
+    enabled && ownerRef?.current !== undefined && ownerRef.current !== ownerKey;
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !ownerRef) return;
     const changed =
       ownerRef.current !== undefined && ownerRef.current !== ownerKey;
     ownerRef.current = ownerKey;

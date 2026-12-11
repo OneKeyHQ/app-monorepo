@@ -88,17 +88,13 @@ export function useHistoryServerQuery({
       }
     | undefined
   >();
-  // Read when the request goes out: rates change often and are no reason to
-  // ask again.
-  const currencyMapRef = useRef(currencyMap);
+  // Read by a request, not a reason for one: the rates when it goes out
+  // (they change often), and the last answer when it fails (to tell a refresh
+  // from a first answer).
+  const latestRef = useRef({ currencyMap, result });
   useEffect(() => {
-    currencyMapRef.current = currencyMap;
-  }, [currencyMap]);
-  // Read when a request fails, to tell a refresh from a first answer.
-  const resultRef = useRef(result);
-  useEffect(() => {
-    resultRef.current = result;
-  }, [result]);
+    latestRef.current = { currencyMap, result };
+  }, [currencyMap, result]);
 
   useEffect(() => {
     if (!key || !accountId || !networkId) return;
@@ -117,7 +113,7 @@ export function useHistoryServerQuery({
           filterLowValue,
           excludeTestNetwork: true,
           sourceCurrency,
-          currencyMap: currencyMapRef.current,
+          currencyMap: latestRef.current.currencyMap,
           minTimestampMs: rangeStart,
           maxTimestampMs: rangeEnd,
           ...(page > 1 ? { page, cursor } : {}),
@@ -159,7 +155,7 @@ export function useHistoryServerQuery({
       });
     })().catch((error: unknown) => {
       if (cancelled) return;
-      const last = resultRef.current;
+      const last = latestRef.current.result;
       // A refresh that fails keeps the last answer to the same question up.
       const keepLast = !!last && !last.failed && last.queryKey === queryKey;
       defaultLogger.transaction.history.filterQueryFailed({
