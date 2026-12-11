@@ -10,6 +10,10 @@ import {
   normalizeSwapColdStartCacheSnapshot,
 } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
+import {
+  isXmrSwapNetwork,
+  normalizeXmrSwapToken,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -499,16 +503,28 @@ export function getSwapColdStartDisplayTokensFromGlobalSnapshot({
     }
 
     if (!displayTokens.fromToken && candidateTokens.fromToken?.symbol) {
-      displayTokens.fromToken = candidateTokens.fromToken;
+      displayTokens.fromToken = normalizeXmrSwapToken(
+        candidateTokens.fromToken,
+      );
     }
     if (!displayTokens.toToken && candidateTokens.toToken?.symbol) {
-      displayTokens.toToken = candidateTokens.toToken;
+      displayTokens.toToken = normalizeXmrSwapToken(candidateTokens.toToken);
     }
     if (displayTokens.fromToken && displayTokens.toToken) {
       break;
     }
   }
 
+  if (
+    displayTokens.toToken?.isNative &&
+    displayTokens.toToken.balanceMultiplier !== undefined &&
+    isXmrSwapNetwork(displayTokens.fromToken?.networkId)
+  ) {
+    displayTokens.toToken = {
+      ...displayTokens.toToken,
+      balanceMultiplier: undefined,
+    };
+  }
   return displayTokens;
 }
 

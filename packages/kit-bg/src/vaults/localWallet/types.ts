@@ -271,6 +271,9 @@ export type ILocalWalletCapability = {
   getAccountBalance: (params: {
     accountId: string;
   }) => Promise<ILocalWalletAccountBalance | null>;
+  getAccountTotalForDisplay?: (params: {
+    accountId: string;
+  }) => Promise<string>;
   hasPendingSend?: (params: { accountId: string }) => Promise<boolean>;
 
   // Undefined when the account has only one pool (no picker shown).

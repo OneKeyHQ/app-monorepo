@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { IDustSweepNetwork } from '@onekeyhq/shared/types/swap/dustSweep';
 
 import {
+  DustSweepFilters,
   DustSweepNetworks,
   countWrappedRows,
   resolveCollapsedNetworkIds,
@@ -14,6 +15,7 @@ import {
 import type { LayoutChangeEvent } from 'react-native';
 
 const mockSelectNetwork = jest.fn();
+const mockSelectThreshold = jest.fn();
 const mockOpenChainSelector = jest.fn();
 const mockLayouts = new Map<string, (event: LayoutChangeEvent) => void>();
 function makeNetworks(ids: string[]): IDustSweepNetwork[] {
@@ -43,6 +45,9 @@ jest.mock('../DustSweepProvider', () => ({
     canSelectNetwork: mockCanSelect,
     selectNetwork: mockSelectNetwork,
     loadStatus: 'ready',
+    selecting: true,
+    threshold: 10,
+    selectThreshold: mockSelectThreshold,
   }),
 }));
 jest.mock('@onekeyhq/components', () => {
@@ -52,13 +57,31 @@ jest.mock('@onekeyhq/components', () => {
     onLayout,
     flexWrap,
     flexShrink,
+    onPress,
+    role,
+    'aria-pressed': ariaPressed,
   }: PropsWithChildren<{
     testID?: string;
     onLayout?: (event: LayoutChangeEvent) => void;
     flexWrap?: string;
     flexShrink?: number;
+    onPress?: () => void;
+    role?: string;
+    'aria-pressed'?: boolean;
   }>) {
     if (testID && onLayout) mockLayouts.set(testID, onLayout);
+    if (role === 'button') {
+      return (
+        <button
+          type="button"
+          data-testid={testID}
+          onClick={onPress}
+          aria-pressed={ariaPressed}
+        >
+          {children}
+        </button>
+      );
+    }
     return (
       <div
         data-testid={testID}
@@ -89,6 +112,7 @@ jest.mock('@onekeyhq/components', () => {
     Stack: Box,
     XStack: Box,
     Skeleton: () => null,
+    useMedia: () => ({ md: false }),
   };
 });
 jest.mock('react-intl', () => ({
@@ -159,6 +183,28 @@ beforeEach(() => {
   mockNetworks = makeNetworks(['evm--1', 'evm--56']);
   mockCurrentId = mockNetworks[0].network.networkId;
   mockCanSelect = true;
+});
+
+it.each([
+  ['desktop', true],
+  ['mobile', false],
+])('shows and selects the USD thresholds in the %s layout', (_, desktop) => {
+  render(<DustSweepFilters desktop={desktop} />);
+
+  const chips = screen.getAllByRole('button', { name: /^<\$/ });
+  expect(chips.map((chip) => chip.textContent)).toEqual([
+    '<$10',
+    '<$100',
+    '<$500',
+  ]);
+  expect(chips.map((chip) => chip.getAttribute('aria-pressed'))).toEqual([
+    'true',
+    'false',
+    'false',
+  ]);
+
+  fireEvent.click(screen.getByRole('button', { name: '<$500' }));
+  expect(mockSelectThreshold).toHaveBeenCalledWith(500);
 });
 
 it('shows every network before measuring and selects by network id', () => {

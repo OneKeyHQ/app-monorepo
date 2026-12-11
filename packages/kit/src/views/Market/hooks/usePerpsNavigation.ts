@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import { findFocusedRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-import { Toast, rootNavigationRef, useMedia } from '@onekeyhq/components';
+import { Toast, rootNavigationRef } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePerpTabConfig } from '@onekeyhq/kit/src/hooks/usePerpTabConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -19,7 +19,6 @@ let latestPerpsNavigationRequestId: string | undefined;
 export function usePerpsNavigation(source?: EPerpPageEnterSource) {
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const { gtMd } = useMedia();
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
 
   const navigateToPerpsAsync = useCallback(
@@ -63,7 +62,6 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
           navigation,
           source,
           perpTabShowWeb,
-          gtMd,
           intl,
         });
       } catch (error) {
@@ -78,7 +76,7 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
         );
       }
     },
-    [intl, navigation, source, perpDisabled, perpTabShowWeb, gtMd],
+    [intl, navigation, source, perpDisabled, perpTabShowWeb],
   );
 
   const navigateToPerps = useCallback(

@@ -11,6 +11,7 @@ import {
   YStack,
   useDialogInstance,
 } from '@onekeyhq/components';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -64,6 +65,7 @@ function EarnRiskWarningContent({
   onCancel: () => void;
 }) {
   const intl = useIntl();
+  const isDesktopDesignPlatform = isEarnDesktopDesignPlatform();
   const dialogInstance = useDialogInstance();
   const [agreed, setAgreed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -81,19 +83,19 @@ function EarnRiskWarningContent({
         size="$bodyMd"
         color="$textInfo"
         textDecorationLine="underline"
-        role={platformEnv.isDesktop ? 'link' : undefined}
-        {...(platformEnv.isDesktop
+        role={isDesktopDesignPlatform ? 'link' : undefined}
+        {...(isDesktopDesignPlatform
           ? desktopKeyboardProps(() => void openTerms())
           : undefined)}
         onPress={(event) => {
-          if (platformEnv.isDesktop) event.stopPropagation();
+          if (isDesktopDesignPlatform) event.stopPropagation();
           void openTerms();
         }}
       >
         {chunks}
       </SizableText>
     ),
-    [openTerms],
+    [isDesktopDesignPlatform, openTerms],
   );
 
   return (
@@ -114,7 +116,7 @@ function EarnRiskWarningContent({
           the Terms of Use link) sits next to a bare checkbox; the whole row
           toggles, while the link handles its own press */}
       <XStack
-        gap={platformEnv.isDesktop ? '$1' : '$3'}
+        gap={isDesktopDesignPlatform ? '$1' : '$3'}
         ai="flex-start"
         onPress={() => setAgreed(!agreed)}
         userSelect="none"
@@ -123,9 +125,9 @@ function EarnRiskWarningContent({
           testID="earn-risk-warning-checkbox"
           value={agreed}
           onChange={(value) => setAgreed(Boolean(value))}
-          shouldStopPropagation={Boolean(platformEnv.isDesktop)}
+          shouldStopPropagation={isDesktopDesignPlatform}
           containerProps={
-            platformEnv.isDesktop
+            isDesktopDesignPlatform
               ? {
                   role: 'checkbox',
                   'aria-checked': agreed,
@@ -136,7 +138,7 @@ function EarnRiskWarningContent({
           }
         />
         <SizableText
-          id={platformEnv.isDesktop ? acknowledgementId : undefined}
+          id={isDesktopDesignPlatform ? acknowledgementId : undefined}
           size="$bodyMd"
           flex={1}
         >

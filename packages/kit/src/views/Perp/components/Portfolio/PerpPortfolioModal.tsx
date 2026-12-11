@@ -1,13 +1,14 @@
 import { useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
-import { Page, ScrollView } from '@onekeyhq/components';
+import { Page, ScrollView, useSafeAreaInsets } from '@onekeyhq/components';
 import type { useInTabDialog } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   EModalPerpRoutes,
   IModalPerpParamList,
+  IPerpPortfolioParams,
 } from '@onekeyhq/shared/src/routes/perp';
 
 import { usePerpGoToTrade } from '../../hooks/usePerpGoToTrade';
@@ -16,7 +17,6 @@ import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 
 import { PerpPortfolioContent } from './PerpPortfolioContent';
 
-import type { IPortfolioChartType } from './portfolioStats';
 import type { RouteProp } from '@react-navigation/core';
 import type { IntlShape } from 'react-intl';
 
@@ -29,11 +29,7 @@ export function getPortfolioTitle(intl: IntlShape) {
 export function showPerpPortfolioDialog(
   dialogInTab: ReturnType<typeof useInTabDialog>,
   intl: IntlShape,
-  {
-    initialChartType,
-  }: {
-    initialChartType?: IPortfolioChartType;
-  } = {},
+  params: IPerpPortfolioParams = {},
 ) {
   const dialogRef = dialogInTab.show({
     title: getPortfolioTitle(intl),
@@ -52,7 +48,7 @@ export function showPerpPortfolioDialog(
         <PerpsProviderMirror>
           <PerpPortfolioContent
             isMobile={false}
-            initialChartType={initialChartType}
+            {...params}
             onStartTrading={() => {
               void dialogRef.close();
             }}
@@ -66,19 +62,23 @@ export function showPerpPortfolioDialog(
 
 function PerpPortfolioPageContent() {
   const intl = useIntl();
+  const { bottom } = useSafeAreaInsets();
   const { goToTrade } = usePerpGoToTrade();
   const route =
     useRoute<
       RouteProp<IModalPerpParamList, EModalPerpRoutes.MobilePortfolioPage>
     >();
   return (
-    <Page>
+    <Page safeAreaEnabled={false}>
       <Page.Header title={getPortfolioTitle(intl)} />
       <Page.Body>
-        <ScrollView>
+        <ScrollView
+          flex={1}
+          contentContainerStyle={{ paddingBottom: Math.max(bottom, 20) }}
+        >
           <PerpPortfolioContent
             isMobile
-            initialChartType={route.params?.initialChartType}
+            {...route.params}
             onStartTrading={() => {
               void goToTrade();
             }}

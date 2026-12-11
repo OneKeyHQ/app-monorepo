@@ -99,7 +99,7 @@ export function TronBenefitCard({
   selected,
   onPress,
   accountName,
-  claimed = false,
+  claimed,
   validUntil,
   exhausted = false,
 }: IBenefitCardEntryProps &
@@ -115,10 +115,13 @@ export function TronBenefitCard({
         id: ETranslations.subsidy_daily_per_address__desc,
       })
     : intl.formatMessage({ id: ETranslations.subsidy_daily_limit__desc });
-  let actionLabel = signedIn
+  let actionLabel: string | undefined = signedIn
     ? intl.formatMessage({ id: ETranslations.subsidy_claim__action })
     : intl.formatMessage({ id: loginRequiredLabel });
-  if (claimed) {
+  if (signedIn && claimed === undefined) {
+    description = accountName || description;
+    actionLabel = undefined;
+  } else if (claimed) {
     const notice = validUntil
       ? intl.formatMessage(
           { id: ETranslations.subsidy_claimed_until__desc },

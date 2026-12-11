@@ -24,6 +24,7 @@ import type { ISignedTxPro, IUnsignedTxPro } from '@onekeyhq/core/src/types';
 import { getPrivacyChainRuntimeFailure } from '@onekeyhq/core/src/utils/privacyChainWorkerClient';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
+  XMR_COINGECKO_ID,
   XMR_DECIMALS,
   XMR_DEFAULT_FEE_PRIORITY,
   XMR_HISTORY_PAGE_SIZE,
@@ -139,10 +140,6 @@ import type {
   IUpdateUnsignedTxParams,
   IValidateGeneralInputParams,
 } from '../../types';
-
-// Token details are synthesized here, so nothing else supplies the id that
-// Market pages and chart history resolve XMR from.
-const XMR_COINGECKO_ID = 'monero';
 
 function toXmrUserFacingError(error: unknown): unknown {
   if (getPrivacyChainRuntimeFailure(error)) {
@@ -275,7 +272,11 @@ export default class Vault extends VaultBase {
   }
 
   override getLocalWalletCapability(): ILocalWalletCapability {
-    return buildXmrLocalWalletCapability(this);
+    return {
+      ...buildXmrLocalWalletCapability(this),
+      getAccountTotalForDisplay: async ({ accountId }) =>
+        (await this.xmrGetBalanceForDisplay(accountId)).totalParsed,
+    };
   }
 
   override async buildAccountAddressDetail(
@@ -326,7 +327,7 @@ export default class Vault extends VaultBase {
   }
 
   // Must be synced before building: an unscanned block may already have spent the outputs this send would pick.
-  private async xmrAssertSyncedForSend(): Promise<void> {
+  private async xmrAssertSyncedForSend(): Promise<number | undefined> {
     await ensureLocalWalletPrivacyAvailable(this);
     const capability = this.getLocalWalletCapability();
     const { sendMaxBlocksLeft } = capability.syncPolicy;
@@ -368,6 +369,7 @@ export default class Vault extends VaultBase {
         },
       );
     }
+    return liveTip;
   }
 
   private async buildXmrEncodedTxFromTransfer(params: {
@@ -428,6 +430,69 @@ export default class Vault extends VaultBase {
     };
   }
 
+  private async getSwapPreviewAddress(fromAddress: string): Promise<string> {
+    await ensureLocalWalletPrivacyAvailable(this);
+    const address = await this.getAccountAddress();
+    if (address !== fromAddress) {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.privacy_error_review_expired__msg),
+      );
+    }
+    if (await this.xmrHasPendingSend(this.accountId)) {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.privacy_error_pending_send__msg),
+      );
+    }
+    return address;
+  }
+
+  private async previewSwapPayment(
+    fromAddress: string,
+    amountAtomic: string,
+    isMaxSend: boolean,
+  ) {
+    const address = await this.getSwapPreviewAddress(fromAddress);
+    // A self recipient sizes the fee before there is a provider order.
+    // Skip key image sync so a preview never prompts for keys or a device.
+    const preview = await this.xmrPrepareTransaction(
+      parseXmrSendRequest({
+        from: address,
+        to: address,
+        amount: new BigNumber(amountAtomic).shiftedBy(-XMR_DECIMALS).toFixed(),
+        amountAtomic,
+        priority: XMR_DEFAULT_FEE_PRIORITY,
+        isMaxSend,
+      }),
+      { syncKeyImages: false },
+    );
+    if (
+      (isMaxSend && preview.changeAtomic !== '0') ||
+      !new BigNumber(preview.amount).gt(0) ||
+      !new BigNumber(preview.feeAtomic ?? NaN).gt(0)
+    ) {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.privacy_error_build_failed__msg),
+      );
+    }
+    return preview.amount;
+  }
+
+  async previewSwapMaxAmount(fromAddress: string): Promise<string> {
+    return this.previewSwapPayment(fromAddress, '0', true);
+  }
+
+  async checkSwapPaymentWithFee(
+    fromAddress: string,
+    amountAtomic: string,
+  ): Promise<void> {
+    if (amountAtomic === '0') {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.send_amount_too_small),
+      );
+    }
+    await this.previewSwapPayment(fromAddress, amountAtomic, false);
+  }
+
   // A saved request cannot send until the runtime has applied its scan target.
   private async xmrPreparedEpoch(): Promise<string> {
     await ensureLocalWalletPrivacyAvailable(this);
@@ -451,9 +516,10 @@ export default class Vault extends VaultBase {
   /** Built at review time, not signing, so the confirmed fee/amount cannot drift from what is signed. */
   private async xmrPrepareTransaction(
     encodedTx: IEncodedTxXmr,
+    { syncKeyImages = true }: { syncKeyImages?: boolean } = {},
   ): Promise<IEncodedTxXmr> {
     // Here, where outputs are picked, so a rebuild from a saved request is checked too.
-    await this.xmrAssertSyncedForSend();
+    const verifiedTip = await this.xmrAssertSyncedForSend();
     const privacyEpoch = await this.xmrPreparedEpoch();
     const api = await this.getXmrRuntimeApi();
     const identityId = await getXmrIdentityId({
@@ -461,8 +527,13 @@ export default class Vault extends VaultBase {
       vault: this,
       accountId: this.accountId,
     });
-    await this.xmrEnsureKeyImages({ api, identityId });
-    const chainTip = await getXmrChainTip(api);
+    if (syncKeyImages) {
+      await this.xmrEnsureKeyImages({ api, identityId });
+    }
+    const chainTip =
+      !syncKeyImages && verifiedTip !== undefined
+        ? verifiedTip
+        : await getXmrChainTip(api);
 
     // A hardware account gets a plan instead: the device builds the outputs.
     const isDevice = this.keyring instanceof KeyringHardware;
@@ -985,7 +1056,7 @@ export default class Vault extends VaultBase {
 
   // Not enabled is a known zero. Enabled but unreadable (setting up, deleting,
   // rescanning, runtime down) throws, so pages keep the balance they show.
-  private async xmrGetBalanceForDisplay(): Promise<{
+  private async xmrGetBalanceForDisplay(accountId = this.accountId): Promise<{
     total: string;
     totalParsed: string;
     spendable: string;
@@ -995,7 +1066,7 @@ export default class Vault extends VaultBase {
     try {
       const capability = this.getLocalWalletCapability();
       const state = await capability.getAccountState({
-        accountId: this.accountId,
+        accountId,
       });
       if (!state.enabled && !state.paused && !state.pendingOperation) {
         return {
@@ -1006,7 +1077,7 @@ export default class Vault extends VaultBase {
         };
       }
       balance = await capability.getAccountBalance({
-        accountId: this.accountId,
+        accountId,
       });
     } catch (error) {
       console.error('[xmr] balance unavailable', { error });

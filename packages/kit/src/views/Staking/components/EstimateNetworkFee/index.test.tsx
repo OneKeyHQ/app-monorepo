@@ -14,15 +14,20 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 const mockDialogShow = jest.fn<unknown, unknown[]>();
 const mockShowError = jest.fn();
+let mockIsDesktopDesign = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => ({
   Dialog: { show: (...args: unknown[]) => mockDialogShow(...args) },
-  Icon: () => null,
-  NumberSizeableText: () => null,
-  SizableText: () => null,
+  Icon: ({ name }: { name: string }) => <span data-testid={name} />,
+  NumberSizeableText: ({ children }: { children?: ReactNode }) => (
+    <span>{children}</span>
+  ),
+  SizableText: ({ children }: { children?: ReactNode }) => (
+    <span>{children}</span>
+  ),
   Skeleton: () => <span data-testid="fee-placeholder" />,
   XStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   YStack: () => null,
@@ -38,9 +43,24 @@ jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
     },
   },
 }));
+jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => ({
+  isEarnDesktopDesignPlatform: () => mockIsDesktopDesign,
+  useIsEarnWideDesktop: () =>
+    mockIsDesktopDesign &&
+    !globalThis.matchMedia?.('(max-width: 767px)')?.matches,
+}));
 jest.mock('../CalculationList', () => ({
-  CalculationListItem: ({ children }: { children?: ReactNode }) => (
-    <div>{children}</div>
+  CalculationListItem: Object.assign(
+    ({ children, onPress }: { children?: ReactNode; onPress?: () => void }) => (
+      <div data-testid={onPress ? 'fee-row-pressable' : 'fee-row'}>
+        {children}
+      </div>
+    ),
+    {
+      Label: ({ children }: { children?: ReactNode }) => (
+        <span>{children}</span>
+      ),
+    },
   ),
 }));
 
@@ -190,4 +210,84 @@ it('keeps a fee row placeholder visible while its current estimate is loading', 
   expect(screen.getAllByTestId('fee-placeholder')).toHaveLength(2);
   view.rerender(<EstimateNetworkFee isVisible={false} loading />);
   expect(screen.queryByTestId('fee-placeholder')).toBeNull();
+});
+
+describe('fee row value (WAYS-05, WAYS-08)', () => {
+  beforeEach(() => {
+    mockIsDesktopDesign = false;
+  });
+
+  it('keeps the phone design pressable to explain the fee', () => {
+    render(
+      <EstimateNetworkFee
+        isVisible
+        estimateFeeResp={{ feeFiatValue: '1.5' }}
+        onPress={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('1.5')).toBeTruthy();
+    expect(screen.getByTestId('fee-row-pressable')).toBeTruthy();
+    expect(screen.getByTestId('ChevronRightSmallOutline')).toBeTruthy();
+  });
+
+  it('shows the desktop fee as plain text on wide screens and keeps narrow web (< 768 px) pressable', () => {
+    mockIsDesktopDesign = true;
+    const view = render(
+      <EstimateNetworkFee
+        isVisible
+        estimateFeeResp={{ feeFiatValue: '1.5' }}
+        onPress={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('1.5')).toBeTruthy();
+    expect(screen.getByTestId('fee-row')).toBeTruthy();
+    expect(screen.queryByTestId('ChevronRightSmallOutline')).toBeNull();
+    view.unmount();
+
+    const originalMatchMedia = globalThis.matchMedia;
+    globalThis.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 767px)',
+      media: query,
+    }));
+    try {
+      render(
+        <EstimateNetworkFee
+          isVisible
+          estimateFeeResp={{ feeFiatValue: '1.5' }}
+          onPress={jest.fn()}
+        />,
+      );
+      expect(screen.getByTestId('fee-row-pressable')).toBeTruthy();
+      expect(screen.getByTestId('ChevronRightSmallOutline')).toBeTruthy();
+    } finally {
+      globalThis.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it('says the fee is sponsored, even a fee of 0', () => {
+    render(
+      <EstimateNetworkFee
+        isVisible
+        isSponsored
+        estimateFeeResp={{ feeFiatValue: '0' }}
+        onPress={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('wallet_onekey_sponsored__title')).toBeTruthy();
+    expect(screen.getByTestId('fee-row')).toBeTruthy();
+  });
+
+  it('lets a value stand in for the fee', () => {
+    render(
+      <EstimateNetworkFee
+        isVisible
+        estimateFeeResp={{ feeFiatValue: '1.5' }}
+        value={<span>Not enough ETH</span>}
+        onPress={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('Not enough ETH')).toBeTruthy();
+    expect(screen.queryByText('1.5')).toBeNull();
+    expect(screen.getByTestId('fee-row')).toBeTruthy();
+  });
 });

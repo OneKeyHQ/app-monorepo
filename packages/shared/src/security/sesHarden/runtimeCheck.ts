@@ -1,4 +1,4 @@
-// cspell:ignore lockdown evalTaming tamper IndexedDB XHR randomBytes isNormalized oneKey Agentation
+// cspell:ignore lockdown evalTaming tamper IndexedDB XHR randomBytes isNormalized oneKey
 import appGlobals from '../../appGlobals';
 import { OneKeyLocalError } from '../../errors';
 
@@ -1014,7 +1014,6 @@ function getTimerInterceptorState(
   marker: unknown;
   markerMatches: boolean;
   sourceLooksOneKeyIntercepted: boolean;
-  sourceLooksAgentationWrapped: boolean;
   installed: boolean;
   sourceSnippet: string | null;
 } {
@@ -1027,21 +1026,13 @@ function getTimerInterceptorState(
     sourceSnippet?.includes(expectedMarker) === true ||
     sourceSnippet?.includes('interceptTimeout ERROR') === true ||
     sourceSnippet?.includes('oneKeyTimerInterceptor') === true;
-  const sourceLooksAgentationWrapped =
-    sourceSnippet?.includes('frozenTimeoutQueue') === true ||
-    sourceSnippet?.includes('_s.origSetTimeout') === true ||
-    sourceSnippet?.includes('_s.origSetInterval') === true;
   const markerMatches = marker === expectedMarker;
 
   return {
     marker,
     markerMatches,
     sourceLooksOneKeyIntercepted,
-    sourceLooksAgentationWrapped,
-    installed:
-      markerMatches ||
-      sourceLooksOneKeyIntercepted ||
-      sourceLooksAgentationWrapped,
+    installed: markerMatches || sourceLooksOneKeyIntercepted,
     sourceSnippet,
   };
 }
@@ -1163,7 +1154,7 @@ async function runTimerBehaviorProbe({
 
 async function runTimerInterceptorCheck(): Promise<ISesRuntimeCheckItem> {
   const purpose =
-    '验证 setTimeout/setInterval 已安装 OneKey timer wrapper 或项目预期外层 wrapper，并且禁用 flag 仍能拦截回调。';
+    '验证 setTimeout/setInterval 已安装 OneKey timer wrapper，并且禁用 flag 仍能拦截回调。';
   const setTimeoutState = getTimerInterceptorState(
     globalThis.setTimeout,
     '$$onekeyDisabledSetTimeout',
@@ -1211,8 +1202,6 @@ async function runTimerInterceptorCheck(): Promise<ISesRuntimeCheckItem> {
         markerMatches: setTimeoutState.markerMatches,
         sourceLooksOneKeyIntercepted:
           setTimeoutState.sourceLooksOneKeyIntercepted,
-        sourceLooksAgentationWrapped:
-          setTimeoutState.sourceLooksAgentationWrapped,
         installed: setTimeoutState.installed,
         behavior: setTimeoutBehavior,
         sourceSnippet: setTimeoutState.sourceSnippet,
@@ -1226,8 +1215,6 @@ async function runTimerInterceptorCheck(): Promise<ISesRuntimeCheckItem> {
         markerMatches: setIntervalState.markerMatches,
         sourceLooksOneKeyIntercepted:
           setIntervalState.sourceLooksOneKeyIntercepted,
-        sourceLooksAgentationWrapped:
-          setIntervalState.sourceLooksAgentationWrapped,
         installed: setIntervalState.installed,
         behavior: setIntervalBehavior,
         sourceSnippet: setIntervalState.sourceSnippet,

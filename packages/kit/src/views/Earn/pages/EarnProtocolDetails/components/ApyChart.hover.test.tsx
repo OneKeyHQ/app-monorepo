@@ -30,7 +30,7 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
@@ -138,6 +138,10 @@ jest.mock('@onekeyhq/kit/src/hooks/useFormatDate', () => ({
   default: () => ({ formatDate: () => 'date' }),
 }));
 
+afterEach(() => {
+  platformEnv.isNative = false;
+});
+
 function DesktopRangeTestChart({ now }: { now: number }) {
   const [range, setRange] = useState<IDesktopApyRange>('1y');
   return (
@@ -153,7 +157,6 @@ function DesktopRangeTestChart({ now }: { now: number }) {
 }
 
 it('shows zero APY on desktop and clears the tooltip on pointer exit', () => {
-  platformEnv.isDesktop = true;
   render(
     <ApyChart apyHistory={[{ timestamp: 1_700_000_000_000, apy: '0' }]} />,
   );
@@ -168,7 +171,6 @@ it('shows zero APY on desktop and clears the tooltip on pointer exit', () => {
 });
 
 it('clamps the desktop tooltip using its measured size', () => {
-  platformEnv.isDesktop = true;
   render(
     <ApyChart
       apyHistory={[{ timestamp: 1_700_000_000_000, apy: '2' }]}
@@ -214,18 +216,48 @@ it('clamps the desktop tooltip using its measured size', () => {
   expect(card.getAttribute('data-top')).toBe('120');
 });
 
-it('filters desktop ranges without inventing stale points and keeps the controls usable', () => {
+// B16: a range with fewer than two points has no line, so it is not offered
+// (it used to open on an empty chart)
+it('offers only the desktop ranges with a line, without inventing stale points', () => {
   const now = Date.UTC(2026, 8, 9, 12);
   const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
   try {
     render(<DesktopRangeTestChart now={now} />);
     expect(screen.getByText('chart')).toBeTruthy();
     expect(mockChartPoints).toHaveLength(2);
-    fireEvent.click(screen.getByText('market.1w'));
-    expect(screen.queryByText('chart')).toBeNull();
-    expect(screen.getByText('global.no_data')).toBeTruthy();
-    fireEvent.click(screen.getByText('market.1y'));
+    expect(screen.queryByText('market.1w')).toBeNull();
+    expect(screen.queryByText('market.1m')).toBeNull();
+    fireEvent.click(screen.getByText('market.3m'));
     expect(screen.getByText('chart')).toBeTruthy();
+    expect(mockChartPoints).toHaveLength(2);
+    expect(screen.getByText('market.1y')).toBeTruthy();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('moves a range that loses its line to the shortest range with one', () => {
+  const now = Date.UTC(2026, 8, 9, 12);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    render(
+      <ApyChart
+        apyHistory={[
+          { timestamp: now - 1000, apy: '1' },
+          { timestamp: now, apy: '2' },
+        ]}
+        desktopRange="1w"
+        onDesktopRangeChange={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('market.1w')).toBeTruthy();
+    clock.mockReturnValue(now + 8 * 24 * 60 * 60 * 1000);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.queryByText('market.1w')).toBeNull();
+    expect(screen.getByText('chart')).toBeTruthy();
+    expect(mockChartPoints).toHaveLength(2);
   } finally {
     clock.mockRestore();
   }
@@ -246,12 +278,14 @@ it('refreshes the desktop range when document visibility changes', () => {
       />,
     );
     expect(screen.getByText('chart')).toBeTruthy();
-    clock.mockReturnValue(now + 8 * 24 * 60 * 60 * 1000);
+    // Past every range: no range holds a line, so none is offered (B16)
+    clock.mockReturnValue(now + 400 * 24 * 60 * 60 * 1000);
     act(() => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     expect(screen.queryByText('chart')).toBeNull();
     expect(screen.getByText('global.no_data')).toBeTruthy();
+    expect(screen.queryByText('market.1y')).toBeNull();
   } finally {
     clock.mockRestore();
   }
@@ -340,6 +374,43 @@ it('only pairs a single-point reward with the same observation time', () => {
   }
 });
 
+// B16: a range the server cut is drawn as sent, and the ranges it cut
+// without a line are not offered, while the next range loads too
+it("draws the server's cut of a range as sent, without the ranges it cut no line for", () => {
+  const now = Date.UTC(2026, 8, 9, 12);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    const { rerender } = render(
+      <ApyChart
+        apyHistory={[
+          { timestamp: now - 10 * 24 * 60 * 60 * 1000, apy: '2' },
+          { timestamp: now - 9 * 24 * 60 * 60 * 1000, apy: '3' },
+        ]}
+        desktopRange="1w"
+        desktopRangeCutByServer
+        desktopRangesWithoutLine={['1y']}
+        onDesktopRangeChange={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('chart')).toBeTruthy();
+    expect(mockChartPoints).toHaveLength(2);
+    expect(screen.getByText('market.1w')).toBeTruthy();
+    expect(screen.queryByText('market.1y')).toBeNull();
+    rerender(
+      <ApyChart
+        apyHistory={undefined}
+        desktopRange="3m"
+        desktopRangesWithoutLine={['1y']}
+        onDesktopRangeChange={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('market.3m')).toBeTruthy();
+    expect(screen.queryByText('market.1y')).toBeNull();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('offers a retry for a failed desktop history request', () => {
   const retry = jest.fn();
   const { rerender } = render(
@@ -360,15 +431,15 @@ it('offers a retry for a failed desktop history request', () => {
   expect(retry).toHaveBeenCalledTimes(2);
 });
 
-it('retains the existing non-desktop zero APY behavior', () => {
-  platformEnv.isDesktop = false;
+it('shows zero APY on native in its fixed hover card', () => {
+  platformEnv.isNative = true;
   render(
     <ApyChart apyHistory={[{ timestamp: 1_700_000_000_000, apy: '0' }]} />,
   );
   expect(mockClearHoverWhenPrimaryMissing).toBe(false);
   act(() => mockLayout({ nativeEvent: { layout: { width: 400 } } }));
   act(() => mockHover({ time: 1_700_000_000, price: 0, x: 20, y: 20 }));
-  expect(screen.queryByText('0.00%')).toBeNull();
+  expect(screen.getByText('0.00%')).toBeTruthy();
   act(() => mockHover({ time: 1_700_000_000, price: 2, x: 380, y: 190 }));
   const card = screen.getByTestId('earn-apy-hover-card');
   expect(card.getAttribute('data-width')).toBe('144');
@@ -377,4 +448,13 @@ it('retains the existing non-desktop zero APY behavior', () => {
   expect(
     screen.getByTestId('earn-apy-hover-primary-row').getAttribute('data-gap'),
   ).toBeNull();
+});
+
+it('offers a retry for a failed history request on native too', () => {
+  platformEnv.isNative = true;
+  const retry = jest.fn();
+  render(<ApyChart isError onRetry={retry} />);
+  expect(screen.getByText('global.an_error_occurred')).toBeTruthy();
+  fireEvent.click(screen.getByText('global.retry'));
+  expect(retry).toHaveBeenCalledTimes(1);
 });

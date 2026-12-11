@@ -21,6 +21,7 @@ import {
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { getPrivateSendHistoryDisplaySends } from '@onekeyhq/shared/src/utils/historyUtils';
 import {
   collectPrivacyChainOwnAddresses,
   getPrivacyChainPublicDisplayAddress,
@@ -129,13 +130,20 @@ function hasPrivateSendCreateTokenAccountFeeTransfer({
 
 function buildPrivateSendDisplaySends({
   decodedTx,
-  sends,
+  sends: historySends,
+  isIndexedHistory,
   networkLogoURI,
 }: {
   decodedTx: IDecodedTx;
   sends: IDecodedTxTransferInfo[];
+  isIndexedHistory?: boolean;
   networkLogoURI?: string;
 }) {
+  const sends = getPrivateSendHistoryDisplaySends({
+    decodedTx,
+    sends: historySends,
+    isIndexedHistory,
+  });
   const createTokenAccountFee = getPrivateSendCreateTokenAccountFee(decodedTx);
   if (!createTokenAccountFee) {
     return sends;
@@ -629,6 +637,7 @@ function TxActionTransferListView(props: ITxActionProps) {
     ? buildPrivateSendDisplaySends({
         decodedTx,
         sends,
+        isIndexedHistory: props.isIndexedHistory,
         networkLogoURI,
       })
     : sends;

@@ -99,6 +99,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: {
     isDesktop: false,
     isExtensionUiPopup: true,
+    isWeb: false,
     isNative: false,
     isNativeAndroid: false,
   },
@@ -308,6 +309,7 @@ beforeEach(() => {
   jest.replaceProperty(platformEnv, 'isNativeAndroid', false);
   jest.replaceProperty(platformEnv, 'isDesktop', false);
   jest.replaceProperty(platformEnv, 'isExtensionUiPopup', true);
+  jest.replaceProperty(platformEnv, 'isWeb', false);
   mockShowFavorites = false;
   mockRecommendationResult = undefined;
   mockUseRealPromiseResult = false;
@@ -756,6 +758,39 @@ it('does not display an error when the extension detail opens successfully', asy
   });
   expect(openDetail).toHaveBeenCalledTimes(1);
   expect(Toast.error).not.toHaveBeenCalled();
+});
+
+it('excludes both XMR favorites from the Web display limit and quote requests', async () => {
+  jest.replaceProperty(platformEnv, 'isWeb', true);
+  jest.replaceProperty(platformEnv, 'isExtensionUiPopup', false);
+  mockShowFavorites = true;
+  getWatchList.mockResolvedValue({
+    data: [
+      { assetId: 'monero', chainId: '', contractAddress: '' },
+      { chainId: 'xmr--0', contractAddress: '', isNative: true },
+      ...['btc', 'eth', 'sol'].map((assetId) => ({
+        assetId,
+        chainId: '',
+        contractAddress: '',
+      })),
+    ],
+  });
+  fetchListingQuote.mockImplementation(async ({ assetId }) => ({
+    symbol: assetId?.toUpperCase() ?? '',
+    name: assetId ?? '',
+    logoUrl: '',
+  }));
+  render(<PopularTrading tableLayout />);
+  await act(mockRefreshFavorites);
+
+  expect(screen.getByTestId('favorite-list').textContent).toBe('BTC, ETH, SOL');
+  expect(screen.queryByTestId('home-show-view-more-button-btn')).toBeNull();
+  expect(fetchListingQuote.mock.calls.map(([item]) => item.assetId)).toEqual([
+    'btc',
+    'eth',
+    'sol',
+  ]);
+  expect(removeWatchList).not.toHaveBeenCalled();
 });
 
 it('removes a favorite before the remaining quote refresh settles', async () => {

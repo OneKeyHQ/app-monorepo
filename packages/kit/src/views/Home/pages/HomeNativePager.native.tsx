@@ -20,6 +20,7 @@ import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/use
 import { SpotlightScrollStateContext } from '../../../components/Spotlight/SpotlightScrollStateContext';
 import { HomeNativeTabContext } from '../hooks/useHomeTab.native';
 
+import { useHomeHeaderInMotion } from './homeHeaderMotion';
 import { debugHomeVisual } from './homeVisualTrace';
 import { debugPerpsChain } from './perpsChainTrace';
 
@@ -44,6 +45,7 @@ export function HomeNativePager({
   onTabChange,
   onTabPrepare,
 }: IHomeNativePagerProps) {
+  const headerInMotion = useHomeHeaderInMotion();
   const [headerLayout, setHeaderLayout] = useState({
     key: headerLayoutKey,
     hint: headerHeightHint,
@@ -55,10 +57,13 @@ export function HomeNativePager({
     headerLayout.key !== headerLayoutKey
   ) {
     // Reset before committing a new header variant, including A -> B -> A.
+    // While a header part folds away the pager keeps following the header's
+    // own layout: the variant changes as the fold ends, when the header has
+    // already settled and no new layout would correct the hint.
     setHeaderLayout({
       key: headerLayoutKey,
       hint: headerHeightHint,
-      height: headerHeightHint ?? 182,
+      height: headerInMotion ? headerLayout.height : (headerHeightHint ?? 182),
       generation: headerLayout.generation + 1,
     });
   }

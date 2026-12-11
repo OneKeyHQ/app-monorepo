@@ -31,7 +31,8 @@ describe('Earn provider policies', () => {
   });
 
   it.each([
-    ['ETH', 'everstake-eth', 'standard', 'standard'],
+    // B6: ETH's pending activation reads as every provider's, without the 32 ETH reason
+    ['ETH', 'standard', 'standard', 'standard'],
     ['ATOM', 'standard', 'claim-together', 'standard'],
     ['POL', 'standard', 'standard', 'withdrawn'],
     ['eth ', 'standard', 'standard', 'standard'],

@@ -2,12 +2,12 @@ import type { ComponentType, ReactNode } from 'react';
 import { memo, useLayoutEffect, useRef } from 'react';
 
 import type { IPageScreenProps } from '@onekeyhq/components';
+import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type {
-  ETabMarketRoutes,
-  ITabMarketParamList,
-} from '@onekeyhq/shared/src/routes';
+import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
+import type { ITabMarketParamList } from '@onekeyhq/shared/src/routes';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 
 import {
   LazyLoadPage,
@@ -20,6 +20,7 @@ import {
   getPreloadedMarketDetailV2Shell,
   loadMarketDetailV2Shell,
 } from './utils/marketDetailPagePreload';
+import { getSafeMarketDetailRouteParams } from './utils/marketDetailRouteParams';
 
 type IMarketDetailV2RouteProps = IPageScreenProps<
   ITabMarketParamList,
@@ -37,7 +38,20 @@ export function createMarketDetailV2Route(
   );
 
   function MarketDetailV2Route(props: IMarketDetailV2RouteProps) {
-    const { params } = props.route;
+    const safeParams = getSafeMarketDetailRouteParams(props.route?.params);
+    const { navigation } = props;
+    const isUnavailable = safeParams
+      ? isMarketXmrUnavailableOnWeb({
+          assetId: safeParams.marketTokenId,
+          networkId:
+            safeParams.network === presetNetworksMap.xmr.shortcode
+              ? presetNetworksMap.xmr.id
+              : safeParams.network,
+        })
+      : false;
+    useLayoutEffect(() => {
+      if (isUnavailable) navigation.popTo(ETabMarketRoutes.TabMarket);
+    }, [isUnavailable, navigation]);
     const tabBarVisibilityManagedByRoute = Boolean(platformEnv.isNativeAndroid);
     useMarketDetailTabBarVisibility(
       tabBarVisibilityManagedByRoute,
@@ -49,10 +63,13 @@ export function createMarketDetailV2Route(
     const openedFromNativeMarketList = useRef(
       platformEnv.isNative &&
         !platformEnv.isNativeIOSPad &&
-        params.from === EEnterWay.MarketList,
+        safeParams?.from === EEnterWay.MarketList,
     );
-    const isPendingAsset =
-      'pendingMarketAsset' in params && Boolean(params.pendingMarketAsset);
+    const isPendingAsset = Boolean(
+      safeParams &&
+      'pendingMarketAsset' in safeParams &&
+      safeParams.pendingMarketAsset,
+    );
     const shouldKeepComponentTypeStable =
       platformEnv.isDesktop ||
       platformEnv.isWeb ||
@@ -70,6 +87,8 @@ export function createMarketDetailV2Route(
         hasRenderedAssetPreview.current = true;
       }
     }, [PreloadedMarketDetailV2, isPendingAsset]);
+
+    if (isUnavailable) return null;
 
     const detailProps = { ...props, tabBarVisibilityManagedByRoute };
     if (PreloadedMarketDetailV2) {

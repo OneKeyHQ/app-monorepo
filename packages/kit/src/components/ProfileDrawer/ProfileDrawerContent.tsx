@@ -20,7 +20,11 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IProfileDrawerItem } from '@onekeyhq/shared/src/logger/scopes/wallet/scenes/profileDrawer';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes, EModalSettingRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalRewardCenterRoutes,
+  EModalRoutes,
+  EModalSettingRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -668,6 +672,12 @@ function ProfileDrawerBody() {
       referral: () => {
         void toReferFriendsPage();
       },
+      subsidyCenter: () => {
+        closeProfileDrawer();
+        navigation.pushModal(EModalRoutes.MainModal, {
+          screen: EModalRewardCenterRoutes.RewardCenter,
+        });
+      },
       // The redemption center (not the Prime-only redeem in the Prime page
       // menu); the More page was its only entry.
       redeem: () => {
@@ -768,6 +778,16 @@ function ProfileDrawerBody() {
           // spinner comes in if the wait gets noticeable.
           ignorePress={isTravelMode || isReferralEntryPending}
           loading={isReferralEntryLoading}
+        />
+        <DrawerRow
+          testID="profile-drawer-subsidy-center"
+          icon="FlashOutline"
+          label={intl.formatMessage({
+            id: ETranslations.subsidy_center__title,
+          })}
+          item="subsidyCenter"
+          trackID="wallet-subsidy-center"
+          onPress={handlers.subsidyCenter}
         />
         {showRedeem ? (
           <DrawerRow

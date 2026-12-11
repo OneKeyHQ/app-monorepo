@@ -441,6 +441,7 @@ w3m-modal {
   height: 28px;
   border-radius: 4px;
   cursor: pointer;
+  user-select: none;
   transition: background-color 0.15s ease;
 }
 
@@ -483,6 +484,7 @@ w3m-modal {
   margin: 0 4px;
   border-radius: 4px;
   cursor: pointer;
+  user-select: none;
   color: var(--menu-text, #e5e5e5);
   font-size: 13px;
   line-height: 1.4;

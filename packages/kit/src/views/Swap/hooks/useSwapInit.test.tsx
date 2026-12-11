@@ -55,7 +55,9 @@ jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({ replace: mockReplace }),
 }));
-jest.mock('../../Earn/earnUtils', () => ({}));
+jest.mock('../../Earn/earnUtils', () => ({
+  useCanOpenEarnOffersPanel: () => false,
+}));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({}));
 jest.mock('../../FiatCrypto/utils/openFiatCryptoOrHeadless', () => ({}));
 const mockFetchNetworks = jest.fn<Promise<ISwapNetwork[]>, []>();
@@ -122,7 +124,10 @@ const mockSwapActions = {
   },
 };
 
-jest.mock('@onekeyhq/components', () => ({ useIsOverlayPage: () => false }));
+jest.mock('@onekeyhq/components', () => ({
+  useIsOverlayPage: () => false,
+  useIsWebHorizontalLayout: () => false,
+}));
 jest.mock('../../../hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => mockIsFocused,
 }));
@@ -1029,6 +1034,23 @@ describe('Market import with cached network capabilities', () => {
 
     expectMarketPair(bnb);
     expect(mockStore.get(swapSelectFromTokenAtom())?.networkId).toBe('evm--1');
+  });
+
+  it('keeps a stock funding source empty when network defaults arrive', async () => {
+    const request = deferred<ISwapNetwork[]>();
+    mockFetchNetworks.mockReturnValue(request.promise);
+    mockStore.set(swapSelectToTokenAtom(), bnb);
+    renderMarket({
+      ...marketParams,
+      importToToken: bnb,
+      stockFunding: {
+        accountKey: 'wallet|account|default',
+        indexedAccountId: 'account',
+      },
+    });
+    await act(async () => request.resolve([cachedBsc, freshNetwork]));
+    expect(mockStore.get(swapSelectFromTokenAtom())).toBeUndefined();
+    expect(mockStore.get(swapSelectToTokenAtom())).toEqual(bnb);
   });
 
   it.each(['from', 'to'] as const)(
@@ -2395,6 +2417,172 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
     jest.useRealTimers();
   });
 
+  describe('Home moves to another account', () => {
+    const ownerKey = 'bootstrap-wallet|bootstrap-account|default';
+    const chosenFrom: ISwapToken = {
+      ...marketToken,
+      contractAddress: '0xchosen',
+      symbol: 'CHOSEN',
+    };
+    const defaultPair = configuredNetwork.defaultSelectTokenDetail;
+    async function switchHomeAccount({
+      automatic,
+      networkId,
+    }: {
+      automatic: boolean;
+      networkId: string;
+    }) {
+      const fromToken = automatic ? defaultPair?.from : chosenFrom;
+      const toToken = automatic ? defaultPair?.to : marketToken;
+      mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      mockStore.set(swapSelectFromTokenAtom(), fromToken);
+      mockStore.set(swapSelectToTokenAtom(), toToken);
+      mockStore.set(swapSelectedTokensColdStartContextAtom(), {
+        accountKey: ownerKey,
+        networkId: 'evm--1',
+        swapType: ESwapTabSwitchType.SWAP,
+        updatedAt: 1,
+        defaultTokenSeed:
+          automatic && fromToken && toToken
+            ? {
+                fromToken: {
+                  networkId: fromToken.networkId,
+                  contractAddress: fromToken.contractAddress,
+                },
+                toToken: {
+                  networkId: toToken.networkId,
+                  contractAddress: toToken.contractAddress,
+                },
+              }
+            : undefined,
+      });
+      mockStore.set(swapInitialSelectedTokensSyncedAtom(), true);
+      const anotherHome = {
+        ...homeInfo,
+        selectedAccount: {
+          ...homeSelectedAccount,
+          indexedAccountId: 'another-account',
+          networkId,
+        },
+        selectedAccountUpdatedAt: 300,
+      };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(anotherHome);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(anotherHome);
+      mockFetchNetworks.mockResolvedValue([configuredNetwork]);
+      const view = renderMarket({});
+      await waitFor(() =>
+        expect(selectedAccount.indexedAccountId).toBe('another-account'),
+      );
+      await waitFor(() =>
+        expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('success'),
+      );
+      // The Swap account has followed Home; let every later pass settle.
+      view.rerender({});
+      await act(async () => {});
+      return { fromToken, toToken };
+    }
+
+    it.each([
+      { label: 'the pair the user chose', automatic: false },
+      { label: 'an automatic default pair', automatic: true },
+    ])('keeps $label on the same network', async ({ automatic }) => {
+      const { fromToken, toToken } = await switchHomeAccount({
+        automatic,
+        networkId: 'evm--1',
+      });
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(toToken);
+      const context = mockStore.get(swapSelectedTokensColdStartContextAtom());
+      expect(context?.accountKey).toBe(
+        'bootstrap-wallet|another-account|default',
+      );
+      expect(Boolean(context?.defaultTokenSeed)).toBe(automatic);
+      expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
+    });
+
+    it('keeps the pair the user chose on another network', async () => {
+      const { fromToken, toToken } = await switchHomeAccount({
+        automatic: false,
+        networkId: sol.networkId,
+      });
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(toToken);
+    });
+
+    it('moves an automatic default pair to the new account network', async () => {
+      await switchHomeAccount({ automatic: true, networkId: sol.networkId });
+      expect(mockStore.get(swapSelectFromTokenAtom())?.networkId).toBe(
+        sol.networkId,
+      );
+      expect(
+        mockStore.get(swapSelectedTokensColdStartContextAtom())?.accountKey,
+      ).toBe('bootstrap-wallet|another-account|default');
+    });
+
+    it('leaves a pair that was replaced while its Home sync was pending', async () => {
+      mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      mockStore.set(swapSelectFromTokenAtom(), chosenFrom);
+      mockStore.set(swapSelectToTokenAtom(), marketToken);
+      mockStore.set(swapSelectedTokensColdStartContextAtom(), {
+        accountKey: ownerKey,
+        networkId: 'evm--1',
+        swapType: ESwapTabSwitchType.SWAP,
+        updatedAt: 1,
+      });
+      mockStore.set(swapInitialSelectedTokensSyncedAtom(), true);
+      const anotherHome = {
+        ...homeInfo,
+        selectedAccount: {
+          ...homeSelectedAccount,
+          indexedAccountId: 'another-account',
+          networkId: sol.networkId,
+        },
+        selectedAccountUpdatedAt: 300,
+      };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(anotherHome);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(anotherHome);
+      mockFetchNetworks.mockResolvedValue([configuredNetwork]);
+      const updateGate = deferred<void>();
+      mockUpdateSelectedAccount.mockImplementationOnce(async (update) => {
+        await updateGate.promise;
+        selectedAccount = update.builder(selectedAccount);
+        return { outcome: 'commit' };
+      });
+      const view = renderMarket({});
+      await waitFor(() => expect(mockUpdateSelectedAccount).toHaveBeenCalled());
+      // The form that started the sync is replaced by one that loads another
+      // pair, as the Home trade column does for another Home network.
+      view.unmount();
+      const replacementContext = {
+        accountKey: 'bootstrap-wallet|another-account|default',
+        networkId: sol.networkId,
+        swapType: ESwapTabSwitchType.SWAP,
+        updatedAt: 2,
+      };
+      act(() => {
+        mockStore.set(swapSelectFromTokenAtom(), marketToken);
+        mockStore.set(swapSelectToTokenAtom(), chosenFrom);
+        mockStore.set(
+          swapSelectedTokensColdStartContextAtom(),
+          replacementContext,
+        );
+      });
+      await act(async () => updateGate.resolve());
+      await act(async () => {});
+      expect(mockStore.get(swapSelectedTokensColdStartContextAtom())).toBe(
+        replacementContext,
+      );
+    });
+  });
+
   it('retries one cancelled Home sync for an untouched empty entry', async () => {
     const firstUpdate = deferred<{ outcome: string }>();
     mockUpdateSelectedAccount.mockImplementationOnce(() => firstUpdate.promise);
@@ -2635,6 +2823,221 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
       expect(
         mockStore.get(swapSelectedTokensColdStartContextAtom())?.networkId,
       ).toBe(homeSelectedAccount.networkId);
+    },
+  );
+
+  it.each([false, true])(
+    'uses the configured cross-chain XMR pair after loading (Wallet More: %s)',
+    async (walletMore) => {
+      await writeContextAtomColdStartCacheValues({
+        entries: Object.values(CONTEXT_ATOM_COLD_START_CACHE_KEYS).map(
+          (coldStartCacheKey) => ({
+            coldStartScopeKey: walletMore ? 'store:swapHomeMore' : 'store:swap',
+            coldStartCacheKey,
+            value: undefined,
+          }),
+        ),
+        flushImmediately: true,
+      });
+      const xmr: ISwapToken = {
+        networkId: 'xmr--0',
+        symbol: 'XMR',
+        contractAddress: '',
+        decimals: 12,
+        isNative: true,
+      };
+      selectedAccount = { ...homeSelectedAccount, networkId: xmr.networkId };
+      const xmrHomeInfo = { ...homeInfo, selectedAccount };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(xmrHomeInfo);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(xmrHomeInfo);
+      const request = deferred<ISwapNetwork[]>();
+      mockFetchNetworks.mockReturnValue(request.promise);
+      renderMarket(
+        walletMore
+          ? {
+              swapSource: ESwapSource.WALLET_HOME,
+              importNetworkId: xmr.networkId,
+            }
+          : {},
+        walletMore ? 'store:swapHomeMore' : 'store:swap',
+      );
+      await waitFor(() => expect(mockFetchNetworks).toHaveBeenCalled());
+      expectEmptyPair();
+      await act(async () =>
+        request.resolve([
+          { ...configuredNetwork, supportCrossChainSwap: true },
+          {
+            networkId: xmr.networkId,
+            name: 'Monero',
+            symbol: 'XMR',
+            supportCrossChainSwap: true,
+            supportSingleSwap: false,
+            defaultSelectTokenDetail: {
+              from: { ...xmr, symbol: 'xmr', balanceMultiplier: '2' },
+              to: configuredTo,
+            },
+          },
+        ]),
+      );
+      await waitFor(() =>
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(configuredTo),
+      );
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(xmr);
+      expect(
+        mockStore.get(swapSelectFromTokenAtom())?.balanceMultiplier,
+      ).toBeUndefined();
+      expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
+    },
+  );
+
+  it.each([
+    { walletMore: false, mode: 'missing' },
+    { walletMore: true, mode: 'missing' },
+    { walletMore: false, mode: 'configured' },
+    { walletMore: true, mode: 'configured' },
+    { walletMore: false, mode: 'home-sync' },
+    { walletMore: false, mode: 'manual' },
+    { walletMore: true, mode: 'manual' },
+    { walletMore: true, mode: 'retry' },
+    { walletMore: true, mode: 'stale-cache' },
+  ])(
+    'settles late XMR defaults (Wallet More=$walletMore, mode=$mode)',
+    async ({ walletMore, mode }) => {
+      jest.useFakeTimers();
+      const hasConfiguredPair = mode === 'configured' || mode === 'home-sync';
+      const scope = walletMore ? 'store:swapHomeMore' : 'store:swap';
+      await writeContextAtomColdStartCacheValues({
+        entries: Object.values(CONTEXT_ATOM_COLD_START_CACHE_KEYS).map(
+          (coldStartCacheKey) => ({
+            coldStartScopeKey: scope,
+            coldStartCacheKey,
+            value: undefined,
+          }),
+        ),
+        flushImmediately: true,
+      });
+      const xmr: ISwapToken = {
+        networkId: 'xmr--0',
+        symbol: 'XMR',
+        contractAddress: '',
+        decimals: 12,
+        isNative: true,
+      };
+      selectedAccount = { ...homeSelectedAccount, networkId: xmr.networkId };
+      const xmrHomeInfo = { ...homeInfo, selectedAccount };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(xmrHomeInfo);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(xmrHomeInfo);
+      const xmrNetwork: ISwapNetwork = {
+        networkId: xmr.networkId,
+        name: 'Monero',
+        symbol: 'XMR',
+        supportCrossChainSwap: true,
+        supportSingleSwap: false,
+      };
+      const configuredXmrNetwork = {
+        ...xmrNetwork,
+        defaultSelectTokenDetail: { from: xmr, to: configuredTo },
+      };
+      const networks = [
+        { ...freshNetwork, networkId: 'evm--1', supportCrossChainSwap: true },
+        { ...configuredNetwork, supportCrossChainSwap: true },
+        hasConfiguredPair ? configuredXmrNetwork : xmrNetwork,
+      ];
+      const cached = mode === 'stale-cache' ? [configuredXmrNetwork] : [];
+      mockGetNetworkCache.mockResolvedValue({
+        data:
+          mode === 'retry' ? [] : [freshNetwork, configuredNetwork, ...cached],
+      });
+      const request = deferred<ISwapNetwork[]>();
+      mockFetchNetworks
+        .mockReturnValueOnce(request.promise)
+        .mockResolvedValue(networks);
+      renderMarket(
+        walletMore
+          ? {
+              swapSource: ESwapSource.WALLET_HOME,
+              importNetworkId: xmr.networkId,
+            }
+          : {},
+        scope,
+      );
+      await act(async () => {});
+      await act(async () => jest.advanceTimersByTime(5000));
+      expectEmptyPair();
+
+      const homeAfterTimeout = {
+        ...xmrHomeInfo,
+        selectedAccount: {
+          ...xmrHomeInfo.selectedAccount,
+          indexedAccountId: 'late-xmr-home-account',
+        },
+        selectedAccountUpdatedAt: revision + 1,
+      };
+      if (mode === 'home-sync') {
+        expect(mockStore.get(swapDefaultConfigStatusAtom())).toBe('failed');
+        jest
+          .mocked(getLatestHomeSelectedAccountInfo)
+          .mockResolvedValue(homeAfterTimeout);
+        jest
+          .mocked(getHomeSelectedAccountInfoFromContextStore)
+          .mockReturnValue(homeAfterTimeout);
+      }
+
+      if (mode === 'manual') {
+        act(() => {
+          mockStore.set(
+            swapTabPrefillEditRevisionAtom(),
+            (currentRevision) => currentRevision + 1,
+          );
+          mockStore.set(swapSelectToTokenAtom(), configuredTo);
+        });
+      }
+
+      if (mode === 'retry') {
+        await act(async () => request.reject(new Error('offline')));
+        expectEmptyPair();
+        expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
+        await act(async () => jest.advanceTimersByTime(30_000));
+      } else {
+        await act(async () => request.resolve(networks));
+      }
+
+      if (mode === 'manual') {
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(configuredTo);
+        return;
+      }
+      expect(mockStore.get(swapSelectFromTokenAtom())).toMatchObject(xmr);
+      expect(mockStore.get(swapSelectToTokenAtom())).toMatchObject(
+        hasConfiguredPair
+          ? configuredTo
+          : { networkId: 'evm--1', symbol: 'ETH' },
+      );
+      if (mode === 'home-sync') {
+        expect(selectedAccount).toMatchObject(homeAfterTimeout.selectedAccount);
+        expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('success');
+        expect(
+          mockStore.get(swapSelectedTokensColdStartContextAtom()),
+        ).toMatchObject({
+          accountKey: 'bootstrap-wallet|late-xmr-home-account|default',
+          networkId: xmr.networkId,
+          swapType: ESwapTabSwitchType.BRIDGE,
+          defaultTokenSeed: {
+            fromToken: { networkId: xmr.networkId, contractAddress: '' },
+            toToken: {
+              networkId: configuredTo.networkId,
+              contractAddress: configuredTo.contractAddress,
+            },
+          },
+        });
+      }
     },
   );
 
@@ -3120,6 +3523,72 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
     );
     expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
   });
+
+  it.each(['evm--1', 'onekeyall--0', 'evm--56'])(
+    'populates TWAP default WETH/USDC pair after refreshing a stale cache lacking supportTwap (home=%s)',
+    async (homeNetworkId) => {
+      await writeContextAtomColdStartCacheValues({
+        entries: Object.values(CONTEXT_ATOM_COLD_START_CACHE_KEYS).map(
+          (coldStartCacheKey) => ({
+            coldStartScopeKey: 'store:swap',
+            coldStartCacheKey,
+            value: undefined,
+          }),
+        ),
+        flushImmediately: true,
+      });
+      const request = deferred<ISwapNetwork[]>();
+      mockGetNetworkCache.mockResolvedValue({
+        data: [freshNetwork, cachedBsc],
+      });
+      mockFetchNetworks.mockReturnValue(request.promise);
+      const nextHomeInfo = {
+        ...homeInfo,
+        selectedAccount: {
+          ...homeSelectedAccount,
+          networkId: homeNetworkId,
+        },
+      };
+      selectedAccount = { ...nextHomeInfo.selectedAccount };
+      jest
+        .mocked(getLatestHomeSelectedAccountInfo)
+        .mockResolvedValue(nextHomeInfo);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(nextHomeInfo);
+      mockStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.TWAP);
+
+      renderMarket(
+        { swapTabSwitchType: ESwapTabSwitchType.TWAP },
+        'store:swap',
+      );
+      await waitFor(() => expect(mockFetchNetworks).toHaveBeenCalledTimes(1));
+
+      await act(async () =>
+        request.resolve([
+          { ...freshNetwork, supportLimit: true, supportTwap: true },
+          { ...cachedBsc, supportTwap: false },
+        ]),
+      );
+
+      await waitFor(() =>
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(
+          expect.objectContaining({
+            networkId: 'evm--1',
+            symbol: 'WETH',
+            isNative: false,
+          }),
+        ),
+      );
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(
+        expect.objectContaining({
+          networkId: 'evm--1',
+          symbol: 'USDC',
+        }),
+      );
+      expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true);
+    },
+  );
 });
 
 describe('Trade Again history initialization', () => {

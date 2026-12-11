@@ -14,6 +14,7 @@ const capturedOnPressByTestID: Record<
 const mockConfirmAccountSelect = jest.fn(async (_params: unknown) => true);
 const mockToastError = jest.fn((_params: unknown) => undefined);
 const mockOnRequestClose = jest.fn();
+const mockRefreshAccountList = jest.fn();
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: () => '' }),
@@ -41,6 +42,8 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
   __esModule: true,
   default: {
+    isExternalAccount: ({ accountId }: { accountId: string }) =>
+      accountId.startsWith('external--'),
     isOthersWallet: ({ walletId }: { walletId: string }) =>
       walletId.startsWith('imported'),
     shortenAddress: ({ address }: { address?: string }) => address ?? '',
@@ -78,6 +81,7 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
       ],
     },
     isLoading: false,
+    run: mockRefreshAccountList,
   }),
 }));
 

@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -52,12 +53,17 @@ import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { MessagePart, MessagePartSkeleton } from '../components/MessagePart';
 import { SupportAvatars } from '../components/SupportAvatar';
 import { SupportError } from '../components/SupportError';
+import {
+  SupportPrimeNote,
+  useSupportIsPrime,
+} from '../components/SupportPrimeNote';
 import { SupportSessionBoundary } from '../components/SupportSessionBoundary';
 import { useSupportAutoScroll } from '../hooks/useSupportAutoScroll';
 import { useSupportResource } from '../hooks/useSupportResource';
 import { cleanSupportImage, pickSupportImage } from '../utils/pickSupportImage';
 
 import type { ISupportSessionProps } from '../components/SupportSessionBoundary';
+import type { TextInputInstance } from 'react-native';
 
 type IOutgoing = {
   id: string;
@@ -123,7 +129,20 @@ async function findCreatedConversation(
 const isTouchFirst = () =>
   globalThis.matchMedia?.('(pointer: coarse)')?.matches ?? false;
 
-type ISupportComposerHandle = { setText: (text: string) => void };
+// Puts a discarded message back without losing what was typed meanwhile.
+type ISupportComposerHandle = { restoreText: (text: string) => void };
+
+// A one-line composer is as tall as a 32 dp button plus its 6 dp inset, and
+// fully rounded at that height.
+const COMPOSER_BUTTON = 32;
+const COMPOSER_RADIUS = 22;
+const COMPOSER_MAX_HEIGHT = 140;
+const INTRO_CENTERED_STYLE = {
+  flexGrow: 1,
+  justifyContent: 'center' as const,
+  paddingBottom: 64,
+};
+const MESSAGE_MAX_LENGTH = 10_000;
 
 type IComposerKeyEvent = IImeKeyboardEventLike & {
   shiftKey?: boolean;
@@ -137,6 +156,7 @@ type IComposerKeyEvent = IImeKeyboardEventLike & {
 function SupportComposer({
   ref,
   editable,
+  busy,
   placeholder,
   image,
   failed,
@@ -146,6 +166,9 @@ function SupportComposer({
 }: {
   ref: Ref<ISupportComposerHandle>;
   editable: boolean;
+  // A message is on its way: typing goes on, sending waits. Disabling the
+  // field instead would blur it and drop the keyboard after every send.
+  busy: boolean;
   placeholder?: string;
   image?: IPickedImage;
   failed: boolean;
@@ -158,7 +181,27 @@ function SupportComposer({
   const [draft, setDraft] = useState('');
   const [focused, setFocused] = useState(false);
   const composition = useImeCompositionLock();
-  useImperativeHandle(ref, () => ({ setText: setDraft }), []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      restoreText: (text: string) =>
+        setDraft((current) => (current.trim() ? `${text}\n${current}` : text)),
+    }),
+    [],
+  );
+  // A web textarea keeps the height of its `rows`; it follows its text here,
+  // as the native field does by itself.
+  const input = useRef<TextInputInstance>(null);
+  useLayoutEffect(() => {
+    if (platformEnv.isNative) return;
+    const element = input.current as unknown as HTMLTextAreaElement | null;
+    if (!element?.style) return;
+    element.style.height = '0px';
+    element.style.height = `${Math.min(
+      COMPOSER_MAX_HEIGHT,
+      Math.max(COMPOSER_BUTTON, element.scrollHeight),
+    )}px`;
+  }, [draft]);
   const submit = () => {
     if (onSend(draft)) setDraft('');
   };
@@ -187,10 +230,18 @@ function SupportComposer({
           onCompositionStart: composition.start,
           onCompositionEnd: composition.end,
         };
+  // The apps read `accessibilityLabel`; on web only `aria-label` reaches the
+  // element.
+  const removeImageLabel = intl.formatMessage({
+    id: ETranslations.global_cancel,
+  });
+  const addImageLabel = intl.formatMessage({ id: ETranslations.global_add });
+  const sendLabel = intl.formatMessage({ id: ETranslations.global_send });
   return (
-    <YStack px="$3" pb="$3" pt="$2" bg="$bgApp">
+    // Same side margin as the messages above it.
+    <YStack px="$4" pb="$3" pt="$2" bg="$bgApp">
       {failed ? (
-        <SizableText px="$5" color="$textCritical">
+        <SizableText size="$bodySm" color="$textCritical" px="$1" pb="$1.5">
           {intl.formatMessage({
             id: ETranslations.global_unknown_error_retry_message,
           })}
@@ -198,92 +249,129 @@ function SupportComposer({
       ) : null}
       <YStack
         testID="support-composer"
-        borderWidth={1.5}
-        borderColor={focused ? '$borderActive' : '$borderStrong'}
-        borderRadius={20}
-        bg="$bgApp"
+        // A quiet field on the page: a soft fill and a hairline edge that only
+        // darkens a step on focus, instead of a black outline.
+        bg="$bgSubdued"
+        borderWidth={1}
+        borderColor={focused ? '$borderStrong' : '$borderSubdued'}
+        borderRadius={COMPOSER_RADIUS}
+        borderCurve="continuous"
         overflow="hidden"
+        opacity={editable ? 1 : 0.6}
       >
         {image ? (
-          <XStack px="$3" pt="$3" gap="$3" alignItems="center">
-            <Image
-              source={{ uri: image.path }}
-              cachePolicy="none"
-              width={64}
-              height={64}
-              resizeMode="contain"
-            />
-            <IconButton
-              testID="support-remove-image"
-              icon="CrossedLargeOutline"
-              accessibilityLabel={intl.formatMessage({
-                id: ETranslations.global_cancel,
-              })}
-              onPress={onRemoveImage}
-            />
+          // The remove button overhangs the thumbnail's corner; its parent
+          // reserves that room, as Android drops touches outside a parent.
+          <XStack pl="$2" pt="$0.5">
+            <YStack pt={6} pr={6}>
+              <Image
+                source={{ uri: image.path }}
+                cachePolicy="none"
+                width={56}
+                height={56}
+                borderRadius="$2.5"
+                resizeMode="cover"
+              />
+              <IconButton
+                testID="support-remove-image"
+                icon="CrossedSmallOutline"
+                accessibilityLabel={removeImageLabel}
+                aria-label={removeImageLabel}
+                size="small"
+                iconSize="$4"
+                position="absolute"
+                top={0}
+                right={0}
+                bg="$bgInverse"
+                hoverStyle={{ bg: '$bgInverseHover' }}
+                pressStyle={{ bg: '$bgInverseActive' }}
+                iconProps={{ color: '$iconInverse' }}
+                p="$0.5"
+                onPress={onRemoveImage}
+              />
+            </YStack>
           </XStack>
         ) : null}
-        <TextArea
-          testID="support-message-input"
-          accessibilityLabel={intl.formatMessage({
-            id: ETranslations.global_contact_us,
-          })}
-          minHeight={64}
-          maxHeight={140}
-          numberOfLines={2}
-          borderWidth={0}
-          borderRadius={0}
-          bg="transparent"
-          px="$5"
-          pt="$4"
-          pb="$2"
-          // The outline reset is web-only. On Android a focus style drops the
-          // field's padding while it is focused.
-          focusStyle={platformEnv.isNative ? undefined : { outlineWidth: 0 }}
-          maxLength={10_000}
-          value={draft}
-          onChangeText={setDraft}
-          {...keyboardProps}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          editable={editable}
-          placeholder={placeholder}
-        />
-        <XStack
-          px="$2"
-          pb="$2"
-          alignItems="center"
-          justifyContent="space-between"
-        >
-          {/* Mirrors the send button: a tertiary variant has no background
-              and a negative margin that pulls it into the corner. */}
+        {/* One row while short; the field grows upward and the buttons stay
+            on its last line. */}
+        <XStack alignItems="flex-end" p="$1.5" gap="$1">
           <IconButton
             testID="support-add-image"
-            icon="ImageMountainsOutline"
-            accessibilityLabel={intl.formatMessage({
-              id: ETranslations.global_add,
-            })}
-            borderRadius={18}
-            width={36}
-            height={36}
-            ml="$0.5"
-            disabled={!editable}
+            icon="PlusLargeOutline"
+            accessibilityLabel={addImageLabel}
+            aria-label={addImageLabel}
+            // A filled disc like the send button, so both ends of the field
+            // read as the same 32 dp control.
+            variant="secondary"
+            m={0}
+            width={COMPOSER_BUTTON}
+            height={COMPOSER_BUTTON}
+            p={0}
+            iconSize="$4.5"
+            disabled={busy || !editable}
             onPress={() => {
               void onPickImage();
             }}
           />
+          <TextArea
+            ref={input}
+            testID="support-message-input"
+            accessibilityLabel={intl.formatMessage({
+              id: ETranslations.global_contact_us,
+            })}
+            flex={1}
+            // The apps size one line from their padding below and center it in
+            // the row, so a smaller font (narrow screens, system font size)
+            // stays level with the buttons too.
+            minHeight={platformEnv.isNative ? undefined : COMPOSER_BUTTON}
+            alignSelf={platformEnv.isNative ? 'center' : undefined}
+            maxHeight={COMPOSER_MAX_HEIGHT}
+            // iOS and Android cap a field at `numberOfLines`, so the apps leave
+            // it unset and the field grows with its text up to `maxHeight`. On
+            // web it is the textarea's starting `rows`.
+            numberOfLines={platformEnv.isNative ? undefined : 1}
+            height="auto"
+            borderWidth={0}
+            borderRadius={0}
+            bg="transparent"
+            px="$1"
+            // One line fills the 32 dp box, level with the buttons, and keeps
+            // its place as the field grows. Web has a 24 dp line height. The
+            // apps drop it (19 pt on iOS; about 22 dp for Android's first line
+            // with its font padding), so their padding fills the rest, split to
+            // put the glyphs on the button icons' center (measured). Centering
+            // the text inside the field would stop Android scrolling past
+            // `maxHeight`.
+            {...(platformEnv.isNativeAndroid
+              ? { pt: 6.5, pb: 3.5 }
+              : { py: platformEnv.isNativeIOS ? 6.5 : '$1' })}
+            // The outline reset is web-only. On Android a focus style drops the
+            // field's padding while it is focused.
+            focusStyle={platformEnv.isNative ? undefined : { outlineWidth: 0 }}
+            // A discarded message put back beside new text may run past the
+            // limit. Android's length filter would cut the restored text
+            // without telling `draft`, so the field holds what it is given and
+            // only stops it from growing further.
+            maxLength={Math.max(MESSAGE_MAX_LENGTH, draft.length)}
+            value={draft}
+            onChangeText={setDraft}
+            {...keyboardProps}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            editable={editable}
+            placeholder={placeholder}
+          />
           <IconButton
             testID="support-send"
             icon="ArrowTopOutline"
-            accessibilityLabel={intl.formatMessage({
-              id: ETranslations.global_send,
-            })}
+            accessibilityLabel={sendLabel}
+            aria-label={sendLabel}
             variant="primary"
-            borderRadius={18}
-            width={36}
-            height={36}
-            mr="$0.5"
-            disabled={!editable || (!draft.trim() && !image)}
+            width={COMPOSER_BUTTON}
+            height={COMPOSER_BUTTON}
+            p={0}
+            iconSize="$5"
+            disabled={busy || !editable || (!draft.trim() && !image)}
             onPress={submit}
           />
         </XStack>
@@ -308,6 +396,7 @@ function SupportConversationContent({
   const intl = useIntl();
   const navigation =
     useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
+  const isPrime = useSupportIsPrime();
   const [conversationId, setConversationId] = useState(route.conversationId);
   const load = useCallback(async () => {
     if (!session) throw new OneKeyLocalError('Support session is unavailable');
@@ -336,7 +425,6 @@ function SupportConversationContent({
   const pickedFiles = useRef(new Set<string>());
   const uploadController = useRef<AbortController | undefined>(undefined);
   const list = useRef<FlatList<IIntercomPart>>(null);
-  const { scrollProps, followLatest } = useSupportAutoScroll(list, active);
   useEffect(() => {
     alive.current = true;
     const files = pickedFiles.current;
@@ -353,6 +441,9 @@ function SupportConversationContent({
       ? createdConversation
       : undefined);
   const open = resource.data?.open;
+  // Workspaces without a new-conversation welcome in this language still
+  // have the home screen's introduction ("How can we help?").
+  const introText = open?.welcome || open?.appearance.introduction;
   const acceptConversation = useCallback(
     (conversation: IIntercomConversation) => {
       if (!alive.current) return;
@@ -397,6 +488,12 @@ function SupportConversationContent({
       (a, b) => a.createdAt - b.createdAt,
     );
   }, [current, open, confirmed]);
+  // Nothing to follow before the first message: following would scroll the
+  // centered greeting off screen when the keyboard shrinks the thread.
+  const { scrollProps, followLatest } = useSupportAutoScroll(
+    list,
+    active && (parts.length > 0 || !!pending),
+  );
   useEffect(() => {
     setPending((previous) =>
       previous && parts.some((part) => part.clientId === previous.id)
@@ -411,39 +508,44 @@ function SupportConversationContent({
   // A conversation just created already has its header from the receipt, even
   // though its first read is still pending.
   const headerLoading = initialLoading && !header;
+  // A new conversation shows the team's faces in its greeting, not twice.
+  const headerAvatars = conversationId ? header?.avatars : undefined;
   const renderHeaderTitle = useCallback(
     () =>
       headerLoading ? (
         <XStack
           testID="support-chat-header-skeleton"
-          gap="$2.5"
+          gap="$1.5"
           alignItems="center"
         >
-          <Skeleton w={28} h={28} radius="round" />
+          {conversationId ? <Skeleton w={20} h={20} radius="round" /> : null}
           <Skeleton.HeadingMd />
         </XStack>
       ) : (
-        <XStack gap="$2.5" alignItems="center" maxWidth={240}>
-          {header?.avatars.length ? (
-            <SupportAvatars avatars={header.avatars} size={28} />
-          ) : null}
-          <YStack flexShrink={1}>
-            <SizableText size="$headingMd" numberOfLines={1}>
+        // Centered as a whole, like the bar's own titles: the name with its
+        // avatars on one line, the subtitle centered under it.
+        <YStack alignItems="center" maxWidth={240}>
+          <XStack gap="$1.5" alignItems="center" maxWidth="100%">
+            {headerAvatars?.length ? (
+              <SupportAvatars avatars={headerAvatars} size={20} />
+            ) : null}
+            <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
               {header?.title || 'OneKey'}
             </SizableText>
-            {header?.subtitle ? (
-              <SizableText
-                size="$bodySm"
-                color="$textSubdued"
-                numberOfLines={1}
-              >
-                {header.subtitle}
-              </SizableText>
-            ) : null}
-          </YStack>
-        </XStack>
+          </XStack>
+          {header?.subtitle ? (
+            <SizableText
+              size="$bodySm"
+              color="$textSubdued"
+              textAlign="center"
+              numberOfLines={1}
+            >
+              {header.subtitle}
+            </SizableText>
+          ) : null}
+        </YStack>
       ),
-    [header, headerLoading],
+    [conversationId, header, headerAvatars, headerLoading],
   );
   const send = useCallback(
     async (outgoing: IOutgoing) => {
@@ -617,7 +719,15 @@ function SupportConversationContent({
           gap="$2"
           testID="support-pending-message"
         >
-          <YStack bg="$bgInverse" px="$4" py="$3" borderRadius={20} gap="$2">
+          {/* Drawn like the user's sent bubbles. */}
+          <YStack
+            bg="$bgInverse"
+            px="$3.5"
+            py="$2.5"
+            borderRadius={18}
+            borderCurve="continuous"
+            gap="$2"
+          >
             {pending.text ? (
               <SizableText selectable size="$bodyLg" color="$textInverse">
                 {pending.text}
@@ -634,7 +744,10 @@ function SupportConversationContent({
             ) : null}
           </YStack>
           {pending.status === 'sending' ? (
-            <Spinner />
+            // Sits where the time goes once the message is accepted.
+            <XStack alignSelf="flex-end" h={16} pr="$1" alignItems="center">
+              <Spinner size="small" />
+            </XStack>
           ) : (
             <XStack gap="$2">
               <Button
@@ -651,7 +764,7 @@ function SupportConversationContent({
                 size="small"
                 variant="tertiary"
                 onPress={() => {
-                  composer.current?.setText(pending.text);
+                  composer.current?.restoreText(pending.text);
                   setImage(pending.image);
                   setPending(undefined);
                 }}
@@ -667,14 +780,20 @@ function SupportConversationContent({
   let emptyState: ReactElement | undefined;
   if (initialLoading) {
     emptyState = (
-      <YStack testID="support-chat-skeleton">
+      <YStack
+        testID="support-chat-skeleton"
+        {...(conversationId ? undefined : INTRO_CENTERED_STYLE)}
+      >
         {conversationId ? (
           MESSAGE_PLACEHOLDERS.map((placeholder, index) => (
             <MessagePartSkeleton key={index} {...placeholder} />
           ))
         ) : (
-          // A new conversation opens with a line of welcome text, not a bubble.
-          <Skeleton.BodyMd w={240} maxWidth="100%" />
+          // The same box and place as the welcome below.
+          <YStack alignItems="center" gap="$4" pt="$4" pb="$8">
+            <Skeleton w={48} h={48} radius="round" />
+            <Skeleton.HeadingMd w={200} maxWidth="100%" />
+          </YStack>
         )}
       </YStack>
     );
@@ -695,17 +814,49 @@ function SupportConversationContent({
             ref={list}
             data={parts}
             ListHeaderComponent={
-              !conversationId && (open?.welcome || open?.notice) ? (
-                <YStack gap="$2" pb="$4">
-                  {open.welcome ? (
-                    <SizableText color="$textSubdued">
-                      {open.welcome}
-                    </SizableText>
+              !conversationId &&
+              open &&
+              (isPrime ||
+                open.header.avatars.length ||
+                introText ||
+                open.notice) ? (
+                // A new conversation opens on the team greeting you: their
+                // faces, the welcome and any notice, centered above the
+                // composer's first message.
+                <YStack
+                  testID="support-chat-intro"
+                  alignItems="center"
+                  gap="$4"
+                  pt="$4"
+                  pb="$8"
+                  px="$4"
+                >
+                  {open?.header.avatars.length ? (
+                    <SupportAvatars avatars={open.header.avatars} size={48} />
                   ) : null}
-                  {open.notice ? (
-                    <SizableText color="$textSubdued">
-                      {open.notice}
-                    </SizableText>
+                  {introText || open?.notice ? (
+                    <YStack alignItems="center" gap="$1" maxWidth={320}>
+                      {introText ? (
+                        <SizableText size="$headingMd" textAlign="center">
+                          {introText}
+                        </SizableText>
+                      ) : null}
+                      {open.notice ? (
+                        <SizableText
+                          size="$bodyMd"
+                          color="$textSubdued"
+                          textAlign="center"
+                        >
+                          {open.notice}
+                        </SizableText>
+                      ) : null}
+                    </YStack>
+                  ) : null}
+                  {isPrime ? (
+                    <SupportPrimeNote
+                      testID="support-chat-prime-note"
+                      variant="chip"
+                    />
                   ) : null}
                 </YStack>
               ) : undefined
@@ -715,7 +866,13 @@ function SupportConversationContent({
               paddingHorizontal: 16,
               paddingTop: 24,
               paddingBottom: 8,
+              flexGrow: 1,
             }}
+            // Until the first message the greeting sits in the middle of the
+            // empty thread, a little above center.
+            ListHeaderComponentStyle={
+              parts.length || pending ? undefined : INTRO_CENTERED_STYLE
+            }
             keyboardShouldPersistTaps="handled"
             {...scrollProps}
             ListEmptyComponent={emptyState}
@@ -782,7 +939,8 @@ function SupportConversationContent({
           <Page.Footer>
             <SupportComposer
               ref={composer}
-              editable={canReply && !pending}
+              editable={canReply}
+              busy={!!pending}
               placeholder={current?.placeholder || open?.composerPlaceholder}
               image={image}
               failed={actionFailed}

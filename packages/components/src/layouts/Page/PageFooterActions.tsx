@@ -73,7 +73,8 @@ export type IFooterActionsProps = {
   stacked?: boolean;
 } & IStackProps;
 
-const usePageNavigation = () => {
+// Closes the page the way its footer buttons do, so a confirm outside the footer's own buttons leaves the same flag.
+export const usePageNavigation = () => {
   const navigation = useNavigation<IPageNavigationProp<any>>();
 
   const { closeExtraRef } = useContext(PageContext);

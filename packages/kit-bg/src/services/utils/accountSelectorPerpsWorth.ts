@@ -16,6 +16,7 @@ import { isHyperliquidPortfolioSnapshotFresh } from '@onekeyhq/shared/src/utils/
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
+import { isCurrentPerpsPortfolioSnapshot } from '../../dbs/simple/entity/SimpleDbEntityPerp';
 import { perpsCommonConfigPersistAtom } from '../../states/jotai/atoms';
 
 import { buildAccountsPerpsNetWorthUsd } from './accountSelectorPerpsWorthUtils';
@@ -256,6 +257,7 @@ export class AccountSelectorPerpsWorth {
         // stale-serve window and never when degraded. Older entries would
         // render as loading on Home, so the selector must not sum them.
         if (
+          isCurrentPerpsPortfolioSnapshot(snapshot, address) &&
           netWorthUsd !== undefined &&
           (isHyperliquidPortfolioSnapshotFresh(snapshot, now) ||
             (!snapshot.isDegraded &&

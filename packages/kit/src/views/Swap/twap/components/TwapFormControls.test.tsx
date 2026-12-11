@@ -1,0 +1,267 @@
+/** @jest-environment jsdom */
+import { useState } from 'react';
+import type { PropsWithChildren } from 'react';
+
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import { TwapScheduleControls } from './TwapFormControls';
+
+jest.mock('@onekeyhq/components', () => {
+  function MockBox({ children }: PropsWithChildren) {
+    return <div>{children}</div>;
+  }
+  function MockText({ children }: PropsWithChildren) {
+    return <span>{children}</span>;
+  }
+  function MockInput({
+    testID,
+    value,
+    onChangeText,
+    onBlur,
+  }: {
+    testID?: string;
+    value?: string;
+    onChangeText?: (text: string) => void;
+    onBlur?: () => void;
+  }) {
+    return (
+      <input
+        data-testid={testID}
+        value={value ?? ''}
+        onChange={(event) => onChangeText?.(event.target.value)}
+        onBlur={() => onBlur?.()}
+      />
+    );
+  }
+  function MockSelect({
+    testID,
+    renderTrigger,
+  }: {
+    testID?: string;
+    renderTrigger?: () => JSX.Element;
+  }) {
+    return <div data-testid={testID}>{renderTrigger?.()}</div>;
+  }
+  return {
+    Button: MockBox,
+    Checkbox: MockBox,
+    Icon: () => null,
+    Image: () => null,
+    Input: MockInput,
+    Notice: MockBox,
+    Select: MockSelect,
+    SizableText: MockText,
+    Stack: MockBox,
+    XStack: MockBox,
+    YStack: MockBox,
+    resetToRoute: jest.fn(),
+  };
+});
+
+jest.mock('react-intl', () => ({
+  useIntl: () => ({
+    formatMessage: ({ id }: { id: string }) => id,
+  }),
+}));
+
+jest.mock(
+  '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress',
+  () => ({
+    useAccountSelectorCreateAddress: () => ({ createAccount: jest.fn() }),
+  }),
+);
+
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({ pushModal: jest.fn() }),
+}));
+
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useActiveAccount: () => ({
+    activeAccount: { account: undefined, wallet: undefined },
+  }),
+}));
+
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
+  useSwapRecipientAddressSetting: () => undefined,
+}));
+
+jest.mock('../../hooks/useSwapAccount', () => ({
+  useSwapAddressInfo: () => ({ address: undefined }),
+}));
+
+jest.mock('./TwapSchedulePreview', () => ({
+  showTwapSchedulePreviewSheet: jest.fn(),
+}));
+
+function ControlledTwapSchedule({
+  initialParts = 2,
+  onPartsChangeSpy,
+}: {
+  initialParts?: number;
+  onPartsChangeSpy: (parts: number) => void;
+}) {
+  const [parts, setParts] = useState(initialParts);
+  return (
+    <TwapScheduleControls
+      intervalSeconds={3600}
+      onIntervalChange={jest.fn()}
+      numberOfParts={parts}
+      onPartsChange={(next) => {
+        onPartsChangeSpy(next);
+        setParts(next);
+      }}
+    />
+  );
+}
+
+describe('TwapScheduleControls parts input', () => {
+  it('commits 3 parts once on change and preserves 3 on blur without reverting to 2', () => {
+    const onPartsChange = jest.fn();
+    render(
+      <ControlledTwapSchedule
+        initialParts={2}
+        onPartsChangeSpy={onPartsChange}
+      />,
+    );
+
+    const input = screen.getByTestId(
+      'swap-twap-parts-input',
+    ) as HTMLInputElement;
+    expect(input.value).toBe('2');
+
+    fireEvent.change(input, { target: { value: '3' } });
+    expect(input.value).toBe('3');
+    expect(onPartsChange).toHaveBeenCalledTimes(1);
+    expect(onPartsChange).toHaveBeenCalledWith(3);
+
+    fireEvent.blur(input);
+    expect(input.value).toBe('3');
+    expect(onPartsChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows empty and single-digit intermediate drafts when typing multi-digit parts like 12', () => {
+    const onPartsChange = jest.fn();
+    render(
+      <ControlledTwapSchedule
+        initialParts={6}
+        onPartsChangeSpy={onPartsChange}
+      />,
+    );
+
+    const input = screen.getByTestId(
+      'swap-twap-parts-input',
+    ) as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: '' } });
+    expect(input.value).toBe('');
+    expect(onPartsChange).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '1' } });
+    expect(input.value).toBe('1');
+    expect(onPartsChange).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '12' } });
+    expect(input.value).toBe('12');
+    expect(onPartsChange).toHaveBeenCalledTimes(1);
+    expect(onPartsChange).toHaveBeenCalledWith(12);
+
+    fireEvent.blur(input);
+    expect(input.value).toBe('12');
+    expect(onPartsChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores the previous valid part count when blurred empty without firing an extra update', () => {
+    const onPartsChange = jest.fn();
+    render(
+      <ControlledTwapSchedule
+        initialParts={6}
+        onPartsChangeSpy={onPartsChange}
+      />,
+    );
+
+    const input = screen.getByTestId(
+      'swap-twap-parts-input',
+    ) as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: '' } });
+    expect(input.value).toBe('');
+
+    fireEvent.blur(input);
+    expect(input.value).toBe('6');
+    expect(onPartsChange).not.toHaveBeenCalled();
+  });
+
+  it('clamps drafts below minimum (0 or 1) to 2 on blur', () => {
+    const onPartsChange = jest.fn();
+    render(
+      <ControlledTwapSchedule
+        initialParts={6}
+        onPartsChangeSpy={onPartsChange}
+      />,
+    );
+
+    const input = screen.getByTestId(
+      'swap-twap-parts-input',
+    ) as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: '1' } });
+    expect(input.value).toBe('1');
+    expect(onPartsChange).not.toHaveBeenCalled();
+
+    fireEvent.blur(input);
+    expect(input.value).toBe('2');
+    expect(onPartsChange).toHaveBeenCalledTimes(1);
+    expect(onPartsChange).toHaveBeenCalledWith(2);
+  });
+
+  it('caps drafts above protocol maximum (100) once on change without re-firing on blur', () => {
+    const onPartsChange = jest.fn();
+    render(
+      <ControlledTwapSchedule
+        initialParts={6}
+        onPartsChangeSpy={onPartsChange}
+      />,
+    );
+
+    const input = screen.getByTestId(
+      'swap-twap-parts-input',
+    ) as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: '120' } });
+    expect(input.value).toBe('100');
+    expect(onPartsChange).toHaveBeenCalledTimes(1);
+    expect(onPartsChange).toHaveBeenCalledWith(100);
+
+    fireEvent.blur(input);
+    expect(input.value).toBe('100');
+    expect(onPartsChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('syncs displayed value when numberOfParts changes externally (e.g. Trade Again prefill)', () => {
+    const onPartsChange = jest.fn();
+    const { rerender } = render(
+      <TwapScheduleControls
+        intervalSeconds={3600}
+        onIntervalChange={jest.fn()}
+        numberOfParts={6}
+        onPartsChange={onPartsChange}
+      />,
+    );
+
+    const input = screen.getByTestId(
+      'swap-twap-parts-input',
+    ) as HTMLInputElement;
+    expect(input.value).toBe('6');
+
+    rerender(
+      <TwapScheduleControls
+        intervalSeconds={3600}
+        onIntervalChange={jest.fn()}
+        numberOfParts={4}
+        onPartsChange={onPartsChange}
+      />,
+    );
+    expect(input.value).toBe('4');
+  });
+});

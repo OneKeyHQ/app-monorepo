@@ -2,6 +2,7 @@
 
 import argparse
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -89,8 +90,8 @@ class RealScannerTests(unittest.TestCase):
         gate.project_yarn(root, projected)
         inventory = self.scan(projected, name + '-inventory', 'vuln', True)
         production = self.scan(projected, name + '-production', 'vuln')
-        production, _ = gate.promote_yarn_reachability(root, inventory, production)
-        aliases = gate.verify_yarn_coverage(root, inventory, production)
+        production, _, dev_only = gate.reconcile_yarn_reachability(root, inventory, production)
+        aliases = gate.verify_yarn_coverage(root, inventory, production, dev_only)
         if any(aliases.values()):
             production = gate.assess_yarn_aliases(self.binary, production, aliases,
                                                   self.root / (name + '-aliases'),
@@ -118,10 +119,12 @@ class RealScannerTests(unittest.TestCase):
         gate.verify_revisions(root, base, head, merge)
         return base, head, merge
 
-    def cli(self, root, revisions, name):
+    def cli(self, root, revisions, name, policy=None):
         output = self.root / (name + '-evidence')
+        policy_repo, policy_revision = policy if policy is not None else (root, revisions[0])
         command = [sys.executable, '-I', str(Path(__file__).with_name('trivy_gate.py')),
-                   '--repo', str(root), '--output', str(output), '--trivy', str(self.binary)]
+                   '--repo', str(root), '--policy-repo', str(policy_repo), '--policy', policy_revision,
+                   '--output', str(output), '--trivy', str(self.binary)]
         for flag, revision in zip(('base', 'head', 'merge'), revisions):
             command += ['--' + flag, revision]
         result = subprocess.run(command, env=self.env, capture_output=True, timeout=1500, check=False)
@@ -142,24 +145,116 @@ class RealScannerTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(evidence['error'], 'unsupported_yarn_block')
 
-    def test_local_source_rejected_by_complete_cli(self):
+    def file_tarball_entry(self, root):
+        source = './vendor/lodash.tgz'
+        archive = root / source
+        archive.parent.mkdir()
+        contents = b'{"name":"lodash","version":"4.17.20"}'
+        with tarfile.open(archive, 'w:gz') as tar:
+            entry = tarfile.TarInfo('package/package.json')
+            entry.size = len(contents)
+            tar.addfile(entry, io.BytesIO(contents))
+        short_hash = hashlib.sha512(archive.read_bytes()).hexdigest()[:6]
+        binding = 'locator=fixture%40workspace%3A.'
+        descriptor = f'lodash@file:{source}::{binding}'
+        resolution = f'lodash@file:{source}#{source}::hash={short_hash}&{binding}'
+        entry = json.dumps(descriptor) + ':\n  version: 4.17.20\n  resolution: ' + json.dumps(resolution)
+        return 'file:' + source, entry
+
+    def file_tarball_fixture(self, root, override=False):
+        source, entry = self.file_tarball_entry(root)
+        manifest = root / 'package.json'
+        package = json.loads(manifest.read_text())
+        constraint = '4.17.20' if override else source
+        package['dependencies']['lodash'] = constraint
+        if override:
+            package['resolutions'] = {'lodash': source}
+        manifest.write_text(json.dumps(package))
+        dependency = 'npm:4.17.20' if override else constraint
+        workspace = ('"fixture@workspace:.":\n  version: 0.0.0-use.local\n'
+                     '  resolution: "fixture@workspace:."\n  dependencies:\n'
+                     f'    lodash: "{dependency}"\n    is-number: "npm:7.0.0"')
+        with (root / 'yarn.lock').open('a') as lock:
+            lock.write('\n' + workspace + '\n\n' + entry + '\n')
+
+    def test_new_local_tarball_rejected_by_complete_cli(self):
         root = self.tree('local-source-cli')
-        def change(candidate):
-            package = json.loads((candidate / 'package.json').read_text())
-            package['dependencies']['lodash'] = 'file:./vendor/lodash.tgz'
-            (candidate / 'package.json').write_text(json.dumps(package))
-            (candidate / 'vendor').mkdir()
-            (candidate / 'vendor/lodash.tgz').write_bytes(b'')
-            descriptor = 'lodash@file:./vendor/lodash.tgz::locator=fixture%40workspace%3A.'
-            with (candidate / 'yarn.lock').open('a') as lock:
-                lock.write('\n' + json.dumps(descriptor) + ':\n  version: 4.17.20\n  resolution: '
-                           + json.dumps(descriptor.replace('::', '#./vendor/lodash.tgz::hash=abcdef&')) + '\n')
-        revisions = self.revisions(root, change)
+        revisions = self.revisions(root, self.file_tarball_fixture)
         raw = self.scan(root, 'local-source-raw', 'vuln', True)
         self.assertFalse(any(p['Name'] == 'lodash' for r in raw['Results'] for p in r.get('Packages', [])))
         code, evidence = self.cli(root, revisions, 'local-source-cli')
         self.assertEqual(code, 2)
-        self.assertEqual(evidence['error'], 'unsupported_yarn_source')
+        self.assertEqual(evidence['error'], 'unverified_yarn_tarball')
+
+    def test_unchanged_tarball_reaches_the_real_production_inventory(self):
+        for override in (False, True):
+            with self.subTest(override=override):
+                fixture = f'baseline-tarball-{override}'
+                root = self.tree(fixture)
+                self.file_tarball_fixture(root, override=override)
+                self.assertEqual(gate.yarn_git_warnings(root, root, root), {'base': {}, 'merge': {}})
+                self.assertIn(('yarn.lock', 'lodash@4.17.20'), gate.yarn_production(root, {'Results': []})[0])
+                _, inventory, production = self.assessed(root, fixture)
+                for report in (inventory, production):
+                    packages = [p for r in report['Results'] if r.get('Target') == 'yarn.lock'
+                                for p in r.get('Packages', [])]
+                    self.assertTrue(any(p['ID'] == 'lodash@4.17.20' for p in packages))
+                self.assertTrue(any(v['PkgName'] == 'lodash' and v['InstalledVersion'] == '4.17.20'
+                                    for r in production['Results'] if r.get('Target') == 'yarn.lock'
+                                    for v in r.get('Vulnerabilities', [])))
+
+    def test_target_cannot_approve_an_archive_missing_from_the_policy_revision(self):
+        root = self.tree('archive-on-target-cli')
+        self.file_tarball_fixture(root)
+        revisions = self.revisions(root, lambda candidate: (candidate / 'note.txt').write_text('fixture\n'))
+
+        policy = self.tree('trusted-policy-cli')
+        self.fixture_git(policy, 'init', '--quiet')
+        self.fixture_git(policy, 'add', '.')
+        self.fixture_git(policy, 'commit', '--quiet', '-m', 'policy before archive')
+        policy_sha = self.fixture_git(policy, 'rev-parse', 'HEAD')
+        # An archive in the working tree after policy checkout is not approval.
+        (policy / 'vendor').mkdir()
+        shutil.copyfile(root / 'vendor/lodash.tgz', policy / 'vendor/lodash.tgz')
+        shutil.copyfile(root / 'yarn.lock', policy / 'yarn.lock')
+        code, evidence = self.cli(root, revisions, 'archive-on-target-cli', (policy, policy_sha))
+        self.assertEqual(code, 2)
+        self.assertEqual(evidence['error'], 'unapproved_yarn_tarball')
+        self.assertEqual(evidence['policyRevision'], policy_sha)
+
+    def test_indirect_file_tarball_promotion_is_detected_with_the_same_lockfile(self):
+        base = self.tree('indirect-file-base')
+        source, entry = self.file_tarball_entry(base)
+        manifest = base / 'package.json'
+        package = json.loads(manifest.read_text())
+        package['devDependencies'] = {'parent': '1.0.0'}
+        package['resolutions'] = {'parent/lodash': source}
+        manifest.write_text(json.dumps(package))
+        workspace = ('"fixture@workspace:.":\n  version: 0.0.0-use.local\n'
+                     '  resolution: "fixture@workspace:."\n  dependencies:\n'
+                     '    parent: "npm:1.0.0"\n    is-number: "npm:7.0.0"\n')
+        parent = npm('parent', '1.0.0') + '  dependencies:\n    lodash: "npm:^4.17.14"\n'
+        with (base / 'yarn.lock').open('a') as lock:
+            lock.write('\n' + '\n\n'.join(part.rstrip('\n') for part in (workspace, parent, entry)) + '\n')
+
+        merge = self.root / 'indirect-file-merge'
+        shutil.copytree(base, merge)
+        package['dependencies']['parent'] = package.pop('devDependencies')['parent']
+        (merge / 'package.json').write_text(json.dumps(package))
+        self.assertEqual((base / 'yarn.lock').read_bytes(), (merge / 'yarn.lock').read_bytes())
+        gate.yarn_git_warnings(base, merge, base)
+
+        baseline, inventory, base_production = self.assessed(base, 'indirect-file-base')
+        candidate, _, merge_production = self.assessed(merge, 'indirect-file-merge')
+        def lodash(report):
+            return [p for r in report['Results'] if r.get('Target') == 'yarn.lock'
+                    for p in r.get('Packages', []) if p['ID'] == 'lodash@4.17.20']
+        self.assertTrue(lodash(inventory))
+        self.assertFalse(lodash(inventory)[0].get('Dev'))
+        self.assertFalse(lodash(base_production))
+        self.assertTrue(lodash(merge_production))
+        self.assertGreater(sum(f['count'] for f in gate.compare(baseline, candidate)
+                               if f['severity'] in ('HIGH', 'CRITICAL')), 0)
 
     def test_grouped_alias_cannot_hide_production_promotion(self):
         base = self.tree('grouped-alias-base', lodash=True, dev=True)
@@ -287,7 +382,7 @@ class RealScannerTests(unittest.TestCase):
                 + json.dumps('child@https://github.com/example/child#commit=' + sha) + '\n')
             projected = self.root / (name + '-projected')
             gate.project_yarn(root, projected)
-            warnings = gate.yarn_git_warnings(root, root)['merge']
+            warnings = gate.yarn_git_warnings(root, root, root)['merge']
             inventory = gate.scan(self.binary, projected, self.root / (name + '-inventory.json'),
                                   self.cache, self.config, self.env, allowed_warnings=warnings,
                                   scanners='vuln', include_dev_deps=True)
@@ -339,7 +434,7 @@ class RealScannerTests(unittest.TestCase):
                 lost = [v for r in production['Results'] for v in r.get('Vulnerabilities', [])
                         if v['InstalledVersion'] == '4.17.20']
                 self.assertEqual(lost, [])
-                promoted, _ = gate.promote_yarn_reachability(root, inventory, production)
+                promoted, _, _ = gate.reconcile_yarn_reachability(root, inventory, production)
                 found = [v for r in promoted['Results'] for v in r.get('Vulnerabilities', [])
                          if v['InstalledVersion'] == '4.17.20' and v['Severity'] == 'HIGH']
                 self.assertEqual(len(found), 2)

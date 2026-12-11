@@ -90,6 +90,7 @@ function AccordionExample() {
                 importantForAccessibility={
                   expanded ? 'auto' : 'no-hide-descendants'
                 }
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
                 pointerEvents={expanded ? 'auto' : 'none'}
                 {...(platformEnv.isNative ? {} : { inert: !expanded })}
               >
@@ -156,6 +157,7 @@ function AnimatedListExample() {
                 importantForAccessibility={
                   expanded ? 'auto' : 'no-hide-descendants'
                 }
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
                 pointerEvents={expanded ? 'auto' : 'none'}
                 {...(platformEnv.isNative ? {} : { inert: !expanded })}
               >

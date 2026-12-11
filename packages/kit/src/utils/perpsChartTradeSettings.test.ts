@@ -1,9 +1,11 @@
 import type { ITVLine } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   filterPerpsChartLines,
   getPerpsChartLineVisibility,
   getPerpsChartTradeSettings,
+  hasPerpsChartLiquidationLineSwitch,
   setPerpsChartLinesSetting,
   setPerpsChartTradeSetting,
 } from './perpsChartTradeSettings';
@@ -21,6 +23,24 @@ const LINES = [
 ];
 
 describe('Perps chart trade settings', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    { gtMd: true, isNative: false, expected: true },
+    { gtMd: false, isNative: false, expected: false },
+    { gtMd: true, isNative: true, expected: false },
+    { gtMd: false, isNative: true, expected: false },
+  ])(
+    'has a liquidation line switch only in the desktop layout: %j',
+    ({ gtMd, isNative, expected }) => {
+      jest.replaceProperty(platformEnv, 'isNative', isNative);
+
+      expect(hasPerpsChartLiquidationLineSwitch({ gtMd })).toBe(expected);
+    },
+  );
+
   it('turns everything on for settings saved before the switches existed', () => {
     expect(getPerpsChartTradeSettings({})).toEqual({
       showTradeMarks: true,
@@ -83,24 +103,6 @@ describe('Perps chart trade settings', () => {
     ).toEqual({ ...settings, showTradeMarks: false });
   });
 
-  it.each([true, false])(
-    'leaves the liquidation line alone from a settings panel beside its own switch, turned %s',
-    (value) => {
-      const settings = { showChartLines: !value };
-      const next = setPerpsChartLinesSetting(settings, value, {
-        hasLiquidationLineSwitch: true,
-      });
-
-      expect(next).toEqual(
-        setPerpsChartTradeSetting(settings, 'showChartLines', value),
-      );
-      expect(getPerpsChartTradeSettings(next)).toMatchObject({
-        showChartLines: value,
-        showLiquidationLine: !value,
-      });
-    },
-  );
-
   it.each([
     [false, undefined],
     [false, true],
@@ -109,12 +111,11 @@ describe('Perps chart trade settings', () => {
     [true, true],
     [true, false],
   ])(
-    'has one switch for both without the liquidation line switch, turned %s with %s kept for that line',
+    'has one settings panel switch for both without the liquidation line switch, turned %s with %s kept for that line',
     (value, showLiquidationLine) => {
       const next = setPerpsChartLinesSetting(
         { showChartLines: !value, showLiquidationLine },
         value,
-        { hasLiquidationLineSwitch: false },
       );
 
       expect(

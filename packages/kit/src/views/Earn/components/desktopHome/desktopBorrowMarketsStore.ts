@@ -1,3 +1,5 @@
+import { isEqual } from 'lodash';
+
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
 
 type IStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -60,11 +62,18 @@ export function createDesktopBorrowMarketsStore(
       try {
         const markets = await fetchMarkets();
         if (id !== requestId) return false;
+        // A successful poll renews the list's freshness. Only an actual
+        // change, recovery, or explicit retry invalidates dependent reads.
+        const hasNewGeneration =
+          force ||
+          lastSuccessAt === undefined ||
+          snapshot.lastAttemptFailed ||
+          !isEqual(snapshot.markets, markets);
         lastSuccessAt = Date.now();
         publish({
           status: 'ready',
-          markets,
-          generation: snapshot.generation + 1,
+          markets: hasNewGeneration ? markets : snapshot.markets,
+          generation: snapshot.generation + Number(hasNewGeneration),
           lastAttemptFailed: false,
         });
         return id === requestId;
@@ -84,7 +93,10 @@ export function createDesktopBorrowMarketsStore(
     return promise;
   }
   const resume = () => {
-    if (!activeCount || !isVisible || inFlight) return;
+    if (!activeCount || inFlight) return;
+    // Allow the initial cold load while unfocused/occluded so an active DeFi
+    // surface never stalls on permanent skeletons; pause subsequent polls.
+    if (!isVisible && snapshot.status !== 'idle') return;
     if (snapshot.status !== 'ready' || lastSuccessAt === undefined) {
       void request(false);
     } else {

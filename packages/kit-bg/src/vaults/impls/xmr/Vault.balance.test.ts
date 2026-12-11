@@ -28,13 +28,14 @@ function createVault({
   pendingOperation?: 'enable' | 'disable';
   balance: () => Promise<ILocalWalletAccountBalance | null>;
 }) {
+  const capability = {
+    getAccountState: async () => ({ enabled, paused, pendingOperation }),
+    getAccountBalance: balance,
+  };
   const vault: Vault = Object.assign(Object.create(Vault.prototype), {
     accountId: 'hd-1--x',
     networkId: 'xmr--0',
-    getLocalWalletCapability: () => ({
-      getAccountState: async () => ({ enabled, paused, pendingOperation }),
-      getAccountBalance: balance,
-    }),
+    getLocalWalletCapability: () => capability,
     getNetwork: async () => ({
       decimals: 12,
       name: 'Monero',
@@ -58,6 +59,24 @@ function readBalance(vault: Vault) {
 }
 
 describe('xmr balance for display', () => {
+  it('uses the selected account and Wallet balance policy for a display total', async () => {
+    const balance = jest.fn(async () => null);
+    const vault = createVault({ enabled: true, balance });
+    const getState = jest.spyOn(
+      vault.getLocalWalletCapability(),
+      'getAccountState',
+    );
+    const { getAccountTotalForDisplay } =
+      Vault.prototype.getLocalWalletCapability.call(vault);
+    expect(getAccountTotalForDisplay).toBeDefined();
+
+    await expect(
+      getAccountTotalForDisplay?.({ accountId: 'hd-2--x' }),
+    ).rejects.toMatchObject({ message: 'xmr: balance unavailable' });
+    expect(getState).toHaveBeenCalledWith({ accountId: 'hd-2--x' });
+    expect(balance).toHaveBeenCalledWith({ accountId: 'hd-2--x' });
+  });
+
   it('shows zero while scanning is not enabled, without asking the scanner', async () => {
     const balance = jest.fn(async () => null);
     const vault = createVault({ enabled: false, balance });
