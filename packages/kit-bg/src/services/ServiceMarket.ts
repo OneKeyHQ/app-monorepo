@@ -43,6 +43,27 @@ import type { AxiosRequestConfig } from 'axios';
 const ONEKEY_SEARCH_TRANDING = 'onekey-search-trending';
 const SEARCH_ASSET_RESOLUTION_TIMEOUT_MS = 2000;
 const WATCHLIST_QUOTE_RETRY_TIMEOUT_MS = 3000;
+// A Top Coins entry resolves the asset once, then the detail page asks for the
+// same asset again right away. Reuse that answer briefly instead of paying a
+// second round trip. Detail polling (6s) stays fresh.
+const MARKET_ASSET_DETAIL_REUSE_MS = 3000;
+
+type IMarketAssetDetailCacheEntry = {
+  expiresAt: number;
+  data: IMarketAssetDetailData;
+};
+
+function buildMarketAssetDetailCacheKey({
+  assetId,
+  variantId,
+  currency,
+}: {
+  assetId: string;
+  variantId?: string;
+  currency: string;
+}) {
+  return [assetId, variantId ?? '', currency].join('|');
+}
 
 type IMarketAssetDetailParams = {
   assetId: string;
@@ -85,6 +106,11 @@ class ServiceMarket extends ServiceBase {
   constructor({ backgroundApi }: { backgroundApi: any }) {
     super({ backgroundApi });
   }
+
+  private marketAssetDetailCache = new Map<
+    string,
+    IMarketAssetDetailCacheEntry
+  >();
 
   _fetchCategories = memoizee(
     async () => {
@@ -281,7 +307,42 @@ class ServiceMarket extends ServiceBase {
 
   @backgroundMethod()
   async fetchMarketAssetDetail(params: IMarketAssetDetailParams) {
-    return this.requestMarketAssetDetail(params);
+    const currency = params.currency ?? 'usd';
+    const cacheKey = buildMarketAssetDetailCacheKey({ ...params, currency });
+    const cached = this.marketAssetDetailCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+    const data = await this.requestMarketAssetDetail(params);
+    this.rememberMarketAssetDetail({ ...params, currency }, data);
+    return data;
+  }
+
+  private rememberMarketAssetDetail(
+    params: { assetId: string; variantId?: string; currency: string },
+    data: IMarketAssetDetailData,
+  ) {
+    const now = Date.now();
+    for (const [key, entry] of this.marketAssetDetailCache) {
+      if (entry.expiresAt <= now) this.marketAssetDetailCache.delete(key);
+    }
+    const entry = { expiresAt: now + MARKET_ASSET_DETAIL_REUSE_MS, data };
+    this.marketAssetDetailCache.set(
+      buildMarketAssetDetailCacheKey(params),
+      entry,
+    );
+    // A default lookup also answers the follow-up request that pins the
+    // variant the server selected.
+    const selectedVariantId = data?.selectedVariant?.variantId;
+    if (!params.variantId && selectedVariantId) {
+      this.marketAssetDetailCache.set(
+        buildMarketAssetDetailCacheKey({
+          ...params,
+          variantId: selectedVariantId,
+        }),
+        entry,
+      );
+    }
   }
 
   async fetchMarketAssetDetailForWatchlistQuote(assetId: string) {

@@ -5,6 +5,7 @@ import { defaultLogger } from '../../logger/logger';
 import platformEnv from '../../platformEnv';
 import { IP_TABLE_ENABLED } from '../constants/ipTableDefaults';
 
+import { createProxyPreflightCache } from './proxyPreflightCache';
 import { safeSniLogValue } from './sniLogRedaction';
 import { executeSniRequestWithAbort } from './sniRequestAbort';
 
@@ -45,6 +46,8 @@ const SNI_CONNECT_METHODS = [
   ...SNI_CONNECT_REQUIRED_BODY_METHODS,
   ...SNI_CONNECT_OPTIONAL_BODY_METHODS,
 ] as const satisfies readonly SniConnectMethod[];
+
+const proxyPreflightCache = createProxyPreflightCache();
 
 function isSniConnectMethod(method: string): method is SniConnectMethod {
   return (SNI_CONNECT_METHODS as readonly string[]).includes(method);
@@ -321,7 +324,7 @@ export async function isProxyActiveForUrl(
   }
 
   try {
-    return await preflight(url);
+    return await proxyPreflightCache.get(url, preflight);
   } catch (error) {
     logAdapterCapability('error', {
       adapter: 'native',
