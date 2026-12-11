@@ -6489,6 +6489,8 @@
   "swap.total_saved": "মোট সংরক্ষিত",
   "swap_account.to_address_edit_button": "রিসেট",
   "swap_button_trade_again": "আবার ট্রেড",
+  "swap_enable_network_trading__action": "{network} নেটওয়ার্কে ট্রেডিং চালু করুন",
+  "swap_enable_token_trading__action": "{token} ট্রেডিং চালু করুন",
   "swap_history.all_history": "সমস্ত ইতিহাস",
   "swap_history.all_history_title": "সমস্ত ইতিহাস মুছে ফেলুন",
   "swap_history.pending_history": "মুলতুবি ইতিহাস",

@@ -51,6 +51,7 @@ import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalD
 import { useSwapMarketHistoryList } from '../../hooks/useSwapMarketHistoryList';
 import { TwapDesktopOrderPanel } from '../../twap/components/TwapOrderListPanel';
 import { useSwapTwapOrders } from '../../twap/hooks/useSwapTwapOrders';
+import { buildTwapOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
 import {
   SWAP_CLEAN_EXCLUDE_PROTOCOLS,
   SWAP_HISTORY_PENDING_STATUSES,
@@ -527,8 +528,15 @@ const SwapHistoryListModal = ({
     stockDeleteButton,
   ]);
 
+  const isTwapTradeAgainAllowed = useCallback(
+    (order: ISwapTwapLocalOrder) =>
+      onTradeAgain?.isAllowed(buildTwapOrderTradeAgainParams(order)) !== false,
+    [onTradeAgain],
+  );
+
   const handleTwapTradeAgain = useCallback(
     (order: ISwapTwapLocalOrder) => {
+      if (!isTwapTradeAgainAllowed(order)) return;
       const prefill = getSwapTwapTradeAgainPrefill(order);
       const skipEqualCheck = !equalTokenNoCaseSensitive({
         token1: prefill.fromToken,
@@ -551,6 +559,7 @@ const SwapHistoryListModal = ({
       });
     },
     [
+      isTwapTradeAgainAllowed,
       selectFromToken,
       selectToToken,
       setSwapUserInputAmount,
@@ -572,10 +581,11 @@ const SwapHistoryListModal = ({
           orderItem: order,
           storeName,
           onTradeAgain: handleTwapTradeAgain,
+          canTradeAgain: isTwapTradeAgainAllowed(order),
         },
       });
     },
-    [handleTwapTradeAgain, navigation, storeName],
+    [handleTwapTradeAgain, isTwapTradeAgainAllowed, navigation, storeName],
   );
 
   const headerSelectType = useCallback(

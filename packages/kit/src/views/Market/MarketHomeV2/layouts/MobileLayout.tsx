@@ -25,7 +25,6 @@ import { MarketHighlightStrip } from '../../MarketHighlights/MarketHighlightStri
 import { useMarketHighlights } from '../../MarketHighlights/useMarketHighlights';
 import { MarketBannerList } from '../components/MarketBanner';
 import { MarketFilterBarSmall } from '../components/MarketFilterBarSmall';
-import { MarketListColumnHeader } from '../components/MarketListColumnHeader';
 import { useSyncedMarketPerpsCategory } from '../components/MarketPerpsList/hooks/useSyncedMarketPerpsCategory';
 import { MarketPerpsCategorySelector } from '../components/MarketPerpsList/MarketPerpsCategorySelector';
 import { MobileMarketPerpsFlatList } from '../components/MarketPerpsList/MobileMarketPerpsFlatList';
@@ -209,7 +208,6 @@ function MarketHomeTabBar({
               />
             ) : null}
           </XStack>
-          <MarketListColumnHeader />
         </YStack>
         <YStack
           collapsable={platformEnv.isNativeAndroid ? false : undefined}
@@ -256,7 +254,6 @@ function MarketHomeTabBar({
               }}
             />
           ) : null}
-          <MarketListColumnHeader />
         </YStack>
         <YStack
           collapsable={platformEnv.isNativeAndroid ? false : undefined}
@@ -284,7 +281,6 @@ function MarketHomeTabBar({
               pb: '$3',
             }}
           />
-          <MarketListColumnHeader />
         </YStack>
       </YStack>
     </YStack>
