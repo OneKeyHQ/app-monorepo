@@ -37,18 +37,44 @@ export function useBorrowReserveDetailData({
     accountId: normalizedAccountId,
     indexedAccountId,
   });
+  // The account the market is read with: the wallet's own on the market's
+  // network. The id that came with the route names the wallet, and may be
+  // another network's account of it (a Solana market opened from an EVM
+  // account): held to match, the two never did, the read waited for an
+  // address that could not come, and "no result, not loading" was drawn as
+  // an error page (QA 078). A wallet with no account there (EVM only, on a
+  // Solana market) reads the market as anyone does, with no position
+  const networkAccount = earnAccount?.account;
+  const isRouteAccount = Boolean(
+    normalizedAccountId && networkAccount?.id === normalizedAccountId,
+  );
+  const isWalletAccount = Boolean(
+    networkAccount &&
+    !isAccountLoading &&
+    indexedAccountId &&
+    networkAccount.indexedAccountId === indexedAccountId,
+  );
+  const readAccount =
+    isRouteAccount || isWalletAccount ? networkAccount : undefined;
   let accountAddress: string | undefined;
-  if (normalizedAccountId && earnAccount?.account?.id === normalizedAccountId) {
+  if (readAccount) {
     accountAddress = networkUtils.isLightningNetworkByNetworkId(networkId)
-      ? earnAccount.account.addressDetail.normalizedAddress
-      : earnAccount.account.address;
+      ? readAccount.addressDetail.normalizedAddress
+      : readAccount.address;
   }
+  const readAccountId = accountAddress ? readAccount?.id : undefined;
+  // Still being looked up: the read waits, to be made once, with the account
+  const isAccountPending = Boolean(
+    (normalizedAccountId || indexedAccountId) &&
+    !readAccountId &&
+    isAccountLoading,
+  );
   const detailScope = JSON.stringify([
     networkId,
     provider,
     marketAddress,
     reserveAddress,
-    normalizedAccountId,
+    readAccountId,
     accountAddress,
     currencyInfo.id,
   ]);
@@ -59,7 +85,7 @@ export function useBorrowReserveDetailData({
     run,
   } = usePromiseResult(
     async () => {
-      if (normalizedAccountId && !accountAddress) return undefined;
+      if (isAccountPending) return undefined;
       return {
         details:
           await backgroundApiProxy.serviceStaking.getBorrowReserveDetails({
@@ -67,9 +93,9 @@ export function useBorrowReserveDetailData({
             provider,
             marketAddress,
             reserveAddress,
-            ...(normalizedAccountId
+            ...(readAccountId
               ? {
-                  accountId: normalizedAccountId,
+                  accountId: readAccountId,
                   expectedAccountAddress: accountAddress,
                 }
               : {}),
@@ -82,8 +108,9 @@ export function useBorrowReserveDetailData({
       provider,
       marketAddress,
       reserveAddress,
-      normalizedAccountId,
+      readAccountId,
       accountAddress,
+      isAccountPending,
       detailScope,
     ],
     { watchLoading: true, revalidateOnFocus: true },
@@ -99,7 +126,7 @@ export function useBorrowReserveDetailData({
         provider,
         marketAddress,
         reserveAddress,
-        normalizedAccountId,
+        readAccountId,
       ])
     : undefined;
 
@@ -115,7 +142,7 @@ export function useBorrowReserveDetailData({
             networkId,
             provider,
             marketAddress,
-            ...(normalizedAccountId ? { accountId: normalizedAccountId } : {}),
+            ...(readAccountId ? { accountId: readAccountId } : {}),
           });
 
         return {
@@ -132,7 +159,7 @@ export function useBorrowReserveDetailData({
         provider,
         marketAddress,
         reserveAddress,
-        normalizedAccountId,
+        readAccountId,
       ],
       { revalidateOnFocus: true },
     );
