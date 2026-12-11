@@ -5375,6 +5375,8 @@
   "receive_from_another_wallet_desc": "Terima menggunakan alamat dompet Anda",
   "receive_from_exchange": "Terima dari bursa",
   "receive_other_exchanges": "Bursa lainnya",
+  "receive_swap_to_token__title": "Tukar ke {token}",
+  "receive_swap_use_other_tokens__desc": "Gunakan token Anda yang lain",
   "receive_token__title": "Terima {token}",
   "receive_token_list_footer_text": "Tidak dapat menemukan token? Coba cari",
   "receive_token_tab__title": "Token",
