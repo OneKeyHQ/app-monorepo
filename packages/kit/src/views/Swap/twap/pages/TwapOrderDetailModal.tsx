@@ -41,7 +41,6 @@ import {
   getSwapTwapOrderProgress,
   getSwapTwapPriceCap,
   getSwapTwapRetainedAllowance,
-  getSwapTwapTradeAgainPrefill,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -59,13 +58,13 @@ import type {
 import {
   EProtocolOfExchange,
   ESwapDirectionType,
-  ESwapTabSwitchType,
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { useSwapDepositEntryPress } from '../../hooks/useSwapDepositEntry';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
+import { buildTwapOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
 import { showTwapCancelDialog } from '../dialogs/TwapCancelDialog';
 import {
   getSafeTwapErrorToastTitle,
@@ -120,11 +119,13 @@ function TwapOrderDetailContent({
   initialOrder,
   storeName,
   onTradeAgain,
+  canTradeAgain,
 }: {
   orderId: string;
   initialOrder?: ISwapTwapLocalOrder;
   storeName: EJotaiContextStoreNames;
   onTradeAgain?: (order: ISwapTwapLocalOrder) => void;
+  canTradeAgain: boolean;
 }) {
   const intl = useIntl();
   const { gtMd } = useMedia();
@@ -567,14 +568,10 @@ function TwapOrderDetailContent({
       navigation.pop();
       return;
     }
-    const prefill = getSwapTwapTradeAgainPrefill(order);
-    navigation.replace(EModalSwapRoutes.SwapMainLand, {
-      swapTabSwitchType: ESwapTabSwitchType.TWAP,
-      importFromToken: prefill.fromToken,
-      importToToken: prefill.toToken,
-      fromAmount: prefill.fromTokenAmount,
-      tradeAgainFromHistory: true,
-    });
+    navigation.replace(
+      EModalSwapRoutes.SwapMainLand,
+      buildTwapOrderTradeAgainParams(order),
+    );
   }, [navigation, onTradeAgain, order]);
 
   if (!order || !effectiveState) {
@@ -1043,7 +1040,8 @@ function TwapOrderDetailContent({
             ) : null}
           </YStack>
         </Page.Footer>
-      ) : (
+      ) : null}
+      {isEnded && (canTradeAgain || canRevokeUnusedAllowance) ? (
         <Page.Footer
           onCancel={
             canRevokeUnusedAllowance
@@ -1067,15 +1065,21 @@ function TwapOrderDetailContent({
                 }
               : undefined
           }
-          onConfirm={handleTradeAgain}
-          onConfirmText={intl.formatMessage({
-            id: ETranslations.swap_button_trade_again,
-          })}
-          confirmButtonProps={{
-            testID: 'swap-twap-detail-trade-again-btn',
-          }}
+          onConfirm={canTradeAgain ? handleTradeAgain : undefined}
+          onConfirmText={
+            canTradeAgain
+              ? intl.formatMessage({
+                  id: ETranslations.swap_button_trade_again,
+                })
+              : undefined
+          }
+          confirmButtonProps={
+            canTradeAgain
+              ? { testID: 'swap-twap-detail-trade-again-btn' }
+              : undefined
+          }
         />
-      )}
+      ) : null}
     </Page>
   );
 }
@@ -1090,6 +1094,7 @@ export default function TwapOrderDetailModal() {
     orderItem,
     storeName = EJotaiContextStoreNames.swap,
     onTradeAgain,
+    canTradeAgain = true,
   } = route.params;
 
   return (
@@ -1106,6 +1111,7 @@ export default function TwapOrderDetailModal() {
           initialOrder={orderItem}
           storeName={storeName}
           onTradeAgain={onTradeAgain}
+          canTradeAgain={canTradeAgain}
         />
       </SwapProviderMirror>
     </AccountSelectorProviderMirror>
