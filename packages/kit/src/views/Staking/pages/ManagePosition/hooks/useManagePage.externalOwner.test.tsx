@@ -3,6 +3,7 @@
 import { renderHook } from '@testing-library/react';
 
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
 import { useManagePage } from './useManagePage';
@@ -35,7 +36,7 @@ jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: (load: () => Promise<unknown>) => {
@@ -97,6 +98,7 @@ const useExternalManagePage = () => {
 };
 
 beforeEach(() => {
+  platformEnv.isNative = false;
   mockToken = 'owner-a';
   mockRevision = '1';
   mockReady = true;
@@ -147,6 +149,17 @@ it('does not show data for an address that no longer matches the account', async
   view.rerender();
   expect(view.result.current.ownerError).toBe(false);
   expect(view.result.current.tokenInfo?.balanceVerified).toBe(true);
+});
+
+it('checks a supplied external owner on native too', async () => {
+  platformEnv.isNative = true;
+  mockAccountAddress.mockResolvedValue('0xbbb');
+  const view = renderHook(useExternalManagePage);
+  mockResult = await mockLoader?.();
+  view.rerender();
+  expect(view.result.current.earnAccount).toBeUndefined();
+  expect(mockBorrowPage).not.toHaveBeenCalled();
+  expect(view.result.current.ownerError).toBe(true);
 });
 
 it('does not request account data while owner verification is unavailable', async () => {

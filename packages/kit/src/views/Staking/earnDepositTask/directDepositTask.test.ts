@@ -174,12 +174,50 @@ describe('direct deposit task', () => {
   });
 
   it('records a safe explicit cancellation for the original task after its view becomes stale', async () => {
-    const wasDesktop = platformEnv.isDesktop;
-    platformEnv.isDesktop = true;
-    try {
+    const test = setup();
+    let current = true;
+    test.args.isCurrent = () => current;
+    let opened: () => void = () => undefined;
+    const ready = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    type IParams = Parameters<
+      ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
+    >[0];
+    let confirmation: IParams | undefined;
+    test.args.confirm = (params) =>
+      waitForEarnTransactionConfirm({
+        ...params,
+        expiredMessage: 'expired',
+        navigationToTxConfirm: async (options) => {
+          confirmation = options;
+          opened();
+        },
+      });
+    const running = runDirectDepositTask(test.args);
+    await ready;
+    current = false;
+    confirmation?.onCancel?.();
+    await expect(running).resolves.toBe(false);
+    expect(test.getHandle()?.getTask().steps[0].status.type).toBe('cancelled');
+    expect(test.prepareDeposit).not.toHaveBeenCalled();
+    expect(test.onDepositSuccess).not.toHaveBeenCalled();
+    expect(() => confirmation?.onBeforeSend?.()).toThrow('expired');
+  });
+
+  it.each(['safe-only', 'late-broadcast'] as const)(
+    'keeps task reservations scoped after cancelled pre-actions: %s',
+    async (scenario) => {
+      const registry = createDepositTaskRegistry();
       const test = setup();
-      let current = true;
-      test.args.isCurrent = () => current;
+      const originalReady = test.args.onTaskReady;
+      let originalToken: symbol | undefined;
+      test.args.onTaskReady = (handle) => {
+        originalReady?.(handle);
+        if (!handle.taskState) throw new OneKeyLocalError('Missing task state');
+        originalToken = registry.reserve('owner', handle.taskState);
+        return Boolean(originalToken);
+      };
       let opened: () => void = () => undefined;
       const ready = new Promise<void>((resolve) => {
         opened = resolve;
@@ -199,121 +237,74 @@ describe('direct deposit task', () => {
         });
       const running = runDirectDepositTask(test.args);
       await ready;
-      current = false;
+      confirmation?.onPreActionsLifecycle?.({
+        attemptId: 'pre-action',
+        status: 'started',
+      });
       confirmation?.onCancel?.();
       await expect(running).resolves.toBe(false);
+      expect(test.getHandle()?.getTask().steps[0].status.type).toBe('unknown');
+
+      const nextTask = createDepositTask({
+        taskId: 'next-task',
+        identity,
+        steps: [{ id: 'deposit', kind: 'deposit' }],
+      });
+      const nextState = createDepositTaskState(nextTask);
+      expect(registry.reserve('owner', nextState)).toBeUndefined();
+      if (scenario === 'late-broadcast') {
+        await confirmation?.onLateBroadcastAccepted?.({
+          uuid: 'late-broadcast',
+          accountId: identity.accountId,
+          networkId: identity.networkId,
+          txid: 'accepted-tx',
+        });
+      }
+      confirmation?.onPreActionsLifecycle?.({
+        attemptId: 'pre-action',
+        status: 'noSideEffect',
+      });
+      if (scenario === 'late-broadcast') {
+        expect(test.getHandle()?.getTask().steps[0].status).toEqual({
+          type: 'unknown',
+          chainConfirmed: false,
+          txid: 'accepted-tx',
+        });
+        expect(registry.reserve('owner', nextState)).toBeUndefined();
+        return;
+      }
       expect(test.getHandle()?.getTask().steps[0].status.type).toBe(
         'cancelled',
       );
-      expect(test.prepareDeposit).not.toHaveBeenCalled();
-      expect(test.onDepositSuccess).not.toHaveBeenCalled();
-      expect(() => confirmation?.onBeforeSend?.()).toThrow('expired');
-    } finally {
-      platformEnv.isDesktop = wasDesktop;
-    }
-  });
-
-  it.each(['safe-only', 'late-broadcast'] as const)(
-    'keeps task reservations scoped after cancelled pre-actions: %s',
-    async (scenario) => {
-      const wasDesktop = platformEnv.isDesktop;
-      platformEnv.isDesktop = true;
-      const registry = createDepositTaskRegistry();
-      try {
-        const test = setup();
-        const originalReady = test.args.onTaskReady;
-        let originalToken: symbol | undefined;
-        test.args.onTaskReady = (handle) => {
-          originalReady?.(handle);
-          if (!handle.taskState)
-            throw new OneKeyLocalError('Missing task state');
-          originalToken = registry.reserve('owner', handle.taskState);
-          return Boolean(originalToken);
-        };
-        let opened: () => void = () => undefined;
-        const ready = new Promise<void>((resolve) => {
-          opened = resolve;
-        });
-        type IParams = Parameters<
-          ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
-        >[0];
-        let confirmation: IParams | undefined;
-        test.args.confirm = (params) =>
-          waitForEarnTransactionConfirm({
-            ...params,
-            expiredMessage: 'expired',
-            navigationToTxConfirm: async (options) => {
-              confirmation = options;
-              opened();
-            },
-          });
-        const running = runDirectDepositTask(test.args);
-        await ready;
-        confirmation?.onPreActionsLifecycle?.({
-          attemptId: 'pre-action',
-          status: 'started',
-        });
-        confirmation?.onCancel?.();
-        await expect(running).resolves.toBe(false);
-        expect(test.getHandle()?.getTask().steps[0].status.type).toBe(
-          'unknown',
-        );
-
-        const nextTask = createDepositTask({
-          taskId: 'next-task',
-          identity,
-          steps: [{ id: 'deposit', kind: 'deposit' }],
-        });
-        const nextState = createDepositTaskState(nextTask);
-        expect(registry.reserve('owner', nextState)).toBeUndefined();
-        if (scenario === 'late-broadcast') {
-          await confirmation?.onLateBroadcastAccepted?.({
-            uuid: 'late-broadcast',
-            accountId: identity.accountId,
-            networkId: identity.networkId,
-            txid: 'accepted-tx',
-          });
-        }
-        confirmation?.onPreActionsLifecycle?.({
-          attemptId: 'pre-action',
-          status: 'noSideEffect',
-        });
-        if (scenario === 'late-broadcast') {
-          expect(test.getHandle()?.getTask().steps[0].status).toEqual({
-            type: 'unknown',
-            chainConfirmed: false,
-            txid: 'accepted-tx',
-          });
-          expect(registry.reserve('owner', nextState)).toBeUndefined();
-          return;
-        }
-        expect(test.getHandle()?.getTask().steps[0].status.type).toBe(
-          'cancelled',
-        );
-        if (!originalToken) throw new OneKeyLocalError('Missing reservation');
-        expect(registry.release('owner', originalToken)).toBe(true);
-        const nextToken = registry.reserve('owner', nextState);
-        expect(nextToken).toBeDefined();
-        confirmation?.onFail?.(new OneKeyLocalError('late failure'));
-        confirmation?.onPreActionsLifecycle?.({
-          attemptId: 'pre-action',
-          status: 'noSideEffect',
-        });
-        expect(registry.release('owner', originalToken)).toBe(false);
-        expect(registry.find('owner')?.state).toBe(nextState);
-        expect(nextState.getTask()).toEqual(nextTask);
-        if (nextToken) registry.release('owner', nextToken);
-      } finally {
-        platformEnv.isDesktop = wasDesktop;
-      }
+      if (!originalToken) throw new OneKeyLocalError('Missing reservation');
+      expect(registry.release('owner', originalToken)).toBe(true);
+      const nextToken = registry.reserve('owner', nextState);
+      expect(nextToken).toBeDefined();
+      confirmation?.onFail?.(new OneKeyLocalError('late failure'));
+      confirmation?.onPreActionsLifecycle?.({
+        attemptId: 'pre-action',
+        status: 'noSideEffect',
+      });
+      expect(registry.release('owner', originalToken)).toBe(false);
+      expect(registry.find('owner')?.state).toBe(nextState);
+      expect(nextState.getTask()).toEqual(nextTask);
+      if (nextToken) registry.release('owner', nextToken);
     },
   );
 
-  it.each(['confirmation cancel', 'task abort'] as const)(
-    'retains an uncertain desktop pre-action on %s without retrying',
-    async (exit) => {
-      const wasDesktop = platformEnv.isDesktop;
-      platformEnv.isDesktop = true;
+  // STK-11: a cancel while a pre-action is running records the task as
+  // unknown on every platform, and retries never reopen the confirmation.
+  // The task reads no platform flag; the native row keeps a non-native gate
+  // from coming back
+  it.each([
+    { exit: 'confirmation cancel', isNative: false },
+    { exit: 'task abort', isNative: false },
+    { exit: 'confirmation cancel', isNative: true },
+  ] as const)(
+    'retains an uncertain pre-action on $exit without retrying (native: $isNative)',
+    async ({ exit, isNative }) => {
+      const wasNative = platformEnv.isNative;
+      platformEnv.isNative = isNative;
       try {
         const test = setup();
         let opened: () => void = () => undefined;
@@ -350,90 +341,76 @@ describe('direct deposit task', () => {
         expect(test.args.confirm).toHaveBeenCalledTimes(1);
         expect(test.prepareDeposit).not.toHaveBeenCalled();
       } finally {
-        platformEnv.isDesktop = wasDesktop;
+        platformEnv.isNative = wasNative;
       }
     },
   );
 
   it('does not downgrade pre-action uncertainty when cancellation reenters send start', async () => {
-    const wasDesktop = platformEnv.isDesktop;
-    platformEnv.isDesktop = true;
-    try {
-      const test = setup();
-      test.args.onTaskChange = (task) => {
-        if (task.steps[task.currentStepIndex]?.status.type === 'sending')
-          test.getHandle()?.cancel();
-      };
-      const broadcast = jest.fn();
-      test.args.confirm = jest.fn((params) =>
-        waitForEarnTransactionConfirm({
-          ...params,
-          expiredMessage: 'expired',
-          navigationToTxConfirm: async (options) => {
-            options.onPreActionsLifecycle?.({
-              attemptId: 'pre-1',
-              status: 'started',
-            });
-            options.onPreActionsLifecycle?.({
-              attemptId: 'pre-1',
-              status: 'sideEffect',
-            });
-            await options.onBeforeSend?.();
-            broadcast();
-          },
-        }),
-      );
-      await expect(runDirectDepositTask(test.args)).resolves.toBe(false);
-      expect(test.getHandle()?.getTask().steps[0].status.type).toBe('unknown');
-      expect(broadcast).not.toHaveBeenCalled();
-      await test.getHandle()?.retry();
-      expect(test.args.confirm).toHaveBeenCalledTimes(1);
-    } finally {
-      platformEnv.isDesktop = wasDesktop;
-    }
+    const test = setup();
+    test.args.onTaskChange = (task) => {
+      if (task.steps[task.currentStepIndex]?.status.type === 'sending')
+        test.getHandle()?.cancel();
+    };
+    const broadcast = jest.fn();
+    test.args.confirm = jest.fn((params) =>
+      waitForEarnTransactionConfirm({
+        ...params,
+        expiredMessage: 'expired',
+        navigationToTxConfirm: async (options) => {
+          options.onPreActionsLifecycle?.({
+            attemptId: 'pre-1',
+            status: 'started',
+          });
+          options.onPreActionsLifecycle?.({
+            attemptId: 'pre-1',
+            status: 'sideEffect',
+          });
+          await options.onBeforeSend?.();
+          broadcast();
+        },
+      }),
+    );
+    await expect(runDirectDepositTask(test.args)).resolves.toBe(false);
+    expect(test.getHandle()?.getTask().steps[0].status.type).toBe('unknown');
+    expect(broadcast).not.toHaveBeenCalled();
+    await test.getHandle()?.retry();
+    expect(test.args.confirm).toHaveBeenCalledTimes(1);
   });
 
-  it('restores a cancelled desktop task after its pre-action later proves no side effect', async () => {
-    const wasDesktop = platformEnv.isDesktop;
-    platformEnv.isDesktop = true;
-    try {
-      const test = setup();
-      let opened: () => void = () => undefined;
-      const ready = new Promise<void>((resolve) => {
-        opened = resolve;
-      });
-      type IParams = Parameters<
-        ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
-      >[0];
-      let confirmation: IParams | undefined;
-      test.args.confirm = jest.fn((params) =>
-        waitForEarnTransactionConfirm({
-          ...params,
-          expiredMessage: 'expired',
-          navigationToTxConfirm: async (options) => {
-            confirmation = options;
-            opened();
-          },
-        }),
-      );
-      const running = runDirectDepositTask(test.args);
-      await ready;
-      confirmation?.onPreActionsLifecycle?.({
-        attemptId: 'pre-1',
-        status: 'started',
-      });
-      confirmation?.onCancel?.();
-      await expect(running).resolves.toBe(false);
-      confirmation?.onPreActionsLifecycle?.({
-        attemptId: 'pre-1',
-        status: 'noSideEffect',
-      });
-      expect(test.getHandle()?.getTask().steps[0].status.type).toBe(
-        'cancelled',
-      );
-    } finally {
-      platformEnv.isDesktop = wasDesktop;
-    }
+  it('restores a cancelled task after its pre-action later proves no side effect', async () => {
+    const test = setup();
+    let opened: () => void = () => undefined;
+    const ready = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    type IParams = Parameters<
+      ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
+    >[0];
+    let confirmation: IParams | undefined;
+    test.args.confirm = jest.fn((params) =>
+      waitForEarnTransactionConfirm({
+        ...params,
+        expiredMessage: 'expired',
+        navigationToTxConfirm: async (options) => {
+          confirmation = options;
+          opened();
+        },
+      }),
+    );
+    const running = runDirectDepositTask(test.args);
+    await ready;
+    confirmation?.onPreActionsLifecycle?.({
+      attemptId: 'pre-1',
+      status: 'started',
+    });
+    confirmation?.onCancel?.();
+    await expect(running).resolves.toBe(false);
+    confirmation?.onPreActionsLifecycle?.({
+      attemptId: 'pre-1',
+      status: 'noSideEffect',
+    });
+    expect(test.getHandle()?.getTask().steps[0].status.type).toBe('cancelled');
   });
 
   it('skips approval when the current allowance already covers the amount', async () => {

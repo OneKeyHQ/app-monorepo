@@ -31,6 +31,8 @@ type IClaimItemProps = {
   claimingItemId: string | null;
   claimingAllIds: string[];
   pendingClaimIds: string[];
+  // Off where the footer's Claim covers the whole list
+  showItemClaim: boolean;
 };
 
 function ClaimItem({
@@ -39,20 +41,27 @@ function ClaimItem({
   claimingItemId,
   claimingAllIds,
   pendingClaimIds,
+  showItemClaim,
 }: IClaimItemProps) {
   const handlePress = useCallback(() => {
     onClaim(item);
   }, [item, onClaim]);
 
+  const isPending = pendingClaimIds.includes(item.id);
   // Loading if: single claim in progress, claim all in progress, or already pending
   const isLoading =
-    claimingItemId === item.id ||
-    claimingAllIds.includes(item.id) ||
-    pendingClaimIds.includes(item.id);
-  const claimButton = item.button;
+    claimingItemId === item.id || claimingAllIds.includes(item.id) || isPending;
+  const claimButton = showItemClaim ? item.button : undefined;
 
   return (
-    <XStack alignItems="center" gap="$3" py="$2">
+    <XStack
+      alignItems="center"
+      gap="$3"
+      py="$2"
+      // Without a button of its own, a reward whose claim is already out
+      // shows dimmed: the footer's Claim leaves it out
+      opacity={!showItemClaim && isPending ? 0.5 : 1}
+    >
       <Token
         size="md"
         tokenImageUri={item.token.logoURI}
@@ -90,6 +99,7 @@ type IClaimGroupProps = {
   claimingItemId: string | null;
   claimingAllIds: string[];
   pendingClaimIds: string[];
+  showItemClaim: boolean;
 };
 
 function ClaimGroup({
@@ -98,6 +108,7 @@ function ClaimGroup({
   claimingItemId,
   claimingAllIds,
   pendingClaimIds,
+  showItemClaim,
 }: IClaimGroupProps) {
   return (
     <YStack>
@@ -117,6 +128,7 @@ function ClaimGroup({
           claimingItemId={claimingItemId}
           claimingAllIds={claimingAllIds}
           pendingClaimIds={pendingClaimIds}
+          showItemClaim={showItemClaim}
         />
       ))}
     </YStack>
@@ -203,6 +215,9 @@ type IBorrowClaimRewardsDialogContentProps = {
   // was declined), so this dialog stays open instead of vanishing on cancel.
   onClaimItem: (item: IEarnRewardClaimItem) => Promise<boolean | void>;
   onClaimAll: () => Promise<boolean | void>;
+  // One list and one Claim for every reward not already being claimed
+  // (D490/P165), whatever buttons the server sends
+  oneClaim?: boolean;
 };
 
 function BorrowClaimRewardsDialogContent({
@@ -213,6 +228,7 @@ function BorrowClaimRewardsDialogContent({
   accountAddress,
   onClaimItem,
   onClaimAll,
+  oneClaim = false,
 }: IBorrowClaimRewardsDialogContentProps) {
   const intl = useIntl();
   const [loading, setLoading] = useState(false);
@@ -318,7 +334,14 @@ function BorrowClaimRewardsDialogContent({
     [claimableGroups, pendingSet],
   );
 
-  const canClaimAll = hasClaimableItems && !hasPendingClaimItems;
+  // In one-claim mode a reward already being claimed no longer holds back
+  // the others: the claim covers every one that isn't
+  const canClaimAll = oneClaim
+    ? actionableIds.length > 0
+    : hasClaimableItems && !hasPendingClaimItems;
+  // The rows claim one by one only where the server sends no claim-all
+  // button: otherwise the footer's Claim covers them
+  const showItemClaim = !oneClaim && !claimAllButton;
 
   const handleClaimAll = useCallback(async () => {
     if (!canClaimAll || actionableIds.length === 0) {
@@ -359,6 +382,7 @@ function BorrowClaimRewardsDialogContent({
               claimingItemId={claimingItemId}
               claimingAllIds={claimingAllIds}
               pendingClaimIds={pendingClaimIds}
+              showItemClaim={showItemClaim}
             />
           ))}
           {unclaimableGroups.map((group, index) => (
@@ -370,7 +394,7 @@ function BorrowClaimRewardsDialogContent({
       {hasClaimableItems ? (
         <Dialog.Footer
           showCancelButton
-          showConfirmButton={Boolean(claimAllButton)}
+          showConfirmButton={oneClaim || Boolean(claimAllButton)}
           confirmButtonProps={{
             testID: BorrowTestIDs.claimAllBtn,
             disabled:
@@ -381,12 +405,7 @@ function BorrowClaimRewardsDialogContent({
             loading,
           }}
           onConfirm={handleClaimAll}
-          onConfirmText={
-            claimAllButton?.text.text ??
-            intl.formatMessage({
-              id: ETranslations.defi_claim_all,
-            })
-          }
+          onConfirmText={intl.formatMessage({ id: ETranslations.earn_claim })}
         />
       ) : null}
     </YStack>
@@ -402,6 +421,7 @@ export function showBorrowClaimRewardsDialog({
   onClaimItem,
   onClaimAll,
   onClose,
+  oneClaim,
 }: {
   rewardsDetails: IEarnRewardsDetails;
   pendingClaimIds?: string[];
@@ -413,6 +433,8 @@ export function showBorrowClaimRewardsDialog({
   onClaimItem: (item: IEarnRewardClaimItem) => Promise<boolean | void>;
   onClaimAll: () => Promise<boolean | void>;
   onClose?: () => void;
+  // See the content props
+  oneClaim?: boolean;
 }) {
   return Dialog.show({
     // eslint-disable-next-line onekey/no-app-locale-main-thread
@@ -430,6 +452,7 @@ export function showBorrowClaimRewardsDialog({
         accountAddress={accountAddress}
         onClaimItem={onClaimItem}
         onClaimAll={onClaimAll}
+        oneClaim={oneClaim}
       />
     ),
   });

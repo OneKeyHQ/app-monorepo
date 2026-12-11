@@ -80,6 +80,9 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundMethod:
     () => (_target: unknown, _key: string, descriptor: PropertyDescriptor) =>
       descriptor,
+  backgroundMethodForDev:
+    () => (_target: unknown, _key: string, descriptor: PropertyDescriptor) =>
+      descriptor,
 }));
 jest.mock('@onekeyhq/shared/src/config/appConfig', () => ({
   buildServiceEndpoint: jest.fn(
@@ -173,6 +176,16 @@ test('CipherKeyValue diagnostics require developer mode before accessing hardwar
     createService().testHardwareCipherKeyValue({
       connectId: 'test-device',
       key: 'OneKey DEV TEST',
+    }),
+  ).rejects.toThrow('Developer mode is required.');
+});
+
+test('EIP-712 diagnostics require developer mode before accessing hardware', async () => {
+  mockSettings = { enabled: false, settings: {} };
+  await expect(
+    createService().testHardwareEip712({
+      connectId: 'test-device',
+      preset: 'oversized_string_v4',
     }),
   ).rejects.toThrow('Developer mode is required.');
 });

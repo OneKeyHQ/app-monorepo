@@ -25,7 +25,6 @@ export const subsidyDialogProps = {
   boundedSheetLayout: true,
   useInitialSafeAreaBottomInsetFallback: Boolean(platformEnv.isNative),
   showCancelButton: false,
-  footerProps: { pb: '$6', $md: { pb: '$10' } },
 } as const;
 
 const accountNoticeTestID = 'subsidy-tron-account-notice';

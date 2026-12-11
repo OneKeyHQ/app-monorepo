@@ -25,7 +25,6 @@ import {
   XStack,
   YStack,
   useClipboard,
-  useMedia,
 } from '@onekeyhq/components';
 import type { ColorTokens, IScrollViewRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -58,6 +57,7 @@ import { swapNetworksCommonCountMD } from '@onekeyhq/shared/types/swap/SwapProvi
 
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 
 import { getEarnAssetClassLabel } from './earnAssetClassLabel';
 import { EarnAssetKindLogos, EarnAssetLogos } from './EarnAssetLogos';
@@ -65,6 +65,7 @@ import {
   buildAssetSelectGroups,
   buildAssetSelectView,
   getAssetSearchRecovery,
+  getAssetSelectEmpty,
   getAssetSelectOpening,
   isAddressKeyword,
   isSameAssetPick,
@@ -356,7 +357,7 @@ function TokenRow({
         primary={token.symbol}
         primaryTextProps={{ numberOfLines: 1 }}
         secondary={
-          <XStack ai="center" gap="$1.5" minWidth={0}>
+          <XStack ai="center" gap="$2" minWidth={0}>
             <SizableText
               size="$bodyMd"
               color="$textSubdued"
@@ -389,10 +390,7 @@ function TokenRow({
         fiatValue={token.fiatValue}
       />
       <RowCheck isSelected={isSelected} />
-      <TokenMenu
-        token={token}
-        isDesktopWide={Boolean(platformEnv.isDesktop && isWide)}
-      />
+      <TokenMenu token={token} isDesktopWide={isWide} />
     </ListItem>
   );
 }
@@ -447,14 +445,8 @@ function ClassRow({
           getEarnAssetClassLabel(intl, row.assetClass),
         )}
         primaryTextProps={{ numberOfLines: 1 }}
-        secondary={
-          platformEnv.isDesktop &&
-          isWide &&
-          isSearching &&
-          purpose === 'loanSupply'
-            ? undefined
-            : earnCopy.classMembers(shown, rest)
-        }
+        // Search results name the kind alone (D452), in every selector
+        secondary={isSearching ? undefined : earnCopy.classMembers(shown, rest)}
         secondaryTextProps={{ numberOfLines: 1 }}
       />
       <RowFigure
@@ -464,7 +456,7 @@ function ClassRow({
         isKind
       />
       <RowCheck isSelected={isSelected} />
-      <MenuPlace isDesktopWide={Boolean(platformEnv.isDesktop && isWide)} />
+      <MenuPlace isDesktopWide={isWide} />
     </ListItem>
   );
 }
@@ -498,6 +490,7 @@ function ClassChip({
       userSelect="none"
       cursor="pointer"
       ai="center"
+      // 6 px and the logos' 2 px ring: 8 px to what shows
       gap="$1.5"
       h={36}
       pl="$1.5"
@@ -524,13 +517,7 @@ function ClassChip({
   );
 }
 
-function SearchEmpty({
-  title,
-  description,
-}: {
-  title: string;
-  description?: string;
-}) {
+function SearchEmpty({ title }: { title: string }) {
   return (
     <YStack
       testID="earn-asset-select-empty"
@@ -545,11 +532,6 @@ function SearchEmpty({
       <SizableText size="$bodyMd" color="$textSubdued" textAlign="center">
         {title}
       </SizableText>
-      {description ? (
-        <SizableText size="$bodySm" color="$textDisabled" textAlign="center">
-          {description}
-        </SizableText>
-      ) : null}
     </YStack>
   );
 }
@@ -572,7 +554,6 @@ function EarnRouterAssetSelectPage() {
     tokens,
     selected,
     networks,
-    modalHeight,
     externalOwner,
     resolveContract,
     getContractBalance,
@@ -599,8 +580,7 @@ function EarnRouterAssetSelectPage() {
       unsubscribe();
     };
   }, [screenNavigation]);
-  const { gtMd } = useMedia();
-  const isWide = Boolean((platformEnv.isDesktop || platformEnv.isWeb) && gtMd);
+  const isWide = useIsEarnDesktopDesign();
   const { getClipboard } = useClipboard();
   const openChainSelector = useConfigurableChainSelector();
   const [{ currencyInfo }] = useSettingsPersistAtom();
@@ -873,11 +853,8 @@ function EarnRouterAssetSelectPage() {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [viewKey]);
 
-  const placeholder = intl.formatMessage({
-    id: platformEnv.isDesktop
-      ? ETranslations.global_search
-      : ETranslations.token_selector_search_placeholder,
-  });
+  // The same word in every selector, the phone's too (P452)
+  const placeholder = intl.formatMessage({ id: ETranslations.global_search });
   // As Swap's list is titled: the network's tokens, or every network's
   const listLabel = network
     ? intl.formatMessage(
@@ -894,28 +871,20 @@ function EarnRouterAssetSelectPage() {
     figureLabel = intl.formatMessage({ id: ETranslations.defi_borrow_apy });
   }
 
-  const isDesktopLoanSupplyAddressEmpty =
-    platformEnv.isDesktop &&
-    isWide &&
-    purpose === 'loanSupply' &&
-    isAddressKeyword(keyword);
-  let emptyDescription: string | undefined;
-  if (
-    isSearching &&
-    !(platformEnv.isDesktop && isWide && purpose === 'loanSupply')
-  ) {
-    emptyDescription = intl.formatMessage({
-      id: ETranslations.description_check_spelling_or_paste_contract_address,
-    });
-  }
-  if (isAddressKeyword(keyword) && !isDesktopLoanSupplyAddressEmpty) {
-    if (purpose !== 'earn') {
-      emptyDescription = earnCopy.assetSelectNoLoan;
-    } else if (network) {
-      emptyDescription = earnCopy.assetSelectNoEarn(network.name);
-    } else {
-      emptyDescription = earnCopy.assetSelectNoEarnAnywhere;
-    }
+  const empty = getAssetSelectEmpty({
+    keyword,
+    purpose,
+    hasNetwork: Boolean(network),
+  });
+  let emptyTitle = intl.formatMessage({
+    id: ETranslations.empty_no_tokens_found,
+  });
+  if (empty === 'noLoan') {
+    emptyTitle = earnCopy.assetSelectNoLoan;
+  } else if (empty === 'noEarnOnNetwork' && network) {
+    emptyTitle = earnCopy.assetSelectNoEarn(network.name);
+  } else if (empty === 'noEarnAnywhere') {
+    emptyTitle = earnCopy.assetSelectNoEarnAnywhere;
   }
 
   const recovery = getAssetSearchRecovery({
@@ -1011,16 +980,7 @@ function EarnRouterAssetSelectPage() {
       </>
     );
   } else {
-    list = recoverSearch ?? (
-      <SearchEmpty
-        title={
-          isDesktopLoanSupplyAddressEmpty
-            ? earnCopy.assetSelectNoLoan
-            : intl.formatMessage({ id: ETranslations.empty_no_tokens_found })
-        }
-        description={emptyDescription}
-      />
-    );
+    list = recoverSearch ?? <SearchEmpty title={emptyTitle} />;
   }
 
   const chips = classChips.length ? (
@@ -1028,7 +988,7 @@ function EarnRouterAssetSelectPage() {
       testID="earn-asset-select-categories"
       px="$5"
       pt="$1"
-      pb="$1.5"
+      pb="$2"
       gap="$2"
       flexWrap="wrap"
     >
@@ -1106,10 +1066,10 @@ function EarnRouterAssetSelectPage() {
     <Page safeAreaEnabled={false}>
       <Page.Header
         title={title}
-        // Swap's token selector's size, and over a taller modal its height
+        // Swap's token selector's size, inside the window it opens over
         modalContentMaxWidth={isWide ? EARN_ASSET_SELECT_SIZE.width : undefined}
         modalContentMaxHeight={
-          isWide ? (modalHeight ?? EARN_ASSET_SELECT_SIZE.height) : undefined
+          isWide ? EARN_ASSET_SELECT_SIZE.height : undefined
         }
         {...(!isWide
           ? {
@@ -1149,6 +1109,8 @@ function EarnRouterAssetSelectPage() {
                   testID="earn-asset-select-search"
                   size="medium"
                   height={38}
+                  // The words start after the search icon: its 9 px inset,
+                  // 20 px and a 5 px gap (D450)
                   pl={34}
                   containerProps={{
                     height: 38,

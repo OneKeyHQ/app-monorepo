@@ -15,10 +15,6 @@ import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { useOneKeyWalletDetection } from '@onekeyhq/kit/src/hooks/useWebDapp/useOneKeyWalletDetection';
 import { createReferralLandingRequestGuard } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingRequestGuard';
 import { safePushToEarnRoute } from '@onekeyhq/kit/src/views/Earn/earnUtils';
-import {
-  openExtensionEarnHomeInExpandTab,
-  shouldOpenEarnHomeInExtensionExpandTab,
-} from '@onekeyhq/kit/src/views/Earn/openExtensionEarnHomeInExpandTab';
 import { useBindReferralViaExtension } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useBindReferralViaExtension';
 import { useInvitePostConfig } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useInvitePostConfig';
 import { formatInviteeDiscountFromConfig } from '@onekeyhq/kit/src/views/ReferFriends/utils';
@@ -538,11 +534,9 @@ function ReferralLandingPage() {
         : ETabRoutes.Market;
 
       if (pageName && EARN_PAGE_NAMES.has(pageName)) {
-        if (shouldOpenEarnHomeInExtensionExpandTab) {
-          await openExtensionEarnHomeInExpandTab();
-        } else {
-          await safePushToEarnRoute(navigation, ETabEarnRoutes.EarnHome);
-        }
+        // Hands the home to the expand tab where the extension shows no tab
+        // bar
+        await safePushToEarnRoute(navigation, ETabEarnRoutes.EarnHome);
         if (!shouldContinueReferralRequest()) {
           return;
         }

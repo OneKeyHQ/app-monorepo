@@ -10,7 +10,6 @@ import {
   Stack,
   XStack,
   YStack,
-  useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -47,6 +46,10 @@ import { EarnMobileSortControl } from '../../components/EarnMobileSortControl';
 import { EarnPageContainer } from '../../components/EarnPageContainer';
 import { NetworkFilterControl } from '../../components/NetworkFilterControl';
 import { EarnNavigation, parseFormattedLiquidityValue } from '../../earnUtils';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '../../hooks/useEarnLayout';
 import { getEarnProtocol } from '../../protocols';
 import { EarnTestIDs } from '../../testIDs';
 import {
@@ -116,9 +119,7 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
     }
   }, [encodedLogoURI]);
 
-  const media = useMedia();
-
-  const isDesktopLayout = !platformEnv.isNative && media.gtSm;
+  const isDesktopLayout = useIsEarnDesktopDesign();
   const [listWidth, setListWidth] = useState(0);
   const onListLayout = useCallback((event: LayoutChangeEvent) => {
     setListWidth(event.nativeEvent.layout.width);
@@ -266,6 +267,7 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
         defaultLogger.staking.page.selectProvider({
           network: protocol.network.networkId,
           stakeProvider: protocol.provider.name,
+          layout: getEarnAnalyticsLayout(isDesktopLayout),
         });
 
         if (
@@ -305,7 +307,7 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
         // ignore error
       }
     },
-    [symbol, navigation, logoURI],
+    [isDesktopLayout, symbol, navigation, logoURI],
   );
 
   const protocolDisplayData = useMemo(() => {

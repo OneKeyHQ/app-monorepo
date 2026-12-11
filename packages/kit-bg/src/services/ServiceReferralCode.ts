@@ -1000,11 +1000,11 @@ class ServiceReferralCode extends ServiceBase {
   }
 
   @backgroundMethod()
-  async fetchPostConfig() {
+  async fetchPostConfig({ timeout }: { timeout?: number } = {}) {
     const client = await this.getClient(EServiceEndpointEnum.Rebate);
     const response = await client.get<{
       data: IInvitePostConfig;
-    }>('/rebate/v1/invite/post-config');
+    }>('/rebate/v1/invite/post-config', timeout ? { timeout } : undefined);
     const postConfig = response.data.data;
     await this.backgroundApi.simpleDb.referralCode.updatePostConfig(postConfig);
     // Completes `getPostConfig`'s stale-while-revalidate: a background refresh
@@ -1031,6 +1031,24 @@ class ServiceReferralCode extends ServiceBase {
       await this.fetchPostConfig();
     } catch {
       // The dialogs fall back to the cached config or the default rate.
+    }
+  }
+
+  /**
+   * The server's current invite config for the accept-invite dialog, which
+   * must not promise a cached rate the server may have paused. Bounded like
+   * the other invite reads by default; a failure resolves `undefined` (no
+   * rate shown) instead of rejecting across the bridge, where it would raise
+   * a toast.
+   */
+  @backgroundMethod()
+  async fetchLatestPostConfigQuietly({
+    timeout = INVITE_CODE_LOOKUP_TIMEOUT_MS,
+  }: { timeout?: number } = {}): Promise<IInvitePostConfig | undefined> {
+    try {
+      return await this.fetchPostConfig({ timeout });
+    } catch {
+      return undefined;
     }
   }
 

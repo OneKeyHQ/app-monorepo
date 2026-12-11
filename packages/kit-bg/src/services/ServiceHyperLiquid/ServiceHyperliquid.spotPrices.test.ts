@@ -463,9 +463,37 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     expect(requestSpotPrices).not.toHaveBeenCalled();
     await service.updateSpotAssetCtxsMap([{ ...spotCtx, coin: '#141' }]);
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
-      accountValue: '100',
+      accountValue: '104',
       accountHealthEquityUsd: '100',
     });
+    expect(writeSpotCache).not.toHaveBeenCalled();
+  });
+
+  it('keeps the last complete account value on a balance frame with a missing outcome mark', async () => {
+    await service.updateSpotAssetCtxsMap([
+      spotCtx,
+      { ...spotCtx, coin: '#1', markPx: '0.4' },
+    ]);
+    await receive([usdc, outcome]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '104',
+      accountHealthEquityUsd: '100',
+    });
+    expect(writeSpotCache).toHaveBeenCalledTimes(1);
+
+    await service.updateSpotAssetCtxsMap([spotCtx]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '104',
+    });
+    expect(writeSpotCache).toHaveBeenCalledTimes(1);
+
+    await receive([{ ...usdc, total: '120' }, outcome]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '104',
+      accountHealthEquityUsd: '120',
+      withdrawable: '95',
+    });
+    expect(writeSpotCache).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a newer WS frame when startup REST completes later', async () => {
@@ -570,7 +598,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     ]);
     await jest.advanceTimersByTimeAsync(1);
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
-      accountValue: undefined,
+      accountValue: '150',
       accountHealthEquityUsd: '154',
       withdrawable: '75',
     });
@@ -590,6 +618,14 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
       accountValue: '158',
       accountHealthEquityUsd: '156',
       withdrawable: '75',
+    });
+    // A missing outcome mark preserves the last complete total while ordinary equity updates.
+    await service.updateSpotAssetCtxsMap([
+      { ...spotCtx, coin: '@5', markPx: '30' },
+    ]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '158',
+      accountHealthEquityUsd: '160',
     });
     expect(request).not.toHaveBeenCalled();
   });

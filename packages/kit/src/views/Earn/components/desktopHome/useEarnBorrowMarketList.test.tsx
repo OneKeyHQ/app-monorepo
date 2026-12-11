@@ -48,9 +48,9 @@ function deferred<T>() {
 }
 
 it('keeps extension errors distinct from an empty result and revalidates a known snapshot', async () => {
-  const wasDesktop = platformEnv.isDesktop;
+  const wasNative = platformEnv.isNative;
   const wasExtension = platformEnv.isExtension;
-  platformEnv.isDesktop = false;
+  platformEnv.isNative = false;
   platformEnv.isExtension = true;
   mockLegacy.mockReturnValue({
     markets: [],
@@ -102,7 +102,7 @@ it('keeps extension errors distinct from an empty result and revalidates a known
     expect(view.result.current.generation).toBe(3);
     view.unmount();
   } finally {
-    platformEnv.isDesktop = wasDesktop;
+    platformEnv.isNative = wasNative;
     platformEnv.isExtension = wasExtension;
   }
 });

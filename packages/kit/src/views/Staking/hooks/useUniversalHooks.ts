@@ -55,7 +55,9 @@ import { withdrawProtocolRuntime } from '../../Earn/protocols/withdrawProtocolRu
 import {
   createEarnConfirmationLifecycle,
   createEarnConfirmationTaskAdapter,
+  createEarnRetryBlockedError,
 } from '../../Earn/tasks/confirmationTaskAdapter';
+import { isEarnSignatureReusable } from '../../Earn/tasks/earnSignatureExpiry';
 import { createEarnWorkflowTaskController } from '../../Earn/tasks/earnWorkflowTaskController';
 import { createEarnWorkflowTask } from '../../Earn/tasks/earnWorkflowTaskState';
 import { createLateEarnOrderObserver } from '../../Earn/tasks/lateEarnOrderRecorder';
@@ -79,6 +81,11 @@ import {
 } from '../earnDepositTask/transactionBuilder';
 import { waitForEarnTransactionConfirm } from '../earnDepositTask/transactionConfirm';
 import { runWrappedStakeTask } from '../earnDepositTask/wrappedStakeTask';
+import {
+  getWithdrawSendKey,
+  watchWithdrawSend,
+  withdrawSendRegistry,
+} from '../earnWithdrawTask/withdrawSendRegistry';
 import { isValidWrappedStakeToken } from '../utils/stakeProtocolPolicy';
 
 import { useCommittedEarnScopeGuard } from './useCommittedEarnScopeGuard';
@@ -255,6 +262,14 @@ export function mapProtocolWithdrawAdapter<C>(
   };
 }
 
+// Confirm pressed again on a page whose send may already have gone out
+const showRetryBlocked = (intl: IntlShape) =>
+  Toast.error({
+    title: intl.formatMessage({
+      id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+    }),
+  });
+
 const getEarnOrderTrackingInfo = (stakingInfo?: IStakingInfo) => ({
   stakingLabel: stakingInfo?.label,
   stakingProtocol: stakingInfo?.protocol,
@@ -420,10 +435,10 @@ const handleServerExecutedOrder = async ({
     );
     return false;
   }
-  if (order?.status !== 'success' && !order?.txId) {
-    trackDetachedOrder();
-    return false;
-  }
+  // The provider took the order and has not failed it, so it is submitted
+  // even before it has a hash (the dialog can close before the first poll):
+  // the form resets while the order is followed in the background (STK-04)
+  if (order?.status !== 'success' && !order?.txId) trackDetachedOrder();
   await Promise.resolve(onSuccess?.([]));
   return true;
 };
@@ -730,6 +745,7 @@ export function useUniversalStake({
             navigationToTxConfirm,
             guard: fundingGuard,
             onFundingError,
+            intl,
           })
         : navigationToTxConfirm;
       const submittedFacts = createSubmittedFactReporter({
@@ -1284,7 +1300,10 @@ export function useUniversalStake({
         });
         let confirmationClosed = false;
         let sendStarted = false;
-        let failedBeforeSend = false;
+        // A known pre-send failure (a cancelled password) leaves the page open
+        // for another try, as the ordinary stake does; closing the page then
+        // ends the attempt with that failure (STK-02)
+        let safeFailure: Error | undefined;
         let recordedTxid: string | undefined;
         let recording: Promise<unknown> | undefined;
         const confirmation = createEarnConfirmationTaskAdapter<
@@ -1353,18 +1372,23 @@ export function useUniversalStake({
               },
               onSafePreSendFail: (error) => {
                 if (confirmationClosed) return;
-                confirmationClosed = true;
-                failedBeforeSend = true;
-                callbacks.onFail(error);
+                sendStarted = false;
+                safeFailure = error;
+                onFail?.(error);
               },
               onCancel: () => {
                 if (confirmationClosed) return;
                 confirmationClosed = true;
-                callbacks.onCancel();
+                // The step saw the send start before that failure stopped it
+                if (safeFailure) callbacks.onFail(safeFailure);
+                else callbacks.onCancel();
               },
               onBeforeSend: async () => {
+                if (confirmationClosed)
+                  throw createEarnRetryBlockedError(() =>
+                    showRetryBlocked(intl),
+                  );
                 if (
-                  confirmationClosed ||
                   !workflowHandoff.isResultCurrent() ||
                   !(await isTaskAccountCurrent({
                     accountId,
@@ -1378,6 +1402,7 @@ export function useUniversalStake({
                     'Task account changed before stake',
                   );
                 sendStarted = true;
+                safeFailure = undefined;
                 callbacks.onSendObserved();
               },
               useFeeInTx: payload.useFeeInTx,
@@ -1417,7 +1442,12 @@ export function useUniversalStake({
             )
               await notifyStakeSuccess(data);
           },
-          onFail: onFail ? (error) => onFail(error) : undefined,
+          onFail: onFail
+            ? (error) => {
+                // The page already reported a known pre-send failure
+                if (error !== safeFailure) onFail(error);
+              }
+            : undefined,
           onBroadcastAccepted: reportSubmitted,
           onObserverError: (error) => {
             defaultLogger.staking.page.workflowDiagnostic(
@@ -1428,8 +1458,8 @@ export function useUniversalStake({
           getTxid: (data) =>
             data[data.length - 1]?.signedTx?.txid ||
             data[data.length - 1]?.decodedTx?.txid,
-          failureCertainty: () =>
-            failedBeforeSend || !sendStarted ? 'beforeSend' : 'unknown',
+          failureCertainty: (error) =>
+            error === safeFailure || !sendStarted ? 'beforeSend' : 'unknown',
           cancellationCertainty: () => (sendStarted ? 'unknown' : 'beforeSend'),
         });
         return workflowHandoff.register(
@@ -1709,7 +1739,9 @@ export function useUniversalStake({
           );
         },
       });
-      const confirmationLifetime = createEarnConfirmationLifecycle();
+      const confirmationLifetime = createEarnConfirmationLifecycle({
+        onRetryBlocked: () => showRetryBlocked(intl),
+      });
       let confirmationHandedOff = false;
       let serverStakeResult: boolean | undefined;
       const confirmation = createEarnConfirmationTaskAdapter<
@@ -2024,6 +2056,13 @@ async function recordEthenaUnstakeOrder({
   return state;
 }
 
+// What the server said about a withdrawal besides its transactions
+export type IUniversalWithdrawResult = {
+  // ms; when a queued withdrawal can be claimed, as its build reported it
+  // (B7). Passed on as is: no date is derived from the unstaking period
+  claimableAt?: number;
+};
+
 export function useUniversalWithdraw({
   networkId,
   accountId,
@@ -2038,7 +2077,8 @@ export function useUniversalWithdraw({
   const resultAttemptRef = useRef(0);
   const unknownEthenaSwapsRef = useRef(new Map<string, IEthenaPendingSwap>());
   const stakefishSignatureRef = useRef<
-    { scope: string; signature: string; message: string } | undefined
+    | { scope: string; signature: string; message: string; expiredAt?: string }
+    | undefined
   >(undefined);
   const signPersonalMessage = useEarnSignMessageWithoutVerify();
   const { navigationToTxConfirm } = useSignatureConfirm({
@@ -2092,7 +2132,10 @@ export function useUniversalWithdraw({
       effectiveApy?: string | number;
       withdrawType?: IEarnWithdrawType;
       stakingInfo?: IStakingInfo;
-      onSuccess?: IModalSendParamList['SendConfirm']['onSuccess'];
+      onSuccess?: (
+        data: ISendTxOnSuccessData[],
+        result?: IUniversalWithdrawResult,
+      ) => void;
       onFail?: IModalSendParamList['SendConfirm']['onFail'];
       // Signature and message for withdraw all
       withdrawSignature?: string;
@@ -2112,6 +2155,45 @@ export function useUniversalWithdraw({
       workflowHandoff?: IUniversalWithdrawWorkflowHandoff;
       utm?: IEarnUtmParams;
     }) => {
+      // The last build's claim day, handed to the success path (G1.9)
+      let claimableAt: number | undefined;
+      const buildUnstakeTransaction = async (
+        params: Parameters<
+          typeof backgroundApiProxy.serviceStaking.buildUnstakeTransaction
+        >[0],
+      ) => {
+        const response =
+          await backgroundApiProxy.serviceStaking.buildUnstakeTransaction(
+            params,
+          );
+        claimableAt = response.claimableAt;
+        return response;
+      };
+      // A result only when the server sent one
+      const reportSuccess = (data: ISendTxOnSuccessData[]) =>
+        claimableAt === undefined
+          ? onSuccess?.(data)
+          : onSuccess?.(data, { claimableAt });
+      // A send that may have gone out without a result holds this position's
+      // Withdraw, whichever surface started it (WD-FOREIGN-3)
+      const withdrawSendKey = getWithdrawSendKey({
+        accountId,
+        networkId,
+        provider,
+        vault: protocolVault,
+      });
+      const withdrawSendAttemptId = generateUUID();
+      const navigateToTxConfirm = watchWithdrawSend(navigationToTxConfirm, {
+        onUnknown: ({ uuids }) =>
+          withdrawSendRegistry.block(withdrawSendKey, withdrawSendAttemptId, {
+            accountId,
+            networkId,
+            uuids,
+          }),
+        onKnown: () => {
+          withdrawSendRegistry.settle(withdrawSendKey, withdrawSendAttemptId);
+        },
+      });
       const stakingInfo =
         originalStakingInfo && withdrawType
           ? { ...originalStakingInfo, withdrawType }
@@ -2481,15 +2563,16 @@ export function useUniversalWithdraw({
               ),
             signMessage: (args) =>
               backgroundApiProxy.serviceDApp.openSignMessageModal(args),
-            buildUnstake: (args) =>
-              backgroundApiProxy.serviceStaking.buildUnstakeTransaction(args),
+            buildUnstake: (args) => buildUnstakeTransaction(args),
             buildInternalTx: (args) =>
               backgroundApiProxy.serviceStaking.buildInternalDappTx(args),
           },
-          navigate: navigationToTxConfirm,
+          navigate: navigateToTxConfirm,
+          // A password or device turning the send down sent nothing: no
+          // unknown outcome holds the position
+          onSafePreSendFail: (error: Error) => onFail?.(error),
           ...(workflowHandoff
             ? {
-                onSafePreSendFail: (error: Error) => onFail?.(error),
                 verifyEncodedTx: (
                   encodedTx: IEncodedTx,
                   accountAddress: string,
@@ -2523,7 +2606,7 @@ export function useUniversalWithdraw({
                 stakeInfo,
                 networkId,
                 onSuccess: (submitted) => {
-                  if (isActionCurrent?.() ?? true) onSuccess?.(submitted);
+                  if (isActionCurrent?.() ?? true) reportSuccess(submitted);
                 },
               });
               return;
@@ -2537,7 +2620,7 @@ export function useUniversalWithdraw({
               (isResultCurrent ?? isSendCurrent ?? isActionCurrent)?.() ??
               true
             )
-              onSuccess?.(data);
+              reportSuccess(data);
           },
           onFail,
           onObserverError: (error) => {
@@ -2644,14 +2727,13 @@ export function useUniversalWithdraw({
           stakingInfo,
           services: {
             getAccountAddress: getTaskAccountAddress,
-            buildUnstake: (args) =>
-              backgroundApiProxy.serviceStaking.buildUnstakeTransaction(args),
+            buildUnstake: (args) => buildUnstakeTransaction(args),
             buildInternalTx: (args) =>
               backgroundApiProxy.serviceStaking.buildInternalDappTx(args),
             unstakePush: (args) =>
               backgroundApiProxy.serviceStaking.unstakePush(args),
           },
-          navigate: navigationToTxConfirm,
+          navigate: navigateToTxConfirm,
           isActionCurrent: signal
             ? () => !signal.aborted && (isActionCurrent?.() ?? true)
             : isActionCurrent,
@@ -2665,7 +2747,7 @@ export function useUniversalWithdraw({
           expiredMessage: intl.formatMessage({
             id: ETranslations.privacy_error_review_expired__msg,
           }),
-          onSuccess,
+          onSuccess: onSuccess ? reportSuccess : undefined,
           onFail,
           onPushError: (error) => errorToastUtils.showToastOfError(error),
           onExternalBroadcast: () => {
@@ -2741,6 +2823,10 @@ export function useUniversalWithdraw({
           identity,
           normalizeScopeAddress(stakefishAccountAddress),
         ]);
+        const forgetStakefishSignature = () => {
+          if (stakefishSignatureRef.current?.scope === signatureScope)
+            stakefishSignatureRef.current = undefined;
+        };
         const stakefishParams = {
           identity: stakefishIdentity,
           ownerKey: JSON.stringify([
@@ -2754,8 +2840,14 @@ export function useUniversalWithdraw({
           signWithdrawal: needsStakefishSignature
             ? async () => {
                 if (!isStakefishActionCurrent()) return undefined;
+                // A signature kept from an earlier try is sent again only
+                // while the provider still accepts it (STK-10)
                 let signed =
-                  stakefishSignatureRef.current?.scope === signatureScope
+                  stakefishSignatureRef.current?.scope === signatureScope &&
+                  isEarnSignatureReusable(
+                    stakefishSignatureRef.current.expiredAt,
+                    Date.now(),
+                  )
                     ? stakefishSignatureRef.current
                     : undefined;
                 if (!signed) {
@@ -2819,26 +2911,34 @@ export function useUniversalWithdraw({
                 return signed;
               }
             : undefined,
-          build: (signed) =>
-            backgroundApiProxy.serviceStaking.buildUnstakeTransaction({
-              amount,
-              identity,
-              networkId,
-              accountId,
-              ...utm,
-              expectedAccountAddress: stakefishAccountAddress,
-              symbol,
-              provider,
-              inputTokenAddress,
-              outputTokenAddress,
-              protocolVault,
-              withdrawAll,
-              signature: signed?.signature ?? withdrawSignature,
-              message: signed?.message ?? withdrawMessage,
-              slippage,
-              effectiveApy,
-              withdrawType,
-            }),
+          build: async (signed) => {
+            try {
+              return await buildUnstakeTransaction({
+                amount,
+                identity,
+                networkId,
+                accountId,
+                ...utm,
+                expectedAccountAddress: stakefishAccountAddress,
+                symbol,
+                provider,
+                inputTokenAddress,
+                outputTokenAddress,
+                protocolVault,
+                withdrawAll,
+                signature: signed?.signature ?? withdrawSignature,
+                message: signed?.message ?? withdrawMessage,
+                slippage,
+                effectiveApy,
+                withdrawType,
+              });
+            } catch (error) {
+              // The provider may have refused the signature: the next try
+              // signs again
+              forgetStakefishSignature();
+              throw error;
+            }
+          },
           isExitBroadcast: (transaction) =>
             typeof transaction.tx === 'object' &&
             transaction.tx !== null &&
@@ -2885,7 +2985,7 @@ export function useUniversalWithdraw({
                 : undefined),
             };
           },
-          navigate: navigationToTxConfirm,
+          navigate: navigateToTxConfirm,
           isActionCurrent: isStakefishActionCurrent,
           isSendCurrent,
           isAccountCurrent: () =>
@@ -2916,7 +3016,7 @@ export function useUniversalWithdraw({
                   id: ETranslations.feedback_transaction_submitted,
                 }),
               });
-              onSuccess?.([]);
+              reportSuccess([]);
             })();
           },
           onSubmitted: async (data, stakeInfo, options) => {
@@ -2958,7 +3058,7 @@ export function useUniversalWithdraw({
             } catch {
               return;
             }
-            if (isResultOwnerCurrent()) onSuccess?.(data);
+            if (isResultOwnerCurrent()) reportSuccess(data);
           },
           onFail,
           onObserverError: (error) => {
@@ -2973,6 +3073,7 @@ export function useUniversalWithdraw({
           inFlightMessage: intl.formatMessage({
             id: ETranslations.global_pending,
           }),
+          onRetryBlocked: () => showRetryBlocked(intl),
         } satisfies Parameters<typeof createStakefishWithdrawFragment>[0];
         if (workflowHandoff) {
           if (
@@ -3013,22 +3114,27 @@ export function useUniversalWithdraw({
             });
             if (started) {
               stakefishHandedOff = true;
-              if (stakefishSignatureRef.current?.scope === signatureScope)
-                stakefishSignatureRef.current = undefined;
+              forgetStakefishSignature();
             }
             return started;
           } finally {
             signal?.removeEventListener('abort', abortPage);
           }
         }
-        const started = await withdrawProtocol.runTask({
-          taskId: generateUUID(),
-          ...stakefishParams,
-        });
+        let started: boolean;
+        try {
+          started = await withdrawProtocol.runTask({
+            taskId: generateUUID(),
+            ...stakefishParams,
+          });
+        } catch (error) {
+          // Ended without starting: what the signature was built into is gone
+          forgetStakefishSignature();
+          throw error;
+        }
         if (started) {
           stakefishHandedOff = true;
-          if (stakefishSignatureRef.current?.scope === signatureScope)
-            stakefishSignatureRef.current = undefined;
+          forgetStakefishSignature();
         }
         return started;
       }
@@ -3082,7 +3188,9 @@ export function useUniversalWithdraw({
             );
           },
         });
-        const confirmationLifetime = createEarnConfirmationLifecycle();
+        const confirmationLifetime = createEarnConfirmationLifecycle({
+          onRetryBlocked: () => showRetryBlocked(intl),
+        });
         let confirmationHandedOff = false;
         let serverWithdrawResult: boolean | undefined;
         let resolveServerWithdraw: (result: boolean) => void = () => undefined;
@@ -3104,30 +3212,27 @@ export function useUniversalWithdraw({
             if (!isPageActionCurrent()) return { type: 'cancelled' };
             preparationStarted = true;
             try {
-              const transaction =
-                await backgroundApiProxy.serviceStaking.buildUnstakeTransaction(
-                  {
-                    amount,
-                    identity,
-                    networkId,
-                    accountId,
-                    ...(singleAccountAddress
-                      ? { expectedAccountAddress: singleAccountAddress }
-                      : undefined),
-                    symbol,
-                    provider,
-                    inputTokenAddress,
-                    outputTokenAddress,
-                    protocolVault,
-                    withdrawAll,
-                    signature: withdrawSignature,
-                    message: withdrawMessage,
-                    slippage,
-                    effectiveApy,
-                    withdrawType,
-                    ...utm,
-                  },
-                );
+              const transaction = await buildUnstakeTransaction({
+                amount,
+                identity,
+                networkId,
+                accountId,
+                ...(singleAccountAddress
+                  ? { expectedAccountAddress: singleAccountAddress }
+                  : undefined),
+                symbol,
+                provider,
+                inputTokenAddress,
+                outputTokenAddress,
+                protocolVault,
+                withdrawAll,
+                signature: withdrawSignature,
+                message: withdrawMessage,
+                slippage,
+                effectiveApy,
+                withdrawType,
+                ...utm,
+              });
               if (!transaction.tx) {
                 if (!transaction.orderId) {
                   if (!isPageActionCurrent()) return { type: 'cancelled' };
@@ -3165,7 +3270,7 @@ export function useUniversalWithdraw({
                         accountAddress: singleAccountAddress,
                       }))
                     ) {
-                      await Promise.resolve(onSuccess?.(data));
+                      await Promise.resolve(reportSuccess(data));
                     }
                   },
                   onFail,
@@ -3250,7 +3355,7 @@ export function useUniversalWithdraw({
                   id: ETranslations.feedback_transaction_submitted,
                 }),
               });
-              onSuccess?.([]);
+              reportSuccess([]);
               return;
             }
             const onBeforeSend = () =>
@@ -3274,7 +3379,7 @@ export function useUniversalWithdraw({
                 }
                 callbacks.onSendObserved();
               });
-            await navigationToTxConfirm({
+            await navigateToTxConfirm({
               encodedTx: prepared.encodedTx,
               isNavigationCurrent: () =>
                 !signal?.aborted && (isActionCurrent?.() ?? true),
@@ -3353,7 +3458,7 @@ export function useUniversalWithdraw({
               return;
             }
             if (!confirmationLifetime.isClosed() && isResultOwnerCurrent())
-              onSuccess?.(data);
+              reportSuccess(data);
           },
           onFail: onFail ? (error) => onFail(error) : undefined,
           onObserverError: (error) => {
@@ -3603,31 +3708,28 @@ export function useUniversalWithdraw({
             signal,
             prepare: async (stage) => {
               ensureEthenaActionCurrent();
-              const transaction =
-                await backgroundApiProxy.serviceStaking.buildUnstakeTransaction(
-                  {
-                    amount,
-                    identity,
-                    networkId,
-                    accountId,
-                    ...utm,
-                    ...(workflowHandoff && ethenaAccountAddress
-                      ? { expectedAccountAddress: ethenaAccountAddress }
-                      : undefined),
-                    symbol,
-                    provider,
-                    inputTokenAddress,
-                    outputTokenAddress,
-                    protocolVault,
-                    withdrawAll,
-                    ...(stage === 'swap'
-                      ? { ethenaPath: true }
-                      : { useEthenaCooldown: true }),
-                    slippage,
-                    effectiveApy,
-                    withdrawType,
-                  },
-                );
+              const transaction = await buildUnstakeTransaction({
+                amount,
+                identity,
+                networkId,
+                accountId,
+                ...utm,
+                ...(workflowHandoff && ethenaAccountAddress
+                  ? { expectedAccountAddress: ethenaAccountAddress }
+                  : undefined),
+                symbol,
+                provider,
+                inputTokenAddress,
+                outputTokenAddress,
+                protocolVault,
+                withdrawAll,
+                ...(stage === 'swap'
+                  ? { ethenaPath: true }
+                  : { useEthenaCooldown: true }),
+                slippage,
+                effectiveApy,
+                withdrawType,
+              });
               ensureEthenaActionCurrent();
               if (
                 workflowHandoff &&
@@ -3679,7 +3781,7 @@ export function useUniversalWithdraw({
                 }),
               };
             },
-            navigate: navigationToTxConfirm,
+            navigate: navigateToTxConfirm,
             isActionCurrent,
             isSendCurrent,
             isExpectedCancellation: workflowHandoff
@@ -3785,7 +3887,7 @@ export function useUniversalWithdraw({
                 !ethenaAttempt?.txidConflict &&
                 resultCurrent()
               )
-                onSuccess?.(data);
+                reportSuccess(data);
             },
             waitForSwap: async (txid) => {
               const releaseCheckOnError = (error: unknown): never => {
@@ -3835,11 +3937,15 @@ export function useUniversalWithdraw({
                     rememberEthenaSwap(txid);
                   }
                   if (!signal?.aborted) {
-                    Toast.error({
-                      title: intl.formatMessage({
-                        id: ETranslations.global_failed,
-                      }),
-                    });
+                    // Only a swap the chain failed has failed; one still
+                    // pending resumes on the next Withdraw (STK-08)
+                    if (status === EOnChainHistoryTxStatus.Failed)
+                      Toast.error({
+                        title: intl.formatMessage({
+                          id: ETranslations.global_failed,
+                        }),
+                      });
+                    else showUnknownEthenaSwap();
                   }
                   return false;
                 }
@@ -3925,6 +4031,7 @@ export function useUniversalWithdraw({
               }
               rememberEthenaSwap();
             },
+            onRetryBlocked: showUnknownEthenaSwap,
             onFail,
             onObserverError: (error) => {
               defaultLogger.staking.page.workflowDiagnostic(
@@ -4205,8 +4312,12 @@ export function useUniversalClaim({
             }
           }
           if (!allowanceReady) {
-            Toast.error({
-              title: intl.formatMessage({ id: ETranslations.global_failed }),
+            // The approval went through but has not landed yet: the claim can
+            // be tried again shortly (STK-08)
+            Toast.message({
+              title: intl.formatMessage({
+                id: ETranslations.privacy_error_pending_send__msg,
+              }),
             });
             return false;
           }
@@ -4419,7 +4530,9 @@ export function useUniversalClaim({
             );
           },
         });
-        const confirmationLifetime = createEarnConfirmationLifecycle();
+        const confirmationLifetime = createEarnConfirmationLifecycle({
+          onRetryBlocked: () => showRetryBlocked(intl),
+        });
         const confirmation = createEarnConfirmationTaskAdapter<
           typeof taskIdentity,
           IClaimStep,
