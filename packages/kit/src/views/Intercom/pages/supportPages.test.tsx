@@ -1286,6 +1286,28 @@ it('opens a new conversation on the team greeting', async () => {
   );
 });
 
+it('greets a new conversation with the home introduction without a welcome', async () => {
+  const original = mockRequest.getMockImplementation();
+  mockRequest.mockImplementation(async (path, parameters) =>
+    path === 'new_conversation_content'
+      ? {
+          new_conversation: { cta: { text: 'Start a conversation' } },
+          messenger_configuration: {
+            home: {
+              header: {
+                content: { introduction: { content: 'How can we help?' } },
+              },
+            },
+          },
+          request_id: 'open-1',
+        }
+      : original?.(path, parameters),
+  );
+  render(<SupportScreen />);
+  const intro = await screen.findByTestId('support-chat-intro');
+  expect(intro.textContent).toContain('How can we help?');
+});
+
 it('switches support tabs from the keyboard on web', async () => {
   mockRoute.name = 'IntercomHome';
   render(<SupportScreen />);

@@ -137,6 +137,11 @@ type ISupportComposerHandle = { restoreText: (text: string) => void };
 const COMPOSER_BUTTON = 32;
 const COMPOSER_RADIUS = 22;
 const COMPOSER_MAX_HEIGHT = 140;
+const INTRO_CENTERED_STYLE = {
+  flexGrow: 1,
+  justifyContent: 'center' as const,
+  paddingBottom: 64,
+};
 const MESSAGE_MAX_LENGTH = 10_000;
 
 type IComposerKeyEvent = IImeKeyboardEventLike & {
@@ -295,12 +300,14 @@ function SupportComposer({
             icon="PlusLargeOutline"
             accessibilityLabel={addImageLabel}
             aria-label={addImageLabel}
-            variant="tertiary"
+            // A filled disc like the send button, so both ends of the field
+            // read as the same 32 dp control.
+            variant="secondary"
             m={0}
             width={COMPOSER_BUTTON}
             height={COMPOSER_BUTTON}
             p={0}
-            iconSize="$5"
+            iconSize="$4.5"
             disabled={busy || !editable}
             onPress={() => {
               void onPickImage();
@@ -418,7 +425,6 @@ function SupportConversationContent({
   const pickedFiles = useRef(new Set<string>());
   const uploadController = useRef<AbortController | undefined>(undefined);
   const list = useRef<FlatList<IIntercomPart>>(null);
-  const { scrollProps, followLatest } = useSupportAutoScroll(list, active);
   useEffect(() => {
     alive.current = true;
     const files = pickedFiles.current;
@@ -435,6 +441,9 @@ function SupportConversationContent({
       ? createdConversation
       : undefined);
   const open = resource.data?.open;
+  // Workspaces without a new-conversation welcome in this language still
+  // have the home screen's introduction ("How can we help?").
+  const introText = open?.welcome || open?.appearance.introduction;
   const acceptConversation = useCallback(
     (conversation: IIntercomConversation) => {
       if (!alive.current) return;
@@ -479,6 +488,12 @@ function SupportConversationContent({
       (a, b) => a.createdAt - b.createdAt,
     );
   }, [current, open, confirmed]);
+  // Nothing to follow before the first message: following would scroll the
+  // centered greeting off screen when the keyboard shrinks the thread.
+  const { scrollProps, followLatest } = useSupportAutoScroll(
+    list,
+    active && (parts.length > 0 || !!pending),
+  );
   useEffect(() => {
     setPending((previous) =>
       previous && parts.some((part) => part.clientId === previous.id)
@@ -765,16 +780,19 @@ function SupportConversationContent({
   let emptyState: ReactElement | undefined;
   if (initialLoading) {
     emptyState = (
-      <YStack testID="support-chat-skeleton">
+      <YStack
+        testID="support-chat-skeleton"
+        {...(conversationId ? undefined : INTRO_CENTERED_STYLE)}
+      >
         {conversationId ? (
           MESSAGE_PLACEHOLDERS.map((placeholder, index) => (
             <MessagePartSkeleton key={index} {...placeholder} />
           ))
         ) : (
-          // The same box as the welcome below.
-          <YStack alignItems="center" gap="$3" pt="$4" pb="$8">
-            <Skeleton w={44} h={44} radius="round" />
-            <Skeleton.BodyLg w={240} maxWidth="100%" />
+          // The same box and place as the welcome below.
+          <YStack alignItems="center" gap="$4" pt="$4" pb="$8">
+            <Skeleton w={48} h={48} radius="round" />
+            <Skeleton.HeadingMd w={200} maxWidth="100%" />
           </YStack>
         )}
       </YStack>
@@ -800,7 +818,7 @@ function SupportConversationContent({
               open &&
               (isPrime ||
                 open.header.avatars.length ||
-                open.welcome ||
+                introText ||
                 open.notice) ? (
                 // A new conversation opens on the team greeting you: their
                 // faces, the welcome and any notice, centered above the
@@ -808,19 +826,19 @@ function SupportConversationContent({
                 <YStack
                   testID="support-chat-intro"
                   alignItems="center"
-                  gap="$3"
+                  gap="$4"
                   pt="$4"
                   pb="$8"
                   px="$4"
                 >
                   {open?.header.avatars.length ? (
-                    <SupportAvatars avatars={open.header.avatars} size={40} />
+                    <SupportAvatars avatars={open.header.avatars} size={48} />
                   ) : null}
-                  {open?.welcome || open?.notice ? (
+                  {introText || open?.notice ? (
                     <YStack alignItems="center" gap="$1" maxWidth={320}>
-                      {open.welcome ? (
-                        <SizableText size="$bodyLg" textAlign="center">
-                          {open.welcome}
+                      {introText ? (
+                        <SizableText size="$headingMd" textAlign="center">
+                          {introText}
                         </SizableText>
                       ) : null}
                       {open.notice ? (
@@ -848,7 +866,13 @@ function SupportConversationContent({
               paddingHorizontal: 16,
               paddingTop: 24,
               paddingBottom: 8,
+              flexGrow: 1,
             }}
+            // Until the first message the greeting sits in the middle of the
+            // empty thread, a little above center.
+            ListHeaderComponentStyle={
+              parts.length || pending ? undefined : INTRO_CENTERED_STYLE
+            }
             keyboardShouldPersistTaps="handled"
             {...scrollProps}
             ListEmptyComponent={emptyState}
