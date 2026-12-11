@@ -3,6 +3,7 @@ import { OneKeyLocalError } from '../../errors';
 import { getConfiguredSesHardenLevel } from './config';
 import defaultLoadSes from './loadSes';
 import { getSesLockdownOptions } from './options';
+import { SES_INTRINSIC_ROOT_NAMES } from './runtimeCheckIntrinsics';
 
 import type {
   ISesHardenGlobal,
@@ -478,6 +479,24 @@ export function maybeLockdownOneKeyRuntime(options: {
     typeof getSesHardenFromGlobal() === 'function' &&
     Object.isFrozen(Object.prototype)
   ) {
+    // When LavaMoat's embedded SES (1.x) performed lockdown before app startup,
+    // harden SES 2.3 intrinsic roots (e.g. TextEncoder, TextDecoder,
+    // AggregateError) that 1.x may leave unfrozen so tamper-resistance checks
+    // stay consistent across all protected runtimes.
+    const hardenFn = getSesHardenFromGlobal();
+    if (hardenFn) {
+      const globalRecord = getSesGlobal() as unknown as Record<string, unknown>;
+      for (const name of SES_INTRINSIC_ROOT_NAMES) {
+        try {
+          const value = globalRecord[name];
+          if (value !== undefined) {
+            hardenFn(value);
+          }
+        } catch {
+          // Best-effort alignment if a scuttled global getter throws or a host object refuses hardening.
+        }
+      }
+    }
     const state: ISesHardenRuntimeState = {
       level,
       runtime: options.runtime,

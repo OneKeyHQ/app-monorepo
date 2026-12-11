@@ -14,6 +14,7 @@ import {
 
 import {
   formatTradingViewNativeCrosshairTime,
+  formatTradingViewNativeDataPanelTime,
   formatTradingViewNativePriceTick,
   getTradingViewNativeChartLayout,
   getTradingViewNativeChartWidth,
@@ -516,6 +517,33 @@ describe('TradingViewNative chart layout', () => {
           template,
         ),
       ).toBe(expected);
+    },
+  );
+
+  it.each([
+    [undefined, '01-15 19:05', '2025-01-15'],
+    ['dd/MM/yyyy', '15/01 19:05', '15/01/2025'],
+    ['MM/dd/yyyy', '01/15 19:05', '01/15/2025'],
+    ['yyyy/MM/dd', '01/15 19:05', '2025/01/15'],
+  ])(
+    'shortens the data panel time of hourly candles with the template %s',
+    (template, hourly, daily) => {
+      const timestamp = getLocalTimestamp(2025, 0, 15, 19, 5);
+      expect(
+        formatTradingViewNativeDataPanelTime(
+          timestamp,
+          SECONDS_PER_HOUR,
+          template,
+        ),
+      ).toBe(hourly);
+      // A candle of a day or longer keeps its year and shows no time.
+      expect(
+        formatTradingViewNativeDataPanelTime(
+          timestamp,
+          SECONDS_PER_DAY,
+          template,
+        ),
+      ).toBe(daily);
     },
   );
 

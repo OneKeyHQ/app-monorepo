@@ -89,6 +89,36 @@ jest.mock('@onekeyhq/components', () => {
     SizableText: Stack,
     Icon: () => null,
     Dialog: { show: (params: IVerifyDialog) => mockShowDialog(params) },
+    Notice: ({
+      testID,
+      title,
+      description,
+      action,
+    }: {
+      testID: string;
+      title: string;
+      description?: string;
+      action: {
+        primary: string;
+        primaryTestID: string;
+        isPrimaryDisabled: boolean;
+        placement?: 'under';
+        onPrimaryPress: () => void;
+      };
+    }) => (
+      <div data-testid={testID} data-placement={action.placement}>
+        <span>{title}</span>
+        <span>{description}</span>
+        <button
+          type="button"
+          data-testid={action.primaryTestID}
+          disabled={action.isPrimaryDisabled}
+          onClick={action.onPrimaryPress}
+        >
+          {action.primary}
+        </button>
+      </div>
+    ),
     Button: ({
       children,
       testID,
@@ -215,6 +245,23 @@ it('keeps pending funds visible when authorization fails', async () => {
 it('keeps the existing inline action direct for Home and Send', async () => {
   render(<LocalWalletPasswordAlert {...accountParams} />);
   const button = await screen.findByTestId('privacy-password-verify');
+  await act(async () => fireEvent.click(button));
+
+  expect(mockShowDialog).not.toHaveBeenCalled();
+  expect(mockVerify).toHaveBeenCalledWith(accountParams);
+});
+
+it('shows the amount over the button and verifies directly as a notice in Swap', async () => {
+  render(<LocalWalletPasswordAlert {...accountParams} presentation="notice" />);
+  const button = await screen.findByTestId('privacy-password-verify');
+  const notice = screen.getByTestId('privacy-password-alert');
+  expect(notice.textContent).toContain(
+    `${ETranslations.privacy_balance_needs_verifying__msg}: 0.025 XMR`,
+  );
+  expect(notice.textContent).not.toContain(
+    ETranslations.privacy_balance_verification_pending__msg,
+  );
+  expect(notice.dataset.placement).toBe('under');
   await act(async () => fireEvent.click(button));
 
   expect(mockShowDialog).not.toHaveBeenCalled();

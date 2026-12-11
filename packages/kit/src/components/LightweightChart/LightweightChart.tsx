@@ -165,9 +165,44 @@ export function LightweightChart({
   pulseLastPoint,
   preserveChartInstanceOnDataChange,
   clearHoverOnTouchEnd,
+  onScrubChange,
   onHover,
 }: ILightweightChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const container = chartContainerRef.current;
+    if (!container || !onScrubChange) return;
+    const { ownerDocument } = container;
+
+    let pointerId: number | null = null;
+    const start = (event: PointerEvent) => {
+      if (pointerId !== null || !event.isPrimary || event.button !== 0) return;
+      pointerId = event.pointerId;
+      onScrubChange(true);
+    };
+    const release = () => {
+      if (pointerId === null) return;
+      pointerId = null;
+      onScrubChange(false);
+    };
+    const end = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) release();
+    };
+
+    container.addEventListener('pointerdown', start, true);
+    container.addEventListener('pointerleave', end);
+    ownerDocument.addEventListener('pointerup', end, true);
+    ownerDocument.addEventListener('pointercancel', end, true);
+    ownerDocument.defaultView?.addEventListener('blur', release);
+    return () => {
+      container.removeEventListener('pointerdown', start, true);
+      container.removeEventListener('pointerleave', end);
+      ownerDocument.removeEventListener('pointerup', end, true);
+      ownerDocument.removeEventListener('pointercancel', end, true);
+      ownerDocument.defaultView?.removeEventListener('blur', release);
+      release();
+    };
+  }, [onScrubChange]);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<IPrimarySeriesApi | null>(null);
   const secondarySeriesRef = useRef<

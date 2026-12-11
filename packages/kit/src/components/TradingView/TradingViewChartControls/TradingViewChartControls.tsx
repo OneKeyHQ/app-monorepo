@@ -21,7 +21,9 @@ import {
   Stack,
   XStack,
 } from '@onekeyhq/components';
+import { EdgeArrowScrollView } from '@onekeyhq/kit/src/components/EdgeArrowScrollView';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ITradingViewChartMode } from '@onekeyhq/shared/src/routes/market';
 
 import { CalendarPanelPopover } from './calendarControls/CalendarPanelPopover';
@@ -37,6 +39,7 @@ import { HEADER_ICON_BUTTON_STYLE_PROPS } from './utils/NativeChartControlsShare
 import type {
   ICalendarPanelAvailableTimeRange,
   ICalendarPanelSubmitPayload,
+  ICalendarPanelTimeRange,
 } from './calendarControls/CalendarPanelPopover';
 import type {
   ITradingViewChartTypeOption,
@@ -186,6 +189,8 @@ export interface ITradingViewChartControlsProps {
   flushDesktopControls?: boolean;
   chartTimezone: string;
   calendarAvailableTimeRange?: ICalendarPanelAvailableTimeRange;
+  /** The range in view, which the calendar's time range opens on. */
+  getCalendarInitialTimeRange?: () => ICalendarPanelTimeRange | undefined;
   isFullscreen: boolean;
   fullscreenHeader?: ReactNode;
   // Mobile fullscreen row only: how far the row extends beyond its trailing
@@ -197,6 +202,8 @@ export interface ITradingViewChartControlsProps {
   leadingControl?: ReactNode;
   /** Desktop row only: shown after every other control. */
   trailingControl?: ReactNode;
+  /** Desktop row only: the chart layouts menu, before the chart switch. */
+  layoutsControl?: ReactNode;
   chartMode?: ITradingViewChartMode;
   isChartSwitchDisabled?: boolean;
   onChartSwitch?: () => void;
@@ -274,6 +281,7 @@ export const TradingViewChartControls = memo(
     flushDesktopControls,
     chartTimezone,
     calendarAvailableTimeRange,
+    getCalendarInitialTimeRange,
     isFullscreen,
     fullscreenHeader,
     clearTrailingInset = 0,
@@ -281,6 +289,7 @@ export const TradingViewChartControls = memo(
     rightControlLabel,
     leadingControl,
     trailingControl,
+    layoutsControl,
     chartMode,
     isChartSwitchDisabled = false,
     onChartSwitch,
@@ -457,6 +466,7 @@ export const TradingViewChartControls = memo(
         <CalendarPanelPopover
           availableTimeRange={calendarAvailableTimeRange}
           chartTimezone={chartTimezone}
+          getInitialTimeRange={getCalendarInitialTimeRange}
           onOpen={onCalendarPanelOpen}
           onSubmit={onCalendarPanelSubmit}
           onControlInteraction={onControlInteraction}
@@ -540,7 +550,10 @@ export const TradingViewChartControls = memo(
       !hasFullscreenControl &&
       !hasHistoryControls &&
       !rightControl &&
-      !(isDesktopLayout && (leadingControl || trailingControl)) &&
+      !(
+        isDesktopLayout &&
+        (leadingControl || trailingControl || layoutsControl)
+      ) &&
       !desktopChartTools &&
       !chartSwitchControl &&
       !desktopFullscreenHeader &&
@@ -590,8 +603,8 @@ export const TradingViewChartControls = memo(
     ) : null;
 
     if (isDesktopLayout) {
-      const ToolbarContainer = desktopToolbar ? ScrollView : Stack;
-      const IntervalContainer = desktopToolbar ? Stack : ScrollView;
+      const ToolbarContainer = desktopToolbar ? EdgeArrowScrollView : Stack;
+      const IntervalContainer = desktopToolbar ? Stack : EdgeArrowScrollView;
       return (
         <Stack
           testID="trading-view-chart-controls"
@@ -633,6 +646,7 @@ export const TradingViewChartControls = memo(
               {leadingControl ? <ToolbarSeparator /> : null}
 
               <XStack
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
                 testID="trading-view-chart-ready-controls"
                 flexGrow={1}
                 flexShrink={desktopToolbar ? 0 : 1}
@@ -644,16 +658,19 @@ export const TradingViewChartControls = memo(
                 pointerEvents={isControlsReady ? 'auto' : 'none'}
               >
                 <IntervalContainer
+                  testID="trading-view-desktop-tool-group"
                   {...(desktopToolbar
-                    ? {}
+                    ? {
+                        flexGrow: 1,
+                        flexShrink: 0,
+                        flexBasis: 'auto' as const,
+                        minWidth: 0,
+                      }
                     : {
+                        // EdgeArrowScrollView fills the rest of the row.
                         horizontal: true,
                         showsHorizontalScrollIndicator: false,
                       })}
-                  flexGrow={1}
-                  flexShrink={desktopToolbar ? 0 : 1}
-                  flexBasis={desktopToolbar ? 'auto' : 0}
-                  minWidth={0}
                 >
                   <XStack alignItems="center" gap="$2" flexShrink={0}>
                     {intervalSelector}
@@ -691,6 +708,12 @@ export const TradingViewChartControls = memo(
               </XStack>
 
               <XStack gap="$2" alignItems="center" flexShrink={0}>
+                {layoutsControl}
+
+                {layoutsControl && (chartSwitchControl || fullscreenControl) ? (
+                  <ToolbarSeparator />
+                ) : null}
+
                 {chartSwitchControl}
 
                 {chartSwitchControl && fullscreenControl ? (
@@ -717,6 +740,7 @@ export const TradingViewChartControls = memo(
     }
     const mobileReadyControls = (
       <XStack
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
         testID="trading-view-chart-ready-controls"
         flex={mobileControlsFlex}
         flexGrow={mobileFullscreenHeader ? 1 : undefined}
@@ -841,7 +865,11 @@ export const TradingViewChartControls = memo(
             pr={compactMobileLayout && onRightControlPress ? '$2' : undefined}
             accessibilityRole={onRightControlPress ? 'button' : undefined}
             accessibilityLabel={rightControlLabel}
-            cursor={onRightControlPress ? 'pointer' : undefined}
+            cursor={
+              !platformEnv.isNative && onRightControlPress
+                ? 'pointer'
+                : undefined
+            }
             onPress={onRightControlPress}
           >
             {fullscreenControl}

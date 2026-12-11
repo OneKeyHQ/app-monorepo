@@ -2,6 +2,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type {
   IFetchTokensParams,
@@ -10,6 +11,16 @@ import type {
 
 export const SWAP_TOKEN_SELECTOR_DESKTOP_CACHE_SIZE = 100;
 export const SWAP_TOKEN_SELECTOR_PRELOAD_MAX_AGE_MS = 5 * 60 * 1000;
+
+// Desktop, web and the wide extension preload and revalidate full per-chain
+// token lists. Native and the narrow extension load holdings on demand.
+export function supportsSwapFullChainLists(gtMd: boolean): boolean {
+  return Boolean(
+    platformEnv.isDesktop ||
+    platformEnv.isWeb ||
+    (platformEnv.isExtension && gtMd),
+  );
+}
 
 export type ISwapTokenSelectorLoadOptions = {
   policy?: 'snapshot' | 'revalidate' | 'preload';

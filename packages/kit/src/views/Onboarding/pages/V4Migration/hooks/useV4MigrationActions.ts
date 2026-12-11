@@ -70,7 +70,6 @@ export function useV4MigrationActions() {
   const copyV4MigrationLogs = useCallback(async () => {
     const logs =
       await backgroundApiProxy.serviceV4Migration.getV4MigrationLogs();
-    console.log('getV4MigrationLogs', logs);
 
     const text = stableStringify(logs);
     try {

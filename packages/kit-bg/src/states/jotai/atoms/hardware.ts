@@ -278,6 +278,9 @@ export type IDeviceStageState = {
   confirmDescription?: string;
   confirmDescriptionDanger?: boolean;
   confirmCount?: IDeviceStageConfirmContent['count'];
+  /** When the request on the device stops being valid (epoch ms): the
+   * confirm capsule counts down to it. */
+  confirmExpiresAt?: number;
   /** The originating hardware UI payload — carries uiResponseCorrelation
    * the container needs when answering PIN/passphrase requests. */
   payload?: IHardwareUiPayload;

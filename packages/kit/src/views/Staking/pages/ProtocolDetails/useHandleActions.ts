@@ -1,7 +1,11 @@
 import { useCallback, useRef } from 'react';
 
+import { useIntl } from 'react-intl';
+
+import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { usePushSignatureConfirmModal } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import {
   getTaskAccountAddress,
@@ -10,9 +14,9 @@ import {
   isTaskEncodedTxOwner,
 } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
-  EModalRoutes,
   EModalSignatureConfirmRoutes,
   EModalStakingRoutes,
 } from '@onekeyhq/shared/src/routes';
@@ -44,7 +48,9 @@ import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGua
 import type { IEarnSingleTransactionStep } from '../../../Earn/tasks/singleTransactionTaskState';
 
 export const useHandleWithdraw = (scopeKey = '') => {
+  const intl = useIntl();
   const appNavigation = useAppNavigation();
+  const pushSignatureConfirmModal = usePushSignatureConfirmModal();
   const scope = useCommittedEarnScopeGuard(scopeKey);
   const resultAttemptRef = useRef(0);
   return useCallback(
@@ -165,7 +171,15 @@ export const useHandleWithdraw = (scopeKey = '') => {
             );
           },
         });
-        const confirmationLifetime = createEarnConfirmationLifecycle();
+        const confirmationLifetime = createEarnConfirmationLifecycle({
+          // Confirm pressed again on a page whose send may already be out
+          onRetryBlocked: () =>
+            Toast.error({
+              title: intl.formatMessage({
+                id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+              }),
+            }),
+        });
         const confirmation = createEarnConfirmationTaskAdapter<
           typeof taskIdentity,
           ICancelStep,
@@ -237,7 +251,7 @@ export const useHandleWithdraw = (scopeKey = '') => {
             return { unsignedTx, stakingInfo };
           },
           navigate: async ({ unsignedTx, stakingInfo }, callbacks) => {
-            appNavigation.pushModal(EModalRoutes.SignatureConfirmModal, {
+            pushSignatureConfirmModal({
               screen: EModalSignatureConfirmRoutes.TxConfirm,
               params: {
                 accountId,
@@ -366,7 +380,7 @@ export const useHandleWithdraw = (scopeKey = '') => {
         onSuccess,
       });
     },
-    [appNavigation, scope],
+    [appNavigation, intl, pushSignatureConfirmModal, scope],
   );
 };
 

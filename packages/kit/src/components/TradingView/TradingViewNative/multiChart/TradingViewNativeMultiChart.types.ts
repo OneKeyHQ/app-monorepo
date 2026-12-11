@@ -51,6 +51,14 @@ export interface ITradingViewNativeMultiChartProps {
    * gone writes from the latest saved layout.
    */
   layoutKey?: string;
+  /**
+   * Moves on when another split view takes the saved layout's place on any
+   * page, e.g. with the revision of the chart layouts once one is opened.
+   * Grids of the key from before share nothing with the ones after: an
+   * answer they still wait for, such as a selection the host switches for,
+   * is not saved into the split view that replaced theirs.
+   */
+  layoutGeneration?: number;
   onLayoutChange: (
     update: (
       current: ITradingViewNativeMultiChartLayout,

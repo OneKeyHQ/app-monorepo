@@ -30,6 +30,7 @@ import {
   canToggleTradingViewNativeIndicatorOn,
   commitNativeIndicatorSelection,
   getIndicatorSections,
+  getTradingViewNativeSubIndicatorPaneCounts,
 } from './indicatorUtils';
 
 import type {
@@ -112,6 +113,10 @@ function IndicatorGrid({
     }
     return result;
   }, [indicators]);
+  const subIndicatorPaneCounts = useMemo(
+    () => getTradingViewNativeSubIndicatorPaneCounts(indicators),
+    [indicators],
+  );
 
   return (
     <YStack gap={NATIVE_CHART_OPTION_GRID_GAP}>
@@ -127,6 +132,7 @@ function IndicatorGrid({
                 indicatorValue: indicator.value,
                 activeIndicatorValues,
                 maxSelectableSubIndicatorCount,
+                subIndicatorPaneCounts,
               });
 
               return (
@@ -229,6 +235,10 @@ export function IndicatorListDialogContent({
     () => getIndicatorSections(indicators),
     [indicators],
   );
+  const subIndicatorPaneCounts = useMemo(
+    () => getTradingViewNativeSubIndicatorPaneCounts(indicators),
+    [indicators],
+  );
 
   const handleIndicatorPress = useCallback(
     (indicator: ITradingViewIndicatorOption) => {
@@ -238,6 +248,7 @@ export function IndicatorListDialogContent({
           indicatorValue: indicator.value,
           activeIndicatorValues: activeIndicatorValuesRef.current,
           maxSelectableSubIndicatorCount,
+          subIndicatorPaneCounts,
         })
       ) {
         return;
@@ -254,7 +265,7 @@ export function IndicatorListDialogContent({
       activeIndicatorValuesRef.current = nextValues;
       setActiveIndicatorValues(nextValues);
     },
-    [maxSelectableSubIndicatorCount],
+    [maxSelectableSubIndicatorCount, subIndicatorPaneCounts],
   );
 
   const commitSelection = useCallback(async () => {

@@ -12,6 +12,7 @@ import {
   REVENUECAT_API_KEY_WEB_SANDBOX,
 } from '@onekeyhq/shared/src/consts/primeConsts';
 import {
+  ANDROID_WEB_EMBED_DOCUMENT_URL,
   EWebEmbedRoutePath,
   WEB_EMBED_ANDROID_LOCAL_ORIGIN,
 } from '@onekeyhq/shared/src/consts/webEmbedConsts';
@@ -43,14 +44,25 @@ const initTop = '15%';
 const DEV_SESSION_ID_PATTERN =
   /^wk-[0-9a-f]{12}-dev-[0-9a-f]{12}-[0-9a-f]{16}$/u;
 
+function getRuntimeBundleUrl() {
+  const sourceCodeModule = NativeModules.SourceCode as
+    | { getConstants?: () => { scriptURL?: string } }
+    | undefined;
+  return sourceCodeModule?.getConstants?.().scriptURL || '';
+}
+
+function isPackagedRuntimeBundle() {
+  const scriptUrl = getRuntimeBundleUrl();
+  return platformEnv.isNativeAndroid
+    ? /^assets:\/\/(?:index\.android\.bundle|common\.bundle)$/u.test(scriptUrl)
+    : /^file:\/\/.*\.app\/(?:common\.bundle|main\.jsbundle)$/u.test(scriptUrl);
+}
+
 function getDevSessionWebEmbedUrl() {
   if (process.env.NODE_ENV === 'production' || !platformEnv.isNative) {
     return undefined;
   }
-  const sourceCodeModule = NativeModules.SourceCode as
-    | { getConstants?: () => { scriptURL?: string } }
-    | undefined;
-  const scriptUrl = sourceCodeModule?.getConstants?.().scriptURL || '';
+  const scriptUrl = getRuntimeBundleUrl();
   try {
     const metroUrl = new URL(scriptUrl);
     const sessionId = metroUrl.searchParams.get('resolver.devSessionId');
@@ -85,7 +97,7 @@ function getAndroidLocalOriginWebEmbedUrl(webEmbedPath: string) {
       url: webEmbedPath,
     });
   }
-  return `${WEB_EMBED_ANDROID_LOCAL_ORIGIN}/web-embed/index.html`;
+  return ANDROID_WEB_EMBED_DOCUMENT_URL;
 }
 
 // /onboarding/auto_typing
@@ -296,6 +308,17 @@ export function WebViewWebEmbed({
     return undefined;
   }, [config?.url, devSettingsPersistAtom.enabled]);
 
+  const webEmbedPath = useMemo(() => BundleUpdate.getWebEmbedPath(), []);
+  // Keep each platform's existing document URL: switching origins can strand scan databases.
+  // Only the bundled singleton opts in; dev, OTA, and checkout keep their own paths.
+  const restrictBundledNavigation =
+    !!isSingleton &&
+    platformEnv.isProduction &&
+    platformEnv.isNative &&
+    !remoteUrl &&
+    !webEmbedPath &&
+    isPackagedRuntimeBundle();
+
   const nativeWebviewSource = useMemo(() => {
     if (remoteUrl) {
       defaultLogger.app.webembed.webEmbedWebViewSource({
@@ -303,11 +326,13 @@ export function WebViewWebEmbed({
       });
       return undefined;
     }
-    const webEmbedPath = BundleUpdate.getWebEmbedPath();
     // Android serves local files from a virtual https origin (file:// is opaque and cannot use OPFS), so storage survives updates.
     if (platformEnv.isNativeAndroid) {
       const nativeUri = getAndroidLocalOriginWebEmbedUrl(webEmbedPath);
-      defaultLogger.app.webembed.webEmbedWebViewSource({ nativeUri });
+      defaultLogger.app.webembed.webEmbedWebViewSource({
+        nativeUri,
+        restrictBundledNavigation,
+      });
       return { uri: nativeUri };
     }
     if (webEmbedPath) {
@@ -317,16 +342,16 @@ export function WebViewWebEmbed({
     }
     // iOS
     if (platformEnv.isNativeIOS) {
+      const uri = 'web-embed/index.html';
       defaultLogger.app.webembed.webEmbedWebViewSource({
-        nativeUri: 'web-embed/index.html',
+        nativeUri: uri,
+        restrictBundledNavigation,
       });
-      return {
-        uri: 'web-embed/index.html',
-      };
+      return { uri };
     }
     defaultLogger.app.webembed.webEmbedWebViewSource({});
     return undefined;
-  }, [remoteUrl]);
+  }, [remoteUrl, restrictBundledNavigation, webEmbedPath]);
 
   useEffect(() => {
     defaultLogger.app.webembed.webEmbedWebViewUriChanged({
@@ -390,23 +415,12 @@ export function WebViewWebEmbed({
     });
   }, []);
 
-  const allowFileAccessByUrl = useMemo(() => {
-    if (platformEnv.isNativeAndroid) {
-      return undefined;
-    }
-    const webEmbedPath = BundleUpdate.getWebEmbedPath();
-    return !!webEmbedPath || undefined;
-  }, []);
-
-  const iosAllowingReadAccessToURL = useMemo(() => {
-    if (platformEnv.isNativeIOS) {
-      const webEmbedPath = BundleUpdate.getWebEmbedPath();
-      if (webEmbedPath) {
-        return `file://${webEmbedPath}/`;
-      }
-    }
-    return undefined;
-  }, []);
+  const allowFileAccessByUrl =
+    !platformEnv.isNativeAndroid && webEmbedPath ? true : undefined;
+  const iosAllowingReadAccessToURL =
+    platformEnv.isNativeIOS && webEmbedPath
+      ? `file://${webEmbedPath}/`
+      : undefined;
 
   const webview = useMemo(() => {
     if (!webEmbedAppSettings) {
@@ -433,6 +447,7 @@ export function WebViewWebEmbed({
 
     return (
       <WebView
+        oneKeyWebEmbedAssets={restrictBundledNavigation || undefined}
         allowFileAccess={allowFileAccessByUrl}
         allowFileAccessFromFileURLs={allowFileAccessByUrl}
         allowingReadAccessToURL={iosAllowingReadAccessToURL}
@@ -488,6 +503,7 @@ export function WebViewWebEmbed({
     iosAllowingReadAccessToURL,
     remoteUrl,
     nativeWebviewSource,
+    restrictBundledNavigation,
     onWebViewRef,
     customReceiveHandler,
     handleSingletonReceive,

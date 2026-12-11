@@ -1,3 +1,10 @@
+import { swapToAnotherAccountAddressAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap/atoms';
+import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore';
+import {
+  EJotaiContextStoreNames,
+  settingsAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+
 type IRecipientResetOptions = {
   reset: () => Promise<unknown>;
   readIsEnabled: () => Promise<boolean>;
@@ -59,4 +66,31 @@ export function waitForSwapHistoryRecipientReset({
     }
   });
   return { promise, cancel: () => cancel() };
+}
+
+export function resetSwapHistoryRecipient(storeName?: EJotaiContextStoreNames) {
+  if (storeName === EJotaiContextStoreNames.swapStockFunding) {
+    const store = jotaiContextStore.getOrCreateStore({ storeName });
+    store.set(swapToAnotherAccountAddressAtom(), (prev) => ({
+      ...prev,
+      enabled: false,
+      address: undefined,
+      networkId: undefined,
+      accountInfo: undefined,
+    }));
+    return { promise: Promise.resolve(true), cancel: () => {}, scoped: true };
+  }
+  return {
+    ...waitForSwapHistoryRecipientReset({
+      reset: () =>
+        settingsAtom.set((previous) => ({
+          ...previous,
+          swapToAnotherAccountSwitchOn: false,
+        })),
+      readIsEnabled: async () =>
+        (await settingsAtom.get()).swapToAnotherAccountSwitchOn,
+      subscribe: (callback) => settingsAtom.sub(callback),
+    }),
+    scoped: false,
+  };
 }

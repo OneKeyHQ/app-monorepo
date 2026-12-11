@@ -1,4 +1,6 @@
 /** @jest-environment jsdom */
+import type { ReactNode } from 'react';
+
 import { render } from '@testing-library/react';
 
 import type { ITradingViewNativeProps } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
@@ -21,6 +23,7 @@ const mockNativeChartRender = jest.fn(
   (_props: ITradingViewNativeProps) => null,
 );
 const mockNativeChartUnmount = jest.fn();
+const mockLayoutsNamespace = jest.fn();
 let mockMarketPriceSource: 'share' | 'token' = 'share';
 let mockChartDisplayMode: 'simple' | 'pro' = 'pro';
 let mockNativeRealtime: 'websocket' | 'disabled' = 'websocket';
@@ -100,6 +103,23 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => {
   };
 });
 
+// Chart layouts are covered beside the chart; the page only wraps it.
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/layouts/TradingViewNativeLayoutsProvider',
+  () => ({
+    TradingViewNativeLayoutsProvider: ({
+      children,
+      namespace,
+    }: {
+      children: ReactNode;
+      namespace: string;
+    }) => {
+      mockLayoutsNamespace(namespace);
+      return children;
+    },
+  }),
+);
+
 jest.mock(
   '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketAssetKLineData',
   () => ({ fetchMarketAssetKLineData: jest.fn() }),
@@ -158,6 +178,18 @@ jest.mock(
     })),
   }),
 );
+
+jest.mock('../hooks/useStockPortfolioData', () => ({
+  useStockPortfolioData: ({ enabled }: { enabled: boolean }) => ({
+    portfolioData: [],
+    hasAccount: enabled,
+    isRefreshing: false,
+    isPortfolioPending: false,
+    isPortfolioIncomplete: enabled,
+    resolvedVariantKeys: enabled ? ['evm--1:0xaapl'] : [],
+    fetchPortfolio: jest.fn<Promise<void>, []>().mockResolvedValue(undefined),
+  }),
+}));
 
 jest.mock('../components/InformationTabs/hooks/useNetworkAccount', () => ({
   useNetworkAccount: jest.fn(() => ({ accountAddress: 'test-account' })),
@@ -417,6 +449,23 @@ describe('DesktopLayout', () => {
     });
   });
 
+  it('keeps chart layouts for the native chart in the Market namespace', () => {
+    mockMarketPriceSource = 'token';
+    render(
+      <DesktopLayout
+        isChartFullscreen={false}
+        isTradingViewNative
+        onChartSwitch={jest.fn()}
+        onChartFullscreenChange={jest.fn()}
+        isNative={false}
+        networkId="evm--1"
+        tokenAddress="0xaapl"
+      />,
+    );
+    expect(mockNativeChartRender).toHaveBeenCalled();
+    expect(mockLayoutsNamespace).toHaveBeenLastCalledWith('market');
+  });
+
   it('connects account marks for token charts and excludes stock share prices', () => {
     mockMarketPriceSource = 'token';
     const props = {
@@ -441,6 +490,30 @@ describe('DesktopLayout', () => {
     expect(
       mockNativeChartRender.mock.calls.at(-1)?.[0].accountMarksContext,
     ).toBeUndefined();
+  });
+
+  it('shares the resolved stock holdings state with the desktop stock layout', () => {
+    render(
+      <DesktopLayout
+        isChartFullscreen={false}
+        isTradingViewNative={false}
+        onChartSwitch={jest.fn()}
+        onChartFullscreenChange={jest.fn()}
+        isNative={false}
+        networkId="evm--1"
+        tokenAddress="0xaapl"
+      />,
+    );
+
+    expect(
+      mockStockDesktopLayout.mock.calls.at(-1)?.[0].portfolio,
+    ).toMatchObject({
+      accountAddress: 'test-account',
+      hasPortfolioAccount: true,
+      resolvedVariantKeys: ['evm--1:0xaapl'],
+      isPortfolioPending: false,
+      isPortfolioFailed: true,
+    });
   });
 
   it('forwards disableTrade to the stock desktop layout', () => {

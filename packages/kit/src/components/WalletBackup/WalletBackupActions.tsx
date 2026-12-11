@@ -12,27 +12,29 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { useBackUpWallet } from '../../hooks/useBackUpWallet';
 
-export function WalletBackupActions({
+type IWalletBackupOptions = {
+  wallet: IDBWallet | undefined;
+  onSelected?: () => void;
+  onClose?: () => void;
+  hideLiteCard?: boolean;
+  hideKeyTag?: boolean;
+  hidePhrase?: boolean;
+  hideCloud?: boolean;
+};
+
+// The ways to back a wallet up, for a list opened from a trigger or from an action of its own.
+export function useWalletBackupActionList({
   wallet,
-  children,
   onSelected,
-  actionListProps,
   onClose,
   hideLiteCard,
   hideKeyTag,
   hidePhrase,
   hideCloud,
-}: {
-  wallet: IDBWallet | undefined;
-  children: React.ReactNode;
-  onSelected?: () => void;
-  onClose?: () => void;
-  actionListProps?: Partial<ComponentProps<typeof ActionList>>;
-  hideLiteCard?: boolean;
-  hideKeyTag?: boolean;
-  hidePhrase?: boolean;
-  hideCloud?: boolean;
-}) {
+}: IWalletBackupOptions): Pick<
+  ComponentProps<typeof ActionList>,
+  'title' | 'items'
+> {
   const intl = useIntl();
   const liteBackupInFlight = useRef(false);
 
@@ -45,67 +47,82 @@ export function WalletBackupActions({
     cloudBackupFeatureInfo,
   } = useBackUpWallet({ walletId: wallet?.id ?? '' });
 
+  return {
+    title: intl.formatMessage({ id: ETranslations.global_backup }),
+    items: [
+      !hideCloud &&
+      supportCloudBackup &&
+      cloudBackupFeatureInfo &&
+      wallet?.id &&
+      accountUtils.isHdWallet({ walletId: wallet?.id ?? '' })
+        ? {
+            label: cloudBackupFeatureInfo?.title || '',
+            icon: cloudBackupFeatureInfo?.icon as IKeyOfIcons,
+            onPress: async () => {
+              void handleBackUpByCloud();
+              onSelected?.();
+            },
+            onClose,
+          }
+        : undefined,
+      !hidePhrase && {
+        label: intl.formatMessage({
+          id: ETranslations.manual_backup,
+        }),
+        icon: 'SignatureOutline' as IKeyOfIcons,
+        onPress: () => {
+          void handleBackUpByPhrase();
+          onSelected?.();
+        },
+        onClose,
+      },
+      !hideLiteCard &&
+        platformEnv.isNative &&
+        !platformEnv.isNativeIOSMacCatalyst && {
+          label: intl.formatMessage({
+            id: ETranslations.global_onekey_lite,
+          }),
+          icon: 'OnekeyLiteOutline' as IKeyOfIcons,
+          onPress: () => {
+            if (liteBackupInFlight.current) return;
+            liteBackupInFlight.current = true;
+            // Keep the operation owner mounted after the child menu closes.
+            const complete = () => {
+              liteBackupInFlight.current = false;
+              onSelected?.();
+              onClose?.();
+            };
+            void handleBackUpByLiteCard().then(complete, complete);
+          },
+        },
+      !hideKeyTag && {
+        label: intl.formatMessage({
+          id: ETranslations.global_onekey_keytag,
+        }),
+        icon: 'OnekeyKeytagOutline' as IKeyOfIcons,
+        onPress: () => {
+          void handleBackUpByKeyTag();
+          onSelected?.();
+        },
+        onClose,
+      },
+    ].filter(Boolean),
+  };
+}
+
+export function WalletBackupActions({
+  children,
+  actionListProps,
+  ...options
+}: IWalletBackupOptions & {
+  children: React.ReactNode;
+  actionListProps?: Partial<ComponentProps<typeof ActionList>>;
+}) {
+  const { title, items } = useWalletBackupActionList(options);
   return (
     <ActionList
-      title={intl.formatMessage({ id: ETranslations.global_backup })}
-      items={[
-        !hideCloud &&
-        supportCloudBackup &&
-        cloudBackupFeatureInfo &&
-        wallet?.id &&
-        accountUtils.isHdWallet({ walletId: wallet?.id ?? '' })
-          ? {
-              label: cloudBackupFeatureInfo?.title || '',
-              icon: cloudBackupFeatureInfo?.icon as IKeyOfIcons,
-              onPress: async () => {
-                void handleBackUpByCloud();
-                onSelected?.();
-              },
-              onClose,
-            }
-          : undefined,
-        !hidePhrase && {
-          label: intl.formatMessage({
-            id: ETranslations.manual_backup,
-          }),
-          icon: 'SignatureOutline' as IKeyOfIcons,
-          onPress: () => {
-            void handleBackUpByPhrase();
-            onSelected?.();
-          },
-          onClose,
-        },
-        !hideLiteCard &&
-          platformEnv.isNative &&
-          !platformEnv.isNativeIOSMacCatalyst && {
-            label: intl.formatMessage({
-              id: ETranslations.global_onekey_lite,
-            }),
-            icon: 'OnekeyLiteOutline' as IKeyOfIcons,
-            onPress: () => {
-              if (liteBackupInFlight.current) return;
-              liteBackupInFlight.current = true;
-              // Keep the operation owner mounted after the child menu closes.
-              const complete = () => {
-                liteBackupInFlight.current = false;
-                onSelected?.();
-                onClose?.();
-              };
-              void handleBackUpByLiteCard().then(complete, complete);
-            },
-          },
-        !hideKeyTag && {
-          label: intl.formatMessage({
-            id: ETranslations.global_onekey_keytag,
-          }),
-          icon: 'OnekeyKeytagOutline' as IKeyOfIcons,
-          onPress: () => {
-            void handleBackUpByKeyTag();
-            onSelected?.();
-          },
-          onClose,
-        },
-      ].filter(Boolean)}
+      title={title}
+      items={items}
       renderTrigger={children}
       {...actionListProps}
     />

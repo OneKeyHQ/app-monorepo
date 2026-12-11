@@ -118,16 +118,13 @@ describe('simple chart summary fallback', () => {
     },
   );
 
-  it('calculates the amount and percent for a held chart point together', () => {
+  it('uses the latest price in the range for both amount and percent', () => {
     expect(
-      getSimpleChartPerformance(
-        [
-          [1, 100],
-          [2, 110],
-          [3, 120],
-        ],
-        110,
-      ),
-    ).toEqual({ change: '10', changePercent: 10 });
+      getSimpleChartPerformance([
+        [1, 100],
+        [2, 110],
+        [3, 120],
+      ]),
+    ).toEqual({ change: '20', changePercent: 20 });
   });
 });

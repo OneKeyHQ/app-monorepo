@@ -126,7 +126,7 @@ function BasicMarketStar({
       size={size}
       iconSize={size ? undefined : '$5'}
       iconProps={{
-        color: checked ? '$bgAccent' : '$iconDisabled',
+        color: checked ? '$iconActive' : '$iconDisabled',
       }}
       onPress={onPress}
       {...(props as IXStackProps)}

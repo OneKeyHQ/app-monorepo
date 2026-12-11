@@ -1,9 +1,13 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
+import type { CollapsiblePagerViewProps } from 'react-native-pager-view';
 import type { SharedValue } from 'react-native-reanimated';
 
 export type IAppPagerIdentity = { key: string; name: string };
-export type IAppPagerPage = IAppPagerIdentity & { children: ReactNode };
+export type IAppPagerPage = IAppPagerIdentity & {
+  children: ReactNode;
+  nativeOwnsScroll?: boolean;
+};
 export type IAppPagerChange = {
   prevIndex: number;
   index: number;
@@ -27,4 +31,32 @@ export type IAppPagerTabBarProps = {
 export type IAppPagerCommands = {
   setPage: (index: number) => void;
   setPageWithoutAnimation: (index: number) => void;
+};
+
+export type IAppPagerProps = {
+  ref?: Ref<IAppPagerRef>;
+  pages: readonly IAppPagerPage[];
+  renderHeader?: () => ReactNode;
+  renderTabBar?: (props: IAppPagerTabBarProps) => ReactNode;
+  renderSubHeader?: () => ReactNode;
+  initialTabName?: string;
+  onTabChange?: (event: IAppPagerChange) => void;
+  onIndexChange?: (index: number) => void;
+  disableScroll?: boolean;
+  disableVerticalScroll?: boolean;
+  externalScrollHost?: HTMLElement | null;
+  initialHeaderHeight?: number;
+  initialStickyHeaderHeight?: number;
+  getStickyHeaderHeight?: (pageKey: string) => number;
+  // Horizontal page transition. Off on web, where a page change is instant.
+  // The pager always animates a swipe, so turning this off also turns off
+  // swiping between pages.
+  animationEnabled?: boolean;
+  isRouteFocused?: boolean;
+  testID?: string;
+  // The pager's own tab bar (a DOM tab bar on web). It renders above the
+  // `renderTabBar` output inside the same sticky slot.
+  nativeTabBar?: CollapsiblePagerViewProps['nativeTabBar'];
+  onNativeTabPress?: CollapsiblePagerViewProps['onNativeTabPress'];
+  onNativeToolbarPress?: CollapsiblePagerViewProps['onNativeToolbarPress'];
 };

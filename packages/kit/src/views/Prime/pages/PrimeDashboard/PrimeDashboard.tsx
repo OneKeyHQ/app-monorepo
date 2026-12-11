@@ -475,6 +475,7 @@ export default function PrimeDashboard({
         subscriptionPeriod: selectedSubscriptionPeriod,
         featureName: fromFeature,
         isLoggedIn,
+        freeTrialReason,
       });
 
       if (isLoggedIn || pendingLogin) {
@@ -504,6 +505,7 @@ export default function PrimeDashboard({
     selectedSubscriptionPeriod,
     subscribeButtonEnabled,
     fromFeature,
+    freeTrialReason,
     isLoggedIn,
     selectedPackage?.freeTrial,
   ]);

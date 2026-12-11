@@ -1,3 +1,5 @@
+import { errorCodes } from '@onekeyfe/cross-inpage-provider-errors';
+import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import { isObject, isString, isUndefined, omitBy } from 'lodash';
 
 import type { ETranslationsMock } from '@onekeyhq/shared/src/locale';
@@ -6,9 +8,9 @@ import { ETranslations } from '@onekeyhq/shared/src/locale/enum/translations';
 import appGlobals from '../../appGlobals';
 import { appLocale } from '../../locale/appLocale';
 import platformEnv from '../../platformEnv';
+import { EOneKeyErrorClassNames } from '../types/errorTypes';
 
 import type {
-  EOneKeyErrorClassNames,
   IOneKeyError,
   IOneKeyHardwareErrorPayload,
 } from '../types/errorTypes';
@@ -287,9 +289,52 @@ export function isRequestCanceledError(error: unknown): boolean {
   );
 }
 
+// WalletConnect's own code for "User rejected."
+const WALLET_CONNECT_USER_REJECTED_CODE = 5000;
+
+// An external wallet declined to sign (EIP-1193's userRejectedRequest or
+// WalletConnect's rejection): it sent nothing.
+export function isExternalWalletRejection(error: unknown): boolean {
+  const code = (error as IOneKeyError | undefined)?.code;
+  return (
+    code === errorCodes.provider.userRejectedRequest ||
+    code === WALLET_CONNECT_USER_REJECTED_CODE
+  );
+}
+
+// The user closed the password prompt or cancelled on the hardware device.
+// Mirrors deviceErrorUtils.isHardwareErrorByCode, which imports this module.
+export function isLocalSignCancellation(error: unknown): boolean {
+  const e = error as IOneKeyError | undefined;
+  if (!e || typeof e !== 'object') return false;
+  if (
+    e.className === EOneKeyErrorClassNames.PasswordPromptDialogCancel ||
+    e.className === EOneKeyErrorClassNames.HardwareUserCancelFromOutside
+  )
+    return true;
+  const isHardwareError =
+    e.$isHardwareError === true ||
+    e.className === EOneKeyErrorClassNames.OneKeyHardwareError ||
+    e.className === EOneKeyErrorClassNames.UnknownHardwareError;
+  return (
+    isHardwareError &&
+    (e.code === HardwareErrorCode.ActionCancelled ||
+      e.payload?.code === HardwareErrorCode.ActionCancelled)
+  );
+}
+
+// The user turned the signature down in a wallet: nothing was sent, and no
+// error should be shown for it.
+export function isWalletSignRejection(error: unknown): boolean {
+  return isExternalWalletRejection(error) || isLocalSignCancellation(error);
+}
+
 const errorUtils = {
   autoPrintErrorIgnore,
   isRequestCanceledError,
+  isExternalWalletRejection,
+  isLocalSignCancellation,
+  isWalletSignRejection,
   normalizeErrorProps,
   safeConsoleLogError,
   toPlainErrorObject,

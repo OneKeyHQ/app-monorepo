@@ -15,6 +15,7 @@ import type {
 } from '@onekeyhq/shared/types/externalWallet.types';
 
 import externalWalletFactory from '../../connectors/externalWalletFactory';
+import { externalWalletDisconnectedAccountIdsAtom } from '../../states/jotai/atoms/account';
 import ServiceBase from '../ServiceBase';
 
 import type { IDBAccount, IDBExternalAccount } from '../../dbs/local/types';
@@ -104,54 +105,141 @@ class ServiceDappSide extends ServiceBase {
     return connectResult;
   }
 
+  disconnectingAccountIds = new Set<string>();
+
+  async markExternalAccountsDisconnected({
+    accountIds,
+  }: {
+    accountIds: string[];
+  }) {
+    const validIds = accountIds.filter(Boolean);
+    if (!validIds.length) {
+      return;
+    }
+    await externalWalletDisconnectedAccountIdsAtom.set((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of validIds) {
+        if (!next[id]) {
+          next[id] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }
+
+  async clearExternalAccountsDisconnected({
+    accountIds,
+  }: {
+    accountIds: string[];
+  }) {
+    const validIds = accountIds.filter(Boolean);
+    if (!validIds.length) {
+      return;
+    }
+    await externalWalletDisconnectedAccountIdsAtom.set((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of validIds) {
+        if (next[id]) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }
+
+  clearWalletConnectConnectorCache({ topic }: { topic: string }) {
+    if (!topic) {
+      return;
+    }
+    delete this.connectorCache[`walletconnect@${topic}`];
+  }
+
   async disconnectExternalWallet({
     account,
     accountId,
+    skipRemoveAccount = false,
   }: {
     account: IDBAccount | undefined;
     accountId?: string | undefined;
+    skipRemoveAccount?: boolean;
   }) {
-    // eslint-disable-next-line no-param-reassign
-    account =
-      account ||
-      (await this.backgroundApi.serviceAccount.getDBAccount({
-        accountId: accountId || '',
-      }));
-    if (!account) {
+    const resolvedAccountId = account?.id || accountId || '';
+    if (!resolvedAccountId) {
       return;
     }
-    const externalAccount = account as IDBExternalAccount;
-
-    const connectionInfo = externalAccount.connectionInfo;
-
-    if (connectionInfo) {
-      let shouldDestroyConnector = true;
-      if (connectionInfo.walletConnect) {
-        const topic = connectionInfo.walletConnect.topic;
-        const { accounts } =
-          await this.backgroundApi.serviceAccount.getWalletConnectDBAccounts({
-            topic,
-          });
-        // only destroy connector when no other accounts using the same topic
-        if (accounts?.length > 0) {
-          shouldDestroyConnector = false;
-        }
-      }
-      if (shouldDestroyConnector) {
-        try {
-          await this.destroyConnector({ connectionInfo });
-        } catch (_error) {
-          //
-        }
-      }
+    // Guard against re-entrancy between removeAccount and disconnectExternalWallet.
+    if (this.disconnectingAccountIds.has(resolvedAccountId)) {
+      return;
     }
+    this.disconnectingAccountIds.add(resolvedAccountId);
+    try {
+      // eslint-disable-next-line no-param-reassign
+      account =
+        account ||
+        (await this.backgroundApi.serviceAccount.getDBAccount({
+          accountId: resolvedAccountId,
+        }));
+      if (!account) {
+        await this.clearExternalAccountsDisconnected({
+          accountIds: [resolvedAccountId],
+        });
+        return;
+      }
+      const externalAccount = account as IDBExternalAccount;
 
-    if (platformEnv.isWebDappMode) {
-      await this.backgroundApi.serviceAccount.removeHyperLiquidAgentCredentialsByUserAddresses(
-        {
-          userAddresses: getExternalEvmUserAddresses(externalAccount),
-        },
-      );
+      const connectionInfo = externalAccount.connectionInfo;
+
+      if (connectionInfo) {
+        let shouldDestroyConnector = true;
+        if (connectionInfo.walletConnect) {
+          const topic = connectionInfo.walletConnect.topic;
+          const { accounts } =
+            await this.backgroundApi.serviceAccount.getWalletConnectDBAccounts({
+              topic,
+            });
+          // only destroy connector when no other accounts using the same topic
+          if (accounts?.length > 0) {
+            shouldDestroyConnector = false;
+          }
+        }
+        if (shouldDestroyConnector) {
+          try {
+            await this.destroyConnector({ connectionInfo });
+          } catch (_error) {
+            //
+          }
+        }
+      }
+
+      if (platformEnv.isWebDappMode) {
+        await this.backgroundApi.serviceAccount.removeHyperLiquidAgentCredentialsByUserAddresses(
+          {
+            userAddresses: getExternalEvmUserAddresses(externalAccount),
+          },
+        );
+        await this.clearExternalAccountsDisconnected({
+          accountIds: [externalAccount.id],
+        });
+        if (!skipRemoveAccount) {
+          await this.backgroundApi.serviceAccount.removeAccount({
+            account: externalAccount,
+          });
+        }
+      } else if (skipRemoveAccount) {
+        await this.clearExternalAccountsDisconnected({
+          accountIds: [externalAccount.id],
+        });
+      } else {
+        await this.markExternalAccountsDisconnected({
+          accountIds: [externalAccount.id],
+        });
+      }
+    } finally {
+      this.disconnectingAccountIds.delete(resolvedAccountId);
     }
   }
 
@@ -363,8 +451,12 @@ class ServiceDappSide extends ServiceBase {
         errorInfo.name === 'UserRejectedRequestError' &&
         errorInfo.details
       ) {
-        // convert viem Error to plainError
-        throw new OneKeyLocalError(errorInfo.details);
+        // convert viem Error to plainError; keep the code so callers can tell a
+        // user rejection from an uncertain send failure
+        throw new OneKeyLocalError({
+          message: errorInfo.details,
+          code: errorInfo.code,
+        });
       }
       throw error;
     }

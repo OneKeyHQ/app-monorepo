@@ -8,6 +8,7 @@ import { useUniversalSearchActions } from '@onekeyhq/kit/src/states/jotai/contex
 import { isGoogleSearchItem } from '@onekeyhq/shared/src/consts/discovery';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type {
   EUniversalSearchSource,
   IUniversalSearchDapp,
@@ -100,7 +101,9 @@ export function UniversalSearchDappItem({
         webSite: isGoogle
           ? {
               title: 'Google',
-              url: getSearchInput(),
+              // Always open a search results page: passing the raw input would
+              // let URL validation turn queries like "baidu.com" into a site.
+              url: uriUtils.buildGoogleSearchUrl(getSearchInput()),
             }
           : undefined,
         enterMethod: EEnterMethod.search,

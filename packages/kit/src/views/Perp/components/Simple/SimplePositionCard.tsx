@@ -1,7 +1,14 @@
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Button, SizableText, XStack, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  IconButton,
+  SizableText,
+  XStack,
+  YStack,
+  useInPageDialog,
+} from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
@@ -22,6 +29,7 @@ import { usePerpsAccountScopedOpenOrdersByCoin } from '../../hooks/usePerpsAccou
 import { simplePrice, simpleUsd } from '../../utils/simpleDisplay';
 import { showAdjustPositionMarginDialog } from '../OrderInfoPanel/AdjustPositionMarginModal';
 import { showSetTpslDialog } from '../OrderInfoPanel/SetTpslModal';
+import { PositionLeverageBadge } from '../PositionLeverageBadge';
 
 import { SimpleLeverageBadge } from './SimpleLeverageBadge';
 import { simplePerpsCardStyle, simplePerpsDividerStyle } from './simpleStyles';
@@ -30,13 +38,16 @@ import { SimpleValue } from './SimpleValue';
 export function SimplePositionCard({
   item,
   accountAddress,
+  onShare,
 }: {
   item: IPerpsAssetPosition;
   accountAddress: string | undefined;
+  onShare: () => void;
 }) {
   const { position } = item;
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const dialog = useInPageDialog();
   const actions = useHyperliquidActions();
   const [activeAccount] = usePerpsActiveAccountAtom();
   const side = new BigNumber(position.szi).gt(0) ? 'long' : 'short';
@@ -70,13 +81,8 @@ export function SimplePositionCard({
     <YStack gap="$3">
       <YStack borderRadius="$6" {...simplePerpsCardStyle} p="$5" gap="$4">
         <YStack gap="$1.5">
-          <XStack
-            justifyContent="space-between"
-            alignItems="baseline"
-            gap="$3"
-            flexWrap="wrap"
-          >
-            <XStack gap="$2" alignItems="baseline" flexShrink={1}>
+          <XStack justifyContent="space-between" alignItems="center" gap="$2">
+            <XStack gap="$1.5" alignItems="center" flex={1} minWidth={0}>
               <XStack
                 w="$4"
                 h="$4"
@@ -99,35 +105,42 @@ export function SimplePositionCard({
                   })}
                 </SizableText>
               </XStack>
-              <SizableText
-                size="$bodyMdMedium"
-                numberOfLines={1}
-                flexShrink={1}
-              >
+              <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
                 {parseDexCoin(position.coin).displayName}
               </SizableText>
+              <PositionLeverageBadge
+                marginMode={intl.formatMessage({
+                  id:
+                    position.leverage.type === 'cross'
+                      ? ETranslations.perp_trade_cross
+                      : ETranslations.perp_trade_isolated,
+                })}
+                leverage={position.leverage.value}
+              />
             </XStack>
-            <SizableText size="$bodySm" color="$textSubdued">
-              {intl.formatMessage({
-                id:
-                  position.leverage.type === 'cross'
-                    ? ETranslations.perp_trade_cross
-                    : ETranslations.perp_trade_isolated,
-              })}{' '}
-              · {position.leverage.value}×
-            </SizableText>
+            <IconButton
+              testID={`perps-simple-position-share-${position.coin}`}
+              variant="tertiary"
+              size="small"
+              icon="ShareOutline"
+              iconSize="$3.5"
+              accessibilityLabel={intl.formatMessage({
+                id: ETranslations.perps_share_position_title,
+              })}
+              onPress={onShare}
+            />
           </XStack>
           <YStack gap="$1.5">
             <XStack
-              alignItems="baseline"
+              height={32}
+              alignItems="center"
               justifyContent="space-between"
               gap="$3"
             >
               <SizableText
-                flex={1}
+                flexShrink={1}
                 size="$heading2xl"
                 lineHeight={32}
-                fontVariant={['tabular-nums']}
                 includeFontPadding={false}
                 numberOfLines={1}
                 adjustsFontSizeToFit
@@ -135,11 +148,10 @@ export function SimplePositionCard({
                 {simpleUsd(position.positionValue)}
               </SizableText>
               <SizableText
-                flex={1}
+                flexShrink={1}
                 textAlign="right"
                 size="$heading2xl"
                 lineHeight={32}
-                fontVariant={['tabular-nums']}
                 includeFontPadding={false}
                 color={pnlColor}
                 numberOfLines={1}
@@ -149,26 +161,29 @@ export function SimplePositionCard({
               </SizableText>
             </XStack>
             <XStack
-              alignItems="baseline"
+              height={20}
+              alignItems="center"
               justifyContent="space-between"
               gap="$3"
             >
               <SizableText
-                flex={1}
+                flexShrink={1}
                 size="$bodySm"
                 lineHeight={20}
-                fontVariant={['tabular-nums']}
+                numberOfLines={1}
+                adjustsFontSizeToFit
                 includeFontPadding={false}
                 color="$textSubdued"
               >
                 {`${formatLocalizedNumberString(new BigNumber(position.szi).abs().toFixed())} ${parseDexCoin(position.coin).displayName}`}
               </SizableText>
               <SizableText
-                flex={1}
+                flexShrink={1}
                 textAlign="right"
                 size="$bodySm"
                 lineHeight={20}
-                fontVariant={['tabular-nums']}
+                numberOfLines={1}
+                adjustsFontSizeToFit
                 includeFontPadding={false}
                 color={pnlColor}
               >
@@ -204,6 +219,7 @@ export function SimplePositionCard({
               onPress={() => {
                 if (!owner) return;
                 showAdjustPositionMarginDialog({
+                  dialog,
                   expectedAccountAddress: owner,
                   coin: position.coin,
                   intl,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useIsFocused } from '@react-navigation/native';
@@ -23,17 +24,20 @@ import {
   useActiveAccount,
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { buildBorrowMarketKey } from '@onekeyhq/kit/src/views/Borrow/borrowMarketKey';
-import { warmWithdrawWaysOut } from '@onekeyhq/kit/src/views/Staking/components/UniversalWithdraw/warmWithdrawWaysOut';
+import { useWithdrawOrderInWindow } from '@onekeyhq/kit/src/views/Staking/components/EarnWithdrawOrderForm.utils';
+import { warmManagePageData } from '@onekeyhq/kit/src/views/Staking/pages/ManagePosition/hooks/useManagePage';
 import {
   buildEarnProtocolInfo,
   buildEarnTokenInfo,
   isBorrowTag,
 } from '@onekeyhq/kit/src/views/Staking/utils/utils';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
+import defiUtils from '@onekeyhq/shared/src/utils/defiUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
 import type { IEarnPositionManageTarget } from '@onekeyhq/shared/types/earn/portfolioPositions';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type {
@@ -49,18 +53,24 @@ import {
 } from '../../../components/desktopHome/earnNetWorthStore';
 import { useEarnBorrowMarketList } from '../../../components/desktopHome/useEarnBorrowMarketList';
 import { useEarnDesktopAccountMarkets } from '../../../components/desktopHome/useEarnDesktopHomeData';
+import { EarnEarningsPeriodProvider } from '../../../components/EarnTotalEarned/EarnEarningsPeriodContext';
 import { NetworkFilterControl } from '../../../components/NetworkFilterControl';
 import { NetworkFilterPill } from '../../../components/NetworkFilterPill';
 import { PortfolioPendingTxsProvider } from '../../../components/PortfolioTabContent';
+import { useEarnPhonePhase } from '../../../earnPhoneRollout';
 import { EarnNavigation } from '../../../earnUtils';
+import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
 import { useEarnServerOrderRefresh } from '../../../hooks/useEarnServerOrderRefresh';
 import { useHeaderHeightCacheKey } from '../../../hooks/useHeaderHeightCacheKey';
 import { useNativeStackHeaderHeightEstimate } from '../../../hooks/useNativeStackHeaderHeightEstimate';
+import { usePortfolioEarnings } from '../../../hooks/usePortfolioEarnings';
 import { useSettledHeaderHeight } from '../../../hooks/useSettledHeaderHeight';
 import {
   STAKING_TX_SETTLE_DELAY_MS,
   useStakingPendingTxsByInfo,
 } from '../../../hooks/useStakingPendingTxs';
+import { earnPortfolioAccountScope } from '../../../utils/portfolioAccountScope';
+import { EarnPhoneContent } from '../../EarnRouter/phone/EarnSheetPhoneLayout';
 import { DeFiAssetsDesktopTab } from '../desktop/DeFiAssetsDesktopTab';
 import {
   EarnPortfolioDesktopHeader,
@@ -70,7 +80,6 @@ import { PortfolioLendingActionsProvider } from '../EarnLendingActions';
 
 import { DeFiAssetsTab } from './DeFiAssetsTab';
 import {
-  EARN_LENDING_MARKET_SOURCE,
   getPortfolioEarnings24h,
   isLendingPendingHistoryAvailable,
   lendingPendingAccountTargets,
@@ -87,16 +96,27 @@ import {
   sumEarnPendingRewards,
 } from './earnPositionModel';
 import {
+  failedLendingMarketKeys,
   findLendingMarketCardKey,
+  isFailedLendingMarketPosition,
+  markFailedLendingCards,
   positionPendingTag,
   sumRewardsHeaderFiat,
 } from './myPortfolio.utils';
+import { PortfolioPhoneDesignContext } from './portfolioPhoneDesign';
+import { PortfolioPhoneRewardsFigure } from './PortfolioPhoneTop';
+import { PortfolioPositionEarningsContext } from './portfolioPositionEarnings';
 import { PortfolioTableLayoutContext } from './portfolioTableLayout';
 import { PortfolioTotalsHeader } from './PortfolioTotalsHeader';
 import { RewardsTab } from './RewardsTab';
+import {
+  buildSentDepositProtocols,
+  sentDepositPendingCounts,
+} from './sentDeposits.utils';
 import { UnderlineTabs } from './UnderlineTabs';
 import { useEarnPortfolioPositions } from './useEarnPortfolioPositions';
 import { useRewardsPortfolio } from './useRewardsPortfolio';
+import { useSentDepositCards } from './useSentDepositCards';
 
 import type { IRefreshOptions } from '../../../hooks/useEarnPortfolio';
 import type { IStakePendingTx } from '../../../hooks/useStakingPendingTxs';
@@ -108,6 +128,7 @@ type IPrimaryTab = 'assets' | 'rewards';
 // One stable empty selection: the rewards request keys on the array.
 const ALL_NETWORKS: string[] = [];
 const NO_MARKETS: IBorrowMarketItem[] = [];
+const NO_MARKET_KEYS: ReadonlySet<string> = new Set();
 const NO_PENDING_TXS: IStakePendingTx[] = [];
 // A lending transaction's market reads again this long after it settles, as
 // the market page waits
@@ -116,12 +137,24 @@ const LENDING_TX_SETTLE_DELAY_MS = timerUtils.getTimeDurationMs({
 });
 const isLendingTxTag = (tag: string) =>
   isBorrowTag(tag) || tag === EEarnLabels.Borrow;
-// The lending markets the positions API leaves out (Aave, Kamino) are read
-// here as the DeFi home reads them for its Net Worth, so the two totals
-// agree (web; the phone app keeps the API's list)
-const READS_LENDING_MARKETS = !platformEnv.isNative;
 // The wide layout's column, the wallet DeFi Portfolio's desktop width
 const TABLE_LAYOUT_MAX_WIDTH = 1140;
+
+// The phone design keeps its column at 640 on a wide screen, centered
+// (12-06 Q6); a phone upright is narrower and fills it
+function PortfolioColumn({
+  isPhoneDesign,
+  children,
+}: {
+  isPhoneDesign: boolean;
+  children: ReactNode;
+}) {
+  return isPhoneDesign ? (
+    <EarnPhoneContent>{children}</EarnPhoneContent>
+  ) : (
+    <>{children}</>
+  );
+}
 
 /**
  * The phone "My portfolio" page (OK-61377, figma 29180-108096).
@@ -150,22 +183,32 @@ export function MyPortfolioPage({
   /** Opens on this tab, its Claimable rewards (the home's "+N" pill) */
   tabRequest?: { tab: 'rewards'; at: number };
   /**
-   * The wide layout (media.gtMd), the way the wallet DeFi Portfolio lays
-   * out on desktop: a centered column, the network filter on the tab row,
-   * the allocation overview and open protocol cards with their holdings as
-   * tables. The data, the actions and the phone layout stay as they are.
+   * The wide layout (the desktop design width, useIsEarnDesktopDesign), the
+   * way the wallet DeFi Portfolio lays out on desktop: a centered column, the
+   * network filter on the tab row, the allocation overview and open protocol
+   * cards with their holdings as tables. The data, the actions and the phone layout stay as they are.
    */
   tableLayout?: boolean;
 } = {}) {
   const intl = useIntl();
   const isFocused = useIsFocused();
   const navigation = useAppNavigation();
+  // The phone design (P150-P169) once its phase is on: the apps and web
+  // under 768 px. Off, those widths keep the earlier phone layout and the
+  // apps their earlier data rules (PHONE-BUILD-PLAN §4.6)
+  const isPortfolioPhaseOn = useEarnPhonePhase('portfolio');
+  const isPhoneDesign = !tableLayout && isPortfolioPhaseOn;
+  // The lending markets the positions API leaves out (Aave, Kamino) are read
+  // here as the DeFi home reads them for its Net Worth, so the two totals
+  // agree: on web, and on the apps in the phone design (§2.2). The apps'
+  // earlier layout keeps the API's list
+  const readsLendingMarkets = !platformEnv.isNative || isPortfolioPhaseOn;
   const headerHeight = useHeaderHeight();
   const headerHeightCacheKey = useHeaderHeightCacheKey();
   const estimatedHeaderHeight = useNativeStackHeaderHeightEstimate();
   const tabBarHeight = useScrollContentTabBarOffset();
-  // Same inset ownership as the existing page (OK-59958): the settled height
-  // is remembered per device so the body is never hidden a second time.
+  // The header inset and whether it has settled (OK-59958): the settled
+  // height is remembered per device so the body is never hidden a second time.
   const { paddingTop: bodyPaddingTop, isSettled: isHeaderHeightSettled } =
     useSettledHeaderHeight(headerHeight, {
       cacheKey: headerHeightCacheKey,
@@ -240,6 +283,14 @@ export function MyPortfolioPage({
     activeAccount.indexedAccount?.id ||
     activeAccount.account?.id ||
     '';
+  // The account with its addresses: an external wallet keeps its id when it
+  // moves to another address, whose figures and sent deposits are its own
+  const accountScope = earnPortfolioAccountScope({
+    account: activeAccount.account,
+    indexedAccountId:
+      activeAccount.account?.indexedAccountId ||
+      activeAccount.indexedAccount?.id,
+  });
   const [networkSelection, setNetworkSelection] = useState<{
     accountKey: string;
     networkIds: string[];
@@ -268,15 +319,15 @@ export function MyPortfolioPage({
   // The account's positions in the lending markets, each market's answer as
   // the home last had it until this page's own lands
   const marketSource = useEarnBorrowMarketList({
-    isActive: isFocused && READS_LENDING_MARKETS,
+    isActive: isFocused && readsLendingMarkets,
   });
-  const lendingMarketList = READS_LENDING_MARKETS
+  const lendingMarketList = readsLendingMarkets
     ? marketSource.markets
     : NO_MARKETS;
   const lendingMarkets = useEarnDesktopAccountMarkets({
     markets: lendingMarketList,
-    isListReady: READS_LENDING_MARKETS ? marketSource.isReady : true,
-    isActive: isFocused && READS_LENDING_MARKETS,
+    isListReady: readsLendingMarkets ? marketSource.isReady : true,
+    isActive: isFocused && readsLendingMarkets,
     listGeneration: marketSource.generation,
     isListGenerationCurrent: marketSource.isGenerationCurrent,
   });
@@ -291,25 +342,42 @@ export function MyPortfolioPage({
     currencyId,
   );
   const homeNetWorth = homeFigures?.value;
+  // Total earned (PORT-01) for the networks the page is filtered to: with no
+  // filter, the home's own read of the account
+  const {
+    response: earningsResponse,
+    account: totalEarned,
+    getPosition: getPositionEarnings,
+    refresh: refreshTotalEarned,
+  } = usePortfolioEarnings({
+    accountId: activeAccount.account?.id,
+    networkId: getNetworkIdsMap().onekeyall,
+    indexedAccountId:
+      activeAccount.account?.indexedAccountId ||
+      activeAccount.indexedAccount?.id,
+    accountScope,
+    networkIds: selectedNetworkIds,
+  });
+  // The holdings read their own figures once there is an answer (state B)
+  const positionEarnings = useMemo(
+    () => (earningsResponse ? { getPosition: getPositionEarnings } : undefined),
+    [earningsResponse, getPositionEarnings],
+  );
   // Totals wait for every market. Once all requests have settled, successful
   // positions can still be managed while the unresolved markets retry.
   const hasLendingSnapshot =
-    lendingMarkets.isLoaded ||
-    (platformEnv.isDesktop && lendingMarkets.hasPositionSnapshot);
+    lendingMarkets.isLoaded || lendingMarkets.hasPositionSnapshot;
   const isFirstLoad =
-    isPositionsLoading || (READS_LENDING_MARKETS && !hasLendingSnapshot);
+    isPositionsLoading || (readsLendingMarkets && !hasLendingSnapshot);
   const lendingError =
-    READS_LENDING_MARKETS && (marketSource.hasError || lendingMarkets.hasError);
-  const desktopPositionsError = Boolean(
-    platformEnv.isDesktop && positionsError,
-  );
-  const portfolioError = lendingError || desktopPositionsError;
+    readsLendingMarkets && (marketSource.hasError || lendingMarkets.hasError);
+  const portfolioError = lendingError || positionsError;
   const isPositionListLoading =
     isPositionsLoading ||
-    (READS_LENDING_MARKETS && !hasLendingSnapshot && !lendingError);
+    (readsLendingMarkets && !hasLendingSnapshot && !lendingError);
   const shouldWaitForPositions =
     isPositionsLoading ||
-    (READS_LENDING_MARKETS &&
+    (readsLendingMarkets &&
       !hasLendingSnapshot &&
       !lendingMarkets.hasSettled &&
       !lendingError &&
@@ -322,7 +390,7 @@ export function MyPortfolioPage({
     if (shouldWaitForPositions) {
       return EMPTY_POSITIONS_RESPONSE;
     }
-    return READS_LENDING_MARKETS
+    return readsLendingMarkets
       ? withLendingMarketPositions({
           response: loadedResponse,
           entries: lendingMarkets.entries,
@@ -331,6 +399,7 @@ export function MyPortfolioPage({
       : loadedResponse;
   }, [
     shouldWaitForPositions,
+    readsLendingMarkets,
     lendingIndexedAccountId,
     lendingMarkets.entries,
     loadedResponse,
@@ -362,10 +431,15 @@ export function MyPortfolioPage({
       await Promise.all([
         refreshPositions(options),
         refreshRewards(),
-        READS_LENDING_MARKETS ? refreshLendingMarkets() : undefined,
+        readsLendingMarkets ? refreshLendingMarkets() : undefined,
       ]);
     },
-    [refreshLendingMarkets, refreshPositions, refreshRewards],
+    [
+      readsLendingMarkets,
+      refreshLendingMarkets,
+      refreshPositions,
+      refreshRewards,
+    ],
   );
   // Retry can be pressed again while one failed source is still reading.
   // The positions reader changes with its account and external address.
@@ -376,9 +450,7 @@ export function MyPortfolioPage({
     if (retryRef.current?.owner === refreshPositions)
       return retryRef.current.promise;
     const promise = Promise.all([
-      desktopPositionsError
-        ? refreshPositions({ failedOnly: true })
-        : undefined,
+      positionsError ? refreshPositions({ failedOnly: true }) : undefined,
       lendingError ? refreshLendingMarkets() : undefined,
     ])
       .then(() => undefined)
@@ -387,12 +459,7 @@ export function MyPortfolioPage({
       });
     retryRef.current = { owner: refreshPositions, promise };
     return promise;
-  }, [
-    desktopPositionsError,
-    lendingError,
-    refreshLendingMarkets,
-    refreshPositions,
-  ]);
+  }, [positionsError, lendingError, refreshLendingMarkets, refreshPositions]);
 
   // The lending cards' own transactions (Withdraw, Repay, collateral,
   // E-Mode), which the Earn filter below never sees: it reads Earn's stake
@@ -429,7 +496,7 @@ export function MyPortfolioPage({
     tagMatcher: isLendingTxTag,
     onRefresh: refreshLendingCards,
     onRefreshDelayMs: LENDING_TX_SETTLE_DELAY_MS,
-    isActive: READS_LENDING_MARKETS,
+    isActive: readsLendingMarkets,
   });
   // A lending window (Withdraw, Repay) closes on its transaction's final
   // state, so the page may never see it pending: the cards read their
@@ -487,40 +554,37 @@ export function MyPortfolioPage({
     (id: ETranslations) => intl.formatMessage({ id }),
     [intl],
   );
+  // A market whose read failed keeps its last rows, read-only, on a card
+  // that names it and retries it (PORT-06)
+  const failedMarketKeys = useMemo(
+    () =>
+      lendingError
+        ? failedLendingMarketKeys(lendingMarkets.entries)
+        : NO_MARKET_KEYS,
+    [lendingError, lendingMarkets.entries],
+  );
   const view = useMemo(() => {
-    let unavailable = platformEnv.isDesktop ? readOnlyPositions : undefined;
-    if (platformEnv.isDesktop && lendingError) {
-      const staleMarkets = new Set(
-        lendingMarkets.entries
-          .filter(
-            (entry) =>
-              entry.accountDataUnavailable || entry.accountIdentityUnverified,
-          )
-          .map((entry) => buildBorrowMarketKey(entry.market)),
-      );
-      if (staleMarkets.size) {
-        const retained = Object.values(response.positions)
-          .flat()
-          .filter(
-            (position) =>
-              position.source.provider === EARN_LENDING_MARKET_SOURCE &&
-              staleMarkets.has(position.groupId),
-          );
-        unavailable = new Set([...(unavailable ?? []), ...retained]);
+    let unavailable = readOnlyPositions;
+    if (failedMarketKeys.size) {
+      const retained = Object.values(response.positions)
+        .flat()
+        .filter((position) =>
+          isFailedLendingMarketPosition(position, failedMarketKeys),
+        );
+      if (retained.length) {
+        unavailable = new Set([...unavailable, ...retained]);
       }
     }
-    return buildEarnPortfolioView({
+    const built = buildEarnPortfolioView({
       response,
       translate,
       readOnlyPositions: unavailable,
     });
-  }, [
-    response,
-    translate,
-    readOnlyPositions,
-    lendingError,
-    lendingMarkets.entries,
-  ]);
+    return {
+      ...built,
+      protocols: markFailedLendingCards(built.protocols, failedMarketKeys),
+    };
+  }, [response, translate, readOnlyPositions, failedMarketKeys]);
   const positions = useMemo(
     () => Object.values(response.positions).flat(),
     [response],
@@ -532,33 +596,72 @@ export function MyPortfolioPage({
     (tx: IStakePendingTx) =>
       [
         EEarnLabels.Stake,
+        // A deposit the Earn panel swaps into (a Pendle PT)
+        EEarnLabels.Buy,
         EEarnLabels.Withdraw,
         EEarnLabels.Sell,
         EEarnLabels.Claim,
       ].includes(tx.stakingInfo.label),
     [],
   );
-  const { filteredTxs: pendingTxs = [] } = useStakingPendingTxsByInfo({
+  const {
+    filteredTxs: pendingTxs = NO_PENDING_TXS,
+    isLoading: isPendingTxsLoading,
+  } = useStakingPendingTxsByInfo({
     filter: pendingTxsFilter,
     onRefresh: refreshAll,
     onRefreshDelayMs: STAKING_TX_SETTLE_DELAY_MS,
   });
-  const pendingCountByProvider = useMemo(() => {
-    const tagToProvider = new Map<string, string>();
-    positions.forEach((position) => {
-      tagToProvider.set(positionPendingTag(position), position.protocol);
+  // A first deposit sent and not read yet stands on a Pending card, which no
+  // total, split or network count takes in; the card its holding lands on
+  // flashes once (D174, D173)
+  const isPortfolioSettled =
+    !isPositionListLoading &&
+    !portfolioError &&
+    (!readsLendingMarkets ||
+      lendingMarkets.isLoaded ||
+      lendingMarkets.hasSettled);
+  const { deposits: sentDeposits, landing: landingCardRequest } =
+    useSentDepositCards({
+      accountKey: accountScope,
+      pendingTxs,
+      positions,
+      protocols: view.protocols,
+      // The pending list read too: before it, every kept deposit would look
+      // as if it had left it
+      isSettled: isPortfolioSettled && !isPendingTxsLoading,
     });
-    const counts: Record<string, number> = {};
+  // Each card's in-flight count, by card key (its protocol on its network): a
+  // tx into a holding the page shows counts on that holding's card, a sent
+  // deposit on its Pending card's
+  const pendingCountByProvider = useMemo(() => {
+    const tagToCard = new Map<string, string>();
+    Object.entries(response.positions).forEach(([networkId, held]) =>
+      held.forEach((position) => {
+        tagToCard.set(
+          `${networkId}|${positionPendingTag(position)}`,
+          defiUtils.buildProtocolMapKey({
+            protocol: position.protocol,
+            networkId,
+          }),
+        );
+      }),
+    );
+    const sentTxIds = new Set(sentDeposits.map((deposit) => deposit.tx.id));
+    const counts = sentDepositPendingCounts(sentDeposits);
     pendingTxs.forEach((tx) => {
-      const provider = tx.stakingInfo.tags
-        ?.map((tag) => tagToProvider.get(tag))
+      if (sentTxIds.has(tx.id)) {
+        return;
+      }
+      const card = tx.stakingInfo.tags
+        ?.map((tag) => tagToCard.get(`${tx.decodedTx.networkId}|${tag}`))
         .find(Boolean);
-      if (provider) {
-        counts[provider] = (counts[provider] ?? 0) + 1;
+      if (card) {
+        counts[card] = (counts[card] ?? 0) + 1;
       }
     });
     return counts;
-  }, [pendingTxs, positions]);
+  }, [pendingTxs, response, sentDeposits]);
 
   const networkAssetCounts = useMemo(
     () => countEarnPositionsByNetwork(view.protocols),
@@ -594,9 +697,31 @@ export function MyPortfolioPage({
     () => filterEarnProtocolsByNetworks(view.protocols, selectedNetworkIds),
     [view.protocols, selectedNetworkIds],
   );
+  const sentDepositCards = useMemo(
+    () =>
+      filterEarnProtocolsByNetworks(
+        buildSentDepositProtocols({
+          deposits: sentDeposits,
+          translate,
+          currencyId,
+        }),
+        selectedNetworkIds,
+      ),
+    [currencyId, selectedNetworkIds, sentDeposits, translate],
+  );
   // A Your loans card asks for its market: the card of that market's
   // protocol on its network, once the market's rows are in
   const focusCardRequest = useMemo(() => {
+    // The apps' earlier layout has no way to a card: it comes with the phone
+    // design (useCardFocus.native)
+    if (platformEnv.isNative && !isPortfolioPhaseOn) {
+      return undefined;
+    }
+    // Only the Assets tab on screen takes it: a hidden one would use it up
+    // and move nothing
+    if (primaryTab !== 'assets') {
+      return undefined;
+    }
     if (!tableLayout && focusRequest && !marketRequest) {
       const cardKeys = visibleProtocols
         .filter((p) =>
@@ -611,7 +736,28 @@ export function MyPortfolioPage({
     return marketRequest && cardKey
       ? { cardKeys: [cardKey], at: marketRequest.at }
       : undefined;
-  }, [focusRequest, marketRequest, tableLayout, visibleProtocols]);
+  }, [
+    focusRequest,
+    isPortfolioPhaseOn,
+    marketRequest,
+    primaryTab,
+    tableLayout,
+    visibleProtocols,
+  ]);
+  // A new way to a card (the home's card, a Your loans row) turns the page to
+  // Assets, where the card is
+  const cardRequestAt = marketRequest?.at ?? focusRequest?.at;
+  const handledCardRequestAtRef = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (
+      cardRequestAt === undefined ||
+      handledCardRequestAtRef.current === cardRequestAt
+    ) {
+      return;
+    }
+    handledCardRequestAtRef.current = cardRequestAt;
+    setPrimaryTab('assets');
+  }, [cardRequestAt]);
   const claimableGroups = useMemo(
     () => buildEarnClaimableRewardGroups(visibleProtocols),
     [visibleProtocols],
@@ -626,10 +772,9 @@ export function MyPortfolioPage({
   const rewardsHeaderFiat = useMemo(
     () =>
       sumRewardsHeaderFiat({
-        ledgerRewardsFiatValue:
-          platformEnv.isDesktop && rewardsError
-            ? undefined
-            : rewards?.totals.rewards,
+        ledgerRewardsFiatValue: rewardsError
+          ? undefined
+          : rewards?.totals.rewards,
         positionRewardsValue:
           sumEarnClaimableRewards(view.protocols) +
           sumEarnPendingRewards(view.protocols),
@@ -655,6 +800,7 @@ export function MyPortfolioPage({
   // outlived an account switch opens nothing of the account it left.
   const filterAccountKeyRef = useRef(filterAccountKey);
   filterAccountKeyRef.current = filterAccountKey;
+  const isOrderInWindow = useWithdrawOrderInWindow();
 
   // A card's Redeem opens the withdrawal the detail page's Redeem opens.
   // Most providers take an amount on the manage page's withdraw tab. A
@@ -684,7 +830,9 @@ export function MyPortfolioPage({
             onStakeWithdrawSuccess: onSuccess,
           },
         });
-      if (!byOrder) {
+      // Off native, and on native once the phone's withdraw sheet ships
+      // (P252), a per-stake provider lists its stakes in the withdraw sheet
+      if (!byOrder || isOrderInWindow(target.provider)) {
         openManagePage();
         return;
       }
@@ -754,6 +902,7 @@ export function MyPortfolioPage({
       }
     },
     [
+      isOrderInWindow,
       navigation,
       refreshAll,
       selectedAccount.othersWalletAccountId,
@@ -762,45 +911,32 @@ export function MyPortfolioPage({
     ],
   );
 
-  // Pointed at or focused, a row's Redeem reads its withdraw form's ways out
-  // ahead, once per row on this page, for the account the press would use
+  // Pointed at or focused, a row's Withdraw reads ahead the manage page its
+  // press opens (WD-19), once per row and account on this page, under the
+  // ids that page resolves, so it opens on its figures
   const warmedRedeemsRef = useRef(new Set<string>());
   const handleWarmRedeem = useCallback(
-    (target: IEarnPositionManageTarget, inputTokenAddress: string) => {
+    (target: IEarnPositionManageTarget) => {
       const key = [
         filterAccountKeyRef.current,
         target.networkId,
         target.provider,
         target.symbol,
         target.vault ?? '',
-        inputTokenAddress,
       ].join('|');
       if (warmedRedeemsRef.current.has(key)) {
         return;
       }
       warmedRedeemsRef.current.add(key);
-      void (async () => {
-        const earnAccount =
-          await backgroundApiProxy.serviceStaking.getEarnAccount({
-            accountId: selectedAccount.othersWalletAccountId || '',
-            networkId: target.networkId,
-            indexedAccountId:
-              selectedAccount.indexedAccountId ||
-              activeAccount.indexedAccount?.id,
-            btcOnlyTaproot: true,
-          });
-        if (!earnAccount) {
-          return;
-        }
-        await warmWithdrawWaysOut({
-          accountId: earnAccount.accountId,
-          networkId: target.networkId,
-          providerName: target.provider,
-          symbol: target.symbol,
-          vault: target.vault,
-          inputTokenAddress,
-        });
-      })().catch(() => undefined);
+      void warmManagePageData({
+        accountId: selectedAccount.othersWalletAccountId || '',
+        indexedAccountId:
+          selectedAccount.indexedAccountId || activeAccount.indexedAccount?.id,
+        networkId: target.networkId,
+        symbol: target.symbol as ISupportedSymbol,
+        provider: target.provider,
+        vault: target.vault,
+      });
     },
     [
       selectedAccount.othersWalletAccountId,
@@ -839,21 +975,42 @@ export function MyPortfolioPage({
       onSelectionChange={setSelectedNetworkIds}
       variant="compact"
       PillComponent={tableLayout ? NetworkFilterPill : undefined}
-      closeOnSelectAll={Boolean(platformEnv.isDesktop && tableLayout)}
       keepSheetLayout={platformEnv.isNativeIOS}
     />
   );
   // The lending-market supplement only contributes principal. Ledger totals and
   // priced position rewards can be displayed independently of principal pricing.
-  const rewardsIncomplete = Boolean(
-    platformEnv.isDesktop &&
-    (isRewardsFirstReadPending ||
-      rewardsError ||
-      isPositionsLoading ||
-      desktopPositionsError),
-  );
+  const rewardsIncomplete =
+    isRewardsFirstReadPending ||
+    rewardsError ||
+    isPositionsLoading ||
+    positionsError;
   const rewardsUnknown =
     rewardsIncomplete && !new BigNumber(rewardsHeaderFiat).gt(0);
+  const rewardsReadFailed = rewardsError || positionsError;
+  // Unknown only while a source is still being read, none having failed: the
+  // phone header keeps its skeleton rather than a dash
+  const isRewardsFigureLoading = rewardsUnknown && !rewardsReadFailed;
+  // The page's top is Net Worth's: Rewards states its figure in its tab
+  // (11-12; P150, P159)
+  let rewardsTabFigure: ReactNode;
+  if (tableLayout) {
+    rewardsTabFigure = (
+      <EarnPortfolioRewardsTabFigure
+        value={rewardsHeaderFiat}
+        isLoading={rewardsUnknown}
+        onPress={() => handleTabChange('rewards')}
+      />
+    );
+  } else if (isPhoneDesign) {
+    rewardsTabFigure = (
+      <PortfolioPhoneRewardsFigure
+        value={rewardsHeaderFiat}
+        isLoading={rewardsUnknown}
+        showInfo={primaryTab === 'rewards'}
+      />
+    );
+  }
   const tabs = (
     <UnderlineTabs<IPrimaryTab>
       tabs={[
@@ -868,17 +1025,7 @@ export function MyPortfolioPage({
           label: intl.formatMessage({
             id: ETranslations.earn_rewards,
           }),
-          // The wide page's top is Net Worth's: Rewards states its figure
-          // in its tab (11-12)
-          figure: tableLayout ? (
-            <EarnPortfolioRewardsTabFigure
-              value={rewardsHeaderFiat}
-              isLoading={
-                platformEnv.isDesktop ? rewardsUnknown : isRewardsLoading
-              }
-              onPress={() => handleTabChange('rewards')}
-            />
-          ) : undefined,
+          figure: rewardsTabFigure,
         },
       ]}
       value={primaryTab}
@@ -888,41 +1035,50 @@ export function MyPortfolioPage({
     />
   );
 
-  const retryFromNetWorth = Boolean(
-    platformEnv.isDesktop && portfolioError && view.protocols.length > 0,
-  );
+  const retryFromNetWorth = portfolioError && view.protocols.length > 0;
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const handleRefresh = useCallback(async () => {
     setIsManualRefreshing(true);
     try {
-      if (retryFromNetWorth && primaryTab === 'assets') {
-        await retryPortfolioSources();
-      } else {
-        await refreshAll();
-      }
+      await Promise.all([
+        retryFromNetWorth && primaryTab === 'assets'
+          ? retryPortfolioSources()
+          : refreshAll(),
+        // A failed Total earned read keeps the line it shows; the positions'
+        // refresh is what the user waits on
+        refreshTotalEarned().catch(() => undefined),
+      ]);
     } finally {
       setIsManualRefreshing(false);
     }
-  }, [primaryTab, refreshAll, retryFromNetWorth, retryPortfolioSources]);
+  }, [
+    primaryTab,
+    refreshAll,
+    refreshTotalEarned,
+    retryFromNetWorth,
+    retryPortfolioSources,
+  ]);
 
-  const totalsUnavailable = Boolean(
-    platformEnv.isDesktop &&
-    (portfolioError || view.principalValue.hasUnavailableValue),
-  );
+  const totalsUnavailable =
+    portfolioError || view.principalValue.hasUnavailableValue;
   const hasPartialValue =
     totalsUnavailable && view.principalValue.hasAvailableValue;
   const isValueUnknown = totalsUnavailable && !hasPartialValue;
   const portfolioTotal = String(view.totalValue);
+  // The apps' earlier layout states the page's own total and the home's
+  // day's earnings as handed over; the other layouts share one rule (§2.2)
+  const keepsEarlierNativeFigures = platformEnv.isNative && !isPortfolioPhaseOn;
   const shownNetWorth =
-    hasPartialValue || platformEnv.isNative
+    hasPartialValue || keepsEarlierNativeFigures
       ? portfolioTotal
       : (homeNetWorth ?? portfolioTotal);
   const isEmptyAssets =
     !isPositionListLoading && !portfolioError && !view.protocols.length;
   // Direct navigation may have no figures published by the home page.
   const headerEarnings = useMemo(() => {
-    if (!platformEnv.isDesktop) return homeFigures?.earnings24h;
-    if (!tableLayout || isEmptyAssets) return undefined;
+    if (keepsEarlierNativeFigures) return homeFigures?.earnings24h;
+    // Web's earlier phone layout states none
+    if ((!tableLayout && !isPhoneDesign) || isEmptyAssets) return undefined;
     if (!isFirstLoad && !portfolioError && !readOnlyPositions?.size) {
       return (
         getPortfolioEarnings24h(loadedResponse, lendingMarkets.entries) ??
@@ -931,7 +1087,9 @@ export function MyPortfolioPage({
     }
     return homeFigures?.earnings24h;
   }, [
+    keepsEarlierNativeFigures,
     tableLayout,
+    isPhoneDesign,
     isEmptyAssets,
     homeFigures?.earnings24h,
     isFirstLoad,
@@ -953,26 +1111,39 @@ export function MyPortfolioPage({
       onPress={handleRefresh}
     />
   );
-  const regularHeader = tableLayout ? (
-    <EarnPortfolioDesktopHeader
-      netWorth={isValueUnknown ? undefined : shownNetWorth}
-      earnings24h={headerEarnings}
-      showEarnings={Boolean(platformEnv.isDesktop && view.protocols.length)}
-      change24h={totalsUnavailable ? undefined : homeFigures?.change24h}
-      isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
-      isActive={isFocused}
-      refreshButton={
-        !isValueUnknown || retryFromNetWorth ? refreshButton : undefined
-      }
-    />
-  ) : (
-    <PortfolioTotalsHeader
-      refreshButton={retryFromNetWorth ? refreshButton : undefined}
-      defiAssetsFiatValue={isValueUnknown ? undefined : shownNetWorth}
-      rewardsFiatValue={rewardsUnknown ? undefined : rewardsHeaderFiat}
-      isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
-    />
-  );
+  // The apps refresh with a pull (12-06 Q8): there the button only retries
+  // a source that failed
+  const showsRefreshButton = platformEnv.isNative
+    ? retryFromNetWorth
+    : !isValueUnknown || retryFromNetWorth;
+  const regularHeader =
+    tableLayout || isPhoneDesign ? (
+      <EarnPortfolioDesktopHeader
+        phone={isPhoneDesign}
+        netWorth={isValueUnknown ? undefined : shownNetWorth}
+        earnings24h={headerEarnings}
+        totalEarned={totalEarned}
+        isTotalEarnedPaused={!isFocused}
+        showEarnings={
+          (isPhoneDesign || isEarnDesktopDesignPlatform()) &&
+          view.protocols.length > 0
+        }
+        isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
+        refreshButton={showsRefreshButton ? refreshButton : undefined}
+      />
+    ) : (
+      <PortfolioTotalsHeader
+        refreshButton={retryFromNetWorth ? refreshButton : undefined}
+        defiAssetsFiatValue={isValueUnknown ? undefined : shownNetWorth}
+        rewardsFiatValue={
+          rewardsUnknown && rewardsReadFailed ? undefined : rewardsHeaderFiat
+        }
+        isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
+        isRewardsLoading={isRewardsFigureLoading}
+        totalEarned={totalEarned}
+        isTotalEarnedPaused={!isFocused}
+      />
+    );
 
   return (
     <Page>
@@ -998,120 +1169,141 @@ export function MyPortfolioPage({
             />
           }
         >
-          <PortfolioPendingTxsProvider value={{ onRefresh: refreshAll }}>
-            <PortfolioTableLayoutContext.Provider value={tableLayout}>
-              <YStack
-                {...(tableLayout
-                  ? {
-                      width: '100%',
-                      maxWidth: TABLE_LAYOUT_MAX_WIDTH,
-                      alignSelf: 'center',
-                      py: '$6',
-                    }
-                  : { py: '$2' })}
-              >
-                {/* DeFi Assets leaves the positions' rewards out; Rewards counts them.
+          <EarnEarningsPeriodProvider>
+            <PortfolioPositionEarningsContext.Provider value={positionEarnings}>
+              <PortfolioPendingTxsProvider value={{ onRefresh: refreshAll }}>
+                <PortfolioTableLayoutContext.Provider value={tableLayout}>
+                  <PortfolioPhoneDesignContext.Provider value={isPhoneDesign}>
+                    <PortfolioColumn isPhoneDesign={isPhoneDesign}>
+                      <YStack
+                        {...(tableLayout
+                          ? {
+                              width: '100%',
+                              maxWidth: TABLE_LAYOUT_MAX_WIDTH,
+                              alignSelf: 'center',
+                              py: '$6',
+                            }
+                          : { py: '$2' })}
+                      >
+                        {/* DeFi Assets leaves the positions' rewards out; Rewards counts them.
                     On web the total is the home's Net Worth, the same figure
-                    under the same name (demo 10-29) */}
-                {(!portfolioError || totalsUnavailable) && regularHeader}
-                {portfolioError && !retryFromNetWorth ? (
-                  <EarnAccountMarketsError onRetry={retryPortfolioSources} />
-                ) : null}
-                {tableLayout ? (
-                  // One row for the tabs and the filter both tabs share
-                  <XStack
-                    mx="$5"
-                    mb="$5"
-                    ai="center"
-                    jc="space-between"
-                    gap="$4"
-                    borderBottomWidth="$px"
-                    borderBottomColor="$borderSubdued"
-                  >
-                    {tabs}
-                    {platformEnv.isDesktop &&
-                    primaryTab === 'assets' &&
-                    availableNetworkIds.length === 0 &&
-                    selectedNetworkIds.length === 0
-                      ? null
-                      : networkFilter}
-                  </XStack>
-                ) : (
-                  tabs
-                )}
-                {isTabMounted('assets') ? (
-                  <YStack
-                    display={tabDisplay('assets')}
-                    {...tabMotion('assets')}
-                  >
-                    <PortfolioLendingActionsProvider value={lendingActions}>
-                      {tableLayout ? (
-                        <DeFiAssetsDesktopTab
-                          focusRequest={focusRequest}
-                          focusCardRequest={focusCardRequest}
-                          protocols={visibleProtocols}
-                          isLoading={isPositionListLoading}
-                          isUnavailable={portfolioError}
-                          isNetworkFiltered={selectedNetworkIds.length > 0}
-                          onClearNetworkFilter={clearSelectedNetworks}
-                          pendingCountByProvider={pendingCountByProvider}
-                          onManage={handleManage}
-                          onRedeem={handleRedeem}
-                          onWarmRedeem={handleWarmRedeem}
-                        />
-                      ) : (
-                        <DeFiAssetsTab
-                          focusCardRequest={focusCardRequest}
-                          protocols={visibleProtocols}
-                          isLoading={isPositionListLoading}
-                          isUnavailable={portfolioError}
-                          pendingCountByProvider={pendingCountByProvider}
-                          networkFilter={networkFilter}
-                          onManage={handleManage}
-                          onRedeem={handleRedeem}
-                          onWarmRedeem={handleWarmRedeem}
-                        />
-                      )}
-                    </PortfolioLendingActionsProvider>
-                  </YStack>
-                ) : null}
-                {isTabMounted('rewards') ? (
-                  <YStack
-                    display={tabDisplay('rewards')}
-                    {...tabMotion('rewards')}
-                  >
-                    <RewardsTab
-                      stage={stage}
-                      onStageChange={setStage}
-                      rewards={rewards}
-                      isLoading={
-                        isRewardsLoading ||
-                        Boolean(
-                          platformEnv.isDesktop && isRewardsFirstReadPending,
-                        )
-                      }
-                      isLedgerUnavailable={
-                        platformEnv.isDesktop && rewardsError
-                      }
-                      isPositionsUnavailable={desktopPositionsError}
-                      isPositionsLoading={
-                        platformEnv.isDesktop && shouldWaitForPositions
-                      }
-                      onRetryLedger={
-                        platformEnv.isDesktop ? refreshRewards : undefined
-                      }
-                      isLoadingMore={isRewardsLoadingMore}
-                      claimableGroups={claimableGroups}
-                      pendingGroups={pendingGroups}
-                      positions={positions}
-                      networkFilter={tableLayout ? null : networkFilter}
-                      onManage={handleManage}
-                    />
-                  </YStack>
-                ) : null}
-              </YStack>
-            </PortfolioTableLayoutContext.Provider>
-          </PortfolioPendingTxsProvider>
+                    under the same name (demo 10-29). A failed read keeps the
+                    header, its figures unknown, above the one error line */}
+                        {regularHeader}
+                        {portfolioError && !retryFromNetWorth ? (
+                          <EarnAccountMarketsError
+                            onRetry={retryPortfolioSources}
+                          />
+                        ) : null}
+                        {tableLayout ? (
+                          // One row for the tabs and the filter both tabs share
+                          <XStack
+                            mx="$5"
+                            mb="$5"
+                            ai="center"
+                            jc="space-between"
+                            gap="$4"
+                            borderBottomWidth="$px"
+                            borderBottomColor="$borderSubdued"
+                          >
+                            {tabs}
+                            {isEarnDesktopDesignPlatform() &&
+                            primaryTab === 'assets' &&
+                            availableNetworkIds.length === 0 &&
+                            selectedNetworkIds.length === 0
+                              ? null
+                              : networkFilter}
+                          </XStack>
+                        ) : (
+                          tabs
+                        )}
+                        {isTabMounted('assets') ? (
+                          <YStack
+                            display={tabDisplay('assets')}
+                            {...tabMotion('assets')}
+                          >
+                            <PortfolioLendingActionsProvider
+                              value={lendingActions}
+                            >
+                              {tableLayout ? (
+                                <DeFiAssetsDesktopTab
+                                  focusRequest={
+                                    primaryTab === 'assets'
+                                      ? focusRequest
+                                      : undefined
+                                  }
+                                  focusCardRequest={focusCardRequest}
+                                  landingCardRequest={landingCardRequest}
+                                  protocols={visibleProtocols}
+                                  sentDepositCards={sentDepositCards}
+                                  isLoading={isPositionListLoading}
+                                  isUnavailable={portfolioError}
+                                  isNetworkFiltered={
+                                    selectedNetworkIds.length > 0
+                                  }
+                                  onClearNetworkFilter={clearSelectedNetworks}
+                                  pendingCountByProvider={
+                                    pendingCountByProvider
+                                  }
+                                  onManage={handleManage}
+                                  onRedeem={handleRedeem}
+                                  onWarmRedeem={handleWarmRedeem}
+                                />
+                              ) : (
+                                <DeFiAssetsTab
+                                  focusCardRequest={focusCardRequest}
+                                  landingCardRequest={landingCardRequest}
+                                  protocols={visibleProtocols}
+                                  sentDepositCards={sentDepositCards}
+                                  isLoading={isPositionListLoading}
+                                  isUnavailable={portfolioError}
+                                  isNetworkFiltered={
+                                    selectedNetworkIds.length > 0
+                                  }
+                                  onClearNetworkFilter={clearSelectedNetworks}
+                                  pendingCountByProvider={
+                                    pendingCountByProvider
+                                  }
+                                  networkFilter={networkFilter}
+                                  onManage={handleManage}
+                                  onRedeem={handleRedeem}
+                                  onWarmRedeem={handleWarmRedeem}
+                                />
+                              )}
+                            </PortfolioLendingActionsProvider>
+                          </YStack>
+                        ) : null}
+                        {isTabMounted('rewards') ? (
+                          <YStack
+                            display={tabDisplay('rewards')}
+                            {...tabMotion('rewards')}
+                          >
+                            <RewardsTab
+                              stage={stage}
+                              onStageChange={setStage}
+                              rewards={rewards}
+                              isLoading={
+                                isRewardsLoading || isRewardsFirstReadPending
+                              }
+                              isLedgerUnavailable={rewardsError}
+                              isPositionsUnavailable={positionsError}
+                              isPositionsLoading={shouldWaitForPositions}
+                              onRetryLedger={refreshRewards}
+                              isLoadingMore={isRewardsLoadingMore}
+                              claimableGroups={claimableGroups}
+                              pendingGroups={pendingGroups}
+                              positions={positions}
+                              networkFilter={tableLayout ? null : networkFilter}
+                            />
+                          </YStack>
+                        ) : null}
+                      </YStack>
+                    </PortfolioColumn>
+                  </PortfolioPhoneDesignContext.Provider>
+                </PortfolioTableLayoutContext.Provider>
+              </PortfolioPendingTxsProvider>
+            </PortfolioPositionEarningsContext.Provider>
+          </EarnEarningsPeriodProvider>
         </ScrollView>
       </Page.Body>
     </Page>

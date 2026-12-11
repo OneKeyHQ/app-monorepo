@@ -137,7 +137,14 @@ function DeFiPortfolioStackedBar({
     return (
       <YStack gap="$2" width="100%">
         <Skeleton height={height} radius={8} {...STACKED_BAR_CHROME} />
-        <XStack gap="$3" rowGap="$1.5" flexWrap="wrap">
+        <XStack
+          gap="$3"
+          rowGap="$1.5"
+          flexWrap="wrap"
+          // The legend's 20px line, so nothing below moves.
+          alignItems="center"
+          minHeight={20}
+        >
           <Skeleton height={14} radius={7} width={104} />
           <Skeleton height={14} radius={7} width={92} />
           <Skeleton height={14} radius={7} width={116} />

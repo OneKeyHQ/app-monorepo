@@ -3,13 +3,14 @@
  */
 /* eslint-disable import/first */
 
-// OK-64027: the home Tron energy / bandwidth card. On an account switch it
+// OK-64027: the home Tron energy / bandwidth figures (first a card in the
+// banner row, now one line under the total). On an account switch they
 // painted 0/0 for the first frames (loading state not started yet), then a
 // skeleton, then the values — and every switch paid the full network read
-// even for an account it had shown before. The card now keys its cache per
-// account: a known account paints its last values at once, an unknown one
-// shows the skeleton (never 0/0), and a previous account's figures never
-// stand in for the current one.
+// even for an account shown before. The cache is keyed per account: a known
+// account paints its last values at once, an unknown one shows the skeleton
+// (never 0/0), and a previous account's figures never stand in for the
+// current one.
 
 if (typeof globalThis.requestIdleCallback === 'undefined') {
   (globalThis as any).requestIdleCallback = (cb: () => void) =>
@@ -41,6 +42,20 @@ jest.mock('@onekeyhq/components', () => {
   const deferredPromiseModule = require('../../../../components/src/hooks/useDeferredPromise');
   const netInfoModule = require('../../../../components/src/hooks/useNetInfo');
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  // The summary line names itself for screen readers.
+  const Row = ({
+    children,
+    testID,
+    'aria-label': ariaLabel,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+    'aria-label'?: string;
+  }) => (
+    <div data-testid={testID} aria-label={ariaLabel}>
+      {children}
+    </div>
+  );
   const Text = ({ children }: { children?: ReactNode }) => (
     <span>{children}</span>
   );
@@ -51,12 +66,13 @@ jest.mock('@onekeyhq/components', () => {
     useDeferredPromise: deferredPromiseModule.useDeferredPromise,
     useNetInfo: netInfoModule.useNetInfo,
     Stack: Box,
-    XStack: Box,
+    XStack: Row,
     YStack: Box,
     SizableText: Text,
     NumberSizeableText: Text,
     Progress: Box,
     Button: Box,
+    Icon: () => null,
     Skeleton: () => <div data-testid="tron-resource-skeleton" />,
     Dialog: { show: jest.fn() },
     useDialogInstance: () => ({ close: async () => {} }),
@@ -80,12 +96,6 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
   openUrlInApp: jest.fn(),
-}));
-
-jest.mock('../../views/Borrow/components/CircleProgress', () => ({
-  CircleProgress: ({ children }: { children?: ReactNode }) => (
-    <div>{children}</div>
-  ),
 }));
 
 const mockFetchTronAccountResources = jest.fn<Promise<unknown>, [unknown]>();
@@ -113,7 +123,7 @@ import {
 
 import { registerSwrCacheMutationInvalidation } from '../../utils/swrCacheMutationInvalidation';
 
-import { TronResourceBannerCard } from './TronResource';
+import { TronResourceSummary } from './TronResource';
 
 /*
 yarn jest packages/kit/src/components/Resource/TronResource.test.tsx
@@ -157,15 +167,16 @@ async function flushScheduledRead() {
   });
 }
 
-function renderCard(accountId: string) {
+function renderSummary(accountId: string) {
   return render(
-    <TronResourceBannerCard
-      accountId={accountId}
-      networkId={NETWORK_ID}
-      width={200}
-      height={88}
-    />,
+    <TronResourceSummary accountId={accountId} networkId={NETWORK_ID} />,
   );
+}
+
+function summaryLabel() {
+  return screen
+    .queryByTestId('tron-resource-summary')
+    ?.getAttribute('aria-label');
 }
 
 function hasSkeleton() {
@@ -178,7 +189,7 @@ function showsResources(resources: typeof RESOURCES_A) {
   );
 }
 
-describe('TronResourceBannerCard (OK-64027)', () => {
+describe('TronResourceSummary (OK-64027)', () => {
   beforeEach(() => {
     swrCacheUtils.clearAll();
     mockFetchTronAccountResources.mockReset();
@@ -188,7 +199,7 @@ describe('TronResourceBannerCard (OK-64027)', () => {
     const request = createDeferred<typeof RESOURCES_A>();
     mockFetchTronAccountResources.mockReturnValue(request.promise);
 
-    renderCard(ACCOUNT_A);
+    renderSummary(ACCOUNT_A);
 
     // First frame: the read has not even started yet.
     expect(hasSkeleton()).toBe(true);
@@ -218,7 +229,7 @@ describe('TronResourceBannerCard (OK-64027)', () => {
       createDeferred<typeof RESOURCES_B>().promise,
     );
 
-    renderCard(ACCOUNT_B);
+    renderSummary(ACCOUNT_B);
 
     expect(hasSkeleton()).toBe(false);
     expect(showsResources(RESOURCES_B)).toBe(true);
@@ -235,7 +246,7 @@ describe('TronResourceBannerCard (OK-64027)', () => {
       .mockReturnValueOnce(requestA.promise)
       .mockReturnValueOnce(requestB.promise);
 
-    const { rerender } = renderCard(ACCOUNT_A);
+    const { rerender } = renderSummary(ACCOUNT_A);
     await flushScheduledRead();
     await act(async () => {
       requestA.resolve(RESOURCES_A);
@@ -244,12 +255,7 @@ describe('TronResourceBannerCard (OK-64027)', () => {
     expect(showsResources(RESOURCES_A)).toBe(true);
 
     rerender(
-      <TronResourceBannerCard
-        accountId={ACCOUNT_B}
-        networkId={NETWORK_ID}
-        width={200}
-        height={88}
-      />,
+      <TronResourceSummary accountId={ACCOUNT_B} networkId={NETWORK_ID} />,
     );
 
     // Synchronously on the switch: account A's figures are gone.
@@ -288,7 +294,7 @@ describe('TronResourceBannerCard (OK-64027)', () => {
       createDeferred<typeof RESOURCES_A>().promise,
     );
 
-    renderCard(ACCOUNT_A);
+    renderSummary(ACCOUNT_A);
 
     expect(hasSkeleton()).toBe(true);
     expect(showsResources(RESOURCES_A)).toBe(false);
@@ -305,7 +311,7 @@ describe('TronResourceBannerCard (OK-64027)', () => {
     const request = createDeferred<typeof RESOURCES_B>();
     mockFetchTronAccountResources.mockReturnValue(request.promise);
 
-    renderCard(ACCOUNT_B);
+    renderSummary(ACCOUNT_B);
     await flushScheduledRead();
 
     const error = { autoToast: true, message: 'Request timeout' };
@@ -316,7 +322,56 @@ describe('TronResourceBannerCard (OK-64027)', () => {
 
     expect(hasSkeleton()).toBe(false);
     expect(showsResources(RESOURCES_B)).toBe(true);
-    // The silent card refresh must not surface the proxy error toast.
+    // The silent refresh must not surface the proxy error toast.
     expect(error.autoToast).toBe(false);
+  });
+
+  it('shows the available amount alone when nothing is staked', async () => {
+    const request = createDeferred<typeof RESOURCES_A>();
+    mockFetchTronAccountResources.mockReturnValue(request.promise);
+
+    renderSummary(ACCOUNT_A);
+    await flushScheduledRead();
+    await act(async () => {
+      request.resolve({
+        energyAvailable: '0',
+        energyTotal: '0',
+        netAvailable: '600',
+        netTotal: '600',
+      });
+      await request.promise;
+    });
+
+    // "0 / 0" reads as broken data; a real total keeps its "/ total".
+    expect(summaryLabel()).toBe('global_energy 0, global_bandwidth 600 / 600');
+    expect(screen.queryAllByText('/')).toHaveLength(1);
+  });
+
+  it('keeps the way into the details when the first read fails', async () => {
+    const request = createDeferred<typeof RESOURCES_A>();
+    mockFetchTronAccountResources.mockReturnValue(request.promise);
+
+    renderSummary(ACCOUNT_A);
+    await flushScheduledRead();
+
+    const error = { autoToast: true, message: 'Request timeout' };
+    await act(async () => {
+      request.reject(error);
+      await request.promise.catch(() => undefined);
+    });
+
+    // Not a skeleton that never resolves: the plain entry to the details.
+    expect(hasSkeleton()).toBe(false);
+    expect(summaryLabel()).toBe('global_energy_bandwidth');
+    expect(error.autoToast).toBe(false);
+    // The failure is not cached as this account's figures.
+    expect(
+      swrCacheUtils.get(
+        swrKeys.tronAccountResources({
+          accountId: ACCOUNT_A,
+          networkId: NETWORK_ID,
+        }),
+      ),
+    ).toBeUndefined();
   });
 });

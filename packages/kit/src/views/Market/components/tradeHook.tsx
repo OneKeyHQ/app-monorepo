@@ -4,14 +4,12 @@ import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import { Dialog, SizableText } from '@onekeyhq/components';
-import { isEarnDepositOffer } from '@onekeyhq/kit/src/views/Earn/utils/availableAssetsUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes/modal';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
-import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import {
   openFiatCryptoUrl,
   openUrlExternal,
@@ -289,41 +287,13 @@ export const useMarketTradeActions = (
         includeWithdrawOnly: true,
       });
 
-    const depositOffer = platformEnv.isDesktop
-      ? protocolList.find(isEarnDepositOffer)
-      : undefined;
-    if (depositOffer) {
-      EarnNavigation.pushToEarnOffersDeposit(navigation, {
-        networkId: depositOffer.network.networkId,
-        symbol: normalizedSymbol,
-        logoURI: image,
-        allNetworks: protocolList.length > 1,
-      });
-      return;
-    }
-
-    // If only one protocol, navigate directly to details page
-    if (protocolList.length === 1) {
-      const protocol = protocolList[0];
-      const vault = earnUtils.isVaultBasedProvider({
-        providerName: protocol.provider.name,
-      })
-        ? protocol.provider.vault
-        : undefined;
-      void EarnNavigation.pushToEarnProtocolDetails(navigation, {
-        networkId: protocol.network.networkId,
-        symbol: normalizedSymbol,
-        provider: protocol.provider.name,
-        vault,
-      });
-    } else {
-      // Navigate to protocols list page if multiple providers
-      void EarnNavigation.pushToEarnProtocols(navigation, {
-        symbol: normalizedSymbol,
-        logoURI: image ? encodeURIComponent(image) : undefined,
-        // filterNetworkId: networkId,
-      });
-    }
+    // The list spans every network: the panel opens on the deposit offer's
+    await EarnNavigation.openEarnForToken(navigation, {
+      symbol: normalizedSymbol,
+      logoURI: image,
+      protocolList,
+      allNetworks: protocolList.length > 1,
+    });
   }, [createAccountIfNotExists, image, navigation, networkId, symbol]);
   const canStaking = useMemo(() => isSupportStaking(symbol), [symbol]);
 

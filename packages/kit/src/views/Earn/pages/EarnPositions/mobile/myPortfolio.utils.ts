@@ -6,6 +6,7 @@ import { isUnsupportedAaveNativeReserve } from '@onekeyhq/kit/src/views/Borrow/c
 import { getCollateralCellState } from '@onekeyhq/kit/src/views/Borrow/components/collateralControls.utils';
 import type { ICollateralCellState } from '@onekeyhq/kit/src/views/Borrow/components/collateralControls.utils';
 import { normalizeEModeLabel } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeSwitch/emodeUtils';
+import type { IEarnDesktopAccountMarket } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/useEarnDesktopHomeData';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { buildLocalTxStatusSyncId } from '@onekeyhq/kit/src/views/Staking/utils/utils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
@@ -383,10 +384,10 @@ export function holdingRowActionOf({
   redeemable: boolean;
 }): IEarnHoldingRowAction | undefined {
   const { origin, lending } = asset;
+  // A read-only row acts on nothing; a pending one still says so (a reward
+  // not claimable yet, a deposit sent and not read yet, D174)
   if (asset.isReadOnly) {
-    return kind === 'rewards' && asset.status === 'pending'
-      ? { kind: 'pending' }
-      : undefined;
+    return asset.status === 'pending' ? { kind: 'pending' } : undefined;
   }
   switch (kind) {
     // A lending supply's row too: the market's Withdraw where the row was
@@ -454,6 +455,65 @@ export function lendingMarketOf(
 }
 
 /**
+ * The lending markets whose account read failed (PORT-06), by the key their
+ * holdings are filed under (buildBorrowMarketKey)
+ */
+export function failedLendingMarketKeys(
+  entries: Pick<
+    IEarnDesktopAccountMarket,
+    'market' | 'accountDataUnavailable' | 'accountIdentityUnverified'
+  >[],
+): Set<string> {
+  return new Set(
+    entries
+      .filter(
+        (entry) =>
+          entry.accountDataUnavailable || entry.accountIdentityUnverified,
+      )
+      .map((entry) => buildBorrowMarketKey(entry.market)),
+  );
+}
+
+/** Whether a position is the last read of a market whose read failed */
+export function isFailedLendingMarketPosition(
+  position: IEarnPortfolioPosition,
+  failedMarketKeys: ReadonlySet<string>,
+): boolean {
+  return (
+    position.source.provider === EARN_LENDING_MARKET_SOURCE &&
+    failedMarketKeys.has(position.groupId)
+  );
+}
+
+/**
+ * The cards with each failed market's holding marked (PORT-06), so it names
+ * the market and retries it where it stood read-only with no word why
+ */
+export function markFailedLendingCards(
+  protocols: IEarnProtocolView[],
+  failedMarketKeys: ReadonlySet<string>,
+): IEarnProtocolView[] {
+  if (!failedMarketKeys.size) {
+    return protocols;
+  }
+  return protocols.map((protocol) => {
+    const isFailed = (position: IEarnPositionView) =>
+      position.sources.some((source) =>
+        isFailedLendingMarketPosition(source, failedMarketKeys),
+      );
+    if (!protocol.positions.some(isFailed)) {
+      return protocol;
+    }
+    return {
+      ...protocol,
+      positions: protocol.positions.map((position) =>
+        isFailed(position) ? { ...position, isLoadFailed: true } : position,
+      ),
+    };
+  });
+}
+
+/**
  * The card (a protocol on a network) holding a lending market's position,
  * found by the market its rows were read from: where a Your loans card
  * takes the page (the key buildBorrowMarketKey writes)
@@ -484,7 +544,8 @@ export function lendingCollateralOf(asset: IEarnPositionSectionAsset):
     }
   | undefined {
   const { lending } = asset;
-  if (lending?.side !== 'supplied') {
+  // A read-only row acts on nothing (holdingRowActionOf)
+  if (asset.isReadOnly || lending?.side !== 'supplied') {
     return undefined;
   }
   const state = getCollateralCellState(lending.reserve);
@@ -514,18 +575,41 @@ export function lendingEModeLabelOf(
 }
 
 /**
+ * Principal that earns: a Deposited row with an amount. A stake still
+ * activating is not one yet, so it has no way out (D392)
+ */
+export function hasActivePrincipal(position: IEarnPositionView): boolean {
+  return position.sections.some(
+    (section) =>
+      section.kind === 'deposited' &&
+      section.assets.some((asset) => new BigNumber(asset.amount).gt(0)),
+  );
+}
+
+/**
+ * Nothing in the holding earns yet: its only principal is a stake still
+ * activating, so its Withdraw stays off wherever it shows (P219)
+ */
+export function isActivationPending(position: IEarnPositionView): boolean {
+  return (
+    position.sections.some((section) => section.kind === 'pendingActivation') &&
+    !hasActivePrincipal(position)
+  );
+}
+
+/**
  * Whether the card's deposit row offers its way out, mirroring the detail
  * page's footer (product 10-15: every row the user can act on carries its
- * action): a holding with principal and a page to go to. Redeem, or Sell
- * early for a Pendle PT before its market matures. Ethena's USDe is managed
- * rather than redeemed, and a loan does not unfold here.
+ * action): a holding with principal that earns and a page to go to. Redeem,
+ * or Sell early for a Pendle PT before its market matures. Ethena's USDe is
+ * managed rather than redeemed, and a loan does not unfold here.
  */
 export function canRedeemFromCard(position: IEarnPositionView): boolean {
   const { source } = position;
   const { manage } = source.earn;
   return (
     !position.isReadOnly &&
-    position.sections.some((section) => section.kind === 'deposited') &&
+    hasActivePrincipal(position) &&
     hasPositionDetailPage(source) &&
     getEarnProtocol(manage.provider).canRedeemPosition({
       symbol: manage.symbol,

@@ -401,6 +401,7 @@ export function PerpMarketWorkspacePanel({
             inset={0}
             minHeight={0}
             opacity={isFundingActive ? 1 : 0}
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
             pointerEvents={isFundingActive ? 'auto' : 'none'}
             aria-hidden={!isFundingActive}
             accessibilityElementsHidden={!isFundingActive}
