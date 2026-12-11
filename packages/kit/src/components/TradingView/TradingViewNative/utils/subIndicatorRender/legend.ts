@@ -235,6 +235,7 @@ export function getTradingViewNativeSubIndicatorLegendHitRegions({
   panes,
   pointIndex,
   priceAxisX,
+  timeAxisAboveIndicators,
   timeAxisHeight,
 }: {
   height: number;
@@ -242,6 +243,7 @@ export function getTradingViewNativeSubIndicatorLegendHitRegions({
   panes: readonly ITradingViewNativeSubIndicatorRenderPane[];
   pointIndex: number;
   priceAxisX: number;
+  timeAxisAboveIndicators?: boolean;
   timeAxisHeight?: number;
 }): ITradingViewNativeSubIndicatorLegendHitRegion[] {
   'worklet';
@@ -254,6 +256,7 @@ export function getTradingViewNativeSubIndicatorLegendHitRegions({
     height,
     paneCount: visiblePaneCount,
     panes,
+    timeAxisAboveIndicators,
     timeAxisHeight,
   });
   if (stackLayout.height <= 0) {

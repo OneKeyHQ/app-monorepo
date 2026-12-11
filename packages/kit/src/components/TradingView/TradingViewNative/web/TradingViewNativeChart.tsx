@@ -31,6 +31,7 @@ import { useDrawingCanvasText } from '../drawings/useDrawingCanvasText';
 import { IndicatorPaneHandles } from '../indicatorPanes/IndicatorPaneHandles';
 import { useIndicatorPanes } from '../indicatorPanes/useIndicatorPanes';
 import { TradingViewNativeMultiChartControlsContext } from '../multiChart/TradingViewNativeMultiChartPanelContext';
+import { useMobileChartAxes } from '../useMobileChartAxes';
 import { getTradingViewNativeChartComponentPriceAxisLabel } from '../utils/chartComponentTree';
 import {
   type ITradingViewNativeSubIndicator,
@@ -86,7 +87,10 @@ import {
   getTradingViewNativeCanvasPriceAxisWidth,
   isTradingViewNativeCanvasMainPriceAxisPointer,
 } from './chartCanvasLayout';
-import { getTradingViewNativeCanvasFont } from './chartCanvasRenderer';
+import {
+  getChartCanvasFonts,
+  getTradingViewNativeCanvasFont,
+} from './chartCanvasRenderer';
 import {
   getTradingViewNativePointerDragIntent,
   getTradingViewNativeTimeAxisPointerDragUpdate,
@@ -182,6 +186,7 @@ export const TradingViewNativeChart = memo(
     drawingStorageKey,
     indicatorPanesStorageKey,
     loadDrawingHistory,
+    restoreDrawingColor,
     enableDrawings: drawingsEnabled = false,
     enableNavigationControls = true,
     candleIntervalSeconds,
@@ -208,6 +213,8 @@ export const TradingViewNativeChart = memo(
     priceAxisFontSize = AXIS_FONT_SIZE,
     priceAxisTickCount,
     marketDetailLayout = false,
+    holdToInspect = marketDetailLayout,
+    compactPriceLabels,
     prioritizePageScroll = false,
     showLegend = true,
     showPriceLegend = true,
@@ -263,6 +270,15 @@ export const TradingViewNativeChart = memo(
     useLayoutEffect(() => {
       previousSubIndicatorPriceScalesRef.current = subIndicatorPriceScales;
     }, [subIndicatorPriceScales]);
+    const mobileAxes = useMobileChartAxes();
+    const timeAxisAboveIndicators = mobileAxes;
+    const fonts = getChartCanvasFonts(mobileAxes);
+    const priceAxisFont = getTradingViewNativeCanvasFont(
+      'priceAxis',
+      priceAxisFontSize,
+      undefined,
+      fonts,
+    );
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const compareAxisCanvasRef = useRef<HTMLCanvasElement>(null);
     const [compareAxisWidth, setCompareAxisWidth] = useState(0);
@@ -326,12 +342,15 @@ export const TradingViewNativeChart = memo(
       ITradingViewNativeReferenceLineHitRegion['rect'][]
     >([]);
     // Labels' text as the canvas paints it, for presses on drawings.
-    const measureDrawingText = useCallback((text: string, size: number) => {
-      const context = canvasRef.current?.getContext('2d');
-      return context
-        ? getDrawingTextMeasure(context)(text, size)
-        : estimateDrawingTextWidth(text, size);
-    }, []);
+    const measureDrawingText = useCallback(
+      (text: string, size: number) => {
+        const context = canvasRef.current?.getContext('2d');
+        return context
+          ? getDrawingTextMeasure(context, fonts.text)(text, size)
+          : estimateDrawingTextWidth(text, size);
+      },
+      [fonts],
+    );
     const drawingController = useChartDrawings({
       enabled: drawingsEnabled,
       measureText: measureDrawingText,
@@ -339,6 +358,7 @@ export const TradingViewNativeChart = memo(
       redrawRef: drawingRedrawRef,
       storageKey: drawingStorageKey,
       loadHistory: loadDrawingHistory,
+      restoreColor: restoreDrawingColor,
       historyContext: { points, interval: candleIntervalSeconds },
       rootRef: drawingRootRef,
       toolsRef: drawingToolsRef,
@@ -489,6 +509,10 @@ export const TradingViewNativeChart = memo(
     const [measuredPriceAxisWidth, setMeasuredPriceAxisWidth] = useState(0);
     const [measuredMainChartBottomInset, setMeasuredMainChartBottomInset] =
       useState(timeAxisHeight);
+    const timeAxisBottomInset = timeAxisAboveIndicators
+      ? Math.max(0, measuredMainChartBottomInset - timeAxisHeight)
+      : 0;
+    const navigationBottomInset = timeAxisBottomInset + timeAxisHeight;
     const [webFontMeasureVersion, setWebFontMeasureVersion] = useState(0);
     const [viewportState, setViewportState] = useState(
       () => runtimeStateRef.current.viewport,
@@ -500,10 +524,16 @@ export const TradingViewNativeChart = memo(
       () =>
         getTradingViewNativeSubIndicatorPriceAxisLayouts({
           height: measuredChartHeight,
+          timeAxisAboveIndicators,
           panes: subIndicatorPanes,
           timeAxisHeight,
         }),
-      [measuredChartHeight, subIndicatorPanes, timeAxisHeight],
+      [
+        measuredChartHeight,
+        subIndicatorPanes,
+        timeAxisAboveIndicators,
+        timeAxisHeight,
+      ],
     );
     const visibleSubIndicatorPaneCount = useMemo(
       () => getTradingViewNativeVisibleSubIndicatorPaneCount(subIndicatorPanes),
@@ -535,6 +565,7 @@ export const TradingViewNativeChart = memo(
     const priceAxisLabels = useMemo<ITradingViewNativeCanvasPriceAxisLabels>(
       () => ({
         autoPriceRange,
+        priceAxisFont,
         priceDecimalPlaces: axisLabelDecimalPlaces,
         subIndicatorPanes,
         subIndicatorPriceScales,
@@ -570,6 +601,7 @@ export const TradingViewNativeChart = memo(
         chartSettings.options.latestPrice,
         chartSettings.options.yAxis,
         currentPriceLabel,
+        priceAxisFont,
         axisLabelDecimalPlaces,
         priceDecimalPlaces,
         hasVolume,
@@ -587,7 +619,9 @@ export const TradingViewNativeChart = memo(
     const background = chartSettings.background.colors[0];
     const grid = chartSettings.grid.horizontalColor;
     const timeAxisBorder =
-      timeAxisBorderWidth !== undefined ? theme.border.val : undefined;
+      timeAxisAboveIndicators || timeAxisBorderWidth !== undefined
+        ? theme.border.val
+        : undefined;
     const axisText = theme.textSubdued.val;
     const badgeBackground = theme.bgStrong.val;
     const dexBackground = theme.bgInfo.val;
@@ -614,7 +648,7 @@ export const TradingViewNativeChart = memo(
       };
 
       void fontSet
-        .load(getTradingViewNativeCanvasFont('priceAxis'))
+        .load(priceAxisFont, '0123456789')
         .then(refreshMeasurement, refreshMeasurement);
       fontSet.addEventListener?.('loadingdone', refreshMeasurement);
 
@@ -622,7 +656,7 @@ export const TradingViewNativeChart = memo(
         isActive = false;
         fontSet.removeEventListener?.('loadingdone', refreshMeasurement);
       };
-    }, []);
+    }, [priceAxisFont]);
 
     useEffect(() => {
       const image = new Image();
@@ -665,6 +699,8 @@ export const TradingViewNativeChart = memo(
               canvasRect.right - chartLeft,
               priceAxisWidth,
             ),
+            rightOverlayWidth:
+              (compactPriceLabels ?? marketDetailLayout) ? priceAxisWidth : 0,
             pointCount: points.length,
             state: nextRuntimeState,
           });
@@ -702,6 +738,7 @@ export const TradingViewNativeChart = memo(
           current === nextCompareAxisWidth ? current : nextCompareAxisWidth,
         );
         const scene = drawTradingViewNativeCanvasChart({
+          fonts,
           dateFormatTemplate,
           autoScalePointRange,
           candleIntervalSeconds,
@@ -727,6 +764,7 @@ export const TradingViewNativeChart = memo(
             timeAxisBorder,
             up: chartSettings.candles.body.upColor,
           },
+          timeAxisAboveIndicators,
           extendTimeAxisBorderToCanvasEdge,
           hasVolume,
           candleLabels,
@@ -752,6 +790,7 @@ export const TradingViewNativeChart = memo(
             priceScaleModelRef.current.mode,
           runtimeState: nextRuntimeState,
           marketDetailLayout,
+          compactPriceLabels,
           showLegend,
           showPriceLegend,
           subIndicatorPanes: scaledSubIndicatorPanes,
@@ -765,6 +804,7 @@ export const TradingViewNativeChart = memo(
         const compareAxisCanvas = compareAxisCanvasRef.current;
         if (compareAxisCanvas && scene?.compareAxisCommands?.length) {
           drawTradingViewNativeCanvasCompareAxis({
+            fonts,
             canvas: compareAxisCanvas,
             colors: {
               axisText,
@@ -829,7 +869,12 @@ export const TradingViewNativeChart = memo(
           );
         const context = canvas.getContext('2d');
         if (context && drawingProjectionRef.current) {
-          drawDrawings(context, drawingProjectionRef.current, background);
+          drawDrawings(
+            context,
+            drawingProjectionRef.current,
+            background,
+            fonts.text,
+          );
         }
         priceChartHeightRef.current = scene?.layout?.priceChartHeight ?? 0;
         priceScaleModelRef.current.autoPriceRange =
@@ -881,10 +926,12 @@ export const TradingViewNativeChart = memo(
         priceAxisDecimalPlaces,
         priceDecimalPlaces,
         drawDrawings,
+        fonts,
         drawingsEnabled,
         drawingText,
         getReferenceLeft,
         updateData,
+        timeAxisAboveIndicators,
         extendTimeAxisBorderToCanvasEdge,
         grid,
         hasVolume,
@@ -899,6 +946,7 @@ export const TradingViewNativeChart = memo(
         priceAxisLabels,
         priceAxisTickCount,
         marketDetailLayout,
+        compactPriceLabels,
         showLegend,
         showPriceLegend,
         subIndicatorPanes,
@@ -1302,7 +1350,7 @@ export const TradingViewNativeChart = memo(
             ),
             height: canvasRect.height,
             pointCount,
-            timeAxisHeight,
+            timeAxisHeight: timeAxisAboveIndicators ? 0 : timeAxisHeight,
             type: 'crosshairMoved',
             x: clientX - canvasRect.left,
             y: clientY - canvasRect.top,
@@ -1316,6 +1364,7 @@ export const TradingViewNativeChart = memo(
         priceAxisFontSize,
         priceAxisLabels,
         renderChart,
+        timeAxisAboveIndicators,
         timeAxisHeight,
       ],
     );
@@ -1328,7 +1377,7 @@ export const TradingViewNativeChart = memo(
     }, []);
     useEffect(
       () => cancelPendingHold,
-      [cancelPendingHold, marketDetailLayout, chartSettings.options.crossLine],
+      [cancelPendingHold, holdToInspect, chartSettings.options.crossLine],
     );
 
     const handlePointerDown = useCallback(
@@ -1401,7 +1450,7 @@ export const TradingViewNativeChart = memo(
           zoomScale: nextRuntimeState.viewport.zoomScale,
         };
         if (
-          marketDetailLayout &&
+          holdToInspect &&
           chartSettings.options.crossLine &&
           subIndicatorSettingsTarget === null
         ) {
@@ -1422,7 +1471,7 @@ export const TradingViewNativeChart = memo(
         priceAxisFontSize,
         priceAxisLabels,
         renderChart,
-        marketDetailLayout,
+        holdToInspect,
         chartSettings.options.crossLine,
         moveCrosshair,
         cancelPendingHold,
@@ -1561,14 +1610,14 @@ export const TradingViewNativeChart = memo(
             ? 'crosshair'
             : 'pointer';
 
-        if (marketDetailLayout || !chartSettings.options.crossLine) {
+        if (holdToInspect || !chartSettings.options.crossLine) {
           return;
         }
         moveCrosshair(event.currentTarget, event.clientX, event.clientY);
       },
       [
         chartSettings.options.crossLine,
-        marketDetailLayout,
+        holdToInspect,
         moveCrosshair,
         cancelPendingHold,
         handlePriceRangePan,
@@ -1914,7 +1963,7 @@ export const TradingViewNativeChart = memo(
           isTradingViewNativeNavigationHotZone({
             chartWidth: measuredChartWidth,
             height: rect.height,
-            timeAxisHeight,
+            timeAxisHeight: navigationBottomInset,
             x: event.clientX - rect.left,
             y: event.clientY - rect.top,
           }),
@@ -1924,7 +1973,7 @@ export const TradingViewNativeChart = memo(
       return () => {
         container.removeEventListener('pointermove', updateNavigationHotZone);
       };
-    }, [measuredChartWidth, showNavigationControls, timeAxisHeight]);
+    }, [measuredChartWidth, showNavigationControls, navigationBottomInset]);
     const handleChartMouseLeave = useCallback(() => {
       setIsNavigationHotZoneHovered(false);
       hidePriceSelection();
@@ -2073,6 +2122,7 @@ export const TradingViewNativeChart = memo(
         >
           <IndicatorPaneHandles
             controller={indicatorPanes}
+            timeAxisAboveIndicators={timeAxisAboveIndicators}
             timeAxisHeight={timeAxisHeight}
             trailingWidth={shownCompareAxisWidth}
           />
@@ -2167,9 +2217,7 @@ export const TradingViewNativeChart = memo(
               display: 'block',
               height: '100%',
               touchAction:
-                marketDetailLayout &&
-                prioritizePageScroll &&
-                !drawingInteraction
+                holdToInspect && prioritizePageScroll && !drawingInteraction
                   ? 'pan-y'
                   : 'none',
               userSelect: 'none',
@@ -2206,9 +2254,11 @@ export const TradingViewNativeChart = memo(
               onPointerMove={handleTimeAxisPointerMove}
               onPointerUp={finishTimeAxisPointerDrag}
               style={{
-                bottom: 0,
+                bottom: timeAxisBottomInset,
                 cursor: 'ew-resize',
-                height: TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT,
+                height: timeAxisAboveIndicators
+                  ? timeAxisHeight
+                  : TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT,
                 left: CHART_HORIZONTAL_PADDING,
                 position: 'absolute',
                 touchAction: trackPointerInteraction ? 'none' : 'pan-y',
@@ -2279,6 +2329,7 @@ export const TradingViewNativeChart = memo(
           measuredPriceAxisWidth > 0 ? (
             <TradingViewNativeMaximizeButton
               backgroundColor={background}
+              bottom={timeAxisBottomInset}
               isMaximized={maximize.isMaximized}
               onPress={toggleMaximize}
               priceAxisWidth={measuredPriceAxisWidth}
@@ -2301,7 +2352,7 @@ export const TradingViewNativeChart = memo(
               }
               isMobileLayout={isMobileLayout}
               onAction={handleNavigationAction}
-              timeAxisHeight={timeAxisHeight}
+              timeAxisHeight={navigationBottomInset}
               testID={testID}
             />
           ) : null}
