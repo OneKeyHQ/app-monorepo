@@ -313,15 +313,11 @@ function SupportComposer({
               id: ETranslations.global_contact_us,
             })}
             flex={1}
-            // The apps drop the field's line height, so one line is shorter
-            // than the buttons. Android would draw it at the top of a 32 dp
-            // field, above their center, so there the field keeps its own
-            // height and centers in the row; centering the text inside the
-            // field would stop it scrolling past `maxHeight`.
-            minHeight={
-              platformEnv.isNativeAndroid ? undefined : COMPOSER_BUTTON
-            }
-            alignSelf={platformEnv.isNativeAndroid ? 'center' : undefined}
+            // The apps size one line from their padding below and center it in
+            // the row, so a smaller font (narrow screens, system font size)
+            // stays level with the buttons too.
+            minHeight={platformEnv.isNative ? undefined : COMPOSER_BUTTON}
+            alignSelf={platformEnv.isNative ? 'center' : undefined}
             maxHeight={COMPOSER_MAX_HEIGHT}
             // iOS and Android cap a field at `numberOfLines`, so the apps leave
             // it unset and the field grows with its text up to `maxHeight`. On
@@ -332,13 +328,16 @@ function SupportComposer({
             borderRadius={0}
             bg="transparent"
             px="$1"
-            // One line fills the 32 dp box on web (24 dp line height), level
-            // with the buttons. Android draws the text about 1.5 dp above the
-            // middle of its line box (measured against the button icons), so
-            // there more of the same 8 dp of padding goes on top.
+            // One line fills the 32 dp box, level with the buttons, and keeps
+            // its place as the field grows. Web has a 24 dp line height. The
+            // apps drop it (19 pt on iOS; about 22 dp for Android's first line
+            // with its font padding), so their padding fills the rest, split to
+            // put the glyphs on the button icons' center (measured). Centering
+            // the text inside the field would stop Android scrolling past
+            // `maxHeight`.
             {...(platformEnv.isNativeAndroid
-              ? { pt: 5.5, pb: 2.5 }
-              : { py: '$1' })}
+              ? { pt: 6.5, pb: 3.5 }
+              : { py: platformEnv.isNativeIOS ? 6.5 : '$1' })}
             // The outline reset is web-only. On Android a focus style drops the
             // field's padding while it is focused.
             focusStyle={platformEnv.isNative ? undefined : { outlineWidth: 0 }}
