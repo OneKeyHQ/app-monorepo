@@ -1,6 +1,7 @@
 import axios from 'axios';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { ESwapFetchCancelCause } from '@onekeyhq/shared/types/swap/types';
 import type {
   IFetchTokenListParams,
@@ -1065,6 +1066,7 @@ describe('ServiceSwap token lookup by contract address', () => {
       decimals: 6,
       price: '1',
     },
+    backgroundServices: Record<string, unknown> = {},
   ) => {
     const requests: { url?: string; params: Record<string, unknown> }[] = [];
     const client = axios.create({
@@ -1098,6 +1100,7 @@ describe('ServiceSwap token lookup by contract address', () => {
         serviceAccountProfile: {
           _getWalletTypeHeader: jest.fn().mockResolvedValue({}),
         },
+        ...backgroundServices,
       },
     });
     const getClient = jest
@@ -1272,5 +1275,122 @@ describe('ServiceSwap token lookup by contract address', () => {
     } finally {
       logs.forEach((log) => log.mockRestore());
     }
+  });
+
+  describe('an answer whose amounts the Wallet service completes', () => {
+    const ACCOUNT_ADDRESS = `0x${'cd'.repeat(32)}`;
+    const ACCOUNT_ID = 'account-id';
+    const ACCOUNT_NETWORK = {
+      networkId: 'aptos--1',
+      accountAddress: ACCOUNT_ADDRESS,
+      accountId: ACCOUNT_ID,
+    };
+
+    // A scaled balance: for a token the request starts from, the Wallet
+    // service is asked for its raw balance and multiplier.
+    const createScaledAnswerService = () => {
+      const fetchTokenInfoOnly = jest.fn().mockResolvedValue(undefined);
+      const fetchTokensDetails = jest.fn().mockResolvedValue([
+        {
+          info: {
+            networkId: 'aptos--1',
+            address: CONTRACT_0X,
+            decimals: 6,
+          },
+          balanceParsed: '5',
+          balanceMultiplier: '2',
+        },
+      ]);
+      const lookup = createLookupService(
+        [],
+        {
+          symbol: 'TKN',
+          decimals: 6,
+          price: '1',
+          balanceParsed: '10',
+          balanceMultiplier: '2',
+        },
+        {
+          serviceToken: { fetchTokenInfoOnly, fetchTokensDetails },
+          serviceAccount: {
+            getAccountAddressForApi: jest
+              .fn()
+              .mockResolvedValue(ACCOUNT_ADDRESS),
+            getAccountXpub: jest.fn().mockResolvedValue(undefined),
+          },
+          serviceSetting: {
+            getEffectiveInscriptionProtection: jest
+              .fn()
+              .mockResolvedValue(false),
+          },
+        },
+      );
+      return { ...lookup, fetchTokenInfoOnly, fetchTokensDetails };
+    };
+
+    beforeEach(() => {
+      jest.spyOn(travelModeManager, 'isActive').mockResolvedValue(false);
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('asks the Swap service alone for a pasted contract', async () => {
+      const { service, requests, fetchTokenInfoOnly, fetchTokensDetails } =
+        createScaledAnswerService();
+      const tokens = await service.fetchSwapTokensByHex64Contract({
+        contractAddress: CONTRACT_0X,
+        networks: [ACCOUNT_NETWORK],
+        currency: 'usd',
+      });
+      expect(requests.map(({ url }) => url)).toEqual(['/swap/v1/token/detail']);
+      expect(fetchTokensDetails).not.toHaveBeenCalled();
+      expect(fetchTokenInfoOnly).not.toHaveBeenCalled();
+      // The token is still found. Its balance is left out: only the Wallet
+      // service has the raw one.
+      expect(tokens).toEqual([
+        expect.objectContaining({
+          networkId: 'aptos--1',
+          contractAddress: CONTRACT_0X,
+          symbol: 'TKN',
+          balanceMultiplier: '2',
+        }),
+      ]);
+      expect(tokens[0].balanceParsed).toBeUndefined();
+    });
+
+    it('asks the Wallet service for no amount metadata either', async () => {
+      const { service, fetchTokenInfoOnly, fetchTokensDetails } =
+        createScaledAnswerService();
+      await service.fetchSwapTokenDetails({
+        networkId: 'aptos--1',
+        contractAddress: CONTRACT_0X,
+        currency: 'usd',
+        requireFreshBalanceMultiplier: true,
+        skipWalletEnrichment: true,
+        throwOnError: true,
+      });
+      expect(fetchTokensDetails).not.toHaveBeenCalled();
+      expect(fetchTokenInfoOnly).not.toHaveBeenCalled();
+    });
+
+    it('still asks the Wallet service about a token the request starts from', async () => {
+      const { service, fetchTokensDetails } = createScaledAnswerService();
+      const tokens = await service.fetchSwapTokenDetails({
+        ...ACCOUNT_NETWORK,
+        accountNetworkId: ACCOUNT_NETWORK.networkId,
+        contractAddress: CONTRACT_0X,
+        currency: 'usd',
+        throwOnError: true,
+      });
+      expect(fetchTokensDetails).toHaveBeenCalledWith({
+        accountId: ACCOUNT_ID,
+        networkId: 'aptos--1',
+        contractList: [CONTRACT_0X],
+        expectedAccountAddress: ACCOUNT_ADDRESS,
+        withFrozenBalance: true,
+        withCheckInscription: false,
+      });
+      expect(tokens?.[0].balanceParsed).toBe('5');
+    });
   });
 });

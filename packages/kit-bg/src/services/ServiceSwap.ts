@@ -1554,6 +1554,7 @@ export default class ServiceSwap extends ServiceBase {
     throwOnError = false,
     balanceMultiplier,
     requireFreshBalanceMultiplier = false,
+    skipWalletEnrichment = false,
   }: {
     networkId: string;
     accountAddress?: string;
@@ -1566,6 +1567,11 @@ export default class ServiceSwap extends ServiceBase {
     throwOnError?: boolean;
     balanceMultiplier?: string;
     requireFreshBalanceMultiplier?: boolean;
+    // For a contract address that is pasted text no token is known by yet
+    // (fetchSwapTokensByHex64Contract): the Swap service alone is asked, and
+    // its answer cannot send that text on to the Wallet service. A token
+    // whose amounts need Wallet data is returned without a balance.
+    skipWalletEnrichment?: boolean;
   }): Promise<ISwapToken[] | undefined> {
     // Capture this request's controller before any asynchronous preparation.
     // A successor can cancel it even while local balance or headers are pending.
@@ -1705,6 +1711,7 @@ export default class ServiceSwap extends ServiceBase {
       let walletToken: IFetchTokenDetailItem | undefined;
       let walletRawBalance: string | undefined;
       if (
+        !skipWalletEnrichment &&
         requestAccountId &&
         requestAccountAddress &&
         (needsWalletMultiplier ||
@@ -1732,7 +1739,7 @@ export default class ServiceSwap extends ServiceBase {
           throw new OneKeyLocalError('Scaled token balance is unavailable');
         }
         walletRawBalance = balance.toFixed();
-      } else if (needsWalletMultiplier) {
+      } else if (!skipWalletEnrichment && needsWalletMultiplier) {
         walletToken = await this.backgroundApi.serviceToken.fetchTokenInfoOnly({
           networkId,
           tokenAddress: contractAddress,
@@ -1834,6 +1841,7 @@ export default class ServiceSwap extends ServiceBase {
           currency: requestCurrency,
           protocol: getProtocolOfExchangeFromSwapTab(protocol),
           throwOnError: true,
+          skipWalletEnrichment: true,
         }),
       ),
     );
