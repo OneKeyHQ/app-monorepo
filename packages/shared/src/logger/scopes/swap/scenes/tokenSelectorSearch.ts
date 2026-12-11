@@ -7,10 +7,22 @@ import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
 export class TokenSelectorSearchScene extends BaseScene {
+  /**
+   * Token selector search after its results load. Logs an explicit allowlist
+   * and never the typed text: a search box takes anything a user pastes.
+   */
   @LogToServer()
   @LogToLocal({ level: 'info' })
-  public swapTokenSelectorSearch(params: {
-    query: string;
+  public swapTokenSelectorSearch({
+    resultCount,
+    networkId,
+    networkName,
+    network,
+    tokenRole,
+    tokenListType,
+    direction,
+    from,
+  }: {
     resultCount: number;
     networkId: string;
     networkName: string;
@@ -20,6 +32,15 @@ export class TokenSelectorSearchScene extends BaseScene {
     direction: ESwapDirectionType;
     from?: ESwapTabSwitchType | 'pro';
   }) {
-    return params;
+    return {
+      resultCount,
+      networkId,
+      networkName,
+      network,
+      tokenRole,
+      tokenListType,
+      direction,
+      from,
+    };
   }
 }
