@@ -30,7 +30,7 @@ import {
 import { useEarnWaysNeed } from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/useEarnWaysNeed';
 import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
-import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
+import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
   EarnFormActionPlacementContext,
   EarnFormFooter,
@@ -214,7 +214,7 @@ export function ActionFooter({
   // bring it (WAYS-01/02): the desktop design's fee row and ways row; the
   // phone design's ways row (large) once its panel ships. They keep out of a
   // press that runs
-  const isDesktopDesign = isEarnDesktopDesignPlatform();
+  const isDesktopDesign = useIsEarnWideDesktop();
   const isEarnPhoneSheet = useIsEarnPhoneSheet();
   const canUseWays =
     (isDesktopDesign || isEarnPhoneSheet) &&
