@@ -6489,6 +6489,8 @@
   "swap.total_saved": "कुल बचत",
   "swap_account.to_address_edit_button": "रीसेट",
   "swap_button_trade_again": "फिर ट्रेड",
+  "swap_enable_network_trading__action": "{network} नेटवर्क पर ट्रेडिंग सक्षम करें",
+  "swap_enable_token_trading__action": "{token} ट्रेडिंग सक्षम करें",
   "swap_history.all_history": "सभी इतिहास",
   "swap_history.all_history_title": "सभी इतिहास हटाएं",
   "swap_history.pending_history": "लंबित इतिहास",

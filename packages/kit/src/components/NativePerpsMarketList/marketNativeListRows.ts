@@ -39,6 +39,9 @@ type IMarketMetric = Pick<
 export type IResponsiveMarketRow = MarketRow & {
   metrics?: readonly IMarketMetric[];
   volumeSubtitle?: boolean;
+  // Subtitle fields for wide layouts, whose column header already names the
+  // volume; compact rows keep their own (labeled or name-only) subtitle.
+  wideSubtitle?: Pick<MarketRow, 'subtitle' | 'subtitlePrefix'>;
 };
 
 export type IMarketNativeListPresentation = Readonly<{
@@ -55,6 +58,9 @@ export type IMarketNativeListPresentation = Readonly<{
   tokenBorderColor?: string;
   androidPixelRatio?: number;
   webImageSources?: boolean;
+  // Labels a volume subtitle (e.g. "Vol $5.06K") for lists without a column
+  // header to name it; unset leaves the bare figure.
+  volumeSubtitleLabel?: (volume: string) => string;
 }>;
 
 export const TOKEN_ROW_STYLE: MarketRowStyle = {
@@ -154,6 +160,15 @@ export function formatVolume(
         formatterOptions: { currency: '$' },
       })
     : undefined;
+}
+
+export function labelVolumeSubtitle(
+  volume: string | undefined,
+  presentation: IMarketNativeListPresentation,
+) {
+  return volume && presentation.volumeSubtitleLabel
+    ? presentation.volumeSubtitleLabel(volume)
+    : volume;
 }
 
 export function buildQuoteMetrics(

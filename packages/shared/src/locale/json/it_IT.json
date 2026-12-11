@@ -6489,6 +6489,8 @@
   "swap.total_saved": "Totale risparmiato",
   "swap_account.to_address_edit_button": "Reimposta",
   "swap_button_trade_again": "Ripeti swap",
+  "swap_enable_network_trading__action": "Abilita il trading sulla rete {network}",
+  "swap_enable_token_trading__action": "Abilita il trading di {token}",
   "swap_history.all_history": "Tutta la cronologia",
   "swap_history.all_history_title": "Cancella tutta la cronologia",
   "swap_history.pending_history": "Cronologia in sospeso",
