@@ -1,24 +1,16 @@
-// cspell:words tronlinkoutside
-
-export function isJustLendTronLinkHandoff({
-  documentUrl,
-  navigationUrl,
-}: {
-  documentUrl: string;
-  navigationUrl: string;
-}) {
-  if (!navigationUrl.startsWith('tronlinkoutside://pull.activity?')) {
-    return false;
+// JustLend checks window.tron when choosing between its injected wallet flow
+// and opening TronLink externally on mobile.
+export const JUST_LEND_MOBILE_PROVIDER_SCRIPT = String.raw`
+;(function () {
+  if (window.top !== window || window.location.origin !== 'https://app.justlend.org' ||
+      typeof window.tron !== 'undefined') {
+    return;
   }
 
-  try {
-    const page = new URL(documentUrl);
-    const navigation = new URL(navigationUrl);
-    return (
-      page.origin === 'https://app.justlend.org' &&
-      navigation.searchParams.has('param')
-    );
-  } catch {
-    return false;
+  const provider = window.$onekey?.tron;
+  if (provider?.isOneKey === true && typeof provider.request === 'function') {
+    window.tron = provider;
   }
-}
+})();
+true;
+`;

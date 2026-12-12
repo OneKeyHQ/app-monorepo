@@ -25,7 +25,7 @@ import {
   isBitrefillEmbedUrl,
 } from '../../utils/bitrefillUtils';
 import { getWebviewWrapperRef, webviewRefs } from '../../utils/explorerUtils';
-import { isJustLendTronLinkHandoff } from '../../utils/justLendMobileConnect';
+import { JUST_LEND_MOBILE_PROVIDER_SCRIPT } from '../../utils/justLendMobileConnect';
 import {
   PAGE_THEME_COLOR_SCRIPT,
   applyCachedPageThemeColor,
@@ -218,25 +218,12 @@ function WebContent({
       if (handleOneKeyStoreLink(navUrl, { isTopFrame })) {
         return false;
       }
-      if (
-        validateState === EValidateUrlEnum.NotSupportProtocol &&
-        siteMode !== ESiteMode.desktop &&
-        !platformEnv.isNativeIOSPad &&
-        isTopFrame &&
-        isJustLendTronLinkHandoff({
-          documentUrl: lastDocumentUrlRef.current,
-          navigationUrl: navUrl,
-        })
-      ) {
-        // Let JustLend finish its original in-page wallet connection.
-        return false;
-      }
       setShowBlockAccessView(true);
       setUrlValidateState(validateState);
       setBlockedUrl(navUrl);
       return false;
     },
-    [siteMode, validateWebviewSrc],
+    [validateWebviewSrc],
   );
 
   const handleMessage = useCallback(
@@ -277,6 +264,11 @@ function WebContent({
     },
     [id],
   );
+
+  const justLendMobileProviderScript =
+    siteMode === ESiteMode.desktop || platformEnv.isNativeIOSPad
+      ? ''
+      : JUST_LEND_MOBILE_PROVIDER_SCRIPT;
 
   const webview = useMemo(
     () => (
@@ -322,8 +314,13 @@ function WebContent({
         allowpopups
         onMessage={handleMessage}
         onLoadStart={onLoadStart}
-        // Read the page color as soon as the document is parsed (document end).
-        injectedJavaScript={PAGE_THEME_COLOR_SCRIPT}
+        nativeInjectedJavaScriptBeforeContentLoaded={
+          justLendMobileProviderScript
+        }
+        // Android may miss document-start injection.
+        injectedJavaScript={
+          justLendMobileProviderScript + PAGE_THEME_COLOR_SCRIPT
+        }
         onLoadEnd={onLoadEnd as any}
         onScroll={onScroll}
         displayProgressBar={false}
@@ -336,6 +333,7 @@ function WebContent({
       fiatPaySiteWhitelist,
       gotoSite,
       id,
+      justLendMobileProviderScript,
       showHome,
       siteMode,
       url,
