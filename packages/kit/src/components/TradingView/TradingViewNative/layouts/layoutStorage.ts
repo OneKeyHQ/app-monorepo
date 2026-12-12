@@ -268,8 +268,12 @@ function changeDrawingBackup<T>(
 }
 
 type IDrawingBackupStage =
+  | 'backup_parse'
+  | 'check_backup_read'
+  | 'discard_backup_read'
   | 'discard_backup_cleanup'
   | 'edit_backup_lock'
+  | 'edit_backup_read'
   | 'edit_backup_write';
 
 // The stage and the kind of error only: an error's text can quote the key it
@@ -290,14 +294,28 @@ function logDrawingBackupFailure(
   );
 }
 
+// Storage that stays broken fails every edit and every check for changes
+// again, so a page logs these stages once each.
+const loggedDrawingBackupStages = new Set<IDrawingBackupStage>();
+
+function logDrawingBackupFailureOnce(
+  stage: IDrawingBackupStage,
+  error: unknown,
+) {
+  if (loggedDrawingBackupStages.has(stage)) return;
+  loggedDrawingBackupStages.add(stage);
+  logDrawingBackupFailure(stage, error);
+}
+
+// Rejects when storage cannot read the backup, which is not an empty one.
 async function readDrawingBackup(
   namespace: ITradingViewNativeLayoutNamespace,
   layoutId: string,
 ): Promise<IDrawingBackup> {
+  const saved = await readChartLocalStorage(
+    getDrawingBackupKey(namespace, layoutId),
+  );
   try {
-    const saved = await readChartLocalStorage(
-      getDrawingBackupKey(namespace, layoutId),
-    );
     const parsed: unknown = saved ? JSON.parse(saved) : undefined;
     const backup: IDrawingBackup = {};
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -311,7 +329,10 @@ async function readDrawingBackup(
       }
     }
     return backup;
-  } catch {
+  } catch (error) {
+    // Broken content stays broken: as a failure it would hold the user in the
+    // layout, so it counts as empty.
+    logDrawingBackupFailureOnce('backup_parse', error);
     return {};
   }
 }
@@ -321,7 +342,12 @@ export async function hasTradingViewNativeLayoutDrawingChanges(
   namespace: ITradingViewNativeLayoutNamespace,
   layoutId: string,
 ) {
-  return Object.keys(await readDrawingBackup(namespace, layoutId)).length > 0;
+  try {
+    return Object.keys(await readDrawingBackup(namespace, layoutId)).length > 0;
+  } catch (error) {
+    logDrawingBackupFailureOnce('check_backup_read', error);
+    return false;
+  }
 }
 
 /** Saving the layout keeps its drawings as they are. */
@@ -341,7 +367,14 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
   layoutId: string,
 ) {
   const backupKey = getDrawingBackupKey(namespace, layoutId);
-  const backup = await readDrawingBackup(namespace, layoutId);
+  // Without the backup nothing can be put back: the drop fails, as it does
+  // when storage turns the drawings down, and can be tried again.
+  const readBackup = () =>
+    readDrawingBackup(namespace, layoutId).catch((error: unknown) => {
+      logDrawingBackupFailureOnce('discard_backup_read', error);
+      throw error;
+    });
+  const backup = await readBackup();
   await Promise.all(
     Object.keys(backup).map((key) =>
       // One step of the drawings' own queue and one change of the backup: an
@@ -351,7 +384,7 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
       // stays.
       runChartLocalStorageStep(key, (store) =>
         changeDrawingBackup(backupKey, async () => {
-          const current = await readDrawingBackup(namespace, layoutId);
+          const current = await readBackup();
           // Saved or dropped meanwhile: the drawings are the saved ones.
           if (!(key in current)) return;
           // First: when storage turns the drawings down, e.g. on a full
@@ -395,9 +428,6 @@ const layoutPolicies = new Map<
   ILayoutPolicy
 >();
 let stopObservingDrawings: (() => void) | undefined;
-// Where keeping the backup of an edit has failed on this page. Storage that
-// stays broken fails every edit again, so each stage is logged once.
-const loggedEditBackupStages = new Set<IDrawingBackupStage>();
 
 function recordDrawingBackup(
   key: string,
@@ -415,8 +445,11 @@ function recordDrawingBackup(
   let stage: IDrawingBackupStage | undefined = 'edit_backup_lock';
   // Two tokens' drawings can change at once: each change adds its own entry.
   return changeDrawingBackup(backupKey, async () => {
-    stage = 'edit_backup_write';
+    // A failed read ends it here: written back as if empty, the backup would
+    // lose the entries of the other tokens.
+    stage = 'edit_backup_read';
     const backup = await readDrawingBackup(owner.namespace, owner.layoutId);
+    stage = 'edit_backup_write';
     if (!(key in backup)) {
       backup[key] = await previous();
       await writeChartLocalStorage(backupKey, JSON.stringify(backup), {
@@ -430,9 +463,7 @@ function recordDrawingBackup(
   }).catch((error: unknown) => {
     // The drawings are stored all the same. When storage turns them down, that
     // is no failure of the backup: the write reports it to the chart.
-    if (!stage || loggedEditBackupStages.has(stage)) return;
-    loggedEditBackupStages.add(stage);
-    logDrawingBackupFailure(stage, error);
+    if (stage) logDrawingBackupFailureOnce(stage, error);
   });
 }
 

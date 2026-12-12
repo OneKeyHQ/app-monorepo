@@ -33,6 +33,15 @@ function mockStuckFor() {
   return holder.mockLayoutTabsStuckFor;
 }
 
+// Keys storage stops reading, with the reads it still answers first.
+function mockReadsLeftFor() {
+  const holder = globalThis as unknown as {
+    mockLayoutTabsReadsLeftFor?: Map<string, number>;
+  };
+  holder.mockLayoutTabsReadsLeftFor ??= new Map();
+  return holder.mockLayoutTabsReadsLeftFor;
+}
+
 // Keys whose next write storage takes but finishes only once it is let go.
 function mockHeldFor() {
   const holder = globalThis as unknown as {
@@ -89,7 +98,14 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
   default: {
     getItem: (key: string) =>
-      mockStorageRequest(() => mockSharedStorage().get(key) ?? null),
+      mockStorageRequest(() => {
+        const left = mockReadsLeftFor().get(key);
+        if (left === 0) {
+          throw new DOMException(`Cannot read ${key}.`, 'UnknownError');
+        }
+        if (left) mockReadsLeftFor().set(key, left - 1);
+        return mockSharedStorage().get(key) ?? null;
+      }),
     setItem: async (key: string, value: string) => {
       const held = mockHeldFor().get(key);
       if (held) {
@@ -182,6 +198,7 @@ beforeEach(() => {
   mockSharedStorage().clear();
   mockFullFor().clear();
   mockStuckFor().clear();
+  mockReadsLeftFor().clear();
   mockHeldFor().clear();
   mockLogged().length = 0;
   installNavigator({ locks: createFakeLocks() });
@@ -483,6 +500,91 @@ describe('layout drawing changes across tabs', () => {
       tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
     ).resolves.toBe(false);
     expect(mockLogged()).toHaveLength(1);
+  });
+
+  // A drop reads the backup to see which tokens to put back, and again for
+  // each of them under the lock.
+  it.each([
+    { read: 'first', readsLeft: 0 },
+    { read: 'second', readsLeft: 1 },
+  ])(
+    'fails and keeps the backup when the $read read of a drop fails',
+    async ({ readsLeft }) => {
+      mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+      const tab = openTab();
+      await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+      const backup = mockSharedStorage().get(BACKUP_KEY);
+
+      mockReadsLeftFor().set(BACKUP_KEY, readsLeft);
+      const drop = () =>
+        tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+      await expect(drop()).rejects.toMatchObject({ name: 'UnknownError' });
+      await expect(drop()).rejects.toMatchObject({ name: 'UnknownError' });
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line"]');
+      expect(mockSharedStorage().get(BACKUP_KEY)).toBe(backup);
+      expect(mockLogged()).toEqual([
+        'Chart layout discard_backup_read failed: {"code":0,"name":"UnknownError"}',
+      ]);
+
+      // Once storage reads again, the same drop puts the drawings back.
+      mockReadsLeftFor().clear();
+      await drop();
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+      await expect(
+        tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+      ).resolves.toBe(false);
+    },
+  );
+
+  it('keeps the other tokens in a backup an edit cannot read', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const tab = openTab();
+    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+    const backup = mockSharedStorage().get(BACKUP_KEY);
+
+    mockReadsLeftFor().set(BACKUP_KEY, 0);
+    await tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
+    await tab.writeChartLocalStorage(ETH_KEY, '["ETH line 2"]');
+    expect(mockSharedStorage().get(ETH_KEY)).toBe('["ETH line 2"]');
+    expect(mockSharedStorage().get(BACKUP_KEY)).toBe(backup);
+    expect(mockLogged()).toEqual([
+      'Chart layout edit_backup_read failed: {"code":0,"name":"UnknownError"}',
+    ]);
+
+    mockReadsLeftFor().clear();
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+  });
+
+  it('finds no changes in a backup it cannot read', async () => {
+    const tab = openTab();
+    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+
+    mockReadsLeftFor().set(BACKUP_KEY, 0);
+    const check = () =>
+      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    await expect(check()).resolves.toBe(false);
+    await expect(check()).resolves.toBe(false);
+    expect(mockLogged()).toEqual([
+      'Chart layout check_backup_read failed: {"code":0,"name":"UnknownError"}',
+    ]);
+
+    mockReadsLeftFor().clear();
+    await expect(check()).resolves.toBe(true);
+  });
+
+  // A drop that failed here would fail every time.
+  it('takes a backup with broken content for an empty one', async () => {
+    const tab = openTab();
+    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+    mockSharedStorage().set(BACKUP_KEY, '{"broken');
+
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line"]');
+    expect(mockLogged()).toEqual([
+      'Chart layout backup_parse failed: {"name":"SyntaxError"}',
+    ]);
   });
 
   // Storage that stays broken fails every edit again.

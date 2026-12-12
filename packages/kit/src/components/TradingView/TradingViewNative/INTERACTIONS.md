@@ -403,9 +403,10 @@ under separate owners:
     can be tried again. Once drawings are back the drop has done its work:
     an entry storage will not let go is logged and stays until the next drop
     or save. It only keeps the layout marked as changed, so a copy or an
-    open that drops the changes still goes through. An edit whose entry
-    cannot be kept is stored all the same; a page logs that once when the
-    lock fails and once when the entry cannot be written.
+    open that drops the changes still goes through. An entry storage cannot
+    read is not an empty one: a drop then fails and can be tried again, and
+    an edit leaves the entry as it is. An edit whose entry cannot be kept is
+    stored all the same. A page logs each step that fails this way once.
 - `drawings/model` and `drawings/geometry` are shared time/price calculations. The
   browser Canvas renderer and native Skia renderer consume the same geometry.
 - `drawings/useChartDrawings` owns editing and selection. Browser
