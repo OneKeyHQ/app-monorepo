@@ -1,5 +1,7 @@
 /* cspell:ignore HWAVE */
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
 import type { IWsSpotStateWithAvailability } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
@@ -247,6 +249,131 @@ describe('ServiceHyperliquid spot price source', () => {
     await receiveMid('0.00125');
     expectPrice('0.0012');
   });
+});
+
+describe('ServiceHyperliquid recent spot contexts', () => {
+  const maxAgeMs = 60_000;
+  let service: ServiceHyperliquid;
+  let setSpotMeta: jest.Mock;
+  const request = () =>
+    jest.spyOn(hyperLiquidApiClients.infoClient, 'spotMetaAndAssetCtxs');
+  const volume = () =>
+    service
+      .getRecentSpotAssetCtxsMap({ maxAgeMs })
+      .then((map) => map['@241']?.dayNtlVlm);
+  const response = (dayNtlVlm: string) =>
+    [{ tokens: [], universe: [] }, [{ ...spotCtx, dayNtlVlm }]] as never;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    setSpotMeta = jest.fn();
+    service = new ServiceHyperliquid({
+      backgroundApi: {
+        simpleDb: {
+          perp: { setSpotMeta, getPerpData: async () => ({}) },
+        },
+      },
+    });
+    jest.spyOn(service, 'refreshSpotExternalMarketCaps').mockResolvedValue({});
+    jest.spyOn(service, 'recalculateSpotTotalUsd').mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  it('fetches the contexts again once none came in within the max age', async () => {
+    request().mockResolvedValue([
+      { tokens: [], universe: [] },
+      [{ ...spotCtx, dayNtlVlm: '1500' }],
+    ] as never);
+    // The snapshot the page opened with, then nothing streams them.
+    await service.updateSpotAssetCtxsMap([spotCtx]);
+    await expect(volume()).resolves.toBe(spotCtx.dayNtlVlm);
+    expect(request()).not.toHaveBeenCalled();
+
+    jest.advanceTimersByTime(maxAgeMs + 1);
+    await expect(volume()).resolves.toBe('1500');
+    expect(request()).toHaveBeenCalledTimes(1);
+    // Fresh again, so no second fetch.
+    await expect(volume()).resolves.toBe('1500');
+    expect(request()).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the cached contexts when the fetch fails or is slow', async () => {
+    await service.updateSpotAssetCtxsMap([spotCtx]);
+    jest.advanceTimersByTime(maxAgeMs + 1);
+
+    request().mockRejectedValueOnce(new Error('Spot metadata unavailable'));
+    await expect(volume()).resolves.toBe(spotCtx.dayNtlVlm);
+
+    request().mockReturnValueOnce(new Promise(() => {}) as never);
+    const slow = volume();
+    await jest.advanceTimersByTimeAsync(3000);
+    await expect(slow).resolves.toBe(spotCtx.dayNtlVlm);
+  });
+
+  it('logs once that the lists waiting on a slow refresh used the cache', async () => {
+    const log = jest.spyOn(defaultLogger.app.error, 'log').mockImplementation();
+    await service.updateSpotAssetCtxsMap([spotCtx]);
+    await expect(volume()).resolves.toBe(spotCtx.dayNtlVlm);
+    jest.advanceTimersByTime(maxAgeMs + 1);
+
+    const answer = Promise.withResolvers<never>();
+    request().mockReturnValueOnce(answer.promise);
+    // Two lists wait on one refresh that answers after the wait.
+    const lists = Promise.all([volume(), volume()]);
+    await jest.advanceTimersByTimeAsync(3000);
+    await expect(lists).resolves.toEqual([
+      spotCtx.dayNtlVlm,
+      spotCtx.dayNtlVlm,
+    ]);
+    answer.resolve(response('1500'));
+    await jest.advanceTimersByTimeAsync(0);
+    await expect(volume()).resolves.toBe('1500');
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      'Spot contexts refresh timed out after 3000 ms; using cached contexts (ageMs=63001, empty=false)',
+    );
+  });
+
+  it.each([
+    // As the transport's own timeout ends a request left unanswered.
+    ['request', spotCtx.dayNtlVlm],
+    // The answer's volumes are cached before the write.
+    ['storage write', '1500'],
+  ])(
+    'fetches again once a refresh stuck in its %s ends',
+    async (step, cachedVolume) => {
+      const stuck = Promise.withResolvers<void>();
+      if (step === 'request') {
+        request().mockImplementationOnce(async () => {
+          await stuck.promise;
+          throw new OneKeyLocalError('Request timed out');
+        });
+      } else {
+        request().mockResolvedValueOnce(response('1500'));
+        setSpotMeta.mockReturnValueOnce(stuck.promise);
+      }
+      await service.updateSpotAssetCtxsMap([spotCtx]);
+      // Each opening meanwhile waits on that refresh, then lists the cache.
+      for (let opening = 0; opening < 2; opening += 1) {
+        jest.advanceTimersByTime(maxAgeMs + 1);
+        const listed = volume();
+        await jest.advanceTimersByTimeAsync(3000);
+        await expect(listed).resolves.toBe(cachedVolume);
+      }
+      expect(request()).toHaveBeenCalledTimes(1);
+
+      stuck.resolve();
+      await jest.advanceTimersByTimeAsync(0);
+      request().mockResolvedValueOnce(response('2000'));
+      await expect(volume()).resolves.toBe('2000');
+      expect(request()).toHaveBeenCalledTimes(2);
+    },
+  );
 });
 
 describe('ServiceHyperliquid outcome balance completeness', () => {

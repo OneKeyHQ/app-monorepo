@@ -56,6 +56,7 @@ const TRAVEL_MODE_ALLOWED_METHODS: Readonly<
     'clearActiveAssetCtxForActiveAssetChange',
     'getActiveTradeInstrumentTarget',
     'getL2BookSnapshotCache',
+    'getRecentSpotAssetCtxsMap',
     'getSpotMeta',
     'getTokenSearchAliases',
     'getTradingUniverse',

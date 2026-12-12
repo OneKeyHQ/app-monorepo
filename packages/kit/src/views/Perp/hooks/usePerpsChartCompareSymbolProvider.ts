@@ -13,11 +13,14 @@ import {
   usePerpsFavoritesOrderPersistAtom,
   useSpotTokenFavoritesPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   isSpotInstrument,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   MAX_DECIMALS_PERP,
   MAX_DECIMALS_SPOT,
@@ -33,6 +36,10 @@ import type {
   IPerpChartTokenItem,
   IPerpChartTokenUniverse,
 } from '../components/TokenSelector/PerpChartTokenSelector';
+
+// The spot volumes the dialog's lists follow. Nothing streams them while no
+// spot market is in view, so older ones are fetched again as it opens.
+const SPOT_VOLUME_MAX_AGE_MS = timerUtils.getTimeDurationMs({ minute: 1 });
 
 function getHyperliquidSource(coin: string): ITradingViewNativeSource {
   return { kind: 'hyperliquid', coin, environment: 'mainnet' };
@@ -83,7 +90,9 @@ export function usePerpsChartCompareSymbolProvider(
     perpFavorites.favorites,
     spotFavorites.favorites,
   ]);
-  const universeRef = useRef<IPerpChartTokenUniverse | undefined>(undefined);
+  const universeLoadRef = useRef<Promise<IPerpChartTokenUniverse> | undefined>(
+    undefined,
+  );
 
   return useMemo(() => {
     if (!enabled) {
@@ -107,10 +116,31 @@ export function usePerpsChartCompareSymbolProvider(
       };
     };
     const list = async (query: string, categoryId?: string) => {
-      // Loaded again as the dialog opens, then kept for its queries.
-      if (!query || !universeRef.current) {
-        universeRef.current = await loadPerpChartTokenUniverse();
+      // Loaded again as the dialog opens, then kept for its queries. They wait
+      // for that load, which may still be fetching the volumes, so the
+      // results and the default list come from one snapshot.
+      if (!query || !universeLoadRef.current) {
+        const load = loadPerpChartTokenUniverse({
+          spotVolumeMaxAgeMs: SPOT_VOLUME_MAX_AGE_MS,
+        });
+        universeLoadRef.current = load;
+        // A failed load is not kept, so the next query loads again. Logged
+        // here, once per load, as the dialog only lists nothing for it.
+        void load.catch((error: unknown) => {
+          if (universeLoadRef.current === load) {
+            universeLoadRef.current = undefined;
+          }
+          const { className, code, name } = toPlainErrorObject(error);
+          defaultLogger.app.error.log(
+            `Compare catalog failed to load: ${JSON.stringify({
+              className,
+              code,
+              name,
+            })}`,
+          );
+        });
       }
+      const universe = await universeLoadRef.current;
       const state = listStateRef.current;
       return getPerpChartTokenItems({
         assetCtxsByDex: state.assetCtxsByDex,
@@ -120,7 +150,7 @@ export function usePerpsChartCompareSymbolProvider(
         perpFavorites: state.perpFavorites,
         query,
         spotFavorites: state.spotFavorites,
-        universe: universeRef.current,
+        universe,
       }).map(toCandidate);
     };
     return {
