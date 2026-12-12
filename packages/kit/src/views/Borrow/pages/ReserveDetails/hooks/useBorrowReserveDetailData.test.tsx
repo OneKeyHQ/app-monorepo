@@ -48,7 +48,11 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
       React.useEffect(() => {
         void method.current().then(setResult, () => undefined);
       }, [depsKey]);
-      return { result, isLoading: false, run: fn };
+      const run = React.useCallback(
+        () => method.current().then(setResult, () => undefined),
+        [],
+      );
+      return { result, isLoading: false, run };
     },
   };
 });
@@ -209,5 +213,63 @@ describe("a market on another network than the route's account", () => {
     expect(mockGetDetails).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ accountId: expect.anything() }),
     );
+  });
+});
+
+// QA 099: on the reserve's page, the account was switched on the home; back
+// on the page the new account's read timed out. The answer of the account
+// before stayed the hook's last one, which it took for a read still on its
+// way: the skeleton never left and nothing offered to read again
+describe('a read that fails', () => {
+  it('settles as failed for the account it was made for, not as loading', async () => {
+    mockGetDetails.mockReset();
+    mockGetDetails.mockResolvedValueOnce({
+      userInfo: { suppliedBalance: '10' },
+    });
+    mockGetDetails.mockRejectedValue(new Error('timeout of 10000ms exceeded'));
+    const hook = renderHook(
+      (props: typeof params) => useBorrowReserveDetailData(props),
+      { initialProps: params },
+    );
+    await waitFor(() =>
+      expect(hook.result.current.userInfo?.suppliedBalance).toBe('10'),
+    );
+    expect(hook.result.current.isLoading).toBe(false);
+
+    mockAccount.address = '0xB';
+    hook.rerender(params);
+    // The new account's read is out: the page loads
+    expect(hook.result.current.isLoading).toBe(true);
+    await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
+    expect(hook.result.current.details).toBeUndefined();
+    expect(hook.result.current.userInfo).toBeUndefined();
+
+    // Read again, it answers
+    mockGetDetails.mockResolvedValue({ userInfo: { suppliedBalance: '3' } });
+    await act(async () => {
+      await hook.result.current.refreshData();
+    });
+    expect(hook.result.current.userInfo?.suppliedBalance).toBe('3');
+    expect(hook.result.current.isLoading).toBe(false);
+  });
+
+  it('keeps what the page shows when a later read of the same reserve fails', async () => {
+    mockGetDetails.mockReset();
+    mockGetDetails.mockResolvedValueOnce({
+      userInfo: { suppliedBalance: '10' },
+    });
+    mockGetDetails.mockRejectedValue(new Error('offline'));
+    const hook = renderHook(
+      (props: typeof params) => useBorrowReserveDetailData(props),
+      { initialProps: params },
+    );
+    await waitFor(() =>
+      expect(hook.result.current.userInfo?.suppliedBalance).toBe('10'),
+    );
+    await act(async () => {
+      await hook.result.current.refreshData();
+    });
+    expect(hook.result.current.userInfo?.suppliedBalance).toBe('10');
+    expect(hook.result.current.isLoading).toBe(false);
   });
 });

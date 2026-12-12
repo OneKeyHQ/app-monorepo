@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
@@ -79,6 +79,11 @@ export function useBorrowReserveDetailData({
     currencyInfo.id,
   ]);
 
+  // The last answer, to stand through a later read of the same reserve for
+  // the same account that fails
+  const lastReadRef = useRef<
+    { details: IBorrowReserveDetail; scope: string } | undefined
+  >(undefined);
   const {
     result: detailResult,
     isLoading: isDetailLoading,
@@ -86,22 +91,35 @@ export function useBorrowReserveDetailData({
   } = usePromiseResult(
     async () => {
       if (isAccountPending) return undefined;
-      return {
-        details:
-          await backgroundApiProxy.serviceStaking.getBorrowReserveDetails({
-            networkId,
-            provider,
-            marketAddress,
-            reserveAddress,
-            ...(readAccountId
-              ? {
-                  accountId: readAccountId,
-                  expectedAccountAddress: accountAddress,
-                }
-              : {}),
-          }),
-        scope: detailScope,
-      };
+      try {
+        const read = {
+          details:
+            await backgroundApiProxy.serviceStaking.getBorrowReserveDetails({
+              networkId,
+              provider,
+              marketAddress,
+              reserveAddress,
+              ...(readAccountId
+                ? {
+                    accountId: readAccountId,
+                    expectedAccountAddress: accountAddress,
+                  }
+                : {}),
+            }),
+          scope: detailScope,
+        };
+        lastReadRef.current = read;
+        return read;
+      } catch {
+        // A read that fails answers for its own scope: the page shows its
+        // error with a way to read again. Left unanswered, the answer of the
+        // account before stayed the last one, which the page took for a read
+        // still on its way, and drew its skeleton for good (QA 099: back on
+        // the page after switching account, the read timed out)
+        return lastReadRef.current?.scope === detailScope
+          ? lastReadRef.current
+          : { details: undefined, scope: detailScope };
+      }
     },
     [
       networkId,
@@ -137,20 +155,24 @@ export function useBorrowReserveDetailData({
           return undefined;
         }
 
-        const reserves =
-          await backgroundApiProxy.serviceStaking.getBorrowReserves({
+        // The page has the route's own symbol and logo to fall back on
+        const reserves = await backgroundApiProxy.serviceStaking
+          .getBorrowReserves({
             networkId,
             provider,
             marketAddress,
             ...(readAccountId ? { accountId: readAccountId } : {}),
-          });
+          })
+          .catch(() => undefined);
 
         return {
           scopeKey: reserveTokenScopeKey,
-          token: getBorrowReserveTokenByAddress({
-            reserves,
-            reserveAddress,
-          }),
+          token: reserves
+            ? getBorrowReserveTokenByAddress({
+                reserves,
+                reserveAddress,
+              })
+            : undefined,
         };
       },
       [
