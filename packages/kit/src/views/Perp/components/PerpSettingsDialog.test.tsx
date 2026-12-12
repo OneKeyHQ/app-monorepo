@@ -163,13 +163,48 @@ describe('Perps settings menu chart switches', () => {
     ).toBeTruthy();
   });
 
+  // The chart's own settings have them there (PerpMobileChartTradeSettings).
   it.each([
-    { isNative: false, gtMd: false },
-    { isNative: true, gtMd: false },
-    { isNative: true, gtMd: true },
-  ])('keeps them where the chart has no menu for %o', ({ isNative, gtMd }) => {
-    mockIsNative = isNative;
+    ['phone', false],
+    ['tablet', true],
+  ])('leaves them out of the %s app menu', (_, gtMd) => {
+    mockIsNative = true;
     mockMedia = { gtMd };
+    renderMobileDialog();
+
+    for (const title of CHART_SWITCH_TITLES) {
+      expect(screen.queryByTestId(title)).toBeNull();
+    }
+    expect(screen.getByTestId(ETranslations.perp_setting_title)).toBeTruthy();
+    expect(
+      screen.getByTestId(ETranslations.perp_spot_dusting__title),
+    ).toBeTruthy();
+  });
+
+  it('keeps their saved values when the app menu changes order confirmation', () => {
+    mockIsNative = true;
+    mockSettings = {
+      skipOrderConfirm: false,
+      showTradeMarks: false,
+      showChartLines: false,
+    };
+    renderMobileDialog();
+
+    fireEvent.click(
+      within(screen.getByTestId(ETranslations.perp_setting_title)).getByRole(
+        'checkbox',
+      ),
+    );
+
+    expect(mockSettings).toEqual({
+      skipOrderConfirm: true,
+      showTradeMarks: false,
+      showChartLines: false,
+    });
+  });
+
+  // The TradingView chart has no settings there to hold them.
+  it('keeps them in the narrow web menu', () => {
     renderMobileDialog();
 
     for (const title of CHART_SWITCH_TITLES) {
