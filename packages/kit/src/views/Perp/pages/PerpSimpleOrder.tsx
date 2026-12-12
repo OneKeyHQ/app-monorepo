@@ -885,6 +885,44 @@ function SimpleOrderContent() {
     ),
     [headerWidth, route.params.coin, orderTitle, openTokenSelector],
   );
+  const [returnScope, setReturnScope] = useState<string>();
+  const returnToMarket = useCallback(
+    (submittedScope: string) => {
+      if (
+        !mountedRef.current ||
+        pageRef.current.scope !== submittedScope ||
+        !nativeNavigation.isFocused()
+      )
+        return;
+      const state = nativeNavigation.getState();
+      const previousRoute = state?.routes[(state?.index ?? 0) - 1];
+      const previousMarketParams = previousRoute?.params as
+        | IModalPerpParamList[EModalPerpRoutes.MobilePerpSimpleMarket]
+        | undefined;
+      if (
+        previousRoute?.name === EModalPerpRoutes.MobilePerpSimpleMarket &&
+        previousMarketParams?.coin === route.params.coin
+      ) {
+        navigation.pop();
+      } else {
+        navigation.replace(EModalPerpRoutes.MobilePerpSimpleMarket, {
+          coin: route.params.coin,
+        });
+      }
+    },
+    [nativeNavigation, navigation, route.params.coin],
+  );
+  useEffect(() => {
+    if (!returnScope) return;
+    if (!pageActive || scope !== returnScope) {
+      setReturnScope(undefined);
+      return;
+    }
+    if (submitting) return;
+    setReturnScope(undefined);
+    returnToMarket(returnScope);
+  }, [pageActive, returnScope, returnToMarket, scope, submitting]);
+
   const reviewOrder = async () => {
     if (!canSubmit || confirmDialogRef.current || directSubmitLock.current) {
       return;
@@ -901,27 +939,11 @@ function SimpleOrderContent() {
     const onOrderSuccess = () => {
       orderSubmittedRef.current = true;
       setDraft((current) => (current?.scope === scope ? undefined : current));
-      if (
-        !mountedRef.current ||
-        pageRef.current.scope !== scope ||
-        !nativeNavigation.isFocused()
-      ) {
-        return;
-      }
-      const state = nativeNavigation.getState();
-      const previousRoute = state?.routes[(state?.index ?? 0) - 1];
-      const previousMarketParams = previousRoute?.params as
-        | IModalPerpParamList[EModalPerpRoutes.MobilePerpSimpleMarket]
-        | undefined;
-      if (
-        previousRoute?.name === EModalPerpRoutes.MobilePerpSimpleMarket &&
-        previousMarketParams?.coin === route.params.coin
-      ) {
-        navigation.pop();
+      if (platformEnv.isNativeAndroid) {
+        // Commit the amount reset and submit cleanup before removing the screen.
+        if (mountedRef.current) setReturnScope(scope);
       } else {
-        navigation.replace(EModalPerpRoutes.MobilePerpSimpleMarket, {
-          coin: route.params.coin,
-        });
+        returnToMarket(scope);
       }
     };
     const aggressiveLimitPriceWarning = getAggressiveLimitPriceWarning({
@@ -964,6 +986,9 @@ function SimpleOrderContent() {
       }
       return;
     }
+    // The confirmation is a global overlay. Let it close before resetting
+    // the Android ticket, including when dismissal starts during submission.
+    let returnAfterDismiss = false;
     confirmDialogRef.current = showOrderConfirmDialog({
       sourcePage: { hostKey: sourcePage.hostKey, ownerKey: route.key },
       intl,
@@ -974,9 +999,16 @@ function SimpleOrderContent() {
       price: orderPrice,
       aggressiveLimitPriceWarning,
       addPositionAccountAddress: route.params.addPositionAccountAddress,
-      onConfirmSuccess: onOrderSuccess,
+      onConfirmSuccess: () => {
+        if (platformEnv.isNativeAndroid && confirmDialogRef.current) {
+          returnAfterDismiss = true;
+        } else {
+          onOrderSuccess();
+        }
+      },
       onDismiss: () => {
         confirmDialogRef.current = undefined;
+        if (returnAfterDismiss) onOrderSuccess();
       },
     });
   };
@@ -1147,7 +1179,9 @@ function SimpleOrderContent() {
               pt: compactLayout ? '$2' : '$3',
             }}
           >
+            {/* Keep the animated amount attached to one native parent during Android teardown. */}
             <YStack
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
               flexGrow={1}
               minHeight={compactLayout ? 104 : 144}
               justifyContent="center"

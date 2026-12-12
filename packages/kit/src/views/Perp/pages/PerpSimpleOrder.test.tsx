@@ -135,7 +135,7 @@ const pendingLeverageAtom = atom<
 const isAgentReady = true;
 const quoteFresh = true;
 let dialogContent: ReactNode;
-const closeSettings = jest.fn();
+const closeSettings = jest.fn((onClose?: () => void) => onClose?.());
 const closeOrderType = jest.fn();
 const getMarketOrderReferencePrice = jest.fn<
   Promise<string | undefined>,
@@ -172,8 +172,7 @@ const showDialog = jest.fn(
         if (testStore.get(closed)) return;
         onCloseStart?.();
         testStore.set(closed, true);
-        closeSettings();
-        onClose?.();
+        closeSettings(onClose);
       },
     };
     function DialogContent() {
@@ -257,11 +256,13 @@ const Box = ({
   onPress,
   disabled,
   variant,
+  collapsable,
 }: PropsWithChildren<{
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
   variant?: string;
+  collapsable?: boolean;
 }>) =>
   onPress || disabled !== undefined ? (
     <button
@@ -274,7 +275,9 @@ const Box = ({
       {children}
     </button>
   ) : (
-    <div data-testid={testID}>{children}</div>
+    <div data-testid={testID} data-collapsable={collapsable}>
+      {children}
+    </div>
   );
 const OrderBody = jest.fn(
   ({
@@ -416,7 +419,7 @@ const mocks = {
   },
   '@onekeyhq/shared/src/platformEnv': {
     __esModule: true,
-    default: { isNative: true, isWeb: false },
+    default: { isNative: true, isNativeAndroid: false, isWeb: false },
   },
   '@onekeyhq/shared/src/keyboard': { dismissKeyboardWithDelay: jest.fn() },
   '@onekeyhq/kit/src/hooks/useAppNavigation': {
@@ -653,6 +656,7 @@ const { default: PerpSimpleOrder } =
   jest.requireActual<typeof import('./PerpSimpleOrder')>('./PerpSimpleOrder');
 
 beforeEach(() => {
+  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = false;
   testStore.set(selectedWalletIdAtom, 'wallet-a');
   testStore.set(positionsAtom(), {
     accountAddress: activeAddress,
@@ -698,6 +702,7 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
 }
 
 it('keeps the slider, touch-down keys and action accessible as the form viewport resizes', () => {
+  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
   const page = render(<PerpSimpleOrder />);
   const viewport = page.getByTestId('scroll-viewport');
   const body = page.getByTestId('order-body');
@@ -1536,6 +1541,56 @@ describe('Easy orders at the exchange SDK', () => {
       expect(navigation.replace).toHaveBeenCalled();
     },
   );
+
+  it.each([false, true])(
+    'commits the cleared Android amount before leaving once (direct=%s)',
+    async (direct) => {
+      mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
+      skipOrderConfirm = direct;
+      const { page, dialog } = direct
+        ? { page: render(<PerpSimpleOrder />), dialog: undefined }
+        : await reviewWithDialog();
+      const amount = page.getByTestId('perps-simple-amount');
+      let finishDismiss: (() => void) | undefined;
+      if (!direct) {
+        closeSettings.mockImplementationOnce((onClose) => {
+          finishDismiss = onClose;
+        });
+      }
+      let atExit: string | null | undefined;
+      navigation.replace.mockImplementationOnce(() => {
+        atExit = amount.textContent;
+      });
+      const button = (dialog ?? page).getByTestId(
+        direct ? 'perps-simple-submit' : 'perp-btn',
+      );
+      await act(async () => fireEvent.click(button));
+      expect(sdkOrder).toHaveBeenCalledTimes(1);
+      if (!direct) {
+        expect(finishDismiss).toBeDefined();
+        expect(navigation.replace).not.toHaveBeenCalled();
+        expect(testStore.get(draftAtom())).toBeDefined();
+        act(() => finishDismiss?.());
+      }
+      expect(navigation.replace).toHaveBeenCalledTimes(1);
+      expect(atExit).toBe('0');
+      expect(amount.closest('[data-collapsable="false"]')).toBeTruthy();
+      if (!direct) {
+        expect(navigation.replace.mock.invocationCallOrder[0]).toBeGreaterThan(
+          closeSettings.mock.invocationCallOrder[0],
+        );
+      }
+    },
+  );
+
+  it('does not leave the Android ticket after a cancelled confirmation', async () => {
+    mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
+    const { dialog } = await reviewWithDialog();
+    await act(async () => fireEvent.click(dialog.getByText('Dismiss dialog')));
+    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(sdkOrder).not.toHaveBeenCalled();
+    expect(testStore.get(draftAtom())).toBeDefined();
+  });
 
   it('sends one opening order for two confirms while the market quote is pending', async () => {
     const quote = Promise.withResolvers<string>();
