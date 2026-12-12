@@ -2090,6 +2090,8 @@ export function useTradingViewNativeKLine({
   // A chart without a realtime feed refreshes once per return to the window,
   // whether the window is shown first or focused first.
   const refreshedOnShowRef = useRef(false);
+  // A timed refresh came due while the chart was covered.
+  const heldPollRef = useRef(false);
   const supportsRealtimeRef = useRef(supportsRealtime);
   const [historyRefreshRevision, setHistoryRefreshRevision] = useState(0);
   const [realtimeRetryRevision, setRealtimeRetryRevision] = useState(0);
@@ -2102,6 +2104,7 @@ export function useTradingViewNativeKLine({
   );
   const realtimeScopeRef = useRef({ interval: activeInterval, seriesKey });
   const refreshHistory = useCallback((reason: 'return' | 'timer') => {
+    heldPollRef.current = false;
     historyRefreshRef.current = { ...realtimeScopeRef.current, reason };
     setHistoryRefreshRevision((current) => current + 1);
   }, []);
@@ -4292,7 +4295,6 @@ export function useTradingViewNativeKLine({
     supportsRealtime,
   ]);
 
-  const heldPollRef = useRef(false);
   const pollHistory = useCallback(() => {
     heldPollRef.current = isCovered;
     if (isCovered) return;
@@ -4322,9 +4324,9 @@ export function useTradingViewNativeKLine({
   );
 
   useEffect(() => {
-    // Back in view: catch up on the refreshes held meanwhile.
-    if (!isCovered && heldPollRef.current) pollHistory();
-  }, [isCovered, pollHistory]);
+    // Back in view: catch up, unless the return to the app already did.
+    if (isVisible && !isCovered && heldPollRef.current) pollHistory();
+  }, [isCovered, isVisible, pollHistory]);
 
   useInterval(
     () => {

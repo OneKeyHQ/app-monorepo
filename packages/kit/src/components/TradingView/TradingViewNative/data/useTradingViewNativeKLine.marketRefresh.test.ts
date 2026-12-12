@@ -369,6 +369,43 @@ describe('TradingViewNative K-line of a Market chart without a realtime feed', (
     expect(fetchMarketTokenKline).toHaveBeenCalledTimes(3);
   });
 
+  it.each([
+    { name: 'before', shownFirst: false },
+    { name: 'after', shownFirst: true },
+  ])(
+    'reloads once when the chart is uncovered $name the return to the app',
+    async ({ shownFirst }) => {
+      const { fetchMarketTokenKline } = getMocks();
+      fetchMarketTokenKline.mockResolvedValue(
+        buildCandles([[CURRENT_CANDLE, 101]]),
+      );
+      const { rerender } = renderHook(
+        ({ isCovered }) =>
+          useTradingViewNativeKLine({
+            isCovered,
+            source: buildWalletMarketSource('doge'),
+          }),
+        { initialProps: { isCovered: true } },
+      );
+      // A refresh is held under the lock screen. Then Face ID hides the app.
+      await advance(REFRESH_INTERVAL);
+      updateVisibility(false);
+      if (!shownFirst) {
+        rerender({ isCovered: false });
+        await settle();
+        expect(fetchMarketTokenKline).toHaveBeenCalledTimes(1);
+      }
+      updateVisibility(true);
+      await settle();
+      rerender({ isCovered: false });
+      await settle();
+      expect(fetchMarketTokenKline).toHaveBeenCalledTimes(2);
+      expect(
+        fetchMarketTokenKline.mock.lastCall?.[0].autoToast,
+      ).toBeUndefined();
+    },
+  );
+
   it('tries a failed timer refresh once and again on the next tick', async () => {
     const { fetchMarketTokenKline } = getMocks();
     fetchMarketTokenKline.mockResolvedValueOnce(
