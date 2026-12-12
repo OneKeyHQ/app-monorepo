@@ -499,6 +499,7 @@ class ServiceMarketV2 extends ServiceBase {
     timeFrom,
     timeTo,
     autoHandleError,
+    autoToast,
   }: {
     tokenAddress: string;
     networkId: string;
@@ -506,6 +507,7 @@ class ServiceMarketV2 extends ServiceBase {
     timeFrom?: number;
     timeTo?: number;
     autoHandleError?: boolean;
+    autoToast?: boolean;
   }) {
     const innerInterval = normalizeMarketApiKLineInterval(interval);
 
@@ -521,14 +523,20 @@ class ServiceMarketV2 extends ServiceBase {
       ...(autoHandleError === false ? { autoHandleError: false } : {}),
     };
 
-    const client = await this.getClient(EServiceEndpointEnum.Utility);
-    const response = await client.get<{
-      code: number;
-      message: string;
-      data: IMarketTokenKLineResponse;
-    }>('/utility/v2/market/token/kline', requestConfig);
-    const { data } = response.data;
-    return data;
+    try {
+      const client = await this.getClient(EServiceEndpointEnum.Utility);
+      const response = await client.get<{
+        code: number;
+        message: string;
+        data: IMarketTokenKLineResponse;
+      }>('/utility/v2/market/token/kline', requestConfig);
+      const { data } = response.data;
+      return data;
+    } catch (error) {
+      // An HTTP 403 raises a toast even when autoHandleError is off.
+      if (autoToast === false) errorToastUtils.toastIfErrorDisable(error);
+      throw error;
+    }
   }
 
   @backgroundMethod()

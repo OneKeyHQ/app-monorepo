@@ -373,6 +373,57 @@ describe('TradingViewNative data providers', () => {
     ).toBe(false);
   });
 
+  it.each([
+    { name: 'the timer asks first', toastSettings: [false, undefined] },
+    { name: 'the user asks first', toastSettings: [undefined, false] },
+  ])(
+    'shares no CoinGecko request between a silent load and a normal one when $name',
+    async ({ toastSettings }) => {
+      const mocks = globalMockBag.__tradingViewNativeProviderMocks;
+      mocks?.marketFetchHistory.mockImplementation((params) =>
+        runMarketKLineDataFallback(params, {
+          tokenAddress: '0xabc',
+          networkId: 'evm--1',
+          interval: '1H',
+          timeFrom: 3600,
+          timeTo: 10_800,
+        }),
+      );
+      const provider = createTradingViewNativeDataProvider({
+        kind: 'market',
+        networkId: 'evm--1',
+        tokenAddress: '0xabc',
+        symbol: 'TOKEN',
+        realtime: 'disabled',
+      });
+
+      await Promise.all(
+        toastSettings.map((autoHandleError) =>
+          provider.fetchHistory({
+            autoHandleError,
+            interval: getInterval('60'),
+            signal: new AbortController().signal,
+            timeFrom: 3600,
+            timeTo: 10_800,
+          }),
+        ),
+      );
+
+      expect(mocks?.tokenInfoFetch.mock.calls).toEqual(
+        toastSettings.map((autoHandleError) => [
+          { autoHandleError, networkId: 'evm--1', tokenAddress: '0xabc' },
+        ]),
+      );
+      expect(mocks?.coinGeckoFetchChart.mock.calls).toEqual(
+        toastSettings.map((autoHandleError) => [
+          'token',
+          '30',
+          { autoHandleError, requestCurrency: 'usd' },
+        ]),
+      );
+    },
+  );
+
   it('expands the first CoinGecko fallback to the full daily history window', async () => {
     const mocks = globalMockBag.__tradingViewNativeProviderMocks;
     const daySeconds = 24 * 60 * 60;
@@ -1048,6 +1099,16 @@ describe('TradingViewNative data providers', () => {
       points: [{ t: firstDay, o: 100, h: 130, l: 90, c: 125, v: 30 }],
       total: 1,
     });
+  });
+
+  it('leaves Hyperliquid history to its realtime feed', () => {
+    const provider = createTradingViewNativeDataProvider({
+      kind: 'hyperliquid',
+      coin: 'BTC',
+      environment: 'mainnet',
+    });
+
+    expect(provider.historyRefreshInterval).toBeUndefined();
   });
 
   it('routes stock sources to a history-only provider', () => {
