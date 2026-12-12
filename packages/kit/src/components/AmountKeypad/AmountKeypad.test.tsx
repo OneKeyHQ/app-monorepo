@@ -54,8 +54,14 @@ jest.mock('react-native-reanimated', () => {
   const View = ({
     children,
     pointerEvents,
-  }: PropsWithChildren<{ pointerEvents?: string }>) => (
-    <div data-pointer-events={pointerEvents}>{children}</div>
+    'aria-hidden': ariaHidden,
+  }: PropsWithChildren<{
+    pointerEvents?: string;
+    'aria-hidden'?: boolean;
+  }>) => (
+    <div data-pointer-events={pointerEvents} aria-hidden={ariaHidden}>
+      {children}
+    </div>
   );
   return {
     __esModule: true,
@@ -182,7 +188,7 @@ describe('AmountKeypadPanel slot', () => {
     expect(view.getByText('action:light')).toBeTruthy();
   });
 
-  it('lets a button that replaces the quick amounts take touches only after a double tap', () => {
+  it('lets a button that replaces the quick amounts take touches and screen readers only after a double tap', () => {
     jest.useFakeTimers();
     const renderPanel = (showAction: boolean) => (
       <AmountKeypadPanel
@@ -195,18 +201,23 @@ describe('AmountKeypadPanel slot', () => {
     );
     const touches = (view: ReturnType<typeof render>) =>
       view.getByText('button').parentElement?.dataset.pointerEvents;
+    const hidden = (view: ReturnType<typeof render>) =>
+      view.getByText('button').parentElement?.getAttribute('aria-hidden');
     // The button the page opens with is ready at once
     const opened = render(renderPanel(true));
     expect(touches(opened)).toBe('auto');
+    expect(hidden(opened)).toBe('false');
     opened.unmount();
 
     const view = render(renderPanel(false));
     view.rerender(renderPanel(true));
     expect(touches(view)).toBe('none');
+    expect(hidden(view)).toBe('true');
     act(() => {
       jest.advanceTimersByTime(300);
     });
     expect(touches(view)).toBe('auto');
+    expect(hidden(view)).toBe('false');
     jest.useRealTimers();
   });
 });
