@@ -16,6 +16,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: {},
 }));
 jest.mock('react-intl', () => ({
+  ...jest.requireActual<typeof import('react-intl')>('react-intl'),
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }) => id,
   }),
@@ -62,15 +63,17 @@ jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
     <i data-network={networkId} />
   ),
 }));
-jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => ({
-  useAccountData: ({ networkId }: { networkId?: string }) => ({
-    network: networkId
-      ? { 'evm--56': { name: 'BNB Chain' }, 'evm--1': { name: 'Ethereum' } }[
-          networkId
-        ]
-      : undefined,
-  }),
-}));
+jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => {
+  const networks: Partial<Record<string, { name: string }>> = {
+    'evm--56': { name: 'BNB Chain' },
+    'evm--1': { name: 'Ethereum' },
+  };
+  return {
+    useAccountData: ({ networkId }: { networkId?: string }) => ({
+      network: networkId ? networks[networkId] : undefined,
+    }),
+  };
+});
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
@@ -153,6 +156,27 @@ describe('SignatureConfirmTags', () => {
     await waitFor(() => expect(mockQueryAddress).toHaveBeenCalledTimes(1));
     expect(container.textContent).toBe('');
     expect(screen.queryByTestId('tags')).toBeNull();
+  });
+
+  it('drops a name read on another network while the same address is read again', async () => {
+    mockQueryAddress.mockResolvedValueOnce({
+      addressBookName: 'Exchange deposit',
+    });
+    const { rerender } = render(
+      <SignatureConfirmTags tags={[]} local={local} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByText('Exchange deposit')).toBeTruthy(),
+    );
+    // The same address text on another network: its own read hasn't come back yet.
+    mockQueryAddress.mockReturnValueOnce(new Promise(() => {}));
+    rerender(
+      <SignatureConfirmTags
+        tags={[]}
+        local={{ ...local, networkId: 'evm--56' }}
+      />,
+    );
+    expect(screen.queryByText('Exchange deposit')).toBeNull();
   });
 
   it('keeps the server’s tags alone where no address is given', () => {

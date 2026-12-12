@@ -1470,6 +1470,11 @@ function TxConfirmActions(props: IProps) {
   ]);
 
   const handleOnConfirm = useCallback(async () => {
+    // A request that couldn't be read has nothing verified to sign: its button is switched off, and nothing else that
+    // reaches this sends it either.
+    if (decodeFailed) {
+      return;
+    }
     logGasAccountAction({ action: 'confirmClicked' });
     if (decodedTxs[0]?.isCustomHexData) {
       showCustomHexDataAlert({
@@ -1483,6 +1488,7 @@ function TxConfirmActions(props: IProps) {
       await submitTxs();
     }
   }, [
+    decodeFailed,
     decodedTxs,
     logGasAccountAction,
     submitTxs,

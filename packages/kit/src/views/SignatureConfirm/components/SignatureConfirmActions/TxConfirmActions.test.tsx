@@ -3115,6 +3115,24 @@ describe('TxConfirmActions on the new page', () => {
     expect(typeof footer.onCancel).toBe('function');
   });
 
+  it('sends nothing for a request that could not be read, whatever asks it to', async () => {
+    render(
+      <TxConfirmActions
+        accountId="hd-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        isNewLayout
+        decodeFailed
+      />,
+    );
+    // The button is switched off; this is the handler behind it, called all the same.
+    await act(async () => {
+      await getFooterActions().onConfirm?.();
+    });
+    expect(mockBatchSend).not.toHaveBeenCalled();
+  });
+
   it('stops a waiting Gas Account retry as the page starts to leave, not once it has unmounted', async () => {
     // The send waits between retries (90212): it settles only once it is stopped.
     mockBatchSend.mockImplementation(() => new Promise(() => {}));

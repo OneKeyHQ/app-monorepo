@@ -257,13 +257,19 @@ function useAddressLocalNames(local?: {
       skipValidateAddress: true,
     });
     return {
+      networkId,
       address,
       walletAccountName: info.walletAccountName,
       addressBookName: info.addressBookName,
     };
   }, [accountId, address, networkId]);
-  // The names read for another address (the next request in a row) aren't this one's.
-  if (!result || result.address !== address) {
+  // The names read for another address, or for the same one on another network (the next request in a row), aren't
+  // this one's. The account isn't part of what a name is read by.
+  if (
+    !result ||
+    result.address !== address ||
+    result.networkId !== networkId
+  ) {
     return [];
   }
   return [result.walletAccountName, result.addressBookName].filter(
