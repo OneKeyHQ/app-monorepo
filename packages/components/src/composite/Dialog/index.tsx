@@ -705,6 +705,7 @@ function BaseDialogContainer(
     icon,
     renderIcon,
     showExitButton,
+    exitButtonIcon,
     open,
     isExist,
     onOpenChange,
@@ -875,6 +876,7 @@ function BaseDialogContainer(
     icon,
     renderIcon,
     showExitButton,
+    exitButtonIcon,
   });
 
   // If the header properties change, update the headerContext content.
@@ -887,8 +889,17 @@ function BaseDialogContainer(
       icon,
       renderIcon,
       showExitButton,
+      exitButtonIcon,
     }));
-  }, [description, icon, renderIcon, showExitButton, title, tone]);
+  }, [
+    description,
+    exitButtonIcon,
+    icon,
+    renderIcon,
+    showExitButton,
+    title,
+    tone,
+  ]);
   const headerContextValue = useMemo(
     () => ({ headerProps, setHeaderProps }),
     [headerProps],

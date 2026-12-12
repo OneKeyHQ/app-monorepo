@@ -60,6 +60,7 @@ export interface IDialogFooterProps extends PropsWithChildren {
 
 export type IDialogHeaderProps = PropsWithChildren<{
   icon?: IKeyOfIcons;
+  exitButtonIcon?: IKeyOfIcons;
   title?: string;
   description?: string | ReactElement;
   showExitButton?: boolean;
@@ -165,6 +166,7 @@ interface IBasicDialogProps {
 }
 
 export type IDialogProps = IBasicDialogProps &
+  Pick<IDialogHeaderProps, 'exitButtonIcon'> &
   Omit<IDialogFooterProps, 'onConfirm' | 'onCancel'>;
 
 export type IOnDialogConfirm = (

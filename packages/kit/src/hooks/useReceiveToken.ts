@@ -113,6 +113,9 @@ function useReceiveToken({
       if (useSelector) {
         navigation.pushModal(EModalRoutes.ReceiveModal, {
           screen: EModalReceiveRoutes.ReceiveSelector,
+          params: token
+            ? { token, accountId, networkId, walletId, indexedAccountId }
+            : undefined,
         });
         return;
       }
