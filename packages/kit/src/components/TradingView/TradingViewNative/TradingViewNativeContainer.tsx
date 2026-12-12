@@ -24,6 +24,7 @@ import {
   getFontSize,
 } from '@onekeyhq/components';
 import type { IElement } from '@onekeyhq/components';
+import { AppPagerPageContext } from '@onekeyhq/kit/src/components/AppPager/context';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { EModalMarketRoutes } from '@onekeyhq/kit/src/views/Market/router/types';
 import {
@@ -398,6 +399,7 @@ const TradingViewNativeContent = memo(
     const intl = useIntl();
     const navigation = useAppNavigation();
     const isPageFocused = useIsFocused();
+    const { isFocused: isTabShown } = useContext(AppPagerPageContext);
     const [isAppLocked] = useAppIsLockedAtom();
     const hostDocument = useHostDocument();
     const themeColors = useTradingViewSettingsThemeColors();
@@ -584,7 +586,9 @@ const TradingViewNativeContent = memo(
       active,
       hostDocument,
       // iOS shows the fullscreen chart on a page over this one.
-      isCovered: isAppLocked || (!isPageFocused && !isNativeChartFullscreen),
+      isCovered:
+        isAppLocked ||
+        (!(isPageFocused && isTabShown) && !isNativeChartFullscreen),
       onRealtimePoint: handleRealtimePoint,
       panelId,
       source,

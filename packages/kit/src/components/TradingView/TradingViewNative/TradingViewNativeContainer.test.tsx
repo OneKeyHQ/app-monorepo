@@ -21,6 +21,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { AppPagerPageContext } from '@onekeyhq/kit/src/components/AppPager/context';
 import { getMarketDetailTradingViewNativeSource } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/getMarketDetailTradingViewNativeSource';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
@@ -464,6 +465,8 @@ let mockIsPageFocused = true;
 jest.mock('@react-navigation/core', () => ({
   useIsFocused: () => mockIsPageFocused,
 }));
+const mockShownTab = { key: 'chart', name: 'Chart', isFocused: true };
+const mockHiddenTab = { ...mockShownTab, isFocused: false };
 let mockIsAppLocked = false;
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   useAppIsLockedAtom: () => [mockIsAppLocked],
@@ -664,22 +667,28 @@ describe('TradingViewNativeContainer', () => {
   it.each([
     ['on its page', {}, false],
     ['under another page', { isPageFocused: false }, true],
+    ['behind another tab of its page', { isTabShown: false }, true],
     ['under the lock screen', { isAppLocked: true }, true],
     ['in full screen', { isPageFocused: false, fullscreen: true }, false],
   ])('knows whether a chart %s is covered', (_name, state, isCovered) => {
-    const { fullscreen, isAppLocked, isPageFocused } = {
+    const { fullscreen, isAppLocked, isPageFocused, isTabShown } = {
       fullscreen: false,
       isAppLocked: false,
       isPageFocused: true,
+      isTabShown: true,
       ...state,
     };
     mockIsPageFocused = isPageFocused;
     mockIsAppLocked = isAppLocked;
     render(
-      <TradingViewNativeContainer
-        source={{ kind: 'asset', assetId: 'bitcoin' }}
-        isNativeChartFullscreen={fullscreen}
-      />,
+      <AppPagerPageContext.Provider
+        value={isTabShown ? mockShownTab : mockHiddenTab}
+      >
+        <TradingViewNativeContainer
+          source={{ kind: 'asset', assetId: 'bitcoin' }}
+          isNativeChartFullscreen={fullscreen}
+        />
+      </AppPagerPageContext.Provider>,
     );
     expect(mockUseTradingViewNativeKLine).toHaveBeenLastCalledWith(
       expect.objectContaining({ isCovered }),

@@ -1636,7 +1636,7 @@ export function useTradingViewNativeKLine({
   active?: boolean;
   /** The document that shows the chart, when it is not the app's own. */
   hostDocument?: Document;
-  /** Another page lies over the chart, which holds its timed refresh. */
+  /** The chart is out of sight inside the app, which holds its timed refresh. */
   isCovered?: boolean;
   onRealtimePoint?: (point: IMarketTokenKLineDataPoint) => void;
   /** Split-view panel whose interval is remembered separately. */
