@@ -8,6 +8,25 @@ name: Mobile Dev Shell iOS Simulator
 # against `OneKeyHQ/app-monorepo/.github/workflows/mobile-dev-shell-ios-simulator.yml`.
 on:
   workflow_call:
+    secrets:
+      COVALENT_KEY:
+        required: false
+      SENTRY_DSN_DESKTOP:
+        required: false
+      SENTRY_DSN_EXT:
+        required: false
+      SENTRY_DSN_MAS:
+        required: false
+      SENTRY_DSN_REACT_NATIVE:
+        required: false
+      SENTRY_DSN_SNAP:
+        required: false
+      SENTRY_DSN_WEB:
+        required: false
+      SENTRY_DSN_WINMS:
+        required: false
+      SENTRY_TOKEN:
+        required: false
     inputs:
       resolved_tag:
         description: Pre-resolved immutable OCI tag verified missing by dev-artifacts-dispatch.yml

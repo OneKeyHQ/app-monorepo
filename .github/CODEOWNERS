@@ -3,6 +3,21 @@
 # The last matching line wins, so the default line comes first.
 *  @OneKeyHQ/big-fe
 
+# AI instructions, tool configuration and review helpers
+AGENTS.md  @OneKeyHQ/big-fe-reviewer
+CLAUDE.md  @OneKeyHQ/big-fe-reviewer
+/.skillshare/  @OneKeyHQ/big-fe-reviewer
+/.claude/  @OneKeyHQ/big-fe-reviewer
+/.codex/  @OneKeyHQ/big-fe-reviewer
+/.agents/  @OneKeyHQ/big-fe-reviewer
+/.cursor/  @OneKeyHQ/big-fe-reviewer
+/.mcp.json  @OneKeyHQ/big-fe-reviewer
+/development/scripts/agent-review-input*.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/agent-github-review.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/arch-brief-rules.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/pr-arch-brief.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/check-bloat.mjs  @OneKeyHQ/big-fe-reviewer
+
 # B: build and dependencies
 package.json  @OneKeyHQ/big-fe-reviewer
 yarn.lock  @OneKeyHQ/big-fe-reviewer

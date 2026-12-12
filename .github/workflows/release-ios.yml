@@ -20,6 +20,11 @@ on:
         type: boolean
         default: false
 
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
 env:
   # Release artifacts must ship the licensed brand font; fonts-sync fails
   # instead of falling back to the open-source face.
