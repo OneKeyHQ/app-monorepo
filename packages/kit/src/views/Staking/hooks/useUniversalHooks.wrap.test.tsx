@@ -100,11 +100,10 @@ const mockTrackOrder = jest.fn<
     | void
     | {
         localStatus: 'saved' | 'unavailable';
-        remoteStatus: 'failed' | 'synced';
+        remoteStatus: 'failed' | 'pending' | 'synced';
       }
     | { localStatus: 'superseded'; remoteStatus: 'skipped' }
     | { localStatus: 'superseded'; remoteStatus: 'notAttempted' }
-    | { localStatus: 'saved'; remoteStatus: 'skipped' }
     | { localStatus: 'failed' | 'unavailable'; remoteStatus: 'notAttempted' }
   >,
   [unknown]
@@ -2897,39 +2896,48 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(onDepositTaskSettled).not.toHaveBeenCalled();
   });
 
-  it('does not resend an order when server synchronization outcome is unknown', async () => {
-    mockTrackOrder
-      .mockResolvedValueOnce({ localStatus: 'saved', remoteStatus: 'failed' })
-      .mockResolvedValueOnce({ localStatus: 'saved', remoteStatus: 'synced' });
-    mockNavigate.mockImplementation(
-      async ({ encodedTx, approvesInfo, onBeforeSend, onSuccess }) => {
-        await onBeforeSend?.();
-        await onSuccess?.(
-          successData(confirmationTxid(encodedTx, approvesInfo)),
-        );
-      },
-    );
-    const onSuccess = jest.fn();
-    const onDepositTaskReady = jest.fn<void, [IDepositTaskHandle]>();
-    const { result } = renderHook(() => useUniversalStake(account));
-    await expect(
-      result.current({
-        ...params,
-        taskMode: 'deposit',
-        onSuccess,
-        onDepositTaskReady,
-        onFail: jest.fn(),
-      }),
-    ).resolves.toBe(false);
-    const handle = onDepositTaskReady.mock.calls[0][0];
-    expect(handle.getTask().recording?.status).toBe('remoteUnknown');
-    expect(onSuccess).not.toHaveBeenCalled();
-    await handle.retryRecording?.();
-    expect(handle.getTask().recording?.status).toBe('remoteUnknown');
-    expect(mockTrackOrder).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledTimes(2);
-    expect(onSuccess).not.toHaveBeenCalled();
-  });
+  // QA 087, 110: the deposit went out and its order was on record here, but
+  // the server answered the first report with "retryable" (it could not see
+  // a transaction sent a moment ago). The form ended on a "Sync error"
+  // warning in place of its receipt, and Done could only say "Pending". The
+  // server is told again when the transaction settles (updateEarnOrder)
+  it.each(['pending', 'failed'] as const)(
+    'completes the deposit when the first report of its order is %s on the server',
+    async (remoteStatus) => {
+      mockTrackOrder.mockResolvedValueOnce({
+        localStatus: 'saved',
+        remoteStatus,
+      });
+      mockNavigate.mockImplementation(
+        async ({ encodedTx, approvesInfo, onBeforeSend, onSuccess }) => {
+          await onBeforeSend?.();
+          await onSuccess?.(
+            successData(confirmationTxid(encodedTx, approvesInfo)),
+          );
+        },
+      );
+      const onSuccess = jest.fn();
+      const onFail = jest.fn();
+      const onDepositTaskReady = jest.fn<void, [IDepositTaskHandle]>();
+      const { result } = renderHook(() => useUniversalStake(account));
+      await expect(
+        result.current({
+          ...params,
+          taskMode: 'deposit',
+          onSuccess,
+          onDepositTaskReady,
+          onFail,
+        }),
+      ).resolves.toBe(true);
+      const handle = onDepositTaskReady.mock.calls[0][0];
+      expect(handle.getTask().recording?.status).toBe('succeeded');
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onFail).not.toHaveBeenCalled();
+      // Nothing is sent again from the form
+      expect(mockTrackOrder).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it('does not retry an order when the background response is lost', async () => {
     mockTrackOrder.mockRejectedValueOnce(new Error('background response lost'));
@@ -3022,7 +3030,6 @@ describe('useUniversalStake deposits and wrapping', () => {
       'remoteUnknown',
       false,
     ],
-    [{ localStatus: 'saved', remoteStatus: 'skipped' }, 'remoteUnknown', false],
     [
       { localStatus: 'superseded', remoteStatus: 'skipped' },
       'superseded',
