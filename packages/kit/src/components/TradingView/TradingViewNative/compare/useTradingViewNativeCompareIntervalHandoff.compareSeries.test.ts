@@ -110,6 +110,7 @@ describe('TradingViewNative compare interval handoff with the compare series hoo
     });
     const shown = useTradingViewNativeCompareIntervalHandoff({
       seriesKey: MAIN_SERIES,
+      symbols,
       view: {
         candleIntervalSeconds: interval.seconds,
         chartPictureVersion: 0,
@@ -268,6 +269,56 @@ describe('TradingViewNative compare interval handoff with the compare series hoo
         },
       ],
     ]);
+  });
+
+  it.each([ETH, BTC_ON_NEW_PANE])(
+    'does not keep the interval before for hidden $symbol, also once it is shown again',
+    async (symbol) => {
+      const hidden = [{ ...symbol, hidden: true }];
+      const { rerender, result } = renderChart({
+        interval: HOUR,
+        symbols: hidden,
+      });
+      await answer(HOUR);
+      rerender({ interval: FOUR_HOURS, symbols: hidden });
+      expect(result.current.displayedInterval).toBe(FOUR_HOURS);
+
+      // Shown before its candles came: the chart does not go back for it.
+      rerender({ interval: FOUR_HOURS, symbols: [symbol] });
+      expect(result.current.displayedInterval).toBe(FOUR_HOURS);
+      await answer(FOUR_HOURS);
+      expect(frames[frames.length - 1]).toEqual({
+        empty: [],
+        interval: FOUR_HOURS.value,
+      });
+    },
+  );
+
+  it('waits for a symbol shown again during the wait too, within the same second', async () => {
+    jest.useFakeTimers();
+    const before = [ETH, { ...BTC_ON_NEW_PANE, hidden: true }];
+    const { rerender, result } = renderChart({
+      interval: HOUR,
+      symbols: before,
+    });
+    await answer(HOUR);
+    rerender({ interval: FOUR_HOURS, symbols: before });
+    act(() => {
+      jest.advanceTimersByTime(
+        TRADING_VIEW_NATIVE_COMPARE_INTERVAL_HANDOFF_TIMEOUT - 1,
+      );
+    });
+    rerender({ interval: FOUR_HOURS, symbols: [ETH, BTC_ON_NEW_PANE] });
+    // Drawn at once, from the candles it has of the interval before.
+    expect(frames[frames.length - 1]).toEqual({
+      empty: [],
+      interval: HOUR.value,
+    });
+    act(() => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(result.current.displayedInterval).toBe(FOUR_HOURS);
+    expect(mockLogWarn.mock.calls[0][0].info).toContain('"notReadyCount":2');
   });
 
   it('does not keep the interval before for a symbol that joins the chart in the render that changes the interval', async () => {

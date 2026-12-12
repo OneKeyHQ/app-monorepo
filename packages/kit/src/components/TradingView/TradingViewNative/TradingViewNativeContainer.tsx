@@ -632,6 +632,7 @@ const TradingViewNativeContent = memo(
       viewportRequest,
     } = useTradingViewNativeCompareIntervalHandoff({
       seriesKey: dataProviderKey,
+      symbols: chartCompareSymbols,
       view: { ...loadedChartView, compareSeriesData: loadedCompareSeriesData },
     });
     const chartType = useMemo(
