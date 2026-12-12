@@ -24,6 +24,14 @@ import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { openTransactionDetailsUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
+import {
+  MOTION_BLOCK_ENTERING_AFTER_EXIT,
+  MOTION_BLOCK_EXITING,
+  MOTION_EASE_OUT,
+  MOTION_ENTER_MS,
+  MOTION_EXIT_MS,
+  MOTION_ROW_LAYOUT,
+} from '@onekeyhq/kit/src/utils/motionTokens';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -48,14 +56,6 @@ import {
   formatPrice,
 } from '../../components/Headless/DetailRow';
 import { FeeRow } from '../../components/Headless/FeeRow';
-import {
-  MOTION_BLOCK_ENTERING_AFTER_EXIT,
-  MOTION_BLOCK_EXITING,
-  MOTION_EASE_OUT,
-  MOTION_ENTER_MS,
-  MOTION_EXIT_MS,
-  MOTION_ROW_LAYOUT,
-} from '../../components/Headless/motionTokens';
 import { formatHeadlessBuyOrderTime } from '../../components/Headless/orderFormat';
 import {
   OrderStatusBadge,

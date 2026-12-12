@@ -6,7 +6,8 @@ import {
   ReduceMotion,
 } from 'react-native-reanimated';
 
-// Motion hierarchy for the Headless buy flow. Three rules everything follows:
+// Motion hierarchy for the amount pages (the headless buy flow, the amount
+// keypad, Send), kept out of any one view. Three rules everything follows:
 // exits are FASTER than enters (the outgoing block gets out of the way, the
 // incoming one arrives into clean space — symmetric fades double-expose at
 // the midpoint), anything appearing or leaving DECELERATES (a strong ease-out:
