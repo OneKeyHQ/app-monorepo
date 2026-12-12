@@ -142,7 +142,10 @@ import {
   TRADING_VIEW_NATIVE_SUB_INDICATORS,
   buildTradingViewNativeIndicatorSeries,
 } from './utils/chartIndicators';
-import { isTradingViewNativeAnyIndicator } from './utils/chartIndicators/indicatorCatalog';
+import {
+  isTradingViewNativeAnyIndicator,
+  isTradingViewNativeIndicator,
+} from './utils/chartIndicators/indicatorCatalog';
 import {
   getTradingViewNativeCurrentPriceLabel,
   getTradingViewNativeDefaultPriceDecimalPlaces,
@@ -1085,7 +1088,9 @@ const TradingViewNativeContent = memo(
       [maxSelectableSubIndicatorCount, mobileAxes, setIndicatorSettings],
     );
     const isStandalonePerpsChart =
-      storageNamespace === 'perps' && panelId === undefined;
+      platformEnv.isNative &&
+      storageNamespace === 'perps' &&
+      panelId === undefined;
     const handleQuickBarIndicatorPress = useCallback(
       ({ value }: ITradingViewIndicatorOption) => {
         if (!isTradingViewNativeAnyIndicator(value)) {
@@ -1093,25 +1098,22 @@ const TradingViewNativeContent = memo(
         }
         if (isStandalonePerpsChart) {
           void setIndicatorSettings((current) => {
-            const item = getTradingViewNativeIndicatorSettingsValue(
-              current,
-            ).indicators.find((entry) => entry.id === value);
-            if (!item) {
-              return current;
-            }
-            const desiredActive = !item.active;
-            const next = updateTradingViewNativeIndicatorActiveState({
-              active: desiredActive,
+            const isSelected = isTradingViewNativeIndicator(value)
+              ? getTradingViewNativeActiveMainIndicators(current).has(value)
+              : getTradingViewNativeSubIndicatorInstances(current).some(
+                  (instance) =>
+                    instance.indicator === value &&
+                    (mobileAxes
+                      ? isTradingViewNativeSubIndicatorPaneVisible(instance)
+                      : instance.isVisible !== false),
+                );
+            return updateTradingViewNativeIndicatorActiveState({
+              active: !isSelected,
               indicator: value,
               maxSelectableSubIndicatorCount,
               settings: current,
+              requireVisiblePlots: mobileAxes,
             });
-            const nextIndicators =
-              item.scope === 'main' ? next.mainIndicators : next.subIndicators;
-            return nextIndicators.find((entry) => entry.id === value)
-              ?.active === desiredActive
-              ? next
-              : current;
           });
           return;
         }
@@ -1122,6 +1124,7 @@ const TradingViewNativeContent = memo(
         handleIndicatorChange,
         isStandalonePerpsChart,
         maxSelectableSubIndicatorCount,
+        mobileAxes,
         setIndicatorSettings,
       ],
     );

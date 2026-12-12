@@ -25,6 +25,7 @@ import { getMarketDetailTradingViewNativeSource } from '@onekeyhq/kit/src/views/
 import { perpsTradingViewIndicatorSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import * as wrapAtomPro from '@onekeyhq/kit-bg/src/states/jotai/utils/wrapAtomPro';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import {
@@ -354,6 +355,10 @@ jest.mock('@onekeyhq/components', () => ({
   ),
 }));
 
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: { app: { error: { log: jest.fn() } } },
+}));
+
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const { atom } = jest.requireActual<typeof import('jotai')>('jotai');
@@ -372,6 +377,8 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   return {
     perpsTradingViewIndicatorSettingsPersistAtom: {
       atom: () => perpsIndicatorSettingsAtom,
+      get: () =>
+        Promise.resolve(jotaiDefaultStore.get(perpsIndicatorSettingsAtom)),
       setOptimistic: () => Promise.resolve(),
     },
     usePerpsTradingViewLayoutsAtom: useLayouts,
@@ -1573,7 +1580,64 @@ describe('TradingViewNativeContainer', () => {
     ).toEqual(['MACD']);
   });
 
+  it('uses visible panes for standalone Perps toggles, including secondary instances', () => {
+    jest.replaceProperty(platformEnv, 'isNative', true);
+    const value = createTradingViewNativeIndicatorSettingsValue();
+    for (const item of value.indicators) {
+      item.active = ['VOL', 'OBV', 'KDJ'].includes(item.id);
+      if (item.id === 'VOL') {
+        item.lines.forEach((line) => {
+          line.enabled = false;
+        });
+      }
+    }
+    const settings = getTradingViewNativeIndicatorSettings(value);
+    settings.subIndicators.push({
+      active: true,
+      id: 'MACD',
+      instanceId: 'MACD#2',
+      lines: {},
+      parameters: {},
+      transparency: 0,
+    });
+    jotaiDefaultStore.set(
+      perpsTradingViewIndicatorSettingsPersistAtom.atom(),
+      settings,
+    );
+    mockPoints = [{ c: 12, h: 13, l: 10, o: 11, t: 1000, v: 25 }];
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'ETH', environment: 'mainnet' }}
+        storageNamespace="perps"
+        nativeControlsLayoutMode="mobile"
+        showNativeIndicatorQuickBar
+        maxSelectableSubIndicatorCount={4}
+      />,
+    );
+
+    const macd = screen.getByRole('button', { name: 'MACD' });
+    const rsi = screen.getByRole('button', { name: 'RSI' });
+    const volume = screen.getByTestId(
+      'trading-view-native-indicator-quick-bar-item-VOL',
+    );
+    expect(volume.getAttribute('aria-pressed')).toBe('false');
+    expect(macd.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(rsi);
+    expect(rsi.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(macd);
+    expect(macd.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(volume);
+    expect(volume.getAttribute('aria-pressed')).toBe('true');
+    const chart = mockTradingViewNativeChart.mock
+      .lastCall?.[0] as ITradingViewNativeChartProps;
+    expect(chart.subIndicatorPanes).toHaveLength(4);
+    expect(
+      chart.subIndicatorPanes?.find((pane) => pane.indicator === 'VOL')?.series,
+    ).toContainEqual(expect.objectContaining({ values: [25] }));
+  });
+
   it('composes standalone Perps quick-bar taps while optimistic writes are pending', async () => {
+    jest.replaceProperty(platformEnv, 'isNative', true);
     jest
       .spyOn(wrapAtomPro, 'shouldProxyAtomUpdateFromUiToBg')
       .mockReturnValue(true);
@@ -1584,7 +1648,12 @@ describe('TradingViewNativeContainer', () => {
       indicator.active = indicator.id === 'VOL' || indicator.id === 'OBV';
     });
     const storedSettings = getTradingViewNativeIndicatorSettings(initialValue);
-    jotaiDefaultStore.set(perpsAtom, storedSettings);
+    const ready = Promise.withResolvers<ITradingViewNativeIndicatorSettings>();
+    jest
+      .spyOn(perpsTradingViewIndicatorSettingsPersistAtom, 'get')
+      .mockReturnValueOnce(ready.promise)
+      .mockReturnValueOnce(ready.promise)
+      .mockReturnValueOnce(ready.promise);
     const pending = Promise.withResolvers<void>();
     const setOptimistic = jest
       .spyOn(perpsTradingViewIndicatorSettingsPersistAtom, 'setOptimistic')
@@ -1608,8 +1677,15 @@ describe('TradingViewNativeContainer', () => {
     act(() => {
       fireEvent.click(kdjButton);
       fireEvent.click(divergenceButton);
+      // The second tap filled the last pane before the UI could disable RSI.
+      fireEvent.click(screen.getByRole('button', { name: 'RSI' }));
     });
 
+    expect(setOptimistic).not.toHaveBeenCalled();
+    await act(async () => {
+      ready.resolve(storedSettings);
+      await ready.promise;
+    });
     const getWrittenActiveSubIndicators = () =>
       setOptimistic.mock.calls.map(([settings]) =>
         settings.subIndicators
@@ -1621,16 +1697,13 @@ describe('TradingViewNativeContainer', () => {
       ['KDJ', 'OBV', 'VOL'],
       ['KDJ', 'MACD', 'OBV', 'VOL'],
     ]);
-    expect(jotaiDefaultStore.get(perpsAtom)).toBe(storedSettings);
-
-    await act(async () => {
-      await Promise.resolve();
-    });
     expect(jotaiDefaultStore.get(perpsAtom)).toBe(
       setOptimistic.mock.calls[1]?.[0],
     );
     expect(divergenceButton.getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(divergenceButton);
+    await act(async () => {
+      fireEvent.click(divergenceButton);
+    });
     expect(getWrittenActiveSubIndicators().slice(2)).toEqual([
       ['KDJ', 'OBV', 'VOL'],
     ]);
@@ -1638,6 +1711,22 @@ describe('TradingViewNativeContainer', () => {
       pending.resolve();
       await pending.promise;
     });
+    const logError = jest.spyOn(defaultLogger.app.error, 'log');
+    setOptimistic.mockRejectedValueOnce(new Error('write rejected'));
+    await act(async () => {
+      fireEvent.click(divergenceButton);
+    });
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(logError).toHaveBeenCalledWith(
+      'Perps chart indicator persistence failed (Error)',
+    );
+    await act(async () => {
+      fireEvent.click(divergenceButton);
+    });
+    expect(getWrittenActiveSubIndicators().slice(3)).toEqual([
+      ['KDJ', 'MACD', 'OBV', 'VOL'],
+      ['KDJ', 'MACD', 'OBV', 'VOL'],
+    ]);
   });
 
   it('isolates Swap chart settings and indicators from Market across remounts', () => {

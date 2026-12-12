@@ -9,8 +9,9 @@ import {
   useSwapTradingViewChartSettingsPersistAtom,
   useSwapTradingViewIndicatorSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import { shouldProxyAtomUpdateFromUiToBg } from '@onekeyhq/kit-bg/src/states/jotai/utils/wrapAtomPro';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ITradingViewNativeIndicatorSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { getTradingViewNativeVisibleSubIndicatorCount } from './indicatorSettingsAdapter';
@@ -21,29 +22,34 @@ let pendingPerpsIndicatorSettings:
   | ITradingViewNativeIndicatorSettings
   | undefined;
 
-// A split-runtime UI waits for the bg echo, and a pending optimistic write
-// can drop echoes from plain writes. Make every Perps UI write optimistic and
-// chain from the pending value so two taps in one task compose before local apply.
+// Wait for storage before composing taps. Two taps in the same task can
+// both read the atom before the first optimistic write applies locally.
 function setPerpsIndicatorSettingsOptimistically(
   update: SetStateAction<ITradingViewNativeIndicatorSettings>,
 ) {
-  const current =
-    pendingPerpsIndicatorSettings ??
-    jotaiDefaultStore.get(perpsTradingViewIndicatorSettingsPersistAtom.atom());
-  const next = typeof update === 'function' ? update(current) : update;
-  if (next === current) {
-    return Promise.resolve();
-  }
+  const write = perpsTradingViewIndicatorSettingsPersistAtom
+    .get()
+    .then(async (stored) => {
+      const current = pendingPerpsIndicatorSettings ?? stored;
+      const next = typeof update === 'function' ? update(current) : update;
+      if (next === current) return;
 
-  pendingPerpsIndicatorSettings = next;
-  const write =
-    perpsTradingViewIndicatorSettingsPersistAtom.setOptimistic(next);
-  const clearPending = () => {
-    if (pendingPerpsIndicatorSettings === next) {
-      pendingPerpsIndicatorSettings = undefined;
-    }
-  };
-  void write.then(clearPending, clearPending);
+      pendingPerpsIndicatorSettings = next;
+      try {
+        await perpsTradingViewIndicatorSettingsPersistAtom.setOptimistic(next);
+      } finally {
+        if (pendingPerpsIndicatorSettings === next) {
+          pendingPerpsIndicatorSettings = undefined;
+        }
+      }
+    });
+
+  // Observe fire-and-forget failures while preserving rejection for awaiters.
+  void write.catch((error: unknown) => {
+    defaultLogger.app.error.log(
+      `Perps chart indicator persistence failed (${error instanceof Error ? error.name : 'unknown'})`,
+    );
+  });
   return write;
 }
 
@@ -67,7 +73,11 @@ export function useTradingViewNativeIndicatorSettings(
     swap: useSwapTradingViewIndicatorSettingsPersistAtom,
   }[namespace];
   const settings = useSettingsAtom();
-  if (namespace === 'perps' && shouldProxyAtomUpdateFromUiToBg()) {
+  if (
+    namespace === 'perps' &&
+    platformEnv.isNative &&
+    shouldProxyAtomUpdateFromUiToBg()
+  ) {
     return [settings[0], setPerpsIndicatorSettingsOptimistically];
   }
   return settings;
