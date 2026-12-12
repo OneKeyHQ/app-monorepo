@@ -211,7 +211,6 @@ const WrappedActionButtonCmp = ({
     accountUnavailable,
     retryAccount,
     handleAction,
-    cancelWithdrawalBlocked,
   } = usePortfolioAction({
     accountId: account?.id || '',
     networkId: asset.metadata.network.networkId,
@@ -275,10 +274,6 @@ const WrappedActionButtonCmp = ({
     isPending ||
     accountUnavailable ||
     isClaimIdentityUnavailable ||
-    // A withdrawal of the position whose send is unknown holds its direct
-    // cancellation (WD-FOREIGN-3); the button says so instead of failing late
-    (reward.button.type === EStakingActionType.CancelWithdrawal &&
-      cancelWithdrawalBlocked) ||
     getRewardButtonDisabled(reward.button);
   const buttonText = getRewardButtonText(reward.button);
 

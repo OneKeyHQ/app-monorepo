@@ -3116,7 +3116,7 @@ export function UniversalStake({
               id:
                 interruption === 'submitted'
                   ? ETranslations.feedback_transaction_submitted
-                  : ETranslations.global_unknown,
+                  : ETranslations.global_an_error_occurred,
             }),
             message: postWrapApproveTarget?.token?.symbol
               ? `${intl.formatMessage({ id: ETranslations.global_wallet_balance })}: ${postWrapApproveTarget.token.symbol}`
@@ -4194,8 +4194,6 @@ export function UniversalStake({
                 existing.kind === 'owned' &&
                 step?.kind === 'deposit' &&
                 step.status.type === 'unknown' &&
-                step.status.txid &&
-                !step.status.txidConflict &&
                 step.attemptId
               ) {
                 const lease = permitStakeWorkflowRegistry.acquireRecovery(
@@ -4744,18 +4742,14 @@ export function UniversalStake({
     (depositTaskStatus?.type === 'ready' ||
       depositTaskStatus?.type === 'cancelled' ||
       depositTaskStatus?.type === 'failed' ||
-      (depositTaskStatus?.type === 'unknown' &&
-        depositTaskStatus.txid &&
-        !depositTaskStatus.txidConflict) ||
+      depositTaskStatus?.type === 'unknown' ||
       depositTaskStatus?.type === 'confirming' ||
       depositTaskStatus?.type === 'verifying'),
   );
   const depositTaskCanQuery =
     (!isRecoveryOnly || canResumeRetainedTask) &&
     Boolean(
-      (depositTaskStatus?.type === 'unknown' &&
-        depositTaskStatus.txid &&
-        !depositTaskStatus.txidConflict) ||
+      depositTaskStatus?.type === 'unknown' ||
       (isRecoveryOnly &&
         (depositTaskStatus?.type === 'confirming' ||
           depositTaskStatus?.type === 'verifying')),

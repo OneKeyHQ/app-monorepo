@@ -1,6 +1,7 @@
 import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -167,14 +168,12 @@ function startConfirmation({
   swapRecovery,
   isSendCurrent,
   signal = new AbortController().signal,
-  onConfirmationEnd,
   payerAccountId,
 }: {
   approval?: boolean;
   swapRecovery?: IEarnSwapRecovery;
   isSendCurrent?: () => boolean;
   signal?: AbortSignal;
-  onConfirmationEnd?: () => void;
   payerAccountId?: string;
 } = {}) {
   const fixture = prepareSwapFixture(approval);
@@ -190,6 +189,7 @@ function startConfirmation({
     }),
     markFunded: jest.fn(async (): Promise<void> => undefined),
     release: jest.fn(async (): Promise<void> => undefined),
+    abandon: jest.fn(),
   };
   const onAccepted = jest.fn(async (): Promise<void> => undefined);
   const navigate = jest.fn<ReturnType<INavigate>, Parameters<INavigate>>(
@@ -205,7 +205,6 @@ function startConfirmation({
     signal,
     navigateToConfirm: navigate,
     onAccepted,
-    onConfirmationEnd,
     swapRecovery,
   });
   const confirm = navigate.mock.calls[0]?.[0];
@@ -213,32 +212,75 @@ function startConfirmation({
   return { prepared, reservation, onAccepted, confirm, result, isCurrent };
 }
 
-it('blocks a stale send after a claim and releases its reservation', async () => {
+// The transactions a confirm page hands its send guard
+const approvalTx = (prepared: IEarnSwapPrepared, uuid = 'approval-uuid') => ({
+  encodedTx: 'approval',
+  uuid,
+  approveInfo: prepared.approvesInfo[0],
+});
+const swapTx = (prepared: IEarnSwapPrepared, uuid = fact.uuid) => ({
+  encodedTx: 'swap',
+  uuid,
+  swapInfo: prepared.execution.swapInfo,
+});
+const swapSend = (prepared: IEarnSwapPrepared, uuid = fact.uuid) => ({
+  unsignedTxs: [swapTx(prepared, uuid)],
+});
+const sentSwap = (prepared?: IEarnSwapPrepared) =>
+  ({
+    signedTx: {
+      txid: 'swap-tx',
+      rawTx: '',
+      encodedTx: null,
+      swapInfo: prepared?.execution.swapInfo,
+    },
+    decodedTx: {},
+  }) as ISendTxOnSuccessData;
+const recoveryFixture: IEarnSwapRecovery = {
+  sender: { ...payer, token: fromToken, amount: '1' },
+  receiver: { ...payer, token: toToken, amount: '4' },
+  provider: { provider: 'fixture', providerName: 'Fixture' },
+  useOrderId: false,
+  currency: { id: 'usd', symbol: '$' },
+  createdAt: 1,
+};
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// A guard that finds the swap can no longer be sent closes its page, as the
+// Swap page's own does on an expired quote
+async function expectClosesPage(guard: unknown) {
+  const error: unknown = await Promise.resolve(guard).then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof BeforeSendAbortError))
+    throw new OneKeyLocalError('The guard did not close the page');
+  expect(error.onAbort()).toBe(true);
+}
+
+it('closes the page of a send that went stale during its claim, and frees the claim', async () => {
   let sendCurrent = true;
-  const { confirm, reservation, result } = startConfirmation({
+  const { confirm, prepared, reservation, result } = startConfirmation({
     isSendCurrent: () => sendCurrent,
   });
   reservation.markUnknown.mockImplementation(async () => {
     sendCurrent = false;
   });
-  await expect(confirm.onBeforeSend?.()).rejects.toThrow('cancelled');
-  confirm.onSafePreSendFail?.(new Error('stale plan'));
-  await expect(result).rejects.toThrow('stale plan');
+  await expectClosesPage(confirm.onBeforeSend?.(swapSend(prepared)));
+  await expect(result).rejects.toMatchObject({ reason: 'cancelled' });
   expect(reservation.release).toHaveBeenCalledTimes(1);
+  expect(reservation.abandon).not.toHaveBeenCalled();
   expect(reservation.markSubmitted).not.toHaveBeenCalled();
 });
 
 it('persists an accepted broadcast after its send fence becomes stale', async () => {
   let sendCurrent = true;
-  const { confirm, reservation, result } = startConfirmation({
+  const { confirm, prepared, reservation, result } = startConfirmation({
     isSendCurrent: () => sendCurrent,
   });
-  await confirm.onBeforeSend?.();
+  await confirm.onBeforeSend?.(swapSend(prepared));
   sendCurrent = false;
-  const sent = {
-    signedTx: { txid: 'swap-tx', rawTx: '', encodedTx: null },
-    decodedTx: {},
-  } as ISendTxOnSuccessData;
+  const sent = sentSwap();
   confirm.onSuccess?.([sent]);
   await expect(result).resolves.toEqual(sent);
   expect(reservation.markSubmitted).toHaveBeenCalledWith('swap-tx');
@@ -251,10 +293,10 @@ it.each([
   ['keeps', 'payer', 7],
   ["never keeps an external wallet's", 'external--evm--0xpayer', undefined],
 ])('%s nonce for the swap it sent', async (_case, payerAccountId, nonce) => {
-  const { confirm, reservation, result } = startConfirmation({
+  const { confirm, prepared, reservation, result } = startConfirmation({
     payerAccountId,
   });
-  await confirm.onBeforeSend?.();
+  await confirm.onBeforeSend?.(swapSend(prepared));
   const sent = {
     signedTx: { txid: 'swap-tx', rawTx: '', encodedTx: null },
     decodedTx: { nonce: 7 },
@@ -266,180 +308,103 @@ it.each([
   ]);
 });
 
-// EARN-13: the page's hold on its claim lasts while the wallet may still
-// sign, also after the page that asked closed
-describe('the end of a swap confirmation', () => {
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const sent = {
-    signedTx: { txid: 'swap-tx', rawTx: '', encodedTx: null },
-    decodedTx: {},
-  } as ISendTxOnSuccessData;
-
-  it('waits for a send under way to report after the page closed', async () => {
+describe('a swap confirmation that closes', () => {
+  it('lets go of a send under way, and records the hash it reports later', async () => {
     const page = new AbortController();
-    const onConfirmationEnd = jest.fn();
-    const { confirm, result, reservation } = startConfirmation({
-      signal: page.signal,
-      onConfirmationEnd,
-    });
-    await confirm.onBeforeSend?.();
+    const { confirm, prepared, result, reservation, onAccepted } =
+      startConfirmation({ signal: page.signal });
+    await confirm.onBeforeSend?.(swapSend(prepared));
     page.abort();
     await expect(result).resolves.toBeUndefined();
-    await settle();
-    expect(onConfirmationEnd).not.toHaveBeenCalled();
+    // The stored claim stays for the send that may be out; this window holds
+    // nothing more
+    expect(reservation.abandon).toHaveBeenCalledTimes(1);
     expect(reservation.release).not.toHaveBeenCalled();
+    const sent = sentSwap();
     confirm.onSuccess?.([sent]);
     await settle();
     expect(reservation.markSubmitted).toHaveBeenCalledWith('swap-tx');
-    expect(onConfirmationEnd).toHaveBeenCalledTimes(1);
+    expect(onAccepted).toHaveBeenCalledWith('swap-tx', sent);
   });
 
-  it('waits for a send under way when the confirm page closes', async () => {
-    const onConfirmationEnd = jest.fn();
-    const { confirm, result } = startConfirmation({ onConfirmationEnd });
-    await confirm.onBeforeSend?.();
-    confirm.onCancel?.();
-    await expect(result).resolves.toBeUndefined();
-    await settle();
-    expect(onConfirmationEnd).not.toHaveBeenCalled();
-    confirm.onConfirmationFail?.(new Error('lost'));
-    await settle();
-    expect(onConfirmationEnd).toHaveBeenCalledTimes(1);
-  });
-
-  it('ends at once when the page closes before anything was sent', async () => {
+  it('frees its claim at once when nothing was sent', async () => {
     const page = new AbortController();
-    const onConfirmationEnd = jest.fn();
-    const { result, reservation } = startConfirmation({
-      signal: page.signal,
-      onConfirmationEnd,
-    });
+    const { result, reservation } = startConfirmation({ signal: page.signal });
     page.abort();
     await expect(result).resolves.toBeUndefined();
-    await settle();
     expect(reservation.release).toHaveBeenCalledTimes(1);
-    expect(onConfirmationEnd).toHaveBeenCalledTimes(1);
+    expect(reservation.abandon).not.toHaveBeenCalled();
   });
 
-  it('ends once the wallet reports the swap', async () => {
-    const onConfirmationEnd = jest.fn();
-    const { confirm, result } = startConfirmation({ onConfirmationEnd });
-    await confirm.onBeforeSend?.();
-    confirm.onSuccess?.([sent]);
-    await expect(result).resolves.toEqual(sent);
-    await settle();
-    expect(onConfirmationEnd).toHaveBeenCalledTimes(1);
-  });
-});
-
-it('safely releases when the first pre-action guard rejects before preparation', async () => {
-  let sendCurrent = true;
-  const { confirm, reservation, result } = startConfirmation({
-    isSendCurrent: () => sendCurrent,
-  });
-  sendCurrent = false;
-  await expect(confirm.onBeforePreActions?.()).rejects.toThrow('cancelled');
-  confirm.onConfirmationFail?.(new Error('stale plan'));
-  await expect(result).resolves.toBeUndefined();
-  expect(reservation.release).toHaveBeenCalledTimes(1);
-  expect(reservation.markUnknown).not.toHaveBeenCalled();
-});
-
-it('retains an uncertain claim if the pre-action guard later rejects', async () => {
-  let sendCurrent = true;
-  const { confirm, reservation, result } = startConfirmation({
-    isSendCurrent: () => sendCurrent,
-  });
-  await confirm.onBeforePreActions?.();
-  sendCurrent = false;
-  await expect(confirm.onBeforePreActions?.()).rejects.toThrow('cancelled');
-  confirm.onConfirmationFail?.(new Error('pre-action result unknown'));
-  await expect(result).rejects.toThrow('pre-action result unknown');
-  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
-  expect(reservation.release).not.toHaveBeenCalled();
-});
-
-it('rejects overlapping pre-action guards without releasing an uncertain claim', async () => {
-  const { confirm, reservation, result } = startConfirmation();
-  const accountCheck = Promise.withResolvers<boolean>();
-  jest.mocked(isTaskAccountCurrent).mockReturnValueOnce(accountCheck.promise);
-  const first = confirm.onBeforePreActions?.();
-  await expect(confirm.onBeforePreActions?.()).rejects.toThrow('unknown');
-  accountCheck.resolve(true);
-  await expect(first).rejects.toThrow('unknown');
-  confirm.onConfirmationFail?.(new Error('duplicate guard'));
-  await expect(result).rejects.toThrow('duplicate guard');
-  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
-  expect(reservation.release).not.toHaveBeenCalled();
-});
-
-it.each(['noSideEffect', 'sideEffect', 'unknown'] as const)(
-  'handles a swap closed during preparation after pre-actions report %s',
-  async (status) => {
+  it('frees a swap closed before its send, whatever ran before it', async () => {
     const { confirm, reservation, result } = startConfirmation();
     await confirm.onBeforePreActions?.();
-    const attemptId = 'submit-attempt';
-    confirm.onPreActionsLifecycle?.({ attemptId, status: 'started' });
-    confirm.onPreActionsLifecycle?.({ attemptId, status });
     confirm.onCancel?.();
-
     await expect(result).resolves.toBeUndefined();
-    const safe = status === 'noSideEffect';
-    expect(reservation.release).toHaveBeenCalledTimes(safe ? 1 : 0);
-    expect(reservation.markUnknown).toHaveBeenCalledTimes(safe ? 0 : 1);
-    await expect(confirm.onBeforeSend?.({})).rejects.toThrow();
-  },
-);
-
-it('releases a closed swap only after its own pre-actions report no side effect', async () => {
-  const { confirm, reservation, result } = startConfirmation();
-  const claim = Promise.withResolvers<void>();
-  reservation.markUnknown.mockReturnValue(claim.promise);
-  await confirm.onBeforePreActions?.();
-  const attemptId = 'submit-attempt';
-  confirm.onPreActionsLifecycle?.({ attemptId, status: 'started' });
-  confirm.onCancel?.();
-  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
-  confirm.onPreActionsLifecycle?.({
-    attemptId: 'another-attempt',
-    status: 'noSideEffect',
+    expect(reservation.markUnknown).not.toHaveBeenCalled();
+    expect(reservation.release).toHaveBeenCalledTimes(1);
+    // Nothing is sent from a page that closed
+    await expectClosesPage(confirm.onBeforeSend?.({}));
   });
-  expect(reservation.release).not.toHaveBeenCalled();
-  confirm.onPreActionsLifecycle?.({ attemptId, status: 'noSideEffect' });
-  expect(reservation.release).not.toHaveBeenCalled();
 
-  claim.resolve();
-  await expect(result).resolves.toBeUndefined();
-  expect(reservation.release).toHaveBeenCalledTimes(1);
-  expect(reservation.release).toHaveBeenCalledWith({ retrySafeCancel: true });
-  await expect(confirm.onBeforeSend?.({})).rejects.toThrow();
-  expect(reservation.markSubmitted).not.toHaveBeenCalled();
-});
-
-it.each([false, true])(
-  'handles cancellation during a swap claim with pre-send side effect %s',
-  async (hasPreSendTx) => {
-    const { confirm, reservation, result } = startConfirmation();
+  it('waits for a claim under way, then frees it, and sends nothing', async () => {
+    const { confirm, prepared, result, reservation } = startConfirmation();
     const claim = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();
     reservation.markUnknown.mockImplementation(() => {
       started.resolve();
       return claim.promise;
     });
-    await confirm.onBeforePreActions?.();
-    const beforeSend = confirm.onBeforeSend?.({
-      preSendTx: hasPreSendTx ? { txid: 'pre-tx' } : undefined,
-    });
+    const beforeSend = confirm.onBeforeSend?.(swapSend(prepared));
     await started.promise;
     confirm.onCancel?.();
     expect(reservation.release).not.toHaveBeenCalled();
     claim.resolve();
-    await expect(beforeSend).rejects.toThrow('cancelled');
+    await expectClosesPage(beforeSend);
     await expect(result).resolves.toBeUndefined();
     expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
-    expect(reservation.release).toHaveBeenCalledTimes(hasPreSendTx ? 0 : 1);
-  },
-);
+    expect(reservation.release).toHaveBeenCalledTimes(1);
+    expect(reservation.abandon).not.toHaveBeenCalled();
+  });
+});
+
+it('closes the page when its first guard finds the form moved on, with nothing claimed', async () => {
+  let sendCurrent = true;
+  const { confirm, reservation, result } = startConfirmation({
+    isSendCurrent: () => sendCurrent,
+  });
+  sendCurrent = false;
+  await expectClosesPage(confirm.onBeforePreActions?.());
+  await expect(result).resolves.toBeUndefined();
+  expect(reservation.release).toHaveBeenCalledTimes(1);
+  expect(reservation.markUnknown).not.toHaveBeenCalled();
+});
+
+it('closes the page when a later guard finds the form moved on, with nothing claimed', async () => {
+  let sendCurrent = true;
+  const { confirm, reservation, result } = startConfirmation({
+    isSendCurrent: () => sendCurrent,
+  });
+  await confirm.onBeforePreActions?.();
+  sendCurrent = false;
+  await expectClosesPage(confirm.onBeforePreActions?.());
+  await expect(result).rejects.toMatchObject({ reason: 'cancelled' });
+  expect(reservation.markUnknown).not.toHaveBeenCalled();
+  expect(reservation.release).toHaveBeenCalledTimes(1);
+});
+
+it('passes overlapping guards: a second Confirm is no conflict', async () => {
+  const { confirm, reservation } = startConfirmation();
+  const accountCheck = Promise.withResolvers<boolean>();
+  jest.mocked(isTaskAccountCurrent).mockReturnValueOnce(accountCheck.promise);
+  const first = confirm.onBeforePreActions?.();
+  const second = confirm.onBeforePreActions?.();
+  accountCheck.resolve(true);
+  await expect(first).resolves.toBeUndefined();
+  await expect(second).resolves.toBeUndefined();
+  expect(reservation.markUnknown).not.toHaveBeenCalled();
+  expect(reservation.release).not.toHaveBeenCalled();
+});
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -527,7 +492,7 @@ it('funds a settled swap only with the exact RPC receipt credit', async () => {
   }
 });
 
-it('uses manual continuation if the settled same-chain receipt is unavailable', async () => {
+it('carries on with the amount the swap service reports, held to the quote, if the receipt cannot be read', async () => {
   const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
   const output = { ...toToken, contractAddress: `0x${'b'.repeat(40)}` };
   mockFetchState.mockResolvedValue({
@@ -535,6 +500,7 @@ it('uses manual continuation if the settled same-chain receipt is unavailable', 
     dealReceiveAmount: '30',
   });
   mockRpc.mockRejectedValue(new Error('RPC unavailable'));
+  // Reported 30 against a quote of 4
   await expect(
     waitForEarnSwap({
       txId: `0x${'1'.repeat(64)}`,
@@ -542,7 +508,7 @@ it('uses manual continuation if the settled same-chain receipt is unavailable', 
       toToken: output,
       account: sender,
     }),
-  ).resolves.toEqual({});
+  ).resolves.toEqual({ receivedAmount: '4' });
   expect(mockRpc).toHaveBeenCalled();
   expect(mockFetchHistoryDetails).not.toHaveBeenCalled();
 });
@@ -644,7 +610,7 @@ it.each([
   { scenario: 'a receipt showing it ran with no provable credit' },
   { scenario: 'a bridge whose source ran' },
 ])(
-  'hands a remotely failed swap to the user given $scenario',
+  'ends the wait with no amount on a remotely failed swap, given $scenario',
   async ({ scenario }) => {
     const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
     const txId = `0x${'1'.repeat(64)}`;
@@ -659,8 +625,8 @@ it.each([
         : { state: ESwapTxHistoryStatus.FAILED },
     );
     mockSourceChain(() => ({ txId, from: sender.address, status: '0x1' }));
-    // A final receipt ends the wait at once, with no failure that would let
-    // the funding go: the user finishes it
+    // The receipt shows it ran: the wait ends at once, with no failure that
+    // would call the source tokens unspent and no amount to carry on with
     await expect(
       waitForEarnSwap({
         txId,
@@ -671,7 +637,7 @@ it.each([
         account: sender,
         toAccount: isBridge ? destination : undefined,
       }),
-    ).resolves.toEqual({ reportedFailed: true });
+    ).resolves.toEqual({});
     expect(mockFetchState).toHaveBeenCalledTimes(1);
     expect(mockRpc).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -714,7 +680,7 @@ it('keeps waiting on a remotely failed swap whose receipt is from another sender
   }
 });
 
-it('hands the user a remotely failed swap whose receipt it cannot read', async () => {
+it('reports a remotely failed swap as failed where no receipt can be read for it', async () => {
   const solana = { ...payer, networkId: 'sol--101', address: 'fixture-sol' };
   mockFetchState.mockResolvedValue({ state: ESwapTxHistoryStatus.FAILED });
   await expect(
@@ -724,8 +690,48 @@ it('hands the user a remotely failed swap whose receipt it cannot read', async (
       toToken: { ...toToken, networkId: solana.networkId },
       account: solana,
     }),
-  ).resolves.toEqual({ reportedFailed: true });
+  ).rejects.toMatchObject({ reason: 'failed' });
   expect(mockRpc).not.toHaveBeenCalled();
+});
+
+// A route split across pools pays the output in several transfers: what the
+// swap brought is their sum, less anything the same transaction took back
+it('funds a swap its route paid in several transfers with their sum', async () => {
+  const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
+  const txId = `0x${'1'.repeat(64)}`;
+  const walletTopic = `0x${sender.address.slice(2).padStart(64, '0')}`;
+  const poolTopic = `0x${'0'.repeat(24)}${'c'.repeat(40)}`;
+  const transfer = (units: number, out = false) => ({
+    address: toToken.contractAddress,
+    transactionHash: txId,
+    blockHash: SOURCE_BLOCK_HASH,
+    topics: [
+      TRANSFER_TOPIC,
+      out ? walletTopic : poolTopic,
+      out ? poolTopic : walletTopic,
+    ],
+    data: `0x${units.toString(16).padStart(64, '0')}`,
+  });
+  mockFetchState.mockResolvedValue({ state: ESwapTxHistoryStatus.SUCCESS });
+  mockSourceChain(() => ({
+    txId,
+    from: sender.address,
+    status: '0x1',
+    logs: [
+      transfer(1_500_000),
+      transfer(1_250_000),
+      transfer(750_000),
+      transfer(250_000, true),
+    ],
+  }));
+  await expect(
+    waitForEarnSwap({
+      txId,
+      prepared: prepareSwapFixture(),
+      toToken,
+      account: sender,
+    }),
+  ).resolves.toEqual({ receivedAmount: '3.25' });
 });
 
 it('funds a swap the service reports failed when its receipt proves the credit', async () => {
@@ -761,8 +767,8 @@ it('funds a swap the service reports failed when its receipt proves the credit',
 });
 
 // The deposit continues by itself with what the receipt proves, never more
-// than the confirm page quoted; with no quote the user finishes it (#328,
-// #336)
+// than the confirm page quoted; with no quote there is no amount to carry on
+// with (#328, #336)
 it.each<[string, ESwapTxHistoryStatus, string, number, object]>([
   [
     'a settled credit above its quote',
@@ -790,7 +796,7 @@ it.each<[string, ESwapTxHistoryStatus, string, number, object]>([
     ESwapTxHistoryStatus.FAILED,
     '',
     3_250_000,
-    { reportedFailed: true },
+    {},
   ],
 ])('holds %s to the quote', async (_case, state, quoted, credit, expected) => {
   const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
@@ -842,20 +848,22 @@ it.each<[string, ISwapToken]>([
   },
 );
 
-it('accepts the same EVM funding hash with different casing', async () => {
-  const { confirm, reservation, onAccepted, result } = startConfirmation();
+it('takes the same EVM funding hash in another casing as the one it recorded', async () => {
+  const { confirm, prepared, reservation, onAccepted, result } =
+    startConfirmation();
   reservation.markSubmitted.mockImplementation(async () => {
     jest
       .mocked(getEarnFunding)
       .mockReturnValue({ status: 'submitted', txId: '0xabc' });
   });
-  await confirm.onLateBroadcastAccepted?.({ ...fact, txid: '0xabc' });
+  await confirm.onBeforeSend?.(swapSend(prepared));
   const sent = {
     signedTx: { txid: '0xAbC', rawTx: '', encodedTx: null },
     decodedTx: {},
   } as ISendTxOnSuccessData;
   confirm.onSuccess?.([sent]);
   await expect(result).resolves.toEqual(sent);
+  await confirm.onLateBroadcastAccepted?.({ ...fact, txid: '0xabc' });
   expect(reservation.markSubmitted).toHaveBeenCalledTimes(1);
   expect(onAccepted).toHaveBeenCalledTimes(1);
 });
@@ -892,31 +900,12 @@ it('persists the final swap UUID in the claim before allowing the batch to send'
   await result;
 });
 
-it('does not send a recoverable swap when the final transaction identity is ambiguous', async () => {
-  const recovery: IEarnSwapRecovery = {
-    sender: { ...payer, token: fromToken, amount: '1' },
-    receiver: { ...payer, token: toToken, amount: '4' },
-    provider: { provider: 'fixture', providerName: 'Fixture' },
-    useOrderId: false,
-    currency: { id: 'usd', symbol: '$' },
-    createdAt: 1,
-  };
-  const { confirm, reservation, result } = startConfirmation({
-    swapRecovery: recovery,
-  });
-  await expect(confirm.onBeforeSend?.()).rejects.toThrow('unknown');
-  expect(reservation.markUnknown).not.toHaveBeenCalled();
-  confirm.onSafePreSendFail?.(new OneKeyLocalError('invalid identity'));
-  await expect(result).rejects.toThrow('invalid identity');
-});
-
-it('does not send when the recovery claim cannot be persisted', async () => {
-  const { confirm, reservation, result } = startConfirmation();
+it('closes the page with the reason when its claim cannot be stored', async () => {
+  const { confirm, prepared, reservation, result } = startConfirmation();
   reservation.markUnknown.mockRejectedValueOnce(
     new Error('storage unavailable'),
   );
-  await expect(confirm.onBeforeSend?.()).rejects.toThrow('storage unavailable');
-  confirm.onSafePreSendFail?.(new Error('storage unavailable'));
+  await expectClosesPage(confirm.onBeforeSend?.(swapSend(prepared)));
   await expect(result).rejects.toThrow('storage unavailable');
   expect(reservation.markSubmitted).not.toHaveBeenCalled();
 });
@@ -1238,80 +1227,82 @@ it('releases a setup failure without claiming a possible broadcast', async () =>
   expect(reservation.release).toHaveBeenCalledTimes(1);
 });
 
-it('retains an uncertain wallet confirmation failure even before the send guard', async () => {
-  const { confirm, result, reservation } = startConfirmation();
-  confirm.onConfirmationFail?.(new Error('provider result unknown'));
-  await expect(result).rejects.toThrow('provider result unknown');
-  await expect(confirm.onBeforeSend?.()).rejects.toThrow('unknown');
-  confirm.onSafePreSendFail?.(new Error('retry blocked'));
+// STK-02: the page stays open after a failed send and owns the retry
+it('takes a second Confirm after a failed send, with one claim', async () => {
+  const { confirm, prepared, result, reservation } = startConfirmation();
+  await confirm.onBeforeSend?.(swapSend(prepared));
+  confirm.onConfirmationFail?.(new Error('RPC error'));
+  await confirm.onBeforePreActions?.();
+  await confirm.onBeforeSend?.(swapSend(prepared));
+  const sent = sentSwap();
+  confirm.onSuccess?.([sent]);
+  await expect(result).resolves.toEqual(sent);
   expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
+  expect(reservation.markSubmitted).toHaveBeenCalledWith('swap-tx');
   expect(reservation.release).not.toHaveBeenCalled();
+  expect(reservation.abandon).not.toHaveBeenCalled();
 });
 
-it('cancels an in-flight claim before the wallet can send', async () => {
-  const { confirm, result, reservation } = startConfirmation();
-  let finishClaim: (() => void) | undefined;
-  let claimStarted: (() => void) | undefined;
-  const started = new Promise<void>((resolve) => {
-    claimStarted = resolve;
-  });
-  reservation.markUnknown.mockImplementation(
-    () =>
-      new Promise<void>((resolve) => {
-        finishClaim = resolve;
-        claimStarted?.();
-      }),
-  );
-  const beforeSend = confirm.onBeforeSend?.();
-  await started;
+it('lets go of a send that may be out when its page closes after a failed attempt', async () => {
+  const { confirm, prepared, result, reservation } = startConfirmation();
+  await confirm.onBeforeSend?.(swapSend(prepared));
+  confirm.onConfirmationFail?.(new Error('RPC error'));
   confirm.onCancel?.();
-  expect(reservation.release).not.toHaveBeenCalled();
-  finishClaim?.();
-  await expect(beforeSend).rejects.toThrow('cancelled');
   await expect(result).resolves.toBeUndefined();
-  expect(reservation.release).toHaveBeenCalledTimes(1);
+  // Its stored claim stays for a hash that may still arrive
+  expect(reservation.abandon).toHaveBeenCalledTimes(1);
+  expect(reservation.release).not.toHaveBeenCalled();
 });
 
-it('rechecks quote expiry after the funding claim', async () => {
+it('closes the page as expired when the route lapses during its claim', async () => {
   const { confirm, prepared, result, reservation } = startConfirmation();
   reservation.markUnknown.mockImplementation(async () => {
     prepared.validUntil = Date.now() - 1;
   });
   // A route that lapsed while the wallet held it reads as expired, so the
   // form asks for a fresh quote rather than calling it "no route" (EARN-25)
-  const guard = confirm.onBeforeSend?.();
-  await expect(guard).rejects.toThrow('expired');
-  await expect(guard).rejects.toMatchObject({ reason: 'expired' });
-  confirm.onSafePreSendFail?.(new Error('quote expired'));
-  await expect(result).rejects.toThrow('quote expired');
+  await expectClosesPage(confirm.onBeforeSend?.(swapSend(prepared)));
+  await expect(result).rejects.toMatchObject({ reason: 'expired' });
   expect(reservation.release).toHaveBeenCalledTimes(1);
 });
 
-it('takes a wallet rejection before the send as a cancel', async () => {
-  const { confirm, result, reservation } = startConfirmation();
-  await confirm.onBeforeSend?.();
-  confirm.onSafePreSendFail?.(
+// A failure before the broadcast sent nothing: the page stays open for
+// another attempt, and closing it frees the form at once
+it.each([
+  [
+    'a signature the wallet turned down',
     Object.assign(new OneKeyLocalError('User rejected.'), { code: 4001 }),
-  );
-  await expect(result).rejects.toMatchObject({ reason: 'cancelled' });
+  ],
+  ['a wrong password', new OneKeyLocalError('Wrong password')],
+  ['a watch-only account', new OneKeyLocalError('Watch-only account')],
+  ['a failed gas estimate', new OneKeyLocalError('Gas estimate failed')],
+])('never locks the form on %s', async (_case, error) => {
+  const { confirm, prepared, result, reservation } = startConfirmation();
+  const ended = jest.fn();
+  void result.then(ended, ended);
+  await confirm.onBeforeSend?.(swapSend(prepared));
+  confirm.onSafePreSendFail?.(error);
+  // Confirm again on the page that stayed open
+  await confirm.onBeforePreActions?.();
+  await confirm.onBeforeSend?.(swapSend(prepared));
+  confirm.onSafePreSendFail?.(error);
+  await settle();
+  expect(ended).not.toHaveBeenCalled();
+  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
+  confirm.onCancel?.();
+  await expect(result).resolves.toBeUndefined();
   expect(reservation.release).toHaveBeenCalledTimes(1);
+  expect(reservation.abandon).not.toHaveBeenCalled();
   expect(reservation.markSubmitted).not.toHaveBeenCalled();
 });
 
-it('keeps any other failure before the send as it is', async () => {
-  const { confirm, result, reservation } = startConfirmation();
-  await confirm.onBeforeSend?.();
-  confirm.onSafePreSendFail?.(new OneKeyLocalError('Gas estimate failed'));
-  await expect(result).rejects.toThrow('Gas estimate failed');
-  await expect(result).rejects.not.toMatchObject({ reason: 'cancelled' });
-  expect(reservation.release).toHaveBeenCalledTimes(1);
-});
-
 it('records the verified single swap after closing and rejects facts from other accounts or networks', async () => {
-  const { confirm, result, reservation, onAccepted } = startConfirmation();
-  await confirm.onBeforeSend?.();
+  const { confirm, prepared, result, reservation, onAccepted } =
+    startConfirmation();
+  await confirm.onBeforeSend?.(swapSend(prepared));
   confirm.onCancel?.();
   await expect(result).resolves.toBeUndefined();
+  expect(reservation.abandon).toHaveBeenCalledTimes(1);
 
   await confirm.onLateBroadcastAccepted?.({ ...fact, accountId: 'other' });
   await confirm.onLateBroadcastAccepted?.({ ...fact, networkId: 'evm--10' });
@@ -1325,21 +1316,6 @@ it('records the verified single swap after closing and rejects facts from other 
   expect(reservation.markSubmitted).toHaveBeenCalledWith('swap-tx');
   expect(onAccepted).toHaveBeenCalledTimes(1);
   expect(onAccepted).toHaveBeenCalledWith('swap-tx', undefined);
-  expect(reservation.release).not.toHaveBeenCalled();
-});
-
-it('keeps a late mixed batch unknown because its hash could belong to an approval', async () => {
-  const { confirm, result, reservation, onAccepted } = startConfirmation({
-    approval: true,
-  });
-  await confirm.onBeforeSend?.();
-  confirm.onCancel?.();
-  await expect(result).resolves.toBeUndefined();
-
-  await confirm.onLateBroadcastAccepted?.(fact);
-  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
-  expect(reservation.markSubmitted).not.toHaveBeenCalled();
-  expect(onAccepted).not.toHaveBeenCalled();
   expect(reservation.release).not.toHaveBeenCalled();
 });
 
@@ -1393,35 +1369,103 @@ it('retains the submitted hash if recording the accepted swap fails', async () =
   });
   confirm.onCancel?.();
   await expect(result).resolves.toBeUndefined();
-  await expect(
-    confirm.onLateBroadcastAccepted?.({ ...fact, uuid: 'swap-uuid' }),
-  ).rejects.toThrow('history unavailable');
+  // The page already closed: the failure has no one left to tell
+  await confirm.onLateBroadcastAccepted?.({ ...fact, uuid: 'swap-uuid' });
+  expect(onAccepted).toHaveBeenCalledWith('swap-tx', undefined);
   expect(reservation.markSubmitted).toHaveBeenCalledWith('swap-tx');
   expect(reservation.release).not.toHaveBeenCalled();
 });
 
-it('keeps a mixed batch unknown when transaction IDs are ambiguous', async () => {
+it('claims a batch with ambiguous ids without a uuid, and takes no late hash for it', async () => {
   const { confirm, prepared, result, reservation } = startConfirmation({
     approval: true,
   });
   await confirm.onBeforeSend?.({
     unsignedTxs: [
-      {
-        encodedTx: 'approval',
-        uuid: 'duplicate',
-        approveInfo: prepared.approvesInfo[0],
-      },
-      {
-        encodedTx: 'swap',
-        uuid: 'duplicate',
-        swapInfo: prepared.execution.swapInfo,
-      },
+      approvalTx(prepared, 'duplicate'),
+      swapTx(prepared, 'duplicate'),
     ],
   });
+  expect(reservation.markUnknown).toHaveBeenCalledWith(undefined, undefined);
   confirm.onCancel?.();
   await expect(result).resolves.toBeUndefined();
   await confirm.onLateBroadcastAccepted?.({ ...fact, uuid: 'duplicate' });
   expect(reservation.markSubmitted).not.toHaveBeenCalled();
+});
+
+// A hardware or external wallet confirms the approval on a page of its own,
+// then the swap on the next (SendConfirmFromSwap): every page runs the
+// guards, and only the last one reports success
+describe('an approval and a swap confirmed on pages of their own', () => {
+  it('claims at the swap only, takes a second Confirm there, and records the swap', async () => {
+    const { confirm, prepared, reservation, onAccepted, result } =
+      startConfirmation({ approval: true, swapRecovery: recoveryFixture });
+    // The approval's page
+    await confirm.onBeforePreActions?.();
+    await confirm.onBeforeSend?.({ unsignedTxs: [approvalTx(prepared)] });
+    expect(reservation.markUnknown).not.toHaveBeenCalled();
+    // The swap's page: a failed attempt, then Confirm again
+    await confirm.onBeforePreActions?.();
+    await confirm.onBeforeSend?.(swapSend(prepared, 'swap-uuid'));
+    confirm.onSafePreSendFail?.(new OneKeyLocalError('Device disconnected'));
+    await confirm.onBeforePreActions?.();
+    await confirm.onBeforeSend?.(swapSend(prepared, 'swap-uuid'));
+    expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
+    expect(reservation.markUnknown).toHaveBeenCalledWith(
+      recoveryFixture,
+      'swap-uuid',
+    );
+    const sent = sentSwap(prepared);
+    confirm.onSuccess?.([sent]);
+    await expect(result).resolves.toEqual(sent);
+    expect(reservation.markSubmitted).toHaveBeenCalledWith('swap-tx');
+    expect(onAccepted).toHaveBeenCalledWith('swap-tx', sent);
+    expect(reservation.release).not.toHaveBeenCalled();
+    expect(reservation.abandon).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['cancelled', false],
+    ['closed by a failed send', true],
+  ])(
+    'frees the form when the approval page is %s: no swap was claimed',
+    async (_case, failed) => {
+      const { confirm, prepared, reservation, result } = startConfirmation({
+        approval: true,
+      });
+      await confirm.onBeforeSend?.({ unsignedTxs: [approvalTx(prepared)] });
+      // The stack pops the page of a failed send, whose unmount reports the
+      // cancel
+      if (failed) confirm.onConfirmationFail?.(new Error('RPC error'));
+      confirm.onCancel?.();
+      await expect(result).resolves.toBeUndefined();
+      expect(reservation.markUnknown).not.toHaveBeenCalled();
+      expect(reservation.release).toHaveBeenCalledTimes(1);
+      expect(reservation.abandon).not.toHaveBeenCalled();
+    },
+  );
+
+  it('lets go of a swap that may be out when its page is closed by a failed send', async () => {
+    const { confirm, prepared, reservation, result } = startConfirmation({
+      approval: true,
+    });
+    await confirm.onBeforeSend?.({ unsignedTxs: [approvalTx(prepared)] });
+    await confirm.onBeforeSend?.(swapSend(prepared, 'swap-uuid'));
+    confirm.onConfirmationFail?.(new Error('RPC error'));
+    confirm.onCancel?.();
+    await expect(result).resolves.toBeUndefined();
+    expect(reservation.abandon).toHaveBeenCalledTimes(1);
+    expect(reservation.release).not.toHaveBeenCalled();
+    // Its hash, found later, is recorded; the approval's never is
+    await confirm.onLateBroadcastAccepted?.({
+      ...fact,
+      uuid: 'approval-uuid',
+      txid: 'approval-tx',
+    });
+    expect(reservation.markSubmitted).not.toHaveBeenCalled();
+    await confirm.onLateBroadcastAccepted?.({ ...fact, uuid: 'swap-uuid' });
+    expect(reservation.markSubmitted).toHaveBeenCalledWith('swap-tx');
+  });
 });
 
 it.each(['sol--101', 'evm--1'])(

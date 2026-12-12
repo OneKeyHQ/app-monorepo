@@ -263,6 +263,7 @@ beforeEach(() => {
   mockSubmit.mockResolvedValue(undefined);
   mockState.amountValue = '1';
   mockState.accountId = 'account-a';
+  mockState.tokenInfo.accountId = 'account-a';
   mockState.action = 'supply';
   mockState.isEarnForm = true;
   mockState.isDisabled = false;
@@ -419,15 +420,16 @@ it.each(DESKTOP_DESIGN_PLATFORMS)(
   "counts an external wallet's shortfall from its owner's balance on %s",
   (_platform, flags) => {
     Object.assign(platformEnv, flags);
+    // The form's read was for the wallet's owner
     mockState.accountId = 'external--60--0xowner';
+    mockState.tokenInfo.accountId = 'external--60--0xowner';
     holdLess();
     const view = renderModalFooter();
     expect(mockExternalParams).toHaveBeenLastCalledWith(
       expect.objectContaining({
         enabled: true,
         accountId: 'external--60--0xowner',
-        action: 'supply',
-        formBalance: '0.1',
+        verifiedBalance: '0.1',
       }),
     );
     expect(lastWays()?.need).toBeUndefined();

@@ -160,8 +160,8 @@ export type IEarnEarningsResponse = {
   asOf: number;
   /** echo of X-Onekey-Request-Currency */
   currency: string;
-  /** how fiatValue was converted from USD (§3.5) */
-  fxMethod: 'daily' | 'asOf';
+  /** how fiatValue was converted from USD (§3.5); absent: one this build does not know */
+  fxMethod?: 'daily' | 'asOf';
   account?: IEarnAccountEarnings;
   positions?: IEarnPositionEarnings[];
   coverage: IEarnCoverage[];

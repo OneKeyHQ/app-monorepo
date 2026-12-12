@@ -117,11 +117,7 @@ export type IEarnRpcRead = (
   params: unknown[],
 ) => Promise<unknown>;
 
-export type IEarnFinalizedTxRead =
-  | 'executed'
-  | 'reverted'
-  | 'pending'
-  | 'unreadable';
+export type IEarnTxRead = 'executed' | 'reverted' | 'pending' | 'unreadable';
 
 export type IEarnProxyRpcCall = (params: {
   networkId: string;
@@ -244,24 +240,12 @@ export const isCanonicalReceiptBlock = (
   typeof block.hash === 'string' &&
   block.hash.toLowerCase() === receipt.blockHash;
 
-function readBlockIdentity(block: unknown) {
-  if (
-    !isRpcRecord(block) ||
-    typeof block.number !== 'string' ||
-    !EVM_QUANTITY.test(block.number) ||
-    typeof block.hash !== 'string' ||
-    !EVM_WORD.test(block.hash)
-  ) {
-    return undefined;
-  }
-  return { number: block.number, hash: block.hash.toLowerCase() };
-}
-
 /**
- * Shared finalized EVM receipt and confirmed-nonce readers used by both
- * interactive Earn recovery (`kit`) and background reservation pruning (`kit-bg`).
+ * What the chain says of an EVM transaction and of its sender's nonce: the
+ * transaction's own receipt and the latest transaction count, as any send's
+ * status is read.
  */
-export function createFinalizedEvmTxReaders({
+export function createEvmTxReaders({
   networkId,
   address,
   callProxyRpc,
@@ -270,114 +254,43 @@ export function createFinalizedEvmTxReaders({
   address: string;
   callProxyRpc: IEarnProxyRpcCall;
 }) {
-  const readEnvelope = createEarnRpcEnvelopeReaderFromProxy(
-    networkId,
-    callProxyRpc,
-  );
-  const readRpc: IEarnRpcRead = async (method, params) => {
-    const reply = await readEnvelope(method, params);
-    return reply.ok ? reply.value : undefined;
-  };
+  const readRpc = createEarnRpcReaderFromProxy(networkId, callProxyRpc);
   const from = address.toLowerCase();
   const isReadable =
     networkUtils.isEvmNetwork({ networkId }) && EVM_ADDRESS.test(address);
-  const readFinalized = async () =>
-    readBlockIdentity(
-      await readRpc('eth_getBlockByNumber', ['finalized', false]),
-    );
-  const isSameBlock = async (
-    anchor: NonNullable<ReturnType<typeof readBlockIdentity>>,
-  ) => {
-    const block = readBlockIdentity(
-      await readRpc('eth_getBlockByNumber', [anchor.number, false]),
-    );
-    return block?.number === anchor.number && block.hash === anchor.hash;
-  };
-  let nonceBlock: Awaited<ReturnType<typeof readFinalized>>;
   return {
-    readTx: async (txId: string): Promise<IEarnFinalizedTxRead> => {
+    readTx: async (txId: string): Promise<IEarnTxRead> => {
       if (!isReadable || !EVM_WORD.test(txId)) return 'unreadable';
-      const [receipt, finalized] = await Promise.all([
-        readEarnTxReceipt({
-          readRpc,
-          networkId,
-          txId: txId.toLowerCase(),
-          from,
-        }),
-        readFinalized(),
-      ]);
-      if (!finalized) return 'unreadable';
-      if (receipt === null) {
-        if (!nonceBlock) return 'pending';
-        if (new BigNumber(finalized.number).lt(nonceBlock.number)) {
-          return 'unreadable';
-        }
-        const matchesNonceBlock =
-          finalized.number === nonceBlock.number
-            ? finalized.hash === nonceBlock.hash
-            : await isSameBlock(nonceBlock);
-        return matchesNonceBlock ? 'pending' : 'unreadable';
-      }
-      if (!receipt || new BigNumber(receipt.blockNumber).gt(finalized.number)) {
-        return 'unreadable';
-      }
-      const block = await readRpc('eth_getBlockByNumber', [
-        receipt.blockNumber,
-        false,
-      ]);
-      if (!isCanonicalReceiptBlock(block, receipt)) return 'unreadable';
-      if (
-        receipt.blockNumber === finalized.number &&
-        receipt.blockHash !== finalized.hash
-      ) {
-        return 'unreadable';
-      }
+      const receipt = await readEarnTxReceipt({
+        readRpc,
+        networkId,
+        txId: txId.toLowerCase(),
+        from,
+      });
+      if (receipt === null) return 'pending';
+      if (!receipt) return 'unreadable';
       return receipt.status === '0x0' ? 'reverted' : 'executed';
     },
     readConfirmedNonce: async () => {
       if (!isReadable) return undefined;
-      nonceBlock = undefined;
-      const finalized = await readFinalized();
-      if (!finalized) return undefined;
-      const [countReply, chainId] = await Promise.all([
-        readEnvelope('eth_getTransactionCount', [
-          from,
-          { blockHash: finalized.hash, requireCanonical: true },
-        ]),
+      const [count, chainId] = await Promise.all([
+        readRpc('eth_getTransactionCount', [from, 'latest']),
         readRpc('eth_chainId', []),
       ]);
-      const expectedChainId = networkUtils.getNetworkChainId({ networkId });
-      const isExpectedChain = (id: unknown) =>
-        typeof id === 'string' &&
-        EVM_QUANTITY.test(id) &&
-        new BigNumber(id).eq(expectedChainId);
-      if (!isExpectedChain(chainId)) return undefined;
-      let count = countReply.ok ? countReply.value : undefined;
-      let anchor = finalized;
-      if (!countReply.ok && countReply.isRpcError) {
-        const [tagCount, tagChainId] = await Promise.all([
-          readRpc('eth_getTransactionCount', [from, 'finalized']),
-          readRpc('eth_chainId', []),
-        ]);
-        if (!isExpectedChain(tagChainId)) return undefined;
-        const afterFinalized = await readFinalized();
-        if (
-          !afterFinalized ||
-          afterFinalized.number !== finalized.number ||
-          afterFinalized.hash !== finalized.hash
-        ) {
-          return undefined;
-        }
-        count = tagCount;
-        anchor = afterFinalized;
-      }
-      if (typeof count !== 'string' || !EVM_QUANTITY.test(count)) {
+      // A node on another chain counts another account's sends
+      if (
+        typeof chainId !== 'string' ||
+        !EVM_QUANTITY.test(chainId) ||
+        !new BigNumber(chainId).eq(
+          networkUtils.getNetworkChainId({ networkId }),
+        ) ||
+        typeof count !== 'string' ||
+        !EVM_QUANTITY.test(count)
+      ) {
         return undefined;
       }
       const nonce = new BigNumber(count);
-      if (!nonce.lte(Number.MAX_SAFE_INTEGER)) return undefined;
-      nonceBlock = anchor;
-      return nonce.toNumber();
+      return nonce.lte(Number.MAX_SAFE_INTEGER) ? nonce.toNumber() : undefined;
     },
   };
 }

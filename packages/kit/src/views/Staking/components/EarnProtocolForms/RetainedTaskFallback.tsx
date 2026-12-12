@@ -59,13 +59,10 @@ export function RetainedTaskFallback({
     isRetryableDepositRecordingStatus(recording?.status) &&
     getRecordingHandle(),
   );
-  const canQuery = Boolean(
-    (step?.status.type === 'unknown' &&
-      step.status.txid &&
-      !step.status.txidConflict) ||
+  const canQuery =
+    step?.status.type === 'unknown' ||
     step?.status.type === 'confirming' ||
-    step?.status.type === 'verifying',
-  );
+    step?.status.type === 'verifying';
   useEffect(
     () => () => flight.current?.abort(),
     [ownerKey, retainedTask.task.taskId],

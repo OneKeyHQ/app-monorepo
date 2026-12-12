@@ -14,13 +14,11 @@ import type { IBadgeType, IXStackProps } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { ProtocolValueCell } from '@onekeyhq/kit/src/components/DeFi/ProtocolValueCell';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import { findDirectCancelWithdrawalPosition } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/directCancelWithdrawal';
 import { DottedUnderlineText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/DottedUnderline';
 import { EarnActionIcon } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnActionIcon';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
 import { GridItem } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/GridItemV2';
-import { HeldCancelWithdrawalNotice } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/HeldCancelWithdrawalNotice';
 import { useOpenStakingModalRoute } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/useOpenStakingModalRoute';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -83,12 +81,7 @@ function PortfolioRow({
 }) {
   const intl = useIntl();
   const currencyInfo = useCurrency();
-  const heldCancelPosition = findDirectCancelWithdrawalPosition({
-    buttons: item.buttons,
-    protocolInfo,
-    tokenInfo,
-  });
-  const row = (
+  return (
     <XStack
       minHeight={40}
       ai="center"
@@ -175,18 +168,6 @@ function PortfolioRow({
         ) : null}
       </XStack>
     </XStack>
-  );
-  if (!heldCancelPosition) {
-    return row;
-  }
-  return (
-    <YStack gap="$2">
-      {row}
-      <HeldCancelWithdrawalNotice
-        position={heldCancelPosition}
-        onRecheck={onActionSuccess}
-      />
-    </YStack>
   );
 }
 

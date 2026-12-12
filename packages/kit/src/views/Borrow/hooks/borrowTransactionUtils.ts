@@ -77,7 +77,7 @@ export const handleBorrowSuccess = async ({
     result: IBorrowSettleResult,
   ) => boolean | void | Promise<boolean | void>;
   onSuccess?: IModalSendParamList['SendConfirm']['onSuccess'];
-  canNotify?: () => Promise<boolean>;
+  canNotify?: () => boolean;
 }) => {
   const latestTxId =
     Array.isArray(data) && data.length > 0 ? getLatestTxId(data) : undefined;
@@ -110,7 +110,7 @@ export const handleBorrowSuccess = async ({
         : undefined),
       data,
     });
-    if (canNotify && !(await canNotify())) return;
+    if (canNotify && !canNotify()) return;
     if (onSettleResult) {
       const shouldContinueSuccess = await onSettleResult({
         status: finalStatus,
@@ -124,6 +124,6 @@ export const handleBorrowSuccess = async ({
     )
       return;
   }
-  if (canNotify && !(await canNotify())) return;
+  if (canNotify && !canNotify()) return;
   onSuccess?.(data);
 };

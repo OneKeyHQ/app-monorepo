@@ -395,7 +395,7 @@ describe('Earn swap history recovery', () => {
     expect(stagePendingSwapHistoryItem).not.toHaveBeenCalled();
   });
 
-  it('never changes the funding lock if the receipt becomes conflicted while history is written', async () => {
+  it('never changes the funding record if it changes while history is written', async () => {
     const { service, getEarnFunding, setFunding, stagePendingSwapHistoryItem } =
       setup();
     let started = () => {};
@@ -415,13 +415,16 @@ describe('Earn swap history recovery', () => {
     await stageStarted;
     setFunding({
       status: 'unknown',
-      txIdConflict: true,
       swapRecovery: recovery,
+      swapTxUuid: 'replaced-uuid',
     });
     release();
     await expect(restoring).resolves.toBe(true);
     expect(await getEarnFunding()).toEqual(
-      expect.objectContaining({ status: 'unknown', txIdConflict: true }),
+      expect.objectContaining({
+        status: 'unknown',
+        swapTxUuid: 'replaced-uuid',
+      }),
     );
     expect(stagePendingSwapHistoryItem).toHaveBeenCalledWith(
       expect.objectContaining({

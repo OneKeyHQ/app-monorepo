@@ -378,13 +378,11 @@ export function reduceEarnWorkflowTask<TIdentity extends IEarnTaskScope>(
       if (current.confirmationCallback !== 'pending') return task;
       if (event.payload.allowanceCheckStepId) {
         const next = task.steps[task.currentStepIndex + 1];
+        // A send reported with no hash left the step cancelled
         if (
           event.payload.handoff ||
           current.kind !== 'approve' ||
-          current.status.type !== 'unknown' ||
-          current.status.txid ||
-          current.status.chainConfirmed ||
-          current.status.txidConflict ||
+          current.status.type !== 'cancelled' ||
           next?.kind !== 'wait' ||
           next.id !== event.payload.allowanceCheckStepId
         )
@@ -398,10 +396,7 @@ export function reduceEarnWorkflowTask<TIdentity extends IEarnTaskScope>(
         if (
           event.payload.handoff ||
           current.kind !== 'swap' ||
-          current.status.type !== 'unknown' ||
-          current.status.txid ||
-          current.status.chainConfirmed ||
-          current.status.txidConflict ||
+          current.status.type !== 'cancelled' ||
           next?.kind !== 'wait' ||
           next.id !== event.payload.continueAfterMissingTxid
         )
@@ -436,7 +431,11 @@ export function reduceEarnWorkflowTask<TIdentity extends IEarnTaskScope>(
         { type: 'fail', attemptId: event.attemptId },
         { lateSubmitted: current.lateSubmitted },
       );
-      if (next || current.status.type === 'unknown')
+      if (
+        next ||
+        current.status.type === 'unknown' ||
+        current.status.type === 'cancelled'
+      )
         transition = {
           step: {
             ...current,

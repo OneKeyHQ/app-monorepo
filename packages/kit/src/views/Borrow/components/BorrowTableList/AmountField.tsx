@@ -21,7 +21,7 @@ export const AmountField = ({ balance }: IAmountFieldProps) => {
         size="$bodyMdMedium"
         color="$text"
       />
-      {!isZero && balance.description ? (
+      {!isZero && balance.description?.text ? (
         <BorrowBalanceText
           kind="fiat"
           text={balance.description}

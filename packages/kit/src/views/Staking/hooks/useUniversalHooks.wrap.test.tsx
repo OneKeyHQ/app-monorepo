@@ -30,7 +30,6 @@ import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbor
 import { UserCancel } from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import {
   EEarnLabels,
@@ -68,7 +67,6 @@ type IConfirmParams = {
   onConfirmationFail?: (error: Error) => void;
   onSafePreSendFail?: (error: Error) => void;
   onCancel?: () => void;
-  onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
   onBeforeSend?: (params?: {
     unsignedTxs?: readonly import('@onekeyhq/core/src/types').IUnsignedTxPro[];
   }) => void | Promise<void>;
@@ -342,26 +340,16 @@ describe('useUniversalStake deposits and wrapping', () => {
     });
   });
 
-  // STK-02: a known pre-send failure keeps the page usable, and closing it
-  // then ends the deposit as failed; an unknown one closes a page pressed again
-  it.each([
-    ['onSafePreSendFail', 'failed'],
-    ['onConfirmationFail', 'unknown'],
-  ] as const)(
-    'classifies a permit deposit %s without weakening unknown broadcasts',
-    async (failureCallback, expectedStatus) => {
+  // As any send's, a failed attempt leaves the page open for another, and
+  // closing it then ends the deposit with nothing sent
+  it.each(['onSafePreSendFail', 'onConfirmationFail'] as const)(
+    'takes another Confirm on a permit deposit after %s, and ends cancelled once closed',
+    async (failureCallback) => {
       const spender = EtherFiLiquidReferContract;
       const { result } = renderHook(() => useUniversalStake(account));
       mockNavigate.mockImplementationOnce(async (confirmation) => {
         await confirmation.onBeforeSend?.();
         confirmation[failureCallback]?.(new Error('confirmation failed'));
-        if (failureCallback === 'onConfirmationFail') {
-          confirmation.onSafePreSendFail?.(new Error('late safe failure'));
-          await expect(confirmation.onBeforeSend?.()).rejects.toBeInstanceOf(
-            BeforeSendAbortError,
-          );
-          return;
-        }
         await expect(confirmation.onBeforeSend?.()).resolves.toBeUndefined();
         confirmation.onSafePreSendFail?.(new Error('cancelled again'));
         confirmation.onCancel?.();
@@ -398,9 +386,7 @@ describe('useUniversalStake deposits and wrapping', () => {
       });
       await workflow.run();
       await waitFor(() =>
-        expect(workflow.getTask().steps.at(-1)?.status.type).toBe(
-          expectedStatus,
-        ),
+        expect(workflow.getTask().steps.at(-1)?.status.type).toBe('cancelled'),
       );
       expect(mockTrackOrder).not.toHaveBeenCalled();
     },
@@ -534,7 +520,7 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps funding reserved when a second Stake send is rejected after an unknown first send', async () => {
+  it('takes a second Stake send after a first one with no result, and keeps the funding on record once closed', async () => {
     const guard = createFundingGuard();
     mockNavigate.mockResolvedValueOnce(undefined);
     const { result } = renderHook(() => useUniversalStake(account));
@@ -547,13 +533,12 @@ describe('useUniversalStake deposits and wrapping', () => {
     const context = { unsignedTxs: [{ uuid: 'stake-uuid', encodedTx: '0x' }] };
     await confirmation.onBeforeSend?.(context);
     confirmation.onConfirmationFail?.(new Error('unknown broadcast'));
-    await expect(confirmation.onBeforeSend?.(context)).rejects.toThrow(
-      'Stake confirmation closed',
-    );
-    confirmation.onSafePreSendFail?.(new Error('retry blocked'));
-    await Promise.resolve();
+    await expect(confirmation.onBeforeSend?.(context)).resolves.toBeUndefined();
+    confirmation.onSafePreSendFail?.(new Error('rejected'));
+    confirmation.onCancel?.();
+    await waitFor(() => expect(guard.onUncertain).toHaveBeenCalledTimes(1));
     expect(guard.onSafeCancel).not.toHaveBeenCalled();
-    expect(guard.onUncertain).toHaveBeenCalled();
+    expect(guard.beforeSend).toHaveBeenCalledTimes(2);
   });
 
   it('records only the matching late Stake broadcast after the form closes', async () => {
@@ -583,7 +568,7 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
-  it('releases a cancelled unsent deposit and retains an ambiguous confirmation failure', async () => {
+  it('frees the funding of a deposit closed with nothing sent, and keeps it for a send with no result', async () => {
     const { result } = renderHook(() => useUniversalStake(account));
     mockNavigate.mockResolvedValue(undefined);
     const cancelled = createFundingGuard();
@@ -597,9 +582,22 @@ describe('useUniversalStake deposits and wrapping', () => {
     await waitFor(() =>
       expect(cancelled.onSafeCancel).toHaveBeenCalledTimes(1),
     );
-    await expect(cancelledConfirmation.onBeforeSend?.()).rejects.toThrow(
-      'Stake confirmation closed',
+    await expect(cancelledConfirmation.onBeforeSend?.()).rejects.toBeInstanceOf(
+      BeforeSendAbortError,
     );
+
+    // It failed before any send started: nothing can be out
+    const unsent = createFundingGuard();
+    await result.current({
+      ...params,
+      stakeType: 'normal',
+      fundingGuard: unsent,
+    });
+    const unsentConfirmation = mockNavigate.mock.calls[1][0];
+    unsentConfirmation.onConfirmationFail?.(new Error('provider failed'));
+    unsentConfirmation.onCancel?.();
+    await waitFor(() => expect(unsent.onSafeCancel).toHaveBeenCalledTimes(1));
+    expect(unsent.onUncertain).not.toHaveBeenCalled();
 
     const uncertain = createFundingGuard();
     await result.current({
@@ -607,60 +605,56 @@ describe('useUniversalStake deposits and wrapping', () => {
       stakeType: 'normal',
       fundingGuard: uncertain,
     });
-    const uncertainConfirmation = mockNavigate.mock.calls[1][0];
-    uncertainConfirmation.onConfirmationFail?.(new Error('provider failed'));
+    const uncertainConfirmation = mockNavigate.mock.calls[2][0];
+    await uncertainConfirmation.onBeforeSend?.();
+    uncertainConfirmation.onConfirmationFail?.(
+      new Error('broadcast timed out'),
+    );
     uncertainConfirmation.onCancel?.();
     await waitFor(() => expect(uncertain.onUncertain).toHaveBeenCalledTimes(1));
     expect(uncertain.onSafeCancel).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])(
-    'records the original Stakefish order and only notifies while the actual address remains current: %s',
-    async (addressRemainsCurrent) => {
-      const pending = deferred<{
-        localStatus: 'saved';
-        remoteStatus: 'synced';
-      }>();
-      mockTrackOrder.mockReturnValueOnce(pending.promise);
-      mockNavigate.mockResolvedValueOnce(undefined);
-      const onSuccess = jest.fn();
-      const resultCurrent = jest.fn(() => true);
-      const { result } = renderHook(() => useUniversalStake(account));
-      await expect(
-        result.current({
-          ...params,
-          provider: 'stakefish',
-          stakeType: 'normal',
-          stakefishSignTask: {
-            sign: async () => ({ signature: 'sig', message: 'message' }),
-            beforeDeposit: async () => true,
-            isResultCurrent: resultCurrent,
-          },
-          onSuccess,
-        }),
-      ).resolves.toBe(true);
-      const callback = mockNavigate.mock.calls[0][0].onSuccess;
-      expect(callback).toBeDefined();
-      const completion = callback?.(successData('stakefish-tx'));
-      await waitFor(() => expect(mockTrackOrder).toHaveBeenCalledTimes(1));
-      if (!addressRemainsCurrent)
-        mockGetAccountAddress.mockResolvedValue(
-          '0x2222222222222222222222222222222222222222',
-        );
-      pending.resolve({ localStatus: 'saved', remoteStatus: 'synced' });
-      await completion;
-      expect(mockTrackOrder).toHaveBeenCalledWith(
-        expect.objectContaining({
-          orderId: 'deposit-order',
-          networkId: account.networkId,
-          txId: 'stakefish-tx',
-        }),
-      );
-      expect(onSuccess).toHaveBeenCalledTimes(addressRemainsCurrent ? 1 : 0);
-    },
-  );
+  it('records the original Stakefish order and notifies it when an account read after the send fails', async () => {
+    const pending = deferred<{
+      localStatus: 'saved';
+      remoteStatus: 'synced';
+    }>();
+    mockTrackOrder.mockReturnValueOnce(pending.promise);
+    mockNavigate.mockResolvedValueOnce(undefined);
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalStake(account));
+    await expect(
+      result.current({
+        ...params,
+        provider: 'stakefish',
+        stakeType: 'normal',
+        stakefishSignTask: {
+          sign: async () => ({ signature: 'sig', message: 'message' }),
+          beforeDeposit: async () => true,
+          isResultCurrent: () => true,
+        },
+        onSuccess,
+      }),
+    ).resolves.toBe(true);
+    const completion = mockNavigate.mock.calls[0][0].onSuccess?.(
+      successData('stakefish-tx'),
+    );
+    await waitFor(() => expect(mockTrackOrder).toHaveBeenCalledTimes(1));
+    mockGetAccountAddress.mockRejectedValue(new Error('network down'));
+    pending.resolve({ localStatus: 'saved', remoteStatus: 'synced' });
+    await completion;
+    expect(mockTrackOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderId: 'deposit-order',
+        networkId: account.networkId,
+        txId: 'stakefish-tx',
+      }),
+    );
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
 
-  it('suppresses the Stakefish success callback if the owner changes during its address check', async () => {
+  it('suppresses the Stakefish success callback once the form that sent it has moved on', async () => {
     mockNavigate.mockResolvedValueOnce(undefined);
     let isCurrent = true;
     const onSuccess = jest.fn();
@@ -678,19 +672,18 @@ describe('useUniversalStake deposits and wrapping', () => {
         onSuccess,
       }),
     ).resolves.toBe(true);
-    const pendingAddress = deferred<string>();
-    mockGetAccountAddress.mockReturnValueOnce(pendingAddress.promise);
-    const previousChecks = mockGetAccountAddress.mock.calls.length;
+    const pending = deferred<{
+      localStatus: 'saved';
+      remoteStatus: 'synced';
+    }>();
+    mockTrackOrder.mockReturnValueOnce(pending.promise);
     const completion = mockNavigate.mock.calls[0][0].onSuccess?.(
       successData('stakefish-tx'),
     );
-    await waitFor(() =>
-      expect(mockGetAccountAddress).toHaveBeenCalledTimes(previousChecks + 1),
-    );
+    await waitFor(() => expect(mockTrackOrder).toHaveBeenCalledTimes(1));
     isCurrent = false;
-    pendingAddress.resolve(owner);
+    pending.resolve({ localStatus: 'saved', remoteStatus: 'synced' });
     await completion;
-    expect(mockTrackOrder).toHaveBeenCalledTimes(1);
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
@@ -874,7 +867,7 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(onSubmitted).toHaveBeenCalledTimes(1);
   });
 
-  it('records a submitted stake without notifying the old account after its address changes', async () => {
+  it('records a submitted stake and notifies it when an account read after the send fails', async () => {
     mockNavigate.mockResolvedValueOnce(undefined);
     const onSuccess = jest.fn();
     const onSubmitted = jest.fn();
@@ -886,9 +879,7 @@ describe('useUniversalStake deposits and wrapping', () => {
       onSubmitted,
     });
     const confirmation = mockNavigate.mock.calls[0][0];
-    mockGetAccountAddress.mockResolvedValue(
-      '0x2222222222222222222222222222222222222222',
-    );
+    mockGetAccountAddress.mockRejectedValue(new Error('network down'));
     await confirmation.onSuccess?.(successData('late-stake-tx'));
     await waitFor(() =>
       expect(onSubmitted).toHaveBeenCalledWith('late-stake-tx'),
@@ -896,37 +887,33 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(mockTrackOrder).toHaveBeenCalledWith(
       expect.objectContaining({ txId: 'late-stake-tx' }),
     );
-    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['cancel', 'fail'] as const)(
-    'records a stake after %s without notifying the old confirmation',
-    async (outcome) => {
-      mockNavigate.mockResolvedValueOnce(undefined);
-      const onSubmitted = jest.fn();
-      const onSuccess = jest.fn();
-      const { result } = renderHook(() => useUniversalStake(account));
-      await result.current({
-        ...params,
-        stakeType: 'normal',
-        onSubmitted,
-        onSuccess,
-      });
-      const confirmation = mockNavigate.mock.calls[0][0];
-      await confirmation.onBeforeSend?.();
-      if (outcome === 'cancel') confirmation.onCancel?.();
-      else confirmation.onConfirmationFail?.(new Error('uncertain'));
-      await confirmation.onSuccess?.(successData('late-stake-tx'));
-      await waitFor(() =>
-        expect(onSubmitted).toHaveBeenCalledWith('late-stake-tx'),
-      );
-      expect(mockTrackOrderOptions).toHaveBeenCalledWith({
-        remoteSync: 'once',
-        preserveExistingTx: true,
-      });
-      expect(onSuccess).not.toHaveBeenCalled();
-    },
-  );
+  it('records a stake reported after its confirmation was closed, without notifying it', async () => {
+    mockNavigate.mockResolvedValueOnce(undefined);
+    const onSubmitted = jest.fn();
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalStake(account));
+    await result.current({
+      ...params,
+      stakeType: 'normal',
+      onSubmitted,
+      onSuccess,
+    });
+    const confirmation = mockNavigate.mock.calls[0][0];
+    await confirmation.onBeforeSend?.();
+    confirmation.onCancel?.();
+    await confirmation.onSuccess?.(successData('late-stake-tx'));
+    await waitFor(() =>
+      expect(onSubmitted).toHaveBeenCalledWith('late-stake-tx'),
+    );
+    expect(mockTrackOrderOptions).toHaveBeenCalledWith({
+      remoteSync: 'once',
+      preserveExistingTx: true,
+    });
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
 
   it('blocks an expired stake owner even when the displayed address was unavailable', async () => {
     mockNavigate.mockResolvedValueOnce(undefined);
@@ -945,21 +932,16 @@ describe('useUniversalStake deposits and wrapping', () => {
     ).rejects.toThrow();
   });
 
-  it('records the submitted stake before a delayed account recheck resolves', async () => {
+  it('notifies a recorded stake without reading its account again', async () => {
     mockNavigate.mockResolvedValueOnce(undefined);
     const onSuccess = jest.fn();
-    const address = deferred<string>();
     const { result } = renderHook(() => useUniversalStake(account));
     await result.current({ ...params, stakeType: 'normal', onSuccess });
-    mockGetAccountAddress.mockReturnValueOnce(address.promise);
-    const pending = mockNavigate.mock.calls[0][0].onSuccess?.(
-      successData('stake-tx'),
-    );
-    await waitFor(() => expect(mockTrackOrder).toHaveBeenCalledTimes(1));
-    expect(onSuccess).not.toHaveBeenCalled();
-    address.resolve(owner);
-    await pending;
+    const reads = mockGetAccountAddress.mock.calls.length;
+    await mockNavigate.mock.calls[0][0].onSuccess?.(successData('stake-tx'));
+    expect(mockTrackOrder).toHaveBeenCalledTimes(1);
     expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountAddress).toHaveBeenCalledTimes(reads);
   });
 
   it('notifies a current stake without waiting for slow tracking', async () => {
@@ -1528,7 +1510,7 @@ describe('useUniversalStake deposits and wrapping', () => {
     { platform: 'extension', flags: { isExtension: true } },
     { platform: 'native', flags: { isNative: true } },
   ])(
-    'records a cancelled wrap pre-action as unknown on $platform',
+    'ends a wrap closed before its send as cancelled, and opens it again on retry on $platform',
     async ({ flags }) => {
       const original = {
         isWeb: platformEnv.isWeb,
@@ -1537,15 +1519,9 @@ describe('useUniversalStake deposits and wrapping', () => {
       };
       Object.assign(platformEnv, flags);
       try {
-        mockNavigate.mockImplementation(
-          async ({ onPreActionsLifecycle, onCancel }) => {
-            onPreActionsLifecycle?.({
-              attemptId: 'pre-wrap',
-              status: 'started',
-            });
-            onCancel?.();
-          },
-        );
+        mockNavigate.mockImplementation(async ({ onCancel }) => {
+          onCancel?.();
+        });
         const onDepositTaskReady = jest.fn<void, [IDepositTaskHandle]>();
         const { result } = renderHook(() => useUniversalStake(account));
         await expect(
@@ -1556,10 +1532,10 @@ describe('useUniversalStake deposits and wrapping', () => {
           }),
         ).resolves.toBe(false);
         const task = onDepositTaskReady.mock.calls[0][0];
-        expect(task.getTask().steps[0].status.type).toBe('unknown');
+        expect(task.getTask().steps[0].status.type).toBe('cancelled');
         await task.retry();
-        await task.retryStatus();
-        expect(mockNavigate).toHaveBeenCalledTimes(1);
+        expect(mockNavigate).toHaveBeenCalledTimes(2);
+        expect(task.getTask().steps[0].status.type).toBe('cancelled');
       } finally {
         Object.assign(platformEnv, original);
       }
@@ -2286,7 +2262,7 @@ describe('useUniversalStake deposits and wrapping', () => {
   );
 
   it.each(['wrap', 'approve', 'deposit'] as const)(
-    'retries the Native %s step after a proven pre-broadcast cancellation',
+    'retries the Native %s step closed after a cancelled signature',
     async (rejectedStep) => {
       let rejected = false;
       let currentAllowance = '0';
@@ -2299,6 +2275,7 @@ describe('useUniversalStake deposits and wrapping', () => {
           onBeforeSend,
           onSuccess,
           onSafePreSendFail,
+          onCancel,
         }) => {
           await onBeforeSend?.();
           let step: 'approve' | 'wrap' | 'deposit' = 'deposit';
@@ -2307,6 +2284,7 @@ describe('useUniversalStake deposits and wrapping', () => {
           if (step === rejectedStep && !rejected) {
             rejected = true;
             onSafePreSendFail?.(new UserCancel());
+            onCancel?.();
             return;
           }
           if (step === 'approve') currentAllowance = '1';
@@ -2329,7 +2307,7 @@ describe('useUniversalStake deposits and wrapping', () => {
       const handle = onDepositTaskReady.mock.calls[0][0];
       const step = handle.getTask().steps[handle.getTask().currentStepIndex];
       expect(step.kind).toBe(rejectedStep);
-      expect(step.status).toEqual({ type: 'failed', stage: 'beforeSend' });
+      expect(step.status).toEqual({ type: 'cancelled' });
       await handle.retry();
       expect(handle.getTask().steps.at(-1)?.status.type).toBe('handedOff');
       expect(
@@ -2338,7 +2316,56 @@ describe('useUniversalStake deposits and wrapping', () => {
     },
   );
 
-  it('does not assume a device rejection is pre-broadcast for another provider', async () => {
+  // A wrong password, a cancelled signature or an RPC error before broadcast
+  // leaves the confirmation open: Confirm again there goes on
+  it.each(['wrap', 'approve', 'deposit'] as const)(
+    'takes another Confirm on the Native %s step after a cancelled signature',
+    async (rejectedStep) => {
+      let rejected = false;
+      let currentAllowance = '0';
+      mockAllowance.mockImplementation(async () => allowance(currentAllowance));
+      mockNavigate.mockImplementation(
+        async ({
+          wrappedInfo,
+          encodedTx,
+          approvesInfo,
+          onBeforeSend,
+          onSuccess,
+          onSafePreSendFail,
+        }) => {
+          await onBeforeSend?.();
+          let step: 'approve' | 'wrap' | 'deposit' = 'deposit';
+          if (approvesInfo) step = 'approve';
+          else if (wrappedInfo) step = 'wrap';
+          if (step === rejectedStep && !rejected) {
+            rejected = true;
+            onSafePreSendFail?.(new UserCancel());
+            await onBeforeSend?.();
+          }
+          if (step === 'approve') currentAllowance = '1';
+          await onSuccess?.(
+            successData(confirmationTxid(encodedTx, approvesInfo)),
+          );
+        },
+      );
+      const onDepositTaskReady = jest.fn<void, [IDepositTaskHandle]>();
+      const { result } = renderHook(() => useUniversalStake(account));
+      await expect(
+        result.current({
+          ...params,
+          provider: 'native',
+          taskMode: 'deposit',
+          onDepositTaskReady,
+          onFail: jest.fn(),
+        }),
+      ).resolves.toBe(true);
+      const handle = onDepositTaskReady.mock.calls[0][0];
+      expect(handle.getTask().steps.at(-1)?.status.type).toBe('handedOff');
+      expect(mockNavigate).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('ends a step whose confirmation failed with no transaction id as failed before sending', async () => {
     mockNavigate.mockImplementation(async ({ onBeforeSend, onFail }) => {
       await onBeforeSend?.();
       onFail?.(new UserCancel());
@@ -2356,10 +2383,7 @@ describe('useUniversalStake deposits and wrapping', () => {
     ).resolves.toBe(false);
     expect(
       onDepositTaskReady.mock.calls[0][0].getTask().steps[0].status,
-    ).toEqual({
-      type: 'unknown',
-      chainConfirmed: false,
-    });
+    ).toEqual({ type: 'failed', stage: 'beforeSend' });
   });
 
   it('does not deposit after a confirmed task approval until allowance is sufficient', async () => {
@@ -2862,11 +2886,9 @@ describe('useUniversalStake deposits and wrapping', () => {
     toast.mockRestore();
   });
 
-  it('retains a recorded task when the owner changes before the success callback', async () => {
+  it('finishes a recorded task when an account read after the send fails', async () => {
     mockTrackOrder.mockImplementationOnce(async () => {
-      mockGetAccountAddress.mockResolvedValueOnce(
-        '0x2222222222222222222222222222222222222222',
-      );
+      mockGetAccountAddress.mockRejectedValue(new Error('network down'));
       return { localStatus: 'saved', remoteStatus: 'synced' };
     });
     mockNavigate.mockImplementation(
@@ -2878,7 +2900,6 @@ describe('useUniversalStake deposits and wrapping', () => {
       },
     );
     const onSuccess = jest.fn();
-    const onDepositTaskSettled = jest.fn();
     const onDepositTaskReady = jest.fn<void, [IDepositTaskHandle]>();
     const { result } = renderHook(() => useUniversalStake(account));
     await expect(
@@ -2887,14 +2908,12 @@ describe('useUniversalStake deposits and wrapping', () => {
         taskMode: 'deposit',
         onSuccess,
         onDepositTaskReady,
-        onDepositTaskSettled,
       }),
     ).resolves.toBe(true);
     expect(
       onDepositTaskReady.mock.calls[0][0].getTask().recording?.status,
     ).toBe('succeeded');
-    expect(onSuccess).not.toHaveBeenCalled();
-    expect(onDepositTaskSettled).not.toHaveBeenCalled();
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
   });
 
   it('does not resend an order when server synchronization outcome is unknown', async () => {
@@ -3328,7 +3347,7 @@ describe('useUniversalStake deposits and wrapping', () => {
     }
   });
 
-  it('keeps an EtherFi wrap with unknown broadcast outcome from being resent without a handle', async () => {
+  it('lets an EtherFi wrap closed with nothing sent start again without a handle', async () => {
     const ownerKey = getDepositTaskOwnerKey({
       ...account,
       accountAddress: owner,
@@ -3340,15 +3359,31 @@ describe('useUniversalStake deposits and wrapping', () => {
       onCancel?.();
     });
     const { result } = renderHook(() => useUniversalStake(account));
+    await expect(result.current(params)).resolves.toBe(false);
+    expect(depositTaskRegistry.find(ownerKey)).toBeUndefined();
+    await expect(result.current(params)).resolves.toBe(false);
+    expect(mockPrepareWrap).toHaveBeenCalledTimes(2);
+    expect(mockToastMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps an EtherFi wrap sent with no result yet from being resent without a handle', async () => {
+    const ownerKey = getDepositTaskOwnerKey({
+      ...account,
+      accountAddress: owner,
+      provider: 'etherfi',
+      vault,
+    });
+    mockWaitForFinal.mockResolvedValue(undefined);
+    mockNavigate.mockImplementation(async ({ onBeforeSend, onSuccess }) => {
+      await onBeforeSend?.();
+      await onSuccess?.(successData('wrap-tx'));
+    });
+    const { result } = renderHook(() => useUniversalStake(account));
     try {
       await expect(result.current(params)).resolves.toBe(false);
       expect(
-        depositTaskRegistry.find(ownerKey)?.state.getTask().steps[0].status
-          .type,
-      ).toBe('unknown');
-      expect(mockToastMessage).toHaveBeenCalledWith({
-        title: 'wallet_transaction_maybe_already_submitted_check_activity__msg',
-      });
+        depositTaskRegistry.find(ownerKey)?.state.getTask().steps[0].status,
+      ).toMatchObject({ type: 'unknown', txid: 'wrap-tx' });
       await expect(result.current(params)).resolves.toBe(false);
       expect(mockPrepareWrap).toHaveBeenCalledTimes(1);
       expect(mockToastMessage).toHaveBeenLastCalledWith(
@@ -3378,7 +3413,7 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(mockPrepareWrap).toHaveBeenCalledTimes(2);
   });
 
-  it('does not rewrap an unknown Native attempt when the caller did not retain a handle', async () => {
+  it('lets a Native wrap closed with nothing sent start again when the caller did not retain a handle', async () => {
     const ownerKey = getDepositTaskOwnerKey({
       ...account,
       accountAddress: owner,
@@ -3390,28 +3425,15 @@ describe('useUniversalStake deposits and wrapping', () => {
       onCancel?.();
     });
     const { result } = renderHook(() => useUniversalStake(account));
-    try {
-      await expect(
-        result.current({ ...params, provider: 'native', symbol: 'WETH' }),
-      ).resolves.toBe(false);
-      expect(
-        depositTaskRegistry.find(ownerKey)?.state.getTask().steps[0].status
-          .type,
-      ).toBe('unknown');
-      await expect(
-        result.current({ ...params, provider: 'native', symbol: 'WETH' }),
-      ).resolves.toBe(false);
-      expect(mockPrepareWrap).toHaveBeenCalledTimes(1);
-      expect(mockToastMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message:
-            'wallet_transaction_maybe_already_submitted_check_activity__msg',
-        }),
-      );
-    } finally {
-      const entry = depositTaskRegistry.find(ownerKey);
-      if (entry) depositTaskRegistry.release(ownerKey, entry.token);
-    }
+    await expect(
+      result.current({ ...params, provider: 'native', symbol: 'WETH' }),
+    ).resolves.toBe(false);
+    expect(depositTaskRegistry.find(ownerKey)).toBeUndefined();
+    await expect(
+      result.current({ ...params, provider: 'native', symbol: 'WETH' }),
+    ).resolves.toBe(false);
+    expect(mockPrepareWrap).toHaveBeenCalledTimes(2);
+    expect(mockToastMessage).not.toHaveBeenCalled();
   });
 
   it('resumes a Native approval cancelled before sending without wrapping again', async () => {
@@ -3863,6 +3885,7 @@ describe('useUniversalStake deposits and wrapping', () => {
   });
 
   it('allows a handed-off stake to send after only the form amount is reset', async () => {
+    mockNavigate.mockResolvedValueOnce(undefined);
     let formCurrent = true;
     const { result } = renderHook(() => useUniversalStake(account));
     await expect(
@@ -3879,7 +3902,8 @@ describe('useUniversalStake deposits and wrapping', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('blocks a handed-off stake when its owner scope expires', async () => {
+  it('closes a handed-off stake confirmation when its owner scope expires', async () => {
+    mockNavigate.mockResolvedValueOnce(undefined);
     let ownerCurrent = true;
     const { result } = renderHook(() => useUniversalStake(account));
     await expect(
@@ -3893,7 +3917,7 @@ describe('useUniversalStake deposits and wrapping', () => {
     ownerCurrent = false;
     await expect(
       Promise.resolve().then(() => confirmation.onBeforeSend?.()),
-    ).rejects.toThrow('Task account changed before stake');
+    ).rejects.toBeInstanceOf(BeforeSendAbortError);
   });
 
   it('allows a stake confirmation retry after a transient pre-send account error', async () => {
@@ -3921,31 +3945,31 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
-  // STK-02: a page left open by a failure whose outcome is unknown closes on
-  // another Confirm and says why, instead of sending the stake again
-  it('closes an ordinary stake confirmation pressed again after an unknown failure', async () => {
+  // As any send's, a failed attempt leaves the confirmation open; Confirm
+  // again there sends
+  it('takes another Confirm on an ordinary stake after an attempt that failed, and notifies its success', async () => {
     mockNavigate.mockResolvedValueOnce(undefined);
     const onSuccess = jest.fn();
+    const onSubmitted = jest.fn();
     const { result } = renderHook(() => useUniversalStake(account));
-    await result.current({ ...params, stakeType: 'normal', onSuccess });
+    await result.current({
+      ...params,
+      stakeType: 'normal',
+      onSuccess,
+      onSubmitted,
+    });
     const confirmation = mockNavigate.mock.calls[0][0];
     await confirmation.onBeforeSend?.();
     confirmation.onConfirmationFail?.(new Error('broadcast timed out'));
-    const retry = await Promise.resolve()
-      .then(() => confirmation.onBeforeSend?.())
-      .then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-    if (!(retry instanceof BeforeSendAbortError))
-      throw new OneKeyLocalError('Expected the closed confirmation to close');
+    await expect(confirmation.onBeforeSend?.()).resolves.toBeUndefined();
+    await confirmation.onSuccess?.(successData('retry-stake-tx'));
+    await waitFor(() =>
+      expect(onSubmitted).toHaveBeenCalledWith('retry-stake-tx'),
+    );
     expect(mockToastError).not.toHaveBeenCalled();
-    expect(retry.onAbort()).toBe(true);
-    expect(mockToastError).toHaveBeenCalledWith({
-      title: 'wallet_transaction_maybe_already_submitted_check_activity__msg',
-    });
-    expect(mockTrackOrder).not.toHaveBeenCalled();
-    expect(onSuccess).not.toHaveBeenCalled();
+    expect(mockTrackOrder).toHaveBeenCalledTimes(1);
+    expect(mockTrackOrderOptions).toHaveBeenCalledWith(undefined);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
   it('allows stake retry after the confirmation precheck fails before any send', async () => {
@@ -4139,7 +4163,11 @@ describe('useUniversalStake deposits and wrapping', () => {
       result.current({ ...params, onWrapStateChange }),
     ).resolves.toBe(false);
     expect(onWrapStateChange.mock.calls).toEqual([['unknown']]);
-    expect(() => mockNavigate.mock.calls[0][0].onBeforeSend?.()).toThrow();
+    await expect(
+      Promise.resolve().then(() =>
+        mockNavigate.mock.calls[0][0].onBeforeSend?.(),
+      ),
+    ).rejects.toBeInstanceOf(BeforeSendAbortError);
   });
 
   it('blocks an opened confirmation after its originating scope changes', async () => {
@@ -4153,7 +4181,11 @@ describe('useUniversalStake deposits and wrapping', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
     rerender({ scopeKey: 'second' });
     await expect(submit).resolves.toBe(false);
-    expect(() => mockNavigate.mock.calls[0][0].onBeforeSend?.()).toThrow();
+    await expect(
+      Promise.resolve().then(() =>
+        mockNavigate.mock.calls[0][0].onBeforeSend?.(),
+      ),
+    ).rejects.toBeInstanceOf(BeforeSendAbortError);
   });
 
   it('blocks retries and ignores late success after a send failure', async () => {
@@ -4166,7 +4198,9 @@ describe('useUniversalStake deposits and wrapping', () => {
     await confirmation.onBeforeSend?.();
     confirmation.onFail?.(new Error('send failed'));
     await expect(submit).resolves.toBe(false);
-    expect(() => confirmation.onBeforeSend?.()).toThrow();
+    await expect(
+      Promise.resolve().then(() => confirmation.onBeforeSend?.()),
+    ).rejects.toBeInstanceOf(BeforeSendAbortError);
     await confirmation.onSuccess?.(successData('late-tx'));
     expect(onWrapStateChange.mock.calls).toEqual([['unknown']]);
     expect(mockAllowance).not.toHaveBeenCalled();
@@ -4185,7 +4219,9 @@ describe('useUniversalStake deposits and wrapping', () => {
     await approval.onBeforeSend?.();
     approval.onFail?.(new Error('approval failed'));
     await expect(submit).resolves.toBe(false);
-    expect(() => approval.onBeforeSend?.()).toThrow();
+    await expect(
+      Promise.resolve().then(() => approval.onBeforeSend?.()),
+    ).rejects.toBeInstanceOf(BeforeSendAbortError);
     expect(mockBuildStake).not.toHaveBeenCalled();
   });
 

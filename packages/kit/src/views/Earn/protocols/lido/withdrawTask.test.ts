@@ -7,6 +7,7 @@ import {
   EthereumWstETH,
 } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import {
   EEarnLabels,
@@ -137,6 +138,17 @@ function harness(overrides: Partial<IParams> = {}) {
   };
 }
 
+// A guard that finds its form moved on closes the confirmation page
+async function expectClosesPage(guard: unknown) {
+  const error: unknown = await Promise.resolve(guard).then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof BeforeSendAbortError))
+    throw new OneKeyLocalError('The guard did not close the page');
+  expect(error.onAbort()).toBe(true);
+}
+
 it('signs the original Lido typed data, builds withdrawal and returns on navigation', async () => {
   const { task, services, navigation, onSuccess } = harness();
   await expect(task.run()).resolves.toBe(true);
@@ -251,7 +263,8 @@ it('records a late confirmation on the original order after action scope is inva
   actionCurrent = false;
   sendCurrent = false;
   task.cancel();
-  await expect(navigation.params?.onBeforeSend?.()).rejects.toThrow('expired');
+  // A Confirm pressed on the page that stayed behind closes it
+  await expectClosesPage(navigation.params?.onBeforeSend?.());
   const data = [
     { signedTx: { txid: 'txid' }, decodedTx: {} } as ISendTxOnSuccessData,
   ];
@@ -354,7 +367,7 @@ it('rejects a scope change while the send owner address is being rechecked', asy
   const sending = navigation.params?.onBeforeSend?.();
   sendCurrent = false;
   finish({ address: '0xaccount' });
-  await expect(sending).rejects.toThrow('expired');
+  await expectClosesPage(sending);
 });
 
 it('accepts the same EVM account with a different address case', async () => {
@@ -1318,7 +1331,7 @@ it('keeps a composed Lido confirmation retryable after a safe pre-send account e
   ).toEqual(expect.objectContaining({ txid: 'retry-tx' }));
 });
 
-it('keeps a potentially side-effecting pre-send failure on the confirmation failure path', async () => {
+it('reports a failed send to the caller and leaves the confirmation open for another', async () => {
   const onFail = jest.fn();
   const onSafePreSendFail = jest.fn();
   const { params, navigation } = harness({ onFail, onSafePreSendFail });
@@ -1329,17 +1342,24 @@ it('keeps a potentially side-effecting pre-send failure on the confirmation fail
   const before = task
     .getTask()
     .steps.find((step) => step.id === 'unstake')?.status;
-  const error = new OneKeyLocalError('pre-send transaction failed');
+  await confirmation.onBeforeSend?.();
+  const error = new OneKeyLocalError('RPC error');
   confirmation.onConfirmationFail?.(error);
   expect(onFail).toHaveBeenCalledWith(error);
   expect(onSafePreSendFail).not.toHaveBeenCalled();
   expect(
     task.getTask().steps.find((step) => step.id === 'unstake')?.status,
-  ).not.toEqual(before);
+  ).toEqual(before);
+  await expect(confirmation.onBeforeSend?.()).resolves.toBeUndefined();
 });
 
-it('does not enable the safe pre-send callback for standalone Lido withdrawals', async () => {
-  const { task, navigation } = harness();
+it('reports a failure before sending of a standalone Lido withdrawal, and takes another Confirm', async () => {
+  const onFail = jest.fn();
+  const { task, navigation } = harness({ onFail });
   await expect(task.run()).resolves.toBe(true);
-  expect(navigation.params?.onSafePreSendFail).toBeUndefined();
+  await navigation.params?.onBeforeSend?.();
+  const error = new OneKeyLocalError('Wrong password');
+  navigation.params?.onSafePreSendFail?.(error);
+  expect(onFail).toHaveBeenCalledWith(error);
+  await expect(navigation.params?.onBeforeSend?.()).resolves.toBeUndefined();
 });

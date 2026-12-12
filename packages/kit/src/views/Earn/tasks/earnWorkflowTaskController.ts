@@ -297,6 +297,21 @@ export function createEarnWorkflowTaskController<
       void run(false, runOwner).catch(onAsyncError);
     });
   };
+  // A send reported with no hash ends its step, with the callback of that
+  // report still to finish
+  const isSentWithoutTxid = (stepId: string, attemptId: string) => {
+    const snapshot = store.getState();
+    const current = snapshot.steps[snapshot.currentStepIndex];
+    return (
+      current?.id === stepId &&
+      current.attemptId === attemptId &&
+      current.kind !== 'sign' &&
+      current.kind !== 'external' &&
+      current.kind !== 'wait' &&
+      current.status.type === 'cancelled' &&
+      current.confirmationCallback === 'pending'
+    );
+  };
   const wrapConfirm =
     (
       adapter: ITransactionAdapter<TIdentity, TContext, TPrepared>,
@@ -329,25 +344,25 @@ export function createEarnWorkflowTaskController<
             !!txid.trim();
           if (canSet && adapter.submittedContext)
             context = adapter.submittedContext(context, txid.trim());
+          const wasOpen =
+            active?.id === params.step.id &&
+            active.attemptId === params.attemptId &&
+            (active.status.type === 'awaitingUser' ||
+              active.status.type === 'sending');
           const accepted = params.onSubmitted(txid);
           if (!accepted) context = previous;
           submitted = submitted || accepted;
-          const after = store.getState();
-          const current = after.steps[after.currentStepIndex];
+          // Sent, with no hash to follow: an approval or a swap carries on by
+          // reading what it changed
           if (
             !txid.trim() &&
+            wasOpen &&
             !cancelled &&
             runCurrent() &&
-            current?.id === params.step.id &&
-            current.attemptId === params.attemptId &&
-            (current.kind === 'approve' ||
-              (current.kind === 'swap' &&
-                Boolean(adapter.continueAfterMissingTxid))) &&
-            current.status.type === 'unknown' &&
-            !current.status.txid &&
-            !current.status.chainConfirmed &&
-            !current.status.txidConflict &&
-            current.confirmationCallback === 'pending'
+            isSentWithoutTxid(params.step.id, params.attemptId) &&
+            (active.kind === 'approve' ||
+              (active.kind === 'swap' &&
+                Boolean(adapter.continueAfterMissingTxid)))
           )
             submittedWithoutTxid = true;
           return accepted;
@@ -371,28 +386,16 @@ export function createEarnWorkflowTaskController<
           }
           const snapshot = store.getState();
           const current = snapshot.steps[snapshot.currentStepIndex];
-          const allowanceCheckStepId =
+          const sentWithoutTxid =
             submittedWithoutTxid &&
             !submitted &&
-            current?.id === params.step.id &&
-            current.attemptId === params.attemptId &&
-            current.kind === 'approve' &&
-            current.status.type === 'unknown' &&
-            !current.status.txid &&
-            !current.status.chainConfirmed &&
-            !current.status.txidConflict
+            isSentWithoutTxid(params.step.id, params.attemptId);
+          const allowanceCheckStepId =
+            sentWithoutTxid && current?.kind === 'approve'
               ? adapter.allowanceCheckAfterMissingTxid
               : undefined;
           const continueAfterMissingTxid =
-            submittedWithoutTxid &&
-            !submitted &&
-            current?.id === params.step.id &&
-            current.attemptId === params.attemptId &&
-            current.kind === 'swap' &&
-            current.status.type === 'unknown' &&
-            !current.status.txid &&
-            !current.status.chainConfirmed &&
-            !current.status.txidConflict
+            sentWithoutTxid && current?.kind === 'swap'
               ? adapter.continueAfterMissingTxid
               : undefined;
           if (

@@ -41,3 +41,31 @@ it('keeps rendering an asset when its optional display description is absent', (
   expect(container.textContent).toContain('TOKEN');
   expect(container.textContent).toContain('1.25');
 });
+
+it('shows no brackets around an empty display description', () => {
+  const balance = {
+    title: { text: '1.25' },
+    description: { text: '' },
+  } as IBorrowBalance;
+  const { container } = render(
+    <AssetWithAmountField
+      token={{ symbol: 'TOKEN', logoURI: '' }}
+      balance={balance}
+    />,
+  );
+  expect(container.textContent).not.toContain('(');
+});
+
+it('shows a display description in brackets', () => {
+  const balance = {
+    title: { text: '1.25' },
+    description: { text: '$1.25' },
+  } as IBorrowBalance;
+  const { container } = render(
+    <AssetWithAmountField
+      token={{ symbol: 'TOKEN', logoURI: '' }}
+      balance={balance}
+    />,
+  );
+  expect(container.textContent).toContain('($1.25)');
+});

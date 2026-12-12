@@ -1,7 +1,6 @@
 import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import {
   isTaskAccountAddress,
   isTaskAccountCurrent,
@@ -40,7 +39,7 @@ import type { IDepositTaskHandle, IDirectDepositTaskConfig } from './types';
 
 type IConfirmParams = Omit<
   Parameters<typeof waitForEarnTransactionConfirm>[0],
-  'navigationToTxConfirm' | 'expiredMessage'
+  'navigationToTxConfirm'
 >;
 type IPrepared =
   | {
@@ -110,10 +109,6 @@ export async function runWrappedStakeTask({
   formatMessage: (id: ETranslations) => string;
 }): Promise<boolean> {
   const { accountId, networkId, provider, amount } = request;
-  const retryPolicy = getEarnProtocol(provider).getConfirmationRetryPolicy({
-    task: 'wrapped',
-    networkId,
-  });
   const amountBN = new BigNumber(amount);
   const identity = {
     accountId,
@@ -328,7 +323,6 @@ export async function runWrappedStakeTask({
       signal: taskSignal,
       onBeforeSend,
       onSendBlocked,
-      onConfirmationCancelled,
       onSubmitted,
       onLateBroadcastAccepted,
     }) => {
@@ -347,8 +341,6 @@ export async function runWrappedStakeTask({
         feeInfoEditable: payload?.feeInfoEditable,
         approvesInfo:
           prepared.kind === 'approval' ? prepared.approvesInfo : undefined,
-        allowDeviceRejectionRetry: retryPolicy.allowDeviceRejectionRetry,
-        allowManualResubmission: retryPolicy.allowManualResubmission,
         isNavigationCurrent: isCurrent,
         signal: taskSignal,
         beforeSendGuard: async () => {
@@ -360,14 +352,14 @@ export async function runWrappedStakeTask({
               !(await beforeDepositTaskSend(step.kind, taskSignal)))
           ) {
             throw new OneKeyLocalError(
-              formatMessage(ETranslations.privacy_error_review_expired__msg),
+              formatMessage(ETranslations.global_try_again),
             );
           }
           if (step.kind === 'deposit') {
             const allowance = await fetchAllowance();
             if (!isTaskCurrent() || taskSignal.aborted) {
               throw new OneKeyLocalError(
-                formatMessage(ETranslations.privacy_error_review_expired__msg),
+                formatMessage(ETranslations.global_try_again),
               );
             }
             if (allowance.lt(amountBN)) {
@@ -380,7 +372,7 @@ export async function runWrappedStakeTask({
             await verifyWrappedBalance();
             if (!isTaskCurrent() || taskSignal.aborted) {
               throw new OneKeyLocalError(
-                formatMessage(ETranslations.privacy_error_review_expired__msg),
+                formatMessage(ETranslations.global_try_again),
               );
             }
           }
@@ -390,7 +382,7 @@ export async function runWrappedStakeTask({
             taskSignal.aborted
           ) {
             throw new OneKeyLocalError(
-              formatMessage(ETranslations.privacy_error_review_expired__msg),
+              formatMessage(ETranslations.global_try_again),
             );
           }
         },
@@ -399,7 +391,6 @@ export async function runWrappedStakeTask({
           : undefined,
         onSendStarted: onBeforeSend,
         onSendBlocked,
-        onPreActionsUncertain: () => onConfirmationCancelled('unknown'),
         onLateBroadcastAccepted: async (fact) => {
           if (
             fact.accountId !== task.identity.accountId ||

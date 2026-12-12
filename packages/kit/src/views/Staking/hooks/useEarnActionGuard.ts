@@ -61,18 +61,18 @@ export function useEarnActionGuard({
       void (async () => {
         const verified = await guard.verifyBeforeAction();
         const current = committedRef.current;
+        // The form re-renders its handlers while the check runs: the press
+        // goes to the latest one, as long as it is still this form's
         if (
           verified &&
           lifetimeRef.current === lifetime &&
           current.scope === scope &&
-          current.action.onPress === action.onPress &&
           !current.action.disabled &&
           !current.override &&
           !current.guard?.action &&
-          (current.guard?.isActionAllowed?.() ?? !current.guard?.blocked) &&
-          current.guard?.verifyBeforeAction === guard.verifyBeforeAction
+          (current.guard?.isActionAllowed?.() ?? !current.guard?.blocked)
         ) {
-          action.onPress();
+          current.action.onPress();
         }
       })();
     },

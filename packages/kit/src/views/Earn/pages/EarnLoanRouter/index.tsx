@@ -108,7 +108,6 @@ import {
   useEarnDesktopMarkets,
   useEarnDesktopWalletHoldings,
 } from '../../components/desktopHome/useEarnDesktopHomeData';
-import { EarnFundingUnknownNotice } from '../../components/EarnFundingUnknownNotice';
 import {
   EarnWaysRow,
   buildEarnBalanceNeed,
@@ -140,11 +139,7 @@ import {
 } from '../EarnAssetSelect/earnAssetSelect.utils';
 import { useDeferredAssetSelect } from '../EarnAssetSelect/useDeferredAssetSelect';
 import { formatDoneAmount } from '../EarnRouter/EarnDepositDone';
-import {
-  findEarnFundingGroupConflicts,
-  getEarnFunding,
-  useEarnFundingGroup,
-} from '../EarnRouter/earnFundingRegistry';
+import { getEarnFunding } from '../EarnRouter/earnFundingRegistry';
 import {
   getEarnBridgeStepAmount,
   getEarnContractBalance,
@@ -181,8 +176,6 @@ import {
   isLoanLtvOverCap,
   isLoanPlanStopped,
   listLoanSelectNetworks,
-  loanFundingGroup,
-  loanOperationKey,
   pickLoanBarPrices,
   pickLoanBorrowPick,
   rankLoanRoutes,
@@ -621,13 +614,6 @@ const DONE_FRAME_SCROLL_PROPS = {
   contentContainerStyle: { flexGrow: 1 },
 } as const;
 
-const LOAN_OPERATION_STEPS = [
-  'approval',
-  'supply',
-  'delegation',
-  'borrow',
-] as const;
-
 function EarnLoanRouterPage() {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
@@ -732,15 +718,8 @@ function EarnLoanRouterPage() {
     draftLegacyScope && draftOwner?.ownerToken
       ? JSON.stringify([draftLegacyScope, draftOwner.ownerToken])
       : draftLegacyScope;
-  const isExternalDraft = isEarnOwnerGuardedAccount(draftOwner?.accountId);
-  const untrustedExternalDraft = Boolean(
-    isExternalDraft &&
-    (!isExternalLoan ||
-      (ownerReady &&
-        (!draftOwner?.ownerToken ||
-          draftOwner.ownerToken !== owner.ownerToken ||
-          draftOwner.accountId !== loanAccount.accountId))),
-  );
+  // A draft is kept under its owner's scope: another owner (or a draft with
+  // no owner token) finds nothing there and starts on a fresh form
   const initialDraftScope = draftOwnerScope ?? walletScope;
   const initialScopeRef = useRef(initialDraftScope);
   const freshExternalDraftInitialized = useRef(
@@ -1732,58 +1711,6 @@ function EarnLoanRouterPage() {
   if (isBorrowOnlyContinuation && collateralAmount !== '') {
     setCollateralAmount('');
   }
-  // An unresolved send holds the form until a recheck settles it.
-  const isFundingBlocked = run.isBlocked || payWith.isSwapBlocked;
-  // What another pair or an earlier window left in this market: the store
-  // turns the press's claim down after the user confirms, so the press waits
-  // until the previous operation is resolved (LOANS-33)
-  const loanGroupPlan = useMemo(
-    () =>
-      selectedRoute &&
-      selectedFacts?.networkAccountId &&
-      selectedFacts.accountAddress
-        ? {
-            route: selectedRoute,
-            networkAccountId: selectedFacts.networkAccountId,
-            accountAddress: selectedFacts.accountAddress,
-          }
-        : undefined,
-    [
-      selectedRoute,
-      selectedFacts?.networkAccountId,
-      selectedFacts?.accountAddress,
-    ],
-  );
-  const fundingGroupRecords = useEarnFundingGroup(
-    loanGroupPlan
-      ? loanFundingGroup({
-          accountId: loanGroupPlan.networkAccountId,
-          networkId: loanGroupPlan.route.market.networkId,
-          address: loanGroupPlan.accountAddress,
-          provider: loanGroupPlan.route.market.provider,
-          marketAddress: loanGroupPlan.route.market.marketAddress,
-        })
-      : undefined,
-  );
-  const hasLeftoverFunding = Boolean(
-    loanGroupPlan &&
-    fundingGroupRecords &&
-    findEarnFundingGroupConflicts(fundingGroupRecords, {
-      ownScopes: [
-        payWith.fundingKey,
-        activeHandoff?.receipt.scope ?? '',
-        ...LOAN_OPERATION_STEPS.map((step) =>
-          loanOperationKey(loanGroupPlan, step),
-        ),
-      ],
-      // A new swap or bridge starts the market's group
-      startsGroup:
-        isSwapping &&
-        hasCollateral &&
-        !payWith.hasFundedSwap &&
-        !run.fundedSupplyAmount,
-    }).length,
-  );
   // What a swap brought, until the press goes on with it by itself
   const isHandoffPending = Boolean(
     activeHandoff?.autoStart &&
@@ -1797,10 +1724,9 @@ function EarnLoanRouterPage() {
     isPressPending ||
     isHandoffPending;
   // Nothing changes while a press runs: the swap, then the steps after it
-  const isLocked = isPressRunning || isFundingBlocked || isSupplyRefreshPending;
+  const isLocked = isPressRunning || isSupplyRefreshPending;
   const headerLocked = useRef(isLocked);
-  // History shows what went out, so it stays open while a send is blocked
-  const isHistoryLocked = isLocked && !isFundingBlocked;
+  const isHistoryLocked = isLocked;
   const historyLocked = useRef(isHistoryLocked);
   useLayoutEffect(() => {
     headerLocked.current = isLocked;
@@ -3469,8 +3395,6 @@ function EarnLoanRouterPage() {
     (!isInsufficient ||
       payWith.hasFundedSwap ||
       Boolean(run.fundedSupplyAmount)) &&
-    !isFundingBlocked &&
-    !hasLeftoverFunding &&
     isSwapReady;
   const ensureRiskAccepted = useEarnRiskWarningGate();
   const { isPayerSelectionPending, isPaymentSelectionCurrent, swap } = payWith;
@@ -3691,10 +3615,7 @@ function EarnLoanRouterPage() {
   let runStep: ILoanStep | undefined;
   if (run.phase === 'approving') {
     runStep = 'approve';
-  } else if (
-    run.phase === 'supplying' ||
-    (run.phase === 'landing' && !run.isBlocked)
-  ) {
+  } else if (run.phase === 'supplying' || run.phase === 'landing') {
     runStep = 'supply';
   } else if (run.phase === 'borrowing') {
     runStep = 'borrow';
@@ -3708,43 +3629,10 @@ function EarnLoanRouterPage() {
     runStep = run.pendingStep;
   }
 
-  const isRecheckingBlocked = run.isRechecking || payWith.isRecheckingFunding;
-  const recheckBlocked = () => {
-    if (run.isBlocked)
-      void run
-        .reconcile()
-        .then(() => refresh())
-        .catch(() => {
-          // Keep the retry control available until a fresh read succeeds.
-        });
-    if (payWith.isSwapBlocked) void payWith.reconcileFunding();
-  };
-  // Over the button, besides the steps or the ways: a send whose outcome is
-  // unknown (T5), or a collateral switch to turn on. History is the title
-  // bar's clock (G5.19)
+  // Over the button, besides the steps or the ways: a collateral switch to
+  // turn on. History is the title bar's clock (G5.19)
   const notes = (() => {
     const lines = [
-      isFundingBlocked ? (
-        <EarnFundingUnknownNotice
-          key="blocked"
-          testID="loan-blocked"
-          onRecheck={recheckBlocked}
-          isRechecking={isRecheckingBlocked}
-        />
-      ) : null,
-      hasLeftoverFunding && !isFundingBlocked && !isPressRunning ? (
-        <SizableText
-          key="leftover-funding"
-          testID="loan-leftover-funding"
-          size="$bodyMd"
-          color="$textSubdued"
-          textAlign="center"
-        >
-          {intl.formatMessage({
-            id: ETranslations.privacy_error_pending_send__msg,
-          })}
-        </SizableText>
-      ) : null,
       planBlock?.kind === 'collateralOff' && positionMarket ? (
         <Button
           testID="loan-enable-collateral"
@@ -3828,9 +3716,8 @@ function EarnLoanRouterPage() {
   // press. Waiting on what a send changed (the send itself, a receipt a Done
   // let go of, the wrapped balance a supply spent) offers one Refresh over
   // the button, with the steps where they show (G5.19)
-  const isRunWaiting = run.canReconcile && !run.isBlocked;
-  const isFundingWaiting =
-    payWith.canReconcileFunding && !payWith.isSwapBlocked;
+  const isRunWaiting = run.canReconcile;
+  const isFundingWaiting = payWith.canReconcileFunding;
   const waitingHandoff = isSupplyRefreshPending
     ? supplyRefresh?.sourcePending
     : undefined;
@@ -3840,7 +3727,6 @@ function EarnLoanRouterPage() {
     Boolean(selectedFacts) &&
     selectedRoute?.key === payRoute?.key;
   if (
-    !isFundingBlocked &&
     !hasFactsError &&
     (isRunWaiting || isFundingWaiting || waitingHandoff || isBalanceWaiting)
   ) {
@@ -3882,13 +3768,11 @@ function EarnLoanRouterPage() {
   const { acknowledgeDone } = run;
   const isClosingDone = useRef(false);
   const closeDone = useCallback(
-    async (openPortfolio: boolean) => {
+    (openPortfolio: boolean) => {
       if (isClosingDone.current) return;
       isClosingDone.current = true;
-      if (!(await acknowledgeDone())) {
-        isClosingDone.current = false;
-        return;
-      }
+      // Closing always closes: what the Done kept is let go of on the way
+      void acknowledgeDone();
       if (!openPortfolio) {
         // Done goes back to where the window was opened (12-06 Q2 rule 2)
         navigation.pop();
@@ -4746,9 +4630,9 @@ function EarnLoanRouterPage() {
         onCancelText={intl.formatMessage({
           id: ETranslations.earn_my_portfolio__title,
         })}
-        onCancel={() => void closeDone(true)}
+        onCancel={() => closeDone(true)}
         onConfirmText={intl.formatMessage({ id: ETranslations.global_done })}
-        onConfirm={() => void closeDone(false)}
+        onConfirm={() => closeDone(false)}
         buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
         cancelButtonProps={{
           ...EARN_HALF_BUTTON,
@@ -4764,28 +4648,6 @@ function EarnLoanRouterPage() {
     action
   );
 
-  if (untrustedExternalDraft) {
-    return (
-      <Page>
-        <Page.Header
-          title={intl.formatMessage({ id: ETranslations.earn_loans__action })}
-        />
-        <Page.Body>
-          <YStack p="$5" gap="$3">
-            <SizableText color="$textSubdued">
-              {intl.formatMessage({ id: ETranslations.global_failed })}
-            </SizableText>
-            <Button
-              testID="earn-loan-draft-back"
-              onPress={() => navigation.popStack()}
-            >
-              {intl.formatMessage({ id: ETranslations.global_back })}
-            </Button>
-          </YStack>
-        </Page.Body>
-      </Page>
-    );
-  }
   if (!isSelectorStorageReady || (isExternalLoan && !ownerReady)) {
     return (
       <Page>

@@ -659,11 +659,19 @@ function BorrowEModeNeedActionView() {
   if (failedKey && failedKey === activeStep?.key) {
     confirmText = intl.formatMessage({ id: ETranslations.global_retry });
   }
+  // A pending-transaction read that failed or timed out offers Retry too,
+  // rather than a spinner that never ends
+  const pendingHistoryFailed =
+    pendingHistoryLoading === false && !isPendingHistoryVerified;
   const canRetryCheck =
     isFocused &&
     !focusRevalidating &&
     !isChecking &&
-    (!check || blockerDataUnavailable);
+    (!check || blockerDataUnavailable || pendingHistoryFailed);
+  const retryCheck = useCallback(async () => {
+    if (pendingHistoryFailed) await refreshPending();
+    await refresh();
+  }, [pendingHistoryFailed, refresh, refreshPending]);
   // A retry only rechecks the exact submitted tx and switch state; it never
   // broadcasts. Keep that recovery path available even while serialized
   // history still reports the original transaction as pending.
@@ -837,7 +845,7 @@ function BorrowEModeNeedActionView() {
                   !!activeUnderfundedRepay ||
                   (activeStep?.kind === 'switch' && !check.canSwitch))),
           }}
-          onConfirm={canRetryCheck ? refresh : run}
+          onConfirm={canRetryCheck ? retryCheck : run}
         />
       )}
     </Page>

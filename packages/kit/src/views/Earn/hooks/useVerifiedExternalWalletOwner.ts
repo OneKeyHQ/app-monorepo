@@ -18,9 +18,11 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import {
+  disproveExternalWalletOwner,
   getExternalAccountIdentity,
   getExternalWalletRevision,
   invalidateExternalWalletOwner,
+  isExternalWalletOwnerTrusted,
   rememberExternalWalletOwner,
   subscribeExternalWalletOwner,
 } from './externalWalletOwnerRegistry';
@@ -30,12 +32,8 @@ function useSelectorWalletOwner(accountId?: string) {
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { selectedAccount } = useSelectedAccount({ num: 0 });
   const actions = useAccountSelectorActions();
-  const {
-    version,
-    isAligned,
-    isCurrent: isSelectorCurrent,
-    subscribeToChanges,
-  } = useEarnSelectorRevision();
+  const { read, isAligned, isSelectionCurrent, subscribeToChanges } =
+    useEarnSelectorRevision();
   const external = Boolean(
     accountId && accountUtils.isExternalAccount({ accountId }),
   );
@@ -52,20 +50,46 @@ function useSelectorWalletOwner(accountId?: string) {
     external && accountId
       ? getExternalAccountIdentity(activeAccount.dbAccount, accountId)
       : undefined;
-  const requestKey = JSON.stringify([
-    accountId,
-    version,
-    revision,
-    selectorIdentity,
-  ]);
+  // The owner is the selected wallet and what it holds. The network the
+  // header shows and the chain the wallet is on are not part of it, so
+  // switching either keeps the owner, and the forms and drafts keyed by it
+  const identityKey = JSON.stringify([accountId, selectorIdentity]);
+  // Each account update checks the owner again behind the one on screen
+  const requestKey = JSON.stringify([identityKey, revision]);
+  const isOwnerSelected = useCallback(() => {
+    if (!accountId || !selectorIdentity) return false;
+    const { selected, active } = read();
+    return (
+      selected?.othersWalletAccountId === accountId &&
+      getExternalAccountIdentity(active?.dbAccount, accountId) ===
+        selectorIdentity
+    );
+  }, [accountId, read, selectorIdentity]);
   const retryRef = useRef<
     { key: string; promise: Promise<boolean> } | undefined
   >(undefined);
   const [result, setResult] = useState<{
-    requestKey: string;
+    identityKey: string;
     ownerToken: string;
   }>();
   const [errorKey, setErrorKey] = useState<string>();
+  // Renders again when a check elsewhere finds the wallet holding another
+  // identity, or finds this one again
+  const readTrusted = useCallback(
+    () =>
+      Boolean(
+        accountId &&
+        selectorIdentity &&
+        result &&
+        isExternalWalletOwnerTrusted(
+          accountId,
+          selectorIdentity,
+          result.ownerToken,
+        ),
+      ),
+    [accountId, result, selectorIdentity],
+  );
+  useSyncExternalStore(subscribeExternalWalletOwner, readTrusted, readTrusted);
   const ownerAlive = useRef(false);
   const capabilityListeners = useRef(new Set<() => void>());
   useEffect(() => {
@@ -92,18 +116,20 @@ function useSelectorWalletOwner(accountId?: string) {
     let loggedResolveFailure = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const resolve = async () => {
+      let differs = false;
       try {
         const account = await backgroundApiProxy.serviceAccount.getDBAccount({
           accountId,
         });
+        const identity = getExternalAccountIdentity(account, accountId);
         if (
           !stopped &&
-          getExternalAccountIdentity(account, accountId) === selectorIdentity &&
-          isSelectorCurrent() &&
+          identity === selectorIdentity &&
+          isOwnerSelected() &&
           readRevision() === revision
         ) {
           setResult({
-            requestKey,
+            identityKey,
             ownerToken: rememberExternalWalletOwner(
               accountId,
               selectorIdentity,
@@ -111,8 +137,9 @@ function useSelectorWalletOwner(accountId?: string) {
           });
           return;
         }
+        differs = identity !== selectorIdentity;
       } catch (error) {
-        // An unavailable database leaves this identity pending for retry.
+        // An unavailable database leaves the owner as it was, for a retry
         if (!loggedResolveFailure) {
           loggedResolveFailure = true;
           defaultLogger.staking.page.workflowDiagnostic(
@@ -125,7 +152,15 @@ function useSelectorWalletOwner(accountId?: string) {
           );
         }
       }
-      if (!stopped && isSelectorCurrent() && readRevision() === revision) {
+      if (!stopped && isOwnerSelected() && readRevision() === revision) {
+        // The wallet holds something other than the selector shows: the
+        // owner on screen is not the wallet's any more
+        if (differs) {
+          disproveExternalWalletOwner(accountId, selectorIdentity);
+          setResult((current) =>
+            current?.identityKey === identityKey ? undefined : current,
+          );
+        }
         setErrorKey(requestKey);
         timer = setTimeout(() => void resolve(), 8000);
       }
@@ -138,12 +173,13 @@ function useSelectorWalletOwner(accountId?: string) {
   }, [
     accountId,
     external,
+    identityKey,
+    isAligned,
+    isOwnerSelected,
+    readRevision,
     requestKey,
     revision,
-    readRevision,
     selectedAccount.othersWalletAccountId,
-    isAligned,
-    isSelectorCurrent,
     selectorIdentity,
   ]);
   const isCurrent = useCallback(
@@ -151,19 +187,23 @@ function useSelectorWalletOwner(accountId?: string) {
       !external ||
       Boolean(
         ownerAlive.current &&
-        isAligned &&
-        isSelectorCurrent() &&
-        readRevision() === revision &&
-        result?.requestKey === requestKey,
+        accountId &&
+        selectorIdentity &&
+        result?.identityKey === identityKey &&
+        isExternalWalletOwnerTrusted(
+          accountId,
+          selectorIdentity,
+          result.ownerToken,
+        ) &&
+        isOwnerSelected(),
       ),
     [
+      accountId,
       external,
-      requestKey,
+      identityKey,
+      isOwnerSelected,
       result,
-      revision,
-      readRevision,
-      isAligned,
-      isSelectorCurrent,
+      selectorIdentity,
     ],
   );
   const verifyCurrent = useCallback(async () => {
@@ -186,7 +226,11 @@ function useSelectorWalletOwner(accountId?: string) {
         error,
       );
       if (!isCurrent()) return false;
+      // An unreadable database proves nothing: check again, keep the owner
+      invalidateExternalWalletOwner(accountId);
+      return false;
     }
+    disproveExternalWalletOwner(accountId, selectorIdentity);
     invalidateExternalWalletOwner(accountId);
     return false;
   }, [accountId, external, isCurrent, selectorIdentity]);
@@ -207,7 +251,7 @@ function useSelectorWalletOwner(accountId?: string) {
     if (
       !external ||
       !accountId ||
-      !isSelectorCurrent() ||
+      !isSelectionCurrent() ||
       selectedAccount.othersWalletAccountId !== accountId
     )
       return Promise.resolve(false);
@@ -218,9 +262,9 @@ function useSelectorWalletOwner(accountId?: string) {
           num: 0,
           selectedAccount,
           forceReload: true,
-          shouldReload: isSelectorCurrent,
+          shouldReload: isSelectionCurrent,
         });
-        if (!isSelectorCurrent()) return false;
+        if (!isSelectionCurrent()) return false;
         invalidateExternalWalletOwner(accountId);
         return true;
       } catch (error) {
@@ -244,16 +288,20 @@ function useSelectorWalletOwner(accountId?: string) {
     accountId,
     actions,
     external,
-    isSelectorCurrent,
+    isSelectionCurrent,
     requestKey,
     selectedAccount,
   ]);
+  const verified = external && isCurrent();
+  const ownerToken = verified ? result?.ownerToken : undefined;
   return {
-    ownerToken: external && isCurrent() ? result?.ownerToken : undefined,
-    validationRevision: `${version}|${revision}`,
-    sharedRevision: revision,
+    ownerToken,
+    // What reads and drafts key by: the verified owner, which a routine
+    // check of the same owner keeps
+    validationRevision: ownerToken ?? '',
+    sharedRevision: ownerToken ?? '',
     isReady: isCurrent(),
-    hasError: external && !isCurrent() && errorKey === requestKey,
+    hasError: external && !verified && errorKey === requestKey,
     isCurrent,
     verifyCurrent,
     subscribe,

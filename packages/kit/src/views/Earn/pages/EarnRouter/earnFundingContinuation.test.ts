@@ -1,5 +1,3 @@
-import { createIntl } from 'react-intl';
-
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
 import { withStakeFundingConfirmation } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/fundedStakeConfirmation';
@@ -18,8 +16,8 @@ import {
   reserveEarnFundingContinuation,
 } from './earnFundingContinuation';
 import {
+  EarnFundingUnavailableError,
   completeEarnFunding,
-  holdEarnFundingSend,
   recoverEarnFundingDestination,
   refreshEarnFunding,
   releaseEarnFunding,
@@ -44,8 +42,10 @@ jest.mock('../../tasks/earnFundingTxOutcome', () => ({
 }));
 
 jest.mock('./earnFundingRegistry', () => ({
+  EarnFundingUnavailableError: jest.requireActual<
+    typeof import('./earnFundingRegistry')
+  >('./earnFundingRegistry').EarnFundingUnavailableError,
   completeEarnFunding: jest.fn(),
-  holdEarnFundingSend: jest.fn(),
   refreshEarnFunding: jest.fn(),
   recoverEarnFundingDestination: jest.fn(),
   releaseEarnFunding: jest.fn(),
@@ -86,17 +86,16 @@ function makeReservation() {
     markUnknown: jest.fn(async (): Promise<void> => undefined),
     markSubmitted: jest.fn(async (_txId: string): Promise<void> => undefined),
     markFunded: jest.fn(async (_amount: string): Promise<void> => undefined),
+    abandon: jest.fn(),
     release: jest.fn(async (): Promise<void> => undefined),
   };
 }
 
-const endHold = jest.fn();
 const readFundingTx = jest.fn<Promise<IEarnFundingTxRead>, [string]>();
 
 beforeEach(() => {
   jest.resetAllMocks();
   jest.mocked(completeEarnFunding).mockResolvedValue(true);
-  jest.mocked(holdEarnFundingSend).mockImplementation(async () => endHold);
   readFundingTx.mockResolvedValue('unreadable');
   jest.mocked(createEarnFundingTxReaders).mockReturnValue({
     readTx: readFundingTx,
@@ -218,10 +217,10 @@ it('claims the exact source and retains it after broadcast until chain confirmat
   expect(reservation.release).not.toHaveBeenCalled();
 });
 
-it('waits for an in-flight claim before releasing a safely cancelled attempt', async () => {
+it('waits for an in-flight claim before releasing a cancelled attempt, and claims again for the next send', async () => {
   let resolveClaim: (() => void) | undefined;
   const reservation = makeReservation();
-  reservation.markUnknown.mockImplementation(
+  reservation.markUnknown.mockImplementationOnce(
     () =>
       new Promise<void>((resolve) => {
         resolveClaim = resolve;
@@ -234,63 +233,33 @@ it('waits for an in-flight claim before releasing a safely cancelled attempt', a
   const cancellation = guard.onSafeCancel();
   expect(reservation.release).not.toHaveBeenCalled();
   resolveClaim?.();
-  await expect(sending).rejects.toThrow('cancelled');
+  await sending;
   await cancellation;
   expect(reservation.release).toHaveBeenCalledTimes(1);
+  expect(reservation.abandon).not.toHaveBeenCalled();
   expect(completeEarnFunding).not.toHaveBeenCalled();
+  // Confirm pressed again on the same page takes the receipt again
+  await guard.beforeSend(destinationTx);
+  expect(reserveEarnFunding).toHaveBeenCalledTimes(2);
+  expect(reservation.markUnknown).toHaveBeenCalledTimes(2);
 });
 
-it('waits for the real funding claim before releasing a cancelled pre-action with a safe late result', async () => {
-  let resolveClaim: (() => void) | undefined;
+it('keeps the stored claim of a send that may be out and records its late hash', async () => {
   const reservation = makeReservation();
-  reservation.markUnknown.mockImplementation(
-    () =>
-      new Promise<void>((resolve) => {
-        resolveClaim = resolve;
-      }),
-  );
   jest.mocked(reserveEarnFunding).mockReturnValue(reservation);
   const guard = reserveEarnFundingContinuation(scope);
   if (!guard) throw new OneKeyLocalError('Missing reservation');
-  type INavigation = Parameters<
-    typeof withStakeFundingConfirmation
-  >[0]['navigationToTxConfirm'];
-  let confirmation: Parameters<INavigation>[0] | undefined;
-  const navigate = withStakeFundingConfirmation({
-    guard,
-    intl: createIntl({ locale: 'en' }),
-    onFundingError: jest.fn(),
-    navigationToTxConfirm: async (params) => {
-      confirmation = params;
-    },
-  });
-  await navigate({
-    encodedTx: '0x',
-    onCancel: () => {
-      void guard.onNotStarted();
-    },
-  });
-  if (!confirmation) throw new OneKeyLocalError('Missing confirmation');
-  confirmation.onPreActionsLifecycle?.({
-    attemptId: 'attempt-a',
-    status: 'started',
-  });
-  confirmation.onCancel?.();
-  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
+  await guard.beforeSend(destinationTx);
+  await guard.onUncertain();
+  // Only this runtime's hold ends: the claim keeps the uuid it was sent under
+  expect(reservation.abandon).toHaveBeenCalledTimes(1);
   expect(reservation.release).not.toHaveBeenCalled();
-  confirmation.onPreActionsLifecycle?.({
-    attemptId: 'attempt-a',
-    status: 'noSideEffect',
-  });
-  await Promise.resolve();
-  expect(reservation.release).not.toHaveBeenCalled();
-  resolveClaim?.();
-  for (let i = 0; i < 8; i += 1) await Promise.resolve();
-  expect(reservation.release).toHaveBeenCalledTimes(1);
-  expect(reservation.release).toHaveBeenCalledWith({ retrySafeCancel: true });
+  await guard.onAccepted('late-tx');
+  expect(reserveEarnFunding).toHaveBeenCalledTimes(2);
+  expect(reservation.markSubmitted).toHaveBeenCalledWith('late-tx');
 });
 
-it('does not release funding for an unmatched uncertain pre-action event', async () => {
+it('claims nothing for a confirmation closed before any send', async () => {
   const reservation = makeReservation();
   jest.mocked(reserveEarnFunding).mockReturnValue(reservation);
   const guard = reserveEarnFundingContinuation(scope);
@@ -299,26 +268,25 @@ it('does not release funding for an unmatched uncertain pre-action event', async
     typeof withStakeFundingConfirmation
   >[0]['navigationToTxConfirm'];
   let confirmation: Parameters<INavigation>[0] | undefined;
+  const onFundingError = jest.fn();
   const navigate = withStakeFundingConfirmation({
     guard,
-    intl: createIntl({ locale: 'en' }),
-    onFundingError: jest.fn(),
+    onFundingError,
     navigationToTxConfirm: async (params) => {
       confirmation = params;
     },
   });
   await navigate({ encodedTx: '0x' });
   if (!confirmation) throw new OneKeyLocalError('Missing confirmation');
-  confirmation.onPreActionsLifecycle?.({
-    attemptId: 'orphan',
-    status: 'unknown',
-  });
   confirmation.onCancel?.();
-  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
-  expect(reservation.release).not.toHaveBeenCalled();
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  expect(reservation.markUnknown).not.toHaveBeenCalled();
+  expect(reservation.release).toHaveBeenCalledTimes(1);
+  expect(reservation.abandon).not.toHaveBeenCalled();
+  expect(onFundingError).not.toHaveBeenCalled();
 });
 
-it('allows retrying the same safe cancellation after a storage failure', async () => {
+it('holds nothing when a cancelled attempt cannot be released: the next send claims again', async () => {
   const reservation = makeReservation();
   reservation.release.mockRejectedValueOnce(new Error('storage unavailable'));
   jest.mocked(reserveEarnFunding).mockReturnValue(reservation);
@@ -326,10 +294,11 @@ it('allows retrying the same safe cancellation after a storage failure', async (
   if (!guard) throw new OneKeyLocalError('Missing reservation');
   await guard.beforeSend(destinationTx);
   await expect(guard.onSafeCancel()).rejects.toThrow('storage unavailable');
-  await expect(guard.onSafeCancel()).resolves.toBeUndefined();
-  expect(reservation.release).toHaveBeenCalledTimes(2);
-  expect(reservation.release).toHaveBeenCalledWith({ retrySafeCancel: true });
-  await expect(guard.onAccepted('late-tx')).rejects.toThrow('cancelled');
+  await guard.beforeSend(destinationTx);
+  expect(reserveEarnFunding).toHaveBeenCalledTimes(2);
+  expect(reservation.markUnknown).toHaveBeenCalledTimes(2);
+  await guard.onAccepted('deposit-tx');
+  expect(reservation.markSubmitted).toHaveBeenCalledWith('deposit-tx');
 });
 
 it('does not release an accepted destination while its transaction is being recorded', async () => {
@@ -346,7 +315,7 @@ it('does not release an accepted destination while its transaction is being reco
   if (!guard) throw new OneKeyLocalError('Missing reservation');
   await guard.beforeSend(destinationTx);
   const accepted = guard.onAccepted('deposit-tx');
-  await Promise.resolve();
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
   await guard.onSafeCancel();
   expect(reservation.release).not.toHaveBeenCalled();
   resolveSubmitted?.();
@@ -465,87 +434,25 @@ it('refuses a missing destination txid and keeps the source receipt', async () =
   expect(completeEarnFunding).not.toHaveBeenCalled();
 });
 
-it('only releases a not-started operation before its send guard begins', async () => {
+it('takes the receipt again for a send after it was let go, unless another send holds it', async () => {
   const reservation = makeReservation();
   jest.mocked(reserveEarnFunding).mockReturnValue(reservation);
   const first = reserveEarnFundingContinuation(scope);
   if (!first) throw new OneKeyLocalError('Missing reservation');
   await first.onNotStarted();
   expect(reservation.release).toHaveBeenCalledTimes(1);
-  await expect(first.beforeSend(destinationTx)).rejects.toThrow('cancelled');
+  await first.beforeSend(destinationTx);
+  expect(reserveEarnFunding).toHaveBeenCalledTimes(2);
+  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
 
-  const nextReservation = makeReservation();
-  jest.mocked(reserveEarnFunding).mockReturnValue(nextReservation);
   const second = reserveEarnFundingContinuation(scope);
   if (!second) throw new OneKeyLocalError('Missing reservation');
-  await second.beforeSend(destinationTx);
-  await second.onNotStarted();
-  expect(nextReservation.release).not.toHaveBeenCalled();
-});
-
-it('holds the destination send from before its claim until it is accepted', async () => {
-  const reservation = makeReservation();
-  jest.mocked(reserveEarnFunding).mockReturnValue(reservation);
-  reservation.markUnknown.mockImplementation(async () => {
-    // The claim is only written once other windows can see the send
-    expect(holdEarnFundingSend).toHaveBeenCalledWith('destination');
-  });
-  const guard = reserveEarnFundingContinuation(scope);
-  if (!guard) throw new OneKeyLocalError('Missing reservation');
-  await guard.beforeSend(destinationTx);
-  expect(reservation.markUnknown).toHaveBeenCalledTimes(1);
-  expect(endHold).not.toHaveBeenCalled();
-  await guard.onAccepted('deposit-tx');
-  await new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-  expect(endHold).toHaveBeenCalledTimes(1);
-  await guard.onAccepted('deposit-tx');
-  expect(endHold).toHaveBeenCalledTimes(1);
-});
-
-it.each(['onUncertain', 'onSafeCancel', 'onNotStarted'] as const)(
-  'stops holding the destination send when the confirmation settles by %s',
-  async (settle) => {
-    const reservation = makeReservation();
-    jest.mocked(reserveEarnFunding).mockReturnValue(reservation);
-    const guard = reserveEarnFundingContinuation(scope);
-    if (!guard) throw new OneKeyLocalError('Missing reservation');
-    await guard.beforeSend(destinationTx);
-    expect(endHold).not.toHaveBeenCalled();
-    await guard[settle]();
-    await new Promise((resolve) => {
-      setTimeout(resolve, 0);
-    });
-    // An unknown claim left behind is no longer a send under way (T5)
-    expect(endHold).toHaveBeenCalledTimes(1);
-  },
-);
-
-it('stops holding the destination send when its claim cannot be written', async () => {
-  const reservation = makeReservation();
-  reservation.markUnknown.mockRejectedValue(
-    new OneKeyLocalError('storage unavailable'),
+  await second.onSafeCancel();
+  // Another send of this deposit took the receipt meanwhile
+  jest.mocked(reserveEarnFunding).mockReturnValue(undefined);
+  await expect(second.beforeSend(destinationTx)).rejects.toBeInstanceOf(
+    EarnFundingUnavailableError,
   );
-  jest.mocked(reserveEarnFunding).mockReturnValue(reservation);
-  const guard = reserveEarnFundingContinuation(scope);
-  if (!guard) throw new OneKeyLocalError('Missing reservation');
-  await expect(guard.beforeSend(destinationTx)).rejects.toThrow(
-    'storage unavailable',
-  );
-  await new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
-  expect(endHold).toHaveBeenCalledTimes(1);
-});
-
-it('does not hold a send for a confirmation that never reached its guard', async () => {
-  const reservation = makeReservation();
-  jest.mocked(reserveEarnFunding).mockReturnValue(reservation);
-  const guard = reserveEarnFundingContinuation(scope);
-  if (!guard) throw new OneKeyLocalError('Missing reservation');
-  await guard.onNotStarted();
-  expect(holdEarnFundingSend).not.toHaveBeenCalled();
 });
 
 // PR-30 (G3.7): History's speed-ups and cancels of a destination deposit

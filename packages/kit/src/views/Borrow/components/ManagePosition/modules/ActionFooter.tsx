@@ -240,34 +240,25 @@ export function ActionFooter({
     state.token?.symbol,
   );
   const isExternal = isEarnOwnerGuardedAccount(state.accountId);
-  const externalFunds = useExternalFundsBalance({
-    enabled: isExternal && canFundAmount,
-    accountId: isExternal ? state.accountId : undefined,
-    action: action === 'repay' ? 'repay' : 'supply',
-    networkId: state.networkId,
-    provider: state.providerName,
-    marketAddress: state.borrowMarketAddress,
-    reserveAddress: state.borrowReserveAddress,
-    token: state.token,
-    formBalance: state.balance,
-    ownerCapability,
-  });
   // What is short counts only from a balance read for this account and
-  // network (an external wallet's: read for its current owner)
+  // network (an external wallet's: while the owner it was read for holds)
   const formBalance = new BigNumber(state.balance);
-  let verifiedBalance: string | undefined;
-  if (isExternal) {
-    verifiedBalance = externalFunds.balance;
-  } else if (
+  const readBalance =
     state.tokenInfo?.balanceVerified &&
     state.tokenInfo.accountId === state.accountId &&
     state.tokenInfo.networkId === state.networkId &&
     formBalance.isFinite() &&
     !formBalance.isNegative() &&
     formBalance.eq(state.tokenInfo.balanceParsed)
-  ) {
-    verifiedBalance = state.balance;
-  }
+      ? state.balance
+      : undefined;
+  const externalFunds = useExternalFundsBalance({
+    enabled: isExternal && canFundAmount,
+    accountId: isExternal ? state.accountId : undefined,
+    verifiedBalance: readBalance,
+    ownerCapability,
+  });
+  const verifiedBalance = isExternal ? externalFunds.balance : readBalance;
   const balanceNeed = useMemo(
     () =>
       canFundAmount && state.token && verifiedBalance !== undefined

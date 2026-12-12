@@ -7,8 +7,6 @@ import {
 import { EarnProtocol, resolveEthStakeType } from '../EarnProtocol';
 
 import type {
-  IEarnConfirmationRetryParams,
-  IEarnConfirmationRetryPolicy,
   IEarnStakeAssetPolicy,
   IEarnStakeRequestSymbolParams,
   IEarnStakeTypeParams,
@@ -61,17 +59,5 @@ export class NativeEarnProtocol extends EarnProtocol {
 
   override usesLegacyWrapProgress(): boolean {
     return false;
-  }
-
-  override getConfirmationRetryPolicy(
-    params: IEarnConfirmationRetryParams,
-  ): IEarnConfirmationRetryPolicy {
-    return {
-      ...super.getConfirmationRetryPolicy(params),
-      allowManualResubmission:
-        params.task === 'wrapped' ||
-        (params.task === 'direct' &&
-          params.allowanceVerificationMode === 'legacy'),
-    };
   }
 }

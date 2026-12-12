@@ -202,7 +202,9 @@ describe('useDepositTask', () => {
     state.dispatch({ ...event, type: 'start' });
     state.dispatch({ ...event, type: 'confirmationOpened' });
     state.dispatch({ ...event, type: 'sendStarted' });
+    state.dispatch({ ...event, type: 'submitted', txid: 'deposit-tx' });
     state.dispatch({ ...event, type: 'cancel' });
+    expect(state.getTask().steps[0].status.type).toBe('unknown');
     const handle = {
       ...makeHandle(task),
       taskState: state,
@@ -220,6 +222,37 @@ describe('useDepositTask', () => {
     expect(entry?.state).toBe(state);
     if (entry) depositTaskRegistry.release(ownerKey, entry.token);
   });
+
+  // A send closed with nothing sent has no result to wait for: it holds
+  // nothing once its page is gone
+  it.each([true, false])(
+    'releases the reservation of a send closed with nothing sent on unmount (cancel on exit: %s)',
+    (cancelOnExit) => {
+      const task = makeTask('closed-unsent');
+      const state = createDepositTaskState(task);
+      const event = { taskId: task.taskId, stepId: 'deposit', attemptId: 'a' };
+      state.dispatch({ ...event, type: 'start' });
+      state.dispatch({ ...event, type: 'confirmationOpened' });
+      state.dispatch({ ...event, type: 'sendStarted' });
+      state.dispatch({ ...event, type: 'cancel' });
+      expect(state.getTask().steps[0].status).toEqual({ type: 'cancelled' });
+      const handle = {
+        ...makeHandle(task),
+        taskState: state,
+        getTask: state.getTask,
+      };
+      const ownerKey = 'closed-unsent-owner';
+      const view = renderHook(() =>
+        useDepositTask('scope', ownerKey, null, cancelOnExit),
+      );
+      act(() => {
+        view.result.current.onTaskReady(handle);
+      });
+      expect(depositTaskRegistry.find(ownerKey)).toBeDefined();
+      view.unmount();
+      expect(depositTaskRegistry.find(ownerKey)).toBeUndefined();
+    },
+  );
 
   it('releases a successfully recorded deposit when the original account reopens', async () => {
     const baseTask = makeTask('recorded-after-exit');
@@ -414,13 +447,19 @@ describe('useDepositTask', () => {
     expect(depositTaskRegistry.find(ownerKey)).toBe(original);
     expect(depositTaskRegistry.find(ownerKey)?.detached).toBe(true);
     expect(subscribeRecovery).toHaveBeenCalledTimes(1);
+    // Another hash for the same send changes nothing; the first is the one
+    // asked about
     act(() => {
-      state.dispatch({ ...event, type: 'txidConflict', txid: 'other-tx' });
+      state.dispatch({
+        ...event,
+        type: 'lateBroadcastAccepted',
+        txid: 'other-tx',
+      });
+      state.dispatch({ ...event, type: 'retryStatus' });
     });
     expect(view.result.current.task?.steps[0].status).toEqual({
-      type: 'unknown',
-      chainConfirmed: false,
-      txidConflict: ['late-tx', 'other-tx'],
+      type: 'confirming',
+      txid: 'late-tx',
     });
     view.unmount();
     if (original) depositTaskRegistry.release(ownerKey, original.token);
@@ -467,12 +506,11 @@ describe('useDepositTask', () => {
     view.rerender({ ownerKey: 'cleanup-owner-a' });
     expect(view.result.current.task?.steps[0].status.type).toBe('unknown');
     act(() => {
-      state.dispatch({ ...event, type: 'txidConflict', txid: 'other-tx' });
+      state.dispatch({ ...event, type: 'retryStatus' });
     });
     expect(view.result.current.task?.steps[0].status).toEqual({
-      type: 'unknown',
-      chainConfirmed: false,
-      txidConflict: ['late-tx', 'other-tx'],
+      type: 'confirming',
+      txid: 'late-tx',
     });
     view.unmount();
     if (original)
@@ -1544,6 +1582,8 @@ describe('useDepositTask', () => {
     executionCurrent = false;
     first.unmount();
     await run;
+    // Closed with nothing sent, as far as it knew: it holds nothing
+    expect(depositTaskRegistry.find('late-recording-owner')).toBeUndefined();
     const second = renderHook(() =>
       useDepositTask('scope', 'late-recording-other-owner', null, true),
     );
@@ -1570,20 +1610,12 @@ describe('useDepositTask', () => {
     expect(depositTaskRegistry.find('late-recording-other-owner')?.state).toBe(
       newHandle.taskState,
     );
-    const onFinished = jest.fn();
-    const reopened = renderHook(() =>
-      useRetainedDepositTask('late-recording-owner', onFinished),
-    );
-    await waitFor(() =>
-      expect(depositTaskRegistry.find('late-recording-owner')).toBeUndefined(),
-    );
-    expect(onFinished).toHaveBeenCalledTimes(1);
-    expect(second.result.current.task?.taskId).toBe(newTask.taskId);
-    reopened.unmount();
+    // The hash that arrived late is on record, and still holds nothing
+    expect(depositTaskRegistry.find('late-recording-owner')).toBeUndefined();
     second.unmount();
-    const oldEntry = depositTaskRegistry.find('late-recording-owner');
-    if (oldEntry)
-      depositTaskRegistry.release('late-recording-owner', oldEntry.token);
+    const newEntry = depositTaskRegistry.find('late-recording-other-owner');
+    if (newEntry)
+      depositTaskRegistry.release('late-recording-other-owner', newEntry.token);
   });
 
   it('only dismisses an uncertain remote recording after explicit action and a final transaction status', async () => {
@@ -1867,7 +1899,7 @@ describe('useDepositTask', () => {
       depositTaskRegistry.release('owner-reattach', reservation.token);
   });
 
-  it('retains a hash reported after the original page unmounts', async () => {
+  it('holds nothing for a send in flight once its page unmounts, also when its hash arrives later', async () => {
     const task = createDepositTask({
       taskId: 'late-after-unmount',
       identity: makeTask('identity').identity,
@@ -1894,20 +1926,24 @@ describe('useDepositTask', () => {
       first.result.current.onTaskReady(handle);
     });
     first.unmount();
-    state.dispatch({ ...event, type: 'submitted', txid: 'late-wrap-tx' });
+    expect(depositTaskRegistry.find('late-owner')).toBeUndefined();
+    state.dispatch({
+      ...event,
+      type: 'lateBroadcastAccepted',
+      txid: 'late-wrap-tx',
+    });
+    expect(state.getTask().steps[0].status).toEqual({
+      type: 'unknown',
+      txid: 'late-wrap-tx',
+      chainConfirmed: false,
+    });
     const second = renderHook(() => useDepositTask('late-scope', 'late-owner'));
-    await waitFor(() =>
-      expect(second.result.current.task?.steps[0].status).toEqual({
-        type: 'unknown',
-        txid: 'late-wrap-tx',
-        chainConfirmed: false,
-      }),
-    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(second.result.current.task).toBeUndefined();
     expect(handle.run).not.toHaveBeenCalled();
     second.unmount();
-    const reservation = depositTaskRegistry.find('late-owner');
-    if (reservation)
-      depositTaskRegistry.release('late-owner', reservation.token);
   });
 
   it('finishes an already recorded deposit after unmount and rechecks its account', async () => {
@@ -2586,6 +2622,11 @@ describe('useDepositTask', () => {
     task = reduceDepositTask(task, { ...event, type: 'start' });
     task = reduceDepositTask(task, { ...event, type: 'confirmationOpened' });
     task = reduceDepositTask(task, { ...event, type: 'sendStarted' });
+    task = reduceDepositTask(task, {
+      ...event,
+      type: 'submitted',
+      txid: 'deposit-tx',
+    });
     task = reduceDepositTask(task, { ...event, type: 'cancel' });
     const handle = makeHandle(task);
     const { result, rerender } = renderHook(
@@ -2835,6 +2876,11 @@ describe('useDepositTask', () => {
     task = reduceDepositTask(task, { ...event, type: 'start' });
     task = reduceDepositTask(task, { ...event, type: 'confirmationOpened' });
     task = reduceDepositTask(task, { ...event, type: 'sendStarted' });
+    task = reduceDepositTask(task, {
+      ...event,
+      type: 'submitted',
+      txid: 'deposit-tx',
+    });
     task = reduceDepositTask(task, { ...event, type: 'cancel' });
     const handle = makeHandle(task);
     const { result } = renderHook(() => useDepositTask('scope'));
@@ -2845,4 +2891,29 @@ describe('useDepositTask', () => {
     expect(result.current.getCurrentHandle()).toBe(handle);
     expect(handle.dispose).not.toHaveBeenCalled();
   });
+
+  // A wrong password, a watch-only account or an RPC error ends an attempt
+  // with nothing sent: the form is free at once
+  it.each(['cancel', 'fail'] as const)(
+    'clears a send that ended with nothing sent as an unsent task (%s)',
+    (end) => {
+      let task = makeTask('task');
+      const event = { taskId: 'task', stepId: 'deposit', attemptId: 'attempt' };
+      task = reduceDepositTask(task, { ...event, type: 'start' });
+      task = reduceDepositTask(task, { ...event, type: 'confirmationOpened' });
+      task = reduceDepositTask(task, { ...event, type: 'sendStarted' });
+      task = reduceDepositTask(task, { ...event, type: end });
+      const handle = makeHandle(task);
+      const { result } = renderHook(() => useDepositTask('scope'));
+      act(() => {
+        result.current.onTaskReady(handle);
+      });
+      act(() => {
+        expect(result.current.clearTaskBeforeAnySend()).toBe(true);
+      });
+      expect(handle.dispose).toHaveBeenCalledTimes(1);
+      expect(result.current.getCurrentHandle()).toBeUndefined();
+      expect(result.current.task).toBeUndefined();
+    },
+  );
 });

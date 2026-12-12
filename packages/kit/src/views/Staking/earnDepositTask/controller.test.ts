@@ -829,8 +829,7 @@ describe('Earn deposit task controller', () => {
     });
     await controller.run();
     expect(controller.getTask().steps[0].status).toEqual({
-      type: 'unknown',
-      chainConfirmed: false,
+      type: 'cancelled',
     });
     lateSubmitted?.('late-tx');
     expect(controller.getTask().steps[0].status).toEqual({
@@ -879,7 +878,7 @@ describe('Earn deposit task controller', () => {
     controller.cancel();
     pending.resolve({ type: 'cancelled' });
     await run;
-    expect(controller.getTask().steps[0].status.type).toBe('unknown');
+    expect(controller.getTask().steps[0].status.type).toBe('cancelled');
     lateSubmitted?.('late-tx');
     expect(controller.getTask().steps[0].status).toEqual({
       type: 'unknown',
@@ -894,11 +893,14 @@ describe('Earn deposit task controller', () => {
     });
   });
 
-  it('stops if confirmation reports two different transaction ids', async () => {
-    const waitForFinalStatus = jest.fn<
-      ReturnType<IDepositTaskAdapter['waitForFinalStatus']>,
-      Parameters<IDepositTaskAdapter['waitForFinalStatus']>
-    >();
+  it('keeps following the first transaction id when a confirmation reports another', async () => {
+    const waitForFinalStatus = jest
+      .fn<
+        ReturnType<IDepositTaskAdapter['waitForFinalStatus']>,
+        Parameters<IDepositTaskAdapter['waitForFinalStatus']>
+      >()
+      .mockResolvedValue('unknown');
+    const second = jest.fn();
     const controller = createDepositTaskController({
       task: makeTask(),
       adapter: {
@@ -906,7 +908,7 @@ describe('Earn deposit task controller', () => {
         confirm: async ({ onBeforeSend, onSubmitted }) => {
           onBeforeSend();
           onSubmitted('tx-a');
-          onSubmitted('tx-b');
+          second(onSubmitted('tx-b'));
           return { type: 'submitted' };
         },
         waitForFinalStatus,
@@ -916,22 +918,27 @@ describe('Earn deposit task controller', () => {
       onChange: () => undefined,
     });
     await controller.run();
+    expect(second).toHaveBeenCalledWith(false);
+    expect(waitForFinalStatus).toHaveBeenCalledTimes(1);
+    expect(waitForFinalStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ txid: 'tx-a' }),
+    );
     expect(controller.getTask().steps[0].status).toEqual({
       type: 'unknown',
+      txid: 'tx-a',
       chainConfirmed: false,
-      txidConflict: ['tx-a', 'tx-b'],
     });
-    await controller.retryStatus();
-    expect(waitForFinalStatus).not.toHaveBeenCalled();
   });
 
-  it('blocks conflicting late ids after cancellation', async () => {
+  it('keeps the first transaction id when another arrives after cancellation', async () => {
     const pending = deferred<{ type: 'cancelled' }>();
-    let submitted: ((txid: string) => void) | undefined;
-    const status = jest.fn<
-      ReturnType<IDepositTaskAdapter['waitForFinalStatus']>,
-      Parameters<IDepositTaskAdapter['waitForFinalStatus']>
-    >();
+    let submitted: ((txid: string) => boolean) | undefined;
+    const status = jest
+      .fn<
+        ReturnType<IDepositTaskAdapter['waitForFinalStatus']>,
+        Parameters<IDepositTaskAdapter['waitForFinalStatus']>
+      >()
+      .mockResolvedValue('unknown');
     const controller = createDepositTaskController({
       task: makeTask(),
       adapter: {
@@ -951,26 +958,30 @@ describe('Earn deposit task controller', () => {
     const run = controller.run();
     await Promise.resolve();
     controller.cancel();
-    submitted?.('tx-b');
+    expect(submitted?.('tx-b')).toBe(false);
     pending.resolve({ type: 'cancelled' });
     await run;
     expect(controller.getTask().steps[0].status).toEqual({
       type: 'unknown',
+      txid: 'tx-a',
       chainConfirmed: false,
-      txidConflict: ['tx-a', 'tx-b'],
     });
     await controller.retryStatus();
-    expect(status).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(status).toHaveBeenCalledWith(
+      expect.objectContaining({ txid: 'tx-a' }),
+    );
   });
 
-  it('blocks a conflicting id while checking a confirmed transaction postcondition', async () => {
+  it('ignores another id while checking a confirmed transaction postcondition', async () => {
     const pending = deferred<boolean>();
-    let submitted: ((txid: string) => void) | undefined;
+    let submitted: ((txid: string) => boolean) | undefined;
     const controller = createDepositTaskController({
       task: makeTask(),
       adapter: {
         prepare: async () => ({ type: 'confirm', prepared: undefined }),
-        confirm: async ({ onBeforeSend, onSubmitted }) => {
+        confirm: async ({ step, onBeforeSend, onSubmitted }) => {
+          if (step.id !== 'wrap') return { type: 'cancelled' };
           onBeforeSend();
           submitted = onSubmitted;
           onSubmitted('tx-a');
@@ -985,15 +996,14 @@ describe('Earn deposit task controller', () => {
     const run = controller.run();
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(controller.getTask().steps[0].status.type).toBe('verifying');
-    submitted?.('tx-b');
+    expect(submitted?.('tx-b')).toBe(false);
     pending.resolve(true);
     await run;
     expect(controller.getTask().steps[0].status).toEqual({
-      type: 'unknown',
-      chainConfirmed: false,
-      txidConflict: ['tx-a', 'tx-b'],
+      type: 'succeeded',
+      txid: 'tx-a',
     });
-    expect(controller.getTask().currentStepIndex).toBe(0);
+    expect(controller.getTask().currentStepIndex).toBe(1);
   });
 
   it('stops after a successful transaction when its postcondition is unavailable', async () => {

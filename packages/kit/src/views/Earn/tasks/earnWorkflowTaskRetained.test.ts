@@ -295,7 +295,8 @@ it('only retries a safely cancelled transaction after the new owner explicitly r
   expect(controller.getTask().steps[0].status.type).toBe('handedOff');
 });
 
-it('never retries a transaction whose send outcome is unknown', async () => {
+// A confirmation closed with no hash leaves nothing to wait for
+it('retries a transaction whose confirmation closed with no hash', async () => {
   const prepare = jest.fn(async () => ({
     type: 'confirm' as const,
     prepared: undefined,
@@ -328,9 +329,9 @@ it('never retries a transaction whose send outcome is unknown', async () => {
   });
   const owner = controller.attachOwner(() => true);
   await controller.run(owner);
-  expect(controller.getTask().steps[0].status.type).toBe('unknown');
+  expect(controller.getTask().steps[0].status.type).toBe('cancelled');
   await controller.retryTransaction(owner);
-  expect(prepare).toHaveBeenCalledTimes(1);
+  expect(prepare).toHaveBeenCalledTimes(2);
 });
 
 it('reports busy to a new owner until the detached old attempt actually settles', async () => {

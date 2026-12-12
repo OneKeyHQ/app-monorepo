@@ -289,13 +289,14 @@ describe('ServiceSend confirmed broadcast fact', () => {
   );
 
   it.each([
-    ['none of them settled, even if a node accepted the latest', {}],
+    ['none of them settled and no node accepted the latest', {}, false],
     [
       'more than one reports a result',
       {
         older: EOnChainHistoryTxStatus.Success,
         'sig-u1': EOnChainHistoryTxStatus.Success,
       },
+      true,
     ],
     [
       'a lookup fails',
@@ -303,20 +304,40 @@ describe('ServiceSend confirmed broadcast fact', () => {
         older: EOnChainHistoryTxStatus.Success,
         'sig-u1': new Error('history unavailable'),
       },
+      true,
     ],
-  ])('keeps a re-signed send unknown when %s', async (_case, results) => {
+  ])(
+    'keeps a re-signed send unknown when %s',
+    async (_case, results, isBroadcast) => {
+      const { service, broadcastRecords, backgroundApi } = makeService();
+      broadcastRecords.records.set('u1', { ...resignedRecord(), isBroadcast });
+      backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
+        chainResults(results),
+      );
+      await expect(
+        service.resolveBroadcastAcceptanceFactByUuid({
+          uuid: 'u1',
+          accountId,
+          networkId,
+        }),
+      ).resolves.toEqual({ status: 'unknown' });
+    },
+  );
+
+  it('accepts the latest re-signed payload a node took while none has settled', async () => {
     const { service, broadcastRecords, backgroundApi } = makeService();
     broadcastRecords.records.set('u1', resignedRecord());
     backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
-      chainResults(results),
+      chainResults({}),
     );
+    // The replacement is still on its way: its hash is the send's
     await expect(
       service.resolveBroadcastAcceptanceFactByUuid({
         uuid: 'u1',
         accountId,
         networkId,
       }),
-    ).resolves.toEqual({ status: 'unknown' });
+    ).resolves.toEqual({ status: 'accepted', ...request });
   });
 
   it('ignores a re-signed result if another payload was signed during the check', async () => {

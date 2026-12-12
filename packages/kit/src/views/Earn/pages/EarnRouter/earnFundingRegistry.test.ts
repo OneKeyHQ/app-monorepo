@@ -5,6 +5,8 @@ const mockChange = jest.fn<
   Promise<unknown>,
   [string, { type: string; attemptId: string }]
 >();
+const mockRecoverSwap = jest.fn<Promise<unknown>, [string]>();
+const mockRecoverDestination = jest.fn<Promise<unknown>, [string]>();
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -15,6 +17,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         scope: string,
         change: { type: string; attemptId: string },
       ) => mockChange(scope, change),
+      recoverEarnSwapFunding: (scope: string) => mockRecoverSwap(scope),
+      recoverEarnFundingDestination: (scope: string) =>
+        mockRecoverDestination(scope),
     },
   },
 }));
@@ -22,10 +27,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import {
+  EarnFundingUnavailableError,
   getEarnFunding,
   getEarnFundingRevision,
-  holdEarnFundingSend,
-  isEarnFundingSendHeld,
+  isEarnFundingHeld,
+  readHeldEarnFunding,
   refreshEarnFunding,
   reserveEarnFunding,
   subscribeEarnFunding,
@@ -34,47 +40,40 @@ import {
 beforeEach(() => {
   mockRead.mockReset();
   mockChange.mockReset();
+  mockRecoverSwap.mockReset();
+  mockRecoverDestination.mockReset();
 });
 
-it('retries an explicitly safe cancellation on refresh after a storage error', async () => {
-  const scope = 'retry-safe-cancel';
-  let funding: { status: 'unknown' } | null = null;
+const cancelCalls = () =>
+  mockChange.mock.calls.filter((call) => call[1].type === 'cancelled');
+
+it('holds nothing when a cancelled claim cannot be removed: the next press reserves again', async () => {
+  const scope = 'failed-cancel';
   let attemptId = '';
-  mockRead.mockImplementation(async () => funding);
   mockChange.mockImplementation(
     async (_scope: string, change: { type: string; attemptId: string }) => {
       if (change.type === 'claim') {
         attemptId = change.attemptId;
-        funding = { status: 'unknown' };
-        return { applied: true, funding };
+        return { applied: true, funding: { status: 'unknown' } };
       }
       expect(change.attemptId).toBe(attemptId);
-      if (
-        mockChange.mock.calls.filter((call) => call[1].type === 'cancelled')
-          .length === 1
-      )
-        throw new OneKeyLocalError('storage unavailable');
-      funding = null;
-      return { applied: true, funding };
+      throw new OneKeyLocalError('storage unavailable');
     },
   );
   const reservation = reserveEarnFunding(scope);
   if (!reservation) throw new OneKeyLocalError('Missing reservation');
   await reservation.markUnknown();
-  await expect(reservation.release({ retrySafeCancel: true })).rejects.toThrow(
-    'storage unavailable',
-  );
+  expect(isEarnFundingHeld(scope)).toBe(true);
+  await expect(reservation.release()).rejects.toThrow('storage unavailable');
+  // The stored claim is still there, and holds nothing
   expect(getEarnFunding(scope)?.status).toBe('unknown');
-  await Promise.all([refreshEarnFunding(scope), refreshEarnFunding(scope)]);
-  expect(getEarnFunding(scope)).toBeUndefined();
+  expect(isEarnFundingHeld(scope)).toBe(false);
   expect(reserveEarnFunding(scope)).toBeDefined();
-  expect(
-    mockChange.mock.calls.filter((call) => call[1].type === 'cancelled'),
-  ).toHaveLength(2);
+  expect(cancelCalls()).toHaveLength(1);
 });
 
-it('keeps an attempt locked when a safe cancellation conflicts with persisted funding', async () => {
-  const scope = 'conflicting-safe-cancel';
+it('does not lock an attempt whose cancellation the store turns down', async () => {
+  const scope = 'refused-cancel';
   const funding = { status: 'unknown' };
   mockRead.mockResolvedValue(funding);
   mockChange.mockImplementation(
@@ -86,17 +85,15 @@ it('keeps an attempt locked when a safe cancellation conflicts with persisted fu
   const reservation = reserveEarnFunding(scope);
   if (!reservation) throw new OneKeyLocalError('Missing reservation');
   await reservation.markUnknown();
-  await expect(reservation.release({ retrySafeCancel: true })).rejects.toThrow(
-    'Unable to release',
-  );
+  await expect(reservation.release()).resolves.toBeUndefined();
   await expect(refreshEarnFunding(scope)).resolves.toEqual(funding);
-  expect(getEarnFunding(scope)?.status).toBe('unknown');
-  expect(reserveEarnFunding(scope)).toBeUndefined();
+  expect(isEarnFundingHeld(scope)).toBe(false);
+  expect(reserveEarnFunding(scope)).toBeDefined();
   expect(mockChange).toHaveBeenCalledTimes(2);
 });
 
-it('exposes a submitted transaction when safe cancellation conflicts', async () => {
-  const scope = 'submitted-safe-cancel';
+it('shows the submitted transaction a cancellation finds in its place, which holds the scope', async () => {
+  const scope = 'submitted-at-cancel';
   const pending = { status: 'unknown' };
   const submitted = { status: 'submitted', txId: 'accepted-tx' };
   mockRead.mockResolvedValue(submitted);
@@ -109,20 +106,18 @@ it('exposes a submitted transaction when safe cancellation conflicts', async () 
   const reservation = reserveEarnFunding(scope);
   if (!reservation) throw new OneKeyLocalError('Missing reservation');
   await reservation.markUnknown();
-  await expect(reservation.release({ retrySafeCancel: true })).rejects.toThrow(
-    'Unable to release',
-  );
-  await expect(refreshEarnFunding(scope)).resolves.toEqual(submitted);
+  await reservation.release();
   expect(getEarnFunding(scope)).toEqual(submitted);
+  expect(isEarnFundingHeld(scope)).toBe(true);
   expect(reserveEarnFunding(scope)).toBeUndefined();
 });
 
-it('treats an already absent record as a completed safe cancellation', async () => {
+it('treats an already absent record as a completed cancellation', async () => {
   const scope = 'already-cancelled';
   mockChange.mockResolvedValue({ applied: false, funding: null });
   const reservation = reserveEarnFunding(scope);
   if (!reservation) throw new OneKeyLocalError('Missing reservation');
-  await reservation.release({ retrySafeCancel: true });
+  await reservation.release();
   expect(reserveEarnFunding(scope)).toBeDefined();
 });
 
@@ -132,56 +127,104 @@ it('recovers when cancellation persisted but its response was lost', async () =>
   mockRead.mockResolvedValue(null);
   mockChange
     .mockResolvedValueOnce({ applied: true, funding: pending })
-    .mockRejectedValueOnce(new Error('response lost'))
-    .mockResolvedValueOnce({ applied: false, funding: null });
+    .mockRejectedValueOnce(new Error('response lost'));
   const reservation = reserveEarnFunding(scope);
   if (!reservation) throw new OneKeyLocalError('Missing reservation');
   await reservation.markUnknown();
-  await expect(reservation.release({ retrySafeCancel: true })).rejects.toThrow(
-    'response lost',
-  );
+  await expect(reservation.release()).rejects.toThrow('response lost');
   await expect(refreshEarnFunding(scope)).resolves.toBeUndefined();
   expect(reserveEarnFunding(scope)).toBeDefined();
 });
 
-it('publishes the fresh read after retrying a safe cancellation', async () => {
+it('publishes what storage holds after a cancellation that failed', async () => {
   const scope = 'refresh-after-cancel';
   const pending = { status: 'unknown' };
   const replacement = { status: 'submitted', txId: 'new-transaction' };
   mockRead.mockResolvedValue(replacement);
   mockChange
     .mockResolvedValueOnce({ applied: true, funding: pending })
-    .mockRejectedValueOnce(new Error('storage unavailable'))
-    .mockResolvedValueOnce({ applied: true, funding: null });
+    .mockRejectedValueOnce(new Error('storage unavailable'));
   const reservation = reserveEarnFunding(scope);
   if (!reservation) throw new OneKeyLocalError('Missing reservation');
   await reservation.markUnknown();
-  await expect(reservation.release({ retrySafeCancel: true })).rejects.toThrow(
-    'storage unavailable',
-  );
+  await expect(reservation.release()).rejects.toThrow('storage unavailable');
   await expect(refreshEarnFunding(scope)).resolves.toEqual(replacement);
   expect(getEarnFunding(scope)).toEqual(replacement);
 });
 
-describe('live funding sends', () => {
-  it('counts a send as live from its hold until each hold is released', async () => {
-    const scope = 'live-send';
+it('turns a claim down as unavailable when the store refuses it', async () => {
+  const scope = 'refused-claim';
+  mockChange.mockResolvedValue({
+    applied: false,
+    funding: { status: 'submitted', txId: 'other-window' },
+  });
+  const reservation = reserveEarnFunding(scope);
+  if (!reservation) throw new OneKeyLocalError('Missing reservation');
+  await expect(reservation.markUnknown()).rejects.toBeInstanceOf(
+    EarnFundingUnavailableError,
+  );
+});
+
+describe('a claim with no hash', () => {
+  it('holds its scope only while this runtime has its confirmation open', async () => {
+    const scope = 'open-confirmation';
     const listener = jest.fn();
     const unsubscribe = subscribeEarnFunding(listener);
     const revision = getEarnFundingRevision();
-    const first = await holdEarnFundingSend(scope);
-    const second = await holdEarnFundingSend(scope);
-    expect(isEarnFundingSendHeld(scope)).toBe(true);
-    expect(isEarnFundingSendHeld('other-scope')).toBe(false);
-    first();
-    first();
-    expect(isEarnFundingSendHeld(scope)).toBe(true);
-    second();
-    expect(isEarnFundingSendHeld(scope)).toBe(false);
+    mockChange.mockResolvedValue({
+      applied: true,
+      funding: { status: 'unknown', swapTxUuid: 'uuid' },
+    });
+    const reservation = reserveEarnFunding(scope);
+    if (!reservation) throw new OneKeyLocalError('Missing reservation');
+    // Reserved, then claimed: a second press is turned away meanwhile
+    expect(isEarnFundingHeld(scope)).toBe(true);
+    await reservation.markUnknown(undefined, 'uuid');
+    expect(isEarnFundingHeld(scope)).toBe(true);
+    expect(reserveEarnFunding(scope)).toBeUndefined();
+    // The confirmation closed with a send that may be out: the stored claim
+    // stays for its uuid, and the next press takes its place
+    reservation.abandon();
+    expect(getEarnFunding(scope)?.status).toBe('unknown');
+    expect(isEarnFundingHeld(scope)).toBe(false);
+    expect(isEarnFundingHeld('other-scope')).toBe(false);
+    expect(reserveEarnFunding(scope)).toBeDefined();
     // Rendering surfaces hear about each change
-    expect(listener).toHaveBeenCalledTimes(4);
-    expect(getEarnFundingRevision()).toBe(revision + 4);
+    expect(getEarnFundingRevision()).toBeGreaterThan(revision);
+    expect(listener).toHaveBeenCalled();
     unsubscribe();
+  });
+
+  it.each([
+    ['a swap', { swapTxUuid: 'uuid' }, mockRecoverSwap],
+    [
+      'a deposit',
+      { destinationRecovery: { uuid: 'uuid' } },
+      mockRecoverDestination,
+    ],
+  ])(
+    'is looked up by the uuid of %s before a press acts on it',
+    async (_case, recovery, recover) => {
+      const scope = `lost-${Object.keys(recovery)[0]}`;
+      const lost = { status: 'unknown', ...recovery };
+      const found = { status: 'submitted', txId: 'found-tx' };
+      mockRead.mockResolvedValue(lost);
+      // Not found: it is no send, and the press goes on
+      recover.mockResolvedValueOnce(lost);
+      await expect(readHeldEarnFunding(scope)).resolves.toBeUndefined();
+      expect(recover).toHaveBeenCalledWith(scope);
+      // Found: it is the pending send it is
+      recover.mockResolvedValueOnce(found);
+      await expect(readHeldEarnFunding(scope)).resolves.toEqual(found);
+      expect(isEarnFundingHeld(scope)).toBe(true);
+    },
+  );
+
+  it('goes on with the press when the look-up itself fails', async () => {
+    const scope = 'failed-look-up';
+    mockRead.mockResolvedValue({ status: 'unknown', swapTxUuid: 'uuid' });
+    mockRecoverSwap.mockRejectedValue(new Error('offline'));
+    await expect(readHeldEarnFunding(scope)).resolves.toBeUndefined();
   });
 });
 

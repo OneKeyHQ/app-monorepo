@@ -1,4 +1,5 @@
 import axios, { AxiosHeaders } from 'axios';
+import { omit } from 'lodash';
 
 import ServiceStaking from './ServiceStaking';
 
@@ -63,6 +64,55 @@ describe('strict borrow markets service', () => {
     await expect(service.getBorrowMarketsStrict()).rejects.toThrow('offline');
     await expect(service.getBorrowMarketsStrict()).resolves.toEqual([market]);
     expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the other markets when one is malformed', async () => {
+    const { service, get } = createHarness();
+    const noLogo = omit(market, ['logoURI']);
+    const other = { ...market, marketAddress: '0xdef' };
+    get.mockResolvedValueOnce(
+      httpResponse({
+        code: 0,
+        data: { markets: [{ ...market, provider: '' }, noLogo, other] },
+      }),
+    );
+    await expect(service.getBorrowMarketsStrict()).resolves.toEqual([
+      market,
+      other,
+    ]);
+  });
+
+  it('hands out reserves without their malformed asset rows', async () => {
+    const { service, get } = createHarness();
+    const text = (value: string) => ({ text: value });
+    const row = (symbol: string) => ({
+      reserveAddress: `0x${symbol}`,
+      token: { symbol },
+      walletBalance: { title: text('1e-8'), description: text('$0.00') },
+    });
+    const reserves = {
+      overview: { netWorth: text('$0'), netApy: text('0%') },
+      supplied: {
+        suppliedBalance: { title: text('$0') },
+        suppliedApy: { title: text('0%') },
+        assets: [],
+      },
+      borrowed: {
+        borrowedBalance: { title: text('$0') },
+        borrowedApy: { title: text('0%') },
+        assets: [],
+      },
+      supply: { assets: [row('usdc'), { reserveAddress: '0xdai' }] },
+      borrow: { assets: [] },
+    };
+    get.mockResolvedValueOnce(httpResponse({ code: 0, data: reserves }));
+    await expect(
+      service.getBorrowReserves({
+        networkId: 'evm--1',
+        provider: 'aave',
+        marketAddress: '0xabc',
+      }),
+    ).resolves.toEqual({ ...reserves, supply: { assets: [row('usdc')] } });
   });
 
   it('retains the legacy missing-list fallback', async () => {
