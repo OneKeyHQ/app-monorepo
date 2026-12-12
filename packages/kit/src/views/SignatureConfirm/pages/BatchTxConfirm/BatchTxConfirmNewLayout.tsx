@@ -12,7 +12,6 @@ import {
   usePageNavigation,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { ETranslationsMock } from '@onekeyhq/shared/src/locale/enum/translationsMock';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EBatchTxSignItemStatus } from '@onekeyhq/shared/types/batchTxSign';
 import type { IBatchTxSignItemSummary } from '@onekeyhq/shared/types/batchTxSign';
@@ -375,10 +374,7 @@ export function BatchTxConfirmNewLayout(props: IBatchTxConfirmNewLayoutProps) {
   const intl = useIntl();
   const confirmModal = useConfirmModalSize(true);
   const title = intl.formatMessage(
-    {
-      id: ETranslationsMock.batch_psbt_sign_transactions__title,
-      defaultMessage: ETranslationsMock.batch_psbt_sign_transactions__title,
-    },
+    { id: ETranslations.batch_psbt_sign_transactions__title },
     { count: totalCount },
   );
   const renderRequestTitle = useCallback(

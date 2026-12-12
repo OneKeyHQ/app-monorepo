@@ -40,9 +40,11 @@ const mockCaptureEarnWindowReturn = jest.fn(
 const mockPreActionsBeforeConfirm = jest.fn(
   async (_params: unknown): Promise<Record<string, never>> => ({}),
 );
+// Most cases cover the page from before the redesign, which only the dev
+// setting brings back; the confirm sheet cases switch it off again.
 const mockDevSettings = {
-  enabled: false,
-  settings: { newConfirmLayout: false },
+  enabled: true,
+  settings: { legacyConfirmLayout: true },
 };
 const mockPrepareUnsigned = jest.fn<Promise<IUnsignedTxPro>, [unknown]>();
 const mockPrepareUnsignedTxs = jest.fn<
@@ -75,12 +77,25 @@ jest.mock('./useAppNavigation', () => ({
   __esModule: true,
   default: () => ({
     push: mockPush,
+    // The wallet's own sheet is pushed as a route of its own, never navigated to.
+    dispatch: (action: {
+      type: string;
+      payload: { name: string; params: IConfirmParams };
+    }) => {
+      if (action.type === 'PUSH') {
+        mockPush(action.payload.name, action.payload.params);
+      }
+    },
     pushModal: mockPushModal,
     pushConfirmSheet: mockPushConfirmSheet,
   }),
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  getDevSettingsNewConfirmLayout: (devSettings: {
+    enabled?: boolean;
+    settings?: { legacyConfirmLayout?: boolean };
+  }) => !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout),
   useDevSettingsPersistAtom: () => [mockDevSettings],
 }));
 
@@ -749,13 +764,11 @@ describe('useSignatureConfirm', () => {
     beforeEach(() => {
       mockPlatformEnv.isNativeIOS = true;
       mockPlatformEnv.isNativeIOSPad = false;
-      mockDevSettings.enabled = true;
-      mockDevSettings.settings.newConfirmLayout = true;
+      mockDevSettings.settings.legacyConfirmLayout = false;
     });
     afterEach(() => {
       mockPlatformEnv.isNativeIOS = false;
-      mockDevSettings.enabled = false;
-      mockDevSettings.settings.newConfirmLayout = false;
+      mockDevSettings.settings.legacyConfirmLayout = true;
     });
 
     const sendFromForm = async (
@@ -1018,6 +1031,7 @@ describe('useSignatureConfirm', () => {
                     preview: unknown;
                     request: Promise<unknown>;
                     onLeave: () => void;
+                    onClosed: () => void;
                   };
                 };
               };
@@ -1104,6 +1118,13 @@ describe('useSignatureConfirm', () => {
 
         await act(async () => finishBuild(built));
         await expect(opening?.request).resolves.toBeUndefined();
+        // The sheet is still sliding down: opened under it now, the request that comes first would take the focus
+        // back to the form's modal and the stack would drop the sheet mid-way.
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+        expect(mockPush).toHaveBeenCalledTimes(1);
+        await act(async () => opening?.onClosed?.());
         await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(2));
         const [firstRoute, first] = mockPush.mock.calls[1];
         expect(firstRoute).toBe(EModalSignatureConfirmRoutes.TxConfirm);

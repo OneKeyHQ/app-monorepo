@@ -20,7 +20,6 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
-  ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EModalApprovalManagementRoutes } from '@onekeyhq/shared/src/routes/approvalManagement';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
@@ -35,7 +34,10 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { LinkedDeck } from '../../../hooks/useLinkedList';
-import { useIsConfirmSheetEnabled } from '../../../hooks/useSignatureConfirm';
+import {
+  pushOwnConfirmSheet,
+  useIsConfirmSheetEnabled,
+} from '../../../hooks/useSignatureConfirm';
 import { usePrimeAvailable } from '../../Prime/hooks/usePrimeAvailable';
 import { usePrimeFeatureAccess } from '../../Prime/hooks/usePrimeFeatureAccess';
 
@@ -131,11 +133,13 @@ function useBulkRevoke() {
       };
       // The new confirm page floats over the approvals in its own sheet, as the wallet's other requests do (T1.7).
       if (isConfirmSheetEnabled) {
-        navigation.push(ERootRoutes.ConfirmSheet, {
+        pushOwnConfirmSheet(navigation, {
           screen: EModalRoutes.SignatureConfirmModal,
           params: {
             screen: EModalSignatureConfirmRoutes.TxConfirm,
-            params: confirmParams,
+            // Once revoked, the approvals under the sheet leave with it, as they do when the request is confirmed in
+            // their own modal: what they list is no longer so.
+            params: { ...confirmParams, isOverSendForm: true },
           },
         });
         return;

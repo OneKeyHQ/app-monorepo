@@ -23,6 +23,7 @@ import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useScopedAcknowledgement } from '@onekeyhq/kit/src/hooks/useScopedAcknowledgement';
 import {
+  getDevSettingsNewConfirmLayout,
   useBatchTxSignAtom,
   useDevSettingsPersistAtom,
   useSettingsPersistAtom,
@@ -240,11 +241,13 @@ function BatchTxConfirm() {
     { undefinedResultIfError: true },
   );
 
+  // What each request pays, their total and the fee read as a balance does, leading zeros written out, as the leading
+  // amount of the other confirm pages does.
   const formatAmount = useCallback(
     (satoshiValue: string) =>
       `${numberFormat(
         new BigNumber(satoshiValue).shiftedBy(-decimals).toFixed(),
-        { formatter: 'balance' },
+        { formatter: 'balance', formatterOptions: { keepLeadingZero: true } },
       )} ${symbol}`,
     [decimals, symbol],
   );
@@ -317,9 +320,7 @@ function BatchTxConfirm() {
   // The new confirm page (T2.10): SignGuard's check rides the one button, and what it found grows into a card over it;
   // a finding that asks for a tick holds every way out that signs or hands back, as the risk checkbox does today.
   const [devSettings] = useDevSettingsPersistAtom();
-  const isNewLayout = Boolean(
-    devSettings.enabled && devSettings.settings?.newConfirmLayout,
-  );
+  const isNewLayout = getDevSettingsNewConfirmLayout(devSettings);
   const siteHost = getSignatureConfirmSiteHost({
     sourceInfo,
     origin: sourceInfo?.origin,

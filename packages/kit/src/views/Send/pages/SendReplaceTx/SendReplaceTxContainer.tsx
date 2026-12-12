@@ -34,6 +34,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import {
+  getDevSettingsNewConfirmLayout,
   useDevSettingsPersistAtom,
   useInscriptionProtectionStateAtom,
   useSettingsPersistAtom,
@@ -219,9 +220,7 @@ function SendReplaceTxContainer() {
   const intl = useIntl();
   const { network, account } = useAccountData({ accountId, networkId });
   const [devSettings] = useDevSettingsPersistAtom();
-  const isNewLayout = Boolean(
-    devSettings.enabled && devSettings.settings?.newConfirmLayout,
-  );
+  const isNewLayout = getDevSettingsNewConfirmLayout(devSettings);
   const isCancel = replaceType === EReplaceTxType.Cancel;
   // The one thing the pending send moves. One that moves several (a bulk send, several hops) gets no summary: naming
   // one of them would read as all it does.

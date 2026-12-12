@@ -52,6 +52,7 @@ import {
 } from '@onekeyhq/shared/types/signatureConfirm';
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
+import { formatHeroAmount } from '../../utils/exactAmount';
 import { showApproveEditor } from '../ApproveEditor';
 import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
 import { SignatureConfirmItem } from '../SignatureConfirmItem';
@@ -116,18 +117,6 @@ type IAssetsProps = IAssetsCommonProps & {
 
 type ISignatureConfirmItemType = IYStackProps;
 
-// The new page's leading amount reads as a balance does, its leading zeros written out as the fee's are (0.00000914, not
-// 0.0₅914); text such as Unlimited passes through.
-export function formatHeroAmount(value: string, isHero?: boolean) {
-  if (!isHero || !new BigNumber(value).isFinite()) {
-    return value;
-  }
-  return numberFormat(value, {
-    formatter: 'balance',
-    formatterOptions: { keepLeadingZero: true },
-  });
-}
-
 // What a hero amount is worth at its token's price, written as the app writes money; nothing without a price.
 function useHeroAmountValue(
   amount: string,
@@ -178,6 +167,7 @@ function SignatureAssetDetailItem({
   inSimulation,
   isSmallSize,
   isHero,
+  isAmountExact,
   price,
   ...rest
 }: {
@@ -203,6 +193,8 @@ function SignatureAssetDetailItem({
   inSimulation?: boolean;
   isSmallSize?: boolean;
   isHero?: boolean;
+  // A hero amount written to its last digit rather than as a balance: an allowance.
+  isAmountExact?: boolean;
   // The token's price: a hero amount shows what it is worth on its line.
   price?: number | string;
 } & ISignatureConfirmItemType) {
@@ -443,7 +435,7 @@ function SignatureAssetDetailItem({
             color={textColor}
             {...textProps}
           >
-            {formatHeroAmount(shownAmount, isHero)}
+            {formatHeroAmount(shownAmount, isHero, isAmountExact)}
           </SizableText>
         ) : null}
         {labelText && !isLabelBelow ? (
@@ -525,6 +517,7 @@ function SignatureAssetDetailItem({
     isSmallSize,
     heroStep,
     isHero,
+    isAmountExact,
     isLastHeroStep,
     isSymbolBelow,
     inSimulation,
@@ -632,7 +625,12 @@ function SignatureAssetDetailItem({
             </SizableText>
           ) : null}
           {showNetwork ? (
-            <SizableText size="$bodyMd">{network?.name}</SizableText>
+            <SizableText
+              size="$bodyMd"
+              color={isHero ? '$textSubdued' : undefined}
+            >
+              {network?.name}
+            </SizableText>
           ) : null}
         </YStack>
       </XStack>
@@ -804,6 +802,7 @@ function AssetsTokenApproval(props: IAssetsApproveProps) {
       }}
       showNetwork={component.showNetwork ?? showNetwork}
       editable={isEditable}
+      isAmountExact
       {...rest}
     />
   );

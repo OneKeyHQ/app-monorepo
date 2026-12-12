@@ -297,7 +297,9 @@ function ApprovalDetails() {
         if (isConfirmSheetEnabled) {
           navigation.pushConfirmSheet(EModalRoutes.SignatureConfirmModal, {
             screen: EModalSignatureConfirmRoutes.TxConfirm,
-            params: confirmParams,
+            // Once revoked, these details leave with the sheet, as they do when the request is confirmed in their own
+            // modal: the approval they show is no longer there.
+            params: { ...confirmParams, isOverSendForm: true },
           });
         } else {
           navigation.push(

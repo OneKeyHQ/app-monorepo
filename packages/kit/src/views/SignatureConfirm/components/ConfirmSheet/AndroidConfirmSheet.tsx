@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -25,6 +25,10 @@ import {
 } from '@onekeyhq/components';
 
 import { ANDROID_SHEET_HANDLE_HEIGHT } from './ConfirmSheetHeight';
+import {
+  getConfirmSheetLeaveAction,
+  isSingleBackAction,
+} from './confirmSheetLeave';
 
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -79,6 +83,7 @@ const styles = StyleSheet.create({
 // Android has no native sheet that holds the confirmation's own pages, so it draws one around them.
 export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
   const navigation = useNavigation();
+  const routeKey = useRoute().key;
   const theme = useTheme();
   const { height: windowHeight } = useWindowDimensions();
   const { bottom: navigationBarHeight } = useSafeAreaInsets();
@@ -88,6 +93,9 @@ export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
   const sheetHeight = useSharedValue(0);
   const hasRisenRef = useRef(false);
   const isLeavingRef = useRef(false);
+  // The route is being taken away for good: nothing is held any more.
+  const isRemovingRef = useRef(false);
+  const laterBacksRef = useRef(0);
 
   // The window keeps still for the keyboard and the sheet rides on it instead (A2.1).
   useEffect(() => {
@@ -112,17 +120,37 @@ export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       navigation.addListener('beforeRemove', (event) => {
+        const { action } = event.data;
         if (isLeavingRef.current) {
+          // A further step back while the sheet slides down is held too, and goes on to the page under it once the
+          // sheet has gone: left alone it would take the sheet at once and never reach that page.
+          if (!isRemovingRef.current && isSingleBackAction(action)) {
+            event.preventDefault();
+            laterBacksRef.current += 1;
+          }
           return;
         }
         event.preventDefault();
         isLeavingRef.current = true;
-        const leave = () => navigation.dispatch(event.data.action);
+        // Runs once the slide ends, and also when it is cut short: by a drag, which would leave the sheet where it is
+        // with its request already given up, or by the sheet being taken away under it.
+        const leave = () => {
+          const leaveAction = getConfirmSheetLeaveAction({
+            state: navigation.getState(),
+            routeKey,
+            action,
+            laterBacks: laterBacksRef.current,
+          });
+          if (leaveAction) {
+            isRemovingRef.current = true;
+            navigation.dispatch(leaveAction);
+          }
+        };
         offset.value = withTiming(sheetHeight.value, LEAVE, () => {
           runOnJS(leave)();
         });
       }),
-    [navigation, offset, sheetHeight],
+    [navigation, offset, routeKey, sheetHeight],
   );
 
   // Closing the sheet is going back from the request, which rejects it.

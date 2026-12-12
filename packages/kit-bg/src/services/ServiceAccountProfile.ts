@@ -667,6 +667,7 @@ class ServiceAccountProfile extends ServiceBase {
               ? networkId
               : undefined,
             address: resolveAddress,
+            strictAddressMatch: true,
           })) ??
           (await this.findAddressBookItemBySameRecipient({
             networkId,

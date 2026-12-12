@@ -27,6 +27,7 @@ import {
 } from '@onekeyhq/shared/types/signatureConfirm';
 
 import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
+import { formatHeroAmount } from '../../utils/exactAmount';
 import { useConfirmFlaggedRowRef } from '../ConfirmSheet/ConfirmFooterRoom';
 import {
   CONFIRM_HAIRLINE_WIDTH,
@@ -43,7 +44,6 @@ import {
   Assets,
   HERO_AMOUNT_LAST_STEP,
   HeroAmountFitContext,
-  formatHeroAmount,
   formatSignatureDateTime,
   formatSignatureTimeAsDate,
 } from '../SignatureConfirmComponents';
@@ -64,6 +64,7 @@ import {
 import {
   AddressText,
   NativeAmountValue,
+  NetworkRouteValue,
   NetworkValue,
   SignatureConfirmTags,
   shortenComparedAddress,
@@ -217,6 +218,11 @@ type IProps = {
   renderNetworkNote?: () => ReactNode;
   // What stands in the way of the account, under the From row: a wallet that isn't backed up (S5.2).
   renderFromNote?: () => ReactNode;
+  // The address the request spends from when it isn't the account's own (Zcash's shielded one), for the From row.
+  fromSpendAddress?: string | null;
+  // A bridge moves what it takes on one network and gives on another: the network it is received on. The Network row
+  // then shows the way from the network the request is signed on to this one, and the amounts name no network.
+  bridgeToNetworkId?: string;
   // A tap on an approval's amount opens its choices in place (T4.1), or in the desktop modal under the amount.
   onEditApproval?: (anchor: TamaguiElement | null) => void;
   // Rows of the page's own, after the request's under a line of their own: a batch's transactions (T2.10).
@@ -458,6 +464,8 @@ function SignatureConfirmPageBody(props: IProps) {
     renderMev,
     renderNetworkNote,
     renderFromNote,
+    fromSpendAddress,
+    bridgeToNetworkId,
     onEditApproval,
     renderGroup,
   } = props;
@@ -576,6 +584,13 @@ function SignatureConfirmPageBody(props: IProps) {
     [heroStep, amountCount],
   );
 
+  // A bridge's two networks are the Network row's to show. Its leading amounts name none and carry no network mark,
+  // whatever the reading of the request asks for.
+  const withoutBridgeNetwork = <T extends { showNetwork: boolean }>(
+    component: T,
+  ): T =>
+    bridgeToNetworkId ? { ...component, showNetwork: false } : component;
+
   const renderAsset = (
     asset: ISignatureConfirmPageAsset,
     key: string | number,
@@ -585,7 +600,7 @@ function SignatureConfirmPageBody(props: IProps) {
         // oxlint-disable-next-line react/jsx-pascal-case -- NFT is an acronym
         <Assets.NFT
           key={key}
-          component={asset}
+          component={withoutBridgeNetwork(asset)}
           networkId={networkId}
           hideLabel
           isHero
@@ -608,7 +623,7 @@ function SignatureConfirmPageBody(props: IProps) {
     return (
       <Assets.Token
         key={key}
-        component={asset}
+        component={withoutBridgeNetwork(asset)}
         networkId={networkId}
         hideLabel
         isHero
@@ -655,7 +670,7 @@ function SignatureConfirmPageBody(props: IProps) {
         return (
           <Assets.TokenApproval
             key={index}
-            component={line.approval}
+            component={withoutBridgeNetwork(line.approval)}
             accountId={accountId}
             networkId={networkId}
             approveInfo={approveInfo}
@@ -833,7 +848,11 @@ function SignatureConfirmPageBody(props: IProps) {
                   align="left"
                   noteGap="$2"
                   note={
-                    <SignatureConfirmTags tags={line.tags} align="flex-start" />
+                    <SignatureConfirmTags
+                      tags={line.tags}
+                      align="flex-start"
+                      local={{ accountId, networkId, address: line.address }}
+                    />
                   }
                 />
               </YStack>
@@ -858,7 +877,11 @@ function SignatureConfirmPageBody(props: IProps) {
                 align="left"
                 noteGap="$2"
                 note={
-                  <SignatureConfirmTags tags={line.tags} align="flex-start" />
+                  <SignatureConfirmTags
+                    tags={line.tags}
+                    align="flex-start"
+                    local={{ accountId, networkId, address: line.address }}
+                  />
                 }
               />
             </YStack>
@@ -909,7 +932,14 @@ function SignatureConfirmPageBody(props: IProps) {
             <Row
               label={intl.formatMessage({ id: ETranslations.global_network })}
             >
-              <NetworkValue networkId={row.networkId} />
+              {bridgeToNetworkId ? (
+                <NetworkRouteValue
+                  fromNetworkId={row.networkId}
+                  toNetworkId={bridgeToNetworkId}
+                />
+              ) : (
+                <NetworkValue networkId={row.networkId} />
+              )}
             </Row>
             {renderNetworkNote?.()}
           </YStack>
@@ -922,6 +952,7 @@ function SignatureConfirmPageBody(props: IProps) {
                 accountId={accountId}
                 networkId={networkId}
                 label={intl.formatMessage({ id: ETranslations.global_from })}
+                spendAddress={fromSpendAddress}
                 onOpenExplorer={openOwnAddressExplorer}
               />
             </Row>
@@ -944,15 +975,27 @@ function SignatureConfirmPageBody(props: IProps) {
       case 'address': {
         const isFlagged = row.tags.some(({ tone }) => tone === 'risk');
         const label = addressLabel(row);
+        // Where a bridge is received is on another network: its explorer and the names it is known by are that
+        // network's, as today's page reads them.
+        const rowNetworkId = row.networkId || networkId;
         return (
           <YStack key={index} ref={isFlagged ? flaggedRowRef : undefined}>
             <Row label={label} alignTop isValueWhole>
               <AddressValue
                 label={label}
                 address={row.address}
-                networkId={networkId}
+                networkId={rowNetworkId}
                 isNavigable={row.isNavigable}
-                note={<SignatureConfirmTags tags={row.tags} />}
+                note={
+                  <SignatureConfirmTags
+                    tags={row.tags}
+                    local={{
+                      accountId,
+                      networkId: rowNetworkId,
+                      address: row.address,
+                    }}
+                  />
+                }
               />
             </Row>
           </YStack>
@@ -1230,7 +1273,13 @@ function SignatureConfirmPageBody(props: IProps) {
       networkId={networkId}
       isNavigable={recipient.isNavigable}
       align="left"
-      note={<SignatureConfirmTags tags={recipient.tags} align="flex-start" />}
+      note={
+        <SignatureConfirmTags
+          tags={recipient.tags}
+          align="flex-start"
+          local={{ accountId, networkId, address: recipient.address }}
+        />
+      }
     />
   );
   let recipientsBlock: ReactNode = null;

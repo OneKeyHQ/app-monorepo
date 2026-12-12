@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-shadow */
 import { useCallback } from 'react';
 
+import { StackActions } from '@react-navigation/native';
 import { isEmpty, noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
@@ -10,7 +11,10 @@ import type {
   IUnsignedMessage,
   IUnsignedTxPro,
 } from '@onekeyhq/core/src/types';
-import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  getDevSettingsNewConfirmLayout,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
   IApproveInfo,
   ITransferInfo,
@@ -33,6 +37,7 @@ import type {
 } from '@onekeyhq/shared/src/routes';
 import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import type {
   IFeeInfoUnit,
@@ -122,6 +127,10 @@ type IBuildUnsignedTxParams = {
 type ITxConfirmParams =
   IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm];
 
+// How long a request that comes first waits for the sheet before it to be gone. The sheet takes 250 ms to slide down on
+// Android and leaves at once on iPhone.
+const OPENING_CLOSE_TIMEOUT_MS = 1000;
+
 // The sheet the wallet's own send opens on at once (S1.3): its page waits for the built request, which settles it once.
 function createConfirmOpening({
   preview,
@@ -135,6 +144,10 @@ function createConfirmOpening({
   const request = new Promise<ITxConfirmParams | undefined>((resolve) => {
     resolveRequest = resolve;
   });
+  let resolveClosed: () => void = noop;
+  const closed = new Promise<void>((resolve) => {
+    resolveClosed = resolve;
+  });
   let hasLeft = false;
   let builtParams: ITxConfirmParams | undefined;
   const opening: ISignatureConfirmOpening = {
@@ -146,6 +159,7 @@ function createConfirmOpening({
         onLeftBuilt(builtParams);
       }
     },
+    onClosed: () => resolveClosed(),
   };
   // Whether the page was still there to take it.
   const settle = (built: ITxConfirmParams | undefined) => {
@@ -160,7 +174,10 @@ function createConfirmOpening({
     resolveRequest(built);
     return true;
   };
-  return { opening, settle };
+  // A page that never got to the screen never leaves it either, so the wait for it ends on its own.
+  const waitClosed = () =>
+    Promise.race([closed, timerUtils.wait(OPENING_CLOSE_TIMEOUT_MS)]);
+  return { opening, settle, waitClosed };
 }
 
 function resolveGasAccountScenario(
@@ -211,15 +228,26 @@ type IUseSignatureConfirmResult = {
   normalizeTxConfirm: INavigationToTxConfirm;
 };
 
-// iPhone floats the new confirm page in its own sheet and Android phones attach one to the bottom, behind the dev setting
-// for now. Tablets keep the modal: their split view pushes into its detail pane, where a root sheet has no place.
+// A confirmation the wallet opens itself gets a sheet of its own, as a site's request does
+// (navigateModalFromBackground). Navigating to the sheet's route would reuse a sheet already on top (a site's request
+// that arrived while this one was built, or the wallet's last one still sliding away) and put this request in its place.
+export function pushOwnConfirmSheet(
+  navigation: Pick<ReturnType<typeof useAppNavigation>, 'dispatch'>,
+  params: object,
+) {
+  navigation.dispatch(StackActions.push(ERootRoutes.ConfirmSheet, params));
+}
+
+// iPhone floats the new confirm page in its own sheet and Android phones attach one to the bottom. Tablets keep the
+// modal: their split view pushes into its detail pane, where a root sheet has no place. The page from before the
+// redesign, which a developer can switch back to, keeps the modal everywhere.
 export function useIsConfirmSheetEnabled() {
   const [devSettings] = useDevSettingsPersistAtom();
   return (
     Boolean(
       (platformEnv.isNativeIOS && !platformEnv.isNativeIOSPad) ||
       (platformEnv.isNativeAndroid && !isNativeTablet()),
-    ) && Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout)
+    ) && getDevSettingsNewConfirmLayout(devSettings)
   );
 }
 
@@ -340,10 +368,11 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
       let settleOpening:
         | ((confirmParams: ITxConfirmParams | undefined) => boolean)
         | undefined;
+      let waitOpeningClosed: (() => Promise<unknown>) | undefined;
       if (preview) {
         // The form stays on screen under the sheet, and so would its keyboard.
         await dismissKeyboardWithDelay();
-        const { opening, settle } = createConfirmOpening({
+        const { opening, settle, waitClosed } = createConfirmOpening({
           preview,
           onLeftBuilt: (built) => {
             void backgroundApiProxy.serviceSend
@@ -357,7 +386,8 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
           },
         });
         settleOpening = settle;
-        navigation.push(ERootRoutes.ConfirmSheet, {
+        waitOpeningClosed = waitClosed;
+        pushOwnConfirmSheet(navigation, {
           screen: EModalRoutes.SignatureConfirmModal,
           params: {
             screen: EModalSignatureConfirmRoutes.TxConfirm,
@@ -464,6 +494,10 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
             onCancel?.();
             return;
           }
+          // The request that comes first opens in the form's own modal, under the sheet. Opened while the sheet is still
+          // sliding down (Android), it would take the focus back to the modal and the stack would drop the sheet
+          // mid-way; so it opens once the sheet has gone.
+          await waitOpeningClosed?.();
           const isCurrent =
             prerequisites?.isCurrent ?? isNavigationCurrent ?? (() => true);
           const { unsignedTx: prerequisite, pendingTxid } =
@@ -578,7 +612,7 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
         } else if (floatsOverForm) {
           // The form stays on screen under the sheet, and so would its keyboard.
           await dismissKeyboardWithDelay();
-          navigation.push(ERootRoutes.ConfirmSheet, {
+          pushOwnConfirmSheet(navigation, {
             screen: EModalRoutes.SignatureConfirmModal,
             params: {
               screen: target,

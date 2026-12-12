@@ -260,6 +260,10 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  getDevSettingsNewConfirmLayout: (devSettings: {
+    enabled?: boolean;
+    settings?: { legacyConfirmLayout?: boolean };
+  }) => !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout),
   useSettingsPersistAtom: () => [
     {
       currencyInfo: {
@@ -272,7 +276,11 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     { currencyMap: { usd: { value: '1' }, eur: { value: '0.8' } } },
   ],
   // Today's page: the new one is behind the dev setting.
-  useDevSettingsPersistAtom: () => [{ enabled: false, settings: {} }],
+  // These cases cover the page from before the redesign, which only the dev
+  // setting brings back.
+  useDevSettingsPersistAtom: () => [
+    { enabled: true, settings: { legacyConfirmLayout: true } },
+  ],
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Discovery/pages/Browser/WithBrowserProvider',

@@ -12,7 +12,10 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  getDevSettingsNewConfirmLayout,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -277,9 +280,7 @@ function MessageConfirm() {
   } = messageParseResult ?? {};
 
   const [devSettings] = useDevSettingsPersistAtom();
-  const isNewConfirmLayout = Boolean(
-    devSettings.enabled && devSettings.settings?.newConfirmLayout,
-  );
+  const isNewConfirmLayout = getDevSettingsNewConfirmLayout(devSettings);
   // A site's message waits for the wallet's backup, as its transaction does (S5.2).
   const backupBlock = useSiteRequestBackupBlock({
     accountId,
@@ -480,7 +481,7 @@ function MessageConfirm() {
       })
     : 'none';
   const confirmModal = useConfirmModalSize(
-    Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
+    getDevSettingsNewConfirmLayout(devSettings),
   );
   const isWide = confirmModal.isWide;
   const renderRequestTitle = useCallback(
