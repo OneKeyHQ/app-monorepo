@@ -193,25 +193,28 @@ describe('floating chart native module', () => {
 
     // Two moves in a row: the window tells of the first after the second.
     const daily = { label: '1D', source: '1d', sourceSeconds: 86_400 };
+    const fourHours = { label: '4H', source: '4h', sourceSeconds: 14_400 };
     await floatingChart.open(
       { ...instrument, coin: 'ETH', interval: daily },
       appearance,
     );
     await floatingChart.open(
-      { ...instrument, coin: 'SOL', interval: daily },
+      { ...instrument, coin: 'SOL', interval: fourHours },
       appearance,
     );
+    // The second move's interval, not the first's: the window is on its way
+    // to it.
     emit('StateChange', { isOpen: true, coin: 'ETH' });
     expect(floatingChart.getState()).toEqual({
       isOpen: true,
       coin: 'ETH',
-      interval: daily,
+      interval: fourHours,
     });
     emit('StateChange', { isOpen: true, coin: 'SOL' });
     expect(floatingChart.getState()).toEqual({
       isOpen: true,
       coin: 'SOL',
-      interval: daily,
+      interval: fourHours,
     });
 
     emit('StateChange', { isOpen: false });
