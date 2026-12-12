@@ -191,6 +191,9 @@ function DataPanelStyleCard({
     <YStack
       ref={(element: TamaguiElement | null) => onElementChange(style, element)}
       testID={`trading-view-settings-data-panel-${style}`}
+      // VoiceOver reads a card's role and state only when the card is one
+      // element; otherwise it stops on the label inside it.
+      accessible={isWeb ? undefined : true}
       role="radio"
       aria-label={label}
       aria-checked={selected}
@@ -304,6 +307,9 @@ export function TradingViewDataPanelStyleOptions({
   return (
     <XStack
       testID="trading-view-settings-data-panel"
+      // Android flattens a plain row into a view behind its cards, and
+      // TalkBack then focuses that view whichever card is touched.
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       role="radiogroup"
       aria-label={title}
       px="$5"

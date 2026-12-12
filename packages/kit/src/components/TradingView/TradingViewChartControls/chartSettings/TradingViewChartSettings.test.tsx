@@ -4,6 +4,8 @@ import type { KeyboardEvent, ReactNode, Ref } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { TradingViewChartSettings } from './TradingViewChartSettings';
 import { createTradingViewChartSettingsValue } from './TradingViewSettingsMockState';
 
@@ -42,7 +44,9 @@ jest.mock('./TradingViewSettingsDialog', () => ({
 
 jest.mock('@onekeyhq/components', () => {
   const View = ({
+    accessible,
     children,
+    collapsable,
     disabled,
     onKeyDown,
     onPress,
@@ -51,7 +55,9 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     'aria-checked': ariaChecked,
   }: {
+    accessible?: boolean;
     children?: ReactNode;
+    collapsable?: boolean;
     disabled?: boolean;
     onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
     onPress?: () => void;
@@ -63,6 +69,7 @@ jest.mock('@onekeyhq/components', () => {
     onPress || onKeyDown ? (
       <button
         ref={ref}
+        data-accessible={accessible}
         data-checked={ariaChecked}
         data-pressable={String(Boolean(onPress))}
         data-testid={testID}
@@ -75,7 +82,12 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ) : (
-      <div data-checked={ariaChecked} data-testid={testID}>
+      <div
+        data-accessible={accessible}
+        data-checked={ariaChecked}
+        data-collapsable={collapsable}
+        data-testid={testID}
+      >
         {children}
       </div>
     );
@@ -198,6 +210,10 @@ jest.mock('@onekeyhq/components', () => {
 });
 
 describe('TradingViewChartSettings', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('updates latest-price up and down colors independently', () => {
     const initialValue = createTradingViewChartSettingsValue();
     const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
@@ -536,6 +552,55 @@ describe('TradingViewChartSettings', () => {
     fireEvent.keyDown(windowCard, { key: 'ArrowRight' });
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      platform: 'iPhone',
+      env: { isNative: true, isNativeAndroid: false },
+      accessible: 'true',
+      collapsable: null,
+    },
+    {
+      platform: 'Android',
+      env: { isNative: true, isNativeAndroid: true },
+      accessible: 'true',
+      collapsable: 'false',
+    },
+    {
+      platform: 'web',
+      env: { isNative: false, isNativeAndroid: false },
+      accessible: null,
+      collapsable: null,
+    },
+  ])(
+    'lets a screen reader reach each candle summary card on $platform',
+    ({ env, accessible, collapsable }) => {
+      jest.replaceProperty(platformEnv, 'isNative', env.isNative);
+      jest.replaceProperty(platformEnv, 'isNativeAndroid', env.isNativeAndroid);
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          mobileLayout
+        />,
+      );
+
+      // Each card is one element, the picked one too, so its role and state
+      // are read with its label.
+      expect(
+        ['top', 'window', 'none'].map((style) =>
+          screen
+            .getByTestId(`trading-view-settings-data-panel-${style}`)
+            .getAttribute('data-accessible'),
+        ),
+      ).toEqual([accessible, accessible, accessible]);
+      // The group holds its cards, so a touch on Android reaches the card.
+      expect(
+        screen
+          .getByTestId('trading-view-settings-data-panel')
+          .getAttribute('data-collapsable'),
+      ).toBe(collapsable);
+    },
+  );
 
   it('leaves the candle summary out without the crosshair option', () => {
     render(
