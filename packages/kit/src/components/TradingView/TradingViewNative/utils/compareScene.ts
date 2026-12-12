@@ -157,7 +157,8 @@ export function prepareTradingViewNativeCompareScene({
         values: item.values,
       });
       factor = base !== null && mainBase !== null ? mainBase / base : null;
-    } else {
+    } else if (!item.hidden) {
+      // A hidden symbol has no line to read against a scale of its own.
       column = columnIndex;
       columnIndex += 1;
       ownRange = getOwnRange(item.values, scalePointRange);
@@ -386,7 +387,8 @@ function formatCompareValue(
 /**
  * One legend row per compared symbol, under the main rows: a dot and the
  * value in its color, as TradingView lists compared symbols. A hidden one
- * stays, faded, so it can be shown again from there.
+ * stays, faded and still reading its value, so it can be shown again from
+ * there.
  */
 export function appendTradingViewNativeCompareLegendCommands({
   commands,
@@ -913,9 +915,7 @@ export function appendTradingViewNativeCompareAxisCommands({
   // `columnIndex` is null for a label on the main axis.
   const labels: (ICompareAxisLabel & { columnIndex: number | null })[] = [];
   for (const series of prepared.series) {
-    const last = series.hidden
-      ? null
-      : getTradingViewNativeCompareLastValue(series.values);
+    const last = getTradingViewNativeCompareLastValue(series.values);
     const isLatestVisible =
       last !== null && last.index < visiblePointRange.endIndex;
     const value = isLatestVisible
@@ -929,7 +929,14 @@ export function appendTradingViewNativeCompareAxisCommands({
       value === null
         ? null
         : getTradingViewNativeCompareValueY({ layout, series, value });
-    if (value !== null && y !== null && y >= chartTop && y <= chartBottom) {
+    // A hidden symbol keeps its values for its legend row and gets no label.
+    if (
+      !series.hidden &&
+      value !== null &&
+      y !== null &&
+      y >= chartTop &&
+      y <= chartBottom
+    ) {
       const label: ICompareAxisLabel = {
         id: series.key,
         isOutlined: !isLatestVisible,
