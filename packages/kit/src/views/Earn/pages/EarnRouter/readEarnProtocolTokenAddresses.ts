@@ -1,5 +1,11 @@
+import pLimit from 'p-limit';
+
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
+import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import {
+  isNativeTokenContractAddress,
+  normalizeTokenContractAddress,
+} from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { IEarnAssetContractMatch } from '@onekeyhq/shared/types/earn/earnAssetSelect';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
@@ -13,40 +19,94 @@ export const getProtocolTokenKey = (item: IStakeProtocolListItem) =>
     item.symbol ?? '',
   ]);
 
-// The staking config ships with the app, so a read holds for the session;
-// a failed one is dropped and asked again next time
+// Staking configs and vault token details hold for the session; a failed read
+// is dropped and retried next time
 const tokenAddressReads = new Map<string, Promise<string | undefined>>();
+const settledTokenAddresses = new Map<string, string>();
+const detailLimit = pLimit(6);
 
 /**
- * The contract each protocol takes deposits in, as the app's staking config
- * names it. A network's own coin, a disabled flow, a provider the config
- * does not know and Pendle's many tokens have none
+ * The contract each protocol takes deposits in: from local staking config in
+ * one batch call, or from protocol details for backend-driven symbol sets
+ * such as Pendle. Native coins have no token contract.
  */
 export async function readEarnProtocolTokenAddresses(
   items: IStakeProtocolListItem[],
+  onProgress?: (partial: Map<string, string>) => void,
 ) {
   const unique = new Map<string, IStakeProtocolListItem>();
   items.forEach((item) => {
     const key = getProtocolTokenKey(item);
     if (item.symbol && !unique.has(key)) unique.set(key, item);
   });
-  // The tokens not read yet this session, in one background call
+  // The tokens not read yet this session: static config flows in one batch,
+  // Pendle's backend-driven symbols via bounded protocol-detail reads
   const missing = [...unique].filter(([key]) => !tokenAddressReads.has(key));
-  if (missing.length) {
+  const configMissing = missing.filter(
+    ([, item]) =>
+      !earnUtils.isPendleProvider({ providerName: item.provider.name }),
+  );
+  const pendleMissing = missing.filter(([, item]) =>
+    earnUtils.isPendleProvider({ providerName: item.provider.name }),
+  );
+  let configBatchRead: Promise<(string | null)[]> | undefined;
+  if (configMissing.length) {
     const read =
       backgroundApiProxy.serviceStaking.getStakingConfigTokenAddresses(
-        missing.map(([, item]) => ({
+        configMissing.map(([, item]) => ({
           networkId: item.network.networkId,
           provider: item.provider.name,
           symbol: item.symbol ?? '',
         })),
       );
-    missing.forEach(([key], index) => {
+    configBatchRead = read;
+    configMissing.forEach(([key], index) => {
       tokenAddressReads.set(
         key,
-        read.then((addresses) => addresses[index] ?? undefined),
+        read.then((addresses) => {
+          const resolved = addresses[index] ?? undefined;
+          if (resolved) settledTokenAddresses.set(key, resolved);
+          return resolved;
+        }),
       );
     });
+  }
+  pendleMissing.forEach(([key, item]) => {
+    const read = detailLimit(async () => {
+      const detail = await backgroundApiProxy.serviceStaking.getProtocolDetails(
+        {
+          networkId: item.network.networkId,
+          provider: item.provider.name,
+          symbol: item.symbol ?? '',
+          vault: item.provider.vault,
+        },
+      );
+      const info = detail?.token?.info;
+      const resolved =
+        info?.address &&
+        !info.isNative &&
+        !isNativeTokenContractAddress({
+          networkId: item.network.networkId,
+          contractAddress: info.address,
+        })
+          ? info.address
+          : undefined;
+      if (resolved) settledTokenAddresses.set(key, resolved);
+      return resolved;
+    });
+    tokenAddressReads.set(key, read);
+  });
+  if (onProgress && pendleMissing.length && configBatchRead) {
+    void configBatchRead
+      .then(() => {
+        const partial = new Map<string, string>();
+        unique.forEach((_item, key) => {
+          const address = settledTokenAddresses.get(key);
+          if (address) partial.set(key, address);
+        });
+        if (partial.size) onProgress(partial);
+      })
+      .catch(() => undefined);
   }
   const entries = await Promise.all(
     [...unique.keys()].map(async (key) => {

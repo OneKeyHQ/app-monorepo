@@ -148,6 +148,9 @@ describe('NetworkFilterControl', () => {
     render(<Example onChange={onChange} />);
     fireEvent.click(screen.getByTestId('trigger'));
     expect(screen.getByRole('radiogroup')).toBeTruthy();
+    expect(
+      screen.getByTestId('earn-network-filter-checkbox-evm--1').textContent,
+    ).toBe('Ethereum');
     fireEvent.click(screen.getByTestId('earn-network-filter-checkbox-evm--1'));
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenLastCalledWith(['evm--1']);

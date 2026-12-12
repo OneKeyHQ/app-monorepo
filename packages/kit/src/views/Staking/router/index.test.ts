@@ -138,16 +138,21 @@ describe('Pay with risk reminder size', () => {
   });
 });
 
-// SIMP-3: the pickers open at their own heights; no caller passed another
-describe('Picker heights', () => {
+// SIMP-3: the pickers open at their own heights and dim the parent modal behind them
+describe('Picker heights and stacked backdrops', () => {
   it.each([
     [EModalStakingRoutes.EarnPayWithTokenSelect, EARN_PAY_WITH_PICKER_SIZE],
     [EModalStakingRoutes.EarnRouterAssetSelect, EARN_ASSET_SELECT_SIZE],
-  ] as const)('opens %s at its own height', (name, size) => {
-    expect(getRouteSize(name, { modalHeight: 760 }).modalContentMaxHeight).toBe(
-      size.height,
-    );
-  });
+  ] as const)(
+    'opens %s at its own height with a separate backdrop',
+    (name, size) => {
+      const config = StakingModalRouter.find((item) => item.name === name);
+      expect(config?.stackBackdrop).toBe('separate');
+      expect(
+        getRouteSize(name, { modalHeight: 760 }).modalContentMaxHeight,
+      ).toBe(size.height);
+    },
+  );
 });
 
 type ILoanRouterParams =
@@ -161,7 +166,7 @@ const getLoanRouterSize = (params: Partial<ILoanRouterParams>) =>
   });
 
 // The Loans window takes the Earn window's frame (LOANS-07), and its done
-// view the usual 640 x 640 one with no fit to its content (LOANS-09)
+// view the usual 640 x 700 one with no fit to its content (LOANS-09)
 describe('Loans window size', () => {
   it.each<Partial<ILoanRouterParams>>([{}, { wide: true }])(
     'opens as wide and as tall as the Earn window: %j',

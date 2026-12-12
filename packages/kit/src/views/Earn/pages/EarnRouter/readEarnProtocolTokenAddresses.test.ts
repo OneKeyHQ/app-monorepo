@@ -15,14 +15,24 @@ import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDes
 type IConfigLookup = Parameters<
   typeof backgroundApiProxy.serviceStaking.getStakingConfigTokenAddresses
 >[0];
+type IDetailLookup = Parameters<
+  typeof backgroundApiProxy.serviceStaking.getProtocolDetails
+>[0];
 const mockTokenAddresses = jest.fn<
   Promise<(string | null)[]>,
   [IConfigLookup]
+>();
+const mockProtocolDetails = jest.fn<
+  Promise<{
+    token?: { info?: { address?: string; isNative?: boolean } };
+  }>,
+  [IDetailLookup]
 >();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceStaking: {
     getStakingConfigTokenAddresses: (input: IConfigLookup) =>
       mockTokenAddresses(input),
+    getProtocolDetails: (input: IDetailLookup) => mockProtocolDetails(input),
   },
 }));
 
@@ -72,6 +82,7 @@ const offer = (
 
 beforeEach(() => {
   mockTokenAddresses.mockReset();
+  mockProtocolDetails.mockReset();
 });
 
 describe('a protocol token contract (TOKENS-03)', () => {
@@ -207,5 +218,38 @@ describe('a protocol token contract (TOKENS-03)', () => {
     ]);
     // The resolver's own answer is left as it came
     expect(resolved[0].protocolOfferKeys).toEqual(['a']);
+  });
+
+  it('resolves Pendle deposit tokens from protocol details while excluding native coins', async () => {
+    const PENDLE_TOKEN = '0x0a1a1a107e45b7ced86833863f482bc5f4ed82ef';
+    mockProtocolDetails.mockImplementation(async ({ symbol }) => {
+      if (symbol === 'sUSDe') {
+        return { token: { info: { address: PENDLE_TOKEN, isNative: false } } };
+      }
+      if (symbol === 'APT') {
+        return {
+          token: {
+            info: { address: '0x1::aptos_coin::AptosCoin', isNative: false },
+          },
+        };
+      }
+      return { token: { info: { address: '', isNative: true } } };
+    });
+    const pendleVaultA = item('evm--42161', 'pendle', 'sUSDe', '0xvault1');
+    const pendleVaultB = item('evm--42161', 'Pendle', 'sUSDe', '0xvault2');
+    const pendleEth = item('evm--42161', 'pendle', 'ETH', '0xvault3');
+    const pendleApt = item('aptos--1', 'pendle', 'APT', '0xvault4');
+    const read = await readEarnProtocolTokenAddresses([
+      pendleVaultA,
+      pendleVaultB,
+      pendleEth,
+      pendleApt,
+    ]);
+    expect([...read]).toEqual([
+      [getProtocolTokenKey(pendleVaultA), PENDLE_TOKEN],
+    ]);
+    expect(mockTokenAddresses).not.toHaveBeenCalled();
+    // Deduplicated across multiple maturities of the same (network, pendle, symbol)
+    expect(mockProtocolDetails).toHaveBeenCalledTimes(3);
   });
 });

@@ -97,14 +97,11 @@ const formatRate = (rate: number) => `${rate.toFixed(2)}%`;
 const FIGURE_END_INSET = 20 + 24 + 12 * 2;
 // The picked row, which the list opens on
 const SELECTED_ROW_TEST_ID = 'earn-asset-select-picked';
-// A token row's second line, which the figure's second line matches
-const SECOND_LINE_HEIGHT = 20;
 
 const ALL_NETWORKS_ID = getNetworkIdsMap().onekeyall;
 // What the row's right side says: Earn's best rate, a loan's lowest, or what
 // the wallet holds of a collateral. Under it, what the wallet holds in the
-// currency; its line is kept where it holds none, so every figure sits on
-// its symbol's line
+// currency; without a held value, the single figure centers on the row
 function RowFigure({
   purpose,
   rate,
@@ -176,9 +173,7 @@ function RowFigure({
         >
           {String(fiatValue)}
         </Currency>
-      ) : (
-        <Stack h={SECOND_LINE_HEIGHT} />
-      )}
+      ) : null}
     </YStack>
   );
 }
@@ -551,7 +546,8 @@ function EarnRouterAssetSelectPage() {
   const {
     purpose,
     title,
-    tokens,
+    tokens: initialTokens,
+    liveTokens,
     selected,
     networks,
     externalOwner,
@@ -560,6 +556,12 @@ function EarnRouterAssetSelectPage() {
     incompleteCatalogNetworks,
     onSelect,
   } = route.params;
+  const getFallbackTokens = useCallback(() => initialTokens, [initialTokens]);
+  const tokens = useSyncExternalStore(
+    liveTokens?.subscribe ?? subscribeNoOwner,
+    liveTokens?.getTokens ?? getFallbackTokens,
+    liveTokens?.getTokens ?? getFallbackTokens,
+  );
   const isCapturedOwnerCurrent = useSyncExternalStore(
     externalOwner?.subscribe ?? subscribeNoOwner,
     externalOwner?.isCurrent ?? isNoOwnerCurrent,

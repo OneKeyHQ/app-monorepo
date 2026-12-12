@@ -26,6 +26,7 @@ import { getQuickNetworkIds } from './networkFilter.utils';
 
 // Market's network list stops growing here; the popover scrolls the rest
 const LIST_MAX_HEIGHT = 420;
+const MENU_WIDTH = 240;
 
 function PillSegment({
   testID,
@@ -71,7 +72,7 @@ function PillSegment({
   );
 }
 
-// A picked row's tick, or a blank as wide, so the counts line up
+// A picked row's tick, or a blank as wide, so every row keeps a uniform trailing slot
 function NetworkOptionCheck({ isSelected }: { isSelected: boolean }) {
   const isDesktopDesign = isEarnDesktopDesignPlatform();
   return isSelected ? (
@@ -97,8 +98,6 @@ function NetworkFilterPill({
   testID = 'earn-network-pill',
   networks,
   selectedNetworkIds,
-  networkAssetCounts,
-  countLabel,
   isOpen,
   onOpenChange,
   onSelect,
@@ -109,8 +108,8 @@ function NetworkFilterPill({
   networks: IServerNetwork[];
   /** The network picked, or none for all of them */
   selectedNetworkIds: string[];
-  networkAssetCounts: Record<string, number>;
-  /** What the list's numbers count ("Tokens"), over their column */
+  networkAssetCounts?: Record<string, number>;
+  /** Kept for caller compatibility; counts are intentionally omitted in the menu */
   countLabel?: string;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
@@ -140,46 +139,29 @@ function NetworkFilterPill({
 
   const list = (
     <YStack
-      py="$2"
+      py="$1.5"
       {...(isDesktopDesign
         ? { role: 'radiogroup' as const, 'aria-label': selectNetworkLabel }
         : undefined)}
     >
-      {/* The numbers' column named once, ending where the numbers do: bare,
-          a "29" beside a network said nothing of what it counted (11-10) */}
-      {countLabel ? (
-        <XStack
-          testID={`${testID}-count-label`}
-          h="$6"
-          mx="$2"
-          px="$3"
-          gap="$3"
-          ai="center"
-          jc="flex-end"
-        >
-          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-            {countLabel}
-          </SizableText>
-          <Stack w="$5" />
-        </XStack>
-      ) : null}
       <ListItem
         testID={`${testID}-option-all`}
-        h={48}
-        mx="$2"
-        px="$3"
-        gap="$3"
-        borderRadius="$3"
+        h={40}
+        mx="$1.5"
+        px="$2.5"
+        gap="$2.5"
+        borderRadius="$2"
         renderAvatar={
           <NetworkAvatarBase
             // Drawn as the all-networks glyph; no logo to load
             logoURI=""
             isAllNetworks
             allNetworksIconProps={{ color: '$iconActive' }}
-            size="$8"
+            size="$6"
           />
         }
         title={allNetworksLabel}
+        titleProps={{ size: '$bodyMdMedium' }}
         onPress={onReset}
         {...(isDesktopDesign
           ? {
@@ -193,25 +175,25 @@ function NetworkFilterPill({
       </ListItem>
       {networks.map((network) => {
         const isSelected = selectedNetworkIds.includes(network.id);
-        const count = networkAssetCounts[network.id] ?? 0;
         const selectNetwork = () => onSelect(network.id);
         return (
           <ListItem
             key={network.id}
             testID={`${testID}-option-${network.id}`}
-            h={48}
-            mx="$2"
-            px="$3"
-            gap="$3"
-            borderRadius="$3"
+            h={40}
+            mx="$1.5"
+            px="$2.5"
+            gap="$2.5"
+            borderRadius="$2"
             renderAvatar={
               <NetworkAvatarBase
                 logoURI={network.logoURI}
                 networkName={network.name}
-                size="$8"
+                size="$6"
               />
             }
             title={network.name}
+            titleProps={{ size: '$bodyMdMedium' }}
             onPress={selectNetwork}
             {...(isDesktopDesign
               ? {
@@ -221,15 +203,6 @@ function NetworkFilterPill({
                 }
               : undefined)}
           >
-            {count > 0 ? (
-              <SizableText
-                size="$bodyMd"
-                color="$textSubdued"
-                fontVariant={['tabular-nums']}
-              >
-                {String(count)}
-              </SizableText>
-            ) : null}
             <NetworkOptionCheck isSelected={isSelected} />
           </ListItem>
         );
@@ -295,7 +268,7 @@ function NetworkFilterPill({
         open={isOpen}
         onOpenChange={onOpenChange}
         placement="bottom-end"
-        floatingPanelProps={{ width: 320, maxHeight: LIST_MAX_HEIGHT }}
+        floatingPanelProps={{ width: MENU_WIDTH, maxHeight: LIST_MAX_HEIGHT }}
         renderTrigger={
           <Stack
             testID={`${testID}-more`}

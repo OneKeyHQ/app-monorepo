@@ -48,4 +48,50 @@ describe('reading staking config token addresses in one call', () => {
       ]),
     ).rejects.toThrow('settings unavailable');
   });
+
+  it('excludes native coin addresses such as Aptos APT, Cosmos ATOM and Sui SUI', async () => {
+    const getNativeTokenAddress = jest.fn(
+      async ({ networkId }: { networkId: string }) => {
+        if (networkId === 'aptos--1') return '0x1::aptos_coin::AptosCoin';
+        if (networkId === 'cosmos--cosmoshub-4') return 'uatom';
+        return '';
+      },
+    );
+    const service = new ServiceStaking({
+      backgroundApi: { serviceToken: { getNativeTokenAddress } },
+    });
+    jest
+      .spyOn(service, 'getStakingConfigs')
+      .mockImplementation(async ({ symbol }) => {
+        const bySymbol: Record<string, string> = {
+          APT: '0x1::aptos_coin::AptosCoin',
+          ATOM: 'uatom',
+          SUI: '0x2::sui::SUI',
+          USDC: '0xbae207659db88bea0cbead6da0ed00aac12edcdda169e591cd41c94180b46f3b',
+        };
+        return {
+          enabled: true,
+          tokenAddress: bySymbol[symbol] ?? '',
+        } as Awaited<ReturnType<typeof service.getStakingConfigs>>;
+      });
+    await expect(
+      service.getStakingConfigTokenAddresses([
+        { networkId: 'aptos--1', provider: 'everstake', symbol: 'APT' },
+        {
+          networkId: 'cosmos--cosmoshub-4',
+          provider: 'everstake',
+          symbol: 'ATOM',
+        },
+        { networkId: 'sui--mainnet', provider: 'momentum', symbol: 'SUI' },
+        { networkId: 'sui--mainnet', provider: 'momentum', symbol: 'USDC' },
+      ]),
+    ).resolves.toEqual([
+      null,
+      null,
+      null,
+      '0xbae207659db88bea0cbead6da0ed00aac12edcdda169e591cd41c94180b46f3b',
+    ]);
+    // Native token address lookup is deduplicated per networkId
+    expect(getNativeTokenAddress).toHaveBeenCalledTimes(3);
+  });
 });
