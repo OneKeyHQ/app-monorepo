@@ -187,6 +187,9 @@ it('draws only the selected coin and range and immediately replays them on retur
   expect(visit.queryByTestId('drawn-history')?.textContent).toBe(line(100));
   await tick();
   fireEvent.click(visit.getByRole('button', { name: '1W' }));
+  expect(fetchCandles).toHaveBeenLastCalledWith(
+    expect.objectContaining({ coin: 'BTC', interval: '1h' }),
+  );
   expect(visit.queryByTestId('drawn-history')).toBeNull();
   await tick();
   expect(visit.getByTestId('drawn-history').textContent).toBe(line(101));
