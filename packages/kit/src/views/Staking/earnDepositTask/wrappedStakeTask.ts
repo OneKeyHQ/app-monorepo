@@ -352,14 +352,14 @@ export async function runWrappedStakeTask({
               !(await beforeDepositTaskSend(step.kind, taskSignal)))
           ) {
             throw new OneKeyLocalError(
-              formatMessage(ETranslations.privacy_error_review_expired__msg),
+              formatMessage(ETranslations.global_try_again),
             );
           }
           if (step.kind === 'deposit') {
             const allowance = await fetchAllowance();
             if (!isTaskCurrent() || taskSignal.aborted) {
               throw new OneKeyLocalError(
-                formatMessage(ETranslations.privacy_error_review_expired__msg),
+                formatMessage(ETranslations.global_try_again),
               );
             }
             if (allowance.lt(amountBN)) {
@@ -372,7 +372,7 @@ export async function runWrappedStakeTask({
             await verifyWrappedBalance();
             if (!isTaskCurrent() || taskSignal.aborted) {
               throw new OneKeyLocalError(
-                formatMessage(ETranslations.privacy_error_review_expired__msg),
+                formatMessage(ETranslations.global_try_again),
               );
             }
           }
@@ -382,7 +382,7 @@ export async function runWrappedStakeTask({
             taskSignal.aborted
           ) {
             throw new OneKeyLocalError(
-              formatMessage(ETranslations.privacy_error_review_expired__msg),
+              formatMessage(ETranslations.global_try_again),
             );
           }
         },

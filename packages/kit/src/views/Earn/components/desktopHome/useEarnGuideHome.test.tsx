@@ -347,22 +347,22 @@ it('hides until the next launch, Undo bringing it back from the latest hide only
   expect(mockClosers[1]).toHaveBeenCalledTimes(1);
 });
 
-it('rejects old callbacks as soon as the selection changes', () => {
+it('acts on the guide a press was shown on, even when the selection changes under it', () => {
   const { result } = renderHome();
   const old = result.current;
   act(() => {
     switchAccount();
-    old.onEarn();
     old.onFold();
-    old.onOpenStep();
     old.onHide();
     old.onConnectWallet();
+    old.onEarn();
   });
-  expect(mockSetCollapsed).not.toHaveBeenCalled();
-  expect(mockNavigate).not.toHaveBeenCalled();
-  expect(mockHide).not.toHaveBeenCalled();
-  expect(mockToast).not.toHaveBeenCalled();
-  expect(mockShowSelector).not.toHaveBeenCalled();
+  expect(mockSetCollapsed).toHaveBeenCalledWith('account-a', true);
+  expect(mockHide).toHaveBeenCalledWith('account-a');
+  expect(mockToast).toHaveBeenCalledTimes(1);
+  expect(mockShowSelector).toHaveBeenCalledTimes(1);
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
+  expect(mockSetCollapsed).not.toHaveBeenCalledWith('account-b', true);
 });
 
 it("undoes the originating account's hide after the selection changes", () => {

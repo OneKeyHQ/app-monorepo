@@ -1,7 +1,5 @@
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import {
-  cloneElement,
-  isValidElement,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -146,7 +144,6 @@ import {
 } from '../../../utils/utils';
 import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
 
-import { ExternalOwnerRetainedView } from './ExternalOwnerRetainedView';
 import { resolveStakeInitialAllowanceTarget } from './StakeSection.utils';
 
 import type {
@@ -162,32 +159,6 @@ function isSameStakeAsset(a: IEarnTokenItem, b: IEarnTokenItem) {
     normalizeStakeTokenAddress(a.info) === normalizeStakeTokenAddress(b.info) &&
     a.info.symbol.toLowerCase() === b.info.symbol.toLowerCase()
   );
-}
-
-function disableRetainedStakeForm(content: ReactElement): ReactElement {
-  if (
-    content.type === EarnBalanceNoteContext.Provider &&
-    isValidElement<{ children?: ReactNode }>(content)
-  ) {
-    const form = content.props.children;
-    if (
-      isValidElement<{ isDisabled?: boolean }>(form) &&
-      (form.type === ManagePosition || form.type === EarnStakeForm)
-    ) {
-      return cloneElement(
-        content,
-        {},
-        cloneElement(form, { isDisabled: true }),
-      );
-    }
-  }
-  if (
-    content.type === EarnRouterSwapDepositForm &&
-    isValidElement<{ isDisabled?: boolean }>(content)
-  ) {
-    return cloneElement(content, { isDisabled: true });
-  }
-  return content;
 }
 
 const StakeSectionContent = ({
@@ -809,7 +780,9 @@ const StakeSectionContent = ({
         );
         if (isCurrent()) {
           Toast.error({
-            title: intl.formatMessage({ id: ETranslations.global_unknown }),
+            title: intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            }),
           });
         }
       } finally {
@@ -2169,11 +2142,18 @@ const StakeSectionContent = ({
         });
         return false;
       }
-      if (!destinationKey || (await refreshEarnFunding(destinationKey))) {
+      if (!destinationKey) {
         Toast.error({
           title: intl.formatMessage({
-            id: ETranslations.earn_pending_transactions_data_out_of_sync,
+            id: ETranslations.global_an_error_occurred,
           }),
+        });
+        return false;
+      }
+      // An earlier swap into this deposit is still on record: the form shows it
+      if (await refreshEarnFunding(destinationKey)) {
+        Toast.message({
+          title: intl.formatMessage({ id: ETranslations.global_pending }),
         });
         return false;
       }
@@ -2489,28 +2469,6 @@ const StakeSectionContent = ({
     ],
   );
 
-  const renderPayForm = (content: ReactElement) => {
-    if (!canPayWith || !pay.isExternalOwner) return content;
-    return (
-      <ExternalOwnerRetainedView
-        scopeKey={JSON.stringify([
-          accountId,
-          networkId,
-          providerName,
-          protocolInfo?.vault,
-          borrowMarketAddress,
-          borrowReserveAddress,
-        ])}
-        ownerToken={pay.owner?.token}
-        pending={!pay.isLoaded || !pay.owner?.isCurrent()}
-        pendingContent={pay.hasError ? content : <Spinner />}
-        disableRetainedContent={disableRetainedStakeForm}
-      >
-        {content}
-      </ExternalOwnerRetainedView>
-    );
-  };
-
   // If no required data, render placeholder to maintain layout. With Pay
   // with it also waits for the wallet, so the form doesn't change kind once
   // the token it starts on is known; and where the form buys with one of
@@ -2519,14 +2477,14 @@ const StakeSectionContent = ({
   // a moment later would build it again, restarting what it shows
   const isStakeAssetComing = isWaitingForStakeAsset;
   if (canPayWith && pay.hasError) {
-    return renderPayForm(
+    return (
       <YStack>
         <EarnAccountMarketsError
           testID="earn-deposit-wallet-retry"
           onRetry={() => pay.refresh()}
         />
         {stakeBeforeFooter}
-      </YStack>,
+      </YStack>
     );
   }
   if (
@@ -2540,7 +2498,7 @@ const StakeSectionContent = ({
       borrowReserveAddress !== undefined &&
       (borrowAction === 'supply' || borrowAction === 'borrow')
     ) {
-      return renderPayForm(
+      return (
         <ManagePosition
           accountId={accountId}
           accountAddress={isExternalForm ? borrowAccountAddress : undefined}
@@ -2562,7 +2520,7 @@ const StakeSectionContent = ({
           offerSwitch={offerSwitch}
           isInModalContext={isInModalContext}
           isEarnForm
-        />,
+        />
       );
     }
     // Once the protocol is known, the protocol's own layout (Pendle's line,
@@ -2586,7 +2544,7 @@ const StakeSectionContent = ({
     if (!standInImage && !standInToken && !isPendleProvider) {
       standInImage = fallbackTokenImageUri;
     }
-    return renderPayForm(
+    return (
       <EarnStakeForm
         onLegacyApprovalCleared={onLegacyApprovalCleared}
         isLegacyApprovalBlocked={isLegacyApprovalBlocked}
@@ -2618,7 +2576,7 @@ const StakeSectionContent = ({
         tokenSelectorTriggerProps={
           hasRequiredData ? stakeTokenSelectorTriggerProps : undefined
         }
-      />,
+      />
     );
   }
 
@@ -2683,7 +2641,7 @@ const StakeSectionContent = ({
       !Number.isInteger(depositTokenToBuy.decimals) ||
       depositTokenToBuy.decimals < 0
     ) {
-      return renderPayForm(
+      return (
         <Notice
           type="critical"
           title={intl.formatMessage({
@@ -2699,7 +2657,7 @@ const StakeSectionContent = ({
                 }
               : undefined
           }
-        />,
+        />
       );
     }
     // The wallet's entry for the token the swap buys, for its price
@@ -2725,7 +2683,7 @@ const StakeSectionContent = ({
         id: ETranslations.swap_review_you_receive,
       });
     }
-    return renderPayForm(
+    return (
       <EarnRouterSwapDepositForm
         // Another provider or token starts the form over
         key={`${providerName}|${protocolInfo?.vault ?? ''}|${payToken.key}`}
@@ -2796,11 +2754,11 @@ const StakeSectionContent = ({
           ) : undefined
         }
         offerSwitch={offerSwitch}
-      />,
+      />
     );
   }
 
-  return renderPayForm(
+  return (
     <EarnBalanceNoteContext.Provider value={payBalanceNote}>
       {isBorrowStake ? (
         <ManagePosition
@@ -3057,7 +3015,7 @@ const StakeSectionContent = ({
           />
         )
       )}
-    </EarnBalanceNoteContext.Provider>,
+    </EarnBalanceNoteContext.Provider>
   );
 };
 

@@ -1202,7 +1202,7 @@ it('does not initialize the earlier draft if the external identity changes befor
   );
 });
 
-it('restores an external return draft only for its verified original owner', () => {
+it('restores an external return draft for its owner and starts another owner fresh', () => {
   mockRun.fundedSupplyAmount = undefined;
   mockAccountId = 'external--wc--loan-test--0';
   mockDraftOwner = { accountId: mockAccountId, ownerToken: 'owner-a' };
@@ -1214,8 +1214,11 @@ it('restores an external return draft only for its verified original owner', () 
   ).toBe('7');
   mockExternalOwnerToken = 'owner-b';
   view.rerender(<EarnLoanRouter />);
-  expect(screen.getByTestId('earn-loan-draft-back')).toBeTruthy();
-  expect(screen.queryByTestId('earn-loan-collateral-input')).toBeNull();
+  expect(screen.queryByTestId('earn-loan-draft-back')).toBeNull();
+  expect(
+    (screen.getByTestId('earn-loan-collateral-input') as HTMLInputElement)
+      .value,
+  ).toBe('');
   mockExternalOwnerToken = 'owner-a';
   view.rerender(<EarnLoanRouter />);
   expect(
@@ -1224,13 +1227,16 @@ it('restores an external return draft only for its verified original owner', () 
   ).toBe('7');
 });
 
-it('rejects an external return draft without an owner token', () => {
+it('starts an external return draft with no owner token on a fresh form', () => {
   mockAccountId = 'external--wc--loan-test--0';
   mockDraftOwner = { accountId: mockAccountId };
   mockExternalOwnerToken = 'owner-a';
   render(<EarnLoanRouter />);
-  expect(screen.getByTestId('earn-loan-draft-back')).toBeTruthy();
-  expect(screen.queryByTestId('earn-loan-collateral-input')).toBeNull();
+  expect(screen.queryByTestId('earn-loan-draft-back')).toBeNull();
+  expect(
+    (screen.getByTestId('earn-loan-collateral-input') as HTMLInputElement)
+      .value,
+  ).toBe('');
 });
 
 it('keeps each wallet draft paired with the asset it was entered for', () => {

@@ -718,15 +718,8 @@ function EarnLoanRouterPage() {
     draftLegacyScope && draftOwner?.ownerToken
       ? JSON.stringify([draftLegacyScope, draftOwner.ownerToken])
       : draftLegacyScope;
-  const isExternalDraft = isEarnOwnerGuardedAccount(draftOwner?.accountId);
-  const untrustedExternalDraft = Boolean(
-    isExternalDraft &&
-    (!isExternalLoan ||
-      (ownerReady &&
-        (!draftOwner?.ownerToken ||
-          draftOwner.ownerToken !== owner.ownerToken ||
-          draftOwner.accountId !== loanAccount.accountId))),
-  );
+  // A draft is kept under its owner's scope: another owner (or a draft with
+  // no owner token) finds nothing there and starts on a fresh form
   const initialDraftScope = draftOwnerScope ?? walletScope;
   const initialScopeRef = useRef(initialDraftScope);
   const freshExternalDraftInitialized = useRef(
@@ -3775,13 +3768,11 @@ function EarnLoanRouterPage() {
   const { acknowledgeDone } = run;
   const isClosingDone = useRef(false);
   const closeDone = useCallback(
-    async (openPortfolio: boolean) => {
+    (openPortfolio: boolean) => {
       if (isClosingDone.current) return;
       isClosingDone.current = true;
-      if (!(await acknowledgeDone())) {
-        isClosingDone.current = false;
-        return;
-      }
+      // Closing always closes: what the Done kept is let go of on the way
+      void acknowledgeDone();
       if (!openPortfolio) {
         // Done goes back to where the window was opened (12-06 Q2 rule 2)
         navigation.pop();
@@ -4639,9 +4630,9 @@ function EarnLoanRouterPage() {
         onCancelText={intl.formatMessage({
           id: ETranslations.earn_my_portfolio__title,
         })}
-        onCancel={() => void closeDone(true)}
+        onCancel={() => closeDone(true)}
         onConfirmText={intl.formatMessage({ id: ETranslations.global_done })}
-        onConfirm={() => void closeDone(false)}
+        onConfirm={() => closeDone(false)}
         buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
         cancelButtonProps={{
           ...EARN_HALF_BUTTON,
@@ -4657,28 +4648,6 @@ function EarnLoanRouterPage() {
     action
   );
 
-  if (untrustedExternalDraft) {
-    return (
-      <Page>
-        <Page.Header
-          title={intl.formatMessage({ id: ETranslations.earn_loans__action })}
-        />
-        <Page.Body>
-          <YStack p="$5" gap="$3">
-            <SizableText color="$textSubdued">
-              {intl.formatMessage({ id: ETranslations.global_failed })}
-            </SizableText>
-            <Button
-              testID="earn-loan-draft-back"
-              onPress={() => navigation.popStack()}
-            >
-              {intl.formatMessage({ id: ETranslations.global_back })}
-            </Button>
-          </YStack>
-        </Page.Body>
-      </Page>
-    );
-  }
   if (!isSelectorStorageReady || (isExternalLoan && !ownerReady)) {
     return (
       <Page>

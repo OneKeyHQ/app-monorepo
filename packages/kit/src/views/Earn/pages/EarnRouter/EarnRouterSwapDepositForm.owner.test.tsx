@@ -859,7 +859,7 @@ describe.each([
       await act(async () => fireEvent.click(action()));
       await act(async () => jest.advanceTimersByTimeAsync(0));
       expect(Toast.error).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'buy_error_quote_expired__msg' }),
+        expect.objectContaining({ title: 'global.try_again' }),
       );
       expect(
         screen.getByRole('button', { name: 'swap_page.button_refresh_quotes' }),

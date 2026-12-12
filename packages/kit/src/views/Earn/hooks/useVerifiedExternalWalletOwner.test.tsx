@@ -46,6 +46,12 @@ function account(selected: number) {
   };
 }
 
+// What the selector holds when a check reads it, as the hooks read it
+const mockReadSelector = () => ({
+  selected: { othersWalletAccountId: accountId },
+  active: { dbAccount: mockDbMissing ? undefined : account(mockSelected) },
+});
+
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
@@ -94,14 +100,17 @@ jest.mock('./useEarnSelectorRevision', () => {
   return {
     useEarnSelectorRevision: () => {
       const version = mockSelectorVersion;
+      const isCurrent = useCallback(
+        () => version === mockSelectorVersion,
+        [version],
+      );
       return {
         version,
         isAligned: mockAligned,
+        read: mockReadSelector,
         subscribeToChanges: () => () => undefined,
-        isCurrent: useCallback(
-          () => version === mockSelectorVersion,
-          [version],
-        ),
+        isCurrent,
+        isSelectionCurrent: isCurrent,
       };
     },
   };
@@ -156,9 +165,11 @@ it('requires matching live and selector identities and restores the original opa
   mockGetDBAccount.mockResolvedValue(account(1));
   act(() => {
     emit('AccountUpdate');
-    expect(old()).toBe(false);
+    // A routine update checks again behind the owner on screen
+    expect(old()).toBe(true);
   });
   await waitFor(() => expect(view.result.current.isReady).toBe(false));
+  expect(old()).toBe(false);
   mockSelected = 1;
   mockSelectorVersion += 1;
   view.rerender();
@@ -323,6 +334,40 @@ it('does not carry an external owner token to an ordinary account', async () => 
   view.rerender({ id: 'hd--account' });
   expect(view.result.current.isReady).toBe(true);
   expect(view.result.current.ownerToken).toBeUndefined();
+});
+
+it('keeps the owner, its token and its callbacks through a chain switch', async () => {
+  const onChain = (chain: string) => ({
+    ...account(0),
+    createAtNetwork: chain,
+    connectedAddresses: { [chain]: '0xaaa,0xbbb', evm: '0xaaa,0xbbb' },
+    selectedAddress: { [chain]: 0, evm: 0 },
+  });
+  mockGetDBAccount.mockImplementation(async () => onChain('evm--1'));
+  const view = renderHook(() => useVerifiedExternalWalletOwner(accountId));
+  await waitFor(() => expect(view.result.current.isReady).toBe(true));
+  const { ownerToken, validationRevision, sharedRevision, isCurrent } =
+    view.result.current;
+  expect(validationRevision).toBe(ownerToken);
+  expect(sharedRevision).toBe(ownerToken);
+  // MetaMask files the same addresses under the new chain
+  expect(getExternalAccountIdentity(onChain('evm--8453'), accountId)).toBe(
+    getExternalAccountIdentity(onChain('evm--1'), accountId),
+  );
+  mockGetDBAccount.mockImplementation(async () => onChain('evm--8453'));
+  act(() => emit('AccountUpdate'));
+  expect(isCurrent()).toBe(true);
+  await act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  });
+  view.rerender();
+  expect(view.result.current.isReady).toBe(true);
+  expect(view.result.current.hasError).toBe(false);
+  expect(view.result.current.ownerToken).toBe(ownerToken);
+  expect(view.result.current.validationRevision).toBe(validationRevision);
+  expect(isCurrent()).toBe(true);
 });
 
 it('treats EVM address casing as the same identity but preserves Solana casing', () => {

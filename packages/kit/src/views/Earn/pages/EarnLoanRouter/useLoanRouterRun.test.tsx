@@ -751,7 +751,7 @@ it('keeps funded receipts hidden while the current owner is unverified', async (
   await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
 });
 
-it('restores a confirmed borrowed amount after reopening and acknowledges the original receipt', async () => {
+it('shows the Done of a borrow that landed unseen once, never again after the window closes', async () => {
   setSubmitted(borrowKey, 'borrow-tx', '4', {
     scope: supplyKey,
     txId: 'supply-tx',
@@ -783,23 +783,43 @@ it('restores a confirmed borrowed amount after reopening and acknowledges the or
       supplied: true,
     }),
   );
-  expect(releaseEarnFunding).not.toHaveBeenCalled();
-  expect(confirm).not.toHaveBeenCalled();
-  first.unmount();
-
-  const reopenedDone = jest.fn();
-  const reopened = renderHook(() =>
-    useLoanRouterRun({ ...plan, onDone: reopenedDone }),
+  // The Done showed, so its receipt goes with it
+  await waitFor(() =>
+    expect(completeEarnFunding).toHaveBeenCalledWith(borrowKey, 'borrow-tx'),
   );
-  await waitFor(() => expect(reopenedDone).toHaveBeenCalledTimes(1));
-  expect(confirm).not.toHaveBeenCalled();
-  await act(async () => {
-    await reopened.result.current.acknowledgeDone();
-  });
-  expect(completeEarnFunding).toHaveBeenCalledWith(borrowKey, 'borrow-tx');
   expect(releaseEarnFunding).not.toHaveBeenCalled();
   expect(store.has(supplyKey)).toBe(false);
   expect(store.has(borrowKey)).toBe(false);
+  expect(confirm).not.toHaveBeenCalled();
+  // Closed with X or Back: the next opening starts on the form
+  first.unmount();
+  const reopenedDone = jest.fn();
+  renderHook(() => useLoanRouterRun({ ...plan, onDone: reopenedDone }));
+  await act(async () => {});
+  expect(reopenedDone).not.toHaveBeenCalled();
+});
+
+it('lets the Done close when its receipt cannot be let go of', async () => {
+  store.set(borrowKey, {
+    status: 'funded',
+    txId: 'borrow-tx',
+    receivedAmount: '4',
+  });
+  jest
+    .mocked(releaseEarnFunding)
+    .mockRejectedValue(new OneKeyLocalError('storage unavailable'));
+  const onDone = jest.fn();
+  const { result } = renderHook(() => useLoanRouterRun({ ...plan, onDone }));
+  await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    await expect(result.current.acknowledgeDone()).resolves.toBeUndefined();
+  });
+  expect(releaseEarnFunding).toHaveBeenCalledWith(
+    borrowKey,
+    'borrow-tx',
+    'funded',
+  );
+  expect(Toast.error).not.toHaveBeenCalled();
 });
 
 it('does not attribute or clear collateral from a different route when acknowledging the same borrow', async () => {
@@ -1145,14 +1165,14 @@ it('authorizes WETH, settles the native position, and then borrows', async () =>
   expect(
     jest.mocked(readLoanRoutePosition).mock.invocationCallOrder[1],
   ).toBeLessThan(buildBorrow.mock.invocationCallOrder[0]);
-  expect(store.get(nativeSupplyKey)).toEqual(
-    expect.objectContaining({
-      status: 'funded',
-      receivedAmount: '1',
-      txId: 'supply-tx',
-    }),
+  expect(settleEarnFunding).toHaveBeenCalledWith(
+    nativeSupplyKey,
+    'supply-tx',
+    '1',
   );
   expect(onDone).toHaveBeenCalledTimes(1);
+  // The Done showed: the supply its loan drew on goes with its receipt
+  await waitFor(() => expect(store.has(nativeSupplyKey)).toBe(false));
 });
 
 it('rejects a mismatched wrapped token before requesting allowance or supply', async () => {
@@ -1197,7 +1217,7 @@ it('rejects a mismatched wrapped token before requesting allowance or supply', a
   expect(confirm).not.toHaveBeenCalled();
 });
 
-it('reconciles a submitted wrapped supply using the canonical native position', async () => {
+it('settles a submitted wrapped supply the chain ran, whatever the figures show yet', async () => {
   const buildSupply = jest.spyOn(
     backgroundApiProxy.serviceStaking,
     'borrowBuildSupplyTransaction',
@@ -1222,22 +1242,92 @@ it('reconciles a submitted wrapped supply using the canonical native position', 
   });
   jest
     .mocked(readLoanRoutePosition)
-    .mockResolvedValue({ collateralSupplied: '1' } as Awaited<
+    .mockResolvedValue({ collateralSupplied: '0' } as Awaited<
       ReturnType<typeof readLoanRoutePosition>
     >);
   const { result } = renderHook(() =>
     useLoanRouterRun({ ...nativePlan, onDone: jest.fn() }),
   );
   await act(async () => result.current.reconcile());
-  expect(readLoanRoutePosition).toHaveBeenCalledWith(
-    expect.objectContaining({ route: nativeRoute }),
-  );
   expect(settleEarnFunding).toHaveBeenCalledWith(
     nativeSupplyKey,
     'supply-tx',
     '1',
   );
   expect(buildSupply).not.toHaveBeenCalled();
+});
+
+it("goes on to the loan once its supply lands, even while the market's figures lag", async () => {
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'fetchTokenAllowance')
+    .mockResolvedValue({ allowance: '1000000000', allowanceParsed: '1000' });
+  jest
+    .spyOn(backgroundApiProxy.serviceAccount, 'getAccount')
+    .mockResolvedValue(ownerAccount);
+  jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'borrowBuildSupplyTransaction')
+    .mockResolvedValue({ tx: '{}', orderId: 'supply-order' });
+  const buildBorrow = jest
+    .spyOn(backgroundApiProxy.serviceStaking, 'borrowBuildBorrowTransaction')
+    .mockResolvedValue({ tx: '{}', orderId: 'borrow-order' });
+  // The figures never show the new collateral
+  jest
+    .mocked(readLoanRoutePosition)
+    .mockResolvedValue({ collateralSupplied: '0' } as Awaited<
+      ReturnType<typeof readLoanRoutePosition>
+    >);
+  confirm.mockImplementation(
+    async ({ stakingInfo, onBeforeSend, onSuccess }) => {
+      const txid = stakingInfo?.receive ? 'borrow-tx' : 'supply-tx';
+      await onBeforeSend?.({
+        unsignedTxs: [
+          {
+            uuid: `${txid}-uuid`,
+            accountId: 'account',
+            networkId,
+          } as IUnsignedTxPro,
+        ],
+      });
+      onSuccess?.([
+        {
+          signedTx: { txid, rawTx: '', encodedTx: null },
+          decodedTx: {
+            txid,
+            owner: '0xowner',
+            signer: '0xowner',
+            nonce: 1,
+            actions: [],
+            status: EDecodedTxStatus.Pending,
+            networkId,
+            accountId: 'account',
+            extraInfo: null,
+          },
+        },
+      ]);
+    },
+  );
+  const onDone = jest.fn();
+  const { result } = renderHook(() => useLoanRouterRun({ ...plan, onDone }));
+  jest.useFakeTimers();
+  try {
+    await act(async () => {
+      const running = result.current.start({
+        ...plan,
+        collateralAmount: '10',
+        borrowAmount: '4',
+      });
+      await jest.advanceTimersByTimeAsync(20_000);
+      await running;
+    });
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(settleEarnFunding).toHaveBeenCalledWith(supplyKey, 'supply-tx', '10');
+  expect(buildBorrow).toHaveBeenCalledWith(
+    expect.objectContaining({ amount: '4' }),
+  );
+  expect(onDone).toHaveBeenCalledTimes(1);
+  expect(Toast.error).not.toHaveBeenCalled();
 });
 
 it('allows a cancelled WETH approval to be retried without building supply', async () => {

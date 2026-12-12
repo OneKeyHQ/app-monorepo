@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { isEmpty } from 'lodash';
@@ -8,7 +8,6 @@ import {
   Page,
   SizableText,
   Skeleton,
-  Spinner,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -51,7 +50,6 @@ import { EManagePositionType, useManagePage } from '../hooks/useManagePage';
 import { shouldBlockManagePageAction } from '../hooks/useManagePage.utils';
 
 import { AdaManageContent } from './AdaManageContent';
-import { ExternalOwnerRetainedView } from './ExternalOwnerRetainedView';
 import { LOADING_HEADER_CONTROLS } from './HeaderRight';
 import { ManagePageV2Content } from './ManagePageV2Content';
 import { NormalManageContent } from './NormalManageContent';
@@ -628,6 +626,7 @@ export function ManagePositionContent({
     isLoading,
     isStaleData,
     ownerError,
+    loadFailed,
     retryOwner,
   } = useManagePage({
     accountId,
@@ -1050,58 +1049,41 @@ export function ManagePositionContent({
     return null;
   }, [alertsHolding, alerts, shouldShowWarning, warningElement]);
 
-  const renderScopedPage = (content: ReactElement) => {
-    if (!isExternalOwner) return content;
-    return (
-      <ExternalOwnerRetainedView
-        scopeKey={JSON.stringify([
-          accountId,
-          indexedAccountId,
-          networkId,
-          symbol,
-          provider,
-          vault,
-          type,
-          marketAddress,
-          reserveAddress,
-        ])}
-        ownerToken={externalOwner.ownerToken}
-        pending={
-          !externalOwner.isReady ||
-          isStaleData ||
-          ownerError ||
-          (isLoading && !managePageData)
-        }
-        pendingContent={ownerError ? content : <Spinner />}
-      >
-        {content}
-      </ExternalOwnerRetainedView>
-    );
-  };
-
   if (ownerError) {
-    return renderScopedPage(
+    return (
       <EarnAccountMarketsError
         testID="earn-manage-owner-retry"
         onRetry={async () => {
           await retryOwner();
         }}
-      />,
+      />
+    );
+  }
+
+  // A read that failed offers Retry, rather than the no-address warning
+  if (loadFailed && !managePageData && !isLoading) {
+    return (
+      <EarnAccountMarketsError
+        testID="earn-manage-load-retry"
+        onRetry={async () => {
+          await refreshManageData();
+        }}
+      />
     );
   }
 
   if (isLoading && !managePageData) {
     if (isSpecialManage) {
-      return renderScopedPage(
+      return (
         <SpecialManageSectionShell
           fallbackTokenImageUri={fallbackTokenImageUri}
           symbol={symbol}
           isInModalContext={isInModalContext}
-        />,
+        />
       );
     }
 
-    return renderScopedPage(
+    return (
       <ManageSectionShell
         type={type}
         defaultTab={defaultTab}
@@ -1121,7 +1103,7 @@ export function ManagePositionContent({
         hidesTabLine={hidesTabLine}
         hasProtocolSwitch={Boolean(stakeProtocolSwitchConfig)}
         isInModalContext={isInModalContext}
-      />,
+      />
     );
   }
 
@@ -1130,10 +1112,10 @@ export function ManagePositionContent({
     'market'
   ) {
     if (shouldShowWarning && warningElement) {
-      return renderScopedPage(<YStack px="$5">{warningElement}</YStack>);
+      return <YStack px="$5">{warningElement}</YStack>;
     }
 
-    return renderScopedPage(
+    return (
       <ManagePageV2Content
         networkId={networkId}
         symbol={symbol}
@@ -1165,7 +1147,7 @@ export function ManagePositionContent({
         showApyDetail={showApyDetail}
         ongoingValidator={ongoingValidator}
         managePageData={managePageData}
-      />,
+      />
     );
   }
 
@@ -1175,13 +1157,13 @@ export function ManagePositionContent({
     // Show warnings that still require explicit remediation, such as BTC-only
     // firmware on unsupported networks or connected wallets missing an address.
     if (shouldShowWarning && warningElement) {
-      return renderScopedPage(<YStack px="$5">{warningElement}</YStack>);
+      return <YStack px="$5">{warningElement}</YStack>;
     }
     if (!managePageData?.holdings && !noConnectedWalletFooterAction) {
-      return renderScopedPage(<></>);
+      return <></>;
     }
 
-    return renderScopedPage(
+    return (
       <USDEManageContent
         managePageData={managePageData}
         networkId={networkId}
@@ -1200,13 +1182,13 @@ export function ManagePositionContent({
         beforeFooter={specialBeforeFooter}
         footerActionOverride={footerAction}
         fallbackTokenImageUri={fallbackTokenImageUri}
-      />,
+      />
     );
   }
 
   // ADA special rendering (Stakefish provider)
   if (isADAManage) {
-    return renderScopedPage(
+    return (
       <AdaManageContent
         managePageData={managePageData}
         networkId={networkId}
@@ -1226,12 +1208,12 @@ export function ManagePositionContent({
         stakeTag={resolvedProtocolInfo?.stakeTag}
         onIndicatorRefresh={refreshManageData}
         onRefreshPendingRef={refreshPendingRef}
-      />,
+      />
     );
   }
 
   // Normal deposit/withdraw rendering
-  return renderScopedPage(
+  return (
     <NormalManageContent
       actionsBlocked={isSwitchingProtocol}
       withdrawApprovalUnavailable={withdrawApprovalUnavailable}
@@ -1277,6 +1259,6 @@ export function ManagePositionContent({
       utm={utm}
       ongoingValidator={ongoingValidator}
       managePageData={managePageData}
-    />,
+    />
   );
 }

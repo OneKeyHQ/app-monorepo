@@ -351,7 +351,6 @@ const handleServerExecutedOrder = async ({
   onFail,
   isCurrent,
   isResultCurrent,
-  verifyCurrentAccount,
   provider,
   vault,
 }: {
@@ -363,7 +362,6 @@ const handleServerExecutedOrder = async ({
   vault?: string;
   isCurrent?: () => boolean;
   isResultCurrent?: () => boolean;
-  verifyCurrentAccount?: () => Promise<boolean>;
   onSuccess?: IModalSendParamList['SendConfirm']['onSuccess'];
   onFail?: IModalSendParamList['SendConfirm']['onFail'];
 }) => {
@@ -377,21 +375,13 @@ const handleServerExecutedOrder = async ({
       })
       .catch(() => undefined);
   };
-  if (
-    (isCurrent && !isCurrent()) ||
-    (verifyCurrentAccount && !(await verifyCurrentAccount())) ||
-    (isCurrent && !isCurrent())
-  ) {
+  if (isCurrent && !isCurrent()) {
     trackDetachedOrder();
     return false;
   }
   const { showServerExecutedOrderDialog } =
     await import('../components/ServerExecutedOrderDialog');
-  if (
-    (isCurrent && !isCurrent()) ||
-    (verifyCurrentAccount && !(await verifyCurrentAccount())) ||
-    (isCurrent && !isCurrent())
-  ) {
+  if (isCurrent && !isCurrent()) {
     trackDetachedOrder();
     return false;
   }
@@ -401,11 +391,7 @@ const handleServerExecutedOrder = async ({
     accountId,
   });
   const isResultStillCurrent = isResultCurrent ?? isCurrent;
-  if (
-    (isResultStillCurrent && !isResultStillCurrent()) ||
-    (verifyCurrentAccount && !(await verifyCurrentAccount())) ||
-    (isResultStillCurrent && !isResultStillCurrent())
-  ) {
+  if (isResultStillCurrent && !isResultStillCurrent()) {
     trackDetachedOrder();
     return false;
   }
@@ -454,8 +440,6 @@ const handleTaskStakeSuccess = async ({
   data,
   stakeInfo,
   networkId,
-  accountId,
-  accountAddress,
   isCurrent,
   lateAfterSettlement,
   onSuccess,
@@ -463,8 +447,6 @@ const handleTaskStakeSuccess = async ({
   data: ISendTxOnSuccessData[];
   stakeInfo?: IStakingInfo;
   networkId: string;
-  accountId: string;
-  accountAddress: string;
   isCurrent: () => boolean;
   lateAfterSettlement?: boolean;
   onSuccess?: IModalSendParamList['SendConfirm']['onSuccess'];
@@ -508,20 +490,6 @@ const handleTaskStakeSuccess = async ({
     return 'remoteUnknown' as const;
   if (!isCurrent() || lateAfterSettlement)
     return result ? undefined : ('notTracked' as const);
-  try {
-    if (
-      !(await isTaskAccountCurrent({ accountId, networkId, accountAddress })) ||
-      !isCurrent()
-    ) {
-      return result
-        ? ('recordedAwaitingOwner' as const)
-        : ('untrackedAwaitingOwner' as const);
-    }
-  } catch {
-    return result
-      ? ('recordedAwaitingOwner' as const)
-      : ('untrackedAwaitingOwner' as const);
-  }
   try {
     await Promise.resolve(onSuccess?.(data));
   } catch (error) {
@@ -916,8 +884,6 @@ export function useUniversalStake({
               data,
               stakeInfo,
               networkId,
-              accountId,
-              accountAddress,
               isCurrent: () =>
                 isCurrent() && (options?.isRecordingCurrent?.() ?? true),
               lateAfterSettlement: options?.lateAfterSettlement,
@@ -1186,8 +1152,6 @@ export function useUniversalStake({
                 data,
                 stakeInfo,
                 networkId,
-                accountId,
-                accountAddress,
                 isCurrent: () =>
                   isCurrent() && (options?.isRecordingCurrent?.() ?? true),
                 lateAfterSettlement: options?.lateAfterSettlement,
@@ -1383,17 +1347,7 @@ export function useUniversalStake({
               });
             }
             await recording;
-            if (
-              !confirmationClosed &&
-              workflowHandoff.isResultCurrent() &&
-              (await isTaskAccountCurrent({
-                accountId,
-                networkId,
-                accountAddress,
-              })) &&
-              !confirmationClosed &&
-              workflowHandoff.isResultCurrent()
-            )
+            if (!confirmationClosed && workflowHandoff.isResultCurrent())
               await notifyStakeSuccess(data);
           },
           onFail: onFail ? (error) => onFail(error) : undefined,
@@ -1537,16 +1491,7 @@ export function useUniversalStake({
                     preserveExistingTx: true as const,
                   }),
             });
-            if (
-              isSignedStakeResultCurrent() &&
-              (await isTaskAccountCurrent({
-                accountId,
-                networkId,
-                accountAddress,
-              })) &&
-              isSignedStakeResultCurrent()
-            )
-              await notifyStakeSuccess(data);
+            if (isSignedStakeResultCurrent()) await notifyStakeSuccess(data);
           },
           onFail: onFail ? (error) => onFail(error) : undefined,
           onBroadcastAccepted: reportSubmitted,
@@ -1565,7 +1510,7 @@ export function useUniversalStake({
           initialContext: {} as IStakeContext,
           isCurrent: isOperationCurrent,
           expiredMessage: intl.formatMessage({
-            id: ETranslations.privacy_error_review_expired__msg,
+            id: ETranslations.global_try_again,
           }),
           onAsyncError: (error) => {
             defaultLogger.staking.page.workflowDiagnostic(
@@ -1703,11 +1648,6 @@ export function useUniversalStake({
             expectedAccountAddress: singleAccountAddress,
           });
           if (typeof prepared.serverOrderId === 'string') {
-            const accountCurrent = await isTaskAccountCurrent({
-              accountId,
-              networkId,
-              accountAddress: singleAccountAddress,
-            }).catch(() => false);
             serverStakeResult = await handleServerExecutedOrder({
               orderId: prepared.serverOrderId,
               networkId,
@@ -1715,23 +1655,10 @@ export function useUniversalStake({
               provider,
               vault: protocolVault,
               intl,
-              isCurrent: () => accountCurrent && isOperationCurrent(),
-              isResultCurrent: () => accountCurrent && isResultOwnerCurrent(),
-              verifyCurrentAccount: () =>
-                isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress: singleAccountAddress,
-                }).catch(() => false),
+              isCurrent: () => isOperationCurrent(),
+              isResultCurrent: () => isResultOwnerCurrent(),
               onSuccess: async (data) => {
-                if (
-                  isResultOwnerCurrent() &&
-                  (await isTaskAccountCurrent({
-                    accountId,
-                    networkId,
-                    accountAddress: singleAccountAddress,
-                  }))
-                ) {
+                if (isResultOwnerCurrent()) {
                   await notifyStakeSuccess(data);
                 }
               },
@@ -1814,14 +1741,6 @@ export function useUniversalStake({
         onSuccess: async (data, payload) => {
           if ('serverOrderId' in payload) return;
           const ownerCurrent = !confirmationClosed && isResultOwnerCurrent();
-          const accountCheck =
-            ownerCurrent && singleAccountAddress
-              ? isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress: singleAccountAddress,
-                }).catch(() => false)
-              : Promise.resolve(ownerCurrent);
           await recordStakeOrder({
             data,
             stakeInfo: payload.stakeInfoWithOrderId,
@@ -1833,26 +1752,8 @@ export function useUniversalStake({
                   preserveExistingTx: true as const,
                 }),
           });
-          if (
-            !(await accountCheck) ||
-            confirmationClosed ||
-            !isSendOwnerCurrent()
-          )
+          if (!ownerCurrent || confirmationClosed || !isSendOwnerCurrent())
             return;
-          if (singleAccountAddress) {
-            try {
-              if (
-                !(await isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress: singleAccountAddress,
-                }))
-              )
-                return;
-            } catch {
-              return;
-            }
-          }
           if (!confirmationClosed && isResultOwnerCurrent())
             await notifyStakeSuccess(data);
         },
@@ -1881,7 +1782,7 @@ export function useUniversalStake({
           confirmationHandedOff ? isSendOwnerCurrent() : isOperationCurrent(),
         onChange: () => undefined,
         expiredMessage: intl.formatMessage({
-          id: ETranslations.privacy_error_review_expired__msg,
+          id: ETranslations.global_try_again,
         }),
       });
       const result = await confirmation.start(controller.run);
@@ -2502,7 +2403,7 @@ export function useUniversalWithdraw({
             : isActionCurrent,
           isSendCurrent,
           expiredMessage: intl.formatMessage({
-            id: ETranslations.privacy_error_review_expired__msg,
+            id: ETranslations.global_try_again,
           }),
           onSuccess: async (data, stakeInfo) => {
             if (!isSendCurrent && !isResultCurrent) {
@@ -2650,7 +2551,7 @@ export function useUniversalWithdraw({
                   true)
             : isResultCurrent,
           expiredMessage: intl.formatMessage({
-            id: ETranslations.privacy_error_review_expired__msg,
+            id: ETranslations.global_try_again,
           }),
           onSuccess: onSuccess ? reportSuccess : undefined,
           onFail,
@@ -2901,39 +2802,17 @@ export function useUniversalWithdraw({
             }),
           signal,
           onExit: () => {
-            void (async () => {
-              if (!isResultOwnerCurrent()) return;
-              try {
-                if (
-                  !(await isTaskAccountCurrent({
-                    accountId,
-                    networkId,
-                    accountAddress: stakefishAccountAddress,
-                  }))
-                )
-                  return;
-              } catch {
-                return;
-              }
-              if (!isResultOwnerCurrent()) return;
-              Toast.success({
-                title: intl.formatMessage({
-                  id: ETranslations.feedback_transaction_submitted,
-                }),
-              });
-              reportSuccess([]);
-            })();
+            if (!isResultOwnerCurrent()) return;
+            Toast.success({
+              title: intl.formatMessage({
+                id: ETranslations.feedback_transaction_submitted,
+              }),
+            });
+            reportSuccess([]);
           },
           onSubmitted: async (data, stakeInfo, options) => {
             const ownerCurrent =
               !options?.isConfirmationClosed && isResultOwnerCurrent();
-            const accountCheck = ownerCurrent
-              ? isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress: stakefishAccountAddress,
-                }).catch(() => false)
-              : Promise.resolve(false);
             try {
               await recordStakeOrder({
                 data,
@@ -2950,19 +2829,7 @@ export function useUniversalWithdraw({
               if (!isSendCurrent && !isResultCurrent) throw error;
               errorToastUtils.showToastOfError(error);
             }
-            if (!(await accountCheck) || !isResultOwnerCurrent()) return;
-            try {
-              if (
-                !(await isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress: stakefishAccountAddress,
-                }))
-              )
-                return;
-            } catch {
-              return;
-            }
+            if (!ownerCurrent || !isResultOwnerCurrent()) return;
             if (isResultOwnerCurrent()) reportSuccess(data);
           },
           onFail,
@@ -2973,7 +2840,7 @@ export function useUniversalWithdraw({
             );
           },
           expiredMessage: intl.formatMessage({
-            id: ETranslations.privacy_error_review_expired__msg,
+            id: ETranslations.global_try_again,
           }),
           inFlightMessage: intl.formatMessage({
             id: ETranslations.global_pending,
@@ -3143,11 +3010,6 @@ export function useUniversalWithdraw({
                     'Unstake response has neither a transaction nor an orderId',
                   );
                 }
-                const accountCurrent = await isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress: singleAccountAddress,
-                }).catch(() => false);
                 serverWithdrawResult = await handleServerExecutedOrder({
                   orderId: transaction.orderId,
                   networkId,
@@ -3155,24 +3017,10 @@ export function useUniversalWithdraw({
                   provider,
                   vault: protocolVault,
                   intl,
-                  isCurrent: () => accountCurrent && isPageActionCurrent(),
-                  isResultCurrent: () =>
-                    accountCurrent && isResultOwnerCurrent(),
-                  verifyCurrentAccount: () =>
-                    isTaskAccountCurrent({
-                      accountId,
-                      networkId,
-                      accountAddress: singleAccountAddress,
-                    }).catch(() => false),
+                  isCurrent: () => isPageActionCurrent(),
+                  isResultCurrent: () => isResultOwnerCurrent(),
                   onSuccess: async (data) => {
-                    if (
-                      isResultOwnerCurrent() &&
-                      (await isTaskAccountCurrent({
-                        accountId,
-                        networkId,
-                        accountAddress: singleAccountAddress,
-                      }))
-                    ) {
+                    if (isResultOwnerCurrent()) {
                       await Promise.resolve(reportSuccess(data));
                     }
                   },
@@ -3313,13 +3161,6 @@ export function useUniversalWithdraw({
           onSuccess: async (data, prepared) => {
             if (prepared.type !== 'transaction') return;
             const ownerCurrent = !confirmationClosed && isResultOwnerCurrent();
-            const accountCheck = ownerCurrent
-              ? isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress: singleAccountAddress,
-                }).catch(() => false)
-              : Promise.resolve(false);
             try {
               await recordStakeOrder({
                 data,
@@ -3336,24 +3177,8 @@ export function useUniversalWithdraw({
               if (!isSendCurrent && !isResultCurrent) throw error;
               errorToastUtils.showToastOfError(error);
             }
-            if (
-              !(await accountCheck) ||
-              confirmationClosed ||
-              !isResultOwnerCurrent()
-            )
+            if (!ownerCurrent || confirmationClosed || !isResultOwnerCurrent())
               return;
-            try {
-              if (
-                !(await isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress: singleAccountAddress,
-                }))
-              )
-                return;
-            } catch {
-              return;
-            }
             if (!confirmationClosed && isResultOwnerCurrent())
               reportSuccess(data);
           },
@@ -3477,7 +3302,7 @@ export function useUniversalWithdraw({
             );
           },
           expiredMessage: intl.formatMessage({
-            id: ETranslations.privacy_error_review_expired__msg,
+            id: ETranslations.global_try_again,
           }),
         });
         const result = await confirmation.start(controller.run);
@@ -4155,7 +3980,7 @@ export function useUniversalClaim({
             // be tried again shortly (STK-08)
             Toast.message({
               title: intl.formatMessage({
-                id: ETranslations.privacy_error_pending_send__msg,
+                id: ETranslations.global_pending,
               }),
             });
             return false;
@@ -4195,15 +4020,7 @@ export function useUniversalClaim({
             },
             isCurrent,
           );
-          if (
-            outcome !== 'failed' &&
-            isResultCurrent() &&
-            (await isTaskAccountCurrent({
-              accountId,
-              networkId,
-              accountAddress,
-            }))
-          ) {
+          if (outcome !== 'failed' && isResultCurrent()) {
             await Promise.resolve(onSuccess?.([]));
           }
           return outcome !== 'failed' && isCurrent();
@@ -4263,11 +4080,6 @@ export function useUniversalClaim({
                   'Claim returned neither tx nor order',
                 );
               }
-              const accountCurrent = await isTaskAccountCurrent({
-                accountId,
-                networkId,
-                accountAddress,
-              }).catch(() => false);
               serverClaimResult = await handleServerExecutedOrder({
                 orderId: stakeTx.orderId,
                 provider,
@@ -4275,23 +4087,10 @@ export function useUniversalClaim({
                 networkId,
                 accountId,
                 intl,
-                isCurrent: () => accountCurrent && isCurrent(),
-                isResultCurrent: () => accountCurrent && isResultCurrent(),
-                verifyCurrentAccount: () =>
-                  isTaskAccountCurrent({
-                    accountId,
-                    networkId,
-                    accountAddress,
-                  }).catch(() => false),
+                isCurrent: () => isCurrent(),
+                isResultCurrent: () => isResultCurrent(),
                 onSuccess: async (data) => {
-                  if (
-                    isResultCurrent() &&
-                    (await isTaskAccountCurrent({
-                      accountId,
-                      networkId,
-                      accountAddress,
-                    }))
-                  )
+                  if (isResultCurrent())
                     await Promise.resolve(onSuccess?.(data));
                 },
                 onFail,
@@ -4424,13 +4223,6 @@ export function useUniversalClaim({
           onSuccess: async (data, payload) => {
             if ('serverOrderId' in payload) return;
             const ownerCurrent = !confirmationClosed && isResultCurrent();
-            const accountCheck = ownerCurrent
-              ? isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress,
-                }).catch(() => false)
-              : Promise.resolve(false);
             await recordStakeOrder({
               data,
               stakeInfo: payload.stakeInfoWithOrderId,
@@ -4442,34 +4234,9 @@ export function useUniversalClaim({
                     preserveExistingTx: true as const,
                   }),
             });
-            if (!(await accountCheck) || confirmationClosed || !isCurrent())
-              return;
-            try {
-              if (
-                !(await isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress,
-                }))
-              )
-                return;
-            } catch {
-              return;
-            }
+            if (!ownerCurrent || confirmationClosed || !isCurrent()) return;
             if (!(await submittedFacts.wait(data))) return;
             if (confirmationClosed || !isResultCurrent()) return;
-            try {
-              if (
-                !(await isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress,
-                }))
-              )
-                return;
-            } catch {
-              return;
-            }
             if (!confirmationClosed && isResultCurrent()) {
               if (followUpIdentity) {
                 await runClaimConversion(
@@ -4483,15 +4250,7 @@ export function useUniversalClaim({
                   isResultCurrent,
                 );
               }
-              if (
-                isResultCurrent() &&
-                (await isTaskAccountCurrent({
-                  accountId,
-                  networkId,
-                  accountAddress,
-                }))
-              )
-                await Promise.resolve(onSuccess?.(data));
+              if (isResultCurrent()) await Promise.resolve(onSuccess?.(data));
             }
           },
           onBroadcastAccepted: reportSubmitted,
@@ -4518,7 +4277,7 @@ export function useUniversalClaim({
           isCurrent,
           onChange: () => undefined,
           expiredMessage: intl.formatMessage({
-            id: ETranslations.privacy_error_review_expired__msg,
+            id: ETranslations.global_try_again,
           }),
         });
         try {

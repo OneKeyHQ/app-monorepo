@@ -199,6 +199,7 @@ function BorrowEModeSwitchView() {
     pendingCount,
     isLoading: pendingHistoryLoading,
     isPendingHistoryVerified,
+    refreshPending,
   } = useStakingPendingTxsByInfo({
     networkIds: [networkId],
     accountId,
@@ -259,6 +260,10 @@ function BorrowEModeSwitchView() {
     pendingCount,
     focusRevalidating: focusActivationPending && !returningFromPicker,
   });
+  // A pending-transaction read that failed or timed out says so and offers
+  // Retry: the footer stays closed, with no spinner that never ends
+  const pendingHistoryFailed =
+    pendingHistoryLoading === false && !isPendingHistoryVerified;
 
   useEffect(() => {
     if (selection.resetTarget && userSelection !== null) {
@@ -540,6 +545,19 @@ function BorrowEModeSwitchView() {
             }}
           />
         ) : null}
+        {pendingHistoryFailed && !isError ? (
+          <Notice
+            type="critical"
+            title={intl.formatMessage({
+              id: ETranslations.defi_emode_load_error,
+            })}
+            action={{
+              primary: intl.formatMessage({ id: ETranslations.global_retry }),
+              primaryTestID: 'borrow-e-mode-pending-retry',
+              onPrimaryPress: () => void refreshPending(),
+            }}
+          />
+        ) : null}
         {showInitialSkeleton ? (
           <YStack gap="$3" py="$4">
             <Skeleton h="$12" w="100%" borderRadius="$3" />
@@ -604,7 +622,9 @@ function BorrowEModeSwitchView() {
               testID: 'borrow-e-mode-footer-confirm',
               onPress: onFooterConfirm,
               loading:
-                viewState === 'checking' || isSubmitting || pendingGuardActive,
+                viewState === 'checking' ||
+                isSubmitting ||
+                (pendingGuardActive && !pendingHistoryFailed),
               disabled: footerDisabled,
             }}
           />

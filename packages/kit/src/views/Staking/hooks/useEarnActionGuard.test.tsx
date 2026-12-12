@@ -248,6 +248,60 @@ describe('Earn action guard', () => {
     expect(onPress).not.toHaveBeenCalled();
   });
 
+  it('runs the latest handler when the form re-renders it during verification', async () => {
+    let finish: (result: boolean) => void = () => undefined;
+    const verify = () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      });
+    const first = jest.fn();
+    const latest = jest.fn();
+    const { result, rerender } = renderHook(
+      ({ press, verifyBeforeAction }) =>
+        useEarnActionGuard({
+          action: { text: 'Continue', onPress: press },
+          guard: { loading: false, blocked: false, verifyBeforeAction },
+          identity: 'account-a',
+        }),
+      { initialProps: { press: first, verifyBeforeAction: verify } },
+    );
+    act(() => result.current.onPress());
+    // A refresh hands the form new closures, its guard's among them
+    rerender({ press: latest, verifyBeforeAction: async () => true });
+    await act(async () => finish(true));
+    expect(first).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes a press made once the guard turns valid from checking', async () => {
+    let status: 'checking' | 'clear' = 'checking';
+    const guardFor = (): IEarnActionGuard => ({
+      loading: status === 'checking',
+      blocked: status !== 'clear',
+      verifyBeforeAction: async () => {
+        status = 'checking';
+        await Promise.resolve();
+        status = 'clear';
+        return true;
+      },
+      isActionAllowed: () => status === 'clear',
+    });
+    const { result, rerender } = renderHook(
+      ({ guard }) =>
+        useEarnActionGuard({ action, guard, identity: 'account-a' }),
+      { initialProps: { guard: guardFor() } },
+    );
+    expect(result.current.disabled).toBe(true);
+    status = 'clear';
+    rerender({ guard: guardFor() });
+    expect(result.current.disabled).toBe(false);
+    await act(async () => {
+      result.current.onPress();
+      rerender({ guard: guardFor() });
+    });
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
   it('does not continue after the form unmounts', async () => {
     let finish: (result: boolean) => void = () => undefined;
     const guard: IEarnActionGuard = {

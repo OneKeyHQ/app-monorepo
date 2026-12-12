@@ -1398,7 +1398,7 @@ it('shows a wallet retry instead of an endless pay-with placeholder', async () =
   expect(screen.queryByTestId('earn-deposit-wallet-retry')).toBeNull();
 });
 
-it('keeps the existing input mounted while the external wallet owner revalidates', async () => {
+it('gives the form way to the stand-in while the external wallet owner is confirmed again', async () => {
   mockTrackFormLifetime = true;
   mockPayExternal = true;
   mockPayToken = {
@@ -1426,22 +1426,18 @@ it('keeps the existing input mounted while the external wallet owner revalidates
       false,
     ),
   );
-  const input = await screen.findByLabelText('retained amount');
-  fireEvent.change(input, { target: { value: '2' } });
-  expect((input as HTMLInputElement).value).toBe('2');
-  mockFormMounted.mockClear();
+  await screen.findByLabelText('retained amount');
   mockFormUnmounted.mockClear();
+  // Only another owner, or none known yet, gets here: a network switch keeps
+  // the owner as it is
   mockPayOwner.isCurrent = () => false;
   mockPayLoaded = false;
   view.rerender(makeView());
-  expect(mockFormUnmounted).not.toHaveBeenCalled();
+  expect(mockFormUnmounted).toHaveBeenCalled();
   mockPayOwner.isCurrent = () => true;
   mockPayLoaded = true;
   view.rerender(makeView());
-  expect(
-    ((await screen.findByLabelText('retained amount')) as HTMLInputElement)
-      .value,
-  ).toBe('2');
+  expect(await screen.findByLabelText('retained amount')).toBeTruthy();
 });
 
 it.each(['form', 'pay'] as const)(

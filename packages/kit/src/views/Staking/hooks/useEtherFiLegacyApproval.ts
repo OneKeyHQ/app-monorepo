@@ -6,7 +6,6 @@ import {
   useState,
 } from 'react';
 
-import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -15,14 +14,10 @@ import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
-import { isHardwareErrorByCode } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
-
-import { createEtherFiLegacyRevokeTask } from './etherFiLegacyRevokeTask';
 
 import type { IEarnActionGuardVerificationOptions } from './useEarnActionGuard';
 
@@ -36,6 +31,21 @@ type IStatus =
   | 'submitting'
   | 'pending'
   | 'unknown';
+
+// Preparing can settle the revoke (already clear, or a send to follow) before
+// any confirmation opens
+async function runRevoke<TPrepared>({
+  prepare,
+  navigate,
+}: {
+  prepare: () => Promise<
+    { type: 'skip' | 'cancel' } | { type: 'confirm'; prepared: TPrepared }
+  >;
+  navigate: (prepared: TPrepared) => Promise<void>;
+}) {
+  const preparation = await prepare();
+  if (preparation.type === 'confirm') await navigate(preparation.prepared);
+}
 
 export function useEtherFiLegacyApproval({
   accountId,
@@ -674,7 +684,7 @@ export function useEtherFiLegacyApproval({
               pendingMayIncreaseRef.current = pendingTx.mayIncrease;
             finishDiscovery();
           }
-          if (activeTx || wasPending) {
+          if (activeTx || (wasPending && pendingTxIdRef.current)) {
             nextStatus = 'pending';
             const txid = pendingTxIdRef.current;
             if (txid) {
@@ -742,12 +752,13 @@ export function useEtherFiLegacyApproval({
                 }
               }
             }
+          } else if (
+            otherIncreasesRef.current.size ||
+            (clear && unobservedIncreaseRef.current)
+          ) {
+            nextStatus = 'pending';
           } else {
-            nextStatus =
-              otherIncreasesRef.current.size ||
-              (clear && unobservedIncreaseRef.current)
-                ? 'pending'
-                : 'required';
+            nextStatus = clear ? 'clear' : 'required';
           }
         }
         setStatus({ scope, status: nextStatus });
@@ -845,22 +856,12 @@ export function useEtherFiLegacyApproval({
       current() &&
       visibilityRef.current.active &&
       visibilityRef.current.generation === visibilityGeneration;
-    const task = createEtherFiLegacyRevokeTask({
-      accountId,
-      accountAddress,
-      networkId,
-      vault,
-      tokenAddress: LIQUID_USD,
-      spenderAddress: OLD_ATOMIC_QUEUE,
-    });
     let sendStarted = false;
     let sendSucceeded = false;
-    let attemptResolved = true;
-    let hasUncertainAttempt = false;
     revokeSendStartedRef.current = false;
     setStatus({ scope, status: 'submitting' });
     try {
-      await task.run({
+      await runRevoke({
         prepare: async () => {
           const clear = await read();
           const pendingTx = await findPendingQueueApproval();
@@ -949,10 +950,7 @@ export function useEtherFiLegacyApproval({
                   expectedAccountAddress.toLowerCase()
               )
                 throw new OneKeyLocalError('Legacy approval account changed');
-              task.beginSend();
               sendStarted = true;
-              if (!attemptResolved) hasUncertainAttempt = true;
-              attemptResolved = false;
               revokeSendStartedRef.current = true;
               setStatus({ scope, status: 'submitting' });
             },
@@ -966,28 +964,23 @@ export function useEtherFiLegacyApproval({
               },
             ],
             onCancel: () => {
-              task.cancel();
               if (current() && statusRef.current.status === 'submitting')
                 setStatus({
                   scope,
                   status: sendStarted ? 'pending' : 'required',
                 });
             },
-            onFail: (error) => {
-              if (current() && !sendSucceeded) {
-                const rejectedOnDevice = isHardwareErrorByCode({
-                  error: error as IOneKeyError,
-                  code: HardwareErrorCode.ActionCancelled,
-                });
-                task.fail();
-                if (!attemptResolved && !rejectedOnDevice)
-                  hasUncertainAttempt = true;
-                attemptResolved = true;
-                setStatus({
-                  scope,
-                  status: hasUncertainAttempt ? 'pending' : 'unknown',
-                });
-              }
+            // Nothing went out (a cancelled password, a rejection, an
+            // account that cannot sign): the revoke can be pressed again
+            onSafePreSendFail: () => {
+              if (current() && !sendSucceeded)
+                setStatus({ scope, status: 'required' });
+            },
+            // It may have gone out: Retry reads the allowance and the pending
+            // sends again, as after any send
+            onFail: () => {
+              if (current() && !sendSucceeded)
+                setStatus({ scope, status: 'unknown' });
             },
             onSuccess: (data) => {
               if (!current()) return;
@@ -996,7 +989,6 @@ export function useEtherFiLegacyApproval({
               const txid =
                 data[0]?.signedTx?.txid?.trim() ||
                 data[0]?.decodedTx?.txid?.trim();
-              task.submit(txid ?? '');
               if (!txid) return;
               pendingTxIdRef.current = txid;
               pendingIsCancelRef.current = false;
@@ -1011,7 +1003,6 @@ export function useEtherFiLegacyApproval({
         },
       });
     } catch {
-      task.fail();
       if (current())
         setStatus({ scope, status: sendStarted ? 'pending' : 'unknown' });
     }
@@ -1027,7 +1018,6 @@ export function useEtherFiLegacyApproval({
     read,
     scope,
     setStatus,
-    vault,
   ]);
 
   const verifyBeforeAction = useCallback(

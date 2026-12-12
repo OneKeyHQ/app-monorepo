@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 
 import BigNumber from 'bignumber.js';
@@ -34,10 +33,6 @@ import {
   getEarnGuideNetworkId,
 } from './earnGuide.utils';
 import { earnGuideStore } from './earnGuideStore';
-import {
-  getExternalGuideScopeSnapshot,
-  subscribeExternalGuideScope,
-} from './externalGuideScopeRegistry';
 
 import type { IEarnGuide } from './earnGuideStore';
 import type { IEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard';
@@ -79,17 +74,6 @@ export function useEarnFloatingGuideActions({
   const indexedAccountId = selectedAccount.indexedAccountId;
   // A position paid its fee, so the fee step is done with it too
   const feeCovered = guide.flow.done.fee;
-  const externalScopeSnapshot = useSyncExternalStore(
-    subscribeExternalGuideScope,
-    getExternalGuideScopeSnapshot,
-    getExternalGuideScopeSnapshot,
-  );
-  const external = Boolean(
-    !indexedAccountId &&
-    accountUtils.isExternalAccount({
-      accountId: selectedAccount.othersWalletAccountId ?? '',
-    }),
-  );
   const expectedScope = getDesktopGuideScope({
     indexedAccountId,
     accountId: selectedAccount.othersWalletAccountId,
@@ -97,14 +81,6 @@ export function useEarnFloatingGuideActions({
     baseAddress: accountAddress,
     accountLoading,
   });
-  const externalScopeIsCurrent = useCallback(() => {
-    if (!external) return true;
-    const current = getExternalGuideScopeSnapshot();
-    return (
-      current.generation === externalScopeSnapshot.generation &&
-      current.verifiedScope === expectedScope.scope
-    );
-  }, [expectedScope.scope, external, externalScopeSnapshot.generation]);
   const activeAccountMatchesSelection = indexedAccountId
     ? activeAccount.indexedAccount?.id === indexedAccountId
     : Boolean(
@@ -117,7 +93,6 @@ export function useEarnFloatingGuideActions({
     guide.live.scope === guide.scope &&
     !expectedScope.isPending &&
     expectedScope.scope === guide.scope &&
-    externalScopeIsCurrent() &&
     !guide.live.isWatching &&
     activeAccountMatchesSelection &&
     walletId &&
@@ -140,7 +115,6 @@ export function useEarnFloatingGuideActions({
     networkId,
     guide.live?.hasWallet,
     guide.live?.isWatching,
-    external ? externalScopeSnapshot.generation : undefined,
   ]);
   const scope = useCommittedEarnScopeGuard(key);
   useLayoutEffect(() => {
@@ -337,11 +311,8 @@ export function useEarnFloatingGuideActions({
     walletId,
   ]);
   const isWayCurrent = useCallback(
-    () =>
-      enabledRef.current &&
-      selectorGuard.isCurrent() &&
-      externalScopeIsCurrent(),
-    [externalScopeIsCurrent, selectorGuard],
+    () => enabledRef.current && selectorGuard.isCurrent(),
+    [selectorGuard],
   );
   // Card or Another wallet, as a form offers them when its fee coin is short
   // and nothing else in the wallet can cover it (GUIDE-09)

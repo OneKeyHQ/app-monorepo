@@ -3661,7 +3661,7 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  it('records the Permit order but suppresses UI success when the actual address changes during recording', async () => {
+  it('records the Permit order and reports its success when an account read after the send fails', async () => {
     const usdc = {
       ...token,
       address: '0xusdc',
@@ -3700,11 +3700,11 @@ describe('EtherFi USDT approval reset', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
     await submitConfirmation(0, 'permit-deposit');
     await waitFor(() => expect(mockAddOrder).toHaveBeenCalledTimes(1));
-    mockTaskAddress.mockResolvedValue('0xother');
+    mockTaskAddress.mockRejectedValue(new Error('network down'));
     await act(async () =>
       delayedOrder.resolve({ localStatus: 'saved', remoteStatus: 'synced' }),
     );
-    expect(mockTaskSuccess).not.toHaveBeenCalled();
+    expect(mockTaskSuccess).toHaveBeenCalledTimes(1);
   });
 
   it('clears only the original Permit when a cancelled confirmation later reports a verified broadcast', async () => {
@@ -6358,7 +6358,7 @@ describe('EtherFi USDT approval reset', () => {
     expect(mockNavigate).toHaveBeenCalledTimes(2);
   });
 
-  it('does not navigate or clear a completed order when the actual account changes', async () => {
+  it('reports a completed order, and keeps its form on Done while the actual account differs', async () => {
     mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
     mockBuildStake.mockResolvedValue({
       tx: { to: '0xvault', data: '0x' },
@@ -6375,7 +6375,7 @@ describe('EtherFi USDT approval reset', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
     await submitConfirmation(1, 'deposit-tx');
     const done = await screen.findByRole('button', { name: 'global.done' });
-    expect(mockTaskSuccess).not.toHaveBeenCalled();
+    expect(mockTaskSuccess).toHaveBeenCalledTimes(1);
     fireEvent.click(done);
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith({
@@ -6400,7 +6400,7 @@ describe('EtherFi USDT approval reset', () => {
       ),
     );
     expect(mockToast).toHaveBeenCalledTimes(1);
-    expect(mockTaskSuccess).not.toHaveBeenCalled();
+    expect(mockTaskSuccess).toHaveBeenCalledTimes(1);
   });
 
   it('keeps only order recovery after the spender changes within the same owner', async () => {

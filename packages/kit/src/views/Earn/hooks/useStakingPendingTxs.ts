@@ -54,36 +54,6 @@ const EMPTY_ACCOUNT_META: Record<string, INetworkAccountMeta> = {};
 const ACCOUNTS_ADDED_REFRESH_DELAY_MS = 300;
 const PENDING_HISTORY_TIMEOUT_MS = 15_000;
 
-type IRequestFlights<T> = {
-  pending: Set<Promise<T>>;
-  timedOut: boolean;
-};
-
-function avoidTimedOutOverlap<T>(
-  flights: Map<string, IRequestFlights<T>>,
-  key: string,
-  start: () => Promise<T>,
-): Promise<T> {
-  const existing = flights.get(key);
-  if (existing?.timedOut)
-    return Promise.reject(new Error('Request is still pending'));
-  const entry = existing ?? { pending: new Set<Promise<T>>(), timedOut: false };
-  const pending = start();
-  entry.pending.add(pending);
-  flights.set(key, entry);
-  const timeout = setTimeout(() => {
-    entry.timedOut = true;
-  }, PENDING_HISTORY_TIMEOUT_MS);
-  const clear = () => {
-    clearTimeout(timeout);
-    entry.pending.delete(pending);
-    if (entry.pending.size === 0 && flights.get(key) === entry)
-      flights.delete(key);
-  };
-  void pending.then(clear, clear);
-  return pending;
-}
-
 // A network account created while these hooks are mounted changes none of
 // their inputs, so the account map has to be told. `AddDBAccountsToWallet` is
 // what the local DB emits for every account row it adds, deriving a chain for
@@ -428,42 +398,6 @@ export const useStakingPendingTxsByInfo = ({
 }) => {
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { account, indexedAccount } = activeAccount;
-  const metadataFlights = useRef(
-    new Map<
-      string,
-      IRequestFlights<
-        Awaited<
-          ReturnType<
-            typeof backgroundApiProxy.serviceAccount.getAccountMetaForNetworksBatch
-          >
-        >
-      >
-    >(),
-  );
-  const historyFlights = useRef(
-    new Map<
-      string,
-      IRequestFlights<
-        Awaited<
-          ReturnType<
-            typeof backgroundApiProxy.serviceHistory.fetchAccountHistory
-          >
-        >
-      >
-    >(),
-  );
-  const localHistoryFlights = useRef(
-    new Map<
-      string,
-      IRequestFlights<
-        Awaited<
-          ReturnType<
-            typeof backgroundApiProxy.serviceHistory.getAccountLocalHistoryPendingTxs
-          >
-        >
-      >
-    >(),
-  );
   const activeAccountId = account?.id;
   const activeIndexedAccountId = indexedAccount?.id;
   const activeNetworkId = activeAccount.network?.id;
@@ -885,19 +819,10 @@ export const useStakingPendingTxsByInfo = ({
             async ({ accountId: accountForNetwork, networkId }) => {
               try {
                 const batchResult = await pTimeout(
-                  avoidTimedOutOverlap(
-                    metadataFlights.current,
-                    JSON.stringify([
-                      accountMetaScope,
-                      accountForNetwork,
-                      networkId,
-                    ]),
-                    () =>
-                      backgroundApiProxy.serviceAccount.getAccountMetaForNetworksBatch(
-                        {
-                          pairs: [{ accountId: accountForNetwork, networkId }],
-                        },
-                      ),
+                  backgroundApiProxy.serviceAccount.getAccountMetaForNetworksBatch(
+                    {
+                      pairs: [{ accountId: accountForNetwork, networkId }],
+                    },
                   ),
                   { milliseconds: PENDING_HISTORY_TIMEOUT_MS },
                 );
@@ -1016,22 +941,12 @@ export const useStakingPendingTxsByInfo = ({
           ].join('|');
           try {
             const pendingTxs = await pTimeout(
-              avoidTimedOutOverlap(
-                localHistoryFlights.current,
-                JSON.stringify([
+              backgroundApiProxy.serviceHistory.getAccountLocalHistoryPendingTxs(
+                {
                   networkId,
-                  meta.accountId,
-                  meta.accountAddress,
-                  meta.xpub,
-                ]),
-                () =>
-                  backgroundApiProxy.serviceHistory.getAccountLocalHistoryPendingTxs(
-                    {
-                      networkId,
-                      accountAddress: meta.accountAddress,
-                      xpub: meta.xpub,
-                    },
-                  ),
+                  accountAddress: meta.accountAddress,
+                  xpub: meta.xpub,
+                },
               ),
               { milliseconds: PENDING_HISTORY_TIMEOUT_MS },
             );
@@ -1336,15 +1251,10 @@ export const useStakingPendingTxsByInfo = ({
       await Promise.all(
         accounts.map(([networkId, pendingAccountId]) =>
           pTimeout(
-            avoidTimedOutOverlap(
-              historyFlights.current,
-              JSON.stringify([pendingAccountId, networkId]),
-              () =>
-                backgroundApiProxy.serviceHistory.fetchAccountHistory({
-                  accountId: pendingAccountId,
-                  networkId,
-                }),
-            ),
+            backgroundApiProxy.serviceHistory.fetchAccountHistory({
+              accountId: pendingAccountId,
+              networkId,
+            }),
             { milliseconds: PENDING_HISTORY_TIMEOUT_MS },
           ).catch(() => undefined),
         ),
@@ -1429,18 +1339,6 @@ export const useEarnPendingTxsSharedMeta = ({
 }: {
   extraNetworkIds?: string[];
 } = {}): IStakingPendingTxsPrecomputed => {
-  const metadataFlights = useRef(
-    new Map<
-      string,
-      IRequestFlights<
-        Awaited<
-          ReturnType<
-            typeof backgroundApiProxy.serviceAccount.getAccountMetaForNetworksBatch
-          >
-        >
-      >
-    >(),
-  );
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { account, indexedAccount } = activeAccount;
   const accountId = account?.id;
@@ -1597,20 +1495,9 @@ export const useEarnPendingTxsSharedMeta = ({
         entries.map(async ([networkId, accountForNetwork]) => {
           try {
             const batchResult = await pTimeout(
-              avoidTimedOutOverlap(
-                metadataFlights.current,
-                JSON.stringify([
-                  accountMetaScope,
-                  accountForNetwork,
-                  networkId,
-                ]),
-                () =>
-                  backgroundApiProxy.serviceAccount.getAccountMetaForNetworksBatch(
-                    {
-                      pairs: [{ accountId: accountForNetwork, networkId }],
-                    },
-                  ),
-              ),
+              backgroundApiProxy.serviceAccount.getAccountMetaForNetworksBatch({
+                pairs: [{ accountId: accountForNetwork, networkId }],
+              }),
               { milliseconds: PENDING_HISTORY_TIMEOUT_MS },
             );
             const entry = batchResult[networkId];

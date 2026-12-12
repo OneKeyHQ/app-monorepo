@@ -48,13 +48,13 @@ import {
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
 import { useEarnAccount } from '../../../Staking/hooks/useEarnAccount';
 import { easeModalHeightChanges } from '../../../Staking/hooks/useFitModalHeight';
-import { ExternalOwnerRetainedView } from '../../../Staking/pages/ManagePosition/components/ExternalOwnerRetainedView';
 import { LOADING_HEADER_CONTROLS } from '../../../Staking/pages/ManagePosition/components/HeaderRight';
 import {
   ManagePositionContent,
   ManageSectionShell,
 } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 import { EManagePositionType } from '../../../Staking/pages/ManagePosition/hooks/useManagePage';
+import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
 import {
   findPositionDeposit,
   sumPortfolioDeposits,
@@ -1871,14 +1871,16 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       onScopedPayKeyChange={(value) => updateDraft({ payKey: value }, 'payKey')}
     />
   );
-  return (
-    <ExternalOwnerRetainedView
-      scopeKey={JSON.stringify([selectedAccount.walletId, accountId])}
-      ownerToken={ready ? owner.ownerToken : undefined}
-      pending={!ready}
-      pendingContent={<Spinner />}
-    >
-      {ready ? form : <Spinner />}
-    </ExternalOwnerRetainedView>
-  );
+  if (ready) return form;
+  // The owner check failed: say so, with Retry, rather than turn for ever
+  if (owner.hasError)
+    return (
+      <EarnAccountMarketsError
+        testID="earn-deposit-owner-retry"
+        onRetry={async () => {
+          await owner.retry();
+        }}
+      />
+    );
+  return <Spinner />;
 }
