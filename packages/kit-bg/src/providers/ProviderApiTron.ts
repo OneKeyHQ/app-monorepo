@@ -7,7 +7,7 @@ import {
   permissionRequired,
   providerApiMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { TRON_NILE_NETWORK_ID } from '@onekeyhq/shared/src/config/presetNetworks';
 import { NotImplemented } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -161,7 +161,7 @@ class ProviderApiTron extends ProviderApiBase {
       await this.backgroundApi.serviceDApp.getConnectedNetworks(request);
 
     let url = TRON_SCAN_REQUESTED_URL.main;
-    if (network?.id === getNetworkIdsMap().ttrx) {
+    if (network?.id === TRON_NILE_NETWORK_ID) {
       url = TRON_SCAN_REQUESTED_URL.nile;
     } else if (network?.isTestnet) {
       url = TRON_SCAN_REQUESTED_URL.shasta;

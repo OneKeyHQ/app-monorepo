@@ -1817,11 +1817,13 @@ const tron: IServerNetwork = {
   'status': ENetworkStatus.LISTED,
 };
 
+export const TRON_NILE_NETWORK_ID = 'tron--0xcd8690dc';
+
 const nile: IServerNetwork = {
-  'chainId': 'tron--0xcd8690dc',
+  'chainId': TRON_NILE_NETWORK_ID,
   'code': 'ttrx',
   'decimals': 6,
-  'id': 'tron--0xcd8690dc',
+  'id': TRON_NILE_NETWORK_ID,
   'impl': 'tron',
   'isTestnet': true,
   'logoURI': 'https://uni.onekey-asset.com/static/chain/tron.png',
