@@ -25,6 +25,16 @@ export type IIndicatorPanePreferences = {
   referenceHeight?: number;
 };
 
+/**
+ * Pane preferences by storage key, as charts last read or saved them. A
+ * chart's owner keeps it across the chart's remounts, so the new chart lays
+ * out its first frame with them: storage answers a few frames later.
+ */
+export type IIndicatorPanePreferencesCache = Map<
+  string,
+  IIndicatorPanePreferences
+>;
+
 function isPositive(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
