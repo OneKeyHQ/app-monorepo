@@ -76,6 +76,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsActiveAccountAtom: () => [{ accountAddress: '0xabc' }],
+  usePerpsActiveAssetAtom: () => [{ coin: 'BTC' }],
   usePerpsCandlesWebviewReloadHookAtom: () => [{ reloadHook: 100 }],
 }));
 jest.mock('../PerpOrderBook', () => ({
@@ -195,6 +196,7 @@ describe('the floating window views', () => {
     });
     rerender(<PerpsFloatingTradingViewChart coin="@1" />);
     expect(mockTradingViewProps?.displayPair).toBeUndefined();
+    expect(mockTradingViewProps?.displayCoin).toBeUndefined();
   });
 
   it('streams the order book only while the window shows', () => {

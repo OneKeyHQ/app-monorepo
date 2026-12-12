@@ -22,12 +22,9 @@ import {
 import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import {
-  formatSpotPairDisplayName,
-  getSpotTokenDisplayName,
-  isSpotInstrument,
-} from '@onekeyhq/shared/src/utils/perpsUtils';
+import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 
+import { useActiveTradeDisplay } from '../../hooks/useActiveTradeDisplay';
 import { PerpTestIDs } from '../../testIDs';
 import { PerpDepthChartContent } from '../PerpOrderBook';
 
@@ -114,30 +111,20 @@ export function PerpsFloatingTradingViewChart({
 }) {
   const [currentAccount] = usePerpsActiveAccountAtom();
   const [{ reloadHook }] = usePerpsCandlesWebviewReloadHookAtom();
-  const [tradeInstrument] = useActiveTradeInstrumentAtom();
   // The window shows the token the page trades, whose pair names the page
   // has loaded.
-  const { displayPair, displayCoin } = useMemo(() => {
-    if (
-      tradeInstrument.coin !== coin ||
-      tradeInstrument.mode !== 'spot' ||
-      !tradeInstrument.universe
-    ) {
-      return { displayPair: undefined, displayCoin: undefined };
-    }
-    const { baseName, quoteName } = tradeInstrument.universe;
-    return {
-      displayPair: formatSpotPairDisplayName(baseName, quoteName),
-      displayCoin: getSpotTokenDisplayName(baseName),
-    };
-  }, [coin, tradeInstrument]);
+  const tradeDisplay = useActiveTradeDisplay();
+  const spotDisplay =
+    tradeDisplay.mode === 'spot' && tradeDisplay.coin === coin
+      ? tradeDisplay
+      : undefined;
   if (reloadHook <= 0) return null;
   return (
     <TradingViewPerpsV2
       webviewKey={reloadHook.toString()}
       symbol={coin}
-      displayPair={displayPair}
-      displayCoin={displayCoin}
+      displayPair={spotDisplay?.displayName}
+      displayCoin={spotDisplay?.baseName}
       userAddress={currentAccount?.accountAddress}
       enablePerpsTradingUi={false}
       enableNativeChartControls
