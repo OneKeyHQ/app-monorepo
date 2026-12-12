@@ -1749,6 +1749,17 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
           authorType: 'Bot',
           ruleId: 'XPLAT-01',
           isResolved: false,
+          latestReply: 'Not confirmed on Android yet; 未证实.',
+          latestReplyAuthor: 'maintainer',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'MEMBER',
+        },
+        {
+          path: verifyPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'XPLAT-01',
+          isResolved: false,
           latestReply: '结论：排除',
           latestReplyAuthor: 'untrusted-commenter',
           latestReplyAuthorType: 'User',
@@ -1765,9 +1776,50 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     ledgerBlocked.find((e) => e.ruleId === 'XPLAT-01').state,
     'OPEN',
   );
+
+  // 2. Long >400-char evidence ending in Conclusion: 证实 followed by a thank-you reply still settles.
+  const longEvidence = `${'Evidence details from source trace. '.repeat(12)}\nConclusion: 证实 (by design)`;
+  const ledgerSettled = buildFindingLedger(items, {
+    priorContext: {
+      waivers: [],
+      reviewThreads: [
+        {
+          path: verifyPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'XPLAT-01',
+          isResolved: true,
+          latestReply: 'Thanks for confirming!',
+          latestReplyAuthor: 'author-dev',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'MEMBER',
+          replies: [
+            {
+              body: longEvidence,
+              author: 'reviewer-dev',
+              authorType: 'User',
+              authorAssociation: 'MEMBER',
+            },
+            {
+              body: 'Thanks for confirming!',
+              author: 'author-dev',
+              authorType: 'User',
+              authorAssociation: 'MEMBER',
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const settledVerification = ledgerSettled.find(
+    (e) => e.ruleId === 'XPLAT-01',
+  );
+  assert.equal(settledVerification.state, 'ACKNOWLEDGED');
+  assert.equal(settledVerification.resolvedBy, 'reviewer-dev');
+  assert.match(settledVerification.resolutionNote, /Conclusion: 证实/);
 });
 
-test('compacts 24-rule Chinese briefs within embedded byte limit and reconstructs gateSignals on parse', () => {
+test('compacts 24-rule Chinese briefs within embedded byte limit and reconstructs gateSignals on parse', async () => {
   const chineseDesc =
     '跨平台金额输入路径在状态切换与异步刷新后可能产生显示值与提交值不一致的风险，需要结合调用链与真机行为核查边界条件。';
   const statuses = ['FAIL', 'NEEDS_VERIFY', 'NEEDS_DECISION'];
@@ -1866,6 +1918,33 @@ test('compacts 24-rule Chinese briefs within embedded byte limit and reconstruct
   assert.equal(decoded.gateSignals.hardBlockers.length, 8);
   assert.equal(decoded.gateSignals.openVerifications.length, 8);
   assert.equal(decoded.gateSignals.openDecisions.length, 8);
+
+  // Verify compactedMinimal cache payloads are never reused as a full analysis cache hit.
+  const minimalCache = {
+    ...brief,
+    compactedMinimal: true,
+    items: brief.items.map((item) => ({
+      ruleId: item.ruleId,
+      status: item.status,
+      severity: item.severity,
+      owner: item.owner,
+      files: item.files.slice(0, 1),
+      finding: item.finding.slice(0, 24),
+    })),
+  };
+  const notReused = await analyzeArchWithModel(
+    extractArchFacts({
+      number: 15_180,
+      baseRefOid: 'base-sha',
+      headRefOid: 'head-sha',
+      title: 'feat: minimal cache guard',
+      body: '',
+      diffText: '',
+    }),
+    [],
+    { cache: minimalCache, layerAOnly: true },
+  );
+  assert.notEqual(notReused.cached, true);
 });
 
 test('invalidates semantic cache when an inspected non-diff dependency changes across base merge', async (t) => {

@@ -46,7 +46,7 @@ const TRUSTED_ARCH_BOT_LOGINS = new Set([
 const CONCLUSIVE_VERIFY_RE =
   /(?:结论\s*[:：]?\s*(?:证实|排除)|\b(?:confirmed|by design|false positive|not reproducible|wontfix)\b|证实|排除)/i;
 const INCONCLUSIVE_VERIFY_RE =
-  /(?:仍待验证|尚未完成|待核查|\b(?:needs verification|pending|inconclusive|unverified)\b)/i;
+  /(?:仍待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|pending|inconclusive|unverified)\b)/i;
 const PR_WIDE_RULES = new Set(['SCOPE-05']);
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 const DEFAULT_FALLBACK_MODEL = '';
@@ -353,19 +353,37 @@ function isConclusiveVerificationReply(text) {
   return CONCLUSIVE_VERIFY_RE.test(body);
 }
 
+function findAuthorizedVerificationSettlement(thread) {
+  let candidates = [];
+  if (Array.isArray(thread?.replies) && thread.replies.length > 0) {
+    candidates = [...thread.replies].toReversed();
+  } else if (thread?.latestReply) {
+    candidates = [
+      {
+        body: thread.latestReply,
+        author: thread.latestReplyAuthor || null,
+        authorType: thread.latestReplyAuthorType || null,
+        authorAssociation: thread.latestReplyAuthorAssociation || null,
+      },
+    ];
+  }
+  for (const reply of candidates) {
+    const replyType = reply?.authorType || null;
+    const association = String(reply?.authorAssociation || '').toUpperCase();
+    if (
+      reply?.body &&
+      (!replyType || replyType === 'User') &&
+      AUTHORIZED_WAIVER_ASSOCIATIONS.has(association) &&
+      isConclusiveVerificationReply(reply.body)
+    ) {
+      return reply;
+    }
+  }
+  return null;
+}
+
 function isAuthorizedVerificationSettlement(thread) {
-  if (!thread?.latestReply) return false;
-  const replyType = thread.latestReplyAuthorType || null;
-  if (replyType && replyType !== 'User') {
-    return false;
-  }
-  const association = String(
-    thread.latestReplyAuthorAssociation || '',
-  ).toUpperCase();
-  if (!AUTHORIZED_WAIVER_ASSOCIATIONS.has(association)) {
-    return false;
-  }
-  return isConclusiveVerificationReply(thread.latestReply);
+  return Boolean(findAuthorizedVerificationSettlement(thread));
 }
 
 function buildFindingLedger(
@@ -427,22 +445,30 @@ function buildFindingLedger(
       let resolutionNote = null;
       let resolvedBy = null;
 
+      const settlement =
+        item.status === 'NEEDS_VERIFY' && matchedThread
+          ? findAuthorizedVerificationSettlement(matchedThread)
+          : null;
+
       if (waiver) {
         state = 'WAIVED';
         resolutionNote = waiver.reason;
         resolvedBy = waiver.by;
-      } else if (
-        item.status === 'NEEDS_VERIFY' &&
-        matchedThread &&
-        isAuthorizedVerificationSettlement(matchedThread)
-      ) {
+      } else if (settlement) {
         // NEEDS_DECISION can only be settled by explicit authorized Approve/Waive;
         // NEEDS_VERIFY requires a conclusive reply from an authorized reviewer on a trusted bot thread.
         state = 'ACKNOWLEDGED';
-        resolutionNote = String(matchedThread.latestReply)
+        const lines = String(settlement.body)
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        const verdictLine = lines.findLast((line) =>
+          isConclusiveVerificationReply(line),
+        );
+        resolutionNote = (verdictLine || lines.join(' '))
           .replace(/\s+/g, ' ')
           .slice(0, 180);
-        resolvedBy = matchedThread.latestReplyAuthor || null;
+        resolvedBy = settlement.author || null;
       }
 
       ledgerByKey.set(findingKey, {
@@ -2096,6 +2122,7 @@ async function analyzeArchWithModel(
 
   const cacheReusable =
     cache?.schema === SCHEMA_VERSION &&
+    !cache.compactedMinimal &&
     (cache.mode === 'full_llm' || cache.mode === 'partial_llm' || layerAOnly);
   const exactCacheHit =
     cacheReusable &&
@@ -2493,8 +2520,10 @@ function encodeBriefPayload(brief) {
     if (payload.length <= MAX_EMBEDDED_JSON_BYTES) return payload;
   }
   // Final hard cap so embedded JSON never breaks parseArchBriefComment or GitHub comment limits.
+  // Mark compactedMinimal so analyzeArchWithModel never reuses stripped items as a full cache hit.
   const minimal = {
     schema: brief.schema,
+    compactedMinimal: true,
     prNumber: brief.prNumber,
     baseSha: brief.baseSha,
     headSha: brief.headSha,

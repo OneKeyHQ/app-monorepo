@@ -149,7 +149,13 @@ jobs:
                 reviewThreads = nodes.map((t) => {
                   const comments = ghReview.threadComments(t);
                   const root = comments[0] || {};
-                  const lastReply = comments.length > 1 ? comments[comments.length - 1] : null;
+                  const replyComments = comments.slice(1).slice(-10).map((c) => ({
+                    body: String(c.body || "").slice(0, 4000),
+                    author: c?.author?.login || null,
+                    authorType: c?.author?.__typename || null,
+                    authorAssociation: c?.authorAssociation || null,
+                  }));
+                  const lastReply = replyComments.length > 0 ? replyComments[replyComments.length - 1] : null;
                   const body = String(root.body || "");
                   const ruleId = parseRuleId(body);
                   const author = root?.author?.login || "";
@@ -165,10 +171,11 @@ jobs:
                     isArchBrief: isTrustedBot && Boolean(ruleId),
                     ruleId: isTrustedBot ? ruleId : null,
                     firstLine: body.split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("<!--")) || "",
-                    latestReply: lastReply ? String(lastReply.body || "").slice(0, 240) : null,
-                    latestReplyAuthor: lastReply?.author?.login || null,
-                    latestReplyAuthorType: lastReply?.author?.__typename || null,
+                    latestReply: lastReply ? lastReply.body : null,
+                    latestReplyAuthor: lastReply?.author || null,
+                    latestReplyAuthorType: lastReply?.authorType || null,
                     latestReplyAuthorAssociation: lastReply?.authorAssociation || null,
+                    replies: replyComments,
                   };
                 });
               }
