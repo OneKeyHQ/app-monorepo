@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[2472],{502395(t,a,e){var s=e(595838);let r=class SimpleDbEntityFirmwareArtifactCache extends s.t{constructor(...t){super(...t),this.entityName="firmwareArtifactCache",this.enableCache=!1}async getState(){return await this.getRawData()??{slots:{}}}async saveState(t){await this.setRawData(t)}};e.d(a,{},{SimpleDbEntityFirmwareArtifactCache:r})}}]);
+//# sourceMappingURL=2472.39f18b2227.chunk.js.map

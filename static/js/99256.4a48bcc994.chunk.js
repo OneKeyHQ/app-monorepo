@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[99256],{178123(e,i,n){var s=n(879902);async function resumeUnifoldDepositTracking(e){let{items:i,watches:n=[],pendingDeliveries:t=[]}=await s.perpsUnifoldDepositTrackingAtom.get();(i.length||n.length||t.length)&&await e.serviceUnifoldDeposit.unifoldDepositTrackingLoop()}n.d(i,{},{resumeUnifoldDepositTracking:resumeUnifoldDepositTracking})}}]);
+//# sourceMappingURL=99256.4a48bcc994.chunk.js.map

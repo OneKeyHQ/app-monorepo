@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[4855],{314730(e,r,o){o.r(r),o.d(r,{default:()=>BorrowHomeRetired});var t=o(514041),u=o(22455),s=o(45150);function BorrowHomeRetired(){let e=(0,u.A)();return(0,t.useEffect)(()=>{s.FY.popToEarnHome(e,{mode:"borrow"})},[e]),null}}}]);
+//# sourceMappingURL=4855.6cca6da439.chunk.js.map

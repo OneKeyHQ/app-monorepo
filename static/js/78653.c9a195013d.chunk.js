@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[78653],{974860(e,t,r){var c=r(826122),s=r(519941);let a=class DefaultLoggerContainer{constructor(){this._cache=new Map}getScope(e){let t=this._cache.get(e);return t||(t=(0,s.p)(e),this._cache.set(e,t)),t}};for(let e of(0,s.P)())Object.defineProperty(a.prototype,e,{configurable:!0,enumerable:!0,get(){return this.getScope(e)}});let o=new a;c.A.$defaultLogger=o,r.d(t,{},{defaultLogger:o})}}]);
+//# sourceMappingURL=78653.c9a195013d.chunk.js.map

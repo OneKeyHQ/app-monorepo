@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[27296],{239363(e,t,s){var n=s(595838);let r=class SimpleDbEntityNetworkSelector extends n.t{constructor(...e){super(...e),this.entityName="networkSelector",this.enableCache=!1}async setPinnedNetworkIds({networkIds:e}){return this.setRawData(t=>({...t,pinnedNetworkIds:e}))}async getPinnedNetworkIds(){let e=await this.getRawData();return e?.pinnedNetworkIds}};s.d(t,{},{SimpleDbEntityNetworkSelector:r})}}]);
+//# sourceMappingURL=27296.185b742ce9.chunk.js.map

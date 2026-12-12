@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkweb=self.rspackChunkweb||[]).push([[591],{411154(e,t,r){r.r(t);var a=r(53084),s=r(922876);r.d(t,{},{default:async(e,t)=>{let r=t?.urlResult;if(r&&/solana/i.test(r.data.urlSchema)){let e=r.data.urlParamList;return e.splToken=e["spl-token"],e.recipient=r.data.urlPathList[0],{type:s.Wb.SOLANA,data:{...e,tokenAddress:e.splToken,network:await t?.backgroundApi?.serviceNetwork?.getNetwork?.({networkId:(0,a.V$)().sol}),address:e.recipient}}}return null}})}}]);
+//# sourceMappingURL=591.179a98b760.chunk.js.map
