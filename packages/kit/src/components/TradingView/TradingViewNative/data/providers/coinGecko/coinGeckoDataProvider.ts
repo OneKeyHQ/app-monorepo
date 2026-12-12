@@ -30,11 +30,19 @@ function cacheCoinGeckoId(tokenKey: string, coinGeckoId: string) {
   }
 }
 
+// Callers share a request in flight only with callers of the same toast
+// setting: one that joined a silent request would lose its error toast.
+function getRequestKey(key: string, autoHandleError?: boolean) {
+  return autoHandleError === false ? `${key}:silent` : key;
+}
+
 async function resolveCoinGeckoId({
+  autoHandleError,
   networkId,
   tokenAddress,
   tokenKey,
 }: {
+  autoHandleError?: boolean;
   networkId: string;
   tokenAddress: string;
   tokenKey: string;
@@ -44,10 +52,12 @@ async function resolveCoinGeckoId({
     return cachedCoinGeckoId;
   }
 
-  let tokenInfoRequest = coinGeckoIdRequests.get(tokenKey);
+  const requestKey = getRequestKey(tokenKey, autoHandleError);
+  let tokenInfoRequest = coinGeckoIdRequests.get(requestKey);
   if (!tokenInfoRequest) {
     tokenInfoRequest = backgroundApiProxy.serviceToken
       .fetchTokenInfoOnly({
+        autoHandleError,
         networkId,
         tokenAddress,
       })
@@ -58,14 +68,14 @@ async function resolveCoinGeckoId({
         }
         return coinGeckoId;
       });
-    coinGeckoIdRequests.set(tokenKey, tokenInfoRequest);
+    coinGeckoIdRequests.set(requestKey, tokenInfoRequest);
   }
 
   try {
     return await tokenInfoRequest;
   } finally {
-    if (coinGeckoIdRequests.get(tokenKey) === tokenInfoRequest) {
-      coinGeckoIdRequests.delete(tokenKey);
+    if (coinGeckoIdRequests.get(requestKey) === tokenInfoRequest) {
+      coinGeckoIdRequests.delete(requestKey);
     }
   }
 }
@@ -93,6 +103,7 @@ export function createTradingViewNativeCoinGeckoDataProvider({
     getHistoryRequestCandleCount: getCoinGeckoHistoryRequestCandleCount,
     hasMoreHistory: () => false,
     fetchHistory: async ({
+      autoHandleError,
       interval,
       signal,
       timeFrom,
@@ -105,19 +116,22 @@ export function createTradingViewNativeCoinGeckoDataProvider({
       const coinGeckoId =
         'coinGeckoId' in source
           ? source.coinGeckoId.trim()
-          : await resolveCoinGeckoId(source);
+          : await resolveCoinGeckoId({ ...source, autoHandleError });
       if (signal.aborted || !coinGeckoId) {
         return null;
       }
 
       const days = getCoinGeckoChartDaysForInterval(interval);
-      const chartDataRequestKey = `${coinGeckoId}:${days}`;
+      const chartDataRequestKey = getRequestKey(
+        `${coinGeckoId}:${days}`,
+        autoHandleError,
+      );
       let chartDataPromise = chartDataRequests.get(chartDataRequestKey);
       if (!chartDataPromise) {
         chartDataPromise = backgroundApiProxy.serviceMarket.fetchTokenChart(
           coinGeckoId,
           days,
-          { requestCurrency: 'usd' },
+          { autoHandleError, requestCurrency: 'usd' },
         );
         chartDataRequests.set(chartDataRequestKey, chartDataPromise);
       }
