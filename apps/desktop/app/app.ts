@@ -112,6 +112,13 @@ import {
   setupFloatingChartWindow,
 } from './libs/floatingChartWindow';
 import {
+  HARDWARE_BRIDGE_REQUEST_FILTER,
+  HARDWARE_SDK_PAGE_ORIGIN,
+  isHardwareBridgeClient,
+  isHardwareBridgePortUrl,
+  isHardwareBridgeUrl,
+} from './libs/hardwareBridgeAccess';
+import {
   createMainWindowClosedHandler,
   createSafelyBrowserWindowGetter,
   getMainWindow,
@@ -1543,13 +1550,16 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
         details.requestHeaders,
       );
       if (
-        url.startsWith('http://127.0.0.1:21320/') ||
-        url.startsWith('http://localhost:21320/')
+        isHardwareBridgeUrl(url) &&
+        isHardwareBridgeClient({
+          initiatorOrigin: details.initiatorOrigin,
+          appShellUrl: src,
+        })
       ) {
         // resolve onekey bridge CORS error
         requestHeaders = {
           ...requestHeaders,
-          Origin: 'https://jssdk.onekey.so',
+          Origin: HARDWARE_SDK_PAGE_ORIGIN,
         };
       } else if (url.startsWith('https://mainnet.optimism.io/')) {
         // add metamask header to resolve rate-limit
@@ -1568,9 +1578,26 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
   const primeStripeRequestMonitor = createPrimeStripeRequestMonitor(
     () => getSafelyMainWindow()?.webContents,
   );
+  // Electron keeps one onBeforeRequest listener, so both concerns share it.
   session.defaultSession.webRequest.onBeforeRequest(
-    { urls: ['https://js.stripe.com/*'] },
+    { urls: ['https://js.stripe.com/*', ...HARDWARE_BRIDGE_REQUEST_FILTER] },
     (details, callback) => {
+      if (isHardwareBridgePortUrl(details.url)) {
+        const { initiatorOrigin, resourceType } = details;
+        const allowed = isHardwareBridgeClient({
+          initiatorOrigin,
+          appShellUrl: src,
+        });
+        if (!allowed) {
+          logger.warn(
+            '[hardwareBridge] request denied:',
+            initiatorOrigin ?? '<unknown>',
+            resourceType,
+          );
+        }
+        callback({ cancel: !allowed });
+        return;
+      }
       primeStripeRequestMonitor.recordRequest(details);
       callback({});
     },
