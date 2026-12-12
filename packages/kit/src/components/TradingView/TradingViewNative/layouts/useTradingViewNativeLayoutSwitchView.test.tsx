@@ -2,7 +2,14 @@
  * @jest-environment jsdom
  */
 
-import { useMemo, useRef, useState } from 'react';
+import {
+  Suspense,
+  startTransition,
+  use,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { act, render, screen } from '@testing-library/react';
 
@@ -212,6 +219,37 @@ describe('useTradingViewNativeLayoutSwitchView', () => {
     passFrames();
     expect(cover()).toBeNull();
     expect(chartsElement('ETH')?.style.visibility).toBe('');
+  });
+
+  it('takes down a picture taken while React was rendering the next symbol', async () => {
+    let load: () => void = () => undefined;
+    const loaded = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    function OrderForm({ symbol }: { symbol: string }) {
+      if (symbol === 'ETH') use(loaded);
+      return <span data-testid="order-form">{symbol}</span>;
+    }
+    const page = (symbol: string) => (
+      <Suspense>
+        <Page charts={['BTC']} symbol={symbol} />
+        <OrderForm symbol={symbol} />
+      </Suspense>
+    );
+    const orderForm = () => screen.getByTestId('order-form').textContent;
+    const view = render(page('BTC'));
+    // The page renders on ETH, but its order form is not ready: React gives
+    // that render up, keeps BTC on screen and renders again later.
+    await act(async () => startTransition(() => view.rerender(page('ETH'))));
+    expect(orderForm()).toBe('BTC');
+    await act(async () => switchView.hideCharts());
+    expect(orderForm()).toBe('BTC');
+    expect(cover()?.textContent).toBe('BTC');
+
+    await act(async () => load());
+    expect(orderForm()).toBe('ETH');
+    expect(cover()?.textContent).toBe('');
+    expect(screen.queryByTestId(LOADING)).not.toBeNull();
   });
 
   it('takes the picture down when the symbol changes under charts that are back', () => {

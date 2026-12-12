@@ -75,7 +75,12 @@ export function useTradingViewNativeLayoutSwitchView({
   sourceKey: string;
 }) {
   const latest = useRef({ chartsRef, onChartsViewChange, sourceKey });
-  latest.current = { chartsRef, onChartsViewChange, sourceKey };
+  // Written by the commit, before the effect below reads it. React can render
+  // the page's next symbol and commit it later, or not at all: a picture
+  // taken meanwhile is still of the symbol on screen.
+  useLayoutEffect(() => {
+    latest.current = { chartsRef, onChartsViewChange, sourceKey };
+  });
   const stateRef = useRef<ISwitchState>({ phase: 'shown' });
   // Every chart on the page, and whether it is settled.
   const chartsStateRef = useRef(new Map<object, boolean>());
