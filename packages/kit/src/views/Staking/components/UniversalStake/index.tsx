@@ -3116,7 +3116,7 @@ export function UniversalStake({
               id:
                 interruption === 'submitted'
                   ? ETranslations.feedback_transaction_submitted
-                  : ETranslations.global_unknown,
+                  : ETranslations.global_an_error_occurred,
             }),
             message: postWrapApproveTarget?.token?.symbol
               ? `${intl.formatMessage({ id: ETranslations.global_wallet_balance })}: ${postWrapApproveTarget.token.symbol}`

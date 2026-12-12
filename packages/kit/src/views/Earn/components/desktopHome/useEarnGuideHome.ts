@@ -7,7 +7,6 @@ import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountS
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
 import { EarnNavigation } from '../../earnUtils';
 
 import {
@@ -19,7 +18,6 @@ import {
 import { earnGuideStore } from './earnGuideStore';
 import { useEarnDesktopGuide } from './useEarnDesktopGuide';
 import { useEarnDesktopGuideScope } from './useEarnDesktopGuideScope';
-import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard';
 
 import type { IEarnHomeModel } from '../phoneHome/useEarnHomeModel';
 
@@ -110,14 +108,6 @@ export function useEarnGuideHome({
     resolvedScope: currentScope,
     isScopePending: isPending,
   });
-  const selectorGuard = useEarnGuideSelectorGuard({
-    scope: guide.scope,
-    currentScope,
-    isScopePending: isPending,
-  });
-  const viewGuard = useCommittedEarnScopeGuard(
-    isActive ? 'active' : 'inactive',
-  );
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
@@ -125,14 +115,11 @@ export function useEarnGuideHome({
   const { scope, isShown, isCollapsed, isCardOpen, live, flow } = guide;
   const isCurrentScope = scope === currentScope && !isPending;
   const hasWallet = Boolean(live?.hasWallet);
+  // A press acts on the guide it was shown on: these fold, hide and open
+  // windows, and send nothing
   const canActNow = useCallback(
-    () =>
-      enabled &&
-      isCurrentScope &&
-      isActive &&
-      viewGuard.isCurrent() &&
-      selectorGuard.isCurrent(),
-    [enabled, isActive, isCurrentScope, selectorGuard, viewGuard],
+    () => enabled && isCurrentScope && isActive,
+    [enabled, isActive, isCurrentScope],
   );
   const onEarn = useCallback(() => {
     if (!canActNow()) return;

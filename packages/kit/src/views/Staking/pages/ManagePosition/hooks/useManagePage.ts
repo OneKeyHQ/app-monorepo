@@ -7,7 +7,6 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
-import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
   buildManagePageFirstFrameKey,
   readFirstFrame,
@@ -130,9 +129,11 @@ export function warmManagePageData(params: IWarmManagePageParams) {
         skipStakingConfigFilter: needsVerifiedProtocol,
       }),
       needsVerifiedProtocol
-        ? backgroundApiProxy.serviceStaking
-            .getStakingConfigs({ networkId, provider, symbol })
-            .catch(() => null)
+        ? backgroundApiProxy.serviceStaking.getStakingConfigs({
+            networkId,
+            provider,
+            symbol,
+          })
         : undefined,
     ]);
     if (
@@ -216,11 +217,7 @@ export const useManagePage = ({
     : alwaysVerified;
   const ownerReady = !isExternal || Boolean(externalOwner?.isReady);
   const requestKey = isExternal
-    ? JSON.stringify([
-        baseRequestKey,
-        externalOwner?.ownerToken,
-        externalOwner?.validationRevision,
-      ])
+    ? JSON.stringify([baseRequestKey, externalOwner?.ownerToken])
     : baseRequestKey;
   const needsVerifiedProtocol =
     type === EManagePositionType.Staking &&
@@ -261,6 +258,15 @@ export const useManagePage = ({
   } = usePromiseResult(
     async () => {
       const shareInFlight = explicitRefreshCount.current === 0;
+      // A read with nothing to show, settled for this request
+      const emptyResult = () => ({
+        managePageData: undefined,
+        protocolList: undefined,
+        earnAccount: undefined,
+        withdrawApprove: undefined,
+        withdrawApprovalUnavailable: undefined,
+        requestKey,
+      });
       const ownerErrorResult = () => ({
         managePageData: undefined,
         protocolList: undefined,
@@ -290,10 +296,10 @@ export const useManagePage = ({
             btcOnlyTaproot: true,
           });
 
+        // No address on this network: the page says so, for an external
+        // wallet as for any other
         if (!earnAccount || !earnAccount.accountAddress) {
-          return isExternal && ownerCurrent?.()
-            ? ownerErrorResult()
-            : undefined;
+          return isExternal && ownerCurrent?.() ? emptyResult() : undefined;
         }
 
         if (isExternal) {
@@ -307,7 +313,7 @@ export const useManagePage = ({
           if (!(await verifyOwner?.())) {
             return ownerCurrent?.() ? ownerErrorResult() : undefined;
           }
-          if (!currentAddress) return ownerErrorResult();
+          if (!currentAddress) return emptyResult();
           const addressesMatch = networkUtils.isEvmNetwork({ networkId })
             ? currentAddress.toLowerCase() ===
               earnAccount.accountAddress.toLowerCase()
@@ -369,10 +375,14 @@ export const useManagePage = ({
               includeWithdrawOnly: true,
               skipStakingConfigFilter: needsVerifiedProtocol,
             }),
+            // Its failure fails the read, which offers Retry, rather than
+            // closing deposits without a word (G2.4)
             needsVerifiedProtocol
-              ? backgroundApiProxy.serviceStaking
-                  .getStakingConfigs({ networkId, provider, symbol })
-                  .catch(() => null)
+              ? backgroundApiProxy.serviceStaking.getStakingConfigs({
+                  networkId,
+                  provider,
+                  symbol,
+                })
               : undefined,
           ],
         );
@@ -405,21 +415,12 @@ export const useManagePage = ({
           withdrawApprovalUnavailable,
         };
       } catch {
-        if (isExternal) {
-          return ownerCurrent?.() ? ownerErrorResult() : undefined;
-        }
-        // Settle the result with the CURRENT requestKey on failure. Otherwise a
-        // rejected switch would keep the previous protocol's requestKey around,
-        // leaving isStaleData (and the switch-loading confirm button) stuck
-        // forever with no retry path — this modal doesn't revalidate on focus.
-        // Falling back to an empty result matches the pre-remount failure
-        // behavior (empty form); the user can switch protocols again to retry.
-        return {
-          managePageData: undefined,
-          protocolList: undefined,
-          earnAccount: undefined,
-          requestKey,
-        };
+        if (isExternal && !ownerCurrent?.()) return undefined;
+        // Settle the result with the CURRENT requestKey on failure, so a
+        // rejected switch does not keep the previous protocol's requestKey
+        // (and the switch-loading confirm button) around. A failed read is
+        // not the wallet's fault, external or not: the page offers Retry
+        return { ...emptyResult(), loadFailed: true };
       }
     },
     [
@@ -473,6 +474,9 @@ export const useManagePage = ({
         result &&
         'ownerError' in result &&
         result.ownerError)),
+  );
+  const loadFailed = Boolean(
+    isCurrentResult && result && 'loadFailed' in result && result.loadFailed,
   );
   const protocolList = isCurrentResult ? result.protocolList : undefined;
   const earnAccount = isCurrentResult ? result.earnAccount : undefined;
@@ -568,9 +572,9 @@ export const useManagePage = ({
       networkId,
       provider,
       vault: resolvedProtocolVault,
-      accountId: isEarnDesktopDesignPlatform()
-        ? (earnAccount?.accountId ?? accountId)
-        : accountId,
+      // The account the balance was read for: on an HD wallet the route
+      // names none, and the forms count balances against this one
+      accountId: earnAccount?.accountId ?? accountId,
     };
   }, [
     managePageData,
@@ -799,6 +803,7 @@ export const useManagePage = ({
       (isExternal && (!ownerReady || !isCurrentResult) && !ownerError),
     isStaleData,
     ownerError,
+    loadFailed,
     retryOwner: externalOwner?.retry ?? noRetry,
     run: refresh,
     tokenInfo,

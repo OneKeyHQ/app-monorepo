@@ -112,7 +112,7 @@ const SWAP_ERROR_MESSAGE: Record<IEarnSwapReason, ETranslations | undefined> = {
   noRoute: ETranslations.swap_page_alert_no_provider_supports_trade,
   unsupported: ETranslations.swap_page_alert_no_provider_supports_trade,
   failed: ETranslations.swap_page_toast_swap_failed,
-  expired: ETranslations.buy_error_quote_expired__msg,
+  expired: ETranslations.global_try_again,
   cancelled: undefined,
   unknown: undefined,
 };

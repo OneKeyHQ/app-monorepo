@@ -1569,14 +1569,14 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     ).rejects.toThrow('Task account changed before withdrawal');
   });
 
-  it('records a single withdrawal without notifying a changed account address', async () => {
+  it('records a single withdrawal and notifies it when an account read after the send fails', async () => {
     const onSuccess = jest.fn();
     const { result } = renderHook(() => useUniversalWithdraw(account));
     await result.current({ ...params, onSuccess });
-    mockGetAccount.mockResolvedValue({ address: '0xother' });
+    mockGetAccount.mockRejectedValue(new Error('network down'));
     await mockNavigate.mock.calls[0][0].onSuccess?.(submittedData());
     expect(mockAddEarnOrder).toHaveBeenCalledTimes(1);
-    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
   it('does not start withdrawal after the risk gate is rejected', async () => {
@@ -3755,7 +3755,7 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     expect(onSuccess).not.toHaveBeenCalled();
     expect(mockShowError).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: 'privacy_error_review_expired__msg',
+        message: 'global.try_again',
         autoToast: true,
       }),
     );
@@ -4338,18 +4338,15 @@ describe('useUniversalClaim existing transaction behavior', () => {
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
-  it('records the submitted claim before a delayed account recheck resolves', async () => {
+  it('notifies a recorded claim without reading its account again', async () => {
     const onSuccess = jest.fn();
-    const address = deferred<{ address: string }>();
     const { result } = renderHook(() => useUniversalClaim(account));
     await result.current({ ...claim, onSuccess });
-    mockGetAccount.mockReturnValueOnce(address.promise);
-    const pending = mockNavigate.mock.calls[0][0].onSuccess?.(submittedData());
-    await waitFor(() => expect(mockAddEarnOrder).toHaveBeenCalledTimes(1));
-    expect(onSuccess).not.toHaveBeenCalled();
-    address.resolve({ address: owner });
-    await pending;
+    const reads = mockGetAccount.mock.calls.length;
+    await mockNavigate.mock.calls[0][0].onSuccess?.(submittedData());
+    expect(mockAddEarnOrder).toHaveBeenCalledTimes(1);
     expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(mockGetAccount).toHaveBeenCalledTimes(reads);
   });
 
   it('waits for claim submission tracking before notifying the current page', async () => {
@@ -4366,21 +4363,15 @@ describe('useUniversalClaim existing transaction behavior', () => {
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
-  it('does not notify a claim owner whose address changes while tracking is pending', async () => {
+  it('does not notify a claim whose form closed while tracking was pending', async () => {
     const tracking = deferred<void>();
     const onSuccess = jest.fn();
     const onSubmitted = jest.fn(() => tracking.promise);
-    const { result } = renderHook(() => useUniversalClaim(account));
+    const { result, unmount } = renderHook(() => useUniversalClaim(account));
     await result.current({ ...claim, onSuccess, onSubmitted });
-    const before = mockGetAccount.mock.calls.length;
     const pending = mockNavigate.mock.calls[0][0].onSuccess?.(submittedData());
     await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(mockGetAccount.mock.calls.length).toBeGreaterThanOrEqual(
-        before + 2,
-      ),
-    );
-    mockGetAccount.mockResolvedValue({ address: '0xother' });
+    unmount();
     tracking.resolve();
     await pending;
     expect(onSuccess).not.toHaveBeenCalled();

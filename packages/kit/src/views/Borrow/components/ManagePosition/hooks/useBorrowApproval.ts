@@ -275,6 +275,9 @@ export function useBorrowApproval({
       }
     | undefined
   >(undefined);
+  // The approval itself: what is approved, from which account, to whom and
+  // for how much. What the page shows beside it (labels, quotes) refreshes
+  // without touching an approval in flight
   const approvalScopeKey = JSON.stringify([
     action,
     amountValue,
@@ -294,27 +297,11 @@ export function useBorrowApproval({
     approveTarget?.spenderAddress,
     approveTarget?.token?.networkId,
     approveTarget?.token?.address,
-    approveTarget?.token?.decimals,
-    approveTarget?.token?.isNative,
     borrowDelegationApproveTarget?.accountId,
     borrowDelegationApproveTarget?.networkId,
     borrowDelegationApproveTarget?.provider,
     borrowDelegationApproveTarget?.marketAddress,
     borrowDelegationApproveTarget?.reserveAddress,
-    stakingInfo?.protocol,
-    stakingInfo?.label,
-    stakingInfo?.tags,
-    stakingInfo?.orderId,
-    stakingInfo?.send?.amount,
-    stakingInfo?.send?.token.networkId,
-    stakingInfo?.send?.token.address,
-    stakingInfo?.send?.token.decimals,
-    stakingInfo?.send?.token.isNative,
-    stakingInfo?.receive?.amount,
-    stakingInfo?.receive?.token.networkId,
-    stakingInfo?.receive?.token.address,
-    stakingInfo?.receive?.token.decimals,
-    stakingInfo?.receive?.token.isNative,
     allowApprovalContinuationAfterUnmount,
   ]);
   const latestApprovalRequestRef = useRef<IBorrowApprovalRequest>({
@@ -746,154 +733,28 @@ export function useBorrowApproval({
     ],
   );
 
+  // Another approval of this token, open or being confirmed, holds the
+  // request back. A request the latest allowance already covers needs no
+  // approval, unless that open one is a reset to zero that would undo it
   const recoverPendingApproval = useCallback(
     async (request: IBorrowApprovalRequest, scope: IBorrowApprovalScope) => {
       if (!borrowApprovalTaskRegistry.find(scope)) return false;
-      // A request the latest allowance already covers needs no approval, so a
-      // reserved approval of this token holds it back only while it is a reset
-      // to zero that may still land and undo that allowance. An approval whose
-      // own outcome is unknown is settled by that allowance and is released.
       if (await isApprovalCoveredByAllowance(scope.kind)) {
         if (
           !isCurrentApprovalRequest(request) ||
           !isApprovalOwnerCurrent(request)
         )
           return true;
-        if (!borrowApprovalTaskRegistry.isResetPending(scope)) {
-          const covered = borrowApprovalTaskRegistry.find(scope);
-          const coveredLease =
-            covered?.type === 'owned'
-              ? borrowApprovalTaskRegistry.acquireRecovery(scope, covered.token)
-              : undefined;
-          if (covered?.type === 'owned' && coveredLease) {
-            const task = covered.controller.getTask();
-            if (task.steps[task.currentStepIndex]?.status.type === 'unknown')
-              borrowApprovalTaskRegistry.release(scope, covered.token);
-            else
-              borrowApprovalTaskRegistry.releaseRecovery(
-                scope,
-                covered.token,
-                coveredLease,
-              );
-          }
-          return false;
-        }
+        if (!borrowApprovalTaskRegistry.isResetPending(scope)) return false;
       }
-      const entry = borrowApprovalTaskRegistry.find(scope);
-      if (!entry) return false;
-      if (entry.type === 'conflict') {
-        if (
-          isCurrentApprovalRequest(request) &&
-          isApprovalOwnerCurrent(request)
-        )
-          showApprovalPending();
-        return true;
-      }
-      const lease = borrowApprovalTaskRegistry.acquireRecovery(
-        scope,
-        entry.token,
-      );
-      if (!lease) {
-        if (
-          isCurrentApprovalRequest(request) &&
-          isApprovalOwnerCurrent(request)
-        )
-          showApprovalPending();
-        return true;
-      }
-      try {
-        const task = entry.controller.getTask();
-        const step = task.steps[task.currentStepIndex];
-        if (
-          step?.status.type === 'unknown' &&
-          'txid' in step.status &&
-          step.status.txid &&
-          step.attemptId
-        ) {
-          const { txid } = step.status;
-          const ownerCurrent = await isTaskAccountCurrent({
-            accountId: scope.accountId,
-            networkId: scope.networkId,
-            accountAddress: scope.accountAddress,
-          });
-          if (
-            !ownerCurrent ||
-            !isCurrentApprovalRequest(request) ||
-            !isApprovalOwnerCurrent(request)
-          )
-            return true;
-          const status = await waitForTxFinalStatus({
-            accountId: scope.accountId,
-            networkId: scope.networkId,
-            expectedAccountAddress: scope.accountAddress,
-            txid,
-          });
-          if (
-            !isCurrentApprovalRequest(request) ||
-            !isApprovalOwnerCurrent(request) ||
-            !(await isTaskAccountCurrent({
-              accountId: scope.accountId,
-              networkId: scope.networkId,
-              accountAddress: scope.accountAddress,
-            })) ||
-            !isCurrentApprovalRequest(request) ||
-            !isApprovalOwnerCurrent(request)
-          )
-            return true;
-          if (
-            status === EOnChainHistoryTxStatus.Success ||
-            status === EOnChainHistoryTxStatus.Failed
-          ) {
-            if (status === EOnChainHistoryTxStatus.Success) {
-              if (scope.kind === 'delegation')
-                await fetchBorrowDelegationAllowance();
-              else await fetchTokenAllowanceParsed();
-              if (
-                !isCurrentApprovalRequest(request) ||
-                !isApprovalOwnerCurrent(request)
-              )
-                return true;
-            }
-            const recorded = entry.controller.recordRecovery({
-              stepId: step.id,
-              attemptId: step.attemptId,
-              txid,
-              status:
-                status === EOnChainHistoryTxStatus.Success
-                  ? 'confirmed'
-                  : 'failed',
-            });
-            if (
-              recorded &&
-              borrowApprovalTaskRegistry.release(scope, entry.token)
-            ) {
-              if (status === EOnChainHistoryTxStatus.Failed)
-                showApprovalFailed();
-              else
-                Toast.success({
-                  title: intl.formatMessage({ id: ETranslations.global_done }),
-                });
-              return true;
-            }
-          }
-        }
-        if (
-          isCurrentApprovalRequest(request) &&
-          isApprovalOwnerCurrent(request)
-        )
-          showApprovalPending();
-        return true;
-      } finally {
-        borrowApprovalTaskRegistry.releaseRecovery(scope, entry.token, lease);
-      }
+      if (!borrowApprovalTaskRegistry.find(scope)) return false;
+      if (isCurrentApprovalRequest(request) && isApprovalOwnerCurrent(request))
+        showApprovalPending();
+      return true;
     },
     [
-      fetchBorrowDelegationAllowance,
-      fetchTokenAllowanceParsed,
-      intl,
       isApprovalCoveredByAllowance,
       isCurrentApprovalRequest,
-      showApprovalFailed,
       showApprovalPending,
     ],
   );
@@ -1198,7 +1059,9 @@ export function useBorrowApproval({
           finishApprovalRequest(request);
           unsubscribe();
         } else if (status?.type === 'unknown') {
-          borrowApprovalTaskRegistry.markUnknown(scope, reservation);
+          // Sent, with its outcome lost: it holds nothing, and the user can
+          // approve again at once
+          borrowApprovalTaskRegistry.release(scope, reservation);
           if (
             isActiveApprovalRequest(request) &&
             isApprovalOwnerCurrent(request)

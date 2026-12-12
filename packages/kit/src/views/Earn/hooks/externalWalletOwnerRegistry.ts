@@ -11,6 +11,9 @@ import { shouldInvalidateAccountScopedData } from '../../../utils/accountUpdate'
 
 // Tokens are deliberately opaque: route parameters must not contain addresses.
 const owners = new Map<string, Map<string, string>>();
+// Identities a check found the wallet no longer holds, kept with their
+// tokens so the wallet's return to one brings its drafts back
+const disproved = new Map<string, Set<string>>();
 const listeners = new Set<() => void>();
 let revision = 0;
 const accountRevisions = new Map<string, number>();
@@ -31,9 +34,11 @@ appEventBus.on(EAppEventBusNames.AccountUpdate, (payload) => {
 appEventBus.on(EAppEventBusNames.AccountRemove, (payload) => {
   if (payload?.accountId) {
     owners.delete(payload.accountId);
+    disproved.delete(payload.accountId);
     invalidateExternalWalletOwner(payload.accountId);
   } else if (!payload?.indexedAccountId) {
     owners.clear();
+    disproved.clear();
     accountRevisions.clear();
     invalidate();
   }
@@ -41,12 +46,14 @@ appEventBus.on(EAppEventBusNames.AccountRemove, (payload) => {
 appEventBus.on(EAppEventBusNames.WalletRemove, ({ walletId }) => {
   if (walletId === 'external') {
     owners.clear();
+    disproved.clear();
     accountRevisions.clear();
     invalidate();
   }
 });
 appEventBus.on(EAppEventBusNames.WalletClear, () => {
   owners.clear();
+  disproved.clear();
   accountRevisions.clear();
   invalidate();
 });
@@ -59,15 +66,35 @@ export function subscribeExternalWalletOwner(listener: () => void) {
 export const getExternalWalletRevision = (accountId?: string) =>
   `${revision}|${accountId ? (accountRevisions.get(accountId) ?? 0) : 0}`;
 
-function normalizeAddressMap(addresses?: Record<string, string>) {
+// The addresses a map holds, whatever network files them: a wallet that
+// switches chain files the same addresses under the new chain's key
+function collectAddresses(addresses?: Record<string, string>) {
   if (!addresses) return undefined;
-  return Object.fromEntries(
-    Object.entries(addresses).map(([key, value]) => [
-      key,
-      key === 'evm' || networkUtils.isEvmNetwork({ networkId: key })
-        ? value.toLowerCase()
-        : value,
-    ]),
+  const collected = new Set<string>();
+  Object.entries(addresses).forEach(([key, value]) => {
+    const isEvm =
+      key === 'evm' || networkUtils.isEvmNetwork({ networkId: key });
+    value.split(',').forEach((item) => {
+      const address = item.trim();
+      if (address) collected.add(isEvm ? address.toLowerCase() : address);
+    });
+  });
+  return [...collected].toSorted();
+}
+
+// The addresses the wallet picked, whatever network files the pick
+function collectSelected(
+  selected?: Record<string, number>,
+  connected?: Record<string, string>,
+) {
+  if (!selected) return undefined;
+  return collectAddresses(
+    Object.fromEntries(
+      Object.entries(selected).map(([key, index]) => [
+        key,
+        connected?.[key]?.split(',').filter(Boolean)[index] ?? `#${index}`,
+      ]),
+    ),
   );
 }
 
@@ -120,18 +147,19 @@ export function getExternalAccountIdentity(
     !Object.values(connected ?? {}).some(Boolean)
   )
     return undefined;
+  // Who the wallet is, not the chain it is on: MetaMask and WalletConnect
+  // move createAtNetwork and the address keys on every chain switch
   return stableStringify([
     account.id,
     account.impl,
     account.networks,
-    account.createAtNetwork,
     account.coinType,
     account.path,
     account.pub,
     account.impl === 'evm' ? account.address.toLowerCase() : account.address,
-    normalizeAddressMap(addresses),
-    normalizeAddressMap(connected),
-    selected,
+    collectAddresses(addresses),
+    collectAddresses(connected),
+    collectSelected(selected, connected),
   ]);
 }
 
@@ -139,6 +167,8 @@ export function rememberExternalWalletOwner(
   accountId: string,
   identity: string,
 ) {
+  if (disproved.get(accountId)?.delete(identity))
+    listeners.forEach((listener) => listener());
   let byIdentity = owners.get(accountId);
   if (!byIdentity) {
     byIdentity = new Map();
@@ -150,6 +180,35 @@ export function rememberExternalWalletOwner(
     byIdentity.set(identity, token);
   }
   return token;
+}
+
+/**
+ * A check found the wallet holding something else: the owner verified for
+ * this identity is not current until a check finds the identity again
+ */
+export function disproveExternalWalletOwner(
+  accountId: string,
+  identity: string,
+) {
+  let byAccount = disproved.get(accountId);
+  if (!byAccount) {
+    byAccount = new Set();
+    disproved.set(accountId, byAccount);
+  }
+  if (byAccount.has(identity)) return;
+  byAccount.add(identity);
+  listeners.forEach((listener) => listener());
+}
+
+export function isExternalWalletOwnerTrusted(
+  accountId: string,
+  identity: string,
+  token: string,
+) {
+  return (
+    owners.get(accountId)?.get(identity) === token &&
+    !disproved.get(accountId)?.has(identity)
+  );
 }
 
 export function hasExternalWalletOwner(token: string) {

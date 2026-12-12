@@ -295,12 +295,12 @@ export async function runDirectDepositTask({
         beforeSendGuard: async () => {
           if (beforeSendGuard && !(await beforeSendGuard(kind, taskSignal))) {
             throw new OneKeyLocalError(
-              formatMessage(ETranslations.privacy_error_review_expired__msg),
+              formatMessage(ETranslations.global_try_again),
             );
           }
           if (!isTaskCurrent() || taskSignal.aborted) {
             throw new OneKeyLocalError(
-              formatMessage(ETranslations.privacy_error_review_expired__msg),
+              formatMessage(ETranslations.global_try_again),
             );
           }
           if (
@@ -311,7 +311,7 @@ export async function runDirectDepositTask({
             const allowance = await fetchAllowance();
             if (!isTaskCurrent() || taskSignal.aborted) {
               throw new OneKeyLocalError(
-                formatMessage(ETranslations.privacy_error_review_expired__msg),
+                formatMessage(ETranslations.global_try_again),
               );
             }
             if (kind === 'deposit' && allowance.lt(amountBN)) {
@@ -347,7 +347,7 @@ export async function runDirectDepositTask({
             taskSignal.aborted
           ) {
             throw new OneKeyLocalError(
-              formatMessage(ETranslations.privacy_error_review_expired__msg),
+              formatMessage(ETranslations.global_try_again),
             );
           }
         },

@@ -174,26 +174,9 @@ export function createBorrowConfirmationAdapter<
   // The form this confirmation belongs to has moved on
   const isStale = () =>
     !isCurrent() || Boolean(isActionCurrent && !isActionCurrent());
-  const isOwnerCurrent = async () => {
-    if (!isCurrent() || (isActionCurrent && !isActionCurrent())) return false;
-    if (verifyActionCurrent && !(await verifyActionCurrent())) return false;
-    if (!isCurrent() || (isActionCurrent && !isActionCurrent())) return false;
-    if (identity.accountAddress) {
-      try {
-        if (
-          !(await isTaskAccountCurrent({
-            accountId: identity.accountId,
-            networkId: identity.networkId,
-            accountAddress: identity.accountAddress,
-          }))
-        )
-          return false;
-      } catch {
-        return false;
-      }
-    }
-    return isCurrent() && (isActionCurrent?.() ?? true);
-  };
+  // After the send the result goes to the form that sent it, while that form
+  // is current: the account was checked before the send
+  const isOwnerCurrent = () => isCurrent() && (isActionCurrent?.() ?? true);
   const verifyAccount = async () => {
     if (!isCurrent() || (isActionCurrent && !isActionCurrent())) {
       throw new OneKeyLocalError('Borrow transaction confirmation expired');
@@ -335,7 +318,7 @@ export function createBorrowConfirmationAdapter<
         successTxid = getBorrowTxid(data);
         if (lateRecord) await lateRecord;
         if (successTxid && successTxid === acceptedLateTxid) return;
-        const ownerCurrent = await isOwnerCurrent();
+        const ownerCurrent = isOwnerCurrent();
         if (cancelled || !ownerCurrent) {
           if (prepared.orderId && successTxid) {
             await backgroundApiProxy.serviceStaking.addEarnOrder(

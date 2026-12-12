@@ -17,10 +17,12 @@ const mockRunCheck = jest.fn();
 const mockResetTarget = jest.fn();
 const mockConfirmSwitch = jest.fn();
 const mockPush = jest.fn();
+const mockRefreshPending = jest.fn().mockResolvedValue(undefined);
 const mockPendingState = {
   pendingCount: 0,
   isLoading: false,
   isPendingHistoryVerified: true,
+  refreshPending: mockRefreshPending,
 };
 const mockStatusOptions = jest.fn();
 const mockPendingOptions = jest.fn();
@@ -745,6 +747,22 @@ describe('BorrowEModeSwitch status rendering', () => {
     expect(screen.queryByTestId('borrow-e-mode-retry')).toBeNull();
     expect(screen.queryByTestId('e-mode-selector')).toBeNull();
     expect(screen.queryByTestId('e-mode-footer')).toBeNull();
+  });
+
+  it('says the pending-transaction read failed and offers Retry, with no endless spinner', () => {
+    Object.assign(mockPendingState, {
+      pendingCount: 0,
+      isLoading: false,
+      isPendingHistoryVerified: false,
+    });
+    mockCheckState.current = { canSwitch: true };
+    render(<BorrowEModeSwitch />);
+
+    const footer = screen.getByTestId('e-mode-footer');
+    expect(footer.getAttribute('data-loading')).toBe('false');
+    expect(footer.getAttribute('data-disabled')).toBe('true');
+    fireEvent.click(screen.getByTestId('borrow-e-mode-pending-retry'));
+    expect(mockRefreshPending).toHaveBeenCalledTimes(1);
   });
 
   it('keeps cached status visible but blocks submission when its refresh fails', () => {

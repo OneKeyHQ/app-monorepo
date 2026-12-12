@@ -615,53 +615,46 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(uncertain.onSafeCancel).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])(
-    'records the original Stakefish order and only notifies while the actual address remains current: %s',
-    async (addressRemainsCurrent) => {
-      const pending = deferred<{
-        localStatus: 'saved';
-        remoteStatus: 'synced';
-      }>();
-      mockTrackOrder.mockReturnValueOnce(pending.promise);
-      mockNavigate.mockResolvedValueOnce(undefined);
-      const onSuccess = jest.fn();
-      const resultCurrent = jest.fn(() => true);
-      const { result } = renderHook(() => useUniversalStake(account));
-      await expect(
-        result.current({
-          ...params,
-          provider: 'stakefish',
-          stakeType: 'normal',
-          stakefishSignTask: {
-            sign: async () => ({ signature: 'sig', message: 'message' }),
-            beforeDeposit: async () => true,
-            isResultCurrent: resultCurrent,
-          },
-          onSuccess,
-        }),
-      ).resolves.toBe(true);
-      const callback = mockNavigate.mock.calls[0][0].onSuccess;
-      expect(callback).toBeDefined();
-      const completion = callback?.(successData('stakefish-tx'));
-      await waitFor(() => expect(mockTrackOrder).toHaveBeenCalledTimes(1));
-      if (!addressRemainsCurrent)
-        mockGetAccountAddress.mockResolvedValue(
-          '0x2222222222222222222222222222222222222222',
-        );
-      pending.resolve({ localStatus: 'saved', remoteStatus: 'synced' });
-      await completion;
-      expect(mockTrackOrder).toHaveBeenCalledWith(
-        expect.objectContaining({
-          orderId: 'deposit-order',
-          networkId: account.networkId,
-          txId: 'stakefish-tx',
-        }),
-      );
-      expect(onSuccess).toHaveBeenCalledTimes(addressRemainsCurrent ? 1 : 0);
-    },
-  );
+  it('records the original Stakefish order and notifies it when an account read after the send fails', async () => {
+    const pending = deferred<{
+      localStatus: 'saved';
+      remoteStatus: 'synced';
+    }>();
+    mockTrackOrder.mockReturnValueOnce(pending.promise);
+    mockNavigate.mockResolvedValueOnce(undefined);
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalStake(account));
+    await expect(
+      result.current({
+        ...params,
+        provider: 'stakefish',
+        stakeType: 'normal',
+        stakefishSignTask: {
+          sign: async () => ({ signature: 'sig', message: 'message' }),
+          beforeDeposit: async () => true,
+          isResultCurrent: () => true,
+        },
+        onSuccess,
+      }),
+    ).resolves.toBe(true);
+    const completion = mockNavigate.mock.calls[0][0].onSuccess?.(
+      successData('stakefish-tx'),
+    );
+    await waitFor(() => expect(mockTrackOrder).toHaveBeenCalledTimes(1));
+    mockGetAccountAddress.mockRejectedValue(new Error('network down'));
+    pending.resolve({ localStatus: 'saved', remoteStatus: 'synced' });
+    await completion;
+    expect(mockTrackOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderId: 'deposit-order',
+        networkId: account.networkId,
+        txId: 'stakefish-tx',
+      }),
+    );
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
 
-  it('suppresses the Stakefish success callback if the owner changes during its address check', async () => {
+  it('suppresses the Stakefish success callback once the form that sent it has moved on', async () => {
     mockNavigate.mockResolvedValueOnce(undefined);
     let isCurrent = true;
     const onSuccess = jest.fn();
@@ -679,19 +672,18 @@ describe('useUniversalStake deposits and wrapping', () => {
         onSuccess,
       }),
     ).resolves.toBe(true);
-    const pendingAddress = deferred<string>();
-    mockGetAccountAddress.mockReturnValueOnce(pendingAddress.promise);
-    const previousChecks = mockGetAccountAddress.mock.calls.length;
+    const pending = deferred<{
+      localStatus: 'saved';
+      remoteStatus: 'synced';
+    }>();
+    mockTrackOrder.mockReturnValueOnce(pending.promise);
     const completion = mockNavigate.mock.calls[0][0].onSuccess?.(
       successData('stakefish-tx'),
     );
-    await waitFor(() =>
-      expect(mockGetAccountAddress).toHaveBeenCalledTimes(previousChecks + 1),
-    );
+    await waitFor(() => expect(mockTrackOrder).toHaveBeenCalledTimes(1));
     isCurrent = false;
-    pendingAddress.resolve(owner);
+    pending.resolve({ localStatus: 'saved', remoteStatus: 'synced' });
     await completion;
-    expect(mockTrackOrder).toHaveBeenCalledTimes(1);
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
@@ -875,7 +867,7 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(onSubmitted).toHaveBeenCalledTimes(1);
   });
 
-  it('records a submitted stake without notifying the old account after its address changes', async () => {
+  it('records a submitted stake and notifies it when an account read after the send fails', async () => {
     mockNavigate.mockResolvedValueOnce(undefined);
     const onSuccess = jest.fn();
     const onSubmitted = jest.fn();
@@ -887,9 +879,7 @@ describe('useUniversalStake deposits and wrapping', () => {
       onSubmitted,
     });
     const confirmation = mockNavigate.mock.calls[0][0];
-    mockGetAccountAddress.mockResolvedValue(
-      '0x2222222222222222222222222222222222222222',
-    );
+    mockGetAccountAddress.mockRejectedValue(new Error('network down'));
     await confirmation.onSuccess?.(successData('late-stake-tx'));
     await waitFor(() =>
       expect(onSubmitted).toHaveBeenCalledWith('late-stake-tx'),
@@ -897,7 +887,7 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(mockTrackOrder).toHaveBeenCalledWith(
       expect.objectContaining({ txId: 'late-stake-tx' }),
     );
-    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
   it('records a stake reported after its confirmation was closed, without notifying it', async () => {
@@ -942,21 +932,16 @@ describe('useUniversalStake deposits and wrapping', () => {
     ).rejects.toThrow();
   });
 
-  it('records the submitted stake before a delayed account recheck resolves', async () => {
+  it('notifies a recorded stake without reading its account again', async () => {
     mockNavigate.mockResolvedValueOnce(undefined);
     const onSuccess = jest.fn();
-    const address = deferred<string>();
     const { result } = renderHook(() => useUniversalStake(account));
     await result.current({ ...params, stakeType: 'normal', onSuccess });
-    mockGetAccountAddress.mockReturnValueOnce(address.promise);
-    const pending = mockNavigate.mock.calls[0][0].onSuccess?.(
-      successData('stake-tx'),
-    );
-    await waitFor(() => expect(mockTrackOrder).toHaveBeenCalledTimes(1));
-    expect(onSuccess).not.toHaveBeenCalled();
-    address.resolve(owner);
-    await pending;
+    const reads = mockGetAccountAddress.mock.calls.length;
+    await mockNavigate.mock.calls[0][0].onSuccess?.(successData('stake-tx'));
+    expect(mockTrackOrder).toHaveBeenCalledTimes(1);
     expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountAddress).toHaveBeenCalledTimes(reads);
   });
 
   it('notifies a current stake without waiting for slow tracking', async () => {
@@ -2901,11 +2886,9 @@ describe('useUniversalStake deposits and wrapping', () => {
     toast.mockRestore();
   });
 
-  it('retains a recorded task when the owner changes before the success callback', async () => {
+  it('finishes a recorded task when an account read after the send fails', async () => {
     mockTrackOrder.mockImplementationOnce(async () => {
-      mockGetAccountAddress.mockResolvedValueOnce(
-        '0x2222222222222222222222222222222222222222',
-      );
+      mockGetAccountAddress.mockRejectedValue(new Error('network down'));
       return { localStatus: 'saved', remoteStatus: 'synced' };
     });
     mockNavigate.mockImplementation(
@@ -2917,7 +2900,6 @@ describe('useUniversalStake deposits and wrapping', () => {
       },
     );
     const onSuccess = jest.fn();
-    const onDepositTaskSettled = jest.fn();
     const onDepositTaskReady = jest.fn<void, [IDepositTaskHandle]>();
     const { result } = renderHook(() => useUniversalStake(account));
     await expect(
@@ -2926,14 +2908,12 @@ describe('useUniversalStake deposits and wrapping', () => {
         taskMode: 'deposit',
         onSuccess,
         onDepositTaskReady,
-        onDepositTaskSettled,
       }),
     ).resolves.toBe(true);
     expect(
       onDepositTaskReady.mock.calls[0][0].getTask().recording?.status,
     ).toBe('succeeded');
-    expect(onSuccess).not.toHaveBeenCalled();
-    expect(onDepositTaskSettled).not.toHaveBeenCalled();
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
   });
 
   it('does not resend an order when server synchronization outcome is unknown', async () => {
