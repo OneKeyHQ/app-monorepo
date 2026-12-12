@@ -1,6 +1,7 @@
 import axios from 'axios';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { ESwapFetchCancelCause } from '@onekeyhq/shared/types/swap/types';
 import type {
   IFetchTokenListParams,
@@ -960,5 +961,436 @@ describe('ServiceSwap token search', () => {
       }),
     ).rejects.toBe(error);
     expect(showToast).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('ServiceSwap token search with a wallet credential', () => {
+  const previousBackgroundScope = globalThis.$onekeyIsInBackground;
+
+  beforeAll(() => {
+    globalThis.$onekeyIsInBackground = true;
+  });
+
+  afterAll(() => {
+    globalThis.$onekeyIsInBackground = previousBackgroundScope;
+  });
+
+  const createSearchService = () => {
+    const sentKeywords: (string | undefined)[] = [];
+    const client = axios.create({
+      adapter: async (config) => {
+        sentKeywords.push((config.params as IFetchTokenListParams).keywords);
+        return {
+          data: { data: [] },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      },
+    });
+    const service = new ServiceSwap({
+      backgroundApi: {
+        serviceAccountProfile: {
+          _getWalletTypeHeader: jest.fn().mockResolvedValue({}),
+        },
+      },
+    });
+    const getClient = jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue(client);
+    return { service, sentKeywords, getClient };
+  };
+
+  it.each([
+    ['recovery phrase on one network', 'evm--1', TEST_MNEMONIC],
+    ['private key on one network', 'evm--1', TEST_HEX_KEY],
+    ['private key on all networks', 'onekeyall--0', TEST_HEX_KEY],
+    ['private key without a network', undefined, TEST_HEX_KEY],
+    ['32-byte hex string on Aptos', 'aptos--1', TEST_HEX_KEY],
+    ['Aptos AIP-80 private key', 'aptos--1', `ed25519-priv-${TEST_HEX_KEY}`],
+    ['recovery phrase on Aptos', 'aptos--1', TEST_MNEMONIC],
+  ])('does not send a %s', async (_, networkId, keywords) => {
+    const { service, sentKeywords, getClient } = createSearchService();
+    await expect(
+      service.fetchSwapTokens({
+        networkId,
+        keywords,
+        currency: 'usd',
+        throwOnError: true,
+      }),
+    ).resolves.toEqual([]);
+    expect(getClient).not.toHaveBeenCalled();
+    expect(sentKeywords).toEqual([]);
+  });
+
+  it('sends an ordinary keyword', async () => {
+    const { service, sentKeywords } = createSearchService();
+    await service.fetchSwapTokens({
+      networkId: 'aptos--1',
+      keywords: 'usdt',
+      currency: 'usd',
+      throwOnError: true,
+    });
+    expect(sentKeywords).toEqual(['usdt']);
+  });
+});
+
+describe('ServiceSwap token lookup by contract address', () => {
+  const previousBackgroundScope = globalThis.$onekeyIsInBackground;
+
+  beforeAll(() => {
+    globalThis.$onekeyIsInBackground = true;
+  });
+
+  afterAll(() => {
+    globalThis.$onekeyIsInBackground = previousBackgroundScope;
+  });
+
+  // secp256k1 private key 1 again: as text it has the form of a token contract.
+  const CONTRACT_0X = TEST_HEX_KEY;
+  const CONTRACT_BARE = TEST_HEX_KEY.slice(2);
+  const NETWORKS = ['evm--1', 'aptos--1', 'near--0', 'sol--101'].map(
+    (networkId) => ({ networkId }),
+  );
+
+  const createLookupService = (
+    failingNetworkIds: string[] = [],
+    tokenFields: Partial<ISwapToken> = {
+      symbol: 'TKN',
+      decimals: 6,
+      price: '1',
+    },
+    backgroundServices: Record<string, unknown> = {},
+  ) => {
+    const requests: { url?: string; params: Record<string, unknown> }[] = [];
+    const client = axios.create({
+      adapter: async (config) => {
+        const params = config.params as Record<string, unknown>;
+        requests.push({ url: config.url, params });
+        if (failingNetworkIds.includes(params.networkId as string)) {
+          throw new OneKeyLocalError(
+            `request failed: ${JSON.stringify(params)}`,
+          );
+        }
+        return {
+          data: {
+            data: [
+              {
+                networkId: params.networkId,
+                contractAddress: params.contractAddress,
+                ...tokenFields,
+              },
+            ],
+          },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      },
+    });
+    const service = new ServiceSwap({
+      backgroundApi: {
+        serviceAccountProfile: {
+          _getWalletTypeHeader: jest.fn().mockResolvedValue({}),
+        },
+        ...backgroundServices,
+      },
+    });
+    const getClient = jest
+      .spyOn(service, 'getClient')
+      .mockResolvedValue(client);
+    return { service, requests, getClient };
+  };
+
+  it('asks the token detail endpoint, on the networks where the text is a contract', async () => {
+    const { service, requests } = createLookupService();
+    const tokens = await service.fetchSwapTokensByHex64Contract({
+      contractAddress: CONTRACT_0X,
+      networks: NETWORKS,
+      currency: 'usd',
+    });
+    expect(requests).toEqual([
+      {
+        url: '/swap/v1/token/detail',
+        params: expect.objectContaining({
+          networkId: 'aptos--1',
+          contractAddress: CONTRACT_0X,
+        }),
+      },
+    ]);
+    expect(requests[0].params).not.toHaveProperty('keywords');
+    expect(tokens).toEqual([
+      expect.objectContaining({
+        networkId: 'aptos--1',
+        contractAddress: CONTRACT_0X,
+        currency: 'usd',
+      }),
+    ]);
+  });
+
+  it('asks NEAR for the form without a prefix', async () => {
+    const { service, requests } = createLookupService();
+    await service.fetchSwapTokensByHex64Contract({
+      contractAddress: CONTRACT_BARE,
+      networks: NETWORKS,
+      currency: 'usd',
+    });
+    expect(requests.map(({ params }) => params.networkId)).toEqual(['near--0']);
+  });
+
+  it('sends the contract in lower case', async () => {
+    const { service, requests } = createLookupService();
+    await service.fetchSwapTokensByHex64Contract({
+      contractAddress: ` 0x${'AB'.repeat(32)} `,
+      networks: NETWORKS,
+      currency: 'usd',
+    });
+    expect(requests.map(({ params }) => params.contractAddress)).toEqual([
+      `0x${'ab'.repeat(32)}`,
+    ]);
+  });
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['AIP-80 private key', `ed25519-priv-${TEST_HEX_KEY}`],
+    ['WIF private key', 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'],
+    ['128 hex private key', `${'0'.repeat(127)}1`],
+    ['key after a label', `PRIVATE_KEY=${TEST_HEX_KEY}`],
+    ['key in quotes', `"${TEST_HEX_KEY}"`],
+    ['key next to other text', `${TEST_HEX_KEY} usdt`],
+    ['ordinary keyword', 'usdt'],
+  ])('sends nothing for a %s', async (_, contractAddress) => {
+    const { service, requests, getClient } = createLookupService();
+    await expect(
+      service.fetchSwapTokensByHex64Contract({
+        contractAddress,
+        networks: NETWORKS,
+        currency: 'usd',
+      }),
+    ).resolves.toEqual([]);
+    expect(getClient).not.toHaveBeenCalled();
+    expect(requests).toEqual([]);
+  });
+
+  it('sends nothing where the text is no contract', async () => {
+    const { service, requests } = createLookupService();
+    await expect(
+      service.fetchSwapTokensByHex64Contract({
+        contractAddress: CONTRACT_0X,
+        networks: [{ networkId: 'evm--1' }, { networkId: 'near--0' }],
+        currency: 'usd',
+      }),
+    ).resolves.toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it('finds no token in an answer that carries a balance alone', async () => {
+    // What the service returns to an account for a contract it does not know.
+    const { service, requests } = createLookupService([], {
+      balanceParsed: '0',
+      fiatValue: '0',
+      isNative: false,
+    });
+    await expect(
+      service.fetchSwapTokensByHex64Contract({
+        contractAddress: CONTRACT_0X,
+        networks: NETWORKS,
+        currency: 'usd',
+      }),
+    ).resolves.toEqual([]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('finds no token in an answer for another network', async () => {
+    const { service, requests } = createLookupService([], {
+      networkId: 'evm--1',
+      symbol: 'TKN',
+      decimals: 6,
+      price: '1',
+    });
+    await expect(
+      service.fetchSwapTokensByHex64Contract({
+        contractAddress: CONTRACT_0X,
+        networks: NETWORKS,
+        currency: 'usd',
+      }),
+    ).resolves.toEqual([]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('keeps a token the service names by another id on that network', async () => {
+    // As for the fungible asset address of a native coin.
+    const { service } = createLookupService([], {
+      contractAddress: '0x1::aptos_coin::AptosCoin',
+      isNative: true,
+      symbol: 'APT',
+      decimals: 8,
+      price: '1',
+    });
+    const tokens = await service.fetchSwapTokensByHex64Contract({
+      contractAddress: CONTRACT_0X,
+      networks: NETWORKS,
+      currency: 'usd',
+    });
+    expect(tokens.map((token) => [token.networkId, token.symbol])).toEqual([
+      ['aptos--1', 'APT'],
+    ]);
+  });
+
+  it('keeps the answers that arrived when another network fails', async () => {
+    const { service } = createLookupService(['starknet--mainnet']);
+    const tokens = await service.fetchSwapTokensByHex64Contract({
+      contractAddress: CONTRACT_0X,
+      networks: [{ networkId: 'aptos--1' }, { networkId: 'starknet--mainnet' }],
+      currency: 'usd',
+    });
+    expect(tokens.map((token) => token.networkId)).toEqual(['aptos--1']);
+  });
+
+  it('fails without the text, and logs nothing, when every lookup fails', async () => {
+    const { service } = createLookupService(['aptos--1']);
+    const logs = (['log', 'info', 'warn', 'error'] as const).map((method) =>
+      jest.spyOn(console, method).mockImplementation(() => undefined),
+    );
+    try {
+      const error = await service
+        .fetchSwapTokensByHex64Contract({
+          contractAddress: CONTRACT_0X,
+          networks: NETWORKS,
+          currency: 'usd',
+        })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).not.toContain(CONTRACT_BARE);
+      for (const log of logs) {
+        expect(JSON.stringify(log.mock.calls)).not.toContain(CONTRACT_BARE);
+      }
+    } finally {
+      logs.forEach((log) => log.mockRestore());
+    }
+  });
+
+  describe('an answer whose amounts the Wallet service completes', () => {
+    const ACCOUNT_ADDRESS = `0x${'cd'.repeat(32)}`;
+    const ACCOUNT_ID = 'account-id';
+    const ACCOUNT_NETWORK = {
+      networkId: 'aptos--1',
+      accountAddress: ACCOUNT_ADDRESS,
+      accountId: ACCOUNT_ID,
+    };
+
+    // A scaled balance: for a token the request starts from, the Wallet
+    // service is asked for its raw balance and multiplier.
+    const createScaledAnswerService = () => {
+      const fetchTokenInfoOnly = jest.fn().mockResolvedValue(undefined);
+      const fetchTokensDetails = jest.fn().mockResolvedValue([
+        {
+          info: {
+            networkId: 'aptos--1',
+            address: CONTRACT_0X,
+            decimals: 6,
+          },
+          balanceParsed: '5',
+          balanceMultiplier: '2',
+        },
+      ]);
+      const lookup = createLookupService(
+        [],
+        {
+          symbol: 'TKN',
+          decimals: 6,
+          price: '1',
+          balanceParsed: '10',
+          balanceMultiplier: '2',
+        },
+        {
+          serviceToken: { fetchTokenInfoOnly, fetchTokensDetails },
+          serviceAccount: {
+            getAccountAddressForApi: jest
+              .fn()
+              .mockResolvedValue(ACCOUNT_ADDRESS),
+            getAccountXpub: jest.fn().mockResolvedValue(undefined),
+          },
+          serviceSetting: {
+            getEffectiveInscriptionProtection: jest
+              .fn()
+              .mockResolvedValue(false),
+          },
+        },
+      );
+      return { ...lookup, fetchTokenInfoOnly, fetchTokensDetails };
+    };
+
+    beforeEach(() => {
+      jest.spyOn(travelModeManager, 'isActive').mockResolvedValue(false);
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('asks the Swap service alone for a pasted contract', async () => {
+      const { service, requests, fetchTokenInfoOnly, fetchTokensDetails } =
+        createScaledAnswerService();
+      const tokens = await service.fetchSwapTokensByHex64Contract({
+        contractAddress: CONTRACT_0X,
+        networks: [ACCOUNT_NETWORK],
+        currency: 'usd',
+      });
+      expect(requests.map(({ url }) => url)).toEqual(['/swap/v1/token/detail']);
+      expect(fetchTokensDetails).not.toHaveBeenCalled();
+      expect(fetchTokenInfoOnly).not.toHaveBeenCalled();
+      // The token is still found. Its balance is left out: only the Wallet
+      // service has the raw one.
+      expect(tokens).toEqual([
+        expect.objectContaining({
+          networkId: 'aptos--1',
+          contractAddress: CONTRACT_0X,
+          symbol: 'TKN',
+          balanceMultiplier: '2',
+        }),
+      ]);
+      expect(tokens[0].balanceParsed).toBeUndefined();
+    });
+
+    it('asks the Wallet service for no amount metadata either', async () => {
+      const { service, fetchTokenInfoOnly, fetchTokensDetails } =
+        createScaledAnswerService();
+      await service.fetchSwapTokenDetails({
+        networkId: 'aptos--1',
+        contractAddress: CONTRACT_0X,
+        currency: 'usd',
+        requireFreshBalanceMultiplier: true,
+        skipWalletEnrichment: true,
+        throwOnError: true,
+      });
+      expect(fetchTokensDetails).not.toHaveBeenCalled();
+      expect(fetchTokenInfoOnly).not.toHaveBeenCalled();
+    });
+
+    it('still asks the Wallet service about a token the request starts from', async () => {
+      const { service, fetchTokensDetails } = createScaledAnswerService();
+      const tokens = await service.fetchSwapTokenDetails({
+        ...ACCOUNT_NETWORK,
+        accountNetworkId: ACCOUNT_NETWORK.networkId,
+        contractAddress: CONTRACT_0X,
+        currency: 'usd',
+        throwOnError: true,
+      });
+      expect(fetchTokensDetails).toHaveBeenCalledWith({
+        accountId: ACCOUNT_ID,
+        networkId: 'aptos--1',
+        contractList: [CONTRACT_0X],
+        expectedAccountAddress: ACCOUNT_ADDRESS,
+        withFrozenBalance: true,
+        withCheckInscription: false,
+      });
+      expect(tokens?.[0].balanceParsed).toBe('5');
+    });
   });
 });

@@ -1,0 +1,290 @@
+import { hmac } from '@noble/hashes/hmac';
+import { pbkdf2 } from '@noble/hashes/pbkdf2';
+import { sha256 } from '@noble/hashes/sha256';
+import { sha512 } from '@noble/hashes/sha512';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
+import { wordlists } from 'bip39';
+import bs58 from 'bs58';
+
+import { validateMnemonic } from '@onekeyhq/core/src/secret/bip39';
+import {
+  checkPrivateKey,
+  isHex64KeyFormat,
+} from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
+
+// cspell:ignore yprv zprv tprv uprv vprv Ltpv Mtpv dgpv Ltub
+
+// Every BIP39 phrase length, longest first.
+const MNEMONIC_WORD_COUNTS = [24, 21, 18, 15, 12];
+// English BIP39 words are 3 to 8 lowercase letters. Only runs of such words
+// are validated, so long ordinary text costs no hashing.
+const MNEMONIC_WORD_SHAPE = /^[a-z]{3,8}$/;
+// What can stand around a pasted key: spaces, quotes, brackets. A colon or a
+// slash is not one: a Sui coin type (0x…::module::NAME), a TON raw address
+// (0:…) and an IBC denom (ibc/…) hold 32-byte hex and are public.
+const KEY_SEPARATORS = /[\s,;"'`()[\]{}<>]+/;
+
+// The formats below are the ones the import flow reads a private key in
+// (networkDetectUtils), kept to those no public value can take. An unpadded
+// Starknet key (0x and fewer than 64 hex) is left out for that reason: an
+// unpadded address has the same form.
+
+// BTC-family extended private keys: xprv, yprv, zprv, the testnet tprv, uprv,
+// vprv, and the Litecoin (Ltpv, Mtpv) and Dogecoin (dgpv) ones. The public
+// forms (xpub, Ltub, …) do not match.
+const EXTENDED_PRIVATE_KEY =
+  /^(?:[xyztuv]prv|Ltpv|Mtpv|dgpv)[1-9A-HJ-NP-Za-km-z]{107,108}$/;
+// A Cardano extended private key: Bech32 with the prefix xprv. The public
+// forms start with xpub1 or addr1.
+const CARDANO_EXTENDED_PRIVATE_KEY = /^xprv1[0-9a-z]{150,}$/;
+// An XRP Ledger private key as wallets export it: 00, then the 32-byte key in
+// hex. A public key of that length starts with 02, 03 or ED. A Cardano asset
+// unit can have this form (a policy id that starts with 00 and a 5-byte
+// name), which `allowXrpKeyForm` is for.
+const XRP_PRIVATE_KEY = /^00[0-9a-f]{64}$/i;
+// A Stellar secret seed: 56 base32 characters starting with S. An account id
+// starts with G, a contract id with C.
+const STELLAR_SECRET_SEED = /^S[A-Z2-7]{55}$/;
+// The hex of a small JSON object, the form of a Filecoin key (below). The
+// shortest holds an empty PrivateKey field, 17 bytes.
+const HEX_OF_SMALL_JSON = /^(?:0x)?(?:[0-9a-f]{2}){17,400}$/i;
+const BASE58_OF_64_BYTES_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+// An Aptos private key in the AIP-80 form, as wallets export it: the curve
+// name, `-priv-`, then the 32-byte key in hex.
+const AIP80_PRIVATE_KEY = /^(?:ed25519|secp256k1)-priv-(?:0x)?[0-9a-f]{64}$/i;
+
+// A Solana private key as wallets export it: base58 of the 64-byte seed and
+// public key. A NEAR export is the same after an `ed25519:` prefix. An address
+// or a public key is 32 bytes.
+function isBase58Of64Bytes(text: string): boolean {
+  const payload = text.replace(/^ed25519:/, '');
+  if (!BASE58_OF_64_BYTES_SHAPE.test(payload)) {
+    return false;
+  }
+  try {
+    return bs58.decode(payload).length === 64;
+  } catch {
+    return false;
+  }
+}
+
+// A Filecoin private key as Lotus and wallets export it: the hex of a JSON
+// object with a PrivateKey field. Other hex of that length (a signature, a raw
+// transaction) is not JSON.
+function isFilecoinExportedKey(text: string): boolean {
+  if (!HEX_OF_SMALL_JSON.test(text)) {
+    return false;
+  }
+  try {
+    const decoded: unknown = JSON.parse(
+      Buffer.from(text.replace(/^0x/i, ''), 'hex').toString(),
+    );
+    return (
+      typeof decoded === 'object' &&
+      decoded !== null &&
+      typeof (decoded as { PrivateKey?: unknown }).PrivateKey === 'string'
+    );
+  } catch {
+    return false;
+  }
+}
+
+type IAllowedKeyForms = { hex64: boolean; xrpKeyForm: boolean };
+
+function isPrivateKey(text: string, allowed: IAllowedKeyForms): boolean {
+  if (checkPrivateKey(text)) {
+    return !(allowed.hex64 && isHex64KeyFormat(text));
+  }
+  if (XRP_PRIVATE_KEY.test(text)) {
+    return !allowed.xrpKeyForm;
+  }
+  return (
+    EXTENDED_PRIVATE_KEY.test(text) ||
+    CARDANO_EXTENDED_PRIVATE_KEY.test(text) ||
+    AIP80_PRIVATE_KEY.test(text) ||
+    STELLAR_SECRET_SEED.test(text) ||
+    isBase58Of64Bytes(text) ||
+    isFilecoinExportedKey(text)
+  );
+}
+
+// What the browser would open as a link, by the check its address bar uses.
+function isLink(text: string): boolean {
+  return uriUtils.validateUrl(text) !== uriUtils.buildGoogleSearchUrl(text);
+}
+
+// `KEY=value` is split at the `=`, wherever the spaces are. A link is not: a
+// transaction id in its query (…?txid=…) is public.
+function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
+  const pieces = part.includes('=') && !isLink(part) ? part.split('=') : [part];
+  return pieces.some((piece) => isPrivateKey(piece, allowed));
+}
+
+// An Algorand private key as wallets export it is 25 words of the BIP39 list.
+// The first 24 hold the whole 32-byte key, 11 bits a word, lowest first, and
+// the last only checks them. So 24 list words that hold 32 bytes and no more
+// are a key, with or without a valid last word.
+const ALGORAND_KEY_WORD_COUNT = 24;
+// 2^256, written without `**`: a compiled Math.pow rejects a BigInt.
+const ALGORAND_KEY_LIMIT = BigInt(`0x1${'0'.repeat(64)}`);
+function isAlgorandKeyWords(words: string[]): boolean {
+  const indexes = words.map((word) => wordlists.english.indexOf(word));
+  if (indexes.includes(-1)) {
+    return false;
+  }
+  let bits = 0n;
+  for (let i = ALGORAND_KEY_WORD_COUNT - 1; i >= 0; i -= 1) {
+    bits = bits * 2048n + BigInt(indexes[i]);
+  }
+  return bits < ALGORAND_KEY_LIMIT;
+}
+
+// A TON recovery phrase is 24 words of the BIP39 list that pass TON's own
+// check in place of the BIP39 checksum: HMAC-SHA512 keyed with the phrase,
+// then PBKDF2-SHA512 of that with 390 rounds, starts with a zero byte. That is
+// what `tonValidateMnemonic` computes. It is computed here because that
+// function is async and runs in a WebView on iOS and Android, and a search
+// must not wait for one. TON wallets export 24 words, so no other length is
+// checked.
+const TON_PHRASE_WORD_COUNT = 24;
+const TON_PHRASE_CHECK_SALT = 'TON seed version';
+const TON_PHRASE_CHECK_ROUNDS = 390;
+// The check takes about a millisecond with a JIT and far longer without one
+// (iOS, Android). Text with more candidate windows than this is withheld
+// unchecked: that many list words in a row are no search query.
+const TON_PHRASE_MAX_CHECKED_WINDOWS = 8;
+// One search asks several services about the same text. A result is kept
+// under a digest of the words: never under the words, nor under the HMAC, from
+// which the key is derived.
+const TON_PHRASE_CHECK_MEMO_SIZE = 32;
+const tonPhraseCheckMemo = new Map<string, boolean>();
+
+let bip39ListWords: Set<string> | undefined;
+function isBip39ListWord(word: string): boolean {
+  bip39ListWords ??= new Set(wordlists.english);
+  return bip39ListWords.has(word);
+}
+
+export function isTonRecoveryPhraseWords(words: string[]): boolean {
+  if (words.length !== TON_PHRASE_WORD_COUNT || !words.every(isBip39ListWord)) {
+    return false;
+  }
+  const phrase = utf8ToBytes(words.join(' '));
+  const digest = bytesToHex(sha256(phrase));
+  const known = tonPhraseCheckMemo.get(digest);
+  if (known !== undefined) {
+    return known;
+  }
+  const seed = pbkdf2(
+    sha512,
+    hmac(sha512, phrase, new Uint8Array(0)),
+    TON_PHRASE_CHECK_SALT,
+    { c: TON_PHRASE_CHECK_ROUNDS, dkLen: 64 },
+  );
+  const isPhrase = seed[0] === 0;
+  if (tonPhraseCheckMemo.size >= TON_PHRASE_CHECK_MEMO_SIZE) {
+    // A Map lists its keys oldest first.
+    const oldest = tonPhraseCheckMemo.keys().next().value;
+    if (oldest !== undefined) {
+      tonPhraseCheckMemo.delete(oldest);
+    }
+  }
+  tonPhraseCheckMemo.set(digest, isPhrase);
+  return isPhrase;
+}
+
+// What the TON check is run on: the windows of 24 words that are all on the
+// list. Ordinary text has none, so it costs no hashing. Collects no more than
+// one window past the number that is checked.
+function addTonPhraseCandidates(run: string[], candidates: string[][]) {
+  let listWordsInARow = 0;
+  for (
+    let index = 0;
+    index < run.length && candidates.length <= TON_PHRASE_MAX_CHECKED_WINDOWS;
+    index += 1
+  ) {
+    listWordsInARow = isBip39ListWord(run[index]) ? listWordsInARow + 1 : 0;
+    if (listWordsInARow >= TON_PHRASE_WORD_COUNT) {
+      candidates.push(run.slice(index + 1 - TON_PHRASE_WORD_COUNT, index + 1));
+    }
+  }
+}
+
+function hasMnemonicInRun(run: string[]): boolean {
+  for (
+    let start = 0;
+    start + ALGORAND_KEY_WORD_COUNT <= run.length;
+    start += 1
+  ) {
+    if (isAlgorandKeyWords(run.slice(start, start + ALGORAND_KEY_WORD_COUNT))) {
+      return true;
+    }
+  }
+  return MNEMONIC_WORD_COUNTS.some((count) => {
+    for (let start = 0; start + count <= run.length; start += 1) {
+      if (validateMnemonic(run.slice(start, start + count).join(' '))) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+// Reads the words alone, so a phrase still counts when it is pasted with a
+// label, in upper case, across lines, or as a numbered list.
+function containsMnemonic(input: string): boolean {
+  const words = input.toLowerCase().match(/[a-z]+/g) ?? [];
+  const tonPhraseCandidates: string[][] = [];
+  let runStart = 0;
+  for (let index = 0; index <= words.length; index += 1) {
+    if (index === words.length || !MNEMONIC_WORD_SHAPE.test(words[index])) {
+      const run = words.slice(runStart, index);
+      if (hasMnemonicInRun(run)) {
+        return true;
+      }
+      addTonPhraseCandidates(run, tonPhraseCandidates);
+      if (tonPhraseCandidates.length > TON_PHRASE_MAX_CHECKED_WINDOWS) {
+        return true;
+      }
+      runStart = index + 1;
+    }
+  }
+  // Last: the one check that hashes for long, and only what is left over.
+  return tonPhraseCandidates.some(isTonRecoveryPhraseWords);
+}
+
+/**
+ * Whether search text holds a wallet credential: a valid recovery phrase
+ * (BIP39, or the 24 words of a TON wallet), or a private key in a format
+ * `checkPrivateKey` knows or in one of the export formats above (extended
+ * private keys, Solana, NEAR, Aptos AIP-80, XRP, Stellar, Filecoin, Algorand).
+ * A search request must not carry such text to a server, and the text must
+ * never be logged.
+ *
+ * 32-byte hex is also a public format (an Aptos or Starknet address, a NEAR
+ * implicit account, a transaction hash), and nothing tells the two apart, so
+ * typed text of that shape is withheld on every network. `allowHex64` is for
+ * code that supplies such a string itself, never for typed text: a token's own
+ * contract address, or the address of an account link. `allowXrpKeyForm` is
+ * for the contract field of the Add Token form on Cardano, where 00 and 64 hex
+ * is an asset unit. Other key formats and recovery phrases stay blocked.
+ */
+export function isWalletSecretSearchInput(
+  input: string | undefined,
+  options?: { allowHex64?: boolean; allowXrpKeyForm?: boolean },
+): boolean {
+  if (typeof input !== 'string' || !input) {
+    return false;
+  }
+  const allowed: IAllowedKeyForms = {
+    hex64: options?.allowHex64 === true,
+    xrpKeyForm: options?.allowXrpKeyForm === true,
+  };
+  return (
+    input
+      .split(KEY_SEPARATORS)
+      .some((part) => containsPrivateKey(part, allowed)) ||
+    containsMnemonic(input)
+  );
+}

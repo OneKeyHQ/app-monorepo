@@ -2,6 +2,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   buildBasicOptions,
+  sanitizeSensitiveHttpBreadcrumb,
   sanitizeSensitiveNavigationBreadcrumb,
   testUtils,
 } from './basicOptions';
@@ -542,7 +543,101 @@ describe('sanitizeSensitiveNavigationBreadcrumb', () => {
   });
 });
 
+describe('sanitizeSensitiveHttpBreadcrumb', () => {
+  // secp256k1 private key 1: as text it has the form of a token contract.
+  const hex64 = `${'0'.repeat(63)}1`;
+  const detailUrl = 'https://swap.onekey.so/swap/v1/token/detail';
+  const redact = (data: Record<string, unknown>) =>
+    sanitizeSensitiveHttpBreadcrumb({ category: 'xhr', data }).data;
+
+  test('redacts a 32-byte hex contract address of a token detail request', () => {
+    expect(
+      redact({
+        method: 'GET',
+        status_code: 200,
+        url: `${detailUrl}?protocol=Swap&networkId=aptos--1&contractAddress=0x${hex64}&currency=usd`,
+      }),
+    ).toEqual({
+      method: 'GET',
+      status_code: 200,
+      url: `${detailUrl}?protocol=Swap&networkId=aptos--1&contractAddress=****&currency=usd`,
+    });
+  });
+
+  test.each([
+    ['without a prefix', hex64],
+    ['with an upper-case prefix', `0X${hex64.toUpperCase()}`],
+  ])('redacts it %s, as the first or the last field', (_, value) => {
+    expect(
+      redact({
+        url: `${detailUrl}?contractAddress=${value}&networkId=near--0`,
+      }),
+    ).toEqual({ url: `${detailUrl}?contractAddress=****&networkId=near--0` });
+    expect(
+      redact({
+        url: `${detailUrl}?networkId=near--0&contractAddress=${value}`,
+      }),
+    ).toEqual({ url: `${detailUrl}?networkId=near--0&contractAddress=****` });
+  });
+
+  test('redacts it in a query kept beside the URL', () => {
+    expect(
+      redact({
+        url: detailUrl,
+        'http.query': `?networkId=aptos--1&contractAddress=0x${hex64}`,
+      }),
+    ).toEqual({
+      url: detailUrl,
+      'http.query': '?networkId=aptos--1&contractAddress=****',
+    });
+  });
+
+  test('keeps other contract addresses and other requests', () => {
+    const evmContract = {
+      category: 'xhr',
+      data: {
+        url: `${detailUrl}?networkId=evm--1&contractAddress=0xdac17f958d2ee523a2206206994597c13d831ec7`,
+      },
+    };
+    expect(sanitizeSensitiveHttpBreadcrumb(evmContract)).toEqual(evmContract);
+    const longerHex = {
+      category: 'xhr',
+      data: { url: `${detailUrl}?contractAddress=0x${hex64}00` },
+    };
+    expect(sanitizeSensitiveHttpBreadcrumb(longerHex)).toEqual(longerHex);
+    const otherRequest = {
+      category: 'fetch',
+      data: {
+        url: `https://swap.onekey.so/swap/v1/quote?contractAddress=0x${hex64}`,
+      },
+    };
+    expect(sanitizeSensitiveHttpBreadcrumb(otherRequest)).toBe(otherRequest);
+    const navigation = { category: 'navigation', data: { to: '/swap' } };
+    expect(sanitizeSensitiveHttpBreadcrumb(navigation)).toBe(navigation);
+    const noData = { category: 'ui.click', message: 'button' };
+    expect(sanitizeSensitiveHttpBreadcrumb(noData)).toBe(noData);
+  });
+});
+
 describe('buildBasicOptions', () => {
+  test('records a contract lookup without its 32-byte hex', () => {
+    // secp256k1 private key 1
+    const hex64 = `0x${'0'.repeat(63)}1`;
+    const options = buildBasicOptions({ onError: jest.fn() });
+    const recorded = options.beforeBreadcrumb({
+      category: 'xhr',
+      data: {
+        method: 'GET',
+        url: `https://swap.onekey.so/swap/v1/token/detail?networkId=aptos--1&contractAddress=${hex64}`,
+      },
+    });
+
+    expect(JSON.stringify(recorded)).not.toContain(hex64.slice(2));
+    expect(recorded.data?.url).toBe(
+      'https://swap.onekey.so/swap/v1/token/detail?networkId=aptos--1&contractAddress=****',
+    );
+  });
+
   test('should return config object with correct properties', () => {
     const onError = jest.fn();
     const options = buildBasicOptions({ onError });

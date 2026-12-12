@@ -13,6 +13,7 @@ import type {
 } from '@onekeyhq/shared/types/address';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 import {
   isLocalWalletNetwork,
@@ -155,8 +156,19 @@ class ServiceValidator extends ServiceBase {
   async validateAddressBatch(params: {
     networkIdList: string[];
     accountAddress: string;
+    // For an address that code supplies, never for typed text.
+    allowHex64Address?: boolean;
   }): Promise<{ isValid: boolean; networkIds: string[] }> {
-    const serverRequest = this.serverBatchValidateAddress(params);
+    // Search text that is a wallet credential stays on the device: only the
+    // local checks below run for it.
+    const serverRequest = isWalletSecretSearchInput(params.accountAddress, {
+      allowHex64: params.allowHex64Address,
+    })
+      ? Promise.resolve({ isValid: false, networkIds: [] as string[] })
+      : this.serverBatchValidateAddress({
+          networkIdList: params.networkIdList,
+          accountAddress: params.accountAddress,
+        });
     serverRequest.catch(() => undefined);
     const isLocalWallet = await Promise.all(
       params.networkIdList.map((networkId) =>

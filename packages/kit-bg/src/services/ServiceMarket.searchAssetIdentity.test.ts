@@ -323,3 +323,41 @@ it('retries a stalled asset list instead of retaining its pending lookup', async
     jest.useRealTimers();
   }
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('market search with a wallet credential', () => {
+  beforeEach(() => {
+    mockGet.mockReset();
+  });
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['private key', TEST_HEX_KEY],
+  ])('does not send a %s', async (_, query) => {
+    const service = new ServiceMarket({ backgroundApi: {} });
+    await expect(service.searchToken(query)).resolves.toEqual([]);
+    await expect(service.searchV2Token(query)).resolves.toEqual([]);
+    expect(mockGet).not.toHaveBeenCalled();
+  });
+
+  it("sends a token's own 32-byte hex address when the caller allows it", async () => {
+    const service = new ServiceMarket({ backgroundApi: {} });
+    mockGet.mockResolvedValue({ data: { data: [] } });
+    await service.searchV2Token(TEST_HEX_KEY, { allowHex64Query: true });
+    expect(mockGet).toHaveBeenCalledWith(
+      '/utility/v2/market/search',
+      expect.objectContaining({ params: { query: TEST_HEX_KEY } }),
+    );
+
+    // The option covers that shape only.
+    mockGet.mockClear();
+    await expect(
+      service.searchV2Token(TEST_MNEMONIC, { allowHex64Query: true }),
+    ).resolves.toEqual([]);
+    expect(mockGet).not.toHaveBeenCalled();
+  });
+});

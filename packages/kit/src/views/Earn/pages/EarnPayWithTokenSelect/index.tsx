@@ -50,13 +50,16 @@ import { openTokenDetailsUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import useConfigurableChainSelector from '@onekeyhq/kit/src/views/ChainSelector/hooks/useChainSelector';
 import SwapPopularTokenGroup from '@onekeyhq/kit/src/views/Swap/components/SwapPopularTokenGroup';
+import { SwapTokenContractLookupSuggestions } from '@onekeyhq/kit/src/views/Swap/components/SwapTokenContractLookupSuggestions';
 import { SwapTokenSelectorDesktop } from '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop';
 import {
   buildSwapTokenSelectorAssetNetworks,
   getSwapTokenSelectorTokenKey,
 } from '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils';
+import { useSwapTokenContractLookup } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenContractLookup';
 import { useSwapTokenRiskCheck } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenRiskCheck';
 import { buildServerAuthoritativeSearchResults } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokens.utils';
+import { getSwapTokenContractKeyword } from '@onekeyhq/kit/src/views/Swap/utils/swapTokenContractLookupUtils';
 import {
   EJotaiContextStoreNames,
   useCurrencyPersistAtom,
@@ -80,6 +83,7 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { isTokenContractAddressKeywords } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 import { swapPopularTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
+import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import type {
   ISwapNetwork,
   ISwapToken,
@@ -467,6 +471,10 @@ function EarnPayWithTokenSelectPage() {
   // A cleared field shows the full list again at once, as in Swap
   const keyword = typedKeyword ? debouncedKeyword : '';
   const isSearchSettling = typedKeyword !== keyword;
+  // Search text that is 32-byte hex may be a private key and is not searched:
+  // the list is asked for without it, and the text is matched against that
+  // list on the device (below)
+  const requestKeyword = getSwapTokenContractKeyword(keyword) ? '' : keyword;
   const handlePaste = useCallback(async () => {
     const text = await getClipboard();
     if (text) {
@@ -517,7 +525,7 @@ function EarnPayWithTokenSelectPage() {
             accountAddress,
             lpToken: requestLpToken,
             currencyId,
-            keyword,
+            keyword: requestKeyword,
             ...(externalOwner
               ? {
                   ownerScope,
@@ -531,7 +539,7 @@ function EarnPayWithTokenSelectPage() {
       accountId,
       currencyId,
       isAllNetworksView,
-      keyword,
+      requestKeyword,
       network,
       networkId,
       requestLpToken,
@@ -572,7 +580,8 @@ function EarnPayWithTokenSelectPage() {
       } catch {
         return {
           requestKey,
-          tokens: (!keyword && payWithPickerTokenLists.get(requestKey)) || [],
+          tokens:
+            (!requestKeyword && payWithPickerTokenLists.get(requestKey)) || [],
           hasError: Boolean(externalOwner),
         };
       }
@@ -585,7 +594,7 @@ function EarnPayWithTokenSelectPage() {
     )
       return undefined;
     return { requestKey, tokens };
-  }, [externalOwner, keyword, request, requestKey]);
+  }, [externalOwner, request, requestKey, requestKeyword]);
   // The answer to this request; before it, the last full list of the network
   // shows at once, as Swap shows its last complete list
   // The wallet's tokens on every network, in the currency the app shows,
@@ -661,10 +670,11 @@ function EarnPayWithTokenSelectPage() {
   );
   const answered = isAllNetworksView || result?.requestKey === requestKey;
   const cachedTokens =
-    requestKey && !keyword
+    requestKey && !requestKeyword
       ? payWithPickerTokenLists.get(requestKey)
       : undefined;
-  let listTokens = answered ? result?.tokens : cachedTokens;
+  const requestTokens = answered ? result?.tokens : cachedTokens;
+  let listTokens = requestTokens;
   if (isAllNetworksView) {
     listTokens = keyword
       ? heldSwapTokens.filter((token) => matchesPayTokenKeyword(token, keyword))
@@ -737,6 +747,76 @@ function EarnPayWithTokenSelectPage() {
       heldDeFiResult?.heldDeFiKey === heldDeFiKey
         ? heldDeFiResult.tokens
         : payWithPickerHeldDeFiLists.get(heldDeFiKey);
+  }
+  // Search text that is 32-byte hex may be a private key and is not searched.
+  // On one network the picker matches it against the tokens it has there,
+  // the list without search text among them, and looks it up by contract
+  // only when asked. All Networks lists the wallet's own tokens, which the
+  // filter above already matches. With the DeFi tokens switch on, the list
+  // holds the wallet's DeFi tokens only, and these are all the switch lets
+  // through: no other token, and no lookup.
+  const fullList =
+    requestKeyword || isAllNetworksView ? undefined : requestTokens;
+  const contractKnownTokenSources = useMemo(
+    () =>
+      requestLpToken
+        ? [fullList]
+        : [
+            heldSwapTokens.filter((token) => token.networkId === networkId),
+            heldDeFiTokens,
+            fullList,
+            swapPopularTokens[networkId],
+          ],
+    [fullList, heldDeFiTokens, heldSwapTokens, networkId, requestLpToken],
+  );
+  const contractLookupNetworks = useMemo(
+    () =>
+      accountAddress === undefined || isAllNetworksView || requestLpToken
+        ? []
+        : [
+            {
+              networkId,
+              name: network?.name,
+              logoURI: network?.logoURI,
+              accountAddress: accountAddress || undefined,
+              accountId: accountAddress ? accountId : undefined,
+            },
+          ],
+    [
+      accountAddress,
+      accountId,
+      isAllNetworksView,
+      network?.logoURI,
+      network?.name,
+      networkId,
+      requestLpToken,
+    ],
+  );
+  const isContractAnswerCurrent = useCallback(
+    async () =>
+      !externalOwner ||
+      (externalOwner.isCurrent() &&
+        (await externalOwner.verifyCurrent()) &&
+        externalOwner.isCurrent()),
+    [externalOwner],
+  );
+  const contractLookup = useSwapTokenContractLookup({
+    keywords: keyword,
+    enabled: !isAllNetworksView,
+    knownTokenSources: contractKnownTokenSources,
+    networks: contractLookupNetworks,
+    protocol: ESwapTabSwitchType.SWAP,
+    currency: currencyId,
+    isAnswerCurrent: isContractAnswerCurrent,
+  });
+  const {
+    contractAddress: lookupContractAddress,
+    suggestions: lookupSuggestions,
+    lookUp: lookUpByContract,
+  } = contractLookup;
+  const isContractKeyword = Boolean(lookupContractAddress);
+  if (isContractKeyword) {
+    listTokens = contractLookup.tokens;
   }
   const hasAddressError = Boolean(
     externalOwner &&
@@ -818,6 +898,8 @@ function EarnPayWithTokenSelectPage() {
     );
     return buildServerAuthoritativeSearchResults(badgedTokens, matchesByToken);
   }, [badgedTokens, fuseTokens, keyword]);
+  // For 32-byte hex too: no lookup is offered before the list it is matched
+  // against is in
   const listLoading = !answered || isSearchSettling || !heldDeFiTokens;
 
   const popularTokens = useMemo(() => {
@@ -836,7 +918,11 @@ function EarnPayWithTokenSelectPage() {
     () =>
       displayTokens.findIndex((item) => {
         const raw = getRawToken(item);
-        return !raw.price || new BigNumber(raw.price).isZero();
+        // A popular token matched by its contract comes from the static list,
+        // which carries no price
+        return (
+          !raw.isPopular && (!raw.price || new BigNumber(raw.price).isZero())
+        );
       }),
     [displayTokens],
   );
@@ -1335,6 +1421,21 @@ function EarnPayWithTokenSelectPage() {
     if (listLoading) {
       return <ListSkeleton />;
     }
+    if (lookupContractAddress && lookupSuggestions.length) {
+      return (
+        <SwapTokenContractLookupSuggestions
+          contractAddress={lookupContractAddress}
+          suggestions={lookupSuggestions}
+          onLookUp={(id) => void lookUpByContract(id)}
+          {...(useDesktopTokenSelector
+            ? {
+                captionProps: { size: '$bodyMdMedium' },
+                rowProps: { mx: '$4', px: '$1' },
+              }
+            : undefined)}
+        />
+      );
+    }
     if (isPhoneDesign) {
       // A pasted address that is no token here names the network the list
       // looked on (P454): the list is that network's, and an address of
@@ -1375,6 +1476,10 @@ function EarnPayWithTokenSelectPage() {
     retryAccount,
     retryHeldDeFi,
     retryTokens,
+    lookUpByContract,
+    lookupContractAddress,
+    lookupSuggestions,
+    useDesktopTokenSelector,
   ]);
 
   // The same word in every selector, the phone's too (P452)

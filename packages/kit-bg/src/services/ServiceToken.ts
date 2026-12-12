@@ -76,6 +76,7 @@ import {
   copyAccountTokenGroup,
 } from '../utils/accountTokensSnapshotCache';
 import { homeTokenRequestRegistry } from '../utils/homeTokenRequestRegistry';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 import { getVaultSettings } from '../vaults/settings';
 
@@ -1349,7 +1350,16 @@ class ServiceToken extends ServiceBase {
 
   @backgroundMethod()
   public async searchTokens(params: ISearchTokensParams) {
-    const { accountId, networkId, contractList, keywords } = params;
+    const { accountId, networkId, contractList, keywords, typedKeywords } =
+      params;
+    // Checked as typed: the selector may have stripped a network name, and
+    // the alias queries below rewrite single words.
+    if (
+      isWalletSecretSearchInput(keywords) ||
+      isWalletSecretSearchInput(typedKeywords)
+    ) {
+      return [];
+    }
     const controller = new AbortController();
     this._searchTokensControllers.push(controller);
     const vault = await vaultFactory.getChainOnlyVault({ networkId });

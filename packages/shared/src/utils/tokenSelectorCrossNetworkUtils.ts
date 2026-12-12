@@ -1,6 +1,14 @@
 import { getNetworkIdsMap } from '../config/networkIds';
+import {
+  IMPL_ADA,
+  IMPL_APTOS,
+  IMPL_CKB,
+  IMPL_NEAR,
+  IMPL_STARKNET,
+} from '../engine/engineConsts';
 
 import { memoFn } from './cacheUtils';
+import { parseNetworkId } from './networkIdUtils';
 
 import type { IServerNetwork } from '../../types';
 import type { IAccountToken } from '../../types/token';
@@ -87,6 +95,52 @@ export function isTokenContractAddressKeywords(keywords?: string) {
     TOKEN_CONTRACT_ADDRESS_PATTERNS.some((pattern) =>
       pattern.test(trimmedKeywords),
     ) || isBase58ContractAddress(trimmedKeywords)
+  );
+}
+
+// Networks where a token contract can be a plain 32-byte hex string, and the
+// form it takes there: an Aptos fungible asset, a Starknet token and the type
+// args of a Nervos token (0x…); a NEAR implicit account and a Cardano asset
+// unit with a 4-byte name (no prefix).
+const HEX_64_TOKEN_CONTRACT_FORMS: Record<string, RegExp | undefined> = {
+  [IMPL_APTOS]: /^0x[0-9a-f]{64}$/i,
+  [IMPL_STARKNET]: /^0x[0-9a-f]{64}$/i,
+  [IMPL_CKB]: /^0x[0-9a-f]{64}$/i,
+  [IMPL_NEAR]: /^[0-9a-f]{64}$/i,
+  [IMPL_ADA]: /^[0-9a-f]{64}$/i,
+};
+
+// For a contract address, never for search text: whether 32-byte hex can be a
+// token contract on that network. On any other network (an EVM contract is 20
+// bytes) such a string is no contract and is treated as a key.
+export function isHex64TokenContractOnNetwork({
+  networkId,
+  contractAddress,
+}: {
+  networkId: string;
+  contractAddress: string;
+}): boolean {
+  const form = HEX_64_TOKEN_CONTRACT_FORMS[parseNetworkId({ networkId }).impl];
+  return Boolean(form?.test(contractAddress.trim()));
+}
+
+// A Cardano asset unit is the 28-byte policy id and the asset name, in hex.
+// With a policy id that starts with 00 and a 5-byte name it has the form an
+// XRP Ledger private key is exported in: 00, then 32 bytes.
+const XRP_KEY_FORM_ASSET_UNIT = /^00[0-9a-f]{64}$/i;
+
+// For a contract address, never for search text: whether text in the form of
+// an exported XRP Ledger key can be a token on that network.
+export function isXrpKeyFormTokenContractOnNetwork({
+  networkId,
+  contractAddress,
+}: {
+  networkId: string;
+  contractAddress: string;
+}): boolean {
+  return (
+    parseNetworkId({ networkId }).impl === IMPL_ADA &&
+    XRP_KEY_FORM_ASSET_UNIT.test(contractAddress.trim())
   );
 }
 

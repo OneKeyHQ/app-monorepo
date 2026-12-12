@@ -10,11 +10,15 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { swapPopularTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 let mockCurrent = true;
 let mockAcrossNetworks = false;
 let mockScreenName = 'picker';
+let mockNetworkId = 'evm--1';
+let mockLpFilterShown = false;
+let mockShowLpTokensOnly = false;
 const mockListeners = new Set<() => void>();
 const mockBlurListeners = new Set<() => void>();
 const mockScreenNavigation = {
@@ -129,6 +133,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         { networkId: 'evm--1', name: 'Ethereum', supportCrossChainSwap: true },
         { networkId: 'evm--8453', name: 'Base', supportCrossChainSwap: true },
       ],
+      fetchSwapTokensByHex64Contract: async () => [],
     },
   },
 }));
@@ -162,7 +167,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
     key: 'picker-test',
     params: {
       accountId: 'external--wc--test--0',
-      networkId: 'evm--1',
+      networkId: mockNetworkId,
       acrossNetworks: mockAcrossNetworks,
       accountIdByNetwork: { 'evm--8453': 'external--wc--test--0' },
       externalOwner: mockOwner,
@@ -193,10 +198,27 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
   useTokenSelectorFilterPersistAtom: () => [
-    { swapShowLpTokensOnly: false },
+    { swapShowLpTokensOnly: mockShowLpTokensOnly },
     jest.fn(),
   ],
 }));
+jest.mock(
+  '@onekeyhq/kit/src/views/Swap/components/SwapTokenContractLookupSuggestions',
+  () => ({
+    SwapTokenContractLookupSuggestions: ({
+      suggestions,
+    }: {
+      suggestions: { networkId: string }[];
+    }) => {
+      const React = jest.requireActual<typeof import('react')>('react');
+      return React.createElement(
+        'div',
+        { 'data-testid': 'contract-lookup' },
+        suggestions.map((suggestion) => suggestion.networkId).join(','),
+      );
+    },
+  }),
+);
 jest.mock('../../components/desktopHome/earnDesktopHomeCopy', () => ({
   useEarnDesktopHomeCopy: () => ({ payWith: 'Pay with' }),
 }));
@@ -215,17 +237,28 @@ jest.mock(
       tokenListEmptyComponent,
       networks,
       onSelectNetwork,
+      tokenSearchValue,
+      onTokenSearchChange,
     }: {
-      tokens: ISwapToken[];
-      onSelectToken: (token: ISwapToken) => void;
+      // A search lists Fuse results, with the token under `item`
+      tokens: (ISwapToken | { item: ISwapToken })[];
+      onSelectToken: (token: ISwapToken | { item: ISwapToken }) => void;
       tokenListEmptyComponent?: import('react').ReactNode;
       networks: { networkId: string }[];
       onSelectNetwork: (network: { networkId: string }) => void;
+      tokenSearchValue: string;
+      onTokenSearchChange: (text: string) => void;
     }) => {
       const React = jest.requireActual<typeof import('react')>('react');
       return React.createElement(
         'div',
         null,
+        React.createElement('input', {
+          'data-testid': 'token-search',
+          value: tokenSearchValue,
+          onChange: (event: { target: { value: string } }) =>
+            onTokenSearchChange(event.target.value),
+        }),
         networks.map((network) =>
           React.createElement(
             'button',
@@ -238,17 +271,18 @@ jest.mock(
           ),
         ),
         tokens.length
-          ? tokens.map((token) =>
-              React.createElement(
+          ? tokens.map((entry) => {
+              const token = 'item' in entry ? entry.item : entry;
+              return React.createElement(
                 'button',
                 {
                   key: token.contractAddress,
                   'data-testid': 'picker-token',
-                  onClick: () => onSelectToken(token),
+                  onClick: () => onSelectToken(entry),
                 },
                 token.symbol,
-              ),
-            )
+              );
+            })
           : tokenListEmptyComponent,
       );
     },
@@ -257,11 +291,21 @@ jest.mock(
 jest.mock('../EarnRouter/earnPayWithPickerData', () => {
   const network = { networkId: 'evm--1', name: 'Ethereum', symbol: 'ETH' };
   return {
-    buildPayWithPickerRequestKey: () => 'request',
+    buildPayWithPickerRequestKey: ({
+      networkId,
+      accountAddress,
+      lpToken,
+      keyword,
+    }: {
+      networkId: string;
+      accountAddress: string;
+      lpToken?: boolean;
+      keyword: string;
+    }) => [networkId, accountAddress, String(lpToken), keyword].join('|'),
     buildPayWithPickerHeldDeFiKey: () => 'defi',
     getPayWithPickerAccountAddress: () => undefined,
     getPayWithPickerNetwork: (networkId: string) => ({ ...network, networkId }),
-    isPayWithPickerLpFilterShown: () => false,
+    isPayWithPickerLpFilterShown: () => mockLpFilterShown,
     payWithPickerHeldDeFiLists: new Map(),
     payWithPickerTokenLists: new Map(),
     readPayWithPickerAccountAddress: jest.fn(),
@@ -280,6 +324,9 @@ beforeEach(() => {
   mockCurrent = true;
   mockAcrossNetworks = false;
   mockScreenName = 'picker';
+  mockNetworkId = 'evm--1';
+  mockLpFilterShown = false;
+  mockShowLpTokensOnly = false;
   mockListeners.clear();
   mockBlurListeners.clear();
   mockOnSelect.mockReset();
@@ -450,4 +497,142 @@ it('keeps network selection available when one network address fails', async () 
   expect(await screen.findByTestId('earn-pay-with-address-retry')).toBeTruthy();
   fireEvent.click(await screen.findByTestId('network-evm--8453'));
   expect(await screen.findByTestId('picker-token')).toBeTruthy();
+});
+
+describe('search text that is 32-byte hex', () => {
+  // secp256k1 private key 1: as text it has the form of an Aptos token contract.
+  const contract = `0x${'0'.repeat(63)}1`;
+  const popular = swapPopularTokens['aptos--1'].find(
+    (item) => !item.isNative && /^0x[0-9a-f]{64}$/.test(item.contractAddress),
+  );
+
+  async function search(text: string) {
+    mockNetworkId = 'aptos--1';
+    mockReadTokens.mockResolvedValue([]);
+    render(<EarnPayWithTokenSelectPage />);
+    fireEvent.change(await screen.findByTestId('token-search'), {
+      target: { value: text },
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  it('suggests a lookup on the network for a contract no token has', async () => {
+    await search(contract);
+    expect((await screen.findByTestId('contract-lookup')).textContent).toBe(
+      'aptos--1',
+    );
+  });
+
+  it('shows a popular token with that contract', async () => {
+    await search(popular?.contractAddress ?? '');
+    expect(popular).toBeDefined();
+    expect(await screen.findByTestId('picker-token')).toBeTruthy();
+    expect(screen.queryByTestId('contract-lookup')).toBeNull();
+  });
+
+  describe('with the DeFi tokens switch on', () => {
+    beforeEach(() => {
+      mockLpFilterShown = true;
+      mockShowLpTokensOnly = true;
+    });
+
+    it('suggests no lookup', async () => {
+      await search(contract);
+      expect(screen.queryByTestId('contract-lookup')).toBeNull();
+      expect(screen.queryByTestId('picker-token')).toBeNull();
+    });
+
+    it('shows no popular token', async () => {
+      await search(popular?.contractAddress ?? '');
+      expect(screen.queryByTestId('picker-token')).toBeNull();
+      expect(screen.queryByTestId('contract-lookup')).toBeNull();
+    });
+  });
+
+  describe('when the DeFi tokens switch changes during the search', () => {
+    const held: ISwapToken = {
+      networkId: 'aptos--1',
+      contractAddress: contract,
+      symbol: 'HELD',
+      decimals: 8,
+      price: '1',
+      balanceParsed: '3',
+    };
+    const askedKeywords = () =>
+      mockReadTokens.mock.calls.map(
+        ([request]) => (request as { keyword: string }).keyword,
+      );
+
+    async function searchWithList(
+      listFor: (lpToken?: boolean) => Promise<ISwapToken[]>,
+    ) {
+      mockNetworkId = 'aptos--1';
+      mockLpFilterShown = true;
+      mockReadTokens.mockImplementation(async (request) => {
+        const { keyword, lpToken } = request as {
+          keyword: string;
+          lpToken?: boolean;
+        };
+        // The background answers search text that is 32-byte hex with nothing
+        return keyword ? [] : listFor(lpToken);
+      });
+      const view = render(<EarnPayWithTokenSelectPage />);
+      fireEvent.change(await screen.findByTestId('token-search'), {
+        target: { value: contract },
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      return view;
+    }
+
+    it('shows a DeFi token the wallet holds once the switch is on', async () => {
+      const view = await searchWithList(async (lpToken) =>
+        lpToken ? [held] : [],
+      );
+      expect((await screen.findByTestId('contract-lookup')).textContent).toBe(
+        'aptos--1',
+      );
+
+      mockShowLpTokensOnly = true;
+      view.rerender(<EarnPayWithTokenSelectPage />);
+
+      expect((await screen.findByTestId('picker-token')).textContent).toBe(
+        'HELD',
+      );
+      expect(screen.queryByTestId('contract-lookup')).toBeNull();
+      expect(askedKeywords()).not.toContain(contract);
+    });
+
+    it('waits for the list without the text before it suggests a lookup', async () => {
+      mockShowLpTokensOnly = true;
+      const list = Promise.withResolvers<ISwapToken[]>();
+      const view = await searchWithList(async (lpToken) =>
+        lpToken ? [] : list.promise,
+      );
+      expect(screen.queryByTestId('picker-token')).toBeNull();
+
+      mockShowLpTokensOnly = false;
+      view.rerender(<EarnPayWithTokenSelectPage />);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId('contract-lookup')).toBeNull();
+
+      await act(async () => {
+        list.resolve([held]);
+        await list.promise;
+      });
+      expect((await screen.findByTestId('picker-token')).textContent).toBe(
+        'HELD',
+      );
+      expect(screen.queryByTestId('contract-lookup')).toBeNull();
+      expect(askedKeywords()).not.toContain(contract);
+    });
+  });
 });

@@ -3,6 +3,7 @@ import wordLists from 'bip39/src/wordlists/english.json';
 import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/consts/primeRouteConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import { checkPrivateKey } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 
 import { EOneKeyErrorClassNames } from '../../errors/types/errorTypes';
 
@@ -11,21 +12,6 @@ import type { BrowserOptions, Stacktrace } from '@sentry/browser';
 export { navigationIntegration } from './navigationIntegration';
 
 // cspell:ignore Sanitizable
-
-// Check for common private key formats
-const PRIVATE_KEY_PATTERNS = [
-  /^0x[a-fA-F0-9]{64}$/, // Ethereum private key (hex with 0x prefix)
-  /^[a-fA-F0-9]{64}$/, // Raw 32-byte hex private key
-  /^[5KL][1-9A-HJ-NP-Za-km-z]{50,51}$/, // Bitcoin WIF format
-  /^[a-fA-F0-9]{128}$/, // 64-byte extended key hex
-];
-
-const checkPrivateKey = (text: string): boolean => {
-  if (typeof text !== 'string' || text.length < 50) {
-    return false;
-  }
-  return PRIVATE_KEY_PATTERNS.some((pattern) => pattern.test(text));
-};
 
 const lazyLoadWordSet = memoizee(() => new Set(wordLists));
 
@@ -196,6 +182,38 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
       from: redactSensitiveNavigationUrl(breadcrumb.data.from),
       to: redactSensitiveNavigationUrl(breadcrumb.data.to),
     },
+  };
+};
+
+// A token selector's lookup by contract address sends 32-byte hex as the
+// contract address of this request, and such text may be a private key.
+const TOKEN_DETAIL_REQUEST_PATH = '/swap/v1/token/detail';
+const HEX_64_CONTRACT_ADDRESS_PARAM =
+  /((?:^|[?&])contractAddress=)(?:0x)?[0-9a-f]{64}(?=[&#]|$)/giu;
+
+export const sanitizeSensitiveHttpBreadcrumb = <
+  T extends { category?: string; data?: Record<string, unknown> },
+>(
+  breadcrumb: T,
+): T => {
+  const { data } = breadcrumb;
+  if (
+    typeof data?.url !== 'string' ||
+    !data.url.includes(TOKEN_DETAIL_REQUEST_PATH)
+  ) {
+    return breadcrumb;
+  }
+  // The query is part of the URL, or a field of its own beside it.
+  return {
+    ...breadcrumb,
+    data: Object.fromEntries(
+      Object.entries(data).map(([key, value]) => [
+        key,
+        typeof value === 'string'
+          ? value.replace(HEX_64_CONTRACT_ADDRESS_PARAM, '$1****')
+          : value,
+      ]),
+    ),
   };
 };
 
@@ -420,6 +438,8 @@ export const buildBasicOptions = ({
     tracesSampleRate: 0,
     profilesSampleRate: 0,
     beforeSend: (event, hint) => sanitizeSentryEvent(event, onError, hint),
+    beforeBreadcrumb: (breadcrumb) =>
+      sanitizeSensitiveHttpBreadcrumb(breadcrumb),
   }) satisfies BrowserOptions;
 
 type ISentryTransportBuilder = Pick<

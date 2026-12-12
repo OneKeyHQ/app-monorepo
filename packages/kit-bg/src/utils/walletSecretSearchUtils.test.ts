@@ -1,0 +1,480 @@
+import { pbkdf2 } from '@noble/hashes/pbkdf2';
+import { wordlists } from 'bip39';
+import bs58 from 'bs58';
+
+import { tonValidateMnemonicFn } from '@onekeyhq/core/src/secret/ton-mnemonic';
+
+import {
+  isTonRecoveryPhraseWords,
+  isWalletSecretSearchInput,
+} from './walletSecretSearchUtils';
+
+// Counts the hashing of the TON check; the function itself is the real one.
+jest.mock('@noble/hashes/pbkdf2', () => {
+  const actual = jest.requireActual<typeof import('@noble/hashes/pbkdf2')>(
+    '@noble/hashes/pbkdf2',
+  );
+  return { ...actual, pbkdf2: jest.fn(actual.pbkdf2) };
+});
+
+/*
+yarn jest packages/kit-bg/src/utils/walletSecretSearchUtils.test.ts
+*/
+
+// cspell:ignore yprv zprv tprv uprv vprv zpub Ltpv Mtpv dgpv Ltub dgub
+
+// Public test vectors only: the BIP39 reference phrases, and the secp256k1
+// private key 1 in each format.
+const MNEMONIC_12 =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const MNEMONIC_12_OTHER =
+  'legal winner thank year wave sausage worth useful legal winner thank yellow';
+const MNEMONIC_24 =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
+const HEX_KEY = `${'0'.repeat(63)}1`;
+const HEX_KEY_0X = `0x${HEX_KEY}`;
+const WIF_UNCOMPRESSED = '5HpHagT65TZzG1PH3CSu63k8DbpvD8s5ip4nEB3kEsreAnchuDf';
+const WIF_COMPRESSED = 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn';
+const HEX_128 = `${'0'.repeat(127)}1`;
+// AIP-80, the form Aptos wallets export a private key in.
+const AIP80_ED25519_KEY = `ed25519-priv-${HEX_KEY_0X}`;
+const AIP80_SECP256K1_KEY = `secp256k1-priv-${HEX_KEY_0X}`;
+// Formats checked by their form alone are built from filler characters.
+const CARDANO_XPRV = `xprv1${'q'.repeat(160)}`;
+const STELLAR_SEED = `S${'A'.repeat(55)}`;
+const XRP_KEY = `00${HEX_KEY}`;
+// A Cardano asset unit: a 28-byte policy id that starts with 00, then a
+// 5-byte name. It has the form of an exported XRP Ledger key.
+const CARDANO_UNIT_IN_XRP_KEY_FORM = `00${'ab'.repeat(27)}${Buffer.from(
+  'HOSKY',
+).toString('hex')}`;
+// A Filecoin key as Lotus exports it: hex of a JSON object.
+const hexOfJson = (value: object) =>
+  Buffer.from(JSON.stringify(value)).toString('hex');
+const FILECOIN_KEY = hexOfJson({
+  Type: 'secp256k1',
+  PrivateKey: Buffer.from(HEX_KEY, 'hex').toString('base64'),
+});
+const FILECOIN_BLS_KEY = hexOfJson({
+  Type: 'bls',
+  PrivateKey: Buffer.from(HEX_KEY, 'hex').toString('base64'),
+});
+// The Algorand phrase of the all-zero key, a published test vector.
+const ALGORAND_KEY_WORDS = Array(24).fill('abandon').join(' ');
+const ALGORAND_PHRASE = `${ALGORAND_KEY_WORDS} invest`;
+// TON phrases built from filler words: 23 times the first list word, then a
+// word that makes TON's check pass (`clean`, `wood`) or fail (`clerk`). None
+// holds a BIP39 phrase or an Algorand key.
+const TON_FILLER_WORDS = Array<string>(23).fill('abandon');
+const TON_PHRASE = [...TON_FILLER_WORDS, 'clean'].join(' ');
+const TON_PHRASE_OTHER = [...TON_FILLER_WORDS, 'wood'].join(' ');
+const TON_PHRASE_NEAR_MISS = [...TON_FILLER_WORDS, 'clerk'].join(' ');
+// The same on the last list word, for a phrase among other list words: 24
+// list words that end in one of the first eight are an Algorand key.
+const TON_PHRASE_ON_LAST_WORD = [
+  ...Array<string>(23).fill('zoo'),
+  'proud',
+].join(' ');
+// BIP32 test vector 1: the master extended private key and its public key.
+const XPRV =
+  'xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi';
+const XPUB =
+  'xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8';
+// The size of a Solana exported key (seed and public key), built from filler
+// bytes: only the decoded length is checked.
+const base58OfBytes = (length: number, fill: number) =>
+  bs58.encode(Buffer.alloc(length, fill));
+const SOLANA_KEY = base58OfBytes(64, 0xff);
+const SOLANA_KEY_LEADING_ZEROS = bs58.encode(
+  Buffer.concat([Buffer.alloc(31), Buffer.from([1]), Buffer.alloc(32, 2)]),
+);
+
+describe('isWalletSecretSearchInput', () => {
+  it.each([
+    ['12-word phrase', MNEMONIC_12],
+    ['another 12-word phrase', MNEMONIC_12_OTHER],
+    ['24-word phrase', MNEMONIC_24],
+    ['phrase in upper case', MNEMONIC_12.toUpperCase()],
+    ['phrase across lines', MNEMONIC_12.split(' ').join('\n')],
+    ['phrase with commas', MNEMONIC_12.split(' ').join(', ')],
+    ['phrase with spaces around it', `  ${MNEMONIC_24}\n`],
+    ['phrase after a label', `my recovery phrase: ${MNEMONIC_12}`],
+    ['phrase before other text', `${MNEMONIC_12_OTHER} (ledger)`],
+    ['phrase in quotes', `"${MNEMONIC_12}"`],
+    ['Algorand phrase', ALGORAND_PHRASE],
+    ['Algorand phrase after a label', `algo key: ${ALGORAND_PHRASE}`],
+    ['Algorand phrase across lines', ALGORAND_PHRASE.split(' ').join('\n')],
+    // The first 24 words hold the whole key; the 25th only checks them.
+    ['Algorand phrase without its last word', ALGORAND_KEY_WORDS],
+    ['Algorand phrase with a wrong last word', `${ALGORAND_KEY_WORDS} zoo`],
+    [
+      'numbered phrase',
+      MNEMONIC_12.split(' ')
+        .map((word, index) => `${index + 1}. ${word}`)
+        .join('\n'),
+    ],
+    ['TON phrase', TON_PHRASE],
+    ['another TON phrase', TON_PHRASE_OTHER],
+    ['TON phrase in upper case', TON_PHRASE.toUpperCase()],
+    ['TON phrase across lines', TON_PHRASE.split(' ').join('\n')],
+    ['TON phrase after a label', `ton wallet: ${TON_PHRASE}`],
+    // The label's words are on the list too, so the phrase is one of four
+    // windows.
+    [
+      'TON phrase after list words',
+      `private seed phrase ${TON_PHRASE_ON_LAST_WORD}`,
+    ],
+    [
+      'TON phrase before list words',
+      `${TON_PHRASE_ON_LAST_WORD} private seed phrase`,
+    ],
+    ['TON phrase in quotes', `"${TON_PHRASE}"`],
+    [
+      'numbered TON phrase',
+      TON_PHRASE.split(' ')
+        .map((word, index) => `${index + 1}. ${word}`)
+        .join('\n'),
+    ],
+  ])('withholds a %s', (_, input) => {
+    expect(isWalletSecretSearchInput(input)).toBe(true);
+  });
+
+  it.each([
+    ['raw hex key', HEX_KEY],
+    ['0x hex key', HEX_KEY_0X],
+    ['uncompressed WIF key', WIF_UNCOMPRESSED],
+    ['compressed WIF key', WIF_COMPRESSED],
+    ['128 hex key', HEX_128],
+    ['key with spaces around it', ` ${HEX_KEY_0X}\n`],
+    ['key after a label', `private key: ${WIF_COMPRESSED}`],
+    ['key in quotes', `"${HEX_KEY_0X}"`],
+    ['key in a JSON field', `{"privateKey":"${HEX_KEY}"}`],
+    ['key in an env line', `PRIVATE_KEY=${HEX_KEY_0X}`],
+    ['key after a label without a space', `privateKey=${HEX_KEY}`],
+    ['key after a label and a space', `PRIVATE_KEY =${HEX_KEY_0X}`],
+    ['key after a label, spaces around the sign', `PRIVATE_KEY = ${HEX_KEY}`],
+    [
+      'key after a label, space after the sign',
+      `PRIVATE_KEY= ${WIF_COMPRESSED}`,
+    ],
+    ['key after a bare sign', `=${WIF_COMPRESSED}`],
+    ['key after a dotted label', `wallet.key=${HEX_KEY}`],
+    ['WIF key in quotes', `'${WIF_COMPRESSED}'`],
+    ['extended private key', XPRV],
+    ...['yprv', 'zprv', 'tprv', 'uprv', 'vprv'].map((prefix) => [
+      `${prefix} extended private key`,
+      `${prefix}${XPRV.slice(4)}`,
+    ]),
+    ...['Ltpv', 'Mtpv', 'dgpv'].map((prefix) => [
+      `${prefix} extended private key`,
+      `${prefix}${XPRV.slice(4)}`,
+    ]),
+    ['Cardano extended private key', CARDANO_XPRV],
+    ['Cardano extended private key after a label', `xprv: ${CARDANO_XPRV}`],
+    ['XRP private key', XRP_KEY],
+    ['XRP private key with hex letters', `00${'AB'.repeat(32)}`],
+    ['XRP private key in an env line', `XRP_SECRET=${XRP_KEY}`],
+    // Search text in that form is withheld also when it is a Cardano asset
+    // unit: nothing in the text tells the two apart.
+    ['Cardano asset unit in the XRP key form', CARDANO_UNIT_IN_XRP_KEY_FORM],
+    ['Stellar secret seed', STELLAR_SEED],
+    ['Stellar secret seed in quotes', `"${STELLAR_SEED}"`],
+    ['Filecoin exported key', FILECOIN_KEY],
+    ['Filecoin exported key with 0x', `0x${FILECOIN_KEY}`],
+    ['Filecoin exported key in upper case', FILECOIN_KEY.toUpperCase()],
+    // The shortest export: a BLS key, 74 bytes of JSON.
+    ['Filecoin exported BLS key', FILECOIN_BLS_KEY],
+    ['hex key with an upper-case 0X', `0X${HEX_KEY}`],
+    ['AIP-80 key with an upper-case 0X', `ed25519-priv-0X${HEX_KEY}`],
+    ['Solana exported key', SOLANA_KEY],
+    ['Solana exported key with leading zero bytes', SOLANA_KEY_LEADING_ZEROS],
+    ['Solana exported key after a label', `secret key: ${SOLANA_KEY}`],
+    ['NEAR exported key', `ed25519:${SOLANA_KEY}`],
+    ['Aptos AIP-80 key', AIP80_ED25519_KEY],
+    ['Aptos AIP-80 secp256k1 key', AIP80_SECP256K1_KEY],
+    ['AIP-80 key in upper-case hex', `ed25519-priv-0x${'AB'.repeat(32)}`],
+    ['AIP-80 key without 0x', `ed25519-priv-${HEX_KEY}`],
+    ['AIP-80 key after a label', `aptos key: ${AIP80_ED25519_KEY}`],
+    ['AIP-80 key in quotes', `"${AIP80_SECP256K1_KEY}"`],
+    ['AIP-80 key in a JSON field', `{"privateKey":"${AIP80_ED25519_KEY}"}`],
+    ['AIP-80 key in an env line', `APTOS_PRIVATE_KEY=${AIP80_ED25519_KEY}`],
+    [
+      'AIP-80 key after a label, spaces around the sign',
+      `PRIVATE_KEY = ${AIP80_SECP256K1_KEY}`,
+    ],
+    // A transaction hash has the shape of a raw key, and no search takes one.
+    ['transaction hash', `0x${'1234567890abcdef'.repeat(4)}`],
+  ])('withholds a %s', (_, input) => {
+    expect(isWalletSecretSearchInput(input)).toBe(true);
+  });
+
+  it.each([
+    ['empty text', ''],
+    ['a ticker', 'btc'],
+    ['ordinary words', 'how to add a custom network'],
+    ['words from the BIP39 list', 'bridge swap token'],
+    ['11 words of a phrase', MNEMONIC_12.split(' ').slice(0, 11).join(' ')],
+    // A valid phrase needs its checksum word.
+    ['12 words with a wrong checksum', Array(12).fill('abandon').join(' ')],
+    [
+      '13 ordinary words',
+      'what should you check when your token swap order does not arrive today',
+    ],
+    ['an EVM address', '0x63ac73816EeB38514DaE6c46008baf55f1c59C9e'],
+    ['a BTC address', 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'],
+    ['a Solana address', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
+    ['a Solana address of the longest size', base58OfBytes(32, 0xff)],
+    ['the Solana system program', '1'.repeat(32)],
+    // The length of an exported key in characters, but 63 bytes.
+    ['base58 of 63 bytes', base58OfBytes(63, 0xff)],
+    ['base58 of 65 bytes', base58OfBytes(65, 0xff)],
+    ['a NEAR public key', `ed25519:${base58OfBytes(32, 0xff)}`],
+    ['an extended public key', XPUB],
+    ['a zpub', `zpub${XPUB.slice(4)}`],
+    ['an extended private key cut short', XPRV.slice(0, 100)],
+    ['a Litecoin extended public key', `Ltub${XPUB.slice(4)}`],
+    ['a Dogecoin extended public key', `dgub${XPUB.slice(4)}`],
+    ['a Cardano extended public key', `xpub1${'q'.repeat(160)}`],
+    ['a Cardano extended private key cut short', CARDANO_XPRV.slice(0, 100)],
+    ['a Cardano address', `addr1${'q'.repeat(98)}`],
+    // 33 bytes in hex are a public key when they start with 02, 03 or ED.
+    ['a compressed public key', `02${HEX_KEY}`],
+    ['another compressed public key', `03${'AB'.repeat(32)}`],
+    ['an XRP Ledger ed25519 public key', `ED${'AB'.repeat(32)}`],
+    ['an XRP private key cut short', XRP_KEY.slice(0, 65)],
+    ['a Stellar account id', `G${'A'.repeat(55)}`],
+    ['a Stellar contract id', `C${'A'.repeat(55)}`],
+    ['a Stellar secret seed cut short', STELLAR_SEED.slice(0, 55)],
+    ['a Stellar secret seed in lower case', STELLAR_SEED.toLowerCase()],
+    ['160 hex characters that are no JSON', 'ab'.repeat(80)],
+    [
+      'hex of JSON without a private key',
+      hexOfJson({ Type: 'secp256k1', PublicKey: 'A'.repeat(60) }),
+    ],
+    // An Algorand key is 24 list words that hold 32 bytes and no more.
+    [
+      '24 list words that hold more than a key',
+      Array(24).fill('zoo').join(' '),
+    ],
+    ['23 list words', Array(23).fill('abandon').join(' ')],
+    // A TON phrase needs TON's check to pass.
+    ['24 list words that fail the TON check', TON_PHRASE_NEAR_MISS],
+    ['a TON phrase without its last word', TON_FILLER_WORDS.join(' ')],
+    [
+      'a TON phrase with a word outside the list in it',
+      TON_PHRASE.replace('abandon abandon clean', 'abandon onekey clean'),
+    ],
+    [
+      '25 words with one outside the list',
+      `${Array(23).fill('abandon').join(' ')} onekey invest`,
+    ],
+    ['a Tron address', 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'],
+    [
+      'a Sui coin type',
+      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC',
+    ],
+    ['a TON raw address', `0:${HEX_KEY}`],
+    ['an IBC denom', `ibc/${HEX_KEY.toUpperCase()}`],
+    ['63 hex characters', `0x${'0'.repeat(62)}1`],
+    ['a short Aptos address', '0x1'],
+    ['an Aptos coin type', '0x1::aptos_coin::AptosCoin'],
+    ['an AIP-80 prefix alone', 'ed25519-priv-'],
+    ['an AIP-80 key cut short', `ed25519-priv-0x${'0'.repeat(62)}1`],
+    ['an AIP-80 key with a character too many', `${AIP80_ED25519_KEY}0`],
+    ['a domain name', 'vitalik.eth'],
+    ['a URL', 'https://app.uniswap.org/swap'],
+    ['an assignment without a key', 'slippage=0.5'],
+    // Links the app itself builds for a transaction (useReplaceTx).
+    [
+      'a link with a transaction id in its query',
+      `https://www.f2pool.com/user/tx-acc?from=onekey&txid=${HEX_KEY}`,
+    ],
+    [
+      'a link without a scheme with a transaction id',
+      `www.f2pool.com/user/tx-acc?query=${HEX_KEY}`,
+    ],
+    ['a link to a transaction', `https://mempool.space/tx/${HEX_KEY}`],
+    ['an explorer search link', `https://etherscan.io/search?q=${HEX_KEY_0X}`],
+    ['an address in quotes', '"0x63ac73816EeB38514DaE6c46008baf55f1c59C9e"'],
+  ])('searches %s', (_, input) => {
+    expect(isWalletSecretSearchInput(input)).toBe(false);
+  });
+
+  it('searches undefined input', () => {
+    expect(isWalletSecretSearchInput(undefined)).toBe(false);
+  });
+
+  describe('TON phrase check', () => {
+    const hashing = jest.mocked(pbkdf2);
+    const listWords = wordlists.english;
+    // A phrase no other test has checked, so its result is not remembered yet.
+    const freshWords = (word: string) => [
+      ...Array<string>(23).fill(word),
+      'zoo',
+    ];
+
+    beforeEach(() => hashing.mockClear());
+
+    // Every eighth list word after the filler words, and every eighth before
+    // them: 512 phrases, of which TON's check passes three. The timeout allows
+    // for a slow runner.
+    it('agrees with the import flow on which words are a TON phrase', async () => {
+      const samples = listWords
+        .filter((_, index) => index % 8 === 0)
+        .flatMap((word) => [
+          [...TON_FILLER_WORDS, word],
+          [word, ...TON_FILLER_WORDS],
+        ]);
+      const expected = await Promise.all(
+        samples.map((words) => tonValidateMnemonicFn(words)),
+      );
+      expect(samples.map(isTonRecoveryPhraseWords)).toEqual(expected);
+      expect(expected.filter(Boolean)).toHaveLength(3);
+      // Like the import flow, it takes list words only.
+      const offList = [...Array<string>(23).fill('abandon'), 'onekey'];
+      await expect(tonValidateMnemonicFn(offList)).resolves.toBe(false);
+      hashing.mockClear();
+      expect(isTonRecoveryPhraseWords(offList)).toBe(false);
+      expect(hashing).not.toHaveBeenCalled();
+      await expect(
+        Promise.all(
+          [
+            TON_PHRASE,
+            TON_PHRASE_OTHER,
+            TON_PHRASE_ON_LAST_WORD,
+            TON_PHRASE_NEAR_MISS,
+          ].map((phrase) => tonValidateMnemonicFn(phrase.split(' '))),
+        ),
+      ).resolves.toEqual([true, true, true, false]);
+    }, 30_000);
+
+    it('hashes no text without 24 list words in a row', () => {
+      const inputs = [
+        'how to add a custom network',
+        MNEMONIC_12,
+        MNEMONIC_24,
+        ALGORAND_PHRASE,
+        TON_FILLER_WORDS.join(' '),
+        `${TON_FILLER_WORDS.join(' ')} onekey clean`,
+        Array(40).fill('what should you check when your swap').join(' '),
+      ];
+      inputs.forEach((input) => isWalletSecretSearchInput(input));
+      expect(hashing).not.toHaveBeenCalled();
+    });
+
+    it('hashes the same words once', () => {
+      const input = freshWords('able').join(' ');
+      expect(isWalletSecretSearchInput(input)).toBe(false);
+      expect(hashing).toHaveBeenCalledTimes(1);
+      expect(isWalletSecretSearchInput(`  ${input.toUpperCase()}\n`)).toBe(
+        false,
+      );
+      expect(isWalletSecretSearchInput(input)).toBe(false);
+      expect(hashing).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks every window of 31 list words in a row', () => {
+      // Eight windows, each with other words.
+      const words = [
+        ...listWords.slice(100, 108),
+        ...Array<string>(23).fill('zoo'),
+      ];
+      expect(isWalletSecretSearchInput(words.join(' '))).toBe(false);
+      expect(hashing).toHaveBeenCalledTimes(8);
+      // A phrase in the last of them is found.
+      hashing.mockClear();
+      expect(
+        isWalletSecretSearchInput(
+          [
+            ...listWords.slice(400, 407),
+            ...TON_PHRASE_ON_LAST_WORD.split(' '),
+          ].join(' '),
+        ),
+      ).toBe(true);
+      expect(hashing).toHaveBeenCalledTimes(8);
+    });
+
+    it('withholds more list words in a row than it checks, without hashing', () => {
+      // Nine windows: the same one nine times, then nine different ones.
+      expect(isWalletSecretSearchInput(Array(32).fill('zoo').join(' '))).toBe(
+        true,
+      );
+      expect(
+        isWalletSecretSearchInput(
+          [...listWords.slice(100, 108), ...Array<string>(24).fill('zoo')].join(
+            ' ',
+          ),
+        ),
+      ).toBe(true);
+      // Nine windows in two runs of list words.
+      expect(
+        isWalletSecretSearchInput(
+          `${Array(27).fill('zoo').join(' ')} onekey ${Array(28)
+            .fill('zoo')
+            .join(' ')}`,
+        ),
+      ).toBe(true);
+      expect(hashing).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('allowHex64', () => {
+    it.each([
+      ['raw hex', HEX_KEY],
+      ['0x hex', HEX_KEY_0X],
+      ['0X hex', `0X${HEX_KEY}`],
+      // The address of the APT fungible asset, 0xa, in its long form.
+      ['plain Aptos address', `0x${'0'.repeat(63)}a`],
+    ])('lets a %s string through', (_, input) => {
+      expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(
+        false,
+      );
+    });
+
+    it.each([
+      ['recovery phrase', MNEMONIC_12],
+      ['WIF key', WIF_COMPRESSED],
+      ['128 hex key', HEX_128],
+      ['extended private key', XPRV],
+      ['Solana exported key', SOLANA_KEY],
+      ['Aptos AIP-80 key', AIP80_ED25519_KEY],
+      ['Aptos AIP-80 secp256k1 key', AIP80_SECP256K1_KEY],
+      ['Cardano extended private key', CARDANO_XPRV],
+      ['XRP private key', XRP_KEY],
+      ['Stellar secret seed', STELLAR_SEED],
+      ['Filecoin exported key', FILECOIN_KEY],
+      ['Filecoin exported BLS key', FILECOIN_BLS_KEY],
+      ['Algorand phrase', ALGORAND_PHRASE],
+      ['WIF key next to a hex string', `${HEX_KEY_0X} ${WIF_UNCOMPRESSED}`],
+    ])('still withholds a %s', (_, input) => {
+      expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(true);
+    });
+  });
+
+  describe('allowXrpKeyForm', () => {
+    it.each([
+      ['Cardano asset unit in that form', CARDANO_UNIT_IN_XRP_KEY_FORM],
+      ['unit in upper case', CARDANO_UNIT_IN_XRP_KEY_FORM.toUpperCase()],
+    ])('lets a %s through', (_, input) => {
+      expect(isWalletSecretSearchInput(input, { allowXrpKeyForm: true })).toBe(
+        false,
+      );
+    });
+
+    it.each([
+      ['recovery phrase', MNEMONIC_12],
+      ['32-byte hex key', HEX_KEY],
+      ['32-byte hex key with 0x', HEX_KEY_0X],
+      ['WIF key', WIF_COMPRESSED],
+      ['128 hex key', HEX_128],
+      ['extended private key', XPRV],
+      ['Aptos AIP-80 key', AIP80_ED25519_KEY],
+      ['Stellar secret seed', STELLAR_SEED],
+      ['WIF key next to a unit', `${XRP_KEY} ${WIF_UNCOMPRESSED}`],
+    ])('still withholds a %s', (_, input) => {
+      expect(isWalletSecretSearchInput(input, { allowXrpKeyForm: true })).toBe(
+        true,
+      );
+    });
+  });
+});
