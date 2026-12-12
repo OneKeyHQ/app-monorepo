@@ -74,11 +74,15 @@ function mockLogged() {
   return holder.mockLayoutTabsLogged;
 }
 
+let mockRequestsOnTheirWay = 0;
+
 // A storage request settles in a later task, as an IndexedDB one does, so
 // requests of two tabs made at once overlap.
 function mockStorageRequest<T>(run: () => T) {
+  mockRequestsOnTheirWay += 1;
   return new Promise<T>((resolve, reject) => {
     setTimeout(() => {
+      mockRequestsOnTheirWay -= 1;
       try {
         resolve(run());
       } catch (error) {
@@ -88,10 +92,13 @@ function mockStorageRequest<T>(run: () => T) {
   });
 }
 
-async function waitRequests(requests: number) {
-  for (let i = 0; i < requests; i += 1) {
-    await mockStorageRequest(() => undefined);
-  }
+// With no request on its way, whatever the tabs started is done or waits for
+// the write storage holds.
+async function untilStandstill(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  if (mockRequestsOnTheirWay > 0) await untilStandstill();
 }
 
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
@@ -239,14 +246,18 @@ describe('layout drawing changes across tabs', () => {
     const second = openTab();
     await first.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
 
-    // The first tab saves the layout once the second one, editing another
-    // token, has read what the layout keeps.
+    // The first tab saves the layout while the second one, editing another
+    // token, writes back what the layout keeps.
+    const write = holdNextWrite(BACKUP_KEY);
     const edit = second.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
-    await mockStorageRequest(() => undefined);
-    await Promise.all([
-      edit,
-      first.clearTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
-    ]);
+    await write.taken;
+    const save = first.clearTradingViewNativeLayoutDrawingChanges(
+      'perps',
+      'l1',
+    );
+    await untilStandstill();
+    write.letGo();
+    await Promise.all([edit, save]);
     await expect(
       first.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
     ).resolves.toBe(false);
@@ -295,8 +306,8 @@ describe('layout drawing changes across tabs', () => {
       'perps',
       'l1',
     );
-    // Time enough for the whole drop, unless it waits for the edit.
-    await waitRequests(10);
+    // The drop is done here already, unless it waits for the edit.
+    await untilStandstill();
     write.letGo();
     await Promise.all([edit, drop]);
     expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
@@ -323,7 +334,7 @@ describe('layout drawing changes across tabs', () => {
     );
     await write.taken;
     const edit = second.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]');
-    await waitRequests(10);
+    await untilStandstill();
     write.letGo();
     await Promise.all([drop, edit]);
     expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line 2"]');
@@ -373,7 +384,7 @@ describe('layout drawing changes across tabs', () => {
       'perps',
       'l1',
     );
-    await waitRequests(10);
+    await untilStandstill();
     write.letGo();
     await Promise.all([...edits, drop]);
     expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
@@ -402,7 +413,7 @@ describe('layout drawing changes across tabs', () => {
         tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]'),
         tab.writeChartLocalStorage(ETH_KEY, '["ETH line 2"]'),
       ];
-      await waitRequests(10);
+      await untilStandstill();
       write.letGo();
       await Promise.all([drop, ...edits]);
       expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line 2"]');
@@ -449,58 +460,56 @@ describe('layout drawing changes across tabs', () => {
     ).resolves.toBe(false);
   });
 
-  it('puts the drawings back even when the backup cannot be updated', async () => {
-    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
-    const tab = openTab();
-    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
-    await tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
+  it.each([
+    {
+      // With another token in it, the backup is written back without this one.
+      operation: 'rewrite',
+      edited: [BTC_KEY, ETH_KEY],
+      fail: () => mockFullFor().add(BACKUP_KEY),
+      error: '"code":22,"name":"QuotaExceededError"',
+    },
+    {
+      // The last token takes the backup with it.
+      operation: 'remove',
+      edited: [BTC_KEY],
+      fail: () => mockStuckFor().add(BACKUP_KEY),
+      error: '"code":11,"name":"InvalidStateError"',
+    },
+  ])(
+    'puts the drawings back even when storage does not $operation the backup',
+    async ({ operation, edited, fail, error }) => {
+      mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+      const tab = openTab();
+      await Promise.all(
+        edited.map((key) => tab.writeChartLocalStorage(key, '["line"]')),
+      );
+      fail();
 
-    // Taking one token out of the backup writes the rest of it back.
-    mockFullFor().add(BACKUP_KEY);
-    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
-    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
-    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
-    // Once per token, with neither the key nor the drawings.
-    const logged =
-      'Chart layout discard_backup_cleanup failed: {"code":22,"name":"QuotaExceededError","operation":"rewrite"}';
-    expect(mockLogged()).toEqual([logged, logged]);
+      await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+      expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+      await expect(
+        tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+      ).resolves.toBe(true);
+      // Once per token, with neither the key nor the drawings.
+      const logged = edited.map(
+        () =>
+          `Chart layout discard_backup_cleanup failed: {${error},"operation":"${operation}"}`,
+      );
+      expect(mockLogged()).toEqual(logged);
 
-    // What stayed in the backup goes with the next drop.
-    mockFullFor().clear();
-    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
-    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
-    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
-    await expect(
-      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
-    ).resolves.toBe(false);
-    expect(mockLogged()).toHaveLength(2);
-  });
-
-  it('puts the drawings back even when the backup cannot be removed', async () => {
-    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
-    const tab = openTab();
-    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
-
-    // Taking the last token out of the backup removes it.
-    mockStuckFor().add(BACKUP_KEY);
-    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
-    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
-    await expect(
-      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
-    ).resolves.toBe(true);
-    expect(mockLogged()).toEqual([
-      'Chart layout discard_backup_cleanup failed: {"code":11,"name":"InvalidStateError","operation":"remove"}',
-    ]);
-
-    // The backup goes with the next drop.
-    mockStuckFor().clear();
-    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
-    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
-    await expect(
-      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
-    ).resolves.toBe(false);
-    expect(mockLogged()).toHaveLength(1);
-  });
+      // What stayed in the backup goes with the next drop.
+      mockFullFor().clear();
+      mockStuckFor().clear();
+      await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+      expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+      await expect(
+        tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+      ).resolves.toBe(false);
+      expect(mockLogged()).toEqual(logged);
+    },
+  );
 
   // A drop reads the backup to see which tokens to put back, and again for
   // each of them under the lock.
