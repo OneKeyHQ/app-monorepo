@@ -47,6 +47,52 @@ function texts(commands: readonly ITradingViewNativeChartSceneCommand[]) {
   );
 }
 
+/** The filled label rects of a compared symbol: its value or its name. */
+function labelRects(
+  commands: readonly ITradingViewNativeChartSceneCommand[],
+  key: string,
+) {
+  return commands.flatMap((command) =>
+    command.kind === 'rect' &&
+    command.customPaintId === `chart.compare.${key}:fill`
+      ? [command]
+      : [],
+  );
+}
+
+/** Text baseline of a name tag at the plot's right edge. */
+function tagY(
+  commands: readonly ITradingViewNativeChartSceneCommand[],
+  name: string,
+) {
+  return commands.flatMap((command) =>
+    command.kind === 'text' &&
+    command.font === 'priceAxis' &&
+    command.text === name
+      ? [command.y]
+      : [],
+  )[0];
+}
+
+/** Where a symbol's name is drawn beside its label on the axis. */
+function getTagRect(
+  commands: readonly ITradingViewNativeChartSceneCommand[],
+  name: string,
+) {
+  const background =
+    commands[
+      commands.findIndex(
+        (command) =>
+          command.kind === 'text' &&
+          command.font === 'priceAxis' &&
+          command.text === name,
+      ) - 1
+    ];
+  if (background?.kind !== 'rect') return undefined;
+  const { height, width, x, y } = background;
+  return { height, width, x, y };
+}
+
 function buildScene(
   options: Partial<Parameters<typeof buildTradingViewNativeChartScene>[0]>,
 ) {
@@ -178,6 +224,83 @@ describe('TradingViewNative compare scene', () => {
   it('reads a value from the bar or the last one before it', () => {
     expect(getTradingViewNativeCompareValueAt([1, null, null], 2)).toBe(1);
     expect(getTradingViewNativeCompareValueAt([null, 2], 0)).toBeNull();
+    // None on a bar the symbol has not loaded, nor carried across one.
+    const unloadedBars = [{ endIndex: 3, startIndex: 1 }];
+    expect(
+      getTradingViewNativeCompareValueAt(
+        [1, null, null, null],
+        2,
+        unloadedBars,
+      ),
+    ).toBeNull();
+    expect(
+      getTradingViewNativeCompareValueAt(
+        [1, null, null, null],
+        3,
+        unloadedBars,
+      ),
+    ).toBeNull();
+    expect(
+      getTradingViewNativeCompareValueAt([1, null, null, 4], 3, unloadedBars),
+    ).toBe(4);
+  });
+
+  it('breaks the lines over bars a symbol has not loaded', () => {
+    const unloadedBars = [{ endIndex: 4, startIndex: 2 }];
+    const symbol = {
+      color: '#3179F5',
+      key: 'btc',
+      mode: 'pane' as const,
+      source: {
+        coin: 'BTC',
+        environment: 'mainnet' as const,
+        kind: 'hyperliquid' as const,
+      },
+      symbol: 'BTCUSDC',
+    };
+    // Points of each line and dots, on the main chart and in the pane.
+    const draw = (values: (number | null)[], bars?: typeof unloadedBars) => {
+      const scene = buildScene({
+        compareSeries: [
+          compareSeries({ values, ...(bars ? { unloadedBars: bars } : {}) }),
+        ],
+        points: buildPoints(values.map((_, index) => 100 + index * 10)),
+        subIndicatorPanes: [
+          buildTradingViewNativeComparePane({
+            color: '#3179F5',
+            symbol,
+            title: 'BTCUSDC',
+            ...(bars ? { unloadedBars: bars } : {}),
+            values,
+          }),
+        ],
+      });
+      return (['chart.compare.eth', 'btc'] as const).map((id) =>
+        scene.commands.flatMap((command): (number | 'dot')[] => {
+          if (
+            command.kind === 'polyline' &&
+            command.customPaintId?.includes(id)
+          ) {
+            return [command.points.length];
+          }
+          return command.kind === 'circle' &&
+            command.customPaintId?.includes(id)
+            ? ['dot']
+            : [];
+        }),
+      );
+    };
+    // Across bars the symbol did not trade in, each line joins.
+    expect(draw([10, 11, null, null, 14, 15])).toEqual([[4], [4]]);
+    expect(draw([10, 11, null, null, 14, 15], unloadedBars)).toEqual([
+      [2, 2],
+      [2, 2],
+    ]);
+    // The first live candle after the stretch shows as a dot.
+    expect(draw([10, 11, null, null, 14], unloadedBars)).toEqual([
+      [2, 'dot'],
+      [2, 'dot'],
+    ]);
   });
 
   it('picks the label text color by the color behind it', () => {
@@ -233,6 +356,33 @@ describe('TradingViewNative compare scene', () => {
       ),
     ).toBe(true);
     expect(scene.compareLegendHitRegions?.[0]?.key).toBe('eth');
+    // Its legend row and both names in the plot are drawn over the order
+    // lines.
+    expect(scene.referenceLineCoverRects).toEqual(
+      expect.arrayContaining([
+        scene.compareLegendHitRegions?.[0]?.rect,
+        getTagRect(scene.commands, 'BTC'),
+        getTagRect(scene.commands, 'ETH'),
+      ]),
+    );
+  });
+
+  it('leaves the name off the main price label while the chart has none', () => {
+    const named = buildScene({
+      compareSeries: [compareSeries()],
+      mainSeriesLabel: 'BTC',
+    });
+    const unnamed = buildScene({
+      compareSeries: [compareSeries()],
+      mainSeriesLabel: '',
+    });
+    expect(texts(unnamed.commands)).toEqual(
+      texts(named.commands).filter((text) => text !== 'BTC'),
+    );
+    // Nor an empty tag in its place.
+    const countRects = (scene: typeof named) =>
+      scene.commands.filter((command) => command.kind === 'rect').length;
+    expect(countRects(unnamed)).toBe(countRects(named) - 1);
   });
 
   it.each([
@@ -304,21 +454,300 @@ describe('TradingViewNative compare scene', () => {
     },
   );
 
-  it('draws a symbol on a scale of its own on the left axis', () => {
+  it('draws a symbol on a scale of its own right of the main axis', () => {
     const scene = buildScene({
       comparePriceAxisWidths: [56],
       compareSeries: [
         compareSeries({ key: 'btc', label: 'BTC', mode: 'priceScale' }),
       ],
     });
-    const leftTexts = texts(scene.leftAxisCommands ?? []);
-    expect(leftTexts.length).toBeGreaterThan(1);
+    const axisCommands = scene.compareAxisCommands ?? [];
+    const axisTexts = texts(axisCommands);
+    expect(axisTexts.length).toBeGreaterThan(1);
+    // Its name at the plot's right edge is drawn over the order lines.
+    expect(scene.referenceLineCoverRects).toContainEqual(
+      getTagRect(scene.commands, 'BTC'),
+    );
     // Its last value, on its own column.
-    expect(leftTexts).toContain('13.00');
+    expect(axisTexts).toContain('13.00');
     // The main axis stays in price.
     expect(texts(scene.commands).some((text) => text.endsWith('%'))).toBe(
       false,
     );
+    // Its name ends at the plot's right edge, a pixel off the main axis.
+    const [tag] = labelRects(scene.commands, 'btc');
+    expect(tag.x + tag.width).toBe((scene.layout?.priceAxisX ?? 0) - 1);
+  });
+
+  it('lines up the own scales from the main axis outwards', () => {
+    const scene = buildScene({
+      comparePriceAxisWidths: [56, 40],
+      compareSeries: [
+        compareSeries({ key: 'btc', label: 'BTC', mode: 'priceScale' }),
+        compareSeries({ key: 'sol', label: 'SOL', mode: 'priceScale' }),
+      ],
+      crosshair: { visible: true, x: 200, y: 120 },
+    });
+    const axisCommands = scene.compareAxisCommands ?? [];
+    expect(labelRects(axisCommands, 'btc')).toMatchObject([
+      { width: 56, x: 0 },
+    ]);
+    expect(labelRects(axisCommands, 'sol')).toMatchObject([
+      { width: 40, x: 56 },
+    ]);
+    // The crosshair reads on both scales.
+    expect(
+      axisCommands.flatMap((command) =>
+        command.kind === 'rect' && command.paint === 'crosshairLabelBackground'
+          ? [{ width: command.width, x: command.x }]
+          : [],
+      ),
+    ).toEqual([
+      { width: 56, x: 0 },
+      { width: 40, x: 56 },
+    ]);
+  });
+
+  it('carries the lines at the canvas edge on across the own scales', () => {
+    const options = {
+      comparePriceAxisWidths: [56],
+      compareSeries: [compareSeries({ key: 'btc', mode: 'priceScale' })],
+      subIndicatorPanes: [
+        buildTradingViewNativeComparePane({
+          color: '#3179F5',
+          symbol: {
+            color: '#3179F5',
+            key: 'pane',
+            mode: 'pane',
+            source: {
+              kind: 'hyperliquid',
+              environment: 'mainnet',
+              coin: 'SOL',
+            },
+            symbol: 'SOLUSDC',
+          },
+          title: 'SOLUSDC',
+          values: [10, 11, 12, 13],
+        }),
+      ],
+    } as const;
+    const lines = (scene: ReturnType<typeof buildScene>, x2: number) =>
+      (scene.compareAxisCommands ?? scene.commands).flatMap((command) =>
+        command.kind === 'line' &&
+        command.paint === 'gridSolidLine' &&
+        command.x2 === x2
+          ? [command.y1]
+          : [],
+      );
+    const scene = buildScene({
+      ...options,
+      extendTimeAxisBorderToCanvasEdge: true,
+    });
+    // The time axis border and the pane's divider.
+    expect(lines(scene, 56)).toHaveLength(2);
+    expect(lines(scene, 56).toSorted()).toEqual(
+      lines({ ...scene, compareAxisCommands: undefined }, 800).toSorted(),
+    );
+    expect(lines(buildScene(options), 56)).toEqual([]);
+  });
+
+  it('keeps the name of a symbol on its own scale off the main one', () => {
+    // Both series end in the middle of their scales, at the same height.
+    const scene = buildScene({
+      comparePriceAxisWidths: [56],
+      compareSeries: [
+        compareSeries({
+          key: 'btc',
+          label: 'BTC',
+          mode: 'priceScale',
+          values: [10, 13, 10, 11.5],
+        }),
+      ],
+      mainSeriesLabel: 'MAIN',
+      points: buildPoints([100, 130, 100, 115]),
+    });
+    expect(
+      Math.abs(tagY(scene.commands, 'BTC') - tagY(scene.commands, 'MAIN')),
+    ).toBeGreaterThanOrEqual(20);
+    // The value on its own scale stays beside the name.
+    const [tag] = labelRects(scene.commands, 'btc');
+    const [value] = labelRects(scene.compareAxisCommands ?? [], 'btc');
+    expect(value.y).toBe(tag.y);
+  });
+
+  it('stacks a name above the main one where the chart ends below it', () => {
+    // Both series end at the low of their scales, at the chart's bottom.
+    const options = {
+      mainSeriesLabel: 'MAIN',
+      points: buildPoints([130, 120, 110, 100]),
+    };
+    const ownScale = buildScene({
+      ...options,
+      comparePriceAxisWidths: [56],
+      compareSeries: [
+        compareSeries({
+          key: 'btc',
+          label: 'BTC',
+          mode: 'priceScale',
+          values: [13, 12, 11, 10],
+        }),
+      ],
+    });
+    expect(
+      tagY(ownScale.commands, 'MAIN') - tagY(ownScale.commands, 'BTC'),
+    ).toBeGreaterThanOrEqual(20);
+    const [tag] = labelRects(ownScale.commands, 'btc');
+    const [value] = labelRects(ownScale.compareAxisCommands ?? [], 'btc');
+    expect(value.y).toBe(tag.y);
+    // The same on the main axis, for a symbol on the same % scale.
+    const percent = buildScene({
+      ...options,
+      compareSeries: [compareSeries({ values: [13, 12, 11, 9.9] })],
+    });
+    expect(
+      tagY(percent.commands, 'MAIN') - tagY(percent.commands, 'ETH'),
+    ).toBeGreaterThanOrEqual(20);
+  });
+
+  it('moves a name below the main one where the chart ends above it', () => {
+    // All three series end at the high of their scales, at the chart's top,
+    // which has room for one label above the main series' own.
+    const scene = buildScene({
+      comparePriceAxisWidths: [56, 56],
+      compareSeries: [
+        compareSeries({ key: 'btc', label: 'BTC', mode: 'priceScale' }),
+        compareSeries({ key: 'sol', label: 'SOL', mode: 'priceScale' }),
+      ],
+      mainSeriesLabel: 'MAIN',
+    });
+    const tops = ['BTC', 'MAIN', 'SOL'].map((name) =>
+      tagY(scene.commands, name),
+    );
+    expect(tops[1] - tops[0]).toBeGreaterThanOrEqual(20);
+    expect(tops[2] - tops[1]).toBeGreaterThanOrEqual(20);
+    expect(labelRects(scene.commands, 'btc')[0].y).toBeGreaterThanOrEqual(0);
+  });
+
+  it.each([4, 5, 6])(
+    'keeps %i labels inside the main pane with no room below the main one',
+    (count) => {
+      const keys = ['a', 'b', 'c', 'd', 'e', 'f'].slice(0, count);
+      const scene = buildScene({
+        // Every series ends at its low, where the main one's label sits on
+        // the bottom edge of the main pane.
+        compareSeries: keys.map((key) =>
+          compareSeries({
+            key,
+            label: key.toUpperCase(),
+            values: [13, 12, 11, 10],
+          }),
+        ),
+        mainSeriesLabel: 'MAIN',
+        points: buildPoints([130, 120, 110, 100]),
+        // A pane as tall as it may get leaves the main pane its least height.
+        subIndicatorPanes: [
+          buildTradingViewNativeComparePane({
+            color: '#3179F5',
+            preferredHeight: 2000,
+            symbol: {
+              color: '#3179F5',
+              key: 'pane',
+              mode: 'pane',
+              source: {
+                kind: 'hyperliquid',
+                environment: 'mainnet',
+                coin: 'SOL',
+              },
+              symbol: 'SOLUSDC',
+            },
+            title: 'SOLUSDC',
+            values: [10, 11, 12, 13],
+          }),
+        ],
+      });
+      const chartBottom =
+        (scene.layout?.priceChartTop ?? 0) +
+        (scene.layout?.priceChartHeight ?? 0);
+      const mainY = tagY(scene.commands, 'MAIN');
+      // The main label sits on the bottom edge: no label fits below it.
+      expect(mainY).toBeGreaterThan(chartBottom - 20);
+      const tops = keys.map((key) => {
+        const rects = labelRects(scene.commands, key);
+        // The value and the name.
+        expect(rects).toHaveLength(2);
+        for (const rect of rects) {
+          expect(rect.y).toBeGreaterThanOrEqual(0);
+          expect(rect.y + rect.height).toBeLessThanOrEqual(chartBottom);
+        }
+        expect(
+          Math.abs(tagY(scene.commands, key.toUpperCase()) - mainY),
+        ).toBeGreaterThanOrEqual(20);
+        return rects[0].y;
+      });
+      // Squeezed together, but no two of them on the same spot.
+      expect(new Set(tops).size).toBe(count);
+    },
+  );
+
+  it('keeps part of every squeezed label in view', () => {
+    // Six series end at the main one's low, in an order other than their
+    // series order, and squeeze into the room above the main label.
+    const ends = { a: 10.5, b: 10.6, c: 10.4, d: 10.3, e: 10.2, f: 10.1 };
+    const scene = buildScene({
+      compareSeries: Object.entries(ends).map(([key, end]) =>
+        compareSeries({
+          key,
+          label: key.toUpperCase(),
+          values: [13, 12, 11, end],
+        }),
+      ),
+      mainSeriesLabel: 'MAIN',
+      points: buildPoints([130, 120, 110, 100]),
+      subIndicatorPanes: [
+        buildTradingViewNativeComparePane({
+          color: '#3179F5',
+          preferredHeight: 2000,
+          symbol: {
+            color: '#3179F5',
+            key: 'pane',
+            mode: 'pane',
+            source: {
+              kind: 'hyperliquid',
+              environment: 'mainnet',
+              coin: 'SOL',
+            },
+            symbol: 'SOLUSDC',
+          },
+          title: 'SOLUSDC',
+          values: [10, 11, 12, 13],
+        }),
+      ],
+    });
+    // The value labels at the axis, in the order they are drawn.
+    const drawn = scene.commands.flatMap((command) =>
+      command.kind === 'rect' &&
+      /^chart\.compare\.[a-f]:fill$/.test(command.customPaintId ?? '') &&
+      command.x >= (scene.layout?.priceAxisX ?? 0)
+        ? [command]
+        : [],
+    );
+    expect(drawn).toHaveLength(6);
+    drawn.forEach((rect, index) => {
+      // What the labels drawn after it leave of it.
+      let visible = 0;
+      let y = rect.y;
+      const covers = drawn
+        .slice(index + 1)
+        .map((later) => [later.y, later.y + later.height])
+        .filter(([top, bottom]) => bottom > rect.y && top < rect.y + 20)
+        .toSorted((left, right) => left[0] - right[0]);
+      for (const [top, bottom] of covers) {
+        visible += Math.max(top - y, 0);
+        y = Math.max(y, bottom);
+      }
+      visible += Math.max(rect.y + rect.height - y, 0);
+      expect(visible).toBeGreaterThan(0);
+    });
   });
 
   it('leaves a hidden symbol in the legend only', () => {

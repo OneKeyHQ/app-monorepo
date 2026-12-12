@@ -3,7 +3,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IMarketTokenDetail } from '@onekeyhq/shared/types/marketV2';
 
-import { buildMarketHolderPercentages } from './useMarketHolders.utils';
+import {
+  buildMarketHolderPercentages,
+  getUniqueMarketHolders,
+} from './useMarketHolders.utils';
 import { useMarketTokenListRequest } from './useMarketTokenListRequest';
 import { useTokenDetail } from './useTokenDetail';
 
@@ -57,18 +60,22 @@ export function useMarketHolders({
     result: holdersData,
     isLoading: isRefreshing,
     isInitialPending,
+    isInitialError,
     run: fetchHolders,
   } = useMarketTokenListRequest(
     async () => {
-      return backgroundApiProxy.serviceMarketV2.fetchMarketTokenHolders({
-        tokenAddress,
-        networkId,
-      });
+      const response =
+        await backgroundApiProxy.serviceMarketV2.fetchMarketTokenHolders({
+          tokenAddress,
+          networkId,
+        });
+      return { ...response, list: getUniqueMarketHolders(response.list) };
     },
     {
       tokenAddress,
       networkId,
       isTabFocused,
+      keepResultIfError: true,
     },
   );
 
@@ -92,6 +99,7 @@ export function useMarketHolders({
     fetchHolders,
     isRefreshing,
     isInitialPending,
+    isInitialError,
     onRefresh,
   };
 }

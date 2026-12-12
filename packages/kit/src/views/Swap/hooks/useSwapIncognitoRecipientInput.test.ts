@@ -40,6 +40,12 @@ const mockQueryAddressWithFallback: jest.MockedFunction<
   (params: IQueryCheckAddressArgs) => Promise<IAddressQueryResult>
 > = jest.fn();
 const mockSetSettings = jest.fn();
+const mockSetRecipientEnabled = (value: boolean) => {
+  mockSetSettings((prev: { swapToAnotherAccountSwitchOn: boolean }) => ({
+    ...prev,
+    swapToAnotherAccountSwitchOn: value,
+  }));
+};
 const mockSetSwapToAddress = jest.fn();
 
 let mockSettingsState: ISettingsState = {
@@ -109,6 +115,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 }));
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
+  useSwapToAnotherAccountSwitch: () => [
+    mockSettingsState.swapToAnotherAccountSwitchOn,
+    mockSetRecipientEnabled,
+  ],
   useSwapToAnotherAccountAddressAtom: () => [
     mockSwapToAddressState,
     mockSetSwapToAddress,

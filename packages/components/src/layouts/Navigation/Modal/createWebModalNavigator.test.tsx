@@ -75,11 +75,13 @@ jest.mock('@react-navigation/stack', () => ({
 jest.mock('../../../hooks', () => ({
   useBackHandler: () => undefined,
 }));
+let mockIsWide = true;
+let mockScreenHeight = 800;
 jest.mock('@onekeyhq/components/src/hooks/useStyle', () => ({
-  useMedia: () => ({ gtMd: true }),
+  useMedia: () => ({ gtMd: mockIsWide }),
 }));
 jest.mock('react-native', () => ({
-  useWindowDimensions: () => ({ height: 800 }),
+  useWindowDimensions: () => ({ height: mockScreenHeight }),
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({}));
 jest.mock('../../../primitives/Stack', () => {
@@ -202,5 +204,63 @@ it('keeps surviving depth after a separate picker and releases its route on unmo
   } finally {
     view.unmount();
     globalThis.requestAnimationFrame = originalRequestFrame;
+  }
+});
+
+it('resyncs an open modal across the breakpoint and uses the latest layout when it closes', () => {
+  const modal = { key: 'settings' };
+  const mainRoute = { key: 'main', name: ERootRoutes.Main };
+  let state: IRootState = {
+    index: 1,
+    routes: [mainRoute, { key: modal.key, name: ERootRoutes.Modal }],
+  };
+  const listeners = new Set<() => void>();
+  const root: IRootFixture = {
+    getState: () => state,
+    addListener: (_name, callback) => {
+      listeners.add(callback);
+      return () => listeners.delete(callback);
+    },
+  };
+  const frames: FrameRequestCallback[] = [];
+  const originalRequestFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+    frames.push(callback);
+  mockIsWide = false;
+  const renderModal = (testRoot: IRootFixture, testModal: IModalFixture) => (
+    <TestModal root={testRoot} modal={testModal} />
+  );
+  const view = render(renderModal(root, modal));
+
+  try {
+    act(() => frames.splice(0).forEach((frame) => frame(0)));
+    const screen = view.getByTestId('APP-Modal-Screen');
+    const backdrop = view.getByTestId('app-modal-stacks-backdrop');
+    expect(screen.style.transform).toBe('translateY(0px)');
+    expect(backdrop.style.opacity).toBe('0');
+
+    mockIsWide = true;
+    view.rerender(renderModal(root, modal));
+    expect(screen.style.transform).toBe('');
+    expect(screen.style.opacity).toBe('1');
+    expect(backdrop.style.opacity).toBe('1');
+    expect(listeners.size).toBe(1);
+
+    state = { index: 0, routes: [mainRoute] };
+    act(() => listeners.forEach((listener) => listener()));
+    expect(screen.style.opacity).toBe('0');
+    expect(screen.style.transform).toBe('scale(0.95)');
+    expect(backdrop.style.opacity).toBe('0');
+
+    mockIsWide = false;
+    mockScreenHeight = 750;
+    view.rerender(renderModal(root, modal));
+    expect(screen.style.opacity).toBe('');
+    expect(screen.style.transform).toBe('translateY(750px)');
+  } finally {
+    view.unmount();
+    globalThis.requestAnimationFrame = originalRequestFrame;
+    mockIsWide = true;
+    mockScreenHeight = 800;
   }
 });

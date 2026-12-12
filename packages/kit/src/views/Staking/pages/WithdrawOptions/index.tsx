@@ -3,11 +3,12 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Page, SectionList } from '@onekeyhq/components';
+import { Page, SectionList, YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { EarnFundingUnknownNotice } from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
@@ -27,6 +28,7 @@ import {
   isErrorState,
   isLoadingState,
 } from '../../components/PageFrame';
+import { useWithdrawSendHold } from '../../earnWithdrawTask/useWithdrawSendHold';
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
 import {
@@ -146,6 +148,15 @@ const WithdrawOptionsContent = ({
     },
   );
   const handleWithdraw = useUniversalWithdraw({ accountId, networkId });
+  // A withdrawal of this position whose send may be out holds its requests
+  // too (WD-FOREIGN-3); a Recheck reads them again
+  const reloadOptions = useCallback(() => {
+    void run();
+  }, [run]);
+  const withdrawHold = useWithdrawSendHold(
+    { accountId, networkId, provider, vault: protocolInfo?.vault },
+    reloadOptions,
+  );
   const cancellationScope = useCommittedEarnScopeGuard(
     JSON.stringify([
       accountId,
@@ -170,6 +181,7 @@ const WithdrawOptionsContent = ({
 
   const onPress = useCallback<IOnSelectOption>(
     async ({ item }) => {
+      if (withdrawHold.isBlocked) return;
       if (isCancelWithdrawal) {
         if (!cancellationPickerActiveRef.current) return;
         if (cancellationPreparingRef.current) return;
@@ -252,6 +264,7 @@ const WithdrawOptionsContent = ({
       symbol,
       provider,
       cancellationScope,
+      withdrawHold.isBlocked,
     ],
   );
 
@@ -351,6 +364,11 @@ const WithdrawOptionsContent = ({
     <Page scrollEnabled>
       <Page.Header title={title} />
       <Page.Body>
+        {withdrawHold.notice ? (
+          <YStack px="$5" py="$2">
+            <EarnFundingUnknownNotice {...withdrawHold.notice} />
+          </YStack>
+        ) : null}
         <PageFrame
           LoadingSkeleton={SimpleSpinnerSkeleton}
           loading={pageLoading}
@@ -378,6 +396,7 @@ const WithdrawOptionsContent = ({
               }
               description={result.description}
               extraFields={extraFields}
+              confirmDisabled={withdrawHold.isBlocked}
             />
           ) : null}
         </PageFrame>

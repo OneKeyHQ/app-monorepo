@@ -1,9 +1,6 @@
 import { useCallback } from 'react';
 
-import { useIntl } from 'react-intl';
-
-import { HeaderIconButton, Page, XStack } from '@onekeyhq/components';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { Page, XStack } from '@onekeyhq/components';
 import type { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EUniversalSearchPages } from '@onekeyhq/shared/src/routes/universalSearch';
@@ -25,6 +22,7 @@ import {
 import { WebAccountSelectorTrigger } from './components/WebAccountPanel/WebAccountSelectorTrigger';
 import { WebConnectButton } from './components/WebAccountPanel/WebConnectButton';
 import { WebSettingsTrigger } from './components/WebAccountPanel/WebSettingsTrigger';
+import { DappHeaderSearch } from './DappHeaderSearch';
 import { HeaderTitle } from './HeaderTitle';
 
 import type { ITabPageHeaderProp } from './type';
@@ -34,7 +32,6 @@ import type { ITabPageHeaderProp } from './type';
 const transparentHeaderStyle = { backgroundColor: 'transparent' };
 
 function RightActions({ tabRoute }: { tabRoute: ETabRoutes }) {
-  const intl = useIntl();
   const navigation = useAppNavigation();
   const {
     activeAccount: { wallet, account },
@@ -54,15 +51,7 @@ function RightActions({ tabRoute }: { tabRoute: ETabRoutes }) {
 
   return (
     <XStack ai="center" gap="$3" $gtMd={{ gap: '$5' }}>
-      <HeaderIconButton
-        size="medium"
-        icon="SearchOutline"
-        title={intl.formatMessage({
-          id: ETranslations.global_search_everything,
-        })}
-        onPress={handleSearchPress}
-        testID="header-right-search"
-      />
+      <DappHeaderSearch onPress={handleSearchPress} />
       <HeaderNotificationIconButton
         testID="header-right-notification"
         size="medium"

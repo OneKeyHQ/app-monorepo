@@ -5,6 +5,8 @@ import type { CSSProperties, PropsWithChildren, ReactElement } from 'react';
 
 import { act, render } from '@testing-library/react';
 
+import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
+import { useSimpleMarketFavorites } from '@onekeyhq/kit/src/views/Perp/components/Simple/useSimpleMarketFavorites';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
@@ -163,7 +165,7 @@ const mockTheme = Object.fromEntries(
     'icon',
     'iconSubdued',
     'borderSubdued',
-    'bgAccent',
+    'iconActive',
     'textSuccess',
     'textCritical',
     'bgCritical',
@@ -171,7 +173,7 @@ const mockTheme = Object.fromEntries(
     'textInverse',
     'textInfo',
     'textCaution',
-    'bgSuccessStrong',
+    'bgAccent',
     'bgCriticalStrong',
     'neutral9',
     'neutral6',
@@ -305,6 +307,9 @@ jest.mock('../MarketTokenList/hooks/useToMarketDetailPage', () => ({
     return jest.fn();
   },
 }));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  perpsFavoritesOrderPersistAtom: { set: jest.fn() },
+}));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceMarketV2: {
     reconcilePerpsFavorites: jest.fn().mockResolvedValue(undefined),
@@ -324,6 +329,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/marketV2', () => ({
       })),
     },
   ],
+  useRefreshWatchListV2OnEvents: jest.fn(),
   useWatchListV2Actions: () => mockActions,
 }));
 jest.mock('@onekeyhq/kit/src/views/Market/components/watchListHooksV2', () => ({
@@ -402,6 +408,9 @@ jest.mock('../MarketTokenList/hooks/useMarketWatchlistTokenList', () => ({
   useMarketWatchlistTokenList: () => ({
     data: mockEmptyWatchlist ? [] : mockWatchlistData,
     isLoading: mockWatchlistLoading,
+    // Mirrors the hook: no stored favorites, or settled with no rows.
+    showsEmptyState:
+      mockStoredWatchlistEmpty || (!mockWatchlistLoading && mockEmptyWatchlist),
     refetch: mockRefetch,
   }),
 }));
@@ -821,6 +830,41 @@ describe.each([false, true])(
       expect(mockNativeListMounts).toBe(0);
     });
 
+    it('reports the empty state when saved favorites resolve to no rows', () => {
+      mockStoredWatchlistEmpty = false;
+      mockWatchlistLoading = false;
+      const onEmptyStateChange = jest.fn();
+      const view = render(
+        <MobileMarketNativeWatchlist
+          listContainerProps={{ paddingBottom: 20 }}
+          onEmptyStateChange={onEmptyStateChange}
+        />,
+      );
+      expect(view.getByText('Recommended tokens')).toBeTruthy();
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(true);
+
+      mockEmptyWatchlist = false;
+      view.rerender(
+        <MobileMarketNativeWatchlist
+          listContainerProps={{ paddingBottom: 20 }}
+          onEmptyStateChange={onEmptyStateChange}
+        />,
+      );
+      expect(view.queryByText('Recommended tokens')).toBeNull();
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(false);
+
+      mockEmptyWatchlist = true;
+      view.rerender(
+        <MobileMarketNativeWatchlist
+          listContainerProps={{ paddingBottom: 20 }}
+          onEmptyStateChange={onEmptyStateChange}
+        />,
+      );
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(true);
+      view.unmount();
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(false);
+    });
+
     it('waits for saved favorites to load and shows skeletons when favorites exist', () => {
       mockWatchlistMounted = false;
       const view = render(
@@ -1222,16 +1266,24 @@ describe('native market listing favorites', () => {
       expect(metricCount()).toBe(expectedCount);
       expect(Boolean(mockNativeHeader)).toBe(expectedCount !== undefined);
       const row = mockNativeSnapshot?.rows[0] as {
+        title?: string;
         subtitle?: string;
         subtitlePrefix?: { text: string };
         volumeSubtitle?: boolean;
       };
       expect(row.volumeSubtitle).toBeUndefined();
-      expect(row.subtitlePrefix?.text).toBe('Apple');
+      expect(row.title).toBe('Apple');
       if (expectedMode === 'three') {
+        expect(row.subtitlePrefix?.text).toBe('AAPL');
         expect(row.subtitle).toBeUndefined();
+      } else if (expectedMode === 'two') {
+        // The list header names the volume, so the figure stays bare.
+        expect(row.subtitlePrefix?.text).toBe('AAPL');
+        expect(row.subtitle).toMatch(/^\$/);
       } else {
-        expect(row.subtitle).toBeDefined();
+        // Compact rows have no column header: the ticker alone, no volume.
+        expect(row.subtitle).toBe('AAPL');
+        expect(row.subtitlePrefix).toBeUndefined();
       }
     });
     expect(mockNativeListMounts).toBe(mountCount + 1);
@@ -1239,7 +1291,7 @@ describe('native market listing favorites', () => {
   });
 });
 
-describe('native menus of the non-Favorites lists', () => {
+describe('native listing favorite menus', () => {
   const listContainerProps = { paddingBottom: 20 };
   const trendingToken: IMarketToken = {
     ...mockWatchlistData[0],
@@ -1336,6 +1388,91 @@ describe('native menus of the non-Favorites lists', () => {
     mockWatchlistMounted = true;
     mockTravelMode = false;
     mockIsNativeAndroid = false;
+  });
+
+  it('offers Move to top below the first Perps favorite in both menu presentations', async () => {
+    const coins = ['GOLD', 'xyz:GOLD'];
+    const tokens = coins.map((name) => ({
+      name,
+      displayName: 'GOLD',
+      tokenImageUrl: '',
+      maxLeverage: 20,
+    }));
+    const onOpen = jest.fn();
+    const onMoveFavoriteToTop = jest.fn().mockResolvedValue(undefined);
+    mockWatchlistData.push(
+      ...coins.map((perpsCoin) => favorite({ perpsCoin })),
+    );
+    function EasyList({ items }: { items: typeof tokens }) {
+      const favorites = useSimpleMarketFavorites();
+      return (
+        <NativePerpsMarketList
+          favorites={favorites}
+          tokens={items}
+          listEmpty={<div />}
+          listContainerProps={listContainerProps}
+          onOpen={onOpen}
+          onMoveFavoriteToTop={onMoveFavoriteToTop}
+        />
+      );
+    }
+    const { rerender } = render(<EasyList items={tokens} />);
+    const rows = () => mockNativeSnapshot?.rows as MarketRow[];
+    const menuKeysByRow = () =>
+      rows().map((row) => [
+        row.key,
+        row.contextMenu?.actions.map((action) => action.actionKey),
+      ]);
+    expect(menuKeysByRow()).toEqual([
+      ['GOLD', ['watchlist-remove']],
+      ['xyz:GOLD', ['watchlist-move-to-top', 'watchlist-remove']],
+    ]);
+    await act(async () =>
+      mockRowAction?.({
+        rowKey: 'xyz:GOLD',
+        actionKey: 'watchlist-move-to-top',
+      }),
+    );
+    expect(onMoveFavoriteToTop).toHaveBeenCalledWith('xyz:GOLD');
+    rerender(<EasyList items={[tokens[1], tokens[0]]} />);
+    expect(menuKeysByRow()).toEqual([
+      ['xyz:GOLD', ['watchlist-remove']],
+      ['GOLD', ['watchlist-move-to-top', 'watchlist-remove']],
+    ]);
+    await act(async () =>
+      mockRowAction?.({ rowKey: 'GOLD', actionKey: 'favorite-menu' }),
+    );
+    const bar = mockPortalRender.mock.calls.at(-1)?.[1] as ReactElement<{
+      isFirstItem: boolean;
+      onMoveToTop: () => void;
+    }>;
+    expect(bar.props.isFirstItem).toBe(false);
+    await act(async () => bar.props.onMoveToTop());
+    expect(onMoveFavoriteToTop).toHaveBeenLastCalledWith('GOLD');
+    expect(onOpen).not.toHaveBeenCalled();
+    await act(async () =>
+      mockRowAction?.({ rowKey: 'xyz:GOLD', actionKey: 'watchlist-remove' }),
+    );
+    expect(
+      mockActions.current.removePerpsFromWatchListV2,
+    ).toHaveBeenLastCalledWith('xyz:GOLD');
+    mockWatchlistData.splice(
+      mockWatchlistData.findIndex((item) => item.perpsCoin === 'xyz:GOLD'),
+      1,
+    );
+    rerender(<EasyList items={tokens} />);
+    await act(async () =>
+      mockRowAction?.({ rowKey: 'xyz:GOLD', actionKey: 'favorite-menu' }),
+    );
+    const addBar = mockPortalRender.mock.calls.at(-1)?.[1] as ReactElement<{
+      isInWatchlist: boolean;
+      onToggleWatchlist: () => void;
+    }>;
+    expect(addBar.props.isInWatchlist).toBe(false);
+    await act(async () => addBar.props.onToggleWatchlist());
+    expect(
+      mockActions.current.addPerpsIntoWatchListV2,
+    ).toHaveBeenLastCalledWith('xyz:GOLD');
   });
 
   it.each(

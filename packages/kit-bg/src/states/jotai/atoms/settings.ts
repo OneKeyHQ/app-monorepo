@@ -41,8 +41,11 @@ export type ISettingsPersistAtom = {
   };
   sensitiveEncodeKey: string;
   isBiologyAuthSwitchOn: boolean;
+  isBiologyAuthConfigured?: boolean;
   protectCreateTransaction: boolean;
+  isProtectCreateTransactionConfigured?: boolean;
   protectCreateOrRemoveWallet: boolean;
+  isProtectCreateOrRemoveWalletConfigured?: boolean;
   tokenRiskReminder: boolean;
   transferAllowList: boolean;
   spendDustUTXO: boolean;
@@ -75,6 +78,8 @@ export type ISettingsPersistAtom = {
   // (default-on for back-compat). Toggling triggers app restart.
   enableSplitView?: boolean;
   newBrowserTabPosition?: INewBrowserTabPosition;
+  // Desktop browser tab column expands on hover; undefined means it does.
+  browserTabsExpandOnHover?: boolean;
   // Desktop sidebar text under each icon; undefined means shown.
   sidebarShowLabels?: boolean;
   // Pay eligible network fees from Gas Account (sponsored gas) when available;

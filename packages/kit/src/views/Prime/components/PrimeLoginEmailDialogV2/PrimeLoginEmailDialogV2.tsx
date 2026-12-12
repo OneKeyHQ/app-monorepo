@@ -34,6 +34,7 @@ import { useEmailOtpDevTools } from '../PrimeDevUtils/useEmailOtpDevTools';
 import { PrimeLoginEmailCodeDialogV2 } from '../PrimeLoginEmailCodeDialogV2';
 
 type IPrimeLoginEmailDialogV2Props = {
+  successToastMessage?: string;
   onComplete: () => Promise<void>;
   onLoginSuccess?: () => void | Promise<void>;
   title?: string;
@@ -58,6 +59,7 @@ type IPrimeLoginEmailDialogV2Props = {
 
 function PrimeLoginEmailDialogV2(props: IPrimeLoginEmailDialogV2Props) {
   const {
+    successToastMessage,
     onComplete,
     onLoginSuccess,
     title,
@@ -169,7 +171,7 @@ function PrimeLoginEmailDialogV2(props: IPrimeLoginEmailDialogV2Props) {
                   // loginWithCode has already completed the BG-authoritative
                   // OTP verification, session persistence, and Prime commit.
                   isOneKeyIdLoginCommitted = true;
-                  showOneKeyIdLoginSuccessToast(intl);
+                  showOneKeyIdLoginSuccessToast(intl, successToastMessage);
                   // Await the dialog close before the outer continuation
                   // navigates: running close() and pushModal concurrently is
                   // the documented Fabric leftover-dialog hazard. A close
@@ -243,6 +245,7 @@ function PrimeLoginEmailDialogV2(props: IPrimeLoginEmailDialogV2Props) {
       resetSubmittingState,
       sendCode,
       onCancel,
+      successToastMessage,
     ],
   );
 
@@ -255,7 +258,7 @@ function PrimeLoginEmailDialogV2(props: IPrimeLoginEmailDialogV2Props) {
       });
       return;
     }
-    showOneKeyIdLoginSuccessToast(intl);
+    showOneKeyIdLoginSuccessToast(intl, successToastMessage);
     // OTP verification has already committed the login in the bg runtime.
     // Await the host dialog close before the outer continuation navigates:
     // running close() and pushModal concurrently is the documented Fabric
@@ -283,6 +286,7 @@ function PrimeLoginEmailDialogV2(props: IPrimeLoginEmailDialogV2Props) {
     intl,
     onComplete,
     onLoginSuccess,
+    successToastMessage,
   ]);
 
   const handleChooseAnotherSignInMethod = useCallback(() => {

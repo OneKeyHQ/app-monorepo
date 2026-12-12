@@ -7,6 +7,7 @@ import { normalizeSwapHistoryNetworkInfo } from '@onekeyhq/shared/src/utils/swap
 import { markUnreadTerminalAsRead } from '@onekeyhq/shared/src/utils/swapHistoryPreviewUtils';
 import type { ISwapHistoryClearOptions } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import {
+  hasSamePrivateSendHistoryOwner,
   isPrivateSendSwapHistoryItem,
   isSamePrivateSendSwapHistoryItem,
   isSwapHistoryTerminalStatus,
@@ -51,12 +52,12 @@ function isSwapHistoryTerminal(item: ISwapTxHistory) {
 }
 
 function isSameSwapHistoryItem(a: ISwapTxHistory, b: ISwapTxHistory) {
+  if (isPrivateSendSwapHistoryItem(a) || isPrivateSendSwapHistoryItem(b)) {
+    return isSamePrivateSendSwapHistoryItem(a, b);
+  }
   const bPrimaryId = b.txInfo.useOrderId ? b.txInfo.orderId : b.txInfo.txId;
   const aPrimaryId = b.txInfo.useOrderId ? a.txInfo.orderId : a.txInfo.txId;
-  if (bPrimaryId && aPrimaryId === bPrimaryId) {
-    return true;
-  }
-  return isSamePrivateSendSwapHistoryItem(a, b);
+  return !!bPrimaryId && aPrimaryId === bPrimaryId;
 }
 
 function isSwapHistoryItemMatchedById(item: ISwapTxHistory, id: string) {
@@ -94,12 +95,24 @@ function findSwapHistoryItemIndex(
   oldTxId?: string,
 ) {
   if (oldTxId) {
-    return histories.findIndex(
-      (history) =>
+    return histories.findIndex((history) => {
+      if (
+        isPrivateSendSwapHistoryItem(history) ||
+        isPrivateSendSwapHistoryItem(item)
+      ) {
+        return (
+          isPrivateSendSwapHistoryItem(history) &&
+          isPrivateSendSwapHistoryItem(item) &&
+          hasSamePrivateSendHistoryOwner(history, item) &&
+          isSwapHistoryItemMatchedById(history, oldTxId)
+        );
+      }
+      return (
         history.baseInfo.fromToken.networkId ===
           item.baseInfo.fromToken.networkId &&
-        isSwapHistoryItemMatchedById(history, oldTxId),
-    );
+        isSwapHistoryItemMatchedById(history, oldTxId)
+      );
+    });
   }
   return histories.findIndex((history) => isSameSwapHistoryItem(history, item));
 }
@@ -422,19 +435,23 @@ export class SimpleDbEntitySwapHistory extends SimpleDbEntityBase<ISwapTxHistory
     sourceTxId?: string,
   ): Promise<ISwapTxHistory | undefined> {
     let updatedItem: ISwapTxHistory | undefined;
-    const result = await this.setRawDataTransaction({
-      build: (currentData) => {
-        const update = this.buildHistoryUpdate(
-          currentData,
-          item,
-          sourceTxId,
-          feeUpdate,
-        );
-        updatedItem = update.updatedItem;
-        return updatedItem ? { data: update.data } : undefined;
-      },
-      shouldCommit,
-    });
+    // Each web tab runs its own background: without the cross-tab lock this
+    // read-modify-write can overwrite another tab's source failure.
+    const result = await withWebEntityLock(this.entityKey, () =>
+      this.setRawDataTransaction({
+        build: (currentData) => {
+          const update = this.buildHistoryUpdate(
+            currentData,
+            item,
+            sourceTxId,
+            feeUpdate,
+          );
+          updatedItem = update.updatedItem;
+          return updatedItem ? { data: update.data } : undefined;
+        },
+        shouldCommit,
+      }),
+    );
     return result.committed ? updatedItem : undefined;
   }
 

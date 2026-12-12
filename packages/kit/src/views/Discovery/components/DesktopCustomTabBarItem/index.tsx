@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { useClipboard } from '@onekeyhq/components';
+import { SizableText, YStack, useClipboard } from '@onekeyhq/components';
 import type {
   IActionListItemProps,
   IPropsWithTestId,
@@ -17,6 +17,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 
 import useBrowserOptionsAction from '../../hooks/useBrowserOptionsAction';
 import { useActiveTabId, useWebTabDataById } from '../../hooks/useWebTabs';
@@ -26,6 +27,7 @@ function DesktopCustomTabBarItem({
   id,
   shortcutKey,
   isCollapse,
+  stayCollapsed,
   onPress,
   onBookmarkPress,
   onPinnedPress,
@@ -36,6 +38,9 @@ function DesktopCustomTabBarItem({
   id: string;
   shortcutKey?: EShortcutEvents;
   isCollapse: boolean;
+  // The column stays collapsed (no expand on hover): rows show a hover card
+  // and close from a badge on the icon.
+  stayCollapsed?: boolean;
   onPress: (id: string) => void;
   onBookmarkPress: (bookmark: boolean, url: string, title: string) => void;
   onPinnedPress: (id: string, pinned: boolean) => void;
@@ -217,10 +222,38 @@ function DesktopCustomTabBarItem({
     [tab?.isPinned, intl],
   );
 
+  const isCompact = isCollapse && !!stayCollapsed;
+  // Corner close mode; DesktopTabItem shows the badge on the active tab only.
+  // Tied to the mode rather than to the active tab, so switching tabs does
+  // not remount rows. Pinned tabs unpin from the context menu instead.
+  const showCornerClose = isCompact && !tab?.isPinned;
+  const tabUrl = tab?.displayUrl || tab?.url;
+  const hostname = tabUrl ? uriUtils.getHostNameFromUrl({ url: tabUrl }) : '';
+  const hoverCard = useMemo(
+    () =>
+      isCompact && (label || hostname) ? (
+        <YStack gap="$0.5" maxWidth="$60">
+          {label ? (
+            <SizableText size="$bodySmMedium" numberOfLines={2}>
+              {label}
+            </SizableText>
+          ) : null}
+          {hostname ? (
+            <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
+              {hostname}
+            </SizableText>
+          ) : null}
+        </YStack>
+      ) : undefined,
+    [isCompact, label, hostname],
+  );
+
   const tabItem = useMemo(() => {
     return (
       <DesktopTabItem
-        hideCloseButton={isCollapse}
+        hideCloseButton={isCollapse && !showCornerClose}
+        cornerCloseButton={showCornerClose}
+        tooltipContent={hoverCard}
         size="small"
         showAvatar={!isHomeTab}
         icon={isHomeTab ? 'EarthOutline' : undefined}
@@ -244,6 +277,8 @@ function DesktopCustomTabBarItem({
     );
   }, [
     isCollapse,
+    showCornerClose,
+    hoverCard,
     isHomeTab,
     shortcutKey,
     id,
@@ -269,5 +304,6 @@ export default memo(
   DesktopCustomTabBarItem,
   (prevProps, nextProps) =>
     prevProps.id === nextProps.id &&
-    prevProps.isCollapse === nextProps.isCollapse,
+    prevProps.isCollapse === nextProps.isCollapse &&
+    prevProps.stayCollapsed === nextProps.stayCollapsed,
 );

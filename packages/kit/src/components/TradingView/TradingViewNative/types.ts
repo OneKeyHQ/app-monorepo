@@ -29,9 +29,9 @@ type IChartButtonAppearance = Pick<
 >;
 
 export interface ITradingViewMobileControlsAppearance {
-  renderIntervals: (props: ITradingViewIntervalSegmentsProps) => ReactElement;
-  settingsButton: IChartButtonAppearance;
-  fullscreenButton: IChartButtonAppearance;
+  renderIntervals?: (props: ITradingViewIntervalSegmentsProps) => ReactElement;
+  settingsButton?: IChartButtonAppearance;
+  fullscreenButton?: IChartButtonAppearance;
   denseIndicators: boolean;
 }
 
@@ -49,11 +49,31 @@ export type { ITradingViewNativeStorageNamespace };
 export type ITradingViewNativePriceScaleMode = 'linear' | 'logarithmic';
 export type ITradingViewNativeCandleTimeMode = 'calendar' | 'fixed';
 
+/** Row names of the panel of the candle under the crosshair. */
+export interface ITradingViewNativeDataPanelLabels {
+  amplitude: string;
+  change: string;
+  changePercent: string;
+  close: string;
+  high: string;
+  low: string;
+  open: string;
+  /** The close of a chart type that draws closes only, e.g. a line. */
+  price: string;
+  time: string;
+  volume: string;
+}
+
 export interface ITradingViewNativeCandleLabels {
   close: string;
   high: string;
   low: string;
   open: string;
+  /**
+   * The chart shows the candle under its crosshair in a panel in a top corner
+   * of the plot. Without these names it draws none.
+   */
+  dataPanel?: ITradingViewNativeDataPanelLabels;
 }
 
 export type ITradingViewNativeDataStatus =
@@ -170,6 +190,15 @@ export interface ITradingViewNativeAccountMarksContext {
   tokenAddress: string;
 }
 
+/**
+ * The drawing tools column's collapse state, kept by the chart's host instead
+ * of the preference the charts share.
+ */
+export interface ITradingViewNativeDrawingToolsCollapse {
+  isCollapsed: boolean;
+  onCollapsedChange: (isCollapsed: boolean) => void;
+}
+
 export interface ITradingViewNativeProps {
   testID?: string;
   /** Pause live updates while retaining the chart's viewport and data. */
@@ -186,8 +215,14 @@ export interface ITradingViewNativeProps {
   storageNamespace?: ITradingViewNativeStorageNamespace;
   /** Opt-in for drawing tools on full Market charts across all platforms. */
   enableDrawings?: boolean;
+  /**
+   * Web: the drawing tools column's collapse state, e.g. a floating window's
+   * own. The chart keeps the shared preference without it.
+   */
+  drawingToolsCollapse?: ITradingViewNativeDrawingToolsCollapse;
   /** Let the enclosing page claim vertical drags on an embedded native chart. */
   prioritizePageScroll?: boolean;
+  holdToInspect?: boolean;
   forcedChartType?: ITradingViewNativeChartType;
   chartComponents?: readonly ITradingViewNativeChartComponentNode[];
   onReferenceLineAction?: (
@@ -208,7 +243,11 @@ export interface ITradingViewNativeProps {
    * this host offers, to draw beside the chart's own. Desktop layouts only.
    */
   compareSymbolProvider?: ITradingViewNativeCompareSymbolProvider;
-  /** The chart's own symbol on its price label while others are compared. */
+  /**
+   * The chart's own symbol on its price label while others are compared.
+   * Without one the label shows the source's ID. An empty string leaves the
+   * name off, e.g. while the host is still loading it.
+   */
   compareMainSymbolLabel?: string;
   nativeChartSettingsInToolbar?: boolean;
   /** Extra controls rendered in the mobile toolbar, to the left of settings. */
@@ -217,6 +256,9 @@ export interface ITradingViewNativeProps {
   initialRightOffset?: ITradingViewNativeInitialRightOffset;
   initialZoomScale?: number;
   defaultPriceRangeScale?: number;
+  compactPriceLabels?: boolean;
+  extendTimeAxisBorderToCanvasEdge?: boolean;
+  timeAxisBorderWidth?: number;
   nativeChartDisplayMode?: ITradingViewNativeChartDisplayMode;
   /**
    * Draws the namespace's saved main-chart overlays (MA, EMA, BOLL, ...) on a

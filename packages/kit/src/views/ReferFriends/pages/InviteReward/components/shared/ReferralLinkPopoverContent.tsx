@@ -14,7 +14,10 @@ import {
   useMedia,
   usePopoverContext,
 } from '@onekeyhq/components';
-import { formatInviteUrlForDisplay } from '@onekeyhq/kit/src/views/ReferFriends/utils';
+import {
+  addUrlLineBreakHints,
+  formatInviteUrlForDisplay,
+} from '@onekeyhq/kit/src/views/ReferFriends/utils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import { buildReferralLinks } from './referralLinks';
@@ -57,7 +60,7 @@ function ReferralLinkItem({
         },
       })}
     >
-      <YStack flex={1} gap="$0.5">
+      <YStack flex={1} minWidth={0} gap="$0.5">
         <SizableText size="$headingSm">{title}</SizableText>
         <SizableText size="$bodyMd" color="$textSubdued">
           {description}
@@ -69,9 +72,16 @@ function ReferralLinkItem({
           px="$1"
           py="$0.5"
           alignSelf="flex-start"
+          maxWidth="100%"
           mt="$0.5"
         >
-          <SizableText size="$bodySmMedium" color="$textDisabled">
+          {/* A long code would push the link past the popover: wrap after a
+              "/", and anywhere inside a segment too long for one line. */}
+          <SizableText
+            size="$bodySmMedium"
+            color="$textDisabled"
+            $platform-web={{ overflowWrap: 'anywhere' }}
+          >
             {displayUrl}
           </SizableText>
         </Stack>
@@ -125,7 +135,7 @@ export function ReferralLinkPopoverContent({
           key={link.pathSuffix}
           title={intl.formatMessage({ id: link.titleId })}
           description={intl.formatMessage({ id: link.descId })}
-          displayUrl={formatInviteUrlForDisplay(link.url)}
+          displayUrl={addUrlLineBreakHints(formatInviteUrlForDisplay(link.url))}
           onCopy={() => handleCopyLink(link.url)}
         />
       ))}

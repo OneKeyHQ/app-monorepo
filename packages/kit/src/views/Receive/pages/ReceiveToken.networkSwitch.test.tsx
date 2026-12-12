@@ -2234,6 +2234,27 @@ describe('ReceiveToken network switch', () => {
     });
   });
 
+  // An Earn shortfall's Another wallet (D122/P458) names what it needs, and
+  // drops it on another network
+  it('names the amount its opener needs until the user switches away', async () => {
+    mockRouteParams = buildParams('hd', { amount: '0.00081' });
+    const { getByTestId, queryByTestId } = render(<ReceiveToken />);
+    await waitFor(() =>
+      expect(getByTestId('address').textContent).toBe('0xaaa'),
+    );
+    expect(getByTestId('receive-requested-amount').textContent).toBe(
+      'tx_confirm_fee_add_at_least__title:{"amount":"0.00081 USDT"}',
+    );
+    await openSelectorAndSelect(
+      getByTestId,
+      member('evm--8453', { accountId: 'hd-1--base' }),
+    );
+    await waitFor(() =>
+      expect(getByTestId('address').textContent).toBe('0xbbb'),
+    );
+    expect(queryByTestId('receive-requested-amount')).toBeNull();
+  });
+
   it('switches the software wallet page to the selected network address', async () => {
     mockRouteParams = buildParams('hd');
     const { getByTestId } = render(<ReceiveToken />);

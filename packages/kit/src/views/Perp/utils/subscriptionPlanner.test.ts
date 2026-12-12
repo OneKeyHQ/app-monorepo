@@ -23,6 +23,16 @@ const baseViewState: ITradeRouteViewState = {
 };
 
 describe('planTradeSubscriptions', () => {
+  it('subscribes to marks on a perp-only screen when the account needs valuation', () => {
+    expect(
+      planTradeSubscriptions({
+        activeInstrument: baseInstrument,
+        hasAccount: true,
+        balanceNeedsMarks: true,
+        viewState: { ...baseViewState, routeFocused: true },
+      }).spotAssetCtxsEnabled,
+    ).toBe(true);
+  });
   it('syncs spot ctxs while the mobile spot selector hides the route', () => {
     const plan = planTradeSubscriptions({
       activeInstrument: baseInstrument,

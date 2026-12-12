@@ -79,6 +79,7 @@ import { usePerpMarketForeground } from '../hooks/usePerpMarketForeground';
 import { usePerpsAccountDisplayState } from '../hooks/usePerpsAccountDisplayState';
 import { usePerpsActiveAssetCtxDisplay } from '../hooks/usePerpsActiveAssetCtxDisplay';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
+import { ORDER_BOOK_SUMMARY_HEIGHT } from '../layouts/perpLayoutUtils';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { shouldShowPerpsFirstDepositPrompt } from '../utils/enableTradingDialogConfirm';
 import {
@@ -962,7 +963,7 @@ type IPerpOrderBookProps = {
   depthChartShowHeader?: boolean;
   entry?: 'perpTab' | 'perpMobileMarket';
   backgroundColor?: IColorTokens;
-  summaryOnly?: boolean;
+  summaryMode?: 'live' | 'paused';
   readOnly?: boolean;
   maxLevelsPerSide?: number;
   initialOrderBookHeight?: number;
@@ -990,7 +991,7 @@ function PerpOrderBookLadder({
   maxLevelsPerSide: propMaxLevelsPerSide,
   initialOrderBookHeight,
   backgroundColor = '$bgApp',
-  summaryOnly = false,
+  summaryMode,
   readOnly = false,
 }: Omit<
   IPerpOrderBookProps,
@@ -1509,10 +1510,10 @@ function PerpOrderBookLadder({
     />
   );
 
-  if (summaryOnly) {
+  if (summaryMode) {
     return (
       <>
-        {dataBridge}
+        {summaryMode === 'live' ? dataBridge : null}
         {hasRenderOrderBook && visibleL2Book ? (
           <PerpOrderBookSummary
             book={visibleL2Book}
@@ -1521,7 +1522,7 @@ function PerpOrderBookLadder({
             sizeDecimals={sizeDecimals}
           />
         ) : (
-          <Skeleton height={24} width="100%" />
+          <Skeleton height={ORDER_BOOK_SUMMARY_HEIGHT} width="100%" />
         )}
       </>
     );

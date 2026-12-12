@@ -100,7 +100,9 @@ import {
   EPerpsSizeInputMode,
   ETriggerOrderType,
   type IL2BookOptions,
+  type IOrderOpenParams,
   type IPerpOrderBookTickOptionPersist,
+  type IPerpsPositionSession,
   type IPerpsTradeAnalyticsContext,
   type IPerpsTradingUiMode,
   type IPlaceOrderByCoinParams,
@@ -113,6 +115,8 @@ import {
   connectionStateAtom,
   contextAtomMethod,
   emptyPerpsPositions,
+  getPerpsPositionSession,
+  isCurrentPerpsPositionSession,
   l2BookAtom,
   limitPriceSeedAtom,
   openTokenSelectorsAtom,
@@ -149,6 +153,7 @@ import {
   getPerpsActiveAccountChangedMessage,
   getPerpsOrderChangedMessage,
   getPerpsOrderNoLongerEligibleForChaseMessage,
+  getPerpsPositionOrAccountChangedMessage,
   getPerpsTargetMarketDataChangedMessage,
   getPerpsTokenInfoNotFoundMessage,
   getPerpsTradingNotEnabledMessage,
@@ -636,6 +641,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           await backgroundApiProxy.serviceHyperliquidSubscription.recoverSubscriptionsAfterLivenessProof(
             {
               disabledCount: params.subscriptionRecoveryProof.disabledCount,
+              switchingToCoin: params.instrument.coin,
             },
           );
         if (recovered) {
@@ -820,7 +826,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     }
     if (activeAccountAddress && activeAccountAddress === dataUser) {
       // Update active positions from webData2
-      if (data?.clearinghouseState) {
+      if (data?.clearinghouseState && getPerpsPositionSession() === undefined) {
         const positions = data.clearinghouseState.assetPositions || [];
         const activePositions = sortActivePerpsPositions(
           getActivePerpsPositions(positions),
@@ -929,8 +935,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
   });
 
   updateAllDexsClearinghouseState = contextAtomMethod(
-    async (get, set, data: HL.IWsAllDexsClearinghouseState) => {
+    async (
+      get,
+      set,
+      data: HL.IWsAllDexsClearinghouseState,
+      positionSession?: IPerpsPositionSession,
+      positionConfirmation?: string,
+    ) => {
       const activeAccount = await perpsActiveAccountAtom.get();
+      if (!isCurrentPerpsPositionSession(positionSession)) return;
       const activeAccountAddress = normalizePerpsAccountAddress(
         activeAccount?.accountAddress,
       );
@@ -992,8 +1005,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
       set(perpsActivePositionAtom(), {
         accountAddress: activeAccountAddress,
+        positionSession,
         activePositions,
       });
+      if (positionSession && positionConfirmation) {
+        // The background keeps retrying until the current owner is accepted in main.
+        await backgroundApiProxy.serviceHyperliquidSubscription
+          .acknowledgePositionSnapshot(positionConfirmation)
+          .catch(() => undefined);
+      }
     },
   );
 
@@ -3353,6 +3373,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress?: string;
+        reviewedMarket?: IOrderOpenParams['reviewedMarket'];
         tradingUiMode?: IPerpsTradingUiMode;
         formData?: ITradingFormData;
         slippage?: number;
@@ -3398,6 +3419,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             const result =
               await backgroundApiProxy.serviceHyperliquidExchange.orderOpen({
                 assetId: params.assetId,
+                reviewedMarket: params.reviewedMarket,
                 tradingUiMode: params.tradingUiMode,
                 expectedAccountAddress: params.expectedAccountAddress,
                 isBuy: formData.side === 'long',
@@ -3989,6 +4011,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress?: string;
+        reviewedMarket?: IOrderOpenParams['reviewedMarket'];
         tradingUiMode?: IPerpsTradingUiMode;
         formData?: ITradingFormData;
         slippage?: number;
@@ -4083,6 +4106,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
       return this.orderOpen.call(set, {
         assetId: params.assetId,
+        reviewedMarket: params.reviewedMarket,
         expectedAccountAddress: params.expectedAccountAddress,
         tradingUiMode: params.tradingUiMode,
         formData,
@@ -4676,6 +4700,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ) => {
       return withToast({
         asyncFn: async () => {
+          const session = getPerpsPositionSession();
           const { activePositions: positions, accountAddress } = get(
             perpsActivePositionAtom(),
           );
@@ -4787,6 +4812,11 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             return;
           }
 
+          if (session !== getPerpsPositionSession()) {
+            const message = getPerpsPositionOrAccountChangedMessage();
+            Toast.error({ title: message });
+            throw new OneKeyLocalError(message);
+          }
           await this.ordersClose.call(set, positionsToClose, {
             expectedAccountAddress,
           });

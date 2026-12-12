@@ -20,7 +20,6 @@ import {
 } from '@onekeyhq/kit/src/components/LightweightChart';
 import { useDeviceTimeZone } from '@onekeyhq/kit/src/hooks/useDeviceTimeZone';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IApyHistoryItem } from '@onekeyhq/shared/types/staking';
 
 import type { UTCTimestamp } from 'lightweight-charts';
@@ -80,7 +79,7 @@ const ApyChartBaseComponent = ({
     }) => {
       if (
         time &&
-        (price || (platformEnv.isDesktop && price === 0)) &&
+        (price || price === 0) &&
         x !== undefined &&
         y !== undefined
       ) {

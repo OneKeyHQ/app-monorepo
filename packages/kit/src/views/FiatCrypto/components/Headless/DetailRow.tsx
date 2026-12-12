@@ -5,6 +5,7 @@ import Animated from 'react-native-reanimated';
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import type { IXStackProps, IYStackProps } from '@onekeyhq/components';
 import { useOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
@@ -75,7 +76,9 @@ export function DetailRow({
             role: 'button' as const,
             hoverStyle: { bg: '$bgHover' },
             pressStyle: { bg: '$bgActive' },
-            cursor: 'pointer' as const,
+            cursor: platformEnv.isNativeAndroid
+              ? undefined
+              : ('pointer' as const),
           }
         : {})}
     >

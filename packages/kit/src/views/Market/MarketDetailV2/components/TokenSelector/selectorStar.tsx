@@ -70,7 +70,7 @@ function BasicSelectorTokenStar({
       variant="tertiary"
       size="small"
       iconProps={{
-        color: star.checked ? '$bgAccent' : '$iconSubdued',
+        color: star.checked ? '$iconActive' : '$iconSubdued',
         size: '$4',
       }}
       onPress={star.onPress}

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook } from '@testing-library/react';
 
+import { useMarketDetailPortfolioData } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useMarketDetailPortfolioData';
 import type {
   IMarketAccountPortfolioItem,
   IMarketAccountPortfolioResponse,
@@ -35,6 +36,7 @@ const mockGetLocalWalletAccountTotalForDisplay = jest.fn<
   [ILocalWalletParams]
 >();
 let mockPortfolioResult: IScopedPortfolioData | undefined;
+let mockNetworkAccountId: string;
 let mockCapturedMethod: (() => Promise<IScopedPortfolioData>) | undefined;
 let mockCapturedDeps: unknown[] = [];
 let mockCapturedOptions:
@@ -45,6 +47,23 @@ let mockCapturedOptions:
       watchLoading?: boolean;
     }
   | undefined;
+
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/InformationTabs/hooks/useNetworkAccount',
+  () => ({
+    useNetworkAccount: () => ({
+      accountAddress: 'local-xmr-address',
+      networkAccount: { id: mockNetworkAccountId },
+    }),
+  }),
+);
+
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useStockPortfolioData',
+  () => ({
+    useStockPortfolioData: () => ({}),
+  }),
+);
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -140,20 +159,18 @@ describe('usePortfolioData', () => {
     ]);
   });
 
-  it('uses total local XMR balance and scopes late results to the account ID', async () => {
+  it('uses total local XMR balance in Market Detail and scopes late results to the account ID', async () => {
     mockGetLocalWalletAccountTotalForDisplay.mockResolvedValue(
       '2.123456789001',
     );
-    const { result, rerender } = renderHook(
-      ({ accountId }) =>
-        usePortfolioData({
-          tokenAddress: '',
-          networkId: 'xmr--0',
-          accountAddress: 'local-xmr-address',
-          accountId,
-          tokenDetail: { networkId: 'xmr--0', address: '', price: '200' },
-        }),
-      { initialProps: { accountId: 'first-account' } },
+    mockNetworkAccountId = 'first-account';
+    const { result, rerender } = renderHook(() =>
+      useMarketDetailPortfolioData({
+        tokenAddress: '',
+        networkId: 'xmr--0',
+        tokenDetail: { networkId: 'xmr--0', address: '', price: '200' },
+        isStock: false,
+      }),
     );
     mockPortfolioResult = await mockCapturedMethod?.();
     expect(mockGetLocalWalletAccountTotalForDisplay).toHaveBeenCalledWith({
@@ -161,7 +178,7 @@ describe('usePortfolioData', () => {
       accountId: 'first-account',
     });
     expect(mockFetchMarketAccountPortfolio).not.toHaveBeenCalled();
-    rerender({ accountId: 'first-account' });
+    rerender();
     expect(result.current.portfolioData).toEqual([
       expect.objectContaining({
         networkId: 'xmr--0',
@@ -171,7 +188,8 @@ describe('usePortfolioData', () => {
       }),
     ]);
 
-    rerender({ accountId: 'second-account' });
+    mockNetworkAccountId = 'second-account';
+    rerender();
     expect(result.current.portfolioData).toEqual([]);
     expect(result.current.isPortfolioPending).toBe(true);
   });

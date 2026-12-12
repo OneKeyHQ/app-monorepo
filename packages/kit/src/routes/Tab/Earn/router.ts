@@ -66,10 +66,6 @@ const EarnProtocolDetails = LazyLoadRootTabPage(
   () => import('../../../views/Earn/pages/EarnProtocolDetails'),
 );
 
-const EarnLendingDetails = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnLendingDetails'),
-);
-
 const BorrowReserveDetails = LazyLoadRootTabPage(
   () => import('../../../views/Borrow/pages/ReserveDetails'),
 );
@@ -86,7 +82,11 @@ const EarnPositions = LazyLoadRootTabPage(
 // open renders at once instead of showing the route's loading screen
 export const preloadEarnPositions = () => EarnPositions.preload();
 export const preloadEarnProtocolDetails = () => EarnProtocolDetails.preload();
-export const preloadEarnLendingDetails = () => EarnLendingDetails.preload();
+export const preloadBorrowReserveDetails = () => BorrowReserveDetails.preload();
+/**
+ * @deprecated The Earn lending page is retired (LEND-05): this warms the
+ * reserve page that answers to its route until the callers move over
+ */
 
 export const earnRouters: ITabSubNavigatorConfig<any, any>[] = [
   {
@@ -152,9 +152,11 @@ export const earnRouters: ITabSubNavigatorConfig<any, any>[] = [
     rewrite: '/earn/:network/:symbol/:provider',
     headerShown: !platformEnv.isNative,
   },
+  // Retired (LEND-05): Earn now pushes BorrowReserveDetails; links made
+  // before still open the reserve page
   {
     name: ETabEarnRoutes.EarnLendingDetails,
-    component: EarnLendingDetails,
+    component: BorrowReserveDetails,
     headerShown: !platformEnv.isNative,
   },
   {

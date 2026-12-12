@@ -163,7 +163,12 @@ describe('public account snapshots for registered chains', () => {
     },
   );
 
-  test.each(PUBLIC_ACCOUNT_ALL_CHAIN_IMPLS)(
+  const SYNCED_PUBLIC_ACCOUNT_CHAIN_IMPLS =
+    PUBLIC_ACCOUNT_ALL_CHAIN_IMPLS.filter(
+      (impl) => impl !== 'lightning' && impl !== 'tlightning',
+    );
+
+  test.each(SYNCED_PUBLIC_ACCOUNT_CHAIN_IMPLS)(
     '%s: builds the real local public shape and remaps only local identity',
     (impl) => {
       const item = getFixture(impl);
@@ -289,18 +294,44 @@ describe('public account snapshots for registered chains', () => {
     expect(scdo.account.addresses).toEqual({ '0/0': scdo.account.address });
   });
 
-  test('copies Lightning public xpub metadata without token registration or hardware interaction', () => {
-    for (const impl of ['lightning', 'tlightning']) {
+  test('skips Lightning accounts when building snapshots while still parsing legacy remote v2 snapshots', () => {
+    for (const impl of ['lightning', 'tlightning'] as const) {
       const item = getFixture(impl);
-      const snapshot = build(item);
-      expect(snapshot.account.path).toMatch(/\/0'$/);
-      expect(snapshot.account.pub).toMatch(/^[xt]pub/);
-      expect(snapshot.account.relPath).toBe('0/0');
-      expect(snapshot.account.addresses).toEqual({
-        '0/0': snapshot.account.address,
+      expect(
+        buildPublicAccountSnapshot({
+          wallet: publicAccountAllChainWallet(item.kind),
+          account: item.account,
+        }),
+      ).toBeUndefined();
+      const legacySnapshot = normalizePublicAccountSnapshot({
+        schema: 'onekey-public-account',
+        version: 2,
+        capabilities: ['account-copy-v2'],
+        wallet: {
+          kind: item.kind,
+          xfp: publicAccountAllChainWallet(item.kind).xfp,
+          hidden: false,
+        },
+        account: {
+          impl: item.account.impl,
+          type: item.account.type,
+          networkId: item.networkId,
+          coinType: item.account.coinType,
+          path: item.account.path,
+          pathIndex: item.account.pathIndex,
+          template: item.account.template,
+          name: item.account.name,
+          address: item.account.address,
+          pub: item.account.pub || '',
+          relPath: item.account.relPath,
+          addresses:
+            'addresses' in item.account ? item.account.addresses : undefined,
+          networks: item.account.networks,
+          createAtNetwork: item.account.createAtNetwork,
+        },
       });
-      expect(snapshot.account.xpub).toBeUndefined();
-      expect(snapshot.account.coinType).toBe(
+      expect(legacySnapshot.account.impl).toBe(impl);
+      expect(legacySnapshot.account.coinType).toBe(
         impl === 'lightning' ? '81297820149147' : '81297820149140',
       );
     }

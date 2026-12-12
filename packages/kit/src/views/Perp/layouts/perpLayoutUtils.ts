@@ -2,6 +2,7 @@ import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.cons
 
 export const ORDER_BOOK_SIDE_RATIO_RESERVED_HEIGHT = 36;
 export const ORDER_BOOK_SIDE_RATIO_GAP = 4;
+export const ORDER_BOOK_SUMMARY_HEIGHT = 28;
 export const PERP_DESKTOP_CHART_MIN_HEIGHT = 360;
 export const PERP_DESKTOP_INFO_MIN_HEIGHT = 300;
 export const PERP_DESKTOP_MARKET_SIDEBAR_WIDTH = 288;

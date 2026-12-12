@@ -10,7 +10,6 @@ import {
   SizableText,
   XStack,
   YStack,
-  useDialogInstance,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -22,10 +21,10 @@ import {
   applySimpleAmountKey,
   getSimpleLimitPricePreset,
 } from '../../utils/simpleTrading';
-import { PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS } from '../PerpDialogLayout';
 import { PerpsNativeAmountKeypad } from '../PerpsNativeAmountKeypad';
 
 import type { IntlShape } from 'react-intl';
+import type { TextInputSelectionChangeEvent } from 'react-native';
 
 export type ISimpleOrderType = { type: 'market' | 'limit'; price: string };
 
@@ -45,22 +44,51 @@ function OrderTypeContent({
   onConfirm,
 }: IProps) {
   const intl = useIntl();
-  const dialog = useDialogInstance();
   const { midPrice = '' } = useTradingPrice({ perpCoin: coin });
   const [type, setType] = useState(value.type);
-  const [price, setPrice] = useState(
-    () => value.price || formatHlPrice(midPrice, szDecimals),
-  );
+  const [edit, setEdit] = useState(() => {
+    const price = value.type === 'limit' ? value.price : '';
+    return { price, selection: { start: 0, end: price.length } };
+  });
+  const { price, selection } = edit;
+  const pricePlaceholder = `${intl.formatMessage({ id: ETranslations.perp_orderbook_price })} (USD)`;
   const normalizedPrice = formatHlPrice(price, szDecimals);
   const validPrice =
     Boolean(normalizedPrice) && new BigNumber(normalizedPrice).eq(price);
   const updatePrice = (next: string) => {
-    if (/^\d*\.?\d*$/.test(next)) setPrice(next);
+    if (/^\d*\.?\d*$/.test(next)) {
+      setEdit((prev) => ({ ...prev, price: next }));
+    }
   };
-  const confirm = () => {
-    if (type === 'limit' && !validPrice) return;
+  const replacePrice = (next: string) => {
+    setEdit({
+      price: next,
+      selection: { start: next.length, end: next.length },
+    });
+  };
+  const pressPriceKey = (key: string) => {
+    setEdit((prev) => {
+      const { start, end } = prev.selection;
+      const before = prev.price.slice(0, start);
+      const after = prev.price.slice(end);
+      if (key === '.' && (before.includes('.') || after.includes('.')))
+        return prev;
+      const prefix =
+        key === 'backspace' && start !== end
+          ? before
+          : applySimpleAmountKey(before, key);
+      return {
+        price: prefix + after,
+        selection: { start: prefix.length, end: prefix.length },
+      };
+    });
+  };
+  const confirm = (action?: { preventClose: () => void }) => {
+    if (type === 'limit' && !validPrice) {
+      action?.preventClose();
+      return;
+    }
     onConfirm({ type, price: normalizedPrice });
-    void dialog.close();
   };
   return (
     <YStack gap="$4">
@@ -99,39 +127,49 @@ function OrderTypeContent({
           </YStack>
           {option === 'limit' && type === 'limit' ? (
             <YStack gap="$2">
-              {platformEnv.isNative ? (
-                <YStack
-                  bg="$bgSubdued"
-                  borderRadius="$3"
-                  px="$3"
-                  py="$2"
-                  minHeight={40}
-                  justifyContent="center"
-                >
-                  <SizableText
-                    size="$bodyLg"
-                    fontWeight="400"
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    accessibilityLabel={intl.formatMessage(
-                      {
-                        id: ETranslations.perp_simple_limit_price_accessibility__desc,
-                      },
-                      { price: price || '--' },
-                    )}
-                  >
-                    {price || '--'}
-                  </SizableText>
-                </YStack>
-              ) : (
-                <Input
-                  testID="perps-simple-limit-price"
-                  size="large"
-                  value={price}
-                  onChangeText={updatePrice}
-                  placeholder={`${intl.formatMessage({ id: ETranslations.perp_orderbook_price })} (USD)`}
-                />
-              )}
+              <Input
+                testID="perps-simple-limit-price"
+                size="large"
+                value={price}
+                onChangeText={updatePrice}
+                placeholder={pricePlaceholder}
+                accessibilityLabel={intl.formatMessage(
+                  {
+                    id: ETranslations.perp_simple_limit_price_accessibility__desc,
+                  },
+                  { price: price || '--' },
+                )}
+                {...(platformEnv.isNative && {
+                  containerProps: {
+                    bg: '$bgSubdued',
+                    borderRadius: '$3',
+                    borderWidth: 0,
+                  },
+                  h: 40,
+                  pl: '$3',
+                  pr: '$3',
+                  py: '$2',
+                  fontWeight: '400',
+                  adjustsFontSizeToFit: true,
+                  autoFocus: true,
+                  autoScrollToTop: false,
+                  keyboardType: 'decimal-pad' as const,
+                  showSoftInputOnFocus: false,
+                  selectTextOnFocus: true,
+                  selection,
+                  onSelectionChange: ({
+                    nativeEvent,
+                  }: TextInputSelectionChangeEvent) => {
+                    const next = nativeEvent.selection;
+                    setEdit((prev) =>
+                      prev.selection.start === next.start &&
+                      prev.selection.end === next.end
+                        ? prev
+                        : { ...prev, selection: next },
+                    );
+                  },
+                })}
+              />
               {price && !validPrice ? (
                 <SizableText size="$bodySm" color="$textCritical">
                   {intl.formatMessage({
@@ -164,7 +202,7 @@ function OrderTypeContent({
                   minHeight={40}
                   disabled={!preset}
                   onPress={() => {
-                    if (preset) setPrice(preset);
+                    if (preset) replacePrice(preset);
                   }}
                 >
                   {percent === 0
@@ -179,10 +217,8 @@ function OrderTypeContent({
           {platformEnv.isNative ? (
             <PerpsNativeAmountKeypad
               hideCta
-              onKeyPress={(key) =>
-                setPrice((previous) => applySimpleAmountKey(previous, key))
-              }
-              onBackspaceLongPress={() => setPrice('')}
+              onKeyPress={pressPriceKey}
+              onBackspaceLongPress={() => replacePrice('')}
               ctaLabel={intl.formatMessage({
                 id: ETranslations.global_confirm,
               })}
@@ -191,26 +227,18 @@ function OrderTypeContent({
           ) : null}
         </YStack>
       ) : null}
-      <XStack gap="$3" pt="$2">
-        <Button
-          testID="perps-simple-order-type-cancel"
-          flex={1}
-          size="large"
-          onPress={() => dialog.close()}
-        >
-          {intl.formatMessage({ id: ETranslations.global_cancel })}
-        </Button>
-        <Button
-          testID="perps-simple-order-type-confirm"
-          flex={1}
-          size="large"
-          variant="primary"
-          disabled={type === 'limit' && !validPrice}
-          onPress={confirm}
-        >
-          {intl.formatMessage({ id: ETranslations.global_confirm })}
-        </Button>
-      </XStack>
+      <Dialog.Footer
+        cancelButtonProps={{
+          testID: 'perps-simple-order-type-cancel',
+          size: 'large',
+        }}
+        confirmButtonProps={{
+          testID: 'perps-simple-order-type-confirm',
+          size: 'large',
+          disabled: type === 'limit' && !validPrice,
+        }}
+        onConfirm={confirm}
+      />
     </YStack>
   );
 }
@@ -225,8 +253,9 @@ export function showSimpleOrderTypeDialog(
     title: intl.formatMessage({
       id: ETranslations.perp_trade_order_type,
     }),
-    showFooter: false,
-    contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+    boundedSheetLayout: true,
+    fixedHeaderFooterHeight: 'auto',
+    sheetDragArea: 'header',
     renderContent: (
       <PerpsProviderMirror>
         <OrderTypeContent {...props} />

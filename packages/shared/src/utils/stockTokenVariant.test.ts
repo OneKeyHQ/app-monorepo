@@ -1,5 +1,6 @@
 import {
   getDefaultStockTokenVariant,
+  isStockPayTokenSymbol,
   normalizeStockIssuer,
 } from './stockTokenVariant';
 
@@ -135,5 +136,109 @@ describe('remembered issuer preference', () => {
     expect(
       getDefaultStockTokenVariant([ondo, xStocksVariant], undefined, 'dinari'),
     ).toBe(ondo);
+  });
+});
+
+describe('funded pay networks', () => {
+  const ondoBsc = {
+    ...ondo,
+    tokenId: 'aapl-ondo-bsc',
+    networkId: 'evm--56',
+    contractAddress: '0x05',
+  };
+  const bStocksBsc = { ...preferred, networkId: 'evm--56' };
+  const xStocksSol = {
+    ...ondo,
+    tokenId: 'aapl-xstocks-sol',
+    issuer: 'xStocks',
+    networkId: 'sol--101',
+    contractAddress: 'AAPLx',
+  };
+
+  it('picks the variant the account can pay for over bStocks and the backend default', () => {
+    expect(
+      getDefaultStockTokenVariant(
+        [bStocksBsc, ondo, xStocksSol],
+        ondo.tokenId,
+        undefined,
+        new Set(['sol--101']),
+      ),
+    ).toBe(xStocksSol);
+  });
+
+  it('puts a funded network ahead of the remembered issuer', () => {
+    expect(
+      getDefaultStockTokenVariant(
+        [bStocksBsc, ondo, xStocksSol],
+        undefined,
+        'ondo',
+        new Set(['sol--101']),
+      ),
+    ).toBe(xStocksSol);
+  });
+
+  it('applies the usual order among several funded variants', () => {
+    const funded = new Set(['evm--56', 'sol--101', 'evm--1']);
+    expect(
+      getDefaultStockTokenVariant(
+        [xStocksSol, ondo, bStocksBsc],
+        ondo.tokenId,
+        undefined,
+        funded,
+      ),
+    ).toBe(bStocksBsc);
+    expect(
+      getDefaultStockTokenVariant(
+        [xStocksSol, ondo, bStocksBsc],
+        ondo.tokenId,
+        'xstocks',
+        funded,
+      ),
+    ).toBe(xStocksSol);
+    // The backend default breaks the tie inside the remembered issuer.
+    expect(
+      getDefaultStockTokenVariant(
+        [ondo, ondoBsc, xStocksSol],
+        ondoBsc.tokenId,
+        'ondo',
+        funded,
+      ),
+    ).toBe(ondoBsc);
+  });
+
+  it('skips a funded variant that cannot trade', () => {
+    expect(
+      getDefaultStockTokenVariant(
+        [bStocksBsc, { ...xStocksSol, tradingEnabled: false }, ondo],
+        undefined,
+        undefined,
+        new Set(['sol--101']),
+      ),
+    ).toBe(bStocksBsc);
+  });
+
+  it.each([undefined, new Set<string>(), new Set(['evm--137'])])(
+    'keeps the usual order when no listed network is funded: %p',
+    (funded) => {
+      expect(
+        getDefaultStockTokenVariant(
+          [ondo, bStocksBsc, xStocksSol],
+          ondo.tokenId,
+          undefined,
+          funded,
+        ),
+      ).toBe(bStocksBsc);
+    },
+  );
+
+  it.each([
+    ['USDC', true],
+    ['usdt', true],
+    ['USDT0', false],
+    ['DAI', false],
+    ['', false],
+    [undefined, false],
+  ])('treats %p as a stock pay token: %p', (symbol, expected) => {
+    expect(isStockPayTokenSymbol(symbol)).toBe(expected);
   });
 });

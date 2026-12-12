@@ -8,6 +8,7 @@ import {
 import type { ISizableTextProps } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { PerpDexBadge } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getHyperliquidTokenImageUris,
   parseDexCoin,
@@ -15,6 +16,7 @@ import {
 
 export function SimpleMarketHeader({
   coin,
+  title,
   width,
   price,
   changeLabel,
@@ -25,6 +27,7 @@ export function SimpleMarketHeader({
   priceVisibility,
 }: {
   coin: string;
+  title?: string;
   width: number;
   price: string;
   changeLabel: string;
@@ -70,7 +73,7 @@ export function SimpleMarketHeader({
           y={titleOffset}
         >
           <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
-            {displayName}
+            {title ?? displayName}
           </SizableText>
           <PerpDexBadge
             dexLabel={dexLabel}
@@ -93,6 +96,7 @@ export function SimpleMarketHeader({
           opacity={showPrice ? 1 : 0}
           y={priceOffset}
           transition={transition}
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           pointerEvents={priceVisibility ? 'none' : undefined}
           accessibilityElementsHidden={!showPrice}
           importantForAccessibility={showPrice ? 'auto' : 'no-hide-descendants'}

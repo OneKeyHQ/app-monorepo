@@ -74,6 +74,7 @@ export function TradingModeOptions({
               borderWidth="$px"
               borderColor={selected ? '$bgAccent' : '$transparent'}
               bg="$bgSubdued"
+              $theme-dark={{ bg: '$bgStrong' }}
               pressStyle={{ bg: '$bgActive' }}
               onPress={() => {
                 if (submitting || closing.current) return;

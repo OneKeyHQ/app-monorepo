@@ -20,6 +20,7 @@ import { useEarnDesktopHoldRows } from './useEarnDesktopHoldRows';
 import type { IEarnDesktopWalletNetworkGroup } from './earnDesktopHome.utils';
 
 let mockNetworkId = 'evm--1';
+let mockAccountId = 'account';
 let mockFocused = true;
 const mockReads: Array<{
   resolve: (items: IStakeProtocolListItem[]) => void;
@@ -44,7 +45,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({
     activeAccount: {
-      account: { id: 'account' },
+      account: { id: mockAccountId },
       network: { id: mockNetworkId },
     },
   }),
@@ -54,7 +55,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true, isNative: false },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/components', () => {
   const deferred = jest.requireActual<
@@ -159,9 +160,10 @@ const protocol = (name: string): IStakeProtocolListItem => ({
 
 beforeEach(() => {
   mockNetworkId = 'evm--1';
+  mockAccountId = 'account';
   mockFocused = true;
   mockReads.length = 0;
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
 });
 
 it('retains a failed symbol only in its current scope and enables its row after recovery', async () => {
@@ -751,8 +753,8 @@ it('continues reading after Strict Mode effects reconnect', async () => {
   expect(view.result.current.rows[0]?.offers[0]?.key).toContain('new');
 });
 
-it('retains the previous non-desktop behavior while a network refresh is pending', async () => {
-  platformEnv.isDesktop = false;
+it('retains the native behavior while a network refresh is pending', async () => {
+  platformEnv.isNative = true;
   const view = renderHook((input) => useEarnDesktopHoldRows(input), {
     initialProps: props,
   });
@@ -764,4 +766,20 @@ it('retains the previous non-desktop behavior while a network refresh is pending
   expect(view.result.current.rows[0]?.offers[0]?.key).toContain('old');
   await waitFor(() => expect(mockReads).toHaveLength(2));
   await act(async () => mockReads[1].resolve([protocol('new')]));
+});
+
+it('never shows on the apps what the account left behind holds, its answer landing late', async () => {
+  platformEnv.isNative = true;
+  const view = renderHook((input) => useEarnDesktopHoldRows(input), {
+    initialProps: props,
+  });
+  await waitFor(() => expect(mockReads).toHaveLength(1));
+  mockAccountId = 'account-b';
+  view.rerender(props);
+  await act(async () => mockReads[0].resolve([protocol('old')]));
+  expect(view.result.current.isLoaded).toBe(false);
+  await waitFor(() => expect(mockReads).toHaveLength(2));
+  await act(async () => mockReads[1].resolve([protocol('new')]));
+  expect(view.result.current.isLoaded).toBe(true);
+  expect(view.result.current.rows[0]?.offers[0]?.key).toContain('new');
 });

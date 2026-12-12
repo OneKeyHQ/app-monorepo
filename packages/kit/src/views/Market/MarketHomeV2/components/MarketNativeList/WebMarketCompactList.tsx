@@ -90,7 +90,7 @@ export function WebMarketCompactList<T>({
   onEndReached,
   empty,
   footer,
-  contentPaddingTop = 4,
+  contentPaddingTop = 0,
   contentPaddingBottom = 0,
   testID,
 }: {
@@ -140,7 +140,7 @@ export function WebMarketCompactList<T>({
         icon: theme.icon.val,
         iconSubdued: theme.iconSubdued.val,
         separator: theme.borderSubdued.val,
-        accent: theme.bgAccent.val,
+        accent: theme.iconActive.val,
         positive: theme.textSuccess.val,
         negative: theme.textCritical.val,
         criticalBackground: theme.bgCritical.val,
@@ -158,7 +158,7 @@ export function WebMarketCompactList<T>({
       providerAccessibilityLabel: intl.formatMessage({
         id: ETranslations.swap_history_detail_provider,
       }),
-      positiveBackground: theme.bgSuccessStrong.val,
+      positiveBackground: theme.bgAccent.val,
       negativeBackground: theme.bgCriticalStrong.val,
       neutralBackground: theme.neutral9.val,
       infoBackground: theme.bgInfo.val,
@@ -167,6 +167,8 @@ export function WebMarketCompactList<T>({
         themeVariant === 'dark' ? theme.neutral6.val : theme.bgApp.val,
       tokenBorderColor:
         themeVariant === 'dark' ? theme.neutral2.val : undefined,
+      volumeSubtitleLabel: (value: string) =>
+        intl.formatMessage({ id: ETranslations.market_vol_value }, { value }),
     }),
     [theme, themeVariant, intl],
   );

@@ -301,6 +301,30 @@ describe('TradingViewChartSettings', () => {
     ).toBeTruthy();
   });
 
+  it.each([true, false])(
+    'shows the host page groups after the color preferences (mobile layout: %s)',
+    (mobileLayout) => {
+      const { container } = render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          mobileLayout={mobileLayout}
+          hostGroups={<div data-testid="host-groups" />}
+        />,
+      );
+
+      const testIDs = Array.from(
+        container.querySelectorAll('[data-testid]'),
+      ).map((element) => element.getAttribute('data-testid'));
+      const hostGroupsIndex = testIDs.indexOf('host-groups');
+      expect(
+        testIDs.indexOf('trading-view-settings-select-price-change-colors'),
+      ).toBeLessThan(hostGroupsIndex);
+      expect(hostGroupsIndex).toBeLessThan(
+        testIDs.indexOf('trading-view-settings-checkbox-body'),
+      );
+    },
+  );
+
   it('lets the chart display leading row confirm pending edits', async () => {
     const onConfirm = jest.fn<Promise<void>, [ITradingViewChartSettingsValue]>(
       () => Promise.resolve(),
@@ -334,6 +358,43 @@ describe('TradingViewChartSettings', () => {
     expect(onConfirm).toHaveBeenCalledWith(
       expect.objectContaining({ chartType: 'line' }),
     );
+  });
+
+  it('offers how the candle under the crosshair is described', () => {
+    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
+    const { unmount } = render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+        onChange={onChange}
+      />,
+    );
+    const select = screen.getByTestId(
+      'trading-view-settings-select-data-panel',
+    );
+
+    expect((select as HTMLSelectElement).value).toBe('window');
+    expect(
+      Array.from(select.querySelectorAll('option')).map(
+        (option) => option.value,
+      ),
+    ).toEqual(['window', 'top', 'none']);
+
+    fireEvent.change(select, { target: { value: 'top' } });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('top');
+
+    // A chart without the crosshair option has nothing to describe.
+    unmount();
+    render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+        hiddenOptionIds={['crossLine']}
+      />,
+    );
+    expect(
+      screen.queryByTestId('trading-view-settings-select-data-panel'),
+    ).toBeNull();
   });
 
   it('shows native chart types in settings and updates the preference', () => {

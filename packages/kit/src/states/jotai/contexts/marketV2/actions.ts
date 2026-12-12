@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { cloneDeep } from 'lodash';
 
@@ -1108,6 +1108,20 @@ export function useWatchListV2Actions() {
     addPerpsIntoWatchListV2,
     removePerpsFromWatchListV2,
   });
+}
+
+export function useRefreshWatchListV2OnEvents(
+  actions: ReturnType<typeof useWatchListV2Actions>,
+) {
+  useEffect(() => {
+    const refresh = () => actions.current.refreshWatchListV2();
+    appEventBus.on(EAppEventBusNames.RefreshMarketWatchList, refresh);
+    appEventBus.on(EAppEventBusNames.MarketWatchListV2Changed, refresh);
+    return () => {
+      appEventBus.off(EAppEventBusNames.RefreshMarketWatchList, refresh);
+      appEventBus.off(EAppEventBusNames.MarketWatchListV2Changed, refresh);
+    };
+  }, [actions]);
 }
 
 export function useTokenDetailActions() {

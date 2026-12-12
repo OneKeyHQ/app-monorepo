@@ -48,12 +48,17 @@ import { TradeTypeSelector } from '@onekeyhq/kit/src/views/Market/MarketDetailV2
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
 import { useStockDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
+import { SwapStockGetMore } from '@onekeyhq/kit/src/views/Swap/components/SwapStockGetMore';
 import {
-  type EJotaiContextStoreNames,
+  SwapStockIncomingFunds,
+  useSwapStockIncomingFunds,
+} from '@onekeyhq/kit/src/views/Swap/components/SwapStockIncomingFunds';
+import {
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -797,12 +802,14 @@ function StockPayTokenPopoverContent({
   disableNativeToken,
   disableCurrentToken = true,
   onTokenPress,
+  stockFundingToken,
 }: {
   tokens: IToken[];
   currentSelectToken?: ISwapToken;
   disableNativeToken?: boolean;
   disableCurrentToken?: boolean;
   onTokenPress: (token: IToken) => void;
+  stockFundingToken?: ISwapToken;
 }) {
   const { closePopover } = usePopoverContext();
   return (
@@ -814,6 +821,11 @@ function StockPayTokenPopoverContent({
       enabledNum={[0]}
     >
       <TokenList
+        footer={
+          stockFundingToken ? (
+            <SwapStockGetMore token={stockFundingToken} />
+          ) : undefined
+        }
         currentSelectToken={
           disableCurrentToken ? currentSelectToken : undefined
         }
@@ -858,18 +870,27 @@ function StockTradeHeaderSkeleton() {
   );
 }
 
+// Room for the incoming funds pill under the balance row. A fixed row keeps
+// the card height steady while the pill swaps its spinner for an icon.
+const STOCK_AMOUNT_INPUT_FOOTER_HEIGHT = 32;
+
 // Exported for its wiring test.
 export function StockAmountInput({
   fetchLoading,
   amountInputState,
   deferInitialContent,
   forceLoading,
+  storeName,
+  footer,
 }: Pick<ISwapStockDesktopContainerProps, 'fetchLoading' | 'storeName'> & {
   amountInputState: ReturnType<typeof useSwapStockAmountInputState>;
   deferInitialContent: boolean;
   forceLoading?: boolean;
+  footer?: ReactNode;
 }) {
-  const height = useSwapStockSelection() ? 114 : 124;
+  const height =
+    (useSwapStockSelection() ? 114 : 124) +
+    (footer ? STOCK_AMOUNT_INPUT_FOOTER_HEIGHT : 0);
   const intl = useIntl();
   const {
     amountFiatValue,
@@ -897,8 +918,14 @@ export function StockAmountInput({
     selectPayToken,
     shouldRenderSkeleton,
   } = amountInputState;
+  const stockFundingToken =
+    isBuySide &&
+    storeName !== EJotaiContextStoreNames.swapStockFunding &&
+    (platformEnv.isWeb || platformEnv.isDesktop || platformEnv.isNative)
+      ? payToken
+      : undefined;
   const canOpenBuyPayTokenSelector =
-    isBuySide && selectablePayTokens.length > 1;
+    isBuySide && (selectablePayTokens.length > 1 || Boolean(stockFundingToken));
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const [percentageInputStageShow, setPercentageInputStageShow] =
     useState(false);
@@ -993,7 +1020,9 @@ export function StockAmountInput({
           )}
           percentageInputDisabled={!balanceActionsReady}
           showActionBuy={showActionBuy && !contentLoading}
-          actionBuyHighlighted={!isBalanceLoadedZero}
+          // Buy side only, where a zero or short balance already turns the
+          // action button into the top-up entry.
+          actionBuyHighlighted={false}
           onSelectStage={onSelectPercentageStage}
         />
       </XStack>
@@ -1041,15 +1070,14 @@ export function StockAmountInput({
           showNetworkIconBorder: false,
           disabled: contentLoading || !canOpenBuyPayTokenSelector,
           popover:
-            !contentLoading &&
-            canOpenBuyPayTokenSelector &&
-            payTokens.length > 1
+            !contentLoading && canOpenBuyPayTokenSelector
               ? {
                   title: intl.formatMessage({
                     id: ETranslations.dexmarket_select_token,
                   }),
                   content: (
                     <StockPayTokenPopoverContent
+                      stockFundingToken={stockFundingToken}
                       tokens={payTokens}
                       currentSelectToken={payToken}
                       disableNativeToken={
@@ -1068,6 +1096,11 @@ export function StockAmountInput({
         disabled={!balanceActionsReady}
         onSelectPercentageStage={onSelectPercentageStage}
       />
+      {footer ? (
+        <XStack px="$3.5" pb="$3" justifyContent="flex-end">
+          {footer}
+        </XStack>
+      ) : null}
     </YStack>
   );
 }
@@ -1271,6 +1304,22 @@ function StockTradeTicket({
     quoteMarketClosed: isCurrentQuoteMarketClosed,
     scopeKey: quoteScopeKey,
   });
+  const incomingFundsToken =
+    displayAmountInputState.isBuySide && !showStockTradeIdentitySkeleton
+      ? displayAmountInputState.inputToken
+      : undefined;
+  const incomingFunds = useSwapStockIncomingFunds({
+    token: incomingFundsToken,
+    receiverAddress: displayAmountInputState.balanceAccountAddress,
+  });
+  const incomingFundsPill =
+    incomingFundsToken && incomingFunds.funds ? (
+      <SwapStockIncomingFunds
+        token={incomingFundsToken}
+        funds={incomingFunds.funds}
+        onOpen={incomingFunds.onOpen}
+      />
+    ) : null;
   const stockActionGate = (
     <StockActionGate
       alerts={alerts}
@@ -1299,6 +1348,7 @@ function StockTradeTicket({
           deferInitialContent={deferInitialAmountContent}
           forceLoading={showStockTradeIdentitySkeleton}
           storeName={storeName}
+          footer={incomingFundsPill}
         />
         <StockEstimatedReceive
           model={receiveModel}

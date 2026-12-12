@@ -18,8 +18,8 @@ export class DustSweepScene extends BaseScene {
   }
 
   @LogToServer()
-  dustSweepAddHidden(params: { hiddenCount: number; hiddenTotalUsd: number }) {
-    return params;
+  dustSweepAddHidden({ hiddenCount }: { hiddenCount: number }) {
+    return { hiddenCount };
   }
 
   // The Home banner offering Dust sweep was closed for good.
@@ -29,39 +29,60 @@ export class DustSweepScene extends BaseScene {
   }
 
   @LogToServer()
-  dustSweepStart(params: {
+  dustSweepStart({
+    network,
+    tokenCount,
+    slippage,
+  }: {
     network: string;
     tokenCount: number;
-    totalUsd: number;
     slippage: number;
   }) {
-    return params;
+    return { network, tokenCount, slippage };
   }
 
   @LogToServer()
-  dustSweepItemResult(params: {
+  dustSweepItemResult({
+    network,
+    status,
+    reason,
+  }: {
     network: string;
-    tokenSymbol: string;
-    tokenValueUsd: number;
     status: 'success' | 'skipped' | 'failed';
     reason: IDustSweepReason | '';
   }) {
-    return params;
+    return { network, status, reason };
   }
 
   @LogToServer()
-  dustSweepResult(params: {
+  dustSweepResult({
+    network,
+    totalCount,
+    successCount,
+    skippedCount,
+    failedCount,
+    receiptAvailable,
+    durationSec,
+    endReason,
+  }: {
     network: string;
     totalCount: number;
     successCount: number;
     skippedCount: number;
     failedCount: number;
     receiptAvailable: boolean;
-    receivedAmount: number | null;
-    receivedUsd: number | null;
     durationSec: number;
     endReason: 'completed' | 'stopped' | 'left';
   }) {
-    return params;
+    return {
+      network,
+      totalCount,
+      successCount,
+      skippedCount,
+      failedCount,
+      receiptAvailable,
+      durationSec,
+      endReason,
+    };
   }
 }
