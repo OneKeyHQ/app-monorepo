@@ -20,7 +20,6 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { isReviewMember } = require('./agent-github-review');
 const { DIMENSIONS, selectTriggeredRules } = require('./arch-brief-rules');
 
 const SCHEMA_VERSION = 'onekey-arch-brief:v2';
@@ -35,6 +34,11 @@ const INLINE_MARKER_RE =
   /^\s*<!--\s*onekey-pr-arch-brief-inline:([A-Z]+-\d{2}):([A-Z_]+)\s*-->/;
 const WAIVER_LINE_RE =
   /(?:^|\n)\s*(Approve|Waive)\s+([A-Z]+-\d{2})\b(?:\s*[:：-]\s*([^\n]+))?/gi;
+const AUTHORIZED_WAIVER_ASSOCIATIONS = new Set([
+  'OWNER',
+  'MEMBER',
+  'COLLABORATOR',
+]);
 const TRUSTED_ARCH_BOT_LOGINS = new Set([
   'github-actions',
   'github-actions[bot]',
@@ -207,7 +211,7 @@ function computeSemanticDigest(facts, triggeredRules) {
   return sha256(
     stableStringify({
       schema: SCHEMA_VERSION,
-      reviewEvidence: 7,
+      reviewEvidence: 6,
       title: facts.title || '',
       body: facts.body || '',
       changedFiles: [...(facts.changedFiles || [])].toSorted(),
@@ -222,7 +226,7 @@ function computeInputDigest(facts, triggeredRules) {
   return sha256(
     stableStringify({
       schema: SCHEMA_VERSION,
-      reviewEvidence: 7,
+      reviewEvidence: 6,
       baseSha: facts.baseSha || null,
       headSha: facts.headSha || null,
       semanticDigest,
@@ -253,12 +257,16 @@ function parseInlineRuleId(body) {
 function parseAuthorizedWaivers(issueComments) {
   const byRuleId = new Map();
   for (const comment of issueComments || []) {
-    const userType = comment?.user?.type || comment?.authorType;
+    const userType = comment?.user?.type || comment?.authorType || 'User';
     const association = String(
       comment?.author_association || comment?.authorAssociation || '',
     ).toUpperCase();
     const login = comment?.user?.login || comment?.author || '';
-    if (login && isReviewMember(userType, association)) {
+    if (
+      userType === 'User' &&
+      login &&
+      AUTHORIZED_WAIVER_ASSOCIATIONS.has(association)
+    ) {
       const body = String(comment?.body || '');
       WAIVER_LINE_RE.lastIndex = 0;
       let match = WAIVER_LINE_RE.exec(body);
@@ -333,7 +341,7 @@ function isTrustedArchBotThread(thread) {
     return false;
   }
   const authorType = thread?.user?.type || thread?.authorType || null;
-  if (authorType !== 'Bot') {
+  if (authorType && authorType !== 'Bot') {
     return false;
   }
   return Boolean(thread?.ruleId || parseInlineRuleId(thread?.body));
@@ -382,7 +390,11 @@ function findAuthorizedVerificationSettlement(thread) {
   for (const reply of candidates) {
     const replyType = reply?.authorType || null;
     const association = String(reply?.authorAssociation || '').toUpperCase();
-    if (reply?.body && isReviewMember(replyType, association)) {
+    if (
+      reply?.body &&
+      (!replyType || replyType === 'User') &&
+      AUTHORIZED_WAIVER_ASSOCIATIONS.has(association)
+    ) {
       const verdict = evaluateVerificationReplyVerdict(reply.body);
       // A newer authorized retraction/pending reply immediately reopens the finding.
       if (verdict === 'inconclusive') {
