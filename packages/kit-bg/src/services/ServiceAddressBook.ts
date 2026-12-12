@@ -19,6 +19,7 @@ import {
   IMPL_KASPA,
   IMPL_LTC,
   IMPL_NEXA,
+  IMPL_SCDO,
   IMPL_TBTC,
   IMPL_TON,
   IMPL_ZCASH,
@@ -83,6 +84,9 @@ const isPrefixedBase32Text = (text: string) =>
   (text === text.toLowerCase() || text === text.toUpperCase());
 // TON's raw form, `workchain:hex`: hex without the 0x.
 const TON_RAW_ADDRESS = /^-?\d+:[\da-f]{64}$/i;
+// SCDO's own form, the shard and `S` ahead of hex without the 0x: its
+// validator takes the letters in either case and reads no checksum from it.
+const SCDO_ADDRESS = /^\ds[\da-f]{40}$/i;
 
 function isCaseFoldedAddressPair(impl: string, saved: string, address: string) {
   if (BECH32_ADDRESS_IMPLS.has(impl)) {
@@ -94,6 +98,9 @@ function isCaseFoldedAddressPair(impl: string, saved: string, address: string) {
   if (impl === IMPL_TON) {
     return TON_RAW_ADDRESS.test(saved) && TON_RAW_ADDRESS.test(address);
   }
+  if (impl === IMPL_SCDO) {
+    return SCDO_ADDRESS.test(saved) && SCDO_ADDRESS.test(address);
+  }
   return false;
 }
 
@@ -101,8 +108,8 @@ function isCaseFoldedAddressPair(impl: string, saved: string, address: string) {
 // contact's name or allow-list status is put on an address it was not saved
 // with. Case folds only where the encoding of the saved record's network
 // carries none: 0x hex (EVM and the hex addresses of other networks), and
-// bech32, prefixed base32 and TON's raw hex on the networks that write
-// addresses in them. Everywhere else it is part of the key: Solana takes any
+// bech32, prefixed base32, TON's raw hex and SCDO's hex on the networks that
+// write addresses in them. Everywhere else it is part of the key: Solana takes any
 // 32 bytes as a public key, so a string that differs from a contact's in case
 // alone is another account, even when both are written in one case throughout,
 // and must not be given the contact's name. Which contact a record is stays the lowercased address, as the sync

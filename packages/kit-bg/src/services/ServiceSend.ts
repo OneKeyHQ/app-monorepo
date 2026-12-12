@@ -2814,7 +2814,10 @@ class ServiceSend extends ServiceBase {
       // Local-scan chains keep none at rest: their payload carries view keys
       // and spend details. A retry signs again and the chain refuses the
       // duplicate spend.
-      if (!vaultSettings.localWallet) {
+      // Nor does a Gas Account submit cancelled by now (while it was being
+      // signed) leave one: its retry loop refuses it before the first
+      // request, so there is nothing to ask the chain about.
+      if (!vaultSettings.localWallet && !abortController?.signal.aborted) {
         await this.rememberBroadcastAttempt({
           unsignedTx,
           signedTx,

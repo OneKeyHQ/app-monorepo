@@ -774,6 +774,46 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     expect(vault.broadcastTransaction).not.toHaveBeenCalled();
   });
 
+  test('keeps no record of a signed payload for a Gas Account submit cancelled while it was being signed', async () => {
+    const gasAccountUiState = {
+      selectedPayer: 'gasAccount',
+      gasAccountQuote: { quoteId: 'quote-1' },
+    } as IGasAccountUiState;
+    const spyOnRecord = (service: ServiceSend) =>
+      jest.spyOn(
+        service as unknown as {
+          rememberBroadcastAttempt: () => Promise<void>;
+        },
+        'rememberBroadcastAttempt',
+      );
+
+    // A submit that goes out is recorded before its request leaves.
+    const sent = makeService();
+    const sentRecord = spyOnRecord(sent.service);
+    await signAndSend(sent.service, {
+      gasAccountSubmitId: 'sent',
+      gasAccountUiState,
+    });
+    expect(sentRecord).toHaveBeenCalledTimes(1);
+
+    // One left while the device was waited for sends nothing, so there is nothing to ask the chain about later.
+    const { service, vault } = makeService();
+    const record = spyOnRecord(service);
+    const signing = createDeferred<ISignedTxPro>();
+    vault.signTransaction.mockReturnValue(signing.promise);
+    const send = signAndSend(service, {
+      gasAccountSubmitId: 'left-while-signing',
+      gasAccountUiState,
+    });
+    await service.abortGasAccountSubmit('left-while-signing');
+    signing.resolve(signedTx);
+    await expect(send).rejects.toMatchObject({
+      name: 'GasAccountSubmitCancelledError',
+    });
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
   test('broadcasts a Gas Account submit when only another one was cancelled', async () => {
     const { service, vault } = makeService();
     await service.abortGasAccountSubmit('an-earlier-submit');

@@ -174,6 +174,19 @@ describe('ServiceAddressBook address match', () => {
     expect(same('sol--101', nexa, nexa.toUpperCase())).toBe(false);
   });
 
+  it('still finds an SCDO address written in another case, as its network takes it', () => {
+    const same = (networkId: string, saved: string, address: string) =>
+      isContactAddress({ networkId, address: saved }, address);
+    // Shard and `S` ahead of hex without the 0x, no checksum in the case of its letters.
+    const scdo = `1S01${'ab12cd34e'.repeat(4)}f1`;
+    expect(same('scdo--net1', scdo, scdo.toLowerCase())).toBe(true);
+    expect(same('scdo--net1', scdo.toUpperCase(), scdo)).toBe(true);
+    // Another address is another address, whatever its case.
+    expect(same('scdo--net1', scdo, scdo.replace('ab12', 'ab13'))).toBe(false);
+    // Nor does that form fold on a network that does not write it.
+    expect(same('sol--101', scdo, scdo.toLowerCase())).toBe(false);
+  });
+
   it("still finds TON's raw hex form written in capitals, and no other form of it", () => {
     const same = (saved: string, address: string) =>
       isContactAddress({ networkId: 'ton--mainnet', address: saved }, address);
