@@ -9,17 +9,12 @@ import {
   TradingViewChartModeSelect,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
 import type { TradingViewChartModeSelectContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
-import {
-  getChartVisibilityState,
-  onChartVisibilityStateChange,
-} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/chartVisibility';
 import { TradingViewPerpsV2 } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsActiveAccountAtom,
   usePerpsCandlesWebviewReloadHookAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -30,6 +25,7 @@ import { PerpDepthChartContent } from '../PerpOrderBook';
 
 import { getPerpsFloatingChartIntervalNamespace } from './perpsFloatingChartInstrument';
 import { getPerpsFloatingChartStartEngine } from './perpsFloatingChartMode';
+import { useHostDocumentVisible } from './useHostDocumentVisible';
 
 import type { IPerpsFloatingChartEngine } from './perpsFloatingChartMode';
 
@@ -135,19 +131,6 @@ export function PerpsFloatingTradingViewChart({
       w="100%"
     />
   );
-}
-
-/** Whether the window shows: it stays on screen with the page in the background. */
-function useHostDocumentVisible() {
-  const hostDocument = useHostDocument();
-  const [visible, setVisible] = useState(() =>
-    getChartVisibilityState(hostDocument),
-  );
-  useEffect(() => {
-    setVisible(getChartVisibilityState(hostDocument));
-    return onChartVisibilityStateChange(hostDocument, setVisible);
-  }, [hostDocument]);
-  return visible;
 }
 
 /** The depth chart of a perpetual, with the order book live while it shows. */

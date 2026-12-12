@@ -70,7 +70,10 @@ export interface IFloatingChartAppearance {
 export interface IFloatingChartHost {
   /** An empty window of the app's own page. */
   window: Window;
-  /** The instrument's name, which is also the window's page title. */
+  /**
+   * The instrument's name, which is also the window's page title until the
+   * chart there shows another token.
+   */
   title: string;
   /**
    * Whether the window's own title bar shows `title`, as the desktop app's

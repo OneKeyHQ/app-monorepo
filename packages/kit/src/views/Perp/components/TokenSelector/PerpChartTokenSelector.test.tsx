@@ -429,6 +429,60 @@ describe('picker', () => {
     search('t1');
     expect(activeRow()).toBe(0);
   });
+
+  // The split view of the floating window renders into another window of the
+  // page, with its own classes and size.
+  describe('in another window of the page', () => {
+    let frame: HTMLIFrameElement;
+    let frameWindow: Window & typeof globalThis;
+    let frameScrollIntoView: jest.Mock;
+
+    beforeEach(() => {
+      frame = document.createElement('iframe');
+      document.body.append(frame);
+      frameWindow = frame.contentWindow as Window & typeof globalThis;
+      frameScrollIntoView = jest.fn();
+      frameWindow.Element.prototype.scrollIntoView = frameScrollIntoView;
+      // Far shorter than the page.
+      Object.defineProperty(frameWindow, 'innerHeight', { value: 200 });
+    });
+
+    afterEach(() => {
+      frame.remove();
+    });
+
+    function openPickerInFrame() {
+      const container = frameWindow.document.createElement('div');
+      frameWindow.document.body.append(container);
+      const view = render(
+        <PerpChartTokenSelector
+          coin="T30"
+          display={{ label: 'T30USDC', tokenImageUris: [] }}
+          onSelectToken={mockSelectToken}
+          testID="picker"
+        />,
+        { container },
+      );
+      act(() => mockPopover?.onOpenChange(true));
+      return view;
+    }
+
+    it("fits the list into that window's height", () => {
+      openPickerInFrame();
+      // 157 px of list below the field, not the page's 296, around row 30.
+      expect(mockScrollTo).toHaveBeenLastCalledWith({
+        y: 901.5,
+        animated: false,
+      });
+    });
+
+    it('scrolls the row the keyboard moves to into view', () => {
+      const view = openPickerInFrame();
+      fireEvent.keyDown(view.getByTestId('search'), { key: 'ArrowDown' });
+
+      expect(frameScrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    });
+  });
 });
 
 it('includes long-tail perps and low-volume spot pairs in the complete compare catalog and search', () => {
