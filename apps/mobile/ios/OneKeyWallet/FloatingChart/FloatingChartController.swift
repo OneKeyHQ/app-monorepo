@@ -281,12 +281,14 @@ private enum FloatingChartAudio {
 
 /// The app's log, which the user can export. The logger is looked up by name:
 /// importing its module breaks the build, as noted in AppDelegate.
-private enum FloatingChartLog {
+enum FloatingChartLog {
   static func info(_ message: String) { write("info::", message) }
   static func warn(_ message: String) { write("warn::", message) }
 
   private static func write(_ level: String, _ message: String) {
-    guard let logger = NSClassFromString("ReactNativeNativeLogger.OneKeyLog") as? NSObject.Type else { return }
-    logger.perform(NSSelectorFromString(level), with: "FloatingChart", with: message)
+    let selector = NSSelectorFromString(level)
+    guard let logger = NSClassFromString("ReactNativeNativeLogger.OneKeyLog") as? NSObject.Type,
+          logger.responds(to: selector) else { return }
+    logger.perform(selector, with: "FloatingChart", with: message)
   }
 }

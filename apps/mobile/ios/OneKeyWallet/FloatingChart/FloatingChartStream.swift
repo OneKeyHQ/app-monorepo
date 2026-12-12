@@ -13,7 +13,7 @@ final class FloatingChartStream {
   private let layer: AVSampleBufferDisplayLayer
   private let renderer = FloatingChartRenderer()
   private lazy var feed = FloatingChartFeed(queue: queue) { [weak self] in self?.scheduleFrame() }
-  private lazy var pool = Self.makePool()
+  private lazy var pool = Result { try Self.makePool() }
   private var config: FloatingChartConfig
   private var isPaused = false
   private var isStopped = false
@@ -25,7 +25,7 @@ final class FloatingChartStream {
     self.config = config
     // In the layer before the picture is asked for: the system refuses to
     // start a picture whose layer has yet to show a frame.
-    queue.sync { self.enqueueFrame() }
+    queue.sync { self.enqueueFrame(isFirst: true) }
     queue.async { self.feed.start(config.instrument) }
   }
 
@@ -74,32 +74,35 @@ final class FloatingChartStream {
     }
   }
 
-  private func enqueueFrame() {
+  private func enqueueFrame(isFirst: Bool = false) {
     lastFrameAt = .now()
     // A layer the system interrupted, e.g. while the device was locked, takes
     // no frames until it is flushed.
     if layer.status == .failed || layer.requiresFlushToResumeDecoding { layer.flush() }
-    guard let frame = makeFrame() else { return }
-    layer.enqueue(frame)
+    do {
+      layer.enqueue(try makeFrame())
+    } catch {
+      // The system then refuses the picture, and its error does not tell why.
+      // Only the first: later frames are due twice a second.
+      if isFirst { FloatingChartLog.warn("first frame failed: \(error)") }
+    }
   }
 
-  private func makeFrame() -> CMSampleBuffer? {
-    guard let pool else { return nil }
-    var pixelBuffer: CVPixelBuffer?
-    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixelBuffer) == kCVReturnSuccess, let pixelBuffer else {
-      return nil
-    }
+  private func makeFrame() throws -> CMSampleBuffer {
+    let pool = try self.pool.get()
+    let pixelBuffer = try Self.make("pixel buffer") { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &$0) }
     draw(into: pixelBuffer)
-    var description: CMVideoFormatDescription?
-    guard CMVideoFormatDescriptionCreateForImageBuffer(
-      allocator: nil, imageBuffer: pixelBuffer, formatDescriptionOut: &description) == noErr, let description
-    else { return nil }
+    let description = try Self.make("format description") {
+      CMVideoFormatDescriptionCreateForImageBuffer(
+        allocator: nil, imageBuffer: pixelBuffer, formatDescriptionOut: &$0)
+    }
     var timing = CMSampleTimingInfo(
       duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
-    var frame: CMSampleBuffer?
-    guard CMSampleBufferCreateReadyWithImageBuffer(
-      allocator: nil, imageBuffer: pixelBuffer, formatDescription: description, sampleTiming: &timing,
-      sampleBufferOut: &frame) == noErr, let frame else { return nil }
+    let frame = try Self.make("sample buffer") {
+      CMSampleBufferCreateReadyWithImageBuffer(
+        allocator: nil, imageBuffer: pixelBuffer, formatDescription: description, sampleTiming: &timing,
+        sampleBufferOut: &$0)
+    }
     // The chart has no timeline: every frame replaces the one before it.
     if let attachments = CMSampleBufferGetSampleAttachmentsArray(frame, createIfNecessary: true),
        let attachment = (attachments as NSArray).firstObject as? NSMutableDictionary {
@@ -126,7 +129,7 @@ final class FloatingChartStream {
       in: context)
   }
 
-  private static func makePool() -> CVPixelBufferPool? {
+  private static func makePool() throws -> CVPixelBufferPool {
     let attributes: [CFString: Any] = [
       kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
       kCVPixelBufferWidthKey: Int(FloatingChartRenderer.size.width * scale),
@@ -134,8 +137,20 @@ final class FloatingChartStream {
       kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
       kCVPixelBufferCGBitmapContextCompatibilityKey: true,
     ]
-    var pool: CVPixelBufferPool?
-    CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
-    return pool
+    return try make("pixel buffer pool") { CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &$0) }
+  }
+
+  /// The step of making a frame that failed, and the system's status code.
+  private struct FrameError: Error, CustomStringConvertible {
+    let step: String
+    let status: OSStatus
+    var description: String { "\(step) \(status)" }
+  }
+
+  private static func make<T>(_ step: String, _ create: (inout T?) -> OSStatus) throws -> T {
+    var made: T?
+    let status = create(&made)
+    guard status == noErr, let made else { throw FrameError(step: step, status: status) }
+    return made
   }
 }
