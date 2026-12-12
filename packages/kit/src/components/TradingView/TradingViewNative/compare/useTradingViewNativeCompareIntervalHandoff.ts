@@ -41,6 +41,28 @@ function hasCandlesToShow({
   return points.length > 0 || status === 'ready' || status === 'error';
 }
 
+/**
+ * Whether a chart that opens has yet to get the candles of symbols compared on
+ * it. It does not wait for a hidden one, which has only a value in the legend,
+ * nor for one whose request failed, even while that is sent again.
+ */
+export function isTradingViewNativeCompareLoading({
+  seriesData,
+  symbols,
+}: {
+  seriesData: ReadonlyMap<string, ITradingViewNativeCompareSeriesSnapshot>;
+  symbols: readonly Pick<ITradingViewNativeCompareSymbol, 'hidden' | 'key'>[];
+}) {
+  return symbols.some(({ hidden, key }) => {
+    const snapshot = seriesData.get(key);
+    return (
+      !hidden &&
+      (!snapshot ||
+        (snapshot.status !== 'retrying' && !hasCandlesToShow(snapshot)))
+    );
+  });
+}
+
 function ignoreReport() {}
 
 // A chart whose compared symbols keep coming late says so this often.
