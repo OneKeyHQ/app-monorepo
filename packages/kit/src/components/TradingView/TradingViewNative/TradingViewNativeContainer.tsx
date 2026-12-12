@@ -145,7 +145,10 @@ import {
   TRADING_VIEW_NATIVE_SUB_INDICATORS,
   buildTradingViewNativeIndicatorSeries,
 } from './utils/chartIndicators';
-import { isTradingViewNativeAnyIndicator } from './utils/chartIndicators/indicatorCatalog';
+import {
+  isTradingViewNativeAnyIndicator,
+  isTradingViewNativeIndicator,
+} from './utils/chartIndicators/indicatorCatalog';
 import {
   getTradingViewNativeCurrentPriceLabel,
   getTradingViewNativeDefaultPriceDecimalPlaces,
@@ -1094,16 +1097,46 @@ const TradingViewNativeContent = memo(
       },
       [maxSelectableSubIndicatorCount, mobileAxes, setIndicatorSettings],
     );
+    const isStandalonePerpsChart =
+      platformEnv.isNative &&
+      storageNamespace === 'perps' &&
+      panelId === undefined;
     const handleQuickBarIndicatorPress = useCallback(
-      (indicator: ITradingViewIndicatorOption) => {
-        if (isTradingViewNativeAnyIndicator(indicator.value)) {
-          handleIndicatorChange(
-            indicator.value,
-            !activeIndicatorValues.has(indicator.value),
-          );
+      ({ value }: ITradingViewIndicatorOption) => {
+        if (!isTradingViewNativeAnyIndicator(value)) {
+          return;
         }
+        if (isStandalonePerpsChart) {
+          void setIndicatorSettings((current) => {
+            const isSelected = isTradingViewNativeIndicator(value)
+              ? getTradingViewNativeActiveMainIndicators(current).has(value)
+              : getTradingViewNativeSubIndicatorInstances(current).some(
+                  (instance) =>
+                    instance.indicator === value &&
+                    (mobileAxes
+                      ? isTradingViewNativeSubIndicatorPaneVisible(instance)
+                      : instance.isVisible !== false),
+                );
+            return updateTradingViewNativeIndicatorActiveState({
+              active: !isSelected,
+              indicator: value,
+              maxSelectableSubIndicatorCount,
+              settings: current,
+              requireVisiblePlots: mobileAxes,
+            });
+          });
+          return;
+        }
+        handleIndicatorChange(value, !activeIndicatorValues.has(value));
       },
-      [activeIndicatorValues, handleIndicatorChange],
+      [
+        activeIndicatorValues,
+        handleIndicatorChange,
+        isStandalonePerpsChart,
+        maxSelectableSubIndicatorCount,
+        mobileAxes,
+        setIndicatorSettings,
+      ],
     );
     const handleIndicatorSelectionConfirm = useCallback(
       ({

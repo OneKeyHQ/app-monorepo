@@ -86,6 +86,7 @@ import {
 } from '../utils/subIndicatorRender';
 
 import {
+  type ITradingViewNativeChartRuntime,
   type ITradingViewNativeChartSize,
   createTradingViewNativeChartRuntime,
   navigateTradingViewNativeChartRuntime,
@@ -188,6 +189,11 @@ function useOneKeyWatermarkSvg(): SkSVG | null {
 }
 // Fallback for a canvas size that never matches the pane count.
 const SUB_INDICATOR_RESIZE_HOLD_TIMEOUT_MS = 300;
+
+type IChartHistory = Pick<
+  ITradingViewNativeChartRuntime,
+  'points' | 'indicatorSeries' | 'subIndicatorPanes'
+>;
 
 const EMPTY_SUB_INDICATOR_PANES: readonly ITradingViewNativeSubIndicatorRenderPane[] =
   [];
@@ -1053,6 +1059,13 @@ export const TradingViewNativeChart = memo(
       if (
         previousPictureInput.candleIntervalSeconds !== candleIntervalSeconds
       ) {
+        // Pass plain chart data in one string. Worklets otherwise clones each
+        // candle and indicator value individually on the JS thread.
+        const history = JSON.stringify({
+          points,
+          indicatorSeries,
+          subIndicatorPanes,
+        });
         const freshRuntime = createTradingViewNativeChartRuntime({
           candleIntervalSeconds,
           candleTimeMode,
@@ -1061,10 +1074,10 @@ export const TradingViewNativeChart = memo(
           chartType,
           currentPriceLabel,
           hasVolume,
-          indicatorSeries,
+          indicatorSeries: [],
           initialRightOffset,
-          points,
-          subIndicatorPanes,
+          points: [],
+          subIndicatorPanes: [],
         });
         scheduleOnUI(() => {
           'worklet';
@@ -1076,7 +1089,7 @@ export const TradingViewNativeChart = memo(
             return;
           }
           const sizedRuntime = resizeTradingViewNativeChartRuntime(
-            freshRuntime,
+            { ...freshRuntime, ...(JSON.parse(history) as IChartHistory) },
             chartRuntime.value.size,
             priceAxisWidth.value,
           );
@@ -1086,12 +1099,21 @@ export const TradingViewNativeChart = memo(
         });
         return;
       }
-      const replacementPoints = shouldReplaceAllPoints ? points : null;
-      const replacementIndicatorSeries = shouldReplaceAllIndicatorSeries
-        ? indicatorSeries
-        : null;
-      const replacementSubIndicatorPanes =
-        subIndicatorPanesUpdate.replacementPanes;
+      // Keep live ticks incremental. A history backfill or a settings change
+      // only needs to transfer the series being replaced.
+      const replacement =
+        shouldReplaceAllPoints ||
+        shouldReplaceAllIndicatorSeries ||
+        subIndicatorPanesUpdate.replacementPanes
+          ? JSON.stringify({
+              points: shouldReplaceAllPoints ? points : undefined,
+              indicatorSeries: shouldReplaceAllIndicatorSeries
+                ? indicatorSeries
+                : undefined,
+              subIndicatorPanes:
+                subIndicatorPanesUpdate.replacementPanes ?? undefined,
+            })
+          : undefined;
       const latestSubIndicatorPaneValues =
         subIndicatorPanesUpdate.latestPaneValues;
       const latestPoint = points[points.length - 1] ?? null;
@@ -1104,11 +1126,14 @@ export const TradingViewNativeChart = memo(
         'worklet';
 
         const runtime = chartRuntime.value;
+        const history = replacement
+          ? (JSON.parse(replacement) as Partial<IChartHistory>)
+          : undefined;
         const nextPoints =
-          replacementPoints ??
+          history?.points ??
           (latestPoint ? [...runtime.points.slice(0, -1), latestPoint] : []);
         const nextIndicatorSeries =
-          replacementIndicatorSeries ??
+          history?.indicatorSeries ??
           runtime.indicatorSeries.map((series, index) => {
             const latestValue = latestIndicatorSeriesValues[index];
             if (!latestValue || latestValue.key !== series.key) {
@@ -1122,7 +1147,7 @@ export const TradingViewNativeChart = memo(
             };
           });
         const nextSubIndicatorPanes =
-          replacementSubIndicatorPanes ??
+          history?.subIndicatorPanes ??
           applyTradingViewNativeSubIndicatorLatestPaneValues({
             hasLatestPoint: Boolean(latestPoint),
             latestPaneValues: latestSubIndicatorPaneValues,
