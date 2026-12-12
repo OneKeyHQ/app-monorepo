@@ -176,6 +176,21 @@ describe('planTradeSubscriptions', () => {
     );
   });
 
+  it('syncs off the route while the floating window is open, and only then', () => {
+    const plan = (hasFloatingChart: boolean) =>
+      planTradeSubscriptions({
+        activeInstrument: baseInstrument,
+        hasAccount: true,
+        hasFloatingChart,
+        orderBookOptions: { coin: 'BTC', assetId: 0 },
+        viewState: baseViewState,
+      });
+
+    // The window's panels can start and stop showing spot tokens there.
+    expect(plan(true).shouldSyncSubscriptions).toBe(true);
+    expect(plan(false).shouldSyncSubscriptions).toBe(false);
+  });
+
   it('changes the subscription state key when route-only subscription flags change', () => {
     const perpsOnlyPlan = planTradeSubscriptions({
       activeInstrument: baseInstrument,

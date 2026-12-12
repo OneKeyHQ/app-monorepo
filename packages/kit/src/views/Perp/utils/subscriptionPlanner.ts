@@ -35,6 +35,8 @@ export interface ITradeSubscriptionPlan {
 export function planTradeSubscriptions(params: {
   activeInstrument: IActiveTradeInstrument;
   hasAccount: boolean;
+  /** The floating window shows live data wherever the page is. */
+  hasFloatingChart?: boolean;
   balanceNeedsMarks?: boolean;
   orderBookOptions?: IPerpsActiveOrderBookOptionsAtom;
   viewState: ITradeRouteViewState;
@@ -65,9 +67,10 @@ export function planTradeSubscriptions(params: {
   const enableLedgerUpdates =
     hasAccount && viewState.infoPanelTab === 'Account';
 
-  const shouldSyncSubscriptions = viewState.routeFocused
-    ? shouldSyncSelectorSubscriptions || Boolean(instrumentCoin)
-    : shouldSyncSelectorSubscriptions;
+  const shouldSyncSubscriptions =
+    viewState.routeFocused || params.hasFloatingChart
+      ? shouldSyncSelectorSubscriptions || Boolean(instrumentCoin)
+      : shouldSyncSelectorSubscriptions;
 
   return {
     enableLedgerUpdates,

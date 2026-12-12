@@ -871,6 +871,15 @@ function useHyperliquidAccountSelect() {
   }, [isFocused, checkPerpsAccountStatus]);
 }
 
+// The floating window of the web and the desktop app shows the account's
+// positions, orders and fills wherever the user is in the app, so the data
+// keeps flowing while it is open, as on the Perp route.
+function useHasFloatingChart() {
+  return Boolean(
+    useSyncExternalStore(floatingChart.subscribe, floatingChart.getState).host,
+  );
+}
+
 function WebSocketSubscriptionUpdate() {
   const [loadingInfo] = usePerpsAccountLoadingInfoAtom();
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
@@ -916,9 +925,11 @@ function WebSocketSubscriptionUpdate() {
   const syncSequenceRef = useRef(0);
 
   const [balanceNeedsMarks] = usePerpsBalanceNeedsMarksAtom();
+  const hasFloatingChart = useHasFloatingChart();
   const subscriptionPlan = planTradeSubscriptions({
     activeInstrument: activeTradeInstrumentRef.current,
     hasAccount: !!accountAddress,
+    hasFloatingChart,
     balanceNeedsMarks,
     orderBookOptions: activeOrderBookOptionsRef.current,
     viewState: tradeRouteViewStateRef.current,
@@ -1417,12 +1428,7 @@ function AutoPauseSubscriptions() {
   // BG confirmed a liveness recovery while the focus derivation still read
   // blurred; unlock/app-resume then treat Perp as focused until a real edge.
   const recoveredWhileBlurredRef = useRef(false);
-  // The floating window of the web and the desktop app shows the account's
-  // positions, orders and fills wherever the user is in the app, so the data
-  // keeps flowing while it is open, as on the Perp route.
-  const hasFloatingChart = Boolean(
-    useSyncExternalStore(floatingChart.subscribe, floatingChart.getState).host,
-  );
+  const hasFloatingChart = useHasFloatingChart();
   const hasFloatingChartRef = useRef(hasFloatingChart);
   hasFloatingChartRef.current = hasFloatingChart;
   useListenTabFocusState(ETabRoutes.Perp, (isFocus: boolean) => {
