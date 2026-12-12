@@ -97,7 +97,6 @@ const mockFetchTokenList = jest.fn<
 const mockLoadAllNetworks = jest.fn<Promise<void>, unknown[]>();
 const mockLookUpByContract = jest.fn<Promise<ISwapToken[]>, [unknown]>();
 const mockToastError = jest.fn<void, [unknown]>();
-const mockSearchLog = jest.fn<void, [unknown]>();
 const mockLoadSelectedToken = jest.fn<Promise<void>, unknown[]>();
 let mockRefreshRequested = { from: false, to: false };
 const mockSetRefreshRequested = jest.fn(
@@ -136,11 +135,13 @@ jest.mock('@onekeyhq/components', () => ({
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+const mockLogTokenSelectorSearch = jest.fn<void, [unknown]>();
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     swap: {
       tokenSelectorSearch: {
-        swapTokenSelectorSearch: (params: unknown) => mockSearchLog(params),
+        swapTokenSelectorSearch: (params: unknown) =>
+          mockLogTokenSelectorSearch(params),
       },
     },
   },
@@ -1509,6 +1510,30 @@ describe('useSwapTokenList loading lifecycle', () => {
     unmount();
   });
 
+  it('logs a finished search without the typed text', async () => {
+    mockSelectedNetwork = network;
+    mockFetchTokenList.mockResolvedValue([token]);
+    const { result, unmount } = renderSearchList(
+      'abandon ability able about above absent',
+      1,
+    );
+    await waitFor(() =>
+      expect(getDisplayedTokens(result.current)).toEqual([token]),
+    );
+    expect(mockLogTokenSelectorSearch).toHaveBeenCalledTimes(1);
+    expect(mockLogTokenSelectorSearch).toHaveBeenCalledWith({
+      resultCount: 1,
+      networkId: network.networkId,
+      networkName: network.name,
+      network: network.name,
+      direction: ESwapDirectionType.FROM,
+      from: ESwapTabSwitchType.SWAP,
+      tokenRole: 'from',
+      tokenListType: 'swap',
+    });
+    unmount();
+  });
+
   it('waits for the new search round to settle even when its debounced text matches the previous round', async () => {
     mockFetchTokenList.mockResolvedValue([token]);
     const { result, rerender, unmount } = renderHook(
@@ -1775,7 +1800,7 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
     expect(result.current.searchNetworkId).toBe(allNetwork.networkId);
     expect(searchedKeywords()).toEqual([]);
     expect(mockLookUpByContract).not.toHaveBeenCalled();
-    expect(mockSearchLog).not.toHaveBeenCalled();
+    expect(mockLogTokenSelectorSearch).not.toHaveBeenCalled();
     unmount();
   });
 
@@ -1936,7 +1961,7 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
     ]);
     expect(result.current.contractLookup.suggestions).toEqual([]);
     expect(searchedKeywords()).toEqual([]);
-    expect(mockSearchLog).not.toHaveBeenCalled();
+    expect(mockLogTokenSelectorSearch).not.toHaveBeenCalled();
     unmount();
   });
 

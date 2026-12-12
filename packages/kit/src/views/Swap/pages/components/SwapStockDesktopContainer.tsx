@@ -50,6 +50,10 @@ import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/compo
 import { useStockDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
 import { SwapStockGetMore } from '@onekeyhq/kit/src/views/Swap/components/SwapStockGetMore';
 import {
+  SwapStockIncomingFunds,
+  useSwapStockIncomingFunds,
+} from '@onekeyhq/kit/src/views/Swap/components/SwapStockIncomingFunds';
+import {
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
   useSettingsPersistAtom,
@@ -866,6 +870,10 @@ function StockTradeHeaderSkeleton() {
   );
 }
 
+// Room for the incoming funds pill under the balance row. A fixed row keeps
+// the card height steady while the pill swaps its spinner for an icon.
+const STOCK_AMOUNT_INPUT_FOOTER_HEIGHT = 32;
+
 // Exported for its wiring test.
 export function StockAmountInput({
   fetchLoading,
@@ -873,12 +881,16 @@ export function StockAmountInput({
   deferInitialContent,
   forceLoading,
   storeName,
+  footer,
 }: Pick<ISwapStockDesktopContainerProps, 'fetchLoading' | 'storeName'> & {
   amountInputState: ReturnType<typeof useSwapStockAmountInputState>;
   deferInitialContent: boolean;
   forceLoading?: boolean;
+  footer?: ReactNode;
 }) {
-  const height = useSwapStockSelection() ? 114 : 124;
+  const height =
+    (useSwapStockSelection() ? 114 : 124) +
+    (footer ? STOCK_AMOUNT_INPUT_FOOTER_HEIGHT : 0);
   const intl = useIntl();
   const {
     amountFiatValue,
@@ -1084,6 +1096,11 @@ export function StockAmountInput({
         disabled={!balanceActionsReady}
         onSelectPercentageStage={onSelectPercentageStage}
       />
+      {footer ? (
+        <XStack px="$3.5" pb="$3" justifyContent="flex-end">
+          {footer}
+        </XStack>
+      ) : null}
     </YStack>
   );
 }
@@ -1287,6 +1304,22 @@ function StockTradeTicket({
     quoteMarketClosed: isCurrentQuoteMarketClosed,
     scopeKey: quoteScopeKey,
   });
+  const incomingFundsToken =
+    displayAmountInputState.isBuySide && !showStockTradeIdentitySkeleton
+      ? displayAmountInputState.inputToken
+      : undefined;
+  const incomingFunds = useSwapStockIncomingFunds({
+    token: incomingFundsToken,
+    receiverAddress: displayAmountInputState.balanceAccountAddress,
+  });
+  const incomingFundsPill =
+    incomingFundsToken && incomingFunds.funds ? (
+      <SwapStockIncomingFunds
+        token={incomingFundsToken}
+        funds={incomingFunds.funds}
+        onOpen={incomingFunds.onOpen}
+      />
+    ) : null;
   const stockActionGate = (
     <StockActionGate
       alerts={alerts}
@@ -1315,6 +1348,7 @@ function StockTradeTicket({
           deferInitialContent={deferInitialAmountContent}
           forceLoading={showStockTradeIdentitySkeleton}
           storeName={storeName}
+          footer={incomingFundsPill}
         />
         <StockEstimatedReceive
           model={receiveModel}
