@@ -227,6 +227,20 @@ describe('TradingViewNative K-line in the desktop renderer', () => {
     expect(mockSubscribeRealtime).not.toHaveBeenCalled();
   });
 
+  it('retries the refresh of a window that gets focus back', async () => {
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: STOCK_SOURCE }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(1));
+    emitDesktopAppState('blur');
+
+    mockFetchHistory.mockRejectedValueOnce(new Error('offline'));
+    emitDesktopAppState('active');
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(3), {
+      timeout: 3000,
+    });
+  });
+
   it('ignores the unknown app state of a fullscreen toggle', async () => {
     const { result } = renderHook(() =>
       useTradingViewNativeKLine({ source: STOCK_SOURCE }),
