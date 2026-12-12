@@ -24,6 +24,12 @@ import type {
   RspackPluginInstance,
 } from '@rspack/core';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { createBuildManifest } =
+  require('../../apps/ext/scripts/lib/firefox-build') as {
+    createBuildManifest: () => object;
+  };
+
 const platform = 'ext';
 
 const compilerNames = {
@@ -59,6 +65,31 @@ function createExtensionBootAssetsPlugin(): RspackPluginInstance {
                 ),
               );
             },
+          );
+        },
+      );
+    },
+  };
+}
+
+function createFirefoxBuildManifestPlugin(): RspackPluginInstance {
+  return {
+    apply(compiler: Compiler): void {
+      compiler.hooks.thisCompilation.tap(
+        'FirefoxBuildManifestPlugin',
+        (compilation) => {
+          compilation.hooks.processAssets.tap(
+            {
+              name: 'FirefoxBuildManifestPlugin',
+              stage: rspack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL,
+            },
+            () =>
+              compilation.emitAsset(
+                'firefox-build.json',
+                new rspack.sources.RawSource(
+                  `${JSON.stringify(createBuildManifest(), null, 2)}\n`,
+                ),
+              ),
           );
         },
       );
@@ -263,7 +294,7 @@ function removeDefaultHtmlPlugin(config: RspackOptions): void {
 }
 
 function getSwcTargets(): Record<string, string> {
-  return targetBrowser === 'firefox' ? { firefox: '115' } : { chrome: '111' };
+  return targetBrowser === 'firefox' ? { firefox: '128' } : { chrome: '111' };
 }
 
 function createCompilerConfig({
@@ -314,6 +345,20 @@ function createCompilerConfig({
     ...plugins,
     createChromeExtensionV3ViolationPlugin(),
   ];
+  if (targetBrowser === 'firefox') {
+    config.plugins.push(
+      new rspack.NormalModuleReplacementPlugin(
+        /[\\/]core-js[\\/](?:library[\\/])?modules[\\/]_global\.js$/,
+        path.resolve(__dirname, 'shims/core-js-global.js'),
+      ),
+    );
+    config.module = config.module || {};
+    config.module.rules = config.module.rules || [];
+    config.module.rules.push({
+      test: /[\\/]@zip\.js[\\/]zip\.js[\\/]lib[\\/]zip-core-base\.js$/,
+      loader: path.resolve(__dirname, 'loaders/zip-base-uri-loader.js'),
+    });
+  }
   return config;
 }
 
@@ -392,6 +437,23 @@ function enableEntryVendorSplit(
     cacheGroups: {
       default: false,
       defaultVendors: false,
+      ...(compilerName === compilerNames.background &&
+      targetBrowser === 'firefox'
+        ? {
+            default: {
+              chunks: 'async' as const,
+              minChunks: 2,
+              reuseExistingChunk: true,
+              priority: -20,
+            },
+            defaultVendors: {
+              chunks: 'async' as const,
+              test: /[\\/]node_modules[\\/]/,
+              reuseExistingChunk: true,
+              priority: -10,
+            },
+          }
+        : {}),
       vendor: {
         test: /[\\/]node_modules[\\/]/,
         name: `${compilerName}-vendor`,
@@ -401,9 +463,14 @@ function enableEntryVendorSplit(
     },
   };
   config.output = config.output || {};
-  config.output.asyncChunks = false;
+  // Firefox's DOM event page can load lazy SDK chunks through script tags.
+  // Chrome's service worker must keep all imported modules in its boot files.
+  config.output.asyncChunks =
+    compilerName === compilerNames.background && targetBrowser === 'firefox';
   config.output.chunkLoading =
-    compilerName === compilerNames.background ? 'import-scripts' : 'jsonp';
+    compilerName === compilerNames.background && targetBrowser !== 'firefox'
+      ? 'import-scripts'
+      : 'jsonp';
 }
 
 function createPagesConfig(basePath: string): RspackOptions {
@@ -424,13 +491,22 @@ function createPagesConfig(basePath: string): RspackOptions {
     entry: {
       [entries.uiPopup]: path.join(basePath, 'src/entry/ui-popup.tsx'),
       [entries.uiPasskey]: path.join(basePath, 'src/entry/ui-passkey.tsx'),
-      [entries.offscreen]: path.join(basePath, 'src/entry/offscreen.ts'),
+      ...(targetBrowser !== 'firefox'
+        ? { [entries.offscreen]: path.join(basePath, 'src/entry/offscreen.ts') }
+        : {}),
     },
     plugins: [
       ...uiHtmlPlugins,
       createHtmlPlugin({ name: entries.uiPasskey, basePath }),
-      createHtmlPlugin({ name: entries.offscreen, basePath }),
+      ...(targetBrowser !== 'firefox'
+        ? [createHtmlPlugin({ name: entries.offscreen, basePath })]
+        : []),
       createCopyPlugin(basePath),
+      ...(!isDev &&
+      targetBrowser === 'firefox' &&
+      process.env.ONEKEY_REPRODUCIBLE_BUILD === '1'
+        ? [createFirefoxBuildManifestPlugin()]
+        : []),
       ...(!isDev ? [createExtensionBootAssetsPlugin()] : []),
     ],
   });
@@ -476,7 +552,7 @@ function createBackgroundConfig(basePath: string): RspackOptions {
         filename: 'background.bundle.js',
         ...(isDev ? { runtime: false } : {}),
         ...(isDev ? { chunkLoading: false } : {}),
-        asyncChunks: false,
+        asyncChunks: targetBrowser === 'firefox',
       },
     },
     plugins: [createHtmlPlugin({ name: entries.background, basePath })],
