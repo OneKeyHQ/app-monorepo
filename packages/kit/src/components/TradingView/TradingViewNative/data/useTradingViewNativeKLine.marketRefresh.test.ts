@@ -19,7 +19,14 @@ import type { ITradingViewNativeSource } from '../types';
 interface IMarketRefreshMockBag {
   fetchMarketTokenKline: jest.Mock<
     Promise<IMarketTokenKLineResponse>,
-    [{ interval?: string; timeFrom?: number; timeTo?: number }]
+    [
+      {
+        autoToast?: boolean;
+        interval?: string;
+        timeFrom?: number;
+        timeTo?: number;
+      },
+    ]
   >;
   fetchTokenChart: jest.Mock<
     Promise<IMarketTokenChart>,
@@ -345,6 +352,10 @@ describe('TradingViewNative K-line of a Market chart without a realtime feed', (
     await advance(1);
     expect(fetchMarketTokenKline).toHaveBeenCalledTimes(3);
     expect(getCloses(result)).toEqual([[CURRENT_CANDLE, 105]]);
+    // Only the timer's requests fail without a toast.
+    expect(
+      fetchMarketTokenKline.mock.calls.map(([request]) => request.autoToast),
+    ).toEqual([undefined, false, false]);
   });
 
   it('keeps the no-data view while the timer refreshes the chart', async () => {

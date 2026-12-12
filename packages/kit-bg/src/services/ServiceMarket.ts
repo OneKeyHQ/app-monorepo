@@ -506,28 +506,37 @@ class ServiceMarket extends ServiceBase {
       tokenAddress?: string;
     },
   ) {
-    const client = await this.getClient(EServiceEndpointEnum.Utility);
-    const response = await client.get<{
-      data: IMarketTokenChart;
-    }>('/utility/v1/market/token/chart', {
-      params: {
-        coingeckoId,
-        days,
-        networkId: options?.networkId,
-        points: !platformEnv.isNative || platformEnv.isNativeIOSPad ? 500 : 200,
-        tokenAddress: options?.tokenAddress,
-      },
-      ...(options?.autoHandleError === false ? { autoHandleError: false } : {}),
-      ...(options?.requestCurrency
-        ? {
-            headers: {
-              'x-onekey-request-currency': options.requestCurrency,
-            },
-          }
-        : {}),
-    });
-    const { data } = response.data;
-    return data;
+    try {
+      const client = await this.getClient(EServiceEndpointEnum.Utility);
+      const response = await client.get<{
+        data: IMarketTokenChart;
+      }>('/utility/v1/market/token/chart', {
+        params: {
+          coingeckoId,
+          days,
+          networkId: options?.networkId,
+          points:
+            !platformEnv.isNative || platformEnv.isNativeIOSPad ? 500 : 200,
+          tokenAddress: options?.tokenAddress,
+        },
+        ...(options?.autoHandleError === false
+          ? { autoHandleError: false }
+          : {}),
+        ...(options?.requestCurrency
+          ? {
+              headers: {
+                'x-onekey-request-currency': options.requestCurrency,
+              },
+            }
+          : {}),
+      });
+      const { data } = response.data;
+      return data;
+    } catch (error) {
+      if (options?.autoHandleError === false)
+        errorToastUtils.toastIfErrorDisable(error);
+      throw error;
+    }
   }
 
   @backgroundMethod()

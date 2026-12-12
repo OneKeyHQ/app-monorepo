@@ -35,7 +35,8 @@ const MARKET_NATIVE_HISTORY_PAGE_SIZE = 200;
 const MARKET_HISTORY_REQUEST_CANDLE_COUNT = 2000;
 // A chart without the websocket feed reloads its latest candles on this
 // timer. A refresh tries once: one request, or one to each source while
-// neither has candles. Same pace as the Asset provider.
+// neither has candles. The first candles of a sparse 1m or 5m chart also
+// load its older windows, as at opening. Same pace as the Asset provider.
 const MARKET_HISTORY_REFRESH_INTERVAL = 30_000;
 const MARKET_HISTORY_SOURCE_CACHE_MAX_SIZE = 100;
 
@@ -128,6 +129,7 @@ export function createTradingViewNativeMarketDataProvider({
         timeFrom,
         timeTo,
         autoHandleError: false,
+        autoToast: autoHandleError,
         kLineDataFallback:
           selectedHistorySource === 'primary'
             ? undefined
