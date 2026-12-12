@@ -216,6 +216,23 @@ test('workflow and shell globs do not hide later inline anchors', () => {
   }
 });
 
+test('distinguishes documented import restrictions from source violations', () => {
+  const source = 'packages/kit/src/consumer.ts';
+  const diffText = [
+    ['CLAUDE.md', 'Never import localDbInstance directly.'],
+    ['.oxlintrc.json', '"group": ["**/localDbInstance"]'],
+    [source, "import db from './localDbInstance';"],
+  ]
+    .flatMap(([file, line]) => [
+      `diff --git a/${file} b/${file}`,
+      '@@ -0,0 +1 @@',
+      `+${line}`,
+    ])
+    .join('\n');
+  const { signals } = extractArchFacts({ diffText });
+  assert.deepEqual(signals.restrictedImportFiles, [source]);
+});
+
 test('keeps static redlines and unanswered privacy and security checks', async () => {
   const logging = 'packages/components/src/actions/fixture.ts';
   const restricted = 'packages/kit-bg/src/fixture.ts';

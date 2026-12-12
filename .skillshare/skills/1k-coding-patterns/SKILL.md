@@ -6,21 +6,7 @@ allowed-tools: Read, Grep, Glob, Write, Edit
 
 # OneKey Coding Patterns and Best Practices
 
-## Quick Reference
-
-| Topic | Guide | Key Points |
-|-------|-------|------------|
-| Promise handling | [promise-handling.md](references/rules/promise-handling.md) | Always await or use `void`, never floating promises |
-| React components | [react-components.md](references/rules/react-components.md) | Named imports, functional components, no FC type |
-| Restricted patterns | [restricted-patterns.md](references/rules/restricted-patterns.md) | Forbidden: `toLocaleLowerCase`, direct hd-core import |
-| Date formatting | [date-formatting.md](references/date-formatting.md) | Use OneKey `dateUtils`, not native date formatting |
-| Error handling | [error-handling.md](references/error-handling.md) | Preserve errors across RPC/runtime boundaries |
-
-## Related Skills
-
-- `/1k-i18n` - Internationalization and translations
-- `/1k-cross-platform` - Platform-specific code
-- `/1k-code-quality` - Linting and code quality
-- `/1k-performance` - Performance optimization
-- `/1k-state-management` - Jotai atom patterns
-- `/1k-architecture` - Project structure and import rules
+- [Promise handling](references/rules/promise-handling.md) and [React components](references/rules/react-components.md)
+- [Date display and locale changes](references/date-formatting.md)
+- [Error propagation across runtimes](references/error-handling.md)
+- [Repository constraints](../../../CLAUDE.md#code-and-dependencies), [lint diagnostics](../1k-code-quality/SKILL.md) and [translation workflow](../1k-i18n/SKILL.md)

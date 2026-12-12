@@ -41,7 +41,8 @@ Apply the checks relevant to the change. Keep section numbers stable for case st
 
 ## 6. Unit Tests
 
-- [ ] Cover changed behavior and regression cases with focused tests, e.g. `yarn jest --runTestsByPath <test-file>`.
+- [ ] For logic changes, add or update tests for the happy path and applicable empty, null and error cases. For fixes, reproduce the original bug.
+- [ ] Run `yarn jest --runTestsByPath <test-file>` and require a passing result. The commit and PR profiles do not run these tests.
 
 ## 7. Lint & Type Check
 

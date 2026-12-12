@@ -8,9 +8,9 @@ Use `.skillshare/skills` for task-specific workflows.
 - Preserve existing behavior outside the requested change. Isolate platform fixes
   with platform files or `Platform.select`. Avoid fallback `never[]`, avoidable
   `any` and unjustified `@ts-ignore`. Comment non-obvious logic in English.
-- Use `toLowerCase()` / `toUpperCase()`, never locale variants.
-- Load `@onekeyfe/hd-core` via `await CoreSDKLoader()`. Use `localDb`.
-  Never import the SDK or `localDbInstance` directly.
+- Keep identifiers locale-independent. Use [CoreSDKLoader](packages/shared/src/hardware/coreSdkLoader.ts)
+  for runtime SDK access and [localDb](packages/kit-bg/src/dbs/local/localDb.ts)
+  for background DB access. See [Oxlint restrictions](.oxlintrc.json).
 - Never hand-edit generated translations (`translations.ts`, `localeJsonMap.ts`,
   locale JSON). Use `1k-i18n` for synchronization.
 - Follow `1k-patch-package-workflow` for third-party patches. Exclude build artifacts.
@@ -73,6 +73,6 @@ target platform first.
   `yarn agent:check --profile pr` before PR readiness. Both can auto-fix files.
   Never commit failing checks. For remote status use
   `yarn agent:check --profile ci --pr <number>` (writes logs).
-- See `1k-code-quality` for diagnostics and TypeScript 7 tooling.
+- See `1k-code-quality` for diagnostics and TypeScript tooling.
   Follow `apps/cli/AGENTS.md` for CLI work. External wallet skills live in
   `https://github.com/OneKeyHQ/onekey-wallet-skills`.

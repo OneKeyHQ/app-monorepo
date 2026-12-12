@@ -107,18 +107,32 @@ describe('repository skill workflows', () => {
     expect(instructions).toContain('#release-branch-detection-shared');
   });
 
-  it.each(['SKILL.md', 'references/rules/cross-platform.md'])(
-    'uses the platform flags and storage adapter in %s',
-    (file) => {
-      const guide = skill('cross-platform', file);
-      expect(guide).not.toMatch(
-        /platformEnv\.is(?:IOS|Android)\b|@react-native-async-storage/,
-      );
-      expect(guide).toContain('platformEnv.isNativeIOS');
-      expect(guide).toContain('platformEnv.isNativeAndroid');
-      expect(guide).toContain('@onekeyhq/shared/src/storage/appStorage');
-    },
-  );
+  it('uses platform and storage entry points from the checkout', () => {
+    const guide = skill('cross-platform');
+    expect(guide).not.toMatch(
+      /platformEnv\.is(?:IOS|Android)\b|@react-native-async-storage/,
+    );
+    expect(guide).toContain('/shared/src/platformEnv.ts)');
+    expect(guide).toContain('/shared/src/storage/appStorage.ts)');
+  });
+
+  it('links to platform requirements without freezing tool versions', () => {
+    const guide = skill(
+      'cross-platform',
+      'references/platform-requirements.md',
+    );
+    expect(guide).toContain('/apps/desktop/package.json)');
+    expect(guide).toContain('/gradle.properties)');
+    expect(guide).toContain('/Podfile.properties.json)');
+    expect(guide).not.toMatch(/\b\d+\.\d+(?:\.\d+)?\b/);
+  });
+
+  it('links to the date formatter and hook instead of copying option types', () => {
+    const guide = skill('coding-patterns', 'references/date-formatting.md');
+    expect(guide).toContain('/shared/src/utils/dateUtils.ts)');
+    expect(guide).toContain('/kit/src/hooks/useFormatDate.ts)');
+    expect(guide).not.toMatch(/(?:interface|type) IFormatDateOptions\b/);
+  });
 
   it('uses a targeted read-only Sentry diagnostic', () => {
     const instructions = skill('sentry', 'references/rules/ignoring-errors.md');
@@ -132,7 +146,7 @@ describe('repository skill workflows', () => {
     const names = Array.from(commands, ([, name]) => name);
     expect(names).toContain('app:web');
     expect(names.filter((name) => !scripts[name])).toEqual([]);
-    expect(skill('code-quality')).toContain('/1k-app-upgrade-test');
+    expect(skill('app-upgrade-test')).toContain('name: 1k-app-upgrade-test');
     expect(skill('code-quality')).not.toContain('/1k-test-version');
     expect(skill('jira-qa-handoff')).toContain(
       '1k-dev-commands/references/git-workflow.md',
@@ -203,16 +217,13 @@ describe('repository skill workflows', () => {
   });
 
   it('reserves full lint for CI', () => {
-    const lint = skill('code-quality', 'references/rules/fix-lint.md');
+    const lint = skill('code-quality');
+    expect(lint).toContain('/.oxlintrc.json)');
     expect(lint).not.toMatch(/yarn lint 2>&1/);
   });
 
   it('leaves generated translations to the translation workflow', () => {
-    const patterns = skill(
-      'coding-patterns',
-      'references/rules/restricted-patterns.md',
-    );
-    expect(patterns).toContain('1k-i18n/SKILL.md');
-    expect(patterns).toContain('localeJsonMap.ts');
+    expect(skill('coding-patterns')).toContain('1k-i18n/SKILL.md');
+    expect(skill('i18n')).toContain('localeJsonMap.ts');
   });
 });

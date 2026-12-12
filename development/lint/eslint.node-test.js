@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -515,4 +515,61 @@ test('checks Android Fabric props in local TSX spreads using oxlint scopes', () 
   } finally {
     fs.rmSync(fixtureDir, { recursive: true, force: true });
   }
+});
+
+test('package overrides keep SDK and local DB import restrictions', (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-imports-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const config = parseOxlintConfig(fs.readFileSync(OXLINT_CONFIG_PATH, 'utf8'));
+  fs.writeFileSync(
+    path.join(cwd, '.oxlintrc.json'),
+    JSON.stringify(createTypeAwareOxlintConfig(config)),
+  );
+
+  const packages = ['components', 'shared', 'kit-bg', 'kit', 'core'];
+  const expected = [];
+  for (const name of packages) {
+    const dir = path.join(cwd, 'packages', name, 'src');
+    fs.mkdirSync(dir, { recursive: true });
+    const cases = {
+      bad: [
+        "import '@onekeyfe/hd-core';",
+        "export * from '@onekeyfe/hd-core';",
+        "export const sdk = import('@onekeyfe/hd-core');",
+        "import './localDbInstance';",
+        "import './localDbInstance.native';",
+      ],
+      good: [
+        "import type { CoreApi } from '@onekeyfe/hd-core';",
+        "import { type Device } from '@onekeyfe/hd-core';",
+        "import './localDb';",
+        'export type Pair = [CoreApi, Device];',
+      ],
+    };
+    for (const [file, lines] of Object.entries(cases)) {
+      fs.writeFileSync(path.join(dir, `${file}.ts`), lines.join('\n'));
+    }
+    expected.push(
+      ...cases.bad.map((_, i) => `packages/${name}/src/bad.ts:${i + 1}`),
+    );
+  }
+
+  const result = spawnSync(
+    process.execPath,
+    [resolvePackageBinary('oxlint'), '--format', 'json', 'packages'],
+    { cwd, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 1, result.stderr);
+  const { diagnostics } = JSON.parse(result.stdout);
+  const errors = diagnostics.filter(
+    (d) => d.code === 'eslint(no-restricted-imports)' && d.severity === 'error',
+  );
+  assert.deepEqual(
+    errors
+      .map(
+        (d) => `${d.filename.replaceAll('\\', '/')}:${d.labels[0].span.line}`,
+      )
+      .toSorted(),
+    expected.toSorted(),
+  );
 });

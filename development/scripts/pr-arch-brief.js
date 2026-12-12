@@ -908,6 +908,7 @@ function buildPlatformMatrix(changedFiles, repoRoot) {
 }
 
 function checkRestrictedImports(filePath, lineText) {
+  if (!JS_SOURCE_FILE_RE.test(filePath)) return null;
   // Repository lint rules explicitly allow `import type` from `@onekeyfe/hd-core`.
   if (
     !/^\s*import\s+type\b/.test(lineText) &&

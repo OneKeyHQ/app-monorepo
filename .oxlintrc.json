@@ -175,12 +175,12 @@
           },
           {
             "group": ["@onekeyfe/hd-core"],
-            "message": "using `const {} = await CoreSDKLoader()` instead",
+            "message": "Load runtime values with await CoreSDKLoader().",
             "allowTypeImports": true
           },
           {
             "group": ["**/localDbInstance", "**/localDbInstance.native"],
-            "message": "import localDbInstance directly is not allowed, use localDb instead"
+            "message": "Import localDb to run the background check."
           },
           {
             "group": ["@onekeyhq/desktop/app/i18n"],
@@ -530,7 +530,8 @@
     // Prevent Android Fabric view-flattening reparent crashes (REACT-NATIVE-3RP).
     "onekey/no-unsafe-android-fabric-flattening": "error"
   },
-  // Package-specific rules (migrated from ESLint overrides)
+  // Each override replaces the full no-restricted-imports list.
+  // The package import fixtures in eslint.node-test.js check shared restrictions.
   "overrides": [
     {
       // packages/components - cannot import from kit or kit-bg + react_perf rules
@@ -549,6 +550,15 @@
                   "@react-native-async-storage/async-storage/**"
                 ],
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
+              },
+              {
+                "group": ["@onekeyfe/hd-core"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
               },
               {
                 "group": [
@@ -590,6 +600,15 @@
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
               },
               {
+                "group": ["@onekeyfe/hd-core"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
+              },
+              {
                 "group": ["@onekeyhq/kit", "@onekeyhq/kit/**"],
                 "message": "packages/shared must not import from @onekeyhq/kit (including import type) to prevent cross-layer TS type cycles."
               },
@@ -624,6 +643,15 @@
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
               },
               {
+                "group": ["@onekeyfe/hd-core"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
+              },
+              {
                 "group": ["tamagui"],
                 "message": "Please avoid using tamagui in this folder",
                 "allowTypeImports": true
@@ -656,6 +684,15 @@
                   "@react-native-async-storage/async-storage/**"
                 ],
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
+              },
+              {
+                "group": ["@onekeyfe/hd-core"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
               },
               {
                 "group": ["tamagui"],
@@ -702,6 +739,15 @@
                   "@react-native-async-storage/async-storage/**"
                 ],
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
+              },
+              {
+                "group": ["@onekeyfe/hd-core"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
               },
               {
                 "group": [
