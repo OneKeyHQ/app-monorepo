@@ -353,6 +353,28 @@ export function linkSwapStoreToSharedPair({
     store.sub(swapSelectToTokenAtom(), scheduleOwnPairPublish),
     store.sub(swapTypeSwitchAtom(), scheduleOwnPairPublish),
   ];
+  if (storeName === EJotaiContextStoreNames.swapHomeTradePanel) {
+    // Account changes can leave both tokens untouched. Refresh only the
+    // matching Home snapshot, without publishing a change to the Trade tab.
+    const syncRetainedOwner = () => {
+      if (isAdopting || !lastCompletePair) return;
+      const current = readSwapStorePair(store);
+      const accountKey = current.context?.accountKey;
+      if (
+        accountKey &&
+        accountKey !== lastCompletePair.accountKey &&
+        isSwapPairShareable(current) &&
+        isSameSwapPair(current, lastCompletePair)
+      ) {
+        lastCompletePair = { ...lastCompletePair, accountKey };
+      }
+    };
+    // The owner may already have changed before the store was linked.
+    syncRetainedOwner();
+    unsubscribes.push(
+      store.sub(swapSelectedTokensColdStartContextAtom(), syncRetainedOwner),
+    );
+  }
   sharedPairListeners.add(handleSharedPair);
   linkedStores.add(store);
 

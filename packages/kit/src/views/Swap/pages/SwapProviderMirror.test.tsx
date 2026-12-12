@@ -830,6 +830,23 @@ describe('a draft that was made on one Home network', () => {
     view.unmount();
   });
 
+  function leaveCompletePairOn(networkId: string) {
+    resetSwapSharedPair();
+    const store = leaveChosenPairOn(networkId);
+    store.set(swapNetworkConfigStatusAtom(), 'success');
+    store.set(swapNetworks(), [
+      {
+        networkId: arbitrum,
+        name: 'Arbitrum',
+        symbol: 'ETH',
+        supportSingleSwap: true,
+      },
+    ]);
+    const usdc = { ...arb, contractAddress: '0x02', symbol: 'USDC' };
+    store.set(swapSelectToTokenAtom(), usdc);
+    return { store, usdc };
+  }
+
   it.each([
     { owner: ownerA, status: 'success' },
     { owner: ownerB, status: 'success' },
@@ -837,20 +854,8 @@ describe('a draft that was made on one Home network', () => {
   ] as const)(
     'only paints the last complete pair for its owner on unsupported Home ($owner, initial defaults $status)',
     async ({ owner, status }) => {
-      resetSwapSharedPair();
-      const store = leaveChosenPairOn(arbitrum);
+      const { store, usdc } = leaveCompletePairOn(arbitrum);
       store.set(swapDefaultConfigStatusAtom(), status);
-      store.set(swapNetworkConfigStatusAtom(), 'success');
-      const usdc = { ...arb, contractAddress: '0x02', symbol: 'USDC' };
-      store.set(swapNetworks(), [
-        {
-          networkId: arbitrum,
-          name: 'Arbitrum',
-          symbol: 'ETH',
-          supportSingleSwap: true,
-        },
-      ]);
-      store.set(swapSelectToTokenAtom(), usdc);
       const unlink = linkSwapStoreToSharedPair({ store, storeName });
       const refreshed = { ...usdc, logoURI: 'https://example.com/usdc.png' };
       store.set(swapSelectToTokenAtom(), { ...refreshed, balanceParsed: '1' });
@@ -871,24 +876,33 @@ describe('a draft that was made on one Home network', () => {
     },
   );
 
+  it.each([true, false])(
+    'keeps the pair for the new owner on the next network without waiting for token details (linked=%s)',
+    async (linked) => {
+      const { store, usdc } = leaveCompletePairOn(arbitrum);
+      let unlink = linkSwapStoreToSharedPair({ store, storeName });
+      if (!linked) unlink();
+      const next = mountOn(ownerB, arbitrum);
+      if (!linked) unlink = linkSwapStoreToSharedPair({ store, storeName });
+      await Promise.resolve();
+      next.unmount();
+      unlink();
+      const view = mountOn(ownerB, 'algo--4160');
+      expect(store.get(swapSelectFromTokenAtom())).toEqual(arb);
+      expect(store.get(swapSelectToTokenAtom())).toEqual(usdc);
+      expect(
+        store.get(swapSelectedTokensColdStartContextAtom())?.accountKey,
+      ).toBe(ownerB);
+      view.unmount();
+      store.set(swapNetworks(), []);
+      store.set(swapNetworkConfigStatusAtom(), 'pending');
+      resetSwapSharedPair();
+    },
+  );
+
   it('isolates the previous account on the same unsupported network before linking the shared pair', () => {
-    resetSwapSharedPair();
     const networkId = 'algo--4160';
-    const store = leaveChosenPairOn(networkId);
-    store.set(swapNetworkConfigStatusAtom(), 'success');
-    store.set(swapNetworks(), [
-      {
-        networkId: arbitrum,
-        name: 'Arbitrum',
-        symbol: 'ETH',
-        supportSingleSwap: true,
-      },
-    ]);
-    store.set(swapSelectToTokenAtom(), {
-      ...arb,
-      symbol: 'USDC',
-      contractAddress: '0x02',
-    });
+    const { store } = leaveCompletePairOn(networkId);
     const detach = linkSwapStoreToSharedPair({ store, storeName });
     detach();
     const view = mountOn(ownerB, networkId);
