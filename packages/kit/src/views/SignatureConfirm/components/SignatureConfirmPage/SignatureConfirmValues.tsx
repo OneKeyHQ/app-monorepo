@@ -257,18 +257,20 @@ function useAddressLocalNames(local?: {
       skipValidateAddress: true,
     });
     return {
+      accountId,
       networkId,
       address,
       walletAccountName: info.walletAccountName,
       addressBookName: info.addressBookName,
     };
   }, [accountId, address, networkId]);
-  // The names read for another address, or for the same one on another network (the next request in a row), aren't
-  // this one's. The account isn't part of what a name is read by.
+  // The names read for another address, network or account (the next request in a row) aren't this one's: a contact
+  // goes by the network and the address, and of several wallet accounts holding an address the request's own is named.
   if (
     !result ||
     result.address !== address ||
-    result.networkId !== networkId
+    result.networkId !== networkId ||
+    result.accountId !== accountId
   ) {
     return [];
   }

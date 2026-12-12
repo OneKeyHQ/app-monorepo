@@ -158,7 +158,10 @@ describe('SignatureConfirmTags', () => {
     expect(screen.queryByTestId('tags')).toBeNull();
   });
 
-  it('drops a name read on another network while the same address is read again', async () => {
+  it.each([
+    ['on another network', { networkId: 'evm--56' }],
+    ['for another account', { accountId: 'hd-1--1' }],
+  ])('drops a name read %s while the same address is read again', async (_name, next) => {
     mockQueryAddress.mockResolvedValueOnce({
       addressBookName: 'Exchange deposit',
     });
@@ -168,14 +171,9 @@ describe('SignatureConfirmTags', () => {
     await waitFor(() =>
       expect(screen.getByText('Exchange deposit')).toBeTruthy(),
     );
-    // The same address text on another network: its own read hasn't come back yet.
+    // The same address text again: its own read hasn't come back yet.
     mockQueryAddress.mockReturnValueOnce(new Promise(() => {}));
-    rerender(
-      <SignatureConfirmTags
-        tags={[]}
-        local={{ ...local, networkId: 'evm--56' }}
-      />,
-    );
+    rerender(<SignatureConfirmTags tags={[]} local={{ ...local, ...next }} />);
     expect(screen.queryByText('Exchange deposit')).toBeNull();
   });
 
