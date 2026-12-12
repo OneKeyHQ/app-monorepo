@@ -19,6 +19,7 @@ import { setNativePromiseRejectionTrackingOptions } from '../../errors/nativePro
 
 import {
   buildBasicOptions,
+  redactSearchInputFromRequestBreadcrumb,
   sanitizeNavigationBreadcrumbsForLocalLog,
   sanitizeSentryEvent,
 } from './basicOptions';
@@ -126,6 +127,9 @@ export const initSentry = () => {
     enabled: basicOptions.enabled,
     maxBreadcrumbs: basicOptions.maxBreadcrumbs,
     beforeSend: nativeBeforeSend,
+    // Each recorded breadcrumb is copied to the native SDK, and the crash
+    // reports it sends do not pass through beforeSend.
+    beforeBreadcrumb: redactSearchInputFromRequestBreadcrumb,
   };
   init({
     dsn: process.env.SENTRY_DSN_REACT_NATIVE || '',

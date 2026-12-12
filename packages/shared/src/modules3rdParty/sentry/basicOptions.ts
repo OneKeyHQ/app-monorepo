@@ -199,6 +199,28 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
   };
 };
 
+// Request query parameters that carry what the user typed into a search field
+// (help center, dApp, market, stock, perps, token and network searches). The
+// text can be a pasted recovery phrase or private key, and request breadcrumbs
+// keep their URL.
+const SEARCH_INPUT_QUERY_PARAM_REGEXP =
+  /([?&](?:keyword|keywords|query)=)[^&#]*/gi;
+
+export const redactSearchInputFromRequestBreadcrumb = <
+  T extends { data?: Record<string, unknown> },
+>(
+  breadcrumb: T,
+): T => {
+  const url = breadcrumb.data?.url;
+  if (typeof url !== 'string') {
+    return breadcrumb;
+  }
+  const redactedUrl = url.replace(SEARCH_INPUT_QUERY_PARAM_REGEXP, '$1****');
+  return redactedUrl === url
+    ? breadcrumb
+    : { ...breadcrumb, data: { ...breadcrumb.data, url: redactedUrl } };
+};
+
 export type ISentrySanitizationErrorHandler = (
   errorMessage: string,
   stacktrace?: ISentrySanitizableStacktrace,
@@ -394,11 +416,11 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   if (shouldSkipSentry) {
     return null;
   }
-  // Filter out duplicate error messages
   if (Array.isArray(event.breadcrumbs)) {
-    event.breadcrumbs = event.breadcrumbs.filter(
-      (e) => e.category !== 'sentry.event' && e.level !== 'error',
-    );
+    event.breadcrumbs = event.breadcrumbs
+      // Filter out duplicate error messages
+      .filter((e) => e.category !== 'sentry.event' && e.level !== 'error')
+      .map(redactSearchInputFromRequestBreadcrumb);
   }
   return event;
 };

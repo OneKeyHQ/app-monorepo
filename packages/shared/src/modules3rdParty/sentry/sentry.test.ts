@@ -838,5 +838,66 @@ describe('buildBasicOptions', () => {
       expect(event.exception.values[0].value).toBe('Secret: **** **** ****');
       expect(onError).toHaveBeenCalledWith('Secret: **** **** ****', undefined);
     });
+
+    test('redacts typed search text from request breadcrumb URLs', () => {
+      const options = buildBasicOptions({ onError: jest.fn() });
+      const event: any = {
+        breadcrumbs: [
+          {
+            category: 'xhr',
+            data: {
+              method: 'GET',
+              url: `https://wallet.onekey.so/utility/v1/help-center/search?keyword=${encodeURIComponent(
+                TEST_MNEMONIC_12,
+              )}&limit=5`,
+              status_code: 200,
+            },
+          },
+          {
+            category: 'fetch',
+            data: {
+              url: '/utility/v2/market/search?Query=abandon%20ability#top',
+            },
+          },
+          {
+            category: 'xhr',
+            data: {
+              url: '/wallet/v1/network/chainlist?page=1&keywords=abandon',
+            },
+          },
+        ],
+      };
+
+      const result = callBeforeSend(options, event) as {
+        breadcrumbs: { data: Record<string, unknown> }[];
+      };
+
+      expect(
+        result.breadcrumbs.map((breadcrumb) => breadcrumb.data.url),
+      ).toEqual([
+        'https://wallet.onekey.so/utility/v1/help-center/search?keyword=****&limit=5',
+        '/utility/v2/market/search?Query=****#top',
+        '/wallet/v1/network/chainlist?page=1&keywords=****',
+      ]);
+      expect(result.breadcrumbs[0].data).toEqual(
+        expect.objectContaining({ method: 'GET', status_code: 200 }),
+      );
+    });
+
+    test('keeps request URLs without search text and other breadcrumbs', () => {
+      const options = buildBasicOptions({ onError: jest.fn() });
+      const breadcrumbs = [
+        {
+          category: 'xhr',
+          data: { url: '/utility/v1/market/detail?queryId=1&networkId=evm--1' },
+        },
+        { category: 'navigation', data: { from: '/market', to: '/perps' } },
+        { category: 'ui.click', message: 'button' },
+      ];
+
+      const result = callBeforeSend(options, { breadcrumbs });
+
+      expect(result.breadcrumbs).toEqual(breadcrumbs);
+    });
   });
 });

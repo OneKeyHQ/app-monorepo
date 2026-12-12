@@ -502,6 +502,16 @@ it('uses native search body width for mobile list columns without changing the l
   }
 });
 
+it('keeps the typed text out of the console', async () => {
+  const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    await search();
+    expect(consoleLog.mock.calls.flat()).not.toContain('match');
+  } finally {
+    consoleLog.mockRestore();
+  }
+});
+
 describe.each([
   ['desktop', true],
   ['mobile', false],

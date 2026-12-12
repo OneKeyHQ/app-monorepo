@@ -216,4 +216,54 @@ describe('initSentry', () => {
     );
     expect(event.breadcrumbs).toEqual([]);
   });
+
+  // Recorded breadcrumbs are copied to the native SDK, whose crash reports do
+  // not pass through beforeSend.
+  test('redacts typed search text from a request breadcrumb as it is recorded', () => {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports, global-require
+      const {
+        initSentry,
+      }: {
+        initSentry: () => void;
+      } = require('./index.native');
+
+      initSentry();
+    });
+
+    const beforeBreadcrumb = initMock.mock.calls[0][0].beforeBreadcrumb;
+    expect(beforeBreadcrumb).toBeDefined();
+
+    expect(
+      beforeBreadcrumb?.({
+        category: 'xhr',
+        type: 'http',
+        data: {
+          method: 'GET',
+          url: 'https://wallet.onekey.so/utility/v1/help-center/search?keyword=abandon%20ability%20able&limit=5',
+          status_code: 200,
+        },
+      }),
+    ).toEqual({
+      category: 'xhr',
+      type: 'http',
+      data: {
+        method: 'GET',
+        url: 'https://wallet.onekey.so/utility/v1/help-center/search?keyword=****&limit=5',
+        status_code: 200,
+      },
+    });
+
+    const otherBreadcrumbs = [
+      {
+        category: 'xhr',
+        data: { url: '/utility/v1/market/detail?queryId=1&networkId=evm--1' },
+      },
+      { category: 'navigation', data: { from: 'Home', to: 'WalletDetails' } },
+      { category: 'touch', message: 'button' },
+    ];
+    expect(
+      otherBreadcrumbs.map((breadcrumb) => beforeBreadcrumb?.(breadcrumb)),
+    ).toEqual(otherBreadcrumbs);
+  });
 });
