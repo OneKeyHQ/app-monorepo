@@ -2,6 +2,8 @@
 
 import { act, renderHook } from '@testing-library/react';
 
+import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
+
 import { getTradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
 
 import { useTradingViewNativeCompareSeries } from './useTradingViewNativeCompareSeries';
@@ -11,7 +13,16 @@ import type { ITradingViewNativeKLineInterval } from '../data/tradingViewNativeI
 
 let mockAppVisible = true;
 const mockAppListeners = new Set<(visible: boolean) => void>();
+const mockPoint: IMarketTokenKLineDataPoint = {
+  c: 2,
+  h: 3,
+  l: 1,
+  o: 2,
+  t: 1_700_000_000,
+  v: 10,
+};
 const mockLoaders: {
+  dispose: jest.Mock;
   setRealtimeInterval: jest.Mock;
   refreshLatest: jest.Mock;
 }[] = [];
@@ -26,6 +37,8 @@ jest.mock('@onekeyhq/components/src/hooks/useVisibilityChange', () => ({
 jest.mock('./compareSeriesLoader', () => ({
   getTradingViewNativeCompareTimeBlocks: () => [],
   TradingViewNativeCompareSeriesLoader: class {
+    dispose = jest.fn();
+
     setRealtimeInterval = jest.fn();
 
     refreshLatest = jest.fn();
@@ -42,10 +55,8 @@ jest.mock('./compareSeriesLoader', () => ({
 
     heal() {}
 
-    dispose() {}
-
     getSnapshot() {
-      return undefined;
+      return { points: [mockPoint], status: 'ready' };
     }
   },
 }));
@@ -135,4 +146,41 @@ it('follows the app on its own page', () => {
   expect(lastRealtimeInterval()).toBeNull();
   setAppVisible(true);
   expect(lastRealtimeInterval()).toBe(interval);
+});
+
+function renderSeries(initialSymbols: ITradingViewNativeCompareSymbol[]) {
+  return renderHook(
+    (props: { symbols: ITradingViewNativeCompareSymbol[] }) =>
+      useTradingViewNativeCompareSeries({
+        activeInterval: undefined,
+        displayedInterval: interval,
+        mainPoints: [],
+        symbols: props.symbols,
+      }),
+    { initialProps: { symbols: initialSymbols } },
+  );
+}
+
+it('keeps a hidden symbol loaded, so its legend row has a value', () => {
+  const [eth] = symbols;
+  const { rerender, result } = renderSeries([eth]);
+  const [loader] = mockLoaders;
+  expect(result.current.get(eth.key)?.points).toEqual([mockPoint]);
+
+  rerender({ symbols: [{ ...eth, hidden: true }] });
+  expect(loader.dispose).not.toHaveBeenCalled();
+  expect(mockLoaders).toHaveLength(1);
+  expect(result.current.get(eth.key)?.points).toEqual([mockPoint]);
+
+  // Off the chart, it stops.
+  rerender({ symbols: [] });
+  expect(loader.dispose).toHaveBeenCalledTimes(1);
+  expect(result.current.size).toBe(0);
+});
+
+it('loads a symbol that is hidden when the chart opens', () => {
+  const [eth] = symbols;
+  const { result } = renderSeries([{ ...eth, hidden: true }]);
+  expect(mockLoaders).toHaveLength(1);
+  expect(result.current.get(eth.key)?.points).toEqual([mockPoint]);
 });

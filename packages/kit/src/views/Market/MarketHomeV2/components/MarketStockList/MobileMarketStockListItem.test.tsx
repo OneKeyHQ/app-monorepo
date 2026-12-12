@@ -62,8 +62,25 @@ const stock: IMarketStockPublicItem = {
 };
 
 describe('MobileMarketStockListItem', () => {
-  it('leads with the company name, then the capped ticker and volume', () => {
+  it('shows the company name and only the uncapped ticker on a compact row', () => {
     render(<MobileMarketStockListItem item={stock} onPress={jest.fn()} />);
+
+    expect(screen.getByText('NVIDIA')).toBeTruthy();
+    expect(screen.getByTestId('stock-ticker').textContent).toBe('NVDA');
+    expect(
+      screen.getByTestId('stock-ticker').getAttribute('data-max-width'),
+    ).toBeNull();
+    expect(screen.queryByTestId('stock-volume')).toBeNull();
+  });
+
+  it('shows the capped ticker and the volume in two-column mode', () => {
+    render(
+      <MobileMarketStockListItem
+        item={stock}
+        onPress={jest.fn()}
+        bannerColumnMode="two"
+      />,
+    );
 
     expect(screen.getByText('NVIDIA')).toBeTruthy();
     expect(screen.getByTestId('stock-ticker').textContent).toBe('NVDA');
@@ -80,6 +97,7 @@ describe('MobileMarketStockListItem', () => {
         <MobileMarketStockListItem
           item={{ ...stock, volume24h }}
           onPress={jest.fn()}
+          bannerColumnMode="two"
         />,
       );
 

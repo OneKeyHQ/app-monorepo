@@ -58,7 +58,9 @@ export function resolveMarketColumnMode(
   return 'compact';
 }
 
-export function useMarketNativeListPresentation(): IMarketNativeListPresentation {
+export function useMarketNativeListPresentation({
+  labelVolumeSubtitle = false,
+}: { labelVolumeSubtitle?: boolean } = {}): IMarketNativeListPresentation {
   const intl = useIntl();
   const theme = useTheme();
   const themeVariant = useThemeVariant();
@@ -107,8 +109,15 @@ export function useMarketNativeListPresentation(): IMarketNativeListPresentation
         themeVariant === 'dark' ? theme.neutral6.val : theme.bgApp.val,
       tokenBorderColor:
         themeVariant === 'dark' ? theme.neutral2.val : undefined,
+      volumeSubtitleLabel: labelVolumeSubtitle
+        ? (value: string) =>
+            intl.formatMessage(
+              { id: ETranslations.market_vol_value },
+              { value },
+            )
+        : undefined,
     }),
-    [intl, theme, themeVariant],
+    [intl, labelVolumeSubtitle, theme, themeVariant],
   );
 }
 
@@ -193,19 +202,22 @@ export function NativeMarketList({
   const responsiveRows = useMemo(
     () =>
       rows.map((row) => {
-        const { metrics, volumeSubtitle, ...compactRow } =
+        const { metrics, volumeSubtitle, wideSubtitle, ...compactRow } =
           row as IResponsiveMarketRow;
         if (columnMode === 'compact' || !metrics) return compactRow;
+        const wideRow = wideSubtitle
+          ? { ...compactRow, ...wideSubtitle }
+          : compactRow;
         if (columnMode === 'three' && volumeSubtitle) {
           const {
             subtitle: _subtitle,
             subtitleSegments: _subtitleSegments,
             ...identityRow
-          } = compactRow;
+          } = wideRow;
           return { ...identityRow, metrics };
         }
         return {
-          ...compactRow,
+          ...wideRow,
           metrics: metrics.slice(0, columnMode === 'two' ? 2 : 3),
         };
       }),

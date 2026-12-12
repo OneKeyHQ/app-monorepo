@@ -291,6 +291,13 @@ jest.mock('../../components/EarnFormFooter', () => ({
   EarnFormFooter: () => null,
   useIsEarnActionInline: () => true,
 }));
+// The in-app keypad is native only, so these renders never show it
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountKeypad: () => null,
+  AmountKeypadPanel: () => null,
+  AmountKeypadShortcut: () => null,
+  AmountRejectShake: () => null,
+}));
 jest.mock('../../components/CalculationList', () => ({
   CalculationListItem: () => null,
 }));

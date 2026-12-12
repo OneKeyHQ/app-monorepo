@@ -66,17 +66,32 @@ export class PerpTokenSelectorScene extends BaseScene {
   }
 
   // NOTE: eventName is methodName, keep stable for analytics
+  // Logs an explicit allowlist and never the typed text: a search box takes
+  // anything a user pastes.
   @LogToServer()
   @LogToLocal({ level: 'info' })
-  public perpTokenSelectorSearch(params: {
+  public perpTokenSelectorSearch({
+    tradingUiMode,
+    resultCount,
+    activeTab,
+    sortField,
+    sortDirection,
+    walletType,
+  }: {
     tradingUiMode: IPerpsTradingUiMode;
-    query: string;
     resultCount: number;
     activeTab: string;
     sortField: string;
     sortDirection: string;
     walletType: string;
   }) {
-    return params;
+    return {
+      tradingUiMode,
+      resultCount,
+      activeTab,
+      sortField,
+      sortDirection,
+      walletType,
+    };
   }
 }
