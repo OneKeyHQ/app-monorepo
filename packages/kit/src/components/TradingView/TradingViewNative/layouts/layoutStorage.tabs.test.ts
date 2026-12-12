@@ -258,51 +258,10 @@ describe('layout drawing changes across tabs', () => {
     expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
   });
 
-  // An edit of the same drawings, started before, with or after the drop: it
-  // is dropped with the rest, or it is a change of its own that keeps the
-  // drawings as they were put back.
-  it.each(
-    [
-      { editor: 'the same tab', withLocks: true },
-      { editor: 'the same tab', withLocks: false },
-      { editor: 'another tab', withLocks: true },
-    ].flatMap((scene) =>
-      [-3, -2, -1, 0, 1, 2, 3, 4, 5].map((gap) => ({ ...scene, gap })),
-    ),
-  )(
-    'drops the changes around an edit of the same drawings on $editor ($gap requests apart, Web Locks: $withLocks)',
-    async ({ editor, gap, withLocks }) => {
-      if (!withLocks) installNavigator({});
-      mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
-      const tab = openTab();
-      const editing = editor === 'the same tab' ? tab : openTab();
-      await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
-
-      const drop = async () => {
-        await waitRequests(Math.max(0, -gap));
-        await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
-      };
-      const edit = async () => {
-        await waitRequests(Math.max(0, gap));
-        await editing.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]');
-      };
-      await Promise.all([drop(), edit()]);
-
-      const stored = mockSharedStorage().get(BTC_KEY);
-      const changed = await tab.hasTradingViewNativeLayoutDrawingChanges(
-        'perps',
-        'l1',
-      );
-      expect([stored, changed]).toEqual(
-        stored === '["saved BTC"]'
-          ? ['["saved BTC"]', false]
-          : ['["BTC line 2"]', true],
-      );
-      // Never the line that was dropped.
-      await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
-      expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
-    },
-  );
+  // An edit and a drop of the same drawings. Storage holds one side's write
+  // while the other side starts, so each case below is one order of the two:
+  // an edit made before the drop goes with the rest, a later one is a change
+  // of its own over the drawings as put back.
 
   it('drops an edit another tab is still storing', async () => {
     mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
@@ -329,6 +288,58 @@ describe('layout drawing changes across tabs', () => {
     ).resolves.toBe(false);
   });
 
+  it.each([
+    { step: 'puts the drawings back', held: BTC_KEY },
+    { step: 'takes them out of the backup', held: BACKUP_KEY },
+  ])('keeps an edit another tab makes while a drop $step', async ({ held }) => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const first = openTab();
+    const second = openTab();
+    await first.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+    // With another token in it, the backup is written back, not removed.
+    await first.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
+
+    const write = holdNextWrite(held);
+    const drop = first.discardTradingViewNativeLayoutDrawingChanges(
+      'perps',
+      'l1',
+    );
+    await write.taken;
+    const edit = second.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]');
+    await waitRequests(10);
+    write.letGo();
+    await Promise.all([drop, edit]);
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line 2"]');
+    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+    await expect(
+      first.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(true);
+
+    await first.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+  });
+
+  it.each([{ editor: 'another tab' }, { editor: 'the same tab' }])(
+    'keeps an edit $editor makes after a drop',
+    async ({ editor }) => {
+      mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+      const tab = openTab();
+      const editing = editor === 'the same tab' ? tab : openTab();
+      await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+
+      await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+      await editing.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]');
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line 2"]');
+      await expect(
+        tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+      ).resolves.toBe(true);
+
+      await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    },
+  );
+
   // An edit and a drop on one tab share the drawings' queue and the backup's
   // lock: neither may hold the one while it waits for the other.
   it('drops edits the same tab still has queued', async () => {
@@ -354,37 +365,41 @@ describe('layout drawing changes across tabs', () => {
     ).resolves.toBe(false);
   });
 
-  it('keeps edits the same tab makes halfway through a drop', async () => {
-    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
-    const tab = openTab();
-    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
-    await tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
+  it.each([{ locks: 'with' }, { locks: 'without' }])(
+    'keeps edits the same tab makes halfway through a drop, $locks Web Locks',
+    async ({ locks }) => {
+      if (locks === 'without') installNavigator({});
+      mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+      const tab = openTab();
+      await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+      await tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
 
-    // Storage is putting one token's drawings back, the other's turn is next.
-    const write = holdNextWrite(BTC_KEY);
-    const drop = tab.discardTradingViewNativeLayoutDrawingChanges(
-      'perps',
-      'l1',
-    );
-    await write.taken;
-    const edits = [
-      tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]'),
-      tab.writeChartLocalStorage(ETH_KEY, '["ETH line 2"]'),
-    ];
-    await waitRequests(10);
-    write.letGo();
-    await Promise.all([drop, ...edits]);
-    expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line 2"]');
-    expect(mockSharedStorage().get(ETH_KEY)).toBe('["ETH line 2"]');
-    await expect(
-      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
-    ).resolves.toBe(true);
+      // Storage is putting one token's drawings back, the other's turn is next.
+      const write = holdNextWrite(BTC_KEY);
+      const drop = tab.discardTradingViewNativeLayoutDrawingChanges(
+        'perps',
+        'l1',
+      );
+      await write.taken;
+      const edits = [
+        tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]'),
+        tab.writeChartLocalStorage(ETH_KEY, '["ETH line 2"]'),
+      ];
+      await waitRequests(10);
+      write.letGo();
+      await Promise.all([drop, ...edits]);
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line 2"]');
+      expect(mockSharedStorage().get(ETH_KEY)).toBe('["ETH line 2"]');
+      await expect(
+        tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+      ).resolves.toBe(true);
 
-    // They are changes of their own, over the drawings as put back.
-    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
-    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
-    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
-  });
+      // They are changes of their own, over the drawings as put back.
+      await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+      expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+    },
+  );
 
   it('keeps what it could not put back for another try', async () => {
     mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
