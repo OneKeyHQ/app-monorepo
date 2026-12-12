@@ -5,12 +5,14 @@ const mockGetEarnAssetsList = jest.fn<Promise<unknown>, unknown[]>();
 const mockCheckAmount = jest.fn<Promise<unknown>, [unknown]>();
 const mockBorrowCheckAmount = jest.fn<Promise<unknown>, [unknown]>();
 const mockToastError = jest.fn<void, [unknown]>();
+const mockToastMessage = jest.fn<void, [unknown]>();
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 const mockUseEarnFunding = jest.fn<unknown, [unknown]>();
 const mockReconcileDestination = jest.fn<Promise<unknown>, [unknown]>();
 const mockRefreshFunding = jest.fn<Promise<unknown>, [string]>();
 const mockReserveFunding = jest.fn<unknown, [unknown]>();
 const mockFundingHeld = jest.fn<boolean, [string]>();
+const mockReadHeldFunding = jest.fn<Promise<unknown>, [string]>();
 const mockReadSwapBalance = jest.fn<Promise<string | undefined>, [unknown]>();
 let mockTrackFormLifetime = false;
 const mockFormMounted = jest.fn();
@@ -66,6 +68,7 @@ jest.mock(
   () => ({
     useEarnFunding: (scope: unknown) => mockUseEarnFunding(scope),
     refreshEarnFunding: (key: string) => mockRefreshFunding(key),
+    readHeldEarnFunding: (key: string) => mockReadHeldFunding(key),
     isEarnFundingHeld: (key: string) => mockFundingHeld(key),
   }),
 );
@@ -285,7 +288,10 @@ jest.mock('@onekeyhq/components', () => {
     onVisibilityStateChange: () => () => undefined,
     useDeferredPromise,
     useNetInfo: () => ({ isRawInternetReachable: true }),
-    Toast: { error: (params: unknown) => mockToastError(params) },
+    Toast: {
+      error: (params: unknown) => mockToastError(params),
+      message: (params: unknown) => mockToastMessage(params),
+    },
     Dialog: { show: jest.fn() },
     Spinner: () => <div data-testid="task-loading" />,
     YStack: ({
@@ -705,6 +711,8 @@ beforeEach(() => {
     return Boolean(funding && funding.status !== 'unknown');
   });
   mockRefreshFunding.mockReset().mockResolvedValue(undefined);
+  mockReadHeldFunding.mockReset().mockResolvedValue(undefined);
+  mockToastMessage.mockReset();
   mockReserveFunding.mockReset();
   mockReadSwapBalance.mockReset().mockResolvedValue(undefined);
   mockTrackFormLifetime = false;
@@ -899,6 +907,62 @@ it.each([
     mockIntl.formatMessage = originalFormatMessage;
   }
 });
+
+// The press reads the destination as the form does: a claim with no hash
+// that nothing here holds lets the swap start, and a deposit on its way
+// holds it back
+it.each([
+  { claim: 'a claim with no hash', held: undefined, expected: true },
+  {
+    claim: 'a deposit on its way',
+    held: { status: 'submitted', txId: 'deposit-tx' },
+    expected: false,
+  },
+])(
+  'reads the swap destination as the form does ($claim)',
+  async ({ held, expected }) => {
+    mockPayToken = {
+      key: 'other',
+      token: { ...weth, address: '0xother', symbol: 'OTHER', $key: 'other' },
+      accountId: 'account-1',
+      networkId: 'evm--1',
+      amount: '1',
+      fiatValueUsd: '1',
+      priceUsd: '1',
+      isDepositToken: false,
+    };
+    mockCheckAmount.mockResolvedValue({ code: 0, message: '' });
+    mockRefreshFunding.mockResolvedValue({ status: 'unknown' });
+    mockReadHeldFunding.mockResolvedValue(held);
+    render(
+      <StakeSection
+        accountId="account-1"
+        networkId="evm--1"
+        tokenInfo={tokenInfo}
+        protocolInfo={{
+          ...nativeProtocol,
+          provider: 'spark',
+          earnAccount: {
+            accountId: 'account-1',
+            networkId: 'evm--1',
+            accountAddress: '0xowner',
+            account: {} as NonNullable<IProtocolInfo['earnAccount']>['account'],
+          },
+        }}
+        payWith={{}}
+      />,
+    );
+    await waitFor(() =>
+      expect(mockSwapRender.mock.lastCall?.[0].beforeSwap).toBeDefined(),
+    );
+    const beforeSwap = mockSwapRender.mock.lastCall?.[0].beforeSwap;
+    expect(await beforeSwap?.('1')).toBe(expected);
+    expect(mockReadHeldFunding).toHaveBeenCalledTimes(1);
+    expect(mockToastError).not.toHaveBeenCalled();
+    expect(mockToastMessage).toHaveBeenCalledTimes(expected ? 0 : 1);
+    expect(mockCheckAmount).toHaveBeenCalledTimes(expected ? 1 : 0);
+  },
+);
 
 it.each([
   { name: 'matching fixed balance', expected: true },

@@ -275,7 +275,7 @@ jest.mock('../EarnRouter/earnRouterSwap', () => {
     waitForEarnSwap: jest.fn(),
     waitForEarnSwapBalance: jest.fn(),
     finishUnquantifiedEarnSwap: jest.fn(async () => undefined),
-    readDeliveredSwapAmount: jest.fn(),
+    readEarnSwapCredit: jest.fn(),
     readEarnSwapBalance: jest.fn(),
   };
 });

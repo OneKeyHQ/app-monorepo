@@ -409,8 +409,8 @@ function toEarnFundingRow(
   };
 }
 
-// A stored row; undefined for one this build cannot read, which the next
-// claim deletes
+// A stored row; undefined for one this build cannot read, which stays for
+// the build that wrote it until a claim needs its room
 function readEarnFundingRow(
   row: IEarnFundingRow | undefined,
 ): IFundingRecord | undefined {
@@ -1425,10 +1425,8 @@ export class SimpleDbEntityEarnFunding {
               );
             for (const row of submittedRows) {
               const record = readEarnFundingRow(row);
-              if (!record) {
-                pruneDeleteScopes.add(row.scope);
-              } else if (
-                record.state.status === 'submitted' &&
+              if (
+                record?.state.status === 'submitted' &&
                 record.state.sourceTxFailed &&
                 !record.source
               ) {
@@ -1439,12 +1437,7 @@ export class SimpleDbEntityEarnFunding {
             }
             for (const row of claimRows) {
               const record = readEarnFundingRow(row);
-              if (!record) {
-                pruneDeleteScopes.add(row.scope);
-              } else if (
-                record.state.status === 'unknown' &&
-                row.scope !== scope
-              ) {
+              if (record?.state.status === 'unknown' && row.scope !== scope) {
                 if (record.updatedAt === undefined) touch(row, record);
                 else if (now - record.updatedAt >= STALE_CLAIM_TTL_MS)
                   pruneDeleteScopes.add(row.scope);
@@ -1545,22 +1538,29 @@ export class SimpleDbEntityEarnFunding {
 
           if (change.type === 'claim' && nextRow) {
             const allRows = await this.store.list();
-            // A row this build cannot read goes with this write
-            for (const row of allRows) {
-              if (row.scope !== scope && !readEarnFundingRow(row))
-                pruneDeleteScopes.add(row.scope);
+            const overLimit = (rows: IEarnFundingRow[]) =>
+              rows.length > MAX_FUNDING_RECORDS ||
+              computeTotalSerializedBytes(rows) > MAX_FUNDING_BYTES;
+            const project = () => [
+              ...allRows
+                .filter(
+                  (row) =>
+                    !pruneDeleteScopes.has(row.scope) && row.scope !== scope,
+                )
+                .map((row) => pruneRows.get(row.scope) ?? row),
+              nextRow,
+            ];
+            let projectedRows = project();
+            // A row this build cannot read stays for the build that wrote it,
+            // and goes only to make room for this write
+            if (overLimit(projectedRows)) {
+              for (const row of allRows) {
+                if (row.scope !== scope && !readEarnFundingRow(row))
+                  pruneDeleteScopes.add(row.scope);
+              }
+              projectedRows = project();
             }
-            const survivingRows = allRows
-              .filter(
-                (row) =>
-                  !pruneDeleteScopes.has(row.scope) && row.scope !== scope,
-              )
-              .map((row) => pruneRows.get(row.scope) ?? row);
-            const projectedRows = [...survivingRows, nextRow];
-            if (
-              projectedRows.length > MAX_FUNDING_RECORDS ||
-              computeTotalSerializedBytes(projectedRows) > MAX_FUNDING_BYTES
-            ) {
+            if (overLimit(projectedRows)) {
               if (pruneRows.size > 0 || pruneDeleteScopes.size > 0) {
                 await this.commitRows({
                   rows: [...pruneRows.values()],

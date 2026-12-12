@@ -800,18 +800,19 @@ function readErc20Credit({
       isRpcRecord(log) &&
       typeof log.address === 'string' &&
       log.address.toLowerCase() === contract &&
-      Array.isArray(log.topics) &&
-      log.topics.length === 3 &&
-      log.removed !== true
+      Array.isArray(log.topics)
     ) {
       const [signature, from, to]: unknown[] = log.topics;
       if (
         typeof signature === 'string' &&
         signature.toLowerCase() === ERC20_TRANSFER_TOPIC
       ) {
-        // A transfer the node reports for another transaction or block, or
-        // one that cannot be read, leaves the amount unproven
+        // A transfer the node reports for another transaction or block, one
+        // a reorg removed, or one that cannot be read, leaves the amount
+        // unproven
         if (
+          log.removed === true ||
+          log.topics.length !== 3 ||
           typeof log.transactionHash !== 'string' ||
           log.transactionHash.toLowerCase() !== txId ||
           typeof log.blockHash !== 'string' ||
@@ -832,7 +833,7 @@ function readErc20Credit({
       }
     }
   }
-  return credit.gt(0) ? credit : undefined;
+  return credit;
 }
 
 type IEarnSourceTxOutcome =
@@ -879,8 +880,21 @@ async function readEarnSourceTxOutcome({
   }
 }
 
-/** Verifies the amount delivered by the funding order's own transaction. */
-export async function readDeliveredSwapAmount({
+/**
+ * What the funding order's own transaction shows on chain: the credit it
+ * brought the receiver, a revert, or a run that brought the receiver nothing
+ */
+export type IEarnSwapCreditEvidence =
+  | { type: 'credit'; amount: string }
+  | { type: 'reverted' }
+  | { type: 'noCredit' };
+
+/**
+ * Reads what the funding order's own transaction delivered. Undefined where
+ * the chain can't tell here: no receipt yet, a node that can't be read, or a
+ * swap whose output this check can't follow.
+ */
+export async function readEarnSwapCredit({
   txId,
   receiver,
   token,
@@ -890,7 +904,7 @@ export async function readDeliveredSwapAmount({
   receiver: IEarnSwapAccount;
   token: ISwapToken;
   sender: IEarnSwapAccount;
-}) {
+}): Promise<IEarnSwapCreditEvidence | undefined> {
   const networkId = receiver.networkId;
   if (
     !canVerifyEarnSwapOutput({ payNetworkId: sender.networkId, token }) ||
@@ -914,56 +928,76 @@ export async function readDeliveredSwapAmount({
       txId: hash,
       from: recipient,
     });
-    if (!receipt || receipt.status !== '0x1') return undefined;
-
-    const credit = readErc20Credit({
-      logs: receipt.logs,
-      contract,
-      recipient,
-      txId: hash,
-      blockHash: receipt.blockHash,
-    });
-    if (!credit) return undefined;
+    if (!receipt || (receipt.status !== '0x0' && receipt.status !== '0x1'))
+      return undefined;
+    const ran = receipt.status === '0x1';
+    const credit = ran
+      ? readErc20Credit({
+          logs: receipt.logs,
+          contract,
+          recipient,
+          txId: hash,
+          blockHash: receipt.blockHash,
+        })
+      : undefined;
+    if (ran && !credit) return undefined;
 
     const [block, decimals] = await Promise.all([
       readRpc('eth_getBlockByNumber', [receipt.blockNumber, false]),
-      readRpc('eth_call', [
-        { to: contract, data: ERC20_DECIMALS_SELECTOR },
-        receipt.blockNumber,
-      ]),
+      credit?.gt(0)
+        ? readRpc('eth_call', [
+            { to: contract, data: ERC20_DECIMALS_SELECTOR },
+            receipt.blockNumber,
+          ])
+        : undefined,
     ]);
+    if (!isCanonicalReceiptBlock(block, receipt)) return undefined;
+    if (!ran) return { type: 'reverted' };
+    if (!credit?.gt(0)) return { type: 'noCredit' };
     if (
-      !isCanonicalReceiptBlock(block, receipt) ||
       typeof decimals !== 'string' ||
       !EVM_WORD.test(decimals) ||
       !new BigNumber(decimals.slice(2), 16).eq(token.decimals)
     )
       return undefined;
 
-    return credit.shiftedBy(-token.decimals).toFixed();
+    return {
+      type: 'credit',
+      amount: credit.shiftedBy(-token.decimals).toFixed(),
+    };
   } catch {
     return undefined;
   }
 }
 
+const provenCredit = (evidence?: IEarnSwapCreditEvidence) =>
+  evidence?.type === 'credit' ? evidence.amount : undefined;
+
 /**
- * What a delivered swap brought: the credit its receipt shows, else the
- * amount the swap service reports for it. Held to the quote either way, and
- * to the wallet's balance once it goes into the deposit.
+ * What a delivered swap brought: the credit its receipt shows. The amount the
+ * swap service reports stands only where the chain can't tell; a receipt that
+ * shows a revert or no credit leaves nothing to carry on with. Held to the
+ * quote either way, and to the wallet's balance once it goes into the deposit.
  */
 const pickEarnSwapReceived = ({
-  credit,
+  evidence,
   reported,
   quoted,
   decimals,
 }: {
-  credit?: string;
+  evidence?: IEarnSwapCreditEvidence;
   reported?: string;
   quoted?: string;
   decimals: number;
-}) =>
-  capEarnSwapCredit({ credit, quoted, decimals }) ??
-  capEarnSwapCredit({ credit: reported, quoted, decimals });
+}) => {
+  if (evidence)
+    return capEarnSwapCredit({
+      credit: provenCredit(evidence),
+      quoted,
+      decimals,
+    });
+  return capEarnSwapCredit({ credit: reported, quoted, decimals });
+};
 
 /**
  * Lets go of a swap that ended with no amount to carry on with: its tokens
@@ -1096,12 +1130,14 @@ export async function reconcileEarnSwapFunding({
         // What the hash that ran delivered, held to the quote the record
         // kept (#328): History may hold the swap under another hash
         const received = capEarnSwapCredit({
-          credit: await readDeliveredSwapAmount({
-            txId: sourceTxId,
-            sender: account,
-            receiver,
-            token: toToken,
-          }),
+          credit: provenCredit(
+            await readEarnSwapCredit({
+              txId: sourceTxId,
+              sender: account,
+              receiver,
+              token: toToken,
+            }),
+          ),
           quoted: current.swapRecovery?.receiver.amount,
           decimals: toToken.decimals,
         });
@@ -1178,9 +1214,12 @@ export async function reconcileEarnSwapFunding({
     pending.swapRecovery?.receiver.amount ?? history.baseInfo.toAmount;
   // What the swap brought continues the deposit by itself, never with more
   // than that quote (#328, #336)
-  const capReceived = (received: string | undefined, reported?: string) =>
+  const capReceived = (
+    evidence: IEarnSwapCreditEvidence | undefined,
+    reported?: string,
+  ) =>
     pickEarnSwapReceived({
-      credit: received,
+      evidence,
       reported,
       quoted,
       decimals: toToken.decimals,
@@ -1202,7 +1241,7 @@ export async function reconcileEarnSwapFunding({
     const received =
       canFund && outcome === 'executed'
         ? capReceived(
-            await readDeliveredSwapAmount({
+            await readEarnSwapCredit({
               txId: sourceTxId,
               sender: account,
               receiver,
@@ -1243,17 +1282,22 @@ export async function reconcileEarnSwapFunding({
   });
   const settlement = getEarnSwapSettlement(result, isBridge);
   if (settlement === 'delivered') {
+    const evidence = isBridge
+      ? undefined
+      : await readEarnSwapCredit({
+          txId: sourceTxId,
+          sender: account,
+          receiver,
+          token: toToken,
+        });
+    // The chain shows the swap reverted, whatever the service reports
+    if (evidence?.type === 'reverted') {
+      await releaseEarnFunding(scope, txId);
+      return getEarnFunding(scope);
+    }
     const received = isBridge
       ? undefined
-      : capReceived(
-          await readDeliveredSwapAmount({
-            txId: sourceTxId,
-            sender: account,
-            receiver,
-            token: toToken,
-          }),
-          result.dealReceiveAmount,
-        );
+      : capReceived(evidence, result.dealReceiveAmount);
     if (received) {
       await settleEarnFunding(scope, sourceTxId, received);
     } else {
@@ -1267,9 +1311,10 @@ export async function reconcileEarnSwapFunding({
 
 /**
  * Waits for a sent swap: what it delivered once it lands (the credit its
- * receipt shows, else the amount the swap service reports), or a failure
- * once the service reports one and the swap's receipt does not show it ran.
- * With no amount to carry on with, the deposit is made from the wallet.
+ * receipt shows, or where the chain can't tell, the amount the swap service
+ * reports), or a failure once its receipt shows a revert, or once the service
+ * reports one and the receipt does not show it ran. With no amount to carry
+ * on with, the deposit is made from the wallet.
  */
 export async function waitForEarnSwap({
   txId,
@@ -1296,9 +1341,12 @@ export async function waitForEarnSwap({
   const deadline = Date.now() + (isBridge ? BRIDGE_WAIT_MS : SWAP_WAIT_MS);
   // What the swap brought continues the deposit by itself, never with more
   // than the quote the confirm page showed (#328, #336)
-  const capReceived = (received: string | undefined, reported?: string) =>
+  const capReceived = (
+    evidence: IEarnSwapCreditEvidence | undefined,
+    reported?: string,
+  ) =>
     pickEarnSwapReceived({
-      credit: received,
+      evidence,
       reported,
       quoted: prepared.execution.swapInfo.receiver.amount,
       decimals: toToken.decimals,
@@ -1325,16 +1373,17 @@ export async function waitForEarnSwap({
         if (signal?.aborted) throw new EarnSwapError('cancelled');
         // The destination transaction can batch payouts across orders.
         if (isBridge) return {};
-        const receivedAmount = capReceived(
-          await readDeliveredSwapAmount({
-            txId,
-            sender: account,
-            receiver,
-            token: toToken,
-          }),
-          result.dealReceiveAmount,
-        );
+        const evidence = await readEarnSwapCredit({
+          txId,
+          sender: account,
+          receiver,
+          token: toToken,
+        });
         if (signal?.aborted) throw new EarnSwapError('cancelled');
+        // The chain shows the swap reverted, whatever the service reports
+        if (evidence?.type === 'reverted')
+          throw new EarnSwapError('failed', result.stateDetail);
+        const receivedAmount = capReceived(evidence, result.dealReceiveAmount);
         return receivedAmount ? { receivedAmount } : {};
       }
       if (settlement === 'failed') {
@@ -1352,7 +1401,7 @@ export async function waitForEarnSwap({
           // The chain shows the swap ran: a proven credit funds the deposit
           const receivedAmount = !isBridge
             ? capReceived(
-                await readDeliveredSwapAmount({
+                await readEarnSwapCredit({
                   txId,
                   sender: account,
                   receiver,

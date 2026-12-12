@@ -1158,8 +1158,34 @@ it('skips a stored row it cannot read without holding the others', async () => {
   await expect(
     entity.changeFunding(scope, { type: 'claim', attemptId: 'owner' }),
   ).resolves.toMatchObject({ applied: true });
-  // The rows it could not read went with that write
-  await expect(store.count()).resolves.toBe(2);
+  // The rows it could not read stay for the build that wrote them
+  await expect(store.count()).resolves.toBe(4);
+  await expect(entity.getFunding('good')).resolves.toMatchObject({
+    txId: 'good-tx',
+  });
+});
+
+it('lets rows it cannot read go only to make room for a claim', async () => {
+  const { entity, store } = createFundingEntity();
+  await store.upsertMany(
+    Array.from({ length: 256 }, (_, index) => ({
+      scope: `newer-${index}`,
+      status: 'submitted',
+      updatedAt: 5,
+      byteLength: 10,
+      recordJson: JSON.stringify({
+        attemptId: `newer-${index}`,
+        state: { status: 'settling', txId: `tx-${index}` },
+      }),
+    })),
+  );
+  await expect(
+    entity.changeFunding(scope, { type: 'claim', attemptId: 'owner' }),
+  ).resolves.toMatchObject({ applied: true });
+  await expect(entity.getFunding(scope)).resolves.toEqual({
+    status: 'unknown',
+  });
+  await expect(store.count()).resolves.toBe(1);
 });
 
 it('reads the lock states earlier builds wrote as records that can be left', async () => {

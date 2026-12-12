@@ -34,8 +34,13 @@ let mockRetainedFunding: IRetainedFunding;
 const mockReleaseReservation = jest.fn(async () => undefined);
 const mockReserveFunding = jest.fn(() => ({ release: mockReleaseReservation }));
 const mockRefreshFunding = jest.fn<Promise<IRetainedFunding>, [string]>();
-const mockReadDeliveredAmount = jest.fn<
-  Promise<string | undefined>,
+const mockReadSwapCredit = jest.fn<
+  Promise<
+    | { type: 'credit'; amount: string }
+    | { type: 'reverted' }
+    | { type: 'noCredit' }
+    | undefined
+  >,
   [unknown]
 >();
 const mockReadBalance = jest.fn<Promise<string>, [unknown]>();
@@ -426,7 +431,7 @@ jest.mock('./earnRouterSwap', () => ({
     }
   },
   fetchEarnSwapQuote: (params: IQuoteRequest) => mockQuote(params),
-  readDeliveredSwapAmount: (params: unknown) => mockReadDeliveredAmount(params),
+  readEarnSwapCredit: (params: unknown) => mockReadSwapCredit(params),
   readEarnSwapBalance: (params: unknown) => mockReadBalance(params),
   finishUnquantifiedEarnSwap: (params: unknown) =>
     mockFinishUnquantified(params),
@@ -510,7 +515,7 @@ beforeEach(() => {
   mockRetainedFunding = undefined;
   mockReserveFunding.mockClear();
   mockRefreshFunding.mockReset().mockResolvedValue(undefined);
-  mockReadDeliveredAmount.mockReset().mockResolvedValue(undefined);
+  mockReadSwapCredit.mockReset().mockResolvedValue(undefined);
   mockReadBalance.mockReset().mockResolvedValue('10');
   mockFinishUnquantified.mockReset().mockResolvedValue(undefined);
   mockReconcile.mockReset().mockResolvedValue(undefined);
@@ -616,13 +621,16 @@ describe.each([
     ])(
       'carries on with a funded swap by its record, bounded by its receipt (receipt amount %s)',
       async (verifiedAmount, expected) => {
+        const evidence = verifiedAmount
+          ? { type: 'credit' as const, amount: verifiedAmount }
+          : undefined;
         mockRetainedFunding = {
           status: 'funded',
           txId: 'old-swap',
           receivedAmount: '7',
         };
         mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
-        mockReadDeliveredAmount.mockResolvedValue(verifiedAmount);
+        mockReadSwapCredit.mockResolvedValue(evidence);
         const onSwapped = jest.fn();
         render(
           <EarnRouterSwapDepositForm
@@ -634,7 +642,7 @@ describe.each([
         await act(async () => {});
         expect(action().disabled).toBe(false);
         await act(async () => fireEvent.click(action()));
-        expect(mockReadDeliveredAmount).toHaveBeenCalledWith(
+        expect(mockReadSwapCredit).toHaveBeenCalledWith(
           expect.objectContaining({ txId: 'old-swap' }),
         );
         expect(mockReadBalance).toHaveBeenCalledTimes(1);
@@ -648,6 +656,37 @@ describe.each([
         // No window asks about an amount it cannot prove
         expect(mockShowDialog).not.toHaveBeenCalled();
         expect(mockFinishUnquantified).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['reverted', 'noCredit'] as const)(
+      'lets a funded swap go once its receipt shows %s, whatever its record says',
+      async (type) => {
+        mockRetainedFunding = {
+          status: 'funded',
+          txId: 'old-swap',
+          receivedAmount: '7',
+        };
+        mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
+        mockReadSwapCredit.mockResolvedValue({ type });
+        const onSwapped = jest.fn();
+        render(
+          <EarnRouterSwapDepositForm
+            {...props}
+            summaryRequest={summary}
+            onSwapped={onSwapped}
+          />,
+        );
+        await act(async () => {});
+        await act(async () => fireEvent.click(action()));
+        expect(onSwapped).not.toHaveBeenCalled();
+        expect(mockShowDialog).not.toHaveBeenCalled();
+        expect(mockFinishUnquantified).toHaveBeenCalledWith(
+          expect.objectContaining({
+            txId: 'old-swap',
+            expectedStatus: 'funded',
+          }),
+        );
       },
     );
 

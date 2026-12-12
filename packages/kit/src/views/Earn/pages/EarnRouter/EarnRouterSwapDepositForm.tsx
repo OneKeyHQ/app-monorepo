@@ -148,8 +148,8 @@ import {
   fetchEarnSwapQuote,
   finishUnquantifiedEarnSwap,
   prepareEarnSwap,
-  readDeliveredSwapAmount,
   readEarnSwapBalance,
+  readEarnSwapCredit,
   reconcileEarnSwapFunding,
   waitForEarnSwap,
   waitForEarnSwapBalance,
@@ -1498,8 +1498,9 @@ export function EarnRouterSwapDepositForm({
           );
         };
         // The receipt's own figure where it can be read again, the record's
-        // otherwise; the balance below bounds both
-        const verifiedAmount = await readDeliveredSwapAmount({
+        // otherwise, and nothing once the receipt shows a revert or no
+        // credit; the balance below bounds both
+        const evidence = await readEarnSwapCredit({
           txId: existing.txId,
           sender: account,
           receiver: landingAccount,
@@ -1511,10 +1512,15 @@ export function EarnRouterSwapDepositForm({
           account: landingAccount,
         });
         if (!canContinue()) return;
+        let receivedAmount = existing.receivedAmount;
+        if (evidence?.type === 'credit')
+          receivedAmount = BigNumber.min(
+            existing.receivedAmount,
+            evidence.amount,
+          ).toFixed();
+        else if (evidence) receivedAmount = '0';
         const deposit = getEarnSwapDepositAmount({
-          receivedAmount: verifiedAmount
-            ? BigNumber.min(existing.receivedAmount, verifiedAmount).toFixed()
-            : existing.receivedAmount,
+          receivedAmount,
           balanceAfter: available,
           decimals: depositToken.inputDecimals ?? depositToken.decimals,
         });
@@ -1527,7 +1533,8 @@ export function EarnRouterSwapDepositForm({
             funding: { kind: isBridge ? 'bridge' : 'swap', actionLabel },
           });
         } else if (available !== undefined) {
-          // The swap's tokens have left the wallet: nothing to carry on with
+          // Nothing to carry on with: the swap's tokens have left the wallet, or
+          // its receipt shows it brought none
           await finishUnquantifiedEarnSwap({
             scope: fundingKey,
             txId: existing.txId,

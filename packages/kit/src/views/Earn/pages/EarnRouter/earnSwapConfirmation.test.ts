@@ -513,6 +513,51 @@ it('carries on with the amount the swap service reports, held to the quote, if t
   expect(mockFetchHistoryDetails).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['reverted', '0x0', [], 'rejects'],
+  ['brought the receiver nothing', '0x1', [], 'resolves'],
+] as const)(
+  'never carries on with the amount the swap service reports once the receipt shows the swap %s',
+  async (_case, status, logs, outcome) => {
+    const sender = { ...payer, address: `0x${'a'.repeat(40)}` };
+    const output = { ...toToken, contractAddress: `0x${'b'.repeat(40)}` };
+    const txId = `0x${'1'.repeat(64)}`;
+    const blockHash = `0x${'2'.repeat(64)}`;
+    mockFetchState.mockResolvedValue({
+      state: ESwapTxHistoryStatus.SUCCESS,
+      dealReceiveAmount: '30',
+    });
+    const responses = new Map<string, unknown>([
+      ['eth_chainId', '0x1'],
+      ['eth_getBlockByNumber', { number: '0x5', hash: blockHash }],
+      ['eth_call', `0x${output.decimals.toString(16).padStart(64, '0')}`],
+      [
+        'eth_getTransactionReceipt',
+        {
+          transactionHash: txId,
+          blockHash,
+          blockNumber: '0x5',
+          status,
+          from: sender.address,
+          logs,
+        },
+      ],
+    ]);
+    mockRpc.mockImplementation(async ({ request }) => [
+      { id: 0, jsonrpc: '2.0', result: responses.get(request.method) },
+    ]);
+    const waiting = waitForEarnSwap({
+      txId,
+      prepared: prepareSwapFixture(),
+      toToken: output,
+      account: sender,
+    });
+    if (outcome === 'rejects')
+      await expect(waiting).rejects.toMatchObject({ reason: 'failed' });
+    else await expect(waiting).resolves.toEqual({});
+  },
+);
+
 it('keeps a completed bridge unquantified when only the provider states an amount', async () => {
   mockFetchState.mockResolvedValue({
     state: ESwapTxHistoryStatus.SUCCESS,

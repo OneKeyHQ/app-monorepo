@@ -52,6 +52,7 @@ import {
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingContinuation';
 import {
   isEarnFundingHeld,
+  readHeldEarnFunding,
   refreshEarnFunding,
   useEarnFunding,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingRegistry';
@@ -2169,11 +2170,19 @@ const StakeSectionContent = ({
         });
         return false;
       }
-      if (!destinationKey || (await refreshEarnFunding(destinationKey))) {
+      if (!destinationKey) {
         Toast.error({
           title: intl.formatMessage({
-            id: ETranslations.earn_pending_transactions_data_out_of_sync,
+            id: ETranslations.global_an_error_occurred,
           }),
+        });
+        return false;
+      }
+      // An earlier swap into this deposit is on its way: the form shows it.
+      // A claim with no hash holds nothing, as on the form
+      if (await readHeldEarnFunding(destinationKey)) {
+        Toast.message({
+          title: intl.formatMessage({ id: ETranslations.global_pending }),
         });
         return false;
       }

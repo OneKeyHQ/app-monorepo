@@ -70,8 +70,8 @@ import {
   fetchEarnSwapQuote,
   finishUnquantifiedEarnSwap,
   prepareEarnSwap,
-  readDeliveredSwapAmount,
   readEarnSwapBalance,
+  readEarnSwapCredit,
   reconcileEarnSwapFunding,
   waitForEarnSwap,
   waitForEarnSwapBalance,
@@ -1243,8 +1243,9 @@ export function useLoanPayWith({
             );
           };
           // The receipt's own figure where it can be read again, the
-          // record's otherwise; the balance below bounds both
-          const verifiedAmount = await readDeliveredSwapAmount({
+          // record's otherwise, and nothing once the receipt shows a revert
+          // or no credit; the balance below bounds both
+          const evidence = await readEarnSwapCredit({
             txId: previous.txId,
             sender: fromAccount,
             receiver: account,
@@ -1256,10 +1257,15 @@ export function useLoanPayWith({
             account,
           });
           if (!canContinue()) return undefined;
+          let receivedAmount = previous.receivedAmount;
+          if (evidence?.type === 'credit')
+            receivedAmount = BigNumber.min(
+              previous.receivedAmount,
+              evidence.amount,
+            ).toFixed();
+          else if (evidence) receivedAmount = '0';
           const resumedAmount = getEarnSwapDepositAmount({
-            receivedAmount: verifiedAmount
-              ? BigNumber.min(previous.receivedAmount, verifiedAmount).toFixed()
-              : previous.receivedAmount,
+            receivedAmount,
             balanceAfter: balance,
             decimals: Math.min(collateral.decimals, 8),
           });
@@ -1271,7 +1277,8 @@ export function useLoanPayWith({
             };
           }
           if (balance !== undefined) {
-            // The swap's tokens have left the wallet: nothing to carry on with
+            // Nothing to carry on with: the swap's tokens have left the wallet,
+            // or its receipt shows it brought none
             await finishUnquantifiedEarnSwap({
               scope: fundingKey,
               txId: previous.txId,

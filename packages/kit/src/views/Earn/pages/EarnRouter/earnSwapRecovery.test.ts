@@ -450,6 +450,44 @@ it.each([
   },
 );
 
+// The swap service's figure stands only where the chain can't tell: a
+// delivered swap whose receipt shows a revert lets the funding go, and one
+// whose receipt shows it paid the wallet nothing funds nothing
+it.each([
+  { receipt: 'a revert', status: '0x0' as const, end: 'released' },
+  { receipt: 'no credit', status: '0x1' as const, end: 'let go' },
+])(
+  'never funds a delivered swap with the reported amount once its receipt shows $receipt',
+  async ({ status, end }) => {
+    mockRefresh.mockResolvedValue({
+      ...state,
+      txId: TX_ID,
+      swapRecovery: evmRecovery,
+    });
+    mockGetHistory.mockResolvedValue(
+      buildRecoveredEarnSwapHistory(evmRecovery, TX_ID),
+    );
+    mockFetchState.mockResolvedValue({
+      state: ESwapTxHistoryStatus.SUCCESS,
+      dealReceiveAmount: '30',
+    });
+    mockSourceReceipt({ status });
+    await reconcileEarnSwapFunding({
+      scope: 'scope',
+      fromToken,
+      toToken: evmOutput,
+      account: evmWallet,
+    });
+    expect(mockSettle).not.toHaveBeenCalled();
+    if (end === 'released') {
+      expect(mockRelease).toHaveBeenCalledTimes(1);
+      expect(mockRelease).toHaveBeenCalledWith('scope', TX_ID);
+    } else {
+      expectLetGo();
+    }
+  },
+);
+
 // A route split across pools pays the output in several transfers: what the
 // swap brought is their sum, less anything the same transaction took back
 it.each([
@@ -628,7 +666,7 @@ it.each([
   'NFT',
   'reverted transaction',
 ])(
-  'takes a credit only from sound ERC-20 evidence, else what the swap service reports, held to the quote (%s)',
+  'takes a credit only from sound ERC-20 evidence, and what the swap service reports only where the receipt cannot tell, held to the quote (%s)',
   async (scenario) => {
     const txId = `0x${'1'.repeat(64)}`;
     const otherTx = `0x${'3'.repeat(64)}`;
@@ -725,6 +763,23 @@ it.each([
       account: recipient,
     });
     expect(mockHistoryDetails).not.toHaveBeenCalled();
+    // A receipt that shows a revert, or a run that paid the wallet none of
+    // the token, leaves nothing to carry on with
+    const proven: Record<string, 'let go' | 'released'> = {
+      'other receiver': 'let go',
+      'other token': 'let go',
+      'same-token debit': 'let go',
+      'reverted transaction': 'released',
+    };
+    const end = proven[scenario];
+    if (end) {
+      expect(mockSettle).not.toHaveBeenCalled();
+      expect(mockRelease).toHaveBeenCalledTimes(1);
+      if (end === 'released')
+        expect(mockRelease).toHaveBeenCalledWith('scope', txId);
+      else expect(mockRelease).toHaveBeenCalledWith('scope', txId, 'submitted');
+      return;
+    }
     expect(mockRelease).not.toHaveBeenCalled();
     expect(mockSettle).toHaveBeenCalledTimes(1);
     expect(mockSettle).toHaveBeenCalledWith(
