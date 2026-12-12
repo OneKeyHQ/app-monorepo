@@ -54,6 +54,7 @@ export type INetworkShortCode =
   | 'lightning'
   | 'ltc'
   | 'trx'
+  | 'ttrx'
   | 'neurai'
   | 'sepolia'
   | 'mantle'

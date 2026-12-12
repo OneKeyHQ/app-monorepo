@@ -82,6 +82,7 @@ function setup(chain: keyof typeof providers, address = fixtures.hex) {
   const backgroundApi = {
     serviceDApp: {
       dAppGetConnectedAccountsInfo: connections,
+      getConnectedNetworks: jest.fn().mockResolvedValue([]),
       openSignMessageModal: approve,
       openSignAndSendTransactionModal: approve,
       openModal: approve,
@@ -122,6 +123,7 @@ function setup(chain: keyof typeof providers, address = fixtures.hex) {
     connection,
     approve,
     connections,
+    getConnectedNetworks: backgroundApi.serviceDApp.getConnectedNetworks,
     request,
     run,
   };
@@ -323,6 +325,38 @@ it('preserves Algorand rekey/skip selection and rejects a foreign sender', async
   expect(h.approve).toHaveBeenCalledWith(
     expect.objectContaining({ encodedTx: [foreign] }),
   );
+});
+
+it.each([
+  ['0x2b6653dc', '0x2b6653dc', false, 'https://api.trongrid.io'],
+  ['0xcd8690dc', 'tron--0xcd8690dc', true, 'https://nile.trongrid.io'],
+  ['0x94a9059e', '0x94a9059e', true, 'https://api.shasta.trongrid.io'],
+] as const)(
+  'Tron reports chain %s and its matching nodes',
+  async (chainId, storedChainId, isTestnet, url) => {
+    const h = setup('tron', fixtures.tron.address);
+    h.getConnectedNetworks.mockResolvedValue([
+      { id: `tron--${chainId}`, chainId: storedChainId, isTestnet },
+    ]);
+
+    await expect(h.run('eth_chainId')).resolves.toBe(chainId);
+    await expect(h.run('tron_getProviderState')).resolves.toMatchObject({
+      nodes: {
+        fullHost: url,
+        fullNode: url,
+        solidityNode: url,
+        eventServer: url,
+      },
+    });
+  },
+);
+
+it('Tron keeps the default mainnet nodes for an unconnected DApp', async () => {
+  const h = setup('tron', fixtures.tron.address);
+  await expect(h.run('eth_chainId')).resolves.toBeUndefined();
+  await expect(h.run('tron_getProviderState')).resolves.toMatchObject({
+    nodes: { fullHost: 'https://api.trongrid.io' },
+  });
 });
 
 it('Tron preserves explicit permissions and rejects foreign owners', async () => {
