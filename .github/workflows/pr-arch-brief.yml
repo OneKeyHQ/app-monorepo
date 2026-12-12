@@ -56,6 +56,7 @@ jobs:
           IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           OPENAI_API_REVIEW_VERIFY_KEY: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENAI_API_REVIEW_VERIFY_KEY || '' }}
           OPENAI_ARCH_BRIEF_MODEL: ${{ vars.OPENAI_ARCH_BRIEF_MODEL || vars.OPENAI_VERIFY_MODEL }}
+          OPENAI_ARCH_BRIEF_FALLBACK_MODEL: ${{ vars.OPENAI_ARCH_BRIEF_FALLBACK_MODEL || '' }}
           OPENAI_ARCH_BRIEF_REASONING_EFFORT: ${{ vars.OPENAI_ARCH_BRIEF_REASONING_EFFORT || vars.OPENAI_VERIFY_REASONING_EFFORT }}
           REPO: ${{ github.repository }}
         run: |
@@ -69,24 +70,135 @@ jobs:
             exit 0
           fi
           BRIEF_DIR=$(mktemp -d "$RUNNER_TEMP/pr-arch-brief.XXXXXX")
-          for script in arch-brief-rules.js pr-arch-brief.js; do
+          for script in agent-github-review.js arch-brief-rules.js pr-arch-brief.js; do
             git show "origin/$PR_BASE:development/scripts/$script" > "$BRIEF_DIR/$script"
           done
           CACHE_ARGS=()
+          PRIOR_ARGS=()
           HAS_EXISTING=false
+          ISSUE_COMMENTS_OK=false
           if [ "$IS_SAME_REPO" = "true" ]; then
             if gh api --paginate --slurp \
-              "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" | \
+              "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" \
+              > "$BRIEF_DIR/issue-comments.json"; then
+              ISSUE_COMMENTS_OK=true
               jq -r 'flatten | map(select(.user.login == "github-actions[bot]" and (.body | test("^\\s*<!-- onekey-pr-arch-brief -->")))) | first | .body // empty' \
-              > "$BRIEF_DIR/cache.md"; then
+                "$BRIEF_DIR/issue-comments.json" > "$BRIEF_DIR/cache.md"
               CACHE_ARGS=(--cache-file "$BRIEF_DIR/cache.md")
               if [ -s "$BRIEF_DIR/cache.md" ]; then
                 HAS_EXISTING=true
               fi
             else
+              echo "[pr-arch-brief] priorContext warning: issue_comments_fetch_failed" >&2
               # Fail safe: if comment lookup fails, allow report job to check.
               HAS_EXISTING=true
             fi
+
+            OWNER="${REPO%%/*}"
+            NAME="${REPO#*/}"
+            BRIEF_DIR="$BRIEF_DIR" OWNER="$OWNER" NAME="$NAME" PR_NUMBER="$PR_NUMBER" ISSUE_COMMENTS_OK="$ISSUE_COMMENTS_OK" node -e '
+              const { execFileSync } = require("node:child_process");
+              const fs = require("node:fs");
+              const path = require("node:path");
+              const dir = process.env.BRIEF_DIR;
+              const owner = process.env.OWNER;
+              const repo = process.env.NAME;
+              const prNumber = Number(process.env.PR_NUMBER);
+              const mod = require(path.join(dir, "pr-arch-brief.js"));
+              const ghReview = require(path.join(dir, "agent-github-review.js"));
+              const parseWaivers = mod.parseAuthorizedWaivers || (() => []);
+              const parseRuleId = mod.parseInlineRuleId || (() => null);
+              const warnings = [];
+
+              let issueComments = [];
+              if (process.env.ISSUE_COMMENTS_OK !== "true") {
+                warnings.push("issue_comments_fetch_failed");
+              } else {
+                try {
+                  issueComments = JSON.parse(fs.readFileSync(path.join(dir, "issue-comments.json"), "utf8")).flat();
+                } catch (err) {
+                  warnings.push("issue_comments_parse_failed");
+                  process.stderr.write(`[pr-arch-brief] priorContext warning: issue_comments_parse_failed (${err.name})\n`);
+                }
+              }
+
+              const runJsonCommand = (_logDir, name, cmd, args) => {
+                try {
+                  const stdout = execFileSync(cmd, args, { encoding: "utf8", maxBuffer: 50 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+                  return { ok: true, data: JSON.parse(stdout), logPath: name, exitCode: 0 };
+                } catch (err) {
+                  const status = err?.status ?? "unknown";
+                  process.stderr.write(`[pr-arch-brief] priorContext warning: ${name} failed (exit=${status})\n`);
+                  return { ok: false, data: null, logPath: name, exitCode: status };
+                }
+              };
+
+              let reviewThreads = [];
+              const threadRes = ghReview.fetchReviewThreads({
+                logDir: dir,
+                owner,
+                repo,
+                prNumber,
+                runJsonCommand,
+              });
+              if (!threadRes.ok || !threadRes.data) {
+                warnings.push("review_threads_fetch_failed");
+                process.stderr.write(`[pr-arch-brief] priorContext warning: review_threads_fetch_failed (${threadRes.error || "unknown"})\n`);
+              } else {
+                const nodes = ghReview.getThreads(threadRes.data);
+                reviewThreads = nodes.map((t) => {
+                  const comments = ghReview.threadComments(t);
+                  const root = comments[0] || {};
+                  const replyComments = comments.slice(1).slice(-10).map((c) => ({
+                    body: String(c.body || "").slice(0, 4000),
+                    author: c?.author?.login || null,
+                    authorType: c?.author?.__typename || null,
+                    authorAssociation: c?.authorAssociation || null,
+                  }));
+                  const lastReply = replyComments.length > 0 ? replyComments[replyComments.length - 1] : null;
+                  const body = String(root.body || "");
+                  const ruleId = parseRuleId(body);
+                  const author = root?.author?.login || "";
+                  const authorType = root?.author?.__typename || null;
+                  const isTrustedBot = author === "github-actions" && (!authorType || authorType === "Bot");
+                  return {
+                    path: t.path || null,
+                    line: t.line || null,
+                    isResolved: Boolean(t.isResolved),
+                    isOutdated: Boolean(t.isOutdated),
+                    author,
+                    authorType,
+                    isArchBrief: isTrustedBot && Boolean(ruleId),
+                    ruleId: isTrustedBot ? ruleId : null,
+                    firstLine: body.split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("<!--")) || "",
+                    latestReply: lastReply ? lastReply.body : null,
+                    latestReplyAuthor: lastReply?.author || null,
+                    latestReplyAuthorType: lastReply?.authorType || null,
+                    latestReplyAuthorAssociation: lastReply?.authorAssociation || null,
+                    replies: replyComments,
+                  };
+                });
+              }
+
+              let commitCount = 0;
+              try {
+                const prMeta = JSON.parse(execFileSync("gh", ["api", `repos/${owner}/${repo}/pulls/${prNumber}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+                commitCount = Number(prMeta?.commits || 0);
+              } catch (err) {
+                warnings.push("commit_count_fetch_failed");
+                process.stderr.write(`[pr-arch-brief] priorContext warning: commit_count_fetch_failed (exit=${err?.status ?? "unknown"})\n`);
+              }
+
+              const priorContext = {
+                incomplete: warnings.length > 0,
+                warnings,
+                totalReviewThreads: reviewThreads.length,
+                commitCount,
+                waivers: parseWaivers(issueComments),
+                reviewThreads,
+              };
+              fs.writeFileSync(path.join(dir, "prior-context.json"), JSON.stringify(priorContext), "utf8");
+            ' && PRIOR_ARGS=(--prior-context-file "$BRIEF_DIR/prior-context.json")
           fi
           OPENAI_API_REVIEW_VERIFY_KEY="$API_KEY" node "$BRIEF_DIR/pr-arch-brief.js" \
             --github-repo "$REPO" \
@@ -94,6 +206,7 @@ jobs:
             --expected-head-sha "$EVENT_HEAD_SHA" \
             --repo "$GITHUB_WORKSPACE" \
             "${CACHE_ARGS[@]}" \
+            "${PRIOR_ARGS[@]}" \
             --out-json /tmp/pr-arch-brief.json \
             --out-md /tmp/pr-arch-brief.md
           IS_STALE=$(node -p 'String(Boolean(JSON.parse(require("node:fs").readFileSync("/tmp/pr-arch-brief.json", "utf8")).stale))')
@@ -233,18 +346,30 @@ jobs:
               github.rest.pulls.listReviewComments,
               { ...pull, per_page: 100 },
             );
-            const inlineMarker = '<!-- onekey-pr-arch-brief-inline:';
-            // Keep the history of revised findings and deduplicate identical comments.
-            const key = (comment) => JSON.stringify([
-              comment.body.trim(), comment.path, comment.line, comment.side,
-            ]);
+            const inlineMarkerRe = /^\s*<!--\s*onekey-pr-arch-brief-inline:([A-Z]+-\d{2}):([A-Z_]+)\s*-->/;
+            const logicalKey = (comment) => {
+              const match = String(comment.body || '').match(inlineMarkerRe);
+              if (match && comment.path) {
+                return `${match[1]}:${comment.path}`;
+              }
+              return JSON.stringify([comment.path, comment.line, comment.side]);
+            };
+            // Deduplicate by stable (ruleId, path) across all prior arch-brief threads
+            // (including resolved or outdated ones) so rewordings and line shifts never spam.
             const posted = new Set(reviewComments.filter((comment) =>
               comment.user?.login === 'github-actions[bot]' &&
+              (!comment.user?.type || comment.user.type === 'Bot') &&
               !comment.in_reply_to_id &&
-              comment.body?.startsWith(inlineMarker) &&
-              comment.line != null,
-            ).map(key));
-            const pending = brief.inlineComments.filter((comment) => !posted.has(key(comment)));
+              inlineMarkerRe.test(String(comment.body || '')) &&
+              Boolean(comment.path),
+            ).map(logicalKey));
+            const seenInBatch = new Set();
+            const pending = brief.inlineComments.filter((comment) => {
+              const k = logicalKey(comment);
+              if (posted.has(k) || seenInBatch.has(k)) return false;
+              seenInBatch.add(k);
+              return true;
+            });
             if (!pending.length || !(await isCurrent())) return;
 
             const review = { ...pull, commit_id: brief.headSha };
