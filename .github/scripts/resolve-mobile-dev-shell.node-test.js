@@ -72,3 +72,19 @@ test('propagates registry errors so failures cannot be treated as misses', async
     /registry unavailable/u,
   );
 });
+
+test('rejects invalid existence or exact tag in lookup output', async () => {
+  for (const result of [
+    { exists: 'false', tag: android.exactTag },
+    { exists: false, tag: 'wrong-tag' },
+  ]) {
+    await assert.rejects(
+      resolveForCI({
+        platform: 'android',
+        computeCompatibility: () => android,
+        lookup: async () => result,
+      }),
+      /Invalid exact shell lookup result/u,
+    );
+  }
+});

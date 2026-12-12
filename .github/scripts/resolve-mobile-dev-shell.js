@@ -39,6 +39,12 @@ async function resolveForCI({
     );
   }
   const result = await lookup({ compatibility });
+  if (
+    typeof result?.exists !== 'boolean' ||
+    result.tag !== compatibility.exactTag
+  ) {
+    throw new Error('Invalid exact shell lookup result.');
+  }
   return { ...result, compatibility };
 }
 

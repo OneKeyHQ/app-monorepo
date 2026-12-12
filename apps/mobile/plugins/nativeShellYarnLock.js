@@ -139,6 +139,7 @@ function selectNativeShellGraph({
       entry,
       ranges: dependencyRanges(entry),
       peers: new Map(),
+      selectedPeerBindings: new Map(),
       key: '',
     };
   }
@@ -201,6 +202,12 @@ function selectNativeShellGraph({
     const parentIdent = parseSpecifier(parent.entry.resolution).name;
     for (const name of Object.keys(entry.peerDependencies || {}).toSorted()) {
       let provider = dependencyBinding(name, parent);
+      if (provider) {
+        parent.selectedPeerBindings?.set(name, {
+          locator: provider.entry.resolution,
+          metadata: parent.entry.dependenciesMeta?.[name],
+        });
+      }
       if (!provider && parentIdent === name) {
         provider = { entry: parent.entry, context: parent };
       }
@@ -310,6 +317,14 @@ function selectNativeShellGraph({
   }
   return {
     seeds: Object.fromEntries(seeds),
+    // A workspace can supply a peer that was already reached through another
+    // path. Keep the actual binding even when the selected package set agrees.
+    workspacePeerBindings: Object.fromEntries(
+      [rootContext, mobileContext].map(({ entry, selectedPeerBindings }) => [
+        entry.resolution,
+        Object.fromEntries(selectedPeerBindings),
+      ]),
+    ),
     nodes: Object.fromEntries(
       [...nodes].map(([locator, node]) => [
         locator,

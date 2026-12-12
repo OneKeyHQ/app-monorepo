@@ -254,6 +254,52 @@ describe('native shell Yarn resolutions', () => {
     ]);
   });
 
+  it('retains workspace peer bindings even when both selected versions are reachable', () => {
+    const input = fixture();
+    const root = 'repo@workspace:.';
+    const mobile = 'mobile@workspace:apps/mobile';
+    Object.assign(input.locks[root].dependencies, {
+      provider: 'npm:1.0.0',
+      leaf: 'npm:*',
+    });
+    input.locks['builder@npm:1.0.0'].peerDependencies = { provider: '*' };
+    input.locks['provider@npm:1.0.0'].peerDependencies = { leaf: '*' };
+    for (const [name, range] of [
+      ['left', 'npm:^1'],
+      ['right', 'npm:^2'],
+    ]) {
+      input.mobileManifest.dependencies[name] = '1.0.0';
+      input.locks[mobile].dependencies[name] = 'npm:1.0.0';
+      const resolution = `${name}@npm:1.0.0`;
+      input.locks[resolution] = {
+        resolution,
+        dependencies: { provider: 'npm:1.0.0', leaf: range },
+      };
+    }
+    const first = 'leaf@npm:^1';
+    const second = 'leaf@npm:^2';
+    const initial = {
+      ...input.locks,
+      [`${first}, leaf@npm:*`]: input.locks[first],
+    };
+    delete initial[first];
+    const updated = {
+      ...input.locks,
+      [`${second}, leaf@npm:*`]: input.locks[second],
+    };
+    delete updated[second];
+    const before = select({ ...input, locks: initial });
+    const after = select({ ...input, locks: updated });
+
+    expect(after.nodes).toEqual(before.nodes);
+    expect(before.workspacePeerBindings[root].leaf.locator).toBe(
+      'leaf@npm:1.0.0',
+    );
+    expect(after.workspacePeerBindings[root].leaf.locator).toBe(
+      'leaf@npm:2.0.0',
+    );
+  });
+
   it('requires a named edge descriptor even when a matching locator exists', () => {
     const input = fixture();
     input.locks['builder@npm:1.0.0'].dependencies = { leaf: 'npm:1.0.0' };
