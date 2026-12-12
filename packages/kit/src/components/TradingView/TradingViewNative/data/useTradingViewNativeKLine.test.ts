@@ -6540,6 +6540,49 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(result.current.points.map((point) => point.c)).toEqual([100, 110]);
   });
 
+  it('raises no toast for the full window or the warmup of a polling request', async () => {
+    jest.useFakeTimers();
+    mockInitialHistoryRequestCandleCount = 2;
+    mockHistoryRequestCandleCount = 10;
+    const latest = buildResponse(100, Math.floor(Date.now() / 1000) - 60);
+    const empty = { points: [], total: 0 };
+    mockFetchHistory
+      // Opening the chart: the short window, then the indicator warmup.
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce(empty)
+      // First tick: no candles in the short window, so the full one follows.
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce(latest)
+      // Second tick: the short window and the warmup again.
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce(empty);
+    renderHook(() =>
+      useTradingViewNativeKLine({ source: { kind: 'asset', assetId: 'doge' } }),
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+
+    expect(
+      mockFetchHistory.mock.calls.map(
+        ([{ autoHandleError, interval, timeFrom, timeTo }]) => [
+          Math.round((timeTo - timeFrom) / interval.seconds),
+          autoHandleError,
+        ],
+      ),
+    ).toEqual([
+      [2, undefined],
+      [10, undefined],
+      [2, false],
+      [10, false],
+      [2, false],
+      [10, false],
+    ]);
+  });
+
   it('does not replace a slow Asset history request with a polling request', async () => {
     jest.useFakeTimers();
     const initialRequest =

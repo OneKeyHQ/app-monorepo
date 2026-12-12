@@ -10,7 +10,10 @@ import type { IMarketTokenKLineResponse } from '@onekeyhq/shared/types/marketV2'
 
 import { getTradingViewNativeSource } from './getTradingViewNativeSource';
 import { clearTradingViewNativeDataProviderCache } from './providers/createTradingViewNativeDataProvider';
-import { useTradingViewNativeKLine } from './useTradingViewNativeKLine';
+import {
+  clearTradingViewNativeHistoryBoundaryPrefetchCache,
+  useTradingViewNativeKLine,
+} from './useTradingViewNativeKLine';
 
 import type { ITradingViewNativeSource } from '../types';
 
@@ -209,6 +212,7 @@ describe('TradingViewNative K-line of a Market chart without a realtime feed', (
     jest.useFakeTimers();
     jest.setSystemTime(NOW);
     clearTradingViewNativeDataProviderCache();
+    clearTradingViewNativeHistoryBoundaryPrefetchCache();
     mockCurrentVisibility = true;
     mockVisibilityListeners.clear();
     const mocks = getMocks();
@@ -420,6 +424,55 @@ describe('TradingViewNative K-line of a Market chart without a realtime feed', (
     await settle();
     expect(fetchTokenChart).toHaveBeenCalledTimes(3);
     expect(showToast).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers sparse history after a timer refresh without an error toast', async () => {
+    const { fetchMarketTokenKline } = getMocks();
+    fetchMarketTokenKline.mockRejectedValue(
+      new OneKeyLocalError('Request failed'),
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildWalletMarketSource('doge') }),
+    );
+    act(() => result.current.handleIntervalChange('5'));
+    await advance(REFRESH_INTERVAL - 1);
+    expect(result.current.dataState.status).toBe('error');
+
+    // The first refresh with candles looks for the start of the history, then
+    // loads the windows up to it.
+    const firstDay = CURRENT_CANDLE - 48 * HOUR;
+    let answerWeekly: () => void = () => undefined;
+    const weeklyAnswer = new Promise<void>((resolve) => {
+      answerWeekly = resolve;
+    });
+    fetchMarketTokenKline
+      .mockReset()
+      .mockImplementation(async ({ interval }) => {
+        if (interval === '1W') {
+          await weeklyAnswer;
+        }
+        return buildCandles([
+          [interval === '5m' ? CURRENT_CANDLE : firstDay, 101],
+        ]);
+      });
+    await advance(1);
+    // The calendar looks for the same start and does report a failure.
+    act(() => result.current.handleHistoryBoundaryPrefetch());
+    answerWeekly();
+    await settle();
+    expect(
+      fetchMarketTokenKline.mock.calls.map(([{ autoToast, interval }]) => [
+        interval,
+        autoToast,
+      ]),
+    ).toEqual([
+      ['5m', false],
+      ['1W', false],
+      ['1W', undefined],
+      ['1D', false],
+      ['1D', undefined],
+      ['5m', false],
+    ]);
   });
 
   it('refreshes only the selected interval after an interval change', async () => {

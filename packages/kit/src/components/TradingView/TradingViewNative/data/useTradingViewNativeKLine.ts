@@ -595,10 +595,12 @@ async function fetchRequiredHistoryPage({
 }
 
 function prefetchHistoryBoundaryPage({
+  autoHandleError,
   historyProvider,
   requestAttemptBudget,
   seriesKey,
 }: {
+  autoHandleError?: boolean;
   historyProvider: ITradingViewNativeDataProvider;
   requestAttemptBudget?: IHistoryRequestAttemptBudget;
   seriesKey: string;
@@ -608,7 +610,10 @@ function prefetchHistoryBoundaryPage({
   if (existingPage) {
     return Promise.resolve(existingPage);
   }
-  const existingRequest = historyBoundaryPrefetchRequests.get(cacheKey);
+  // A caller that joined a silent prefetch would lose its error toast.
+  const requestKey =
+    autoHandleError === false ? `${cacheKey}:silent` : cacheKey;
+  const existingRequest = historyBoundaryPrefetchRequests.get(requestKey);
   if (existingRequest) {
     return existingRequest.promise;
   }
@@ -633,6 +638,7 @@ function prefetchHistoryBoundaryPage({
         const data = await fetchRequiredHistoryPage({
           historyProvider,
           request: {
+            autoHandleError,
             interval: coarsestInterval,
             signal: abortController.signal,
             timeFrom,
@@ -705,6 +711,7 @@ function prefetchHistoryBoundaryPage({
       const dailyData = await fetchRequiredHistoryPage({
         historyProvider,
         request: {
+          autoHandleError,
           interval: dailyInterval,
           signal: abortController.signal,
           timeFrom: dailyTimeFrom,
@@ -758,12 +765,12 @@ function prefetchHistoryBoundaryPage({
       return null;
     })
     .finally(() => {
-      const request = historyBoundaryPrefetchRequests.get(cacheKey);
+      const request = historyBoundaryPrefetchRequests.get(requestKey);
       if (request?.abortController === abortController) {
-        historyBoundaryPrefetchRequests.delete(cacheKey);
+        historyBoundaryPrefetchRequests.delete(requestKey);
       }
     });
-  historyBoundaryPrefetchRequests.set(cacheKey, {
+  historyBoundaryPrefetchRequests.set(requestKey, {
     abortController,
     promise,
   });
@@ -771,6 +778,7 @@ function prefetchHistoryBoundaryPage({
 }
 
 async function recoverOlderHistoryFromBoundary({
+  autoHandleError,
   historyProvider,
   initialConsecutiveEmptyWindowCount = 0,
   interval,
@@ -781,6 +789,7 @@ async function recoverOlderHistoryFromBoundary({
   targetPointCount,
   timeTo,
 }: {
+  autoHandleError?: boolean;
   historyProvider: ITradingViewNativeDataProvider;
   initialConsecutiveEmptyWindowCount?: number;
   interval: ITradingViewNativeKLineInterval;
@@ -791,12 +800,12 @@ async function recoverOlderHistoryFromBoundary({
   targetPointCount: number;
   timeTo: number;
 }): Promise<IHistoryGapRecoveryResult | null> {
-  const boundaryPage = await (getHistoryBoundaryPrefetchPage(seriesKey) ??
-    prefetchHistoryBoundaryPage({
-      historyProvider,
-      requestAttemptBudget,
-      seriesKey,
-    }));
+  const boundaryPage = await prefetchHistoryBoundaryPage({
+    autoHandleError,
+    historyProvider,
+    requestAttemptBudget,
+    seriesKey,
+  });
   if (
     signal.aborted ||
     !boundaryPage ||
@@ -858,6 +867,7 @@ async function recoverOlderHistoryFromBoundary({
       data = await fetchRequiredHistoryPage({
         historyProvider,
         request: {
+          autoHandleError,
           interval,
           signal,
           timeFrom: rangeTimeFrom,
@@ -4440,8 +4450,9 @@ export function useTradingViewNativeKLine({
         ? refresh.reason
         : undefined;
     // Nobody waits for a timer refresh: it tries once, the next tick is its
-    // retry, and its failure raises no toast.
+    // retry, and all of its requests ask for no error toast.
     const isTimerRefresh = refreshReason === 'timer';
+    const autoHandleError = isTimerRefresh ? false : undefined;
     // A refresh leaves what is on screen, also the view without data.
     if (!refreshReason) {
       setHistoryState((current) => ({
@@ -4525,7 +4536,7 @@ export function useTradingViewNativeKLine({
           // limit is waited out for as long as this load is wanted.
           let data = await historyProvider.fetchHistory({
             ...(sourceKind === 'stock' ? { allowEarlierHistory: true } : {}),
-            ...(isTimerRefresh ? { autoHandleError: false } : {}),
+            autoHandleError,
             followsLatest: true,
             interval: requestedInterval,
             signal: abortController.signal,
@@ -4544,6 +4555,7 @@ export function useTradingViewNativeKLine({
             timeFrom = fullHistoryTimeFrom;
             consumeHistoryRequestAttempt(requestAttemptBudget);
             data = await historyProvider.fetchHistory({
+              autoHandleError,
               followsLatest: true,
               interval: requestedInterval,
               signal: abortController.signal,
@@ -4760,6 +4772,7 @@ export function useTradingViewNativeKLine({
           const olderData = await fetchRequiredHistoryPage({
             historyProvider,
             request: {
+              autoHandleError,
               interval: requestedInterval,
               signal: abortController.signal,
               timeFrom: fullHistoryTimeFrom,
@@ -4853,6 +4866,7 @@ export function useTradingViewNativeKLine({
       });
       try {
         const recovery = await recoverOlderHistoryFromBoundary({
+          autoHandleError,
           historyProvider,
           interval: requestedInterval,
           onProgress: applyRecoveryProgress,
