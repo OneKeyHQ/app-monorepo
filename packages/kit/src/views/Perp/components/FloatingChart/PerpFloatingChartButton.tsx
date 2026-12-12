@@ -25,6 +25,7 @@ import {
   startPerpsFloatingChartOnInterval,
 } from './perpsFloatingChartInstrument';
 import { usePerpsFloatingChartAppearance } from './usePerpsFloatingChartAppearance';
+import { openPerpsFloatingChart } from './usePerpsFloatingChartTokenSync';
 
 /**
  * The size of the chart the button is in, controls included, as the page shows
@@ -65,7 +66,7 @@ function SupportedPerpFloatingChartButton() {
       if (!platformEnv.isNative) {
         startPerpsFloatingChartOnInterval({ chartMode, coin, panelId });
       }
-      await floatingChart.open(
+      await openPerpsFloatingChart(
         buildPerpsFloatingChartInstrument({
           chartMode,
           coin,

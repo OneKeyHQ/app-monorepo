@@ -20,6 +20,11 @@ const mockStorage = new Map<string, unknown>();
 const mockStorageSet = jest.fn((key: string, value: unknown) =>
   mockStorage.set(key, value),
 );
+const mockTokenSync = jest.fn<void, []>();
+// A token's metadata stays on its way unless a test hands it over.
+const mockGetSymbolMeta = jest.fn(
+  (_: { coin: string }) => new Promise<unknown>(() => {}),
+);
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
@@ -71,10 +76,13 @@ jest.mock(
       mockMirrorDocument(source, target),
   }),
 );
-jest.mock('../../hooks/usePerpsChartPanelInstrument', () => ({
-  usePerpsChartPanelInstrument: (coin: string) => ({
-    instrument: { mode: 'perp', coin },
-  }),
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceHyperliquid: {
+      getSymbolMeta: (params: { coin: string }) => mockGetSymbolMeta(params),
+    },
+  },
 }));
 jest.mock('../../hooks/usePerpsNativeChartLines', () => ({
   usePerpsNativeChartLines: () => ({ chartComponents: [] }),
@@ -97,6 +105,9 @@ jest.mock('../PerpChartTradeSettingsPopover', () => ({
 }));
 jest.mock('./perpsFloatingChartInstrument', () => ({
   PERPS_FLOATING_CHART_PANEL_ID: 'floating',
+}));
+jest.mock('./usePerpsFloatingChartTokenSync', () => ({
+  usePerpsFloatingChartTokenSync: () => mockTokenSync(),
 }));
 
 /** An empty window of the page, as the floating chart module hands it over. */
@@ -159,6 +170,20 @@ describe('floating chart window of the web and the desktop app', () => {
     expect(mockStopMirror).toHaveBeenCalledTimes(1);
   });
 
+  it('runs the trade token sync and shows the chart of the coin it is given', () => {
+    const host = createHost(true);
+    const { rerender } = render(
+      <PerpsFloatingChartWindow coin="BTC" host={host} />,
+    );
+    expect(mockTokenSync).toHaveBeenCalled();
+
+    // Moved to the page's next token, it shows that token's chart.
+    rerender(<PerpsFloatingChartWindow coin="ETH" host={host} />);
+    expect(find(host, 'perp-floating-chart-window-chart')?.textContent).toBe(
+      'chart of ETH',
+    );
+  });
+
   it('offers the compare symbols of the Perps page', () => {
     render(<PerpsFloatingChartWindow coin="BTC" host={createHost(true)} />);
     expect(mockChartProps?.compareSymbolProvider).toBe(
@@ -184,5 +209,41 @@ describe('floating chart window of the web and the desktop app', () => {
     unmount();
     render(<PerpsFloatingChartWindow coin="ETH" host={createHost(true)} />);
     expect(mockChartProps?.drawingToolsCollapse?.isCollapsed).toBe(false);
+  });
+
+  describe('the name on the price label among compared symbols', () => {
+    it('is the one in the chart header of the page', () => {
+      render(
+        <PerpsFloatingChartWindow coin="xyz:NVDA" host={createHost(true)} />,
+      );
+      expect(mockChartProps?.compareMainSymbolLabel).toBe('NVDAUSDC');
+    });
+
+    // OK-68471: a reopened spot chart was named by its index, `@107`.
+    it('waits for the spot pair rather than show it by its index', async () => {
+      let loadMeta: (meta: unknown) => void = () => {};
+      mockGetSymbolMeta.mockReturnValueOnce(
+        new Promise((resolve) => {
+          loadMeta = resolve;
+        }),
+      );
+      render(<PerpsFloatingChartWindow coin="@107" host={createHost(true)} />);
+      // An empty name leaves the label without one.
+      expect(mockChartProps?.compareMainSymbolLabel).toBe('');
+
+      await act(async () =>
+        loadMeta({
+          coin: '@107',
+          assetId: 10_107,
+          spotUniverse: {
+            name: '@107',
+            baseName: 'HYPE',
+            quoteName: 'USDC',
+            baseSzDecimals: 2,
+          },
+        }),
+      );
+      expect(mockChartProps?.compareMainSymbolLabel).toBe('HYPE/USDC');
+    });
   });
 });

@@ -89,9 +89,6 @@ export interface IDevSettings {
   // Skip the embedded Stripe card form and open the RevenueCat Purchase Link
   // directly (web / desktop / extension). Needs a restart.
   usePrimeHostedCardCheckout?: boolean;
-  // Load the pre-#13914 Stripe.js to reproduce its retired iframe resources.
-  // Web / desktop / extension only; needs a restart.
-  useFaultyPrimeStripeJs?: boolean;
   // Make Prime plan loading fail with this RevenueCat error code to check
   // each paywall fail state. 'off' loads plans normally.
   primeFetchPackagesFault?: IPrimeFetchPackagesFault;
@@ -264,7 +261,6 @@ export const {
       showPrimeTest: true,
       usePrimeSandboxPayment: platformEnv.isDev,
       usePrimeHostedCardCheckout: false,
-      useFaultyPrimeStripeJs: false,
       primeFetchPackagesFault: 'off',
       showPerformanceMonitor: false,
       showPerformanceMonitorV2: false,

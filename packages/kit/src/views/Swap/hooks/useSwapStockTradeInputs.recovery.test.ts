@@ -14,6 +14,10 @@ import {
   swapToAnotherAccountAddressAtom,
   swapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap/atoms';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
   ESwapDirectionType,
@@ -54,9 +58,18 @@ const stockToken: ISwapToken = {
 };
 const mockGetNetworkAccount = jest.fn<
   Promise<INetworkAccount>,
-  [{ accountId?: string; dbAccount?: { id: string }; networkId: string }]
+  [
+    {
+      accountId?: string;
+      dbAccount?: { id: string };
+      indexedAccountId?: string;
+      networkId: string;
+      deriveType?: string;
+    },
+  ]
 >();
 const mockFetchSwapTokenDetails = jest.fn<Promise<ISwapToken[]>, []>();
+let mockGlobalDeriveType = 'default';
 const mockAccountSelectors: Record<number, IAccountSelectorActiveAccountInfo> =
   {};
 let mockUseCustomRecipient = false;
@@ -81,7 +94,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       ) => mockGetNetworkAccount(params),
     },
     serviceNetwork: {
-      getGlobalDeriveTypeOfNetwork: () => Promise.resolve('default'),
+      getGlobalDeriveTypeOfNetwork: () => Promise.resolve(mockGlobalDeriveType),
     },
     serviceSwap: {
       fetchSwapTokenDetails: () => mockFetchSwapTokenDetails(),
@@ -215,6 +228,20 @@ function createActiveAccount(account: INetworkAccount) {
   return activeAccount;
 }
 
+function asIndexed(
+  account: INetworkAccount,
+  deriveType: IAccountSelectorActiveAccountInfo['deriveType'],
+): IAccountSelectorActiveAccountInfo {
+  return {
+    ...createActiveAccount(account),
+    indexedAccount: {
+      id: 'hd-test--indexed-0',
+    } as IAccountSelectorActiveAccountInfo['indexedAccount'],
+    wallet: { id: 'hd-test' } as IAccountSelectorActiveAccountInfo['wallet'],
+    deriveType,
+  };
+}
+
 function renderStockPay({
   selectorNetworkId = selectorNetwork,
   customRecipientAddress,
@@ -293,6 +320,7 @@ describe('Stocks pay balance recovery', () => {
     );
     mockAccountSelectors[0] = createActiveAccount(sourceAccount);
     mockUseCustomRecipient = false;
+    mockGlobalDeriveType = 'default';
     mockGetNetworkAccount
       .mockReset()
       .mockRejectedValue(new Error('Network account unavailable'));
@@ -409,6 +437,94 @@ describe('Stocks pay balance recovery', () => {
     expect(result.current.review.address).toBe(recoveredAccount.address);
     expect(result.current.recipient.address).toBe(recoveredAccount.address);
     expect(result.current.action.testID).toBe(SwapTestIDs.maxButton);
+  });
+
+  it('keeps the balance when a funding modal switches the shared account to another chain', async () => {
+    const evmAccount = createAccount(
+      'hd-test--0',
+      sourceNetwork,
+      '0x0000000000000000000000000000000000000001',
+    );
+    const btcAccount: INetworkAccount = {
+      ...createAccount('hd-test--btc', 'btc--0', 'bc1ptest'),
+      coinType: '0',
+      impl: 'btc',
+    };
+    mockAccountSelectors[0] = asIndexed(evmAccount, 'default');
+    mockGetNetworkAccount.mockResolvedValue(recoveredAccount);
+    mockFetchSwapTokenDetails.mockResolvedValue([
+      { ...payToken, balanceParsed: '12.5' },
+    ]);
+    const { result, rerender } = renderStockPay();
+    await waitFor(() => {
+      expect(result.current.balance.displayBalance).toBe('12.5');
+    });
+    const countBalanceLookups = () =>
+      mockGetNetworkAccount.mock.calls.filter(
+        ([{ dbAccount, indexedAccountId }]) => !dbAccount && indexedAccountId,
+      ).length;
+    const lookupsBeforeSwitch = countBalanceLookups();
+
+    // The page behind the modal is unfocused, so a new lookup would not run.
+    mockGetNetworkAccount.mockReturnValue(new Promise(() => {}));
+    mockAccountSelectors[0] = asIndexed(btcAccount, 'BIP86');
+    rerender();
+
+    expect(result.current.balance.displayBalance).toBe('12.5');
+    expect(result.current.balance.balanceLoading).toBe(false);
+    expect(result.current.balance.balanceAccountAddress).toBe(
+      recoveredAccount.address,
+    );
+    expect(countBalanceLookups()).toBe(lookupsBeforeSwitch);
+  });
+
+  it('looks the balance up again when the pay network derive type changes', async () => {
+    const ledgerAccount = createAccount(
+      'hd-test--ledger-0',
+      stockNetwork,
+      '0x0000000000000000000000000000000000000002',
+    );
+    mockAccountSelectors[0] = asIndexed(
+      createAccount('hd-test--0', sourceNetwork, '0x01'),
+      'default',
+    );
+    mockGetNetworkAccount.mockImplementation(({ deriveType }) =>
+      Promise.resolve(
+        deriveType === 'ledgerLive' ? ledgerAccount : recoveredAccount,
+      ),
+    );
+    mockFetchSwapTokenDetails.mockResolvedValue([
+      { ...payToken, balanceParsed: '12.5' },
+    ]);
+    const { result } = renderStockPay();
+    await waitFor(() => {
+      expect(result.current.balance.displayBalance).toBe('12.5');
+    });
+    const lookups = () => mockGetNetworkAccount.mock.calls.length;
+    const lookupsBefore = lookups();
+
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.GlobalDeriveTypeUpdate, {
+        networkImpl: 'btc',
+      });
+    });
+    expect(lookups()).toBe(lookupsBefore);
+
+    mockGlobalDeriveType = 'ledgerLive';
+    mockFetchSwapTokenDetails.mockResolvedValue([
+      { ...payToken, balanceParsed: '3' },
+    ]);
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.GlobalDeriveTypeUpdate, {
+        networkImpl: 'evm',
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.balance.displayBalance).toBe('3');
+    });
+    expect(result.current.balance.balanceAccountAddress).toBe(
+      ledgerAccount.address,
+    );
   });
 
   it('keeps retry available after the account returns but balance details are unavailable', async () => {
