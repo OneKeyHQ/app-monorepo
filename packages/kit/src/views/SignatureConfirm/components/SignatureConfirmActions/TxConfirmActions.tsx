@@ -160,8 +160,46 @@ import type { ISignGuardVerdict } from '../SignatureConfirmPage/signGuardVerdict
 
 function muteHandledErrorToast(error: unknown) {
   const e = error as IOneKeyError | undefined;
-  if (e) {
+  if (!e || typeof e !== 'object') return;
+  try {
     e.autoToast = false;
+  } catch {
+    // A frozen error keeps its toast: the failure handling after this call
+    // still has to run
+  }
+}
+
+// Whether a send that failed left nothing behind, so that the flow it belongs
+// to can simply be tried again. The background keeps a record of every payload
+// that left this device until the chain settles it, and of the txs a page has
+// sent: with no record of any tx of the request, none went out. An external
+// wallet sends as it signs and a chain scanned on the device stores no
+// payload, so neither has a record of the tx that failed. There, only a
+// signature that was never given shows it.
+async function isNothingSentByFailedSend({
+  unsignedTxs,
+  sentTxsTrackingId,
+  isSignatureWithheld,
+  keepsBroadcastRecords,
+}: {
+  unsignedTxs: IUnsignedTxPro[];
+  sentTxsTrackingId: string;
+  isSignatureWithheld: boolean;
+  keepsBroadcastRecords: boolean;
+}) {
+  if (isSignatureWithheld && unsignedTxs.length === 1) return true;
+  if (!isSignatureWithheld && !keepsBroadcastRecords) return false;
+  const uuids = unsignedTxs.flatMap(({ uuid }) => (uuid ? [uuid] : []));
+  if (uuids.length !== unsignedTxs.length) return false;
+  try {
+    const sent =
+      await backgroundApiProxy.serviceSend.getBatchBroadcastedTxUuids({
+        sentTxsTrackingId,
+        uuids,
+      });
+    return !sent.some(({ uuid }) => uuids.includes(uuid));
+  } catch {
+    return false;
   }
 }
 
@@ -505,6 +543,9 @@ function TxConfirmActions(props: IProps) {
     [networkId],
   ).result;
 
+  // A chain scanned on the device keeps no payload of a send at rest.
+  const storesSentPayloads = vaultSettings ? !vaultSettings.localWallet : false;
+
   const { checkFeeInfoIsOverflow, showFeeInfoOverflowConfirm } =
     usePreCheckFeeInfo();
 
@@ -734,20 +775,20 @@ function TxConfirmActions(props: IProps) {
     let preSendTx: { txid: string; orderId?: string } | undefined;
     if (gasAccountSubmitIdRef.current !== submitId) return;
     let preActionsMayHaveAffectedSend = false;
-    let preActionsStarted = false;
     let preActionsInFlight = false;
+    // Only a step that pays for the send (TRON renting energy) leaves
+    // something behind, and only once it was asked to run.
+    const mayPayForPreSend = Boolean(
+      tronResourceRentalInfo?.isResourceRentalNeeded &&
+      tronResourceRentalInfo?.isResourceRentalEnabled,
+    );
     try {
       if (onSafePreSendFail && preActionsMayHaveSideEffects.current) {
         throw new OneKeyLocalError(
           'The previous pre-send action may have completed; this confirmation cannot be retried.',
         );
       }
-      await onBeforePreActions?.({
-        mayPayForPreSend: Boolean(
-          tronResourceRentalInfo?.isResourceRentalNeeded &&
-          tronResourceRentalInfo?.isResourceRentalEnabled,
-        ),
-      });
+      await onBeforePreActions?.({ mayPayForPreSend });
       if (gasAccountSubmitIdRef.current !== submitId) return;
       try {
         onPreActionsLifecycle?.({ attemptId: submitId, status: 'started' });
@@ -791,7 +832,6 @@ function TxConfirmActions(props: IProps) {
         }
         return;
       }
-      preActionsStarted = true;
       preActionsInFlight = true;
       const resp =
         await backgroundApiProxy.serviceSignatureConfirm.preActionsBeforeSending(
@@ -840,9 +880,15 @@ function TxConfirmActions(props: IProps) {
         navigation.popStack();
       }
     } catch (e: any) {
+      // A request that failed while a paying step was due may have paid. With
+      // no such step due, or before the request went out, nothing changed.
+      const isPreActionsOutcomeUnknown = preActionsInFlight && mayPayForPreSend;
       if (preActionsInFlight) {
         try {
-          onPreActionsLifecycle?.({ attemptId: submitId, status: 'unknown' });
+          onPreActionsLifecycle?.({
+            attemptId: submitId,
+            status: isPreActionsOutcomeUnknown ? 'unknown' : 'noSideEffect',
+          });
         } catch (error) {
           defaultLogger.staking.page.workflowDiagnostic(
             {
@@ -856,18 +902,14 @@ function TxConfirmActions(props: IProps) {
         }
       }
       if (handleInfiniFailureExit(e)) return;
-      const isSafeGuardFailure =
-        e instanceof SafePreActionsGuardError &&
-        !preActionsStarted &&
-        !preActionsMayHaveSideEffects.current;
-      if (onSafePreSendFail && !isSafeGuardFailure)
+      if (preActionsMayHaveAffectedSend || isPreActionsOutcomeUnknown)
         preActionsMayHaveSideEffects.current = true;
+      // The page can be confirmed again unless a pre-send step may have paid.
+      const isSafeFailure = !preActionsMayHaveSideEffects.current;
       if (handleBeforeSendAbort(e)) return;
       logGasAccountSubmitFailed(e, 'prepare');
       updateSendTxStatus({ isSubmitting: false });
-      (isSafeGuardFailure ? (onSafePreSendFail ?? onFail) : onFail)?.(
-        e as Error,
-      );
+      (isSafeFailure ? (onSafePreSendFail ?? onFail) : onFail)?.(e as Error);
       isSubmitted.current = false;
       gasAccountSubmitIdRef.current = null;
       void dappApprove.reject(e);
@@ -958,6 +1000,7 @@ function TxConfirmActions(props: IProps) {
     let disposeLateBroadcastObserver: (() => void) | undefined;
     let checkLateBroadcastCandidates: (() => void) | undefined;
     let successCommitted = false;
+    let sendFailed = false;
     try {
       let replaceTxInfo: IReplaceTxInfo | undefined;
       if (
@@ -1330,8 +1373,7 @@ function TxConfirmActions(props: IProps) {
       }
     } catch (e: any) {
       if (beforeSendFailed) throw e;
-      // Broadcasting can succeed before local transaction bookkeeping fails.
-      if (!successCommitted) checkLateBroadcastCandidates?.();
+      sendFailed = true;
       // An abandoned attempt must not update a newer confirmation's state.
       if (!successCommitted && gasAccountSubmitIdRef.current !== submitId) {
         if (isGasAccountSubmitCancelledError(e)) muteHandledErrorToast(e);
@@ -1374,35 +1416,43 @@ function TxConfirmActions(props: IProps) {
         gasAccountSubmitIdRef.current = null;
         return;
       }
-      if (accountUtils.isQrAccount({ accountId })) {
-        navigation.popStack();
-      }
-      updateSendTxStatus({ isSubmitting: false });
-      // show toast by @toastIfError() in background method
-      // Toast.error({
-      //   title: (e as Error).message,
-      // });
-      // Local password/device cancellation happens before broadcasting. A
-      // batch or pre-send transaction may already have produced side effects.
       const isExternal = accountUtils.isExternalAccount({ accountId });
       const walletRejected = isExternal
         ? isExternalWalletRejection(e)
         : isLocalSignCancellation(e);
+      // The user turned the signature down, which is no error to show,
+      // whatever the flow does with it. Muted before the lookup below: the
+      // toast of a background error waits 50 ms.
+      if (walletRejected) muteHandledErrorToast(e);
       // The device signs before the send is broadcast: one it failed (a lost
       // connection, a wrong PIN) sent nothing either, but keeps its toast
       const failedOnDevice = !isExternal && isOneKeyHardwareError(e);
-      const cancelledBeforeBroadcast =
+      const failedBeforeBroadcast =
         !transactionSubmitted &&
         !preActionsMayHaveAffectedSend &&
-        newUnsignedTxs.length === 1 &&
-        (walletRejected || failedOnDevice);
-      // A flow that handles its own failures stays quiet when the wallet
-      // turned the signature down, also after pre-actions or within a batch:
-      // no toast of the wallet's own words
-      if (walletRejected && onSafePreSendFail) muteHandledErrorToast(e);
-      (cancelledBeforeBroadcast ? (onSafePreSendFail ?? onFail) : onFail)?.(
+        (await isNothingSentByFailedSend({
+          unsignedTxs: newUnsignedTxs,
+          sentTxsTrackingId,
+          isSignatureWithheld: walletRejected || failedOnDevice,
+          keepsBroadcastRecords: !isExternal && storesSentPayloads,
+        }));
+      // The page was left during the lookup: its state is no longer this
+      // attempt's, the failure still is.
+      const isAbandoned = gasAccountSubmitIdRef.current !== submitId;
+      if (!isAbandoned) {
+        if (accountUtils.isQrAccount({ accountId })) {
+          navigation.popStack();
+        }
+        updateSendTxStatus({ isSubmitting: false });
+      }
+      // show toast by @toastIfError() in background method
+      // Toast.error({
+      //   title: (e as Error).message,
+      // });
+      (failedBeforeBroadcast ? (onSafePreSendFail ?? onFail) : onFail)?.(
         e as Error,
       );
+      if (isAbandoned) return;
       isSubmitted.current = false;
       gasAccountSubmitIdRef.current = null;
       if (shouldRejectDappAction()) {
@@ -1410,6 +1460,10 @@ function TxConfirmActions(props: IProps) {
       }
       throw e;
     } finally {
+      // Broadcasting can succeed before local transaction bookkeeping fails.
+      // Asked once the failure is reported: an acceptance found late follows
+      // the report, as it did before the report had a lookup to wait for.
+      if (sendFailed && !successCommitted) checkLateBroadcastCandidates?.();
       disposeLateBroadcastObserver?.();
     }
   }, [
@@ -1421,6 +1475,7 @@ function TxConfirmActions(props: IProps) {
     vaultSettings?.nonceRequired,
     vaultSettings?.replaceTxEnabled,
     vaultSettings?.afterSendTxActionEnabled,
+    storesSentPayloads,
     sendSelectedFeeInfo,
     gasAccountUiState,
     unsignedTx?.isInternalTransfer,
@@ -1727,7 +1782,10 @@ function TxConfirmActions(props: IProps) {
   const isSubmitBlocked = useMemo(() => {
     // A page that opened before its request was built has nothing to send yet.
     if (unsignedTxs.length === 0) return true;
-    if (isNewLayout && (isWatchOnly || props.isWalletNotBackedUp)) return true;
+    // A watch-only account can't sign on either page: the send would only
+    // fail after the tap.
+    if (isWatchOnly) return true;
+    if (isNewLayout && props.isWalletNotBackedUp) return true;
     if (!txFeeInfoInit || !decodedTxsInit) return true;
 
     if (sendTxStatus.isSubmitting || sendTxStatus.isSubsidyLoginPending)
@@ -1838,15 +1896,16 @@ function TxConfirmActions(props: IProps) {
       return intl.formatMessage({ id: ETranslations.global_sign });
     }
 
+    // A watch-only account can't sign at all; the button says so before the tap, on either page (S5.3).
+    if (isWatchOnly) {
+      return intl.formatMessage({
+        id: ETranslations.tx_confirm_watch_only_cant_sign__title,
+      });
+    }
+
     // The new page's button names what stands in the way; a sponsored or discounted fee still reads Confirm, the fee
     // row says it is free (T3.1, T3.5, T3.8).
     if (isNewLayout) {
-      // A watch-only account can't sign at all; the button says so before the tap (S5.3, today an error after it).
-      if (isWatchOnly) {
-        return intl.formatMessage({
-          id: ETranslations.tx_confirm_watch_only_cant_sign__title,
-        });
-      }
       if (props.isWalletNotBackedUp) {
         return intl.formatMessage({
           id: ETranslations.tx_confirm_wallet_not_backed_up__title,

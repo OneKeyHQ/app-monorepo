@@ -216,7 +216,6 @@ export function reduceDepositTask(
     return { ...task, steps };
   }
   if (event.type === 'handoff' && step.kind !== 'deposit') return task;
-  if (event.type === 'preActionsResolvedSafe' && task.recording) return task;
   if (
     event.type === 'skip' &&
     step.kind !== 'approve' &&
@@ -357,9 +356,7 @@ export function createDepositTaskState(initialTask: IDepositTask) {
           deposit.kind !== 'deposit' ||
           deposit.attemptId !== binding.attemptId ||
           (deposit.status.type !== 'handedOff' &&
-            !(
-              deposit.status.type === 'unknown' && !deposit.status.txidConflict
-            )) ||
+            deposit.status.type !== 'unknown') ||
           deposit.status.txid !== recording.txid ||
           (recordingOwner !== undefined && recordingOwner !== owner) ||
           (recordingOwner === undefined && task.recording !== undefined)

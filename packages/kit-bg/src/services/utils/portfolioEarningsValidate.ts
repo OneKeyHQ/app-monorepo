@@ -1,3 +1,5 @@
+import BigNumber from 'bignumber.js';
+
 import type {
   IEarnAccountEarnings,
   IEarnAccountPeriod,
@@ -31,8 +33,8 @@ export const EARN_EARNINGS_MAX_POSITIONS = 20;
 
 // Sep 2001 in ms; a timestamp in seconds is far below it
 const MIN_MS_TIMESTAMP = 1e12;
-// Every amount is a plain signed decimal (§3.2): no exponent, no lone sign
-const DECIMAL = /^-?\d+(\.\d+)?$/;
+// A signed decimal (§3.2), in scientific notation too ("1e-8"); no lone sign
+const DECIMAL = /^-?\d+(\.\d+)?(e[-+]?\d+)?$/i;
 
 const SOURCES: IEarnSource[] = ['yield', 'rewards', 'loanInterest'];
 const CATEGORIES: IEarnEarningsCategory[] = [
@@ -60,16 +62,19 @@ const COVERAGE_REASONS: Array<NonNullable<IEarnCoverage['reason']>> = [
   'missingHistory',
   'unpriced',
 ];
-const FX_METHODS: Array<IEarnEarningsResponse['fxMethod']> = ['daily', 'asOf'];
+const FX_METHODS: Array<NonNullable<IEarnEarningsResponse['fxMethod']>> = [
+  'daily',
+  'asOf',
+];
 
-const NON_RETRYABLE_CODES = new Set([
+// §3.7's codes for a request turned down as it was sent
+const REJECTED_REQUEST_CODES = new Set([
   'INVALID_REQUEST',
   'TOO_MANY_ACCOUNTS',
   'TOO_MANY_POSITIONS',
 ]);
-// Statuses that answer every request of this shape the same way: the
-// endpoint, or a parameter, is not served here
-const PERMANENT_HTTP_STATUSES = new Set([400, 404, 405, 501]);
+// Statuses that say this backend does not serve the endpoint at all
+const UNSERVED_HTTP_STATUSES = new Set([404, 405, 501]);
 
 /**
  * A time in ms: one in seconds would, as the Total earned figure's asOf, make
@@ -101,8 +106,18 @@ const parseText: IParse<string> = (value) =>
 const parseId: IParse<string> = (value) =>
   typeof value === 'string' && value ? value : undefined;
 
-const parseDecimal: IParse<string> = (value) =>
-  typeof value === 'string' && DECIMAL.test(value) ? value : undefined;
+// Finite as a number too ("1e999" is not). One written with an exponent is
+// handed on as the plain decimal it stands for
+const parseDecimal: IParse<string> = (value) => {
+  if (
+    typeof value !== 'string' ||
+    !DECIMAL.test(value) ||
+    !Number.isFinite(Number(value))
+  ) {
+    return undefined;
+  }
+  return /e/i.test(value) ? new BigNumber(value).toFixed() : value;
+};
 
 const parseTime: IParse<number> = (value) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -118,7 +133,8 @@ function parseOneOf<T extends string>(values: T[]): IParse<T> {
   return (value) => values.find((item) => item === value);
 }
 
-// Every item must parse: one that does not fails the list
+// An item that does not parse is left out alone; only a value that is not a
+// list fails
 function parseList<T>(parseItem: IParse<T>): IParse<T[]> {
   return (value) => {
     if (!Array.isArray(value)) {
@@ -127,10 +143,9 @@ function parseList<T>(parseItem: IParse<T>): IParse<T[]> {
     const items: T[] = [];
     for (const item of value) {
       const parsed = parseItem(item);
-      if (parsed === undefined) {
-        return undefined;
+      if (parsed !== undefined) {
+        items.push(parsed);
       }
-      items.push(parsed);
     }
     return items;
   };
@@ -402,10 +417,15 @@ const parseEarningsError: IParse<IEarnEarningsError> = (value) => {
 };
 
 /**
- * The response as §3.3 types it, rebuilt from known fields only, or undefined
- * when any part does not match: the screens then keep the 24h estimate
- * instead of a wrong figure. An optional field (or an empty list) the server
- * writes as null counts as absent.
+ * The response as §3.3 types it, rebuilt from known fields only; undefined
+ * only for an unusable top level (not an object, no methodVersion, ms asOf or
+ * currency, a list field that is not a list), which keeps the screens on the
+ * 24h estimate. A part that does not parse is left out alone (a position, a
+ * coverage or error entry, a reward token, a groupId, the account), and so is
+ * one that needs a value this build does not know: a position's category or
+ * status, a coverage status. An unknown source, coverage reason or fxMethod
+ * is only left out. An optional field (or an empty list) the server writes as
+ * null counts as absent.
  */
 export function parseEarnEarningsResponse(
   raw: unknown,
@@ -416,7 +436,7 @@ export function parseEarnEarningsResponse(
   const { methodVersion, asOf } = raw;
   const currency = parseId(raw.currency);
   const fxMethod = parseOneOf(FX_METHODS)(raw.fxMethod);
-  const account = parseOptional(raw.account, parseAccount);
+  const account = parseAccount(raw.account);
   const positions = parseOptional(raw.positions, parseList(parsePosition));
   const coverage = parseListOrEmpty(parseCoverage)(raw.coverage);
   const errors = parseListOrEmpty(parseEarningsError)(raw.errors);
@@ -425,8 +445,6 @@ export function parseEarnEarningsResponse(
     !Number.isFinite(methodVersion) ||
     !isEarnMsTimestamp(asOf) ||
     currency === undefined ||
-    !fxMethod ||
-    !account.ok ||
     !positions.ok ||
     !coverage ||
     !errors
@@ -437,8 +455,8 @@ export function parseEarnEarningsResponse(
     methodVersion,
     asOf,
     currency,
-    fxMethod,
-    ...(account.value ? { account: account.value } : {}),
+    ...(fxMethod ? { fxMethod } : {}),
+    ...(account ? { account } : {}),
     ...(positions.value ? { positions: positions.value } : {}),
     coverage,
     errors,
@@ -507,14 +525,24 @@ export function readEarnServerError(error: unknown): IEarnServerErrorInfo {
 }
 
 /**
- * The same request can never succeed here: the endpoint or a parameter is
- * not served (404 and its kin), or §3.7's non-retryable codes.
+ * This backend does not serve the endpoint (404 and its kin): every request
+ * to it gets the same answer, so the feature behind it can stay off.
  */
-export function isEarnServerErrorPermanent(info: IEarnServerErrorInfo) {
+export function isEarnServerErrorUnserved(info: IEarnServerErrorInfo) {
   return (
-    (info.httpStatus !== undefined &&
-      PERMANENT_HTTP_STATUSES.has(info.httpStatus)) ||
-    (info.errorCode !== undefined && NON_RETRYABLE_CODES.has(info.errorCode))
+    info.httpStatus !== undefined && UNSERVED_HTTP_STATUSES.has(info.httpStatus)
+  );
+}
+
+/**
+ * The server turned down this one request as it was sent (HTTP 400, or
+ * §3.7's INVALID_REQUEST, TOO_MANY_ACCOUNTS, TOO_MANY_POSITIONS): it says
+ * nothing about the next one.
+ */
+export function isEarnServerErrorRejected(info: IEarnServerErrorInfo) {
+  return (
+    info.httpStatus === 400 ||
+    (info.errorCode !== undefined && REJECTED_REQUEST_CODES.has(info.errorCode))
   );
 }
 

@@ -115,7 +115,6 @@ const mockPayWith = {
   isPayBalanceCurrent: jest.fn(() => true),
   estimatedSupply: '10',
   hasFundedSwap: false,
-  isSwapBlocked: false,
   canReconcileFunding: false,
   isRecheckingFunding: false,
   reconcileFunding: mockReconcileFunding,
@@ -158,7 +157,6 @@ const mockRun = {
   canReconcile: false,
   isRechecking: false,
   isClosingSupply: false,
-  isBlocked: false,
   canAcknowledgeSupply: true,
   hasApprovalStep: false,
   start: mockStart,
@@ -951,10 +949,8 @@ beforeEach(() => {
   mockRun.phase = 'idle';
   mockRun.fundedSupplyAmount = '10';
   mockRun.isRunning = false;
-  mockRun.isBlocked = false;
   mockRun.canReconcile = false;
   mockRun.reconcile.mockClear();
-  mockPayWith.isSwapBlocked = false;
   mockReconcileFunding.mockClear();
   mockDialogShow.mockClear();
   mockPushHistory.mockClear();
@@ -2314,11 +2310,10 @@ const readHistoryClock = () => {
   return within(container).getByTestId<HTMLButtonElement>('earn-loan-history');
 };
 
-it('holds an unknown send in place: Refresh, History in the title bar, and a Dismiss that asks first', async () => {
+it('keeps the title bar History closed while a press runs, and open otherwise', async () => {
   const view = render(<EarnLoanRouter />);
   const submit = screen.getByTestId<HTMLButtonElement>('submit');
   expect(submit.disabled).toBe(false);
-  expect(screen.queryByTestId('loan-blocked')).toBeNull();
   // A running press keeps History closed
   mockRun.phase = 'borrowing';
   mockRun.isRunning = true;
@@ -2326,19 +2321,8 @@ it('holds an unknown send in place: Refresh, History in the title bar, and a Dis
   expect(readHistoryClock().disabled).toBe(true);
 
   mockRun.isRunning = false;
-  mockRun.isBlocked = true;
-  mockRun.phase = 'landing';
-  // An unknown send with a destination to check is rechecked from here too
-  mockRun.canReconcile = true;
+  mockRun.phase = 'idle';
   view.rerender(<EarnLoanRouter />);
-  expect(screen.getByTestId('loan-blocked')).toBeTruthy();
-  expect(screen.queryByTestId('loan-refresh-transaction')).toBeNull();
-  expect(submit.disabled).toBe(true);
-  expect(
-    screen.getByTestId<HTMLInputElement>('earn-loan-collateral-input').disabled,
-  ).toBe(true);
-  // History stays in the title bar, open, and not in the form
-  expect(screen.queryByTestId('loan-blocked-history')).toBeNull();
   const clock = readHistoryClock();
   expect(clock.disabled).toBe(false);
   fireEvent.click(clock);
@@ -2346,28 +2330,9 @@ it('holds an unknown send in place: Refresh, History in the title bar, and a Dis
     mockLoanNavigation,
     expect.objectContaining({ accountId: 'account', networkId: 'evm--1' }),
   );
-
-  fireEvent.click(screen.getByTestId('loan-blocked-recheck'));
-  expect(mockRun.reconcile).toHaveBeenCalledTimes(1);
-  view.rerender(<EarnLoanRouter />);
-  expect(screen.queryByTestId('loan-blocked-dismiss')).toBeNull();
-  expect(submit.disabled).toBe(true);
-});
-
-it('keeps a pay-with send blocked and available to recheck', async () => {
-  mockRun.fundedSupplyAmount = undefined;
-  mockPayWith.isSwapBlocked = true;
-  const view = render(<EarnLoanRouter />);
-  expect(screen.getByTestId('loan-blocked')).toBeTruthy();
-  expect(screen.queryByTestId('loan-blocked-dismiss')).toBeNull();
-  fireEvent.click(screen.getByTestId('loan-blocked-recheck'));
-  expect(mockReconcileFunding).toHaveBeenCalledTimes(1);
-  expect(mockRun.reconcile).not.toHaveBeenCalled();
-  expect(mockDialogShow).not.toHaveBeenCalled();
-
-  view.rerender(<EarnLoanRouter />);
-  expect(screen.queryByTestId('loan-blocked-dismiss')).toBeNull();
-  expect(screen.getByTestId('loan-blocked-recheck')).toBeTruthy();
+  // No notice holds the form for a send whose result is not known
+  expect(screen.queryByTestId('loan-blocked')).toBeNull();
+  expect(submit.disabled).toBe(false);
 });
 
 it('opens a reserve page with nothing typed here carried to it (LEND-CR-1)', () => {

@@ -235,8 +235,6 @@ type IOptionListProps = {
    * Unitas "In wallet") turns this on.
    */
   showDescription?: boolean;
-  /** Holds the confirm button, e.g. while an earlier send is unconfirmed */
-  confirmDisabled?: boolean;
 };
 
 export const OptionList = ({
@@ -250,7 +248,6 @@ export const OptionList = ({
   ListHeaderComponent,
   description,
   showDescription,
-  confirmDisabled,
 }: IOptionListProps) => {
   const appNavigation = useAppNavigation();
   // Find the first non-disabled item as the default active item
@@ -333,7 +330,7 @@ export const OptionList = ({
           confirmButtonProps={{
             ...EARN_HALF_BUTTON,
             onPress: onSubmit,
-            disabled: isDisabled || confirmDisabled,
+            disabled: isDisabled,
             loading,
           }}
           cancelButtonProps={{

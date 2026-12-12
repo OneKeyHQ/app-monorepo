@@ -1265,9 +1265,8 @@ export function useBorrowApproval({
         }
         if (onApprovedTaskSubmit) {
           const token = approveTarget.token;
-          const createConfirmation = (resetStep: boolean) => {
-            let sendObserved = false;
-            return createEarnConfirmationTaskAdapter<
+          const createConfirmation = (resetStep: boolean) =>
+            createEarnConfirmationTaskAdapter<
               IEarnTaskScope & { action: string },
               IBorrowWorkflowTransactionStep,
               IApproveInfo[],
@@ -1296,16 +1295,18 @@ export function useBorrowApproval({
                   approvesInfo,
                   stakingInfo,
                   onBeforeSend: async () => {
+                    // The form this approval belongs to has moved on
+                    if (!isActiveApprovalRequest(request))
+                      throw callbacks.close();
                     await verifyApprovalAccount(request);
                     assertApprovalOwnerCurrent(request);
                     callbacks.onSendObserved();
-                    sendObserved = true;
                   },
                   onSuccess: callbacks.onSuccess,
-                  onSafePreSendFail: (error) => {
-                    sendObserved = false;
-                    callbacks.onFail(error);
-                  },
+                  // As any send's, a failed attempt leaves the page open for
+                  // another; closing the page ends the step
+                  onSafePreSendFail: callbacks.onSendBlocked,
+                  onConfirmationFail: callbacks.onSendBlocked,
                   onFail: callbacks.onFail,
                   onCancel: callbacks.onCancel,
                   onLateBroadcastAccepted: (fact) => {
@@ -1331,11 +1332,7 @@ export function useBorrowApproval({
                   step: 'updateApproval',
                 }),
               getTxid: getBorrowApprovalTxid,
-              failureCertainty: () => (sendObserved ? 'unknown' : 'beforeSend'),
-              cancellationCertainty: () =>
-                sendObserved ? 'unknown' : 'beforeSend',
             });
-          };
           const confirmation = createConfirmation(false);
           const resetConfirmation = resetFirst
             ? createConfirmation(true)
@@ -1695,7 +1692,6 @@ export function useBorrowApproval({
           return;
         }
         if (onApprovedTaskSubmit) {
-          let sendObserved = false;
           const confirmation = createEarnConfirmationTaskAdapter<
             IEarnTaskScope & { action: string },
             IBorrowWorkflowTransactionStep,
@@ -1709,16 +1705,18 @@ export function useBorrowApproval({
                 encodedTx,
                 stakingInfo,
                 onBeforeSend: async () => {
+                  // The form this approval belongs to has moved on
+                  if (!isActiveApprovalRequest(request))
+                    throw callbacks.close();
                   await verifyApprovalAccount(request);
                   assertApprovalOwnerCurrent(request);
                   callbacks.onSendObserved();
-                  sendObserved = true;
                 },
                 onSuccess: callbacks.onSuccess,
-                onSafePreSendFail: (error) => {
-                  sendObserved = false;
-                  callbacks.onFail(error);
-                },
+                // As any send's, a failed attempt leaves the page open for
+                // another; closing the page ends the step
+                onSafePreSendFail: callbacks.onSendBlocked,
+                onConfirmationFail: callbacks.onSendBlocked,
                 onFail: callbacks.onFail,
                 onCancel: callbacks.onCancel,
                 onLateBroadcastAccepted: (fact) => {
@@ -1745,9 +1743,6 @@ export function useBorrowApproval({
                 step: 'updateApproval',
               }),
             getTxid: getBorrowApprovalTxid,
-            failureCertainty: () => (sendObserved ? 'unknown' : 'beforeSend'),
-            cancellationCertainty: () =>
-              sendObserved ? 'unknown' : 'beforeSend',
           });
           await startApprovalTask({
             request,

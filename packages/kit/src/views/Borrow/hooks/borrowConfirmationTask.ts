@@ -77,7 +77,10 @@ export type IBorrowFundingGuard = {
     unsignedTxs?: readonly IUnsignedTxPro[];
   }) => Promise<void>;
   onAccepted: (txid: string) => Promise<void>;
+  // Nothing was sent: what funds this is free again
   onSafeCancel: () => Promise<void>;
+  // A send may be out with no result: its record stays, holding nothing
+  onUncertain?: () => Promise<void>;
 };
 
 type IBorrowConfirmationTaskParams<TIntent> = {
@@ -127,13 +130,15 @@ export function createBorrowConfirmationAdapter<
   workflowHandoff,
   fundingGuard,
 }: IBorrowConfirmationTaskParams<TIntent>) {
+  // The confirmation was closed, or never opened
   let cancelled = false;
-  let sendObserved = false;
-  let beforeSendPending = false;
-  let safePreSendFailure = false;
+  // A send of this confirmation is under way
+  let sending = false;
+  // A send ended without a result
   let uncertainSend = false;
-  let blockedRetry = false;
-  let safeFailureFlight: Promise<void> | undefined;
+  let fundingEnded = false;
+  // The funding claim of the send that is starting
+  let claiming: Promise<void> | undefined;
   let acceptedLateTxid: string | undefined;
   let successTxid: string | undefined;
   let lateRecord: Promise<void> | undefined;
@@ -150,16 +155,25 @@ export function createBorrowConfirmationAdapter<
     });
     pendingFundingFacts.set(id, pending);
   };
-  const releaseSafeFunding = () => {
-    if (fundingGuard) {
-      void fundingGuard.onSafeCancel().catch(() => {
-        defaultLogger.staking.page.workflowDiagnostic({
-          flow: 'borrow',
-          step: 'releaseUnsubmittedFunding',
-        });
+  // The confirmation is over with no accepted send
+  const endFunding = () => {
+    if (!fundingGuard || fundingEnded || pendingFundingFacts.size > 0) return;
+    fundingEnded = true;
+    void (async () => {
+      // A claim under way is stored before it is freed
+      await claiming?.catch(() => undefined);
+      if (sending || uncertainSend) await fundingGuard.onUncertain?.();
+      else await fundingGuard.onSafeCancel();
+    })().catch(() => {
+      defaultLogger.staking.page.workflowDiagnostic({
+        flow: 'borrow',
+        step: 'releaseUnsubmittedFunding',
       });
-    }
+    });
   };
+  // The form this confirmation belongs to has moved on
+  const isStale = () =>
+    !isCurrent() || Boolean(isActionCurrent && !isActionCurrent());
   const isOwnerCurrent = async () => {
     if (!isCurrent() || (isActionCurrent && !isActionCurrent())) return false;
     if (verifyActionCurrent && !(await verifyActionCurrent())) return false;
@@ -280,81 +294,39 @@ export function createBorrowConfirmationAdapter<
         onFail: onFail
           ? (error) => {
               cancelled = true;
-              if (sendObserved) uncertainSend = true;
+              endFunding();
               callbacks.onFail(error);
             }
           : undefined,
+        // As any send's, a failed attempt leaves the page open for another;
+        // closing the page ends the step
         onConfirmationFail: (error) => {
-          cancelled = true;
-          if (sendObserved) uncertainSend = true;
-          callbacks.onFail(error);
+          if (sending) {
+            sending = false;
+            uncertainSend = true;
+          }
+          callbacks.onSendFailed(error);
         },
         onSafePreSendFail: (error) => {
-          cancelled = true;
-          if (safeFailureFlight) return;
-          const canRelease =
-            !blockedRetry && !uncertainSend && pendingFundingFacts.size === 0;
-          safeFailureFlight = (async () => {
-            try {
-              if (canRelease) await fundingGuard?.onSafeCancel();
-              safePreSendFailure = canRelease;
-            } catch {
-              defaultLogger.staking.page.workflowDiagnostic({
-                flow: 'borrow',
-                step: 'releaseUnsubmittedFunding',
-              });
-            }
-            try {
-              callbacks.onFail(error);
-            } finally {
-              safePreSendFailure = false;
-            }
-          })();
+          sending = false;
+          callbacks.onSendFailed(error);
         },
-        onCancel: () => {
-          cancelled = true;
-          if (sendObserved) uncertainSend = true;
-          if (!sendObserved && !beforeSendPending) releaseSafeFunding();
-          callbacks.onCancel();
-        },
+        onCancel: callbacks.onCancel,
         onBeforeSend: async (sendParams) => {
-          if (!fundingGuard) {
-            await verifyAccount();
-            if (isActionCurrent && !isActionCurrent()) {
-              throw new OneKeyLocalError(
-                'Borrow transaction confirmation expired',
-              );
-            }
-            callbacks.onSendObserved();
-            return;
-          }
-          if (beforeSendPending || sendObserved) {
-            blockedRetry = true;
-            throw new OneKeyLocalError(
-              'Borrow confirmation is already sending',
-            );
-          }
-          beforeSendPending = true;
+          if (cancelled || isStale()) throw callbacks.close();
           try {
             await verifyAccount();
-            await fundingGuard.beforeSend(sendParams);
-            if (cancelled)
-              throw new OneKeyLocalError('Borrow confirmation cancelled');
+            // A page closed meanwhile claims nothing more
+            if (fundingGuard && !cancelled) {
+              claiming = fundingGuard.beforeSend(sendParams);
+              await claiming;
+            }
             await verifyAccount();
-            if (cancelled)
-              throw new OneKeyLocalError('Borrow confirmation cancelled');
-            if (isActionCurrent && !isActionCurrent())
-              throw new OneKeyLocalError(
-                'Borrow transaction confirmation expired',
-              );
           } catch (error) {
-            await fundingGuard.onSafeCancel();
-            throw error;
-          } finally {
-            beforeSendPending = false;
+            throw cancelled || isStale() ? callbacks.close() : error;
           }
-          sendObserved = true;
           callbacks.onSendObserved();
+          sending = true;
         },
         isNavigationCurrent: isCurrent,
       }),
@@ -400,7 +372,11 @@ export function createBorrowConfirmationAdapter<
       });
     },
     onFail: onFail ? (error) => onFail(error) : undefined,
-    onCancel: onCancel ? () => onCancel() : undefined,
+    onCancel: () => {
+      cancelled = true;
+      endFunding();
+      onCancel?.();
+    },
     onObserverError: (error) => {
       defaultLogger.staking.page.workflowDiagnostic(
         { flow: 'borrow', step: 'updateTask', networkId: identity.networkId },
@@ -408,8 +384,6 @@ export function createBorrowConfirmationAdapter<
       );
     },
     getTxid: getBorrowTxid,
-    failureCertainty: () => (safePreSendFailure ? 'beforeSend' : 'unknown'),
-    cancellationCertainty: () => 'unknown',
   });
   return confirmation;
 }

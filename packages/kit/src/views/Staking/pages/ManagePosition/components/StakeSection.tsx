@@ -39,10 +39,6 @@ import {
 import { EarnAccountMarketsError } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnAccountMarketsError';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
-import {
-  EarnFundingUnknownNotice,
-  useEarnFundingUnknownRecovery,
-} from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
 import {
   getEarnAnalyticsLayout,
@@ -55,7 +51,7 @@ import {
   reserveEarnFundingContinuation,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingContinuation';
 import {
-  isEarnFundingSendHeld,
+  isEarnFundingHeld,
   refreshEarnFunding,
   useEarnFunding,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingRegistry';
@@ -119,10 +115,6 @@ import { EarnStakeForm } from '../../../components/EarnProtocolForms/Stake';
 import { useEarnRiskWarningGate } from '../../../components/EarnRiskWarningDialog';
 import { EarnBalanceNoteContext } from '../../../components/StakingAmountInput';
 import { ProtocolSwitcher } from '../../../components/UniversalStake';
-import {
-  getPermitStakeWorkflowKey,
-  usePermitStakeWorkflowBlocked,
-} from '../../../earnDepositTask/permitStakeWorkflowRegistry';
 import { depositTaskRegistry } from '../../../earnDepositTask/registry';
 import {
   findRetainedDepositAsset,
@@ -713,7 +705,13 @@ const StakeSectionContent = ({
     canPayWith && destinationAccountAddress && tokenInfo?.token
       ? JSON.stringify(['earn-deposit', handoffTarget])
       : undefined;
-  const destination = useEarnFunding(destinationKey);
+  const savedDestination = useEarnFunding(destinationKey);
+  // A deposit of the swap's tokens on its way, or a confirmation this runtime
+  // has open. A claim with no hash holds nothing otherwise
+  const destination =
+    destinationKey && isEarnFundingHeld(destinationKey)
+      ? savedDestination
+      : undefined;
   const [storedHandoff, setHandoff] = useState<{
     amount: string;
     balance?: string;
@@ -836,70 +834,21 @@ const StakeSectionContent = ({
     () => setIsCheckingDestination(false),
     [destinationKey, handoffOwnerScope, handoffOwnerRevision],
   );
+  // A claim with no hash is looked up by its uuid: a send whose result was
+  // lost is found there, and goes on as the pending deposit it is
   const trackedDestinationTxId =
-    (destination && 'txId' in destination ? destination.txId : undefined) ??
-    (destination?.status === 'unknown'
-      ? destination.destinationRecovery?.uuid
+    (savedDestination && 'txId' in savedDestination
+      ? savedDestination.txId
+      : undefined) ??
+    (savedDestination?.status === 'unknown'
+      ? savedDestination.destinationRecovery?.uuid
       : undefined);
   useEffect(() => {
     if (trackedDestinationTxId && !handoff) void reconcileDestination();
   }, [handoff, reconcileDestination, trackedDestinationTxId]);
-  // A destination send whose outcome is unknown and that no confirmation in
-  // this window still holds: blocked in place until a Recheck settles it. History stays on the title bar's clock.
-  const isDestinationUnknown =
-    destination?.status === 'unknown' &&
-    !(destinationKey && isEarnFundingSendHeld(destinationKey));
-  const destinationRecovery = useEarnFundingUnknownRecovery({
-    scope: isDestinationUnknown ? destinationKey : undefined,
-    recheck: reconcileDestination,
-    capture: captureDestinationScope,
-  });
-  // A permit deposit into this vault whose send ended with neither a result
-  // nor a hash: it holds the vault while its outcome is unknown. Keyed as
-  // the stake form keys it.
-  const permitWorkflowKey =
-    destinationAccountAddress && providerName
-      ? getPermitStakeWorkflowKey({
-          networkId,
-          accountAddress: destinationAccountAddress,
-          provider: providerName,
-          vault: earnUtils.shouldSendEarnProtocolVault({ providerName })
-            ? protocolInfo?.vault
-            : undefined,
-        })
-      : undefined;
-  const blockedPermit = usePermitStakeWorkflowBlocked(
-    permitWorkflowKey,
-    accountId,
-  );
-  // Nothing can look up a send that has no hash, and a hash that arrives late
-  // moves the deposit on by itself: a Recheck reads the position again, and
-  // the deposit's state after it
-  const recheckPermitDeposit = useCallback(async () => {
-    onRefreshTokenInfo?.();
-  }, [onRefreshTokenInfo]);
-  const permitRecovery = useEarnFundingUnknownRecovery({
-    scope: blockedPermit ? permitWorkflowKey : undefined,
-    recheck: recheckPermitDeposit,
-  });
-  const isRecoveryBlocked = Boolean(
-    (destination && (!handoff || isDestinationUnknown)) || blockedPermit,
-  );
+  const isRecoveryBlocked = Boolean(destination && !handoff);
   let pendingDestinationNotice: ReactElement | undefined;
-  if (isDestinationUnknown) {
-    pendingDestinationNotice = (
-      <EarnFundingUnknownNotice
-        testID="stake-destination-unknown"
-        onRecheck={() => {
-          void destinationRecovery.recheck();
-        }}
-        isRechecking={destinationRecovery.isRechecking || isCheckingDestination}
-      />
-    );
-  } else if (
-    destination?.status === 'submitted' ||
-    destination?.status === 'funded'
-  ) {
+  if (destination?.status === 'submitted' || destination?.status === 'funded') {
     pendingDestinationNotice = (
       <Notice
         type="warning"
@@ -914,17 +863,6 @@ const StakeSectionContent = ({
             if (!isCheckingDestination) void reconcileDestination();
           },
         }}
-      />
-    );
-  }
-  if (!pendingDestinationNotice && blockedPermit) {
-    pendingDestinationNotice = (
-      <EarnFundingUnknownNotice
-        testID="stake-permit-unknown"
-        onRecheck={() => {
-          void permitRecovery.recheck();
-        }}
-        isRechecking={permitRecovery.isRechecking}
       />
     );
   }
@@ -1899,7 +1837,7 @@ const StakeSectionContent = ({
         (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent()));
       const existing = await refreshEarnFunding(destinationKey);
       if (!isCurrent()) return false;
-      if (existing) {
+      if (existing && isEarnFundingHeld(destinationKey)) {
         if (existing.status === 'submitted' || existing.status === 'funded')
           void reconcileDestination();
         return false;

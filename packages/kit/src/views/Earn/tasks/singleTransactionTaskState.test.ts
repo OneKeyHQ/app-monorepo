@@ -8,7 +8,7 @@ const identity = {
 
 describe('single transaction task state', () => {
   it.each(['unknown', 'confirming'] as const)(
-    'retains the %s policy for a late submission after an unknown outcome',
+    'asks about a hash that arrives after the confirmation closed (%s)',
     (lateSubmitted) => {
       const state = createEarnSingleTransactionTaskState({
         taskId: 'task',
@@ -21,25 +21,29 @@ describe('single transaction task state', () => {
           { type: 'start' },
           { type: 'confirmationOpened' },
           { type: 'sendStarted' },
-          { type: 'outcomeUnknown' },
+          { type: 'cancel' },
         ]),
       ).toBe(true);
-      const uncertain = state.getTask();
-      expect(state.dispatch('stake', 'older-attempt', { type: 'cancel' })).toBe(
-        false,
-      );
-      expect(state.getTask()).toBe(uncertain);
+      const closed = state.getTask();
+      expect(closed.steps[0].status).toEqual({ type: 'cancelled' });
+      expect(
+        state.dispatch('stake', 'older-attempt', {
+          type: 'lateBroadcastAccepted',
+          txid: 'tx-0',
+        }),
+      ).toBe(false);
+      expect(state.getTask()).toBe(closed);
       expect(
         state.dispatch('stake', 'attempt-1', {
-          type: 'submitted',
+          type: 'lateBroadcastAccepted',
           txid: 'tx-1',
         }),
       ).toBe(true);
-      expect(state.getTask().steps[0].status).toEqual(
-        lateSubmitted === 'unknown'
-          ? { type: 'unknown', txid: 'tx-1', chainConfirmed: false }
-          : { type: 'confirming', txid: 'tx-1' },
-      );
+      expect(state.getTask().steps[0].status).toEqual({
+        type: 'unknown',
+        txid: 'tx-1',
+        chainConfirmed: false,
+      });
     },
   );
 

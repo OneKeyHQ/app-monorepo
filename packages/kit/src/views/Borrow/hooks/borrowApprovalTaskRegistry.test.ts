@@ -160,25 +160,9 @@ describe('unknown approval hold', () => {
     };
   }
 
-  it('releases an unknown approval without a txid one minute after its outcome became unknown', () => {
-    const { registry, token, setStatus, setClock } = setup();
-    setStatus({ type: 'sending' });
-    setClock(1000 + BORROW_APPROVAL_UNKNOWN_HOLD_MS * 5);
-    expect(registry.find(scope)?.type).toBe('owned');
-    setStatus({ type: 'unknown', chainConfirmed: false });
-    registry.markUnknown(scope, token);
-    const unknownAt = 1000 + BORROW_APPROVAL_UNKNOWN_HOLD_MS * 5;
-    setClock(unknownAt + BORROW_APPROVAL_UNKNOWN_HOLD_MS - 1);
-    expect(registry.find(scope)?.type).toBe('owned');
-    setClock(unknownAt + BORROW_APPROVAL_UNKNOWN_HOLD_MS);
-    expect(registry.find(scope)).toBeUndefined();
-    expect(registry.release(scope, token)).toBe(false);
-  });
-
   it.each([
     { type: 'unknown', txid: '0xApprove', chainConfirmed: false },
     { type: 'unknown', txid: '0xApprove', chainConfirmed: true },
-    { type: 'unknown', chainConfirmed: false, txidConflict: ['0xA', '0xB'] },
   ] as const)(
     'holds an unknown approval with a known transaction for ten minutes: %o',
     (status) => {
@@ -217,7 +201,7 @@ describe('unknown approval hold', () => {
     'releases a reservation whose approval settled while nobody listened: %o',
     (status) => {
       const { registry, token, setStatus } = setup();
-      setStatus({ type: 'unknown', chainConfirmed: false });
+      setStatus({ type: 'unknown', txid: '0xApprove', chainConfirmed: false });
       registry.markUnknown(scope, token);
       expect(registry.find(scope)?.type).toBe('owned');
       setStatus(status);
@@ -247,16 +231,16 @@ describe('unknown approval hold', () => {
       accountAddress: '0xab',
     };
     registry.markUnknown(scope, token);
-    setStatus({ type: 'unknown', chainConfirmed: false });
+    setStatus({ type: 'unknown', txid: '0xApprove', chainConfirmed: false });
     registry.markUnknown(alias, token);
     registry.markUnknown(scope, Symbol('wrong'));
     setClock(5000);
     expect(registry.find(alias)).toEqual({ type: 'conflict' });
     setClock(6000);
     registry.markUnknown(scope, token);
-    setClock(5000 + BORROW_APPROVAL_UNKNOWN_HOLD_MS - 1);
+    setClock(5000 + BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS - 1);
     expect(registry.find(scope)?.type).toBe('owned');
-    setClock(5000 + BORROW_APPROVAL_UNKNOWN_HOLD_MS);
+    setClock(5000 + BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS);
     expect(registry.find(alias)).toBeUndefined();
     expect(registry.find(scope)).toBeUndefined();
   });
@@ -270,7 +254,7 @@ describe('unknown approval hold', () => {
     setStatus({ type: 'confirming', txid: '0xApprove' });
     setClock(1000 + BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS * 15);
     expect(registry.find(scope)?.type).toBe('owned');
-    setStatus({ type: 'unknown', chainConfirmed: false });
+    setStatus({ type: 'unknown', txid: '0xApprove', chainConfirmed: false });
     registry.markUnknown(scope, token);
     const lease = registry.acquireRecovery(scope, token);
     if (!lease) throw new OneKeyLocalError('missing recovery lease');
@@ -357,7 +341,6 @@ describe('pending reset to zero', () => {
     { type: 'awaitingUser' },
     { type: 'sending' },
     { type: 'confirming', txid: '0xReset' },
-    { type: 'unknown', chainConfirmed: false },
     { type: 'unknown', txid: '0xReset', chainConfirmed: false },
   ] as const)(
     'reports a reset that may still land to its owner and to aliases: %o',

@@ -185,7 +185,6 @@ import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import { EApproveType, EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import {
-  BORROW_APPROVAL_UNKNOWN_HOLD_MS,
   BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS,
   borrowApprovalTaskRegistry,
 } from '../../../hooks/borrowApprovalTaskRegistry';
@@ -471,7 +470,7 @@ describe('useBorrowApproval', () => {
   });
 
   it.each(['token', 'delegation', 'USDT reset'] as const)(
-    'allows a new %s approval after a proven pre-broadcast cancellation',
+    'takes another Confirm on a %s approval after a failed attempt, and a new approval once its page is closed',
     async (kind) => {
       signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
       backgroundMock.serviceStaking.getBorrowManagePage.mockResolvedValue({
@@ -529,12 +528,23 @@ describe('useBorrowApproval', () => {
         .calls[0][0] as {
         onBeforeSend: () => Promise<void>;
         onSafePreSendFail: (error: Error) => void;
+        onConfirmationFail: (error: Error) => void;
+        onCancel: () => void;
       };
+      // A wrong password, then an RPC error: the page stays open and its
+      // Confirm sends again
       await act(async () => {
         await confirmation.onBeforeSend();
-        confirmation.onSafePreSendFail(new Error('local signing cancelled'));
+        confirmation.onSafePreSendFail(new Error('Wrong password'));
       });
+      await act(async () => {
+        await confirmation.onBeforeSend();
+        confirmation.onConfirmationFail(new Error('RPC error'));
+      });
+      expect(result.current.isFormInteractionLocked).toBe(false);
+      act(() => confirmation.onCancel());
       expect(result.current.approving).toBe(false);
+      expect(Toast.message).not.toHaveBeenCalled();
       await startApproval();
       await waitFor(() =>
         expect(
@@ -716,7 +726,7 @@ describe('useBorrowApproval', () => {
     },
   );
 
-  it('records a verified approval broadcast after cancellation on the original attempt', async () => {
+  it('records a late approval broadcast on the attempt it belongs to, after a failed send', async () => {
     const workflowSpy = jest.mocked(
       approvalWorkflowModule.createBorrowApprovalWorkflow,
     );
@@ -747,7 +757,7 @@ describe('useBorrowApproval', () => {
     const approval = signatureConfirmMock.navigationToTxConfirm.mock
       .calls[0][0] as {
       onBeforeSend: () => Promise<void>;
-      onCancel: () => void;
+      onConfirmationFail: (error: Error) => void;
       onLateBroadcastAccepted: (fact: {
         uuid: string;
         accountId: string;
@@ -757,7 +767,7 @@ describe('useBorrowApproval', () => {
     };
     await act(async () => {
       await approval.onBeforeSend();
-      approval.onCancel();
+      approval.onConfirmationFail(new OneKeyLocalError('RPC timeout'));
       approval.onLateBroadcastAccepted({
         uuid: 'request-1',
         accountId: 'other',
@@ -768,14 +778,9 @@ describe('useBorrowApproval', () => {
     const workflow = workflowSpy.mock.results[0].value as ReturnType<
       typeof approvalWorkflowModule.createBorrowApprovalWorkflow
     >;
-    expect(workflow.getTask().steps[0].status).toEqual({
-      type: 'unknown',
-      chainConfirmed: false,
-    });
-    await act(async () => {
-      await result.current.onApprove();
-    });
-    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(1);
+    // A hash reported for another account is not this approval's: its page
+    // stays open for another Confirm
+    expect(workflow.getTask().steps[0].status.type).toBe('awaitingUser');
     expect(waitForTxFinalStatusMock).not.toHaveBeenCalled();
     ownerRevision += 1;
     unmount();
@@ -855,7 +860,7 @@ describe('useBorrowApproval', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it('holds an approval left unknown without a txid for a minute with a neutral notice, then lets the user approve again', async () => {
+  it('lets the user approve again at once after a failed send, with no Pending notice', async () => {
     signatureConfirmMock.navigationToTxConfirm.mockResolvedValue(undefined);
     const submit = jest.fn().mockResolvedValue(undefined);
     const { result } = renderHook(() =>
@@ -875,39 +880,23 @@ describe('useBorrowApproval', () => {
     const approval = signatureConfirmMock.navigationToTxConfirm.mock
       .calls[0][0] as {
       onBeforeSend: () => Promise<void>;
-      onFail: (error: Error) => void;
+      onConfirmationFail: (error: Error) => void;
+      onCancel: () => void;
     };
-    // A broadcast error after Confirm leaves the outcome unknown, with no txid.
     await act(async () => {
       await approval.onBeforeSend();
-      approval.onFail(new OneKeyLocalError('Broadcast failed'));
+      approval.onConfirmationFail(new OneKeyLocalError('Broadcast failed'));
     });
-    expect(Toast.message).not.toHaveBeenCalled();
+    // The confirmation is still open, and the approval still its own
+    expect(borrowApprovalTaskRegistry.find(tokenScope)?.type).toBe('owned');
+    act(() => approval.onCancel());
+    expect(borrowApprovalTaskRegistry.find(tokenScope)).toBeUndefined();
 
-    // The hold counts from the failure, not from the first press after it.
-    const almost = shiftNow(BORROW_APPROVAL_UNKNOWN_HOLD_MS - 5000);
-    try {
-      expect(borrowApprovalTaskRegistry.find(tokenScope)?.type).toBe('owned');
-      await act(async () => {
-        await result.current.onApprove();
-      });
-    } finally {
-      almost.mockRestore();
-    }
-    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(1);
-    expect(Toast.message).toHaveBeenCalledTimes(1);
-    expect(Toast.message).toHaveBeenCalledWith(pendingNotice);
-
-    const later = shiftNow(BORROW_APPROVAL_UNKNOWN_HOLD_MS + 1000);
-    try {
-      await act(async () => {
-        await result.current.onApprove();
-      });
-    } finally {
-      later.mockRestore();
-    }
+    await act(async () => {
+      await result.current.onApprove();
+    });
     expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(2);
-    expect(Toast.message).toHaveBeenCalledTimes(1);
+    expect(Toast.message).not.toHaveBeenCalled();
     expect(Toast.success).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
   });
@@ -955,12 +944,26 @@ describe('useBorrowApproval', () => {
       const approval = signatureConfirmMock.navigationToTxConfirm.mock
         .calls[0][0] as {
         onBeforeSend: () => Promise<void>;
-        onFail: (error: Error) => void;
+        onConfirmationFail: (error: Error) => void;
+        onLateBroadcastAccepted: (fact: {
+          uuid: string;
+          accountId: string;
+          networkId: string;
+          txid: string;
+        }) => void;
       };
+      // The attempt that reported a failure went out after all
       await act(async () => {
         await approval.onBeforeSend();
-        approval.onFail(new OneKeyLocalError('Broadcast failed'));
+        approval.onConfirmationFail(new OneKeyLocalError('Broadcast failed'));
+        approval.onLateBroadcastAccepted({
+          uuid: 'request-1',
+          accountId: 'account-id',
+          networkId: 'evm--1',
+          txid: '0xApprove',
+        });
       });
+      (Toast.message as jest.Mock).mockClear();
       const scope = kind === 'token' ? tokenScope : delegationScope;
       expect(borrowApprovalTaskRegistry.find(scope)?.type).toBe('owned');
 

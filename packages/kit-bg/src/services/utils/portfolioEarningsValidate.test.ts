@@ -7,8 +7,9 @@ import {
   EARN_EARNINGS_MIN_INTERVAL_MS,
   getEarnEarningsRetryDelayMs,
   isEarnMsTimestamp,
-  isEarnServerErrorPermanent,
   isEarnServerErrorRateLimited,
+  isEarnServerErrorRejected,
+  isEarnServerErrorUnserved,
   parseEarnEarningsResponse,
   readEarnServerError,
 } from './portfolioEarningsValidate';
@@ -51,6 +52,14 @@ function position() {
     status: 'active',
     sources: ['yield'],
     periods: periods(positionPeriod),
+  };
+}
+
+function otherPosition() {
+  return {
+    ...position(),
+    vault: '0xother',
+    groupIds: ['morpho-other'],
   };
 }
 
@@ -158,44 +167,6 @@ describe('parseEarnEarningsResponse', () => {
 
   it.each([
     [
-      'an amount with an exponent',
-      (raw: ReturnType<typeof response>) => {
-        raw.account.periods.all.total.fiatValue = '1e-7';
-      },
-    ],
-    [
-      'an amount as a number',
-      (raw: ReturnType<typeof response>) => {
-        Object.assign(raw.account.ratePerDay, { fiatValue: 0.01 });
-      },
-    ],
-    [
-      'a lone sign',
-      (raw: ReturnType<typeof response>) => {
-        raw.positions[0].periods['7d'].total.amount = '-';
-      },
-    ],
-    [
-      'a missing period',
-      (raw: ReturnType<typeof response>) => {
-        Object.assign(raw.account, {
-          periods: { ...raw.account.periods, '365d': undefined },
-        });
-      },
-    ],
-    [
-      'an unknown category',
-      (raw: ReturnType<typeof response>) => {
-        raw.positions[0].category = 'farming';
-      },
-    ],
-    [
-      'an unknown coverage status',
-      (raw: ReturnType<typeof response>) => {
-        raw.coverage[0].status = 'maybe';
-      },
-    ],
-    [
       'an asOf in seconds',
       (raw: ReturnType<typeof response>) => {
         raw.asOf = 1_765_000_000;
@@ -208,21 +179,9 @@ describe('parseEarnEarningsResponse', () => {
       },
     ],
     [
-      'an unknown fxMethod',
+      'no methodVersion',
       (raw: ReturnType<typeof response>) => {
-        raw.fxMethod = 'spot';
-      },
-    ],
-    [
-      'a complete flag that is not a boolean',
-      (raw: ReturnType<typeof response>) => {
-        Object.assign(raw.account, { complete: 'true' });
-      },
-    ],
-    [
-      'a negative token decimals',
-      (raw: ReturnType<typeof response>) => {
-        raw.positions[0].token.decimals = -1;
+        Object.assign(raw, { methodVersion: '1' });
       },
     ],
     [
@@ -231,10 +190,182 @@ describe('parseEarnEarningsResponse', () => {
         Object.assign(raw, { coverage: {} });
       },
     ],
+    [
+      'a positions field that is not a list',
+      (raw: ReturnType<typeof response>) => {
+        Object.assign(raw, { positions: { 0: position() } });
+      },
+    ],
   ])('rejects the whole response for %s', (_, change) => {
     const raw = response();
     change(raw);
     expect(parseEarnEarningsResponse(raw)).toBeUndefined();
+  });
+
+  it.each([
+    [
+      'a lone sign',
+      (item: ReturnType<typeof position>) => {
+        item.periods['7d'].total.amount = '-';
+      },
+    ],
+    [
+      'an amount as a number',
+      (item: ReturnType<typeof position>) => {
+        Object.assign(item.periods.all.yield, { amount: 3.5 });
+      },
+    ],
+    [
+      'an amount too large to be finite',
+      (item: ReturnType<typeof position>) => {
+        item.periods.all.total.fiatValue = '1e999';
+      },
+    ],
+    [
+      'a missing period',
+      (item: ReturnType<typeof position>) => {
+        Object.assign(item, { periods: { ...item.periods, '30d': null } });
+      },
+    ],
+    [
+      'an unknown category',
+      (item: ReturnType<typeof position>) => {
+        item.category = 'farming';
+      },
+    ],
+    [
+      'an unknown status',
+      (item: ReturnType<typeof position>) => {
+        item.status = 'migrating';
+      },
+    ],
+    [
+      'a negative token decimals',
+      (item: ReturnType<typeof position>) => {
+        item.token.decimals = -1;
+      },
+    ],
+  ])('drops only the position with %s', (_, change) => {
+    const broken = position();
+    change(broken);
+    const raw = { ...response(), positions: [broken, otherPosition()] };
+    expect(parseEarnEarningsResponse(raw)).toEqual({
+      ...response(),
+      positions: [otherPosition()],
+    });
+  });
+
+  it.each([
+    [
+      'an amount as a number',
+      (raw: ReturnType<typeof response>) => {
+        Object.assign(raw.account.ratePerDay, { fiatValue: 0.01 });
+      },
+    ],
+    [
+      'a missing period',
+      (raw: ReturnType<typeof response>) => {
+        Object.assign(raw.account, {
+          periods: { ...raw.account.periods, '365d': undefined },
+        });
+      },
+    ],
+    [
+      'a complete flag that is not a boolean',
+      (raw: ReturnType<typeof response>) => {
+        Object.assign(raw.account, { complete: 'true' });
+      },
+    ],
+  ])('leaves out only an account with %s', (_, change) => {
+    const raw = response();
+    change(raw);
+    expect(parseEarnEarningsResponse(raw)).toEqual(
+      omit(response(), ['account']),
+    );
+  });
+
+  it('drops only a coverage entry with an unknown status or no asOf', () => {
+    const raw = response();
+    const parsed = parseEarnEarningsResponse({
+      ...raw,
+      coverage: [
+        { networkId: 'evm--1', provider: 'aave', status: 'maybe', asOf: AS_OF },
+        { networkId: 'evm--1', provider: 'pendle', status: 'excluded' },
+        ...raw.coverage,
+      ],
+    });
+    expect(parsed).toEqual(response());
+  });
+
+  it('drops only a malformed groupId, reward token or error entry', () => {
+    const reward = {
+      symbol: 'FXN',
+      address: '0xfxn',
+      amount: '26.61',
+      fiatValue: '1.2',
+      fiatValueUsd: '1.2',
+    };
+    const error = {
+      networkId: 'evm--1',
+      provider: 'morpho',
+      vault: '0xvault',
+      symbol: 'USDC',
+      errorCode: 'UPSTREAM_TIMEOUT',
+    };
+    const item = { ...position(), groupIds: ['morpho-usdc', '', 3] };
+    item.periods.all.rewards.byToken = [reward, { symbol: 'X', amount: '1' }];
+    const parsed = parseEarnEarningsResponse({
+      ...response(),
+      positions: [item],
+      errors: [error, { ...error, errorCode: 42 }],
+    });
+    expect(parsed?.positions?.[0].groupIds).toEqual(['morpho-usdc']);
+    expect(parsed?.positions?.[0].periods.all.rewards.byToken).toEqual([
+      reward,
+    ]);
+    expect(parsed?.errors).toEqual([error]);
+    expect(parsed?.account).toEqual(response().account);
+  });
+
+  it('reads decimals in scientific notation as plain decimals', () => {
+    const raw = response();
+    raw.account.periods.all.total.fiatValue = '1e-8';
+    raw.positions[0].periods['7d'].yield.amount = '-1.5E-7';
+    raw.positions[0].periods.all.total.fiatValueUsd = '2.5e+3';
+    const parsed = parseEarnEarningsResponse(raw);
+    expect(parsed?.account?.periods.all.total.fiatValue).toBe('0.00000001');
+    expect(parsed?.positions?.[0].periods['7d']?.yield?.amount).toBe(
+      '-0.00000015',
+    );
+    expect(parsed?.positions?.[0].periods.all.total.fiatValueUsd).toBe('2500');
+  });
+
+  it('leaves out a source or fxMethod this build does not know', () => {
+    const raw = {
+      ...response(),
+      fxMethod: 'spot',
+      positions: [{ ...position(), sources: ['yield', 'points'] }],
+    };
+    const parsed = parseEarnEarningsResponse(raw);
+    expect(parsed).not.toHaveProperty('fxMethod');
+    expect(parsed?.positions).toEqual([position()]);
+    expect(parseEarnEarningsResponse(omit(response(), ['fxMethod']))).toEqual(
+      omit(response(), ['fxMethod']),
+    );
+  });
+
+  it('needs no display fields such as logoURI or description', () => {
+    const withDisplay = {
+      ...position(),
+      logoURI: 'https://example.com/usdc.png',
+      description: 'Morpho USDC',
+      token: { ...position().token, logoURI: '' },
+    };
+    expect(
+      parseEarnEarningsResponse({ ...response(), positions: [withDisplay] }),
+    ).toEqual(response());
+    expect(position()).not.toHaveProperty('logoURI');
+    expect(position()).not.toHaveProperty('description');
   });
 
   it('rejects what is not a response', () => {
@@ -315,7 +446,8 @@ describe('reading a failed request', () => {
       retryAfterMs: 120_000,
     });
     expect(isEarnServerErrorRateLimited(info)).toBe(true);
-    expect(isEarnServerErrorPermanent(info)).toBe(false);
+    expect(isEarnServerErrorUnserved(info)).toBe(false);
+    expect(isEarnServerErrorRejected(info)).toBe(false);
   });
 
   it('reads an HTTP failure and a code written as the body code', () => {
@@ -331,15 +463,30 @@ describe('reading a failed request', () => {
 
   it.each([
     [{ httpStatus: 404 }, true],
+    [{ httpStatus: 405 }, true],
+    [{ httpStatus: 501 }, true],
+    [{ httpStatus: 400 }, false],
+    [{ httpStatus: 200, errorCode: 'INVALID_REQUEST' }, false],
+    [{ httpStatus: 200, errorCode: 'TOO_MANY_ACCOUNTS' }, false],
+    [{ httpStatus: 200, errorCode: 'TOO_MANY_POSITIONS' }, false],
+    [{ httpStatus: 500 }, false],
+    [{}, false],
+  ])('treats %j as an endpoint not served: %s', (info, unserved) => {
+    expect(isEarnServerErrorUnserved(info)).toBe(unserved);
+  });
+
+  it.each([
     [{ httpStatus: 400 }, true],
     [{ httpStatus: 200, errorCode: 'INVALID_REQUEST' }, true],
+    [{ httpStatus: 200, errorCode: 'TOO_MANY_ACCOUNTS' }, true],
     [{ httpStatus: 200, errorCode: 'TOO_MANY_POSITIONS' }, true],
+    [{ httpStatus: 404 }, false],
     [{ httpStatus: 500 }, false],
     [{ httpStatus: 403 }, false],
     [{ errorCode: 'INTERNAL_ERROR' }, false],
     [{}, false],
-  ])('treats %j as permanent: %s', (info, permanent) => {
-    expect(isEarnServerErrorPermanent(info)).toBe(permanent);
+  ])('treats %j as one request turned down: %s', (info, rejected) => {
+    expect(isEarnServerErrorRejected(info)).toBe(rejected);
   });
 
   it('treats HTTP 429 as rate limited', () => {

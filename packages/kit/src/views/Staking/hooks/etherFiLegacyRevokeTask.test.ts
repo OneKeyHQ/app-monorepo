@@ -1,6 +1,6 @@
 import { createEtherFiLegacyRevokeTask } from './etherFiLegacyRevokeTask';
 
-it('retains the revoke identity and only retries a known pre-broadcast rejection', async () => {
+it('retains the revoke identity and takes another Confirm after an attempt that failed', async () => {
   const task = createEtherFiLegacyRevokeTask({
     accountId: 'account',
     accountAddress: '0xowner',
@@ -21,22 +21,35 @@ it('retains the revoke identity and only retries a known pre-broadcast rejection
   });
   task.beginSend();
   const firstAttempt = task.getTask().steps[0].attemptId;
-  task.fail(true);
-  expect(task.getTask().steps[0].status).toEqual({
-    type: 'failed',
-    stage: 'beforeSend',
-  });
+  // A wrong password, a device rejection or an RPC error: nothing was sent
+  task.fail();
+  expect(task.getTask().steps[0].status).toEqual({ type: 'awaitingUser' });
+  expect(task.hasUncertainOutcome()).toBe(false);
   task.beginSend();
-  expect(task.getTask().steps[0].attemptId).not.toBe(firstAttempt);
-  task.fail(false);
-  expect(task.getTask().steps[0].status.type).toBe('unknown');
-  task.beginSend();
-  expect(task.getTask().steps[0].status.type).toBe('unknown');
+  expect(task.getTask().steps[0].attemptId).toBe(firstAttempt);
+  expect(task.getTask().steps[0].status).toEqual({ type: 'sending' });
   expect(task.submit('0xaccepted')).toBe(true);
   expect(task.getTask().steps[0].status).toMatchObject({
-    type: 'unknown',
+    type: 'handedOff',
     txid: '0xaccepted',
   });
+});
+
+it('ends cancelled when the confirmation is closed with nothing sent', async () => {
+  const task = createEtherFiLegacyRevokeTask({
+    accountId: 'account',
+    networkId: 'evm--1',
+    tokenAddress: 'token',
+    spenderAddress: 'spender',
+  });
+  await task.run({
+    prepare: async () => ({ type: 'confirm', prepared: undefined }),
+    navigate: async () => undefined,
+  });
+  task.beginSend();
+  task.cancel();
+  expect(task.getTask().steps[0].status).toEqual({ type: 'cancelled' });
+  expect(task.hasUncertainOutcome()).toBe(false);
 });
 
 it('retains a broadcast reported after confirmation was cancelled', async () => {

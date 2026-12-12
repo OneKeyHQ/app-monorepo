@@ -8,7 +8,7 @@ const createController = (accountId: string, amount: string) => ({
 type IController = ReturnType<typeof createController>;
 
 describe('Borrow LUT task registry', () => {
-  it('does not expose or release a same-address task to another account owner', () => {
+  it('shares one task between the account ids of an address', () => {
     const registry = createBorrowLutTaskRegistry<IController>();
     const owner = {
       accountId: 'account-a',
@@ -16,23 +16,23 @@ describe('Borrow LUT task registry', () => {
       accountAddress: 'AddressA',
     };
     const other = { ...owner, accountId: 'account-b' };
-    const first = registry.reserve(owner, createController('account-a', '1'));
+    const controller = createController('account-a', '1');
+    const first = registry.reserve(owner, controller);
     if (first.type !== 'reserved')
       throw new OneKeyLocalError('expected reservation');
-    expect(registry.findReservation(other)).toEqual({ type: 'conflict' });
-    expect(registry.find(other)).toBeUndefined();
+    expect(registry.findReservation(other)).toEqual({
+      controller,
+      token: first.token,
+    });
     expect(registry.reserve(other, createController('account-b', '2'))).toEqual(
       { type: 'conflict' },
     );
-    expect(registry.release(other, first.token)).toBe(false);
+    // The other account id is not locked out: it ends what the first left
+    expect(registry.release(other, first.token)).toBe(true);
+    expect(registry.findReservation(owner)).toBeUndefined();
     expect(
-      registry.replace(other, first.token, createController('account-b', '2')),
-    ).toBeUndefined();
-    expect(registry.findReservation(owner)).toEqual({
-      type: 'owned',
-      controller: expect.anything(),
-      token: first.token,
-    });
+      registry.reserve(other, createController('account-b', '2')).type,
+    ).toBe('reserved');
   });
   it('atomically retains one controller for the same network and address despite different accounts or amounts', async () => {
     const registry = createBorrowLutTaskRegistry<IController>();

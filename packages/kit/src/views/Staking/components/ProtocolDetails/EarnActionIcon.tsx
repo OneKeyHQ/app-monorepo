@@ -43,16 +43,11 @@ import type {
   IProtocolInfo,
 } from '@onekeyhq/shared/types/staking';
 
-import {
-  getWithdrawSendKey,
-  useWithdrawSendBlocked,
-} from '../../earnWithdrawTask/withdrawSendRegistry';
 import { useCommittedEarnScopeGuard } from '../../hooks/useCommittedEarnScopeGuard';
 import { useEarnSignMessage } from '../../hooks/useEarnSignMessage';
 import { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
 import { useHandleClaim } from '../../pages/ProtocolDetails/useHandleClaim';
 
-import { getDirectCancelWithdrawalPosition } from './directCancelWithdrawal';
 import { EarnAmountText } from './EarnAmountText';
 import { EarnIcon } from './EarnIcon';
 import { EarnText } from './EarnText';
@@ -607,17 +602,6 @@ function BasicEarnActionIcon({
     accountId: protocolInfo?.earnAccount?.accountId || '',
     networkId: protocolInfo?.networkId || tokenInfo?.networkId || '',
   });
-  // A withdrawal of this position whose send may be out holds a direct
-  // cancellation (WD-FOREIGN-3); the request picker holds its own requests
-  const heldCancelPosition = getDirectCancelWithdrawalPosition({
-    actionIcon,
-    protocolInfo,
-    tokenInfo,
-  });
-  const blockedCancel = useWithdrawSendBlocked(
-    heldCancelPosition ? getWithdrawSendKey(heldCancelPosition) : undefined,
-  );
-  const isCancelHeld = Boolean(blockedCancel);
   const handleCancelWithdrawal = useCallback(
     // Keep the button's vault when opening the picker or canceling a single request.
     async () => {
@@ -652,7 +636,6 @@ function BasicEarnActionIcon({
         });
         return;
       }
-      if (isCancelHeld) return;
       setCancelLoading(true);
       try {
         await handleUniversalWithdraw({
@@ -686,7 +669,6 @@ function BasicEarnActionIcon({
     [
       actionIcon,
       handleUniversalWithdraw,
-      isCancelHeld,
       onActionSuccess,
       openStakingRoute,
       protocolInfo,
@@ -737,7 +719,7 @@ function BasicEarnActionIcon({
             void handleCancelWithdrawal();
           },
           loading: cancelLoading,
-          disabled: cancelLoading || actionIcon.disabled || isCancelHeld,
+          disabled: cancelLoading || actionIcon.disabled,
         });
       }
       return (
@@ -746,7 +728,7 @@ function BasicEarnActionIcon({
           size="small"
           variant="secondary"
           loading={cancelLoading}
-          disabled={cancelLoading || actionIcon.disabled || isCancelHeld}
+          disabled={cancelLoading || actionIcon.disabled}
           onPress={() => {
             void handleCancelWithdrawal();
           }}

@@ -61,43 +61,125 @@ it('records an observed allowance without claiming chain confirmation', () => {
   ).toBeUndefined();
 });
 
-it('preserves uncertain sends and requires explicit status recovery', () => {
+// A wrong password, a rejection or a closed page leaves nothing to follow
+it('ends a send that has no hash as cancelled or failed, never unknown', () => {
+  for (const type of ['preparing', 'awaitingUser', 'sending'] as const) {
+    expect(
+      reduceEarnTransactionStep(
+        active({ type }),
+        { type: 'cancel', attemptId: 'attempt-1' },
+        holdLate,
+      ),
+    ).toEqual({
+      attemptId: 'attempt-1',
+      status: { type: 'cancelled' },
+      advance: false,
+    });
+    expect(
+      reduceEarnTransactionStep(
+        active({ type }),
+        { type: 'fail', attemptId: 'attempt-1' },
+        holdLate,
+      )?.status,
+    ).toEqual({ type: 'failed', stage: 'beforeSend' });
+  }
+  // An attempt that fails on an open confirmation waits for the user again
   expect(
     reduceEarnTransactionStep(
       active({ type: 'sending' }),
-      { type: 'cancel', attemptId: 'attempt-1' },
-      holdLate,
-    ),
-  ).toEqual({
-    attemptId: 'attempt-1',
-    status: { type: 'unknown', chainConfirmed: false },
-    advance: false,
-  });
-  const unknown = active({ type: 'unknown', chainConfirmed: false });
-  expect(
-    reduceEarnTransactionStep(
-      unknown,
-      { type: 'submitted', attemptId: 'attempt-1', txid: ' tx ' },
+      { type: 'sendBlocked', attemptId: 'attempt-1' },
       holdLate,
     )?.status,
-  ).toEqual({ type: 'unknown', txid: 'tx', chainConfirmed: false });
+  ).toEqual({ type: 'awaitingUser' });
   expect(
     reduceEarnTransactionStep(
-      unknown,
-      { type: 'submitted', attemptId: 'attempt-1', txid: ' tx ' },
-      handoffLate,
+      active({ type: 'awaitingUser' }),
+      { type: 'sendBlocked', attemptId: 'attempt-1' },
+      holdLate,
+    ),
+  ).toBeUndefined();
+  // Reported sent with no hash: over, with nothing to ask about
+  expect(
+    reduceEarnTransactionStep(
+      active({ type: 'sending' }),
+      { type: 'submitted', attemptId: 'attempt-1', txid: ' ' },
+      holdLate,
+    )?.status,
+  ).toEqual({ type: 'cancelled' });
+});
+
+it('keeps a send that has its hash unknown until its status is asked again', () => {
+  const lost = reduceEarnTransactionStep(
+    active({ type: 'confirming', txid: 'tx' }),
+    { type: 'cancel', attemptId: 'attempt-1' },
+    holdLate,
+  );
+  expect(lost?.status).toEqual({
+    type: 'unknown',
+    txid: 'tx',
+    chainConfirmed: false,
+  });
+  expect(
+    reduceEarnTransactionStep(
+      active({ type: 'verifying', txid: 'tx' }),
+      { type: 'fail', attemptId: 'attempt-1' },
+      holdLate,
+    )?.status,
+  ).toEqual({ type: 'unknown', txid: 'tx', chainConfirmed: true });
+  expect(
+    reduceEarnTransactionStep(
+      active({ type: 'unknown', txid: 'tx', chainConfirmed: false }),
+      { type: 'retryStatus', attemptId: 'attempt-1' },
+      holdLate,
     )?.status,
   ).toEqual({ type: 'confirming', txid: 'tx' });
   expect(
     reduceEarnTransactionStep(
-      unknown,
+      active({ type: 'unknown', txid: 'tx', chainConfirmed: true }),
       { type: 'retryStatus', attemptId: 'attempt-1' },
+      holdLate,
+    )?.status,
+  ).toEqual({ type: 'verifying', txid: 'tx' });
+});
+
+it('asks about a hash that arrives once the confirmation is over', () => {
+  const late = {
+    type: 'lateBroadcastAccepted',
+    attemptId: 'attempt-1',
+  } as const;
+  for (const status of [
+    { type: 'awaitingUser' },
+    { type: 'sending' },
+    { type: 'cancelled' },
+    { type: 'failed', stage: 'beforeSend' },
+  ] as const) {
+    for (const options of [holdLate, handoffLate]) {
+      expect(
+        reduceEarnTransactionStep(
+          active(status),
+          { ...late, txid: ' tx ' },
+          options,
+        )?.status,
+      ).toEqual({ type: 'unknown', txid: 'tx', chainConfirmed: false });
+    }
+  }
+  expect(
+    reduceEarnTransactionStep(
+      active({ type: 'cancelled' }),
+      { ...late, txid: ' ' },
+      holdLate,
+    ),
+  ).toBeUndefined();
+  expect(
+    reduceEarnTransactionStep(
+      active({ type: 'failed', stage: 'onChain', txid: 'tx-1' }),
+      { ...late, txid: 'tx-2' },
       holdLate,
     ),
   ).toBeUndefined();
 });
 
-it('rejects stale attempts and contradictory transaction identifiers', () => {
+it('rejects events of a stale attempt', () => {
   const state = active({ type: 'confirming', txid: 'tx-1' });
   expect(
     reduceEarnTransactionStep(
@@ -108,15 +190,11 @@ it('rejects stale attempts and contradictory transaction identifiers', () => {
   ).toBeUndefined();
   expect(
     reduceEarnTransactionStep(
-      state,
-      { type: 'txidConflict', attemptId: 'attempt-1', txid: 'tx-2' },
+      active({ type: 'cancelled' }),
+      { type: 'lateBroadcastAccepted', attemptId: 'old', txid: 'tx-2' },
       holdLate,
-    )?.status,
-  ).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-    txidConflict: ['tx-1', 'tx-2'],
-  });
+    ),
+  ).toBeUndefined();
 });
 
 it('uses a fresh attempt for retry and makes handoff explicit', () => {
