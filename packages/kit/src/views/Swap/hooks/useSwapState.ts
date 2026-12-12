@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
+  useAccountManualCreatingAtom,
   useInAppNotificationAtom,
   useSettingsAtom,
   useSettingsPersistAtom,
@@ -95,7 +96,15 @@ import {
   buildSwapBalanceAccountIdentity,
   resolveVerifiedSwapBalance,
 } from '../utils/swapBalanceOwnerUtils';
-import { shouldOfferSwapDepositAction } from '../utils/swapDepositActionUtils';
+import {
+  getSwapCreateAddressAction,
+  isSwapCreateAddressMarkerPending,
+  isSwapReceiveAddressLookupPending,
+} from '../utils/swapCreateAddressActionUtils';
+import {
+  shouldOfferSwapDepositAction,
+  shouldReportSwapStockSellShortfall,
+} from '../utils/swapDepositActionUtils';
 import {
   isCurrentSwapAccountNetworkUnsupportedAlert,
   shouldAllowSwapNoConnectWalletWarning,
@@ -128,6 +137,7 @@ function useSwapWarningCheck() {
   const [fromTokenBalance] = useSwapActiveSelectedFromTokenBalanceAtom();
   const { checkSwapWarning, invalidateSwapWarningCheck } =
     useSwapActions().current;
+  const [alerts] = useSwapAlertsAtom();
   const [swapLimitUseRate] = useSwapLimitPriceUseRateAtom();
   const [accountSelectorStorageInitDone] =
     useAccountSelectorStorageInitDoneAtom();
@@ -172,6 +182,7 @@ function useSwapWarningCheck() {
       activeAccount: undefined,
       isAddressInfoReady: false,
       isRecipientValidationReady: false,
+      usesCustomRecipient: false,
       validationScopeKey: '',
     },
     swapToAddressInfo: {
@@ -181,6 +192,7 @@ function useSwapWarningCheck() {
       activeAccount: undefined,
       isAddressInfoReady: false,
       isRecipientValidationReady: false,
+      usesCustomRecipient: false,
       validationScopeKey: '',
     },
   });
@@ -211,6 +223,21 @@ function useSwapWarningCheck() {
     [checkSwapWarning],
   );
 
+  // A side lacks an address and the check below has not left its marker yet.
+  const isCreateAddressMarkerPending = isSwapCreateAddressMarkerPending({
+    alerts: alerts.states,
+    fromToken,
+    toToken,
+    from: swapFromAddressInfo,
+    to: swapToAddressInfo,
+  });
+  // Read by the check effect without being one of its triggers: a marker that
+  // arrives must not start another check.
+  const isCreateAddressMarkerPendingRef = useRef(isCreateAddressMarkerPending);
+  useEffect(() => {
+    isCreateAddressMarkerPendingRef.current = isCreateAddressMarkerPending;
+  }, [isCreateAddressMarkerPending]);
+
   useEffect(() => {
     invalidateSwapWarningCheck();
     checkSwapWarningDeb.cancel();
@@ -221,6 +248,12 @@ function useSwapWarningCheck() {
         refContainer.current.swapToAddressInfo,
         allowNoConnectWallet,
       );
+      // The action button waits for the marker of a missing address before
+      // it offers to create it: run the check now. With the marker in place,
+      // typing and quote events are debounced like any other.
+      if (isCreateAddressMarkerPendingRef.current) {
+        checkSwapWarningDeb.flush();
+      }
     }
     return () => {
       invalidateSwapWarningCheck();
@@ -242,6 +275,7 @@ function useSwapWarningCheck() {
     invalidateSwapWarningCheck,
     swapLimitUseRate,
   ]);
+  return { isCreateAddressMarkerPending };
 }
 
 export function useSwapQuoteLoading() {
@@ -473,8 +507,9 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
   const [quoteEventCompleted] = useSwapQuoteEventCompletedAtom();
   const [swapQuoteApproveAllowanceUnLimit] =
     useSwapQuoteApproveAllowanceUnLimitAtom();
-  useSwapWarningCheck();
+  const { isCreateAddressMarkerPending } = useSwapWarningCheck();
   const [alerts] = useSwapAlertsAtom();
+  const [accountManualCreating] = useAccountManualCreatingAtom();
   const [selectedFromTokenBalance] =
     useSwapActiveSelectedFromTokenBalanceAtom();
   const [swapSelectedTokenBalanceMeta] = useSwapSelectedTokenBalanceMetaAtom();
@@ -787,6 +822,47 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     !xmrFeeInsufficient &&
     !isQuoteActionLoading &&
     !noProviderSupportsTrade;
+  const createAddressAction = useMemo(
+    () =>
+      getSwapCreateAddressAction({
+        alerts: alerts.states,
+        manualCreating: accountManualCreating,
+        fromToken,
+        toToken,
+        from: swapFromAddressInfo,
+        to: swapToAddressInfo,
+      }),
+    [
+      accountManualCreating,
+      alerts.states,
+      fromToken,
+      swapFromAddressInfo,
+      swapToAddressInfo,
+      toToken,
+    ],
+  );
+  const isCreatingAddress = Boolean(
+    createAddressAction?.key &&
+    accountManualCreating.isLoading &&
+    accountManualCreating.key === createAddressAction.key,
+  );
+  // A missing address may still turn up: its marker is pending or the
+  // receive-side lookup is running.
+  const isMissingAddressUndecided =
+    isCreateAddressMarkerPending ||
+    isSwapReceiveAddressLookupPending({
+      fromToken,
+      toToken,
+      from: swapFromAddressInfo,
+      to: swapToAddressInfo,
+    });
+  const depositOfferKey = [
+    fromToken?.networkId,
+    fromToken?.contractAddress,
+    swapFromAddressInfo.address,
+  ].join('|');
+  // Pay token and account whose top-up entry the button showed last.
+  const shownDepositOfferKeyRef = useRef<string | undefined>(undefined);
   const actionInfo = useMemo(() => {
     const infoRes = {
       disable: !(!hasError && !!quoteCurrentSelect),
@@ -794,6 +870,7 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       label: intl.formatMessage({ id: ETranslations.global_review }),
       shouldEnterRecipient: false,
       shouldDepositToTrade: false,
+      isBalanceInsufficient: false,
     };
     const hasNoConnectWalletAlert = alerts.states.some(
       (item) => item.noConnectWallet,
@@ -993,46 +1070,96 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     // Decided last so it outranks every disabled reason above, including the
     // "Enter amount" prompt, the quote-loading gate and the recipient prompt:
     // with a loaded zero balance nothing else on this button can help, and the
-    // deposit entry needs no quote (OK-63470). Missing tokens or address, a
-    // disconnected wallet, unsupported pairs and current unsupported-account
-    // errors still win. Ordinary quote errors do not block the deposit entry.
-    if (
+    // deposit entry needs no quote (OK-63470). A balance below the typed
+    // amount gets the same entry instead of the disabled "insufficient
+    // balance" label (OK-65255); selling a stock token keeps that label.
+    // Missing tokens or address, a disconnected wallet, unsupported pairs and
+    // current unsupported-account errors still win. Ordinary quote errors do
+    // not block the deposit entry.
+    const canDecideBalanceVerdict =
       !hasCurrentAccountNetworkUnsupportedError &&
-      !swapFromAddressInfo.isImportedSourceAccountUnresolved &&
-      shouldOfferSwapDepositAction({
-        // The stock balance comes from its own store with its own owner
-        // checks. The Swap store figure counts only when it is verified and
-        // belongs to the selected token and account: after a token switch it
-        // still holds the previous token's balance until the debounced reload.
-        balance:
-          swapTypeSwitchValue === ESwapTabSwitchType.STOCK
-            ? selectedFromTokenBalance
-            : verifiedBalance,
-        hasFromToken: !!fromToken,
-        hasToToken: !!toToken,
-        // A pending cross-network lookup keeps the label steady; the press
-        // handler resolves the account on demand in that window
-        // (useSwapDepositEntryPress), so the button is never inert.
-        hasFromAddress: hasSwapFromAddressForVerdict({
-          address: swapFromAddressInfo.address,
-          isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
-        }),
-        noConnectWallet: noConnectWallet || hasNoConnectWalletAlert,
-        noProviderSupportsTrade,
-        isStockBalanceUnavailable:
-          swapTypeSwitchValue === ESwapTabSwitchType.STOCK &&
-          !hasValidStockBalanceForTrade(selectedFromTokenBalance),
-      })
-    ) {
-      infoRes.label = intl.formatMessage({
-        id: ETranslations.perp_trade_deposit_to_trade__action,
-      });
+      !swapFromAddressInfo.isImportedSourceAccountUnresolved;
+    // While a missing address may still turn up, a new top-up entry waits:
+    // it would show for a moment and then give way to "Enable trading"
+    // below. One already on the button stays while only the receive token
+    // changes, so it does not blink off and on either.
+    const canOfferDeposit =
+      canDecideBalanceVerdict &&
+      !(
+        isMissingAddressUndecided &&
+        depositOfferKey !== shownDepositOfferKeyRef.current
+      );
+    const balanceVerdictParams = {
+      // The stock balance comes from its own store with its own owner
+      // checks. The Swap store figure counts only when it is verified and
+      // belongs to the selected token and account: after a token switch it
+      // still holds the previous token's balance until the debounced reload.
+      balance:
+        swapTypeSwitchValue === ESwapTabSwitchType.STOCK
+          ? selectedFromTokenBalance
+          : verifiedBalance,
+      amount: rawFromAmount,
+      isStockSell: Boolean(fromToken?.isStock),
+      hasFromToken: !!fromToken,
+      hasToToken: !!toToken,
+      // A pending cross-network lookup keeps the label steady; the press
+      // handler resolves the account on demand in that window
+      // (useSwapDepositEntryPress), so the button is never inert.
+      hasFromAddress: hasSwapFromAddressForVerdict({
+        address: swapFromAddressInfo.address,
+        isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+      }),
+      noConnectWallet: noConnectWallet || hasNoConnectWalletAlert,
+      noProviderSupportsTrade,
+      isStockBalanceUnavailable:
+        swapTypeSwitchValue === ESwapTabSwitchType.STOCK &&
+        !hasValidStockBalanceForTrade(selectedFromTokenBalance),
+    };
+    if (canOfferDeposit && shouldOfferSwapDepositAction(balanceVerdictParams)) {
+      infoRes.label = intl.formatMessage(
+        { id: ETranslations.swap_top_up_token__action },
+        { token: fromToken?.symbol ?? '' },
+      );
       infoRes.disable = false;
       infoRes.shouldEnterRecipient = false;
       infoRes.shouldDepositToTrade = true;
+    } else if (
+      canDecideBalanceVerdict &&
+      shouldReportSwapStockSellShortfall(balanceVerdictParams)
+    ) {
+      // The quote-loading gate above skips the insufficient-balance label, so
+      // set it here: the shortfall does not depend on a quote.
+      infoRes.label = intl.formatMessage(
+        { id: ETranslations.swap_page_toast_insufficient_balance_title },
+        { token: fromToken?.symbol ?? '' },
+      );
+      infoRes.disable = true;
+      infoRes.shouldEnterRecipient = false;
+      infoRes.isBalanceInsufficient = true;
+    }
+    // A missing address outranks everything above, the top-up entry included:
+    // no quote, balance or recipient step can work until it exists, and
+    // creating it needs none of them (OK-69130).
+    if (createAddressAction) {
+      const token =
+        createAddressAction.directionType === ESwapDirectionType.TO
+          ? toToken
+          : fromToken;
+      // The address is missing on a network, not for one token: name the
+      // network, so "USDT on Sui" does not read as if USDT itself were off.
+      infoRes.label = intl.formatMessage(
+        { id: ETranslations.swap_enable_network_trading__action },
+        { network: createAddressAction.networkName || token?.symbol || '' },
+      );
+      infoRes.shouldEnterRecipient = false;
+      infoRes.shouldDepositToTrade = false;
+      infoRes.isBalanceInsufficient = false;
     }
     return infoRes;
   }, [
+    createAddressAction,
+    isMissingAddressUndecided,
+    depositOfferKey,
     hasError,
     minimumDisplayAmount,
     hasCurrentAccountNetworkUnsupportedError,
@@ -1065,6 +1192,11 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     noProviderSupportsTrade,
     xmrFeeInsufficient,
   ]);
+  useEffect(() => {
+    shownDepositOfferKeyRef.current = actionInfo.shouldDepositToTrade
+      ? depositOfferKey
+      : undefined;
+  }, [actionInfo.shouldDepositToTrade, depositOfferKey]);
   const stepState: ISwapState = {
     label: actionInfo.label,
     isLoading: buildTxFetching,
@@ -1073,14 +1205,15 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     noConnectWallet: actionInfo.noConnectWallet,
     // The deposit entry is decided after the quote-loading gate and must stay
     // tappable while quotes load.
-    disabled: actionInfo.shouldDepositToTrade
-      ? false
-      : actionInfo.disable ||
-        isQuoteActionLoading ||
-        swapApprovingMatchLoading ||
-        (xmrPaymentStatus === 'checking' &&
-          !actionInfo.shouldEnterRecipient &&
-          !shouldOfferQuoteRefreshAction),
+    disabled:
+      actionInfo.shouldDepositToTrade || createAddressAction
+        ? false
+        : actionInfo.disable ||
+          isQuoteActionLoading ||
+          swapApprovingMatchLoading ||
+          (xmrPaymentStatus === 'checking' &&
+            !actionInfo.shouldEnterRecipient &&
+            !shouldOfferQuoteRefreshAction),
     approveUnLimit: swapQuoteApproveAllowanceUnLimit,
     isApprove: !!quoteCurrentSelect?.allowanceResult,
     isCrossChain,
@@ -1090,10 +1223,20 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     // Excluded for noProviderSupportsTrade so SwapRefreshButton keeps its
     // auto interval and manual tap alive while the action button stays
     // disabled with "no provider supports trade". (OK-57545)
-    isRefreshQuote: shouldOfferQuoteRefreshAction,
+    // Same when the balance verdict owns the action button (top-up entry or
+    // the stock-sell shortfall label): the button no longer refreshes, so the
+    // rate-line refresh must stay tappable.
+    isRefreshQuote:
+      shouldOfferQuoteRefreshAction &&
+      !actionInfo.shouldDepositToTrade &&
+      !actionInfo.isBalanceInsufficient &&
+      !createAddressAction,
     isWaitingAutoSlippage,
     shouldEnterRecipient: actionInfo.shouldEnterRecipient,
     shouldDepositToTrade: actionInfo.shouldDepositToTrade,
+    isBalanceInsufficient: actionInfo.isBalanceInsufficient,
+    createAddressAction,
+    isCreatingAddress,
   };
   return stepState;
 }

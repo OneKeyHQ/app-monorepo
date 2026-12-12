@@ -18,6 +18,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAddressEncodings } from '@onekeyhq/shared/src/types/address';
+import { swapProFeatureConfig } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type { IQueryCheckAddressArgs } from '@onekeyhq/shared/types/address';
@@ -259,6 +260,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
     mockSwapTab = ESwapTabSwitchType.SWAP;
     mockProToken = undefined;
     Object.assign(platformEnv, { isNative: false });
+    swapProFeatureConfig.enabled = false;
     mockAccounts = {
       0: buildActiveAccount('source'),
       1: buildActiveAccount('recipient-slot', false),
@@ -271,6 +273,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
   afterEach(() => {
     jest.useRealTimers();
     Object.assign(platformEnv, { isNative: false });
+    swapProFeatureConfig.enabled = false;
   });
 
   it('uses the selected wallet primary address for XMR despite a saved custom recipient', async () => {
@@ -371,8 +374,84 @@ describe('useSwapAddressInfo recipient validation context', () => {
     },
   );
 
+  it('resolves an address created on another network without changing the selected source account', async () => {
+    // "Enable trading on {network}" creates the address while the selected
+    // account, and so every input of the lookup, stays the same (OK-69130).
+    const walletId = 'hd--wallet';
+    const indexedAccountId = 'hd--wallet--0';
+    mockAccounts[0] = {
+      ...mockAccounts[0],
+      wallet: { id: walletId } as IAccountSelectorActiveAccountInfo['wallet'],
+      indexedAccount: {
+        id: indexedAccountId,
+      } as IAccountSelectorActiveAccountInfo['indexedAccount'],
+    };
+    mockGetNetworkAccount.mockResolvedValue(undefined);
+    const { result } = renderAddressContexts();
+    await waitFor(() =>
+      expect(result.current.execution.isAddressInfoReady).toBe(true),
+    );
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+    expect(result.current.execution.address).toBeUndefined();
+
+    const created = {
+      ...buildNetworkAccount('created-tron', 'created-tron-address'),
+      indexedAccountId,
+      impl: 'tron',
+    };
+    mockGetNetworkAccount.mockResolvedValue(created);
+    // Another account of the wallet, another wallet and another chain family
+    // do not concern this lookup.
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId,
+        accounts: [{ ...created, indexedAccountId: 'hd--wallet--1' }],
+      });
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId: 'hd--other',
+        accounts: [created],
+      });
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId,
+        accounts: [{ ...created, impl: 'sol' }],
+      });
+    });
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId,
+        accounts: [created],
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.execution.address).toBe('created-tron-address');
+      expect(result.current.validation.address).toBe('created-tron-address');
+    });
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks the receive side as entered by the user only while "send to another address" is on', () => {
+    const { result, rerender } = renderHook(
+      ({ type }: { type: ESwapDirectionType }) => useSwapAddressInfo(type),
+      { initialProps: { type: ESwapDirectionType.TO } },
+    );
+    expect(result.current.usesCustomRecipient).toBe(false);
+
+    mockSettings = { swapToAnotherAccountSwitchOn: true };
+    rerender({ type: ESwapDirectionType.TO });
+    // No recipient is saved for the target network yet: the address is empty
+    // and the wallet must not be asked to create one.
+    expect(result.current.address).toBeUndefined();
+    expect(result.current.usesCustomRecipient).toBe(true);
+
+    rerender({ type: ESwapDirectionType.FROM });
+    expect(result.current.usesCustomRecipient).toBe(false);
+  });
+
   it('preserves the prior custom recipient on native LIMIT when the active account network remains compatible', () => {
     Object.assign(platformEnv, { isNative: true });
+    swapProFeatureConfig.enabled = true;
     mockSwapTab = ESwapTabSwitchType.LIMIT;
     mockProToken = { networkId: 'sol--101' };
     mockSettings = { swapToAnotherAccountSwitchOn: true };
@@ -388,6 +467,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
 
   it('preserves the prior TO slot fallback on native LIMIT when the custom recipient is incompatible', async () => {
     Object.assign(platformEnv, { isNative: true });
+    swapProFeatureConfig.enabled = true;
     mockSwapTab = ESwapTabSwitchType.LIMIT;
     mockProToken = { networkId: 'sol--101' };
     mockSettings = { swapToAnotherAccountSwitchOn: true };
@@ -414,6 +494,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
 
   it('preserves the prior custom recipient on native LIMIT without a selected Pro token', () => {
     Object.assign(platformEnv, { isNative: true });
+    swapProFeatureConfig.enabled = true;
     mockSwapTab = ESwapTabSwitchType.LIMIT;
     mockProToken = undefined;
     mockSettings = { swapToAnotherAccountSwitchOn: true };
@@ -429,6 +510,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
 
   it('does not use an all-network account as a compatible custom recipient network on native LIMIT', () => {
     Object.assign(platformEnv, { isNative: true });
+    swapProFeatureConfig.enabled = true;
     mockSwapTab = ESwapTabSwitchType.LIMIT;
     mockProToken = undefined;
     mockSettings = { swapToAnotherAccountSwitchOn: true };

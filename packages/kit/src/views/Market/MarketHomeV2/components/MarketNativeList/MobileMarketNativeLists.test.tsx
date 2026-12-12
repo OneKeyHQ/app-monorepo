@@ -173,7 +173,7 @@ const mockTheme = Object.fromEntries(
     'textInverse',
     'textInfo',
     'textCaution',
-    'bgSuccessStrong',
+    'bgAccent',
     'bgCriticalStrong',
     'neutral9',
     'neutral6',
@@ -307,18 +307,10 @@ jest.mock('../MarketTokenList/hooks/useToMarketDetailPage', () => ({
     return jest.fn();
   },
 }));
-let mockPerpFavorites: string[] = [];
-const mockUpdateFavorite = jest
-  .fn<Promise<void>, unknown[]>()
-  .mockResolvedValue(undefined);
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  usePerpTokenFavoritesPersistAtom: () => [{ favorites: mockPerpFavorites }],
+  perpsFavoritesOrderPersistAtom: { set: jest.fn() },
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
-  serviceHyperliquid: {
-    updateTokenSelectorFavorite: (...args: unknown[]) =>
-      mockUpdateFavorite(...args),
-  },
   serviceMarketV2: {
     reconcilePerpsFavorites: jest.fn().mockResolvedValue(undefined),
   },
@@ -337,6 +329,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/marketV2', () => ({
       })),
     },
   ],
+  useRefreshWatchListV2OnEvents: jest.fn(),
   useWatchListV2Actions: () => mockActions,
 }));
 jest.mock('@onekeyhq/kit/src/views/Market/components/watchListHooksV2', () => ({
@@ -415,6 +408,9 @@ jest.mock('../MarketTokenList/hooks/useMarketWatchlistTokenList', () => ({
   useMarketWatchlistTokenList: () => ({
     data: mockEmptyWatchlist ? [] : mockWatchlistData,
     isLoading: mockWatchlistLoading,
+    // Mirrors the hook: no stored favorites, or settled with no rows.
+    showsEmptyState:
+      mockStoredWatchlistEmpty || (!mockWatchlistLoading && mockEmptyWatchlist),
     refetch: mockRefetch,
   }),
 }));
@@ -834,6 +830,41 @@ describe.each([false, true])(
       expect(mockNativeListMounts).toBe(0);
     });
 
+    it('reports the empty state when saved favorites resolve to no rows', () => {
+      mockStoredWatchlistEmpty = false;
+      mockWatchlistLoading = false;
+      const onEmptyStateChange = jest.fn();
+      const view = render(
+        <MobileMarketNativeWatchlist
+          listContainerProps={{ paddingBottom: 20 }}
+          onEmptyStateChange={onEmptyStateChange}
+        />,
+      );
+      expect(view.getByText('Recommended tokens')).toBeTruthy();
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(true);
+
+      mockEmptyWatchlist = false;
+      view.rerender(
+        <MobileMarketNativeWatchlist
+          listContainerProps={{ paddingBottom: 20 }}
+          onEmptyStateChange={onEmptyStateChange}
+        />,
+      );
+      expect(view.queryByText('Recommended tokens')).toBeNull();
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(false);
+
+      mockEmptyWatchlist = true;
+      view.rerender(
+        <MobileMarketNativeWatchlist
+          listContainerProps={{ paddingBottom: 20 }}
+          onEmptyStateChange={onEmptyStateChange}
+        />,
+      );
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(true);
+      view.unmount();
+      expect(onEmptyStateChange).toHaveBeenLastCalledWith(false);
+    });
+
     it('waits for saved favorites to load and shows skeletons when favorites exist', () => {
       mockWatchlistMounted = false;
       const view = render(
@@ -1235,16 +1266,24 @@ describe('native market listing favorites', () => {
       expect(metricCount()).toBe(expectedCount);
       expect(Boolean(mockNativeHeader)).toBe(expectedCount !== undefined);
       const row = mockNativeSnapshot?.rows[0] as {
+        title?: string;
         subtitle?: string;
         subtitlePrefix?: { text: string };
         volumeSubtitle?: boolean;
       };
       expect(row.volumeSubtitle).toBeUndefined();
-      expect(row.subtitlePrefix?.text).toBe('Apple');
+      expect(row.title).toBe('Apple');
       if (expectedMode === 'three') {
+        expect(row.subtitlePrefix?.text).toBe('AAPL');
         expect(row.subtitle).toBeUndefined();
+      } else if (expectedMode === 'two') {
+        // The list header names the volume, so the figure stays bare.
+        expect(row.subtitlePrefix?.text).toBe('AAPL');
+        expect(row.subtitle).toMatch(/^\$/);
       } else {
-        expect(row.subtitle).toBeDefined();
+        // Compact rows have no column header: the ticker alone, no volume.
+        expect(row.subtitle).toBe('AAPL');
+        expect(row.subtitlePrefix).toBeUndefined();
       }
     });
     expect(mockNativeListMounts).toBe(mountCount + 1);
@@ -1361,7 +1400,9 @@ describe('native listing favorite menus', () => {
     }));
     const onOpen = jest.fn();
     const onMoveFavoriteToTop = jest.fn().mockResolvedValue(undefined);
-    mockPerpFavorites = coins;
+    mockWatchlistData.push(
+      ...coins.map((perpsCoin) => favorite({ perpsCoin })),
+    );
     function EasyList({ items }: { items: typeof tokens }) {
       const favorites = useSimpleMarketFavorites();
       return (
@@ -1412,12 +1453,13 @@ describe('native listing favorite menus', () => {
     await act(async () =>
       mockRowAction?.({ rowKey: 'xyz:GOLD', actionKey: 'watchlist-remove' }),
     );
-    expect(mockUpdateFavorite).toHaveBeenLastCalledWith({
-      mode: 'perp',
-      coin: 'xyz:GOLD',
-      action: 'remove',
-    });
-    mockPerpFavorites = ['GOLD'];
+    expect(
+      mockActions.current.removePerpsFromWatchListV2,
+    ).toHaveBeenLastCalledWith('xyz:GOLD');
+    mockWatchlistData.splice(
+      mockWatchlistData.findIndex((item) => item.perpsCoin === 'xyz:GOLD'),
+      1,
+    );
     rerender(<EasyList items={tokens} />);
     await act(async () =>
       mockRowAction?.({ rowKey: 'xyz:GOLD', actionKey: 'favorite-menu' }),
@@ -1428,11 +1470,9 @@ describe('native listing favorite menus', () => {
     }>;
     expect(addBar.props.isInWatchlist).toBe(false);
     await act(async () => addBar.props.onToggleWatchlist());
-    expect(mockUpdateFavorite).toHaveBeenLastCalledWith({
-      mode: 'perp',
-      coin: 'xyz:GOLD',
-      action: 'add',
-    });
+    expect(
+      mockActions.current.addPerpsIntoWatchListV2,
+    ).toHaveBeenLastCalledWith('xyz:GOLD');
   });
 
   it.each(

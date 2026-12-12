@@ -522,6 +522,7 @@
     // so they can only shrink as data is migrated to SQLite/DB, cold storage, or isolated MMKV instances.
     "onekey/no-new-simple-db-entity": "error",
     "onekey/no-new-persisted-jotai-atom": "error",
+    "onekey/no-direct-app-update-atom-write": "error",
     // A Notice's action is the one thing in it that can be pressed.
     "onekey/notice-content-no-press": "error",
     // Alert was renamed to Notice; the old names stay exported for a release.
@@ -787,11 +788,26 @@
       }
     },
     {
+      "files": [
+        "packages/kit-bg/src/services/ServiceAppUpdate.ts",
+        "packages/kit-bg/src/services/servicePendingInstallTask.ts"
+      ],
+      "rules": {
+        "onekey/no-direct-app-update-atom-write": "off"
+      }
+    },
+    {
       // Test files - relax some rules
-      "files": ["test/**/*.js", "test/**/*.ts", "**/*.test.ts", "**/*.test.tsx"],
+      "files": [
+        "test/**/*.js",
+        "test/**/*.ts",
+        "**/*.test.ts",
+        "**/*.test.tsx"
+      ],
       "rules": {
         "onekey/no-new-simple-db-entity": "off",
-        "onekey/no-new-persisted-jotai-atom": "off"
+        "onekey/no-new-persisted-jotai-atom": "off",
+        "onekey/no-direct-app-update-atom-write": "off"
       }
     },
     {

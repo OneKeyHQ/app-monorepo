@@ -3,6 +3,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   EApproveType,
   EEarnLabels,
@@ -56,6 +57,16 @@ const mockShowOrder = jest.fn<
 >();
 const mockBuildInternal = jest.fn<Promise<unknown>, unknown[]>();
 const mockRiskAccepted = jest.fn(async () => true);
+const mockToastMessage = jest.fn<void, [unknown]>();
+const mockToastError = jest.fn<void, [unknown]>();
+
+jest.mock('@onekeyhq/components', () => ({
+  Toast: {
+    success: jest.fn(),
+    message: (params: unknown) => mockToastMessage(params),
+    error: (params: unknown) => mockToastError(params),
+  },
+}));
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -152,19 +163,46 @@ it('tracks an accepted stake against the original account when its response arri
   expect(onFail).not.toHaveBeenCalled();
 });
 
+// STK-04: an order the provider took is submitted even when its dialog
+// closes before a hash: the form takes the success path (so the same order
+// cannot be placed twice) and the order is still followed. This used to pin
+// false, which left the form filled in for a second order.
 it.each([
   undefined,
   { status: 'pending' as const },
   { status: 'created' as const },
 ])(
-  'continues tracking after dismissing an order without a submission receipt',
+  'submits and keeps tracking an order dismissed before its receipt (%p)',
   async (snapshot) => {
     mockShowOrder.mockResolvedValueOnce(snapshot);
     mockBuildStake.mockResolvedValue({ tx: null, orderId: 'order-a' });
     const onSuccess = jest.fn();
     const { result } = renderHook(() => useUniversalStake(account));
-    await expect(result.current({ ...stake, onSuccess })).resolves.toBe(false);
-    expect(onSuccess).not.toHaveBeenCalled();
+    await expect(result.current({ ...stake, onSuccess })).resolves.toBe(true);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(onSuccess).toHaveBeenCalledWith([]);
+    expect(mockWaitForOrder).toHaveBeenCalledWith(expectedTracking);
+  },
+);
+
+it.each([
+  ['withdrawal', 'withdraw'],
+  ['claim', 'claim'],
+] as const)(
+  'submits a %s order dismissed before its receipt and keeps tracking it',
+  async (_name, action) => {
+    mockShowOrder.mockResolvedValueOnce({ status: 'pending' });
+    mockBuildUnstake.mockResolvedValue({ tx: null, orderId: 'order-a' });
+    mockBuildClaim.mockResolvedValue({ tx: null, orderId: 'order-a' });
+    const onSuccess = jest.fn();
+    const withdrawHook = renderHook(() => useUniversalWithdraw(account));
+    const claimHook = renderHook(() => useUniversalClaim(account));
+    await expect(
+      action === 'withdraw'
+        ? withdrawHook.result.current({ ...withdraw, onSuccess })
+        : claimHook.result.current({ ...stake, vault: 'vault-a', onSuccess }),
+    ).resolves.toBe(true);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(mockWaitForOrder).toHaveBeenCalledWith(expectedTracking);
   },
 );
@@ -434,6 +472,40 @@ it('blocks claim approval immediately before send after an account switch', asyn
   navigation.onCancel();
   await expect(operation).resolves.toBe(false);
   expect(mockBuildClaim).not.toHaveBeenCalled();
+});
+
+// STK-08: an approval that has not landed after the wait asks to try again
+// later instead of reporting a failure, and builds no claim
+it('asks to try a Unitas claim again later when its approval has not landed', async () => {
+  const wait = jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+  try {
+    mockFetchAllowance.mockResolvedValue({ allowanceParsed: '0' });
+    mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
+      await onSuccess?.([]);
+    });
+    const { result } = renderHook(() => useUniversalClaim(account));
+    await expect(
+      result.current({
+        ...stake,
+        vault: 'vault-a',
+        claimApprove: {
+          approveType: EApproveType.Legacy,
+          approveTarget: 'spender',
+          tokenAddress: 'token',
+          symbol: 'USDu',
+          decimals: 18,
+        },
+      }),
+    ).resolves.toBe(false);
+    expect(mockFetchAllowance).toHaveBeenCalledTimes(16);
+    expect(mockToastMessage).toHaveBeenCalledWith({
+      title: 'privacy_error_pending_send__msg',
+    });
+    expect(mockToastError).not.toHaveBeenCalled();
+    expect(mockBuildClaim).not.toHaveBeenCalled();
+  } finally {
+    wait.mockRestore();
+  }
 });
 
 it('records a broadcast claim before running its conversion and refreshing', async () => {

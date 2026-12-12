@@ -121,12 +121,6 @@ export class PageScene extends BaseScene {
     return params;
   }
 
-  @LogToServer()
-  @LogToLocal({ level: 'info' })
-  public toggleReceivingAddressVisibility(isVisible: boolean) {
-    return { isVisible };
-  }
-
   /**
    * The user changed whether invite links may show their nickname and avatar.
    * Fires only after the server accepts the new value.

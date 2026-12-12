@@ -1,8 +1,10 @@
+// cspell:ignore macd Macd
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import {
   createTradingViewNativeIndicatorSettingsValue,
   getTradingViewNativeIndicatorSettings,
+  getTradingViewNativeIndicatorSettingsValue,
 } from './indicatorSettingsAdapter';
 import {
   applyMobileIndicatorNumberDrafts,
@@ -195,5 +197,45 @@ describe('mergeMobileIndicatorSettings', () => {
     expect(result.subIndicators).toEqual([
       expect.objectContaining({ id: 'RSI', active: false }),
     ]);
+  });
+
+  it('edits an indicator without touching the instances added to it', () => {
+    const current = getTradingViewNativeIndicatorSettings(
+      createTradingViewNativeIndicatorSettingsValue(),
+    );
+    const macdIndex = current.subIndicators.findIndex(
+      ({ id }) => id === 'MACD',
+    );
+    const secondMacd = {
+      ...current.subIndicators[macdIndex],
+      active: true,
+      instanceId: 'MACD#2',
+      parameters: { fastPeriod: 5, signalPeriod: 5, slowPeriod: 35 },
+    };
+    current.subIndicators.splice(macdIndex + 1, 0, secondMacd);
+    const draft = getTradingViewNativeIndicatorSettings(
+      getTradingViewNativeIndicatorSettingsValue(current),
+    );
+    const draftMacd = draft.subIndicators.find(
+      ({ id, instanceId }) => id === 'MACD' && instanceId === undefined,
+    );
+    if (!draftMacd) {
+      throw new OneKeyLocalError('Expected MACD in the indicator catalog');
+    }
+    draftMacd.parameters.fastPeriod = 8;
+
+    const result = mergeMobileIndicatorSettings(current, draft, 'MACD');
+    const macdEntries = result.subIndicators.filter(({ id }) => id === 'MACD');
+
+    expect(
+      macdEntries.map(({ instanceId, parameters }) => [
+        instanceId,
+        parameters.fastPeriod,
+      ]),
+    ).toEqual([
+      [undefined, 8],
+      ['MACD#2', 5],
+    ]);
+    expect(macdEntries[1]).toEqual(secondMacd);
   });
 });

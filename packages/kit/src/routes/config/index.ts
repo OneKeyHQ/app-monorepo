@@ -16,6 +16,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
+  EModalStakingRoutes,
   ERootRoutes,
   ETabMarketRoutes,
   ETabRoutes,
@@ -35,6 +36,7 @@ import {
   useColdStart,
 } from './coldStartOnboardingState';
 import { registerDeepLinking } from './deeplink';
+import { earnManagePositionRouteConfig } from './earnManagePositionRoute';
 import { getStateFromPath } from './getStateFromPath';
 import { captureAndReportLoggerUtmParamsFromUrl } from './loggerUtmParams';
 import { getUrlAccountHistoryBackRouteKey } from './urlAccountHistory';
@@ -71,6 +73,9 @@ const resolveScreens = (routes: IScreenRouterConfig[]) =>
             ETabMarketRoutes.MarketNativeDetail,
           ].some((name) => name === route.name)
             ? marketTokenPreviewRouteConfig
+            : undefined),
+          ...(route.name === EModalStakingRoutes.ManagePosition
+            ? earnManagePositionRouteConfig
             : undefined),
           ...(route.name === ETabSwapRoutes.TabSwap
             ? {

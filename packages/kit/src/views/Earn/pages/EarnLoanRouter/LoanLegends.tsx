@@ -1,9 +1,10 @@
-import { useCallback, useRef } from 'react';
+import { createContext, useCallback, useContext, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import {
+  Popover,
   SizableText,
   Stack,
   Tooltip,
@@ -16,6 +17,11 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { DottedUnderlineText } from '../../../Staking/components/ProtocolDetails/DottedUnderline';
+import { useEarnPhonePhase } from '../../earnPhoneRollout';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+} from '../../hooks/useEarnLayout';
 
 import { LoanLtvMiniBar } from './LoanLtvMiniBar';
 import { LOAN_BAR_SURFACES, useLoanToneColors } from './loanToneColors';
@@ -29,6 +35,10 @@ const LEGEND_CONTENT_PROPS = {
   borderRadius: '$3',
   maxWidth: LEGEND_WIDTH + 32,
 } as const;
+
+// Set around a legend drawn in the phone design's sheet: it takes the
+// sheet's width instead of the small window's
+const LegendInSheetContext = createContext(false);
 
 /**
  * A label that explains itself: the app's dotted rule under it, and what it
@@ -45,6 +55,8 @@ export function LoanLegendLabel({
   label: string;
   legend: ReactNode;
 }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
+  const isLoansPhase = useEarnPhonePhase('loans');
   // The tooltip opens on hover alone; the keyboard's focus opens it by hand
   const tooltipRef = useRef<ITooltipRef>({
     closeTooltip: () => Promise.resolve(),
@@ -56,11 +68,48 @@ export function LoanLegendLabel({
   const handleBlur = useCallback(() => {
     void tooltipRef.current.closeTooltip();
   }, []);
+  // The phone design has no hover: a tap opens the legend in a sheet, its
+  // label the sheet's title (P439, P440)
+  if (!isDesktopDesign && isLoansPhase) {
+    return (
+      <Popover
+        title={label}
+        renderTrigger={
+          <Stack
+            testID={testID}
+            role="button"
+            aria-label={label}
+            cursor="pointer"
+            userSelect="none"
+          >
+            <DottedUnderlineText
+              size="$bodyMd"
+              color="$textSubdued"
+              numberOfLines={1}
+            >
+              {label}
+            </DottedUnderlineText>
+          </Stack>
+        }
+        renderContent={
+          <LegendInSheetContext.Provider value>
+            <YStack
+              testID={testID ? `${testID}-sheet` : undefined}
+              px="$5"
+              py="$4"
+            >
+              {legend}
+            </YStack>
+          </LegendInSheetContext.Provider>
+        }
+      />
+    );
+  }
   return (
     <Tooltip
       ref={tooltipRef}
       hovering
-      dismissOnBackPress={platformEnv.isDesktop}
+      dismissOnBackPress={isEarnDesktopDesignPlatform()}
       // Above the label: what it explains sits right under the label and
       // stays in view next to its picture
       placement="top-start"
@@ -163,9 +212,10 @@ export function LoanLtvLegend({
   const { fill } = useLoanToneColors();
   const surfaces =
     LOAN_BAR_SURFACES[useThemeVariant() === 'light' ? 'light' : 'dark'];
+  const inSheet = useContext(LegendInSheetContext);
   const hasBorrowed = Boolean(borrowed);
   return (
-    <YStack w={LEGEND_WIDTH} gap="$3">
+    <YStack w={inSheet ? '100%' : LEGEND_WIDTH} gap="$3">
       <LoanLtvMiniBar
         used={hasBorrowed ? SAMPLE.used : 0}
         value={SAMPLE.value}
@@ -246,14 +296,14 @@ const HEALTH_TIERS: {
 export function LoanHealthLegend() {
   const intl = useIntl();
   const { fill } = useLoanToneColors();
+  const isWide = useIsEarnDesktopDesign();
+  const inSheet = useContext(LegendInSheetContext);
   return (
-    <YStack w={LEGEND_WIDTH} gap="$3">
+    <YStack w={inSheet ? '100%' : LEGEND_WIDTH} gap="$3">
       <XStack
         h={SAMPLE_TRACK_HEIGHT}
-        my={
-          platformEnv.isDesktop ? 4 : (SAMPLE_HEIGHT - SAMPLE_TRACK_HEIGHT) / 2
-        }
-        gap={platformEnv.isDesktop ? 4 : 2}
+        my={isWide ? 4 : (SAMPLE_HEIGHT - SAMPLE_TRACK_HEIGHT) / 2}
+        gap={isWide ? 4 : 2}
         aria-hidden
       >
         {HEALTH_TIERS.map((tier) => (

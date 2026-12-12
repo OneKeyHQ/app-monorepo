@@ -2,6 +2,9 @@ import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureCo
 import type { reserveEarnFundingContinuation } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingContinuation';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { SafePreActionsGuardError } from '@onekeyhq/shared/src/errors/SafePreActionsGuardError';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+
+import type { IntlShape } from 'react-intl';
 
 type INavigate = ReturnType<
   typeof useSignatureConfirm
@@ -25,10 +28,12 @@ export function withStakeFundingConfirmation({
   navigationToTxConfirm,
   guard,
   onFundingError,
+  intl,
 }: {
   navigationToTxConfirm: INavigate;
   guard: IStakeFundingGuard;
   onFundingError: (error: unknown) => void;
+  intl: IntlShape;
 }): INavigate {
   let sharedPreActions = fundingPreActions.get(guard);
   if (!sharedPreActions) {
@@ -38,7 +43,15 @@ export function withStakeFundingConfirmation({
   const shared = sharedPreActions;
   return async (params) => {
     if (shared.owner || shared.released)
-      throw new OneKeyLocalError('Another funded confirmation is unresolved');
+      throw new OneKeyLocalError(
+        intl.formatMessage({
+          // A released receipt has to be reviewed again; one in use first
+          // has to settle
+          id: shared.released
+            ? ETranslations.privacy_error_review_expired__msg
+            : ETranslations.privacy_error_pending_send__msg,
+        }),
+      );
     // Wrapping and approvals use their existing task state, independently
     // of the deposit whose confirmation consumes the funded receipt.
     if (!params.encodedTx || params.wrappedInfo || params.approvesInfo?.length)
@@ -89,6 +102,10 @@ export function withStakeFundingConfirmation({
       await navigationToTxConfirm({
         ...params,
         preserveBatchTxIds: true,
+        onSuccess: (data) => {
+          guard.onSent(data);
+          return params.onSuccess?.(data);
+        },
         onPreActionsLifecycle: (event) => {
           if (
             event.status === 'noSideEffect' &&

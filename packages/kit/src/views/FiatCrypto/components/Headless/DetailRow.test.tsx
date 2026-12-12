@@ -54,7 +54,7 @@ jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: { View: 'div' },
 }));
-jest.mock('./motionTokens', () => ({}));
+jest.mock('@onekeyhq/kit/src/utils/motionTokens', () => ({}));
 
 import { InfoPopoverContent } from './DetailRow';
 

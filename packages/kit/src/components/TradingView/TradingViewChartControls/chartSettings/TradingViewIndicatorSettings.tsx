@@ -1,3 +1,4 @@
+// cspell:ignore MACD
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -6,6 +7,10 @@ import { Button, Dialog } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { TradingViewIndicatorSettingsDialog } from './TradingViewIndicatorContent';
+import {
+  addTradingViewIndicatorInstance,
+  removeTradingViewIndicatorInstance,
+} from './TradingViewIndicatorInstances';
 import {
   TRADING_VIEW_MAX_ACTIVE_SUB_INDICATORS,
   createTradingViewIndicatorSettingsValue,
@@ -41,6 +46,11 @@ export type ITradingViewIndicatorSettingsProps = {
   createDefaultValue?: () => ITradingViewIndicatorSettingsValue;
   /** Set to null to allow any number of active sub-indicators. */
   maxActiveSubIndicatorCount?: number | null;
+  /**
+   * Lets a sub-indicator be added more than once, e.g. two MACD panes with
+   * their own periods. Only the full dialog lists the added instances.
+   */
+  enableIndicatorInstances?: boolean;
   displayMode?: 'focused' | 'full';
   mobileLayout?: boolean;
   initialIndicatorId?: string;
@@ -85,6 +95,7 @@ export function TradingViewIndicatorSettings({
   defaultValue,
   createDefaultValue = createTradingViewIndicatorSettingsValue,
   maxActiveSubIndicatorCount = TRADING_VIEW_MAX_ACTIVE_SUB_INDICATORS,
+  enableIndicatorInstances = false,
   displayMode = 'full',
   mobileLayout = false,
   initialIndicatorId,
@@ -192,17 +203,25 @@ export function TradingViewIndicatorSettings({
   };
 
   // Draft-only like any other edit: Confirm applies it, closing discards it.
-  const handleResetIndicator = () => {
+  const resetSelectedIndicator = ({ keepActive }: { keepActive: boolean }) => {
     if (submitInProgress || isResettingRef.current) {
       return;
     }
 
+    const indicatorId = effectiveSelectedIndicatorId;
     const defaultSettingsValue = createDefaultValue();
     updateSettingsValue((currentValue) =>
-      resetTradingViewSettingsMockIndicator(
-        currentValue,
-        defaultSettingsValue,
-        effectiveSelectedIndicatorId,
+      // Under the sub-indicator cap, an indicator the reset checks again is
+      // the newest one, as when its box is checked by hand.
+      normalizeTradingViewActiveSubIndicators(
+        resetTradingViewSettingsMockIndicator(
+          currentValue,
+          defaultSettingsValue,
+          indicatorId,
+          { keepActive },
+        ),
+        activeSubIndicatorOrderRef.current.filter((id) => id !== indicatorId),
+        normalizedMaxActiveSubIndicatorCount,
       ),
     );
   };
@@ -213,7 +232,8 @@ export function TradingViewIndicatorSettings({
     }
 
     if (displayMode === 'focused') {
-      handleResetIndicator();
+      // The focused editor has no checkbox: its indicator stays on the chart.
+      resetSelectedIndicator({ keepActive: true });
       return;
     }
 
@@ -286,6 +306,78 @@ export function TradingViewIndicatorSettings({
       normalizedSettingsValue,
       updateSettingsValue,
     ],
+  );
+
+  const handleAddIndicatorInstance = useCallback(
+    (indicatorId: string) => {
+      // Every press adds one pane of the indicator: its own while that is
+      // off, another instance once it is on.
+      const ownIndicator = normalizedSettingsValue.indicators.find(
+        (indicator) => indicator.id === indicatorId,
+      );
+      if (!ownIndicator) {
+        return;
+      }
+      // The pane that was added is the one to edit next.
+      setSelectedIndicatorScope(ownIndicator.scope);
+      if (!ownIndicator.active) {
+        handleToggleIndicator(indicatorId, true);
+        setSelectedIndicatorId(indicatorId);
+        return;
+      }
+      let addedInstanceId: string | undefined;
+      updateSettingsValue((currentValue) => {
+        const result = addTradingViewIndicatorInstance({
+          defaultState: createDefaultValue(),
+          indicatorId,
+          state: currentValue,
+        });
+        if (!result) {
+          return currentValue;
+        }
+        addedInstanceId = result.instanceId;
+        // The new instance is the latest one turned on, so a limit on active
+        // sub-indicators keeps it.
+        activeSubIndicatorOrderRef.current = [
+          ...reconcileActiveSubIndicatorOrder(
+            currentValue,
+            activeSubIndicatorOrderRef.current,
+          ),
+          result.instanceId,
+        ];
+        return result.state;
+      });
+      if (addedInstanceId) {
+        setSelectedIndicatorId(addedInstanceId);
+      }
+    },
+    [
+      createDefaultValue,
+      handleToggleIndicator,
+      normalizedSettingsValue,
+      updateSettingsValue,
+    ],
+  );
+
+  const handleRemoveIndicatorInstance = useCallback(
+    (indicatorId: string) => {
+      if (indicatorId === effectiveSelectedIndicatorId) {
+        // An added instance always follows another entry of its indicator.
+        const previousIndicator =
+          visibleIndicators[
+            visibleIndicators.findIndex(
+              (indicator) => indicator.id === indicatorId,
+            ) - 1
+          ];
+        if (previousIndicator) {
+          setSelectedIndicatorId(previousIndicator.id);
+        }
+      }
+      updateSettingsValue((currentValue) =>
+        removeTradingViewIndicatorInstance(currentValue, indicatorId),
+      );
+    },
+    [effectiveSelectedIndicatorId, updateSettingsValue, visibleIndicators],
   );
 
   const handleClose = () => {
@@ -438,8 +530,15 @@ export function TradingViewIndicatorSettings({
           ),
         );
       }}
+      onAddIndicatorInstance={
+        enableIndicatorInstances ? handleAddIndicatorInstance : undefined
+      }
+      onRemoveIndicatorInstance={
+        enableIndicatorInstances ? handleRemoveIndicatorInstance : undefined
+      }
       onReset={() => void handleReset()}
-      onResetIndicator={handleResetIndicator}
+      // Like the full reset, this puts the checkbox back to its default too.
+      onResetIndicator={() => resetSelectedIndicator({ keepActive: false })}
       onConfirm={handleConfirm}
       onClose={handleClose}
       isSubmitting={submitInProgress}

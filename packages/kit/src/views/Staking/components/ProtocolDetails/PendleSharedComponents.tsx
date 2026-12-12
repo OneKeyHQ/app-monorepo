@@ -291,7 +291,7 @@ export function usePendleTransactionDetails({
           detailItem.latest?.title?.text?.trim();
         const before = isUnchanged ? undefined : detailItem.current?.title;
         value = (
-          <XStack alignItems="center" gap="$1.5" flexShrink={1}>
+          <XStack alignItems="center" gap="$1" flexShrink={1}>
             {before ? (
               <EarnText
                 text={before}

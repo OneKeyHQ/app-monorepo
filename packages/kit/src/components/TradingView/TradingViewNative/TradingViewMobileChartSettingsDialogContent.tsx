@@ -285,13 +285,13 @@ function TradingViewChartStyleSelect({
   );
 }
 
-function QuickSettingOption({
-  option,
+export function TradingViewMobileChartSettingsSwitchRow({
+  testID,
   label,
   value,
   onChange,
 }: {
-  option: keyof IQuickSettingOptions;
+  testID: string;
   label: string;
   value: boolean;
   onChange: (value: boolean) => void;
@@ -299,7 +299,7 @@ function QuickSettingOption({
   return (
     <SettingsListRow label={label}>
       <Switch
-        testID={`trading-view-native-chart-settings-dialog-option-${option}`}
+        testID={testID}
         accessibilityLabel={label}
         size={ESwitchSize.small}
         value={value}
@@ -315,6 +315,8 @@ type IChartSettingsDialogProps = {
   isChartSwitchDisabled?: boolean;
   showPreviousClose?: boolean;
   tradingViewChartStyle?: ITradingViewChartStyleSettings;
+  /** Rows of the page that hosts the chart, after the dialog's own. */
+  hostRows?: ReactNode;
   onChartSwitch?: () => void;
   onOpenSettings?: () => void;
 };
@@ -336,6 +338,7 @@ function ChartSettingsDialogContent({
   isChartSwitchDisabled = false,
   showPreviousClose = false,
   tradingViewChartStyle,
+  hostRows,
   onChartSwitch,
   onOpenSettings,
 }: IChartSettingsDialogProps & {
@@ -425,9 +428,9 @@ function ChartSettingsDialogContent({
             onChange={handleChartTypeChange}
           />
           {quickSettingOptions.map((option) => (
-            <QuickSettingOption
+            <TradingViewMobileChartSettingsSwitchRow
               key={option}
-              option={option}
+              testID={`trading-view-native-chart-settings-dialog-option-${option}`}
               label={intl.formatMessage({
                 id: OPTION_TRANSLATION_IDS[option],
               })}
@@ -437,6 +440,8 @@ function ChartSettingsDialogContent({
           ))}
         </>
       ) : null}
+
+      {hostRows}
     </YStack>
   );
 }

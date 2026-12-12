@@ -1,0 +1,214 @@
+import BigNumber from 'bignumber.js';
+
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import { LOCALE_SEPARATORS } from '@onekeyhq/shared/src/utils/numberUtils';
+
+import { AMOUNT_KEYPAD_KEY_HEIGHT } from './AmountKeypadKey.types';
+
+export type IAmountKeypadKey =
+  | '0'
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '7'
+  | '8'
+  | '9'
+  | '.'
+  | 'backspace';
+
+export const AMOUNT_KEYPAD_ROWS: readonly (readonly IAmountKeypadKey[])[] = [
+  ['1', '2', '3'],
+  ['4', '5', '6'],
+  ['7', '8', '9'],
+  ['.', '0', 'backspace'],
+];
+
+const AMOUNT_KEYPAD_KEYS = new Set<string>(AMOUNT_KEYPAD_ROWS.flat());
+
+export function isAmountKeypadKey(key: string): key is IAmountKeypadKey {
+  return AMOUNT_KEYPAD_KEYS.has(key);
+}
+
+export type IAmountKeyResult =
+  | { status: 'accepted'; value: string }
+  // The amount can't take the key: one decimal too many, or a decimal point
+  // where only whole numbers are allowed
+  | { status: 'rejected' }
+  // The key changes nothing: a second decimal point, backspace on nothing
+  | { status: 'unchanged' };
+
+// An amount with more decimals than the keypad takes was set for the sender,
+// not typed (a switch to fiat, or Max in fiat, keeps every digit): a key
+// other than backspace starts a new amount instead of being refused
+export function keyStartsNewAmount(
+  value: string,
+  maxDecimals: number | undefined,
+): boolean {
+  const fraction = value.split('.')[1];
+  return (
+    maxDecimals !== undefined &&
+    fraction !== undefined &&
+    fraction.length > maxDecimals
+  );
+}
+
+// Amounts always use '.' as their decimal point; the keypad only shows the
+// app language's separator on its key.
+export function applyAmountKey(
+  value: string,
+  key: IAmountKeypadKey,
+  { maxDecimals }: { maxDecimals?: number } = {},
+): IAmountKeyResult {
+  const base =
+    key !== 'backspace' && keyStartsNewAmount(value, maxDecimals) ? '' : value;
+  let next: string;
+  if (key === 'backspace') {
+    next = value.slice(0, -1);
+  } else if (key === '.') {
+    if (base.includes('.')) return { status: 'unchanged' };
+    if (maxDecimals === 0) return { status: 'rejected' };
+    next = base ? `${base}.` : '0.';
+  } else {
+    // A leading zero gives way to the digit typed after it
+    next = base === '0' ? key : `${base}${key}`;
+  }
+  if (next === value) return { status: 'unchanged' };
+  const fraction = next.split('.')[1];
+  // Deleting only ever shortens the amount, so an amount set longer than
+  // the limit still deletes digit by digit
+  if (
+    key !== 'backspace' &&
+    maxDecimals !== undefined &&
+    fraction !== undefined &&
+    fraction.length > maxDecimals
+  ) {
+    return { status: 'rejected' };
+  }
+  return { status: 'accepted', value: next };
+}
+
+export function getAppDecimalSeparator(): string {
+  return LOCALE_SEPARATORS[appLocale.intl.locale]?.decimal ?? '.';
+}
+
+// The space-like group separators the app's locales use (and a plain space
+// typed for them)
+const SPACE_GROUP_SEPARATORS = new Set([' ', '\u00A0', '\u202F']);
+// Signs a pasted negative can carry: the hyphen-minus, hyphens and dashes,
+// the minus sign, and the small and full-width hyphen-minus
+const MINUS_SIGN = /[-\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/;
+// Accounting writes a negative in parentheses: (1 234,50 €)
+const PARENTHESIZED_NUMBER = /[(\uFF08][^)\uFF09]*\d[^(\uFF08]*[)\uFF09]/;
+
+const escapeRegExp = (value: string) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The number's digits with its groups and decimal separator taken out, if it
+// reads as one number with this group separator
+function readGroupedNumber(
+  numberText: string,
+  {
+    decimalSeparator,
+    groupSeparator,
+    indianGrouping,
+  }: {
+    decimalSeparator: string;
+    groupSeparator: string;
+    indianGrouping: boolean;
+  },
+): string | undefined {
+  const text = SPACE_GROUP_SEPARATORS.has(groupSeparator)
+    ? numberText.replace(/[ \u00A0\u202F]/g, groupSeparator)
+    : numberText;
+  const group = escapeRegExp(groupSeparator);
+  const decimal = escapeRegExp(decimalSeparator);
+  const integerParts = [`\\d{1,3}(?:${group}\\d{3})+`, '\\d+'];
+  // 1,23,456: threes at the end, then twos
+  if (indianGrouping)
+    integerParts.push(`\\d{1,2}(?:${group}\\d{2})*${group}\\d{3}`);
+  const readsAsNumber = new RegExp(
+    `^(?:${integerParts.join('|')})?(?:${decimal}\\d*)?$`,
+  ).test(text);
+  if (!readsAsNumber) return undefined;
+  return text.split(groupSeparator).join('').replace(decimalSeparator, '.');
+}
+
+// Reads pasted text as one amount in the app's number format, or returns
+// undefined. Exactly one number is taken, so "1,5" in English can't become
+// 15 and "0.5 SOL (≈ $33)" can't merge into 0.533. A negative is refused in
+// any form rather than read as positive: a minus sign or dash anywhere in
+// the text (-₹1,234, $-5, 5-) or the number in parentheses. Groups are the
+// app language's own (a space in French, Indian grouping in Hindi) or the
+// other of "." and "," from the decimal separator, in threes; extra
+// decimals are dropped (rounded down).
+export function parseAmountText(
+  text: string,
+  {
+    maxDecimals,
+    decimalSeparator,
+  }: { maxDecimals?: number; decimalSeparator?: string } = {},
+): string | undefined {
+  if (MINUS_SIGN.test(text) || PARENTHESIZED_NUMBER.test(text))
+    return undefined;
+  // An explicit decimal separator brings only its counterpart as the group
+  const locale =
+    decimalSeparator === undefined
+      ? LOCALE_SEPARATORS[appLocale.intl.locale]
+      : undefined;
+  const decimal = decimalSeparator ?? getAppDecimalSeparator();
+  const counterpart = decimal === ',' ? '.' : ',';
+  const localeGroup = locale?.grouping ?? counterpart;
+  const spaceGap = SPACE_GROUP_SEPARATORS.has(localeGroup)
+    ? '(?:[ \\u00A0\\u202F][\\d.,]+)*'
+    : '';
+  const numbers = (
+    text.match(new RegExp(`[\\d.,]+${spaceGap}`, 'g')) ?? []
+  ).filter((part) => /\d/.test(part));
+  if (numbers.length !== 1) return undefined;
+  const [numberText] = numbers;
+  const digits =
+    readGroupedNumber(numberText, {
+      decimalSeparator: decimal,
+      groupSeparator: localeGroup,
+      indianGrouping: Boolean(locale?.indianGrouping),
+    }) ??
+    (localeGroup === counterpart
+      ? undefined
+      : readGroupedNumber(numberText, {
+          decimalSeparator: decimal,
+          groupSeparator: counterpart,
+          indianGrouping: false,
+        }));
+  if (digits === undefined) return undefined;
+  const amount = new BigNumber(digits);
+  if (amount.isNaN()) return undefined;
+  if (
+    maxDecimals !== undefined &&
+    (amount.decimalPlaces() ?? 0) > maxDecimals
+  ) {
+    return amount.toFixed(maxDecimals, BigNumber.ROUND_FLOOR);
+  }
+  return amount.toFixed();
+}
+
+// The tallest key rows (64pt down to 48pt) that still leave the amount area
+// minRoom, given the room it would have with 64pt rows. Whole points, so a
+// page settles after one layout pass.
+export function fitAmountKeypadRowHeight({
+  roomAtFullHeight,
+  minRoom,
+}: {
+  roomAtFullHeight: number;
+  minRoom: number;
+}): number {
+  const full = AMOUNT_KEYPAD_KEY_HEIGHT.default;
+  const shortfall = minRoom - roomAtFullHeight;
+  if (shortfall <= 0) return full;
+  return Math.max(
+    AMOUNT_KEYPAD_KEY_HEIGHT.compact,
+    full - Math.ceil(shortfall / AMOUNT_KEYPAD_ROWS.length),
+  );
+}

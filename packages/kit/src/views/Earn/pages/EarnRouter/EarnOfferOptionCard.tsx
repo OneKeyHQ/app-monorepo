@@ -10,11 +10,9 @@ import {
   Image,
   SizableText,
   Stack,
-  Tooltip,
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IKeyOfIcons } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -24,77 +22,23 @@ import { buildKeyboardPressProps } from '../../components/desktopHome/earnDeskto
 import { LIST_FOLD_MS } from '../../utils/earnListMotion';
 
 import {
+  OfferMark,
+  OfferMarks,
   buildOfferRowProps,
+  getOfferMarkItems,
   getOfferTarget,
-  hasOfferBadges,
+  hasOfferMarks,
 } from './EarnRouterOffer';
+import { EarnOfferMarksTarget } from './phone/EarnOfferMarksTarget';
 
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
+
+// The Loans router draws its route marks with the same mark
+export { OfferMark };
 
 export const EARN_OFFER_OPTION_HEIGHT = 74;
 // The card's padding over and under its row
 const CARD_PY = 14;
-
-// A tag's color, by what the server calls it (a bonus is a success) or by
-// what the mark is (a bridge or a swap informs)
-const MARK_TONES = {
-  default: { bg: '$bgStrong', color: '$iconSubdued' },
-  success: { bg: '$bgSuccess', color: '$iconSuccess' },
-  info: { bg: '$bgInfo', color: '$iconInfo' },
-  warning: { bg: '$bgCaution', color: '$iconCaution' },
-  critical: { bg: '$bgCritical', color: '$iconCritical' },
-} as const;
-
-// A tag as a mark after the name, where words crowded the card: the
-// network by its logo, a bonus a star, a bridge a bridge. Its words come
-// on hover, and to a screen reader
-export function OfferMark({
-  label,
-  icon,
-  imageUri,
-  tone = 'default',
-  testID,
-}: {
-  label: string;
-  icon?: IKeyOfIcons;
-  imageUri?: string;
-  tone?: string;
-  testID?: string;
-}) {
-  const colors =
-    MARK_TONES[tone as keyof typeof MARK_TONES] ?? MARK_TONES.default;
-  return (
-    <Tooltip
-      placement="top"
-      renderContent={label}
-      renderTrigger={
-        <Stack
-          testID={testID}
-          aria-label={label}
-          w="$5"
-          h="$5"
-          ai="center"
-          jc="center"
-          flexShrink={0}
-          borderRadius="$full"
-          bg={imageUri ? undefined : colors.bg}
-        >
-          {imageUri ? (
-            <Image
-              w="$5"
-              h="$5"
-              borderRadius="$full"
-              source={{ uri: imageUri }}
-            />
-          ) : null}
-          {!imageUri && icon ? (
-            <Icon name={icon} size="$3.5" color={colors.color} />
-          ) : null}
-        </Stack>
-      }
-    />
-  );
-}
 
 // Comparing a kind of token, the token leads: its logo, the protocol's on
 // it where a network's would be
@@ -106,9 +50,18 @@ function TokenOnProtocolImage({
   protocolLogoURI?: string;
 }) {
   return (
-    <Stack position="relative" w="$9" h="$9" flexShrink={0}>
-      <Token size="md" tokenImageUri={tokenLogoURI} m="$0.5" />
+    <Stack
+      position="relative"
+      w="$9"
+      h="$9"
+      ai="center"
+      jc="center"
+      flexShrink={0}
+    >
+      <Token size="md" tokenImageUri={tokenLogoURI} />
       {protocolLogoURI ? (
+        // The 1 px ring cuts the protocol's logo out of the token's, as a
+        // network badge's does
         <Stack
           position="absolute"
           bottom={-2}
@@ -132,21 +85,21 @@ function TokenOnProtocolImage({
 // An offer as a choice, as the Swap page lists its routes: every option a
 // card in view, the one picked a lighter card with the app's active border
 // and a check. Green stays with what is earned and with health, so a pick
-// is told by the card, not by a color (11-11). The guide's vault step and the deposit modal's
-// protocols share it. Name and rate as the deposit modal's rows write them,
-// TVL under the rate
+// is told by the card, not by a color (11-11). Name and rate as the deposit
+// modal's rows write them, TVL under the rate
 export function EarnOfferOptionCard({
   offer,
   networkLogoURI,
   isSelected = false,
   onSelect,
   onHoverIn,
-  onPreview,
-  vaultFirst = false,
+  disabled = false,
   token,
   payRoute,
   networkName,
   facts,
+  onOpen,
+  marksTapTarget = false,
   testID,
 }: {
   offer: IEarnDesktopHoldOffer;
@@ -156,12 +109,8 @@ export function EarnOfferOptionCard({
   onSelect?: (offer: IEarnDesktopHoldOffer) => void;
   // The pointer over it, to read its form ahead
   onHoverIn?: (offer: IEarnDesktopHoldOffer) => void;
-  // The pointer (or the keyboard's focus) on it and off it again: the
-  // window's result shows what this offer would earn meanwhile
-  onPreview?: (offer?: IEarnDesktopHoldOffer) => void;
-  // The vault's own name first, the protocol under it (the guide names
-  // vaults); a market or a fixed rate keeps the protocol first either way
-  vaultFirst?: boolean;
+  // A deposit or a swap is running: the choice holds still until it ends
+  disabled?: boolean;
   // Comparing a kind of token: the token the card holds, named first, the
   // protocol and its vault under it
   token?: { symbol: string; logoURI?: string };
@@ -173,42 +122,116 @@ export function EarnOfferOptionCard({
   // Under the row while the card is picked: what tells the offer apart. It
   // unfolds as the card is picked and folds as another is
   facts?: ReactNode;
+  // The phone design's form: the card of the offer it is on opens the
+  // Offers page (P412) instead of being a choice
+  onOpen?: (offer: IEarnDesktopHoldOffer) => void;
+  // The phone design: the marks after the name are one tap target that
+  // lists their words (P417), the wait's hourglass among them (P494)
+  marksTapTarget?: boolean;
   testID?: string;
 }) {
   const handlePress = useCallback(() => onSelect?.(offer), [offer, onSelect]);
-  const handleHoverIn = useCallback(() => {
-    onHoverIn?.(offer);
-    onPreview?.(offer);
-  }, [offer, onHoverIn, onPreview]);
-  const handlePreviewIn = useCallback(
-    () => onPreview?.(offer),
-    [offer, onPreview],
+  const handleOpen = useCallback(() => onOpen?.(offer), [offer, onOpen]);
+  const handleHoverIn = useCallback(
+    () => onHoverIn?.(offer),
+    [offer, onHoverIn],
   );
-  const handlePreviewOut = useCallback(() => onPreview?.(), [onPreview]);
   const isChoice = Boolean(onSelect);
+  const isOpener = !isChoice && Boolean(onOpen);
+  const isPressable = (isChoice || isOpener) && !disabled;
+  const handleCardPress = isChoice ? handlePress : handleOpen;
   const intl = useIntl();
   const { logoURI, name, subtitle, aprElement, tvlText } = buildOfferRowProps(
     offer,
     { intl, isOnPicked: isSelected },
   );
-  const serverBadges =
-    offer.kind === 'protocol' ? offer.item.provider.badges : undefined;
-  const vaultName =
-    vaultFirst && offer.kind === 'protocol' && !offer.isFixedRate
-      ? offer.item.provider.vaultName
-      : undefined;
-  let title = vaultName || name;
-  let caption = vaultName ? name : subtitle;
+  let title = name;
+  let caption = subtitle;
   if (token) {
     title = token.symbol;
     caption = getOfferTarget(offer);
   }
-  const hasTags = Boolean(networkName || payRoute || hasOfferBadges(offer));
+  const withWait = marksTapTarget || undefined;
+  const hasTags = Boolean(
+    networkName || payRoute || hasOfferMarks(offer, withWait),
+  );
+  let payRouteLabel: string | undefined;
+  if (payRoute === 'bridge') {
+    payRouteLabel = intl.formatMessage({ id: ETranslations.swap_page_bridge });
+  } else if (payRoute === 'swap') {
+    payRouteLabel = intl.formatMessage({ id: ETranslations.global_swap });
+  }
+  const tags = hasTags ? (
+    <XStack
+      testID={testID ? `${testID}-tags` : undefined}
+      ai="center"
+      gap="$1"
+      flexShrink={0}
+    >
+      {/* The network, where the cards span networks */}
+      {networkName && networkLogoURI ? (
+        <OfferMark label={networkName} imageUri={networkLogoURI} />
+      ) : null}
+      {networkName && !networkLogoURI ? (
+        <Badge badgeType="default" badgeSize="sm" flexShrink={0}>
+          <Badge.Text>{networkName}</Badge.Text>
+        </Badge>
+      ) : null}
+      {/* A fixed rate, a bonus, a wait to withdraw */}
+      <OfferMarks offer={offer} withWait={withWait} />
+      {/* What comes before the deposit */}
+      {payRoute && payRouteLabel ? (
+        <OfferMark
+          testID={`earn-offer-pay-route-${payRoute}`}
+          label={payRouteLabel}
+          icon={payRoute === 'bridge' ? 'BridgeOutline' : 'SwitchHorOutline'}
+          tone={payRoute === 'bridge' ? 'warning' : 'info'}
+        />
+      ) : null}
+    </XStack>
+  ) : null;
+  let tagsView = tags;
+  if (tags && marksTapTarget) {
+    tagsView = (
+      <EarnOfferMarksTarget
+        testID={testID ? `${testID}-marks` : undefined}
+        title={title}
+        items={[
+          ...(networkName
+            ? [{ key: 'network', label: networkName, imageUri: networkLogoURI }]
+            : []),
+          ...getOfferMarkItems(offer, intl, true),
+          ...(payRoute && payRouteLabel
+            ? [
+                {
+                  key: `pay-route-${payRoute}`,
+                  label: payRouteLabel,
+                  icon:
+                    payRoute === 'bridge'
+                      ? ('BridgeOutline' as const)
+                      : ('SwitchHorOutline' as const),
+                  tone:
+                    payRoute === 'bridge'
+                      ? ('warning' as const)
+                      : ('info' as const),
+                },
+              ]
+            : []),
+        ]}
+      >
+        {tags}
+      </EarnOfferMarksTarget>
+    );
+  }
+  let role: 'radio' | 'button' | undefined;
+  if (isChoice) role = 'radio';
+  else if (isOpener) role = 'button';
   return (
     <YStack
       testID={testID}
-      role={isChoice ? 'radio' : undefined}
+      role={role}
       aria-checked={isChoice ? isSelected : undefined}
+      aria-disabled={(isChoice || isOpener) && disabled ? true : undefined}
       px="$4"
       // The border's own width comes off the padding: every card one height
       py={CARD_PY - 1}
@@ -217,16 +240,16 @@ export function EarnOfferOptionCard({
       borderColor={isSelected ? '$borderActive' : '$transparent'}
       borderRadius="$3"
       borderCurve="continuous"
-      userSelect={isChoice ? 'none' : undefined}
-      cursor={!platformEnv.isNativeAndroid && isChoice ? 'pointer' : undefined}
-      hoverStyle={isChoice && !isSelected ? { bg: '$bgHover' } : undefined}
-      pressStyle={isChoice ? { bg: '$bgActive' } : undefined}
-      onPress={isChoice ? handlePress : undefined}
-      onHoverIn={onHoverIn || onPreview ? handleHoverIn : undefined}
-      onHoverOut={onPreview ? handlePreviewOut : undefined}
-      {...(isChoice ? buildKeyboardPressProps(handlePress, 2) : undefined)}
-      {...(onPreview
-        ? { onFocus: handlePreviewIn, onBlur: handlePreviewOut }
+      userSelect={isChoice || isOpener ? 'none' : undefined}
+      cursor={
+        !platformEnv.isNativeAndroid && isPressable ? 'pointer' : undefined
+      }
+      hoverStyle={isPressable && !isSelected ? { bg: '$bgHover' } : undefined}
+      pressStyle={isPressable ? { bg: '$bgActive' } : undefined}
+      onPress={isPressable ? handleCardPress : undefined}
+      onHoverIn={onHoverIn ? handleHoverIn : undefined}
+      {...(isPressable
+        ? buildKeyboardPressProps(handleCardPress, 2)
         : undefined)}
     >
       <XStack
@@ -247,6 +270,8 @@ export function EarnOfferOptionCard({
             networkLogoURI={networkName ? undefined : networkLogoURI}
           />
         )}
+        {/* The canvas's 2 px between a line and the one under it (24 + 2 +
+            20 fills the 46 px row), as the protocol rows set theirs */}
         <YStack flex={1} minWidth={0} gap="$0.5">
           {/* The name that tells the offers apart, its tags as marks after
               it, and under them what the offer holds. As words the tags
@@ -268,59 +293,7 @@ export function EarnOfferOptionCard({
             >
               {title}
             </SizableText>
-            {hasTags ? (
-              <XStack
-                testID={testID ? `${testID}-tags` : undefined}
-                ai="center"
-                gap="$1"
-                flexShrink={0}
-              >
-                {/* The network, where the cards span networks */}
-                {networkName && networkLogoURI ? (
-                  <OfferMark label={networkName} imageUri={networkLogoURI} />
-                ) : null}
-                {networkName && !networkLogoURI ? (
-                  <Badge badgeType="default" badgeSize="sm" flexShrink={0}>
-                    <Badge.Text>{networkName}</Badge.Text>
-                  </Badge>
-                ) : null}
-                {offer.isFixedRate ? (
-                  <OfferMark
-                    label={intl.formatMessage({
-                      id: ETranslations.defi_fixed_rate,
-                    })}
-                    icon="LockOutline"
-                  />
-                ) : null}
-                {/* The protocol's own tags, a bonus above all: a star in
-                    the tag's color */}
-                {serverBadges?.map((badge) => (
-                  <OfferMark
-                    key={badge.tag}
-                    label={badge.tag}
-                    icon="StarSolid"
-                    tone={badge.badgeType}
-                  />
-                ))}
-                {/* What comes before the deposit */}
-                {payRoute ? (
-                  <OfferMark
-                    testID={`earn-offer-pay-route-${payRoute}`}
-                    label={
-                      payRoute === 'bridge'
-                        ? `${intl.formatMessage({ id: ETranslations.swap_page_bridge })} · ${intl.formatMessage({ id: ETranslations.global_not_available })}`
-                        : intl.formatMessage({ id: ETranslations.global_swap })
-                    }
-                    icon={
-                      payRoute === 'bridge'
-                        ? 'BridgeOutline'
-                        : 'SwitchHorOutline'
-                    }
-                    tone={payRoute === 'bridge' ? 'warning' : 'info'}
-                  />
-                ) : null}
-              </XStack>
-            ) : null}
+            {tagsView}
           </XStack>
           {caption ? (
             <SizableText
@@ -332,6 +305,7 @@ export function EarnOfferOptionCard({
             </SizableText>
           ) : null}
         </YStack>
+        {/* The same 2 px between its lines as the name's side */}
         <YStack ai="flex-end" gap="$0.5" flexShrink={0}>
           {aprElement}
           {tvlText ? (
@@ -345,6 +319,14 @@ export function EarnOfferOptionCard({
             name={isSelected ? 'CheckRadioSolid' : 'CirclePlaceholderOnOutline'}
             color={isSelected ? '$icon' : '$iconSubdued'}
             size="$6"
+            flexShrink={0}
+          />
+        ) : null}
+        {isOpener ? (
+          <Icon
+            name="ChevronGrabberVerOutline"
+            color="$iconSubdued"
+            size="$5"
             flexShrink={0}
           />
         ) : null}

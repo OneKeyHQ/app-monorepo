@@ -32,6 +32,14 @@ import type { ICustomPriorityFeeOverride } from '@onekeyhq/shared/src/utils/mark
 import { clampLimitRateDecimals } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import {
+  SWAP_TWAP_DEFAULT_INTERVAL_SECONDS,
+  SWAP_TWAP_DEFAULT_PARTS,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  canNetworkEnterSwap,
+  isSwapTwapSupportedNetwork,
+} from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { normalizeXmrSwapToken } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import {
@@ -48,6 +56,7 @@ import {
   mevSwapNetworks,
   swapProTimeRangeItems,
 } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
   type ESwapDirectionType,
   ESwapNetworkFeeLevel,
@@ -222,10 +231,13 @@ export const {
     if (swapType === ESwapTabSwitchType.LIMIT) {
       return net.supportLimit;
     }
+    if (swapType === ESwapTabSwitchType.TWAP) {
+      return isSwapTwapSupportedNetwork(net);
+    }
     if (swapType === ESwapTabSwitchType.STOCK) {
       return net.supportStock;
     }
-    return net.supportSingleSwap || net.supportCrossChainSwap;
+    return canNetworkEnterSwap(net);
   });
   const allNetwork = {
     networkId: getNetworkIdsMap().onekeyall,
@@ -443,6 +455,13 @@ export const {
 export const {
   atom: swapInitialSelectedTokensSyncedAtom,
   use: useSwapInitialSelectedTokensSyncedAtom,
+} = contextAtom<boolean>(false);
+
+// True while a stock funding entry is still looking up its source token, so
+// the pay side stays a skeleton instead of offering an empty selector.
+export const {
+  atom: swapStockFundingSourceLoadingAtom,
+  use: useSwapStockFundingSourceLoadingAtom,
 } = contextAtom<boolean>(false);
 
 export const {
@@ -1341,3 +1360,41 @@ export const {
   }
   return {};
 });
+
+export const {
+  atom: swapTwapIntervalSecondsAtom,
+  use: useSwapTwapIntervalSecondsAtom,
+} = contextAtom<number>(SWAP_TWAP_DEFAULT_INTERVAL_SECONDS);
+
+export const {
+  atom: swapTwapNumberOfPartsAtom,
+  use: useSwapTwapNumberOfPartsAtom,
+} = contextAtom<number>(SWAP_TWAP_DEFAULT_PARTS);
+
+export const {
+  atom: swapTwapPriceProtectionPercentAtom,
+  use: useSwapTwapPriceProtectionPercentAtom,
+} = contextAtom<number>(5);
+
+export const {
+  atom: swapTwapPriceProtectionEditedAtom,
+  use: useSwapTwapPriceProtectionEditedAtom,
+} = contextAtom<boolean>(false);
+
+export const {
+  atom: swapTwapPriceProtectionConfirmedAtom,
+  use: useSwapTwapPriceProtectionConfirmedAtom,
+} = contextAtom<boolean>(false);
+
+export const {
+  atom: swapTwapRateInvertedAtom,
+  use: useSwapTwapRateInvertedAtom,
+} = contextAtom<boolean>(false);
+
+export const { atom: swapTwapOrdersAtom, use: useSwapTwapOrdersAtom } =
+  contextAtom<ISwapTwapLocalOrder[]>([]);
+
+export const {
+  atom: swapTwapOrdersLoadingAtom,
+  use: useSwapTwapOrdersLoadingAtom,
+} = contextAtom<boolean>(false);

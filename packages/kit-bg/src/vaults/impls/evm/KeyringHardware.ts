@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
-import { TypedDataUtils } from 'eth-sig-util';
 
 import {
   buildHardwareEvmTransaction,
@@ -29,6 +28,7 @@ import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import type { IDeviceSharedCallParams } from '@onekeyhq/shared/types/device';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
+import { buildOneKeyEip712Hashes } from '../../../utils/onekeyEip712';
 import { KeyringHardwareBase } from '../../base/KeyringHardwareBase';
 
 import type { IDBAccount } from '../../../dbs/local/types';
@@ -196,20 +196,7 @@ export class KeyringHardware extends KeyringHardwareBase {
     ) {
       const useV4 = message.type === EMessageTypesEth.TYPED_DATA_V4;
       const data = JSON.parse(message.message);
-      const typedData = TypedDataUtils.sanitizeData(data);
-      const domainHash = TypedDataUtils.hashStruct(
-        'EIP712Domain',
-        typedData.domain,
-        typedData.types,
-        useV4,
-      ).toString('hex');
-      const messageHash = TypedDataUtils.hashStruct(
-        // @ts-expect-error
-        typedData.primaryType,
-        typedData.message,
-        typedData.types,
-        useV4,
-      ).toString('hex');
+      const { domainHash, messageHash } = buildOneKeyEip712Hashes(data, useV4);
 
       const res = await sdk.evmSignTypedData(connectId, deviceId, {
         path,

@@ -130,6 +130,7 @@ export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
     isInsufficientNativeBalance?: boolean;
     isInsufficientTokenBalance?: boolean;
     isSubmitting?: boolean;
+    isSubsidyLoginPending?: boolean;
     isSendNativeTokenOnly?: boolean;
     fillUpNativeBalance?: string;
     fillUpTokenBalance?: string;

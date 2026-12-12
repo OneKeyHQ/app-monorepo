@@ -573,6 +573,42 @@ describe('TradingViewNative K-line data state machine', () => {
     );
   });
 
+  it('follows the window that shows the chart when that is not the app page', async () => {
+    mockFetchHistory.mockResolvedValue(buildResponse(100, 100_000));
+    // Another window of the page, e.g. a floating chart.
+    let windowVisibility: DocumentVisibilityState = 'visible';
+    const hostDocument = document.implementation.createHTMLDocument('');
+    Object.defineProperty(hostDocument, 'visibilityState', {
+      get: () => windowVisibility,
+    });
+    const setWindowVisibility = (next: DocumentVisibilityState) => {
+      windowVisibility = next;
+      act(() => {
+        hostDocument.dispatchEvent(new Event('visibilitychange'));
+      });
+    };
+
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ hostDocument, source: buildMarketSource() }),
+    );
+    await waitFor(() => expect(result.current.points[0]?.c).toBe(100));
+    expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+
+    // The app goes to the background and returns while the window stays on
+    // screen: its chart never stopped.
+    updateVisibility(false);
+    updateVisibility(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockFetchHistory).toHaveBeenCalledTimes(1);
+
+    // The window itself is hidden and shown again.
+    setWindowVisibility('hidden');
+    setWindowVisibility('visible');
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(2));
+  });
+
   it('logs a fallback response as dropped after primary history is selected', async () => {
     mockFetchHistory
       .mockResolvedValueOnce(buildResponse(100, 100_000))
@@ -925,6 +961,10 @@ describe('TradingViewNative K-line data state machine', () => {
         ([request]) => request.followsLatest ?? false,
       ),
     ).toEqual([true, false, false, false]);
+    // And only they wait a rate limit out past the chart's retries.
+    expect(
+      mockFetchHistory.mock.calls.map(([request]) => request.waitOutRateLimit),
+    ).toEqual(['untilAborted', undefined, undefined, undefined]);
     expect(result.current.dataState.status).toBe('live');
     pushRealtimePoint(buildResponse(105, now - 3600).points[0]);
     expect(result.current.points.map(({ c }) => c)).toEqual([105]);
@@ -1411,6 +1451,73 @@ describe('TradingViewNative K-line data state machine', () => {
     // A perps chart's realtime subscription loads 1W/1M history too.
     expect(mockSubscribeRealtime.mock.calls[0]?.[0].rateLimitRetries).toBe(
       firstCount,
+    );
+  });
+
+  it("starts every load with all of the chart's rate-limit retries", async () => {
+    const usedAtLoadStart: number[] = [];
+    // The provider counts on the chart's object. Here each load leaves every
+    // retry used, as a limit does that an interval switch cuts short.
+    mockFetchHistory.mockImplementation(
+      async ({ followsLatest, rateLimitRetries }) => {
+        if (followsLatest && rateLimitRetries) {
+          usedAtLoadStart.push(rateLimitRetries.used);
+          rateLimitRetries.used = 10;
+        }
+        return buildResponse(100, 100_000);
+      },
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(1));
+
+    act(() => result.current.handleIntervalChange('15'));
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(2));
+    act(() => result.current.handleRetry());
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(3));
+
+    expect(usedAtLoadStart).toEqual([0, 0, 0]);
+  });
+
+  it('records a rate-limited history request once per retry pace', async () => {
+    mockFetchHistory.mockImplementation(async ({ onRateLimitWait }) => {
+      // The provider waits ten times at one pace, then goes on at a slower one.
+      for (let retry = 0; retry < 10; retry += 1) {
+        onRateLimitWait?.(5000);
+      }
+      onRateLimitWait?.(30_000);
+      onRateLimitWait?.(30_000);
+      return buildResponse(100, 100_000);
+    });
+    renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalled());
+
+    const waits = mockEmitTradingViewNativeDebugEvent.mock.calls
+      .map(([event]) => event)
+      .filter(({ name }) => name === 'history.request.rate-limited');
+    const firstRequestWaits = waits.filter(
+      ({ details }) => details?.requestId === waits[0]?.details?.requestId,
+    );
+    expect(
+      firstRequestWaits.map(({ details, level }) => [
+        details?.retryDelayMs,
+        level,
+      ]),
+    ).toEqual([
+      [5000, 'warning'],
+      [30_000, 'warning'],
+    ]);
+    // The request's start event carries the same id.
+    expect(mockEmitTradingViewNativeDebugEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.objectContaining({
+          requestId: waits[0]?.details?.requestId,
+        }),
+        name: 'history.request',
+      }),
     );
   });
 
@@ -4020,6 +4127,179 @@ describe('TradingViewNative K-line data state machine', () => {
       }),
     );
     expect(mockFetchHistory).toHaveBeenCalledTimes(4);
+  });
+
+  it('fills a gap from the side the middle of the plot is on', async () => {
+    const targetTimestamp = 1_000_000;
+    mockHistoryBatchSize = 3;
+    mockHistoryRequestCandleCount = 2;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 10,
+          firstTimestamp: 100_000,
+          startingClose: 100,
+        }),
+      )
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 70, timestamp: targetTimestamp },
+          { close: 80, timestamp: targetTimestamp + 3600 },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 100,
+          firstTimestamp: targetTimestamp - 100 * 3600,
+          startingClose: 200,
+        }),
+      );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+    await act(async () => {
+      await result.current.handleViewportTargetChange({
+        kind: 'timeRange',
+        from: targetTimestamp,
+        to: targetTimestamp + 3600,
+      });
+    });
+    const navigationRequestId = result.current.viewportRequest?.requestId;
+    expect(result.current.points).toHaveLength(12);
+    act(() =>
+      result.current.handleViewportRequestApplied(navigationRequestId ?? 0),
+    );
+
+    // The range sits at the middle of a plot that is empty to its right, so
+    // the points in view are centered on the older page across the gap.
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        centerIndex: 10,
+        endIndex: 12,
+        startIndex: 0,
+      }),
+    );
+
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(3));
+    expect(mockFetchHistory.mock.calls[2]?.[0]).toEqual(
+      expect.objectContaining({
+        timeFrom: targetTimestamp - 100 * 3600,
+        timeTo: targetTimestamp - 1,
+      }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(112));
+    expect(result.current.viewportRequest).toEqual(
+      expect.objectContaining({
+        preserveVisibleAnchor: true,
+        requestId: (navigationRequestId ?? 0) + 1,
+        target: {
+          kind: 'timestamp',
+          timestamp: targetTimestamp,
+        },
+      }),
+    );
+  });
+
+  it('fills the gaps of the view a request left when the chart reports it at once', async () => {
+    const targetTimestamp = 100_000;
+    mockHistoryBatchSize = 3;
+    mockHistoryRequestCandleCount = 2;
+    mockFetchHistory
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 10,
+          firstTimestamp: 1_000_000,
+          startingClose: 100,
+        }),
+      )
+      .mockResolvedValueOnce(
+        buildMultiPointResponse([
+          { close: 70, timestamp: targetTimestamp },
+          { close: 80, timestamp: targetTimestamp + 3600 },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        buildSequentialResponse({
+          count: 100,
+          firstTimestamp: targetTimestamp + 2 * 3600,
+          startingClose: 81,
+        }),
+      );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+    await act(async () => {
+      await result.current.handleViewportTargetChange({
+        kind: 'timestamp',
+        timestamp: targetTimestamp,
+      });
+    });
+
+    // The web chart applies the request and reports the resulting view in one
+    // commit. No other report follows when that view does not move again.
+    act(() => {
+      result.current.handleViewportRequestApplied(
+        result.current.viewportRequest?.requestId ?? 0,
+      );
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 2,
+        startIndex: 0,
+      });
+    });
+
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalledTimes(3));
+    expect(mockFetchHistory.mock.calls[2]?.[0]).toEqual(
+      expect.objectContaining({
+        timeFrom: targetTimestamp + 3601,
+        timeTo: targetTimestamp + 101 * 3600,
+      }),
+    );
+  });
+
+  it('has no candle in view once the plot is panned past the newest one', async () => {
+    const firstTimestamp = 100_000;
+    const newestTimestamp = firstTimestamp + 9 * 3600;
+    mockFetchHistory.mockResolvedValueOnce(
+      buildSequentialResponse({ count: 10, firstTimestamp }),
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+    await waitFor(() => expect(result.current.points).toHaveLength(10));
+
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 10,
+        startIndex: 8,
+      }),
+    );
+    expect(
+      result.current.getVisibleTimeRange({ requireCandleInView: true }),
+    ).toEqual({
+      from: newestTimestamp - 3600,
+      to: newestTimestamp + 3600,
+    });
+
+    // A plot cropped on the left reaches its pan limit with the newest candle
+    // outside it. The chart then reports an empty range past the last point.
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        endIndex: 10,
+        startIndex: 10,
+      }),
+    );
+    expect(
+      result.current.getVisibleTimeRange({ requireCandleInView: true }),
+    ).toBeUndefined();
+    // Callers that only need a span or an anchor keep the nearest candle.
+    expect(result.current.getVisibleTimeRange()).toEqual({
+      from: newestTimestamp,
+      to: newestTimestamp + 3600,
+    });
   });
 
   it('continues scanning after an empty visible-gap window', async () => {

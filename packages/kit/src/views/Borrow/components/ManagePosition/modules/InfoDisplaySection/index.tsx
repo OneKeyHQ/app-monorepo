@@ -2,7 +2,8 @@ import { StyleSheet } from 'react-native';
 
 import { Divider, YStack } from '@onekeyhq/components';
 import { useBorrowHealthFactor } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowHealthFactor';
-import { useBorrowMarketLabel } from '@onekeyhq/kit/src/views/Borrow/hooks/useBorrowMarketLabel';
+import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
+import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 
 import { useManagePositionContext } from '../../ManagePositionContext';
 import { useBorrowReserveFormScope } from '../../reserveFormScope';
@@ -190,9 +191,13 @@ export function BorrowInfoCard({
 
 export function InfoDisplaySection({
   showApyDetail: showApyDetailProp,
-  showSwapOrBridge = true,
+  showSwapOrBridge,
 }: IInfoDisplaySectionProps) {
   const { state, actionResult } = useManagePositionContext();
+  const isEarnPhoneSheet = useIsEarnPhoneSheet();
+  const isDesktopDesign = useIsEarnWideDesktop();
+  const usesWaysDesign = isDesktopDesign || isEarnPhoneSheet;
+  const effectiveShowSwapOrBridge = showSwapOrBridge ?? !usesWaysDesign;
   const formScope = useBorrowReserveFormScope();
   // The Earn form shows the position's health factor before an amount: the
   // market's answer for an empty amount doesn't carry it
@@ -203,17 +208,10 @@ export function InfoDisplaySection({
     accountId: state.accountId,
     enabled: state.isEarnForm,
   });
-  // The market's name, for the line that says a supply backs its loans
-  const marketLabel = useBorrowMarketLabel({
-    networkId: state.networkId,
-    marketAddress: state.borrowMarketAddress,
-    enabled: Boolean(state.isEarnForm),
-  });
 
   if (state.isEarnForm) {
     return (
       <EarnLendingSummary
-        loanMarketLabel={marketLabel}
         action={state.action === 'withdraw' ? 'withdraw' : 'supply'}
         currentHealthFactor={healthFactorData?.healthFactor?.text}
         amountValue={state.amountValue}
@@ -243,7 +241,7 @@ export function InfoDisplaySection({
         accountId={state.accountId}
         networkId={state.networkId}
         showApyDetail={showApyDetailProp ?? state.showApyDetail}
-        showSwapOrBridge={showSwapOrBridge}
+        showSwapOrBridge={effectiveShowSwapOrBridge}
         transactionConfirmation={actionResult.transactionConfirmation}
         transactionConfirmationLoading={
           actionResult.transactionConfirmationLoading
@@ -265,7 +263,7 @@ export function InfoDisplaySection({
       transactionConfirmationLoading={
         actionResult.transactionConfirmationLoading
       }
-      showSwapOrBridge={showSwapOrBridge}
+      showSwapOrBridge={effectiveShowSwapOrBridge}
     />
   );
 }
