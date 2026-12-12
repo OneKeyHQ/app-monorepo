@@ -23,6 +23,12 @@ const mockValueSettings = { hideValue: false };
 const mockMedia = { gtMd: false };
 const mockActiveAccount: { account?: { id: string } } = {};
 const mockGetDeriveType = jest.fn();
+const mockNavigate = jest.fn<void, unknown[]>();
+const mockPushModal = jest.fn();
+const mockAccountChange = jest
+  .fn<Promise<{ accountAddress: string } | undefined>, []>()
+  .mockResolvedValue(undefined);
+let mockSplitMain = false;
 const mockSettings = {
   currencyInfo: { id: 'cny', symbol: '¥' },
 };
@@ -80,7 +86,13 @@ jest.mock('@onekeyhq/components', () => {
     Stack: Box,
     XStack: Box,
     YStack: Box,
-    rootNavigationRef: { current: undefined },
+    rootNavigationRef: {
+      current: {
+        getCurrentRoute: () => undefined,
+        navigate: (...args: unknown[]) => mockNavigate(...args),
+      },
+    },
+    useIsSplitMainActive: () => mockSplitMain,
     useMedia: () => mockMedia,
     useScrollContentTabBarOffset: () => 0,
   };
@@ -95,7 +107,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       },
     },
     serviceHyperliquid: {
-      changeActivePerpsAccount: () => Promise.resolve(undefined),
+      changeActivePerpsAccount: () => mockAccountChange(),
+      changeActiveAsset: jest.fn(),
+      setPendingInitialTradeInstrument: jest.fn(),
     },
   },
 }));
@@ -104,7 +118,7 @@ jest.mock('@onekeyhq/kit/src/components/Token', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({ push: jest.fn(), pushModal: jest.fn() }),
+  default: () => ({ switchTab: jest.fn(), pushModal: mockPushModal }),
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({
@@ -149,10 +163,22 @@ jest.mock(
     }),
   }),
 );
+jest.mock(
+  '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode',
+  () => ({
+    isPerpsSimpleModeEnabled: () => Promise.resolve(true),
+  }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions',
+  () => ({
+    capturePerpsInstrumentChangeGuard: () => () => true,
+  }),
+);
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   perpsPendingInfoPanelTabAtom: {},
   spotActiveAssetAtom: {},
-  tradingModeAtom: {},
+  tradingModeAtom: { set: jest.fn() },
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
   usePerpsCustomSettingsAtom: () => [{ hideSmallSpotHoldings: false }],
   useSettingsPersistAtom: () => [mockSettings],
@@ -201,6 +227,8 @@ jest.mock('./usePerpsHomePortfolio', () => ({
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IPerpsHomeView } from '@onekeyhq/shared/src/utils/perpsHomeViewUtils';
 
@@ -215,6 +243,7 @@ describe('PerpsContainer asset values and positions', () => {
     mockSettings.currencyInfo = { id: 'cny', symbol: '¥' };
     mockValueSettings.hideValue = false;
     mockMedia.gtMd = false;
+    mockSplitMain = false;
     mockActiveAccount.account = undefined;
     mockPortfolioView = undefined;
   });
@@ -397,6 +426,29 @@ describe('PerpsContainer asset values and positions', () => {
       render(<PerpsContainer />);
 
       expect(screen.getByText('N/A')).toBeTruthy();
+    });
+
+    it('opens Easy positions in the detail pane from a Home position', async () => {
+      mockSplitMain = true;
+      mockMedia.gtMd = true;
+      mockActiveAccount.account = { id: 'account' };
+      mockAccountChange.mockResolvedValueOnce({ accountAddress: '0xabc' });
+      mockPortfolioView = buildView({});
+      render(<PerpsContainer />);
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole('button', { name: /BTC/ }), {
+          key: 'Enter',
+        });
+      });
+      expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+        screen: ETabRoutes.Perp,
+        params: {
+          initial: false,
+          screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+          params: { coin: 'BTC', initialPortfolioTab: 'positions' },
+        },
+      });
+      expect(mockPushModal).not.toHaveBeenCalled();
     });
 
     it('answers to Enter and Space on wide screens only', async () => {

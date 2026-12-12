@@ -3,7 +3,12 @@ import { useCallback } from 'react';
 import { findFocusedRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-import { Toast, rootNavigationRef } from '@onekeyhq/components';
+import {
+  Toast,
+  rootNavigationRef,
+  tabletMainViewNavigationRef,
+  useIsSplitView,
+} from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePerpTabConfig } from '@onekeyhq/kit/src/hooks/usePerpTabConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -19,6 +24,7 @@ let latestPerpsNavigationRequestId: string | undefined;
 export function usePerpsNavigation(source?: EPerpPageEnterSource) {
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const splitVisible = useIsSplitView();
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
 
   const navigateToPerpsAsync = useCallback(
@@ -47,7 +53,16 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
         isCurrentRequest() &&
         (!entryRouteKey ||
           rootNavigationRef.current?.getCurrentRoute()?.key === entryRouteKey);
-      await timerUtils.wait(80);
+      // A direct native coin entry already has route and request guards.
+      // Keep the existing transition window for selectors and overlays.
+      if (
+        !coin ||
+        perpTabShowWeb ||
+        closingSelector ||
+        options?.dismissOverlays
+      ) {
+        await timerUtils.wait(80);
+      }
       try {
         const { navigateToPerps: navigate } =
           await import('../utils/navigateToPerps');
@@ -60,6 +75,7 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
           isCurrentRequest,
           isCurrentNavigation,
           navigation,
+          splitView: splitVisible && !!tabletMainViewNavigationRef.current,
           source,
           perpTabShowWeb,
           intl,
@@ -76,7 +92,7 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
         );
       }
     },
-    [intl, navigation, source, perpDisabled, perpTabShowWeb],
+    [intl, navigation, source, perpDisabled, perpTabShowWeb, splitVisible],
   );
 
   const navigateToPerps = useCallback(

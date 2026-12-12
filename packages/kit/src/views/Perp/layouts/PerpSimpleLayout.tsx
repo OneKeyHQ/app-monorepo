@@ -557,6 +557,31 @@ function PerpSimpleLayoutContent() {
     ),
     [isMarketsPending, markets, isLoading, refreshMarkets, intl],
   );
+  // Market can select this pre-mounted tab and open a detail in the same
+  // frame. Don't build every native category behind it. Once shown, keep the
+  // lists mounted to preserve their scroll positions across later visits.
+  const [hasShownHome, setHasShownHome] = useState(
+    !platformEnv.isNative || isHomeFocused || splitMain,
+  );
+  useEffect(() => {
+    if (hasShownHome || !isHomeFocused) return;
+    const frame = requestAnimationFrame(() => {
+      if (isFocused()) setHasShownHome(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hasShownHome, isFocused, isHomeFocused]);
+  if (!hasShownHome && !splitMain) {
+    return (
+      <YStack
+        testID="perps-simple-home-loading"
+        flex={1}
+        alignItems="center"
+        justifyContent="center"
+      >
+        <Spinner size="large" />
+      </YStack>
+    );
+  }
   return (
     <SimpleMarketList
       favorites={favorites}

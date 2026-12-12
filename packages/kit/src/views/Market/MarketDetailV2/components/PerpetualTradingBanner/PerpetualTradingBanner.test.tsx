@@ -5,7 +5,12 @@ import { act, render, renderHook, screen } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalRoutes,
+  ERootRoutes,
+  ETabRoutes,
+} from '@onekeyhq/shared/src/routes';
+import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 
 import { usePerpsNavigation } from '../../../hooks/usePerpsNavigation';
 import { EModalMarketRoutes } from '../../../router/types';
@@ -33,6 +38,17 @@ let mockPerpDisabled = false;
 let mockPerpTabShowWeb = false;
 let mockPress: (() => void) | undefined;
 const mockSwitchTab = jest.fn();
+const mockPushModal = jest.fn();
+const mockNavigate = jest.fn<void, unknown[]>();
+let mockSplitVisible = false;
+const mockCaptureGuard = jest.fn(() => () => true);
+const mockPreloadModal = jest
+  .fn<Promise<unknown>, []>()
+  .mockResolvedValue(undefined);
+const mockPreloadSimpleMarket = jest
+  .fn<Promise<unknown>, []>()
+  .mockResolvedValue(undefined);
+const mockSimpleMode = jest.fn<Promise<boolean>, []>().mockResolvedValue(false);
 const mockSwitchTabAsync = jest
   .fn<Promise<void>, unknown[]>()
   .mockResolvedValue(undefined);
@@ -90,14 +106,26 @@ jest.mock('react-intl', () => ({
         : 'Trade perpetuals',
   }),
 }));
+jest.mock('@onekeyhq/kit/src/routes/LazyRootNavigators', () => ({
+  preloadModalNavigator: () => mockPreloadModal(),
+}));
+jest.mock('@onekeyhq/kit/src/views/Perp/router/simplePerpPages', () => ({
+  MobilePerpSimpleMarketPage: { preload: () => mockPreloadSimpleMarket() },
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({ switchTab: mockSwitchTab }),
+  default: () => ({ switchTab: mockSwitchTab, pushModal: mockPushModal }),
 }));
+jest.mock(
+  '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode',
+  () => ({
+    isPerpsSimpleModeEnabled: () => mockSimpleMode(),
+  }),
+);
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions',
   () => ({
-    capturePerpsInstrumentChangeGuard: () => () => true,
+    capturePerpsInstrumentChangeGuard: () => mockCaptureGuard(),
   }),
 );
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -162,8 +190,11 @@ jest.mock('../../../utils/marketDetailNavigation', () => ({
 jest.mock('@onekeyhq/components', () => ({
   switchTabAsync: (...args: unknown[]) => mockSwitchTabAsync(...args),
   useMedia: () => ({ gtMd: false }),
+  useIsSplitView: () => mockSplitVisible,
+  tabletMainViewNavigationRef: { current: {} },
   rootNavigationRef: {
     current: {
+      navigate: (...args: unknown[]) => mockNavigate(...args),
       getCurrentRoute: () =>
         mockRouteKey ? { key: mockRouteKey, name: mockRouteName } : undefined,
       getRootState: () => mockGetRootState(),
@@ -188,9 +219,22 @@ jest.mock('@onekeyhq/components', () => ({
   Stack: () => <div data-testid="banner-space" />,
 }));
 
+function selectTab(tab: ETabRoutes) {
+  mockGetRootState.mockReturnValue({
+    index: 0,
+    routes: [
+      {
+        name: ERootRoutes.Main,
+        state: { index: 0, routes: [{ name: tab }] },
+      },
+    ],
+  });
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockProxyUnavailable = false;
+  mockSplitVisible = false;
   mockSwitchTabAsync.mockReset().mockResolvedValue(undefined);
   mockTicker = undefined;
   mockDismissed = false;
@@ -201,17 +245,7 @@ beforeEach(() => {
   mockRouteName = undefined;
   mockDismissDiscoveryDetail.mockReturnValue('ready');
   mockGetRootState.mockReturnValue(undefined);
-  mockSwitchTab.mockImplementation((tab: ETabRoutes) => {
-    mockGetRootState.mockReturnValue({
-      index: 0,
-      routes: [
-        {
-          name: ERootRoutes.Main,
-          state: { index: 0, routes: [{ name: tab }] },
-        },
-      ],
-    });
-  });
+  mockSwitchTab.mockImplementation(selectTab);
   mockNavigationListeners.clear();
   mockPendingInstrument.mockResolvedValue(undefined);
   mockWebTarget.mockResolvedValue(undefined);
@@ -336,6 +370,8 @@ it.each([false, true])(
     });
     const target = showWeb ? ETabRoutes.WebviewPerpTrade : ETabRoutes.Perp;
     const tabArgs = showWeb ? [target, expectedWebTradeParams] : [target];
+    expect(mockPreloadModal).not.toHaveBeenCalled();
+    expect(mockPreloadSimpleMarket).not.toHaveBeenCalled();
     expect(mockDismissDiscoveryDetail).toHaveBeenCalledWith(
       'detail',
       ...tabArgs,
@@ -346,6 +382,113 @@ it.each([false, true])(
     );
   },
 );
+
+it('lets the focused Simple detail switch the contract without a background round trip after the tab switch', async () => {
+  jest.useFakeTimers();
+  mockSimpleMode.mockResolvedValueOnce(true);
+  mockPreloadSimpleMarket.mockReturnValueOnce(new Promise(() => {}));
+  mockTicker = 'xyz:AAPL';
+  mockRouteKey = 'market-detail';
+  render(<PerpetualTradingBanner />);
+  await act(async () => {
+    mockPress?.();
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  expect(mockSwitchTab).toHaveBeenCalledWith(ETabRoutes.Perp);
+  expect(mockPreloadModal.mock.invocationCallOrder[0]).toBeLessThan(
+    mockSwitchTab.mock.invocationCallOrder[0],
+  );
+  expect(mockPreloadSimpleMarket.mock.invocationCallOrder[0]).toBeLessThan(
+    mockSwitchTab.mock.invocationCallOrder[0],
+  );
+  expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.PerpModal, {
+    screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+    params: { coin: 'xyz:AAPL' },
+  });
+  expect(mockChangeAsset).not.toHaveBeenCalled();
+  expect(mockEmit).not.toHaveBeenCalled();
+});
+
+it.each(['ready', 'modal entry', 'other tab', 'overlay', 'timeout'])(
+  'waits for a delayed Easy tab switch and cleans up on %s',
+  async (outcome) => {
+    jest.useFakeTimers();
+    mockSimpleMode.mockResolvedValueOnce(true);
+    mockTicker = 'BTC';
+    const fromModal = outcome === 'modal entry';
+    const shouldOpen = outcome === 'ready' || fromModal;
+    mockRouteKey = fromModal ? 'modal-detail' : 'market-list';
+    selectTab(ETabRoutes.Market);
+    if (fromModal) {
+      mockGetRootState.mockReturnValue({
+        index: 1,
+        routes: [
+          ...(mockGetRootState()?.routes ?? []),
+          { name: ERootRoutes.Modal },
+        ],
+      });
+    }
+    mockSwitchTab.mockImplementationOnce(() => selectTab(ETabRoutes.Market));
+    render(<PerpetualTradingBanner />);
+    await act(async () => {
+      mockPress?.();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockClearPendingInstrument).not.toHaveBeenCalled();
+    expect(mockNavigationListeners.size).toBe(1);
+    await act(async () => {
+      if (outcome === 'timeout') {
+        await jest.advanceTimersByTimeAsync(1500);
+      } else {
+        if (outcome === 'overlay') {
+          mockGetRootState.mockReturnValue({
+            index: 0,
+            routes: [{ name: ERootRoutes.Modal }],
+          });
+        } else {
+          selectTab(shouldOpen ? ETabRoutes.Perp : ETabRoutes.Home);
+        }
+        mockEmitNavigationState();
+        await jest.advanceTimersByTimeAsync(0);
+      }
+    });
+    expect(mockNavigationListeners.size).toBe(0);
+    expect(jest.getTimerCount()).toBe(0);
+    if (shouldOpen) {
+      expect(mockPushModal).toHaveBeenCalledTimes(1);
+      expect(mockClearPendingInstrument).not.toHaveBeenCalled();
+    } else {
+      expect(mockPushModal).not.toHaveBeenCalled();
+      expect(mockClearPendingInstrument).toHaveBeenCalledWith({
+        requestId: mockPendingInstrument.mock.calls[0][0].requestId,
+      });
+    }
+  },
+);
+
+it('opens Easy on the Perp stack in the visible detail pane without preparing Pro actions', async () => {
+  jest.useFakeTimers();
+  mockSimpleMode.mockResolvedValueOnce(true);
+  mockSplitVisible = true;
+  mockTicker = 'BTC';
+  mockRouteKey = 'market-detail';
+  render(<PerpetualTradingBanner />);
+  await act(async () => {
+    mockPress?.();
+    await jest.advanceTimersByTimeAsync(80);
+  });
+  expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+    screen: ETabRoutes.Perp,
+    params: {
+      initial: false,
+      screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+      params: { coin: 'BTC' },
+    },
+  });
+  expect(mockPushModal).not.toHaveBeenCalled();
+  expect(mockCaptureGuard).not.toHaveBeenCalled();
+});
 
 it('does not switch tabs when the detail exit is cancelled', async () => {
   jest.useFakeTimers();

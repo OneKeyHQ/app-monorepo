@@ -1023,6 +1023,44 @@ it('shows only ready quote fields and preserves confirmed zero volume and change
   }
 });
 
+it('skips native quotes when Market goes straight through the tab to a detail', () => {
+  jest.useFakeTimers();
+  const native = jest.replaceProperty(platformEnv, 'isNative', true);
+  mockMarketList(['BTC']);
+  homeFocused = false;
+  try {
+    const view = render(<PerpSimpleLayout />);
+    const pager = () => view.queryByTestId('perps-simple-market-pager');
+    expect(pager()).toBeNull();
+    expect(view.getByTestId('perps-simple-home-loading')).toBeTruthy();
+    homeFocused = true;
+    view.rerender(<PerpSimpleLayout />);
+    homeFocused = false;
+    view.rerender(<PerpSimpleLayout />);
+    act(() => {
+      jest.advanceTimersByTime(32);
+    });
+    expect(pager()).toBeNull();
+    homeFocused = true;
+    view.rerender(<PerpSimpleLayout />);
+    act(() => {
+      jest.advanceTimersByTime(32);
+    });
+    expect(view.getByTestId('perps-simple-market-BTC')).toBeTruthy();
+    const shown = pager();
+    expect(shown).toBeTruthy();
+    homeFocused = false;
+    view.rerender(<PerpSimpleLayout />);
+    expect(pager()).toBe(shown);
+    view.unmount();
+  } finally {
+    homeFocused = true;
+    native.restore();
+    jest.useRealTimers();
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
 it('resumes pending quote fields when the home regains focus', () => {
   mockMarketList(['BTC']);
   homeFocused = false;
