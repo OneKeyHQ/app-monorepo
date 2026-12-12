@@ -528,8 +528,9 @@ export function deriveLendingSupply({
   );
   const supplied = new Map<string, number>();
   const lendingSupplies: IEarnDesktopLendingSupply[] = [];
-  // What the counted supply earns in a day, for the ticking net worth and
-  // the 24h earnings, which the portfolio reports without it
+  // What the lending positions net in a day: the counted supply's interest
+  // less every loan's, for the 24h earnings, which the portfolio reports
+  // without them. Earnings count the interest paid on debt (the user, 11-30)
   let interest24h = 0;
   entries.forEach(({ market, reserves }) => {
     const marketKey = buildBorrowMarketKey(market);
@@ -562,6 +563,13 @@ export function deriveLendingSupply({
         `${marketKey}:${asset.reserveAddress.toLowerCase()}`,
         fiatValue,
       );
+    });
+    reserves?.borrowed?.assets?.forEach((asset) => {
+      interest24h -=
+        (toNumber(asset.borrowedAmount?.fiatValue) *
+          parseAprPercentValue(asset.apyDetail?.apy)) /
+        100 /
+        DAYS_PER_YEAR;
     });
     if (marketTotal > 0) {
       const marketDebt = (reserves?.borrowed?.assets ?? []).reduce(

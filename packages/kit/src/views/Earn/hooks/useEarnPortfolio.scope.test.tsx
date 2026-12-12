@@ -549,6 +549,51 @@ describe('desktop Earn portfolio account ownership', () => {
     view.unmount();
   });
 
+  // QA 042: coming back from another tab read every scope again and spun
+  // the refresh button, with nothing asked for and nothing changed
+  it('answers a return to Earn from a complete read less than a minute old', async () => {
+    const view = renderHook(({ isActive }) => useEarnPortfolio({ isActive }), {
+      initialProps: { isActive: true },
+    });
+    await waitFor(() =>
+      expect(view.result.current.principalRead).toBe('complete'),
+    );
+    const reads = mockStaking.getAvailableAssetsV2.mock.calls.length;
+    const leaveAndReturn = async () => {
+      view.rerender({ isActive: false });
+      view.rerender({ isActive: true });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    await leaveAndReturn();
+    expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(reads);
+
+    // The refresh button reads at once all the same
+    await act(async () => {
+      await view.result.current.refresh();
+    });
+    expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(reads + 1);
+    await waitFor(() =>
+      expect(view.result.current.principalRead).toBe('complete'),
+    );
+
+    // And so does a return once the read is a minute old
+    const later = Date.now() + 61_000;
+    const now = jest.spyOn(Date, 'now').mockReturnValue(later);
+    try {
+      await leaveAndReturn();
+      await waitFor(() =>
+        expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(
+          reads + 2,
+        ),
+      );
+    } finally {
+      now.mockRestore();
+    }
+    view.unmount();
+  });
+
   it('reloads the portfolio when an external account keeps its ID but changes address', async () => {
     const view = renderHook(() => useEarnPortfolio());
     await waitFor(() =>
