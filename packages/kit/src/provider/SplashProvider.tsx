@@ -16,6 +16,7 @@ import {
   ColdStartContext,
   useNativeColdStart,
 } from '../routes/config/coldStartOnboardingState';
+import { IS_FIND_MY_TEST_BUILD } from '../views/Setting/pages/Pro2BleFirmwareSwitch/findMyTestBuild';
 
 const SPLASH_SAFETY_TIMEOUT = 5000;
 const jsEntryStart: number =
@@ -178,6 +179,9 @@ const useCanDismissSplashForOtherPlatforms =
  * └─────────────────────────────────────────────────────────────────────┘
  */
 async function processPendingInstallTask() {
+  if (platformEnv.isNative && IS_FIND_MY_TEST_BUILD) {
+    return;
+  }
   try {
     logSplashProvider('processPendingInstallTask start');
     await backgroundApiProxy.servicePendingInstallTask.processPendingInstallTask();

@@ -29,6 +29,15 @@ jest.mock('@onekeyhq/shared/src/utils/pendingTaskUtils', () => {
   return { __esModule: true, hasPendingInstallTask: fn };
 });
 
+jest.mock(
+  '../views/Setting/pages/Pro2BleFirmwareSwitch/findMyTestBuild',
+  () => ({
+    get IS_FIND_MY_TEST_BUILD() {
+      return Boolean((globalThis as any).__mockFindMyTestBuild);
+    },
+  }),
+);
+
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => {
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const EAppEventBusNames = {
@@ -147,6 +156,7 @@ beforeEach(() => {
   delete g.__ONEKEY_CTX_ATOM_SNAPSHOT__;
   delete g.__onekeyBalanceDisplayed;
   delete g.__ONEKEY_DISABLE_SPLASH_DISMISS_ON_MOUNT;
+  g.__mockFindMyTestBuild = false;
   g.__mockHasPendingInstallTask?.mockReturnValue(false);
   const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
   platformEnvMock.version = '1.0.0';
@@ -281,6 +291,21 @@ describe('useCanDismissSplash', () => {
     await flushMicrotasks();
 
     expect(svc.processPendingInstallTask).toHaveBeenCalledTimes(1);
+  });
+
+  test('skips pending install task processing on native Find My test builds', async () => {
+    g.__mockFindMyTestBuild = true;
+    const platformEnvMock = require('@onekeyhq/shared/src/platformEnv').default;
+    platformEnvMock.isDesktop = false;
+    platformEnvMock.isNative = true;
+    platformEnvMock.isWeb = false;
+
+    const { useCanDismissSplash } = freshSplash();
+    renderHook(() => useCanDismissSplash());
+
+    await flushMicrotasks();
+
+    expect(svc.processPendingInstallTask).not.toHaveBeenCalled();
   });
 });
 

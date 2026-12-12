@@ -105,6 +105,7 @@ import { useRunAfterTokensDone } from '../hooks/useRunAfterTokensDone';
 import { useTrayDataProvider } from '../hooks/useTrayDataProvider';
 import { registerHomeTokenListOwnerCacheInvalidation } from '../states/jotai/contexts/tokenList/cells/ownerCacheInvalidation';
 import { registerSwrCacheMutationInvalidation } from '../utils/swrCacheMutationInvalidation';
+import { IS_FIND_MY_TEST_BUILD } from '../views/Setting/pages/Pro2BleFirmwareSwitch/findMyTestBuild';
 import { registerSwapTokenSelectorCacheInvalidation } from '../views/Swap/utils/swapTokenSelectorCacheInvalidation';
 
 import { preloadComponentsOnIdle } from './preloadComponents';
@@ -1107,8 +1108,12 @@ export function Bootstrap() {
       {/* Mount-once container for app-update side effects (first-launch
           dispatch + AppState 'active' resume listener). Replaces the
           per-mount useEffect that previously lived in
-          UpdateReminder/hooks.tsx#useAppUpdateInfo. */}
-      <AppUpdateForeground />
+          UpdateReminder/hooks.tsx#useAppUpdateInfo.
+          Disabled on the Find My TestFlight build so OTA hot updates from `x`
+          cannot overwrite the embedded Find My test bundle on restart. */}
+      {!(platformEnv.isNative && IS_FIND_MY_TEST_BUILD) ? (
+        <AppUpdateForeground />
+      ) : null}
       <PrivacyChainForeground />
       <IntercomSessionSync />
       <SplitViewPrompt />
