@@ -14,7 +14,6 @@ import type {
 import type { CoreMessage, LowLevelCoreApi } from '@onekeyfe/hd-core';
 
 let HardwareLowLevelSDK: LowLevelCoreApi;
-let HardwareBridgeLowLevelSDK: LowLevelCoreApi;
 
 const forwardHardwareEventToBackground = (eventParams: CoreMessage) => {
   const backgroundServiceName = 'serviceHardware';
@@ -57,16 +56,6 @@ const createOffscreenApiModule = memoizee(
           registerHardwareGlobalEventListener(HardwareLowLevelSDK);
         }
         return HardwareLowLevelSDK;
-      case 'hardwareSDKBridgeLowLevel':
-        if (!HardwareBridgeLowLevelSDK) {
-          // Installed Bridge daemons require the trusted iframe origin.
-          // Use the published client modules to share Core with the local SDK.
-          HardwareBridgeLowLevelSDK = (
-            await import('@onekeyfe/hd-web-sdk/dist')
-          ).default.HardwareSDKLowLevel;
-          registerHardwareGlobalEventListener(HardwareBridgeLowLevelSDK);
-        }
-        return HardwareBridgeLowLevelSDK;
       case 'adaSdk':
         return new (await import('../OffscreenApiAdaSdk')).default();
       case 'kaspaSdk':
@@ -99,23 +88,16 @@ const callOffscreenApiMethodBase =
 const callOffscreenApiMethod = async (message: IOffscreenApiMessagePayload) => {
   const params = Array.isArray(message.params) ? message.params : [];
   const didClearAllHardwareListeners =
-    (message.module === 'hardwareSDKLowLevel' ||
-      message.module === 'hardwareSDKBridgeLowLevel') &&
+    message.module === 'hardwareSDKLowLevel' &&
     (message.method === 'dispose' ||
       (message.method === 'removeAllListeners' && params.length === 0));
   try {
     const result: unknown = await callOffscreenApiMethodBase(message);
     return result;
   } finally {
-    // Keep forwarding available after either SDK clears its listeners.
-    if (didClearAllHardwareListeners) {
-      const sdk =
-        message.module === 'hardwareSDKBridgeLowLevel'
-          ? HardwareBridgeLowLevelSDK
-          : HardwareLowLevelSDK;
-      if (sdk) {
-        registerHardwareGlobalEventListener(sdk);
-      }
+    // Keep forwarding available after the SDK clears its listeners.
+    if (didClearAllHardwareListeners && HardwareLowLevelSDK) {
+      registerHardwareGlobalEventListener(HardwareLowLevelSDK);
     }
   }
 };

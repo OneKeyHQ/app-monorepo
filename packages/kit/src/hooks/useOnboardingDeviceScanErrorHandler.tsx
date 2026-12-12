@@ -2,12 +2,9 @@ import { useCallback, useRef } from 'react';
 
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import { useIntl } from 'react-intl';
-import { Linking } from 'react-native';
 
-import { Dialog, Stack, Toast } from '@onekeyhq/components';
-import { HyperlinkText } from '@onekeyhq/kit/src/components/HyperlinkText';
+import { Toast } from '@onekeyhq/components';
 import { EHardwareUiStateAction } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { HARDWARE_BRIDGE_DOWNLOAD_URL } from '@onekeyhq/shared/src/config/appConfig';
 import {
   BleLocationServiceError,
   BridgeTimeoutError,
@@ -18,7 +15,6 @@ import {
   InitIframeTimeout,
   NeedBluetoothPermissions,
   NeedBluetoothTurnedOn,
-  NeedOneKeyBridge,
 } from '@onekeyhq/shared/src/errors';
 import { ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { isHardwareErrorByCode } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
@@ -32,22 +28,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { shouldContinueOnboardingDeviceScan } from './onboardingDeviceScanErrorUtils';
 
 import type { IntlShape } from 'react-intl';
-
-function BridgeNotInstalledDialogContent(_props: { error: NeedOneKeyBridge }) {
-  return (
-    <Stack>
-      <HyperlinkText
-        size="$bodyLg"
-        mt="$1.5"
-        translationId={
-          platformEnv.isSupportWebUSB
-            ? ETranslations.device_communication_failed
-            : ETranslations.onboarding_install_onekey_bridge_help_text
-        }
-      />
-    </Stack>
-  );
-}
 
 function isBluetoothSetupError(error: Error) {
   return (
@@ -127,20 +107,6 @@ function showStoppedScanError(error: Error, intl: IntlShape) {
   if (isConnectionTimeoutError(error)) {
     Toast.error({
       title: intl.formatMessage({ id: ETranslations.global_connection_failed }),
-    });
-    return;
-  }
-  if (error instanceof NeedOneKeyBridge) {
-    Dialog.confirm({
-      icon: 'OnekeyBrand',
-      title: intl.formatMessage({
-        id: ETranslations.onboarding_install_onekey_bridge,
-      }),
-      renderContent: <BridgeNotInstalledDialogContent error={error} />,
-      onConfirmText: intl.formatMessage({
-        id: ETranslations.global_download_and_install,
-      }),
-      onConfirm: () => Linking.openURL(HARDWARE_BRIDGE_DOWNLOAD_URL),
     });
     return;
   }

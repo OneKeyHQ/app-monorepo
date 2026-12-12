@@ -7,9 +7,6 @@ export const HARDWARE_SDK_VERSION: string =
   // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
   require('@onekeyfe/hd-core/package.json').version as string;
 
-export const HARDWARE_BRIDGE_DOWNLOAD_URL =
-  'https://onekey.so/download/?client=bridge';
-
 export const FIRMWARE_UPDATE_WEB_TOOLS_URL = 'https://firmware.onekey.so';
 export const FIRMWARE_CONTACT_US_URL =
   'https://help.onekey.so/articles/11536900';
@@ -17,8 +14,6 @@ export const FIRMWARE_MANUAL_ENTERING_BOOTLOADER_MODE_GUIDE =
   'https://help.onekey.so/articles/11461126';
 export const FIRMWARE_UPDATE_FULL_RES_GUIDE =
   'https://help.onekey.so/articles/11461118';
-export const FIRMWARE_UPDATE_BRIDGE_GUIDE =
-  'https://help.onekey.so/articles/11461117';
 
 export const HELP_CENTER_URL = 'https://help.onekey.so';
 export const HELP_CENTER_APP_FAQ_URL =
@@ -28,7 +23,6 @@ export const HELP_CENTER_HARDWARE_FAQ_URL =
 
 export const LITE_CARD_URL =
   'https://onekey.so/products/onekey-lite-hardware-wallet/';
-export const BRIDGE_STATUS_URL = 'http://127.0.0.1:21320/status/';
 export const NOTIFICATIONS_HELP_CENTER_URL =
   'https://help.onekey.so/articles/11461187';
 export const DOWNLOAD_URL = 'https://onekey.so/download';

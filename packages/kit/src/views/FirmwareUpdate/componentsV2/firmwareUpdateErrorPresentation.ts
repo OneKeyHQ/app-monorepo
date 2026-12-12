@@ -2,7 +2,6 @@ import { EDeviceType, HardwareErrorCode } from '@onekeyfe/hd-shared';
 
 import {
   FIRMWARE_MANUAL_ENTERING_BOOTLOADER_MODE_GUIDE,
-  FIRMWARE_UPDATE_BRIDGE_GUIDE,
   FIRMWARE_UPDATE_FULL_RES_GUIDE,
   FIRMWARE_UPDATE_WEB_TOOLS_URL,
   HARDWARE_TROUBLESHOOTING_URL,
@@ -222,29 +221,6 @@ export function resolveFirmwareUpdateErrorPresentation({
       t(ETranslations.update_bridge_timeout_error),
       t(ETranslations.update_connection_to_bridge_timed_out),
       retry,
-    );
-  }
-  if (
-    is([
-      HardwareErrorCode.BridgeNotInstalled,
-      ECustomOneKeyHardwareError.NeedOneKeyBridge,
-    ])
-  ) {
-    return build(
-      t(ETranslations.update_bridge_not_installed),
-      t(ETranslations.update_hardware_update_requires_bridge),
-      retry,
-    );
-  }
-  if (is(ECustomOneKeyHardwareError.NeedOneKeyBridgeUpgrade)) {
-    return build(
-      t(ETranslations.update_outdated_version_detected),
-      t(ETranslations.update_hardware_update_requires_bridge),
-      {
-        kind: 'link',
-        url: FIRMWARE_UPDATE_BRIDGE_GUIDE,
-        text: t(ETranslations.global_view_tutorial),
-      },
     );
   }
   if (is(ECustomOneKeyHardwareError.NeedFirmwareUpgradeFromWeb)) {

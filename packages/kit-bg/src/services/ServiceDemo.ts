@@ -26,7 +26,7 @@ import {
 } from '@onekeyhq/shared/src/errors';
 import {
   DeviceNotFound,
-  NeedOneKeyBridge,
+  NeedFirmwareUpgradeFromWeb,
 } from '@onekeyhq/shared/src/errors/errors/hardwareErrors';
 import { convertDeviceResponse } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
 import {
@@ -426,7 +426,7 @@ class ServiceDemo extends ServiceBase {
   @toastIfError()
   async demoErrorWithUrl(): Promise<string> {
     await timerUtils.wait(600);
-    throw new NeedOneKeyBridge();
+    throw new NeedFirmwareUpgradeFromWeb();
   }
 
   @backgroundMethodForDev()

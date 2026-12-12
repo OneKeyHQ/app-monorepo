@@ -25,7 +25,6 @@ export type IFirmwareUpdateFailureType =
   | 'low_battery'
   | 'requires_usb'
   | 'requires_desktop'
-  | 'requires_bridge'
   | 'device_limit'
   | 'unknown';
 
@@ -101,7 +100,6 @@ const FIRMWARE_UPDATE_FAILURE_TYPE_BY_CODE = new Map<
     'requires_usb',
   ],
   [HardwareErrorCode.UseDesktopToUpdateFirmware, 'requires_desktop'],
-  [ECustomOneKeyHardwareError.NeedOneKeyBridgeUpgrade, 'requires_bridge'],
   [HardwareErrorCode.FirmwareUpdateLimitOneDevice, 'device_limit'],
 ]);
 
@@ -112,7 +110,6 @@ const FIRMWARE_UPDATE_PRECONDITION_FAILURE_TYPES =
     'low_battery',
     'requires_usb',
     'requires_desktop',
-    'requires_bridge',
     'device_limit',
   ]);
 

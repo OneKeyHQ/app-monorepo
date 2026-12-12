@@ -2,7 +2,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { isDirectFirmwareHostBindingTransport } from '@onekeyhq/shared/src/hardware/instance';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
-import { EHardwareTransportType } from '@onekeyhq/shared/types';
+import type { EHardwareTransportType } from '@onekeyhq/shared/types';
 import type { ICheckAllFirmwareReleaseResult } from '@onekeyhq/shared/types/device';
 
 import { getGatedFirmwareUpdateDevSetting } from '../../states/jotai/atoms/devSettings';
@@ -13,30 +13,23 @@ import {
   downloadFirmwareArtifact,
   isExternalFirmwareCapabilityReady,
   isFirmwareArtifactCapabilityReady,
-  prepareBridgeFirmwareBinaries,
   prepareFirmwareArtifacts,
   withFirmwareArtifactStageTimeout,
 } from './FirmwareArtifactPreflight';
 import { firmwareUpdateTrace } from './FirmwareUpdateTrace';
 
 import type { IFirmwareDownloadContext } from './FirmwareArtifactCache';
-import type {
-  IBridgeFirmwareBinaries,
-  IPreparedFirmwareArtifacts,
-} from './FirmwareArtifactPreflight';
+import type { IPreparedFirmwareArtifacts } from './FirmwareArtifactPreflight';
 import type {
   CoreApi,
   FirmwareUpdatePlan,
   FirmwareUpdatePlanTarget,
 } from '@onekeyfe/hd-core';
 
-export type IFirmwareWorkflowArtifacts =
-  | IPreparedFirmwareArtifacts
-  | IBridgeFirmwareBinaries;
+export type IFirmwareWorkflowArtifacts = IPreparedFirmwareArtifacts;
 
 export type IFirmwareExecutionArtifacts = {
   preparedArtifacts?: IPreparedFirmwareArtifacts;
-  bridgeBinaries?: IBridgeFirmwareBinaries;
   hostBindingGeneration?: number;
 };
 
@@ -82,25 +75,6 @@ const getPreparedArtifactTraceSummary = (
           typeof artifact.sha256 === 'string' &&
           artifact.sha256.length > 0,
       ),
-  };
-};
-
-const getBridgeArtifactTraceSummary = (bridge: IBridgeFirmwareBinaries) => {
-  const binaries = Object.values(bridge.targetBinaries).filter(
-    (binary): binary is ArrayBuffer => binary !== undefined,
-  );
-  const firmware = bridge.targetBinaries.firmware;
-  const ble = bridge.targetBinaries.ble;
-  const bootloader = bridge.targetBinaries.bootloader;
-  return {
-    count: binaries.length,
-    bytes: binaries.reduce((total, binary) => total + binary.byteLength, 0),
-    firmwareBytes: firmware?.byteLength,
-    bleBytes: ble?.byteLength,
-    bootloaderBytes: bootloader?.byteLength,
-    resourceCount: 0,
-    resourceBytes: 0,
-    integrityVerified: binaries.length > 0,
   };
 };
 
@@ -252,7 +226,7 @@ export class FirmwarePreparedArtifactController {
   async cachePlanIfPreparedSupported({
     plan,
     connectId,
-    transportType,
+    transportType: _transportType,
     expectedTargets = [],
   }: {
     plan: FirmwareUpdatePlan;
@@ -272,11 +246,7 @@ export class FirmwarePreparedArtifactController {
       return true;
     }
     const externalSdk = await this.getExternalSdk(connectId);
-    const bridgeCapabilityReady =
-      platformEnv.isDesktop &&
-      transportType === EHardwareTransportType.Bridge &&
-      (await isFirmwareArtifactCapabilityReady());
-    if (!bridgeCapabilityReady && !externalSdk) {
+    if (!externalSdk) {
       return false;
     }
     return true;
@@ -394,11 +364,8 @@ export class FirmwarePreparedArtifactController {
   ): IFirmwareExecutionArtifacts {
     const prepared =
       artifacts && 'preparedPlan' in artifacts ? artifacts : undefined;
-    const bridge =
-      artifacts && 'targetBinaries' in artifacts ? artifacts : undefined;
     const executionArtifacts = {
       preparedArtifacts: prepared,
-      bridgeBinaries: bridge,
       hostBindingGeneration: prepared
         ? this.getExecutionBindingParams(prepared).hostBindingGeneration
         : undefined,
@@ -413,17 +380,6 @@ export class FirmwarePreparedArtifactController {
         preparedPlanProvided: true,
         hostBindingProvided: Boolean(executionArtifacts.hostBindingGeneration),
         artifacts: getPreparedArtifactTraceSummary(prepared),
-      });
-    } else if (bridge) {
-      firmwareUpdateTrace({
-        transactionId: bridge.transactionId,
-        stage: 'sdk-handoff',
-        executor: bridge.executor,
-        sdkMethod,
-        inputMode: 'bridge-binary',
-        preparedPlanProvided: false,
-        hostBindingProvided: false,
-        artifacts: getBridgeArtifactTraceSummary(bridge),
       });
     }
     return executionArtifacts;
@@ -579,34 +535,6 @@ export class FirmwarePreparedArtifactController {
     if (!platformEnv.isNative && !platformEnv.isDesktop) return undefined;
     if (platformEnv.isDesktop) {
       const transportType = await this.dependencies.getHardwareTransportType();
-      if (transportType === EHardwareTransportType.Bridge) {
-        const plan = this.getPlan(releaseResult);
-        const transactionId = `bridge:${generateUUID().toLowerCase()}`;
-        firmwareUpdateTrace({
-          transactionId,
-          stage: 'preflight-start',
-          executor: plan.executor,
-          inputMode: 'bridge-binary',
-          expectedArtifactCount: plan.artifacts.length,
-        });
-        const prepared = await prepareBridgeFirmwareBinaries(
-          plan,
-          transactionId,
-          await this.getDownloadContext(plan),
-        );
-        if (prepared) {
-          firmwareUpdateTrace({
-            transactionId,
-            stage: 'preflight-complete',
-            executor: plan.executor,
-            inputMode: 'bridge-binary',
-            preparedPlanProvided: false,
-            hostBindingProvided: false,
-            artifacts: getBridgeArtifactTraceSummary(prepared),
-          });
-        }
-        return prepared;
-      }
       if (!isDirectFirmwareHostBindingTransport(transportType)) {
         throw new OneKeyLocalError(
           'Firmware prepared transport is unavailable',

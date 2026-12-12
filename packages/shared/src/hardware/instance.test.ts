@@ -79,9 +79,6 @@ describe('isDirectFirmwareHostBindingTransport', () => {
         EHardwareTransportType.DesktopWebBle,
       ),
     ).toBe(true);
-    expect(
-      isDirectFirmwareHostBindingTransport(EHardwareTransportType.Bridge),
-    ).toBe(false);
   });
 
   it('keeps browser transports on the SDK-managed path', () => {
@@ -144,7 +141,7 @@ describe('hardware SDK firmware config settings', () => {
     await resetHardwareSDKInstance();
   });
 
-  it.each([EHardwareTransportType.WEBUSB, EHardwareTransportType.Bridge])(
+  it.each([EHardwareTransportType.WEBUSB])(
     'passes extension transport %s to the offscreen SDK selector',
     async (hardwareTransportType) => {
       mockedPlatformEnv.isDesktop = false;

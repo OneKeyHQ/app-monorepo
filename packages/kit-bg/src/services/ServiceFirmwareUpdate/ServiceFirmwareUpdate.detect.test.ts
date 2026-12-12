@@ -222,18 +222,17 @@ describe('ServiceFirmwareUpdate desktop USB target validation', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it.each(
-    [EHardwareTransportType.WEBUSB, EHardwareTransportType.Bridge].flatMap(
-      (transportType) =>
-        [
-          EDeviceType.Classic,
-          EDeviceType.Classic1s,
-          EDeviceType.ClassicPure,
-          EDeviceType.Mini,
-          EDeviceType.Touch,
-          EDeviceType.Pro,
-          EDeviceType.Pro2,
-          EDeviceType.Neo,
-        ].map((deviceType) => ({ transportType, deviceType })),
+    [EHardwareTransportType.WEBUSB].flatMap((transportType) =>
+      [
+        EDeviceType.Classic,
+        EDeviceType.Classic1s,
+        EDeviceType.ClassicPure,
+        EDeviceType.Mini,
+        EDeviceType.Touch,
+        EDeviceType.Pro,
+        EDeviceType.Pro2,
+        EDeviceType.Neo,
+      ].map((deviceType) => ({ transportType, deviceType })),
     ),
   )(
     'reads the selected $deviceType target over $transportType',
@@ -2795,9 +2794,6 @@ describe('ServiceFirmwareUpdate legacy workflow running state', () => {
       .spyOn(service, 'validateMinVersionAllowed')
       .mockResolvedValue(undefined);
     jest.spyOn(service, 'validateDeviceBattery').mockResolvedValue(undefined);
-    jest
-      .spyOn(service, 'validateShouldUpdateBridge')
-      .mockResolvedValue(undefined);
     jest.spyOn(service, 'updateTasksClear').mockResolvedValue(undefined);
     jest
       .spyOn(service, 'waitDeviceRestart')

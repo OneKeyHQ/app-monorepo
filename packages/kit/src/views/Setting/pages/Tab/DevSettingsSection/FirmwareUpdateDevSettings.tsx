@@ -73,12 +73,6 @@ export function FirmwareUpdateDevSettings() {
         <Switch size={ESwitchSize.small} />
       </FirmwareUpdateSectionFieldItem>
       <FirmwareUpdateSectionFieldItem
-        name="shouldUpdateBridge"
-        title="Should Update Bridge"
-      >
-        <Switch size={ESwitchSize.small} />
-      </FirmwareUpdateSectionFieldItem>
-      <FirmwareUpdateSectionFieldItem
         name="shouldUpdateFullRes"
         title="Should Update Full Resources"
       >
