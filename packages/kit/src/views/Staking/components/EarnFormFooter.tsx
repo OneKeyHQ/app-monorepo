@@ -98,6 +98,7 @@ export function EarnFormFooter({
   confirmButtonProps,
   keyboardStage,
   extraContent,
+  keypadZone,
 }: {
   isInModalContext: boolean;
   progress?: ReactNode;
@@ -106,6 +107,10 @@ export function EarnFormFooter({
   confirmButtonProps: IButtonProps;
   keyboardStage?: ReactNode;
   extraContent?: ReactNode;
+  // The in-app keypad's zone (Send's), given the button: in the modal's
+  // footer the button then shares one slot with the quick amounts, over
+  // the keys
+  keypadZone?: (action: ReactNode) => ReactNode;
 }) {
   const isInline = useIsEarnActionInline(isInModalContext);
   const placement = useContext(EarnFormActionPlacementContext);
@@ -173,16 +178,26 @@ export function EarnFormFooter({
             </Stack>
           )}
         </FooterPath>
-        <Page.FooterActions
-          pb={footerPaddingBottom}
-          onConfirmText={confirmText}
-          buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
-          confirmButtonProps={{
-            ...buttonProps,
-            size: 'large',
-            ...(isWide ? { minHeight: 50 } : undefined),
-          }}
-        />
+        {keypadZone ? (
+          keypadZone(
+            <Page.FooterActions
+              onConfirmText={confirmText}
+              buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
+              confirmButtonProps={{ ...buttonProps, size: 'large' }}
+            />,
+          )
+        ) : (
+          <Page.FooterActions
+            pb={footerPaddingBottom}
+            onConfirmText={confirmText}
+            buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
+            confirmButtonProps={{
+              ...buttonProps,
+              size: 'large',
+              ...(isWide ? { minHeight: 50 } : undefined),
+            }}
+          />
+        )}
       </YStack>
       {keyboardStage}
     </EarnFooterFade>
@@ -215,5 +230,11 @@ export function EarnFormFooter({
       </YStack>
     );
   }
-  return <Page.Footer>{footer}</Page.Footer>;
+  return (
+    // The keypad never raises the system keyboard, yet iOS reports one for
+    // a focused field the page has typed into; it must not lift the footer
+    <Page.Footer disableKeyboardAnimation={Boolean(keypadZone)}>
+      {footer}
+    </Page.Footer>
+  );
 }
