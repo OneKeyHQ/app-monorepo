@@ -43,6 +43,8 @@ const TRUSTED_ARCH_BOT_LOGINS = new Set([
   'github-actions',
   'github-actions[bot]',
 ]);
+const EXPLICIT_CONCLUSION_LINE_RE =
+  /^(?:[-*>\s]*)?(?:conclusion|verdict|结论)\s*[:：]/i;
 const CONCLUSIVE_VERIFY_RE =
   /(?:结论\s*[:：]?\s*(?:证实|排除)|\b(?:confirmed|by design|false positive|not reproducible|wontfix)\b|证实|排除)/i;
 const INCONCLUSIVE_VERIFY_RE =
@@ -345,12 +347,30 @@ function isTrustedArchBotThread(thread) {
   return Boolean(thread?.ruleId || parseInlineRuleId(thread?.body));
 }
 
-function isConclusiveVerificationReply(text) {
+function evaluateVerificationReplyVerdict(text) {
   const body = String(text || '').trim();
-  if (!body || INCONCLUSIVE_VERIFY_RE.test(body)) {
-    return false;
+  if (!body) return 'neutral';
+  const lines = body
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  // Prefer the final explicit Conclusion/结论 line when present so earlier prose
+  // describing past uncertainty does not override the final verdict.
+  const explicitLine = lines.findLast((line) =>
+    EXPLICIT_CONCLUSION_LINE_RE.test(line),
+  );
+  const target = explicitLine || body;
+  if (INCONCLUSIVE_VERIFY_RE.test(target)) {
+    return 'inconclusive';
   }
-  return CONCLUSIVE_VERIFY_RE.test(body);
+  if (CONCLUSIVE_VERIFY_RE.test(target)) {
+    return 'conclusive';
+  }
+  return 'neutral';
+}
+
+function isConclusiveVerificationReply(text) {
+  return evaluateVerificationReplyVerdict(text) === 'conclusive';
 }
 
 function findAuthorizedVerificationSettlement(thread) {
@@ -373,10 +393,16 @@ function findAuthorizedVerificationSettlement(thread) {
     if (
       reply?.body &&
       (!replyType || replyType === 'User') &&
-      AUTHORIZED_WAIVER_ASSOCIATIONS.has(association) &&
-      isConclusiveVerificationReply(reply.body)
+      AUTHORIZED_WAIVER_ASSOCIATIONS.has(association)
     ) {
-      return reply;
+      const verdict = evaluateVerificationReplyVerdict(reply.body);
+      // A newer authorized retraction/pending reply immediately reopens the finding.
+      if (verdict === 'inconclusive') {
+        return null;
+      }
+      if (verdict === 'conclusive') {
+        return reply;
+      }
     }
   }
   return null;
@@ -2617,11 +2643,11 @@ function verifyDiffAnchor(item, filesByPath) {
     return null;
   }
   const lineDigest = sha256(changedLine);
-  const expected =
-    typeof quote === 'string' ? sha256(quote.trim()) : diffAnchor.lineDigest;
-  return expected === lineDigest
-    ? { path: filePath, line, side, lineDigest }
-    : null;
+  const matched =
+    typeof quote === 'string'
+      ? quote.trim() === changedLine
+      : diffAnchor.lineDigest === lineDigest;
+  return matched ? { path: filePath, line, side, lineDigest } : null;
 }
 
 function buildInlineReviewComments(brief, diffFiles) {

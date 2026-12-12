@@ -1777,8 +1777,9 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     'OPEN',
   );
 
-  // 2. Long >400-char evidence ending in Conclusion: 证实 followed by a thank-you reply still settles.
-  const longEvidence = `${'Evidence details from source trace. '.repeat(12)}\nConclusion: 证实 (by design)`;
+  // 2. Long >400-char evidence mentioning past uncertainty but ending in Conclusion: 证实
+  //    followed by a thank-you reply still settles.
+  const longEvidence = `Previously unconfirmed on Android.\n${'Evidence details from source trace. '.repeat(12)}\nConclusion: 证实 (by design)`;
   const ledgerSettled = buildFindingLedger(items, {
     priorContext: {
       waivers: [],
@@ -1817,6 +1818,44 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
   assert.equal(settledVerification.state, 'ACKNOWLEDGED');
   assert.equal(settledVerification.resolvedBy, 'reviewer-dev');
   assert.match(settledVerification.resolutionNote, /Conclusion: 证实/);
+
+  // 3. Authorized retraction after an earlier conclusive verdict reopens to OPEN.
+  const ledgerRetracted = buildFindingLedger(items, {
+    priorContext: {
+      waivers: [],
+      reviewThreads: [
+        {
+          path: verifyPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'XPLAT-01',
+          isResolved: false,
+          latestReply: 'Conclusion: 仍待验证 — need real device recheck.',
+          latestReplyAuthor: 'reviewer-dev',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'MEMBER',
+          replies: [
+            {
+              body: 'Conclusion: 证实 (by design)',
+              author: 'reviewer-dev',
+              authorType: 'User',
+              authorAssociation: 'MEMBER',
+            },
+            {
+              body: 'Conclusion: 仍待验证 — need real device recheck.',
+              author: 'reviewer-dev',
+              authorType: 'User',
+              authorAssociation: 'MEMBER',
+            },
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(
+    ledgerRetracted.find((e) => e.ruleId === 'XPLAT-01').state,
+    'OPEN',
+  );
 });
 
 test('compacts 24-rule Chinese briefs within embedded byte limit and reconstructs gateSignals on parse', async () => {
