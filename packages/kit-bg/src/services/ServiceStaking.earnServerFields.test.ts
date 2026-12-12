@@ -38,6 +38,16 @@ function httpError(status: number) {
   });
 }
 
+function serverError(errorCode: string) {
+  return new OneKeyServerApiError({
+    autoToast: false,
+    message: errorCode,
+    code: 40_000,
+    httpStatusCode: 200,
+    data: { code: 40_000, message: errorCode, data: { errorCode } },
+  });
+}
+
 let now = START;
 
 function createHarness(features: Partial<IEarnClientFeatures> = {}) {
@@ -225,6 +235,20 @@ describe('Earn server fields', () => {
       ).resolves.toBeUndefined();
       expect(get).toHaveBeenCalledTimes(1);
     });
+
+    it('asks again a minute after a request the server turns down', async () => {
+      const { service, get } = createHarness({ sponsorEligibility: true });
+      get.mockRejectedValueOnce(httpError(400));
+      await expect(
+        service.getSponsorEligibility(query),
+      ).resolves.toBeUndefined();
+      now += 61_000;
+      get.mockResolvedValueOnce(answer(START + 3_600_000));
+      await expect(service.getSponsorEligibility(query)).resolves.toEqual(
+        expect.objectContaining({ sponsored: true }),
+      );
+      expect(get).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe('getWithdrawWays', () => {
@@ -273,6 +297,16 @@ describe('Earn server fields', () => {
       expect(get).toHaveBeenCalledTimes(1);
     });
 
+    it('asks again a minute after a request the server turns down', async () => {
+      const { service, get } = createHarness({ withdrawWaysPreview: true });
+      get.mockRejectedValueOnce(serverError('INVALID_REQUEST'));
+      await expect(service.getWithdrawWays(query)).resolves.toBeUndefined();
+      now += 61_000;
+      get.mockResolvedValueOnce(ok({ ways: [ways[0]] }));
+      await expect(service.getWithdrawWays(query)).resolves.toHaveLength(1);
+      expect(get).toHaveBeenCalledTimes(2);
+    });
+
     it.each([
       ['no ways', []],
       ['a fee rate over 1', [{ ...ways[0], feeRate: '1.5' }]],
@@ -319,9 +353,32 @@ describe('Earn server fields', () => {
       ).resolves.toEqual({ items, range: '1w' });
     });
 
-    it('falls back to the full series for the session once the range is turned down', async () => {
+    it.each([
+      ['an HTTP 400', () => httpError(400)],
+      ['INVALID_REQUEST', () => serverError('INVALID_REQUEST')],
+    ])(
+      'falls back to the full series only for a range turned down with %s',
+      async (_, error) => {
+        const { service, get } = createHarness({ apyHistoryRange: true });
+        get.mockRejectedValueOnce(error());
+        get.mockResolvedValue(ok(items));
+        await expect(
+          service.getApyHistoryForRange({ ...position, range: '1h' }),
+        ).resolves.toEqual({ items });
+        await expect(
+          service.getApyHistoryForRange({ ...position, range: '1d' }),
+        ).resolves.toEqual({ items, range: '1d' });
+        expect(get.mock.calls.map(([, config]) => config)).toEqual([
+          { params: { ...position, range: '1h' } },
+          { params: position },
+          { params: { ...position, range: '1d' } },
+        ]);
+      },
+    );
+
+    it('falls back to the full series for the session once ranges are not served', async () => {
       const { service, get } = createHarness({ apyHistoryRange: true });
-      get.mockRejectedValueOnce(httpError(400));
+      get.mockRejectedValueOnce(httpError(404));
       get.mockResolvedValue(ok(items));
       await expect(
         service.getApyHistoryForRange({ ...position, range: '1h' }),

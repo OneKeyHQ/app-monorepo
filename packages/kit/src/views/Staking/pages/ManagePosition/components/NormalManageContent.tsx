@@ -1223,8 +1223,6 @@ export function NormalManageContent({
       ) : null}
       <WithdrawSection
         onLegacyApprovalCleared={onIndicatorRefresh}
-        // A Recheck of an unknown withdrawal reads the position again too
-        onRefreshTokenInfo={onIndicatorRefresh}
         isLegacyApprovalBlocked={actionsBlocked}
         utm={utm}
         accountId={earnAccount?.accountId || ''}

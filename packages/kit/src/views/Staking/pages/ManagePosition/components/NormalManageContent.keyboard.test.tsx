@@ -255,21 +255,6 @@ describe('NormalManageContent keyboard handoff', () => {
     );
   });
 
-  // WD-FOREIGN-3: a Recheck of an unknown withdrawal reads the position again
-  it('hands the position refresh to the withdrawal form', () => {
-    const onIndicatorRefresh = jest.fn();
-    render(
-      <NormalManageContent
-        {...defaultProps}
-        defaultTab="withdraw"
-        onIndicatorRefresh={onIndicatorRefresh}
-      />,
-    );
-    expect(mockWithdrawSection).toHaveBeenLastCalledWith(
-      expect.objectContaining({ onRefreshTokenInfo: onIndicatorRefresh }),
-    );
-  });
-
   it('waits for the keyboard to hide before switching tabs', () => {
     const onTabChange = jest.fn();
     render(<NormalManageContent {...defaultProps} onTabChange={onTabChange} />);

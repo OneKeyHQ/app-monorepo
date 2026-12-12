@@ -2,10 +2,8 @@ import 'fake-indexeddb/auto';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
-import type { IEarnFinalizedTxRead } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
-import ServiceStaking from '../../../services/ServiceStaking';
 import { getEarnLegacyEntityKey } from '../base/earnLegacyStorage';
 import { createTableStore } from '../tableStore/createTableStore';
 
@@ -71,7 +69,7 @@ function createFundingEntity(storage = createMemoryStorage(null)) {
 
 const scope = 'wallet-a|evm--1|wallet-a-base|evm--8453|vault-a';
 
-it('rejects new claims at capacity without dropping protected recovery records', async () => {
+it('rejects new claims at capacity without dropping sent records', async () => {
   const { entity } = createFundingEntity();
   await entity.setRawData(
     Object.fromEntries(
@@ -80,7 +78,7 @@ it('rejects new claims at capacity without dropping protected recovery records',
         {
           attemptId: `attempt-${index}`,
           updatedAt: 1,
-          state: { status: 'unknown' as const },
+          state: { status: 'submitted' as const, txId: `tx-${index}` },
         },
       ]),
     ),
@@ -89,15 +87,46 @@ it('rejects new claims at capacity without dropping protected recovery records',
     entity.changeFunding(scope, { type: 'claim', attemptId: 'new-attempt' }),
   ).rejects.toThrow('Earn funding recovery storage is full');
   await expect(entity.getFunding('active-0')).resolves.toEqual({
-    status: 'unknown',
+    status: 'submitted',
+    txId: 'tx-0',
   });
   await entity.changeFunding('active-0', {
-    type: 'cancelled',
-    attemptId: 'attempt-0',
+    type: 'clear',
+    status: 'submitted',
+    txId: 'tx-0',
   });
   await expect(
     entity.changeFunding(scope, { type: 'claim', attemptId: 'new-attempt' }),
   ).resolves.toMatchObject({ applied: true });
+});
+
+// A confirmation left open or closed with the app never got its hash
+it('drops claims with no hash once they are a day old', async () => {
+  const { entity } = createFundingEntity();
+  await entity.setRawData({
+    ...Object.fromEntries(
+      Array.from({ length: 255 }, (_, index) => [
+        `stale-${index}`,
+        {
+          attemptId: `attempt-${index}`,
+          updatedAt: 1,
+          state: { status: 'unknown' as const },
+        },
+      ]),
+    ),
+    recent: {
+      attemptId: 'recent',
+      updatedAt: Date.now(),
+      state: { status: 'unknown' as const },
+    },
+  });
+  await expect(
+    entity.changeFunding(scope, { type: 'claim', attemptId: 'new-attempt' }),
+  ).resolves.toMatchObject({ applied: true });
+  await expect(entity.getFunding('stale-0')).resolves.toBeNull();
+  await expect(entity.getFunding('recent')).resolves.toEqual({
+    status: 'unknown',
+  });
 });
 
 it('prunes aged failed source records while preserving submitted and funded records', async () => {
@@ -363,7 +392,7 @@ it('rejects new claims above the UTF-8 capacity while preserving recovery', asyn
   await expect(entity.getFunding(scope)).resolves.toBeNull();
 });
 
-it('retains an external swap acceptance for its unique account and attempt across restart', async () => {
+it('promotes a claim to a submitted swap when an external wallet returns its hash', async () => {
   const { entity, storage } = createFundingEntity();
   await entity.changeFunding(scope, {
     type: 'claim',
@@ -379,7 +408,12 @@ it('retains an external swap acceptance for its unique account and attempt acros
   };
   expect(
     await entity.recordExternalSwapAcceptance({ ...identity, txid: '0xABC' }),
-  ).toMatchObject({ recorded: true });
+  ).toEqual({ recorded: true, changedScope: scope });
+  expect(await entity.getFunding(scope)).toMatchObject({
+    status: 'submitted',
+    txId: '0xABC',
+    swapTxUuid: 'swap-uuid',
+  });
   expect(
     await createFundingEntity(storage).entity.getExternalSwapAcceptance(
       identity,
@@ -387,41 +421,51 @@ it('retains an external swap acceptance for its unique account and attempt acros
   ).toEqual(
     expect.objectContaining({ txid: '0xABC', scope, attemptId: 'owner' }),
   );
+  // The same hash again changes nothing
   expect(
     await entity.recordExternalSwapAcceptance({ ...identity, txid: '0xabc' }),
-  ).toMatchObject({ recorded: true });
-  expect(await entity.getExternalSwapAcceptance(identity)).toMatchObject({
-    txid: '0xABC',
-  });
+  ).toEqual({ recorded: true, changedScope: undefined });
   expect(
     await entity.getExternalSwapAcceptance({
       ...identity,
       senderAddress: '0xother',
     }),
   ).toBeUndefined();
+  // The page that started it closing takes nothing back
   await entity.changeFunding(scope, { type: 'cancelled', attemptId: 'owner' });
-  expect((await entity.getFunding(scope))?.status).toBe('unknown');
+  expect((await entity.getFunding(scope))?.status).toBe('submitted');
   await entity.changeFunding(scope, {
     type: 'submitted',
     attemptId: 'stale-owner',
     txId: '0xother',
   });
   await entity.recoverSwapFunding(scope, 'old-uuid', '0xother');
-  expect(await entity.getExternalSwapAcceptance(identity)).toBeDefined();
-  await entity.changeFunding(scope, {
-    type: 'submitted',
-    attemptId: 'owner',
-    txId: '0xabc',
+  expect(await entity.getFunding(scope)).toMatchObject({
+    status: 'submitted',
+    txId: '0xABC',
   });
-  expect((await entity.getFunding(scope))?.status).toBe('submitted');
+  // A second hash for the same send is kept beside the first, with no lock
   expect(
     await entity.recordExternalSwapAcceptance({ ...identity, txid: '0xdef' }),
-  ).toMatchObject({ recorded: false, changedScope: scope });
+  ).toEqual({ recorded: true, changedScope: scope });
   expect(await entity.getFunding(scope)).toMatchObject({
-    status: 'unknown',
-    txIdConflict: true,
+    status: 'submitted',
+    txId: '0xABC',
+    replacements: [{ txId: '0xdef' }],
   });
-  expect(await entity.getExternalSwapAcceptance(identity)).toBeUndefined();
+  expect(await entity.getExternalSwapAcceptance(identity)).toMatchObject({
+    txid: '0xABC',
+  });
+  // Either may be the one that ran
+  expect(
+    (
+      await entity.changeFunding(scope, {
+        type: 'settled',
+        txId: '0xdef',
+        receivedAmount: '2',
+      })
+    ).applied,
+  ).toBe(true);
 });
 
 it('refuses an external acceptance if active funding scopes share a UUID', async () => {
@@ -452,7 +496,7 @@ it('refuses an external acceptance if active funding scopes share a UUID', async
   ).toMatchObject({ recorded: false });
 });
 
-it('recovers only the persisted swap UUID after a restart and rejects conflicts', async () => {
+it('recovers only the persisted swap UUID after a restart and keeps a second hash beside the first', async () => {
   const { entity, storage } = createFundingEntity();
   await entity.changeFunding(scope, {
     type: 'claim',
@@ -485,7 +529,11 @@ it('recovers only the persisted swap UUID after a restart and rejects conflicts'
     (await restarted.recoverSwapFunding(scope, 'swap-uuid', 'tx')).applied,
   ).toBe(false);
   expect(await restarted.getFunding(scope)).toEqual(
-    expect.objectContaining({ status: 'unknown', txIdConflict: true }),
+    expect.objectContaining({
+      status: 'submitted',
+      txId: 'tx',
+      replacements: [{ txId: 'other-tx' }],
+    }),
   );
 });
 
@@ -582,7 +630,7 @@ it('rejects an oversized recovery claim without damaging existing records', asyn
   expect(await entity.getFunding(scope)).toBeNull();
 });
 
-it('keeps conflicting broadcasts blocked with their original recovery context', async () => {
+it('keeps a second hash for one send beside the first, with its recovery context', async () => {
   const { entity } = createFundingEntity();
   await entity.changeFunding(scope, {
     type: 'claim',
@@ -601,36 +649,29 @@ it('keeps conflicting broadcasts blocked with their original recovery context', 
   });
   expect(await entity.getFunding(scope)).toEqual(
     expect.objectContaining({
-      status: 'unknown',
-      txIdConflict: true,
+      status: 'submitted',
+      txId: 'first',
+      replacements: [{ txId: 'second' }],
       swapRecovery,
     }),
   );
 });
 
-it('serializes distinct loan steps in one market while allowing unrelated markets', async () => {
+// LOANS-33's market-wide hold is gone: each step holds its own scope only
+it('lets distinct loan steps of one market claim side by side', async () => {
   const { entity } = createFundingEntity();
-  const group = 'lending-market-a';
-  const [supply, borrow, otherMarket] = await Promise.all([
+  const [supply, borrow] = await Promise.all([
     entity.changeFunding('supply', {
       type: 'claim',
       attemptId: 'supply-action',
-      group,
     }),
     entity.changeFunding('borrow', {
       type: 'claim',
       attemptId: 'direct-borrow-action',
-      group,
-    }),
-    entity.changeFunding('other-supply', {
-      type: 'claim',
-      attemptId: 'other-action',
-      group: 'lending-market-b',
     }),
   ]);
   expect(supply.applied).toBe(true);
-  expect(borrow.applied).toBe(false);
-  expect(otherMarket.applied).toBe(true);
+  expect(borrow.applied).toBe(true);
   await entity.changeFunding('supply', {
     type: 'submitted',
     attemptId: 'supply-action',
@@ -638,78 +679,18 @@ it('serializes distinct loan steps in one market while allowing unrelated market
   });
   expect(
     (
-      await entity.changeFunding('borrow', {
-        type: 'claim',
-        attemptId: 'early-borrow-action',
-        group,
-      })
-    ).applied,
-  ).toBe(false);
-  await entity.changeFunding('supply', {
-    type: 'settled',
-    txId: 'supply-tx',
-    receivedAmount: '1',
-  });
-  expect(
-    (
       await entity.changeFunding('bridge', {
         type: 'claim',
-        attemptId: 'late-window',
-        group,
-        startsGroup: true,
-      })
-    ).applied,
-  ).toBe(false);
-  expect(
-    (
-      await entity.changeFunding('borrow', {
-        type: 'claim',
-        attemptId: 'confirmed-borrow-action',
-        group,
+        attemptId: 'another-window',
       })
     ).applied,
   ).toBe(true);
-});
-
-it('lists what holds a market group without changing it (LOANS-33)', async () => {
-  const { entity } = createFundingEntity();
-  const group = 'lending-market-a';
-  await entity.changeFunding('supply', {
-    type: 'claim',
-    attemptId: 'supply-action',
-    group,
-  });
-  await entity.changeFunding('supply', {
-    type: 'submitted',
-    attemptId: 'supply-action',
-    txId: 'supply-tx',
-  });
-  await entity.changeFunding('other-supply', {
-    type: 'claim',
-    attemptId: 'other-action',
-    group: 'lending-market-b',
-  });
-  await entity.changeFunding('plain', {
-    type: 'claim',
-    attemptId: 'plain-action',
-  });
-  const stored = await entity.getRawData();
-
-  expect(await entity.getGroupFunding(group)).toEqual([
-    { scope: 'supply', funding: await entity.getFunding('supply') },
-  ]);
-  expect(await entity.getGroupFunding('lending-market-c')).toEqual([]);
-  expect(await entity.getGroupFunding('')).toEqual([]);
-  // A read only
-  expect(await entity.getRawData()).toEqual(stored);
-  // What it lists is what turns a new window's claim on the group down
+  // The supply on its way still holds its own scope
   expect(
     (
-      await entity.changeFunding('bridge', {
+      await entity.changeFunding('supply', {
         type: 'claim',
-        attemptId: 'late-window',
-        group,
-        startsGroup: true,
+        attemptId: 'second-supply',
       })
     ).applied,
   ).toBe(false);
@@ -717,13 +698,10 @@ it('lists what holds a market group without changing it (LOANS-33)', async () =>
 
 it('consumes a bridge receipt once the supply settles and keeps the evidence needed to borrow', async () => {
   const { entity } = createFundingEntity();
-  const group = 'lending-market';
   const source = { scope: 'bridge', txId: 'bridge-tx' };
   await entity.changeFunding(source.scope, {
     type: 'claim',
     attemptId: 'bridge-window',
-    group,
-    startsGroup: true,
   });
   await entity.changeFunding(source.scope, {
     type: 'submitted',
@@ -737,24 +715,23 @@ it('consumes a bridge receipt once the supply settles and keeps the evidence nee
   });
   expect(
     (
-      await entity.changeFunding('foreign-supply', {
-        type: 'claim',
-        attemptId: 'other-market',
-        source,
-        group: 'other-market',
-      })
-    ).applied,
-  ).toBe(false);
-  expect(
-    (
       await entity.changeFunding('supply', {
         type: 'claim',
         attemptId: 'supply-window',
         source,
-        group,
       })
     ).applied,
   ).toBe(true);
+  // One receipt funds one step
+  expect(
+    (
+      await entity.changeFunding('second-supply', {
+        type: 'claim',
+        attemptId: 'other-window',
+        source,
+      })
+    ).applied,
+  ).toBe(false);
   await entity.changeFunding('supply', {
     type: 'submitted',
     attemptId: 'supply-window',
@@ -776,7 +753,6 @@ it('consumes a bridge receipt once the supply settles and keeps the evidence nee
     type: 'claim',
     attemptId: 'borrow-window',
     source: suppliedReceipt,
-    group,
   } as const;
   expect(await entity.getFunding('supply')).toEqual(
     expect.objectContaining({ source }),
@@ -983,32 +959,54 @@ it('releases only the reverted deposit and lets a retry use the original bridge 
   ).toBe(true);
 });
 
-it('admits just one concurrent claim and recovers the immutable amount after restart', async () => {
+it('lets a new claim take the place of one with no hash and holds the scope once a hash is in', async () => {
   const { entity, storage } = createFundingEntity();
-  const [first, second] = await Promise.all([
-    entity.changeFunding(scope, {
-      type: 'claim',
-      attemptId: 'window-a',
-      intentAmount: '12.25',
-      positionBefore: '0',
-    }),
-    entity.changeFunding(scope, {
-      type: 'claim',
-      attemptId: 'window-b',
-      intentAmount: '50',
-    }),
-  ]);
-  expect(first.applied).toBe(true);
-  expect(second.applied).toBe(false);
-  await entity.changeFunding(scope, {
-    type: 'cancelled',
-    attemptId: 'window-b',
+  // A confirmation that was closed, failed or lost leaves its claim behind
+  const first = await entity.changeFunding(scope, {
+    type: 'claim',
+    attemptId: 'window-a',
+    intentAmount: '50',
   });
+  const second = await entity.changeFunding(scope, {
+    type: 'claim',
+    attemptId: 'window-b',
+    intentAmount: '12.25',
+    positionBefore: '0',
+  });
+  expect(first.applied).toBe(true);
+  expect(second.applied).toBe(true);
+  // The attempt it replaced can no longer write
+  expect(
+    (
+      await entity.changeFunding(scope, {
+        type: 'submitted',
+        attemptId: 'window-a',
+        txId: 'tx-old',
+      })
+    ).applied,
+  ).toBe(false);
+  expect(
+    (
+      await entity.changeFunding(scope, {
+        type: 'cancelled',
+        attemptId: 'window-a',
+      })
+    ).applied,
+  ).toBe(false);
   await entity.changeFunding(scope, {
     type: 'submitted',
-    attemptId: 'window-a',
+    attemptId: 'window-b',
     txId: 'tx-a',
   });
+  // Sent: nothing takes its place now
+  expect(
+    (
+      await entity.changeFunding(scope, {
+        type: 'claim',
+        attemptId: 'window-c',
+      })
+    ).applied,
+  ).toBe(false);
 
   const reopened = createFundingEntity(storage).entity;
   expect(await reopened.getFunding(scope)).toEqual({
@@ -1031,7 +1029,7 @@ it('admits just one concurrent claim and recovers the immutable amount after res
     (
       await reopened.changeFunding(scope, {
         type: 'cancelled',
-        attemptId: 'window-a',
+        attemptId: 'window-b',
       })
     ).applied,
   ).toBe(false);
@@ -1070,7 +1068,7 @@ it('admits just one concurrent claim and recovers the immutable amount after res
   ).toBe(true);
 });
 
-it('keeps an ambiguous receipt blocked even if the first transaction later settles', async () => {
+it('settles a send reported under two hashes on the one that ran', async () => {
   const { entity } = createFundingEntity();
   await entity.changeFunding(scope, { type: 'claim', attemptId: 'owner' });
   await entity.changeFunding(scope, {
@@ -1083,31 +1081,21 @@ it('keeps an ambiguous receipt blocked even if the first transaction later settl
     attemptId: 'owner',
     txId: 'tx-b',
   });
+  expect(await entity.getFunding(scope)).toEqual({
+    status: 'submitted',
+    txId: 'tx-a',
+    replacements: [{ txId: 'tx-b' }],
+  });
   await entity.changeFunding(scope, {
     type: 'settled',
-    txId: 'tx-a',
+    txId: 'tx-b',
     receivedAmount: '12.25',
   });
   expect(await entity.getFunding(scope)).toEqual({
-    status: 'unknown',
-    txIdConflict: true,
+    status: 'funded',
+    txId: 'tx-b',
+    receivedAmount: '12.25',
   });
-  expect(
-    (
-      await entity.changeFunding(scope, {
-        type: 'cancelled',
-        attemptId: 'owner',
-      })
-    ).applied,
-  ).toBe(false);
-  expect(
-    (
-      await entity.changeFunding(scope, {
-        type: 'claim',
-        attemptId: 'new-owner',
-      })
-    ).applied,
-  ).toBe(false);
 });
 
 it('waits for storage to acknowledge a claim and propagates failure before sending', async () => {
@@ -1121,25 +1109,98 @@ it('waits for storage to acknowledge a claim and propagates failure before sendi
   expect(await entity.getFunding(scope)).toBeNull();
 });
 
-it('keeps unreadable data intact and refuses to send when existing state cannot be read', async () => {
-  const { entity, storage } = createFundingEntity(
-    createMemoryStorage('{broken state'),
-  );
+it('claims over legacy data it cannot read instead of refusing every send', async () => {
+  const { entity } = createFundingEntity(createMemoryStorage('{broken state'));
   await expect(
     entity.changeFunding(scope, { type: 'claim', attemptId: 'owner' }),
-  ).rejects.toThrow('invalid persisted data');
-  expect(storage.value).toBe('{broken state');
+  ).resolves.toMatchObject({ applied: true });
+  await expect(entity.getFunding(scope)).resolves.toEqual({
+    status: 'unknown',
+  });
 });
 
-it('keeps a claim for an unresolved send when the client discards its view', async () => {
-  const { entity, storage } = createFundingEntity();
-  const group = 'lending-market-a';
-  await entity.changeFunding(scope, {
-    type: 'claim',
-    attemptId: 'lost',
-    group,
-    startsGroup: true,
+it('skips a stored row it cannot read without holding the others', async () => {
+  const { entity, store } = createFundingEntity();
+  await entity.setRawData({
+    good: {
+      attemptId: 'good',
+      state: { status: 'submitted', txId: 'good-tx' },
+    },
   });
+  await store.upsertMany([
+    {
+      scope: 'newer-schema',
+      status: 'submitted',
+      updatedAt: 5,
+      byteLength: 10,
+      recordJson: JSON.stringify({
+        attemptId: 'newer',
+        state: { status: 'settling', txId: 'x' },
+      }),
+    },
+    {
+      scope: 'damaged',
+      status: 'unknown',
+      updatedAt: 5,
+      byteLength: 10,
+      recordJson: '{broken',
+    },
+  ]);
+  await expect(entity.getFunding('newer-schema')).resolves.toBeNull();
+  await expect(entity.getFunding('damaged')).resolves.toBeNull();
+  await expect(entity.getFunding('good')).resolves.toEqual({
+    status: 'submitted',
+    txId: 'good-tx',
+  });
+  await expect(entity.getRawData()).resolves.toEqual({
+    good: expect.objectContaining({ attemptId: 'good' }),
+  });
+  await expect(
+    entity.changeFunding(scope, { type: 'claim', attemptId: 'owner' }),
+  ).resolves.toMatchObject({ applied: true });
+  // The rows it could not read went with that write
+  await expect(store.count()).resolves.toBe(2);
+});
+
+it('reads the lock states earlier builds wrote as records that can be left', async () => {
+  const { entity, store } = createFundingEntity();
+  const row = (key: string, record: object) => ({
+    scope: key,
+    status: 'unknown',
+    updatedAt: Date.now(),
+    byteLength: 10,
+    recordJson: JSON.stringify(record),
+  });
+  await store.upsertMany([
+    row('two-hashes', {
+      attemptId: 'a',
+      updatedAt: Date.now(),
+      state: { status: 'unknown', txIdConflict: true },
+    }),
+    row('accepted', {
+      attemptId: 'b',
+      updatedAt: Date.now(),
+      externalAcceptedTxId: '0xabc',
+      externalAcceptanceConflict: true,
+      state: { status: 'unknown', swapRecovery, swapTxUuid: 'accepted-uuid' },
+    }),
+  ]);
+  await expect(entity.getFunding('two-hashes')).resolves.toEqual({
+    status: 'unknown',
+  });
+  // The hash the wallet reported is a submitted transaction
+  await expect(entity.getFunding('accepted')).resolves.toMatchObject({
+    status: 'submitted',
+    txId: '0xabc',
+  });
+  await expect(
+    entity.changeFunding('two-hashes', { type: 'claim', attemptId: 'retry' }),
+  ).resolves.toMatchObject({ applied: true });
+});
+
+it('does not hold the next press on a claim left behind with no hash', async () => {
+  const { entity, storage } = createFundingEntity();
+  await entity.changeFunding(scope, { type: 'claim', attemptId: 'lost' });
 
   const reopened = createFundingEntity(storage).entity;
   await expect(reopened.getFunding(scope)).resolves.toMatchObject({
@@ -1147,15 +1208,10 @@ it('keeps a claim for an unresolved send when the client discards its view', asy
   });
   await expect(
     reopened.changeFunding(scope, { type: 'claim', attemptId: 'retry' }),
-  ).resolves.toMatchObject({ applied: false });
+  ).resolves.toMatchObject({ applied: true });
   await expect(
-    reopened.changeFunding('borrow', {
-      type: 'claim',
-      attemptId: 'next',
-      group,
-      startsGroup: true,
-    }),
-  ).resolves.toMatchObject({ applied: false });
+    reopened.changeFunding('borrow', { type: 'claim', attemptId: 'next' }),
+  ).resolves.toMatchObject({ applied: true });
 });
 
 // PR-30: a submitted record follows a transaction sped up or cancelled from
@@ -1322,7 +1378,7 @@ describe('replacements of a submitted funding transaction', () => {
     });
   });
 
-  it('reads old records and refuses a malformed replacement list', async () => {
+  it('reads old records and leaves out one with a malformed replacement list', async () => {
     const valid = createFundingEntity().entity;
     await valid.setRawData({
       old: {
@@ -1345,11 +1401,19 @@ describe('replacements of a submitted funding transaction', () => {
               replacements: [{ txId: '' }],
             },
           },
+          good: {
+            attemptId: 'good',
+            state: { status: 'submitted', txId: '0xB' },
+          },
         },
         updatedAt: 1,
       }),
     ).entity;
-    await expect(malformed.getFunding('bad')).rejects.toThrow();
+    await expect(malformed.getFunding('bad')).resolves.toBeNull();
+    await expect(malformed.getFunding('good')).resolves.toEqual({
+      status: 'submitted',
+      txId: '0xB',
+    });
   });
 
   it('migrates linked in-flight funding reservations once from legacy shared MMKV and deletes the legacy key only after row verification', async () => {
@@ -1414,185 +1478,40 @@ describe('replacements of a submitted funding transaction', () => {
     await expect(store.count()).resolves.toBe(0);
   });
 
-  it('requires finalized revert evidence for the saved network, sender, and hash before pruning an aged EVM swap reservation', async () => {
-    const senderAddress = '0x1111111111111111111111111111111111111111';
+  // G3.7: stored facts only. Nothing is read from the chain under the storage
+  // lock, so no 'finalized' block is asked for
+  it('prunes an aged failed swap from what is stored and keeps a recent one until it is cleared', async () => {
     const txId = `0x${'a'.repeat(64)}`;
-    const evmSwapRecovery = {
-      ...swapRecovery,
-      sender: {
-        ...swapRecovery.sender,
-        networkId: 'evm--1',
-        address: senderAddress,
-      },
-    };
-    const agedFailedRecord = {
-      attemptId: 'aged-evm-swap',
-      updatedAt: 1,
+    const failedSwap = (updatedAt: number) => ({
+      attemptId: 'failed-evm-swap',
+      updatedAt,
       state: {
         status: 'submitted' as const,
         txId,
         sourceTxFailed: true as const,
-        swapTxUuid: 'aged-uuid',
-        swapRecovery: evmSwapRecovery,
-      },
-    };
-
-    // 1. Without a finalized reader, fail-closed: keep the EVM swap reservation
-    const { entity: withoutReader, store } = createFundingEntity();
-    await withoutReader.setRawData({ [scope]: agedFailedRecord });
-    await expect(
-      withoutReader.changeFunding(scope, {
-        type: 'claim',
-        attemptId: 'retry-without-reader',
-      }),
-    ).resolves.toMatchObject({ applied: false });
-
-    // 2. Non-reverted outcomes (executed / pending / unreadable) keep the reservation
-    for (const outcome of [
-      'executed',
-      'pending',
-      'unreadable',
-    ] as IEarnFinalizedTxRead[]) {
-      const readFinalizedEvmTx = jest.fn(async () => outcome);
-      const entity = new SimpleDbEntityEarnFunding({
-        store,
-        legacyStorage: createMemoryStorage(null),
-        readFinalizedEvmTx,
-      });
-      await expect(
-        entity.changeFunding(scope, {
-          type: 'claim',
-          attemptId: `retry-${outcome}`,
-        }),
-      ).resolves.toMatchObject({ applied: false });
-      expect(readFinalizedEvmTx).toHaveBeenCalledWith({
-        networkId: 'evm--1',
-        address: senderAddress,
-        txId,
-      });
-    }
-
-    // 3. Replaced EVM swap chains are never background-pruned even if original hash reverted
-    const replacedStore = createFundingEntity().store;
-    const replacedReader = jest.fn(
-      async (): Promise<IEarnFinalizedTxRead> => 'reverted',
-    );
-    const replacedEntity = new SimpleDbEntityEarnFunding({
-      store: replacedStore,
-      legacyStorage: createMemoryStorage(null),
-      readFinalizedEvmTx: replacedReader,
-    });
-    await replacedEntity.setRawData({
-      [scope]: {
-        ...agedFailedRecord,
-        state: {
-          ...agedFailedRecord.state,
-          replacements: [{ txId: `0x${'b'.repeat(64)}` }],
-        },
+        swapTxUuid: 'failed-uuid',
+        swapRecovery,
       },
     });
+
+    const aged = createFundingEntity().entity;
+    await aged.setRawData({ [scope]: failedSwap(1) });
     await expect(
-      replacedEntity.changeFunding(scope, {
-        type: 'claim',
-        attemptId: 'retry-replaced',
-      }),
+      aged.changeFunding(scope, { type: 'claim', attemptId: 'retry' }),
+    ).resolves.toMatchObject({ applied: true, funding: { status: 'unknown' } });
+
+    const recent = createFundingEntity().entity;
+    await recent.setRawData({ [scope]: failedSwap(Date.now()) });
+    await expect(
+      recent.changeFunding(scope, { type: 'claim', attemptId: 'retry' }),
     ).resolves.toMatchObject({ applied: false });
-    expect(replacedReader).not.toHaveBeenCalled();
-
-    // 4. End-to-end through ServiceStaking + proxyRPCCall: non-finalized or executed keeps claim; finalized 0x0 revert prunes it
-    const finalizedBlockHash = `0x${'f'.repeat(64)}`;
-    const receiptBlockHash = `0x${'c'.repeat(64)}`;
-    let rpcReceiptStatus: '0x0' | '0x1' = '0x1';
-    let rpcReceiptBlockNumber = '0x64';
-    const proxyRPCCall = jest.fn(
-      async ({
-        request,
-      }: {
-        request: { method: string; params: unknown[] };
-      }) => {
-        if (request.method === 'eth_chainId') return ['0x1'];
-        if (request.method === 'eth_getTransactionReceipt') {
-          return [
-            {
-              status: rpcReceiptStatus,
-              transactionHash: txId,
-              from: senderAddress,
-              blockHash: receiptBlockHash,
-              blockNumber: rpcReceiptBlockNumber,
-              logs: [],
-            },
-          ];
-        }
-        if (request.method === 'eth_getBlockByNumber') {
-          const [tag] = request.params;
-          if (tag === 'finalized') {
-            return [{ number: '0x64', hash: finalizedBlockHash }];
-          }
-          return [
-            {
-              number: rpcReceiptBlockNumber,
-              hash:
-                rpcReceiptBlockNumber === '0x64'
-                  ? finalizedBlockHash
-                  : receiptBlockHash,
-            },
-          ];
-        }
-        return [null];
-      },
-    );
-
-    const prevBg = globalThis.$onekeyIsInBackground;
-    globalThis.$onekeyIsInBackground = true;
-    try {
-      const service = new ServiceStaking({
-        backgroundApi: { serviceDApp: { proxyRPCCall } },
-      });
-      const serviceEntity = new SimpleDbEntityEarnFunding({
-        store,
-        legacyStorage: createMemoryStorage(null),
-        readFinalizedEvmTx: (params) =>
-          (
-            service as unknown as {
-              readFinalizedEarnFundingEvmTx: (
-                p: typeof params,
-              ) => Promise<IEarnFinalizedTxRead>;
-            }
-          ).readFinalizedEarnFundingEvmTx(params),
-      });
-      Reflect.set(service, 'earnFunding', serviceEntity);
-
-      // Executed (0x1) on chain despite earlier History Failed -> must NOT prune
-      await expect(
-        service.changeEarnFunding(scope, {
-          type: 'claim',
-          attemptId: 'retry-after-executed',
-        }),
-      ).resolves.toMatchObject({ applied: false });
-
-      // Reverted (0x0) but blockNumber (0x65) > finalized (0x64) -> must NOT prune
-      rpcReceiptStatus = '0x0';
-      rpcReceiptBlockNumber = '0x65';
-      await expect(
-        service.changeEarnFunding(scope, {
-          type: 'claim',
-          attemptId: 'retry-before-finality',
-        }),
-      ).resolves.toMatchObject({ applied: false });
-
-      // Reverted (0x0) in canonical block (0x60) <= finalized (0x64) -> prunes and accepts claim
-      rpcReceiptBlockNumber = '0x60';
-      await expect(
-        service.changeEarnFunding(scope, {
-          type: 'claim',
-          attemptId: 'retry-after-finalized-revert',
-        }),
-      ).resolves.toMatchObject({
-        applied: true,
-        funding: { status: 'unknown' },
-      });
-    } finally {
-      globalThis.$onekeyIsInBackground = prevBg;
-    }
+    await recent.changeFunding(scope, {
+      type: 'clear',
+      status: 'submitted',
+      txId,
+    });
+    await expect(
+      recent.changeFunding(scope, { type: 'claim', attemptId: 'retry' }),
+    ).resolves.toMatchObject({ applied: true });
   });
 });

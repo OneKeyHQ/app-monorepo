@@ -9,7 +9,6 @@ import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/Acco
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { EarnFundingUnknownNotice } from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import {
   getEarnAnalyticsLayout,
   useIsEarnDesktopDesign,
@@ -32,7 +31,6 @@ import {
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnWithdrawForm } from '../../components/EarnProtocolForms/Withdraw';
 import { useIsEarnPhoneWithdraw } from '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
-import { useWithdrawSendHold } from '../../earnWithdrawTask/useWithdrawSendHold';
 import { useEarnWithdrawAssets } from '../../hooks/useEarnWithdrawAssets';
 import { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
 import { resolveStakeTokenAddress } from '../../utils/utils';
@@ -110,13 +108,6 @@ const WithdrawPage = () => {
     ? String(effectiveTokenInfo.price)
     : '0';
   const vault = protocolInfo?.vault || '';
-  // A withdrawal of this position whose send may be out holds it (WD-FOREIGN-3)
-  const withdrawHold = useWithdrawSendHold({
-    accountId,
-    networkId,
-    provider: providerName,
-    vault,
-  });
   const actionTag = protocolInfo?.stakeTag || '';
   const appNavigation = useAppNavigation();
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
@@ -521,12 +512,7 @@ const WithdrawPage = () => {
           tokenSymbol={tokenSymbol}
           requestSymbol={requestSymbol}
           amountUnit={amountUnit}
-          isDisabled={!withdrawAssetsReady || withdrawHold.isBlocked}
-          beforeFooter={
-            withdrawHold.notice ? (
-              <EarnFundingUnknownNotice {...withdrawHold.notice} />
-            ) : null
-          }
+          isDisabled={!withdrawAssetsReady}
           withdrawAssetsReady={withdrawAssetsReady}
           withdrawAssetsStatus={status}
           onRetryWithdrawAssets={() => void retry()}

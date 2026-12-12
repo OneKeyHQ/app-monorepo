@@ -979,7 +979,7 @@ export function useEtherFiLegacyApproval({
                   error: error as IOneKeyError,
                   code: HardwareErrorCode.ActionCancelled,
                 });
-                task.fail(rejectedOnDevice === true);
+                task.fail();
                 if (!attemptResolved && !rejectedOnDevice)
                   hasUncertainAttempt = true;
                 attemptResolved = true;
@@ -1011,7 +1011,7 @@ export function useEtherFiLegacyApproval({
         },
       });
     } catch {
-      task.fail(false);
+      task.fail();
       if (current())
         setStatus({ scope, status: sendStarted ? 'pending' : 'unknown' });
     }

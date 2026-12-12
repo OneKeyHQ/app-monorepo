@@ -30,14 +30,13 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   isBorrowReservesPayloadUsable,
   parseBorrowMarketsResponse,
+  parseBorrowReservesPayload,
 } from '@onekeyhq/shared/src/utils/borrowMarketsResponse';
 import {
   memoizee,
   shareAsyncRead,
 } from '@onekeyhq/shared/src/utils/cacheUtils';
 import type { ISharedAsyncRead } from '@onekeyhq/shared/src/utils/cacheUtils';
-import { createFinalizedEvmTxReaders } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
-import type { IEarnFinalizedTxRead } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
@@ -171,8 +170,9 @@ import {
   EARN_EARNINGS_MAX_POSITIONS,
   EARN_EARNINGS_MIN_INTERVAL_MS,
   isEarnMsTimestamp,
-  isEarnServerErrorPermanent,
   isEarnServerErrorRateLimited,
+  isEarnServerErrorRejected,
+  isEarnServerErrorUnserved,
   parseEarnEarningsResponse,
   readEarnServerError,
 } from './utils/portfolioEarningsValidate';
@@ -493,49 +493,12 @@ class ServiceStaking extends ServiceBase {
     serviceName: 'simpleDb@earnFunding',
     loader: () =>
       import('../dbs/simple/entity/SimpleDbEntityEarnFunding').then(
-        ({ SimpleDbEntityEarnFunding }) =>
-          new SimpleDbEntityEarnFunding({
-            readFinalizedEvmTx: (params) =>
-              this.readFinalizedEarnFundingEvmTx(params),
-          }),
+        ({ SimpleDbEntityEarnFunding }) => new SimpleDbEntityEarnFunding(),
       ),
   });
 
-  private async readFinalizedEarnFundingEvmTx({
-    networkId,
-    address,
-    txId,
-  }: {
-    networkId: string;
-    address: string;
-    txId: string;
-  }): Promise<IEarnFinalizedTxRead> {
-    if (!this.backgroundApi?.serviceDApp?.proxyRPCCall) {
-      return 'unreadable';
-    }
-    try {
-      return await createFinalizedEvmTxReaders({
-        networkId,
-        address,
-        callProxyRpc: (params) =>
-          this.backgroundApi.serviceDApp.proxyRPCCall<unknown>(params),
-      }).readTx(txId);
-    } catch (error) {
-      defaultLogger.staking.page.workflowDiagnostic(
-        {
-          flow: 'funding',
-          step: 'pruneFailedSwap',
-          reason: 'readFinalizedRevertFailed',
-          networkId,
-        },
-        error,
-      );
-      return 'unreadable';
-    }
-  }
-
-  // EARN_CLIENT_FEATURES whose endpoint turned the client down this session
-  // (404 or a non-retryable code): off until the app restarts
+  // EARN_CLIENT_FEATURES whose endpoint this backend does not serve (404 and
+  // its kin): off until the app restarts
   private readonly earnClientFeaturesOff = new Set<IEarnClientFeature>();
 
   // Total earned per scope (getPortfolioEarnings), in memory only
@@ -752,13 +715,6 @@ class ServiceStaking extends ServiceBase {
     };
   }
 
-  // Read only: what holds a group, so a window can show it before a press
-  // whose claim it would turn down (LOANS-33)
-  @backgroundMethod()
-  async getEarnFundingGroup(group: string) {
-    return this.earnFunding.getGroupFunding(group);
-  }
-
   async getExternalEarnSwapAcceptance(params: {
     uuid: string;
     accountId: string;
@@ -783,9 +739,7 @@ class ServiceStaking extends ServiceBase {
         step: 'recordExternalAcceptance',
         attemptId: params.uuid,
         networkId: params.networkId,
-        reason: result.changedScope
-          ? 'conflictingAcceptance'
-          : 'noMatchingClaim',
+        reason: 'noMatchingClaim',
       });
     }
     return result.recorded;
@@ -794,10 +748,8 @@ class ServiceStaking extends ServiceBase {
   @backgroundMethod()
   async recoverEarnSwapFunding(scope: string) {
     const funding = await this.earnFunding.getFunding(scope);
-    if (platformEnv.isWeb && !globalThis.navigator?.locks) return funding;
     if (
       (funding?.status !== 'unknown' && funding?.status !== 'submitted') ||
-      (funding.status === 'unknown' && funding.txIdConflict) ||
       (funding.status === 'submitted' && funding.sourceTxFailed) ||
       !funding.swapTxUuid ||
       !funding.swapRecovery
@@ -857,8 +809,6 @@ class ServiceStaking extends ServiceBase {
 
   @backgroundMethod()
   async recoverEarnFundingDestination(scope: string) {
-    if (platformEnv.isWeb && !globalThis.navigator?.locks)
-      return this.earnFunding.getFunding(scope);
     const candidate =
       await this.earnFunding.getDestinationRecoveryCandidate(scope);
     if (!candidate) return this.earnFunding.getFunding(scope);
@@ -1076,10 +1026,6 @@ class ServiceStaking extends ServiceBase {
         throw error;
       });
     if (result.applied || result.funding?.status === 'unknown') {
-      let reason = result.applied ? 'applied' : 'claimUnchanged';
-      if (result.funding?.status === 'unknown' && result.funding.txIdConflict) {
-        reason = 'conflictingAcceptance';
-      }
       defaultLogger.staking.page.workflowDiagnostic({
         flow: 'funding',
         step: 'changeFunding',
@@ -1087,7 +1033,7 @@ class ServiceStaking extends ServiceBase {
           result.funding?.swapTxUuid ??
           result.funding?.destinationRecovery?.uuid ??
           attemptId,
-        reason,
+        reason: result.applied ? 'applied' : 'claimUnchanged',
       });
     }
     if (result.applied) {
@@ -2842,13 +2788,14 @@ class ServiceStaking extends ServiceBase {
     return features[feature] === true;
   }
 
-  // A failure that says the endpoint will never answer turns the feature off
-  // for the session, so a key turned on too early costs one request
+  // An endpoint this backend does not serve turns the feature off for the
+  // session, so a key turned on too early costs one request. A request the
+  // server turns down (400, INVALID_REQUEST, TOO_MANY_*) fails on its own.
   private tripEarnClientFeature(
     feature: IEarnClientFeature,
     error: unknown,
   ): boolean {
-    if (!isEarnServerErrorPermanent(readEarnServerError(error))) {
+    if (!isEarnServerErrorUnserved(readEarnServerError(error))) {
       return false;
     }
     this.earnClientFeaturesOff.add(feature);
@@ -5017,9 +4964,10 @@ class ServiceStaking extends ServiceBase {
   /**
    * The APY chart's series for a range (B16): cut and sampled by the server
    * while EARN_CLIENT_FEATURES.apyHistoryRange is on, `from` telling where a
-   * shorter history starts. Otherwise, or once the server turned the range
-   * down this session, the full series getApyHistory reads, with no `range`,
-   * for the chart to cut by time itself.
+   * shorter history starts. Otherwise the full series getApyHistory reads,
+   * with no `range`, for the chart to cut by time itself: when the server
+   * turns this range request down, and for the session once this backend
+   * does not serve ranges.
    */
   @backgroundMethod()
   async getApyHistoryForRange(params: {
@@ -5056,7 +5004,10 @@ class ServiceStaking extends ServiceBase {
         this.logEarnClientFeature('apyHistoryRange', 'invalidResponse');
       } catch (error) {
         if (!this.tripEarnClientFeature('apyHistoryRange', error)) {
-          throw error;
+          if (!isEarnServerErrorRejected(readEarnServerError(error))) {
+            throw error;
+          }
+          this.logEarnClientFeature('apyHistoryRange', 'requestFailed', error);
         }
       }
     }
@@ -5163,7 +5114,11 @@ class ServiceStaking extends ServiceBase {
         '/earn/v1/borrow/reserves',
         { params: query },
       );
-      return response.data.data;
+      // A payload without the sections the page needs goes on as it came,
+      // for the callers' isBorrowReservesPayloadUsable to turn down
+      return (
+        parseBorrowReservesPayload(response.data.data) ?? response.data.data
+      );
     };
     if (!shareDisplayRead) return load();
     const key = await this.getSharedEarnReadKey(client.defaults?.baseURL, {

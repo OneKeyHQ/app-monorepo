@@ -31,7 +31,7 @@ it.each<[IDepositTaskStepStatus, 'submitted' | 'unknown' | undefined]>([
   [{ type: 'sending' }, 'unknown'],
   [{ type: 'confirming', txid: 'tx' }, 'unknown'],
   [{ type: 'verifying', txid: 'tx' }, 'unknown'],
-  [{ type: 'unknown', chainConfirmed: false }, 'unknown'],
+  [{ type: 'unknown', txid: 'tx', chainConfirmed: false }, 'unknown'],
   [{ type: 'succeeded', txid: 'tx' }, 'submitted'],
 ])(
   'derives interruption feedback from the wrap step: %s',

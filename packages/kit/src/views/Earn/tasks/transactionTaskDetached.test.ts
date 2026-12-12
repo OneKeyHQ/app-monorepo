@@ -1,3 +1,5 @@
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+
 import { createEarnConfirmationTaskAdapter } from './confirmationTaskAdapter';
 import { createEarnSingleTransactionTaskState } from './singleTransactionTaskState';
 import { createEarnTransactionTaskController } from './transactionTaskController';
@@ -109,7 +111,7 @@ test('a verified late broadcast records the original attempt without handing off
     return { type: 'detached' };
   });
   await controller.run();
-  events?.onConfirmationCancelled('beforeSend');
+  events?.onConfirmationCancelled();
   expect(events?.onLateBroadcastAccepted('late-tx')).toBe(true);
   expect(controller.getTask().steps[0].status).toEqual({
     type: 'unknown',
@@ -125,7 +127,7 @@ test('late broadcast facts from an old attempt cannot change the current attempt
     return { type: 'detached' };
   });
   await controller.run();
-  callbacks[0].onConfirmationCancelled('beforeSend');
+  callbacks[0].onConfirmationCancelled();
   await controller.retry();
   expect(callbacks[0].onLateBroadcastAccepted('old-tx')).toBe(false);
   expect(controller.getTask().steps[0].status).toEqual({
@@ -133,20 +135,20 @@ test('late broadcast facts from an old attempt cannot change the current attempt
   });
 });
 
-test('conflicting late broadcast facts are retained as an unknown outcome', async () => {
+test('a second hash for a send already followed is ignored', async () => {
   let events: IConfirmContext | undefined;
   const { controller } = createHarness(async (context) => {
     events = context;
     return { type: 'detached' };
   });
   await controller.run();
-  events?.onConfirmationCancelled('unknown');
+  events?.onConfirmationCancelled();
   expect(events?.onLateBroadcastAccepted('tx-1')).toBe(true);
   expect(events?.onLateBroadcastAccepted('tx-2')).toBe(false);
   expect(controller.getTask().steps[0].status).toEqual({
     type: 'unknown',
+    txid: 'tx-1',
     chainConfirmed: false,
-    txidConflict: ['tx-1', 'tx-2'],
   });
 });
 
@@ -157,7 +159,7 @@ test('a late success after cancellation cannot hand off the original attempt', a
     return { type: 'detached' };
   });
   await controller.run();
-  events?.onConfirmationCancelled('unknown');
+  events?.onConfirmationCancelled();
   expect(events?.onSubmitted('late-tx')).toBe(true);
   expect(controller.getTask().steps[0].status).toEqual({
     type: 'unknown',
@@ -183,7 +185,7 @@ test('cancellation before navigation starts is known not to have sent', async ()
 
 test('synchronous navigation failure is retained when navigation later resolves', async () => {
   const { controller } = createHarness(async ({ onConfirmationFailed }) => {
-    onConfirmationFailed('beforeSend');
+    onConfirmationFailed();
     return { type: 'detached' };
   });
   await controller.run();
@@ -193,18 +195,17 @@ test('synchronous navigation failure is retained when navigation later resolves'
   });
 });
 
-test('later uncertain cancellation accepts a late transaction id without another send', async () => {
+// Plain Cancel never leaves the step "pending": it is over, and retryable
+test('a confirmation closed mid-send ends cancelled and still takes its late hash', async () => {
   let events: IConfirmContext | undefined;
   const { controller } = createHarness(async (context) => {
     events = context;
     return { type: 'detached' };
   });
   await controller.run();
-  events?.onConfirmationCancelled('unknown');
-  expect(controller.getTask().steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
+  events?.onSendObserved();
+  events?.onConfirmationCancelled();
+  expect(controller.getTask().steps[0].status).toEqual({ type: 'cancelled' });
   expect(events?.onSubmitted('late-tx')).toBe(true);
   expect(controller.getTask().steps[0].status).toEqual({
     type: 'unknown',
@@ -213,7 +214,7 @@ test('later uncertain cancellation accepts a late transaction id without another
   });
 });
 
-test('a scope change after handoff retains unknown and accepts a late transaction id', async () => {
+test('a scope change after handoff ends the step and accepts a late transaction id', async () => {
   let events: IConfirmContext | undefined;
   const { controller, setCurrent, onStaleChange } = createHarness(
     async (context) => {
@@ -224,15 +225,12 @@ test('a scope change after handoff retains unknown and accepts a late transactio
   await controller.run();
   setCurrent(false);
   controller.cancel();
-  expect(controller.getTask().steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
+  expect(controller.getTask().steps[0].status).toEqual({ type: 'cancelled' });
   expect(events?.onSubmitted('late-tx')).toBe(true);
   expect(onStaleChange).toHaveBeenCalled();
 });
 
-test('success without an id remains unknown', async () => {
+test('success without an id leaves nothing to follow', async () => {
   let events: IConfirmContext | undefined;
   const { controller } = createHarness(async (context) => {
     events = context;
@@ -240,10 +238,7 @@ test('success without an id remains unknown', async () => {
   });
   await controller.run();
   expect(events?.onSubmitted('')).toBe(false);
-  expect(controller.getTask().steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
+  expect(controller.getTask().steps[0].status).toEqual({ type: 'cancelled' });
 });
 
 test('old attempt events do not mutate a new attempt', async () => {
@@ -253,10 +248,10 @@ test('old attempt events do not mutate a new attempt', async () => {
     return { type: 'detached' };
   });
   await controller.run();
-  callbacks[0].onConfirmationCancelled('beforeSend');
+  callbacks[0].onConfirmationCancelled();
   await controller.retry();
   callbacks[0].onSubmitted('old-tx');
-  callbacks[0].onConfirmationFailed('unknown');
+  callbacks[0].onConfirmationFailed();
   expect(controller.getTask().steps[0].status).toEqual({
     type: 'awaitingUser',
   });
@@ -273,14 +268,11 @@ test('observing a send does not guard or claim a submission', async () => {
   events?.onSendObserved();
   expect(controller.getTask().steps[0].status).toEqual({ type: 'sending' });
   controller.cancel();
-  expect(controller.getTask().steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
+  expect(controller.getTask().steps[0].status).toEqual({ type: 'cancelled' });
   expect(events?.onSubmitted('late-tx')).toBe(true);
 });
 
-test('cancellation while navigation is unresolved does not claim the transaction was not sent', async () => {
+test('cancellation while navigation is unresolved still takes a late hash', async () => {
   let events: IConfirmContext | undefined;
   let resolveNavigation: (() => void) | undefined;
   const navigation = new Promise<void>((resolve) => {
@@ -294,10 +286,7 @@ test('cancellation while navigation is unresolved does not claim the transaction
   const run = controller.run();
   await Promise.resolve();
   controller.cancel();
-  expect(controller.getTask().steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
+  expect(controller.getTask().steps[0].status).toEqual({ type: 'cancelled' });
   resolveNavigation?.();
   await run;
   expect(events?.onSubmitted('late-tx')).toBe(true);
@@ -310,7 +299,7 @@ test('a confirmed pre-send cancellation stays cancellable', async () => {
     return { type: 'detached' };
   });
   await controller.run();
-  events?.onConfirmationCancelled('beforeSend');
+  events?.onConfirmationCancelled();
   expect(controller.getTask().steps[0].status).toEqual({ type: 'cancelled' });
 });
 
@@ -332,17 +321,22 @@ type INavigationCallbacks = {
   onFail: (error: Error) => void;
   onCancel: () => void;
   onSendObserved: () => void;
+  onSendBlocked: () => void;
+  onSendFailed: (error: Error) => void;
+  close: () => BeforeSendAbortError;
 };
 
 function createConfirmationAdapter({
   navigate,
   onSuccess,
   onFail,
+  onCancel,
   onObserverError,
 }: {
   navigate: (callbacks: INavigationCallbacks) => Promise<void>;
   onSuccess?: (data: IResult) => void | Promise<void>;
   onFail?: (error: Error) => void;
+  onCancel?: () => void;
   onObserverError?: (error: unknown) => void;
 }) {
   return createEarnConfirmationTaskAdapter<
@@ -356,12 +350,81 @@ function createConfirmationAdapter({
     navigate: async (_payload, callbacks) => navigate(callbacks),
     onSuccess,
     onFail,
+    onCancel,
     onObserverError: onObserverError ?? jest.fn(),
     getTxid: (data) => data.txid,
-    failureCertainty: () => 'beforeSend',
-    cancellationCertainty: () => 'unknown',
   });
 }
+
+// A wrong password, a watch-only account or an RPC error fails the attempt,
+// not the step: Confirm works again on the same page
+test('adapter leaves the confirmation open after a failed attempt and sends on the next', async () => {
+  let callbacks: INavigationCallbacks | undefined;
+  const onFail = jest.fn();
+  const { adapter, start } = createConfirmationAdapter({
+    navigate: async (value) => {
+      callbacks = value;
+    },
+    onFail,
+  });
+  const { controller } = createHarness(adapter);
+  await start(controller.run);
+  const status = () => controller.getTask().steps[0].status;
+  callbacks?.onSendObserved();
+  expect(status()).toEqual({ type: 'sending' });
+  const failure = new Error('wrong password');
+  callbacks?.onSendFailed(failure);
+  expect(onFail).toHaveBeenCalledWith(failure, undefined);
+  expect(status()).toEqual({ type: 'awaitingUser' });
+  callbacks?.onSendObserved();
+  callbacks?.onSendBlocked();
+  expect(status()).toEqual({ type: 'awaitingUser' });
+  callbacks?.onSendObserved();
+  await callbacks?.onSuccess({ txid: 'tx' });
+  expect(status()).toEqual({ type: 'handedOff', txid: 'tx' });
+});
+
+test('adapter ends a confirmation closed before Confirm as cancelled', async () => {
+  let callbacks: INavigationCallbacks | undefined;
+  const onCancel = jest.fn();
+  const { adapter, start } = createConfirmationAdapter({
+    navigate: async (value) => {
+      callbacks = value;
+    },
+    onCancel,
+  });
+  const { controller } = createHarness(adapter);
+  await start(controller.run);
+  callbacks?.onCancel();
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(controller.getTask().steps[0].status).toEqual({ type: 'cancelled' });
+});
+
+test('adapter closes the confirmation of a step that is over instead of sending', async () => {
+  let callbacks: INavigationCallbacks | undefined;
+  const onCancel = jest.fn();
+  const { adapter, start } = createConfirmationAdapter({
+    navigate: async (value) => {
+      callbacks = value;
+    },
+    onCancel,
+  });
+  const { controller } = createHarness(adapter);
+  await start(controller.run);
+  controller.cancel();
+  let thrown: unknown;
+  try {
+    callbacks?.onSendObserved();
+  } catch (error) {
+    thrown = error;
+  }
+  expect(thrown).toBeInstanceOf(BeforeSendAbortError);
+  expect(onCancel).not.toHaveBeenCalled();
+  // The page runs the abort as it closes, and reports no cancel after it
+  expect((thrown as BeforeSendAbortError).onAbort()).toBe(true);
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(callbacks?.close()).toBeInstanceOf(BeforeSendAbortError);
+});
 
 test('adapter navigation resolves before later order recording and original success callback', async () => {
   let callbacks: INavigationCallbacks | undefined;
@@ -448,8 +511,6 @@ test('adapter rejects navigation when payload preparation fails', async () => {
     navigate: async () => undefined,
     onObserverError: jest.fn(),
     getTxid: (data) => data.txid,
-    failureCertainty: () => 'beforeSend',
-    cancellationCertainty: () => 'unknown',
   });
   const { controller } = createHarness(adapter);
   const run = controller.run();
@@ -507,8 +568,6 @@ test('scope invalidation after payload preparation settles navigation without op
     navigate,
     onObserverError: jest.fn(),
     getTxid: (data) => data.txid,
-    failureCertainty: () => 'beforeSend',
-    cancellationCertainty: () => 'unknown',
   });
   const { controller, setCurrent } = createHarness(adapter);
   const run = controller.run();
@@ -578,8 +637,6 @@ test('late success callbacks retain their own prepared order payload', async () 
       },
       onObserverError: jest.fn(),
       getTxid: (data) => data.txid,
-      failureCertainty: () => 'beforeSend',
-      cancellationCertainty: () => 'unknown',
     });
     const state = createEarnSingleTransactionTaskState({
       taskId: orderId,
@@ -630,7 +687,7 @@ test('late success callbacks retain their own prepared order payload', async () 
   });
 });
 
-test('txid extraction error is reported and leaves a successful callback unknown', async () => {
+test('txid extraction error is reported and leaves nothing to follow', async () => {
   let callbacks: INavigationCallbacks | undefined;
   const extractionError = new Error('txid extraction failed');
   const onObserverError = jest.fn();
@@ -651,16 +708,11 @@ test('txid extraction error is reported and leaves a successful callback unknown
     getTxid: () => {
       throw extractionError;
     },
-    failureCertainty: () => 'beforeSend',
-    cancellationCertainty: () => 'unknown',
   });
   const { controller } = createHarness(adapter);
   await start(controller.run);
   await callbacks?.onSuccess({ txid: 'tx' });
   expect(onSuccess).toHaveBeenCalledTimes(1);
   expect(onObserverError).toHaveBeenCalledWith(extractionError);
-  expect(controller.getTask().steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
+  expect(controller.getTask().steps[0].status).toEqual({ type: 'cancelled' });
 });

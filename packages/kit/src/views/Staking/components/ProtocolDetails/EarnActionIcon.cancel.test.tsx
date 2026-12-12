@@ -16,10 +16,6 @@ import {
 } from '@onekeyhq/shared/types/staking';
 
 import { EarnSheetPageContext } from '../../../Earn/pages/EarnRouter/phone/earnSheetPageContext';
-import {
-  getWithdrawSendKey,
-  withdrawSendRegistry,
-} from '../../earnWithdrawTask/withdrawSendRegistry';
 import { useHandleClaim } from '../../pages/ProtocolDetails/useHandleClaim';
 
 import { EarnActionIcon } from './EarnActionIcon';
@@ -260,84 +256,6 @@ describe('EarnActionIcon cancel withdrawal', () => {
 
     expect(mockWithdraw).not.toHaveBeenCalled();
     expect(onActionSuccess).not.toHaveBeenCalled();
-  });
-
-  // WD-FOREIGN-3: a direct cancellation cannot go out again while a
-  // withdrawal of this position may already be out
-  it.each(['button', 'trigger'] as const)(
-    'holds a direct cancellation from the %s while a withdrawal of this position is unknown',
-    async (entry) => {
-      const key = getWithdrawSendKey({
-        accountId: 'account-1',
-        networkId,
-        provider: 'native',
-        vault: protocolInfo.vault,
-      });
-      const screen = render(
-        <EarnActionIcon
-          actionIcon={cancelAction}
-          protocolInfo={{ ...protocolInfo, provider: 'native' }}
-          trigger={
-            entry === 'trigger'
-              ? ({ onPress, disabled }) => (
-                  <button type="button" onClick={onPress} disabled={disabled}>
-                    取消
-                  </button>
-                )
-              : undefined
-          }
-        />,
-      );
-      const button = screen.getByRole('button', { name: '取消' });
-      act(() =>
-        withdrawSendRegistry.block(key, 'unknown-send', {
-          accountId: 'account-1',
-          networkId,
-          uuids: ['u1'],
-        }),
-      );
-      try {
-        expect(button.hasAttribute('disabled')).toBe(true);
-        await act(async () => {
-          fireEvent.click(button);
-        });
-        expect(mockWithdraw).not.toHaveBeenCalled();
-      } finally {
-        act(() => {
-          withdrawSendRegistry.settle(key, 'unknown-send');
-        });
-      }
-      expect(button.hasAttribute('disabled')).toBe(false);
-      fireEvent.click(button);
-      await waitFor(() => expect(mockWithdraw).toHaveBeenCalledTimes(1));
-    },
-  );
-
-  // The picker shows the hold and holds its requests itself
-  it('still opens the request picker while a withdrawal of this position is unknown', () => {
-    const key = getWithdrawSendKey({
-      accountId: 'account-1',
-      networkId,
-      provider: 'etherfi',
-      vault: protocolInfo.vault,
-    });
-    withdrawSendRegistry.block(key, 'unknown-send', {
-      accountId: 'account-1',
-      networkId,
-      uuids: ['u1'],
-    });
-    try {
-      const screen = render(
-        <EarnActionIcon
-          actionIcon={cancelAction}
-          protocolInfo={protocolInfo}
-        />,
-      );
-      fireEvent.click(screen.getByRole('button', { name: '取消' }));
-      expect(mockPushModal).toHaveBeenCalledTimes(1);
-    } finally {
-      withdrawSendRegistry.settle(key, 'unknown-send');
-    }
   });
 
   // P490: on the vault page the Earn panel pushes, the picker goes on the

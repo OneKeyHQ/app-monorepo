@@ -232,7 +232,7 @@ describe('the outcome of a replaced funding transaction', () => {
     ).resolves.toEqual({ type: 'executed', txId: '0xb' });
   });
 
-  it('records sanitized workflowDiagnostic warnings when receipt, replacement, or finalized nonce reads throw', async () => {
+  it('records sanitized workflowDiagnostic warnings when receipt, replacement, or nonce reads throw', async () => {
     const spy = jest.spyOn(defaultLogger.staking.page, 'workflowDiagnostic');
     const rpcErr = Object.assign(new OneKeyLocalError('secret 0xdeadbeef'), {
       code: -32_602,
@@ -290,7 +290,7 @@ describe('the outcome of a replaced funding transaction', () => {
         {
           flow: 'funding',
           step: 'resolveEarnFundingTxOutcome',
-          reason: 'readFinalizedNonceFailed',
+          reason: 'readNonceFailed',
           networkId: 'evm--59144',
         },
         rpcErr,

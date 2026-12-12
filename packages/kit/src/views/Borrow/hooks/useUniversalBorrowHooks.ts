@@ -15,6 +15,7 @@ import {
 import { useEarnRiskWarningGate } from '@onekeyhq/kit/src/views/Staking/components/EarnRiskWarningDialog';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IModalSendParamList } from '@onekeyhq/shared/src/routes';
@@ -428,7 +429,7 @@ export function useUniversalBorrowRepayWithCollateral({
       signal,
       onCancelled,
       onFailed,
-      onSafePreSendFailed,
+      onSendBlocked,
     }: {
       encodedTx?: IEncodedTx;
       stakingInfo?: IStakingInfo;
@@ -442,9 +443,12 @@ export function useUniversalBorrowRepayWithCollateral({
         fact: IBroadcastAcceptedFact,
       ) => Promise<boolean>;
       signal?: AbortSignal;
+      // The confirmation is over: the user closed it
       onCancelled?: () => void;
+      // The confirmation never opened
       onFailed?: () => void;
-      onSafePreSendFailed: () => void;
+      // An attempt failed on the open confirmation, which stays for another
+      onSendBlocked: () => void;
     }): Promise<ITxConfirmResult> =>
       new Promise((resolve, reject) => {
         let settled = false;
@@ -482,12 +486,26 @@ export function useUniversalBorrowRepayWithCollateral({
           return;
         }
         signal?.addEventListener('abort', onAbort, { once: true });
+        // The form this confirmation belongs to has moved on, or its step is
+        // over: the page closes
+        const closeStale = () =>
+          new BeforeSendAbortError('Borrow confirmation closed', () => {
+            onAbort();
+            return true;
+          });
 
         void navigationToTxConfirm({
           encodedTx,
           stakingInfo,
           isNavigationCurrent: isCurrent,
-          onBeforeSend: beforeSend,
+          onBeforeSend: async () => {
+            if (settled || !isCurrent()) throw closeStale();
+            try {
+              await beforeSend();
+            } catch (error) {
+              throw settled || !isCurrent() ? closeStale() : error;
+            }
+          },
           onLateBroadcastAccepted: onLateBroadcastAccepted
             ? async (fact) => {
                 if (successTxid && successTxid === fact.txid) return;
@@ -529,12 +547,12 @@ export function useUniversalBorrowRepayWithCollateral({
               rejectOnce(error);
             }
           },
-          onSafePreSendFail: (error) => {
-            try {
-              if (!settled) onSafePreSendFailed();
-            } finally {
-              rejectOnce(error);
-            }
+          // As any send's, a failed attempt leaves the page open for another
+          onConfirmationFail: () => {
+            if (!settled) onSendBlocked();
+          },
+          onSafePreSendFail: () => {
+            if (!settled) onSendBlocked();
           },
           onCancel: () => {
             try {
@@ -662,7 +680,6 @@ export function useUniversalBorrowRepayWithCollateral({
           );
         };
         let entry = borrowCollateralRepayRegistry.findReservation(key);
-        if (entry?.type === 'conflict') return pending();
         if (entry) {
           const first = entry.controller.getTask().steps[0];
           // Only the unsigned LUT builder can fail before any confirmation exists.
@@ -707,7 +724,7 @@ export function useUniversalBorrowRepayWithCollateral({
           const task = createTask(needsSetupLut ? 'setup' : 'direct');
           const reservation = borrowCollateralRepayRegistry.reserve(key, task);
           if (reservation.type !== 'reserved') return pending();
-          entry = { type: 'owned', controller: task, token: reservation.token };
+          entry = { controller: task, token: reservation.token };
         }
         let task = entry.controller;
         let reservationToken = entry.token;
@@ -741,7 +758,7 @@ export function useUniversalBorrowRepayWithCollateral({
             onLateBroadcastAccepted,
             onCancelled,
             onFailed,
-            onSafePreSendFailed,
+            onSendBlocked,
           }) => {
             const setupInfo = buildBorrowTrackingStakingInfo({
               stakingInfo,
@@ -755,7 +772,7 @@ export function useUniversalBorrowRepayWithCollateral({
               signal,
               onCancelled,
               onFailed,
-              onSafePreSendFailed,
+              onSendBlocked,
               onLateBroadcastAccepted: async (fact) => {
                 if (
                   fact.accountId !== accountId ||
@@ -880,7 +897,7 @@ export function useUniversalBorrowRepayWithCollateral({
             onLateBroadcastAccepted,
             onCancelled,
             onFailed,
-            onSafePreSendFailed,
+            onSendBlocked,
             onCompleted,
             onCallbackFailed,
             recordRepay,
@@ -965,7 +982,7 @@ export function useUniversalBorrowRepayWithCollateral({
               signal,
               onCancelled,
               onFailed,
-              onSafePreSendFailed,
+              onSendBlocked,
               onLateBroadcastAccepted: async (fact) => {
                 if (
                   fact.accountId !== accountId ||
@@ -1063,64 +1080,26 @@ export function useUniversalBorrowRepayWithCollateral({
             detach();
           }
         }
-        if (!sameSetupRoute(task)) {
-          const previous = task.getTask();
-          if (previous.identity.accountId !== accountId) return pending();
-          const priorRepay = previous.steps.find((step) => step.id === 'repay');
-          const recordedLateRepay =
-            priorRepay?.status.type === 'unknown' &&
-            'txid' in priorRepay.status &&
-            Boolean(priorRepay.status.txid) &&
-            !(
-              'txidConflict' in priorRepay.status &&
-              priorRepay.status.txidConflict
-            ) &&
-            previous.facts?.repayCallback === 'completed';
-          const active = previous.steps.some(
-            (step) =>
-              [
-                'preparing',
-                'awaitingUser',
-                'sending',
-                'confirming',
-                'verifying',
-                'executing',
-                'checking',
-              ].includes(step.status.type) ||
-              (step.kind !== 'wait' &&
-                step.status.type === 'unknown' &&
-                !(step.id === 'repay' && recordedLateRepay)),
+        // A step that is running, or whose confirmation is open
+        const isRunning = (snapshot: {
+          steps: { status: { type: string } }[];
+        }) =>
+          snapshot.steps.some((step) =>
+            [
+              'preparing',
+              'awaitingUser',
+              'sending',
+              'confirming',
+              'verifying',
+              'executing',
+              'checking',
+            ].includes(step.status.type),
           );
-          if (
-            active ||
-            (priorRepay?.status.type === 'handedOff' &&
-              previous.facts?.repayCallback !== 'completed')
-          )
+        if (!sameSetupRoute(task)) {
+          // What another route left behind steps aside for this one, unless
+          // it is still running
+          if (isRunning(task.getTask()) || isRunning(task.getSetupTask()))
             return pending();
-          const setup = task.getSetupTask();
-          if (setup.steps.some((step) => step.id === 'setup')) {
-            const setupStep = setup.steps.find((step) => step.id === 'setup');
-            const cancelledBeforeSend =
-              setupStep?.status.type === 'cancelled' &&
-              setup.facts?.recording === 'notStarted' &&
-              setup.facts.finality === 'notQueried';
-            if (!cancelledBeforeSend) {
-              // Remote order sync failure does not make a finalized LUT ambiguous.
-              if (
-                setup.facts?.recording !== 'saved' &&
-                setup.facts?.recording !== 'remoteUnknown' &&
-                setup.facts?.recording !== 'notTracked'
-              )
-                return pending();
-              const finality =
-                setup.facts.finality === 'pending'
-                  ? await task.refreshSetupFinality(makeOwner(task, false))
-                  : setup.facts.finality;
-              if (!isCurrent()) return false;
-              if (finality !== 'confirmed' && finality !== 'failed')
-                return pending();
-            }
-          }
           const replacement = createTask(needsSetupLut ? 'setup' : 'direct');
           const nextToken = borrowCollateralRepayRegistry.replace(
             key,
@@ -1193,21 +1172,7 @@ export function useUniversalBorrowRepayWithCollateral({
           if (finality === 'unavailable') return pending();
         }
         if (task.getSetupTask().facts?.finality === 'failed') {
-          const priorRepay = task
-            .getTask()
-            .steps.find((step) => step.id === 'repay');
-          if (
-            priorRepay &&
-            [
-              'awaitingUser',
-              'sending',
-              'confirming',
-              'verifying',
-              'unknown',
-              'handedOff',
-            ].includes(priorRepay.status.type)
-          )
-            return pending();
+          if (isRunning(task.getTask())) return pending();
           const next = createTask('setup');
           const nextToken = borrowCollateralRepayRegistry.replace(
             key,
@@ -1226,49 +1191,31 @@ export function useUniversalBorrowRepayWithCollateral({
         ) {
           const result = await runTask(task, true);
           if (!isCurrent()) return false;
-          if (result === 'busy' || !hasReusableCollateralSetup(task))
-            return pending();
-        }
-        if (changed) {
-          const current = task.getTask();
-          const repay = current.steps[current.currentStepIndex];
-          if (
-            repay?.id === 'repay' &&
-            repay.status.type === 'unknown' &&
-            'txid' in repay.status &&
-            repay.status.txid &&
-            current.facts?.repayCallback === 'completed'
-          ) {
-            const result = await runTask(task, false);
-            if (!isCurrent()) return false;
-            if (result !== 'started') return pending();
+          if (result === 'busy') return pending();
+          if (!hasReusableCollateralSetup(task)) {
+            const setupStep = task
+              .getSetupTask()
+              .steps.find((step) => step.id === 'setup');
+            // Closed, or failed with its error shown: nothing is on its way
+            return setupStep?.status.type === 'cancelled' ||
+              setupStep?.status.type === 'failed'
+              ? false
+              : pending();
           }
         }
+        const resting = task.getTask();
+        const restingStep = resting.steps[resting.currentStepIndex];
+        // A repay that went out with no result followed is over for this
+        // press: the next one starts from a fresh quote
+        const repaySent =
+          restingStep?.id === 'repay' && restingStep.status.type === 'unknown';
         if (
           changed ||
-          task.getTask().currentStepIndex >= task.getTask().steps.length
+          repaySent ||
+          resting.currentStepIndex >= resting.steps.length
         ) {
-          const current = task.getTask();
-          const repay = current.steps.find((step) => step.id === 'repay');
-          if (
-            repay &&
-            [
-              'awaitingUser',
-              'sending',
-              'confirming',
-              'verifying',
-              'unknown',
-            ].includes(repay.status.type)
-          )
-            return pending();
-          if (
-            repay?.status.type === 'handedOff' &&
-            current.facts?.repayCallback !== 'completed'
-          )
-            return pending();
+          if (isRunning(resting)) return pending();
           const hasSetup = hasReusableCollateralSetup(task);
-          if (!hasSetup && current.steps.some((step) => step.id === 'setup'))
-            return pending();
           let preparation: 'setup' | 'freshQuote' | 'direct' = 'direct';
           if (hasSetup) preparation = 'freshQuote';
           else if (needsSetupLut) preparation = 'setup';

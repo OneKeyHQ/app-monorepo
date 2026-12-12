@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
@@ -43,7 +42,6 @@ import {
   useUniversalBorrowWithdraw,
 } from '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowHooks';
 import { EarnAprSuffixText } from '@onekeyhq/kit/src/views/Earn/components/EarnAprSuffixText';
-import { EarnFundingUnknownNotice } from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import {
   getEarnAnalyticsLayout,
   useIsEarnDesktopDesign,
@@ -75,7 +73,6 @@ import {
 } from '../../../components/EarnWithdrawOrderForm';
 import { useWithdrawOrderInWindow } from '../../../components/EarnWithdrawOrderForm.utils';
 import { ProtocolSwitchRow } from '../../../components/UniversalStake/ProtocolSwitchRow';
-import { useWithdrawSendHold } from '../../../earnWithdrawTask/useWithdrawSendHold';
 import { useBorrowApiParams } from '../../../hooks/useBorrowApiParams';
 import { useEarnWithdrawAssets } from '../../../hooks/useEarnWithdrawAssets';
 import { useUniversalWithdraw } from '../../../hooks/useUniversalHooks';
@@ -153,7 +150,6 @@ export const WithdrawSection = ({
   offerSwitch,
   isEarnLending,
   actionLabel,
-  onRefreshTokenInfo,
 }: {
   accountId: string;
   networkId: string;
@@ -193,8 +189,6 @@ export const WithdrawSection = ({
   // The position's protocol, named in a row under the amount box (a modal
   // for one side of a position)
   offerSwitch?: ReactNode;
-  // Reads the position again (a Recheck of a withdrawal whose send is unknown)
-  onRefreshTokenInfo?: () => void;
 }) => {
   const intl = useIntl();
   // Early return if no tokenInfo or protocolInfo
@@ -1512,28 +1506,6 @@ export const WithdrawSection = ({
     ],
   );
 
-  // A withdrawal from this position whose send may have gone out without a
-  // result holds the form in place until a Recheck finds it on record or the
-  // user lets it go (T5). History stays on the title bar's clock.
-  const withdrawHold = useWithdrawSendHold(
-    !isBorrowWithdraw && accountId && networkId && providerName
-      ? { accountId, networkId, provider: providerName, vault }
-      : undefined,
-    onRefreshTokenInfo,
-  );
-  const unknownWithdrawNotice = withdrawHold.notice ? (
-    <EarnFundingUnknownNotice {...withdrawHold.notice} />
-  ) : null;
-  const withdrawBeforeFooter =
-    unknownWithdrawNotice && beforeFooter ? (
-      <YStack gap="$3">
-        {beforeFooter}
-        {unknownWithdrawNotice}
-      </YStack>
-    ) : (
-      (unknownWithdrawNotice ?? beforeFooter)
-    );
-
   // A provider that withdraws per stake lists its stakes where the amount
   // box is: in the window, on the details page's form (STAKE-03) and in the
   // phone's withdraw sheet once it ships (P252)
@@ -1621,10 +1593,10 @@ export const WithdrawSection = ({
         networkId={networkId}
         protocolInfo={protocolInfo}
         tokenInfo={tokenInfo}
-        isDisabled={isDisabled || withdrawHold.isBlocked}
+        isDisabled={isDisabled}
         isInModalContext={isInModalContext}
         offerSwitch={shownOfferSwitch}
-        beforeFooter={withdrawBeforeFooter}
+        beforeFooter={beforeFooter}
         footerActionOverride={footerActionOverride}
         showApyDetail={showApyDetail}
         actionLabel={actionLabel}
@@ -1774,8 +1746,8 @@ export const WithdrawSection = ({
               : undefined
           }
           protocolVault={protocolInfo?.vault ?? ''}
-          isDisabled={isDisabled || withdrawHold.isBlocked}
-          beforeFooter={withdrawBeforeFooter}
+          isDisabled={isDisabled}
+          beforeFooter={beforeFooter}
           footerActionOverride={footerActionOverride}
           showApyDetail={showApyDetail}
           isInModalContext={isInModalContext}

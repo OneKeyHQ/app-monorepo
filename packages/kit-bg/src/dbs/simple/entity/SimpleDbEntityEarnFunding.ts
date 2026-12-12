@@ -10,7 +10,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import appStorageUtils from '@onekeyhq/shared/src/storage/appStorageUtils';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isEarnSwapRecovery } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
-import type { IEarnFinalizedTxRead } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import { EARN_FUNDING_MAX_REPLACEMENTS } from '@onekeyhq/shared/types/earn/funding';
@@ -41,20 +40,14 @@ import type {
   ITableUpsertOptions,
 } from '../tableStore/types';
 
-export type IEarnFundingFinalizedTxReader = (params: {
-  networkId: string;
-  address: string;
-  txId: string;
-}) => Promise<IEarnFinalizedTxRead>;
-
 type IFundingRecord = {
   attemptId: string;
   updatedAt?: number;
+  // Only on rows written while a market's steps shared a group
   group?: string;
   source?: IEarnFundingReceipt;
   state: IEarnFundingState;
   externalAcceptedTxId?: string;
-  externalAcceptanceConflict?: true;
 };
 type IFundingRecords = Record<string, IFundingRecord>;
 
@@ -73,8 +66,9 @@ interface IEarnFundingRow {
 const MAX_FUNDING_RECORDS = 256;
 const MAX_FUNDING_BYTES = 8 * 1024 * 1024;
 const FAILED_FUNDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_EVM_PRUNE_CHECKS_PER_CLAIM = 4;
-const EVM_PRUNE_CHECK_TIMEOUT_MS = 5000;
+// A claim that never got its hash is a confirmation that was left open or
+// closed with the app: it is dropped once this old
+const STALE_CLAIM_TTL_MS = 24 * 60 * 60 * 1000;
 const EARN_FUNDING_LOCK_KEY = getEarnLegacyEntityKey('earnFunding');
 
 type IFundingUpdate =
@@ -244,12 +238,6 @@ function isValidRecord(record: unknown): record is IFundingRecord {
   )
     return false;
   if (
-    'externalAcceptanceConflict' in record &&
-    record.externalAcceptanceConflict !== undefined &&
-    record.externalAcceptanceConflict !== true
-  )
-    return false;
-  if (
     'group' in record &&
     record.group !== undefined &&
     !isValidId(record.group, 2048)
@@ -338,6 +326,58 @@ function validateStoredRecordsMap(data: unknown): IFundingRecords {
   return data as IFundingRecords;
 }
 
+/**
+ * A stored record as this build reads it. The conflict states earlier builds
+ * wrote could never be left: a hash the wallet reported is a submitted
+ * transaction, and any other such record is a claim with no hash again.
+ */
+function normalizeStoredRecord(parsed: unknown): unknown {
+  if (!parsed || typeof parsed !== 'object' || !('state' in parsed)) {
+    return parsed;
+  }
+  const { externalAcceptanceConflict: _conflict, ...record } = parsed as Record<
+    string,
+    unknown
+  >;
+  if (!record.state || typeof record.state !== 'object') return parsed;
+  const { txIdConflict: _txIdConflict, ...state } = record.state as Record<
+    string,
+    unknown
+  >;
+  if (
+    state.status === 'unknown' &&
+    isValidId(record.externalAcceptedTxId) &&
+    state.swapRecovery !== undefined
+  ) {
+    return {
+      ...record,
+      state: {
+        ...state,
+        status: 'submitted',
+        txId: record.externalAcceptedTxId,
+      },
+    };
+  }
+  return { ...record, state };
+}
+
+function readStoredRecord(parsed: unknown): IFundingRecord | undefined {
+  const record = normalizeStoredRecord(parsed);
+  return isValidRecord(record) ? record : undefined;
+}
+
+// What can be read of the stored map: a record this build cannot read (a
+// newer schema, or damage) is left out, so it never holds the others
+function readStoredRecordsMap(data: unknown): IFundingRecords {
+  const records: IFundingRecords = {};
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return records;
+  for (const [scope, value] of Object.entries(data)) {
+    const record = isValidId(scope, 2048) ? readStoredRecord(value) : undefined;
+    if (record) records[scope] = record;
+  }
+  return records;
+}
+
 function toEarnFundingRow(
   scope: string,
   record: IFundingRecord,
@@ -369,22 +409,32 @@ function toEarnFundingRow(
   };
 }
 
-function fromEarnFundingRow(row: IEarnFundingRow): IFundingRecord {
-  if (!isValidId(row.scope, 2048) || typeof row.recordJson !== 'string') {
-    throw new OneKeyLocalError('Invalid stored Earn funding state');
+// A stored row; undefined for one this build cannot read, which the next
+// claim deletes
+function readEarnFundingRow(
+  row: IEarnFundingRow | undefined,
+): IFundingRecord | undefined {
+  if (
+    !row ||
+    !isValidId(row.scope, 2048) ||
+    typeof row.recordJson !== 'string'
+  ) {
+    return undefined;
   }
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(row.recordJson);
+    return readStoredRecord(JSON.parse(row.recordJson));
   } catch {
-    throw new OneKeyLocalError(
-      'simpledb: invalid persisted data (earnFunding)',
-    );
+    return undefined;
   }
-  if (!isValidRecord(parsed)) {
+}
+
+// A row this code built: a record it cannot read back is a bug to surface
+function fromEarnFundingRow(row: IEarnFundingRow): IFundingRecord {
+  const record = readEarnFundingRow(row);
+  if (!record) {
     throw new OneKeyLocalError('Invalid stored Earn funding state');
   }
-  return parsed;
+  return record;
 }
 
 function computeTotalSerializedBytes(rows: readonly IEarnFundingRow[]): number {
@@ -460,7 +510,8 @@ function applyChange(
 ): IFundingRecord | undefined {
   if (change.type === 'claim') {
     if (
-      current ||
+      // A claim with no hash holds nothing: the next one takes its place
+      (current && current.state.status !== 'unknown') ||
       !isValidId(change.attemptId) ||
       (change.intentAmount !== undefined &&
         !isValidAmount(change.intentAmount)) ||
@@ -477,7 +528,6 @@ function applyChange(
       return current;
     return {
       attemptId: change.attemptId,
-      group: change.group,
       source: change.source,
       state: {
         status: 'unknown',
@@ -509,48 +559,27 @@ function applyChange(
       : value;
   const sameTxId = (first: string, second: string) =>
     normalizeTxId(first) === normalizeTxId(second);
-  if (change.type === 'submitted' || change.type === 'recoverSwap') {
-    if (change.type === 'submitted' && attemptId !== change.attemptId)
-      return current;
+  // Another hash for a send already on record (a wallet that reports its
+  // own, then the chain's): either may be the one that runs
+  const withCandidate = (txId: string): IFundingRecord => {
+    if (state.status !== 'submitted' || state.sourceTxFailed) return current;
+    const replacements = state.replacements ?? [];
     if (
-      change.type === 'recoverSwap' &&
-      (!swapRecovery || swapTxUuid !== change.uuid)
+      sameTxId(state.txId, txId) ||
+      replacements.some((item) => sameTxId(item.txId, txId)) ||
+      replacements.length >= EARN_FUNDING_MAX_REPLACEMENTS
     )
       return current;
-    if (
-      current.externalAcceptanceConflict ||
-      (current.externalAcceptedTxId &&
-        normalizeTxId(current.externalAcceptedTxId) !==
-          normalizeTxId(change.txId))
-    ) {
-      if (state.status === 'funded') return current;
-      return {
-        ...current,
-        externalAcceptanceConflict: true,
-        state: {
-          status: 'unknown',
-          txIdConflict: true,
-          intentAmount,
-          positionBefore,
-          ...(swapRecovery ? { swapRecovery } : {}),
-          ...(swapTxUuid ? { swapTxUuid } : {}),
-          ...(destinationRecovery ? { destinationRecovery } : {}),
-        },
-      };
-    }
-  }
+    return {
+      ...current,
+      state: { ...state, replacements: [...replacements, { txId }] },
+    };
+  };
   switch (change.type) {
     case 'recoverDestination':
       if (
         attemptId !== change.attemptId ||
-        current.externalAcceptanceConflict ||
-        (current.externalAcceptedTxId &&
-          (networkUtils.isEvmNetwork({ networkId: change.recovery.networkId })
-            ? current.externalAcceptedTxId.toLowerCase() !==
-              change.txId.toLowerCase()
-            : current.externalAcceptedTxId !== change.txId)) ||
         state.status !== 'unknown' ||
-        state.txIdConflict ||
         Boolean(current.source) !== Boolean(change.source) ||
         (current.source &&
           change.source &&
@@ -583,15 +612,12 @@ function applyChange(
       )
         return current;
       if (state.status === 'submitted') {
-        if (
-          !sameTxId(state.txId, change.txId) ||
-          !change.sourceTxFailed ||
-          state.sourceTxFailed
-        )
-          return current;
+        if (!sameTxId(state.txId, change.txId))
+          return withCandidate(change.txId);
+        if (!change.sourceTxFailed || state.sourceTxFailed) return current;
         return { ...current, state: { ...state, sourceTxFailed: true } };
       }
-      if (state.status !== 'unknown' || state.txIdConflict) return current;
+      if (state.status !== 'unknown') return current;
       return {
         ...current,
         state: {
@@ -608,21 +634,19 @@ function applyChange(
       if (attemptId !== change.attemptId || !isValidId(change.txId))
         return current;
       if (state.status === 'unknown') {
-        return state.txIdConflict
-          ? current
-          : {
-              ...current,
-              state: {
-                status: 'submitted',
-                txId: change.txId,
-                intentAmount,
-                positionBefore,
-                ...(swapRecovery ? { swapRecovery } : {}),
-                ...(swapTxUuid ? { swapTxUuid } : {}),
-                ...(destinationRecovery ? { destinationRecovery } : {}),
-                ...(isValidNonce(change.nonce) ? { nonce: change.nonce } : {}),
-              },
-            };
+        return {
+          ...current,
+          state: {
+            status: 'submitted',
+            txId: change.txId,
+            intentAmount,
+            positionBefore,
+            ...(swapRecovery ? { swapRecovery } : {}),
+            ...(swapTxUuid ? { swapTxUuid } : {}),
+            ...(destinationRecovery ? { destinationRecovery } : {}),
+            ...(isValidNonce(change.nonce) ? { nonce: change.nonce } : {}),
+          },
+        };
       }
       if (sameTxId(state.txId, change.txId))
         return state.status === 'submitted' &&
@@ -630,18 +654,7 @@ function applyChange(
           isValidNonce(change.nonce)
           ? { ...current, state: { ...state, nonce: change.nonce } }
           : current;
-      return {
-        ...current,
-        state: {
-          status: 'unknown',
-          txIdConflict: true,
-          intentAmount,
-          positionBefore,
-          ...(swapRecovery ? { swapRecovery } : {}),
-          ...(swapTxUuid ? { swapTxUuid } : {}),
-          ...(destinationRecovery ? { destinationRecovery } : {}),
-        },
-      };
+      return withCandidate(change.txId);
     case 'nonce':
       return state.status === 'submitted' &&
         state.nonce === undefined &&
@@ -674,11 +687,7 @@ function applyChange(
         },
       };
     case 'cancelled':
-      return attemptId === change.attemptId &&
-        state.status === 'unknown' &&
-        !state.txIdConflict &&
-        !current.externalAcceptedTxId &&
-        !current.externalAcceptanceConflict
+      return attemptId === change.attemptId && state.status === 'unknown'
         ? undefined
         : current;
     case 'clear':
@@ -701,54 +710,6 @@ function applyChange(
   }
 }
 
-function getEvmPruneVerificationTarget(record: IFundingRecord):
-  | {
-      networkId: string;
-      address: string;
-      txId: string;
-      hasReplacements: boolean;
-    }
-  | undefined {
-  if (record.state.status !== 'submitted') {
-    return undefined;
-  }
-  const sender = record.state.swapRecovery?.sender;
-  const dest = record.state.destinationRecovery;
-  const networkId = sender?.networkId ?? dest?.networkId;
-  const address = sender?.address ?? dest?.accountAddress;
-  if (!networkId || !networkUtils.isEvmNetwork({ networkId })) {
-    return undefined;
-  }
-  return {
-    networkId,
-    address: address ?? '',
-    txId: record.state.txId,
-    hasReplacements: Boolean(record.state.replacements?.length),
-  };
-}
-
-async function readFinalizedEvmTxBounded(
-  reader: IEarnFundingFinalizedTxReader,
-  params: { networkId: string; address: string; txId: string },
-): Promise<IEarnFinalizedTxRead> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const timeoutPromise = new Promise<IEarnFinalizedTxRead>((resolve) => {
-      timer = setTimeout(
-        () => resolve('unreadable'),
-        EVM_PRUNE_CHECK_TIMEOUT_MS,
-      );
-    });
-    return await Promise.race([reader(params), timeoutPromise]);
-  } catch {
-    return 'unreadable';
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
-  }
-}
-
 /**
  * On browser Web (`platformEnv.isWeb`), healthy tabs running an earlier release
  * stay open on the manual update banner and continue checking
@@ -759,16 +720,15 @@ async function readFinalizedEvmTxBounded(
 function createWebLegacyFundingTableStore(
   resolveStorage: () => IEarnLegacyStorage,
 ): ITableStore<IEarnFundingRow> {
+  // Records this build cannot read are left out; the next write drops them
   const readValidatedRecords = async (): Promise<IFundingRecords> => {
     const raw = await resolveStorage().getItem(EARN_FUNDING_LOCK_KEY);
     if (raw === null || raw === undefined) {
       return {};
     }
-    const parsed = parseLegacySimpleDbEnvelope<unknown>(raw, {
-      entityName: 'earnFunding',
-      strict: true,
-    });
-    return validateStoredRecordsMap(parsed);
+    return readStoredRecordsMap(
+      parseLegacySimpleDbEnvelope<unknown>(raw, { entityName: 'earnFunding' }),
+    );
   };
 
   const writeValidatedRecords = async (
@@ -951,8 +911,6 @@ export class SimpleDbEntityEarnFunding {
 
   private readonly legacyStorage?: IEarnLegacyStorage;
 
-  private readonly readFinalizedEvmTx?: IEarnFundingFinalizedTxReader;
-
   private readonly useWebLegacyAuthority: boolean;
 
   private legacyMigrated = false;
@@ -960,10 +918,8 @@ export class SimpleDbEntityEarnFunding {
   constructor(options?: {
     store?: ITableStore<IEarnFundingRow>;
     legacyStorage?: IEarnLegacyStorage;
-    readFinalizedEvmTx?: IEarnFundingFinalizedTxReader;
   }) {
     this.legacyStorage = options?.legacyStorage;
-    this.readFinalizedEvmTx = options?.readFinalizedEvmTx;
     this.useWebLegacyAuthority = Boolean(platformEnv.isWeb && !options?.store);
     this.store =
       options?.store ??
@@ -974,6 +930,8 @@ export class SimpleDbEntityEarnFunding {
         : earnFundingTableStore);
   }
 
+  // Across web tabs where the browser has Web Locks, as every SimpleDB
+  // entity; within this runtime always
   private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
     return withWebEntityLock(EARN_FUNDING_LOCK_KEY, () =>
       this.mutex.runExclusive(fn),
@@ -1004,12 +962,13 @@ export class SimpleDbEntityEarnFunding {
           return;
         }
 
-        const parsed = parseLegacySimpleDbEnvelope<unknown>(legacyRaw, {
-          entityName: 'earnFunding',
-          strict: true,
-        });
-        const validatedRecords = validateStoredRecordsMap(parsed);
-        const legacyRows = Object.entries(validatedRecords).map(
+        // What cannot be read stays behind: it would hold every later call
+        const legacyRecords = readStoredRecordsMap(
+          parseLegacySimpleDbEnvelope<unknown>(legacyRaw, {
+            entityName: 'earnFunding',
+          }),
+        );
+        const legacyRows = Object.entries(legacyRecords).map(
           ([scope, record]) => toEarnFundingRow(scope, record),
         );
 
@@ -1043,17 +1002,20 @@ export class SimpleDbEntityEarnFunding {
     });
   }
 
+  // except: the scopes whose rows this change replaces or deletes
   private async isReceiptClaimedLocked(
     receipt: IEarnFundingReceipt,
+    except?: ReadonlySet<string>,
   ): Promise<boolean> {
     const claimants = await this.store.getByColumn(
       'sourceScope',
       receipt.scope,
     );
     return claimants.some((row) => {
-      const record = fromEarnFundingRow(row);
+      if (except?.has(row.scope)) return false;
+      const record = readEarnFundingRow(row);
       return (
-        record.source?.scope === receipt.scope &&
+        record?.source?.scope === receipt.scope &&
         record.source.txId === receipt.txId
       );
     });
@@ -1066,10 +1028,10 @@ export class SimpleDbEntityEarnFunding {
     ]);
     const matchedScopes = new Set<string>();
     for (const row of [...destRows, ...swapRows]) {
-      const record = fromEarnFundingRow(row);
+      const record = readEarnFundingRow(row);
       if (
-        record.state.destinationRecovery?.uuid === uuid ||
-        record.state.swapTxUuid === uuid
+        record?.state.destinationRecovery?.uuid === uuid ||
+        record?.state.swapTxUuid === uuid
       ) {
         matchedScopes.add(row.scope);
       }
@@ -1090,7 +1052,8 @@ export class SimpleDbEntityEarnFunding {
           }
           const records: IFundingRecords = {};
           for (const row of rows) {
-            records[row.scope] = fromEarnFundingRow(row);
+            const record = readEarnFundingRow(row);
+            if (record) records[row.scope] = record;
           }
           return records;
         },
@@ -1118,7 +1081,8 @@ export class SimpleDbEntityEarnFunding {
             if (currentRows.length > 0) {
               const map: IFundingRecords = {};
               for (const row of currentRows) {
-                map[row.scope] = fromEarnFundingRow(row);
+                const record = readEarnFundingRow(row);
+                if (record) map[row.scope] = record;
               }
               current = map;
             } else {
@@ -1165,23 +1129,9 @@ export class SimpleDbEntityEarnFunding {
     if (!isValidId(scope, 2048)) return null;
     return this.runSerialized(async () => {
       await this.ensureLegacyMigratedLocked();
-      const row = await this.store.getById(scope);
-      return getFundingState(row ? fromEarnFundingRow(row) : undefined);
-    });
-  }
-
-  // What holds a group, read only: a claim that starts the group fails while
-  // any of these exists, so a window can show them before its press
-  async getGroupFunding(group: string) {
-    if (!isValidId(group, 2048)) return [];
-    return this.runSerialized(async () => {
-      await this.ensureLegacyMigratedLocked();
-      const rows = await this.store.getByColumn('groupId', group);
-      return rows.flatMap((row) => {
-        const record = fromEarnFundingRow(row);
-        const funding = record.group === group ? getFundingState(record) : null;
-        return funding ? [{ scope: row.scope, funding }] : [];
-      });
+      return getFundingState(
+        readEarnFundingRow(await this.store.getById(scope)),
+      );
     });
   }
 
@@ -1189,13 +1139,11 @@ export class SimpleDbEntityEarnFunding {
     if (!isValidId(scope, 2048)) return undefined;
     return this.runSerialized(async () => {
       await this.ensureLegacyMigratedLocked();
-      const row = await this.store.getById(scope);
-      if (!row) return undefined;
-      const record = fromEarnFundingRow(row);
+      const record = readEarnFundingRow(await this.store.getById(scope));
+      if (!record) return undefined;
       const recovery = record.state.destinationRecovery;
       if (
         record.state.status !== 'unknown' ||
-        record.state.txIdConflict ||
         !recovery ||
         (await this.countMatchingRecoveryUuidLocked(recovery.uuid)) !== 1
       ) {
@@ -1207,11 +1155,6 @@ export class SimpleDbEntityEarnFunding {
 
   // Returns the scopes whose records changed
   async recordReplacement(change: IEarnFundingReplaceTx) {
-    if (platformEnv.isWeb && !globalThis.navigator?.locks) {
-      throw new OneKeyLocalError(
-        'Earn funding requires cross-tab storage locking',
-      );
-    }
     if (
       !isValidId(change.networkId) ||
       !isValidId(change.prevTxId) ||
@@ -1228,9 +1171,9 @@ export class SimpleDbEntityEarnFunding {
       const rowsToWrite: IEarnFundingRow[] = [];
 
       for (const row of submittedRows) {
-        const record = fromEarnFundingRow(row);
-        const next = applyReplacement(record, change);
-        if (next !== record) {
+        const record = readEarnFundingRow(row);
+        const next = record ? applyReplacement(record, change) : record;
+        if (record && next && next !== record) {
           rowsToWrite.push(
             toEarnFundingRow(row.scope, { ...next, updatedAt: now }),
           );
@@ -1274,8 +1217,9 @@ export class SimpleDbEntityEarnFunding {
     );
     const matches: Array<[string, IFundingRecord]> = [];
     for (const row of candidateRows) {
-      const record = fromEarnFundingRow(row);
+      const record = readEarnFundingRow(row);
       if (
+        record &&
         (record.state.status === 'unknown' ||
           record.state.status === 'submitted') &&
         record.state.swapTxUuid === params.uuid
@@ -1310,22 +1254,13 @@ export class SimpleDbEntityEarnFunding {
     networkId: string;
     senderAddress: string;
   }) {
-    if (platformEnv.isWeb && !globalThis.navigator?.locks) return undefined;
     if (!isValidId(params.uuid)) return undefined;
     return this.runSerialized(async () => {
       await this.ensureLegacyMigratedLocked();
       const match = await this.matchingExternalSwapLocked(params);
-      if (
-        !match ||
-        match[1].externalAcceptanceConflict ||
-        !match[1].externalAcceptedTxId ||
-        (match[1].state.status === 'unknown' && match[1].state.txIdConflict)
-      ) {
-        return undefined;
-      }
+      const txid = match?.[1].externalAcceptedTxId;
+      if (!match || !txid) return undefined;
       const record = match[1];
-      const txid = record.externalAcceptedTxId;
-      if (!txid) return undefined;
       if (record.state.status === 'submitted') {
         const normalize = (value: string) =>
           networkUtils.isEvmNetwork({ networkId: params.networkId })
@@ -1341,6 +1276,11 @@ export class SimpleDbEntityEarnFunding {
     });
   }
 
+  /**
+   * The hash an external wallet returned for a swap it has sent. Its claim is
+   * a submitted transaction from here on, whatever becomes of the page that
+   * started it; a second hash for the same send is kept beside the first.
+   */
   async recordExternalSwapAcceptance(params: {
     uuid: string;
     accountId: string;
@@ -1348,11 +1288,6 @@ export class SimpleDbEntityEarnFunding {
     senderAddress: string;
     txid: string;
   }) {
-    if (platformEnv.isWeb && !globalThis.navigator?.locks) {
-      throw new OneKeyLocalError(
-        'Earn funding requires cross-tab storage locking',
-      );
-    }
     if (
       !isValidId(params.uuid) ||
       !isValidId(params.txid) ||
@@ -1370,52 +1305,58 @@ export class SimpleDbEntityEarnFunding {
         return { recorded: false, changedScope: undefined };
       }
       const [scope, record] = match;
-      if (record.state.status === 'unknown' && record.state.txIdConflict) {
-        return { recorded: false, changedScope: undefined };
-      }
+      const { state } = record;
       const normalize = (value: string) =>
         networkUtils.isEvmNetwork({ networkId: params.networkId })
           ? value.toLowerCase()
           : value;
-      const conflict =
-        record.externalAcceptanceConflict ||
-        (record.externalAcceptedTxId &&
-          normalize(record.externalAcceptedTxId) !== normalize(txid)) ||
-        (record.state.status === 'submitted' &&
-          normalize(record.state.txId) !== normalize(txid));
-
-      if (conflict) {
-        const nextRecord: IFundingRecord = {
+      let nextRecord = record;
+      if (state.status === 'unknown') {
+        nextRecord = {
           ...record,
+          externalAcceptedTxId: txid,
           state: {
-            status: 'unknown' as const,
-            txIdConflict: true as const,
-            intentAmount: record.state.intentAmount,
-            positionBefore: record.state.positionBefore,
-            swapRecovery: record.state.swapRecovery,
-            swapTxUuid: record.state.swapTxUuid,
+            status: 'submitted',
+            txId: txid,
+            intentAmount: state.intentAmount,
+            positionBefore: state.positionBefore,
+            ...(state.swapRecovery ? { swapRecovery: state.swapRecovery } : {}),
+            ...(state.swapTxUuid ? { swapTxUuid: state.swapTxUuid } : {}),
           },
-          externalAcceptanceConflict: true as const,
         };
-        const committed = await this.commitRows({
-          rows: [toEarnFundingRow(scope, nextRecord)],
-        });
-        return {
-          recorded: false,
-          changedScope: committed ? scope : undefined,
-        };
+      } else if (state.status === 'submitted') {
+        const replacements = state.replacements ?? [];
+        const isKnown = [state.txId, ...replacements.map((item) => item.txId)]
+          .map(normalize)
+          .includes(normalize(txid));
+        if (!isKnown && replacements.length >= EARN_FUNDING_MAX_REPLACEMENTS) {
+          return { recorded: false, changedScope: undefined };
+        }
+        if (!isKnown) {
+          nextRecord = {
+            ...record,
+            state: {
+              ...state,
+              replacements: [...replacements, { txId: txid }],
+            },
+          };
+        }
+        if (!record.externalAcceptedTxId) {
+          nextRecord = { ...nextRecord, externalAcceptedTxId: txid };
+        }
       }
-
-      const nextRecord: IFundingRecord = {
-        ...record,
-        externalAcceptedTxId: record.externalAcceptedTxId ?? txid,
-      };
+      if (nextRecord === record) {
+        return { recorded: true, changedScope: undefined };
+      }
       const committed = await this.commitRows({
-        rows: [toEarnFundingRow(scope, nextRecord)],
+        rows: [
+          toEarnFundingRow(scope, { ...nextRecord, updatedAt: Date.now() }),
+        ],
       });
       return {
         recorded: committed,
-        changedScope: undefined,
+        changedScope:
+          committed && nextRecord.state !== state ? scope : undefined,
       };
     });
   }
@@ -1458,11 +1399,6 @@ export class SimpleDbEntityEarnFunding {
   }
 
   private async changeFundingInternal(scope: string, change: IFundingUpdate) {
-    if (platformEnv.isWeb && !globalThis.navigator?.locks) {
-      throw new OneKeyLocalError(
-        'Earn funding requires cross-tab storage locking',
-      );
-    }
     if (!isValidId(scope, 2048) || !change || typeof change !== 'object') {
       throw new OneKeyLocalError('Invalid Earn funding scope or change');
     }
@@ -1477,70 +1413,41 @@ export class SimpleDbEntityEarnFunding {
           const pruneDeleteScopes = new Set<string>();
 
           if (change.type === 'claim') {
-            const submittedRows = await this.store.getByColumn(
-              'status',
-              'submitted',
-            );
-            const evmPruneCandidates: Array<{
-              scope: string;
-              networkId: string;
-              address: string;
-              txId: string;
-            }> = [];
+            // Stored facts only: nothing is read from the chain under the lock
+            const [submittedRows, claimRows] = await Promise.all([
+              this.store.getByColumn('status', 'submitted'),
+              this.store.getByColumn('status', 'unknown'),
+            ]);
+            const touch = (row: IEarnFundingRow, record: IFundingRecord) =>
+              pruneRows.set(
+                row.scope,
+                toEarnFundingRow(row.scope, { ...record, updatedAt: now }),
+              );
             for (const row of submittedRows) {
-              const record = fromEarnFundingRow(row);
-              if (
+              const record = readEarnFundingRow(row);
+              if (!record) {
+                pruneDeleteScopes.add(row.scope);
+              } else if (
                 record.state.status === 'submitted' &&
                 record.state.sourceTxFailed &&
-                !record.source &&
-                !record.externalAcceptanceConflict
+                !record.source
               ) {
-                if (record.updatedAt === undefined) {
-                  pruneRows.set(
-                    row.scope,
-                    toEarnFundingRow(row.scope, { ...record, updatedAt: now }),
-                  );
-                } else if (now - record.updatedAt >= FAILED_FUNDING_TTL_MS) {
-                  const evmTarget = getEvmPruneVerificationTarget(record);
-                  if (!evmTarget) {
-                    pruneDeleteScopes.add(row.scope);
-                  } else if (
-                    !evmTarget.hasReplacements &&
-                    this.readFinalizedEvmTx
-                  ) {
-                    evmPruneCandidates.push({
-                      scope: row.scope,
-                      networkId: evmTarget.networkId,
-                      address: evmTarget.address,
-                      txId: evmTarget.txId,
-                    });
-                  }
-                }
+                if (record.updatedAt === undefined) touch(row, record);
+                else if (now - record.updatedAt >= FAILED_FUNDING_TTL_MS)
+                  pruneDeleteScopes.add(row.scope);
               }
             }
-            if (evmPruneCandidates.length > 0 && this.readFinalizedEvmTx) {
-              const reader = this.readFinalizedEvmTx;
-              const prioritized = evmPruneCandidates
-                .toSorted((first, second) => {
-                  if (first.scope === scope) return -1;
-                  if (second.scope === scope) return 1;
-                  return 0;
-                })
-                .slice(0, MAX_EVM_PRUNE_CHECKS_PER_CLAIM);
-              const outcomes = await Promise.all(
-                prioritized.map(async (candidate) => ({
-                  scope: candidate.scope,
-                  outcome: await readFinalizedEvmTxBounded(reader, {
-                    networkId: candidate.networkId,
-                    address: candidate.address,
-                    txId: candidate.txId,
-                  }),
-                })),
-              );
-              for (const item of outcomes) {
-                if (item.outcome === 'reverted') {
-                  pruneDeleteScopes.add(item.scope);
-                }
+            for (const row of claimRows) {
+              const record = readEarnFundingRow(row);
+              if (!record) {
+                pruneDeleteScopes.add(row.scope);
+              } else if (
+                record.state.status === 'unknown' &&
+                row.scope !== scope
+              ) {
+                if (record.updatedAt === undefined) touch(row, record);
+                else if (now - record.updatedAt >= STALE_CLAIM_TTL_MS)
+                  pruneDeleteScopes.add(row.scope);
               }
             }
           }
@@ -1551,12 +1458,10 @@ export class SimpleDbEntityEarnFunding {
             if (pruneDeleteScopes.has(targetScope)) {
               return undefined;
             }
-            const pendingRow = pruneRows.get(targetScope);
-            if (pendingRow) {
-              return fromEarnFundingRow(pendingRow);
-            }
-            const stored = await this.store.getById(targetScope);
-            return stored ? fromEarnFundingRow(stored) : undefined;
+            return readEarnFundingRow(
+              pruneRows.get(targetScope) ??
+                (await this.store.getById(targetScope)),
+            );
           };
 
           const commitPruneOnlyAndReturn = async () => {
@@ -1597,28 +1502,6 @@ export class SimpleDbEntityEarnFunding {
             }
           }
 
-          if (change.type === 'claim' && change.group !== undefined) {
-            if (!isValidId(change.group, 2048)) {
-              return commitPruneOnlyAndReturn();
-            }
-            const groupRows = await this.store.getByColumn(
-              'groupId',
-              change.group,
-            );
-            const hasBlockingGroupMember = groupRows.some((row) => {
-              if (pruneDeleteScopes.has(row.scope)) return false;
-              const effectiveRow = pruneRows.get(row.scope) ?? row;
-              const record = fromEarnFundingRow(effectiveRow);
-              return (
-                record.group === change.group &&
-                (change.startsGroup || record.state.status !== 'funded')
-              );
-            });
-            if (hasBlockingGroupMember) {
-              return commitPruneOnlyAndReturn();
-            }
-          }
-
           if (change.type === 'claim' && change.source !== undefined) {
             if (!isValidReceipt(change.source)) {
               return commitPruneOnlyAndReturn();
@@ -1629,8 +1512,11 @@ export class SimpleDbEntityEarnFunding {
               sourceState?.status !== 'funded' ||
               sourceState.txId !== change.source.txId ||
               sourceRecord?.source ||
-              sourceRecord?.group !== change.group ||
-              (await this.isReceiptClaimedLocked(change.source))
+              // The claim this one takes the place of no longer spends it
+              (await this.isReceiptClaimedLocked(
+                change.source,
+                new Set([scope, ...pruneDeleteScopes]),
+              ))
             ) {
               return commitPruneOnlyAndReturn();
             }
@@ -1657,18 +1543,19 @@ export class SimpleDbEntityEarnFunding {
             ? toEarnFundingRow(scope, { ...next, updatedAt: now })
             : undefined;
 
-          if (change.type === 'claim' && !previous && nextRow) {
+          if (change.type === 'claim' && nextRow) {
             const allRows = await this.store.list();
+            // A row this build cannot read goes with this write
+            for (const row of allRows) {
+              if (row.scope !== scope && !readEarnFundingRow(row))
+                pruneDeleteScopes.add(row.scope);
+            }
             const survivingRows = allRows
               .filter(
                 (row) =>
                   !pruneDeleteScopes.has(row.scope) && row.scope !== scope,
               )
-              .map((row) => {
-                // Ensure every existing row passes strict validation before capacity check
-                fromEarnFundingRow(row);
-                return pruneRows.get(row.scope) ?? row;
-              });
+              .map((row) => pruneRows.get(row.scope) ?? row);
             const projectedRows = [...survivingRows, nextRow];
             if (
               projectedRows.length > MAX_FUNDING_RECORDS ||

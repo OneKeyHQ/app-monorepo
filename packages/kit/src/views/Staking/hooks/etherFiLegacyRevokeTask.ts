@@ -43,7 +43,6 @@ export function createEtherFiLegacyRevokeTask({
       | 'confirmationOpened'
       | 'sendStarted'
       | 'sendBlocked'
-      | 'outcomeUnknown'
       | 'fail'
       | 'cancel'
       | 'skip'
@@ -72,8 +71,11 @@ export function createEtherFiLegacyRevokeTask({
           throw new OneKeyLocalError('Unable to prepare legacy approval');
         await navigate(preparation.prepared);
       } catch (error) {
-        if (status() === 'sending') dispatch('outcomeUnknown');
-        else if (status() === 'awaitingUser' || status() === 'preparing')
+        if (
+          status() === 'sending' ||
+          status() === 'awaitingUser' ||
+          status() === 'preparing'
+        )
           dispatch('fail');
         throw error;
       }
@@ -89,17 +91,19 @@ export function createEtherFiLegacyRevokeTask({
       sendStarted = true;
       return { taskId: state.getTask().taskId, attemptId };
     },
-    fail: (rejectedBeforeBroadcast: boolean) => {
+    // An attempt that fails leaves the confirmation open for another
+    fail: () => {
       if (submitted) return;
-      if (status() === 'sending' && rejectedBeforeBroadcast)
-        dispatch('sendBlocked');
-      else if (status() === 'sending') dispatch('outcomeUnknown');
+      if (status() === 'sending') dispatch('sendBlocked');
       else if (status() === 'awaitingUser' || status() === 'preparing')
         dispatch('fail');
     },
     cancel: () => {
-      if (status() === 'sending') dispatch('outcomeUnknown');
-      else if (status() === 'awaitingUser' || status() === 'preparing')
+      if (
+        status() === 'sending' ||
+        status() === 'awaitingUser' ||
+        status() === 'preparing'
+      )
         dispatch('cancel');
     },
     submit: (txid: string) => {

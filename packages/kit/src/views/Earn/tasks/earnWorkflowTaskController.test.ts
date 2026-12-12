@@ -313,8 +313,9 @@ it.each(['', 'swap-tx'])(
     await controller.run();
     expect(finality).toHaveBeenCalledTimes(txid ? 1 : 0);
     expect(unstake).not.toHaveBeenCalled();
+    // No hash, nothing to follow: the swap step is over and can be redone
     expect(controller.getTask().steps[txid ? 1 : 0].status.type).toBe(
-      'unknown',
+      txid ? 'unknown' : 'cancelled',
     );
   },
 );
@@ -528,8 +529,6 @@ it('resumes a detached transaction only after its async success callback finishe
       throw error;
     },
     getTxid: (data) => data.txid,
-    failureCertainty: () => 'unknown',
-    cancellationCertainty: () => 'unknown',
   });
   const task = createEarnWorkflowTask({
     taskId: 'detached',
@@ -605,8 +604,6 @@ it.each(['failure', 'scope'])(
         throw error;
       },
       getTxid: (data) => data.txid,
-      failureCertainty: () => 'unknown',
-      cancellationCertainty: () => 'unknown',
     });
     const task = createEarnWorkflowTask({
       taskId: outcome,
@@ -676,8 +673,6 @@ it('continues once when success is synchronous before navigation returns', async
       throw error;
     },
     getTxid: (data) => data.txid,
-    failureCertainty: () => 'unknown',
-    cancellationCertainty: () => 'unknown',
   });
   const task = createEarnWorkflowTask({
     taskId: 'sync',
@@ -741,8 +736,6 @@ it('waits for navigation to return when async success settles first', async () =
       throw error;
     },
     getTxid: (data) => data.txid,
-    failureCertainty: () => 'unknown',
-    cancellationCertainty: () => 'unknown',
   });
   const task = createEarnWorkflowTask({
     taskId: 'navigation',
@@ -804,8 +797,6 @@ it('reconciles a detached non-handoff transaction before its next step', async (
       throw error;
     },
     getTxid: (data) => data.txid,
-    failureCertainty: () => 'unknown',
-    cancellationCertainty: () => 'unknown',
   });
   const task = createEarnWorkflowTask({
     taskId: 'detached-finality',
@@ -873,8 +864,6 @@ it('records a late submitted hash even when task subscribers throw', async () =>
     onSuccess: successCallback,
     onObserverError: reportError,
     getTxid: (data) => data.txid,
-    failureCertainty: () => 'unknown',
-    cancellationCertainty: () => 'unknown',
   });
   const task = createEarnWorkflowTask({
     taskId: 'throwing-observer',
@@ -1166,7 +1155,7 @@ it.each([
   { optIn: true, allowance: false, expectedChecks: 1, expectedWithdrawals: 0 },
   { optIn: false, allowance: true, expectedChecks: 0, expectedWithdrawals: 0 },
 ])(
-  'only follows an unknown approval with an opted-in allowance check: $optIn $allowance',
+  'only follows a hash-less approval with an opted-in allowance check: $optIn $allowance',
   async ({ optIn, allowance, expectedChecks, expectedWithdrawals }) => {
     let success: ((data: { txid: string }) => void | Promise<void>) | undefined;
     const checkAllowance = jest.fn(async () => allowance);
@@ -1184,8 +1173,6 @@ it.each([
       },
       onObserverError: jest.fn(),
       getTxid: (data) => data.txid,
-      failureCertainty: () => 'unknown',
-      cancellationCertainty: () => 'unknown',
     });
     const task = createEarnWorkflowTask({
       taskId: 'missing-approval-txid',
@@ -1244,10 +1231,7 @@ it.each([
     await controller.run();
     await success?.({ txid: '' });
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(controller.getTask().steps[0].status).toEqual({
-      type: 'unknown',
-      chainConfirmed: false,
-    });
+    expect(controller.getTask().steps[0].status).toEqual({ type: 'cancelled' });
     expect(checkAllowance).toHaveBeenCalledTimes(expectedChecks);
     expect(prepareWithdrawal).toHaveBeenCalledTimes(expectedWithdrawals);
     await success?.({ txid: '' });
@@ -1281,8 +1265,6 @@ it.each(['cancel', 'scope'])(
       onSuccess: async () => callback,
       onObserverError: jest.fn(),
       getTxid: (data) => data.txid,
-      failureCertainty: () => 'unknown',
-      cancellationCertainty: () => 'unknown',
     });
     const task = createEarnWorkflowTask({
       taskId: 'invalidated-approval',
@@ -1326,10 +1308,7 @@ it.each(['cancel', 'scope'])(
     await settled;
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(checkAllowance).not.toHaveBeenCalled();
-    expect(controller.getTask().steps[0].status).toEqual({
-      type: 'unknown',
-      chainConfirmed: false,
-    });
+    expect(controller.getTask().steps[0].status).toEqual({ type: 'cancelled' });
   },
 );
 
@@ -1353,8 +1332,6 @@ it('records a late approval txid after cancellation without checking allowance',
     },
     onObserverError: jest.fn(),
     getTxid: (data) => data.txid,
-    failureCertainty: () => 'unknown',
-    cancellationCertainty: () => 'unknown',
   });
   const task = createEarnWorkflowTask({
     taskId: 'late-approval',
@@ -1428,8 +1405,6 @@ it.each(['cancel', 'scope'])(
       },
       onObserverError: jest.fn(),
       getTxid: (data) => data.txid,
-      failureCertainty: () => 'unknown',
-      cancellationCertainty: () => 'unknown',
     });
     const task = createEarnWorkflowTask({
       taskId: 'invalidate-allowance',
@@ -1490,6 +1465,6 @@ it.each(['cancel', 'scope'])(
     finishAllowance?.(true);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(prepareWithdrawal).not.toHaveBeenCalled();
-    expect(controller.getTask().steps[0].status.type).toBe('unknown');
+    expect(controller.getTask().steps[0].status.type).toBe('cancelled');
   },
 );

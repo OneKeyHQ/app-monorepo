@@ -74,9 +74,7 @@ export function createBorrowApprovalTaskRegistry({
       return status?.type === 'cancelled' || status?.type === 'failed';
     const at = now();
     reservation.unknownSince ??= at;
-    const sent =
-      'chainConfirmed' in status &&
-      Boolean(status.txid || status.txidConflict?.length);
+    const sent = 'chainConfirmed' in status && Boolean(status.txid);
     return (
       at - reservation.unknownSince >=
       (sent

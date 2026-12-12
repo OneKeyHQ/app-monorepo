@@ -46,10 +46,6 @@ export type IDepositTaskAdapter<TPrepared = unknown> = {
       prepared: TPrepared;
       onBeforeSend: () => void;
       onSendBlocked: () => void;
-      onConfirmationCancelled: (certainty: 'beforeSend' | 'unknown') => void;
-      onCancelledPreActionsPending: (token: string) => void;
-      onCancelledPreActionsResolvedSafe: (token: string) => void;
-      onConfirmationFailed: (certainty: 'beforeSend' | 'unknown') => void;
       onSubmitted: (txid: string) => boolean;
       onLateBroadcastAccepted: (txid: string) => boolean;
     },

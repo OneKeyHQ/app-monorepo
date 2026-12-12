@@ -87,145 +87,6 @@ function dispatch(
   });
 }
 
-it('only resolves a matching pre-action-only unknown without recording or broadcast', () => {
-  let task = createDepositTask({
-    taskId: 'task-1',
-    identity,
-    steps: [{ id: 'deposit', kind: 'deposit' }],
-  });
-  const current = {
-    taskId: task.taskId,
-    stepId: 'deposit',
-    attemptId: 'attempt',
-  };
-  task = reduceDepositTask(task, { ...current, type: 'start' });
-  task = reduceDepositTask(task, { ...current, type: 'confirmationOpened' });
-  expect(
-    reduceDepositTask(task, {
-      ...current,
-      type: 'preActionsOutcomeUnknown',
-      resolutionToken: '',
-    }),
-  ).toBe(task);
-  task = reduceDepositTask(task, {
-    ...current,
-    type: 'preActionsOutcomeUnknown',
-    resolutionToken: 'resolution-a',
-  });
-  expect(task.steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-    preActionsResolutionToken: 'resolution-a',
-  });
-  const resolve = {
-    ...current,
-    type: 'preActionsResolvedSafe' as const,
-    resolutionToken: 'resolution-a',
-  };
-  expect(
-    reduceDepositTask(task, { ...resolve, resolutionToken: 'other' }),
-  ).toBe(task);
-  expect(reduceDepositTask(task, { ...resolve, attemptId: 'other' })).toBe(
-    task,
-  );
-  expect(reduceDepositTask(task, { ...resolve, taskId: 'other' })).toBe(task);
-  expect(reduceDepositTask(task, { ...resolve, stepId: 'other' })).toBe(task);
-  expect(reduceDepositTask(task, { ...current, type: 'sendBlocked' })).toBe(
-    task,
-  );
-  const recorded = {
-    ...task,
-    recording: { txid: 'deposit-tx', status: 'pending' as const },
-  };
-  expect(reduceDepositTask(recorded, resolve)).toBe(recorded);
-  const accepted = reduceDepositTask(task, {
-    ...current,
-    type: 'lateBroadcastAccepted',
-    txid: 'deposit-tx',
-  });
-  expect(reduceDepositTask(accepted, resolve)).toBe(accepted);
-  const emptySubmission = reduceDepositTask(task, {
-    ...current,
-    type: 'submitted',
-    txid: '',
-  });
-  expect(reduceDepositTask(emptySubmission, resolve)).toBe(emptySubmission);
-  for (const extra of [
-    { txid: 'deposit-tx' },
-    { txidConflict: ['first-tx', 'second-tx'] },
-    { chainConfirmed: true },
-  ]) {
-    const strongerEvidence: IDepositTask = {
-      ...task,
-      steps: task.steps.map((step) => ({
-        ...step,
-        status: {
-          type: 'unknown',
-          chainConfirmed: false,
-          preActionsResolutionToken: 'resolution-a',
-          ...extra,
-        },
-      })),
-    };
-    expect(reduceDepositTask(strongerEvidence, resolve)).toBe(strongerEvidence);
-  }
-  const otherUnknown = reduceDepositTask(task, {
-    ...current,
-    type: 'outcomeUnknown',
-  });
-  expect(otherUnknown.steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
-  expect(reduceDepositTask(otherUnknown, resolve)).toBe(otherUnknown);
-  const lateSend = reduceDepositTask(task, { ...current, type: 'sendStarted' });
-  expect(lateSend.steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
-  expect(reduceDepositTask(lateSend, resolve)).toBe(lateSend);
-  const cancelled = reduceDepositTask(task, resolve);
-  expect(cancelled.steps[0].status.type).toBe('cancelled');
-  const nextAttempt = reduceDepositTask(cancelled, {
-    ...current,
-    attemptId: 'next-attempt',
-    type: 'retry',
-  });
-  expect(reduceDepositTask(nextAttempt, resolve)).toBe(nextAttempt);
-});
-
-it('never marks a task recoverable by pre-action evidence after send start', () => {
-  let task = createDepositTask({
-    taskId: 'task-1',
-    identity,
-    steps: [{ id: 'deposit', kind: 'deposit' }],
-  });
-  const current = {
-    taskId: task.taskId,
-    stepId: 'deposit',
-    attemptId: 'attempt',
-  };
-  task = reduceDepositTask(task, { ...current, type: 'start' });
-  task = reduceDepositTask(task, { ...current, type: 'confirmationOpened' });
-  task = reduceDepositTask(task, { ...current, type: 'sendStarted' });
-  task = reduceDepositTask(task, {
-    ...current,
-    type: 'preActionsOutcomeUnknown',
-    resolutionToken: 'resolution-a',
-  });
-  expect(task.steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
-  expect(
-    reduceDepositTask(task, {
-      ...current,
-      type: 'preActionsResolvedSafe',
-      resolutionToken: 'resolution-a',
-    }),
-  ).toBe(task);
-});
-
 it('marks a reset as required only for the current preparing attempt', () => {
   let task = createDepositTask({
     taskId: 'task-1',
@@ -442,6 +303,7 @@ describe('Earn deposit task state', () => {
     for (const event of [
       { type: 'confirmationOpened' },
       { type: 'sendStarted' },
+      { type: 'submitted', txid: 'deposit-tx' },
       { type: 'cancel' },
     ] as const) {
       task = dispatch(task, {
@@ -597,6 +459,12 @@ describe('Earn deposit task state', () => {
       attemptId: 'attempt-2',
     });
     task = dispatch(task, {
+      type: 'submitted',
+      txid: 'approve-tx',
+      stepId: 'approve',
+      attemptId: 'attempt-2',
+    });
+    task = dispatch(task, {
       type: 'cancel',
       stepId: 'approve',
       attemptId: 'attempt-2',
@@ -715,23 +583,33 @@ describe('Earn deposit task state', () => {
     });
   });
 
-  it('keeps an unknown send without a transaction id blocked', () => {
+  it('ends a send closed with no transaction id as cancelled, and lets it be tried again', () => {
     let task = createTask();
     task = dispatch(task, { type: 'start' });
     task = dispatch(task, { type: 'confirmationOpened' });
     task = dispatch(task, { type: 'sendStarted' });
     task = dispatch(task, { type: 'cancel' });
-    expect(task.steps[0].status).toEqual({
-      type: 'unknown',
-      chainConfirmed: false,
-    });
+    expect(task.steps[0].status).toEqual({ type: 'cancelled' });
     expect(dispatch(task, { type: 'retryStatus' })).toBe(task);
-    expect(dispatch(task, { type: 'start', attemptId: 'attempt-2' })).toBe(
-      task,
-    );
+    task = dispatch(task, { type: 'retry', attemptId: 'attempt-2' });
+    expect(task.steps[0].status).toEqual({ type: 'preparing' });
   });
 
-  it('accepts a pre-send rejection only for the matching attempt without a transaction id', () => {
+  it('ends a send that failed with no transaction id as failed before sending, and lets it be tried again', () => {
+    let task = createTask();
+    task = dispatch(task, { type: 'start' });
+    task = dispatch(task, { type: 'confirmationOpened' });
+    task = dispatch(task, { type: 'sendStarted' });
+    task = dispatch(task, { type: 'fail' });
+    expect(task.steps[0].status).toEqual({
+      type: 'failed',
+      stage: 'beforeSend',
+    });
+    task = dispatch(task, { type: 'retry', attemptId: 'attempt-2' });
+    expect(task.steps[0].status).toEqual({ type: 'preparing' });
+  });
+
+  it('returns a send that did not go through to its open confirmation, only for the matching attempt', () => {
     let task = createTask();
     task = dispatch(task, { type: 'start' });
     task = dispatch(task, { type: 'confirmationOpened' });
@@ -740,9 +618,10 @@ describe('Earn deposit task state', () => {
       task,
     );
     const blocked = dispatch(task, { type: 'sendBlocked' });
-    expect(blocked.steps[0].status).toEqual({
-      type: 'failed',
-      stage: 'beforeSend',
+    expect(blocked.steps[0].status).toEqual({ type: 'awaitingUser' });
+    // The user sends again there
+    expect(dispatch(blocked, { type: 'sendStarted' }).steps[0].status).toEqual({
+      type: 'sending',
     });
     task = dispatch(task, { type: 'submitted', txid: 'wrap-tx' });
     expect(dispatch(task, { type: 'sendBlocked' })).toBe(task);
@@ -788,25 +667,35 @@ describe('Earn deposit task state', () => {
     );
   });
 
-  it('accepts a late transaction id from the same uncertain attempt', () => {
+  it('asks about a transaction id that arrives after its confirmation was closed', () => {
     let task = createTask();
     task = dispatch(task, { type: 'start' });
     task = dispatch(task, { type: 'confirmationOpened' });
     task = dispatch(task, { type: 'sendStarted' });
     task = dispatch(task, { type: 'cancel' });
+    expect(task.steps[0].status).toEqual({ type: 'cancelled' });
     expect(
-      dispatch(task, { type: 'submitted', txid: 'stale', attemptId: 'old' }),
+      dispatch(task, {
+        type: 'lateBroadcastAccepted',
+        txid: 'stale',
+        attemptId: 'old',
+      }),
     ).toBe(task);
-    task = dispatch(task, { type: 'submitted', txid: 'late-tx' });
+    // A send reported as sent once its confirmation is over has no step to go on
+    expect(dispatch(task, { type: 'submitted', txid: 'late-tx' })).toBe(task);
+    task = dispatch(task, { type: 'lateBroadcastAccepted', txid: 'late-tx' });
     expect(task.steps[0].status).toEqual({
       type: 'unknown',
       txid: 'late-tx',
       chainConfirmed: false,
     });
+    expect(
+      dispatch(task, { type: 'lateBroadcastAccepted', txid: 'different' }),
+    ).toBe(task);
     expect(dispatch(task, { type: 'submitted', txid: 'different' })).toBe(task);
   });
 
-  it('continues a late deposit submission without changing its published step shape', () => {
+  it('asks about a late deposit hash before handing it off, without changing its published step shape', () => {
     let task = createDepositTask({
       taskId: 'task-1',
       identity,
@@ -817,7 +706,7 @@ describe('Earn deposit task state', () => {
       { type: 'confirmationOpened' },
       { type: 'sendStarted' },
       { type: 'cancel' },
-      { type: 'submitted', txid: 'late-deposit' },
+      { type: 'lateBroadcastAccepted', txid: 'late-deposit' },
     ] as const) {
       task = dispatch(task, { ...action, stepId: 'deposit' });
     }
@@ -825,7 +714,12 @@ describe('Earn deposit task state', () => {
       id: 'deposit',
       kind: 'deposit',
       attemptId: 'attempt-1',
-      status: { type: 'confirming', txid: 'late-deposit' },
+      status: { type: 'unknown', txid: 'late-deposit', chainConfirmed: false },
+    });
+    task = dispatch(task, { type: 'retryStatus', stepId: 'deposit' });
+    expect(task.steps[0].status).toEqual({
+      type: 'confirming',
+      txid: 'late-deposit',
     });
     task = dispatch(task, { type: 'handoff', stepId: 'deposit' });
     expect(task.steps[0].status).toEqual({
@@ -1033,7 +927,7 @@ it('allows the original owner to record a late accepted deposit without handing 
   };
   task = reduceDepositTask(task, { ...event, type: 'start' });
   task = reduceDepositTask(task, { ...event, type: 'confirmationOpened' });
-  task = reduceDepositTask(task, { ...event, type: 'outcomeUnknown' });
+  task = reduceDepositTask(task, { ...event, type: 'cancel' });
   task = reduceDepositTask(task, {
     ...event,
     type: 'lateBroadcastAccepted',

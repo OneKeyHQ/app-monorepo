@@ -220,9 +220,8 @@ describe('ServiceStaking.getPortfolioEarnings', () => {
     post.mockRejectedValueOnce(new Error('offline'));
     await expect(service.getPortfolioEarnings(scope)).resolves.toBe(good);
     now += 61_000;
-    post.mockResolvedValueOnce(
-      ok({ ...earnings(), account: { complete: true } }),
-    );
+    // A top level it cannot read: an asOf in seconds
+    post.mockResolvedValueOnce(ok({ ...earnings(), asOf: 1_765_000_000 }));
     await expect(service.getPortfolioEarnings(scope)).resolves.toBe(good);
     now += 61_000;
     // Figures in a currency other than the one asked for
@@ -286,8 +285,41 @@ describe('ServiceStaking.getPortfolioEarnings', () => {
   });
 
   it.each([
-    ['an HTTP 404', () => httpError(404)],
+    ['an HTTP 400', () => httpError(400)],
     ['INVALID_REQUEST', () => serverError('INVALID_REQUEST')],
+    ['TOO_MANY_ACCOUNTS', () => serverError('TOO_MANY_ACCOUNTS')],
+    ['TOO_MANY_POSITIONS', () => serverError('TOO_MANY_POSITIONS')],
+  ])('fails only that request after %s', async (_, error) => {
+    const { service, post, getEarnClientFeatures } = createHarness();
+    post.mockRejectedValueOnce(error());
+    await expect(service.getPortfolioEarnings(scope)).resolves.toBeUndefined();
+    now += 61_000;
+    post.mockResolvedValueOnce(ok(earnings()));
+    const next = await service.getPortfolioEarnings(scope);
+    expect(next?.account?.periods.all.total.fiatValue).toBe('3.5');
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(getEarnClientFeatures).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the last good answer when a later request is turned down', async () => {
+    const { service, post } = createHarness();
+    post.mockResolvedValueOnce(ok(earnings()));
+    const good = await service.getPortfolioEarnings(scope);
+    now += 61_000;
+    post.mockRejectedValueOnce(serverError('TOO_MANY_ACCOUNTS'));
+    await expect(service.getPortfolioEarnings(scope)).resolves.toBe(good);
+    post.mockResolvedValueOnce(ok(earnings('usd', '3.7')));
+    const refreshed = await service.getPortfolioEarnings({
+      ...scope,
+      refresh: true,
+    });
+    expect(refreshed?.account?.periods.all.total.fiatValue).toBe('3.7');
+    expect(post).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ['an HTTP 404', () => httpError(404)],
+    ['an HTTP 501', () => httpError(501)],
   ])('stays off for the session after %s', async (_, error) => {
     const { service, post, getEarnClientFeatures } = createHarness();
     post.mockRejectedValueOnce(error());

@@ -2,21 +2,15 @@
 
 import type { ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IEarnPositionEarnings,
   IEarnSource,
 } from '@onekeyhq/shared/types/earn/portfolioEarnings';
-import { EStakingActionType } from '@onekeyhq/shared/types/staking';
-import type {
-  IEarnCancelWithdrawalActionIcon,
-  IProtocolInfo,
-  IStakeEarnDetail,
-} from '@onekeyhq/shared/types/staking';
 
-import { HoldingInvestmentGrid, PortfolioTab } from './PortfolioTab';
+import { HoldingInvestmentGrid } from './PortfolioTab';
 
 import type { IEarnPositionTotalEarned } from '../../../hooks/usePortfolioEarnings';
 import type { IEarnPositionView } from '../../EarnPositions/mobile/earnPositionModel';
@@ -74,28 +68,6 @@ jest.mock(
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnActionIcon',
   () => ({ EarnActionIcon: () => null }),
-);
-jest.mock(
-  '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/HeldCancelWithdrawalNotice',
-  () => ({
-    HeldCancelWithdrawalNotice: ({
-      position,
-      onRecheck,
-    }: {
-      position: { provider: string; vault?: string };
-      onRecheck?: () => void;
-    }) => (
-      <button
-        type="button"
-        data-testid="held-cancel-notice"
-        data-provider={position.provider}
-        data-vault={position.vault}
-        onClick={onRecheck}
-      >
-        recheck
-      </button>
-    ),
-  }),
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText',
@@ -307,88 +279,5 @@ describe('HoldingInvestmentGrid Total earned', () => {
     expect(screen.queryByTestId('total-earned-window')).toBeNull();
     expect(screen.queryByTestId('dotted-label')).toBeNull();
     expect(totalEarnedCell().textContent).toBe('0');
-  });
-});
-
-type IMobilePortfolio = NonNullable<IStakeEarnDetail['mobilePortfolio']>;
-
-const cancel: IEarnCancelWithdrawalActionIcon = {
-  type: EStakingActionType.CancelWithdrawal,
-  text: { text: 'Cancel' },
-  disabled: false,
-};
-
-function portfolioWith(buttons: IEarnCancelWithdrawalActionIcon[]) {
-  return {
-    capabilities: { redeem: false },
-    groups: [
-      {
-        key: 'withdrawing',
-        title: { text: 'Withdrawing' },
-        items: [
-          {
-            title: { text: '1 ETH' },
-            description: { text: 'Pending' },
-            token: { info: { symbol: 'ETH', logoURI: '' } },
-            buttons,
-          },
-        ],
-      },
-    ],
-  } as unknown as IMobilePortfolio;
-}
-
-const protocolInfoFor = (provider: string) =>
-  ({
-    provider,
-    networkId: 'evm--1',
-    vault: '0xVault',
-    earnAccount: { accountId: 'account-1' },
-  }) as IProtocolInfo;
-
-// FUNDS-CR-HELD-CANCEL: a row's Cancel held by a withdrawal whose send may be
-// out says why under the row, as the Withdraw entries do
-describe('PortfolioTab held Cancel withdrawal', () => {
-  it('puts the notice under a row whose Cancel cancels in place, its Recheck reading the page again', () => {
-    const onActionSuccess = jest.fn();
-    render(
-      <PortfolioTab
-        portfolio={portfolioWith([cancel])}
-        networkId="evm--1"
-        symbol="ETH"
-        provider="native"
-        protocolInfo={protocolInfoFor('native')}
-        onActionSuccess={onActionSuccess}
-      />,
-    );
-    const notice = screen.getByTestId('held-cancel-notice');
-    expect(notice.dataset.provider).toBe('native');
-    expect(notice.dataset.vault).toBe('0xVault');
-    fireEvent.click(notice);
-    expect(onActionSuccess).toHaveBeenCalledTimes(1);
-  });
-
-  it("leaves the request picker's Cancel (ether.fi) and a row without Cancel alone", () => {
-    const view = render(
-      <PortfolioTab
-        portfolio={portfolioWith([cancel])}
-        networkId="evm--1"
-        symbol="eETH"
-        provider="etherfi"
-        protocolInfo={protocolInfoFor('etherfi')}
-      />,
-    );
-    expect(screen.queryByTestId('held-cancel-notice')).toBeNull();
-
-    view.rerender(
-      <PortfolioTab
-        portfolio={portfolioWith([])}
-        networkId="evm--1"
-        symbol="ETH"
-        provider="native"
-        protocolInfo={protocolInfoFor('native')}
-      />,
-    );
-    expect(screen.queryByTestId('held-cancel-notice')).toBeNull();
   });
 });

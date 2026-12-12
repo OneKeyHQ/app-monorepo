@@ -712,7 +712,11 @@ it.each([
     const unresolved =
       status === 'sending'
         ? ({ type: 'sending' } as const)
-        : ({ type: 'unknown', chainConfirmed: false } as const);
+        : ({
+            type: 'unknown',
+            txid: `${step}-tx`,
+            chainConfirmed: false,
+          } as const);
     const state = createDepositTaskState({
       ...base,
       currentStepIndex: step === 'approve' ? 1 : 2,
