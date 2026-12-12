@@ -34,7 +34,10 @@ import type { NUMBER_FORMATTER } from '@onekeyhq/shared/src/utils/numberUtils';
 import { sanitizeAmountInputText } from './amountInputTextUtils';
 import { AutoSizeInput } from './AutoSizeInput';
 
-import type { IAutoSizeInputRef } from './AutoSizeInput.types';
+import type {
+  IAutoSizeInputProps,
+  IAutoSizeInputRef,
+} from './AutoSizeInput.types';
 
 const INLINE_SYMBOL_MAX_LENGTH = 8;
 const WRAPPED_SYMBOL_FONT_SCALE = 0.5;
@@ -239,6 +242,8 @@ type ISendAmountAutoSizeInputProps = {
   };
   extraContent?: React.ReactNode;
   onLayout?: (event: LayoutChangeEvent) => void;
+  // Paste and hardware keys for a read-only amount
+  onExternalInput?: IAutoSizeInputProps['onExternalInput'];
 } & Omit<IStackProps, 'onChange'>;
 
 function SendAutoSizeAmountInputComponent(
@@ -255,6 +260,7 @@ function SendAutoSizeAmountInputComponent(
     maxFontSize: maxFontSizeProp,
     extraContent,
     onLayout,
+    onExternalInput,
     ...rest
   }: ISendAmountAutoSizeInputProps,
   ref: React.Ref<ISendAmountAutoSizeInputRef>,
@@ -487,6 +493,7 @@ function SendAutoSizeAmountInputComponent(
       textColor={textColor}
       placeholderColor={placeholderColor}
       backgroundColor={backgroundColor}
+      onExternalInput={onExternalInput}
     />
   );
 
