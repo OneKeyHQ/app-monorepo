@@ -112,15 +112,40 @@ function getTriggers(document) {
   };
 }
 
-function usesMacosRunner(document) {
-  for (const job of Object.values(document?.jobs || {})) {
-    const runsOn = JSON.stringify(job?.['runs-on'] || '');
-    const matrix = JSON.stringify(job?.strategy?.matrix || '');
-    if (/macos/iu.test(runsOn) || /macos/iu.test(matrix)) {
-      return true;
-    }
+function jobUsesMacos(job) {
+  const runsOn = JSON.stringify(job?.['runs-on'] || '');
+  const matrix = JSON.stringify(job?.strategy?.matrix || '');
+  return /macos/iu.test(runsOn) || /macos/iu.test(matrix);
+}
+
+function hasQueuedDevShellRecheck(file, document) {
+  if (
+    file !== 'mobile-dev-shell-ios-simulator.yml' ||
+    document.concurrency?.['cancel-in-progress'] !== false
+  ) {
+    return false;
   }
-  return false;
+  const resolve = document.jobs?.resolve;
+  // Serialize DevShell publication, then check on Linux before allocating macOS.
+  return (
+    resolve?.['runs-on'] === 'ubuntu-24.04' &&
+    resolve.outputs?.exists === `\${{ steps.shell.outputs.exists }}` &&
+    resolve.steps?.some(
+      (step) =>
+        step.id === 'shell' &&
+        step.run?.trim() ===
+          'node .github/scripts/resolve-mobile-dev-shell.js ios' &&
+        step.env?.SHELL_COMPATIBILITY ===
+          `\${{ inputs.resolved_compatibility }}`,
+    ) &&
+    Object.values(document.jobs)
+      .filter(jobUsesMacos)
+      .every(
+        (job) =>
+          job.needs === 'resolve' &&
+          job.if === "needs.resolve.outputs.exists == 'false'",
+      )
+  );
 }
 
 function isInstallDepsReference(uses) {
@@ -313,14 +338,19 @@ function checkCiBudget(root) {
 
     if (
       (triggers.pushToX || triggers.prToX || calledByDispatch.has(file)) &&
-      usesMacosRunner(doc)
+      Object.values(doc?.jobs || {}).some(jobUsesMacos)
     ) {
       const cancelInProgress = doc?.concurrency?.['cancel-in-progress'];
+      const guardedDevShellQueue =
+        calledByDispatch.has(file) &&
+        !triggers.pushToX &&
+        !triggers.prToX &&
+        hasQueuedDevShellRecheck(file, doc);
       if (
         !doc?.concurrency?.group ||
         cancelInProgress === undefined ||
         cancelInProgress === null ||
-        cancelInProgress === false ||
+        (cancelInProgress === false && !guardedDevShellQueue) ||
         cancelInProgress === 'false'
       ) {
         errors.push(

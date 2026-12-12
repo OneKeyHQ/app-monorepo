@@ -31,7 +31,10 @@ describe('local shell artifact cache', () => {
     };
     fs.writeFileSync(options.artifactPath, 'complete shell archive');
   });
-  afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+  afterEach(() => {
+    jest.restoreAllMocks();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
 
   function writeShellInputFixture(platform) {
     expect(spawnSync('git', ['init', '-q', directory]).status).toBe(0);
@@ -56,9 +59,31 @@ describe('local shell artifact cache', () => {
         fs.writeFileSync(file, 'native build input');
       }
     }
+    jest.replaceProperty(devVendorConfig, 'nativeContractDependencies', {
+      shared: ['react-native'],
+      android: [],
+      ios: [],
+    });
+    jest.replaceProperty(devVendorConfig, 'nativeShellLockfileBuildSeeds', []);
+    fs.writeFileSync(
+      path.join(directory, 'package.json'),
+      JSON.stringify({ name: 'repo' }),
+    );
     fs.writeFileSync(
       path.join(directory, 'yarn.lock'),
-      '"react-native@npm:0.88.0":\n  version: 0.88.0\n  resolution: "react-native@npm:0.88.0"\n  checksum: 10/deadbeef\n',
+      [
+        '"repo@workspace:.":',
+        '  resolution: "repo@workspace:."',
+        '"@onekeyhq/mobile@workspace:apps/mobile":',
+        '  resolution: "@onekeyhq/mobile@workspace:apps/mobile"',
+        '  dependencies:',
+        '    react-native: "npm:0.88.0"',
+        '"react-native@npm:0.88.0":',
+        '  version: 0.88.0',
+        '  resolution: "react-native@npm:0.88.0"',
+        '  checksum: 10/deadbeef',
+        '',
+      ].join('\n'),
     );
   }
 

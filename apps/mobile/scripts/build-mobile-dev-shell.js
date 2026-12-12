@@ -182,13 +182,14 @@ function getIosBuildSettings() {
   ];
 }
 
-function buildAndroid({ artifactPath }) {
+function buildAndroid({ artifactPath, refreshGradleDependencies }) {
   runChecked(
     './gradlew',
     [
       'assembleProdDebug',
       '-PreactNativeArchitectures=arm64-v8a',
       '--console=plain',
+      ...(refreshGradleDependencies ? ['--refresh-dependencies'] : []),
     ],
     {
       cwd: path.join(MOBILE_ROOT, 'android'),
@@ -474,6 +475,7 @@ function packageIosSimulatorApp({
 async function buildMobileDevShell({
   outputDirectory = path.join(MOBILE_ROOT, 'out-dir-bundle/dev-shell'),
   platform,
+  refreshGradleDependencies = false,
   skipPods = false,
 }) {
   if (platform === 'ios' && !skipPods) installIosPods();
@@ -486,8 +488,9 @@ async function buildMobileDevShell({
   );
   fs.rmSync(artifactPath, { force: true });
   syncWebEmbedAssets();
-  if (platform === 'android') buildAndroid({ artifactPath });
-  else {
+  if (platform === 'android') {
+    buildAndroid({ artifactPath, refreshGradleDependencies });
+  } else {
     buildIosSimulator({
       artifactPath,
       nativeContractKey: compatibility.nativeContractKey,
@@ -520,7 +523,7 @@ function parseArgs(argv = process.argv.slice(2)) {
   }
   if (command !== 'build') {
     throw new Error(
-      'Usage: build-mobile-dev-shell.js <build --platform <android|ios> [--output <directory>] [--result <file>] [--skip-pods] | install-pods [--no-deployment] [--pod-version <version>]>',
+      'Usage: build-mobile-dev-shell.js <build --platform <android|ios> [--output <directory>] [--result <file>] [--skip-pods] [--refresh-gradle-dependencies] | install-pods [--no-deployment] [--pod-version <version>]>',
     );
   }
   const values = { command, skipPods: false };
@@ -528,6 +531,8 @@ function parseArgs(argv = process.argv.slice(2)) {
     const argument = argv[index];
     if (argument === '--skip-pods') {
       values.skipPods = true;
+    } else if (argument === '--refresh-gradle-dependencies') {
+      values.refreshGradleDependencies = true;
     } else if (!['--output', '--platform', '--result'].includes(argument)) {
       throw new Error(`[buildMobileDevShell] Unknown option: ${argument}`);
     } else {
@@ -541,9 +546,15 @@ function parseArgs(argv = process.argv.slice(2)) {
   if (!['android', 'ios'].includes(values.platform)) {
     throw new Error('[buildMobileDevShell] --platform must be android or ios.');
   }
+  if (values.refreshGradleDependencies && values.platform !== 'android') {
+    throw new Error(
+      '[buildMobileDevShell] --refresh-gradle-dependencies requires --platform android.',
+    );
+  }
   return {
     outputDirectory: values.output,
     platform: values.platform,
+    refreshGradleDependencies: values.refreshGradleDependencies ?? false,
     resultPath: values.result,
     skipPods: values.skipPods,
   };
