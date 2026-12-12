@@ -129,6 +129,7 @@ export function StakingAmountInput({
   stagesLabel,
   activeStage,
   hideStages,
+  inAppKeypad,
   ...props
 }: IAmountInputFormItemProps & {
   title: string;
@@ -150,6 +151,11 @@ export function StakingAmountInput({
   activeStage?: number;
   // No chips: the amount is set some other way (the Loans router's LTV bar)
   hideStages?: boolean;
+  // The page's in-app keypad types the amount: the field keeps its focus and
+  // caret without raising the system keyboard, and the balance drops its Max
+  // word, which is the keypad's 100%, while a tap on it still fills the
+  // maximum (as on Swap)
+  inAppKeypad?: boolean;
 }) {
   const boxRef = useRef<IElement>(null);
   useHoldAutoFocus(boxRef, Boolean(inputProps?.autoFocus) && !disabled);
@@ -267,7 +273,9 @@ export function StakingAmountInput({
     return () => onAmountFocusChangeRef.current?.(inputId, false);
   }, [disabled, inputId]);
   const usePercentageAccessory =
-    platformEnv.isNativeIOSPhone && usePercentageKeyboardAccessory;
+    platformEnv.isNativeIOSPhone &&
+    usePercentageKeyboardAccessory &&
+    !inAppKeypad;
   const accessoryViewID = usePercentageAccessory
     ? `${stakingInputAccessoryViewID}-${inputId}`
     : stakingInputAccessoryViewID;
@@ -393,6 +401,7 @@ export function StakingAmountInput({
                   caretColor: 'transparent',
                 } as unknown as StyleProp<TextStyle>)
               : undefined,
+          ...(inAppKeypad ? { showSoftInputOnFocus: false } : null),
           inputAccessoryViewID: accessoryViewID,
           autoCorrect: false,
           spellCheck: false,
@@ -403,6 +412,7 @@ export function StakingAmountInput({
         }}
         value={value}
         {...props}
+        hideMaxLabel={inAppKeypad || props.hideMaxLabel}
         balanceProps={balanceProps}
         onChange={(val: string) => {
           if (disabled) return;
