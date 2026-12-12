@@ -34,11 +34,18 @@ export function ShortcutKey(props: IShortcutKeyProps) {
   );
 }
 
-export function ShortcutContent({ shortcutKey }: IShortcutContentProps) {
+export function ShortcutContent({
+  shortcutKey,
+  userSelect,
+}: IShortcutContentProps & Pick<IShortcutKeyProps, 'userSelect'>) {
   return useMemo(() => {
     const keys = shortcutsMap[shortcutKey].keys;
-    return keys.map((key) => <ShortcutKey key={key}>{key}</ShortcutKey>);
-  }, [shortcutKey]);
+    return keys.map((key) => (
+      <ShortcutKey key={key} userSelect={userSelect}>
+        {key}
+      </ShortcutKey>
+    ));
+  }, [shortcutKey, userSelect]);
 }
 
 /**
