@@ -26,9 +26,11 @@ import Animated, {
 
 import {
   Button,
+  ButtonPressHapticProvider,
   Dialog,
   Haptics,
   Icon,
+  ImpactFeedbackStyle,
   Page,
   ScrollView,
   SizableText,
@@ -41,6 +43,7 @@ import {
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import type { StackNavigationProp } from '@onekeyhq/components/src/layouts/Navigation/StackNavigator';
+import { AmountKeypadKeys } from '@onekeyhq/kit/src/components/AmountKeypad';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
@@ -83,7 +86,6 @@ import {
 import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { PerpActionButton } from '../components/PerpActionButton';
-import { PerpsNativeAmountKeypad } from '../components/PerpsNativeAmountKeypad';
 import { DottedSlider } from '../components/Simple/DottedSlider/DottedSlider';
 import { resolveDottedSliderColor } from '../components/Simple/DottedSlider/dottedSliderUtils';
 import { useSimpleScope } from '../components/Simple/PerpsMobileMode';
@@ -645,7 +647,12 @@ function SimpleOrderContent() {
     [inputUnit, scope, setDraft, side, submitting, validateAmount],
   );
   const handleAmountKey = useCallback(
-    (key: string) => setAmount(applySimpleAmountKey(amountRef.current, key)),
+    (key: string) => {
+      const next = applySimpleAmountKey(amountRef.current, key);
+      // A key that changes nothing (another leading zero) still ticks
+      if (next === amountRef.current) return true;
+      return setAmount(next);
+    },
     [setAmount],
   );
   const clearAmount = useCallback(() => {
@@ -1073,39 +1080,45 @@ function SimpleOrderContent() {
       minHeight={ORDER_ACTION_HEIGHT}
       flexShrink={0}
     >
-      <TradingGuardWrapper
-        disabled={!selectionResolved}
-        buttonSize="large"
-        bypassEnableTradingGuard={tradingDisabled}
-      >
-        <PerpActionButton
-          testID={
-            validationMessage
-              ? 'perps-simple-validation'
-              : 'perps-simple-submit'
-          }
-          size="medium"
-          height={ORDER_ACTION_HEIGHT}
-          minHeight={ORDER_ACTION_HEIGHT}
-          variant={showDeposit ? 'primary' : tradeButtonVariant}
-          borderRadius="$full"
-          disabled={showDeposit ? submitting || isDepositDisabled : !canSubmit}
-          loading={submitting}
-          accessibilityLabel={
-            tradingDisabledLabel || depositLabel || validationMessage
-          }
-          onPress={
-            showDeposit
-              ? () => showDepositWithdrawModal('deposit')
-              : reviewOrder
-          }
+      {/* The order button answers a press with a light tap, as the buttons
+          of the other keypad pages do */}
+      <ButtonPressHapticProvider value={ImpactFeedbackStyle.Light}>
+        <TradingGuardWrapper
+          disabled={!selectionResolved}
+          buttonSize="large"
+          bypassEnableTradingGuard={tradingDisabled}
         >
-          {tradingDisabledLabel ||
-            depositLabel ||
-            validationMessage ||
-            (ready ? orderTitle : readinessLabel)}
-        </PerpActionButton>
-      </TradingGuardWrapper>
+          <PerpActionButton
+            testID={
+              validationMessage
+                ? 'perps-simple-validation'
+                : 'perps-simple-submit'
+            }
+            size="medium"
+            height={ORDER_ACTION_HEIGHT}
+            minHeight={ORDER_ACTION_HEIGHT}
+            variant={showDeposit ? 'primary' : tradeButtonVariant}
+            borderRadius="$full"
+            disabled={
+              showDeposit ? submitting || isDepositDisabled : !canSubmit
+            }
+            loading={submitting}
+            accessibilityLabel={
+              tradingDisabledLabel || depositLabel || validationMessage
+            }
+            onPress={
+              showDeposit
+                ? () => showDepositWithdrawModal('deposit')
+                : reviewOrder
+            }
+          >
+            {tradingDisabledLabel ||
+              depositLabel ||
+              validationMessage ||
+              (ready ? orderTitle : readinessLabel)}
+          </PerpActionButton>
+        </TradingGuardWrapper>
+      </ButtonPressHapticProvider>
     </YStack>
   );
   return (
@@ -1282,16 +1295,14 @@ function SimpleOrderContent() {
             pt={compactLayout ? '$1' : '$2'}
             justifyContent={keypadBesideForm ? 'center' : undefined}
           >
-            <PerpsNativeAmountKeypad
-              compact={compactLayout || keypadBesideForm}
-              hideCta
+            <AmountKeypadKeys
+              testID="perps-simple-amount-keypad"
+              size={compactLayout || keypadBesideForm ? 'compact' : 'default'}
               disabled={submitting}
+              hasDecimal={amount.includes('.')}
+              isEmpty={!amount}
               onKeyPress={handleAmountKey}
-              onBackspaceLongPress={clearAmount}
-              ctaLabel={intl.formatMessage({
-                id: ETranslations.global_review,
-              })}
-              onCtaPress={reviewOrder}
+              onClear={clearAmount}
             />
           </YStack>
         ) : null}
