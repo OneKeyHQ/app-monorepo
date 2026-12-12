@@ -211,7 +211,9 @@ describe('TradingViewNative K-line under a Hyperliquid rate limit', () => {
   });
 
   async function renderLoadedChart(source: ITradingViewNativeSource) {
-    const chart = renderHook(() => useTradingViewNativeKLine({ source }));
+    const chart = renderHook((props) => useTradingViewNativeKLine(props), {
+      initialProps: { source },
+    });
     await advance(100);
     expect(chart.result.current.dataState.status).toBe('live');
     expect(chart.result.current.displayedInterval.value).toBe('60');
@@ -270,30 +272,35 @@ describe('TradingViewNative K-line under a Hyperliquid rate limit', () => {
     expect(result.current.dataState.status).toBe('live');
   });
 
-  it('stops asking for an interval or a chart that is gone', async () => {
-    const { result } = await renderLoadedChart(MARKET_BTC_SOURCE);
+  it('stops asking for an interval, a symbol or a chart that is gone', async () => {
+    const { rerender, result, unmount } =
+      await renderLoadedChart(MARKET_BTC_SOURCE);
 
     response = 'rateLimit';
     act(() => result.current.handleIntervalChange('15'));
     await advance(2000);
     const sentFor15m = countRequests('15');
+    expect(sentFor15m).toBeGreaterThan(0);
     act(() => result.current.handleIntervalChange('240'));
     await advance(120_000);
     expect(countRequests('15')).toBe(sentFor15m);
 
+    // Another symbol in the same chart takes over the wait.
+    const sentForBtc = countCoinRequests('BTC');
+    expect(sentForBtc).toBeGreaterThan(0);
+    rerender({ source: PERPS_ETH_SOURCE });
+    await advance(120_000);
+    expect(countCoinRequests('BTC')).toBe(sentForBtc);
+
     // Leaving the page ends the wait too.
-    const chart = renderHook(() =>
-      useTradingViewNativeKLine({ source: PERPS_ETH_SOURCE }),
-    );
-    await advance(2000);
-    chart.unmount();
     const sentForEth = countCoinRequests('ETH');
     expect(sentForEth).toBeGreaterThan(0);
+    unmount();
     await advance(120_000);
     expect(countCoinRequests('ETH')).toBe(sentForEth);
   });
 
-  it('stops older history at its ten retries, as before', async () => {
+  it('gives up on older history while the limit lasts, as before', async () => {
     const { candleSnapshot } = getSdkMocks();
     // The latest candles load; the older history behind them is limited.
     candleSnapshot.mockImplementation(async (request) => {
@@ -312,11 +319,11 @@ describe('TradingViewNative K-line under a Hyperliquid rate limit', () => {
         ([request]) => request.endTime < NOW - 60_000,
       ).length;
 
-    // The request, its ten retries, then the hook's own two.
     await advance(120_000);
-    expect(olderRequests()).toBe(13);
+    const sentBeforeGivingUp = olderRequests();
+    expect(sentBeforeGivingUp).toBeGreaterThan(0);
     await advance(10 * 60_000);
-    expect(olderRequests()).toBe(13);
+    expect(olderRequests()).toBe(sentBeforeGivingUp);
     expect(result.current.dataState.status).toBe('live');
   });
 

@@ -7,6 +7,7 @@ import {
 } from '@nktkas/hyperliquid';
 
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import type {
   ICandle,
   IPerpsSubscription,
@@ -92,9 +93,50 @@ const RATE_LIMIT_MAX_RETRIES = 10;
 // at a slower pace: rejected requests may count toward the limit, which
 // everyone behind the IP shares.
 const RATE_LIMIT_SLOW_RETRY_DELAY_MS = 30_000;
+type IRateLimitPhase = 'fast' | 'slow';
 
 function isRateLimitError(error: unknown) {
   return error instanceof HttpRequestError && error.response?.status === 429;
+}
+
+// The status or the class only: the message can carry the response body.
+function getErrorKind(error: unknown) {
+  if (error instanceof HttpRequestError && error.response) {
+    return `HTTP ${error.response.status}`;
+  }
+  return error instanceof Error ? error.name : 'an unknown error';
+}
+
+// Two local log lines for a visible load that meets the limit, however often it
+// retries: when it first waits and when it ends. The id pairs them, as several
+// charts can load the same coin and interval at once.
+function createRateLimitLog(
+  coin: string,
+  interval: IHyperliquidCandleInterval,
+) {
+  const startedAt = Date.now();
+  let label: string | undefined;
+  let phase: IRateLimitPhase = 'fast';
+  return {
+    onWait: (nextPhase: IRateLimitPhase) => {
+      phase = nextPhase;
+      if (!label) {
+        const id = generateUUID().slice(0, 8);
+        label = `Hyperliquid candles ${coin} ${interval} #${id}`;
+        defaultLogger.networkDoctor.log.warn({
+          info: `${label}: rate limited, waiting to retry`,
+        });
+      }
+    },
+    onEnd: (outcome: string) => {
+      if (label) {
+        const seconds = Math.round((Date.now() - startedAt) / 1000);
+        defaultLogger.networkDoctor.log.info({
+          info: `${label}: ${outcome} in the ${phase} phase, ${seconds} s after the first request`,
+        });
+      }
+    },
+  };
 }
 
 // Resolves early once the request is aborted.
@@ -331,22 +373,14 @@ export class TradingViewNativeHyperliquidGateway {
     waitOutRateLimit?: ITradingViewNativeHistoryRequest['waitOutRateLimit'];
   }) {
     const client = this.getInfoClient(environment);
-    const startedAt = Date.now();
+    // Only an abort ends a wait without a limit, so it needs a signal.
+    const waitsUntilAborted =
+      waitOutRateLimit === 'untilAborted' && Boolean(signal);
+    // Background requests can be many, so they stay out of the log.
+    const rateLimitLog = waitsUntilAborted
+      ? createRateLimitLog(coin, interval)
+      : undefined;
     let requestEndTime = endTime;
-    // A request that reaches the slow pace is logged then and when it ends,
-    // not on each retry, with its coin and interval only.
-    let reachedSlowPace = false;
-    const logSlowPace = (level: 'info' | 'warn', state: string) => {
-      const seconds = Math.round((Date.now() - startedAt) / 1000);
-      defaultLogger.networkDoctor.log[level]({
-        info: `Hyperliquid candles ${coin} ${interval}: ${state} ${seconds} s after the first request`,
-      });
-    };
-    const logSlowPaceEnd = (outcome: 'aborted' | 'failed' | 'loaded') => {
-      if (reachedSlowPace) {
-        logSlowPace('info', outcome);
-      }
-    };
     for (;;) {
       try {
         const candles = await client.candleSnapshot(
@@ -355,16 +389,17 @@ export class TradingViewNativeHyperliquidGateway {
         );
         // The limit has lifted: the chart's next rate limit gets all retries.
         rateLimitRetries.used = 0;
-        logSlowPaceEnd('loaded');
+        rateLimitLog?.onEnd('loaded');
         return candles;
       } catch (error) {
         if (!waitOutRateLimit || !isRateLimitError(error)) {
-          logSlowPaceEnd(signal?.aborted ? 'aborted' : 'failed');
+          rateLimitLog?.onEnd(
+            signal?.aborted
+              ? 'cancelled'
+              : `failed with ${getErrorKind(error)}`,
+          );
           throw error;
         }
-        // Only an abort ends a wait without a limit, so it needs a signal.
-        const waitsUntilAborted =
-          waitOutRateLimit === 'untilAborted' && Boolean(signal);
         const hasRetry = rateLimitRetries.used < RATE_LIMIT_MAX_RETRIES;
         if (!hasRetry && !waitsUntilAborted) {
           throw error;
@@ -372,20 +407,12 @@ export class TradingViewNativeHyperliquidGateway {
         const retryDelay = hasRetry
           ? RATE_LIMIT_RETRY_DELAY_MS
           : RATE_LIMIT_SLOW_RETRY_DELAY_MS;
-        if (!hasRetry && !reachedSlowPace) {
-          reachedSlowPace = true;
-          logSlowPace(
-            'warn',
-            `still rate limited, retrying every ${
-              RATE_LIMIT_SLOW_RETRY_DELAY_MS / 1000
-            } s,`,
-          );
-        }
+        rateLimitLog?.onWait(hasRetry ? 'fast' : 'slow');
         onRateLimitWait?.(retryDelay);
         await waitForRateLimitRetry(retryDelay, signal);
         // Stop once the caller aborts; it ignores the error.
         if (signal?.aborted) {
-          logSlowPaceEnd('aborted');
+          rateLimitLog?.onEnd('cancelled');
           throw error;
         }
         // A retry counts when it is sent, so a wait an abort ended costs none.

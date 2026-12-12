@@ -46,8 +46,15 @@ jest.mock('@nktkas/hyperliquid', () => {
     HttpRequestError: class extends Error {
       response?: Response;
 
-      constructor({ response }: { response?: Response }) {
-        super('HTTP request failed');
+      constructor({
+        detail = 'HTTP request failed',
+        response,
+      }: {
+        detail?: string;
+        response?: Response;
+      }) {
+        super(detail);
+        this.name = 'HttpRequestError';
         this.response = response;
       }
     },
@@ -64,16 +71,15 @@ jest.mock('@nktkas/hyperliquid', () => {
   };
 });
 
-const mockLogInfo = jest.fn<void, [{ info: string }]>();
-const mockLogWarn = jest.fn<void, [{ info: string }]>();
+const mockLog = jest.fn<void, ['info' | 'warn', { info: string }]>();
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     networkDoctor: {
       log: {
         error: jest.fn(),
-        info: (log: { info: string }) => mockLogInfo(log),
-        warn: (log: { info: string }) => mockLogWarn(log),
+        info: (log: { info: string }) => mockLog('info', log),
+        warn: (log: { info: string }) => mockLog('warn', log),
       },
     },
   },
@@ -427,6 +433,13 @@ describe('TradingViewNative Hyperliquid gateway', () => {
       timeFrom: 1_720_000_000,
       timeTo: 1_720_003_600,
     } as const;
+    // The log lines so far, with the id that pairs them taken out.
+    const readLog = () =>
+      mockLog.mock.calls.map(([level, { info }]) => {
+        const [, id, state] =
+          /^Hyperliquid candles BTC 1h #([0-9a-f]{8}): (.+)$/.exec(info) ?? [];
+        return { id, line: `${level}: ${state}` };
+      });
 
     it('waits five seconds after a 429 and requests the history again', async () => {
       const gateway = new TradingViewNativeHyperliquidGateway();
@@ -877,94 +890,125 @@ describe('TradingViewNative Hyperliquid gateway', () => {
         jest.advanceTimersByTimeAsync(5000),
       ]);
       expect(mocks?.candleSnapshot).toHaveBeenCalledTimes(11);
-      // Only a request at the slow pace is logged.
-      expect(mockLogWarn).not.toHaveBeenCalled();
-      expect(mockLogInfo).not.toHaveBeenCalled();
     });
 
-    it('logs a request once when it reaches the slow pace and once when it loads', async () => {
-      const gateway = new TradingViewNativeHyperliquidGateway();
-      const mocks = globalMockBag.__tradingViewNativeHyperliquidGatewayMocks;
-      mocks?.candleSnapshot.mockRejectedValue(httpError(429));
-
-      const result = gateway.fetchCandles({
-        ...request,
-        signal: new AbortController().signal,
-        waitOutRateLimit: 'untilAborted',
-      });
-      // Nothing while the ten quick retries last.
-      await jest.advanceTimersByTimeAsync(10 * 5000 - 1);
-      expect(mockLogWarn).not.toHaveBeenCalled();
-      await jest.advanceTimersByTimeAsync(1);
-      expect(mockLogWarn.mock.calls).toEqual([
-        [
-          {
-            info: 'Hyperliquid candles BTC 1h: still rate limited, retrying every 30 s, 50 s after the first request',
-          },
-        ],
-      ]);
-
-      // Not on each slow retry.
-      await jest.advanceTimersByTimeAsync(2 * 30_000);
-      expect(mockLogWarn).toHaveBeenCalledTimes(1);
-      expect(mockLogInfo).not.toHaveBeenCalled();
-
-      mocks?.candleSnapshot.mockResolvedValueOnce([buildCandle()]);
-      await jest.advanceTimersByTimeAsync(30_000);
-      await expect(result).resolves.toMatchObject({ total: 1 });
-      expect(mockLogInfo.mock.calls).toEqual([
-        [
-          {
-            info: 'Hyperliquid candles BTC 1h: loaded 140 s after the first request',
-          },
-        ],
-      ]);
-      expect(mockLogWarn).toHaveBeenCalledTimes(1);
-    });
-
-    it('logs how a request at the slow pace ends when it is aborted or fails', async () => {
+    it('logs a visible load when it first waits and when it ends, paired by an id', async () => {
       const gateway = new TradingViewNativeHyperliquidGateway();
       const mocks = globalMockBag.__tradingViewNativeHyperliquidGatewayMocks;
       const rateLimit = httpError(429);
       mocks?.candleSnapshot.mockRejectedValue(rateLimit);
       const abortController = new AbortController();
 
-      const aborted = gateway.fetchCandles({
+      // Two charts load the same coin and interval during the limit. One
+      // switches away during its fast retries.
+      const [cancelled, recovered] = [
+        abortController,
+        new AbortController(),
+      ].map(({ signal }) =>
+        gateway.fetchCandles({
+          ...request,
+          signal,
+          waitOutRateLimit: 'untilAborted',
+        }),
+      );
+      await jest.advanceTimersByTimeAsync(12_000);
+      abortController.abort();
+      await expect(cancelled).rejects.toBe(rateLimit);
+
+      // The other one retries twelve times, two of them at the slow pace.
+      // None of the retries adds a line.
+      await jest.advanceTimersByTimeAsync(98_000);
+      expect(mockLog).toHaveBeenCalledTimes(3);
+      mocks?.candleSnapshot.mockResolvedValueOnce([buildCandle()]);
+      await jest.advanceTimersByTimeAsync(30_000);
+      await expect(recovered).resolves.toMatchObject({ total: 1 });
+
+      const log = readLog();
+      expect(log.map(({ line }) => line)).toEqual([
+        'warn: rate limited, waiting to retry',
+        'warn: rate limited, waiting to retry',
+        'info: cancelled in the fast phase, 12 s after the first request',
+        'info: loaded in the slow phase, 140 s after the first request',
+      ]);
+      const [cancelledId, recoveredId] = log.map(({ id }) => id);
+      expect(recoveredId).not.toBe(cancelledId);
+      expect(log.map(({ id }) => id)).toEqual([
+        cancelledId,
+        recoveredId,
+        cancelledId,
+        recoveredId,
+      ]);
+    });
+
+    it.each([
+      [
+        'failed with HTTP 500',
+        {
+          detail: 'the response body',
+          response: new Response(null, { status: 500 }),
+        },
+      ],
+      [
+        'failed with HttpRequestError',
+        { detail: 'Request timed out after 10000 ms' },
+      ],
+      ['cancelled', { detail: 'Request aborted' }],
+    ])(
+      'logs "%s", without the message, when another error ends a visible load',
+      async (outcome, options) => {
+        const gateway = new TradingViewNativeHyperliquidGateway();
+        const abortController = new AbortController();
+        const error = new HttpRequestError(options);
+        globalMockBag.__tradingViewNativeHyperliquidGatewayMocks?.candleSnapshot
+          .mockRejectedValueOnce(httpError(429))
+          .mockImplementationOnce(async () => {
+            if (outcome === 'cancelled') {
+              // The chart switches away while the retry is on its way.
+              abortController.abort();
+            }
+            throw error;
+          });
+
+        await Promise.all([
+          expect(
+            gateway.fetchCandles({
+              ...request,
+              signal: abortController.signal,
+              waitOutRateLimit: 'untilAborted',
+            }),
+          ).rejects.toBe(error),
+          jest.advanceTimersByTimeAsync(5000),
+        ]);
+
+        expect(readLog().map(({ line }) => line)).toEqual([
+          'warn: rate limited, waiting to retry',
+          `info: ${outcome} in the fast phase, 5 s after the first request`,
+        ]);
+      },
+    );
+
+    it('logs neither background requests nor a load that meets no limit', async () => {
+      const gateway = new TradingViewNativeHyperliquidGateway();
+      const mocks = globalMockBag.__tradingViewNativeHyperliquidGatewayMocks;
+      const { signal } = new AbortController();
+
+      await gateway.fetchCandles({
         ...request,
-        signal: abortController.signal,
+        signal,
         waitOutRateLimit: 'untilAborted',
       });
-      await jest.advanceTimersByTimeAsync(10 * 5000 + 10_000);
-      abortController.abort();
-      await expect(aborted).rejects.toBe(rateLimit);
-      expect(mockLogInfo.mock.calls).toEqual([
-        [
-          {
-            info: 'Hyperliquid candles BTC 1h: aborted 60 s after the first request',
-          },
-        ],
+      // Older history, for example, uses up the chart's ten retries.
+      const rateLimit = httpError(429);
+      mocks?.candleSnapshot.mockRejectedValue(rateLimit);
+      await Promise.all([
+        expect(gateway.fetchCandles({ ...request, signal })).rejects.toBe(
+          rateLimit,
+        ),
+        jest.advanceTimersByTimeAsync(10 * 5000),
       ]);
 
-      // Another error ends the wait; the log does not carry the error.
-      const serverError = httpError(500);
-      const failed = gateway.fetchCandles({
-        ...request,
-        signal: new AbortController().signal,
-        waitOutRateLimit: 'untilAborted',
-      });
-      await jest.advanceTimersByTimeAsync(10 * 5000);
-      mocks?.candleSnapshot.mockRejectedValueOnce(serverError);
-      await Promise.all([
-        expect(failed).rejects.toBe(serverError),
-        jest.advanceTimersByTimeAsync(30_000),
-      ]);
-      expect(mockLogInfo.mock.calls.at(-1)).toEqual([
-        {
-          info: 'Hyperliquid candles BTC 1h: failed 80 s after the first request',
-        },
-      ]);
-      expect(mockLogInfo).toHaveBeenCalledTimes(2);
-      expect(mockLogWarn).toHaveBeenCalledTimes(2);
+      expect(mocks?.candleSnapshot).toHaveBeenCalledTimes(12);
+      expect(mockLog).not.toHaveBeenCalled();
     });
 
     it('fails other request errors without waiting', async () => {
