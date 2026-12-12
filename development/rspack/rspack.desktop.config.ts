@@ -16,18 +16,35 @@ import type {
   RspackPluginInstance,
 } from '@rspack/core';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { isExcludedDesktopStaticAsset } =
+  require('../../apps/desktop/scripts/finalize-renderer-assets') as {
+    isExcludedDesktopStaticAsset: (relativeStaticPath: string) => boolean;
+  };
+
 const BUILD_BUNDLE_UPDATE = process.env.BUILD_BUNDLE_UPDATE === 'true';
 
-function copyRecursiveSync(src: string, dest: string): void {
+function copyRecursiveSync(
+  src: string,
+  dest: string,
+  relativeStaticPath = '',
+): void {
+  if (isExcludedDesktopStaticAsset(relativeStaticPath)) {
+    return;
+  }
   const exists = fs.existsSync(src);
   const stats = exists && fs.statSync(src);
   const isDirectory = exists && stats && stats.isDirectory();
   if (isDirectory) {
     fs.mkdirSync(dest, { recursive: true });
     fs.readdirSync(src).forEach((childItemName) => {
+      const childRelativePath = relativeStaticPath
+        ? `${relativeStaticPath}/${childItemName}`
+        : childItemName;
       copyRecursiveSync(
         path.join(src, childItemName),
         path.join(dest, childItemName),
+        childRelativePath,
       );
     });
   } else {
@@ -52,6 +69,7 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
           copyRecursiveSync(
             path.join(srcStaticPath, 'js-sdk'),
             path.join(destStaticPath, 'js-sdk'),
+            'js-sdk',
           );
         }
 
@@ -59,6 +77,7 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
           copyRecursiveSync(
             path.join(srcStaticPath, 'images'),
             path.join(destStaticPath, 'images'),
+            'images',
           );
         }
 

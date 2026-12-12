@@ -295,9 +295,6 @@ let isAppReady = false;
 const appStaticResourcesPath = getAppStaticResourcesPath();
 const staticPath = getStaticPath();
 const resourcesPath = getResourcesPath();
-// static path
-// const preloadJsUrl = path.join(staticPath, 'preload.js');
-// const preloadJsUrl = path.join(staticPath, 'preload-webview-test.js');
 
 const sdkConnectSrc = isLocalUnpacked
   ? `file://${path.join(staticPath, 'js-sdk/')}`
