@@ -28117,6 +28117,7 @@
     "packages/kit/src/views/Swap/components/SwapServiceFeeOverview.tsx": 5090,
     "packages/kit/src/views/Swap/components/SwapSponsoredNetworkFee.tsx": 12515,
     "packages/kit/src/views/Swap/components/SwapStockGetMore.tsx": 10018,
+    "packages/kit/src/views/Swap/components/SwapStockIncomingFunds.tsx": 16612,
     "packages/kit/src/views/Swap/components/SwapThirdPartyNotice.tsx": 17230,
     "packages/kit/src/views/Swap/components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.tsx": 24121,
     "packages/kit/src/views/Swap/components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils.ts": 17032,
