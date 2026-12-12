@@ -1,13 +1,10 @@
 import { getHyperliquidCandleHistoryBoundary } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/hyperliquidCandleUtils';
-import {
-  DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL,
-  getTradingViewNativeKLineInterval,
-} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervals';
+import { DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervals';
 import {
   getTradingViewNativeIntervalStorageNamespace,
   readStoredTradingViewActiveInterval,
   readTradingViewNativeActiveInterval,
-  saveTradingViewNativeActiveInterval,
+  saveTradingViewActiveInterval,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
 import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
@@ -114,14 +111,13 @@ export function getPerpsFloatingChartIntervalNamespace(coin: string) {
 
 /**
  * Starts the floating window's chart on the interval of the chart it is opened
- * from. An interval only TradingView has leaves it on the one it was on.
+ * from, one only TradingView has included: the window opens on that chart's
+ * engine.
  */
 export function startPerpsFloatingChartOnInterval(site: IPerpsChartSite) {
-  const interval = getTradingViewNativeKLineInterval(
-    readPerpsChartInterval(site) ?? '',
-  )?.value;
+  const interval = readPerpsChartInterval(site);
   if (!interval) return;
-  void saveTradingViewNativeActiveInterval({
+  void saveTradingViewActiveInterval({
     interval,
     namespace: getPerpsFloatingChartIntervalNamespace(site.coin),
   });

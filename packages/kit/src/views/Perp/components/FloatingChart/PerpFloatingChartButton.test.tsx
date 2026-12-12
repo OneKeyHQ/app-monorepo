@@ -111,7 +111,7 @@ jest.mock(
     // The Original chart has no 3m; the extra panel is on 4H.
     readTradingViewNativeActiveInterval: (namespace: string) =>
       namespace === 'perps:panel:panel-2' ? '240' : '15',
-    saveTradingViewNativeActiveInterval: (
+    saveTradingViewActiveInterval: (
       ...args: Parameters<typeof mockSaveInterval>
     ) => mockSaveInterval(...args),
   }),
@@ -232,12 +232,15 @@ describe('floating chart button', () => {
     });
   });
 
-  it('leaves the chart of the window on its interval when only TradingView has the one shown', async () => {
+  it('starts the chart of the window on an interval only TradingView has', async () => {
     mockChartMode = 'tradingView';
     const { getByRole } = render(<PerpFloatingChartButton />);
     await press(getByRole('button'));
     expect(mockOpen).toHaveBeenCalledTimes(1);
-    expect(mockSaveInterval).not.toHaveBeenCalled();
+    expect(mockSaveInterval).toHaveBeenLastCalledWith({
+      interval: '3',
+      namespace: 'perps:panel:floating',
+    });
   });
 
   it('names a spot pair as it trades', async () => {
