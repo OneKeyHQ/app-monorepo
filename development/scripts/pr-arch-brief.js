@@ -39,6 +39,14 @@ const AUTHORIZED_WAIVER_ASSOCIATIONS = new Set([
   'MEMBER',
   'COLLABORATOR',
 ]);
+const TRUSTED_ARCH_BOT_LOGINS = new Set([
+  'github-actions',
+  'github-actions[bot]',
+]);
+const CONCLUSIVE_VERIFY_RE =
+  /(?:结论\s*[:：]?\s*(?:证实|排除)|\b(?:confirmed|by design|false positive|not reproducible|wontfix)\b|证实|排除)/i;
+const INCONCLUSIVE_VERIFY_RE =
+  /(?:仍待验证|尚未完成|待核查|\b(?:needs verification|pending|inconclusive|unverified)\b)/i;
 const PR_WIDE_RULES = new Set(['SCOPE-05']);
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 const DEFAULT_FALLBACK_MODEL = '';
@@ -291,7 +299,12 @@ function detectPrStage(priorContext, cache) {
 function buildHealth(
   mode,
   fallbackReason,
-  { primaryModel = null, usedModel = null, fallbackAttempted = false } = {},
+  {
+    primaryModel = null,
+    usedModel = null,
+    fallbackAttempted = false,
+    priorContext = null,
+  } = {},
 ) {
   let status = 'ok';
   if (mode === 'layer_a_only') {
@@ -301,6 +314,11 @@ function buildHealth(
         ? 'skipped'
         : 'degraded';
   }
+  const priorContextWarnings = Array.isArray(priorContext?.warnings)
+    ? priorContext.warnings.slice(0, 8)
+    : [];
+  const priorContextIncomplete =
+    Boolean(priorContext?.incomplete) || priorContextWarnings.length > 0;
   return {
     status,
     mode,
@@ -308,10 +326,56 @@ function buildHealth(
     primaryModel: primaryModel || null,
     usedModel: usedModel || null,
     fallbackAttempted: Boolean(fallbackAttempted),
+    priorContextIncomplete,
+    priorContextWarnings,
   };
 }
 
-function buildFindingLedger(items, { cache = null, priorContext = null } = {}) {
+function isTrustedArchBotThread(thread) {
+  const login = String(
+    thread?.user?.login || thread?.author || '',
+  ).toLowerCase();
+  if (!TRUSTED_ARCH_BOT_LOGINS.has(login)) {
+    return false;
+  }
+  const authorType = thread?.user?.type || thread?.authorType || null;
+  if (authorType && authorType !== 'Bot') {
+    return false;
+  }
+  return Boolean(thread?.ruleId || parseInlineRuleId(thread?.body));
+}
+
+function isConclusiveVerificationReply(text) {
+  const body = String(text || '').trim();
+  if (!body || INCONCLUSIVE_VERIFY_RE.test(body)) {
+    return false;
+  }
+  return CONCLUSIVE_VERIFY_RE.test(body);
+}
+
+function isAuthorizedVerificationSettlement(thread) {
+  if (!thread?.latestReply) return false;
+  const replyType = thread.latestReplyAuthorType || null;
+  if (replyType && replyType !== 'User') {
+    return false;
+  }
+  const association = String(
+    thread.latestReplyAuthorAssociation || '',
+  ).toUpperCase();
+  if (!AUTHORIZED_WAIVER_ASSOCIATIONS.has(association)) {
+    return false;
+  }
+  return isConclusiveVerificationReply(thread.latestReply);
+}
+
+function buildFindingLedger(
+  items,
+  { cache = null, priorContext = null, skippedRuleIds = null } = {},
+) {
+  const skippedRules =
+    skippedRuleIds instanceof Set
+      ? skippedRuleIds
+      : new Set(skippedRuleIds || []);
   const waiversByRule = new Map(
     (priorContext?.waivers || []).map((entry) => [entry.ruleId, entry]),
   );
@@ -319,14 +383,17 @@ function buildFindingLedger(items, { cache = null, priorContext = null } = {}) {
   const archThreadsByKey = new Map();
   const archThreadsByRule = new Map();
   for (const thread of priorThreads) {
-    const ruleId = thread.ruleId || parseInlineRuleId(thread.body);
-    if (thread.isArchBrief || ruleId) {
+    // Verify trusted bot origin strictly; never trust a marker pasted by a non-bot user.
+    if (isTrustedArchBotThread(thread)) {
+      const ruleId = thread.ruleId || parseInlineRuleId(thread.body);
       const key = buildFindingKey(ruleId, thread.path);
       const existing = archThreadsByKey.get(key);
       if (
         !existing ||
-        thread.isResolved ||
-        (!existing.latestReply && thread.latestReply)
+        isAuthorizedVerificationSettlement(thread) ||
+        (!isAuthorizedVerificationSettlement(existing) &&
+          thread.isResolved &&
+          !existing.isResolved)
       ) {
         archThreadsByKey.set(key, { ...thread, ruleId });
       }
@@ -365,14 +432,16 @@ function buildFindingLedger(items, { cache = null, priorContext = null } = {}) {
         resolutionNote = waiver.reason;
         resolvedBy = waiver.by;
       } else if (
+        item.status === 'NEEDS_VERIFY' &&
         matchedThread &&
-        (matchedThread.isResolved || Boolean(matchedThread.latestReply)) &&
-        item.status !== 'FAIL'
+        isAuthorizedVerificationSettlement(matchedThread)
       ) {
+        // NEEDS_DECISION can only be settled by explicit authorized Approve/Waive;
+        // NEEDS_VERIFY requires a conclusive reply from an authorized reviewer on a trusted bot thread.
         state = 'ACKNOWLEDGED';
-        resolutionNote = matchedThread.latestReply
-          ? String(matchedThread.latestReply).replace(/\s+/g, ' ').slice(0, 180)
-          : 'Prior thread resolved';
+        resolutionNote = String(matchedThread.latestReply)
+          .replace(/\s+/g, ' ')
+          .slice(0, 180);
         resolvedBy = matchedThread.latestReplyAuthor || null;
       }
 
@@ -394,6 +463,13 @@ function buildFindingLedger(items, { cache = null, priorContext = null } = {}) {
     if (prev?.findingKey && !activeKeys.has(prev.findingKey)) {
       if (prev.state === 'WAIVED' || prev.state === 'FIXED') {
         ledgerByKey.set(prev.findingKey, prev);
+      } else if (skippedRules.has(prev.ruleId)) {
+        // Never mark an un-evaluated/skipped rule (e.g. SCOPE-05 in converging stage) as FIXED.
+        ledgerByKey.set(prev.findingKey, {
+          ...prev,
+          state: 'DEFERRED',
+          resolutionNote: 'Skipped in current PR stage (not re-evaluated)',
+        });
       } else if (prev.state === 'OPEN' || prev.state === 'ACKNOWLEDGED') {
         ledgerByKey.set(prev.findingKey, {
           ...prev,
@@ -545,35 +621,6 @@ function relocateDiffAnchor(diffAnchor, filesByPath) {
   return null;
 }
 
-function filterPendingInlineComments(candidates, existingThreads) {
-  const existingKeys = new Set();
-  for (const thread of existingThreads || []) {
-    const isBot =
-      thread?.user?.login === 'github-actions[bot]' ||
-      thread?.author === 'github-actions[bot]' ||
-      thread?.isArchBrief === true;
-    const isRoot = !thread?.in_reply_to_id;
-    const ruleId = thread?.ruleId || parseInlineRuleId(thread?.body);
-    if (isBot && isRoot && ruleId && thread?.path) {
-      existingKeys.add(buildFindingKey(ruleId, thread.path));
-    }
-  }
-
-  const seenInBatch = new Set();
-  const pending = [];
-  for (const comment of candidates || []) {
-    const ruleId = comment.ruleId || parseInlineRuleId(comment.body);
-    const key = ruleId
-      ? buildFindingKey(ruleId, comment.path)
-      : JSON.stringify([comment.path, comment.line, comment.side]);
-    if (!existingKeys.has(key) && !seenInBatch.has(key)) {
-      seenInBatch.add(key);
-      pending.push(comment);
-    }
-  }
-  return pending;
-}
-
 function evaluateGateCompatibility(
   brief,
   { headSha = null, semanticDigest = null } = {},
@@ -588,7 +635,15 @@ function evaluateGateCompatibility(
   }
   let matchType = 'stale';
   if (headSha && brief.headSha === headSha) {
-    matchType = 'exact_head';
+    if (
+      semanticDigest &&
+      brief.semanticDigest &&
+      brief.semanticDigest !== semanticDigest
+    ) {
+      matchType = 'semantic_mismatch';
+    } else {
+      matchType = 'exact_head';
+    }
   } else if (semanticDigest && brief.semanticDigest === semanticDigest) {
     matchType = 'semantic_match';
   } else if (!headSha && !semanticDigest) {
@@ -601,7 +656,7 @@ function evaluateGateCompatibility(
     brief.gateSignals ||
     buildGateSignals(brief, brief.ledger || [], brief.prStage || 'early');
   return {
-    compatible: matchType !== 'stale',
+    compatible: matchType !== 'stale' && matchType !== 'semantic_mismatch',
     matchType,
     schema: brief.schema,
     headSha: brief.headSha || null,
@@ -1098,6 +1153,9 @@ function createRepoTools(
   const diffsByPath = new Map(
     diffFiles.map((file) => [file.path, file.hunkLines]),
   );
+  const inspectedFiles = new Map();
+  const inspectedSearches = new Map();
+  const inspectedDirs = new Map();
 
   function normalizeRepoRelative(relative) {
     if (!validRelativePath(relative)) throw new Error('Path denied');
@@ -1108,7 +1166,7 @@ function createRepoTools(
     return norm;
   }
 
-  function readCommittedLines(relative) {
+  function readCommittedBuffer(relative) {
     const rel = normalizeRepoRelative(relative);
     if (!committedTree.files.has(rel)) throw new Error('Path denied');
     const buf = execFileSync(
@@ -1122,6 +1180,14 @@ function createRepoTools(
     );
     if (buf.length > MAX_FILE_BYTES || buf.includes(0)) {
       throw new Error('File unavailable');
+    }
+    return { rel, buf };
+  }
+
+  function readCommittedLines(relative) {
+    const { rel, buf } = readCommittedBuffer(relative);
+    if (!diffsByPath.has(rel) && inspectedFiles.size < 40) {
+      inspectedFiles.set(rel, sha256(buf));
     }
     const lines = buf.toString('utf8').split(/\r?\n/);
     if (lines.at(-1) === '') lines.pop();
@@ -1293,22 +1359,82 @@ function createRepoTools(
           ) {
             return 'Invalid query or glob';
           }
-          return await searchCommittedTree(query, glob, signal);
+          const result = await searchCommittedTree(query, glob, signal);
+          const searchKey = JSON.stringify([query, glob]);
+          if (inspectedSearches.size < 20) {
+            inspectedSearches.set(searchKey, {
+              kind: 'search',
+              query,
+              glob,
+              resultHash: sha256(result),
+            });
+          }
+          return result;
         }
         if (name === 'list_dir') {
           const dirKey =
             normalizeRepoRelative(args.path).replace(/\/+$/, '') || '.';
           const entries = committedTree.dirEntries.get(dirKey);
           if (!entries) return 'Path denied or unavailable';
-          return truncateBytes(
+          const listing = truncateBytes(
             [...entries].toSorted().join('\n'),
             MAX_TOOL_BYTES,
           );
+          if (inspectedDirs.size < 20) {
+            inspectedDirs.set(dirKey, sha256(listing));
+          }
+          return listing;
         }
       } catch {
         return 'Path denied or unavailable';
       }
       return 'Unknown tool';
+    },
+    getInspectedContext() {
+      const entries = [];
+      for (const [filePath, digest] of inspectedFiles.entries()) {
+        entries.push({ kind: 'file', path: filePath, sha256: digest });
+      }
+      for (const entry of inspectedSearches.values()) {
+        entries.push(entry);
+      }
+      for (const [dirPath, digest] of inspectedDirs.entries()) {
+        entries.push({ kind: 'dir', path: dirPath, resultHash: digest });
+      }
+      return entries;
+    },
+    async verifyInspectedContext(entries, signal) {
+      if (!Array.isArray(entries) || entries.length === 0) return true;
+      for (const entry of entries) {
+        try {
+          if (entry.kind === 'file') {
+            const { buf } = readCommittedBuffer(entry.path);
+            if (sha256(buf) !== entry.sha256) return false;
+          } else if (entry.kind === 'search') {
+            const result = await searchCommittedTree(
+              entry.query,
+              entry.glob ?? null,
+              signal,
+            );
+            if (sha256(result) !== entry.resultHash) return false;
+          } else if (entry.kind === 'dir') {
+            const dirKey =
+              normalizeRepoRelative(entry.path).replace(/\/+$/, '') || '.';
+            const dirSet = committedTree.dirEntries.get(dirKey);
+            if (!dirSet) return false;
+            const listing = truncateBytes(
+              [...dirSet].toSorted().join('\n'),
+              MAX_TOOL_BYTES,
+            );
+            if (sha256(listing) !== entry.resultHash) return false;
+          } else {
+            return false;
+          }
+        } catch {
+          return false;
+        }
+      }
+      return true;
     },
   };
 }
@@ -1495,6 +1621,7 @@ function buildLayerAFallbackBrief(
     prStage = 'early',
     primaryModel = null,
     fallbackAttempted = false,
+    skippedRuleIds = null,
   } = {},
 ) {
   const touchedBoundaries = [];
@@ -1634,8 +1761,13 @@ function buildLayerAFallbackBrief(
     primaryModel,
     usedModel: null,
     fallbackAttempted,
+    priorContext,
   });
-  const ledger = buildFindingLedger(items, { cache, priorContext });
+  const ledger = buildFindingLedger(items, {
+    cache,
+    priorContext,
+    skippedRuleIds,
+  });
   const brief = {
     schema: SCHEMA_VERSION,
     prNumber: facts.prNumber,
@@ -1649,6 +1781,7 @@ function buildLayerAFallbackBrief(
     model: null,
     fallbackReason: reason,
     health,
+    inspectedContext: [],
     summary: {
       oneLineIntent: facts.title || 'Untitled PR',
       rootCauseAssessment: 'unclear',
@@ -1723,7 +1856,7 @@ function buildPriorContextForPrompt(priorContext, cache) {
     .map((thread) => ({
       path: thread.path || null,
       ruleId: thread.ruleId || parseInlineRuleId(thread.body) || null,
-      isArchBrief: Boolean(thread.isArchBrief),
+      isArchBrief: isTrustedArchBotThread(thread),
       isResolved: Boolean(thread.isResolved),
       summary: String(thread.firstLine || thread.body || '')
         .replace(/\s+/g, ' ')
@@ -1946,13 +2079,20 @@ async function analyzeArchWithModel(
   } = {},
 ) {
   const prStage = detectPrStage(priorContext, cache);
-  const effectiveRules =
-    prStage === 'converging'
-      ? triggeredRules.filter((rule) => rule.id !== 'SCOPE-05')
-      : triggeredRules;
+  const skippedRuleIds = new Set();
+  const effectiveRules = triggeredRules.filter((rule) => {
+    if (prStage === 'converging' && rule.id === 'SCOPE-05') {
+      skippedRuleIds.add(rule.id);
+      return false;
+    }
+    return true;
+  });
   const semanticDigest = computeSemanticDigest(facts, effectiveRules);
   const inputDigest = computeInputDigest(facts, effectiveRules);
   const filesByPath = new Map(facts.diffFiles.map((file) => [file.path, file]));
+  const tools = repoRoot
+    ? createRepoTools(repoRoot, { diffFiles: facts.diffFiles })
+    : null;
 
   const cacheReusable =
     cache?.schema === SCHEMA_VERSION &&
@@ -1963,11 +2103,28 @@ async function analyzeArchWithModel(
     cache.headSha === facts.headSha &&
     (cache.baseSha ?? null) === (facts.baseSha ?? null) &&
     cache.inputDigest === inputDigest;
-  const semanticCacheHit =
+  let semanticCacheHit =
     cacheReusable &&
     !exactCacheHit &&
-    semanticDigest &&
+    Boolean(semanticDigest) &&
     cache.semanticDigest === semanticDigest;
+
+  if (
+    semanticCacheHit &&
+    Array.isArray(cache.inspectedContext) &&
+    cache.inspectedContext.length > 0
+  ) {
+    if (!tools) {
+      // Fail closed when Layer B inspected non-diff files that cannot be re-verified without a checkout.
+      semanticCacheHit = false;
+    } else {
+      const verifySignal = AbortSignal.timeout(Math.min(timeoutMs, 30_000));
+      semanticCacheHit = await tools.verifyInspectedContext(
+        cache.inspectedContext,
+        verifySignal,
+      );
+    }
+  }
 
   if (exactCacheHit || semanticCacheHit) {
     const relocatedItems = (cache.items || []).map((item) => ({
@@ -1976,13 +2133,17 @@ async function analyzeArchWithModel(
         ? relocateDiffAnchor(item.diffAnchor, filesByPath)
         : item.diffAnchor || null,
     }));
-    const ledger = buildFindingLedger(relocatedItems, { cache, priorContext });
-    const health =
-      cache.health ||
-      buildHealth(cache.mode, cache.fallbackReason, {
-        primaryModel: model,
-        usedModel: cache.model,
-      });
+    const ledger = buildFindingLedger(relocatedItems, {
+      cache,
+      priorContext,
+      skippedRuleIds,
+    });
+    const health = buildHealth(cache.mode, cache.fallbackReason, {
+      primaryModel: cache.health?.primaryModel || model,
+      usedModel: cache.health?.usedModel || cache.model,
+      fallbackAttempted: cache.health?.fallbackAttempted || false,
+      priorContext,
+    });
     const reused = {
       ...cache,
       baseSha: facts.baseSha,
@@ -2006,6 +2167,7 @@ async function analyzeArchWithModel(
     prStage,
     primaryModel: model,
     fallbackAttempted: false,
+    skippedRuleIds,
   };
   if (layerAOnly) {
     return buildLayerAFallbackBrief(
@@ -2037,9 +2199,6 @@ async function analyzeArchWithModel(
   )
     ? String(reasoningEffort).toLowerCase()
     : DEFAULT_REASONING_EFFORT;
-  const tools = repoRoot
-    ? createRepoTools(repoRoot, { diffFiles: facts.diffFiles })
-    : null;
   const priorReviewContext = buildPriorContextForPrompt(priorContext, cache);
 
   const userPayload = {
@@ -2128,14 +2287,20 @@ async function analyzeArchWithModel(
       prStage,
       primaryModel: model,
       fallbackAttempted,
+      skippedRuleIds,
     });
   }
 
-  const ledger = buildFindingLedger(finalResult.items, { cache, priorContext });
+  const ledger = buildFindingLedger(finalResult.items, {
+    cache,
+    priorContext,
+    skippedRuleIds,
+  });
   const health = buildHealth(finalResult.mode, finalResult.fallbackReason, {
     primaryModel: model,
     usedModel: finalResult.model,
     fallbackAttempted,
+    priorContext,
   });
   const brief = {
     schema: SCHEMA_VERSION,
@@ -2150,6 +2315,7 @@ async function analyzeArchWithModel(
     model: finalResult.model,
     fallbackReason: finalResult.fallbackReason,
     health,
+    inspectedContext: tools ? tools.getInspectedContext() : [],
     summary: finalResult.summary,
     stats: {
       changedFiles: facts.changedFiles.length,
@@ -2170,29 +2336,42 @@ async function analyzeArchWithModel(
 // Human Markdown + Machine Protocol Renderer & Parser
 // ---------------------------------------------------------------------------
 
-function compactBriefForEmbedding(brief, maxTextLen, maxFiles) {
+function compactBriefForEmbedding(
+  brief,
+  maxTextLen,
+  maxFiles,
+  {
+    dropGateSignals = false,
+    minimalLedger = false,
+    dropOptionalText = false,
+    maxLedger = 24,
+  } = {},
+) {
   const clip = (val, limit = maxTextLen) =>
     typeof val === 'string' && val.length > limit
-      ? `${val.slice(0, limit - 1)}…`
+      ? `${val.slice(0, Math.max(limit - 1, 1))}…`
       : val || null;
-  return {
+  const compacted = {
     ...brief,
     summary: {
       ...brief.summary,
       oneLineIntent: clip(brief.summary?.oneLineIntent, maxTextLen) || '',
-      rootCauseRationale:
-        clip(brief.summary?.rootCauseRationale, maxTextLen) || '',
+      rootCauseRationale: dropOptionalText
+        ? ''
+        : clip(brief.summary?.rootCauseRationale, maxTextLen) || '',
     },
     items: (brief.items || []).map((item) => ({
       ruleId: item.ruleId,
       dimension: item.dimension,
-      title: item.title,
+      title: dropOptionalText ? '' : clip(item.title, 40) || '',
       status: item.status,
       severity: item.severity,
       owner: item.owner,
       files: (item.files || []).slice(0, maxFiles),
       diffAnchor: item.diffAnchor || null,
-      changeEvidence: clip(item.changeEvidence, Math.min(maxTextLen, 140)),
+      changeEvidence: dropOptionalText
+        ? null
+        : clip(item.changeEvidence, Math.min(maxTextLen, 140)),
       finding: clip(item.finding, maxTextLen) || '',
       directive:
         item.status === 'FAIL' ? clip(item.directive, maxTextLen) : null,
@@ -2204,64 +2383,160 @@ function compactBriefForEmbedding(brief, maxTextLen, maxFiles) {
         item.status === 'NEEDS_DECISION'
           ? clip(item.decisionQuestion, maxTextLen)
           : null,
-      verifyHint: clip(item.verifyHint, Math.min(maxTextLen, 140)) || '',
+      verifyHint: dropOptionalText
+        ? ''
+        : clip(item.verifyHint, Math.min(maxTextLen, 140)) || '',
     })),
-    ledger: (brief.ledger || []).slice(0, 24).map((entry) => ({
-      ...entry,
-      summary: clip(entry.summary, Math.min(maxTextLen, 120)) || '',
-      resolutionNote: clip(entry.resolutionNote, Math.min(maxTextLen, 120)),
-    })),
-    gateSignals: brief.gateSignals
-      ? {
-          ...brief.gateSignals,
-          hardBlockers: (brief.gateSignals.hardBlockers || []).map((b) => ({
-            ...b,
-            summary: clip(b.summary, Math.min(maxTextLen, 120)) || '',
-          })),
-          openDecisions: (brief.gateSignals.openDecisions || []).map((d) => ({
-            ...d,
-            summary: clip(d.summary, Math.min(maxTextLen, 120)) || '',
-            question: clip(d.question, Math.min(maxTextLen, 120)) || '',
-          })),
-          openVerifications: (brief.gateSignals.openVerifications || []).map(
-            (v) => ({
-              ...v,
-              summary: clip(v.summary, Math.min(maxTextLen, 120)) || '',
-            }),
-          ),
-          acknowledgedRisks: (brief.gateSignals.acknowledgedRisks || []).map(
-            (r) => ({
-              ...r,
-              summary: clip(r.summary, Math.min(maxTextLen, 120)) || '',
-              resolutionNote: clip(r.resolutionNote, Math.min(maxTextLen, 120)),
-            }),
-          ),
-        }
-      : undefined,
+    ledger: (brief.ledger || []).slice(0, maxLedger).map((entry) =>
+      minimalLedger
+        ? {
+            findingKey: entry.findingKey,
+            ruleId: entry.ruleId,
+            path: entry.path || null,
+            state: entry.state,
+            ...(entry.resolvedBy ? { resolvedBy: entry.resolvedBy } : {}),
+            ...(entry.resolutionNote && !dropOptionalText
+              ? {
+                  resolutionNote: clip(
+                    entry.resolutionNote,
+                    Math.min(maxTextLen, 60),
+                  ),
+                }
+              : {}),
+          }
+        : {
+            findingKey: entry.findingKey,
+            ruleId: entry.ruleId,
+            path: entry.path || null,
+            itemStatus: entry.itemStatus,
+            severity: entry.severity,
+            state: entry.state,
+            resolutionNote: clip(
+              entry.resolutionNote,
+              Math.min(maxTextLen, 100),
+            ),
+            resolvedBy: entry.resolvedBy || null,
+          },
+    ),
     contextForFinders: {
-      runtimeScope: brief.contextForFinders?.runtimeScope || '',
+      runtimeScope: clip(brief.contextForFinders?.runtimeScope, 120) || '',
       touchedBoundaries: (
         brief.contextForFinders?.touchedBoundaries || []
-      ).slice(0, 8),
-      focusAreas: (brief.contextForFinders?.focusAreas || []).slice(0, 12),
-      outOfScope: (brief.contextForFinders?.outOfScope || []).slice(0, 6),
+      ).slice(0, dropOptionalText ? 4 : 8),
+      focusAreas: dropOptionalText
+        ? []
+        : (brief.contextForFinders?.focusAreas || [])
+            .slice(0, 12)
+            .map((a) => clip(a, Math.min(maxTextLen, 80))),
+      outOfScope: dropOptionalText
+        ? []
+        : (brief.contextForFinders?.outOfScope || [])
+            .slice(0, 6)
+            .map((a) => clip(a, Math.min(maxTextLen, 80))),
     },
   };
+  if (dropGateSignals) {
+    // gateSignals is deterministically reconstructed by parseArchBriefComment from items + ledger.
+    delete compacted.gateSignals;
+  } else if (brief.gateSignals) {
+    compacted.gateSignals = {
+      ...brief.gateSignals,
+      hardBlockers: (brief.gateSignals.hardBlockers || []).map((b) => ({
+        ...b,
+        summary: clip(b.summary, Math.min(maxTextLen, 100)) || '',
+      })),
+      openDecisions: (brief.gateSignals.openDecisions || []).map((d) => ({
+        ...d,
+        summary: clip(d.summary, Math.min(maxTextLen, 100)) || '',
+        question: clip(d.question, Math.min(maxTextLen, 100)) || '',
+      })),
+      openVerifications: (brief.gateSignals.openVerifications || []).map(
+        (v) => ({
+          ...v,
+          summary: clip(v.summary, Math.min(maxTextLen, 100)) || '',
+        }),
+      ),
+      acknowledgedRisks: (brief.gateSignals.acknowledgedRisks || []).map(
+        (r) => ({
+          ...r,
+          summary: clip(r.summary, Math.min(maxTextLen, 100)) || '',
+          resolutionNote: clip(r.resolutionNote, Math.min(maxTextLen, 100)),
+        }),
+      ),
+    };
+  }
+  return compacted;
 }
 
 function encodeBriefPayload(brief) {
   let payload = Buffer.from(JSON.stringify(brief)).toString('base64');
   if (payload.length <= MAX_EMBEDDED_JSON_BYTES) return payload;
-  for (const [maxTextLen, maxFiles] of [
-    [220, 3],
-    [140, 2],
-    [90, 1],
-  ]) {
-    const compacted = compactBriefForEmbedding(brief, maxTextLen, maxFiles);
-    payload = Buffer.from(JSON.stringify(compacted)).toString('base64');
+  const strategies = [
+    [220, 3, { dropGateSignals: false, minimalLedger: false }],
+    [160, 2, { dropGateSignals: true, minimalLedger: true }],
+    [90, 1, { dropGateSignals: true, minimalLedger: true }],
+    [
+      48,
+      1,
+      { dropGateSignals: true, minimalLedger: true, dropOptionalText: true },
+    ],
+    [
+      24,
+      1,
+      { dropGateSignals: true, minimalLedger: true, dropOptionalText: true },
+    ],
+  ];
+  let lastCompacted = brief;
+  for (const [maxTextLen, maxFiles, opts] of strategies) {
+    lastCompacted = compactBriefForEmbedding(brief, maxTextLen, maxFiles, opts);
+    payload = Buffer.from(JSON.stringify(lastCompacted)).toString('base64');
     if (payload.length <= MAX_EMBEDDED_JSON_BYTES) return payload;
   }
-  return payload;
+  // Final hard cap so embedded JSON never breaks parseArchBriefComment or GitHub comment limits.
+  const minimal = {
+    schema: brief.schema,
+    prNumber: brief.prNumber,
+    baseSha: brief.baseSha,
+    headSha: brief.headSha,
+    inputDigest: brief.inputDigest,
+    semanticDigest: brief.semanticDigest,
+    prStage: brief.prStage,
+    runCount: brief.runCount,
+    mode: brief.mode,
+    model: brief.model,
+    fallbackReason: brief.fallbackReason,
+    health: brief.health,
+    inspectedContext: (brief.inspectedContext || []).slice(0, 20),
+    summary: {
+      oneLineIntent: String(brief.summary?.oneLineIntent || '').slice(0, 80),
+      rootCauseAssessment: brief.summary?.rootCauseAssessment || 'unclear',
+      rootCauseRationale: '',
+      overallRisk: brief.summary?.overallRisk || 'MEDIUM',
+    },
+    stats: brief.stats,
+    items: (lastCompacted.items || []).map((item) => ({
+      ruleId: item.ruleId,
+      status: item.status,
+      severity: item.severity,
+      owner: item.owner,
+      files: (item.files || []).slice(0, 1),
+      finding: String(item.finding || '').slice(0, 24),
+    })),
+    ledger: (lastCompacted.ledger || []).map((entry) => ({
+      findingKey: entry.findingKey,
+      ruleId: entry.ruleId,
+      path: entry.path || null,
+      state: entry.state,
+      ...(entry.resolvedBy ? { resolvedBy: entry.resolvedBy } : {}),
+    })),
+    contextForFinders: {
+      runtimeScope: '',
+      touchedBoundaries: [],
+      focusAreas: [],
+      outOfScope: [],
+    },
+  };
+  return Buffer.from(JSON.stringify(minimal)).toString('base64');
 }
 
 function parseArchBriefComment(markdown) {
@@ -2271,7 +2546,15 @@ function parseArchBriefComment(markdown) {
   if (!match || match[1].length > MAX_EMBEDDED_JSON_BYTES * 2) return null;
   try {
     const parsed = JSON.parse(Buffer.from(match[1], 'base64').toString('utf8'));
-    return SUPPORTED_SCHEMAS.has(parsed?.schema) ? parsed : null;
+    if (!SUPPORTED_SCHEMAS.has(parsed?.schema)) return null;
+    if (!parsed.gateSignals) {
+      parsed.gateSignals = buildGateSignals(
+        parsed,
+        parsed.ledger || [],
+        parsed.prStage || 'early',
+      );
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -2420,13 +2703,25 @@ function renderArchBriefComment(brief) {
   } else if (brief.cacheHitType === 'semantic') {
     modeLabel = `${modeLabel} · ♻️ 语义缓存命中`;
   }
+  if (brief.health?.priorContextIncomplete) {
+    modeLabel = `${modeLabel} · ⚠️ 历史上下文不完整`;
+  }
 
-  const fixerItems = brief.items.filter((item) => item.status === 'FAIL');
+  const ledgerByKey = new Map(
+    (brief.ledger || []).map((entry) => [entry.findingKey, entry]),
+  );
+  const isItemSettled = (item) => {
+    const state = ledgerByKey.get(buildFindingKey(item.ruleId, item))?.state;
+    return state === 'WAIVED';
+  };
+  const fixerItems = brief.items.filter(
+    (item) => item.status === 'FAIL' && !isItemSettled(item),
+  );
   const finderItems = brief.items.filter(
-    (item) => item.status === 'NEEDS_VERIFY',
+    (item) => item.status === 'NEEDS_VERIFY' && !isItemSettled(item),
   );
   const architectItems = brief.items.filter(
-    (item) => item.status === 'NEEDS_DECISION',
+    (item) => item.status === 'NEEDS_DECISION' && !isItemSettled(item),
   );
   const passedItems = brief.items.filter((item) => item.status === 'PASS');
   const settledLedger = (brief.ledger || []).filter(
@@ -2760,8 +3055,16 @@ async function runCli(argv) {
       priorContext = JSON.parse(
         fs.readFileSync(args['prior-context-file'], 'utf8'),
       );
-    } catch {
-      priorContext = null;
+    } catch (error) {
+      process.stderr.write(
+        `[pr-arch-brief] priorContext warning: prior_context_file_parse_failed (${error.code || error.name})\n`,
+      );
+      priorContext = {
+        incomplete: true,
+        warnings: ['prior_context_file_parse_failed'],
+        waivers: [],
+        reviewThreads: [],
+      };
     }
   }
 
@@ -2830,7 +3133,8 @@ module.exports = {
   buildFindingLedger,
   buildGateSignals,
   relocateDiffAnchor,
-  filterPendingInlineComments,
+  isTrustedArchBotThread,
+  isConclusiveVerificationReply,
   evaluateGateCompatibility,
   parsePrDiff,
   extractArchFacts,

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 
 const { selectTriggeredRules } = require('./arch-brief-rules');
 const {
@@ -14,13 +15,13 @@ const {
   SCHEMA_VERSION,
   analyzeArchWithModel,
   buildFindingKey,
+  buildFindingLedger,
   buildInlineReviewComments,
   computeSemanticDigest,
   createRepoTools,
   encodeBriefPayload,
   evaluateGateCompatibility,
   extractArchFacts,
-  filterPendingInlineComments,
   parseArchBriefComment,
   parseAuthorizedWaivers,
   parsePrDiff,
@@ -1150,50 +1151,149 @@ test('CLI skips stale runs when --expected-head-sha does not match PR head', (t)
   assert.match(written.staleReason, /event_head_mismatch/);
 });
 
-test('deduplicates inline comments by logical (ruleId, path) across rewordings, line shifts, and resolved threads', () => {
+test('workflow report publisher deduplicates inline comments by trusted bot (ruleId, path) across rewordings, line shifts, and outdated threads', async () => {
+  const workflowText = fs.readFileSync(
+    path.join(__dirname, '../../.github/workflows/pr-arch-brief.yml'),
+    'utf8',
+  );
+  const scriptMatch = workflowText.match(/script:\s*\|\n([\s\S]+)$/);
+  assert.ok(scriptMatch, 'Expected report github-script block in workflow');
+  const scriptBody = scriptMatch[1]
+    .split('\n')
+    .map((line) => line.replace(/^ {12}/, ''))
+    .join('\n');
+
   const pathA = 'packages/kit/src/views/Send/AutoSizeInput.native.tsx';
   const pathB =
     'packages/kit/src/components/AmountKeypad/AmountKeypadPanel.tsx';
-  const existingThreads = [
+  const pathC = 'packages/kit/src/views/Swap/SwapAmountKeypad.native.tsx';
+  const existingComments = [
     {
-      user: { login: 'github-actions[bot]' },
+      user: { login: 'github-actions[bot]', type: 'Bot' },
       in_reply_to_id: null,
       path: pathA,
       line: null, // outdated/resolved thread on GitHub REST API
       body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nOld wording',
     },
     {
-      user: { login: 'franco-chan' },
-      in_reply_to_id: 123,
+      // Spoofed non-bot user pasting the marker must NOT suppress bot comment on pathB
+      user: { login: 'spoof-user', type: 'User' },
+      in_reply_to_id: null,
       path: pathB,
       line: 98,
-      body: '<!-- onekey-pr-arch-brief-inline:XPLAT-03:NEEDS_VERIFY -->\nNot a bot root',
+      body: '<!-- onekey-pr-arch-brief-inline:XPLAT-03:NEEDS_VERIFY -->\nSpoofed root',
+    },
+    {
+      user: { login: 'github-actions[bot]', type: 'Bot' },
+      in_reply_to_id: 123, // reply, not a root comment
+      path: pathC,
+      line: 42,
+      body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nReply only',
     },
   ];
-  const candidates = [
-    {
-      path: pathA,
-      line: 134, // shifted line + completely new LLM wording
-      side: 'RIGHT',
-      body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nBrand new reworded body',
+  const briefPayload = {
+    headSha: 'head-pub-1',
+    stale: false,
+    inlineComments: [
+      {
+        path: pathA,
+        line: 134,
+        side: 'RIGHT',
+        body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nBrand new reworded body',
+      },
+      {
+        path: pathB,
+        line: 98,
+        side: 'RIGHT',
+        body: '<!-- onekey-pr-arch-brief-inline:XPLAT-03:NEEDS_VERIFY -->\nFirst bot comment on pathB',
+      },
+      {
+        path: pathB,
+        line: 102,
+        side: 'RIGHT',
+        body: '<!-- onekey-pr-arch-brief-inline:XPLAT-03:NEEDS_VERIFY -->\nDuplicate within same batch',
+      },
+      {
+        path: pathC,
+        line: 42,
+        side: 'RIGHT',
+        body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nSame rule on different path',
+      },
+    ],
+  };
+
+  let createdReview = null;
+  const fakeFs = {
+    readFileSync(filePath) {
+      if (filePath === '/tmp/pr-arch-brief.json') {
+        return JSON.stringify(briefPayload);
+      }
+      if (filePath === '/tmp/pr-arch-brief.md') {
+        return '<!-- onekey-pr-arch-brief -->\nsummary';
+      }
+      assert.fail(`Unexpected read: ${filePath}`);
     },
-    {
-      path: pathB,
-      line: 98,
-      side: 'RIGHT',
-      body: '<!-- onekey-pr-arch-brief-inline:XPLAT-03:NEEDS_VERIFY -->\nFirst time on pathB',
+  };
+  const fakeGithub = {
+    async paginate(fn) {
+      return fn();
     },
-    {
-      path: pathB,
-      line: 102,
-      side: 'RIGHT',
-      body: '<!-- onekey-pr-arch-brief-inline:XPLAT-03:NEEDS_VERIFY -->\nDuplicate within same batch',
+    rest: {
+      issues: {
+        listComments: async () => [],
+        createComment: async () => ({
+          data: { id: 1, html_url: 'https://example.test/pr#1' },
+        }),
+        updateComment: async () => ({}),
+      },
+      pulls: {
+        get: async () => ({
+          data: { state: 'open', draft: false, head: { sha: 'head-pub-1' } },
+        }),
+        listReviewComments: async () => existingComments,
+        createReview: async (payload) => {
+          createdReview = payload;
+        },
+        createReviewComment: async () => {},
+      },
     },
-  ];
-  const pending = filterPendingInlineComments(candidates, existingThreads);
-  assert.equal(pending.length, 1);
-  assert.equal(pending[0].path, pathB);
-  assert.equal(pending[0].line, 98);
+  };
+  const fakeCore = {
+    info: () => {},
+    warning: () => {},
+    summary: {
+      addRaw() {
+        return this;
+      },
+      write: async () => {},
+    },
+  };
+
+  const runner = vm.runInNewContext(
+    `(async ({ require, process, context, github, core }) => {\n${scriptBody}\n})`,
+    {},
+  );
+  await runner({
+    require: (id) => (id === 'fs' ? fakeFs : require(id)),
+    process: { env: { SHOULD_POST: 'true' } },
+    context: {
+      repo: { owner: 'OneKeyHQ', repo: 'app-monorepo' },
+      payload: {
+        pull_request: { number: 15_180, head: { sha: 'head-pub-1' } },
+      },
+    },
+    github: fakeGithub,
+    core: fakeCore,
+  });
+
+  assert.ok(createdReview, 'Expected workflow publisher to submit review');
+  assert.deepEqual(
+    Array.from(createdReview.comments, (c) => [c.path, c.line]),
+    [
+      [pathB, 98],
+      [pathC, 42],
+    ],
+  );
 });
 
 test('reuses semantic cache across base merges, relocates shifted diff anchors, and refreshes ledger without LLM calls', async () => {
@@ -1342,6 +1442,8 @@ test('reuses semantic cache across base merges, relocates shifted diff anchors, 
   assert.match(renderedV2, /语义缓存命中/);
   assert.match(renderedV2, /架构账本记录/);
   assert.match(renderedV2, /WAIVED/);
+  // Waived decision must not still appear in the active Architect table.
+  assert.doesNotMatch(renderedV2, /Architect 待拍板决策/);
 });
 
 test('retries with fallbackModel on quota exhaustion and degrades cleanly to Layer A with health + gateSignals', async () => {
@@ -1490,6 +1592,13 @@ test('suppresses SCOPE-05 split nagging in converging stage and tracks FIXED/ACK
         state: 'OPEN',
         summary: 'Old cross-view dependency',
       },
+      {
+        findingKey: buildFindingKey('SCOPE-05', 'PR'),
+        ruleId: 'SCOPE-05',
+        path: null,
+        state: 'OPEN',
+        summary: 'Large PR size',
+      },
     ],
   };
   const priorContext = {
@@ -1499,11 +1608,15 @@ test('suppresses SCOPE-05 split nagging in converging stage and tracks FIXED/ACK
     reviewThreads: [
       {
         path: filePath,
+        author: 'github-actions',
+        authorType: 'Bot',
         isArchBrief: true,
         ruleId: 'XPLAT-01',
         isResolved: true,
         latestReply: 'Conclusion: 证实 (by design) due to RN Android IME.',
         latestReplyAuthor: 'franco-chan',
+        latestReplyAuthorType: 'User',
+        latestReplyAuthorAssociation: 'MEMBER',
       },
     ],
   };
@@ -1518,16 +1631,27 @@ test('suppresses SCOPE-05 split nagging in converging stage and tracks FIXED/ACK
     brief.items.some((item) => item.ruleId === 'SCOPE-05'),
     false,
   );
+  // SCOPE-05 was skipped in converging stage so it must be DEFERRED, never FIXED.
   assert.deepEqual(brief.gateSignals.resolvedFixes, ['SCOPE-03']);
+  assert.equal(
+    brief.ledger.find((entry) => entry.ruleId === 'SCOPE-05')?.state,
+    'DEFERRED',
+  );
   assert.equal(brief.gateSignals.acknowledgedRisks.length, 1);
   assert.equal(brief.gateSignals.acknowledgedRisks[0].ruleId, 'XPLAT-01');
   // ACKNOWLEDGED items must not re-emit inline comments.
   assert.equal(buildInlineReviewComments(brief, facts.diffFiles).length, 0);
 
-  // Verify gate compatibility helper and CLI --gate-report
+  // Verify gate compatibility helper (including same-head semantic mismatch) and CLI --gate-report
   const exactGate = evaluateGateCompatibility(brief, { headSha: 'h2' });
   assert.equal(exactGate.compatible, true);
   assert.equal(exactGate.matchType, 'exact_head');
+  const mismatchGate = evaluateGateCompatibility(brief, {
+    headSha: 'h2',
+    semanticDigest: 'different-pr-body-digest',
+  });
+  assert.equal(mismatchGate.compatible, false);
+  assert.equal(mismatchGate.matchType, 'semantic_mismatch');
   const staleGate = evaluateGateCompatibility(brief, { headSha: 'h-other' });
   assert.equal(staleGate.compatible, false);
   assert.equal(staleGate.matchType, 'stale');
@@ -1553,4 +1677,397 @@ test('suppresses SCOPE-05 split nagging in converging stage and tracks FIXED/ACK
   assert.equal(parsedGate.matchType, 'exact_head');
   assert.equal(parsedGate.health.status, 'skipped');
   assert.deepEqual(parsedGate.gateSignals.resolvedFixes, ['SCOPE-03']);
+});
+
+test('enforces strict bot origin, authorized conclusive replies, and explicit approval for decisions in buildFindingLedger', () => {
+  const decisionPath = 'packages/components/src/primitives/Button/index.tsx';
+  const verifyPath = 'packages/kit/src/views/Send/AutoSizeInput.native.tsx';
+  const items = [
+    {
+      ruleId: 'SCOPE-01',
+      status: 'NEEDS_DECISION',
+      severity: 'P1',
+      owner: 'architect',
+      files: [decisionPath],
+      finding: 'Button context change',
+      decisionQuestion: 'Approve Button provider?',
+    },
+    {
+      ruleId: 'XPLAT-01',
+      status: 'NEEDS_VERIFY',
+      severity: 'P1',
+      owner: 'finder',
+      files: [verifyPath],
+      finding: 'Android paste asymmetry',
+      questionForFinder: 'Verify single-digit paste',
+    },
+  ];
+
+  // 1. Ordinary resolved reply on bot thread cannot close NEEDS_DECISION;
+  //    spoofed user thread or unauthorized/inconclusive reply cannot close NEEDS_VERIFY.
+  const ledgerBlocked = buildFindingLedger(items, {
+    priorContext: {
+      waivers: [],
+      reviewThreads: [
+        {
+          path: decisionPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'SCOPE-01',
+          isResolved: true,
+          latestReply: 'This stays as is for this pull request.',
+          latestReplyAuthor: 'author-dev',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'MEMBER',
+        },
+        {
+          path: verifyPath,
+          author: 'external-user',
+          authorType: 'User',
+          isArchBrief: true, // spoofed flag must be ignored
+          ruleId: 'XPLAT-01',
+          isResolved: true,
+          latestReply: '结论：证实 (by design)',
+          latestReplyAuthor: 'maintainer',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'OWNER',
+        },
+        {
+          path: verifyPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'XPLAT-01',
+          isResolved: false,
+          latestReply: '仍待验证：尚未完成调用链核查。',
+          latestReplyAuthor: 'maintainer',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'MEMBER',
+        },
+        {
+          path: verifyPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'XPLAT-01',
+          isResolved: false,
+          latestReply: '结论：排除',
+          latestReplyAuthor: 'untrusted-commenter',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'NONE',
+        },
+      ],
+    },
+  });
+  assert.equal(
+    ledgerBlocked.find((e) => e.ruleId === 'SCOPE-01').state,
+    'OPEN',
+  );
+  assert.equal(
+    ledgerBlocked.find((e) => e.ruleId === 'XPLAT-01').state,
+    'OPEN',
+  );
+});
+
+test('compacts 24-rule Chinese briefs within embedded byte limit and reconstructs gateSignals on parse', () => {
+  const chineseDesc =
+    '跨平台金额输入路径在状态切换与异步刷新后可能产生显示值与提交值不一致的风险，需要结合调用链与真机行为核查边界条件。';
+  const statuses = ['FAIL', 'NEEDS_VERIFY', 'NEEDS_DECISION'];
+  const ownersByStatus = {
+    FAIL: 'fixer',
+    NEEDS_VERIFY: 'finder',
+    NEEDS_DECISION: 'architect',
+  };
+  const items = Array.from({ length: 24 }, (_, idx) => {
+    const id = `RULE-${String(idx + 1).padStart(2, '0')}`;
+    const status = statuses[idx % 3];
+    return {
+      ruleId: id,
+      dimension: 'scope_hygiene',
+      title: `架构规则检查项 ${idx + 1}`,
+      status,
+      severity: 'P1',
+      owner: ownersByStatus[status],
+      files: [
+        `packages/kit/src/views/Module${idx + 1}/Component${idx + 1}.tsx`,
+      ],
+      diffAnchor: null,
+      changeEvidence: chineseDesc,
+      finding: `${id}: ${chineseDesc}`,
+      directive: status === 'FAIL' ? `修复指令：${chineseDesc}` : null,
+      questionForFinder:
+        status === 'NEEDS_VERIFY' ? `核查问题：${chineseDesc}` : null,
+      decisionQuestion:
+        status === 'NEEDS_DECISION' ? `待决问题：${chineseDesc}` : null,
+      verifyHint: `验证方式：${chineseDesc}`,
+    };
+  });
+  const ledger = buildFindingLedger(items);
+  const brief = {
+    schema: SCHEMA_VERSION,
+    prNumber: 15_180,
+    baseSha: 'base-sha',
+    headSha: 'head-sha',
+    inputDigest: 'in-digest',
+    semanticDigest: 'sem-digest',
+    prStage: 'early',
+    runCount: 1,
+    mode: 'full_llm',
+    model: DEFAULT_MODEL,
+    fallbackReason: null,
+    health: {
+      status: 'ok',
+      mode: 'full_llm',
+      reason: null,
+      primaryModel: DEFAULT_MODEL,
+      usedModel: DEFAULT_MODEL,
+      fallbackAttempted: false,
+      priorContextIncomplete: false,
+      priorContextWarnings: [],
+    },
+    summary: {
+      oneLineIntent: chineseDesc,
+      rootCauseAssessment: 'root_cause',
+      rootCauseRationale: chineseDesc,
+      overallRisk: 'HIGH',
+    },
+    stats: {
+      changedFiles: 24,
+      additions: 1200,
+      deletions: 300,
+      packages: ['kit', 'components'],
+      triggeredRuleCount: 24,
+    },
+    items,
+    ledger,
+    contextForFinders: {
+      runtimeScope: 'both (main + bg)',
+      touchedBoundaries: ['shared_ui_component', 'storage_or_mmkv'],
+      focusAreas: items.map((i) => `${i.ruleId}: ${chineseDesc}`),
+      outOfScope: [chineseDesc],
+    },
+  };
+  brief.gateSignals = evaluateGateCompatibility(brief).gateSignals;
+
+  const encoded = encodeBriefPayload(brief);
+  assert.ok(
+    encoded.length <= 28_000,
+    `Expected compacted payload <= 28000 bytes, got ${encoded.length}`,
+  );
+  const markdown = renderArchBriefComment(brief);
+  assert.ok(
+    markdown.length < 65_536,
+    `Expected rendered markdown < 65536 chars, got ${markdown.length}`,
+  );
+  const decoded = parseArchBriefComment(markdown);
+  assert.ok(
+    decoded,
+    '24-rule Chinese brief must round-trip via parseArchBriefComment',
+  );
+  assert.equal(decoded.health.status, 'ok');
+  assert.equal(decoded.gateSignals.hardBlockers.length, 8);
+  assert.equal(decoded.gateSignals.openVerifications.length, 8);
+  assert.equal(decoded.gateSignals.openDecisions.length, 8);
+});
+
+test('invalidates semantic cache when an inspected non-diff dependency changes across base merge', async (t) => {
+  const repoRoot = createFixtureRepo(t);
+  const prFile = 'packages/components/src/primitives/Button/index.tsx';
+  const callerFile = 'packages/kit/src/views/Send/caller.ts';
+  fs.mkdirSync(path.join(repoRoot, path.dirname(prFile)), { recursive: true });
+  fs.mkdirSync(path.join(repoRoot, path.dirname(callerFile)), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(repoRoot, prFile),
+    'export function Button() {\n  return 1;\n}\n',
+  );
+  fs.writeFileSync(
+    path.join(repoRoot, callerFile),
+    'export const useCaller = () => "v1";\n',
+  );
+  execFileSync('git', ['add', '.'], { cwd: repoRoot });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repoRoot });
+
+  const makeDiff = (offset) =>
+    [
+      `diff --git a/${prFile} b/${prFile}`,
+      `--- a/${prFile}`,
+      `+++ b/${prFile}`,
+      `@@ -${offset},1 +${offset},2 @@`,
+      ' export function Button() {',
+      '+  return 1;',
+    ].join('\n');
+
+  const facts1 = extractArchFacts(
+    {
+      number: 15_210,
+      baseRefOid: 'base-a',
+      headRefOid: 'head-a',
+      title: 'feat: button',
+      body: '',
+      diffText: makeDiff(1),
+    },
+    { repoRoot },
+  );
+  const rules1 = selectTriggeredRules(facts1);
+
+  let llmCalls = 0;
+  const mockFetch = async (_url, init) => {
+    llmCalls += 1;
+    const req = JSON.parse(init.body);
+    const hasToolOutput = req.input.some(
+      (entry) => entry.type === 'function_call_output',
+    );
+    if (!hasToolOutput) {
+      return {
+        ok: true,
+        json: async () => ({
+          status: 'completed',
+          output: [
+            {
+              type: 'function_call',
+              call_id: 'call_read_caller',
+              name: 'read_file_lines',
+              arguments: JSON.stringify({
+                path: callerFile,
+                startLine: 1,
+                endLine: 5,
+              }),
+            },
+          ],
+        }),
+      };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [
+              {
+                type: 'output_text',
+                text: JSON.stringify({
+                  summary: {
+                    oneLineIntent: 'Button update',
+                    rootCauseAssessment: 'root_cause',
+                    rootCauseRationale: 'Checked caller.',
+                    overallRisk: 'LOW',
+                  },
+                  items: [],
+                  contextForFinders: {
+                    runtimeScope: 'main',
+                    touchedBoundaries: ['shared_ui_component'],
+                    focusAreas: [],
+                    outOfScope: [],
+                  },
+                }),
+              },
+            ],
+          },
+        ],
+      }),
+    };
+  };
+
+  const first = await analyzeArchWithModel(facts1, rules1, {
+    repoRoot,
+    apiKey: 'mock-key',
+    fetchImpl: mockFetch,
+  });
+  assert.equal(llmCalls, 2);
+  assert.equal(first.inspectedContext.length, 1);
+  assert.equal(first.inspectedContext[0].path, callerFile);
+
+  // Case A: base merge shifts line numbers only; inspected caller file is unchanged -> cache HIT.
+  const factsShiftOnly = extractArchFacts(
+    {
+      number: 15_210,
+      baseRefOid: 'base-b',
+      headRefOid: 'head-b',
+      title: 'feat: button',
+      body: '',
+      diffText: makeDiff(25),
+    },
+    { repoRoot },
+  );
+  const reused = await analyzeArchWithModel(
+    factsShiftOnly,
+    selectTriggeredRules(factsShiftOnly),
+    {
+      repoRoot,
+      cache: first,
+      apiKey: 'mock-key',
+      fetchImpl: async () => {
+        assert.fail(
+          'Expected semantic cache hit when inspected file is unchanged',
+        );
+      },
+    },
+  );
+  assert.equal(reused.cached, true);
+  assert.equal(reused.cacheHitType, 'semantic');
+
+  // Case B: base merge modifies the non-diff caller file that Layer B inspected -> cache INVALIDATED.
+  fs.writeFileSync(
+    path.join(repoRoot, callerFile),
+    'export const useCaller = () => "v2-breaking";\n',
+  );
+  execFileSync('git', ['add', callerFile], { cwd: repoRoot });
+  execFileSync('git', ['commit', '-m', 'base updates caller'], {
+    cwd: repoRoot,
+  });
+  const rerun = await analyzeArchWithModel(
+    factsShiftOnly,
+    selectTriggeredRules(factsShiftOnly),
+    {
+      repoRoot,
+      cache: first,
+      apiKey: 'mock-key',
+      fetchImpl: mockFetch,
+    },
+  );
+  assert.notEqual(rerun.cached, true);
+  assert.equal(llmCalls, 4);
+});
+
+test('marks priorContextIncomplete in health when CLI receives unreadable prior-context-file', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-arch-prior-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ctxPath = path.join(dir, 'context.json');
+  const badPriorPath = path.join(dir, 'bad-prior.json');
+  const outJson = path.join(dir, 'out.json');
+  fs.writeFileSync(
+    ctxPath,
+    JSON.stringify({
+      number: 15_220,
+      baseRefOid: 'b1',
+      headRefOid: 'h1',
+      title: 'feat: test incomplete prior',
+      body: '',
+      files: [],
+      diffText: '',
+    }),
+  );
+  fs.writeFileSync(badPriorPath, '{broken json', 'utf8');
+  execFileSync(
+    process.execPath,
+    [
+      path.join(__dirname, 'pr-arch-brief.js'),
+      '--context',
+      ctxPath,
+      '--prior-context-file',
+      badPriorPath,
+      '--layer-a-only',
+      '--out-json',
+      outJson,
+    ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  const written = JSON.parse(fs.readFileSync(outJson, 'utf8'));
+  assert.equal(written.health.priorContextIncomplete, true);
+  assert.deepEqual(written.health.priorContextWarnings, [
+    'prior_context_file_parse_failed',
+  ]);
 });
