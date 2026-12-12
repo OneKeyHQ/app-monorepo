@@ -38,6 +38,10 @@ const { readOneKeyBootstrapDataCode } = require('../htmlBootstrapData') as {
     platform: string;
   }) => string;
 };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { readWebOpenInAppLinkCode } = require('../webOpenInAppLinkCode') as {
+  readWebOpenInAppLinkCode: () => string;
+};
 
 // Single source of truth for the client-exposed env vars. Mirrors the webpack
 // `transform-inline-environment-variables` plugin so the same ~42 vars are
@@ -511,6 +515,8 @@ export function createBaseConfig({
             isDev,
             platform,
           }),
+          webOpenInAppLinkCode:
+            platform === 'web' ? readWebOpenInAppLinkCode() : '',
           WEB_PUBLIC_URL: publicUrl || '/',
           releaseMetaUrl: `${(publicUrl || (platform === 'web-embed' ? './' : '/')).replace(/\/?$/, '/')}release-meta.js`,
           WEB_TITLE: platform,

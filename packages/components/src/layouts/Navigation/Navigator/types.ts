@@ -142,6 +142,9 @@ export interface ITabNavigatorProps<RouteName extends string> {
   // Drawn over the icon of the desktop rail's device tab.
   deviceTabBadge?: ReactElement;
   webPageTabBar: ReactElement;
+  // Web only: drawn above the tab row of the mobile bottom tab bar, so it
+  // takes layout space from the screens instead of covering them.
+  mobileTabBarAccessory?: ReactElement;
   sideAccessory?: ITabBarSideAccessory;
   drawer?: ITabBarDrawer;
 }

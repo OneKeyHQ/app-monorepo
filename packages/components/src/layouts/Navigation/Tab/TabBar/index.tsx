@@ -17,12 +17,14 @@ const useShowMobileBottomTabBar = platformEnv.isNative
     };
 
 export default function NavigationBar({
+  mobileTabBarAccessory,
   ...props
 }: BottomTabBarProps & {
   extraConfig?: ITabNavigatorExtraConfig<string>;
   bottomMenu: ReactElement;
   deviceTabBadge?: ReactElement;
   webPageTabBar: ReactElement;
+  mobileTabBarAccessory?: ReactElement;
 }) {
   const isShowMobileBottomTabBar = useShowMobileBottomTabBar();
   const { gtMd } = useMedia();
@@ -32,7 +34,7 @@ export default function NavigationBar({
   }
 
   if (isShowMobileBottomTabBar) {
-    return <MobileBottomTabBar {...props} />;
+    return <MobileBottomTabBar {...props} accessory={mobileTabBarAccessory} />;
   }
   return <DesktopLeftSideBar {...props} />;
 }

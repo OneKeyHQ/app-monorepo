@@ -28,6 +28,7 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
 import { Footer } from '../../components/Footer';
 import { useProfileTabDrawer } from '../../components/ProfileDrawer/useProfileTabDrawer';
+import { WebOpenInAppBanner } from '../../components/WebOpenInAppBanner';
 import { useGlobalShortcuts } from '../../hooks/useGlobalShortcuts';
 import {
   setSidebarShowLabels,
@@ -286,6 +287,11 @@ export function TabNavigator() {
           bottomMenu={<BottomMenu />}
           deviceTabBadge={<DeviceTabBadge />}
           webPageTabBar={<WebPageTabBar />}
+          mobileTabBarAccessory={
+            platformEnv.isWeb ? (
+              <WebOpenInAppBanner placement="tabBar" />
+            ) : undefined
+          }
           sideAccessory={sideAccessory}
           // The phone profile drawer (OneKey ID, account and app entries).
           drawer={profileDrawer}
@@ -295,6 +301,7 @@ export function TabNavigator() {
       {platformEnv.isDev && shouldHideExtTabBar ? (
         <FloatingDevModeBackButton />
       ) : null}
+      <WebOpenInAppBanner placement="floating" />
       {platformEnv.isWebDappMode && gtMd ? <Footer /> : null}
     </>
   );

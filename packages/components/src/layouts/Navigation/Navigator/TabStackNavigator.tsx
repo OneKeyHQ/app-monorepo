@@ -101,6 +101,7 @@ export function TabStackNavigator<RouteName extends string>({
   bottomMenu,
   deviceTabBadge,
   webPageTabBar,
+  mobileTabBarAccessory,
 }: ITabNavigatorProps<RouteName>) {
   const intl = useIntl();
   const [tabBarHidden, setTabBarHidden] = useState(false);
@@ -123,9 +124,16 @@ export function TabStackNavigator<RouteName extends string>({
         bottomMenu={bottomMenu}
         deviceTabBadge={deviceTabBadge}
         webPageTabBar={webPageTabBar}
+        mobileTabBarAccessory={mobileTabBarAccessory}
       />
     ),
-    [webPageTabBar, bottomMenu, deviceTabBadge, extraConfig],
+    [
+      webPageTabBar,
+      bottomMenu,
+      deviceTabBadge,
+      extraConfig,
+      mobileTabBarAccessory,
+    ],
   );
 
   const tabComponents = useMemo(

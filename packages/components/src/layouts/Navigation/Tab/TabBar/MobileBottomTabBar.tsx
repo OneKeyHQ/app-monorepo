@@ -54,10 +54,12 @@ export default function MobileBottomTabBar({
   state,
   descriptors,
   extraConfig,
+  accessory,
 }: IMobileBottomTabBarProps & {
   webPageTabBar: ReactElement;
   bottomMenu: ReactElement;
   extraConfig?: ITabNavigatorExtraConfig<string>;
+  accessory?: ReactElement;
 }) {
   const { routes } = state;
   const { bottom } = useSafeAreaInsets();
@@ -182,6 +184,7 @@ export default function MobileBottomTabBar({
       borderTopColor="$borderSubdued"
       pb={bottom}
     >
+      {accessory}
       <View style={tabBarRowStyle}>{tabs}</View>
     </Stack>
   );
