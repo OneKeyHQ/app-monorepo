@@ -161,21 +161,26 @@ describe('SignatureConfirmTags', () => {
   it.each([
     ['on another network', { networkId: 'evm--56' }],
     ['for another account', { accountId: 'hd-1--1' }],
-  ])('drops a name read %s while the same address is read again', async (_name, next) => {
-    mockQueryAddress.mockResolvedValueOnce({
-      addressBookName: 'Exchange deposit',
-    });
-    const { rerender } = render(
-      <SignatureConfirmTags tags={[]} local={local} />,
-    );
-    await waitFor(() =>
-      expect(screen.getByText('Exchange deposit')).toBeTruthy(),
-    );
-    // The same address text again: its own read hasn't come back yet.
-    mockQueryAddress.mockReturnValueOnce(new Promise(() => {}));
-    rerender(<SignatureConfirmTags tags={[]} local={{ ...local, ...next }} />);
-    expect(screen.queryByText('Exchange deposit')).toBeNull();
-  });
+  ])(
+    'drops a name read %s while the same address is read again',
+    async (_name, next) => {
+      mockQueryAddress.mockResolvedValueOnce({
+        addressBookName: 'Exchange deposit',
+      });
+      const { rerender } = render(
+        <SignatureConfirmTags tags={[]} local={local} />,
+      );
+      await waitFor(() =>
+        expect(screen.getByText('Exchange deposit')).toBeTruthy(),
+      );
+      // The same address text again: its own read hasn't come back yet.
+      mockQueryAddress.mockReturnValueOnce(new Promise(() => {}));
+      rerender(
+        <SignatureConfirmTags tags={[]} local={{ ...local, ...next }} />,
+      );
+      expect(screen.queryByText('Exchange deposit')).toBeNull();
+    },
+  );
 
   it('keeps the server’s tags alone where no address is given', () => {
     render(<SignatureConfirmTags tags={[{ text: 'Scam', tone: 'risk' }]} />);
