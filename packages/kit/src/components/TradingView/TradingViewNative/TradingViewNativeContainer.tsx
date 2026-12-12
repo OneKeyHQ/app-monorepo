@@ -67,7 +67,10 @@ import {
 } from './chartConstants';
 import { normalizeTradingViewNativeChartSettings } from './chartSettingsAdapter';
 import { getTradingViewNativeSourceLabel } from './compare/compareSourceLabel';
-import { useTradingViewNativeCompareIntervalHandoff } from './compare/useTradingViewNativeCompareIntervalHandoff';
+import {
+  isTradingViewNativeCompareLoading,
+  useTradingViewNativeCompareIntervalHandoff,
+} from './compare/useTradingViewNativeCompareIntervalHandoff';
 import { useTradingViewNativeCompareRenderData } from './compare/useTradingViewNativeCompareRenderData';
 import { useTradingViewNativeCompareSeries } from './compare/useTradingViewNativeCompareSeries';
 import {
@@ -635,6 +638,17 @@ const TradingViewNativeContent = memo(
       symbols: chartCompareSymbols,
       view: { ...loadedChartView, compareSeriesData: loadedCompareSeriesData },
     });
+    // Compared symbols load after the chart's own candles. An opened layout
+    // waits for them too, or their lines would fill in on screen and move the
+    // panes or the percent scale.
+    const isCompareLoading =
+      isCompareEnabled &&
+      points.length > 0 &&
+      (!compareState.isReady ||
+        isTradingViewNativeCompareLoading({
+          seriesData: compareSeriesData,
+          symbols: chartCompareSymbols,
+        }));
     const chartType = useMemo(
       () =>
         resolveTradingViewNativeChartType({
@@ -1648,6 +1662,7 @@ const TradingViewNativeContent = memo(
             !isNativeChartFullscreen,
           )}
           isSwitchingInterval={isSwitchingInterval}
+          isLoading={showChartLoadingMask || isCompareLoading}
           locale={intl.locale}
           priceAxisTickCount={
             isCompactDisplayMode

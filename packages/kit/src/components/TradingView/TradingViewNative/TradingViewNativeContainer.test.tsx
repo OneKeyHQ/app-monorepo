@@ -23,6 +23,7 @@ import {
 
 import { getMarketDetailTradingViewNativeSource } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/getMarketDetailTradingViewNativeSource';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import {
   type ITradingViewNativeChartSettings,
@@ -56,6 +57,7 @@ import {
 import { TRADING_VIEW_NATIVE_SUB_INDICATORS } from './utils/chartIndicators';
 
 import type { ITradingViewNativeCompareSeriesSnapshot } from './compare/compareSeriesLoader';
+import type { ITradingViewNativeCompareSymbolProvider } from './compare/types';
 import type { ITradingViewNativeLayoutsController } from './layouts/TradingViewNativeLayoutsContext';
 import type {
   ITradingViewNativeMultiChartControlsSlot,
@@ -1704,6 +1706,10 @@ describe('TradingViewNativeContainer', () => {
     expect(
       screen.getByTestId('trading-view-native-loading-animation'),
     ).toBeTruthy();
+    // The chart knows it is covered: it has not drawn what it will show.
+    expect(mockTradingViewNativeChart.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({ isLoading: true }),
+    );
 
     mockDataState = { status: 'loading' };
     rerender(
@@ -1717,6 +1723,9 @@ describe('TradingViewNativeContainer', () => {
       <TradingViewNativeContainer source={{ ...source }} testID="chart" />,
     );
     expect(screen.queryByTestId('chart-loading')).toBeNull();
+    expect(mockTradingViewNativeChart.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({ isLoading: false }),
+    );
   });
 
   it('emits history prices when the latest point changes, not when the callback changes', () => {
@@ -3181,6 +3190,143 @@ describe('TradingViewNativeContainer', () => {
       candleIntervalSeconds: 14_400,
       isSwitchingInterval: false,
       points: fourHourPoints,
+    });
+  });
+
+  describe('a chart with a compared symbol', () => {
+    const ETH_KEY = 'hyperliquid:mainnet:ETH';
+    const points = [{ c: 2, h: 2, l: 2, o: 2, t: 3600, v: 1 }];
+    const compareSymbolProvider: ITradingViewNativeCompareSymbolProvider = {
+      getDefaultSymbols: async () => [],
+      searchSymbols: async () => [],
+    };
+    const chart = (coin = 'SOL') => (
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin, environment: 'mainnet' }}
+        storageNamespace="perps"
+        nativeControlsLayoutMode="desktop"
+        compareSymbolProvider={compareSymbolProvider}
+      />
+    );
+    const lastChartProps = () =>
+      mockTradingViewNativeChart.mock.calls.at(
+        -1,
+      )?.[0] as ITradingViewNativeChartProps;
+    const compared = (
+      status: ITradingViewNativeCompareSeriesSnapshot['status'],
+      candles: IMarketTokenKLineDataPoint[] = [],
+    ) =>
+      new Map<string, ITradingViewNativeCompareSeriesSnapshot>([
+        [ETH_KEY, { points: candles, status, unloadedRanges: [] }],
+      ]);
+    const saveCompared = (...symbols: { hidden?: boolean }[]) => {
+      const saved = symbols.map((symbol) => ({
+        color: '#3179F5',
+        key: ETH_KEY,
+        mode: 'pane',
+        source: { coin: 'ETH', environment: 'mainnet', kind: 'hyperliquid' },
+        symbol: 'ETHUSDC',
+        ...symbol,
+      }));
+      jest
+        .spyOn(appStorage, 'getItem')
+        .mockImplementation(async (key: string) =>
+          key === 'trading-view-native-compare:v1:perps'
+            ? JSON.stringify(saved)
+            : null,
+        );
+      jest.spyOn(appStorage, 'setItem').mockResolvedValue(undefined);
+    };
+    const renderChart = async () => {
+      mockDataState = { status: 'live' };
+      mockPoints = points;
+      const view = render(chart());
+      // The chart's own candles are in, what is compared with them is not
+      // read yet.
+      expect(lastChartProps()).toMatchObject({ isLoading: true, points });
+      await act(async () => undefined);
+      return view;
+    };
+
+    it('is loading until the symbol has its candles', async () => {
+      saveCompared({});
+      const { rerender } = await renderChart();
+      expect(lastChartProps().compareSymbols).toHaveLength(1);
+      expect(lastChartProps().isLoading).toBe(true);
+      for (const status of ['idle', 'loading'] as const) {
+        mockCompareSeriesData = compared(status);
+        rerender(chart());
+        expect(lastChartProps().isLoading).toBe(true);
+      }
+      mockCompareSeriesData = compared('ready', points);
+      rerender(chart());
+      expect(lastChartProps().isLoading).toBe(false);
+    });
+
+    it.each([
+      ['failed and is sent again', 'retrying'],
+      ['failed for good', 'error'],
+      ['came back empty', 'ready'],
+    ] as const)(
+      'does not wait for a symbol whose request %s',
+      async (_, status) => {
+        saveCompared({});
+        mockCompareSeriesData = compared('loading');
+        const { rerender } = await renderChart();
+        expect(lastChartProps().isLoading).toBe(true);
+        mockCompareSeriesData = compared(status);
+        rerender(chart());
+        expect(lastChartProps().isLoading).toBe(false);
+      },
+    );
+
+    it.each(['remove', 'toggleHidden'] as const)(
+      'does not wait for a symbol any longer after %s in its legend',
+      async (type) => {
+        saveCompared({});
+        mockCompareSeriesData = compared('loading');
+        await renderChart();
+        expect(lastChartProps().isLoading).toBe(true);
+        await act(async () => {
+          lastChartProps().onCompareLegendAction?.({ key: ETH_KEY, type });
+        });
+        expect(lastChartProps().compareSymbols).toHaveLength(
+          type === 'remove' ? 0 : 1,
+        );
+        expect(lastChartProps().isLoading).toBe(false);
+      },
+    );
+
+    it('does not wait for the symbol the chart itself moves to', async () => {
+      saveCompared({});
+      mockCompareSeriesData = compared('loading');
+      const { rerender } = await renderChart();
+      expect(lastChartProps().isLoading).toBe(true);
+      rerender(chart('ETH'));
+      expect(lastChartProps().compareSymbols).toHaveLength(0);
+      expect(lastChartProps().isLoading).toBe(false);
+    });
+
+    it('does not wait for a symbol saved hidden, nor without any', async () => {
+      saveCompared({ hidden: true });
+      const { unmount } = await renderChart();
+      expect(lastChartProps().compareSymbols).toHaveLength(1);
+      expect(lastChartProps().isLoading).toBe(false);
+      unmount();
+
+      saveCompared();
+      await renderChart();
+      expect(lastChartProps().compareSymbols).toHaveLength(0);
+      expect(lastChartProps().isLoading).toBe(false);
+    });
+
+    it('waits for no symbol when the chart has no candles of its own', async () => {
+      // A compared symbol loads the time the chart's own candles span.
+      saveCompared({});
+      mockCompareSeriesData = compared('idle');
+      render(chart());
+      await act(async () => undefined);
+      expect(lastChartProps()).toMatchObject({ isLoading: false, points: [] });
     });
   });
 

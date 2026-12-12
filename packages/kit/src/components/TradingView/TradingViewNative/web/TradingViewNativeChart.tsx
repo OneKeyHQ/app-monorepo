@@ -30,6 +30,7 @@ import { estimateDrawingTextWidth } from '../drawings/labelLayout';
 import { useDrawingCanvasText } from '../drawings/useDrawingCanvasText';
 import { IndicatorPaneHandles } from '../indicatorPanes/IndicatorPaneHandles';
 import { useIndicatorPanes } from '../indicatorPanes/useIndicatorPanes';
+import { useTradingViewNativeChartSettled } from '../layouts/useTradingViewNativeChartSettled';
 import { TradingViewNativeMultiChartControlsContext } from '../multiChart/TradingViewNativeMultiChartPanelContext';
 import { useMobileChartAxes } from '../useMobileChartAxes';
 import { getTradingViewNativeChartComponentPriceAxisLabel } from '../utils/chartComponentTree';
@@ -207,6 +208,7 @@ export const TradingViewNativeChart = memo(
     initialRightOffset,
     defaultPriceRangeScale,
     initialZoomScale,
+    isLoading = false,
     isMobileLayout = false,
     isSwitchingInterval,
     priceAxisFontSize = AXIS_FONT_SIZE,
@@ -371,6 +373,15 @@ export const TradingViewNativeChart = memo(
       getRenderState: getDrawingRenderState,
       updateData,
     } = drawingController;
+    // The saved panes and drawings are read after the first frames, which
+    // draw the default panes and no drawing: the chart is settled once its
+    // candles show with both.
+    useTradingViewNativeChartSettled(
+      !isLoading &&
+        (points.length === 0 ||
+          (indicatorPanes.ready &&
+            (!drawingsEnabled || drawingController.state.ready))),
+    );
     const referenceLineInteraction = useReferenceLineInteraction({
       components: chartComponents,
       coveredRectsRef: overlayRectsRef,

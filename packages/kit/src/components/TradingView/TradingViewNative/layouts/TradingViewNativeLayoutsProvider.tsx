@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useState } from 'react';
+import { Fragment, Suspense, lazy, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { getTradingViewNativeLayoutsRevision } from '@onekeyhq/shared/types/tradingViewNative';
@@ -10,6 +10,7 @@ import type {
 
 import { loadTradingViewNativeContainer } from '../loadTradingViewNativeContainer';
 
+import { TradingViewNativeLayoutChartsFrame } from './TradingViewNativeLayoutChartsFrame';
 import { TradingViewNativeLayoutsContext } from './TradingViewNativeLayoutsContext';
 import { useTradingViewNativeLayouts } from './useTradingViewNativeLayouts';
 
@@ -22,6 +23,17 @@ export interface ITradingViewNativeLayoutsMultiChart {
   replaceLayout: (layout: ITradingViewNativeMultiChartLayout) => unknown;
   /** Selects the panel an opened layout had selected, on this page. */
   onSelectedPanelIdChange?: (panelId: string) => void;
+}
+
+/** What a page shows in the place of its charts. */
+export interface ITradingViewNativeLayoutChartsView {
+  /** False while a layout's state is written back: the charts are away. */
+  hasCharts: boolean;
+  /**
+   * Stands in for the charts while they are away, and stays over them until
+   * they have drawn, e.g. the picture of the charts the page left.
+   */
+  cover: ReactNode;
 }
 
 export interface ITradingViewNativeLayoutsProviderProps {
@@ -63,7 +75,8 @@ const LazyTradingViewNativeLayoutsManager = lazy(async () => {
  * the split view and the symbol) is the open layout as it is now; each
  * layout keeps a snapshot of it from its last save. Drawings stay in storage
  * under keys of their own layout. Opening a layout writes its snapshot back
- * and remounts the charts on it.
+ * and remounts the charts on it; the page shows the switch in one step, see
+ * `useTradingViewNativeLayoutSwitchView`.
  */
 export function TradingViewNativeLayoutsProvider({
   children,
@@ -75,7 +88,12 @@ export function TradingViewNativeLayoutsProvider({
   const revision = getTradingViewNativeLayoutsRevision(storedLayouts);
   const [controller, setController] =
     useState<ITradingViewNativeLayoutsController | null>(null);
-  const [placeholder, setPlaceholder] = useState<ReactNode>(null);
+  const [chartsView, setChartsView] =
+    useState<ITradingViewNativeLayoutChartsView>({
+      hasCharts: true,
+      cover: null,
+    });
+  const chartsRef = useRef<HTMLDivElement>(null);
   return (
     <TradingViewNativeLayoutsContext.Provider value={controller}>
       {/* Until the saved layouts are read, the flows would take the default
@@ -84,15 +102,21 @@ export function TradingViewNativeLayoutsProvider({
         <Suspense fallback={null}>
           <LazyTradingViewNativeLayoutsManager
             {...props}
+            chartsRef={chartsRef}
             onControllerChange={setController}
-            onPlaceholderChange={setPlaceholder}
+            onChartsViewChange={setChartsView}
           />
         </Suspense>
       ) : null}
-      {placeholder ?? (
-        // Another page can open a layout too; the charts here remount on it.
-        <Fragment key={revision}>{children}</Fragment>
-      )}
+      <TradingViewNativeLayoutChartsFrame
+        chartsRef={chartsRef}
+        cover={chartsView.cover}
+      >
+        {chartsView.hasCharts ? (
+          // Another page can open a layout too; the charts here remount on it.
+          <Fragment key={revision}>{children}</Fragment>
+        ) : null}
+      </TradingViewNativeLayoutChartsFrame>
     </TradingViewNativeLayoutsContext.Provider>
   );
 }

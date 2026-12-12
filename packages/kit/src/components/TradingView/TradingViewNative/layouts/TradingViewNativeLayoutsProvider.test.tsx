@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { useContext, useEffect } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -41,6 +41,7 @@ import {
 } from './layoutStorage';
 import { TradingViewNativeLayoutsContext } from './TradingViewNativeLayoutsContext';
 import { TradingViewNativeLayoutsProvider } from './TradingViewNativeLayoutsProvider';
+import { useTradingViewNativeChartSettled } from './useTradingViewNativeChartSettled';
 
 import type { ITradingViewNativeLayoutSnapshot } from './layoutSnapshot';
 import type { ITradingViewNativeLayoutsController } from './TradingViewNativeLayoutsContext';
@@ -60,7 +61,9 @@ jest.mock('@onekeyhq/components', () => ({
 }));
 
 jest.mock('../../TradingViewChartLoadingMask', () => ({
-  TradingViewChartLoadingMask: () => <span data-testid="loading-mask" />,
+  TradingViewChartLoadingMask: ({ testID }: { testID?: string }) => (
+    <span data-testid={testID ?? 'loading-mask'} />
+  ),
 }));
 
 jest.mock('./tradingViewNativeLayoutDialogs', () => ({
@@ -748,6 +751,124 @@ describe('TradingViewNativeLayoutsProvider', () => {
       await opening;
     });
     expect(getController().activeLayout.id).toBe('saved');
+  });
+
+  it('keeps the picture of the chart on screen until the opened layout has drawn', async () => {
+    // The spy takes the method's last overload, which is not the 2D one.
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: jest.fn(),
+    } as unknown as ReturnType<HTMLCanvasElement['getContext']>);
+    await addSavedLayout(coin('SOL'));
+    let finishSwitch: (switched: boolean) => void = () => undefined;
+    const onSourceChange = jest.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishSwitch = resolve;
+        }),
+    );
+    // A chart as the page draws it: settled once it says so.
+    let settleChart: () => void = () => undefined;
+    function DrawnChart() {
+      const [isSettled, setIsSettled] = useState(false);
+      settleChart = () => setIsSettled(true);
+      useTradingViewNativeChartSettled(isSettled);
+      const layouts = useContext(TradingViewNativeLayoutsContext);
+      return (
+        <div data-testid="drawn-chart">
+          <span>
+            {layouts ? layouts.getLayoutName(layouts.activeLayout) : ''}
+          </span>
+          <canvas width={20} height={10} />
+        </div>
+      );
+    }
+    render(
+      <TradingViewNativeLayoutsProvider
+        namespace="perps"
+        source={coin('BTC')}
+        onSourceChange={onSourceChange}
+      >
+        <Probe />
+        <DrawnChart />
+      </TradingViewNativeLayoutsProvider>,
+    );
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    const cover = () =>
+      screen.queryByTestId('trading-view-native-layout-switch');
+    let opening: Promise<void> = Promise.resolve();
+    act(() => {
+      opening = getController().openLayout('saved');
+    });
+    // While the page switches symbols the chart is away, and its picture
+    // stands in for it instead of a loading state.
+    await waitFor(() => expect(onSourceChange).toHaveBeenCalled());
+    expect(screen.queryByTestId('drawn-chart')).toBeNull();
+    expect(cover()?.textContent).toBe('global.default');
+    expect(
+      screen.queryByTestId('trading-view-native-layout-loading'),
+    ).toBeNull();
+    await act(async () => {
+      finishSwitch(true);
+      await opening;
+    });
+    // The chart is back on the opened layout, under the picture.
+    expect(screen.getByTestId('drawn-chart').textContent).toBe('Saved');
+    expect(cover()?.textContent).toBe('global.default');
+    act(() => settleChart());
+    await waitFor(() => expect(cover()).toBeNull());
+    expect(screen.getByTestId('drawn-chart').textContent).toBe('Saved');
+    jest.restoreAllMocks();
+  });
+
+  it('shows no picture of the symbol the page left once it is on the layout’s', async () => {
+    // The spy takes the method's last overload, which is not the 2D one.
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: jest.fn(),
+    } as unknown as ReturnType<HTMLCanvasElement['getContext']>);
+    await addSavedLayout(coin('SOL'));
+    let finishSwitch: (switched: boolean) => void = () => undefined;
+    const onSourceChange = jest.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishSwitch = resolve;
+        }),
+    );
+    const page = (source: ITradingViewNativeSource) => (
+      <TradingViewNativeLayoutsProvider
+        namespace="perps"
+        source={source}
+        onSourceChange={onSourceChange}
+      >
+        <Probe />
+        <div data-testid="drawn-chart">
+          <span>{source.kind === 'hyperliquid' ? source.coin : ''}</span>
+          <canvas width={20} height={10} />
+        </div>
+      </TradingViewNativeLayoutsProvider>
+    );
+    const view = render(page(coin('BTC')));
+    await waitForSave(TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID);
+    const cover = () =>
+      screen.queryByTestId('trading-view-native-layout-switch');
+    let opening: Promise<void> = Promise.resolve();
+    act(() => {
+      opening = getController().openLayout('saved');
+    });
+    await waitFor(() => expect(onSourceChange).toHaveBeenCalled());
+    // Still on BTC: its chart's picture stands in.
+    expect(cover()?.textContent).toBe('BTC');
+    // The trade instrument is SOL before the switch has finished.
+    view.rerender(page(coin('SOL')));
+    expect(cover()?.textContent).toBe('');
+    expect(
+      screen.queryByTestId('trading-view-native-layout-loading'),
+    ).not.toBeNull();
+    await act(async () => {
+      finishSwitch(true);
+      await opening;
+    });
+    expect(screen.getByTestId('drawn-chart').textContent).toBe('SOL');
+    jest.restoreAllMocks();
   });
 
   it('saves nothing once its charts left, e.g. for the Pro chart', async () => {
