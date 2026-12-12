@@ -17,7 +17,7 @@ stores logs in `node_modules/.cache/agent-checks`. Inspect modified/untracked
 files first and preserve unrelated user work. Do not use it for read-only
 review; read remote status with `--profile ci --pr <number>` instead.
 
-### Full Project Validation (For CI Or Failed-Gate Diagnosis)
+### Full Project Validation (CI Only)
 ```bash
 # Comprehensive lint (~1 minute)
 yarn lint
@@ -37,9 +37,6 @@ Use this when:
 ```bash
 # For agent workflows (recommended)
 yarn agent:check --profile commit
-
-# Only when diagnosing a failed full-project check
-yarn lint 2>&1 | tail -100
 ```
 
 ### Step 2: Categorize Warnings
@@ -145,24 +142,12 @@ function Parent() {
 ```bash
 # For agent workflows (recommended)
 yarn agent:check --profile commit
-
-# Only when diagnosing a failed full-project check
-yarn lint 2>&1 | tail -50
 ```
 
 ## Pre-commit Workflow
 
-For pre-commit validation, inspect worktree auto-fixes as well as staged checks:
-```bash
-# Run worktree auto-fixes and staged checks with compact output
-yarn agent:check --profile commit
-
-# Then commit
-git commit -m "your message"
-
-# Or combine
-yarn agent:check --profile commit && git commit -m "your message"
-```
+Follow the [commit workflow](../../../1k-dev-commands/references/git-workflow.md#committing-changes)
+and inspect auto-fixes before committing.
 
 ## Common Patterns in This Codebase
 

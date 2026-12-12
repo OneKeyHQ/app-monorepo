@@ -1,16 +1,12 @@
 # Checkout Workflow
 
-Creates a development branch from the latest release branch. Reads VERSION from `.env.version` to determine the release branch automatically.
+Creates a development branch from the verified release branch. Use [shared release branch detection](../../SKILL.md#release-branch-detection-shared).
 
 ## Pre-flight Checks
 
 ### 1. Detect release branch
 
-Use the **Release Branch Detection** logic from SKILL.md:
-
-1. If already on a `release/v*` branch → use it directly
-2. Otherwise → find the latest `release/v*` from remote (excluding `mock` branches)
-3. Confirm with the user before proceeding
+Follow the shared detection and confirmation rules above.
 
 If no release branch is found, stop:
 
@@ -28,10 +24,10 @@ If not empty, stop:
 
 ### 3. Verify release branch exists on remote
 
-The detection logic already fetches from origin and validates the branch exists. If the branch was detected from remote listing, this is inherently verified. If the user specified a branch manually, confirm it exists:
+Verify the selected branch exists on origin before branching. Stop if no ref matches.
 
 ```bash
-git ls-remote --heads origin "$RELEASE_BRANCH"
+git ls-remote --exit-code --heads origin "refs/heads/$RELEASE_BRANCH"
 ```
 
 ## Step 1: Get branch name

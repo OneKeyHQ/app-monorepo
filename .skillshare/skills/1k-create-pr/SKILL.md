@@ -1,6 +1,6 @@
 ---
 name: 1k-create-pr
-description: Creates a Pull Request from current changes for OneKey app-monorepo. Use when user wants to create PR, submit changes, or merge feature branch. Handles branch creation, commit, push, and PR creation with conversation context extraction for code review AI.
+description: Create a OneKey app-monorepo pull request from reviewed changes or an existing feature branch.
 disable-model-invocation: true
 ---
 
@@ -8,109 +8,55 @@ disable-model-invocation: true
 
 Automates the complete PR creation workflow for OneKey app-monorepo changes.
 
-## Quick Reference
-
-| Step | Action | Commands |
-|------|--------|----------|
-| 1 | Check status | `git status`, `git branch --show-current` |
-| 2 | Determine base branch | Auto-detect or ask user |
-| 3 | Create branch (if on x or release/*) | `git checkout -b <branch-name>` |
-| 4 | Agent check | `yarn agent:check --profile commit` |
-| 5 | Stage & commit | `git add .`, `git commit -m "type: description"` |
-| 6 | Push to remote | `git push -u origin <branch-name>` |
-| 7 | Extract context | Analyze conversation for intent, decisions, risks |
-| 8 | Create PR | `gh pr create --base <base> --title "..." --body "..."` |
-| 9 | Update branch | `gh pr update-branch <number>` |
-| 10 | Enable auto-merge | `gh pr merge <number> --auto --squash` |
-| 11 | Return PR URL | Share the PR URL with the user |
-
 ## Workflow
 
-### 1. Check Current Branch Status
+Creating a PR ends at returning its URL. Updating the branch, enabling auto-merge
+and merging each require explicit authorization for that action and PR. Do not
+infer those permissions from a request to publish a branch or open a PR.
 
-```bash
-git status
-git branch --show-current
-```
+### 1. Inspect the branch
 
-### 2. Determine Base Branch
+Check `git status --short --branch`, the index, unstaged changes and untracked
+files. Preserve unrelated work. Use an isolated worktree if the index or
+worktree contains unrelated changes the validation tools could rewrite.
 
-The PR base branch depends on where the current branch was created from.
+### 2. Determine the base
 
-**Auto-detection logic:**
+Use the requested target. Default to `x` for ordinary development. For bundle
+work, use [release branch detection](../1k-bundle-release/SKILL.md#release-branch-detection-shared)
+and verify the intended release against the branch history. Ask if ambiguous.
+Set `BASE` to the verified branch name and review `git diff "origin/$BASE"...HEAD`.
 
-```bash
-VERSION=$(grep -E '^VERSION=' .env.version | cut -d '=' -f 2)
-RELEASE_BRANCH="release/v${VERSION}"
+### 3. Branch handling
 
-# Compare distance to both candidate base branches
-# (--is-ancestor would give false positives when release branch just forked from x)
-release_distance=$(git rev-list --count "origin/$RELEASE_BRANCH"..HEAD 2>/dev/null || echo 999999)
-x_distance=$(git rev-list --count origin/x..HEAD 2>/dev/null || echo 999999)
+Work on a feature branch. If starting on `x` or a release branch, create a
+feature branch from the verified base before editing. Preserve existing work
+and check for an existing PR for this head and base before creating another.
 
-if [ "$release_distance" -lt "$x_distance" ]; then
-  BASE="$RELEASE_BRANCH"
-else
-  BASE="x"
-fi
-```
+### 4. Stage the intended changes
 
-If on `x` or `release/*` directly (not a feature branch), auto-detection is ambiguous. In this case, **ask the user before creating the feature branch**:
+Follow the [commit workflow](../1k-dev-commands/references/git-workflow.md#committing-changes).
+Stage only reviewed paths or hunks. Skip staging and committing when the
+intended changes are already committed.
 
-> "You're on `$current_branch` directly. Where should the PR target?"
-> - `x` — normal development (non-bundle)
-> - `$RELEASE_BRANCH` — bundle release
->
-> This determines which branch to base your feature branch on.
-
-### 3. Branch Handling
-
-**If on `x` or `release/*` branch (not a feature branch):**
-- Ask user for PR target (step 2 above) if not already determined
-- Analyze current changes (staged and unstaged)
-- Generate descriptive branch name based on changes:
-  - `feat/` - new features
-  - `fix/` - bug fixes
-  - `refactor/` - refactoring
-  - `chore/` - maintenance tasks
-- Create and switch: `git checkout -b <branch-name>`
-  - If base is `x`, branch from current `x`
-  - If base is `release/*`, fetch latest and branch from `origin/$RELEASE_BRANCH`
-
-**If already on feature branch:** Skip branch creation, use auto-detected base
-
-### 4. Run Agent Check
+### 5. Validate and commit
 
 ```bash
 yarn agent:check --profile commit
 ```
 
-Fix any reported lint or type errors before committing. Use lower-level
-lint/typecheck commands only when debugging the log path reported by
-`agent:check`.
+Inspect auto-fixes, re-stage only intended changes and repeat validation if the
+index changed. Check `git diff --cached` before committing. Stop on failures.
 
-### 5. Stage and Commit Changes
-
-```bash
-git add .
-git commit -m "<type>: <description>"
-```
-
-**Commit format:**
-- Follow conventional commits
-- Do NOT add Claude signatures or Co-Authored-By
-
-### 6. Push to Remote
+### 6. Push to remote
 
 ```bash
 git push -u origin <branch-name>
 ```
 
-After a PR exists, use the unified PR readiness check:
-
-```bash
-yarn agent:check --profile pr
-```
+Confirm the remote branch matches the validated commit. Run
+`yarn agent:check --profile pr` before declaring readiness. If the gate changes
+files, review and validate them again before publishing a new commit.
 
 ### 7. Extract Context and Intent (CRITICAL)
 
@@ -126,7 +72,7 @@ Before creating the PR, analyze the full conversation history to extract:
 
 **Context extraction guidelines:**
 
-1. **User's original request** - What did the user ask for? Quote key phrases if helpful.
+1. **User intent** - Summarize the outcome for reviewers. Exclude private chat details, credentials and unrelated context.
 2. **Problem diagnosis** - How was the problem identified and understood?
 3. **Implementation rationale** - Why was this specific approach taken over alternatives?
 4. **Constraints discussed** - Any constraints or requirements the user mentioned.
@@ -176,32 +122,14 @@ The PR body MUST use this template. Omit sections that don't apply (don't write 
 - [ ] <Testing steps to verify the changes>
 ```
 
-### 9. Update Branch
+### 9. Return PR URL
 
-Sync the PR branch with the latest base branch to ensure CI runs on the merged state:
-
-```bash
-gh pr update-branch <PR_NUMBER>
-```
-
-This is equivalent to clicking "Update branch" button on GitHub PR page.
-
-### 10. Enable Auto-Merge
-
-```bash
-gh pr merge <PR_NUMBER> --auto --squash
-```
-
-### 11. Return PR URL
-
-Display PR URL to user and open in browser:
-```bash
-open <PR_URL>
-```
+Verify the PR base and head SHA. Return the URL and distinguish local validation,
+pending checks, required reviews and merge blockers. Use
+`yarn agent:check --profile ci --pr <number>` for remote status.
 
 ## Important Notes
 
-- Base branch is auto-detected: `release/*` for bundle release branches, `x` for everything else. When on `x` or `release/*` directly, ask the user which target to use before creating the feature branch.
 - Use conventional commit format: `type: description`
 - Extract and append issue IDs (OK-{number}) to PR title
 - **Context extraction is mandatory**: The PR description MUST reflect the conversation context. Do NOT create generic descriptions. The code review AI relies on this context to understand the intent behind changes.

@@ -1,28 +1,21 @@
 # PR Workflow
 
-Creates a PR from the current development branch to the latest release branch. Reads VERSION from `.env.version` to determine the release branch automatically.
+Creates a PR from the current development branch to the verified release branch. Use [shared release branch detection](../../SKILL.md#release-branch-detection-shared).
 
 ## Pre-flight Checks
 
-### 1. Read release branch name
+### 1. Verify the target release
 
-```bash
-VERSION=$(grep -E '^VERSION=' .env.version | cut -d '=' -f 2)
-RELEASE_BRANCH="release/v${VERSION}"
-current_branch=$(git branch --show-current)
-```
-
-If `.env.version` doesn't exist or VERSION is empty, stop:
-
-> "Cannot read VERSION from .env.version. Ensure the file exists and contains a VERSION= line."
+Set `RELEASE_BRANCH` using the shared detection above. Confirm the intended
+release when several branches are candidates. Check `current_branch=$(git branch --show-current)`.
 
 If `current_branch` is empty, stop:
 
 > "Cannot determine the current branch. Ensure you're not in detached HEAD state."
 
-If `current_branch` is the same as `RELEASE_BRANCH`, stop:
+If `current_branch` is `x` or any `release/*` branch, stop:
 
-> "You're already on `$RELEASE_BRANCH`. Switch to your feature branch before creating a PR."
+> "You're on `$current_branch`. Switch to your feature branch before creating a PR."
 
 ### 2. Working tree is clean
 
@@ -37,8 +30,8 @@ If not empty, stop:
 ### 3. Verify release branch exists and fetch latest remote state
 
 ```bash
-git ls-remote --heads origin "$RELEASE_BRANCH"
-git fetch origin "$RELEASE_BRANCH" "$current_branch"
+git ls-remote --exit-code --heads origin "refs/heads/$RELEASE_BRANCH"
+git fetch origin "$RELEASE_BRANCH"
 ```
 
 If the release branch does not exist on origin, stop:
@@ -47,7 +40,7 @@ If the release branch does not exist on origin, stop:
 
 ### 4. Ensure the current branch is pushed
 
-If `origin/$current_branch` does not exist, or `HEAD` is ahead of `origin/$current_branch`, push the branch first:
+Check `git ls-remote --heads origin "$current_branch"`. Push an unpublished or ahead branch, then verify the remote SHA equals `HEAD`. Stop on divergence.
 
 ```bash
 git push -u origin "$current_branch"

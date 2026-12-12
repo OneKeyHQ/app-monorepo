@@ -11,13 +11,13 @@ Manages the bundle release workflow: developers branch from `release/*`, PRs tar
 
 ## Context
 
-OneKey ships periodic App Shell releases (tagged `v{X.Y.Z}` on the `x` branch). After each App Shell release, a release branch (`release/v{X.Y.Z}`) is created from the tag. Bundle release features are developed directly on this branch — PRs target `release/*`, not `x`. After bundle publishing, changes are synced back to `x` via rebase.
+OneKey ships periodic App Shell releases (tagged `v{X.Y.Z}` on the `x` branch). After each App Shell release, a release branch (`release/v{X.Y.Z}`) is created from the tag. Develop bundle features on branches based on the intended release. Target that release in the PR. After bundle publishing, changes are synced back to `x` via rebase.
 
 **Release branch auto-detection:** All subcommands use the shared detection logic below to determine the release branch. On a `release/v*` branch it's used directly; otherwise the latest release branch is discovered from the remote.
 
 ## Release Branch Detection (Shared)
 
-All subcommands MUST use this logic instead of reading `.env.version` directly. The reason: `.env.version` on `x` contains the **next** version (e.g., `6.2.0`), while the release branch uses the **current** version (e.g., `release/v6.1.0`). Reading `.env.version` from `x` produces the wrong branch name.
+Honor an explicit release target and verify it exists on origin. Otherwise use the following detection logic. Never infer the target from `.env.version`. The reason: `.env.version` on `x` contains the **next** version (e.g., `6.2.0`), while the release branch uses the **current** version (e.g., `release/v6.1.0`). Reading `.env.version` from `x` produces the wrong branch name.
 
 ```bash
 current_branch=$(git branch --show-current)
@@ -43,7 +43,7 @@ if [[ -z "$RELEASE_BRANCH" ]]; then
 fi
 ```
 
-After detection, confirm with the user:
+For an inferred target that the user has not already confirmed, ask:
 
 > "Detected release branch: `$RELEASE_BRANCH`. Proceed? (y/n)"
 
@@ -100,4 +100,4 @@ These steps are designed to run in sequence, but each can also run independently
 ## Related Skills
 
 - `/1k-dev-commands` — Branch naming, commit conventions
-- `/commit` — Create commits
+- [Commit workflow](../1k-dev-commands/references/git-workflow.md#committing-changes) — Stage and validate release changes

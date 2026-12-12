@@ -3,7 +3,7 @@
 ## Branch Management
 - **Main branch**: `x` - This is the primary development branch
 - **Workflow**: `x` → create feature branch → develop → PR back to `x`
-- Do not use `onekey`, `master`, or `main` as the base branch - always use `x`
+- For bundle PRs, target the verified `release/v*` branch using [release branch detection](../../1k-bundle-release/SKILL.md#release-branch-detection-shared).
 - **NEVER** work directly on the `x` branch → ALWAYS create feature branches
 
 ## Branch Naming
@@ -40,35 +40,30 @@ Follow the same format as commit messages:
 
 ### Creating a Feature Branch
 ```bash
-git checkout x
-git pull origin x
-git checkout -b feat/my-new-feature
+git fetch origin x
+git checkout -b feat/my-new-feature origin/x
 ```
 
 ### Committing Changes
 
-**Option 1: Use /commit command (Recommended)**
-```bash
-/commit
-```
-The `/commit` command should run `yarn agent:check --profile commit` and create a well-formatted commit message.
+Inspect `git status --short`, `git diff` and `git diff --cached`. Preserve unrelated
+changes and existing staged hunks. If unrelated work could be included or
+auto-fixed, use an isolated worktree. Stage only reviewed paths, using
+`git add -p` for mixed files.
 
-**Option 2: Manual commit with pre-checks**
 ```bash
-# Stage your changes
-git add .
-
-# Run pre-commit checks (MANDATORY)
+git add -- <task-files>
+git diff --cached
 yarn agent:check --profile commit
+```
 
-# If checks pass, commit
+The gate can modify tracked and untracked files. Inspect unstaged and staged
+diffs again. Re-stage intended fixes and rerun validation if the index changed.
+Only commit the reviewed index after checks pass.
+
+```bash
 git commit -m "feat: add user profile page"
 ```
-
-**IMPORTANT**:
-- NEVER commit code that fails linting or TypeScript compilation
-- Pre-commit checks are mandatory as specified in CLAUDE.md
-- The `/commit` command handles this automatically
 
 ### Pushing and Creating PR
 ```bash

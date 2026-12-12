@@ -255,7 +255,7 @@ Fill in the Summary section:
 - `development/perf-ci/thresholds/ios.release.json` - Release mode thresholds
 
 **Performance Utilities:**
-- `packages/shared/src/performance/perfMark.ts` - Performance marking utility
+- `packages/shared/src/performance/mark.ts` - Performance marking utility
 
 ## References
 

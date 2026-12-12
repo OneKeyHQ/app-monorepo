@@ -18,7 +18,7 @@ For branch naming, commit format, rebasing, and PR conventions, read [git-workfl
   - **Troubleshooting**: Inspect startup logs first; use clean/reinstall only
     when evidence points to stale build artifacts or broken dependencies
 
-- `yarn app:web:rspack` - Start web development server (port 3000)
+- `yarn app:web` - Start web development server (port 3000)
   - **Runtime**: 15-30 seconds to start
   - **Common issues**: Port 3000 already in use, rspack compilation errors
   - **Troubleshooting**: Identify the process using port 3000 before stopping
@@ -96,11 +96,8 @@ For branch naming, commit format, rebasing, and PR conventions, read [git-workfl
   untracked JS/TS files may be changed by `oxlint --fix` and `oxfmt`; inspect the
   worktree first and preserve unrelated user changes.
 
-**Pre-commit workflow:**
-
-```bash
-yarn agent:check --profile commit && git commit -m "your message"
-```
+Follow the [commit workflow](references/git-workflow.md#committing-changes)
+to stage and verify the final diff.
 
 ### PR Readiness And Remote Status
 

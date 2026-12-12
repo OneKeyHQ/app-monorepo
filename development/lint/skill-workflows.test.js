@@ -1,0 +1,158 @@
+const fs = require('fs');
+const path = require('path');
+
+const root = path.resolve(__dirname, '../..');
+function read(file) {
+  return fs.readFileSync(path.join(root, file), 'utf8');
+}
+
+function skill(name, file = 'SKILL.md') {
+  return read(`.skillshare/skills/1k-${name}/${file}`);
+}
+
+const gitWorkflow = skill('dev-commands', 'references/git-workflow.md');
+
+describe('repository skill workflows', () => {
+  it.each([
+    ['create PR', skill('create-pr')],
+    ['commit', read('.claude/commands/1k-commit.md')],
+    ['git workflow', gitWorkflow],
+    ['upgrade build', skill('app-upgrade-test')],
+    [
+      'upgrade instructions',
+      skill('app-upgrade-test', 'references/rules/upgrade-test-version.md'),
+    ],
+  ])('%s preserves unrelated work', (_, instructions) => {
+    expect(instructions).not.toMatch(
+      /\bgit add (?:\.|-A|--all)(?=\s|`|$)|--no-verify|automatically stage all/,
+    );
+  });
+
+  it('publishes a PR without updating or merging the branch', () => {
+    const instructions = skill('create-pr');
+    expect(instructions).toMatch(/gh pr create\b/);
+    expect(instructions).not.toMatch(/gh pr (?:merge|update-branch)\b/);
+    expect(instructions).toMatch(/explicit authorization/i);
+  });
+
+  it('runs the commit gate on the intended index', () => {
+    expect(gitWorkflow).toMatch(
+      /git add -- [^\n]+[\s\S]+git diff --cached[\s\S]+yarn agent:check --profile commit[\s\S]+git commit -m/,
+    );
+    expect(read('.claude/commands/1k-commit.md')).toContain(
+      'yarn agent:check --profile commit',
+    );
+  });
+
+  it('keeps monitoring and review triage separate from write permissions', () => {
+    const monitor = skill('monitor-pr-ci');
+    expect(monitor).toMatch(/read-only by default/i);
+    expect(monitor).not.toMatch(/auto-(?:fix without asking|reply)/i);
+    expect(monitor).toContain('1k-address-pr-review/SKILL.md');
+    expect(monitor).toContain('Needs Decision');
+    expect(skill('address-pr-review')).toMatch(
+      /reply and resolution as separate permissions/i,
+    );
+  });
+
+  it('checks the pushed SHA before reporting or resolving a fix', () => {
+    const monitor = skill('monitor-pr-ci');
+    const steps = [
+      'yarn agent:check --profile commit',
+      'git push',
+      'git rev-parse HEAD',
+      'gh pr view <PR_NUMBER> --json headRefOid',
+      'gh api --method POST',
+      'resolveReviewThread(',
+    ];
+    let previous = -1;
+    for (const step of steps) {
+      const index = monitor.indexOf(step);
+      expect(index).toBeGreaterThan(previous);
+      previous = index;
+    }
+    expect(monitor).toMatch(/stop on validation or push failure/i);
+    expect(monitor).toMatch(/leave it open on a failed reply/i);
+  });
+
+  it.each([
+    skill('create-pr'),
+    skill('bundle-release', 'references/rules/pr.md'),
+    skill('bundle-release', 'references/rules/checkout.md'),
+  ])('uses shared release branch selection in workflow %#', (instructions) => {
+    expect(instructions).not.toContain('.env.version');
+    expect(instructions).toContain('#release-branch-detection-shared');
+  });
+
+  it.each(['SKILL.md', 'references/rules/cross-platform.md'])(
+    'uses the platform flags and storage adapter in %s',
+    (file) => {
+      const guide = skill('cross-platform', file);
+      expect(guide).not.toMatch(
+        /platformEnv\.is(?:IOS|Android)\b|@react-native-async-storage/,
+      );
+      expect(guide).toContain('platformEnv.isNativeIOS');
+      expect(guide).toContain('platformEnv.isNativeAndroid');
+      expect(guide).toContain('@onekeyhq/shared/src/storage/appStorage');
+    },
+  );
+
+  it('uses a targeted read-only Sentry diagnostic', () => {
+    const instructions = skill('sentry', 'references/rules/ignoring-errors.md');
+    expect(instructions).toMatch(/npx oxlint .*basicOptions\.ts/);
+    expect(instructions).not.toMatch(/yarn eslint|--fix/);
+  });
+
+  it('points to existing Web, upgrade and commit entry points', () => {
+    const scripts = JSON.parse(read('package.json')).scripts;
+    const commands = skill('dev-commands').matchAll(/`yarn (app:[\w:-]+)`/g);
+    const names = Array.from(commands, ([, name]) => name);
+    expect(names).toContain('app:web');
+    expect(names.filter((name) => !scripts[name])).toEqual([]);
+    expect(skill('code-quality')).toContain('/1k-app-upgrade-test');
+    expect(skill('code-quality')).not.toContain('/1k-test-version');
+    expect(skill('jira-qa-handoff')).toContain(
+      '1k-dev-commands/references/git-workflow.md',
+    );
+  });
+
+  it('links the instrumentation and chain registration examples to repository files', () => {
+    const guides = [
+      skill('perf-optimizer'),
+      skill('feature-guides', 'references/rules/adding-chains.md'),
+    ].join('\n');
+    const paths = Array.from(
+      guides.matchAll(/`(packages\/[\w./-]+\.ts)`/g),
+      ([, file]) => file,
+    );
+    expect(paths).toContain('packages/shared/src/performance/mark.ts');
+    expect(paths).toContain('packages/core/src/base/CoreChainApiHub.ts');
+    expect(
+      paths.filter((file) => !fs.existsSync(path.join(root, file))),
+    ).toEqual([]);
+  });
+
+  it.each(['agent-device-rn', 'electron-cdp'])(
+    'preserves read-only verification in %s',
+    (backend) => {
+      expect(skill('ui-verify')).toMatch(/read-only verification/i);
+      const guide = skill('ui-verify', `references/rules/${backend}.md`);
+      expect(guide).toContain('../../SKILL.md#workflow');
+      expect(guide).not.toMatch(/`testID`, add one/i);
+    },
+  );
+
+  it('reserves full lint for CI', () => {
+    const lint = skill('code-quality', 'references/rules/fix-lint.md');
+    expect(lint).not.toMatch(/yarn lint 2>&1/);
+  });
+
+  it('leaves generated translations to the translation workflow', () => {
+    const patterns = skill(
+      'coding-patterns',
+      'references/rules/restricted-patterns.md',
+    );
+    expect(patterns).toContain('1k-i18n/SKILL.md');
+    expect(patterns).toContain('localeJsonMap.ts');
+  });
+});

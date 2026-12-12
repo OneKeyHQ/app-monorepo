@@ -82,7 +82,7 @@ if (platformEnv.isDesktop && error.value) {
 ### 4) Verify changes
 
 ```bash
-yarn eslint packages/shared/src/modules3rdParty/sentry/basicOptions.ts --quiet
+npx oxlint --tsconfig ./tsconfig.json --type-aware packages/shared/src/modules3rdParty/sentry/basicOptions.ts --deny-warnings
 ```
 
 ## Best Practices

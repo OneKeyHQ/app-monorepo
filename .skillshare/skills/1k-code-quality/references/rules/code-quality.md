@@ -26,7 +26,7 @@ first and preserve unrelated user work. Do not use them for read-only reviews.
 
 Use `agent:check` for implementation gates and its logs to diagnose failures.
 Run targeted behavioral tests separately when needed. Reserve `yarn lint`
-for CI or diagnosis of a failed gate.
+for CI. Diagnose individual failures with the reported lower-level checks.
 
 ### Pre-Commit Workflow
 

@@ -209,5 +209,5 @@ budgets.
 ## Related Skills
 
 - `/1k-sentry` - Sentry error analysis and fixes
-- `/1k-test-version` - Test version creation workflow
+- `/1k-app-upgrade-test` - Test version creation workflow
 - `/1k-coding-patterns` - General coding patterns

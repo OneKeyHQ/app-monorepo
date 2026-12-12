@@ -55,8 +55,8 @@ platformEnv.isNative      // React Native (iOS or Android)
 platformEnv.isWeb         // Web browser
 platformEnv.isDesktop     // Electron desktop app
 platformEnv.isExtension   // Browser extension
-platformEnv.isIOS         // iOS specifically
-platformEnv.isAndroid     // Android specifically
+platformEnv.isNativeIOS   // iOS specifically
+platformEnv.isNativeAndroid // Android specifically
 platformEnv.isWebEmbed    // Embedded web components
 ```
 
@@ -74,36 +74,18 @@ MyComponent/
 
 The bundler automatically resolves the correct file based on platform.
 
-## Example: Platform-Specific Storage
+## Platform storage
+
+Use the shared `appStorage` adapter for ordinary, non-sensitive preferences.
+The platform implementation is selected at build time. Native AsyncStorage
+access is reserved for background migration code.
 
 ```typescript
-// storage.ts - shared interface
-export interface IStorage {
-  get(key: string): Promise<string | null>;
-  set(key: string, value: string): Promise<void>;
+import appStorage from '@onekeyhq/shared/src/storage/appStorage';
+
+export function readPreference(key: string) {
+  return appStorage.getItem(key);
 }
-
-// storage.native.ts
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
-export const storage: IStorage = {
-  get: (key) => AsyncStorage.getItem(key),
-  set: (key, value) => AsyncStorage.setItem(key, value),
-};
-
-// storage.web.ts
-export const storage: IStorage = {
-  get: async (key) => localStorage.getItem(key),
-  set: async (key, value) => localStorage.setItem(key, value),
-};
-
-// storage.desktop.ts
-import { ipcRenderer } from 'electron';
-
-export const storage: IStorage = {
-  get: (key) => ipcRenderer.invoke('storage:get', key),
-  set: (key, value) => ipcRenderer.invoke('storage:set', key, value),
-};
 ```
 
 ## Detailed Guide
