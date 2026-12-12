@@ -1,0 +1,223 @@
+/** @jest-environment jsdom */
+
+import type { PropsWithChildren } from 'react';
+
+import { act, fireEvent, render } from '@testing-library/react';
+
+import {
+  Haptics,
+  ImpactFeedbackStyle,
+  useButtonPressHaptic,
+} from '@onekeyhq/components';
+
+import { AmountKeypad } from './AmountKeypad';
+import { AmountKeypadPanel } from './AmountKeypadPanel';
+
+import type { IAmountKeypadKeyProps } from './AmountKeypadKey.types';
+
+jest.mock('@onekeyhq/components', () => {
+  const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
+  return {
+    // The real zone context, so the panel's provider is what's tested
+    // (relative: Jest maps every @onekeyhq/components path to its mock)
+    ...jest.requireActual<
+      typeof import('../../../../components/src/primitives/Button/PressHapticContext')
+    >('../../../../components/src/primitives/Button/PressHapticContext'),
+    Haptics: { keyboardTap: jest.fn(), impact: jest.fn(), warning: jest.fn() },
+    ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },
+    Button: Box,
+    XStack: Box,
+    YStack: Box,
+  };
+});
+// One plain button per key: a click is the key taken, a double click the
+// hold on backspace
+jest.mock('./AmountKeypadKey', () => ({
+  AmountKeypadKey: ({
+    value,
+    disabled,
+    onPress,
+    onClear,
+  }: IAmountKeypadKeyProps) => (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => onPress(value)}
+      onDoubleClick={onClear}
+    >
+      {value}
+    </button>
+  ),
+}));
+jest.mock('react-native-reanimated', () => {
+  const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
+  const View = ({
+    children,
+    pointerEvents,
+    'aria-hidden': ariaHidden,
+  }: PropsWithChildren<{
+    pointerEvents?: string;
+    'aria-hidden'?: boolean;
+  }>) => (
+    <div data-pointer-events={pointerEvents} aria-hidden={ariaHidden}>
+      {children}
+    </div>
+  );
+  return {
+    __esModule: true,
+    default: { View },
+    LayoutAnimationConfig: Box,
+  };
+});
+jest.mock('@onekeyhq/kit/src/utils/motionTokens', () => ({
+  MOTION_MICRO_ENTERING: {},
+  MOTION_MICRO_EXITING: {},
+}));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/shared/src/locale', () => ({
+  ETranslations: {
+    perp_simple_delete_digit__action: 'delete',
+    global_clear: 'clear',
+  },
+}));
+jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
+  appLocale: { intl: { locale: 'en-US' }, onLocaleChange: jest.fn() },
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isNativeAndroid: false, isNativeIOS: true },
+}));
+
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+
+describe('AmountKeypad keys', () => {
+  it('ticks for every key the amount hears, a leading zero that changes nothing included', () => {
+    const view = render(<AmountKeypad value="0" onChange={jest.fn()} />);
+    fireEvent.click(view.getByText('0'));
+    expect(Haptics.keyboardTap).toHaveBeenCalledTimes(1);
+    fireEvent.click(view.getByText('7'));
+    expect(Haptics.keyboardTap).toHaveBeenCalledTimes(2);
+    expect(Haptics.warning).not.toHaveBeenCalled();
+  });
+
+  it('plays only the warning for a key the amount refuses', () => {
+    const onReject = jest.fn();
+    const view = render(
+      <AmountKeypad value="1.25" maxDecimals={2} onReject={onReject} />,
+    );
+    fireEvent.click(view.getByText('3'));
+    expect(Haptics.warning).toHaveBeenCalledTimes(1);
+    expect(onReject).toHaveBeenCalledTimes(1);
+    expect(Haptics.keyboardTap).not.toHaveBeenCalled();
+  });
+
+  it('answers the hold on backspace with the firmer tap', () => {
+    const onChange = jest.fn();
+    const view = render(<AmountKeypad value="12" onChange={onChange} />);
+    fireEvent.doubleClick(view.getByText('backspace'));
+    expect(Haptics.impact).toHaveBeenCalledWith(ImpactFeedbackStyle.Medium);
+    expect(onChange).toHaveBeenLastCalledWith('');
+  });
+
+  it('stays still while disabled', () => {
+    const view = render(<AmountKeypad value="1" disabled />);
+    fireEvent.click(view.getByText('5'));
+    expect(Haptics.keyboardTap).not.toHaveBeenCalled();
+  });
+
+  it('keeps the decimal key for an amount the next key starts over', () => {
+    const onChange = jest.fn();
+    // A switch to fiat kept more decimals than the keypad takes
+    const view = render(
+      <AmountKeypad value="0.975" maxDecimals={2} onChange={onChange} />,
+    );
+    fireEvent.click(view.getByText('.'));
+    expect(onChange).toHaveBeenLastCalledWith('0.');
+    // At the limit the amount's own point still dims it
+    view.rerender(
+      <AmountKeypad value="0.97" maxDecimals={2} onChange={onChange} />,
+    );
+    expect((view.getByText('.') as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('AmountKeypad amount', () => {
+  it('builds quick keys on what was typed while the parent shows it late', () => {
+    const onChange = jest.fn();
+    const view = render(<AmountKeypad value="" onChange={onChange} />);
+    const tap = (key: string) => fireEvent.click(view.getByText(key));
+    tap('1');
+    // Before the parent shows the 1
+    tap('2');
+    expect(onChange).toHaveBeenLastCalledWith('12');
+    // The late 1 doesn't take the keys back
+    view.rerender(<AmountKeypad value="1" onChange={onChange} />);
+    tap('3');
+    expect(onChange).toHaveBeenLastCalledWith('123');
+    view.rerender(<AmountKeypad value="123" onChange={onChange} />);
+    // An amount the parent sets itself (a quick amount) wins
+    view.rerender(<AmountKeypad value="0.5" onChange={onChange} />);
+    tap('1');
+    expect(onChange).toHaveBeenLastCalledWith('0.51');
+  });
+});
+
+describe('AmountKeypadPanel slot', () => {
+  function Probe({ name }: { name: string }) {
+    return <span>{`${name}:${String(useButtonPressHaptic())}`}</span>;
+  }
+
+  it('gives its quick amounts and its button the light tap, not the keys', () => {
+    const renderPanel = (showAction: boolean) => (
+      <AmountKeypadPanel
+        showAction={showAction}
+        shortcuts={<Probe name="shortcut" />}
+        action={<Probe name="action" />}
+      >
+        <Probe name="keys" />
+      </AmountKeypadPanel>
+    );
+    const view = render(renderPanel(false));
+    expect(view.getByText('shortcut:light')).toBeTruthy();
+    expect(view.getByText('keys:undefined')).toBeTruthy();
+    view.rerender(renderPanel(true));
+    expect(view.getByText('action:light')).toBeTruthy();
+  });
+
+  it('lets a button that replaces the quick amounts take touches and screen readers only after a double tap', () => {
+    jest.useFakeTimers();
+    const renderPanel = (showAction: boolean) => (
+      <AmountKeypadPanel
+        showAction={showAction}
+        shortcuts={<span>quick</span>}
+        action={<span>button</span>}
+      >
+        <span>keys</span>
+      </AmountKeypadPanel>
+    );
+    const touches = (view: ReturnType<typeof render>) =>
+      view.getByText('button').parentElement?.dataset.pointerEvents;
+    const hidden = (view: ReturnType<typeof render>) =>
+      view.getByText('button').parentElement?.getAttribute('aria-hidden');
+    // The button the page opens with is ready at once
+    const opened = render(renderPanel(true));
+    expect(touches(opened)).toBe('auto');
+    expect(hidden(opened)).toBe('false');
+    opened.unmount();
+
+    const view = render(renderPanel(false));
+    view.rerender(renderPanel(true));
+    expect(touches(view)).toBe('none');
+    expect(hidden(view)).toBe('true');
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(touches(view)).toBe('auto');
+    expect(hidden(view)).toBe('false');
+    jest.useRealTimers();
+  });
+});
