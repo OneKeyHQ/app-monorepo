@@ -1045,9 +1045,27 @@ const SwapTokenSelectPage = ({
     ],
   );
 
+  // The Favorites selection being looked up, if any. Leaving Favorites,
+  // closing the picker or choosing another token drops it, so its lookup
+  // cannot apply a token the user has moved on from.
+  const pendingFavoriteSelectionRef = useRef<object | undefined>(undefined);
+  useEffect(
+    () => () => {
+      pendingFavoriteSelectionRef.current = undefined;
+    },
+    [showFavoritesView],
+  );
+
   const onSelectToken = useCallback(
-    async (item: ISwapToken) => {
-      if (await checkRiskToken(item)) {
+    async (item: ISwapToken, isCurrent?: () => boolean) => {
+      if (!isCurrent) {
+        pendingFavoriteSelectionRef.current = undefined;
+      }
+      const risky = await checkRiskToken(item);
+      if (isCurrent && !isCurrent()) {
+        return;
+      }
+      if (risky) {
         navigation.push(EModalSwapRoutes.TokenRiskReminder, {
           storeName: route.params.storeName,
           token: item,
@@ -1432,8 +1450,6 @@ const SwapTokenSelectPage = ({
   const removeFavoriteGroup = favoriteView.removeGroup;
   const toggleTokenFavorite = favoriteView.toggleTokenFavorite;
   const resolveFavoriteSelection = favoriteView.resolveSelection;
-  // One Favorites selection is checked at a time.
-  const favoriteSelectionRef = useRef(false);
   const handleNativeRowAction = useCallback(
     (event: RowActionEvent) => {
       const rowKey = event.rowKey ?? '';
@@ -1452,22 +1468,33 @@ const SwapTokenSelectPage = ({
         if (disableNetworks.includes(token.networkId)) {
           disableNetworksOnClick();
         } else if (showFavoritesView) {
-          if (favoriteSelectionRef.current) return;
-          favoriteSelectionRef.current = true;
+          // One Favorites selection is checked at a time.
+          if (pendingFavoriteSelectionRef.current) return;
+          const selection = {};
+          pendingFavoriteSelectionRef.current = selection;
+          const isCurrent = () =>
+            pendingFavoriteSelectionRef.current === selection;
           // The picker stays open when the token cannot be confirmed.
           void resolveFavoriteSelection(
             token,
             nativeGroupKeysByRowKey.get(rowKey),
           )
-            .then(onSelectToken, () => {
-              Toast.error({
-                title: intl.formatMessage({
-                  id: ETranslations.global_an_error_occurred,
-                }),
-              });
-            })
+            .then(
+              (resolved) =>
+                isCurrent() ? onSelectToken(resolved, isCurrent) : undefined,
+              () => {
+                if (!isCurrent()) return;
+                Toast.error({
+                  title: intl.formatMessage({
+                    id: ETranslations.global_an_error_occurred,
+                  }),
+                });
+              },
+            )
             .finally(() => {
-              favoriteSelectionRef.current = false;
+              if (isCurrent()) {
+                pendingFavoriteSelectionRef.current = undefined;
+              }
             });
         } else {
           void onSelectToken(token);
