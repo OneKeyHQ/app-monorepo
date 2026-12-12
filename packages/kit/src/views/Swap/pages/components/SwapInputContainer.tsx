@@ -41,6 +41,7 @@ import {
   useSwapSelectedTokenBalanceMetaAtom,
   useSwapSelectedTokenMultiplierStatusAtom,
   useSwapSelectedTokensColdStartContextAtom,
+  useSwapStockFundingSourceLoadingAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
@@ -234,6 +235,7 @@ const SwapInputContainer = ({
     useSwapInitialSelectedTokensSyncedAtom();
   const [selectedTokensColdStartContext] =
     useSwapSelectedTokensColdStartContextAtom();
+  const [stockFundingSourceLoading] = useSwapStockFundingSourceLoadingAtom();
   const { fromTokenState, toTokenState } = useSwapColdStartDisplayTokens({
     allowInitialSelectionTimeout: useContext(
       SwapInitialSelectionTimeoutContext,
@@ -305,10 +307,17 @@ const SwapInputContainer = ({
     tokenSelectorDisplayToken?.networkId,
     tokenSelectorDisplayToken?.networkLogoURI,
   ]);
+  // A funding entry picks its pay token after opening; until it does, both
+  // the selector and the amount stay skeletons rather than "Select token".
+  const isSourceLookupPending =
+    direction === ESwapDirectionType.FROM &&
+    stockFundingSourceLoading &&
+    !tokenSelectorDisplayToken?.symbol;
   const showTokenSelectorSkeleton =
-    !tokenSelectorDisplayToken?.symbol &&
-    (tokenSelectionState.status === 'loading' ||
-      (selectTokenLoading && swapTypeSwitch !== ESwapTabSwitchType.SWAP));
+    isSourceLookupPending ||
+    (!tokenSelectorDisplayToken?.symbol &&
+      (tokenSelectionState.status === 'loading' ||
+        (selectTokenLoading && swapTypeSwitch !== ESwapTabSwitchType.SWAP)));
   const handleSelectToken = useCallback(() => {
     onSelectToken(direction);
   }, [direction, onSelectToken]);
@@ -593,7 +602,14 @@ const SwapInputContainer = ({
   useEffect(() => {
     // An amount already on screen means the user is reviewing a quote, not
     // about to type one.
-    if (!autoFocusOnPageFocus || !isRouteFocused || hasAmountValueRef.current) {
+    // The amount is a skeleton while the source loads; this runs again once
+    // the input is back.
+    if (
+      !autoFocusOnPageFocus ||
+      !isRouteFocused ||
+      isSourceLookupPending ||
+      hasAmountValueRef.current
+    ) {
       return;
     }
     const focusedInputAtStart = getFocusedTextInput();
@@ -613,7 +629,7 @@ const SwapInputContainer = ({
       amountInputRef.current?.focus();
     }, SWAP_AMOUNT_AUTO_FOCUS_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [autoFocusOnPageFocus, isRouteFocused]);
+  }, [autoFocusOnPageFocus, isRouteFocused, isSourceLookupPending]);
 
   const { raisePercentageBar, lowerPercentageBar } = useSwapPercentageBarFlag();
 
@@ -797,6 +813,7 @@ const SwapInputContainer = ({
         moreComponent: valueMoreComponent,
       }}
       inputProps={{
+        loading: isSourceLookupPending,
         ref: amountInputRef,
         height: SWAP_AMOUNT_INPUT_HEIGHT,
         fontSize: getFontSize(SWAP_AMOUNT_FONT_SIZE_TOKEN),

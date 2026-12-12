@@ -52,6 +52,7 @@ export const SwapTestIDs = {
   stockBuyTab: 'swap-stock-buy-tab',
   stockSellTab: 'swap-stock-sell-tab',
   stockAmountInputSkeleton: 'swap-stock-amount-input-skeleton',
+  stockIncomingFunds: 'swap-stock-incoming-funds',
   stockTradeHeaderSkeleton: 'swap-stock-trade-header-skeleton',
   stockEstimatedReceive: 'swap-stock-estimated-receive',
   stockMobileContainer: 'swap-stock-mobile-container',
