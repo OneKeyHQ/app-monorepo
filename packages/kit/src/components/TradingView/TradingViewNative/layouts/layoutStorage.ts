@@ -40,9 +40,9 @@ const MARKET_DRAWING_SOURCE_KINDS = [
   'stock:',
 ];
 
+export const TRADING_VIEW_NATIVE_LAYOUT_DEFAULT_NAMES_MIGRATION_VERSION = 1;
 // Set once a namespace's list had its legacy default names migrated.
-const LEGACY_DEFAULT_NAMES_MIGRATED_KEY_PREFIX =
-  'trading-view-native-layout-default-names:v1:';
+const LEGACY_DEFAULT_NAMES_MIGRATED_KEY_PREFIX = `trading-view-native-layout-default-names:v${TRADING_VIEW_NATIVE_LAYOUT_DEFAULT_NAMES_MIGRATION_VERSION}:`;
 
 export async function isTradingViewNativeLayoutLegacyDefaultNamesMigrated(
   namespace: ITradingViewNativeLayoutNamespace,
