@@ -569,6 +569,10 @@ it('skips covered position rows and opens the latest position on return', () => 
     homeFocused = false;
     view.rerender(<PerpSimpleLayout />);
     renderPosition.mockClear();
+    // Backgrounding invalidates positions before the new owner snapshot arrives.
+    activePositions = [];
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.queryByTestId('perps-simple-order-xyz:GOLD')).toBeNull();
     activePositions = [{ position: { coin: 'BTC', leverage: { value: 3 } } }];
     view.rerender(<PerpSimpleLayout />);
     expect(renderPosition).not.toHaveBeenCalled();

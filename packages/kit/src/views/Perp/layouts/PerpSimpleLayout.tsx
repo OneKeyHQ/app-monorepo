@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentProps } from 'react';
 
 import { useIsFocused, useNavigation } from '@react-navigation/core';
 import { BigNumber } from 'bignumber.js';
@@ -107,28 +108,33 @@ function useStableMarketData<T>(value: T) {
   return stable;
 }
 
-// The detail modal keeps the entire home header mounted, including offscreen rows.
-const SimplePositionRows = memo(
-  function SimplePositionRows({
-    positions,
-    onOpen,
-  }: {
-    positions: IPerpsAssetPosition[];
-    onOpen: (coin: string) => void;
-    isHomeFocused: boolean;
-  }) {
-    return positions.map((item) => (
-      <SimplePositionSummary
-        key={item.position.coin}
-        item={item}
-        onPress={() => onOpen(item.position.coin)}
-      />
-    ));
+// Clearing positions on background can otherwise mount all orders behind the
+// detail, then remount every position just as its action buttons become ready.
+const SimpleHomePortfolio = memo(
+  function SimpleHomePortfolio({
+    isHomeFocused,
+    ...props
+  }: ComponentProps<typeof SimplePortfolioTabs> & { isHomeFocused: boolean }) {
+    return isHomeFocused ? <SimplePortfolioTabs {...props} /> : null;
   },
-  (previous, next) =>
-    !next.isHomeFocused ||
-    (previous.positions === next.positions && previous.onOpen === next.onOpen),
+  (_, next) => !next.isHomeFocused,
 );
+
+const SimplePositionRows = memo(function SimplePositionRows({
+  positions,
+  onOpen,
+}: {
+  positions: IPerpsAssetPosition[];
+  onOpen: (coin: string) => void;
+}) {
+  return positions.map((item) => (
+    <SimplePositionSummary
+      key={item.position.coin}
+      item={item}
+      onPress={() => onOpen(item.position.coin)}
+    />
+  ));
+});
 
 function SimpleAccountValueChart({
   data,
@@ -706,7 +712,9 @@ function PerpSimpleLayoutContent() {
               ) : null}
             </XStack>
           </YStack>
-          <SimplePortfolioTabs
+          <SimpleHomePortfolio
+            key={accountScopedAddress}
+            isHomeFocused={isHomeFocused}
             positionCount={positions.length}
             orderCount={openOrders.length + activeTwapOrders.length}
             testIDPrefix="perps-simple"
@@ -731,16 +739,11 @@ function PerpSimpleLayoutContent() {
                   </SimpleOrderList>
                 ) : null}
                 {activePortfolioTab === 'positions' && positions.length > 0 ? (
-                  <SimplePositionRows
-                    key={accountScopedAddress}
-                    isHomeFocused={isHomeFocused}
-                    positions={positions}
-                    onOpen={open}
-                  />
+                  <SimplePositionRows positions={positions} onOpen={open} />
                 ) : null}
               </>
             )}
-          </SimplePortfolioTabs>
+          </SimpleHomePortfolio>
           <SizableText size="$headingLg">
             {intl.formatMessage({ id: ETranslations.explore_explore })}
           </SizableText>
