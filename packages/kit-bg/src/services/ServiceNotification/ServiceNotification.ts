@@ -14,7 +14,7 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import { LRUCache, memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import perfUtils from '@onekeyhq/shared/src/utils/debug/perfUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
 import notificationsUtils, {
@@ -279,14 +279,51 @@ export default class ServiceNotification extends ServiceBase {
     void this.increaseBadgeCountWhenNotificationReceived(messageInfo);
   };
 
+  private static readonly NOTIFICATION_CLICK_DEDUPE_WINDOW_MS = 2000;
+
+  // Short-window deduplication for notification taps. Native platforms can emit
+  // the same tap through two channels (for example, Expo + JPush delegate
+  // chaining on iOS local banners, or cold-start SceneDelegate launchOptions +
+  // JPush event queue replay). Use a short TTL rather than permanent
+  // suppression so the user can still intentionally tap the same notification
+  // again later.
+  private readonly recentClickedNotificationAt = new LRUCache<string, number>({
+    max: 50,
+    ttl: ServiceNotification.NOTIFICATION_CLICK_DEDUPE_WINDOW_MS,
+  });
+
+  private isDuplicateNotificationClick(notificationId: string): boolean {
+    const now = Date.now();
+    const lastClickedAt = this.recentClickedNotificationAt.get(notificationId);
+    if (lastClickedAt !== undefined) {
+      const elapsed = now - lastClickedAt;
+      if (
+        elapsed >= 0 &&
+        elapsed < ServiceNotification.NOTIFICATION_CLICK_DEDUPE_WINDOW_MS
+      ) {
+        return true;
+      }
+    }
+    this.recentClickedNotificationAt.set(notificationId, now);
+    return false;
+  }
+
   onNotificationClicked = async ({
     notificationId,
     params,
     webEvent,
     eventSource,
   }: INotificationClickParams) => {
-    // Huawei Mate30  HarmonyOS will automatically trigger notificationClick event when App is launched, and notificationId is empty, so it needs to be ignored
+    // Huawei Mate30 HarmonyOS automatically triggers a notificationClick event
+    // with an empty notificationId on app launch; ignore it.
     if (!notificationId) {
+      return;
+    }
+    if (this.isDuplicateNotificationClick(notificationId)) {
+      defaultLogger.notification.common.consoleLog(
+        'Ignore duplicate notification click within dedupe window',
+        { notificationId, eventSource },
+      );
       return;
     }
     this.addShowedNotificationId(notificationId);

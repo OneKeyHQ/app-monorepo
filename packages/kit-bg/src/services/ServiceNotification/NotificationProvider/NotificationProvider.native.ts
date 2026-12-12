@@ -73,8 +73,15 @@ export default class NotificationProvider extends NotificationProviderBase {
     //   console.log('Notifications dropped');
     // });
 
-    // iOS: not working when jpush enabled, use JPush.addLocalNotificationListener instead
-    // Android: working
+    // Keep expo-notifications' response listener active on both Android and iOS.
+    // On iOS, Expo's EXAppDelegatesLoader installs NotificationCenterManager as
+    // UNUserNotificationCenter.delegate during +load before AppDelegate runs,
+    // and @onekeyfe/react-native-jpush preserves an existing delegate when
+    // registered with entity.types = 0. As a result, Expo can be the sole click
+    // callback for WebSocket-scheduled local notifications on iOS; when dual
+    // delivery occurs (e.g. chained Expo + JPush delegates or cold-start launch
+    // options + JPush queue replay), ServiceNotification.onNotificationClicked
+    // deduplicates by notificationId within a short TTL window.
     addNotificationResponseReceivedListener(async (event) => {
       const data = event?.notification?.request?.content?.data as
         | IJPushNotificationLocalEvent
@@ -82,7 +89,6 @@ export default class NotificationProvider extends NotificationProviderBase {
       defaultLogger.notification.common.consoleLog(
         'native addNotificationResponseReceivedListener',
         event.actionIdentifier, // TODO notification_closed
-        data?.extras,
       );
       if (data && event.actionIdentifier === DEFAULT_ACTION_IDENTIFIER) {
         const notificationId =
