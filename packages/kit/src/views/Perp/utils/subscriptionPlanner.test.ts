@@ -20,6 +20,7 @@ const baseViewState: ITradeRouteViewState = {
   infoPanelTab: 'Positions',
   favoritesBarSpotActive: false,
   chartPanelsSpotActive: false,
+  floatingChartPanelsSpotActive: false,
 };
 
 describe('planTradeSubscriptions', () => {
@@ -156,6 +157,38 @@ describe('planTradeSubscriptions', () => {
     expect(plan(true).subscriptionStateKey).not.toBe(
       plan(false).subscriptionStateKey,
     );
+  });
+
+  it('keeps spot ctxs live while a floating window chart shows a spot token', () => {
+    const plan = (floatingChartPanelsSpotActive: boolean) =>
+      planTradeSubscriptions({
+        activeInstrument: baseInstrument,
+        hasAccount: true,
+        orderBookOptions: { coin: 'BTC', assetId: 0 },
+        // The window shows its charts wherever the page is.
+        viewState: { ...baseViewState, floatingChartPanelsSpotActive },
+      });
+
+    expect(plan(false).spotAssetCtxsEnabled).toBe(false);
+    expect(plan(true).spotAssetCtxsEnabled).toBe(true);
+    expect(plan(true).subscriptionStateKey).not.toBe(
+      plan(false).subscriptionStateKey,
+    );
+  });
+
+  it('syncs off the route while the floating window is open, and only then', () => {
+    const plan = (hasFloatingChart: boolean) =>
+      planTradeSubscriptions({
+        activeInstrument: baseInstrument,
+        hasAccount: true,
+        hasFloatingChart,
+        orderBookOptions: { coin: 'BTC', assetId: 0 },
+        viewState: baseViewState,
+      });
+
+    // The window's panels can start and stop showing spot tokens there.
+    expect(plan(true).shouldSyncSubscriptions).toBe(true);
+    expect(plan(false).shouldSyncSubscriptions).toBe(false);
   });
 
   it('changes the subscription state key when route-only subscription flags change', () => {

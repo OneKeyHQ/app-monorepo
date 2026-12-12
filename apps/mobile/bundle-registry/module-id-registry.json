@@ -23757,6 +23757,7 @@
     "packages/kit/src/components/TradingView/TradingViewNative/utils/subIndicatorRender/types.ts": 6359,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/timeAxisScale.ts": 5665,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/tradeMarkScene.ts": 14268,
+    "packages/kit/src/components/TradingView/TradingViewNative/web/ownerWindow.ts": 13668,
     "packages/kit/src/components/TradingView/TradingViewNative/web/useChartPriceSelection.tsx": 9162,
     "packages/kit/src/components/TradingView/TradingViewNative/web/useReferenceLineInteraction.ts": 22688,
     "packages/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2.tsx": 1309,

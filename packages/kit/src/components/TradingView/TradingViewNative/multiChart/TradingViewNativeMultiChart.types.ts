@@ -6,6 +6,8 @@ import type {
   ITradingViewNativeSource,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
+import type { ITradingViewNativeDrawingToolsCollapse } from '../types';
+
 export interface ITradingViewNativeMultiChartPanel {
   id: string;
   index: number;
@@ -98,5 +100,26 @@ export interface ITradingViewNativeMultiChartProps {
   }) => ITradingViewNativeSource;
   /** Renders the chart of one panel, normally a `TradingViewNative`. */
   renderPanel: (panel: ITradingViewNativeMultiChartPanel) => ReactNode;
+  /**
+   * Which panel shows the host's source: the selected one, which a selection
+   * asks the host to switch to (the default), or always the first one, e.g.
+   * in a window that follows another page's token. There a selection only
+   * moves the controls and drawing tools to the panel. A token picked in the
+   * first panel, or in any panel while every panel shows the host's token, is
+   * asked of the host through `onSelectPanel`; one picked in another panel is
+   * that panel's own.
+   */
+  hostSourcePanel?: 'selected' | 'main';
+  /**
+   * Prefixes the panel IDs that scope each extra panel's interval, pane
+   * heights and compared symbols, so they stay apart from another grid's of
+   * the same storage namespace, e.g. the page's.
+   */
+  panelScopePrefix?: string;
+  /**
+   * The drawing tools column's collapse state, for a host that keeps its own.
+   * Without it, the grid keeps the one every chart's column shares.
+   */
+  drawingToolsCollapse?: ITradingViewNativeDrawingToolsCollapse;
   testID?: string;
 }

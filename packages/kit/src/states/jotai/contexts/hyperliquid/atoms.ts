@@ -328,6 +328,8 @@ export interface ITradeRouteViewState {
   favoritesBarSpotActive: boolean;
   /** A split-view chart that is not trading shows a spot token's quote. */
   chartPanelsSpotActive: boolean;
+  /** A split-view chart of the floating window shows a spot token's quote. */
+  floatingChartPanelsSpotActive: boolean;
 }
 
 export const {
@@ -341,6 +343,7 @@ export const {
   infoPanelTab: 'Positions',
   favoritesBarSpotActive: false,
   chartPanelsSpotActive: false,
+  floatingChartPanelsSpotActive: false,
 });
 
 // Token pickers open right now. `tokenSelectorOpen` follows it, so closing one

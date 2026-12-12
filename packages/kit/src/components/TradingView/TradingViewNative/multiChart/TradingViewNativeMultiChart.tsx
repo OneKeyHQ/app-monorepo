@@ -1,10 +1,20 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode, SetStateAction } from 'react';
 
 import { createPortal } from 'react-dom';
 import { useIntl } from 'react-intl';
 
 import { Stack } from '@onekeyhq/components';
+import type { IElement } from '@onekeyhq/components';
+import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import type {
@@ -21,10 +31,12 @@ import {
   readDrawingToolsCollapsed,
   saveDrawingToolsCollapsed,
 } from '../web/drawings/DrawingToolbar';
+import { isHTMLCanvasElement, isNode } from '../web/ownerWindow';
 
 import { createTradingViewNativeCrosshairSyncChannel } from './crosshairSync';
 import { createTradingViewNativeIntervalSync } from './intervalSync';
 import {
+  TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID,
   TRADING_VIEW_NATIVE_MULTI_CHART_MIN_PANEL_HEIGHT,
   TRADING_VIEW_NATIVE_MULTI_CHART_MIN_PANEL_WIDTH,
   fillTradingViewNativeMultiChartPanels,
@@ -80,9 +92,10 @@ type IWriteLayout = (
 
 // Whether a press or key on `target` is one on the panel itself. An overlay
 // the panel opened, e.g. a chart's menu, is rendered elsewhere and only reaches
-// the panel through React.
-function isOnPanel(panel: Element, target: EventTarget): target is Element {
-  return target instanceof Element && panel.contains(target);
+// the panel through React. The panel can be in another window of the page,
+// e.g. a floating one, whose nodes are no instances of this window's classes.
+function isOnPanel(panel: Element, target: EventTarget) {
+  return isNode(target) && panel.contains(target);
 }
 
 interface IPendingSwitch {
@@ -216,11 +229,14 @@ function PanelScope({
   indicatorSettings,
   onLayoutChange,
   panelId,
+  scopeId,
 }: {
   children: ReactNode;
   indicatorSettings: ITradingViewNativeIndicatorSettings;
   onLayoutChange: IOnLayoutChange;
   panelId: string;
+  /** Scopes the chart's own interval and panes; the panel ID by default. */
+  scopeId: string;
 }) {
   const fallback = useRef(indicatorSettings);
   fallback.current = indicatorSettings;
@@ -240,10 +256,10 @@ function PanelScope({
   );
   const scope = useMemo<ITradingViewNativeMultiChartPanelScope>(
     () => ({
-      panelId,
+      panelId: scopeId,
       indicatorSettingsState: [indicatorSettings, setIndicatorSettings],
     }),
-    [indicatorSettings, panelId, setIndicatorSettings],
+    [indicatorSettings, scopeId, setIndicatorSettings],
   );
   return (
     <TradingViewNativeMultiChartPanelContext.Provider value={scope}>
@@ -294,6 +310,7 @@ const Panel = memo(
     onLayoutChange,
     onSelectSource,
     renderPanel,
+    scopePrefix,
     source,
     sync,
   }: {
@@ -309,6 +326,7 @@ const Panel = memo(
     onLayoutChange: IOnLayoutChange;
     onSelectSource: (panelId: string, source: ITradingViewNativeSource) => void;
     renderPanel: ITradingViewNativeMultiChartProps['renderPanel'];
+    scopePrefix: string;
     source: ITradingViewNativeSource;
     sync: IPanelSync;
   }) => {
@@ -376,6 +394,7 @@ const Panel = memo(
           ) : (
             <PanelScope
               panelId={id}
+              scopeId={`${scopePrefix}${id}`}
               indicatorSettings={indicatorSettings}
               onLayoutChange={onLayoutChange}
             >
@@ -452,18 +471,24 @@ interface IPanelSelection {
 export function TradingViewNativeMultiChart({
   activeSource,
   defaultIndicatorSettings,
+  drawingToolsCollapse,
   getDefaultPanelSource,
+  hostSourcePanel = 'selected',
   layout: storedLayout,
   layoutGeneration = 0,
   layoutKey,
   onLayoutChange: onSavedLayoutChange,
   onSelectPanel,
   onSelectedPanelIdChange,
+  panelScopePrefix = '',
   renderPanel,
   selectedPanelId,
   testID = 'trading-view-multi-chart',
 }: ITradingViewNativeMultiChartProps) {
   const intl = useIntl();
+  // The host's source stays in the first panel, and a selection only moves
+  // the controls; see `hostSourcePanel`.
+  const isHostSourceOnMain = hostSourcePanel === 'main';
   const savedLayout = useMemo(
     () => normalizeTradingViewNativeMultiChartLayout(storedLayout),
     [storedLayout],
@@ -639,10 +664,12 @@ export function TradingViewNativeMultiChart({
   // The panel the host's own source belongs to: the selected one, also while
   // the preset hides it and the first panel stands in for it, but not one the
   // host has yet to follow or has passed by.
-  const hostPanelId =
-    selection && (awaitsHost || hostPassedSelection)
-      ? selection.hostPanelId
-      : getTradingViewNativeMultiChartSourceOwnerPanelId(layout);
+  let hostPanelId = getTradingViewNativeMultiChartSourceOwnerPanelId(layout);
+  if (isHostSourceOnMain) {
+    hostPanelId = TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID;
+  } else if (selection && (awaitsHost || hostPassedSelection)) {
+    hostPanelId = selection.hostPanelId;
+  }
   const saveSelection = useCallback(
     (target: IPanelSelection) => {
       onSelectedPanelIdChange?.(target.panelId);
@@ -834,6 +861,32 @@ export function TradingViewNativeMultiChart({
         state.layout,
       );
       if (panelId === previousPanelId && !picked) return;
+      if (isHostSourceOnMain) {
+        // A token picked in the first panel, or in any panel while every
+        // panel shows the host's, is the host's to take; one picked in
+        // another panel is that panel's own.
+        const isHostPick =
+          panelId === TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID ||
+          state.isSymbolSynced;
+        if (picked && isHostPick) {
+          void state.onSelectPanel(picked).catch(() => false);
+        }
+        const ownSource = picked && !isHostPick ? picked : undefined;
+        if (panelId === previousPanelId && !ownSource) return;
+        onSelectedPanelIdChange?.(panelId);
+        onLayoutChange((current) => {
+          const selected = selectTradingViewNativeMultiChartPanel(
+            normalizeTradingViewNativeMultiChartLayout(current),
+            panelId,
+          );
+          return ownSource
+            ? updateTradingViewNativeMultiChartPanel(selected, panelId, {
+                source: ownSource,
+              })
+            : selected;
+        });
+        return;
+      }
       // With the token synced every panel shows the host's, so a selection
       // only moves the controls and keeps each panel's own token for later;
       // a panel without one keeps the token it showed.
@@ -926,7 +979,16 @@ export function TradingViewNativeMultiChart({
         settleSwitch(asked, switched);
       });
     },
-    [channel, saveSelection, selectionStore, setSelection, settleSwitch],
+    [
+      channel,
+      isHostSourceOnMain,
+      onLayoutChange,
+      onSelectedPanelIdChange,
+      saveSelection,
+      selectionStore,
+      setSelection,
+      settleSwitch,
+    ],
   );
 
   // The panel that fills the grid, and the preset it did so in. A view of
@@ -984,20 +1046,28 @@ export function TradingViewNativeMultiChart({
   latestSelectedPanelId.current = selectedPanelId;
   const fillPanels = useCallback(
     (saved: ITradingViewNativeMultiChartLayout) => {
-      const own = latestSelectedPanelId.current;
+      const own = isHostSourceOnMain
+        ? TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID
+        : latestSelectedPanelId.current;
       const { panels } = fillTradingViewNativeMultiChartPanels(
         own ? { ...saved, activePanelId: own } : saved,
         defaults.current,
       );
       return panels === saved.panels ? saved : { ...saved, panels };
     },
-    [],
+    [isHostSourceOnMain],
   );
   // Covers a layout saved without a panel's token or indicator settings, e.g.
   // by another build or by a page with another panel selected. The layout
   // picker fills new panels itself.
-  const hasIncompletePanel =
-    hasUnfilledTradingViewNativeMultiChartPanel(pageLayout);
+  const hasIncompletePanel = hasUnfilledTradingViewNativeMultiChartPanel(
+    isHostSourceOnMain
+      ? {
+          ...pageLayout,
+          activePanelId: TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID,
+        }
+      : pageLayout,
+  );
   useEffect(() => {
     if (!hasIncompletePanel) return;
     onLayoutChange((current) => {
@@ -1220,16 +1290,42 @@ export function TradingViewNativeMultiChart({
     },
     [],
   );
+  const drawingToolsCollapsed =
+    drawingToolsCollapse?.isCollapsed ?? isDrawingToolsCollapsed;
+  const onDrawingToolsCollapsedChange =
+    drawingToolsCollapse?.onCollapsedChange ??
+    handleDrawingToolsCollapsedChange;
 
   const [gridSize, setGridSize] = useState({ width: 0, height: 0 });
-  const handleGridLayout = useCallback((event: LayoutChangeEvent) => {
-    const { width, height } = event.nativeEvent.layout;
+  const reportGridSize = useCallback((width: number, height: number) => {
     setGridSize((current) =>
       current.width === width && current.height === height
         ? current
         : { width, height },
     );
   }, []);
+  const handleGridLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const { width, height } = event.nativeEvent.layout;
+      reportGridSize(width, height);
+    },
+    [reportGridSize],
+  );
+  const hostDocument = useHostDocument();
+  const gridRef = useRef<IElement>(null);
+  useLayoutEffect(() => {
+    // Another window of the page measures for itself: the app's own layout
+    // events stop while its page is in the background.
+    const element = gridRef.current as Element | null;
+    const Observer = hostDocument?.defaultView?.ResizeObserver;
+    if (!element || !Observer) return;
+    const observer = new Observer(([entry]) => {
+      const { width, height } = entry.contentRect;
+      reportGridSize(width, height);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hostDocument, reportGridSize]);
   const [draft, setDraft] = useState<IResizeDraft | null>(null);
   // Persisting is asynchronous, so the released sizes stay on screen until the
   // saved layout has moved on.
@@ -1291,8 +1387,8 @@ export function TradingViewNativeMultiChart({
         isActive && controlsBar ? createPortal(controls, controlsBar) : null,
       drawingTools: {
         container: isActive ? drawingToolsColumn : null,
-        isCollapsed: isDrawingToolsCollapsed,
-        onCollapsedChange: handleDrawingToolsCollapsedChange,
+        isCollapsed: drawingToolsCollapsed,
+        onCollapsedChange: onDrawingToolsCollapsedChange,
         getCollapseGain: () => getDrawingToolsCollapseGain(index),
       },
       maximize: isSplit
@@ -1308,12 +1404,12 @@ export function TradingViewNativeMultiChart({
     }));
   }, [
     controlsBar,
+    drawingToolsCollapsed,
     drawingToolsColumn,
     getDrawingToolsCollapseGain,
-    handleDrawingToolsCollapsedChange,
-    isDrawingToolsCollapsed,
     isSplit,
     maximizedIndex,
+    onDrawingToolsCollapsedChange,
     panelIds,
     toggleMaximized,
   ]);
@@ -1423,6 +1519,7 @@ export function TradingViewNativeMultiChart({
           style={{ display: 'flex', flexShrink: 0, zIndex: 6 }}
         />
         <Stack
+          ref={gridRef}
           flex={1}
           minWidth={0}
           minHeight={0}
@@ -1442,8 +1539,12 @@ export function TradingViewNativeMultiChart({
             // so the split comes back without a chart resizing.
             const isCovered = maximizedPanelId !== null && !isMaximized;
             // With the token synced, a panel keeps its own for when that ends.
-            const source =
-              isActive || isSymbolSynced ? shownActiveSource : state?.source;
+            const showsHostSource =
+              isSymbolSynced ||
+              (isHostSourceOnMain
+                ? id === TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID
+                : isActive);
+            const source = showsHostSource ? shownActiveSource : state?.source;
             return (
               // Panels keep their tree position, so neither a preset change nor a
               // selection remounts a chart.
@@ -1497,7 +1598,7 @@ export function TradingViewNativeMultiChart({
                             event.altKey ||
                             event.ctrlKey ||
                             event.metaKey ||
-                            !(target instanceof HTMLCanvasElement) ||
+                            !isHTMLCanvasElement(target) ||
                             !isOnPanel(event.currentTarget, target)
                           ) {
                             return;
@@ -1528,6 +1629,7 @@ export function TradingViewNativeMultiChart({
                       onLayoutChange={onLayoutChange}
                       onSelectSource={handleSelectPanel}
                       renderPanel={renderPanel}
+                      scopePrefix={panelScopePrefix}
                     />
                   ) : null}
                 </div>
