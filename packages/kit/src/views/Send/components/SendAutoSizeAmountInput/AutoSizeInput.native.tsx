@@ -7,16 +7,19 @@ import {
 } from 'react';
 
 import { AutoSizeInputView } from '@onekeyfe/react-native-auto-size-input';
+import { Platform, StyleSheet, TextInput } from 'react-native';
 import {
   type HybridView,
   callback as nitroCallback,
 } from 'react-native-nitro-modules';
 
 import { Stack, useThemeName } from '@onekeyhq/components';
+import { isAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 
 import { AnimatedAmountText } from './AnimatedAmountText';
 
 import type {
+  IAutoSizeExternalInput,
   IAutoSizeInputProps,
   IAutoSizeInputRef,
 } from './AutoSizeInput.types';
@@ -24,6 +27,7 @@ import type {
   AutoSizeInputMethods,
   AutoSizeInputProps,
 } from '@onekeyfe/react-native-auto-size-input';
+import type { TextInputInstance } from 'react-native';
 
 const wrapNitroCallback = nitroCallback;
 type IAutoSizeNativeRef = HybridView<AutoSizeInputProps, AutoSizeInputMethods>;
@@ -49,6 +53,93 @@ const mapAutoSizeKeyboardType = (keyboardType?: string): string | undefined => {
   }
 };
 
+// An invisible native field over the read-only amount. The in-app keypad
+// replaces only the system keyboard (the field never raises it), so the
+// amount still takes a paste (long-press, or a second tap) and a hardware
+// keyboard. The field always holds one zero-width character so a hardware
+// Backspace has something to delete.
+const INPUT_SENTINEL = '\u200B';
+const TYPED_AMOUNT_KEY = /^[\d.,]$/;
+
+function AmountInputBridge({
+  fontSize,
+  onExternalInput,
+}: {
+  fontSize: number;
+  onExternalInput: (input: IAutoSizeExternalInput) => void;
+}) {
+  const inputRef = useRef<TextInputInstance>(null);
+  // Set when iOS already reported the change as a typed key (it never does
+  // for a paste); Android reports no hardware keys at all
+  const keyHandledRef = useRef(false);
+  // Returns whether the key is one the amount takes, i.e. one whose text
+  // change onChangeText will report next
+  const sendKey = (key: string): boolean => {
+    if (key === 'Backspace') {
+      onExternalInput({ type: 'key', key: 'backspace' });
+      return true;
+    }
+    if (!TYPED_AMOUNT_KEY.test(key)) return false;
+    // Either separator types the decimal point, as on the keypad
+    const amountKey = /\d/.test(key) ? key : '.';
+    if (!isAmountKeypadKey(amountKey)) return false;
+    onExternalInput({ type: 'key', key: amountKey });
+    return true;
+  };
+  // A Backspace only reaches us when there is a character before the caret
+  const keepCaretAfterSentinel = () => {
+    requestAnimationFrame(() => inputRef.current?.setSelection(1, 1));
+  };
+  return (
+    <TextInput
+      ref={inputRef}
+      style={[StyleSheet.absoluteFill, { color: 'transparent', fontSize }]}
+      textAlign="center"
+      value={INPUT_SENTINEL}
+      // Focused from the start, like the field it stands in for: a long-press
+      // pastes right away and a hardware keyboard types without a tap first
+      autoFocus
+      showSoftInputOnFocus={false}
+      selectionColor="transparent"
+      autoCorrect={false}
+      spellCheck={false}
+      autoComplete="off"
+      keyboardType="decimal-pad"
+      // A hardware Enter keeps the focus, so typing goes on after it
+      submitBehavior="submit"
+      // The amount above it is the accessible element
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no"
+      onFocus={keepCaretAfterSentinel}
+      onKeyPress={(event) => {
+        // Keys that change no amount (Enter, arrows) must not swallow the
+        // next change, which may be a paste
+        keyHandledRef.current = sendKey(event.nativeEvent.key);
+      }}
+      onChangeText={(text) => {
+        keepCaretAfterSentinel();
+        if (keyHandledRef.current) {
+          keyHandledRef.current = false;
+          return;
+        }
+        const added = text.split(INPUT_SENTINEL).join('');
+        if (!text) {
+          sendKey('Backspace');
+        } else if (added.length === 1 && Platform.OS === 'android') {
+          // Android reports no hardware keys, so a lone character there is
+          // taken as typed. On iOS every typed key was reported above, so a
+          // change it didn't report is a paste, one digit included: it
+          // replaces the amount rather than adding to it.
+          sendKey(added);
+        } else if (added) {
+          onExternalInput({ type: 'paste', text: added });
+        }
+      }}
+    />
+  );
+}
+
 export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
   (
     {
@@ -73,6 +164,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       placeholderColor,
       selectionColor,
       backgroundColor,
+      onExternalInput,
     }: IAutoSizeInputProps,
     ref,
   ) => {
@@ -134,6 +226,12 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
               placeholder={placeholder}
             />
           </Stack>
+          {onExternalInput ? (
+            <AmountInputBridge
+              fontSize={maxFontSize}
+              onExternalInput={onExternalInput}
+            />
+          ) : null}
         </Stack>
       );
     }
@@ -190,6 +288,13 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
             nativeInputRef.current = hybridViewRef;
           })}
         />
+        {/* A read-only amount still takes a paste and a hardware keyboard */}
+        {editable === false && onExternalInput ? (
+          <AmountInputBridge
+            fontSize={maxFontSize}
+            onExternalInput={onExternalInput}
+          />
+        ) : null}
       </Stack>
     );
   },

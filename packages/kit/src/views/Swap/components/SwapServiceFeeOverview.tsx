@@ -1,14 +1,17 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import {
   Icon,
   Popover,
+  SizableText,
   Stack,
+  XStack,
   runAfterActionListClose,
   usePopoverContext,
 } from '@onekeyhq/components';
+import type { ISizableTextProps } from '@onekeyhq/components';
 import { FormatHyperlinkText } from '@onekeyhq/kit/src/components/HyperlinkText';
 import { useHelpLink } from '@onekeyhq/kit/src/hooks/useHelpLink';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -47,9 +50,55 @@ function SwapServiceFeePopoverContent({ content }: { content: string }) {
   );
 }
 
-export function SwapServiceFeeOverview(_props: {
+// The title and its info icon as one target, in the default cursor; hovering
+// darkens both, so the title reads as part of what opens the fee info
+function SwapServiceFeeTitleTrigger({
+  title,
+  titleProps,
+  onPress,
+}: {
+  title: string;
+  titleProps?: ISizableTextProps;
+  onPress?: () => void;
+}) {
+  const [isHovered, setIsHovered] = useState(false);
+  return (
+    <XStack
+      alignItems="center"
+      gap="$1"
+      userSelect="none"
+      cursor="default"
+      onPress={onPress}
+      onHoverIn={() => setIsHovered(true)}
+      onHoverOut={() => setIsHovered(false)}
+    >
+      <SizableText
+        size="$bodyMd"
+        color="$textSubdued"
+        {...titleProps}
+        {...(isHovered ? { color: '$text' } : null)}
+      >
+        {title}
+      </SizableText>
+      <Icon
+        name="InfoCircleOutline"
+        size="$3.5"
+        color={isHovered ? '$icon' : '$iconSubdued'}
+      />
+    </XStack>
+  );
+}
+
+export function SwapServiceFeeOverview({
+  title,
+  titleProps,
+}: {
   percentageFee?: number;
   percentOriginFee?: number;
+  // When set, the title is part of the trigger, so the whole label opens
+  // the fee info rather than only its icon
+  title?: string;
+  titleProps?: ISizableTextProps;
 }) {
   const intl = useIntl();
   const onekeyFeeHelpLink = useHelpLink({
@@ -66,12 +115,16 @@ export function SwapServiceFeeOverview(_props: {
         id: ETranslations.provider_ios_popover_onekey_fee,
       })}
       renderTrigger={
-        <Icon
-          name="InfoCircleOutline"
-          size="$3.5"
-          cursor="pointer"
-          color="$iconSubdued"
-        />
+        title ? (
+          <SwapServiceFeeTitleTrigger title={title} titleProps={titleProps} />
+        ) : (
+          <Icon
+            name="InfoCircleOutline"
+            size="$3.5"
+            cursor="pointer"
+            color="$iconSubdued"
+          />
+        )
       }
       renderContent={<SwapServiceFeePopoverContent content={content} />}
     />
