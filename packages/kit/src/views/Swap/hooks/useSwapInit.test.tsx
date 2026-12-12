@@ -8,11 +8,17 @@ import { createStore } from 'jotai';
 import { IntlProvider } from 'react-intl';
 
 import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityAccountSelector';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { writeContextAtomColdStartCacheValues } from '@onekeyhq/kit-bg/src/states/jotai/utils';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import type { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import { markSwapTabPrefillRetired } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   ESwapDirectionType,
@@ -46,6 +52,10 @@ import {
   getHomeSelectedAccountInfoFromContextStore,
   getLatestHomeSelectedAccountInfo,
 } from '../utils/swapHomeSelectedAccountUtils';
+import {
+  linkSwapStoreToSharedPair,
+  resetSwapSharedPair,
+} from '../utils/swapSharedPairUtils';
 
 import { useSwapInit } from './useSwapGlobal';
 
@@ -60,6 +70,10 @@ jest.mock('../../Earn/earnUtils', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({}));
 jest.mock('../../FiatCrypto/utils/openFiatCryptoOrHeadless', () => ({}));
+const mockCompatibleNetworks = jest.fn<
+  Promise<{ mainnetItems: { id: string }[]; testnetItems: { id: string }[] }>,
+  [{ walletId?: string; accountId?: string; networkIds?: string[] }]
+>();
 const mockFetchNetworks = jest.fn<Promise<ISwapNetwork[]>, []>();
 const mockGetNetworkCache = jest.fn<Promise<{ data: ISwapNetwork[] }>, []>();
 const mockFetchSwapTokenDetails = jest.fn<
@@ -182,6 +196,11 @@ jest.mock('../utils/swapHomeSelectedAccountUtils', () => ({
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceNetwork: {
+      getChainSelectorNetworksCompatibleWithAccountId: (
+        options: Parameters<typeof mockCompatibleNetworks>[0],
+      ) => mockCompatibleNetworks(options),
+    },
     serviceAccountSelector: {
       fixOthersWalletAccountNetworkPair: jest.fn(
         async (params: { selectedAccount: IAccountSelectorSelectedAccount }) =>
@@ -282,6 +301,7 @@ function renderMarket(
   params = marketParams,
   coldStartScopeKey?: string,
   pendingDraft?: Parameters<typeof useSwapInit>[1],
+  homeNetworkId?: string,
 ) {
   if (coldStartScopeKey) {
     Object.assign(mockStore, {
@@ -295,10 +315,13 @@ function renderMarket(
       </ProviderJotaiContextSwap>
     );
   }
-  return renderHook((input) => useSwapInit(input, pendingDraft), {
-    initialProps: params,
-    wrapper: Wrapper,
-  });
+  return renderHook(
+    (input) => useSwapInit(input, pendingDraft, homeNetworkId),
+    {
+      initialProps: params,
+      wrapper: Wrapper,
+    },
+  );
 }
 
 function expectEmptyPair() {
@@ -2415,6 +2438,309 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     jest.useRealTimers();
+  });
+
+  describe('Home column on an unsupported network', () => {
+    const networkId = 'algo--4160';
+    const params = {
+      swapSource: ESwapSource.WALLET_HOME_TRADE_PANEL,
+      importAccountKey: 'bootstrap-wallet|bootstrap-account|default',
+      swapTabSwitchType: ESwapTabSwitchType.SWAP,
+    };
+    function sharePair(toToken = solUsdt) {
+      const trade = createStore();
+      trade.set(swapSelectFromTokenAtom(), {
+        ...sol,
+        balanceParsed: '8',
+        accountAddress: 'old',
+      });
+      trade.set(swapSelectToTokenAtom(), toToken);
+      const unlink = linkSwapStoreToSharedPair({
+        store: trade,
+        storeName: EJotaiContextStoreNames.swap,
+      });
+      unlink();
+    }
+    beforeEach(() => {
+      resetSwapSharedPair();
+      const home = {
+        ...homeInfo,
+        selectedAccount: { ...homeSelectedAccount, networkId },
+        selectedAccountUpdatedAt: 300,
+      };
+      jest.mocked(getLatestHomeSelectedAccountInfo).mockResolvedValue(home);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(home);
+      mockFetchNetworks.mockResolvedValue([freshNetwork, solNetwork]);
+      mockCompatibleNetworks.mockResolvedValue({
+        mainnetItems: [{ id: sol.networkId }],
+        testnetItems: [],
+      });
+    });
+    afterEach(resetSwapSharedPair);
+
+    it('keeps the automatic pair in the outgoing Home form until the next network mounts', async () => {
+      const ethereum = {
+        ...homeInfo,
+        selectedAccount,
+        selectedAccountUpdatedAt: 300,
+      };
+      jest.mocked(getLatestHomeSelectedAccountInfo).mockResolvedValue(ethereum);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(ethereum);
+      mockFetchNetworks.mockResolvedValue([configuredNetwork, solNetwork]);
+      renderMarket(params, undefined, undefined, 'evm--1');
+      await waitFor(() =>
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(configuredTo),
+      );
+      expect(
+        mockStore.get(swapSelectedTokensColdStartContextAtom())
+          ?.defaultTokenSeed,
+      ).toBeDefined();
+      const fromToken = mockStore.get(swapSelectFromTokenAtom());
+      const changes: (string | undefined)[] = [];
+      const observe = () => {
+        changes.push(
+          mockStore.get(swapSelectFromTokenAtom())?.symbol,
+          mockStore.get(swapSelectToTokenAtom())?.symbol,
+        );
+      };
+      const stopFrom = mockStore.sub(swapSelectFromTokenAtom(), observe);
+      const stopTo = mockStore.sub(swapSelectToTokenAtom(), observe);
+      const nextHome = {
+        ...homeInfo,
+        selectedAccount: { ...homeSelectedAccount, networkId },
+        selectedAccountUpdatedAt: 400,
+      };
+      jest.mocked(getLatestHomeSelectedAccountInfo).mockResolvedValue(nextHome);
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(nextHome);
+      await act(async () => {
+        appEventBus.emit(
+          EAppEventBusNames.AccountSelectorSelectedAccountUpdate,
+          {
+            ...nextHome,
+            sceneName: EAccountSelectorSceneName.home,
+            num: 0,
+          },
+        );
+      });
+      stopFrom();
+      stopTo();
+      expect(selectedAccount.networkId).toBe(networkId);
+      expect(changes).not.toContain(undefined);
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken);
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(configuredTo);
+    });
+
+    it.each([true, false])(
+      'lets compatibility settle a shared automatic pair when Home sync finishes during lookup (compatible=%s)',
+      async (compatible) => {
+        sharePair();
+        mockStore.set(swapSelectFromTokenAtom(), sol);
+        mockStore.set(swapSelectToTokenAtom(), solUsdt);
+        mockStore.set(swapSelectedTokensColdStartContextAtom(), {
+          accountKey: params.importAccountKey,
+          networkId: sol.networkId,
+          swapType: ESwapTabSwitchType.SWAP,
+          updatedAt: 1,
+          defaultTokenSeed: { fromToken: sol, toToken: solUsdt },
+        });
+        selectedAccount = { ...homeSelectedAccount, networkId: sol.networkId };
+        const read = deferred<typeof homeInfo>();
+        jest
+          .mocked(getLatestHomeSelectedAccountInfo)
+          .mockReturnValue(read.promise);
+        const lookup =
+          deferred<Awaited<ReturnType<typeof mockCompatibleNetworks>>>();
+        mockCompatibleNetworks.mockReturnValue(lookup.promise);
+        const view = renderMarket(params, undefined, undefined, networkId);
+        await waitFor(() => expect(mockCompatibleNetworks).toHaveBeenCalled());
+        await act(async () =>
+          read.resolve({
+            ...homeInfo,
+            selectedAccount: { ...homeSelectedAccount, networkId },
+            selectedAccountUpdatedAt: 300,
+          }),
+        );
+        expect(selectedAccount.networkId).toBe(networkId);
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(sol);
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(solUsdt);
+        await act(async () =>
+          lookup.resolve({
+            mainnetItems: compatible ? [{ id: sol.networkId }] : [],
+            testnetItems: [],
+          }),
+        );
+        expect(view.result.current.showUnsupportedHomeNetwork).toBe(
+          !compatible,
+        );
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(
+          compatible ? sol : undefined,
+        );
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(
+          compatible ? solUsdt : undefined,
+        );
+      },
+    );
+
+    it('retries compatibility after refocus without treating an RPC failure as unsupported', async () => {
+      sharePair();
+      mockCompatibleNetworks.mockRejectedValueOnce(new Error('unavailable'));
+      const view = renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() =>
+        expect(mockCompatibleNetworks).toHaveBeenCalledTimes(1),
+      );
+      expect(mockCompatibleNetworks).toHaveBeenCalledWith({
+        walletId: homeSelectedAccount.walletId,
+        accountId: undefined,
+        networkIds: [sol.networkId],
+      });
+      expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
+      expectEmptyPair();
+      mockIsFocused = false;
+      view.rerender(params);
+      mockIsFocused = true;
+      view.rerender(params);
+      await waitFor(() =>
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(solUsdt),
+      );
+      expect(mockCompatibleNetworks).toHaveBeenCalledTimes(2);
+      expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
+    });
+
+    it('retains the shared pair without the previous balance, address or automatic seed', async () => {
+      sharePair();
+      const view = renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() =>
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(sol),
+      );
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(solUsdt);
+      expect(
+        mockStore.get(swapSelectedTokensColdStartContextAtom()),
+      ).toMatchObject({
+        accountKey: params.importAccountKey,
+        networkId: sol.networkId,
+      });
+      expect(
+        mockStore.get(swapSelectedTokensColdStartContextAtom())
+          ?.defaultTokenSeed,
+      ).toBeUndefined();
+      expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
+    });
+    it('uses the first compatible default on first open', async () => {
+      renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() =>
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(sol),
+      );
+      expect(mockStore.get(swapSelectToTokenAtom())).toEqual(solUsdt);
+    });
+    it('restores the bridge context when both chains are compatible', async () => {
+      sharePair(marketToken);
+      mockCompatibleNetworks.mockResolvedValue({
+        mainnetItems: [{ id: sol.networkId }, { id: marketToken.networkId }],
+        testnetItems: [],
+      });
+      const view = renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() =>
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(marketToken),
+      );
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(sol);
+      expect(
+        mockStore.get(swapSelectedTokensColdStartContextAtom()),
+      ).toMatchObject({
+        networkId: sol.networkId,
+        swapType: ESwapTabSwitchType.BRIDGE,
+      });
+      expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
+    });
+
+    it('explains an incompatible receive chain until a token is picked', async () => {
+      sharePair(marketToken);
+      const view = renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() =>
+        expect(view.result.current.showUnsupportedHomeNetwork).toBe(true),
+      );
+      expect(mockStore.get(swapSelectFromTokenAtom())).toBeUndefined();
+      expect(mockStore.get(swapSelectToTokenAtom())).toBeUndefined();
+      await act(async () => {
+        mockStore.set(swapSelectFromTokenAtom(), sol);
+      });
+      expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(sol);
+    });
+    it('still clears an incompatible pair after a token metadata refresh', async () => {
+      sharePair();
+      mockStore.set(swapSelectFromTokenAtom(), sol);
+      mockStore.set(swapSelectToTokenAtom(), solUsdt);
+      const pending =
+        deferred<Awaited<ReturnType<typeof mockCompatibleNetworks>>>();
+      mockCompatibleNetworks.mockReturnValue(pending.promise);
+      const view = renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() => expect(mockCompatibleNetworks).toHaveBeenCalled());
+      act(() => {
+        mockStore.set(swapSelectFromTokenAtom(), {
+          ...sol,
+          logoURI: 'https://example.com/sol.png',
+        });
+      });
+      await act(async () =>
+        pending.resolve({ mainnetItems: [], testnetItems: [] }),
+      );
+      expect(view.result.current.showUnsupportedHomeNetwork).toBe(true);
+      expect(mockStore.get(swapSelectFromTokenAtom())).toBeUndefined();
+      expect(mockStore.get(swapSelectToTokenAtom())).toBeUndefined();
+    });
+
+    it('does not overwrite a manual edit during the compatibility check', async () => {
+      const pending =
+        deferred<Awaited<ReturnType<typeof mockCompatibleNetworks>>>();
+      mockCompatibleNetworks.mockReturnValue(pending.promise);
+      const view = renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() => expect(mockCompatibleNetworks).toHaveBeenCalled());
+      act(() => {
+        mockStore.set(swapSelectFromTokenAtom(), bnb);
+      });
+      await act(async () =>
+        pending.resolve({
+          mainnetItems: [{ id: sol.networkId }],
+          testnetItems: [],
+        }),
+      );
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(bnb);
+      expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
+    });
+    it('ignores a compatibility result for an account that has left Home', async () => {
+      const pending =
+        deferred<Awaited<ReturnType<typeof mockCompatibleNetworks>>>();
+      mockCompatibleNetworks.mockReturnValue(pending.promise);
+      const view = renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() => expect(mockCompatibleNetworks).toHaveBeenCalled());
+      jest
+        .mocked(getHomeSelectedAccountInfoFromContextStore)
+        .mockReturnValue(homeInfo);
+      await act(async () =>
+        pending.resolve({
+          mainnetItems: [{ id: sol.networkId }],
+          testnetItems: [],
+        }),
+      );
+      expect(mockStore.get(swapSelectFromTokenAtom())).toBeUndefined();
+      expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
+    });
+
+    it('does not interpret a failed catalog request as unsupported', async () => {
+      mockFetchNetworks.mockResolvedValue([]);
+      const view = renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() =>
+        expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('failed'),
+      );
+      expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
+      expect(mockCompatibleNetworks).not.toHaveBeenCalled();
+    });
   });
 
   describe('Home moves to another account', () => {

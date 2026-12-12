@@ -12,6 +12,8 @@ import {
 
 import {
   EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
+  type ISwapTokenPair,
+  sanitizeSwapProSelectTokenSnapshot,
   swapLastNonLimitSelectedTokensAtom,
   swapManualSelectQuoteProvidersAtom,
   swapSelectFromTokenAtom,
@@ -46,6 +48,14 @@ const sharedPairStoreNames = new Set<EJotaiContextStoreNames>([
 ]);
 
 let sharedPair: ISwapSharedPair | undefined;
+// A shared pair can be cleared while the Home column is hidden. Keep
+// the most recent complete pair without account-specific data.
+let lastCompletePair: (ISwapTokenPair & { accountKey?: string }) | undefined;
+
+export function getLastCompleteSwapPair() {
+  return lastCompletePair;
+}
+
 const sharedPairListeners = new Set<(pair: ISwapSharedPair) => void>();
 
 export function isSwapSharedPairStore(storeName: EJotaiContextStoreNames) {
@@ -57,6 +67,7 @@ export function getSwapSharedPair() {
 }
 
 export function resetSwapSharedPair() {
+  lastCompletePair = undefined;
   sharedPair = undefined;
   sharedPairListeners.clear();
 }
@@ -95,9 +106,22 @@ export function isSwapPairShareable({
 }
 
 function publishSwapSharedPair(pair: ISwapSharedPair) {
-  if (sharedPair && isSameSwapPair(sharedPair, pair)) {
-    return;
+  const samePair = sharedPair && isSameSwapPair(sharedPair, pair);
+  // Token details can replace a default logo after selection. Keep the
+  // displayed icons through a Home remount without notifying the Trade tab.
+  if (
+    pair.fromToken &&
+    pair.toToken &&
+    (!samePair ||
+      pair.sourceStoreName === EJotaiContextStoreNames.swapHomeTradePanel)
+  ) {
+    lastCompletePair = {
+      accountKey: pair.context?.accountKey,
+      fromToken: sanitizeSwapProSelectTokenSnapshot(pair.fromToken),
+      toToken: sanitizeSwapProSelectTokenSnapshot(pair.toToken),
+    };
   }
+  if (samePair) return;
   sharedPair = pair;
   sharedPairListeners.forEach((listener) => listener(pair));
 }
@@ -329,6 +353,28 @@ export function linkSwapStoreToSharedPair({
     store.sub(swapSelectToTokenAtom(), scheduleOwnPairPublish),
     store.sub(swapTypeSwitchAtom(), scheduleOwnPairPublish),
   ];
+  if (storeName === EJotaiContextStoreNames.swapHomeTradePanel) {
+    // Account changes can leave both tokens untouched. Refresh only the
+    // matching Home snapshot, without publishing a change to the Trade tab.
+    const syncRetainedOwner = () => {
+      if (isAdopting || !lastCompletePair) return;
+      const current = readSwapStorePair(store);
+      const accountKey = current.context?.accountKey;
+      if (
+        accountKey &&
+        accountKey !== lastCompletePair.accountKey &&
+        isSwapPairShareable(current) &&
+        isSameSwapPair(current, lastCompletePair)
+      ) {
+        lastCompletePair = { ...lastCompletePair, accountKey };
+      }
+    };
+    // The owner may already have changed before the store was linked.
+    syncRetainedOwner();
+    unsubscribes.push(
+      store.sub(swapSelectedTokensColdStartContextAtom(), syncRetainedOwner),
+    );
+  }
   sharedPairListeners.add(handleSharedPair);
   linkedStores.add(store);
 
