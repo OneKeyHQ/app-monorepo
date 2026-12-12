@@ -128,7 +128,7 @@ const contextMark = '50000';
 let exchangeLeverage = 10;
 let exchangeMode: 'cross' | 'isolated' = 'cross';
 let selectedLeverage = 2;
-const mobileMode = 'simple';
+let mobileMode = 'simple';
 const pendingLeverageAtom = atom<
   Partial<Record<string, IPerpsSimplePendingLeverage>>
 >({});
@@ -200,6 +200,7 @@ const showOrderType = jest.fn(
     return { close: closeOrderType };
   },
 );
+let modalPage = true;
 const navigation = {
   setOptions: jest.fn(),
   addListener: () => () => {},
@@ -207,6 +208,7 @@ const navigation = {
   getState: () => ({ index: 0, routes: [route] }),
   replace: jest.fn(),
   popStack: jest.fn(),
+  popToTop: jest.fn(),
 };
 
 function TestStack(
@@ -356,6 +358,7 @@ const mocks = {
     OverlayPageHostScope: Mirror,
     OverlayPageOwnerScope: Mirror,
   },
+  '@react-navigation/elements': { useHeaderHeight: () => 0 },
   '@react-navigation/native': {
     useRoute: () => useContext(NavigationRouteContext) ?? route,
     useNavigation: () => useContext(NavigationContext) ?? navigation,
@@ -374,6 +377,7 @@ const mocks = {
     },
   },
   '@onekeyhq/components': {
+    useIsModalPage: () => modalPage,
     LinearGradient: Empty,
     ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },
     ButtonPressHapticProvider: Mirror,
@@ -715,6 +719,27 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   );
   view.rerender(<PerpSimpleOrder />);
 }
+
+it.each([false, true])(
+  'exits Easy order on a Pro switch (modal=%s)',
+  async (modal) => {
+    modalPage = modal;
+    const view = render(<PerpSimpleOrder />);
+    try {
+      mobileMode = 'pro';
+      await act(async () => {
+        view.rerender(<PerpSimpleOrder />);
+      });
+      expect(navigation.popStack).toHaveBeenCalledTimes(modal ? 1 : 0);
+      expect(navigation.popToTop).toHaveBeenCalledTimes(modal ? 0 : 1);
+    } finally {
+      mobileMode = 'simple';
+      modalPage = true;
+      view.unmount();
+      jest.clearAllMocks();
+    }
+  },
+);
 
 it('keeps the slider, touch-down keys and action accessible as the form viewport resizes', () => {
   mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;

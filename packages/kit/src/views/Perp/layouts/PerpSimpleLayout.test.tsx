@@ -30,6 +30,7 @@ import type { IPerpDynamicTab } from '@onekeyhq/kit-bg/src/services/ServiceWebvi
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { ITokenSelectorFavoriteOrderEntry } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import type { IPerpsAssetCtx } from '@onekeyhq/shared/types/hyperliquid';
 
@@ -49,7 +50,9 @@ jest.mock('../utils/simpleDisplay', () => {
 
 const loadingQuote = ETranslations.tray_loading_title;
 const pushModal = jest.fn();
-const navigation = { pushModal, isFocused: () => true };
+const push = jest.fn();
+const useIsSplitMainActive = jest.fn(() => false);
+const navigation = { push, pushModal, isFocused: () => true };
 const actions = {
   current: {
     switchTradeInstrument: jest.fn(),
@@ -219,7 +222,11 @@ const mocks = {
     useIsFocused: () => homeFocused,
     useNavigation: () => navigation,
   },
+  '@react-navigation/native': {
+    useRoute: () => ({ name: 'Perp' }),
+  },
   '@onekeyhq/components': {
+    useIsSplitMainActive,
     useDeferredPromise: jest.requireActual<
       typeof import('../../../../../components/src/hooks/useDeferredPromise')
     >('../../../../../components/src/hooks/useDeferredPromise')
@@ -873,6 +880,27 @@ it('reuses unchanged markets after a refresh and still handles new quotes', () =
     publishQuotes({ markPx: '52' });
     expect(view.getByText('$52.00')).toBeTruthy();
   } finally {
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('opens successive contracts in the split detail stack without a modal', () => {
+  useIsSplitMainActive.mockReturnValue(true);
+  mockMarketList(['MEME', 'SOL']);
+  pushModal.mockClear();
+  push.mockClear();
+  try {
+    const view = render(<PerpSimpleLayout />);
+    for (const coin of ['MEME', 'SOL']) {
+      fireEvent.click(view.getByTestId(`perps-simple-market-${coin}`));
+      expect(push).toHaveBeenLastCalledWith(
+        EModalPerpRoutes.MobilePerpSimpleMarket,
+        expect.objectContaining({ coin }),
+      );
+    }
+    expect(pushModal).not.toHaveBeenCalled();
+  } finally {
+    useIsSplitMainActive.mockReturnValue(false);
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
 });

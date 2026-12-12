@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 
 export function SimplePortfolioTabs({
@@ -21,9 +23,19 @@ export function SimplePortfolioTabs({
   children: (tab: IPerpSimplePortfolioTab) => ReactNode;
 }) {
   const intl = useIntl();
-  const [selectedTab, setSelectedTab] = useState<
-    IPerpSimplePortfolioTab | undefined
-  >(initialTab);
+  // A split-pane tap replaces params even when it reopens the same coin and
+  // tab. Manual selections belong to that entry and survive quote updates.
+  const route = useRoute();
+  const entry =
+    route.name === EModalPerpRoutes.MobilePerpSimpleMarket
+      ? route.params
+      : undefined;
+  const [selection, setSelection] = useState<{
+    entry: typeof entry;
+    tab: IPerpSimplePortfolioTab;
+  }>();
+  const selectedTab =
+    selection && selection.entry === entry ? selection.tab : initialTab;
   const counts = { positions: positionCount, orders: orderCount };
   const tabs = (['positions', 'orders'] as const).filter(
     (tab) => counts[tab] > 0,
@@ -49,7 +61,7 @@ export function SimplePortfolioTabs({
             gap="$2"
             minHeight={44}
             cursor="pointer"
-            onPress={() => setSelectedTab(tab)}
+            onPress={() => setSelection({ entry, tab })}
           >
             <SizableText
               size="$headingLg"

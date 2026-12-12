@@ -15,6 +15,7 @@ import {
   Spinner,
   XStack,
   YStack,
+  useIsSplitMainActive,
   useTheme,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -174,6 +175,7 @@ function PerpSimpleLayoutContent() {
     await settingsValuePersistAtom.set({ hideValue: !settings.hideValue });
   }, []);
   const navigation = useAppNavigation();
+  const splitMain = useIsSplitMainActive();
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
@@ -386,15 +388,20 @@ function PerpSimpleLayoutContent() {
       try {
         // The focused destination owns market loading and cancellation. Opening
         // its shell must not wait for background metadata or subscription work.
-        navigation.pushModal(EModalRoutes.PerpModal, {
-          screen: EModalPerpRoutes.MobilePerpSimpleMarket,
-          params: { coin, initialPortfolioTab },
-        });
+        const params = { coin, initialPortfolioTab };
+        if (splitMain) {
+          navigation.push(EModalPerpRoutes.MobilePerpSimpleMarket, params);
+        } else {
+          navigation.pushModal(EModalRoutes.PerpModal, {
+            screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+            params,
+          });
+        }
       } catch (error) {
         errorToastUtils.toastIfError(error);
       }
     },
-    [isFocused, navigation],
+    [isFocused, navigation, splitMain],
   );
   const isBalancePending =
     isAccountSelectionPending || (hasAccount && value?.isLoading !== false);

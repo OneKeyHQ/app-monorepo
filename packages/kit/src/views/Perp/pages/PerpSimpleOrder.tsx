@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import { useOverlayPageScope } from '@onekeyfe/react-native-native-overlay';
+import { useHeaderHeight } from '@react-navigation/elements';
 import {
   useIsFocused,
   useNavigation,
@@ -39,6 +40,7 @@ import {
   Toast,
   XStack,
   YStack,
+  useIsModalPage,
   useTheme,
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
@@ -277,6 +279,10 @@ function SimpleOrderHeader({
 
 function SimpleOrderContent() {
   const sourcePage = useOverlayPageScope();
+  const isModal = useIsModalPage();
+  const headerHeight = useHeaderHeight();
+  const headerInset =
+    platformEnv.isNativeIOS26Plus && !isModal ? headerHeight : 0;
   const themeVariant = useThemeVariant();
   const simplePageBackground =
     themeVariant === 'light' ? '$bgSubdued' : '$bgApp';
@@ -317,7 +323,7 @@ function SimpleOrderContent() {
   const side = route.params.side;
   const intl = useIntl();
   const { width, height } = useWindowDimensions();
-  const compactWindow = height < 740;
+  const compactWindow = height - headerInset < 740;
   const [body, setBody] = useState<{ width: number; height: number }>();
   const [summaryExtra, setSummaryExtra] = useState(0);
   const androidHeight =
@@ -408,11 +414,12 @@ function SimpleOrderContent() {
     focused &&
     getPerpsTradingUiMode(perpsSettings.mobileTradingMode) === 'simple';
   const marketFocus = useSimpleMarketFocus(route.params.coin, pageActive);
+  const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
   useEffect(() => {
     if (!focused || pageActive || submitting) return;
     if (!simpleAvailable) {
       closePageDialogs();
-      navigation.popStack();
+      exitSimpleMode();
       return;
     }
     let current = true;
@@ -424,7 +431,7 @@ function SimpleOrderContent() {
         nativeNavigation.isFocused()
       ) {
         closePageDialogs();
-        navigation.popStack();
+        exitSimpleMode();
       }
     });
     return () => {
@@ -432,9 +439,9 @@ function SimpleOrderContent() {
     };
   }, [
     closePageDialogs,
+    exitSimpleMode,
     focused,
     nativeNavigation,
-    navigation,
     pageActive,
     simpleAvailable,
     submitting,
@@ -1118,11 +1125,12 @@ function SimpleOrderContent() {
     return (
       <Page backgroundColor={simplePageBackground}>
         <Page.Header
+          gestureEnabled={false}
           headerStyle={headerStyle}
           headerContainerBackgroundColor={headerBackgroundColor}
           title={orderTitle}
         />
-        <Page.Body alignItems="center" justifyContent="center">
+        <Page.Body mt={headerInset} alignItems="center" justifyContent="center">
           {marketFocus.failed ? (
             <Button
               testID="perps-simple-order-market-retry"
@@ -1187,6 +1195,7 @@ function SimpleOrderContent() {
   return (
     <Page backgroundColor={simplePageBackground}>
       <Page.Header
+        gestureEnabled={false}
         headerStyle={headerStyle}
         headerContainerBackgroundColor={headerBackgroundColor}
         title={orderTitle}
@@ -1194,6 +1203,7 @@ function SimpleOrderContent() {
         headerRight={renderHeaderRight}
       />
       <Page.Body
+        mt={headerInset}
         minHeight={0}
         px="$5"
         flexDirection={keypadBesideForm ? 'row' : 'column'}
