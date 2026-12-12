@@ -436,6 +436,7 @@ const fromAddressInfo: ISwapAddressInfo = {
   activeAccount: activeAccountInfo,
   isAddressInfoReady: true,
   isRecipientValidationReady: true,
+  usesCustomRecipient: false,
   validationScopeKey: 'source|evm--1',
 };
 
@@ -10192,6 +10193,65 @@ describe('useSwapActions', () => {
     ]);
   });
 
+  it('does not offer to create the recipient address the user enters by hand', async () => {
+    const hdWallet: IDBWallet = {
+      id: 'hd-1',
+      name: 'HD Wallet 1',
+      type: WALLET_TYPE_HD,
+      backuped: true,
+      accounts: [],
+      nextIds: {},
+      walletNo: 1,
+    };
+    const ethActiveAccountInfo: IAccountSelectorActiveAccountInfo = {
+      ...activeAccountInfo,
+      deriveType: 'default',
+      wallet: hdWallet,
+      indexedAccount: {
+        id: 'hd-1--0',
+        name: 'Account 1',
+        walletId: hdWallet.id,
+        index: 0,
+        idHash: 'indexed-account-hash',
+      },
+      network: { id: ethToken.networkId } as NonNullable<
+        IAccountSelectorActiveAccountInfo['network']
+      >,
+    };
+    const ethAddressInfo: ISwapAddressInfo = {
+      ...fromAddressInfo,
+      deriveType: ethActiveAccountInfo.deriveType,
+      accountInfo: ethActiveAccountInfo,
+      activeAccount: ethActiveAccountInfo,
+    };
+    const missingLtcAddressInfo: ISwapAddressInfo = {
+      ...ethAddressInfo,
+      address: undefined,
+      networkId: ltcToken.networkId,
+      deriveType: 'BIP84',
+      // "Send to another address" is on and no recipient is entered yet.
+      usesCustomRecipient: true,
+    };
+    const { store, Wrapper } = createWrapperWithStore((storeInstance) => {
+      storeInstance.set(swapNetworks(), [evmSwapNetwork, ltcSwapNetwork]);
+      storeInstance.set(swapSelectToTokenAtom(), ltcToken);
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+
+    await withMutedConsoleError(async () => {
+      await act(async () => {
+        await result.current.checkSwapWarning(
+          ethAddressInfo,
+          missingLtcAddressInfo,
+        );
+      });
+    });
+
+    expect(store.get(swapAlertsAtom()).states).toEqual([]);
+  });
+
   it('does not report an unsupported source account when only the cross-chain recipient is missing', async () => {
     const importedWallet: IDBWallet = {
       id: WALLET_TYPE_IMPORTED,
@@ -10888,6 +10948,7 @@ describe('useSwapActions', () => {
       },
       isAddressInfoReady: true,
       isRecipientValidationReady: true,
+      usesCustomRecipient: false,
       validationScopeKey: 'disconnected|evm--1',
     };
 

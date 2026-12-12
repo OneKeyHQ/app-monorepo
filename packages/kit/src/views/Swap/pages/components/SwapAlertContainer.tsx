@@ -1,18 +1,15 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import type { INoticeTypeProps } from '@onekeyhq/components';
-import { Notice, NoticeGroup, Toast } from '@onekeyhq/components';
-import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
+import { Notice, NoticeGroup } from '@onekeyhq/components';
 import {
   useSwapActions,
   useSwapSelectTokenDetailFetchingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import { useAccountManualCreatingAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
-  ISwapAlertActionData,
   ISwapAlertState,
   ISwapTokenBase,
 } from '@onekeyhq/shared/types/swap/types';
@@ -43,57 +40,7 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
   );
   const [selectTokenDetailLoading] = useSwapSelectTokenDetailFetchingAtom();
   const intl = useIntl();
-  const [accountManualCreatingAtom, setAccountManualCreatingAtom] =
-    useAccountManualCreatingAtom();
-  const { createAddress } = useAccountSelectorCreateAddress();
-  const [createAddressError, setCreateAddressError] = useState(false);
   const { selectToToken, selectFromToken } = useSwapActions().current;
-  const handleAlertAction = useCallback(
-    async (action?: {
-      actionType: ESwapAlertActionType;
-      actionLabel?: string;
-      actionData?: ISwapAlertActionData;
-    }) => {
-      if (
-        action?.actionType === ESwapAlertActionType.CREATE_ADDRESS &&
-        action.actionData?.account
-      ) {
-        try {
-          setAccountManualCreatingAtom((prev) => ({
-            ...prev,
-            key: action?.actionData?.key,
-            isLoading: true,
-          }));
-          await createAddress({
-            num: action?.actionData?.num ?? 0,
-            account: action?.actionData?.account,
-            selectAfterCreate: false,
-          });
-          Toast.success({
-            title: intl.formatMessage({
-              id: ETranslations.swap_page_toast_address_generated,
-            }),
-          });
-          setCreateAddressError(false);
-        } catch (_e) {
-          Toast.error({
-            title: intl.formatMessage({
-              id: ETranslations.swap_page_toast_address_generated_fail,
-            }),
-          });
-          setCreateAddressError(true);
-        } finally {
-          setAccountManualCreatingAtom((prev) => ({
-            ...prev,
-            key: action?.actionData?.key,
-            isLoading: false,
-          }));
-        }
-      }
-    },
-    [createAddress, intl, setAccountManualCreatingAtom],
-  );
-
   const haveErrorAlert = useMemo(
     () =>
       alertsSorted?.some((item) => item.alertLevel === ESwapAlertLevel.ERROR),
@@ -110,7 +57,6 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
       // Nothing has failed here: the user has something to do first.
       if (
         isAccountNetworkUnsupported ||
-        action?.actionType === ESwapAlertActionType.CREATE_ADDRESS ||
         action?.actionType === ESwapAlertActionType.LIMIT_NATIVE_WRAPPED
       ) {
         return { type: 'warning' };
@@ -146,15 +92,9 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
   const createAlert = useCallback(
     (item: ISwapAlertState, index: number) => {
       const { title, message, action } = item;
+      // Marker-only states carry no copy: a disconnected wallet and a missing
+      // address are both handled by the action button.
       if (!message && !title) {
-        return null;
-      }
-      if (
-        action?.actionType === ESwapAlertActionType.CREATE_ADDRESS &&
-        action?.actionData?.key === accountManualCreatingAtom.key &&
-        !accountManualCreatingAtom.isLoading &&
-        !createAddressError
-      ) {
         return null;
       }
       if (
@@ -163,11 +103,7 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
       ) {
         return null;
       }
-      if (
-        haveErrorAlert &&
-        item.alertLevel !== ESwapAlertLevel.ERROR &&
-        item.action?.actionType !== ESwapAlertActionType.CREATE_ADDRESS
-      ) {
+      if (haveErrorAlert && item.alertLevel !== ESwapAlertLevel.ERROR) {
         return null;
       }
       if (
@@ -203,29 +139,12 @@ const SwapAlertContainer = ({ alerts }: ISwapAlertContainerProps) => {
           {...getAlertTypeProps(item)}
           title={title || message}
           description={title ? message : undefined}
-          action={
-            action?.actionLabel
-              ? {
-                  primary: action?.actionLabel ?? '',
-                  onPrimaryPress: () => {
-                    void handleAlertAction(action);
-                  },
-                  isPrimaryLoading:
-                    accountManualCreatingAtom.key === action?.actionData?.key &&
-                    accountManualCreatingAtom.isLoading,
-                }
-              : undefined
-          }
         />
       );
     },
     [
       intl,
-      accountManualCreatingAtom.isLoading,
-      accountManualCreatingAtom.key,
-      createAddressError,
       getAlertTypeProps,
-      handleAlertAction,
       haveErrorAlert,
       selectTokenDetailLoading.from,
       selectTokenDetailLoading.to,

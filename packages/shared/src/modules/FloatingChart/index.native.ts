@@ -4,7 +4,11 @@ import { OneKeyLocalError } from '../../errors';
 import platformEnv from '../../platformEnv';
 import { travelModeManager } from '../../travelMode';
 
-import type { IFloatingChartModule, IFloatingChartState } from './types';
+import type {
+  IFloatingChartInstrument,
+  IFloatingChartModule,
+  IFloatingChartState,
+} from './types';
 
 type IOneKeyFloatingChartNativeModule = {
   addListener: (eventName: string) => void;
@@ -25,6 +29,8 @@ const CLOSED_STATE: IFloatingChartState = { isOpen: false };
 
 // The window cannot outlive this runtime, so it starts out closed.
 let state = CLOSED_STATE;
+// What the window was last given to show. Its own state names the coin only.
+let givenInstrument: IFloatingChartInstrument | undefined;
 let isListening = false;
 const stateListeners = new Set<() => void>();
 const restoreListeners = new Set<(coin: string) => void>();
@@ -62,7 +68,15 @@ function listen(nativeModule: IOneKeyFloatingChartNativeModule) {
     [RESTORE_EVENT]: [{ coin: string }];
   }>(nativeModule);
   emitter.addListener(STATE_EVENT, (event) => {
-    state = event.isOpen ? { isOpen: true, coin: event.coin } : CLOSED_STATE;
+    state = event.isOpen
+      ? {
+          isOpen: true,
+          coin: event.coin,
+          // The window shows the interval it was last given, also while a
+          // move to another coin is still on its way to it.
+          interval: givenInstrument?.interval,
+        }
+      : CLOSED_STATE;
     stateListeners.forEach((listener) => listener());
   });
   emitter.addListener(RESTORE_EVENT, ({ coin }) => {
@@ -88,6 +102,8 @@ const floatingChart: IFloatingChartModule = {
       throw new OneKeyLocalError('The floating chart is unavailable');
     }
     listen(nativeModule);
+    // Ahead of the call: the window tells its state before the call answers.
+    givenInstrument = instrument;
     await nativeModule.open(JSON.stringify({ instrument, appearance }));
   },
   async update(appearance) {
