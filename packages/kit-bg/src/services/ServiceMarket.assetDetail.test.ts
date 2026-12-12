@@ -56,6 +56,18 @@ it('opts only background prefetch into silent request handling', async () => {
   });
 });
 
+it('requests a token chart without the error toast only when asked to', async () => {
+  const { service, get } = createService();
+  get.mockResolvedValue({ data: { code: 0, data: [[1, 2]] } });
+  await service.fetchTokenChart('dogecoin', '1', { autoHandleError: false });
+  expect(get).toHaveBeenLastCalledWith(
+    '/utility/v1/market/token/chart',
+    expect.objectContaining({ autoHandleError: false }),
+  );
+  await service.fetchTokenChart('dogecoin', '1');
+  expect(get.mock.lastCall?.[1]).not.toHaveProperty('autoHandleError');
+});
+
 it.each([
   { code: 123, data: { asset: { symbol: 'BTC' } } },
   { code: 0, data: null },

@@ -21,7 +21,10 @@ interface IMarketRefreshMockBag {
     Promise<IMarketTokenKLineResponse>,
     [{ interval?: string; timeFrom?: number; timeTo?: number }]
   >;
-  fetchTokenChart: jest.Mock<Promise<IMarketTokenChart>, [string, string]>;
+  fetchTokenChart: jest.Mock<
+    Promise<IMarketTokenChart>,
+    [string, string, { autoHandleError?: boolean }?]
+  >;
   subscribeOHLCV: jest.Mock;
 }
 
@@ -169,6 +172,31 @@ function getCloses(result: {
   return result.current.points.map(({ t, c }) => [t, c]);
 }
 
+// A token neither source has candles for, after the first load gave up.
+async function renderChartWithoutData() {
+  const { fetchMarketTokenKline } = getMocks();
+  fetchMarketTokenKline.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve({ points: [], total: 0 }), 1000);
+      }),
+  );
+  const statuses: string[] = [];
+  const { result } = renderHook(() => {
+    const chart = useTradingViewNativeKLine({
+      source: buildWalletMarketSource('doge'),
+    });
+    statuses.push(chart.dataState.status);
+    return chart;
+  });
+  expect(result.current.dataState.status).toBe('loading');
+  await advance(10_000);
+  expect(result.current.dataState.status).toBe('error');
+  fetchMarketTokenKline.mockClear();
+  statuses.length = 0;
+  return { fetchMarketTokenKline, result, statuses };
+}
+
 describe('TradingViewNative K-line of a Market chart without a realtime feed', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -295,6 +323,92 @@ describe('TradingViewNative K-line of a Market chart without a realtime feed', (
     unmount();
     await advance(3 * REFRESH_INTERVAL);
     expect(fetchMarketTokenKline).toHaveBeenCalledTimes(3);
+  });
+
+  it('tries a failed timer refresh once and again on the next tick', async () => {
+    const { fetchMarketTokenKline } = getMocks();
+    fetchMarketTokenKline.mockResolvedValueOnce(
+      buildCandles([[CURRENT_CANDLE, 101]]),
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildWalletMarketSource('doge') }),
+    );
+    await settle();
+
+    fetchMarketTokenKline
+      .mockRejectedValueOnce(new OneKeyLocalError('Request failed'))
+      .mockResolvedValueOnce(buildCandles([[CURRENT_CANDLE, 105]]));
+    await advance(2 * REFRESH_INTERVAL - 1);
+    expect(fetchMarketTokenKline).toHaveBeenCalledTimes(2);
+    expect(getCloses(result)).toEqual([[CURRENT_CANDLE, 101]]);
+
+    await advance(1);
+    expect(fetchMarketTokenKline).toHaveBeenCalledTimes(3);
+    expect(getCloses(result)).toEqual([[CURRENT_CANDLE, 105]]);
+  });
+
+  it('keeps the no-data view while the timer refreshes the chart', async () => {
+    const { fetchMarketTokenKline, result, statuses } =
+      await renderChartWithoutData();
+
+    await advance(REFRESH_INTERVAL);
+    expect(fetchMarketTokenKline).toHaveBeenCalledTimes(1);
+    expect(statuses).not.toContain('loading');
+    expect(result.current.dataState.status).toBe('error');
+
+    // The user's own Retry does show that it loads.
+    act(() => result.current.handleRetry());
+    expect(result.current.dataState.status).toBe('loading');
+  });
+
+  it('retries the refresh of a chart the user comes back to and keeps its view meanwhile', async () => {
+    const { fetchMarketTokenKline, result, statuses } =
+      await renderChartWithoutData();
+
+    updateVisibility(false);
+    updateVisibility(true);
+    // Two empty answers, 1 s and 3 s before the next try.
+    await advance(5999);
+    expect(fetchMarketTokenKline).toHaveBeenCalledTimes(2);
+    expect(statuses).not.toContain('loading');
+    expect(result.current.dataState.status).toBe('error');
+
+    fetchMarketTokenKline.mockResolvedValue(
+      buildCandles([[CURRENT_CANDLE, 101]]),
+    );
+    await advance(1);
+    expect(fetchMarketTokenKline).toHaveBeenCalledTimes(3);
+    expect(getCloses(result)).toEqual([[CURRENT_CANDLE, 101]]);
+  });
+
+  it('raises no error toast when CoinGecko fails on a timer refresh', async () => {
+    const { fetchTokenChart } = getMocks();
+    fetchTokenChart.mockResolvedValueOnce([
+      [(CURRENT_CANDLE - 600) * 1000, 300],
+    ]);
+    renderHook(() =>
+      useTradingViewNativeKLine({ source: buildWalletMarketSource('monero') }),
+    );
+    await settle();
+
+    // As in the app: a failed request raises a toast unless it turned that off.
+    const showToast = jest.fn();
+    fetchTokenChart.mockImplementation(async (_coinGeckoId, _days, options) => {
+      if (options?.autoHandleError !== false) {
+        showToast();
+      }
+      return [];
+    });
+    await advance(REFRESH_INTERVAL);
+    expect(fetchTokenChart).toHaveBeenCalledTimes(2);
+    expect(showToast).not.toHaveBeenCalled();
+
+    // Coming back still reports it, as opening the chart does.
+    updateVisibility(false);
+    updateVisibility(true);
+    await settle();
+    expect(fetchTokenChart).toHaveBeenCalledTimes(3);
+    expect(showToast).toHaveBeenCalledTimes(1);
   });
 
   it('refreshes only the selected interval after an interval change', async () => {

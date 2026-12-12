@@ -34,7 +34,8 @@ const MARKET_CONTRACT_HISTORY_PAGE_SIZE = 299;
 const MARKET_NATIVE_HISTORY_PAGE_SIZE = 200;
 const MARKET_HISTORY_REQUEST_CANDLE_COUNT = 2000;
 // A chart without the websocket feed reloads its latest candles on this
-// timer; one refresh is one request. Same pace as the Asset provider.
+// timer. A refresh tries once: one request, or one to each source while
+// neither has candles. Same pace as the Asset provider.
 const MARKET_HISTORY_REFRESH_INTERVAL = 30_000;
 const MARKET_HISTORY_SOURCE_CACHE_MAX_SIZE = 100;
 
@@ -114,7 +115,7 @@ export function createTradingViewNativeMarketDataProvider({
     realtimeInterval: '15',
     supportsRealtime: source.realtime === 'websocket',
     fetchHistory: async (request) => {
-      const { interval, signal, timeFrom, timeTo } = request;
+      const { autoHandleError, interval, signal, timeFrom, timeTo } = request;
       const selectHistorySource = (historySource: 'fallback' | 'primary') => {
         selectedHistorySource ??= historySource;
       };
@@ -140,6 +141,7 @@ export function createTradingViewNativeMarketDataProvider({
                   0,
                 );
                 return fallbackHistoryProvider.fetchHistory({
+                  autoHandleError,
                   interval,
                   signal,
                   timeFrom: Math.min(

@@ -1935,6 +1935,13 @@ export function useTradingViewNativeKLine({
     interval: ITradingViewNativeChartInterval;
     seriesKey: string;
   } | null>(null);
+  // Set when the next load only refreshes this chart: the user came back to
+  // it, or the timer of a chart without a realtime feed ticked.
+  const historyRefreshRef = useRef<{
+    interval: ITradingViewNativeChartInterval;
+    reason: 'return' | 'timer';
+    seriesKey: string;
+  } | null>(null);
   const chartDataRef = useRef<IChartData | null>(null);
   const realtimeSubscriptionRef =
     useRef<ITradingViewNativeRealtimeSubscription | null>(null);
@@ -2081,6 +2088,10 @@ export function useTradingViewNativeKLine({
     new Map<number, IMarketTokenKLineDataPoint>(),
   );
   const realtimeScopeRef = useRef({ interval: activeInterval, seriesKey });
+  const refreshHistory = useCallback((reason: 'return' | 'timer') => {
+    historyRefreshRef.current = { ...realtimeScopeRef.current, reason };
+    setHistoryRefreshRevision((current) => current + 1);
+  }, []);
   const historyCoverageRef = useRef<IHistoryCoverageState>({
     gapToleranceIntervals: fixedHyperliquidCandles ? 1 : 2,
     interval: activeInterval,
@@ -2144,8 +2155,6 @@ export function useTradingViewNativeKLine({
     isAppVisibleRef.current = currentVisibility;
     setIsAppVisible(currentVisibility);
     isFocusedRef.current = getCurrentVisibilityState();
-    const refreshHistory = () =>
-      setHistoryRefreshRevision((current) => current + 1);
     // Showing the window again refreshes through the isVisible effect below,
     // which also covers a chart without a realtime feed.
     const removeVisibilityListener = onChartVisibilityStateChange(
@@ -2179,7 +2188,7 @@ export function useTradingViewNativeKLine({
         if (refreshedOnShowRef.current) {
           refreshedOnShowRef.current = false;
         } else {
-          refreshHistory();
+          refreshHistory('return');
         }
       }
     }, CHART_FOCUS_OPTIONS);
@@ -2187,17 +2196,17 @@ export function useTradingViewNativeKLine({
       removeVisibilityListener();
       removeFocusListener();
     };
-  }, [hostDocument]);
+  }, [hostDocument, refreshHistory]);
 
   useEffect(() => {
     if (!isVisibleRef.current && isVisible) {
       // Pre-blur ticks must not override the completed candles in fresh history.
       realtimePointBufferRef.current.clear();
       refreshedOnShowRef.current = true;
-      setHistoryRefreshRevision((current) => current + 1);
+      refreshHistory('return');
     }
     isVisibleRef.current = isVisible;
-  }, [isVisible]);
+  }, [isVisible, refreshHistory]);
 
   useEffect(() => {
     realtimeScopeRef.current = { interval: activeInterval, seriesKey };
@@ -4272,7 +4281,11 @@ export function useTradingViewNativeKLine({
 
   useInterval(
     () => {
-      if (initialHistoryAbortControllerRef.current) {
+      // Next to a time navigation, a failed refresh would undo its interval.
+      if (
+        initialHistoryAbortControllerRef.current ||
+        viewportHistoryAbortControllerRef.current
+      ) {
         emitTradingViewNativeDebugEvent({
           details: { providerKey: seriesKey },
           name: 'history.poll.skipped.in-flight',
@@ -4283,7 +4296,7 @@ export function useTradingViewNativeKLine({
         details: { providerKey: seriesKey },
         name: 'history.poll.requested',
       });
-      setHistoryRefreshRevision((current) => current + 1);
+      refreshHistory('timer');
     },
     providerIsReady && isVisible && !supportsRealtime
       ? historyRefreshInterval
@@ -4367,6 +4380,8 @@ export function useTradingViewNativeKLine({
   useEffect(() => {
     const skippedRequest = skipNextRequestRef.current;
     skipNextRequestRef.current = null;
+    const refresh = historyRefreshRef.current;
+    historyRefreshRef.current = null;
     if (
       skippedRequest?.seriesKey === seriesKey &&
       skippedRequest.interval === activeInterval
@@ -4420,13 +4435,23 @@ export function useTradingViewNativeKLine({
       intervalSeconds: requestedInterval.seconds,
       timeTo,
     });
-    setHistoryState((current) => ({
-      interval: activeInterval,
-      lastUpdatedAt:
-        current.seriesKey === seriesKey ? current.lastUpdatedAt : undefined,
-      seriesKey,
-      status: 'loading',
-    }));
+    const refreshReason =
+      refresh?.seriesKey === seriesKey && refresh.interval === activeInterval
+        ? refresh.reason
+        : undefined;
+    // Nobody waits for a timer refresh: it tries once, the next tick is its
+    // retry, and its failure raises no toast.
+    const isTimerRefresh = refreshReason === 'timer';
+    // A refresh leaves what is on screen, also the view without data.
+    if (!refreshReason) {
+      setHistoryState((current) => ({
+        interval: activeInterval,
+        lastUpdatedAt:
+          current.seriesKey === seriesKey ? current.lastUpdatedAt : undefined,
+        seriesKey,
+        status: 'loading',
+      }));
+    }
 
     const rollbackInterval = (error: unknown) => {
       if (isCancelled || latestRequestIdRef.current !== requestId) {
@@ -4500,6 +4525,7 @@ export function useTradingViewNativeKLine({
           // limit is waited out for as long as this load is wanted.
           let data = await historyProvider.fetchHistory({
             ...(sourceKind === 'stock' ? { allowEarlierHistory: true } : {}),
+            ...(isTimerRefresh ? { autoHandleError: false } : {}),
             followsLatest: true,
             interval: requestedInterval,
             signal: abortController.signal,
@@ -4549,7 +4575,9 @@ export function useTradingViewNativeKLine({
             return;
           }
           lastError = error;
-          const retryDelay = HISTORY_RETRY_DELAYS[attempt];
+          const retryDelay = isTimerRefresh
+            ? undefined
+            : HISTORY_RETRY_DELAYS[attempt];
           if (retryDelay === undefined) {
             break;
           }

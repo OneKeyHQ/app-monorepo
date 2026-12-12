@@ -6579,6 +6579,48 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(result.current.points.map((point) => point.c)).toEqual([100, 110]);
   });
 
+  it('skips a polling request while time navigation loads another interval', async () => {
+    jest.useFakeTimers();
+    const navigation =
+      createDeferred<ITradingViewNativeHistoryResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 1_000_000))
+      .mockReturnValueOnce(navigation.promise)
+      .mockRejectedValue(new Error('refresh failed'));
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.points[0]?.c).toBe(100);
+
+    act(() =>
+      result.current.handleIntervalChange('1', {
+        skipNextHistoryRequest: true,
+      }),
+    );
+    act(() => {
+      void result.current.handleViewportTargetChange({
+        kind: 'timestamp',
+        timestamp: 500_000,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    // A refresh that fails here would put the previous interval back.
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+
+    await act(async () => {
+      navigation.resolve(buildResponse(80, 500_000));
+      await navigation.promise;
+    });
+    expect(result.current.candleIntervalSeconds).toBe(60);
+    expect(result.current.points.map((point) => point.t)).toEqual([500_000]);
+  });
+
   it('keeps a quiet healthy subscription live without advancing price freshness', async () => {
     jest.useFakeTimers();
     mockFetchHistory.mockResolvedValue(buildResponse(100));

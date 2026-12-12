@@ -10,6 +10,7 @@ import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { AGGREGATE_TOKEN_MOCK_NETWORK_ID } from '@onekeyhq/shared/src/consts/networkConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -1311,12 +1312,19 @@ class ServiceToken extends ServiceBase {
   public async fetchTokenInfoOnly(params: {
     networkId: string;
     tokenAddress: string;
+    autoHandleError?: boolean;
     forceRefresh?: boolean;
   }) {
-    if (params.forceRefresh) {
-      return this.fetchTokenInfoOnlyUncached(params);
+    try {
+      return await (params.forceRefresh
+        ? this.fetchTokenInfoOnlyUncached(params)
+        : this.fetchTokenInfoOnlyMemo(params));
+    } catch (error) {
+      if (params.autoHandleError === false) {
+        errorToastUtils.toastIfErrorDisable(error);
+      }
+      throw error;
     }
-    return this.fetchTokenInfoOnlyMemo(params);
   }
 
   private async fetchTokenInfoOnlyUncached({

@@ -373,6 +373,44 @@ describe('TradingViewNative data providers', () => {
     ).toBe(false);
   });
 
+  it('keeps the toast setting of a request on its way to CoinGecko', async () => {
+    const mocks = globalMockBag.__tradingViewNativeProviderMocks;
+    mocks?.coinGeckoFetchChart.mockResolvedValue([[7200, 10]]);
+    mocks?.marketFetchHistory.mockImplementationOnce((params) =>
+      runMarketKLineDataFallback(params, {
+        tokenAddress: '0xabc',
+        networkId: 'evm--1',
+        interval: '1H',
+        timeFrom: 3600,
+        timeTo: 10_800,
+      }),
+    );
+
+    await createTradingViewNativeDataProvider({
+      kind: 'market',
+      networkId: 'evm--1',
+      tokenAddress: '0xabc',
+      symbol: 'TOKEN',
+      realtime: 'disabled',
+    }).fetchHistory({
+      autoHandleError: false,
+      interval: getInterval('60'),
+      signal: new AbortController().signal,
+      timeFrom: 3600,
+      timeTo: 10_800,
+    });
+
+    expect(mocks?.tokenInfoFetch).toHaveBeenCalledWith({
+      autoHandleError: false,
+      networkId: 'evm--1',
+      tokenAddress: '0xabc',
+    });
+    expect(mocks?.coinGeckoFetchChart).toHaveBeenCalledWith('token', '30', {
+      autoHandleError: false,
+      requestCurrency: 'usd',
+    });
+  });
+
   it('expands the first CoinGecko fallback to the full daily history window', async () => {
     const mocks = globalMockBag.__tradingViewNativeProviderMocks;
     const daySeconds = 24 * 60 * 60;

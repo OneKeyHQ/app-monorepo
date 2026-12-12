@@ -500,6 +500,7 @@ class ServiceMarket extends ServiceBase {
     coingeckoId: string | undefined,
     days: string,
     options?: {
+      autoHandleError?: boolean;
       networkId?: string;
       requestCurrency?: string;
       tokenAddress?: string;
@@ -516,6 +517,7 @@ class ServiceMarket extends ServiceBase {
         points: !platformEnv.isNative || platformEnv.isNativeIOSPad ? 500 : 200,
         tokenAddress: options?.tokenAddress,
       },
+      ...(options?.autoHandleError === false ? { autoHandleError: false } : {}),
       ...(options?.requestCurrency
         ? {
             headers: {

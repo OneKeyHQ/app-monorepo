@@ -31,10 +31,12 @@ function cacheCoinGeckoId(tokenKey: string, coinGeckoId: string) {
 }
 
 async function resolveCoinGeckoId({
+  autoHandleError,
   networkId,
   tokenAddress,
   tokenKey,
 }: {
+  autoHandleError?: boolean;
   networkId: string;
   tokenAddress: string;
   tokenKey: string;
@@ -48,6 +50,7 @@ async function resolveCoinGeckoId({
   if (!tokenInfoRequest) {
     tokenInfoRequest = backgroundApiProxy.serviceToken
       .fetchTokenInfoOnly({
+        autoHandleError,
         networkId,
         tokenAddress,
       })
@@ -93,6 +96,7 @@ export function createTradingViewNativeCoinGeckoDataProvider({
     getHistoryRequestCandleCount: getCoinGeckoHistoryRequestCandleCount,
     hasMoreHistory: () => false,
     fetchHistory: async ({
+      autoHandleError,
       interval,
       signal,
       timeFrom,
@@ -105,7 +109,7 @@ export function createTradingViewNativeCoinGeckoDataProvider({
       const coinGeckoId =
         'coinGeckoId' in source
           ? source.coinGeckoId.trim()
-          : await resolveCoinGeckoId(source);
+          : await resolveCoinGeckoId({ ...source, autoHandleError });
       if (signal.aborted || !coinGeckoId) {
         return null;
       }
@@ -117,7 +121,7 @@ export function createTradingViewNativeCoinGeckoDataProvider({
         chartDataPromise = backgroundApiProxy.serviceMarket.fetchTokenChart(
           coinGeckoId,
           days,
-          { requestCurrency: 'usd' },
+          { autoHandleError, requestCurrency: 'usd' },
         );
         chartDataRequests.set(chartDataRequestKey, chartDataPromise);
       }
