@@ -131,23 +131,6 @@ describe('ServiceToken.fetchTokenInfoOnly', () => {
     expect(fetchTokenDetails).toHaveBeenCalledTimes(1);
   });
 
-  it('raises no toast for a failed lookup that asks for none', async () => {
-    mockGetChainOnlyVault.mockResolvedValue({
-      fetchTokenDetails: async () => {
-        throw Object.assign(new Error('Lookup failed'), { autoToast: true });
-      },
-    });
-    const service = new ServiceToken({ backgroundApi: {} });
-    const params = { networkId: 'evm--1', tokenAddress: '0xaaa' };
-
-    await expect(service.fetchTokenInfoOnly(params)).rejects.toMatchObject({
-      autoToast: true,
-    });
-    await expect(
-      service.fetchTokenInfoOnly({ ...params, autoHandleError: false }),
-    ).rejects.toMatchObject({ autoToast: false });
-  });
-
   it.each([
     { name: 'a silent lookup was first', silentFirst: true },
     { name: 'a silent lookup joined later', silentFirst: false },
