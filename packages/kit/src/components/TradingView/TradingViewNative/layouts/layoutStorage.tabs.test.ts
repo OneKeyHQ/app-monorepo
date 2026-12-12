@@ -172,6 +172,12 @@ const navigatorDescriptor = Object.getOwnPropertyDescriptor(
   'navigator',
 );
 
+// Loading the modules the first time can take a busy machine longer than a
+// test may.
+beforeAll(() => {
+  openTab();
+}, 60_000);
+
 beforeEach(() => {
   mockSharedStorage().clear();
   mockFullFor().clear();
