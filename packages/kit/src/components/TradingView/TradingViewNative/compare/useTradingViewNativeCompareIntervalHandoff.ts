@@ -4,6 +4,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
 import type { ITradingViewNativeCompareSeriesSnapshot } from './compareSeriesLoader';
+import type { ITradingViewNativeCompareSymbol } from './types';
 import type { useTradingViewNativeKLine } from '../data/useTradingViewNativeKLine';
 
 /**
@@ -72,7 +73,7 @@ function logTimeout(log: ITimeoutLog, interval: string, notReadyCount: number) {
 /**
  * Moves the chart to a new interval in one step. Once its own candles of the
  * interval are in, the chart goes on showing the interval before, as it did
- * while they loaded, until every compared symbol has the new interval's
+ * while they loaded, until every shown compared symbol has the new interval's
  * candles too, for at most `TRADING_VIEW_NATIVE_COMPARE_INTERVAL_HANDOFF_TIMEOUT`.
  * Shown at once, a compared symbol's line and pane would be drawn empty, then
  * filled when its candles come.
@@ -82,10 +83,12 @@ function logTimeout(log: ITimeoutLog, interval: string, notReadyCount: number) {
  */
 export function useTradingViewNativeCompareIntervalHandoff({
   seriesKey,
+  symbols,
   view,
 }: {
   /** The chart's own symbol; a new one is shown at once. */
   seriesKey: string;
+  symbols: readonly Pick<ITradingViewNativeCompareSymbol, 'hidden' | 'key'>[];
   /** The latest interval the chart's own candles are in for. */
   view: ITradingViewNativeCompareIntervalView;
 }): ITradingViewNativeCompareIntervalView {
@@ -94,13 +97,16 @@ export function useTradingViewNativeCompareIntervalHandoff({
   // Counted among the symbols the compare hook has a snapshot for. A symbol
   // that joins the chart in this very render has none yet and is not waited
   // for: the chart did not draw it before, and its line is empty on either
-  // interval until its candles come.
+  // interval until its candles come. Nor is a hidden symbol: it has no line or
+  // pane to draw empty, only a value in the legend.
   const notReadyCount = useMemo(
     () =>
-      [...view.compareSeriesData.values()].filter(
-        (snapshot) => !hasCandlesToShow(snapshot),
+      [...view.compareSeriesData].filter(
+        ([key, snapshot]) =>
+          !hasCandlesToShow(snapshot) &&
+          !symbols.some((symbol) => symbol.key === key && symbol.hidden),
       ).length,
-    [view.compareSeriesData],
+    [symbols, view.compareSeriesData],
   );
   const notReadyCountRef = useRef(notReadyCount);
   const canShowLoaded = notReadyCount === 0;
