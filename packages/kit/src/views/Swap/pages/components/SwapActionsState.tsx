@@ -103,6 +103,7 @@ import {
   getSwapRecipientValidationAccountId,
   shouldShowSwapRecipientEntry,
 } from '../../hooks/useSwapAccount.utils';
+import { useSwapCreateAddressPress } from '../../hooks/useSwapCreateAddress';
 import { useSwapDepositEntryPress } from '../../hooks/useSwapDepositEntry';
 import {
   shouldBlockSwapActionForIncognitoRecipientInput,
@@ -130,6 +131,7 @@ import {
   SWAP_ACTION_CONTENT_RISE_MS,
   SWAP_ACTION_CONTENT_RISE_PX,
 } from '../../utils/swapActionContentMotion';
+import { resolveSwapActionGate } from '../../utils/swapCreateAddressActionUtils';
 
 import { SwapActionContentMotion } from './SwapActionContentMotion';
 import {
@@ -814,10 +816,15 @@ const SwapActionsState = ({
     toToken?.networkId,
   ]);
 
+  // Topping up and creating a missing address are not trades: neither waits
+  // for a quote, the privacy region check or the recipient input.
+  const isNonTradeAction = Boolean(
+    swapActionState.shouldDepositToTrade || swapActionState.createAddressAction,
+  );
   const shouldBlockIncognitoRecipientAction =
     shouldBlockSwapActionForIncognitoRecipientInput({
       inputText: incognitoRecipientInput.inputText,
-      isDepositAction: swapActionState.shouldDepositToTrade,
+      isDepositAction: isNonTradeAction,
       isConnectWalletAction: noConnectWallet,
       loading: incognitoRecipientInput.loading,
       queryResult: incognitoRecipientInput.queryResult,
@@ -855,6 +862,10 @@ const SwapActionsState = ({
       swapFromAddressInfo.isImportedSourceAccountUnresolved !== undefined,
     onClose: refreshFromTokenBalance,
   });
+  const onCreateAddress = useSwapCreateAddressPress(
+    swapActionState.createAddressAction,
+  );
+  const isCreatingAddress = Boolean(swapActionState.isCreatingAddress);
 
   const shouldRetryTokenDetails = multiplierStatus === 'failed';
   const isWaitingForMultiplier =
@@ -871,35 +882,44 @@ const SwapActionsState = ({
       toTokenAmount,
       hasTokenPair: Boolean(fromToken && toToken),
     });
-  const isPrivacyTradeBlocked =
-    isPrivacyRegionBlocked && !swapActionState.shouldDepositToTrade;
-  const shouldShowQuoteActionLoading =
-    !noConnectWallet &&
-    ((privacyRegion.isChecking && !swapActionState.shouldDepositToTrade) ||
-      (!isPrivacyTradeBlocked &&
-        (shouldShowMultiplierLoading ||
-          (multiplierStatus === 'ready' &&
-            !swapActionState.isRefreshQuote &&
-            !swapActionState.shouldDepositToTrade &&
-            // A balance shortfall is final whatever the quote says; waiting
-            // for the quote event would only delay the label.
-            !swapActionState.isBalanceInsufficient &&
-            (swapActionState.isQuoteActionLoading ||
-              Boolean(forceQuoteActionLoading))))));
+  const isPrivacyTradeBlocked = isPrivacyRegionBlocked && !isNonTradeAction;
+  const isTradeActionLoading =
+    (privacyRegion.isChecking && !isNonTradeAction) ||
+    (!isPrivacyTradeBlocked &&
+      (shouldShowMultiplierLoading ||
+        (multiplierStatus === 'ready' &&
+          !swapActionState.isRefreshQuote &&
+          !isNonTradeAction &&
+          // A balance shortfall is final whatever the quote says; waiting
+          // for the quote event would only delay the label.
+          !swapActionState.isBalanceInsufficient &&
+          (swapActionState.isQuoteActionLoading ||
+            Boolean(forceQuoteActionLoading)))));
+  const isTradeActionDisabled =
+    Boolean(disabled) ||
+    isPrivacyTradeBlocked ||
+    (!shouldRetryTokenDetails &&
+      (swapActionState.disabled || swapActionState.isLoading)) ||
+    isWaitingForMultiplier ||
+    isTradeActionLoading ||
+    (isXmrDestination && swapActionState.shouldEnterRecipient) ||
+    shouldBlockIncognitoRecipientAction;
+  const actionGate = resolveSwapActionGate({
+    // The token-detail retry keeps the button: its label and press win.
+    hasCreateAddressAction:
+      Boolean(swapActionState.createAddressAction) && !shouldRetryTokenDetails,
+    isCreatingAddress,
+    isTradeActionDisabled,
+    isTradeActionLoading,
+  });
+  const shouldShowQuoteActionLoading = !noConnectWallet && actionGate.loading;
   const isSwapSourcePending =
     swapFromAddressInfo.isImportedSourceAccountUnresolved;
   const isActionDisabled =
     isSwapSourcePending ||
     (noConnectWallet
       ? shouldRedirectOnboardingToTravelMode()
-      : Boolean(disabled) ||
-        isPrivacyTradeBlocked ||
-        (!shouldRetryTokenDetails &&
-          (swapActionState.disabled || swapActionState.isLoading)) ||
-        isWaitingForMultiplier ||
-        shouldShowQuoteActionLoading ||
-        (isXmrDestination && swapActionState.shouldEnterRecipient) ||
-        shouldBlockIncognitoRecipientAction);
+      : actionGate.disabled);
 
   const onActionHandlerBefore = useCallback(async () => {
     if (isSwapSourcePending) return;
@@ -923,6 +943,10 @@ const SwapActionsState = ({
     }
     if (shouldRetryTokenDetails) {
       requestSelectedTokenBalanceRefresh();
+      return;
+    }
+    if (swapActionState.createAddressAction) {
+      void onCreateAddress();
       return;
     }
     if (isWaitingForMultiplier) {
@@ -964,6 +988,7 @@ const SwapActionsState = ({
     isPrivacyTradeBlocked,
     isSwapSourcePending,
     isWaitingForMultiplier,
+    onCreateAddress,
     onDepositToTrade,
     navigation,
     onOpenRecipientAddress,
@@ -975,6 +1000,7 @@ const SwapActionsState = ({
     shouldBlockIncognitoRecipientAction,
     swapActionState.isRefreshQuote,
     shouldRetryTokenDetails,
+    swapActionState.createAddressAction,
     swapActionState.shouldDepositToTrade,
     noConnectWallet,
     swapActionState.shouldEnterRecipient,

@@ -154,11 +154,111 @@ export function getTradingViewNativeLayoutDescription(
   return parts.filter(Boolean).join(' · ');
 }
 
+// What a layout stores while it has the default name with a copy number, e.g.
+// "Default (2)" in English: such a name is shown in the app language.
+const DEFAULT_NAME_COPY_PATTERN = /^\{default\} \((\d+)\)$/;
+
+function getDefaultNameCopy(index: string) {
+  return `{default} (${index})`;
+}
+
 export function getTradingViewNativeLayoutName(
   layout: Pick<ITradingViewNativeLayoutSummary, 'name'>,
   defaultName: string,
 ) {
-  return layout.name ?? defaultName;
+  const { name } = layout;
+  if (name === undefined) return defaultName;
+  const index = DEFAULT_NAME_COPY_PATTERN.exec(name)?.[1];
+  return index ? `${defaultName} (${index})` : name;
+}
+
+/**
+ * What a layout stores for a name given in a dialog. A default name is not
+ * stored in the app language it was given in, so it follows the language: the
+ * default layout stores no name for its default name, and any layout stores
+ * the default name with a copy number, as a copy is suggested one, without
+ * the word. Every other name is stored as typed.
+ */
+export function getTradingViewNativeLayoutStoredName({
+  defaultName,
+  id,
+  name,
+}: {
+  defaultName: string;
+  id: string;
+  name: string;
+}) {
+  const stored = normalizeTradingViewNativeLayoutName(name);
+  if (stored === defaultName) {
+    return id === TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID ? undefined : stored;
+  }
+  const index = stored.startsWith(`${defaultName} `)
+    ? /^\((\d+)\)$/.exec(stored.slice(defaultName.length + 1))?.[1]
+    : undefined;
+  return index ? getDefaultNameCopy(index) : stored;
+}
+
+// The default name in each app language, as builds before
+// `getTradingViewNativeLayoutStoredName` stored it.
+const LEGACY_STORED_DEFAULT_NAMES = new Set([
+  'Default',
+  'ডিফল্ট',
+  'Standard',
+  'Por defecto',
+  'Défaut',
+  'डिफ़ॉल्ट',
+  'Bawaan',
+  'Predefinito',
+  'デフォルト',
+  '기본',
+  'Padrão',
+  'По умолчанию',
+  'ค่าเริ่มต้น',
+  'За замовчуванням',
+  'Mặc định',
+  '默认',
+  '默認',
+  '預設',
+]);
+const LEGACY_STORED_NAME_PATTERN = /^(.+?)(?: \((\d+)\))?$/;
+
+/**
+ * Older builds stored default names as shown, in the app language of that
+ * time, and showed them so in every language since: the default layout's
+ * after a rename that kept it, and a copy's suggested "Default (2)". They are
+ * stored again as `getTradingViewNativeLayoutStoredName` stores them. Two
+ * copies numbered alike in two languages would show one name: the later one
+ * takes the next free number.
+ *
+ * For lists those builds stored only: a name typed since is the user's, also
+ * one that reads like another language's default name.
+ */
+export function migrateTradingViewNativeLayoutLegacyDefaultNames(
+  state: ITradingViewNativeLayouts,
+): ITradingViewNativeLayouts {
+  const taken = new Set<string>();
+  for (const { name } of state.layouts) {
+    const index = name ? DEFAULT_NAME_COPY_PATTERN.exec(name)?.[1] : undefined;
+    if (index) taken.add(index);
+  }
+  let migrated = false;
+  const layouts = state.layouts.map((layout) => {
+    const [, word, copy] =
+      LEGACY_STORED_NAME_PATTERN.exec(layout.name ?? '') ?? [];
+    if (!word || !LEGACY_STORED_DEFAULT_NAMES.has(word)) return layout;
+    if (!copy) {
+      // Another layout has the bare word only by typing it.
+      if (layout.id !== TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID) return layout;
+      migrated = true;
+      return { ...layout, name: undefined };
+    }
+    let index = copy;
+    for (let next = 2; taken.has(index); next += 1) index = String(next);
+    taken.add(index);
+    migrated = true;
+    return { ...layout, name: getDefaultNameCopy(index) };
+  });
+  return migrated ? { ...state, layouts } : state;
 }
 
 export function isTradingViewNativeLayoutNameTaken({
@@ -172,7 +272,12 @@ export function isTradingViewNativeLayoutNameTaken({
   name: string;
   state: ITradingViewNativeLayouts;
 }) {
-  const wanted = normalizeTradingViewNativeLayoutName(name).toLowerCase();
+  // Compared as the name would be shown: the stored form of a default name
+  // with a copy number, typed as it is, names the same layout as the name.
+  const wanted = getTradingViewNativeLayoutName(
+    { name: normalizeTradingViewNativeLayoutName(name) },
+    defaultName,
+  ).toLowerCase();
   return getTradingViewNativeLayoutList(state).some(
     (layout) =>
       layout.id !== exceptId &&
