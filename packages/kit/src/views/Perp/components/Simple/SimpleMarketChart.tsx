@@ -246,7 +246,8 @@ function SimpleMarketLineChart({
     {
       initResult: initialHistory,
       watchLoading: true,
-      // Keep the timer stable; changing it delays range switches in usePromiseResult.
+      // Each range mounts a new chart. Start its request before the next timer tick.
+      runImmediatelyOnMount: true,
       pollingInterval: STOCK_SIMPLE_CHART_POLLING_MS,
       overrideIsFocused: (isFocused) => isFocused && active,
       revalidateOnFocus: true,
