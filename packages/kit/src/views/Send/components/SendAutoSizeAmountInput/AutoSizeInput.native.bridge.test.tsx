@@ -105,6 +105,46 @@ it('still takes a lone character as typed on Android, which reports no hardware 
   expect(onExternalInput).toHaveBeenCalledWith({ type: 'key', key: '5' });
 });
 
+it('takes a hardware Backspace on iOS once, and a paste right after it as a paste', () => {
+  const onExternalInput = jest.fn();
+  renderAmount(onExternalInput, 'instant');
+  act(() => {
+    mockBridgeProps?.onKeyPress({ nativeEvent: { key: 'Backspace' } });
+    // The Backspace deleted the sentinel
+    mockBridgeProps?.onChangeText('');
+    mockBridgeProps?.onChangeText(`${SENTINEL}5`);
+  });
+  expect(onExternalInput.mock.calls).toEqual([
+    [{ type: 'key', key: 'backspace' }],
+    [{ type: 'paste', text: '5' }],
+  ]);
+});
+
+it('keeps a key that changes no amount from swallowing the paste after it', () => {
+  const onExternalInput = jest.fn();
+  renderAmount(onExternalInput, 'instant');
+  act(() => {
+    // Enter and the arrows change no text
+    mockBridgeProps?.onKeyPress({ nativeEvent: { key: 'Enter' } });
+    mockBridgeProps?.onChangeText(`${SENTINEL}5`);
+  });
+  expect(onExternalInput.mock.calls).toEqual([[{ type: 'paste', text: '5' }]]);
+});
+
+it('takes an Android hardware Backspace once, from the text change alone', () => {
+  mockOS = 'android';
+  const onExternalInput = jest.fn();
+  renderAmount(onExternalInput, 'instant');
+  act(() => {
+    mockBridgeProps?.onChangeText('');
+    mockBridgeProps?.onChangeText(`${SENTINEL}0.5`);
+  });
+  expect(onExternalInput.mock.calls).toEqual([
+    [{ type: 'key', key: 'backspace' }],
+    [{ type: 'paste', text: '0.5' }],
+  ]);
+});
+
 it('gives a read-only amount without the typing animation the field too', () => {
   renderAmount(jest.fn());
   expect(mockBridgeProps).toBeDefined();
