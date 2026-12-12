@@ -19,10 +19,14 @@ import { PerpsFloatingSplitChart } from './PerpsFloatingSplitChart';
 import type { PerpNativeSplitPanel } from '../PerpNativeCandles';
 
 const mockStorage = new Map<string, string>();
-const mockWrite = jest.fn((key: string, value: string) => {
+const mockRead = jest.fn(
+  async (key: string): Promise<string | null> => mockStorage.get(key) ?? null,
+);
+const mockWrite = jest.fn((key: string, value: string): Promise<void> => {
   mockStorage.set(key, value);
   return Promise.resolve();
 });
+const mockLogError = jest.fn<void, [string]>();
 let mockGridProps: ITradingViewNativeMultiChartProps | undefined;
 let mockVisible = true;
 const mockVisibilityListeners = new Set<(visible: boolean) => void>();
@@ -41,7 +45,7 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
 jest.mock(
   '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartLocalStorage',
   () => ({
-    readChartLocalStorage: async (key: string) => mockStorage.get(key) ?? null,
+    readChartLocalStorage: (key: string) => mockRead(key),
     writeChartLocalStorage: (key: string, value: string) =>
       mockWrite(key, value),
   }),
@@ -71,6 +75,11 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsTradingViewIndicatorSettingsPersistAtom: () => [
     mockPageIndicatorSettings,
   ],
+}));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (message: string) => mockLogError(message) } },
+  },
 }));
 jest.mock('@onekeyhq/shared/src/utils/perpsUtils', () => ({
   isSpotInstrument: (coin?: string) =>
@@ -168,6 +177,8 @@ describe('split view of the Perps floating window', () => {
       drawingToolsCollapse,
       defaultIndicatorSettings: mockPageIndicatorSettings,
     });
+    // Nothing saved yet is no error.
+    expect(mockLogError).not.toHaveBeenCalled();
     view.unmount();
   });
 
@@ -198,10 +209,105 @@ describe('split view of the Perps floating window', () => {
     expect(mockWrite).toHaveBeenCalledTimes(1);
   });
 
-  it('opens on a single chart when the saved split view cannot be read', async () => {
-    mockStorage.set(LAYOUT_STORAGE_KEY, '{not json');
-    await renderChart();
-    expect(getGrid().layout).toEqual({ preset: '1', panels: {} });
+  describe('when its storage fails', () => {
+    const SINGLE_CHART = { preset: '1', panels: {} };
+    const saved: ITradingViewNativeMultiChartLayout = {
+      preset: '2h',
+      panels: { 'panel-2': { source: coin('ETH'), indicatorSettings } },
+    };
+    const split = (preset: '2v' | '4') => () =>
+      void getGrid().onLayoutChange((current) => ({ ...current, preset }));
+    const ERROR_KIND =
+      '{"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}';
+
+    it('opens on a single chart when the split view is damaged, and logs that alone', async () => {
+      mockStorage.set(LAYOUT_STORAGE_KEY, '{not json');
+      await renderChart();
+
+      expect(getGrid().layout).toEqual(SINGLE_CHART);
+      expect(mockLogError.mock.calls).toEqual([
+        [
+          'Perps floating chart split view failed to parse: {"name":"SyntaxError"}',
+        ],
+      ]);
+    });
+
+    it('opens on a single chart when the read fails, and logs that apart', async () => {
+      mockRead.mockRejectedValueOnce(new OneKeyLocalError('what it failed on'));
+      await renderChart();
+
+      expect(getGrid().layout).toEqual(SINGLE_CHART);
+      expect(mockLogError.mock.calls).toEqual([
+        [`Perps floating chart split view failed to read: ${ERROR_KIND}`],
+      ]);
+    });
+
+    it('keeps a change on screen when it cannot be saved, and logs that', async () => {
+      await renderChart();
+      mockWrite.mockRejectedValueOnce(new OneKeyLocalError('disk full'));
+      await act(async () => split('4')());
+
+      expect(getGrid().layout.preset).toBe('4');
+      expect(mockLogError.mock.calls).toEqual([
+        [`Perps floating chart split view failed to save: ${ERROR_KIND}`],
+      ]);
+    });
+
+    describe('to answer', () => {
+      let answer: (value: string | null) => void;
+      beforeEach(() => {
+        jest.useFakeTimers();
+        mockRead.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              answer = resolve;
+            }),
+        );
+      });
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('shows a single chart meanwhile, and the saved split view once read', async () => {
+        await renderChart();
+        expect(mockGridProps).toBeUndefined();
+        act(() => {
+          jest.advanceTimersByTime(1000);
+        });
+        expect(getGrid().layout).toEqual(SINGLE_CHART);
+        // Waiting saves nothing over what is there.
+        expect(mockWrite).not.toHaveBeenCalled();
+
+        await act(async () => answer(JSON.stringify(saved)));
+        expect(getGrid().layout).toEqual(saved);
+        act(split('4'));
+        expect(JSON.parse(mockWrite.mock.calls[0][1])).toEqual({
+          ...saved,
+          preset: '4',
+        });
+      });
+
+      it('keeps a split view made meanwhile over the one read late', async () => {
+        await renderChart();
+        act(() => {
+          jest.advanceTimersByTime(1000);
+        });
+        act(split('2v'));
+        await act(async () => answer(JSON.stringify(saved)));
+
+        expect(getGrid().layout.preset).toBe('2v');
+        expect(mockWrite).toHaveBeenCalledTimes(1);
+      });
+
+      it('shows nothing late in a window closed meanwhile', async () => {
+        const { unmount } = await renderChart();
+        unmount();
+        act(() => {
+          jest.advanceTimersByTime(1000);
+        });
+        expect(mockLogError).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it('follows the page token in the first panel, and holds one picked there until the page moves', async () => {

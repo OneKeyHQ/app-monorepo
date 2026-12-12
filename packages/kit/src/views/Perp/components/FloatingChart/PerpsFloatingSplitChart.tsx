@@ -27,8 +27,11 @@ import {
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/multiChartLayout';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsTradingViewIndicatorSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { createTradingViewNativeMultiChartLayout } from '@onekeyhq/shared/types/tradingViewNative';
 import type { ITradingViewNativeMultiChartLayout } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -50,13 +53,35 @@ const LAYOUT_KEY = 'perps-floating-chart';
 // apart from the page's panels of the same IDs, and out of chart layouts.
 const PANEL_SCOPE_PREFIX = `${PERPS_FLOATING_CHART_PANEL_ID}-`;
 
+// A read takes milliseconds. Storage that does not answer must not keep the
+// window empty.
+const LAYOUT_READ_TIMEOUT_MS = 1000;
+
 type IOnLayoutChange = ITradingViewNativeMultiChartProps['onLayoutChange'];
 
-function parseLayout(saved: string | null) {
+// The step and the kind of error only, never what is saved.
+function logLayoutError(step: 'parse' | 'read' | 'save', error: unknown) {
+  const { name, className, code } = toPlainErrorObject(error);
+  defaultLogger.app.error.log(
+    `Perps floating chart split view failed to ${step}: ${stringUtils.stableStringify(
+      { name, className, code },
+    )}`,
+  );
+}
+
+async function readLayout() {
+  let saved: string | null;
+  try {
+    saved = await readChartLocalStorage(LAYOUT_STORAGE_KEY);
+  } catch (error) {
+    logLayoutError('read', error);
+    return createTradingViewNativeMultiChartLayout();
+  }
   if (!saved) return createTradingViewNativeMultiChartLayout();
   try {
     return normalizeTradingViewNativeMultiChartLayout(JSON.parse(saved));
-  } catch {
+  } catch (error) {
+    logLayoutError('parse', error);
     return createTradingViewNativeMultiChartLayout();
   }
 }
@@ -70,16 +95,23 @@ function useFloatingChartLayout() {
   const latest = useRef(layout);
   useEffect(() => {
     let isCancelled = false;
-    void readChartLocalStorage(LAYOUT_STORAGE_KEY)
-      .then(parseLayout, () => createTradingViewNativeMultiChartLayout())
-      .then((saved) => {
-        // A change made meanwhile is newer than what was read.
-        if (isCancelled || latest.current) return;
-        latest.current = saved;
-        setLayout(saved);
-      });
+    // A single chart meanwhile. What is saved still shows once it is read.
+    const timer = setTimeout(() => {
+      defaultLogger.app.error.log(
+        'Perps floating chart split view is slow to read: showing a single chart',
+      );
+      setLayout(createTradingViewNativeMultiChartLayout());
+    }, LAYOUT_READ_TIMEOUT_MS);
+    void readLayout().then((saved) => {
+      clearTimeout(timer);
+      // A change made meanwhile is newer than what was read.
+      if (isCancelled || latest.current) return;
+      latest.current = saved;
+      setLayout(saved);
+    });
     return () => {
       isCancelled = true;
+      clearTimeout(timer);
     };
   }, []);
   const onLayoutChange = useCallback<IOnLayoutChange>((update) => {
@@ -88,7 +120,12 @@ function useFloatingChartLayout() {
     if (next === current) return;
     latest.current = next;
     setLayout(next);
-    return writeChartLocalStorage(LAYOUT_STORAGE_KEY, JSON.stringify(next));
+    const write = writeChartLocalStorage(
+      LAYOUT_STORAGE_KEY,
+      JSON.stringify(next),
+    );
+    void write.catch((error: unknown) => logLayoutError('save', error));
+    return write;
   }, []);
   return [layout, onLayoutChange] as const;
 }
