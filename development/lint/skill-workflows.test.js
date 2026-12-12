@@ -35,6 +35,23 @@ describe('repository skill workflows', () => {
     expect(instructions).toMatch(/explicit authorization/i);
   });
 
+  it('checks readiness against the PR returned by creation', () => {
+    const guide = skill('create-pr');
+    const create = guide.indexOf('PR_URL=$(gh pr create --repo "$PR_REPO"');
+    const verify = guide.indexOf('gh pr view "$PR_URL"');
+    const gate = guide.indexOf('yarn agent:check --profile pr');
+    expect(create).toBeGreaterThan(-1);
+    expect(verify).toBeGreaterThan(create);
+    expect(gate).toBeGreaterThan(verify);
+    expect(guide.slice(verify, gate)).toMatch(/baseRefName.*headRefOid/);
+    expect(guide.slice(verify, gate)).toContain(
+      'test "$actual" = "$BASE $expected_sha" &&',
+    );
+    expect(guide).toContain(
+      'GH_REPO="$PR_REPO" yarn agent:check --profile pr --pr "$PR_URL"',
+    );
+  });
+
   it('runs the commit gate on the intended index', () => {
     expect(gitWorkflow).toMatch(
       /git add -- [^\n]+[\s\S]+git diff --cached[\s\S]+yarn agent:check --profile commit[\s\S]+git commit -m/,
@@ -105,6 +122,22 @@ describe('repository skill workflows', () => {
   ])('uses shared release branch selection in workflow %#', (instructions) => {
     expect(instructions).not.toContain('.env.version');
     expect(instructions).toContain('#release-branch-detection-shared');
+  });
+
+  it('reviews platform siblings for every PR type before cross-review', () => {
+    const primary = skill('code-review-pr').split('**Codex Cross-Review**')[0];
+    expect(primary).toMatch(/read[^.]*sibling platform implementations/i);
+    expect(primary).toMatch(
+      /which implementation each supported target loads/i,
+    );
+  });
+
+  it('requires execution on every affected platform and reports gaps', () => {
+    const guide = skill('cross-platform');
+    expect(guide).toMatch(
+      /run the changed behavior on every affected platform/i,
+    );
+    expect(guide).toMatch(/untested/i);
   });
 
   it('uses platform and storage entry points from the checkout', () => {

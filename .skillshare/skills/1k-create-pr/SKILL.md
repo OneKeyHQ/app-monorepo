@@ -25,7 +25,9 @@ worktree contains unrelated changes the validation tools could rewrite.
 Use the requested target. Default to `x` for ordinary development. For bundle
 work, use [release branch detection](../1k-bundle-release/SKILL.md#release-branch-detection-shared)
 and verify the intended release against the branch history. Ask if ambiguous.
-Set `BASE` to the verified branch name and review `git diff "origin/$BASE"...HEAD`.
+Set `PR_REPO` to the verified base repository (`owner/repo`) and `BASE` to the
+target branch. Review `git diff "origin/$BASE"...HEAD`, substituting the base
+remote if `origin` is a fork.
 
 ### 3. Branch handling
 
@@ -34,7 +36,7 @@ If `x` or a release branch already has intended local commits, inspect
 `git log --oneline "origin/$BASE"..HEAD`. Branch from the reviewed HEAD with
 `git switch -c <feature-branch> HEAD` to preserve them. For new work, start
 from the verified remote base. Isolate unrelated commits and check for an
-existing PR for this head and base before creating another.
+existing PR for this head and base. Updating an existing PR requires authorization.
 
 ### 4. Stage the intended changes
 
@@ -54,42 +56,23 @@ index changed. Check `git diff --cached` before committing. Stop on failures.
 ### 6. Push to remote
 
 ```bash
-git push -u origin <branch-name>
+expected_sha=$(git rev-parse HEAD) && git push -u origin HEAD
 ```
 
-Confirm the remote branch matches the validated commit. Run
-`yarn agent:check --profile pr` before declaring readiness. If the gate changes
-files, review and validate them again before publishing a new commit.
+Confirm the remote branch matches `expected_sha`. Set `PR_HEAD` to
+the pushed branch (use `owner:branch` for a fork).
 
-### 7. Extract Context and Intent (CRITICAL)
+### 7. Create the PR
 
-Before creating the PR, analyze the full conversation history to extract:
-
-- **Intent**: Why were these changes made? What problem was being solved?
-- **Root Cause**: If this is a bug fix, what was the root cause?
-- **Design Decisions**: What approaches were considered? Why was this approach chosen?
-- **Trade-offs**: Any compromises or known limitations?
-- **Risk Areas**: Which parts of the change are riskiest or most complex?
-- **Platform Impact**: Which platforms are affected (desktop/mobile/web/extension)?
-- **Related Issues**: Any `OK-{number}` issue IDs mentioned in conversation
-
-**Context extraction guidelines:**
-
-1. **User intent** - Summarize the outcome for reviewers. Exclude private chat details, credentials and unrelated context.
-2. **Problem diagnosis** - How was the problem identified and understood?
-3. **Implementation rationale** - Why was this specific approach taken over alternatives?
-4. **Constraints discussed** - Any constraints or requirements the user mentioned.
-5. **Edge cases considered** - Any edge cases discussed during development.
-6. **Security considerations** - Any security implications discussed.
-7. **Performance considerations** - Any performance trade-offs discussed.
-
-### 8. Create Pull Request with Context
+Use the reviewed changes and user intent to prepare `TITLE` and `BODY`.
+Exclude private chat details, credentials and unrelated context.
+If a matching PR already exists, use its verified URL as `PR_URL` and skip creation.
 
 ```bash
-gh pr create --base $BASE --title "<title>" --body "<description>"
+PR_URL=$(gh pr create --repo "$PR_REPO" --base "$BASE" --head "$PR_HEAD" --title "$TITLE" --body "$BODY")
 ```
 
-Use the `$BASE` determined in step 2 (either `x` or `release/v{X.Y.Z}`).
+On failure, check for an existing PR before retrying. Stop if the URL is missing or belongs to another repository.
 
 **Issue ID handling:**
 - Extract `OK-{number}` from commit summary/description and conversation history
@@ -125,11 +108,21 @@ The PR body MUST use this template. Omit sections that don't apply (don't write 
 - [ ] <Testing steps to verify the changes>
 ```
 
-### 9. Return PR URL
+### 8. Verify the published PR
 
-Verify the PR base and head SHA. Return the URL and distinguish local validation,
-pending checks, required reviews and merge blockers. Use
-`yarn agent:check --profile ci --pr <number>` for remote status.
+Use the returned URL to avoid selecting another PR for the branch.
+Check the base and validated commit before running the readiness gate.
+
+```bash
+actual=$(gh pr view "$PR_URL" --json baseRefName,headRefOid --jq '[.baseRefName, .headRefOid] | join(" ")') &&
+  test "$actual" = "$BASE $expected_sha" &&
+  GH_REPO="$PR_REPO" yarn agent:check --profile pr --pr "$PR_URL"
+```
+
+Return the URL even if verification fails. Report any mismatch, pending checks,
+required reviews or blockers. If the gate edits files, review and revalidate
+before publishing any further changes. For remote-only follow-up use
+`GH_REPO="$PR_REPO" yarn agent:check --profile ci --pr "$PR_URL"`.
 
 ## Important Notes
 

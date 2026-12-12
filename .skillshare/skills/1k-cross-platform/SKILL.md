@@ -19,5 +19,8 @@ Its values can reach DApps. Keep sensitive data out.
   restart and have CSP and permission limits. On mobile check native module
   lifetime, WebViews and deep links. On desktop check IPC privileges. On web
   check origin and storage restrictions.
+- Run the changed behavior on every affected platform, including consumers of
+  shared code. Verify the result in the relevant runtime. Report any platform
+  you could not exercise as untested and explain why.
 - For build tools and device compatibility, use the
   [version sources](references/platform-requirements.md).

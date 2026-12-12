@@ -57,9 +57,10 @@ or mark them not applicable; retain findings, evidence, scoring, and validation.
    you explicitly skip.
 4. **Scope & Triage** — Inspect the selected diff's changed files, change size,
    and load only the matching review modules from the triage table.
-5. **Context-Grounded Primary Review** — Read each changed file in full repo
-   context (not the diff in isolation), applying the PR-type focus areas and
-   relevant checks from `references/`.
+5. **Context-Grounded Primary Review** — Read each changed file in context
+   and its sibling platform implementations, including unchanged variants.
+   Trace which implementation each supported target loads, including fallbacks.
+   Compare guards and runtime assumptions before applying the PR-specific checks.
 6. **Codex Cross-Review** — Use the independent review process below when available and in scope.
 7. **PR Comment Analysis** — For a specified PR, fetch existing comments
    (bot + human) and analyze them against the reviewed source (see below)
