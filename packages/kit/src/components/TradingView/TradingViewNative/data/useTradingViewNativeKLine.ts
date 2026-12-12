@@ -4712,7 +4712,12 @@ export function useTradingViewNativeKLine({
         if (pagination.earliestTimestamp === undefined) {
           pagination.hasMore = hasMoreHistory;
         }
-        pagination.earliestTimestamp = nextPoints[0]?.t;
+        // A cursor before the first candle has passed windows without candles,
+        // which a refresh must not send the next pan back to.
+        pagination.earliestTimestamp = Math.min(
+          pagination.earliestTimestamp ?? Infinity,
+          nextPoints[0].t,
+        );
         pagination.hasMoreAfter = false;
         pagination.newerCursorTimestamp = timeTo;
       }

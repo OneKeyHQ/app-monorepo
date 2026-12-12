@@ -475,6 +475,43 @@ describe('TradingViewNative K-line of a Market chart without a realtime feed', (
     ]);
   });
 
+  it('goes on scanning for older candles where it stopped before a timer refresh', async () => {
+    const { fetchMarketTokenKline } = getMocks();
+    // Trades 60 days ago and now: opening the 1m chart scans some 35 days.
+    const firstTrade = CURRENT_CANDLE - 60 * 24 * HOUR;
+    fetchMarketTokenKline.mockImplementation(
+      async ({ timeFrom = 0, timeTo = 0 }) =>
+        buildCandles(
+          (
+            [
+              [firstTrade, 100],
+              [CURRENT_CANDLE, 101],
+            ] as [number, number][]
+          ).filter(([t]) => t >= timeFrom && t <= timeTo),
+        ),
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildWalletMarketSource('doge') }),
+    );
+    act(() => result.current.handleIntervalChange('1'));
+    await settle();
+    await advance(REFRESH_INTERVAL);
+    await settle();
+    expect(getCloses(result)).toEqual([[CURRENT_CANDLE, 101]]);
+
+    act(() =>
+      result.current.handleVisiblePointRangeChange({
+        startIndex: 0,
+        endIndex: 1,
+      }),
+    );
+    await settle();
+    expect(getCloses(result)).toEqual([
+      [firstTrade, 100],
+      [CURRENT_CANDLE, 101],
+    ]);
+  });
+
   it('refreshes only the selected interval after an interval change', async () => {
     const { fetchMarketTokenKline } = getMocks();
     fetchMarketTokenKline.mockResolvedValue(
