@@ -28340,6 +28340,7 @@
     "packages/kit/src/views/Swap/utils/swapHistoryIdentity.ts": 20941,
     "packages/kit/src/views/Swap/utils/swapHistoryTradeAgain.ts": 19685,
     "packages/kit/src/views/Swap/utils/swapHistoryTransactionIds.ts": 1408,
+    "packages/kit/src/views/Swap/utils/swapHomePairUtils.ts": 3997,
     "packages/kit/src/views/Swap/utils/swapHomeSelectedAccountUtils.ts": 19436,
     "packages/kit/src/views/Swap/utils/swapMarketHistory.ts": 6916,
     "packages/kit/src/views/Swap/utils/swapNetworkCacheUtils.ts": 9996,
