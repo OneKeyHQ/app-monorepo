@@ -879,6 +879,7 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
           reason: 'interactive-operation-used-non-ble-transport',
           targetKey,
         });
+        this.replayLockedPortfolioSnapshot(targetKey);
         return false;
       }
       const device = await localDb.getDeviceSafe(targetKey);
@@ -1407,6 +1408,36 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
   }
 
   @backgroundMethod()
+  async notifyHardwareDeviceUnlocked({
+    connectIds,
+    deviceDbId,
+  }: {
+    connectIds?: string[];
+    deviceDbId?: string;
+  }) {
+    if (!platformEnv.isDesktop) {
+      return;
+    }
+    const targetKeys = uniq(
+      [
+        deviceDbId,
+        ...(connectIds ?? []).map((connectId) =>
+          this.targetKeyByConnectId.get(connectId),
+        ),
+      ].filter((targetKey): targetKey is string => Boolean(targetKey)),
+    );
+    for (const targetKey of targetKeys) {
+      if (
+        !this.interactiveSyncGenerationByTargetKey.has(targetKey) &&
+        !this.inFlightReservationByTargetKey.has(targetKey) &&
+        !this.syncDebouncedByTargetKey.has(targetKey)
+      ) {
+        this.replayLockedPortfolioSnapshot(targetKey);
+      }
+    }
+  }
+
+  @backgroundMethod()
   async notifyAllNetworksTokenListSettled(
     eventPayload: IPortfolioSyncSettledPayload,
   ) {
@@ -1667,6 +1698,18 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       this.pendingInteractivePayloadByTargetKey.set(targetKey, eventPayload);
       return;
     }
+    if (
+      platformEnv.isDesktop &&
+      this.pendingLockedPayloadByTargetKey.has(targetKey)
+    ) {
+      this.pendingLockedPayloadByTargetKey.set(targetKey, eventPayload);
+      debugPortfolioSyncLog('defer-device-locked-pending', {
+        deviceConnectId: eventPayload.deviceConnectId,
+        targetKey,
+        walletId: eventPayload.walletId,
+      });
+      return;
+    }
     if (this.pendingDesktopBlePayloadByTargetKey.has(targetKey)) {
       this.rememberPendingDesktopBlePayload({ eventPayload, targetKey });
     }
@@ -1799,11 +1842,11 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
       await this.suspendMobileBleSilentSync({ eventPayload, targetKey });
       return;
     }
-    if (eventPayload && isSilentUploadBlockedByDevice(error)) {
-      this.handleDeviceLockedSkip({ eventPayload, targetKey });
+    if (!this.isCurrentSyncGeneration(targetKey, generation)) {
       return;
     }
-    if (!this.isCurrentSyncGeneration(targetKey, generation)) {
+    if (eventPayload && isSilentUploadBlockedByDevice(error)) {
+      this.handleDeviceLockedSkip({ eventPayload, targetKey });
       return;
     }
     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -2961,11 +3004,13 @@ class ServiceHardwarePortfolioSync extends ServiceBase {
           });
         }
       };
+      if (isCurrentGeneration) {
+        this.pendingLockedPayloadByTargetKey.delete(targetKey);
+      }
       if (syncMode === 'interactive' && isCurrentGeneration) {
         this.pendingDesktopBlePayloadByTargetKey.delete(targetKey);
         this.pendingMobileBlePayloadByTargetKey.delete(targetKey);
         this.pendingDisconnectedPayloadByTargetKey.delete(targetKey);
-        this.pendingLockedPayloadByTargetKey.delete(targetKey);
       }
       if (
         desktopBleExecution &&
