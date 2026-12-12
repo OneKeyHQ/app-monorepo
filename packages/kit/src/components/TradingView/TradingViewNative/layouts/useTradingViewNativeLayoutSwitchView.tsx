@@ -7,6 +7,9 @@ import {
 } from 'react';
 import type { RefObject } from 'react';
 
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
+
 import {
   TradingViewNativeLayoutSwitchCover,
   copyTradingViewNativeChartsPicture,
@@ -47,6 +50,8 @@ type ISwitchState =
        * charts that are away.
        */
       covers: boolean;
+      /** When the charts left. */
+      leftAt: number;
     };
 
 /**
@@ -100,6 +105,23 @@ export function useTradingViewNativeLayoutSwitchView({
     latest.current.onChartsViewChange(CHARTS_SHOWN);
   }, [stopWaiting]);
 
+  // The wait ends before every chart is settled: they show as they are. Only
+  // the line logged here tells that from a switch whose charts drew in time.
+  const showChartsUnsettled = useCallback(() => {
+    const state = stateRef.current;
+    if (state.phase === 'shown') return;
+    const charts = [...chartsStateRef.current.values()];
+    defaultLogger.app.error.log(
+      `[TradingViewNativeLayouts] charts not settled in time: ${stringUtils.stableStringify(
+        {
+          elapsedMs: Date.now() - state.leftAt,
+          notSettledCount: charts.filter((isSettled) => !isSettled).length,
+        },
+      )}`,
+    );
+    showCharts();
+  }, [showCharts]);
+
   // Uncovers the charts once all of them are settled, or none is there. Two
   // frames later: a chart draws the state it reported in the frame after.
   const showChartsOnceSettled = useCallback(() => {
@@ -136,6 +158,7 @@ export function useTradingViewNativeLayoutSwitchView({
         picture,
         sourceKey: latest.current.sourceKey,
         covers: Boolean(picture),
+        leftAt: Date.now(),
       };
     } else {
       // A layout opened while the one before was still drawing keeps what is
@@ -203,7 +226,7 @@ export function useTradingViewNativeLayoutSwitchView({
         if (stateRef.current.phase !== 'settling') return;
         // Counted from the first chart back on the page: the page can take
         // long to mount them, e.g. while it switches symbols.
-        timerRef.current ??= setTimeout(showCharts, SETTLE_TIMEOUT_MS);
+        timerRef.current ??= setTimeout(showChartsUnsettled, SETTLE_TIMEOUT_MS);
         if (isSettled) showChartsOnceSettled();
       },
       leave: (chart) => {
@@ -211,7 +234,7 @@ export function useTradingViewNativeLayoutSwitchView({
         showChartsOnceSettled();
       },
     }),
-    [showCharts, showChartsOnceSettled],
+    [showChartsOnceSettled, showChartsUnsettled],
   );
 
   useEffect(

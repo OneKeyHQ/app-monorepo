@@ -1,6 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 
+import { pick } from 'lodash';
+
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
+
 import { TradingViewChartLoadingMask } from '../../TradingViewChartLoadingMask';
 
 // A switch that takes longer than this, e.g. while the page loads the
@@ -31,15 +37,36 @@ export function copyTradingViewNativeChartsPicture(
   // Nothing drawn in here, e.g. the chart sits in its fullscreen layer.
   if (!canvases.length) return null;
   const copy = charts.cloneNode(true) as HTMLElement;
+  // A canvas that cannot be read, or has no memory for its copy, stays blank
+  // in the picture.
+  let blankCount = 0;
+  let copyError: unknown;
   copy.querySelectorAll('canvas').forEach((canvas, index) => {
     const source = canvases[index];
     if (!source.width || !source.height) return;
     try {
-      canvas.getContext('2d')?.drawImage(source, 0, 0);
-    } catch {
-      // A canvas that cannot be read stays blank in the picture.
+      const context = canvas.getContext('2d');
+      context?.drawImage(source, 0, 0);
+      if (context) return;
+    } catch (error) {
+      copyError = error;
     }
+    blankCount += 1;
   });
+  if (blankCount) {
+    // Once for the picture, with the kind of error and not its text.
+    defaultLogger.app.error.log(
+      `[TradingViewNativeLayouts] charts picture incomplete: ${stringUtils.stableStringify(
+        {
+          blankCount,
+          canvasCount: canvases.length,
+          error:
+            copyError &&
+            pick(toPlainErrorObject(copyError), ['name', 'className', 'code']),
+        },
+      )}`,
+    );
+  }
   // A clone starts at its scroll origin, e.g. a controls row scrolled to its
   // end.
   const scrolled: [index: number, left: number, top: number][] = [];

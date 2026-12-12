@@ -22,6 +22,13 @@ import { useTradingViewNativeLayoutSwitchView } from './useTradingViewNativeLayo
 import type { ITradingViewNativeLayoutsController } from './TradingViewNativeLayoutsContext';
 import type { ITradingViewNativeLayoutChartsView } from './TradingViewNativeLayoutsProvider';
 
+const mockLog = jest.fn<void, [string]>();
+
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (message: string) => mockLog(message) } },
+  },
+}));
 jest.mock('../../TradingViewChartLoadingMask', () => ({
   TradingViewChartLoadingMask: ({ testID }: { testID?: string }) => (
     <span data-testid={testID ?? 'loading-mask'} />
@@ -109,7 +116,8 @@ const passFrames = () => act(() => jest.advanceTimersByTime(40));
 beforeEach(() => {
   jest.useFakeTimers();
   settled = {};
-  drawImage.mockClear();
+  mockLog.mockClear();
+  drawImage.mockReset();
   jest
     .spyOn(HTMLCanvasElement.prototype, 'getContext')
     // The spy takes the method's last overload, which is not the 2D one.
@@ -150,6 +158,8 @@ describe('useTradingViewNativeLayoutSwitchView', () => {
     passFrames();
     expect(cover()).toBeNull();
     expect(chartsElement('ETH')?.style.visibility).toBe('');
+    // Such a switch leaves no line in the log.
+    expect(mockLog).not.toHaveBeenCalled();
   });
 
   it('waits for a chart that started loading again before it showed', () => {
@@ -178,6 +188,36 @@ describe('useTradingViewNativeLayoutSwitchView', () => {
     act(() => jest.advanceTimersByTime(100));
     expect(cover()).toBeNull();
     expect(liveChart('BTC')).not.toBeNull();
+  });
+
+  it('logs a blank picture and charts that never settle, once each', () => {
+    // The first canvas gets nothing to draw its copy on; the others cannot be
+    // read.
+    jest
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValueOnce(null);
+    drawImage.mockImplementation(() => {
+      throw new DOMException('The BTC chart is tainted', 'SecurityError');
+    });
+    render(<Page charts={['BTC', 'ETH', 'SOL']} />);
+    act(() => switchView.hideCharts());
+    expect(cover()?.textContent).toBe('BTCETHSOL');
+    act(() => jest.advanceTimersByTime(500));
+    act(() => switchView.returnCharts());
+    settle('ETH');
+    act(() => jest.advanceTimersByTime(2000));
+    // The page has its charts back all the same.
+    expect(cover()).toBeNull();
+    expect(chartsElement('BTC')?.style.visibility).toBe('');
+    // Counts, the time and the kind of error: no symbol, no text of an error.
+    expect(mockLog.mock.calls).toEqual([
+      [
+        '[TradingViewNativeLayouts] charts picture incomplete: {"blankCount":3,"canvasCount":3,"error":{"code":18,"name":"SecurityError"}}',
+      ],
+      [
+        '[TradingViewNativeLayouts] charts not settled in time: {"elapsedMs":2500,"notSettledCount":2}',
+      ],
+    ]);
   });
 
   it('says the layout is loading once the switch takes long', () => {
@@ -467,15 +507,5 @@ describe('copyTradingViewNativeChartsPicture', () => {
     charts.innerHTML = '<span>Loading</span>';
     expect(copyTradingViewNativeChartsPicture(charts)).toBeNull();
     expect(copyTradingViewNativeChartsPicture(null)).toBeNull();
-  });
-
-  it('keeps a canvas it cannot read blank', () => {
-    drawImage.mockImplementation(() => {
-      throw new DOMException('The canvas has been tainted', 'SecurityError');
-    });
-    const charts = document.createElement('div');
-    charts.innerHTML = '<canvas width="20" height="10"></canvas>';
-    expect(copyTradingViewNativeChartsPicture(charts)).not.toBeNull();
-    drawImage.mockReset();
   });
 });
