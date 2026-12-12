@@ -348,6 +348,7 @@ jest.mock('../../../Staking/components/StakeProgress', () => ({
   StakeProgress: () => null,
 }));
 jest.mock('../../../Staking/components/StakingAmountInput', () => ({
+  useEarnAmountBoxCarry: () => null,
   useOnBlurAmountValue: () => () => undefined,
   StakingAmountInput: ({
     value,

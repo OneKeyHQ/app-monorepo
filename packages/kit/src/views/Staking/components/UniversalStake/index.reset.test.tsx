@@ -129,6 +129,15 @@ jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
 }));
 
 const mockAmountInputChange: { current?: (value: string) => void } = {};
+// The box the Earn window kept from the last protocol's form, when there is one
+const mockAmountBoxCarry: {
+  current: {
+    box: {
+      current?: { title: string; tokenSymbol?: string; balance?: string };
+    };
+    keepsToken: boolean;
+  } | null;
+} = { current: null };
 const mockEmptyGlobalError = { enabled: false };
 const mockDelayedAlertAction: {
   enabled: boolean;
@@ -174,7 +183,7 @@ const mockBuildStake = jest.fn<Promise<unknown>, [unknown]>();
 const mockPrepareWrap = jest.fn<Promise<IWrappedInfo>, [unknown]>();
 type IOrderResult =
   | { localStatus: 'saved'; remoteStatus: 'synced' }
-  | { localStatus: 'saved'; remoteStatus: 'failed' }
+  | { localStatus: 'saved'; remoteStatus: 'failed' | 'pending' }
   | { localStatus: 'failed'; remoteStatus: 'notAttempted' };
 const mockAddOrder = jest.fn<Promise<IOrderResult>, [unknown]>();
 const mockTaskAddress = jest.fn<Promise<string>, []>();
@@ -603,18 +612,21 @@ jest.mock('../StakeProgress', () => ({
   },
 }));
 jest.mock('../StakingAmountInput', () => ({
+  useEarnAmountBoxCarry: () => mockAmountBoxCarry.current,
   StakingAmountInput: ({
     value,
     onChange,
     disabled,
+    holdsLook,
     tokenSelectorTriggerProps,
     balanceProps,
   }: {
     value: string;
     onChange: (value: string) => void;
     disabled?: boolean;
+    holdsLook?: boolean;
     tokenSelectorTriggerProps?: { disabled?: boolean; onPress?: () => void };
-    balanceProps?: { onPress?: () => void };
+    balanceProps?: { value?: string; loading?: boolean; onPress?: () => void };
   }) => {
     mockAmountInputChange.current = onChange;
     return (
@@ -622,6 +634,8 @@ jest.mock('../StakingAmountInput', () => ({
         <input
           aria-label="amount"
           disabled={disabled}
+          data-holds-look={holdsLook ? 'true' : undefined}
+          data-balance={balanceProps?.loading ? 'loading' : balanceProps?.value}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
@@ -6565,6 +6579,43 @@ describe('EtherFi USDT approval reset', () => {
     );
   });
 
+  // QA 087, 110: the deposit went out and its order was on record; the
+  // server answered the first report with "retryable", or the report did not
+  // get through. The form ended on a "Sync error" warning in place of its
+  // completion, and Done could only say "Pending". The server is told again
+  // when the transaction settles
+  it.each(['pending', 'failed'] as const)(
+    'completes a deposit whose order is on record when its first report is %s on the server',
+    async (remoteStatus) => {
+      const onTaskRecoveryComplete = jest.fn();
+      mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
+      mockBuildStake.mockResolvedValue({
+        tx: { to: '0xvault', data: '0x' },
+        orderId: 'order-1',
+      });
+      mockAddOrder.mockResolvedValueOnce({
+        localStatus: 'saved',
+        remoteStatus,
+      });
+      const { screen } = await beginDirectApproval(async () => true, {
+        onTaskRecoveryComplete,
+      });
+      await submitConfirmation(0, 'approval-tx');
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+      await submitConfirmation(1, 'deposit-tx');
+      await waitFor(() => expect(mockTaskSuccess).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(
+          (screen.getByLabelText('amount') as HTMLInputElement).value,
+        ).toBe(''),
+      );
+      expect(screen.queryByText('global.sync_error')).toBeNull();
+      expect(mockToast).not.toHaveBeenCalledWith({ title: 'global.pending' });
+      expect(mockAddOrder).toHaveBeenCalledTimes(1);
+      expect(onTaskRecoveryComplete).not.toHaveBeenCalledWith('remoteUnknown');
+    },
+  );
+
   it('only dismisses an uncertain remote order after a final transaction status without resending', async () => {
     const onTaskRecoveryComplete = jest.fn();
     mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
@@ -6572,10 +6623,9 @@ describe('EtherFi USDT approval reset', () => {
       tx: { to: '0xvault', data: '0x' },
       orderId: 'order-1',
     });
-    mockAddOrder.mockResolvedValueOnce({
-      localStatus: 'saved',
-      remoteStatus: 'failed',
-    });
+    // The answer to the report was lost: whether the order is on record is
+    // not known
+    mockAddOrder.mockRejectedValueOnce(new Error('background response lost'));
     const { screen } = await beginDirectApproval(async () => true, {
       onTaskRecoveryComplete,
     });
@@ -7624,6 +7674,65 @@ describe('EtherFi USDT approval reset', () => {
     fireEvent.change(input, { target: { value: '2' } });
     await waitFor(() => expect(mockEstimate).toHaveBeenCalledTimes(1));
     expect(await screen.findByTestId('estimated-fee')).toBeTruthy();
+  });
+
+  // QA 054: landed from another protocol's form in the Earn window, the box
+  // dimmed and lost its chips a second time while its own asset was read
+  describe('the amount box after a switch of protocol', () => {
+    afterEach(() => {
+      mockAmountBoxCarry.current = null;
+      jest.useRealTimers();
+    });
+
+    it('looks in use, with the balance it had, for the moment its asset is read', () => {
+      jest.useFakeTimers();
+      mockAmountBoxCarry.current = {
+        box: {
+          current: { title: 'Deposit', tokenSymbol: 'USDT', balance: '5' },
+        },
+        keepsToken: true,
+      };
+      const screen = render(
+        <UniversalStake {...props} isDisabled balanceLoading />,
+      );
+      const input = () => screen.getByLabelText('amount') as HTMLInputElement;
+      expect(input().disabled).toBe(true);
+      expect(input().dataset.holdsLook).toBe('true');
+      expect(input().dataset.balance).toBe('5');
+
+      // A box still waiting after that takes its disabled look
+      act(() => {
+        jest.advanceTimersByTime(3000);
+      });
+      expect(input().disabled).toBe(true);
+      expect(input().dataset.holdsLook).toBeUndefined();
+      expect(input().dataset.balance).toBe('loading');
+    });
+
+    it('waits for its own balance when it pays with another token', () => {
+      jest.useFakeTimers();
+      mockAmountBoxCarry.current = {
+        box: {
+          current: { title: 'Deposit', tokenSymbol: 'USDC', balance: '9' },
+        },
+        keepsToken: false,
+      };
+      const screen = render(
+        <UniversalStake {...props} isDisabled balanceLoading />,
+      );
+      const input = screen.getByLabelText('amount') as HTMLInputElement;
+      expect(input.dataset.holdsLook).toBe('true');
+      expect(input.dataset.balance).toBe('loading');
+    });
+
+    it('takes its disabled look at once with no box kept: a first open', () => {
+      const screen = render(
+        <UniversalStake {...props} isDisabled balanceLoading />,
+      );
+      const input = screen.getByLabelText('amount') as HTMLInputElement;
+      expect(input.disabled).toBe(true);
+      expect(input.dataset.holdsLook).toBeUndefined();
+    });
   });
 
   it('names the deposit on its button while the asset loads (VAULT-12)', () => {

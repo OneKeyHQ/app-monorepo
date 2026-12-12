@@ -71,6 +71,7 @@ import {
 } from '../../../Staking/components/StakeProgress';
 import {
   StakingAmountInput,
+  useEarnAmountBoxCarry,
   useOnBlurAmountValue,
 } from '../../../Staking/components/StakingAmountInput';
 import { StakingAmountResultLine } from '../../../Staking/components/StakingAmountResultLine';
@@ -2204,6 +2205,23 @@ export function EarnRouterSwapDepositForm({
   // Nothing to change while the swap runs, or while the provider is off
   const isLocked =
     isBusy || Boolean(isDisabled) || Boolean(retainedFunding) || isTransferHeld;
+  // The Earn window keeps what the box shows for the next protocol's loading
+  // form (QA 054)
+  const payBoxTitle = intl.formatMessage({ id: ETranslations.global_pay });
+  useEarnAmountBoxCarry(
+    isLocked
+      ? undefined
+      : {
+          title: payBoxTitle,
+          tokenSymbol: payToken.token.symbol,
+          tokenImageUri: payToken.token.logoURI,
+          networkImageUri: network?.logoURI,
+          hasTokenPicker: true,
+          fiatValue: payFiat,
+          currency: currencyInfo.symbol,
+          balance: payToken.amount,
+        },
+  );
   // An unknown swap holds its own Pay with pair.
   const isPayWithLocked =
     isBusy ||
@@ -3023,7 +3041,7 @@ export function EarnRouterSwapDepositForm({
         ) : null}
         <StakingAmountInput
           // What is paid: the deposit is the line under it (12-10)
-          title={intl.formatMessage({ id: ETranslations.global_pay })}
+          title={payBoxTitle}
           disabled={isLocked}
           keepControlsVisible={isWide && isBusy}
           hasError={isInsufficient}

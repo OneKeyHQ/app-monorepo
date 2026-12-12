@@ -207,6 +207,7 @@ import {
 } from '../StakeProgress';
 import {
   StakingAmountInput,
+  useEarnAmountBoxCarry,
   useOnBlurAmountValue,
 } from '../StakingAmountInput';
 import { StakingAmountResultLine } from '../StakingAmountResultLine';
@@ -249,6 +250,10 @@ import type {
   IManagePositionProtocolSwitchConfig,
 } from '../../pages/ManagePosition/components/ManagePositionContent';
 import type { FontSizeTokens } from 'tamagui';
+
+// How long a form that just took another protocol's place keeps its amount
+// box looking in use while what it still reads comes in
+const AMOUNT_BOX_SETTLE_MS = 3000;
 
 function ClosingDepositLine() {
   const [closed, setClosed] = useState(false);
@@ -2419,6 +2424,70 @@ export function UniversalStake({
     isStakingCapFull,
     submitting,
   ]);
+
+  // The Earn window keeps what the box shows for the next protocol's loading
+  // form. Loaded, this form's box looks in use while its own asset is still
+  // read, with the balance it had if it shows the same token: it doesn't dim
+  // and lose its chips a second time (QA 054)
+  const amountBoxTitle =
+    inputTitle || intl.formatMessage({ id: ETranslations.earn_deposit });
+  const amountBoxToken = {
+    selectedTokenImageUri: tokenImageUri,
+    selectedTokenImageLoading: tokenImageLoading,
+    selectedTokenSymbol: tokenSymbol,
+    selectedNetworkImageUri: networkLogoURI,
+    ...tokenSelectorTriggerProps,
+  };
+  const amountBoxCarry = useEarnAmountBoxCarry(
+    !isStakeAssetLoading &&
+      !balanceLoading &&
+      amountBoxToken.selectedTokenSymbol
+      ? {
+          title: amountBoxTitle,
+          tokenSymbol: amountBoxToken.selectedTokenSymbol,
+          tokenImageUri: amountBoxToken.selectedTokenImageUri,
+          networkImageUri: amountBoxToken.selectedNetworkImageUri,
+          hasTokenPicker: Boolean(
+            amountBoxToken.onPress || amountBoxToken.popover?.content,
+          ),
+          fiatValue: currentValue,
+          currency: currencySymbol,
+          balance,
+        }
+      : undefined,
+  );
+  const carriedAmountBox = amountBoxCarry?.box.current;
+  // What still comes in after the form lands (its asset, the asset's
+  // approval) takes a second or so; a box still waiting after that takes its
+  // disabled look, as one that can't be used does
+  const [isAmountBoxSettling, setIsAmountBoxSettling] = useState(() =>
+    Boolean(carriedAmountBox),
+  );
+  useEffect(() => {
+    if (!isAmountBoxSettling) return undefined;
+    const timer = setTimeout(
+      () => setIsAmountBoxSettling(false),
+      AMOUNT_BOX_SETTLE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isAmountBoxSettling]);
+  const holdsAmountBoxLook =
+    isAmountBoxSettling &&
+    amountInputDisabled &&
+    !isStakingCapFull &&
+    !submitting &&
+    !activeDepositTask;
+  const isOwnBalanceLoading =
+    Boolean(balanceLoading) ||
+    Boolean(isStakeAssetLoading) ||
+    (Boolean(footerActionOverride?.loading) && !offerSwitch);
+  const carriedBalance =
+    holdsAmountBoxLook &&
+    isOwnBalanceLoading &&
+    carriedAmountBox?.tokenSymbol === amountBoxToken.selectedTokenSymbol &&
+    carriedAmountBox?.networkImageUri === amountBoxToken.selectedNetworkImageUri
+      ? carriedAmountBox?.balance
+      : undefined;
 
   const approvalReady = earnUtils.isEarnApprovalReady({
     networkId,
@@ -5203,11 +5272,17 @@ export function UniversalStake({
   const runConfirmOnPress = useCallback(() => {
     if (!submissionLockRef.current) return confirmOnPress();
   }, [confirmOnPress]);
-  let baseConfirmLoading =
-    loadingAllowance || approving || submitting || checkAmountLoading;
+  // The spinner is for what the press started. A read the form makes on its
+  // own (the allowance, the amount's check) keeps the button from being
+  // pressed and leaves its look alone: with nothing typed the button blinked
+  // into a spinner at each such read, twice as a protocol's form came in
+  // (QA 054)
+  let baseConfirmLoading = approving || submitting;
   let baseConfirmDisabled = Boolean(
     isDisabled ||
     isDisable ||
+    loadingAllowance ||
+    checkAmountLoading ||
     (preparationPolicy && useApprove && !allowanceAvailable),
   );
   if (activeDepositTask) {
@@ -5396,12 +5471,8 @@ export function UniversalStake({
       ? ways.button
       : undefined;
   const isFeeShort = canUseWays && feeShortfall.isFeeShort;
-  const effectiveConfirmLoading = Boolean(
-    (isStakeAssetLoading &&
-      !depositRecordingCanRetry &&
-      !depositRecordingCanFinish) ||
-    guardedAction.loading,
-  );
+  // The token's own read holds the button the same way: off, not spinning
+  const effectiveConfirmLoading = Boolean(guardedAction.loading);
   const effectiveConfirmDisabled = Boolean(
     recoveryBlocked ||
     submitting ||
@@ -6087,12 +6158,14 @@ export function UniversalStake({
   );
 
   const amountBox = (
-    <Stack position="relative" opacity={amountInputDisabled ? 0.7 : 1}>
+    <Stack
+      position="relative"
+      opacity={amountInputDisabled && !holdsAmountBoxLook ? 0.7 : 1}
+    >
       <StakingAmountInput
-        title={
-          inputTitle || intl.formatMessage({ id: ETranslations.earn_deposit })
-        }
+        title={amountBoxTitle}
         disabled={amountInputDisabled}
+        holdsLook={holdsAmountBoxLook}
         hasError={
           isAmountPrecisionInvalid ||
           isInsufficientBalance ||
@@ -6102,23 +6175,20 @@ export function UniversalStake({
         onChange={onUserChangeAmountValue}
         onBlur={onBlurAmountValue}
         tokenSelectorTriggerProps={{
-          selectedTokenImageUri: tokenImageUri,
-          selectedTokenImageLoading: tokenImageLoading,
-          selectedTokenSymbol: tokenSymbol,
-          selectedNetworkImageUri: networkLogoURI,
-          ...tokenSelectorTriggerProps,
+          ...amountBoxToken,
           disabled: amountInputDisabled || tokenSelectorTriggerProps?.disabled,
+          showDisabledChevron:
+            holdsAmountBoxLook ||
+            tokenSelectorTriggerProps?.showDisabledChevron,
         }}
         balanceProps={{
-          value: balance,
+          value: carriedBalance ?? balance,
           onPress: onMax,
           // During a protocol switch the on-screen balance still belongs
           // to the previous protocol/network — show the built-in balance
-          // skeleton instead of a stale value that jumps on load.
-          loading:
-            Boolean(balanceLoading) ||
-            Boolean(isStakeAssetLoading) ||
-            (Boolean(footerActionOverride?.loading) && !offerSwitch),
+          // skeleton instead of a stale value that jumps on load. The
+          // same token's balance is the same one: it stays
+          loading: carriedBalance === undefined && isOwnBalanceLoading,
         }}
         inputProps={{
           placeholder: '0',
@@ -6130,12 +6200,12 @@ export function UniversalStake({
         }}
         enableMaxAmount
         usePercentageKeyboardAccessory
-        inAppKeypad={isInAppKeypad}
         onAmountFocusChange={onAmountFocusChange}
         onSelectPercentageStage={onSelectPercentageStage}
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}
         onRefreshBalance={onRefreshBalance}
+        inAppKeypad={isInAppKeypad}
       />
       {amountInputDisabled ? (
         <Stack position="absolute" w="100%" h="100%" zIndex={1} />

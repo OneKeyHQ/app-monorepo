@@ -14,7 +14,10 @@ import {
 import { getCheckAmountAlertProps } from '@onekeyhq/kit/src/components/EarnAlertContent';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useBrowserAction } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
-import { StakingAmountInput } from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
+import {
+  StakingAmountInput,
+  useEarnAmountBoxCarry,
+} from '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { useManagePositionContext } from '../ManagePositionContext';
@@ -75,6 +78,28 @@ export function AmountInputSection({
   );
 
   const amountInputDisabled = isDisabled || approval.isFormInteractionLocked;
+  // The Earn window keeps what a supply's box shows for the next protocol's
+  // loading form (QA 054)
+  useEarnAmountBoxCarry(
+    isEarnForm &&
+      action === 'supply' &&
+      !isDisabled &&
+      tokenSelectorTriggerProps?.selectedTokenSymbol
+      ? {
+          title: actionLabel,
+          tokenSymbol: tokenSelectorTriggerProps.selectedTokenSymbol,
+          tokenImageUri: tokenSelectorTriggerProps.selectedTokenImageUri,
+          networkImageUri: tokenSelectorTriggerProps.selectedNetworkImageUri,
+          hasTokenPicker: Boolean(
+            tokenSelectorTriggerProps.onPress ||
+            tokenSelectorTriggerProps.popover?.content,
+          ),
+          fiatValue: currentValue,
+          currency: currencySymbol,
+          balance,
+        }
+      : undefined,
+  );
   const handleSelectPercentageStage = useCallback(
     (stage: number) => {
       if (!approval.isFormInteractionLocked) {

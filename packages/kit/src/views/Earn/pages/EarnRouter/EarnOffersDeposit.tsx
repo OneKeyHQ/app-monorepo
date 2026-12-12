@@ -39,6 +39,7 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 
+import { EarnAmountBoxCarryContext } from '../../../Staking/components/StakingAmountInput';
 import { ProtocolSwitchRow } from '../../../Staking/components/UniversalStake';
 import {
   EarnFormCompactContext,
@@ -118,6 +119,7 @@ import { warmEarnDepositFormData } from './warmEarnDepositFormData';
 
 import type { IEarnDepositDoneInfo } from './EarnDepositDone';
 import type { IEarnNetworkAssets } from './useEarnNetworkAssets';
+import type { IEarnAmountBoxCarry } from '../../../Staking/components/StakingAmountInput';
 import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import type { IHeaderRightViewProps } from '../../../Staking/pages/ManagePosition/components/HeaderRight';
 import type {
@@ -197,9 +199,29 @@ function EarnOfferRoutes({
   onHoverIn: (offer: IEarnDesktopHoldOffer) => void;
 }) {
   const intl = useIntl();
+  // The card picked comes whole into view: one half under the column's edge
+  // kept its frame cut off there (QA 108). The list scrolls in a browser
+  // window alone, where the cards are elements
+  const listRef = useRef<unknown>(null);
+  const hasPickedRef = useRef(false);
+  useEffect(() => {
+    const list = listRef.current as Partial<HTMLElement> | null;
+    if (!selectedKey || !list?.querySelectorAll) return;
+    const isFirstPick = !hasPickedRef.current;
+    hasPickedRef.current = true;
+    const testID = `earn-offer-${selectedKey}`;
+    const card = Array.from(
+      list.querySelectorAll<HTMLElement>('[data-testid^="earn-offer-"]'),
+    ).find((element) => element.getAttribute('data-testid') === testID);
+    card?.scrollIntoView?.({
+      block: 'nearest',
+      behavior: isFirstPick ? 'auto' : 'smooth',
+    });
+  }, [selectedKey]);
   return (
     <YStack gap="$3">
       <YStack
+        ref={listRef as never}
         testID="earn-offer-routes"
         role="radiogroup"
         aria-label={intl.formatMessage({ id: ETranslations.global_protocol })}
@@ -1056,6 +1078,21 @@ function EarnOffersDepositContent({
     ? getOfferSymbol(selected, tokenSymbol)
     : tokenSymbol;
   const selectedLogo = logoOf(selectedSymbol) ?? logoURI;
+  // The amount box as the last protocol's form left it, drawn by the next
+  // one's loading form: whole while Pay with stays on the token it shows,
+  // else with its token and balance waiting (QA 054)
+  const amountBox = useMemo<{ current?: IEarnAmountBoxCarry }>(() => ({}), []);
+  const nextPayPlace = selected ? payPlaceOf(selected) : undefined;
+  const keepsPayToken = Boolean(
+    payToken &&
+    nextPayPlace &&
+    nextPayPlace.symbol.toLowerCase() === payToken.symbol.toLowerCase() &&
+    nextPayPlace.networkId === payToken.networkId,
+  );
+  const amountBoxCarry = useMemo(
+    () => ({ box: amountBox, keepsToken: keepsPayToken }),
+    [amountBox, keepsPayToken],
+  );
   // Kept from then on, so a refresh that reorders close rates doesn't swap
   // the form while it is being filled
   useEffect(() => {
@@ -1751,30 +1788,32 @@ function EarnOffersDepositContent({
     <EarnGuideFooterSlotContext.Provider value={guideWindow.footerSlot}>
       <EarnFormRunningContext.Provider value={beginRunning}>
         <EarnOutcomeCarryContext.Provider value={outcomeCarry}>
-          <OfferDepositForm
-            // Another network's offer starts the form over on its network
-            key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
-              selected,
-              selectedSymbol,
-            )}`}
-            offer={selected}
-            symbol={selectedSymbol}
-            networkId={getOfferNetworkId(selected) || networkId}
-            logoURI={selectedLogo}
-            logoOf={logoOf}
-            initialAmount={startAmount}
-            payWith={payWith}
-            offerSwitch={offerSwitch}
-            onAmountChange={handleAmountChange}
-            onHeaderRightChange={onHeaderRightChange}
-            onDeposited={handleDeposited}
-            footerActionOverride={
-              unavailableAction ??
-              guideWindow.footerAction ??
-              footerActionOverride
-            }
-            utm={utm}
-          />
+          <EarnAmountBoxCarryContext.Provider value={amountBoxCarry}>
+            <OfferDepositForm
+              // Another network's offer starts the form over on its network
+              key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
+                selected,
+                selectedSymbol,
+              )}`}
+              offer={selected}
+              symbol={selectedSymbol}
+              networkId={getOfferNetworkId(selected) || networkId}
+              logoURI={selectedLogo}
+              logoOf={logoOf}
+              initialAmount={startAmount}
+              payWith={payWith}
+              offerSwitch={offerSwitch}
+              onAmountChange={handleAmountChange}
+              onHeaderRightChange={onHeaderRightChange}
+              onDeposited={handleDeposited}
+              footerActionOverride={
+                unavailableAction ??
+                guideWindow.footerAction ??
+                footerActionOverride
+              }
+              utm={utm}
+            />
+          </EarnAmountBoxCarryContext.Provider>
         </EarnOutcomeCarryContext.Provider>
       </EarnFormRunningContext.Provider>
     </EarnGuideFooterSlotContext.Provider>
