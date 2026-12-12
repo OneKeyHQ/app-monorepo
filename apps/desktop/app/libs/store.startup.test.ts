@@ -406,6 +406,7 @@ describe('desktop startup with persisted state', () => {
         isBleQuitStarted: () => false,
         isSoftRestarting: () => false,
         setAppReady: jest.fn(),
+        onReloadLimitReached: jest.fn(),
       });
       callback(undefined, { reason, exitCode: 0 });
       return state.bootFailed;
