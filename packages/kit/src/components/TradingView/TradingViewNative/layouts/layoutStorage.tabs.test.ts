@@ -33,6 +33,31 @@ function mockStuckFor() {
   return holder.mockLayoutTabsStuckFor;
 }
 
+// Keys whose next write storage takes but finishes only once it is let go.
+function mockHeldFor() {
+  const holder = globalThis as unknown as {
+    mockLayoutTabsHeldFor?: Map<
+      string,
+      { taken: () => void; letGo: Promise<void> }
+    >;
+  };
+  holder.mockLayoutTabsHeldFor ??= new Map();
+  return holder.mockLayoutTabsHeldFor;
+}
+
+function holdNextWrite(key: string) {
+  let letGo: () => void = () => undefined;
+  const taken = new Promise<void>((resolve) => {
+    mockHeldFor().set(key, {
+      taken: resolve,
+      letGo: new Promise((done) => {
+        letGo = done;
+      }),
+    });
+  });
+  return { taken, letGo };
+}
+
 // What the tabs logged.
 function mockLogged() {
   const holder = globalThis as unknown as { mockLayoutTabsLogged?: string[] };
@@ -54,18 +79,31 @@ function mockStorageRequest<T>(run: () => T) {
   });
 }
 
+async function waitRequests(requests: number) {
+  for (let i = 0; i < requests; i += 1) {
+    await mockStorageRequest(() => undefined);
+  }
+}
+
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
   default: {
     getItem: (key: string) =>
       mockStorageRequest(() => mockSharedStorage().get(key) ?? null),
-    setItem: (key: string, value: string) =>
-      mockStorageRequest(() => {
+    setItem: async (key: string, value: string) => {
+      const held = mockHeldFor().get(key);
+      if (held) {
+        mockHeldFor().delete(key);
+        held.taken();
+        await held.letGo;
+      }
+      return mockStorageRequest(() => {
         if (mockFullFor().has(key)) {
           throw new DOMException(`No room for ${key}.`, 'QuotaExceededError');
         }
         mockSharedStorage().set(key, value);
-      }),
+      });
+    },
     removeItem: (key: string) =>
       mockStorageRequest(() => {
         if (mockStuckFor().has(key)) {
@@ -138,6 +176,7 @@ beforeEach(() => {
   mockSharedStorage().clear();
   mockFullFor().clear();
   mockStuckFor().clear();
+  mockHeldFor().clear();
   mockLogged().length = 0;
   installNavigator({ locks: createFakeLocks() });
 });
@@ -233,17 +272,12 @@ describe('layout drawing changes across tabs', () => {
       const editing = editor === 'the same tab' ? tab : openTab();
       await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
 
-      const wait = async (requests: number) => {
-        for (let i = 0; i < requests; i += 1) {
-          await mockStorageRequest(() => undefined);
-        }
-      };
       const drop = async () => {
-        await wait(Math.max(0, -gap));
+        await waitRequests(Math.max(0, -gap));
         await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
       };
       const edit = async () => {
-        await wait(Math.max(0, gap));
+        await waitRequests(Math.max(0, gap));
         await editing.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]');
       };
       await Promise.all([drop(), edit()]);
@@ -264,6 +298,88 @@ describe('layout drawing changes across tabs', () => {
     },
   );
 
+  it('drops an edit another tab is still storing', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const first = openTab();
+    const second = openTab();
+
+    // The backup has the edit's entry already, storage not yet its drawings.
+    const write = holdNextWrite(BTC_KEY);
+    const edit = second.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+    await write.taken;
+    expect(mockSharedStorage().has(BACKUP_KEY)).toBe(true);
+
+    const drop = first.discardTradingViewNativeLayoutDrawingChanges(
+      'perps',
+      'l1',
+    );
+    // Time enough for the whole drop, unless it waits for the edit.
+    await waitRequests(10);
+    write.letGo();
+    await Promise.all([edit, drop]);
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    await expect(
+      first.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(false);
+  });
+
+  // An edit and a drop on one tab share the drawings' queue and the backup's
+  // lock: neither may hold the one while it waits for the other.
+  it('drops edits the same tab still has queued', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const tab = openTab();
+
+    const write = holdNextWrite(BTC_KEY);
+    const edits = [
+      tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]'),
+      tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]'),
+    ];
+    await write.taken;
+    const drop = tab.discardTradingViewNativeLayoutDrawingChanges(
+      'perps',
+      'l1',
+    );
+    await waitRequests(10);
+    write.letGo();
+    await Promise.all([...edits, drop]);
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    await expect(
+      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(false);
+  });
+
+  it('keeps edits the same tab makes halfway through a drop', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const tab = openTab();
+    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+    await tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
+
+    // Storage is putting one token's drawings back, the other's turn is next.
+    const write = holdNextWrite(BTC_KEY);
+    const drop = tab.discardTradingViewNativeLayoutDrawingChanges(
+      'perps',
+      'l1',
+    );
+    await write.taken;
+    const edits = [
+      tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]'),
+      tab.writeChartLocalStorage(ETH_KEY, '["ETH line 2"]'),
+    ];
+    await waitRequests(10);
+    write.letGo();
+    await Promise.all([drop, ...edits]);
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line 2"]');
+    expect(mockSharedStorage().get(ETH_KEY)).toBe('["ETH line 2"]');
+    await expect(
+      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(true);
+
+    // They are changes of their own, over the drawings as put back.
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+  });
+
   it('keeps what it could not put back for another try', async () => {
     mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
     const tab = openTab();
@@ -278,6 +394,10 @@ describe('layout drawing changes across tabs', () => {
     await expect(
       tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
     ).resolves.toBe(true);
+    // An edit turned down the same way is reported and holds nothing up.
+    await expect(
+      tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]'),
+    ).rejects.toMatchObject({ name: 'QuotaExceededError' });
 
     // Once there is room again, the same drop puts everything back.
     mockFullFor().clear();

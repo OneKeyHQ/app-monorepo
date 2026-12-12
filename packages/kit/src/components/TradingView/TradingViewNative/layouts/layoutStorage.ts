@@ -222,7 +222,8 @@ const backupQueues = new Map<string, Promise<void>>();
 // It is not the layout flows' turn lock: a turn changes the backup itself as
 // it saves or drops the changes, and puts drawings back behind the writes
 // that record here, so each would wait for the other. Without Web Locks only
-// this runtime's changes take turns.
+// this runtime's changes take turns. `change` never waits for the write queue
+// of a drawings key: edits and drops hold theirs as they come here.
 function changeDrawingBackup<T>(
   backupKey: string,
   change: () => Promise<T>,
@@ -357,6 +358,7 @@ let stopObservingDrawings: (() => void) | undefined;
 function recordDrawingBackup(
   key: string,
   previous: () => Promise<string | null>,
+  write: () => Promise<void>,
 ) {
   const owner = getDrawingKeyOwner(key);
   if (!owner) return;
@@ -368,11 +370,15 @@ function recordDrawingBackup(
   // Two tokens' drawings can change at once: each change adds its own entry.
   return changeDrawingBackup(backupKey, async () => {
     const backup = await readDrawingBackup(owner.namespace, owner.layoutId);
-    if (key in backup) return;
-    backup[key] = await previous();
-    await writeChartLocalStorage(backupKey, JSON.stringify(backup), {
-      silent: true,
-    });
+    if (!(key in backup)) {
+      backup[key] = await previous();
+      await writeChartLocalStorage(backupKey, JSON.stringify(backup), {
+        silent: true,
+      });
+    }
+    // Under the same lock, so a drop or save in another tab never takes the
+    // entry of an edit whose drawings are still on their way.
+    await write();
   });
 }
 
