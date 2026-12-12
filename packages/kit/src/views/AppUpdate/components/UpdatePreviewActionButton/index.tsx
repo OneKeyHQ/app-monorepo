@@ -5,9 +5,11 @@ import { useIntl } from 'react-intl';
 import type { IPageFooterProps } from '@onekeyhq/components';
 import { Page, YStack } from '@onekeyhq/components';
 import {
+  canShowDesktopPackageDetails,
   useAppUpdateInfo,
   useDownloadPackage,
 } from '@onekeyhq/kit/src/components/AppUpdate';
+import { openDesktopUpdateDetails } from '@onekeyhq/kit/src/components/AppUpdate/openDesktopUpdateDetails';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
@@ -82,6 +84,19 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
         ) {
           void downloadPackage({ userInitiated: true });
         }
+        if (
+          !isForceUpdate &&
+          canShowDesktopPackageDetails(appUpdateInfo.data)
+        ) {
+          navigation.popStack();
+          if (currentStatus === EAppUpdateStatus.ready) {
+            void openDesktopUpdateDetails(appUpdateInfo.data, {
+              formatMessage: (descriptor) => intl.formatMessage(descriptor),
+              waitForOverlayExit: true,
+            });
+          }
+          return;
+        }
         navigation.push(EAppUpdateRoutes.DownloadVerify, {
           isForceUpdate,
         });
@@ -91,6 +106,7 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
     appUpdateInfo.data,
     downloadASC,
     downloadPackage,
+    intl,
     isForceUpdate,
     navigation,
     shouldOpenStore,

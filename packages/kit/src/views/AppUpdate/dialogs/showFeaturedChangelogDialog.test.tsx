@@ -16,6 +16,12 @@ const mockClose = jest.fn<Promise<void>, []>();
 const mockRelease = jest.fn();
 const mockPushModal = jest.fn();
 const mockOpenSupport = jest.fn(async () => {});
+const mockDownloadPackage = jest.fn();
+const mockDownloadASC = jest.fn();
+const mockOpenUrlExternal = jest.fn<void, unknown[]>();
+const mockOpenDesktopUpdateDetails = jest
+  .fn<Promise<boolean>, unknown[]>()
+  .mockResolvedValue(true);
 let mockAcceptHandoff: (accepted: boolean) => void = () => {};
 const mockWaitForHandoff = jest.fn(
   () =>
@@ -24,10 +30,24 @@ const mockWaitForHandoff = jest.fn(
     }),
 );
 let mockNative = false;
+let mockDesktop = false;
+let mockLiveLocked = true;
+let mockFileType = 1;
 let mockContainerProps: IDialogContainerProps;
-const mockUpdateInfo = {
+let mockUpdateInfo: {
+  latestVersion: string;
+  jsBundleVersion?: string;
+  status?: string;
+  updateStrategy: number;
+  downloadUrl?: string;
+  storeUrl?: string;
+  jsBundle?: { downloadUrl?: string };
+  featuredChangelog: { features: Array<{ title: string }> };
+} = {
   latestVersion: '99.0.0',
+  status: 'notify',
   updateStrategy: 1,
+  downloadUrl: 'https://cdn.onekey.so/OneKey-99.0.0.dmg',
   featuredChangelog: { features: [{ title: 'Test update' }] },
 };
 
@@ -66,10 +86,28 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore', () => ({
   jotaiDefaultStore: { get: () => mockUpdateInfo },
 }));
 jest.mock('@onekeyhq/shared/src/appUpdate', () => ({
-  EAppUpdateStatus: { notify: 'notify' },
-  EUpdateStrategy: { force: 1 },
-  EUpdateFileType: { appShell: 1 },
-  getUpdateFileType: () => 1,
+  EAppUpdateStatus: {
+    notify: 'notify',
+    done: 'done',
+    failed: 'failed',
+    updateIncomplete: 'updateIncomplete',
+    downloadPackage: 'downloadPackage',
+    downloadPackageFailed: 'downloadPackageFailed',
+    downloadASCFailed: 'downloadASCFailed',
+    verifyASCFailed: 'verifyASCFailed',
+    verifyPackageFailed: 'verifyPackageFailed',
+    manualInstall: 'manualInstall',
+    ready: 'ready',
+  },
+  EUpdateStrategy: {
+    silent: 0,
+    force: 1,
+    manual: 2,
+    seamless: 3,
+  },
+  EUpdateFileType: { appShell: 1, jsBundle: 2 },
+  getUpdateFileType: () => mockFileType,
+  isUsableUpdateDownloadUrl: (url?: string) => !!url?.startsWith('https://'),
   isAllowedFeaturedHref: () => false,
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
@@ -81,20 +119,30 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     get isNative() {
       return mockNative;
     },
+    get isDesktop() {
+      return mockDesktop;
+    },
   },
 }));
 jest.mock('@onekeyhq/shared/src/utils/notificationsUtils', () => ({
   parseNotificationPayload: jest.fn(),
 }));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
-  openUrlExternal: jest.fn(),
+  openUrlExternal: (...args: unknown[]) => mockOpenUrlExternal(...args),
 }));
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: { serviceAppUpdate: { fetchAppUpdateInfo: jest.fn() } },
 }));
+jest.mock('../../../components/AppUpdate/openDesktopUpdateDetails', () => ({
+  openDesktopUpdateDetails: (...args: unknown[]) =>
+    mockOpenDesktopUpdateDetails(...args),
+}));
 jest.mock('../../../components/AppUpdate/useDownloadPackage', () => ({
-  useDownloadPackage: () => ({ downloadPackage: jest.fn() }),
+  useDownloadPackage: () => ({
+    downloadPackage: mockDownloadPackage,
+    downloadASC: mockDownloadASC,
+  }),
 }));
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -108,17 +156,24 @@ jest.mock('../components/FeaturedCarousel', () => ({
 }));
 jest.mock('../components/FeaturedFooter', () => ({
   FeaturedFooter: ({
+    onCtaPress,
     onContactSupportPress,
   }: {
-    onContactSupportPress: () => void;
-  }) => <button onClick={onContactSupportPress}>Contact support</button>,
+    onCtaPress?: () => void;
+    onContactSupportPress?: () => void;
+  }) => (
+    <>
+      <button onClick={onCtaPress}>Download and verify</button>
+      <button onClick={onContactSupportPress}>Contact support</button>
+    </>
+  ),
 }));
 jest.mock('../hooks/useForceUpdateContactSupport', () => ({
   markPendingContactSupportHandoff: jest.fn(),
   waitForContactSupportHandoff: () => mockWaitForHandoff(),
   useForceUpdateContactSupport: () => ({
     updateInfo: mockUpdateInfo,
-    isForceUpdate: true,
+    isForceUpdate: mockLiveLocked,
     handleContactSupport: mockOpenSupport,
   }),
 }));
@@ -128,6 +183,16 @@ describe.each([false, true])(
   (native) => {
     beforeEach(() => {
       mockNative = native;
+      mockDesktop = false;
+      mockLiveLocked = true;
+      mockFileType = 1;
+      mockUpdateInfo = {
+        latestVersion: '99.0.0',
+        status: 'notify',
+        updateStrategy: 1,
+        downloadUrl: 'https://cdn.onekey.so/OneKey-99.0.0.dmg',
+        featuredChangelog: { features: [{ title: 'Test update' }] },
+      };
       jest.clearAllMocks();
       jest.useFakeTimers();
       jest.mocked(Dialog.show).mockReturnValue({
@@ -180,3 +245,195 @@ describe.each([false, true])(
     });
   },
 );
+
+describe('featured pre-install CTA desktop capsule consolidation (change #1)', () => {
+  beforeEach(() => {
+    mockNative = false;
+    mockDesktop = true;
+    mockLiveLocked = false;
+    mockFileType = 1;
+    mockUpdateInfo = {
+      latestVersion: '6.9.0',
+      status: 'notify',
+      updateStrategy: 2,
+      downloadUrl: 'https://cdn.onekey.so/OneKey-6.9.0.dmg',
+      featuredChangelog: { features: [{ title: 'Desktop update' }] },
+    };
+    jest.clearAllMocks();
+    mockClose.mockResolvedValue(undefined);
+    mockOpenDesktopUpdateDetails.mockResolvedValue(true);
+    jest.useFakeTimers();
+    jest.mocked(Dialog.show).mockReturnValue({
+      close: mockClose,
+      isExist: () => true,
+      getForm: () => undefined,
+    });
+  });
+
+  afterEach(() => jest.useRealTimers());
+
+  function openAndRender() {
+    showFeaturedChangelogDialog({ isPreInstall: true });
+    const props = jest.mocked(Dialog.show).mock.calls[0][0];
+    const container = props.dialogContainer?.({ ref: { current: null } });
+    render(<>{container}</>);
+  }
+
+  it('desktop + capsule-managed + notify starts download and closes dialog without opening DownloadVerify', async () => {
+    openAndRender();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Download and verify' }),
+      );
+      await jest.advanceTimersByTimeAsync(500);
+    });
+
+    expect(mockDownloadPackage).toHaveBeenCalledWith();
+    expect(mockClose).toHaveBeenCalledTimes(1);
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
+  });
+
+  it('desktop + capsule-managed + downloadASCFailed calls downloadASC and closes without DownloadVerify', async () => {
+    mockUpdateInfo.status = 'downloadASCFailed';
+    openAndRender();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Download and verify' }),
+      );
+      await jest.advanceTimersByTimeAsync(500);
+    });
+
+    expect(mockDownloadASC).toHaveBeenCalledTimes(1);
+    expect(mockDownloadPackage).not.toHaveBeenCalled();
+    expect(mockClose).toHaveBeenCalledTimes(1);
+    expect(mockPushModal).not.toHaveBeenCalled();
+  });
+
+  it.each(['downloadPackageFailed', 'failed'])(
+    'desktop + capsule-managed + %s calls userInitiated downloadPackage and closes without DownloadVerify',
+    async (status) => {
+      mockUpdateInfo.status = status;
+      openAndRender();
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Download and verify' }),
+        );
+        await jest.advanceTimersByTimeAsync(500);
+      });
+
+      expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+      expect(mockClose).toHaveBeenCalledTimes(1);
+      expect(mockPushModal).not.toHaveBeenCalled();
+    },
+  );
+
+  it('desktop + capsule-managed + ready closes dialog and opens desktop details instead of silently disappearing', async () => {
+    mockUpdateInfo.status = 'ready';
+    openAndRender();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Download and verify' }),
+      );
+      await jest.advanceTimersByTimeAsync(500);
+    });
+
+    expect(mockDownloadPackage).not.toHaveBeenCalled();
+    expect(mockClose).toHaveBeenCalledTimes(1);
+    expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledWith(
+      mockUpdateInfo,
+      expect.objectContaining({ waitForOverlayExit: true }),
+    );
+    expect(mockPushModal).not.toHaveBeenCalled();
+  });
+
+  it('desktop + force keeps closing dialog and pushing locked DownloadVerify', async () => {
+    mockLiveLocked = true;
+    mockUpdateInfo.updateStrategy = 1;
+    openAndRender();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Download and verify' }),
+      );
+      await jest.advanceTimersByTimeAsync(500);
+    });
+
+    expect(mockDownloadPackage).toHaveBeenCalledWith();
+    expect(mockClose).toHaveBeenCalledTimes(1);
+    expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.AppUpdateModal, {
+      screen: EAppUpdateRoutes.DownloadVerify,
+      params: { isForceUpdate: true },
+    });
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
+  });
+
+  it('desktop + force dynamically downgraded by whitelist uses capsule flow once unlocked', async () => {
+    mockLiveLocked = false;
+    mockUpdateInfo.updateStrategy = 2;
+    openAndRender();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Download and verify' }),
+      );
+      await jest.advanceTimersByTimeAsync(500);
+    });
+
+    expect(mockDownloadPackage).toHaveBeenCalledWith();
+    expect(mockClose).toHaveBeenCalledTimes(1);
+    expect(mockPushModal).not.toHaveBeenCalled();
+  });
+
+  it('desktop + jsBundle keeps pushing DownloadVerify', async () => {
+    mockFileType = 2;
+    mockUpdateInfo.jsBundle = {
+      downloadUrl: 'https://cdn.onekey.so/bundle.zip',
+    };
+    openAndRender();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Download and verify' }),
+      );
+      await jest.advanceTimersByTimeAsync(500);
+    });
+
+    expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.AppUpdateModal, {
+      screen: EAppUpdateRoutes.DownloadVerify,
+      params: { isForceUpdate: false },
+    });
+  });
+
+  it('desktop + storeUrl keeps opening external store', async () => {
+    mockUpdateInfo.storeUrl = 'https://apps.apple.com/app/onekey';
+    openAndRender();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Download and verify' }),
+      );
+      await jest.advanceTimersByTimeAsync(500);
+    });
+
+    expect(mockOpenUrlExternal).toHaveBeenCalledWith(
+      'https://apps.apple.com/app/onekey',
+      { useSystemBrowser: true },
+    );
+    expect(mockPushModal).not.toHaveBeenCalled();
+  });
+
+  it('mobile + optional appShell keeps pushing DownloadVerify', async () => {
+    mockDesktop = false;
+    mockNative = true;
+    openAndRender();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Download and verify' }),
+      );
+      await jest.advanceTimersByTimeAsync(500);
+    });
+
+    expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.AppUpdateModal, {
+      screen: EAppUpdateRoutes.DownloadVerify,
+      params: { isForceUpdate: false },
+    });
+  });
+});

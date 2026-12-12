@@ -8,6 +8,7 @@ import {
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import { __resetDesktopUpdateDetailsForTests } from './openDesktopUpdateDetails.desktop';
 import { registerUpdateDetailsHost } from './updateDetailsHost';
 import { useDesktopUpdateMenu as useNonDesktopUpdateMenu } from './useDesktopUpdateMenu';
 import { useDesktopUpdateMenu } from './useDesktopUpdateMenu.desktop';
@@ -101,7 +102,8 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: { update: { app: { log: jest.fn() } } },
 }));
 
-beforeEach(() => {
+beforeEach(async () => {
+  await __resetDesktopUpdateDetailsForTests();
   jest.clearAllMocks();
   mockLocked = false;
   mockProtected = false;

@@ -51,7 +51,11 @@ import { parseNotificationPayload } from '@onekeyhq/shared/src/utils/notificatio
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
-import { isForceUpdateStrategy } from '../../../components/AppUpdate/updateStrategy';
+import { openDesktopUpdateDetails } from '../../../components/AppUpdate/openDesktopUpdateDetails';
+import {
+  canShowDesktopPackageDetails,
+  isForceUpdateStrategy,
+} from '../../../components/AppUpdate/updateStrategy';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { handleDeepLinkUrl } from '../../../routes/config/deeplink';
@@ -233,6 +237,16 @@ function useFeaturedCta({
         ) {
           void downloadPackage({ userInitiated: true });
         }
+        if (!isLocked && canShowDesktopPackageDetails(appUpdateInfo)) {
+          await closeDialog();
+          if (status === EAppUpdateStatus.ready) {
+            void openDesktopUpdateDetails(appUpdateInfo, {
+              formatMessage: (descriptor) => intl.formatMessage(descriptor),
+              waitForOverlayExit: true,
+            });
+          }
+          return;
+        }
         const release = acquireDeferredGuideBlocker();
         try {
           await closeDialog();
@@ -259,6 +273,8 @@ function useFeaturedCta({
     await closeDialog();
     setTimeout(() => dispatchFeatureCta(activeFeature), 300);
   }, [
+    appUpdateInfo,
+    intl,
     preview,
     isPreInstall,
     isLocked,
