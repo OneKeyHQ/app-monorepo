@@ -121,6 +121,7 @@ function RawPopover({
   renderContent,
   floatingPanelProps,
   sheetProps,
+  sheetContentHeight,
   sheetContentScrollable = true,
   openPopover,
   closePopover,
@@ -198,6 +199,11 @@ function RawPopover({
           1,
           (viewportHeight * (sheetProps?.snapPoints?.[0] ?? 80)) / 100,
         ),
+        sheetContentHeight === undefined
+          ? Infinity
+          : Math.ceil(sheetContentHeight) +
+              sheetHeaderHeight +
+              (bottom || SHEET_BOTTOM_MARGIN),
       )
     : undefined;
   const sheetScrollViewMaxHeight = Math.max(

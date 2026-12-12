@@ -3,14 +3,19 @@
  */
 import type { ChangeEvent, ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { SelectSearchableList } from './SelectSearchableList';
 
 import type { ISelectItem } from './type';
+import type { LayoutChangeEvent } from 'react-native';
 
 const mockScrollToOffset = jest.fn();
-const mockListProps = jest.fn();
+const mockListProps = jest.fn<
+  void,
+  [{ onContentSizeChange?: (width: number, height: number) => void }]
+>();
+const mockStackLayout = jest.fn<void, [(event: LayoutChangeEvent) => void]>();
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: () => 'No results' }),
@@ -20,14 +25,29 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: { isNative: true },
 }));
 jest.mock('../../primitives', () => {
-  const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
+  const Box = ({
+    children,
+    onLayout,
+  }: {
+    children?: ReactNode;
+    onLayout?: (event: LayoutChangeEvent) => void;
+  }) => {
+    if (onLayout) mockStackLayout(onLayout);
+    return <div>{children}</div>;
+  };
   return { Stack: Box, SizableText: Box };
 });
 jest.mock('../../layouts', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
     ListView: React.forwardRef(
-      (props: { data: ISelectItem[] }, ref: React.Ref<unknown>) => {
+      (
+        props: {
+          data: ISelectItem[];
+          onContentSizeChange?: (width: number, height: number) => void;
+        },
+        ref: React.Ref<unknown>,
+      ) => {
         mockListProps(props);
         React.useImperativeHandle(ref, () => ({
           scrollToOffset: mockScrollToOffset,
@@ -92,4 +112,40 @@ it('starts each new search at the top without moving or remounting the search fi
       }),
     }),
   );
+});
+
+it('uses the unfiltered list height while retaining the search field', () => {
+  const onSheetContentHeightChange = jest.fn();
+  render(
+    <SelectSearchableList
+      items={items}
+      renderItem={renderItem}
+      isSheet
+      onSheetContentHeightChange={onSheetContentHeightChange}
+    />,
+  );
+
+  const searchLayout = mockStackLayout.mock.lastCall?.[0];
+  const measureList = () =>
+    mockListProps.mock.lastCall?.[0].onContentSizeChange;
+  act(() => {
+    searchLayout?.({
+      nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 50 } },
+    } as LayoutChangeEvent);
+    measureList()?.(300, 260);
+  });
+  expect(onSheetContentHeightChange).toHaveBeenLastCalledWith(310);
+  onSheetContentHeightChange.mockClear();
+
+  const input = screen.getByRole('textbox', { name: 'Search' });
+  fireEvent.change(input, { target: { value: 'z' } });
+  act(() => measureList()?.(300, 150));
+  fireEvent.change(input, { target: { value: 'unmatched' } });
+  act(() => measureList()?.(300, 55));
+  expect(onSheetContentHeightChange).not.toHaveBeenCalled();
+  expect(screen.getByRole('textbox', { name: 'Search' })).toBe(input);
+
+  fireEvent.change(input, { target: { value: '' } });
+  act(() => measureList()?.(300, 280));
+  expect(onSheetContentHeightChange).toHaveBeenLastCalledWith(330);
 });

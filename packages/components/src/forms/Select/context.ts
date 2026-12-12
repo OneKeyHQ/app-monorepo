@@ -27,6 +27,7 @@ export type IContextType = {
   offset?: IPopoverProps['offset'];
   usingPercentSnapPoints?: boolean;
   searchable?: boolean;
+  fitSearchableSheet?: boolean;
   searchPlaceholder?: string;
 };
 export const SelectContext = createContext<IContextType>({} as IContextType);
