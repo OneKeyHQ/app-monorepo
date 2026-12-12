@@ -178,15 +178,16 @@ describe('perps floating chart instrument', () => {
     });
     expect(savedIntervals()).toEqual(['15', '240']);
 
-    // Left on 3m in TradingView, which the window's own chart does not have.
+    // Left on 3m in TradingView, which the window opens on too.
     mockSetObject.mockClear();
     mockStoredInterval = '3';
     startPerpsFloatingChartOnInterval({
       chartMode: 'tradingView',
       coin: 'BTC',
     });
-    expect(mockSetObject).not.toHaveBeenCalled();
+    expect(savedIntervals()).toEqual(['3']);
     // The Original chart shows its default meanwhile.
+    mockSetObject.mockClear();
     startPerpsFloatingChartOnInterval({ chartMode: 'native', coin: 'BTC' });
     expect(savedIntervals()).toEqual(['60']);
   });

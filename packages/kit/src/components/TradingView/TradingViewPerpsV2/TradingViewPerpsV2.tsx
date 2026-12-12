@@ -53,6 +53,7 @@ import type {
 } from './types';
 import type { IWebViewProps } from '../../WebView';
 import type { IElectronWebViewEvents, IWebViewRef } from '../../WebView/types';
+import type { ITradingViewNativeIntervalStorageNamespace } from '../TradingViewNative/data/tradingViewNativeIntervalStorage';
 import type { IJsBridgeReceiveHandler } from '@onekeyfe/cross-inpage-provider-types';
 import type { WebViewProps } from 'react-native-webview';
 import type {
@@ -73,6 +74,18 @@ interface IBaseTradingViewPerpsV2Props {
   onChartSwitch?: () => void;
   /** Extra control at the end of the desktop controls row. */
   nativeControlsTrailing?: ReactNode;
+  /**
+   * Where the native controls keep the chart's interval, by default the
+   * page's: a chart with an interval of its own, such as the floating
+   * window's, names its own.
+   */
+  intervalStorageNamespace?: ITradingViewNativeIntervalStorageNamespace;
+  /**
+   * Show the chart in a plain frame that talks to the app as on the web, where
+   * the platform's own web view cannot be used, e.g. the desktop app's
+   * floating window.
+   */
+  webFrame?: boolean;
   /** Extra control at the end of the mobile controls row. */
   mobileToolbarExtra?: ReactNode;
   webviewKey?: string;
@@ -303,6 +316,8 @@ export function TradingViewPerpsV2(
     onNativeChartFullscreenChange,
     onChartSwitch,
     nativeControlsTrailing,
+    intervalStorageNamespace,
+    webFrame = false,
     mobileToolbarExtra,
     reloadOnSymbolChange = false,
     collapseChartExpandSignal,
@@ -324,6 +339,7 @@ export function TradingViewPerpsV2(
     controlsProps,
   } = usePerpsNativeChartControls({
     enabled: enableNativeChartControls,
+    intervalStorageNamespace,
     webRef,
   });
   const showNativeIndicatorsDialog =
@@ -356,11 +372,20 @@ export function TradingViewPerpsV2(
   }, []);
   const _webviewKey = useMemo(() => {
     const themeKey =
-      platformEnv.isDesktop || platformEnv.isNative ? '' : `${theme}-`;
+      !webFrame && (platformEnv.isDesktop || platformEnv.isNative)
+        ? ''
+        : `${theme}-`;
     return `${themeKey}${webviewKey || ''}-${accountMarksRevision}${
       reloadOnSymbolChange ? `-${symbol}` : ''
     }`;
-  }, [accountMarksRevision, reloadOnSymbolChange, symbol, theme, webviewKey]);
+  }, [
+    accountMarksRevision,
+    reloadOnSymbolChange,
+    symbol,
+    theme,
+    webFrame,
+    webviewKey,
+  ]);
   const [chartLinesReadyWebviewKey, setChartLinesReadyWebviewKey] = useState<
     string | null
   >(null);
@@ -503,6 +528,7 @@ export function TradingViewPerpsV2(
       ? PERPS_NATIVE_CHART_CONTROL_DISABLED_FEATURES
       : undefined,
     theme,
+    webFrame,
   });
   const isSpotDisplayNameSyncRequired =
     reloadOnSymbolChange && (!!displayPair || !!displayCoin);
@@ -871,6 +897,7 @@ export function TradingViewPerpsV2(
           style={tradingViewWebViewStyleProps.style}
           customReceiveHandler={customReceiveHandler}
           skipBackgroundBridge
+          webFrame={webFrame}
           onWebViewRef={onWebViewRef}
           onLoadEnd={handleLoadEnd}
           onLoadStart={handleLoadStart}

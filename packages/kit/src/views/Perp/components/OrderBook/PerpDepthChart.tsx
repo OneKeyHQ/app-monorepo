@@ -34,6 +34,7 @@ import {
   useTheme,
 } from '@onekeyhq/components';
 import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
+import { getOwnerWindow } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/web/ownerWindow';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -707,8 +708,7 @@ export function PerpDepthChart({
 }: IPerpDepthChartProps) {
   const intl = useIntl();
   const [{ width, height }, setLayout] = useState({ width: 0, height: 0 });
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    const next = event.nativeEvent.layout;
+  const applyLayout = useCallback((next: { width: number; height: number }) => {
     const nextWidth = Math.floor(next.width);
     const nextHeight = Math.floor(next.height);
     setLayout((prev) =>
@@ -717,6 +717,28 @@ export function PerpDepthChart({
         : { width: nextWidth, height: nextHeight },
     );
   }, []);
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => applyLayout(event.nativeEvent.layout),
+    [applyLayout],
+  );
+  const chartRef = useRef<ComponentRef<typeof YStack>>(null);
+  // In another window of the page, e.g. a floating one, the layout events
+  // still come from the page window's observer, which reports nothing while
+  // the page is in the background. That window's own observer keeps following
+  // the chart.
+  useEffect(() => {
+    if (platformEnv.isNative) return undefined;
+    const node = chartRef.current as unknown as HTMLElement | null;
+    const ownerWindow = getOwnerWindow(node);
+    if (!node || ownerWindow === globalThis || !ownerWindow.ResizeObserver) {
+      return undefined;
+    }
+    const observer = new ownerWindow.ResizeObserver(() =>
+      applyLayout(node.getBoundingClientRect()),
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [applyLayout]);
 
   const stale = status === 'stale';
   const failed = status === 'error';
@@ -847,6 +869,7 @@ export function PerpDepthChart({
 
   return (
     <YStack
+      ref={chartRef}
       testID="perp-depth-chart"
       width="100%"
       flex={1}

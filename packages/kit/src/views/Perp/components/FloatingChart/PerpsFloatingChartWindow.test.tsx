@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import { useContext } from 'react';
+import type { Context, ReactNode } from 'react';
 
 import { act, cleanup, render } from '@testing-library/react';
 
@@ -16,6 +17,15 @@ const mockMirrorDocument = jest.fn(
 );
 const mockCompareSymbolProvider = { getDefaultSymbols: jest.fn() };
 let mockChartProps: ITradingViewNativeProps | undefined;
+type IMockChartModeSelect = { value: string } | null;
+let mockChartModeSelect: IMockChartModeSelect = null;
+const mockChartSwitch = jest.fn();
+let mockMode = {
+  engine: 'native',
+  showsDepthChart: false,
+  select: { value: 'native' },
+  onChartSwitch: mockChartSwitch as (() => void) | undefined,
+};
 const mockStorage = new Map<string, unknown>();
 const mockStorageSet = jest.fn((key: string, value: unknown) =>
   mockStorage.set(key, value),
@@ -42,9 +52,47 @@ jest.mock('@onekeyhq/components', () => {
   );
   return { SizableText: Box, XStack: Box, YStack: Box };
 });
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls',
+  () => ({
+    TradingViewChartModeSelectContext: jest
+      .requireActual<typeof import('react')>('react')
+      .createContext(null),
+  }),
+);
+jest.mock('./PerpsFloatingChartModes', () => ({
+  usePerpsFloatingChartMode: () => mockMode,
+  PerpsFloatingTradingViewChart: ({
+    coin,
+    onChartSwitch,
+  }: {
+    coin: string;
+    onChartSwitch?: () => void;
+  }) => (
+    <div data-testid="floating-trading-view" data-switch={!!onChartSwitch}>
+      {coin}
+    </div>
+  ),
+  PerpsFloatingDepthChart: ({
+    coin,
+    engine,
+  }: {
+    coin: string;
+    engine: string;
+  }) => (
+    <div data-testid="floating-depth">
+      {coin} over {engine}
+    </div>
+  ),
+}));
 jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
   TradingViewNative: (props: ITradingViewNativeProps) => {
     mockChartProps = props;
+    const { TradingViewChartModeSelectContext } = jest.requireMock<{
+      TradingViewChartModeSelectContext: Context<IMockChartModeSelect>;
+    }>('@onekeyhq/kit/src/components/TradingView/TradingViewChartControls');
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    mockChartModeSelect = useContext(TradingViewChartModeSelectContext);
     const { source, testID } = props as ITradingViewNativeProps & {
       source: { coin: string };
     };
@@ -128,6 +176,13 @@ describe('floating chart window of the web and the desktop app', () => {
     jest.clearAllMocks();
     mockStorage.clear();
     mockChartProps = undefined;
+    mockChartModeSelect = null;
+    mockMode = {
+      engine: 'native',
+      showsDepthChart: false,
+      select: { value: 'native' },
+      onChartSwitch: mockChartSwitch,
+    };
   });
   afterEach(cleanup);
 
@@ -209,6 +264,37 @@ describe('floating chart window of the web and the desktop app', () => {
     unmount();
     render(<PerpsFloatingChartWindow coin="ETH" host={createHost(true)} />);
     expect(mockChartProps?.drawingToolsCollapse?.isCollapsed).toBe(false);
+  });
+
+  it("shows the window's own chart view and offers its switch", () => {
+    const host = createHost(true);
+    const { rerender } = render(
+      <PerpsFloatingChartWindow coin="BTC" host={host} />,
+    );
+    // The Original chart, with the window's view in its switch.
+    expect(mockChartProps?.onChartSwitch).toBe(mockChartSwitch);
+    expect(mockChartModeSelect).toBe(mockMode.select);
+
+    mockMode = {
+      ...mockMode,
+      engine: 'tradingView',
+      select: { value: 'tradingView' },
+    };
+    rerender(<PerpsFloatingChartWindow coin="ETH" host={host} />);
+    expect(find(host, 'floating-trading-view')?.textContent).toBe('ETH');
+    expect(find(host, 'perp-floating-chart-window-chart')).toBeNull();
+
+    // The depth chart keeps the engine it leaves for the switch.
+    mockMode = {
+      ...mockMode,
+      showsDepthChart: true,
+      select: { value: 'depth' },
+    };
+    rerender(<PerpsFloatingChartWindow coin="ETH" host={host} />);
+    expect(find(host, 'floating-depth')?.textContent).toBe(
+      'ETH over tradingView',
+    );
+    expect(find(host, 'floating-trading-view')).toBeNull();
   });
 
   describe('the name on the price label among compared symbols', () => {
