@@ -66,7 +66,8 @@ let homeFocused = true;
 let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
-const activePositions = [position];
+let activePositions = [position];
+const renderPosition = jest.fn();
 const getOrderDisplayLeverage = jest.fn(async () => 12);
 const order = {
   oid: 1,
@@ -391,9 +392,10 @@ const mocks = {
   '@onekeyhq/kit/src/hooks/useThemeVariant': { useThemeVariant: () => 'light' },
   '../components/Simple/SimpleNetworkAlert': { SimpleNetworkAlert: Empty },
   '../components/Simple/SimplePositionCard': {
-    SimplePositionSummary: ({ onPress }: { onPress: () => void }) => (
-      <Box testID="position" onPress={onPress} />
-    ),
+    SimplePositionSummary: ({ onPress }: { onPress: () => void }) => {
+      renderPosition();
+      return <Box testID="position" onPress={onPress} />;
+    },
   },
   '../components/Simple/SimpleTwapEntry': { SimpleTwapEntry: Empty },
 };
@@ -539,6 +541,30 @@ it('masks the account balance when privacy is enabled', () => {
     expect(balance.textContent).toBe('****');
   } finally {
     hideValue = false;
+  }
+});
+
+it('skips covered position rows and opens the latest position on return', () => {
+  const view = render(<PerpSimpleLayout />);
+  try {
+    homeFocused = false;
+    view.rerender(<PerpSimpleLayout />);
+    renderPosition.mockClear();
+    activePositions = [{ position: { coin: 'BTC', leverage: { value: 3 } } }];
+    view.rerender(<PerpSimpleLayout />);
+    expect(renderPosition).not.toHaveBeenCalled();
+    homeFocused = true;
+    view.rerender(<PerpSimpleLayout />);
+    fireEvent.click(view.getByTestId('position'));
+    expect(pushModal).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        params: expect.objectContaining({ coin: 'BTC' }),
+      }),
+    );
+  } finally {
+    homeFocused = true;
+    activePositions = [position];
   }
 });
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIsFocused, useNavigation } from '@react-navigation/core';
 import { BigNumber } from 'bignumber.js';
@@ -42,7 +42,10 @@ import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
-import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
+import type {
+  IPerpsAssetPosition,
+  IPerpsUniverse,
+} from '@onekeyhq/shared/types/hyperliquid';
 
 import { MarketWatchListProviderMirrorV2 } from '../../Market/MarketWatchListProviderMirrorV2';
 import { PerpActionButton } from '../components/PerpActionButton';
@@ -88,6 +91,29 @@ const PORTFOLIO_PERIOD_OPTIONS: {
 ];
 
 const SIMPLE_MARKETS_CACHE_KEY = 'perpsSimpleMarkets:v1';
+
+// The detail modal keeps the entire home header mounted, including offscreen rows.
+const SimplePositionRows = memo(
+  function SimplePositionRows({
+    positions,
+    onOpen,
+  }: {
+    positions: IPerpsAssetPosition[];
+    onOpen: (coin: string) => void;
+    isHomeFocused: boolean;
+  }) {
+    return positions.map((item) => (
+      <SimplePositionSummary
+        key={item.position.coin}
+        item={item}
+        onPress={() => onOpen(item.position.coin)}
+      />
+    ));
+  },
+  (previous, next) =>
+    !next.isHomeFocused ||
+    (previous.positions === next.positions && previous.onOpen === next.onOpen),
+);
 
 function SimpleAccountValueChart({
   data,
@@ -681,17 +707,14 @@ function PerpSimpleLayoutContent() {
                     <SimpleTwapEntry count={activeTwapOrders.length} />
                   </SimpleOrderList>
                 ) : null}
-                {activePortfolioTab === 'positions' && positions.length > 0
-                  ? positions.map((position) => (
-                      <SimplePositionSummary
-                        key={position.position.coin}
-                        item={position}
-                        onPress={() => {
-                          open(position.position.coin);
-                        }}
-                      />
-                    ))
-                  : null}
+                {activePortfolioTab === 'positions' && positions.length > 0 ? (
+                  <SimplePositionRows
+                    key={accountScopedAddress}
+                    isHomeFocused={isHomeFocused}
+                    positions={positions}
+                    onOpen={open}
+                  />
+                ) : null}
               </>
             )}
           </SimplePortfolioTabs>
