@@ -223,3 +223,19 @@ test('forbids snapshot install mode in privileged release, reusable release, and
     );
   }
 });
+
+test('checks both CLI entry points and rejects implicit secret inheritance', (t) => {
+  const f = fixture(t);
+  f.write(
+    '.github/workflows/cli-publish.yml',
+    'jobs:\n  standalone:\n    uses: ./.github/workflows/cli-macos-standalone.yml\n    secrets: inherit\n',
+  );
+  f.write(
+    '.github/workflows/cli-macos-standalone.yml',
+    'jobs:\n  package:\n    steps:\n      - uses: actions/checkout@v4\n',
+  );
+  const { errors } = f.check();
+  assert.equal(errors.length, 2);
+  assert.match(errors.join('\n'), /pass named secrets to standalone/u);
+  assert.match(errors.join('\n'), /unpinned action actions\/checkout@v4/u);
+});

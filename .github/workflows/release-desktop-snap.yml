@@ -9,6 +9,11 @@ on:
         type: boolean
         default: false
 
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
 env:
   # Release artifacts must ship the licensed brand font; fonts-sync fails
   # instead of falling back to the open-source face.
@@ -235,12 +240,7 @@ jobs:
       - name: Build and Sign Snap Linux
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
-          APPLEID: ${{ secrets.APPLEID }}
-          APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-          ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          CSC_LINK: './sign.p12'
           SNAP: true
         run: |
           cd apps/desktop

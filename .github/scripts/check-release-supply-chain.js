@@ -18,7 +18,7 @@ const YARN_RELEASE = /\.yarn\/releases\/[\w.-]+\.cjs/gu;
 // cache-refresh populates the Yarn package archive cache and clean Linux
 // SquashFS snapshot used by unprivileged PR checks.
 const RELEASE_ROOTS =
-  /^(?:release.*|daily-build.*|cache-refresh|lint|security-checks)\.ya?ml$/u;
+  /^(?:release.*|daily-build.*|cache-refresh|lint|security-checks|cli-publish|cli-macos-standalone)\.ya?ml$/u;
 const STRICT_INSTALL_WORKFLOWS =
   /^\.github\/workflows\/(?:release.*|daily-build.*|cache-refresh)\.ya?ml$/u;
 const INSTALL_DEPENDENCIES_DIR = '.github/actions/install-dependencies';
@@ -89,6 +89,13 @@ function checkStrictInstallSteps(root, file, document, errors) {
 function checkWorkflow(root, file, errors, yarnRelease, requireStrictInstall) {
   const document = YAML.parse(fs.readFileSync(path.join(root, file), 'utf8'));
   const local = [];
+  for (const [jobId, job] of Object.entries(document.jobs || {})) {
+    if (job.secrets === 'inherit') {
+      errors.push(
+        `${file}: pass named secrets to ${jobId} instead of inheriting all secrets`,
+      );
+    }
+  }
   for (const reference of actionReferences(document)) {
     assert.equal(
       typeof reference,

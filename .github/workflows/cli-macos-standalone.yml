@@ -19,6 +19,21 @@ on:
         type: boolean
         default: true
   workflow_call:
+    secrets:
+      APPLEID:
+        required: false
+      APPLEIDPASS:
+        required: false
+      ASC_PROVIDER:
+        required: false
+      CSC_KEY_PASSWORD:
+        required: false
+      DESKTOP_KEYS_SECRET:
+        required: false
+      KEYCHAIN_PASSWORD:
+        required: false
+      NPM_TOKEN:
+        required: false
     inputs:
       publish_to_npm:
         description: 'Publish generated darwin packages to npm'
@@ -60,12 +75,13 @@ jobs:
       CLI_MACOS_HARDENED_RUNTIME: true
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.x
           package-manager-cache: false
@@ -91,7 +107,7 @@ jobs:
           NODE
 
       - name: Restore Yarn cache from x
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.yarn-cache.outputs.path }}
           key: node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-${{ hashFiles('yarn.lock') }}
@@ -249,7 +265,7 @@ jobs:
           done
 
       - name: Upload standalone package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: onekey-cli-macos-standalone-${{ matrix.arch }}-${{ github.sha }}
           path: |

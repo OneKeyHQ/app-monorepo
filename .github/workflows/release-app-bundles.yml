@@ -502,9 +502,6 @@ jobs:
       SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
       SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
       SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}
-      APPLEID: ${{ secrets.APPLEID }}
-      APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-      ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
       QA_JS_BUNDLE_SERVER_URL: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
       QA_JS_BUNDLE_UPLOAD_SECRET: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}
       SLACK_NOTIFICATION_WEBHOOK: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}
@@ -541,9 +538,6 @@ jobs:
       SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
       SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
       SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}
-      APPLEID: ${{ secrets.APPLEID }}
-      APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-      ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
       QA_JS_BUNDLE_SERVER_URL: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
       QA_JS_BUNDLE_UPLOAD_SECRET: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}
       SLACK_NOTIFICATION_WEBHOOK: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}
@@ -578,9 +572,6 @@ jobs:
       SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
       SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
       SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}
-      APPLEID: ${{ secrets.APPLEID }}
-      APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-      ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
       QA_JS_BUNDLE_SERVER_URL: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
       QA_JS_BUNDLE_UPLOAD_SECRET: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}
       SLACK_NOTIFICATION_WEBHOOK: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}
