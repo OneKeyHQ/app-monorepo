@@ -4,12 +4,12 @@ import { createServer } from 'http';
 import { app, shell } from 'electron';
 
 import {
-  DESKTOP_BROWSER_COMPLETION_URL,
   KEYLESS_SUPABASE_PROJECT_URL,
   OAUTH_CALLBACK_DESKTOP_CHANNEL,
   OAUTH_CALLBACK_DESKTOP_PATH,
   OAUTH_POPUP_HEIGHT,
   OAUTH_POPUP_WIDTH,
+  ONEKEY_LOGIN_ORIGINS,
   SUPABASE_PROJECT_URL,
 } from '@onekeyhq/shared/src/consts/authConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -131,7 +131,9 @@ function tryOpenChromeAppWindow(url: string): boolean {
 }
 
 // Export functions for DesktopApiOAuth to use
-export async function startOAuthServer(): Promise<{ port: number }> {
+export async function startOAuthServer(
+  useTestEndpoint: boolean,
+): Promise<{ port: number }> {
   return new Promise((resolve, reject) => {
     // Close existing server if any
     if (oauthServer) {
@@ -172,9 +174,9 @@ export async function startOAuthServer(): Promise<{ port: number }> {
 
         // Get current locale and redirect to login page
         const locale = getLocale();
-        const redirectUrl = `${DESKTOP_BROWSER_COMPLETION_URL}?locale=${encodeURIComponent(
-          locale,
-        )}`;
+        const completionOrigin =
+          ONEKEY_LOGIN_ORIGINS[useTestEndpoint === true ? 'test' : 'prod'];
+        const redirectUrl = `${completionOrigin}/?locale=${encodeURIComponent(locale)}`;
 
         res.writeHead(302, { Location: redirectUrl });
         res.end();

@@ -14,8 +14,13 @@ export const OAUTH_CALLBACK_DESKTOP_CHANNEL =
  */
 export const OAUTH_CALLBACK_DESKTOP_PATH = '/oauth_callback_desktop';
 
-// Shared by desktop OAuth and hosted payment returns; the page owns app launch.
-export const DESKTOP_BROWSER_COMPLETION_URL = 'https://login.onekeytest.com/';
+export const ONEKEY_LOGIN_ORIGINS = {
+  prod: 'https://login.onekey.so',
+  test: 'https://login.onekeytest.com',
+} as const;
+
+// Existing hosted payment return page. Desktop OAuth selects its own environment.
+export const DESKTOP_BROWSER_COMPLETION_URL = `${ONEKEY_LOGIN_ORIGINS.test}/`;
 
 /**
  * OAuth callback path for web platform
@@ -170,7 +175,7 @@ export type IEmailOtpCaptchaConfig = {
 
 export const EMAIL_OTP_CAPTCHA_CONFIG: IEmailOtpCaptchaConfig = {
   enabled: true,
-  pageUrl: 'https://login.onekey.so/captcha',
+  pageUrl: `${ONEKEY_LOGIN_ORIGINS.prod}/captcha`,
 };
 
 // Default OAuth method selection (OneKeyAuth)
@@ -241,7 +246,7 @@ export const ONEKEY_ID_AUTH_CONFIG = {
     publicKey: SUPABASE_PUBLIC_API_KEY,
     captcha: {
       ...EMAIL_OTP_CAPTCHA_CONFIG,
-      pageUrl: 'https://login.onekeytest.com/captcha',
+      pageUrl: `${ONEKEY_LOGIN_ORIGINS.test}/captcha`,
     },
   },
 };
