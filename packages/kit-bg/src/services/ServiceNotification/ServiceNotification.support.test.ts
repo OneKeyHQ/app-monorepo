@@ -276,9 +276,13 @@ describe('support notification delivery across startup', () => {
     expect(fallback).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['jpush', 'websocket'] as const)(
-    'refreshes support after %s receipt once, with no cross-runtime message preview',
-    async (pushSource) => {
+  it.each([
+    ['jpush', 'push-42'],
+    ['websocket', 'push-42'],
+    ['websocket', undefined],
+  ] as const)(
+    'refreshes support once after %s receipt with notification id %s',
+    async (pushSource, notificationId) => {
       const emit = jest.spyOn(appEventBus, 'emit');
       const ack = jest
         .spyOn(service, 'ackNotificationMessage')
@@ -292,7 +296,7 @@ describe('support notification delivery across startup', () => {
         .mockResolvedValue(pushSource === 'jpush');
       const show = jest
         .spyOn(service, 'showNotification')
-        .mockResolvedValue({ notificationId: 'push-42' });
+        .mockResolvedValue({ notificationId });
       const message: INotificationPushMessageInfo = {
         pushSource,
         title: 'Untrusted push title',

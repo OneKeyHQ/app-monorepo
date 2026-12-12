@@ -68,7 +68,6 @@ export const initSentry = () => {
           'integrity-failure',
         ],
         events: [
-          'clean-exit',
           'abnormal-exit',
           'killed',
           'crashed',

@@ -45,6 +45,9 @@ import type {
   NotificationPermissionsStatus,
 } from 'expo-notifications';
 
+const IOS_NOTIFICATION_SOURCE_NOT_AUTHORIZED =
+  'Failed to schedule notification, Error Domain=UNErrorDomain Code=2003 "Repository could not save notification. Source is not authorized."';
+
 export default class NotificationProvider extends NotificationProviderBase {
   constructor(params: INotificationProviderBaseParams) {
     super(params);
@@ -146,7 +149,8 @@ export default class NotificationProvider extends NotificationProviderBase {
     if (
       status.status === PermissionStatus.GRANTED ||
       status.granted ||
-      status.ios?.status === IosAuthorizationStatus.PROVISIONAL
+      status.ios?.status === IosAuthorizationStatus.PROVISIONAL ||
+      status.ios?.status === IosAuthorizationStatus.EPHEMERAL
     ) {
       permission = ENotificationPermission.granted;
     } else if (
@@ -184,6 +188,12 @@ export default class NotificationProvider extends NotificationProviderBase {
   override async showNotification(
     params: INotificationShowParams,
   ): Promise<INotificationShowResult> {
+    if (platformEnv.isNativeIOS) {
+      const { permission } = await this.getPermission();
+      if (permission !== ENotificationPermission.granted) {
+        return { notificationId: undefined };
+      }
+    }
     this.fixShowParams(params);
     const { notificationId, title, description } = params;
     const uuid = notificationId || generateUUID();
@@ -214,15 +224,29 @@ export default class NotificationProvider extends NotificationProviderBase {
     // JPush.addLocalNotification
     // Use { seconds: 1 } instead of null to ensure proper notification metadata initialization
     // This fixes crash: "notification and action should not be null" in NotificationForwarderActivity
-    await scheduleNotificationAsync({
-      identifier: uuid,
-      content,
-      trigger: {
-        type: SchedulableTriggerInputTypes.TIME_INTERVAL,
-        repeats: false,
-        seconds: 1,
-      },
-    });
+    try {
+      await scheduleNotificationAsync({
+        identifier: uuid,
+        content,
+        trigger: {
+          type: SchedulableTriggerInputTypes.TIME_INTERVAL,
+          repeats: false,
+          seconds: 1,
+        },
+      });
+    } catch (error) {
+      // The system can revoke authorization between the check and scheduling.
+      if (
+        platformEnv.isNativeIOS &&
+        error instanceof Error &&
+        'code' in error &&
+        error.code === 'ERR_NOTIFICATIONS_FAILED_TO_SCHEDULE' &&
+        error.message.startsWith(IOS_NOTIFICATION_SOURCE_NOT_AUTHORIZED)
+      ) {
+        return { notificationId: undefined };
+      }
+      throw error;
+    }
 
     // 5秒后移除expo通知
     // setTimeout(async () => {
