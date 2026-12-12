@@ -53,6 +53,38 @@ test('passes on the real repository workflows', () => {
   assert.deepEqual(errors, []);
 });
 
+test('requires the Linux exact-shell recheck before the serialized macOS build', (t) => {
+  const workflow = 'mobile-dev-shell-ios-simulator.yml';
+  const relPath = `.github/workflows/${workflow}`;
+  const source = fs.readFileSync(
+    path.join(__dirname, '../..', relPath),
+    'utf8',
+  );
+  const root = createFixture(t, {
+    '.github/workflows/dev-artifacts-dispatch.yml': `
+name: Dispatch
+on:
+  push:
+    branches: [x]
+jobs:
+  ios:
+    uses: ./${relPath}
+`,
+    [relPath]: source,
+  });
+  assert.deepEqual(checkCiBudget(root).errors, []);
+  fs.writeFileSync(
+    path.join(root, relPath),
+    source.replace(
+      "if: needs.resolve.outputs.exists == 'false'",
+      'if: always()',
+    ),
+  );
+  assert.ok(
+    checkCiBudget(root).errors.some((e) => e.includes('macOS workflow')),
+  );
+});
+
 test('rejects removing snapshot mode or enabling check-cache on core PR workflows', (t) => {
   const root = createFixture(t, {
     '.github/workflows/lint.yml': `

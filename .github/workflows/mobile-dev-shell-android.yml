@@ -14,6 +14,11 @@ on:
         required: false
         type: string
         default: ''
+      resolved_compatibility:
+        description: Compatibility metadata from the dispatcher for a dependency-free exact-tag recheck
+        required: false
+        type: string
+        default: ''
       ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:
         description: "Allow skipping GPG verification for bundle updates (default: false)"
         required: false
@@ -35,14 +40,12 @@ env:
 
 concurrency:
   group: mobile-dev-shell-android-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer request for an unpublished tag must not interrupt the active build.
+  cancel-in-progress: false
 
 jobs:
   resolve:
     name: Resolve public Android dev shell
-    # GitHub preserves the caller's `github.event_name` inside reusable workflows,
-    # so gate pre-resolved dispatch runs on `inputs.resolved_tag` directly.
-    if: inputs.resolved_tag == ''
     permissions:
       contents: read
       packages: read
@@ -56,6 +59,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: false
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -65,34 +69,8 @@ jobs:
           registry-url: https://npm.pkg.github.com
           scope: '@onekeyhq'
 
-      - name: Locate Yarn cache
-        id: yarn-cache
-        shell: bash
-        run: |
-          node <<'NODE'
-          // Match the repository's Yarn 4 cache path without executing checkout plugins.
-          const fs = require('node:fs');
-          const os = require('node:os');
-          const path = require('node:path');
-          const base = process.platform === 'win32'
-            ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Yarn', 'Berry')
-            : process.env.XDG_DATA_HOME
-              ? path.join(process.env.XDG_DATA_HOME, 'yarn', 'berry')
-              : path.join(os.homedir(), '.yarn', 'berry');
-          const cache = process.env.YARN_ENABLE_GLOBAL_CACHE === 'true'
-            ? path.join(base, 'cache') : path.join(process.env.GITHUB_WORKSPACE, '.yarn', 'cache');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `path=${cache}\narch=${process.arch}\n`);
-          NODE
-
-      - name: Restore Yarn cache from x
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ steps.yarn-cache.outputs.path }}
-          key: node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-
-
       - name: Install native ABI inputs
+        if: inputs.resolved_compatibility == ''
         id: dependencies
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -101,25 +79,12 @@ jobs:
         with:
           mode: snapshot
 
-      - name: Resolve exact OCI shell
+      - name: Recheck exact OCI shell after queueing
         id: shell
-        run: |
-          set -euo pipefail
-          status_file="$RUNNER_TEMP/mobile-dev-shell-android.json"
-          node apps/mobile/scripts/native-dev-shell.js resolve \
-            --platform android \
-            --output "$status_file"
-          exists="$(jq -r 'if (.exists | type) == "boolean" then .exists else error("invalid exists value") end' "$status_file")"
-          tag="$(jq -er '.tag' "$status_file")"
-          oci_digest="$(jq -r '.ociDigest // ""' "$status_file")"
-          reference="ghcr.io/onekeyhq/mobile-dev-shell:$tag"
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          {
-            echo "### Android dev shell"
-            echo "- Exact OCI reference: \`$reference${oci_digest:+@$oci_digest}\`"
-            echo "- Already existed: \`$exists\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          EXPECTED_SHELL_TAG: ${{ inputs.resolved_tag }}
+          SHELL_COMPATIBILITY: ${{ inputs.resolved_compatibility }}
+        run: node .github/scripts/resolve-mobile-dev-shell.js android
 
       - name: Unmount dependency image
         if: always() && steps.dependencies.outcome != 'skipped'
@@ -128,10 +93,7 @@ jobs:
   build-android-dev-shell:
     name: Build Android arm64 dev shell
     needs: resolve
-    if: >-
-      always() && !cancelled() &&
-      (inputs.resolved_tag != '' ||
-      (needs.resolve.result == 'success' && needs.resolve.outputs.exists != 'true'))
+    if: needs.resolve.outputs.exists == 'false'
     permissions:
       attestations: write
       contents: read
@@ -238,27 +200,6 @@ jobs:
       - name: Restore web-embed prebundle
         uses: ./.github/actions/restore-web-embed
 
-      - name: Resolve Android Gradle plugins
-        working-directory: apps/mobile/android
-        env:
-          ONEKEY_DEV_SHELL: 'true'
-          SENTRY_DISABLE_AUTO_UPLOAD: 'true'
-        run: |
-          set -euo pipefail
-          log_file="$RUNNER_TEMP/android-gradle-configuration.log"
-          set --
-          for attempt in 1 2 3; do
-            if ./gradlew help --console=plain --stacktrace "$@" 2>&1 | tee "$log_file"; then
-              exit 0
-            fi
-            if [[ "$attempt" == 3 ]] || ! grep -Fq "could not resolve plugin artifact 'org.gradle.toolchains.foojay-resolver-convention:" "$log_file"; then
-              exit 1
-            fi
-            echo "::warning::Foojay plugin resolution failed on attempt $attempt. Retrying Gradle configuration."
-            sleep "$((attempt * 10))"
-            set -- --refresh-dependencies --info
-          done
-
       - name: Add swap for Android build
         run: |
           # Keep the active swap file outside the runner-managed temp directory.
@@ -273,6 +214,7 @@ jobs:
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
         run: |
+          set -euo pipefail
           df -h "$GITHUB_WORKSPACE"
           free -h
 
@@ -305,8 +247,20 @@ jobs:
           monitor_pid=$!
           trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true' EXIT
 
-          node apps/mobile/scripts/build-mobile-dev-shell.js build \
-            --platform android
+          log_file="$RUNNER_TEMP/android-dev-shell-build.log"
+          retry_args=()
+          for attempt in 1 2 3; do
+            if node apps/mobile/scripts/build-mobile-dev-shell.js build \
+                --platform android "${retry_args[@]}" 2>&1 | tee "$log_file"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Fq "could not resolve plugin artifact 'org.gradle.toolchains.foojay-resolver-convention:" "$log_file"; then
+              exit 1
+            fi
+            echo "::warning::Foojay plugin resolution failed on attempt $attempt. Retrying the Android build."
+            sleep "$((attempt * 10))"
+            retry_args=(--refresh-gradle-dependencies)
+          done
 
       - name: Report Android build resource usage after failure
         if: failure()
@@ -320,7 +274,7 @@ jobs:
       - name: Create arm64 APK manifest
         id: artifact
         env:
-          EXPECTED_EXACT_TAG: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
+          EXPECTED_EXACT_TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
           artifact="apps/mobile/out-dir-bundle/dev-shell/OneKeyWallet-DevShell-android-arm64-v8a.apk"
@@ -351,7 +305,7 @@ jobs:
           artifact_tag: ${{ steps.artifact.outputs.artifact_tag }}
           compatibility_key: ${{ steps.artifact.outputs.compatibility_key }}
           compatibility_tag: ${{ steps.artifact.outputs.compatibility_tag }}
-          exact_tag: ${{ inputs.resolved_tag || needs.resolve.outputs.tag }}
+          exact_tag: ${{ needs.resolve.outputs.tag }}
           input_key: ${{ steps.artifact.outputs.input_key }}
           manifest: apps/mobile/out-dir-bundle/dev-shell/OneKeyWallet-DevShell-android-arm64-v8a.json
           native_contract_key: ${{ steps.artifact.outputs.native_contract_key }}

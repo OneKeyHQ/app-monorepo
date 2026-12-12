@@ -166,9 +166,21 @@ SPEC CHECKSUMS:
     ).toEqual({
       outputDirectory: '/tmp/onekey-shell',
       platform: 'ios',
+      refreshGradleDependencies: false,
       resultPath: '/tmp/onekey-shell-result.json',
       skipPods: true,
     });
+  });
+
+  it('accepts a Gradle dependency refresh only for Android retries', () => {
+    const retry = '--refresh-gradle-dependencies';
+    expect(parseArgs(['build', '--platform', 'android', retry])).toMatchObject({
+      platform: 'android',
+      refreshGradleDependencies: true,
+    });
+    expect(() => parseArgs(['build', '--platform', 'ios', retry])).toThrow(
+      '--refresh-gradle-dependencies requires --platform android',
+    );
   });
 
   it('rejects a combined or unsupported platform', () => {
@@ -278,6 +290,16 @@ SPEC CHECKSUMS:
     } = require('../../../../.github/scripts/detect-dev-artifacts');
     expect(dispatchSource).toContain('push:\n    branches:\n      - x');
     expect(dispatchConfig.on.push.paths).toBeUndefined();
+    const dispatchSteps = dispatchConfig.jobs.detect.steps;
+    for (const platform of ['android', 'ios']) {
+      expect(dispatchSteps.findIndex(({ id }) => id === platform)).toBeLessThan(
+        dispatchSteps.findIndex(({ id }) => id === 'oras'),
+      );
+      const workflow = platform === 'android' ? 'android' : 'ios-simulator';
+      expect(dispatchConfig.jobs[`mobile-dev-shell-${workflow}`].if).toBe(
+        `always() && !cancelled() && needs.detect.outputs.run_${platform} == 'true'`,
+      );
+    }
 
     for (const [platform, workflow, targetKey] of [
       ['android', 'mobile-dev-shell-android.yml', 'androidDevShell'],
@@ -288,6 +310,7 @@ SPEC CHECKSUMS:
         'utf8',
       );
       const targetPaths = TARGET_PATHS[targetKey];
+      const workflowConfig = yaml.parse(source);
       expect(source).toContain(
         `group: mobile-dev-shell-${platform}-${'$'}{{ github.ref }}`,
       );
@@ -295,6 +318,20 @@ SPEC CHECKSUMS:
         `group: mobile-dev-shell-${platform}-${'$'}{{ github.ref }}`,
       );
       expect(source).toContain('workflow_call:');
+      expect(workflowConfig.concurrency['cancel-in-progress']).toBe(false);
+      const resolveSteps = workflowConfig.jobs.resolve.steps;
+      expect(resolveSteps.find(({ id }) => id === 'dependencies').if).toBe(
+        "inputs.resolved_compatibility == ''",
+      );
+      expect(resolveSteps.find(({ id }) => id === 'shell').env).toEqual({
+        EXPECTED_SHELL_TAG: `${'$'}{{ inputs.resolved_tag }}`,
+        SHELL_COMPATIBILITY: `${'$'}{{ inputs.resolved_compatibility }}`,
+      });
+      expect(
+        Object.values(workflowConfig.jobs).find(
+          (job) => job.needs === 'resolve',
+        ).if,
+      ).toBe("needs.resolve.outputs.exists == 'false'");
       expect(targetPaths).toContain('apps/mobile/package.json');
       expect(targetPaths).toContain('apps/mobile/dev-vendor.config.js');
       expect(targetPaths).toContain('apps/mobile/native/mmkv/**');
@@ -320,7 +357,7 @@ SPEC CHECKSUMS:
         `- name: Publish ${platform === 'android' ? 'Android' : 'iOS Simulator'} dev shell to GHCR\n        if: ${'$'}{{ github.ref == 'refs/heads/x' }}`,
       );
       expect(source).toContain(
-        `exact_tag: ${'$'}{{ inputs.resolved_tag || needs.resolve.outputs.tag }}`,
+        `exact_tag: ${'$'}{{ needs.resolve.outputs.tag }}`,
       );
       expect(source).toContain('--expected-exact-tag "$EXPECTED_EXACT_TAG"');
       expect(source).toContain(

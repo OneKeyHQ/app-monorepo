@@ -21,9 +21,8 @@ name: Dev Artifacts Dispatch
 #     the path-matched targets.
 #   - Stage 3 (targeted fan-out): invokes ONLY the original reusable workflow(s)
 #     whose OCI tag is missing from GHCR via `workflow_call`, preserving each
-#     workflow's exact Sigstore `--signer-workflow` identity and per-artifact
-#     `concurrency` cancellation without letting unrelated merges cancel an
-#     in-flight build of another artifact.
+#     workflow's exact Sigstore `--signer-workflow` identity and its own
+#     concurrency group. A failed lookup leaves only that target unscheduled.
 
 # Do NOT add a workflow-level `push.paths:` filter here: GitHub evaluates
 # `paths:` against at most the first 300 changed files on large pushes.
@@ -62,8 +61,10 @@ jobs:
       metro_tag: ${{ steps.metro.outputs.tag || '' }}
       run_android: ${{ steps.android.outputs.run || 'false' }}
       android_tag: ${{ steps.android.outputs.tag || '' }}
+      android_compatibility: ${{ steps.android.outputs.compatibility || '' }}
       run_ios: ${{ steps.ios.outputs.run || 'false' }}
       ios_tag: ${{ steps.ios.outputs.tag || '' }}
+      ios_compatibility: ${{ steps.ios.outputs.compatibility || '' }}
 
     steps:
       - name: Checkout repository
@@ -105,14 +106,38 @@ jobs:
         with:
           mode: snapshot
 
+      # Resolve shells before the optional ORAS setup and gate each target on its own result.
+      - name: Resolve exact Android dev shell OCI tag
+        if: >-
+          !cancelled() && steps.dependencies.outcome == 'success' &&
+          steps.paths.outputs.check_android == 'true'
+        id: android
+        env:
+          NODE_ENV: production
+        run: node .github/scripts/resolve-mobile-dev-shell.js android
+
+      - name: Resolve exact iOS Simulator dev shell OCI tag
+        if: >-
+          !cancelled() && steps.dependencies.outcome == 'success' &&
+          steps.paths.outputs.check_ios == 'true'
+        id: ios
+        env:
+          NODE_ENV: production
+        run: node .github/scripts/resolve-mobile-dev-shell.js ios
+
       - name: Install ORAS
-        if: steps.paths.outputs.check_metro == 'true' || steps.paths.outputs.check_web_embed == 'true'
+        id: oras
+        if: >-
+          !cancelled() && steps.dependencies.outcome == 'success' &&
+          (steps.paths.outputs.check_metro == 'true' || steps.paths.outputs.check_web_embed == 'true')
         uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d # v2.0.1
         with:
           version: 1.3.1
 
       - name: Log in to GHCR for prebundle lookup
-        if: steps.paths.outputs.check_metro == 'true' || steps.paths.outputs.check_web_embed == 'true'
+        id: prebundle-login
+        if: >-
+          !cancelled() && steps.oras.outcome == 'success'
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >-
@@ -122,7 +147,9 @@ jobs:
           --password-stdin
 
       - name: Resolve Metro dev prebundle OCI tag
-        if: steps.paths.outputs.check_metro == 'true'
+        if: >-
+          !cancelled() && steps.prebundle-login.outcome == 'success' &&
+          steps.paths.outputs.check_metro == 'true'
         id: metro
         env:
           OCI_ARTIFACT_TYPE: application/vnd.onekey.metro-dev-prebundle.v2
@@ -153,7 +180,9 @@ jobs:
           fi
 
       - name: Resolve web-embed prebundle OCI tag
-        if: steps.paths.outputs.check_web_embed == 'true'
+        if: >-
+          !cancelled() && steps.prebundle-login.outcome == 'success' &&
+          steps.paths.outputs.check_web_embed == 'true'
         id: web-embed
         env:
           OCI_ARTIFACT_TYPE: application/vnd.onekey.web-embed-prebundle.v1
@@ -187,46 +216,6 @@ jobs:
           else
             printf '%s\n' "$descriptor" >&2
             exit 1
-          fi
-
-      - name: Resolve exact Android dev shell OCI tag
-        if: steps.paths.outputs.check_android == 'true'
-        id: android
-        env:
-          NODE_ENV: production
-        run: |
-          set -euo pipefail
-          status_file="$RUNNER_TEMP/mobile-dev-shell-android.json"
-          node apps/mobile/scripts/native-dev-shell.js resolve \
-            --platform android \
-            --output "$status_file"
-          exists="$(jq -r 'if (.exists | type) == "boolean" then .exists else error("invalid exists value") end' "$status_file")"
-          tag="$(jq -er '.tag' "$status_file")"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if [ "$exists" = "true" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Resolve exact iOS Simulator dev shell OCI tag
-        if: steps.paths.outputs.check_ios == 'true'
-        id: ios
-        env:
-          NODE_ENV: production
-        run: |
-          set -euo pipefail
-          status_file="$RUNNER_TEMP/mobile-dev-shell-ios-simulator.json"
-          node apps/mobile/scripts/native-dev-shell.js resolve \
-            --platform ios \
-            --output "$status_file"
-          exists="$(jq -r 'if (.exists | type) == "boolean" then .exists else error("invalid exists value") end' "$status_file")"
-          tag="$(jq -er '.tag' "$status_file")"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if [ "$exists" = "true" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Write dispatch summary
@@ -267,7 +256,7 @@ jobs:
   web-embed-prebundle:
     name: Web Embed Prebundle
     needs: detect
-    if: needs.detect.outputs.run_web_embed == 'true'
+    if: always() && !cancelled() && needs.detect.outputs.run_web_embed == 'true'
     permissions:
       attestations: write
       contents: read
@@ -280,7 +269,7 @@ jobs:
   metro-dev-prebundle:
     name: Metro Dev Prebundle
     needs: detect
-    if: needs.detect.outputs.run_metro == 'true'
+    if: always() && !cancelled() && needs.detect.outputs.run_metro == 'true'
     permissions:
       actions: read
       attestations: write
@@ -296,7 +285,7 @@ jobs:
     needs:
       - detect
       - web-embed-prebundle
-    if: always() && !cancelled() && needs.detect.result == 'success' && needs.detect.outputs.run_android == 'true'
+    if: always() && !cancelled() && needs.detect.outputs.run_android == 'true'
     permissions:
       attestations: write
       contents: read
@@ -305,6 +294,7 @@ jobs:
     uses: ./.github/workflows/mobile-dev-shell-android.yml
     with:
       resolved_tag: ${{ needs.detect.outputs.android_tag }}
+      resolved_compatibility: ${{ needs.detect.outputs.android_compatibility }}
     secrets: inherit
 
   mobile-dev-shell-ios-simulator:
@@ -312,7 +302,7 @@ jobs:
     needs:
       - detect
       - web-embed-prebundle
-    if: always() && !cancelled() && needs.detect.result == 'success' && needs.detect.outputs.run_ios == 'true'
+    if: always() && !cancelled() && needs.detect.outputs.run_ios == 'true'
     permissions:
       attestations: write
       contents: read
@@ -321,4 +311,5 @@ jobs:
     uses: ./.github/workflows/mobile-dev-shell-ios-simulator.yml
     with:
       resolved_tag: ${{ needs.detect.outputs.ios_tag }}
+      resolved_compatibility: ${{ needs.detect.outputs.ios_compatibility }}
     secrets: inherit
