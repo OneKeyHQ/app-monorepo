@@ -1387,25 +1387,31 @@ export const useStakingPendingTxsByInfo = ({
     },
   );
 
+  // From the read that shows a pending transaction gone until the refresh
+  // it sets off has landed (its settle delay included): the figures on screen
+  // are still the ones from before the transaction
+  const isSettling =
+    (previousPendingRef.current.scope === completionScope &&
+      Object.entries(verifiedNetworks).some(([networkId, current]) => {
+        const previous = previousPendingRef.current.networks[networkId];
+        return (
+          previous?.targetKey === current.targetKey &&
+          previous.isPending &&
+          !current.isPending
+        );
+      })) ||
+    isCompletionRevalidating;
   return {
     filteredTxs,
     pendingCount: filteredTxs.length,
     isPendingHistoryVerified,
     pendingHistoryFailedNetworkIds,
+    isSettling,
     isLoading:
       networkAccountMapLoading !== false ||
       accountMetaLoading !== false ||
       filteredTxsLoading !== false ||
-      (previousPendingRef.current.scope === completionScope &&
-        Object.entries(verifiedNetworks).some(([networkId, current]) => {
-          const previous = previousPendingRef.current.networks[networkId];
-          return (
-            previous?.targetKey === current.targetKey &&
-            previous.isPending &&
-            !current.isPending
-          );
-        })) ||
-      isCompletionRevalidating,
+      isSettling,
     refreshPending: refreshPendingWithHistory,
   };
 };
