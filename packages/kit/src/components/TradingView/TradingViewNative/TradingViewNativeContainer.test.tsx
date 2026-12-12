@@ -460,6 +460,15 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   };
 });
 
+let mockIsPageFocused = true;
+jest.mock('@react-navigation/core', () => ({
+  useIsFocused: () => mockIsPageFocused,
+}));
+let mockIsAppLocked = false;
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
+  useAppIsLockedAtom: () => [mockIsAppLocked],
+}));
+
 jest.mock('./compare/useTradingViewNativeCompareSeries', () => ({
   useTradingViewNativeCompareSeries: () => mockCompareSeriesData,
 }));
@@ -584,6 +593,8 @@ describe('TradingViewNativeContainer', () => {
     mockPersistedIndicatorSettings = undefined;
     mockIndicatorSettingsPersistence = undefined;
     mockLayouts = undefined;
+    mockIsPageFocused = true;
+    mockIsAppLocked = false;
   });
 
   afterEach(() => {
@@ -648,6 +659,31 @@ describe('TradingViewNativeContainer', () => {
       priceAxisDecimalPlaces: 1,
       currentPriceLabel: '1278.5',
     });
+  });
+
+  it.each([
+    ['on its page', {}, false],
+    ['under another page', { isPageFocused: false }, true],
+    ['under the lock screen', { isAppLocked: true }, true],
+    ['in full screen', { isPageFocused: false, fullscreen: true }, false],
+  ])('knows whether a chart %s is covered', (_name, state, isCovered) => {
+    const { fullscreen, isAppLocked, isPageFocused } = {
+      fullscreen: false,
+      isAppLocked: false,
+      isPageFocused: true,
+      ...state,
+    };
+    mockIsPageFocused = isPageFocused;
+    mockIsAppLocked = isAppLocked;
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'asset', assetId: 'bitcoin' }}
+        isNativeChartFullscreen={fullscreen}
+      />,
+    );
+    expect(mockUseTradingViewNativeKLine).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isCovered }),
+    );
   });
 
   it('tells the chart that a stock feed sends zero for a volume it lacks', () => {

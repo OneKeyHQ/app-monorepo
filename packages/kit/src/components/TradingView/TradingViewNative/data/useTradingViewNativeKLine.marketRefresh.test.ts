@@ -336,6 +336,39 @@ describe('TradingViewNative K-line of a Market chart without a realtime feed', (
     expect(fetchMarketTokenKline).toHaveBeenCalledTimes(3);
   });
 
+  it('holds the timer under another page and catches up once on the way back', async () => {
+    const { fetchMarketTokenKline } = getMocks();
+    fetchMarketTokenKline.mockResolvedValue(
+      buildCandles([[CURRENT_CANDLE, 101]]),
+    );
+    const { rerender } = renderHook(
+      ({ isCovered }) =>
+        useTradingViewNativeKLine({
+          isCovered,
+          source: buildWalletMarketSource('doge'),
+        }),
+      { initialProps: { isCovered: false } },
+    );
+    await settle();
+    rerender({ isCovered: true });
+    await advance(REFRESH_INTERVAL);
+    await advance(REFRESH_INTERVAL);
+    expect(fetchMarketTokenKline).toHaveBeenCalledTimes(1);
+
+    rerender({ isCovered: false });
+    await settle();
+    expect(fetchMarketTokenKline).toHaveBeenCalledTimes(2);
+    expect(fetchMarketTokenKline.mock.lastCall?.[0].autoToast).toBe(false);
+
+    // A page that comes and goes between two ticks costs nothing.
+    rerender({ isCovered: true });
+    rerender({ isCovered: false });
+    await settle();
+    expect(fetchMarketTokenKline).toHaveBeenCalledTimes(2);
+    await advance(REFRESH_INTERVAL);
+    expect(fetchMarketTokenKline).toHaveBeenCalledTimes(3);
+  });
+
   it('tries a failed timer refresh once and again on the next tick', async () => {
     const { fetchMarketTokenKline } = getMocks();
     fetchMarketTokenKline.mockResolvedValueOnce(

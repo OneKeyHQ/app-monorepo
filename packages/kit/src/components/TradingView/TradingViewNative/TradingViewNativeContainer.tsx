@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { PropsWithChildren } from 'react';
 
+import { useIsFocused } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
@@ -29,6 +30,7 @@ import {
   useSwapTradingViewChartSettingsPersistAtom,
   useSwapTradingViewIndicatorSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -395,6 +397,8 @@ const TradingViewNativeContent = memo(
   }: ITradingViewNativeContentProps) => {
     const intl = useIntl();
     const navigation = useAppNavigation();
+    const isPageFocused = useIsFocused();
+    const [isAppLocked] = useAppIsLockedAtom();
     const hostDocument = useHostDocument();
     const themeColors = useTradingViewSettingsThemeColors();
     const controlsSlot = useContext(TradingViewNativeMultiChartControlsContext);
@@ -579,6 +583,8 @@ const TradingViewNativeContent = memo(
     } = useTradingViewNativeKLine({
       active,
       hostDocument,
+      // iOS shows the fullscreen chart on a page over this one.
+      isCovered: isAppLocked || (!isPageFocused && !isNativeChartFullscreen),
       onRealtimePoint: handleRealtimePoint,
       panelId,
       source,

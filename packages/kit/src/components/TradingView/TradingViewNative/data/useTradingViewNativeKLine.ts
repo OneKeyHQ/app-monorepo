@@ -1627,6 +1627,7 @@ function getDataState({
 export function useTradingViewNativeKLine({
   active = true,
   hostDocument,
+  isCovered = false,
   onRealtimePoint,
   panelId,
   source,
@@ -1635,6 +1636,8 @@ export function useTradingViewNativeKLine({
   active?: boolean;
   /** The document that shows the chart, when it is not the app's own. */
   hostDocument?: Document;
+  /** Another page lies over the chart, which holds its timed refresh. */
+  isCovered?: boolean;
   onRealtimePoint?: (point: IMarketTokenKLineDataPoint) => void;
   /** Split-view panel whose interval is remembered separately. */
   panelId?: string;
@@ -4289,29 +4292,39 @@ export function useTradingViewNativeKLine({
     supportsRealtime,
   ]);
 
-  useInterval(
-    () => {
-      // Next to a time navigation, a failed refresh would undo its interval.
-      if (
-        initialHistoryAbortControllerRef.current ||
-        viewportHistoryAbortControllerRef.current
-      ) {
-        emitTradingViewNativeDebugEvent({
-          details: { providerKey: seriesKey },
-          name: 'history.poll.skipped.in-flight',
-        });
-        return;
-      }
+  const heldPollRef = useRef(false);
+  const pollHistory = useCallback(() => {
+    heldPollRef.current = isCovered;
+    if (isCovered) return;
+    // Next to a time navigation, a failed refresh would undo its interval.
+    if (
+      initialHistoryAbortControllerRef.current ||
+      viewportHistoryAbortControllerRef.current
+    ) {
       emitTradingViewNativeDebugEvent({
         details: { providerKey: seriesKey },
-        name: 'history.poll.requested',
+        name: 'history.poll.skipped.in-flight',
       });
-      refreshHistory('timer');
-    },
+      return;
+    }
+    emitTradingViewNativeDebugEvent({
+      details: { providerKey: seriesKey },
+      name: 'history.poll.requested',
+    });
+    refreshHistory('timer');
+  }, [isCovered, refreshHistory, seriesKey]);
+
+  useInterval(
+    pollHistory,
     providerIsReady && isVisible && !supportsRealtime
       ? historyRefreshInterval
       : null,
   );
+
+  useEffect(() => {
+    // Back in view: catch up on the refreshes held meanwhile.
+    if (!isCovered && heldPollRef.current) pollHistory();
+  }, [isCovered, pollHistory]);
 
   useInterval(
     () => {
