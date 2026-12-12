@@ -98,8 +98,12 @@ final class FloatingChartController: NSObject {
     requestStart(session)
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.startTimeout) { [weak self, weak session] in
       guard let self, let session, self.session === session, !session.isActive else { return }
+      // `starting` tells a start the system never finished from one it never
+      // took up.
       FloatingChartLog.warn(
-        "start timed out after \(session.startRequests) requests, possible: \(session.picture.isPictureInPicturePossible)")
+        "start timed out after \(session.startRequests) requests, "
+          + "possible: \(session.picture.isPictureInPicturePossible), starting: \(session.isStarting), "
+          + "last error: \(session.startError.map(FloatingChartLog.describe) ?? "none")")
       self.end(session, error: session.startError ?? FloatingChartError.failed)
     }
   }
@@ -189,6 +193,8 @@ final class FloatingChartController: NSObject {
 extension FloatingChartController: AVPictureInPictureControllerDelegate {
   func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
     guard let session, session.picture === controller else { return }
+    // Comes before `startPictureInPicture()` returns, so a start under way is
+    // not asked for again.
     session.isStarting = true
   }
 
@@ -207,7 +213,7 @@ extension FloatingChartController: AVPictureInPictureControllerDelegate {
     // Asked for again until the start timeout, which then reports the error.
     session.isStarting = false
     session.startError = error
-    FloatingChartLog.warn("start failed: \((error as NSError).domain) \((error as NSError).code)")
+    FloatingChartLog.warn("start failed: \(FloatingChartLog.describe(error))")
   }
 
   func pictureInPictureController(
@@ -284,6 +290,12 @@ private enum FloatingChartAudio {
 enum FloatingChartLog {
   static func info(_ message: String) { write("info::", message) }
   static func warn(_ message: String) { write("warn::", message) }
+
+  /// Without the error's own text, which is in the device's language.
+  static func describe(_ error: Error) -> String {
+    let error = error as NSError
+    return "\(error.domain) \(error.code)"
+  }
 
   private static func write(_ level: String, _ message: String) {
     let selector = NSSelectorFromString(level)
