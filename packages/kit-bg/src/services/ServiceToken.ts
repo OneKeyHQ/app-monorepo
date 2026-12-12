@@ -1313,6 +1313,7 @@ class ServiceToken extends ServiceBase {
     tokenAddress: string;
     autoHandleError?: boolean;
     forceRefresh?: boolean;
+    requestCurrency?: string;
   }) {
     try {
       return await (params.forceRefresh
@@ -1334,26 +1335,35 @@ class ServiceToken extends ServiceBase {
   private async fetchTokenInfoOnlyUncached({
     networkId,
     tokenAddress,
+    requestCurrency,
   }: {
     networkId: string;
     tokenAddress: string;
+    requestCurrency?: string;
   }) {
     const vault = await vaultFactory.getChainOnlyVault({ networkId });
     const resp = await vault.fetchTokenDetails({
       networkId,
       contractList: [tokenAddress],
+      requestCurrency,
     });
-    return resp.data.data[0];
+    const token = resp.data.data[0];
+    return token && requestCurrency && !token.currency
+      ? { ...token, currency: requestCurrency }
+      : token;
   }
 
   fetchTokenInfoOnlyMemo = memoizee(
-    (params: { networkId: string; tokenAddress: string }) =>
-      this.fetchTokenInfoOnlyUncached(params),
+    (params: {
+      networkId: string;
+      tokenAddress: string;
+      requestCurrency?: string;
+    }) => this.fetchTokenInfoOnlyUncached(params),
     {
       promise: true,
       primitive: true,
-      normalizer: ([params]: [{ networkId: string; tokenAddress: string }]) =>
-        `${params.networkId}:${params.tokenAddress}`,
+      normalizer: ([params]) =>
+        `${params.networkId}:${params.tokenAddress}:${params.requestCurrency ?? ''}`,
       maxAge: timerUtils.getTimeDurationMs({ minute: 3 }),
       max: 10,
     },

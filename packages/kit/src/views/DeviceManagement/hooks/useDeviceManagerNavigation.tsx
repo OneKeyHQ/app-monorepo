@@ -42,6 +42,7 @@ export const useDeviceManagerNavigation = () => {
         screen: ETabRoutes.DeviceManagement,
         params: {
           screen: ETabDeviceManagementRoutes.DeviceDetail,
+          initial: false,
           params,
         },
       });
