@@ -1,5 +1,6 @@
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
 import { IInjectedProviderNames } from '@onekeyfe/cross-inpage-provider-types';
+import { isNil } from 'lodash';
 import { TronWeb, utils as tronWebUtils } from 'tronweb';
 
 import {
@@ -7,12 +8,10 @@ import {
   permissionRequired,
   providerApiMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import { TRON_NILE_NETWORK_ID } from '@onekeyhq/shared/src/config/presetNetworks';
 import { NotImplemented } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EMessageTypesTron } from '@onekeyhq/shared/types/message';
 import type {
   IAccountToken,
@@ -30,7 +29,6 @@ import type { Types } from 'tronweb';
 
 const TRON_SCAN_REQUESTED_URL = {
   main: 'https://api.trongrid.io',
-  nile: 'https://nile.trongrid.io',
   shasta: 'https://api.shasta.trongrid.io',
 };
 
@@ -45,15 +43,10 @@ class ProviderApiTron extends ProviderApiBase {
   public providerName = IInjectedProviderNames.tron;
 
   async tron_chainId(request: IJsBridgeMessagePayload) {
-    const [network] =
+    const networks =
       await this.backgroundApi.serviceDApp.getConnectedNetworks(request);
-    if (network) {
-      const chainId = Number(
-        networkUtils.getNetworkChainId({ networkId: network.id }),
-      );
-      if (Number.isSafeInteger(chainId) && chainId > 0) {
-        return hexUtils.hexlify(chainId);
-      }
+    if (!isNil(networks?.[0]?.chainId)) {
+      return hexUtils.hexlify(Number(networks?.[0]?.chainId));
     }
   }
 
@@ -157,14 +150,17 @@ class ProviderApiTron extends ProviderApiBase {
   }
 
   async tron_nodes(request: IJsBridgeMessagePayload) {
-    const [network] =
+    let url = '';
+
+    const networks =
       await this.backgroundApi.serviceDApp.getConnectedNetworks(request);
 
-    let url = TRON_SCAN_REQUESTED_URL.main;
-    if (network?.id === TRON_NILE_NETWORK_ID) {
-      url = TRON_SCAN_REQUESTED_URL.nile;
-    } else if (network?.isTestnet) {
-      url = TRON_SCAN_REQUESTED_URL.shasta;
+    if (networks[0]) {
+      url = networks[0].isTestnet
+        ? TRON_SCAN_REQUESTED_URL.shasta
+        : TRON_SCAN_REQUESTED_URL.main;
+    } else {
+      url = TRON_SCAN_REQUESTED_URL.main;
     }
 
     return Promise.resolve({
