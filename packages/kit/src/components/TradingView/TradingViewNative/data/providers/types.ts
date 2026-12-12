@@ -11,7 +11,8 @@ import type {
 } from '../tradingViewNativeIntervals';
 
 // Rate-limited retries of one chart in a row. All requests of the chart share
-// the object, so each chart gives up on its own; a success starts it over.
+// the object, so each chart gives up on its own. A retry counts when it is
+// sent, so a wait an abort ended costs none, and a success starts over.
 export interface ITradingViewNativeRateLimitRetries {
   used: number;
 }
@@ -26,13 +27,19 @@ export interface ITradingViewNativeHistoryRequest {
   // Called right before a rate-limited request is sent again. The response is
   // as new as the last send.
   onRateLimitRetry?: () => void;
+  // Called when a rate-limited request starts to wait, with the delay until
+  // it is sent again.
+  onRateLimitWait?: (delayMs: number) => void;
   rateLimitRetries?: ITradingViewNativeRateLimitRetries;
   signal: AbortSignal;
   timeFrom: number;
   timeTo: number;
   // False fails a rate-limited request at once instead of waiting it out,
   // for background requests no chart cancels when it goes away.
-  waitOutRateLimit?: boolean;
+  // 'untilAborted' goes on past the chart's retries, at a slower pace, until
+  // the request succeeds or its signal aborts: for the load a chart has
+  // nothing to show without.
+  waitOutRateLimit?: boolean | 'untilAborted';
 }
 
 export interface ITradingViewNativeRealtimeSubscription {

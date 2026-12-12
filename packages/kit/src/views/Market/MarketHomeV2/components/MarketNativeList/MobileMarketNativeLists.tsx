@@ -257,7 +257,9 @@ function MobileMarketNativeTokenListImpl({
 }: IMobileMarketNativeTokenListProps) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
-  const presentation = useMarketNativeListPresentation();
+  const presentation = useMarketNativeListPresentation({
+    labelVolumeSubtitle: true,
+  });
   const toMarketDetailPage = useToDetailPage({
     marketTokenCategory: selectedCategory,
     from: EEnterWay.MarketList,
@@ -414,7 +416,9 @@ function MobileMarketNativeWatchlistImpl({
 }: IMobileMarketNativeWatchlistProps) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
-  const presentation = useMarketNativeListPresentation();
+  const presentation = useMarketNativeListPresentation({
+    labelVolumeSubtitle: true,
+  });
   const toMarketDetailPage = useToDetailPage({
     from: EEnterWay.MarketList,
     entryCategory: EMarketEntryCategory.Watchlist,
@@ -733,7 +737,9 @@ function MobileMarketNativeStockListImpl({
 }: IMobileMarketNativeStockListProps) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
-  const presentation = useMarketNativeListPresentation();
+  const presentation = useMarketNativeListPresentation({
+    labelVolumeSubtitle: true,
+  });
   const toMarketStockDetailPage = useToMarketStockDetailPage({
     from: EEnterWay.MarketList,
     entryCategory: EMarketEntryCategory.Stocks,
@@ -858,7 +864,9 @@ function MobileMarketNativeTopCoinsListImpl({
 }: IMobileMarketNativeTopCoinsListProps) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
-  const presentation = useMarketNativeListPresentation();
+  const presentation = useMarketNativeListPresentation({
+    labelVolumeSubtitle: true,
+  });
   const { data, handleItemPress, isLoading, isError, refresh } =
     useMarketTopCoins({ categoryId: selectedCategoryId, dataCacheRef });
   const isFavoriteMenuOn = isFavoriteMenuEnabled();

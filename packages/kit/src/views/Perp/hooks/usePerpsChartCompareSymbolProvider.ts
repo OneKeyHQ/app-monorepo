@@ -15,7 +15,6 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
-  formatSpotPairDisplayName,
   isSpotInstrument,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -142,21 +141,6 @@ export function usePerpsChartCompareSymbolProvider(
         }
         const { dexLabel } = parseDexCoin(source.coin);
         return dexLabel ? [perpLabel, dexLabel.toLowerCase()] : [perpLabel];
-      },
-      getSymbolLabel: (source) => {
-        if (source.kind !== 'hyperliquid') {
-          return undefined;
-        }
-        if (isSpotInstrument(source.coin)) {
-          const pair = universeRef.current?.spot.find(
-            ({ name }) => name === source.coin,
-          );
-          return pair
-            ? formatSpotPairDisplayName(pair.baseName, pair.quoteName)
-            : undefined;
-        }
-        // As the chart's header names a perp.
-        return `${parseDexCoin(source.coin).displayName}USDC`;
       },
       searchSymbols: (query, categoryId) => list(query, categoryId),
     };

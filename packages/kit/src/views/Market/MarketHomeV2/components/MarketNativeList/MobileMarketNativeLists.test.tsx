@@ -1273,11 +1273,17 @@ describe('native market listing favorites', () => {
       };
       expect(row.volumeSubtitle).toBeUndefined();
       expect(row.title).toBe('Apple');
-      expect(row.subtitlePrefix?.text).toBe('AAPL');
       if (expectedMode === 'three') {
+        expect(row.subtitlePrefix?.text).toBe('AAPL');
         expect(row.subtitle).toBeUndefined();
+      } else if (expectedMode === 'two') {
+        // The list header names the volume, so the figure stays bare.
+        expect(row.subtitlePrefix?.text).toBe('AAPL');
+        expect(row.subtitle).toMatch(/^\$/);
       } else {
-        expect(row.subtitle).toBeDefined();
+        // Compact rows have no column header: the ticker alone, no volume.
+        expect(row.subtitle).toBe('AAPL');
+        expect(row.subtitlePrefix).toBeUndefined();
       }
     });
     expect(mockNativeListMounts).toBe(mountCount + 1);

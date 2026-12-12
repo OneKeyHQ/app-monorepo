@@ -1708,7 +1708,9 @@ export function useTradingViewNativeKLine({
     historyPointTypeScopeState.historyProvider === rawHistoryProvider
       ? historyPointTypeScopeState.scopes
       : undefined;
-  const historyProvider = useMemo<ITradingViewNativeDataProvider>(() => {
+  const historyProvider = useMemo<
+    ITradingViewNativeDataProvider & { resetRateLimitRetries: () => void }
+  >(() => {
     let selectedHistoryDataSource: IHistoryDataSource | undefined;
     const historyPointTypeScopes = new Map<
       string,
@@ -1719,6 +1721,9 @@ export function useTradingViewNativeKLine({
     const rateLimitRetries: ITradingViewNativeRateLimitRetries = { used: 0 };
     return {
       ...rawHistoryProvider,
+      resetRateLimitRetries: () => {
+        rateLimitRetries.used = 0;
+      },
       subscribeRealtime: (request) =>
         rawHistoryProvider.subscribeRealtime({ ...request, rateLimitRetries }),
       fetchHistory: async (request) => {
@@ -1742,9 +1747,28 @@ export function useTradingViewNativeKLine({
             readRevision = candleSequence.current;
           };
           startRead();
+          // One event per retry pace, not per retry: a rate limit can last.
+          let reportedRetryDelayMs: number | undefined;
           const data = await rawHistoryProvider.fetchHistory({
             ...request,
             onRateLimitRetry: startRead,
+            onRateLimitWait: (retryDelayMs) => {
+              if (retryDelayMs === reportedRetryDelayMs) {
+                return;
+              }
+              reportedRetryDelayMs = retryDelayMs;
+              emitTradingViewNativeDebugEvent({
+                details: {
+                  durationMs: Date.now() - startedAt,
+                  interval: request.interval.value,
+                  providerKey: seriesKey,
+                  requestId: debugRequestId,
+                  retryDelayMs,
+                },
+                level: 'warning',
+                name: 'history.request.rate-limited',
+              });
+            },
             rateLimitRetries,
           });
           const responseDataSource: IHistoryDataSource =
@@ -4373,6 +4397,9 @@ export function useTradingViewNativeKLine({
     let isCancelled = false;
     const abortController = new AbortController();
     initialHistoryAbortControllerRef.current = abortController;
+    // Each load, e.g. an interval switch or a retry, has all of the chart's
+    // rate-limit retries, whatever the loads before it used.
+    historyProvider.resetRateLimitRetries();
     const requestedInterval =
       getTradingViewNativeKLineInterval(activeInterval) ??
       TRADING_VIEW_NATIVE_KLINE_INTERVALS[4];
@@ -4469,6 +4496,8 @@ export function useTradingViewNativeKLine({
       ) {
         try {
           consumeHistoryRequestAttempt(requestAttemptBudget);
+          // The chart shows nothing new without these candles, so a rate
+          // limit is waited out for as long as this load is wanted.
           let data = await historyProvider.fetchHistory({
             ...(sourceKind === 'stock' ? { allowEarlierHistory: true } : {}),
             followsLatest: true,
@@ -4476,6 +4505,7 @@ export function useTradingViewNativeKLine({
             signal: abortController.signal,
             timeFrom,
             timeTo,
+            waitOutRateLimit: 'untilAborted',
           });
           if (
             data &&
@@ -4493,6 +4523,7 @@ export function useTradingViewNativeKLine({
               signal: abortController.signal,
               timeFrom,
               timeTo,
+              waitOutRateLimit: 'untilAborted',
             });
           }
           if (isCancelled || latestRequestIdRef.current !== requestId) {

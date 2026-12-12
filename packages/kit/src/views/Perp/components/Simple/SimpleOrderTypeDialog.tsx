@@ -11,6 +11,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { AmountKeypadKeys } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -21,7 +22,6 @@ import {
   applySimpleAmountKey,
   getSimpleLimitPricePreset,
 } from '../../utils/simpleTrading';
-import { PerpsNativeAmountKeypad } from '../PerpsNativeAmountKeypad';
 
 import type { IntlShape } from 'react-intl';
 import type { TextInputSelectionChangeEvent } from 'react-native';
@@ -215,15 +215,18 @@ function OrderTypeContent({
             })}
           </XStack>
           {platformEnv.isNative ? (
-            <PerpsNativeAmountKeypad
-              hideCta
-              onKeyPress={pressPriceKey}
-              onBackspaceLongPress={() => replacePrice('')}
-              ctaLabel={intl.formatMessage({
-                id: ETranslations.global_confirm,
-              })}
-              onCtaPress={confirm}
-            />
+            <YStack mt="$2">
+              <AmountKeypadKeys
+                testID="perps-limit-price-keypad"
+                hasDecimal={(
+                  edit.price.slice(0, edit.selection.start) +
+                  edit.price.slice(edit.selection.end)
+                ).includes('.')}
+                isEmpty={!edit.price}
+                onKeyPress={pressPriceKey}
+                onClear={() => replacePrice('')}
+              />
+            </YStack>
           ) : null}
         </YStack>
       ) : null}

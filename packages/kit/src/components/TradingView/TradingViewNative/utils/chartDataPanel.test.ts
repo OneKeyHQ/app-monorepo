@@ -30,15 +30,16 @@ describe('TradingViewNative crosshair data panel layout', () => {
       top: 20,
     });
 
-    // "Time" + gap + "12-03 08:00" is the widest row: 24 + 12 + 66 + padding.
-    expect(layout?.rect).toEqual({ height: 56, width: 114, x: 8, y: 20 });
-    expect(layout?.rows.map((row) => row.labelX)).toEqual([14, 14, 14]);
+    // "Time" + gap + "12-03 08:00" is the widest row: 24 + 8 + 66 + padding.
+    // Rows are 15 high, with 3 above the first and below the last.
+    expect(layout?.rect).toEqual({ height: 51, width: 106, x: 8, y: 20 });
+    expect(layout?.rows.map((row) => row.labelX)).toEqual([12, 12, 12]);
     // Values end at the same right edge.
     expect(
       layout?.rows.map((row) => row.valueX + measureTextWidth(row.value)),
-    ).toEqual([116, 116, 116]);
+    ).toEqual([110, 110, 110]);
     expect(layout?.rows.map((row) => row.textBaselineY)).toEqual([
-      35.5, 51.5, 67.5,
+      33.5, 48.5, 63.5,
     ]);
   });
 
@@ -52,7 +53,7 @@ describe('TradingViewNative crosshair data panel layout', () => {
       top: 20,
     });
 
-    expect(layout?.rect).toEqual({ height: 56, width: 114, x: 198, y: 20 });
+    expect(layout?.rect).toEqual({ height: 51, width: 106, x: 206, y: 20 });
     expect(
       getTradingViewNativeDataPanelLayout({
         ...PLOT,
@@ -83,7 +84,7 @@ describe('TradingViewNative crosshair data panel layout', () => {
       })?.rect.width;
 
     expect(widthFor('11-11 11:11')).toBe(widthFor('08-28 08:28'));
-    expect(widthFor('11-11 11:11')).toBe(114);
+    expect(widthFor('11-11 11:11')).toBe(106);
   });
 
   it('never gets narrower than its minimum width', () => {
@@ -96,7 +97,7 @@ describe('TradingViewNative crosshair data panel layout', () => {
         rows: [{ key: 'low', label: 'Low', value: '98' }],
         top: 0,
       })?.rect.width,
-    ).toBe(96);
+    ).toBe(80);
   });
 
   it('moves up to stay above the time axis', () => {
@@ -109,7 +110,7 @@ describe('TradingViewNative crosshair data panel layout', () => {
         rows: ROWS,
         top: 20,
       })?.rect.y,
-    ).toBe(4);
+    ).toBe(9);
   });
 
   it('is left out of a plot it does not fit', () => {
@@ -124,7 +125,7 @@ describe('TradingViewNative crosshair data panel layout', () => {
       getTradingViewNativeDataPanelLayout({
         ...options,
         ...PLOT,
-        maxBottom: 55,
+        maxBottom: 50,
       }),
     ).toBeNull();
     expect(
@@ -132,7 +133,7 @@ describe('TradingViewNative crosshair data panel layout', () => {
         ...options,
         maxBottom: 300,
         plotLeft: 0,
-        plotRight: 129,
+        plotRight: 121,
       }),
     ).toBeNull();
     expect(
@@ -145,7 +146,7 @@ describe('TradingViewNative crosshair data panel layout', () => {
     ).toBeNull();
   });
 
-  it('draws the card under its rows and colors the change by trend', () => {
+  it('draws the card under its rows, in one text color but the change by trend', () => {
     const layout = getTradingViewNativeDataPanelLayout({
       ...PLOT,
       crosshairX: 240,
@@ -163,29 +164,29 @@ describe('TradingViewNative crosshair data panel layout', () => {
 
     expect(commands.slice(0, 3)).toEqual([
       {
-        height: 56,
+        height: 51,
         kind: 'roundRect',
         paint: 'dataPanelBackground',
         radius: 4,
-        width: 114,
+        width: 106,
         x: 8,
         y: 20,
       },
       {
-        height: 56,
+        height: 51,
         kind: 'roundRect',
         paint: 'dataPanelTint',
         radius: 4,
-        width: 114,
+        width: 106,
         x: 8,
         y: 20,
       },
       {
-        height: 55,
+        height: 50,
         kind: 'roundRect',
         paint: 'dataPanelBorder',
         radius: 4,
-        width: 113,
+        width: 105,
         x: 8.5,
         y: 20.5,
       },
@@ -199,12 +200,12 @@ describe('TradingViewNative crosshair data panel layout', () => {
             : command.kind,
         ),
     ).toEqual([
-      'Time:axisText:legend',
-      '12-03 08:00:dataPanelText:legend',
-      'Open:axisText:legend',
-      '58934.83:dataPanelText:legend',
-      'Change:axisText:legend',
-      '-5894.23:down:legend',
+      'Time:dataPanelText:dataPanel',
+      '12-03 08:00:dataPanelText:dataPanel',
+      'Open:dataPanelText:dataPanel',
+      '58934.83:dataPanelText:dataPanel',
+      'Change:dataPanelText:dataPanel',
+      '-5894.23:down:dataPanel',
     ]);
   });
 });

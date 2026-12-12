@@ -90,13 +90,19 @@ export function MobileMarketStockListItem({
           <SizableText size="$bodyLgMedium" numberOfLines={1}>
             {lines.title}
           </SizableText>
-          {/* Same second line as the Market stock tab row: the capped ticker,
-              then the 24h volume. */}
+          {/* Compact rows show the ticker alone: the listing volume is the
+              shares' own trading, not the tokenized variants traded in the
+              app. Two-column rows sit under a Name / Volume header and keep
+              the capped ticker before the volume; three-column rows give the
+              volume its own column. */}
           <XStack alignItems="center" gap="$1.5" minWidth={0} height={16}>
             {lines.subtitle ? (
-              <SubtitleText subtitle={lines.subtitle} maxWidth={66} />
+              <SubtitleText
+                subtitle={lines.subtitle}
+                maxWidth={bannerColumnMode === 'compact' ? undefined : 66}
+              />
             ) : null}
-            {volume && bannerColumnMode !== 'three' ? (
+            {volume && bannerColumnMode === 'two' ? (
               <NumberSizeableText
                 size="$bodySm"
                 color="$textSubdued"

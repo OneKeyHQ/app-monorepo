@@ -961,6 +961,10 @@ describe('TradingViewNative K-line data state machine', () => {
         ([request]) => request.followsLatest ?? false,
       ),
     ).toEqual([true, false, false, false]);
+    // And only they wait a rate limit out past the chart's retries.
+    expect(
+      mockFetchHistory.mock.calls.map(([request]) => request.waitOutRateLimit),
+    ).toEqual(['untilAborted', undefined, undefined, undefined]);
     expect(result.current.dataState.status).toBe('live');
     pushRealtimePoint(buildResponse(105, now - 3600).points[0]);
     expect(result.current.points.map(({ c }) => c)).toEqual([105]);
@@ -1447,6 +1451,73 @@ describe('TradingViewNative K-line data state machine', () => {
     // A perps chart's realtime subscription loads 1W/1M history too.
     expect(mockSubscribeRealtime.mock.calls[0]?.[0].rateLimitRetries).toBe(
       firstCount,
+    );
+  });
+
+  it("starts every load with all of the chart's rate-limit retries", async () => {
+    const usedAtLoadStart: number[] = [];
+    // The provider counts on the chart's object. Here each load leaves every
+    // retry used, as a limit does that an interval switch cuts short.
+    mockFetchHistory.mockImplementation(
+      async ({ followsLatest, rateLimitRetries }) => {
+        if (followsLatest && rateLimitRetries) {
+          usedAtLoadStart.push(rateLimitRetries.used);
+          rateLimitRetries.used = 10;
+        }
+        return buildResponse(100, 100_000);
+      },
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(1));
+
+    act(() => result.current.handleIntervalChange('15'));
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(2));
+    act(() => result.current.handleRetry());
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(3));
+
+    expect(usedAtLoadStart).toEqual([0, 0, 0]);
+  });
+
+  it('records a rate-limited history request once per retry pace', async () => {
+    mockFetchHistory.mockImplementation(async ({ onRateLimitWait }) => {
+      // The provider waits ten times at one pace, then goes on at a slower one.
+      for (let retry = 0; retry < 10; retry += 1) {
+        onRateLimitWait?.(5000);
+      }
+      onRateLimitWait?.(30_000);
+      onRateLimitWait?.(30_000);
+      return buildResponse(100, 100_000);
+    });
+    renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalled());
+
+    const waits = mockEmitTradingViewNativeDebugEvent.mock.calls
+      .map(([event]) => event)
+      .filter(({ name }) => name === 'history.request.rate-limited');
+    const firstRequestWaits = waits.filter(
+      ({ details }) => details?.requestId === waits[0]?.details?.requestId,
+    );
+    expect(
+      firstRequestWaits.map(({ details, level }) => [
+        details?.retryDelayMs,
+        level,
+      ]),
+    ).toEqual([
+      [5000, 'warning'],
+      [30_000, 'warning'],
+    ]);
+    // The request's start event carries the same id.
+    expect(mockEmitTradingViewNativeDebugEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.objectContaining({
+          requestId: waits[0]?.details?.requestId,
+        }),
+        name: 'history.request',
+      }),
     );
   });
 

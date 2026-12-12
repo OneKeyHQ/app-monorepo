@@ -17,6 +17,7 @@ import {
   TradingViewChartModeSelectContext,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
 import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext';
+import { TradingViewMobileChartSettingsHostContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewMobileChartSettingsHostContext';
 import { getTradingViewNativeSourceKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { TradingViewNativeTokenHeader } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader';
@@ -45,6 +46,7 @@ import {
   PerpFloatingChartSizeContext,
 } from './FloatingChart/PerpFloatingChartButton';
 import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
+import { PERP_MOBILE_CHART_TRADE_SETTINGS } from './PerpMobileChartTradeSettings';
 import { PerpNativeCandles, PerpNativeSplitCandles } from './PerpNativeCandles';
 import { PerpOrderBook } from './PerpOrderBook';
 import { PerpsMobileMarketChart } from './Simple/SimpleMarketChart';
@@ -383,7 +385,11 @@ export function PerpCandles({
       <TradingViewChartModeSelectContext.Provider value={workspaceChartSelect}>
         <TradingViewDesktopChartToolsContext.Provider value={chartTradeTools}>
           <PerpFloatingChartSizeContext.Provider value={getChartSize}>
-            {content}
+            <TradingViewMobileChartSettingsHostContext.Provider
+              value={PERP_MOBILE_CHART_TRADE_SETTINGS}
+            >
+              {content}
+            </TradingViewMobileChartSettingsHostContext.Provider>
           </PerpFloatingChartSizeContext.Provider>
         </TradingViewDesktopChartToolsContext.Provider>
         {supportsDepthChart ? (

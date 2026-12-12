@@ -196,6 +196,7 @@ describe('TradingViewNative web canvas scene renderer', () => {
     ['priceAxis', '14px'],
     ['referenceLineLabel', '14px'],
     ['legend', '11px'],
+    ['dataPanel', '10px'],
     ['legendBadge', '8.75px'],
     ['orderLineLabel', '12px'],
     ['tradingLineLabel', '600 12px'],
@@ -215,6 +216,11 @@ describe('TradingViewNative web canvas scene renderer', () => {
       ).toMatch(`${prefix} OneKeyChartDigits,`);
     },
   );
+
+  it('draws the summary window a size smaller than the legend', () => {
+    expect(getTradingViewNativeCanvasFont('dataPanel')).toBe('10px sans-serif');
+    expect(getTradingViewNativeCanvasFont('legend')).toBe('11px sans-serif');
+  });
 
   it('uses custom paint styles before the semantic fallback', () => {
     const context = createCanvasContext();

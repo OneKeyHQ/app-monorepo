@@ -1760,6 +1760,8 @@ export function resetTradingViewSettingsMockIndicator(
   state: ITradingViewIndicatorSettingsValue,
   defaultState: ITradingViewIndicatorSettingsValue,
   indicatorId: string,
+  /** `keepActive: false` also puts the checkbox back to its default. */
+  { keepActive }: { keepActive: boolean },
 ): ITradingViewIndicatorSettingsValue {
   const currentIndicator = state.indicators.find(
     (indicator) => indicator.id === indicatorId,
@@ -1783,7 +1785,9 @@ export function resetTradingViewSettingsMockIndicator(
             ...(currentIndicator.instanceOf
               ? { instanceOf: currentIndicator.instanceOf }
               : {}),
-            active: currentIndicator.active,
+            active: keepActive
+              ? currentIndicator.active
+              : defaultIndicator.active,
           }
         : indicator,
     ),
