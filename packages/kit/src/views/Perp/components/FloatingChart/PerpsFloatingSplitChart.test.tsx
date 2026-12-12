@@ -15,6 +15,7 @@ import { createTradingViewNativeIndicatorSettings } from '@onekeyhq/shared/types
 import type { ITradingViewNativeMultiChartLayout } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { PerpsFloatingSplitChart } from './PerpsFloatingSplitChart';
+import { usePerpsFloatingChartFirstPanel } from './usePerpsFloatingChartFirstPanel';
 
 import type { PerpNativeSplitPanel } from '../PerpNativeCandles';
 
@@ -114,24 +115,23 @@ const drawingToolsCollapse = {
   onCollapsedChange: jest.fn(),
 };
 
-async function renderChart(pageCoin = 'BTC') {
-  const view = render(
+/** The window's charts while the page trades the coin. */
+function WindowCharts({ pageCoin }: { pageCoin: string }) {
+  return (
     <PerpsFloatingSplitChart
-      coin={pageCoin}
       chartProps={chartProps}
       drawingToolsCollapse={drawingToolsCollapse}
-    />,
+      firstPanel={usePerpsFloatingChartFirstPanel(pageCoin)}
+    />
   );
+}
+
+async function renderChart(pageCoin = 'BTC') {
+  const view = render(<WindowCharts pageCoin={pageCoin} />);
   // The saved split view is read first.
   await act(async () => {});
   const rerender = (nextCoin: string) =>
-    view.rerender(
-      <PerpsFloatingSplitChart
-        coin={nextCoin}
-        chartProps={chartProps}
-        drawingToolsCollapse={drawingToolsCollapse}
-      />,
-    );
+    view.rerender(<WindowCharts pageCoin={nextCoin} />);
   return { ...view, rerender };
 }
 
@@ -157,13 +157,7 @@ describe('split view of the Perps floating window', () => {
   afterEach(cleanup);
 
   it('opens on a single chart of the page token, apart from the page split view', async () => {
-    const view = render(
-      <PerpsFloatingSplitChart
-        coin="BTC"
-        chartProps={chartProps}
-        drawingToolsCollapse={drawingToolsCollapse}
-      />,
-    );
+    const view = render(<WindowCharts pageCoin="BTC" />);
     // Nothing until the window's own split view is read.
     expect(mockGridProps).toBeUndefined();
     await act(async () => {});

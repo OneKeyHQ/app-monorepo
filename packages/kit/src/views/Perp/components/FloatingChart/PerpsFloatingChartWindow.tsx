@@ -1,4 +1,10 @@
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
 
 import { createPortal } from 'react-dom';
 
@@ -19,6 +25,7 @@ import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorage';
 
 import { usePerpsChartCompareSymbolProvider } from '../../hooks/usePerpsChartCompareSymbolProvider';
+import { usePerpsChartPanelInstrument } from '../../hooks/usePerpsChartPanelInstrument';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { PerpTestIDs } from '../../testIDs';
@@ -26,6 +33,7 @@ import { PerpChartTradeSettingsPopover } from '../PerpChartTradeSettingsPopover'
 
 import { PERPS_FLOATING_CHART_PANEL_ID } from './perpsFloatingChartInstrument';
 import { PerpsFloatingSplitChart } from './PerpsFloatingSplitChart';
+import { usePerpsFloatingChartFirstPanel } from './usePerpsFloatingChartFirstPanel';
 import { usePerpsFloatingChartTokenSync } from './usePerpsFloatingChartTokenSync';
 
 // The account's lines and fills show read-only, so no quick order to offer.
@@ -69,6 +77,31 @@ function useDrawingToolsCollapse(): ITradingViewNativeDrawingToolsCollapse {
 }
 
 /**
+ * Names the window's first chart: the page's trade token as the window was
+ * opened on it, or another token picked there as its panel's header names it.
+ */
+function useFloatingChartTitle({
+  coin,
+  firstPanelCoin,
+  host,
+}: {
+  coin: string;
+  firstPanelCoin: string;
+  host: IFloatingChartHost;
+}) {
+  const isPicked = firstPanelCoin !== coin;
+  const { display } = usePerpsChartPanelInstrument(
+    isPicked ? firstPanelCoin : '',
+  );
+  const title = isPicked ? display.label : host.title;
+  // The title bar of the desktop app's window shows the page title.
+  useEffect(() => {
+    host.window.document.title = title;
+  }, [host, title]);
+  return title;
+}
+
+/**
  * A token's chart as the Perps page shows it, controls and drawing tools
  * included, which the user can split into several charts there. It keeps an
  * interval, compared symbols and a split view of its own, shares the page's
@@ -77,14 +110,19 @@ function useDrawingToolsCollapse(): ITradingViewNativeDrawingToolsCollapse {
  */
 function PerpsFloatingChart({
   coin,
-  title,
+  host,
 }: {
   coin: string;
-  /** Heads the chart, in a window whose title bar does not show it. */
-  title?: string;
+  host: IFloatingChartHost;
 }) {
   // The window moves with the token the page trades.
   usePerpsFloatingChartTokenSync();
+  const firstPanel = usePerpsFloatingChartFirstPanel(coin);
+  const title = useFloatingChartTitle({
+    coin,
+    firstPanelCoin: firstPanel.coin,
+    host,
+  });
   const compareSymbolProvider = usePerpsChartCompareSymbolProvider(true);
   const drawingToolsCollapse = useDrawingToolsCollapse();
   const chartProps = useMemo<Omit<ITradingViewNativeProps, 'source'>>(
@@ -114,7 +152,8 @@ function PerpsFloatingChart({
       bg="$bgApp"
       testID={PerpTestIDs.FloatingChartWindow}
     >
-      {title ? (
+      {/* Heads the chart, in a window whose title bar does not show it. */}
+      {host.titleBarShowsTitle ? null : (
         <XStack
           h={FLOATING_CHART_TITLE_HEIGHT}
           px="$3"
@@ -129,15 +168,15 @@ function PerpsFloatingChart({
             {title}
           </SizableText>
         </XStack>
-      ) : null}
+      )}
       <TradingViewDesktopChartToolsContext.Provider value={CHART_TRADE_TOOLS}>
         {/* The first panel's chart: its interval and panes are the window's
             own, apart from the page's charts. */}
         <TradingViewNativeMultiChartPanelContext.Provider value={panelScope}>
           <PerpsFloatingSplitChart
-            coin={coin}
             chartProps={chartProps}
             drawingToolsCollapse={drawingToolsCollapse}
+            firstPanel={firstPanel}
           />
         </TradingViewNativeMultiChartPanelContext.Provider>
       </TradingViewDesktopChartToolsContext.Provider>
@@ -184,10 +223,7 @@ export function PerpsFloatingChartWindow({
     <HostDocumentProvider value={host.window.document}>
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <PerpsFloatingChart
-            coin={coin}
-            title={host.titleBarShowsTitle ? undefined : host.title}
-          />
+          <PerpsFloatingChart coin={coin} host={host} />
         </PerpsProviderMirror>
       </PerpsAccountSelectorProviderMirror>
     </HostDocumentProvider>,

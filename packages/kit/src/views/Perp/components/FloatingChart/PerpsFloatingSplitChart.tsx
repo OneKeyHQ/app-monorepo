@@ -9,7 +9,6 @@ import type {
   ITradingViewNativeMultiChartPanel,
   ITradingViewNativeMultiChartProps,
   ITradingViewNativeProps,
-  ITradingViewNativeSource,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import {
   readChartLocalStorage,
@@ -43,6 +42,8 @@ import {
 } from '../PerpNativeCandles';
 
 import { PERPS_FLOATING_CHART_PANEL_ID } from './perpsFloatingChartInstrument';
+
+import type { IPerpsFloatingChartFirstPanel } from './usePerpsFloatingChartFirstPanel';
 
 // The window's split view, apart from the page's: neither changes the other,
 // and chart layouts leave it alone.
@@ -143,10 +144,6 @@ function useHostDocumentVisible() {
   return isVisible;
 }
 
-function getHyperliquidSource(coin: string): ITradingViewNativeSource {
-  return { kind: 'hyperliquid', coin, environment: 'mainnet' };
-}
-
 /**
  * The floating window's charts: the page's trade token in the first panel,
  * and as the user splits the window, other tokens beside it, each with a
@@ -156,39 +153,20 @@ function getHyperliquidSource(coin: string): ITradingViewNativeSource {
  */
 export function PerpsFloatingSplitChart({
   chartProps,
-  coin,
   drawingToolsCollapse,
+  firstPanel,
 }: {
   /** The props every panel's chart shares. */
   chartProps: Omit<ITradingViewNativeProps, 'source'>;
-  /** The page's trade token, which the window shows. */
-  coin: string;
   drawingToolsCollapse: ITradingViewNativeDrawingToolsCollapse;
+  firstPanel: IPerpsFloatingChartFirstPanel;
 }) {
   const [layout, onLayoutChange] = useFloatingChartLayout();
   const [selectedPanelId, setSelectedPanelId] = useState<string>();
   const [indicatorSettings] = usePerpsTradingViewIndicatorSettingsPersistAtom();
   const activeDisplay = usePerpsActiveChartDisplay();
   const isVisible = useHostDocumentVisible();
-  // A token picked for the first panel holds until the page moves on.
-  const [picked, setPicked] = useState<{
-    pageCoin: string;
-    source: ITradingViewNativeSource;
-  }>();
-  useEffect(() => setPicked(undefined), [coin]);
-  const activeSource = useMemo(
-    () =>
-      picked?.pageCoin === coin ? picked.source : getHyperliquidSource(coin),
-    [coin, picked],
-  );
-  const handleSelectPanel = useCallback(
-    async (source: ITradingViewNativeSource) => {
-      if (source.kind !== 'hyperliquid') return false;
-      setPicked({ pageCoin: coin, source });
-      return true;
-    },
-    [coin],
-  );
+  const activeSource = firstPanel.source;
 
   // Spot quotes only stream while something asks for them; the window's
   // panels ask apart from the page's.
@@ -238,7 +216,7 @@ export function PerpsFloatingSplitChart({
       hostSourcePanel="main"
       selectedPanelId={selectedPanelId}
       onSelectedPanelIdChange={setSelectedPanelId}
-      onSelectPanel={handleSelectPanel}
+      onSelectPanel={firstPanel.selectSource}
       defaultIndicatorSettings={indicatorSettings}
       getDefaultPanelSource={getPerpsChartDefaultPanelSource}
       panelScopePrefix={PANEL_SCOPE_PREFIX}

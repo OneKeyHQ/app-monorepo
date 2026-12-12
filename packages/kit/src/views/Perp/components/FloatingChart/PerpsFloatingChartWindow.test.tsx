@@ -75,7 +75,9 @@ jest.mock('./PerpsFloatingSplitChart', () => {
       return mockRendersCharts ? (
         <actual.PerpsFloatingSplitChart {...props} />
       ) : (
-        <div data-testid={props.chartProps.testID}>chart of {props.coin}</div>
+        <div data-testid={props.chartProps.testID}>
+          chart of {props.firstPanel.coin}
+        </div>
       );
     },
   };
@@ -326,6 +328,43 @@ describe('floating chart window of the web and the desktop app', () => {
       'chart of BTC',
     );
   });
+
+  it.each([false, true])(
+    'names a token picked in the first panel, until the page moves on (title bar shows it: %s)',
+    async (titleBarShowsTitle) => {
+      const host = createHost(titleBarShowsTitle);
+      const getTitles = ({ window: hostWindow }: IFloatingChartHost) => [
+        hostWindow.document.title,
+        hostWindow.document.querySelector(
+          '[data-testid="perp-floating-chart-window-title"]',
+        )?.textContent,
+      ];
+      const both = (title: string) => [
+        title,
+        titleBarShowsTitle ? undefined : title,
+      ];
+      const { rerender } = render(
+        <PerpsFloatingChartWindow coin="BTC" host={host} />,
+      );
+      expect(getTitles(host)).toEqual(both('BTC-USDC'));
+      // The page's token needs no name looked up.
+      expect(mockGetSymbolMeta).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await mockChartProps?.firstPanel.selectSource({
+          kind: 'hyperliquid',
+          coin: 'SOL',
+          environment: 'mainnet',
+        });
+      });
+      expect(getTitles(host)).toEqual(both('SOLUSDC'));
+
+      // The window module names the page's next token, in the same window.
+      const moved = { ...host, title: 'ETH-USDC' };
+      rerender(<PerpsFloatingChartWindow coin="ETH" host={moved} />);
+      expect(getTitles(moved)).toEqual(both('ETH-USDC'));
+    },
+  );
 
   it('leaves the window as it found it', () => {
     const host = createHost(true);
