@@ -709,9 +709,16 @@ describe('TradingViewNative compare scene', () => {
       comparePriceAxisWidths: [56],
       compareSeries: [hidden, shown],
     });
-    const leftTexts = texts(scene.leftAxisCommands ?? []);
-    expect(leftTexts).toContain('4.00');
-    expect(leftTexts.some((text) => text.startsWith('7'))).toBe(false);
+    const axisCommands = scene.compareAxisCommands ?? [];
+    const axisTexts = texts(axisCommands);
+    expect(axisTexts).toContain('4.00');
+    expect(axisTexts.some((text) => text.startsWith('7'))).toBe(false);
+    // The scale's top tick reads 4.00 too, so check the labels themselves: the
+    // value on the scale and the name at the plot's right edge.
+    for (const commands of [axisCommands, scene.commands]) {
+      expect(labelRects(commands, 'sol')).toHaveLength(1);
+      expect(labelRects(commands, 'btc')).toEqual([]);
+    }
     // Its legend row keeps its price and change.
     expect(
       scene.commands.some(
