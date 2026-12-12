@@ -562,6 +562,33 @@ it('renews foreground position, balance and order snapshots while public quotes 
       (lastFrame() as { positionConfirmation: string }).positionConfirmation,
     );
 
+    // A slow spot ACK must not hold up retiring the old position stream.
+    await publishQuotes();
+    await service.disableSubscriptionsHandler();
+    const foreground = { ...restarted, revision: 2 };
+    await service.requestPositionSnapshot(foreground);
+    client.unsubscribe.mockClear();
+    let releaseSpot = () => {};
+    client.unsubscribe.mockImplementation(async (type) => {
+      if (type === spot) {
+        await new Promise<void>((resolve) => {
+          releaseSpot = resolve;
+        });
+      }
+    });
+    const resuming = service.resumeSubscriptions();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(client.unsubscribe).toHaveBeenCalledWith(spot, { user });
+    expect(client.unsubscribe).toHaveBeenCalledWith(account, { user });
+    releaseSpot();
+    client.unsubscribe.mockResolvedValue(undefined);
+    await resuming;
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({ positionSession: foreground });
+    await service.acknowledgePositionSnapshot(
+      (lastFrame() as { positionConfirmation: string }).positionConfirmation,
+    );
+
     client.unsubscribe.mockClear();
     client.subscribe.mockClear();
     await publishQuotes();

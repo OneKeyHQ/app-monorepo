@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
-import { SizableText, XStack, YStack } from '@onekeyhq/components';
+import { SizableText, Skeleton, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
@@ -16,7 +16,8 @@ export function SimplePortfolioTabs({
   initialTab,
   children,
 }: {
-  positionCount: number;
+  // Undefined preserves a previously visible tab until its snapshot arrives.
+  positionCount: number | undefined;
   orderCount: number;
   testIDPrefix: string;
   initialTab?: IPerpSimplePortfolioTab;
@@ -36,9 +37,15 @@ export function SimplePortfolioTabs({
   }>();
   const selectedTab =
     selection && selection.entry === entry ? selection.tab : initialTab;
+  // Both callers key the tabs by account. Remember only whether a position
+  // was visible, never its stale values or actions.
+  const hadPositions = useRef(false);
+  useLayoutEffect(() => {
+    if (positionCount !== undefined) hadPositions.current = positionCount > 0;
+  }, [positionCount]);
   const counts = { positions: positionCount, orders: orderCount };
-  const tabs = (['positions', 'orders'] as const).filter(
-    (tab) => counts[tab] > 0,
+  const tabs = (['positions', 'orders'] as const).filter((tab) =>
+    counts[tab] === undefined ? hadPositions.current : counts[tab] > 0,
   );
   const activeTab =
     selectedTab && tabs.includes(selectedTab) ? selectedTab : tabs[0];
@@ -78,13 +85,17 @@ export function SimplePortfolioTabs({
               size="$bodyMd"
               color={activeTab === tab ? '$text' : '$textSubdued'}
             >
-              {counts[tab]}
+              {counts[tab] ?? '--'}
             </SizableText>
           </XStack>
         ))}
       </XStack>
       <YStack key={activeTab} gap="$3">
-        {children(activeTab)}
+        {activeTab === 'positions' && positionCount === undefined ? (
+          <Skeleton height={72} borderRadius="$6" />
+        ) : (
+          children(activeTab)
+        )}
       </YStack>
     </YStack>
   );

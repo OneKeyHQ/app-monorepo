@@ -1369,10 +1369,14 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         // Quiet accounts may never repeat a state change missed while paused.
         const isNative =
           platformEnv.isNative || platformEnv.isNativeBackgroundThread;
+        // Retire the previous position session alongside orders and balances.
+        // Otherwise its unsubscribe waits for the slowest unrelated ACK.
         const snapshots = Object.values(this.allSubSpecsMap).filter(
           (spec) =>
             spec.type === ESubscriptionType.BBO ||
-            (isNative && NATIVE_ACCOUNT_SNAPSHOT_TYPES.has(spec.type)),
+            (isNative &&
+              (NATIVE_ACCOUNT_SNAPSHOT_TYPES.has(spec.type) ||
+                this._needsNewPositionStream(spec))),
         );
         const removed = await Promise.all(
           snapshots.map((spec) => this._destroySubscription(spec)),

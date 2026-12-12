@@ -615,6 +615,30 @@ it('honors repeated split entries for the same coin without resetting manual tab
   }
 });
 
+it('does not mount market orders instead of a position during a resume', () => {
+  try {
+    hasMarketOrders = true;
+    positions = [positionItem];
+    const view = render(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-market-orders-tab')).toBeTruthy();
+    positionOwner = undefined;
+    positions = [];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByTestId('active-twap-row')).toBeNull();
+    expect(
+      view.getByTestId('perps-simple-market-positions-tab').textContent,
+    ).toContain('--');
+    expect(view.queryByTestId('perps-simple-position-share-BTC')).toBeNull();
+    positionOwner = accountAddress;
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('active-twap-row')).toBeTruthy();
+  } finally {
+    hasMarketOrders = false;
+    positionOwner = accountAddress;
+    positions = [];
+  }
+});
+
 it('waits for the current account snapshot before showing flat-market actions on resume', () => {
   try {
     positions = [positionItem];

@@ -1,10 +1,19 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ComponentProps } from 'react';
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { ComponentProps, ReactElement } from 'react';
 
 import { useIsFocused, useNavigation } from '@react-navigation/core';
 import { BigNumber } from 'bignumber.js';
 import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
+import { View } from 'react-native';
 
 import {
   Button,
@@ -40,6 +49,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
@@ -64,7 +74,7 @@ import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
 import { SimpleTwapEntry } from '../components/Simple/SimpleTwapEntry';
 import { SimpleValue } from '../components/Simple/SimpleValue';
 import { useSimpleMarketFavorites } from '../components/Simple/useSimpleMarketFavorites';
-import { usePerpsAccountScopedActivePositions } from '../hooks/usePerpsAccountScopedActivePositions';
+import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import {
   useIsPerpsAccountSelectionResolved,
@@ -120,6 +130,89 @@ const SimpleHomePortfolio = memo(
   (_, next) => !next.isHomeFocused,
 );
 
+const PORTFOLIO_BATCH_SIZE = 8;
+
+// The native pager moves its header without updating measureInWindow.
+// Yield between batches instead of waiting for a scroll offset that may
+// never change. Keep the market section below the pending rows.
+function SimpleHomeRows({ children }: { children: ReactElement[] }) {
+  const focused = useIsFocused();
+  const [limit, setLimit] = useState(PORTFOLIO_BATCH_SIZE);
+  const remaining = platformEnv.isNative ? children.length - limit : 0;
+  useEffect(() => {
+    if (!focused || remaining <= 0) return;
+    const frame = requestAnimationFrame(() => {
+      startTransition(() => setLimit((count) => count + PORTFOLIO_BATCH_SIZE));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focused, remaining]);
+  // Keep the same fragment nesting on the final batch. Non-interactive
+  // placeholders give a fast fling a visible target without mounting cards.
+  const placeholderColor = useTheme().neutral3.val;
+  const loading = remaining > 0;
+  const placeholders = useMemo(() => {
+    if (!loading) return null;
+    const style = {
+      height: 72,
+      borderRadius: 24,
+      backgroundColor: placeholderColor,
+    };
+    return children.map((child) => <View key={child.key} style={style} />);
+  }, [children, loading, placeholderColor]);
+  return (
+    <>
+      {loading ? children.slice(0, limit) : children}
+      {placeholders?.slice(limit)}
+    </>
+  );
+}
+
+const SimpleHomePositionRow = memo(
+  function SimpleHomePositionRow({
+    item,
+    onOpen,
+  }: {
+    item: IPerpsAssetPosition;
+    onOpen: (coin: string) => void;
+  }) {
+    return (
+      <SimplePositionSummary
+        item={item}
+        onPress={() => onOpen(item.position.coin)}
+      />
+    );
+  },
+  (prev, next) => {
+    // The feed also updates liquidation prices and funding, neither of which
+    // is displayed by SimplePositionSummary. Its press handler uses only coin.
+    const a = prev.item.position;
+    const b = next.item.position;
+    return (
+      prev.onOpen === next.onOpen &&
+      a.coin === b.coin &&
+      a.szi === b.szi &&
+      a.leverage.type === b.leverage.type &&
+      a.leverage.value === b.leverage.value &&
+      a.unrealizedPnl === b.unrealizedPnl &&
+      a.returnOnEquity === b.returnOnEquity
+    );
+  },
+);
+
+const SimpleHomeOrderRow = memo(function SimpleHomeOrderRow({
+  onOpen,
+  ...props
+}: ComponentProps<typeof SimpleOrderSummary> & {
+  onOpen: (coin: string, tab: IPerpSimplePortfolioTab) => void;
+}) {
+  return (
+    <SimpleOrderSummary
+      {...props}
+      onPress={() => onOpen(props.coin, 'orders')}
+    />
+  );
+});
+
 const SimplePositionRows = memo(function SimplePositionRows({
   positions,
   onOpen,
@@ -127,13 +220,17 @@ const SimplePositionRows = memo(function SimplePositionRows({
   positions: IPerpsAssetPosition[];
   onOpen: (coin: string) => void;
 }) {
-  return positions.map((item) => (
-    <SimplePositionSummary
-      key={item.position.coin}
-      item={item}
-      onPress={() => onOpen(item.position.coin)}
-    />
-  ));
+  return (
+    <SimpleHomeRows>
+      {positions.map((item) => (
+        <SimpleHomePositionRow
+          key={item.position.coin}
+          item={item}
+          onOpen={onOpen}
+        />
+      ))}
+    </SimpleHomeRows>
+  );
 });
 
 function SimpleAccountValueChart({
@@ -249,7 +346,8 @@ function PerpSimpleLayoutContent() {
   if (pnl !== undefined && pnl > 0) pnlColor = '$textSuccess';
   if (pnl !== undefined && pnl < 0) pnlColor = '$textCritical';
   const [value] = usePerpsComputedAccountValueAtom();
-  const positions = usePerpsAccountScopedActivePositions();
+  const { activePositions: positions, accountAddress: positionOwner } =
+    usePerpsAccountScopedPositionsState();
   const leverageByCoin = useMemo(
     () =>
       new Map(
@@ -715,7 +813,11 @@ function PerpSimpleLayoutContent() {
           <SimpleHomePortfolio
             key={accountScopedAddress}
             isHomeFocused={isHomeFocused}
-            positionCount={positions.length}
+            positionCount={
+              accountScopedAddress && !positionOwner
+                ? undefined
+                : positions.length
+            }
             orderCount={openOrders.length + activeTwapOrders.length}
             testIDPrefix="perps-simple"
           >
@@ -723,18 +825,18 @@ function PerpSimpleLayoutContent() {
               <>
                 {activePortfolioTab === 'orders' ? (
                   <SimpleOrderList>
-                    {openOrders.map((order) => (
-                      <SimpleOrderSummary
-                        key={order.oid}
-                        {...getSimpleOrderSummary(order)}
-                        accountAddress={accountScopedAddress}
-                        leverage={leverageByCoin.get(order.coin)}
-                        hideValue={hideValue}
-                        onPress={() => {
-                          open(order.coin, 'orders');
-                        }}
-                      />
-                    ))}
+                    <SimpleHomeRows>
+                      {openOrders.map((order) => (
+                        <SimpleHomeOrderRow
+                          key={order.oid}
+                          {...getSimpleOrderSummary(order)}
+                          accountAddress={accountScopedAddress}
+                          leverage={leverageByCoin.get(order.coin)}
+                          hideValue={hideValue}
+                          onOpen={open}
+                        />
+                      ))}
+                    </SimpleHomeRows>
                     <SimpleTwapEntry count={activeTwapOrders.length} />
                   </SimpleOrderList>
                 ) : null}

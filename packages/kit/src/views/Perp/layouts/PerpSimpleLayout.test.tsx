@@ -82,6 +82,7 @@ let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
 let activePositions = [position];
+let positionOwner: string | undefined = 'account-a';
 const renderPosition = jest.fn();
 const getOrderDisplayLeverage = jest.fn(async () => 12);
 const order = {
@@ -305,7 +306,7 @@ const mocks = {
     useHyperliquidActions: () => actions,
     useActiveTradeInstrumentAtom: () => [{ mode: 'perp', coin: 'BTC' }],
     usePerpsActivePositionAtom: () => [
-      { accountAddress: 'account-a', activePositions },
+      { accountAddress: positionOwner, activePositions },
     ],
   },
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms': {
@@ -591,6 +592,50 @@ it('skips covered position rows and opens the latest position on return', () => 
   }
 });
 
+it.each([false, true])(
+  'keeps the positions tab without stale actions until an owned snapshot arrives (split=%s)',
+  (split) => {
+    useIsSplitMainActive.mockReturnValue(split);
+    const view = render(<PerpSimpleLayout />);
+    const positionsTab = () => view.queryByTestId('perps-simple-positions-tab');
+    const orderRow = () => view.queryByTestId('perps-simple-order-xyz:GOLD');
+    try {
+      expect(view.getByTestId('position')).toBeTruthy();
+      activePositions = [];
+      positionOwner = undefined;
+      view.rerender(<PerpSimpleLayout />);
+      expect(positionsTab()?.textContent).toContain('--');
+      expect(view.queryByTestId('position')).toBeNull();
+      expect(orderRow()).toBeNull();
+      positionOwner = 'account-a';
+      view.rerender(<PerpSimpleLayout />);
+      expect(positionsTab()).toBeNull();
+      expect(orderRow()).toBeTruthy();
+      activePositions = [position];
+      view.rerender(<PerpSimpleLayout />);
+      fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+      activePositions = [];
+      positionOwner = undefined;
+      view.rerender(<PerpSimpleLayout />);
+      expect(orderRow()).toBeTruthy();
+      activeAccount = { accountId: 'wallet-b', accountAddress: 'account-b' };
+      selectedWallet = {
+        account: { id: 'wallet-b', address: 'account-b' },
+        ready: true,
+      };
+      view.rerender(<PerpSimpleLayout />);
+      expect(positionsTab()).toBeNull();
+      expect(orderRow()).toBeNull();
+    } finally {
+      activeAccount = accountA;
+      selectedWallet = walletA;
+      activePositions = [position];
+      positionOwner = 'account-a';
+      useIsSplitMainActive.mockReturnValue(false);
+    }
+  },
+);
+
 it('shows the matching position leverage on open orders for the same contract', () => {
   ordinaryOrders = [
     { ...order, coin: 'ETH' },
@@ -689,7 +734,7 @@ it('requests missing leverage only when an order on the selected tab is visible'
   }
 });
 
-it('measures one native order list while stationary and loads leverage after scrolling', async () => {
+it('batches native portfolio rows even when the pager reports a fixed window offset', async () => {
   jest.useFakeTimers();
   const native = jest.replaceProperty(platformEnv, 'isNative', true);
   const { Dimensions } =
@@ -730,6 +775,9 @@ it('measures one native order list while stationary and loads leverage after scr
     configurable: true,
     value: measure,
   });
+  activePositions = Array.from({ length: 177 }, (_, index) => ({
+    position: { ...position.position, coin: `POS-${index}` },
+  }));
   ordinaryOrders = Array.from({ length: 100 }, (_, index) => ({
     ...order,
     oid: index + 1,
@@ -748,7 +796,52 @@ it('measures one native order list while stationary and loads leverage after scr
   globalThis.cancelIdleCallback = (id) => globalThis.clearTimeout(id);
   try {
     const view = render(<PerpSimpleLayout />);
+    expect(
+      view.getByTestId('perps-simple-positions-tab').textContent,
+    ).toContain('177');
+    const firstScreen = view.getAllByTestId('position');
+    expect(firstScreen).toHaveLength(8);
+    // Native pager scrolling can leave measureInWindow unchanged on iOS.
+    const finishRows = () => {
+      for (let frame = 0; frame < 24; frame += 1) {
+        act(() => {
+          jest.advanceTimersByTime(16);
+        });
+      }
+    };
+    finishRows();
+    const rows = view.getAllByTestId('position');
+    expect(rows).toHaveLength(177);
+    expect(rows[0]).toBe(firstScreen[0]);
+    renderPosition.mockClear();
+    activePositions = activePositions.map(({ position: data }, index) => ({
+      position: {
+        ...data,
+        // A new liquidation price alone is not shown on the summary card.
+        liquidationPx: '123',
+        leverage: { value: index === 0 ? 5 : data.leverage.value },
+      },
+    }));
+    view.rerender(<PerpSimpleLayout />);
+    expect(renderPosition).toHaveBeenCalledTimes(1);
+    renderPosition.mockClear();
+    activePositions = activePositions.map(({ position: data }, index) => ({
+      position: index === 1 ? { ...data, unrealizedPnl: '11' } : data,
+    }));
+    view.rerender(<PerpSimpleLayout />);
+    expect(renderPosition).toHaveBeenCalledTimes(1);
+    fireEvent.click(rows[rows.length - 1]);
+    expect(pushModal).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        params: expect.objectContaining({ coin: 'POS-176' }),
+      }),
+    );
     fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+    expect(view.queryByTestId('perps-simple-order-COIN-99')).toBeNull();
+    finishRows();
+    expect(view.getByTestId('perps-simple-order-COIN-99')).toBeTruthy();
+    measure.mockClear();
     await act(async () => {
       jest.advanceTimersByTime(3000);
     });
@@ -776,6 +869,7 @@ it('measures one native order list while stationary and loads leverage after scr
     globalThis.requestIdleCallback = originalIdle;
     globalThis.cancelIdleCallback = originalCancel;
     online = false;
+    activePositions = [position];
     ordinaryOrders = [order];
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
     Reflect.deleteProperty(HTMLElement.prototype, 'measureInWindow');
