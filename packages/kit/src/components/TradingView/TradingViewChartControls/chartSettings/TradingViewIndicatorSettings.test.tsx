@@ -241,7 +241,7 @@ describe('TradingViewIndicatorSettings', () => {
     expect(onConfirmSuccess).toHaveBeenCalledTimes(1);
   });
 
-  it('resets only the selected indicator in the full dialog until confirmed', async () => {
+  it('resets only the selected indicator, checkbox included, in the full dialog until confirmed', async () => {
     const value = createTradingViewIndicatorSettingsValue();
     const target = value.indicators.find(
       (indicator) => indicator.scope === 'main' && !indicator.active,
@@ -282,10 +282,11 @@ describe('TradingViewIndicatorSettings', () => {
     expect(onConfirm).not.toHaveBeenCalled();
     expect(onConfirmSuccess).not.toHaveBeenCalled();
     const draftValue = getIndicatorDialogProps().value;
-    expect(draftValue.indicators.find(({ id }) => id === target.id)).toEqual({
-      ...expectedDefaultTarget,
-      active: true,
-    });
+    // Off by default, so the reset also unchecks it.
+    expect(expectedDefaultTarget?.active).toBe(false);
+    expect(draftValue.indicators.find(({ id }) => id === target.id)).toEqual(
+      expectedDefaultTarget,
+    );
     expect(
       draftValue.indicators.find(({ id }) => id === preservedIndicator.id),
     ).toEqual(preservedIndicator);
@@ -295,6 +296,79 @@ describe('TradingViewIndicatorSettings', () => {
     });
     expect(onConfirm).toHaveBeenCalledWith(draftValue);
     expect(onConfirmSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks a default-on indicator again when it is reset on its own', () => {
+    const value = createTradingViewIndicatorSettingsValue();
+    const target = value.indicators.find(({ id }) => id === 'main-ma');
+    expect(target?.active).toBe(true);
+    if (!target) {
+      return;
+    }
+    target.active = false;
+    target.lines[0].color = '#123456';
+    render(
+      <TradingViewIndicatorSettings
+        initialIndicatorId={target.id}
+        value={value}
+      />,
+    );
+
+    act(() => {
+      getIndicatorDialogProps().onResetIndicator();
+    });
+
+    expect(
+      getIndicatorDialogProps().value.indicators.find(
+        ({ id }) => id === target.id,
+      ),
+    ).toEqual(
+      createTradingViewIndicatorSettingsValue().indicators.find(
+        ({ id }) => id === target.id,
+      ),
+    );
+  });
+
+  it('keeps the sub-indicator cap when a single reset checks one again', () => {
+    const value = createTradingViewIndicatorSettingsValue();
+    const subIndicators = value.indicators.filter(
+      (indicator) => indicator.scope === 'sub',
+    );
+    const target = subIndicators.find(({ id }) => id === 'sub-volume');
+    expect(target?.active).toBe(true);
+    if (!target) {
+      return;
+    }
+    subIndicators.forEach((indicator) => {
+      indicator.active = false;
+    });
+    const others = subIndicators
+      .filter((indicator) => indicator.id !== target.id)
+      .slice(0, 4);
+    others.forEach((indicator) => {
+      indicator.active = true;
+    });
+    render(
+      <TradingViewIndicatorSettings
+        initialIndicatorId={target.id}
+        value={value}
+      />,
+    );
+    expect(getIndicatorDialogProps().maxActiveSubIndicatorCount).toBe(4);
+
+    act(() => {
+      getIndicatorDialogProps().onResetIndicator();
+    });
+
+    const activeSubIndicatorIds = getIndicatorDialogProps()
+      .value.indicators.filter(
+        (indicator) => indicator.scope === 'sub' && indicator.active,
+      )
+      .map(({ id }) => id);
+    // The oldest checked one gives way, as when the box is checked by hand.
+    expect(activeSubIndicatorIds).toHaveLength(4);
+    expect(activeSubIndicatorIds).toContain(target.id);
+    expect(activeSubIndicatorIds).not.toContain(others[0].id);
   });
 
   it('discards a single-indicator reset when the full dialog is closed', () => {
@@ -561,11 +635,60 @@ describe('TradingViewIndicatorSettings', () => {
       getIndicatorDialogProps().value.indicators.find(
         ({ id }) => id === entryId,
       );
-    // The instance goes back to its indicator's defaults and stays a pane.
+    // The instance goes back to its indicator's defaults, the checkbox
+    // included (off by default here), and keeps its row.
+    expect(
+      createTradingViewIndicatorSettingsValue().indicators.find(
+        ({ id }) => id === targetId,
+      )?.active,
+    ).toBe(false);
+    expect(findEntry(added.instanceId)).toMatchObject({
+      active: false,
+      instanceOf: targetId,
+      lines: [expect.objectContaining({ color: defaultLineColor })],
+    });
+    expect(findEntry(targetId)).toEqual(firstEntry);
+    expect(getInstanceIds(targetId)).toEqual([targetId, added.instanceId]);
+  });
+
+  it('checks an added instance of a default-on indicator again when it is reset on its own', () => {
+    // The volume indicator is on by default, as on the Perps chart.
+    const targetId = 'sub-volume';
+    const added = addTradingViewIndicatorInstance({
+      defaultState: createTradingViewIndicatorSettingsValue(),
+      indicatorId: targetId,
+      state: createTradingViewIndicatorSettingsValue(),
+    });
+    const firstEntry = added?.state.indicators.find(
+      ({ id }) => id === targetId,
+    );
+    const instance = added?.state.indicators.find(
+      ({ id }) => id === added.instanceId,
+    );
+    expect(firstEntry?.active).toBe(true);
+    expect(instance).toBeTruthy();
+    if (!added || !firstEntry || !instance) {
+      return;
+    }
+    instance.active = false;
+    render(
+      <TradingViewIndicatorSettings
+        enableIndicatorInstances
+        initialIndicatorId={added.instanceId}
+        maxActiveSubIndicatorCount={null}
+        value={added.state}
+      />,
+    );
+
+    act(() => getIndicatorDialogProps().onResetIndicator());
+
+    const findEntry = (entryId: string) =>
+      getIndicatorDialogProps().value.indicators.find(
+        ({ id }) => id === entryId,
+      );
     expect(findEntry(added.instanceId)).toMatchObject({
       active: true,
       instanceOf: targetId,
-      lines: [expect.objectContaining({ color: defaultLineColor })],
     });
     expect(findEntry(targetId)).toEqual(firstEntry);
     expect(getInstanceIds(targetId)).toEqual([targetId, added.instanceId]);

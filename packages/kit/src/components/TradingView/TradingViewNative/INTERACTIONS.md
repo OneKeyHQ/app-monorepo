@@ -234,8 +234,10 @@ under separate owners:
   - `window` (`utils/chartDataPanel`) sits under the legend rows in the top
     corner of the plot away from the crosshair: at the left while the
     crosshair is in the right half, at the right otherwise. A plot too small
-    for it shows none. A market detail chart shows its price row only for the
-    candle under the crosshair; the window replaces that row where it fits.
+    for it shows none. It says all the price row says about its candle, so it
+    replaces that row where it fits, and the legend rows under the price row
+    move up; the plot does not move. (A market detail chart shows its price
+    row only for the candle under the crosshair anyway.)
     The native chart reports its crosshair (`onCrosshairVisibleChange`), and
     the mobile fullscreen button, which floats over a corner the window can
     reach, hides until the crosshair is gone. The window lies over the order
@@ -263,6 +265,9 @@ under separate owners:
     while the crosshair is on a candle; the row wraps as it does for any
     width. A chart without the price row, e.g. a compact one, has no place
     for it and shows the window.
+  - `none` leaves the price row out as the window does, so only the
+    crosshair and its axis labels show while it is on a candle; the row comes
+    back on the latest candle when the crosshair goes.
 - On iOS and Android a crosshair stays after the long press that showed it,
   except on a hold-to-inspect chart (the market detail layout), where it goes
   with the finger. While it stays, a drag on the plot moves it and the chart
@@ -360,6 +365,13 @@ under separate owners:
     starts from the default chart with the symbol on screen; a copy takes the
     chart as it is, drawings and the symbol on screen included, and its
     original goes back to what it saved last.
+  - A layout that has the default name follows the app language. The default
+    layout stores no name, also after a rename to its default name, and the
+    default name with a copy number, as a copy is suggested one, is stored
+    without the word (`{default} (n)`) and shown with the app language's.
+    Every other name is stored as typed. Default names older builds stored as
+    shown are converted once per namespace, in a turn; two copies numbered
+    alike in two languages then get numbers of their own.
   - A page's symbol becomes the open layout's once the page switches symbols
     while the layout is open, opens it on its symbol, or copies it. Until then
     the layout keeps the symbol saved last, also by another page since: on a
