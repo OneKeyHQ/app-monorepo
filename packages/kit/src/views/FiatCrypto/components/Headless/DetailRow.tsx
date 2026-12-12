@@ -5,14 +5,13 @@ import Animated from 'react-native-reanimated';
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import type { IXStackProps, IYStackProps } from '@onekeyhq/components';
 import { useOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
-
 import {
   MOTION_MICRO_ENTERING_AFTER_EXIT,
   MOTION_ROW_LAYOUT,
-} from './motionTokens';
+} from '@onekeyhq/kit/src/utils/motionTokens';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
 // Rows sit on a 20pt text line inside a card with a 12pt row gap. A tappable
 // row grows its pressed fill by 6pt each way (inner padding cancelled by a

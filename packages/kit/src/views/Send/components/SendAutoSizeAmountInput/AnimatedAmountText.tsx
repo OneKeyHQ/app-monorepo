@@ -21,6 +21,10 @@ import {
 
 import type { TextStyle } from 'react-native';
 
+// Every text here keeps allowFontScaling off, as the app's SizableText does:
+// the amount is sized to its fixed-height box, and a larger system text
+// size would clip it
+
 const DURATION = 200;
 const TIMING = {
   duration: DURATION,
@@ -74,6 +78,7 @@ const InputCharacter = memo(function InputCharacter({
 
   return (
     <Animated.Text
+      allowFontScaling={false}
       entering={entering ? enter : undefined}
       exiting={canExit ? exit : undefined}
       style={[textStyle, { position: 'absolute', top: 0 }, style]}
@@ -266,7 +271,11 @@ export function AnimatedAmountText({
                   });
               }}
             >
-              <Text style={measureStyle} numberOfLines={1}>
+              <Text
+                allowFontScaling={false}
+                style={measureStyle}
+                numberOfLines={1}
+              >
                 {char}
               </Text>
             </View>
@@ -297,16 +306,21 @@ export function AnimatedAmountText({
           <>
             {prefix ? (
               <Text
+                allowFontScaling={false}
                 style={[textStyle, { position: 'absolute', left: prefixX }]}
               >
                 {prefix}
               </Text>
             ) : null}
-            <Text style={[textStyle, { position: 'absolute', left: start }]}>
+            <Text
+              allowFontScaling={false}
+              style={[textStyle, { position: 'absolute', left: start }]}
+            >
               {displayValue}
             </Text>
             {suffix ? (
               <Text
+                allowFontScaling={false}
                 style={[textStyle, { position: 'absolute', left: suffixX }]}
               >
                 {suffix}
