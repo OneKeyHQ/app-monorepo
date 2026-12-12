@@ -21,6 +21,7 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { parseNetworkId } from '@onekeyhq/shared/src/utils/networkIdUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
@@ -445,6 +446,37 @@ export function useSwapFromAccountNetworkSync(prefillPending = false) {
 // account, the network's global derive type. useSwapAddressInfo runs this for
 // a cross-network token; press handlers call it directly when they need that
 // account while the hook's lookup is still pending, so the tap is not lost.
+// Counts global derive type changes for the network's chain family. Lookups
+// keyed on it run again even while a funding modal holds the shared selector
+// on another chain.
+export function useSwapNetworkDeriveTypeRevision(networkId: string) {
+  const networkImpl = networkId ? parseNetworkId({ networkId }).impl : '';
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!networkImpl) {
+      return;
+    }
+    const onGlobalDeriveTypeUpdate = (
+      payload: IAppEventBusPayload[EAppEventBusNames.GlobalDeriveTypeUpdate],
+    ) => {
+      if (payload.networkImpl === networkImpl) {
+        setRevision((value) => value + 1);
+      }
+    };
+    appEventBus.on(
+      EAppEventBusNames.GlobalDeriveTypeUpdate,
+      onGlobalDeriveTypeUpdate,
+    );
+    return () => {
+      appEventBus.off(
+        EAppEventBusNames.GlobalDeriveTypeUpdate,
+        onGlobalDeriveTypeUpdate,
+      );
+    };
+  }, [networkImpl]);
+  return revision;
+}
+
 export function resolveSwapNetworkAccount({
   accountId,
   indexedAccountId,
