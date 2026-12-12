@@ -1,5 +1,5 @@
 // Core toast feedback with error handling
-export { withToast } from './withToast';
+export { formatErrorKind, withToast } from './withToast';
 export type { IWithToastOptions } from './withToast';
 
 // Types and configurations

@@ -100,6 +100,38 @@ describe('useChartLines account switch', () => {
     expect(syncedLineIds).not.toContain('order:1');
   });
 
+  it('keeps the new symbol lines when the symbol changes right after the chart became ready', () => {
+    mockOrders = [{ oid: 1 }];
+    const { result, rerender } = renderHook(
+      ({ symbol, isReady }: { symbol: string; isReady: boolean }) =>
+        useChartLines({
+          symbol,
+          szDecimals: 2,
+          userAddress: '0xaaa',
+          webRef,
+          isReady,
+        }),
+      { initialProps: { symbol: 'BTC', isReady: false } },
+    );
+    rerender({ symbol: 'BTC', isReady: true });
+    mockOrders = [{ oid: 2 }];
+    rerender({ symbol: 'ETH', isReady: true });
+    mockSend.mockClear();
+
+    act(() => {
+      jest.advanceTimersByTime(200);
+    });
+
+    expect([...result.current.sentLinesRef.current.keys()]).toEqual([
+      'order:2',
+    ]);
+    const syncedSymbols = mockSend.mock.calls
+      .map(([message]) => message as { type: string; payload: ITVLine })
+      .filter((message) => message.type === 'PERPS_TV_LINES_SYNC')
+      .map((message) => message.payload.symbol);
+    expect(syncedSymbols).not.toContain('BTC');
+  });
+
   it('keeps the line safety flag until a fresh chart instance replaces the bridge', () => {
     mockOrders = [{ oid: 1 }];
     const { result, rerender } = renderHook(
