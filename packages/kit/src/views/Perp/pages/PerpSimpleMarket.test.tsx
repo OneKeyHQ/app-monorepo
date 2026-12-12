@@ -429,6 +429,29 @@ it.each([false, true])(
   },
 );
 
+it('shows the new chart at the top when the split pane reuses the detail route', () => {
+  const view = render(<PerpSimpleMarket />);
+  const previous = view.getByTestId('perps-simple-market-scroll');
+  previous.scrollTop = 500;
+  try {
+    route.params.coin = 'ETH';
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-market-scroll').scrollTop).toBe(0);
+    instrument.coin = 'ETH';
+    instrument.assetId = 1;
+    instrument.universe = { name: 'ETH' };
+    view.rerender(<PerpSimpleMarket />);
+    const chart = view.getByTestId('market-chart');
+    expect(chart.dataset.coin).toBe('ETH');
+    expect(chart.dataset.asset).toBe('1');
+  } finally {
+    route.params.coin = 'BTC';
+    instrument.coin = 'BTC';
+    instrument.assetId = 0;
+    instrument.universe = { name: 'BTC' };
+  }
+});
+
 it('preserves the order book across focus changes and hides data for another market', () => {
   const view = render(<PerpSimpleMarket />);
   const card = view.getByTestId('perps-simple-order-book');

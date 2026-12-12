@@ -692,7 +692,12 @@ function SimpleMarketQuotes({
   );
 }
 
-function SimpleMarketContent() {
+type ISimpleMarketRoute = RouteProp<
+  IModalPerpParamList,
+  EModalPerpRoutes.MobilePerpSimpleMarket
+>;
+
+function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   const theme = useTheme();
   const isModal = useIsModalPage();
   const headerHeight = useHeaderHeight();
@@ -707,10 +712,6 @@ function SimpleMarketContent() {
     () => ({ backgroundColor: headerBackgroundColor }),
     [headerBackgroundColor],
   );
-  const route =
-    useRoute<
-      RouteProp<IModalPerpParamList, EModalPerpRoutes.MobilePerpSimpleMarket>
-    >();
   const navigation = useAppNavigation();
   const focused = useIsFocused();
   const { width } = useWindowDimensions();
@@ -901,10 +902,12 @@ function SimpleMarketContent() {
   );
 }
 export default function PerpSimpleMarket() {
+  // The split navigator reuses the route. Each coin starts at its own chart.
+  const route = useRoute<ISimpleMarketRoute>();
   return (
     <PerpsAccountSelectorProviderMirror>
       <PerpsProviderMirror>
-        <SimpleMarketContent />
+        <SimpleMarketContent key={route.params.coin} route={route} />
       </PerpsProviderMirror>
     </PerpsAccountSelectorProviderMirror>
   );
