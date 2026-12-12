@@ -1,4 +1,11 @@
-import { type PropsWithChildren, type RefObject, memo, useRef } from 'react';
+import {
+  type PropsWithChildren,
+  type RefObject,
+  memo,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityAccountSelector';
 import {
@@ -14,21 +21,27 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
   type ISwapInputAmountDraft,
   ProviderJotaiContextSwap,
   buildSwapInputAmountDraft,
+  getInvalidateSwapSourceAccountQuoteAtom,
   getSwapTypeSwitchActionAtom,
   swapBalanceDisplayCacheAtom,
   swapDefaultConfigStatusAtom,
+  swapDeferredQuoteAtom,
   swapFromTokenAmountAtom,
   swapInitialSelectedTokensSyncedAtom,
   swapInputAmountDraftsAtom,
-  swapManualSelectQuoteProvidersAtom,
+  swapNetworkConfigStatusAtom,
   swapNetworks,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
+  swapSelectTokenDetailFetchingAtom,
+  swapSelectTokenDetailRequestIdAtom,
   swapSelectedFromTokenBalanceAtom,
   swapSelectedToTokenBalanceAtom,
+  swapSelectedTokenBalanceMetaAtom,
   swapSelectedTokensColdStartContextAtom,
   swapStockExecutionTokensAtom,
   swapStockSelectedTokenAtom,
@@ -40,11 +53,12 @@ import {
 import { jotaiContextStore } from '../../../states/jotai/utils/jotaiContextStore';
 import { JotaiContextStoreMirrorTracker } from '../../../states/jotai/utils/JotaiContextStoreMirrorTracker';
 import { updateSwapBalanceDisplayCache } from '../utils/swapBalanceDisplayCacheUtils';
-import {
-  buildSwapDefaultSelectedTokensForAccountKey,
-  shouldPreserveSwapUserInputOnAccountSwitch,
-} from '../utils/swapColdStartTokenCacheUtils';
+import { shouldPreserveSwapUserInputOnAccountSwitch } from '../utils/swapColdStartTokenCacheUtils';
 import { shouldClearSwapSelectedTokensBeforeHomeAccountSync } from '../utils/swapDefaultTokenSeedUtils';
+import {
+  getHomeSwapDraftPair,
+  isUnsupportedHomeSwapNetwork,
+} from '../utils/swapHomePairUtils';
 import {
   adoptSwapSharedPairBeforeLink,
   startSwapStoreFromOwnPair,
@@ -69,11 +83,22 @@ const draftNetworkByStore = new Map<EJotaiContextStoreNames, string>();
 // What was typed, and what was read for the account and network the draft was
 // made for.
 function clearSwapDraftInputs(store: ISwapContextStore) {
+  // A retained pair still matches a late response for the previous account.
+  store.set(swapSelectTokenDetailRequestIdAtom(), ({ from, to }) => ({
+    from: from + 1,
+    to: to + 1,
+  }));
+  store.set(swapSelectTokenDetailFetchingAtom(), { from: false, to: false });
   store.set(swapSelectedFromTokenBalanceAtom(), '');
   store.set(swapSelectedToTokenBalanceAtom(), '');
   store.set(swapFromTokenAmountAtom(), { value: '', isInput: false });
   store.set(swapToTokenAmountAtom(), { value: '', isInput: false });
-  store.set(swapManualSelectQuoteProvidersAtom(), undefined);
+  store.set(swapSelectedTokenBalanceMetaAtom(), {
+    from: EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
+    to: EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
+  });
+  store.set(swapDeferredQuoteAtom(), undefined);
+  void store.set(getInvalidateSwapSourceAccountQuoteAtom());
   store.set(swapToAnotherAccountAddressAtom(), {
     networkId: undefined,
     address: undefined,
@@ -91,11 +116,8 @@ function clearSwapDraftPair(store: ISwapContextStore) {
   store.set(swapInitialSelectedTokensSyncedAtom(), false);
 }
 
-// Another account starts the draft over: what was typed and what was read
-// for the previous account goes. The pair stays, as that is what the user is
-// trading, and from here on it is the new account's.
+// On supported networks an account switch keeps the user's selection.
 function resetSwapDraftForOwner(store: ISwapContextStore, ownerKey: string) {
-  clearSwapDraftInputs(store);
   if (
     store.get(swapSelectFromTokenAtom()) ||
     store.get(swapSelectToTokenAtom())
@@ -113,21 +135,18 @@ function resetSwapDraftForOwner(store: ISwapContextStore, ownerKey: string) {
   clearSwapDraftPair(store);
 }
 
-// Another Home network starts the draft from that network's default pair,
-// whether the pair it replaces was a default or the user's own choice. The
-// pair is set here when the default config is at hand, so the form does not
-// mount empty and wait for it.
+// Show a known pair immediately. A new owner must first pass the asynchronous
+// account compatibility check in useSwapInit.
 function resetSwapDraftForNetwork(
   store: ISwapContextStore,
   { ownerKey, networkId }: { ownerKey: string; networkId: string },
 ) {
-  clearSwapDraftInputs(store);
-  const defaultTokens = buildSwapDefaultSelectedTokensForAccountKey({
+  const defaultTokens = getHomeSwapDraftPair({
     accountKey: ownerKey,
     homeNetworkId: networkId,
-    swapType: ESwapTabSwitchType.SWAP,
     swapNetworks: store.get(swapNetworks()),
     defaultConfigStatus: store.get(swapDefaultConfigStatusAtom()),
+    networkConfigStatus: store.get(swapNetworkConfigStatusAtom()),
   });
   if (!defaultTokens) {
     clearSwapDraftPair(store);
@@ -144,6 +163,45 @@ function resetSwapDraftForNetwork(
   );
 }
 
+function syncSwapDraftOwnerAndNetwork(
+  store: ISwapContextStore,
+  storeName: EJotaiContextStoreNames,
+  ownerKey: string,
+  networkId?: string,
+) {
+  const previousOwner = draftOwnerByStore.get(storeName);
+  const previousNetwork = draftNetworkByStore.get(storeName);
+  draftOwnerByStore.set(storeName, ownerKey);
+  if (networkId !== undefined) draftNetworkByStore.set(storeName, networkId);
+
+  const ownerChanged =
+    previousOwner !== undefined && previousOwner !== ownerKey;
+  const networkChanged =
+    networkId !== undefined &&
+    previousNetwork !== undefined &&
+    networkId !== previousNetwork;
+  if (networkChanged || ownerChanged) clearSwapDraftInputs(store);
+
+  if (networkChanged) {
+    resetSwapDraftForNetwork(store, { ownerKey, networkId });
+    startSwapStoreFromOwnPair({ store, storeName });
+    return;
+  }
+  if (
+    ownerChanged &&
+    store.get(swapNetworkConfigStatusAtom()) === 'success' &&
+    isUnsupportedHomeSwapNetwork(networkId, store.get(swapNetworks()))
+  ) {
+    // The previous pair remains a candidate until the new owner passes
+    // the compatibility check. Do not re-adopt it when the store links.
+    clearSwapDraftPair(store);
+    startSwapStoreFromOwnPair({ store, storeName });
+    return;
+  }
+  if (ownerChanged) resetSwapDraftForOwner(store, ownerKey);
+  adoptSwapSharedPairBeforeLink({ store, storeName, ownerKey });
+}
+
 function SwapProviderMirrorColdStartCacheSync() {
   useSwapStockSelectedTokenAtom();
   return null;
@@ -156,8 +214,7 @@ export const SwapProviderMirror = memo(
       defaultToSwapOnInit?: boolean;
       pendingSwapDraft?: RefObject<ISwapInputAmountDraft | undefined>;
       homeSelectedAccountOnInit?: IAccountSelectorSelectedAccount | null;
-      // The account the form's draft belongs to: another account starts the
-      // draft over, keeping its pair, before any entry seeding.
+      // Identify account changes before seeding the incoming form.
       draftOwnerKey?: string;
       // The Home network the draft was made on: another network starts it
       // from that network's default pair.
@@ -186,51 +243,29 @@ export const SwapProviderMirror = memo(
 
     const data = useSwapContextStoreInitData(storeName);
     const store = jotaiContextStore.prepareStoreForImmediateUse(data);
+    // Home reuses a store still observed by the outgoing form. Reset it
+    // after that form unmounts, before the incoming form can paint or seed.
+    const [draftReady, setDraftReady] = useState(draftOwnerKey === undefined);
     const hasCheckedDraftOwnerRef = useRef(false);
+    useLayoutEffect(() => {
+      if (hasCheckedDraftOwnerRef.current || draftOwnerKey === undefined)
+        return;
+      hasCheckedDraftOwnerRef.current = true;
+      syncSwapDraftOwnerAndNetwork(
+        store,
+        storeName,
+        draftOwnerKey,
+        draftNetworkId,
+      );
+      setDraftReady(true);
+    }, [draftNetworkId, draftOwnerKey, store, storeName]);
+
+    const hasInitializedSelectedTokensRef = useRef(false);
+    if (!draftReady) return null;
     if (!hasCheckedDraftOwnerRef.current) {
       hasCheckedDraftOwnerRef.current = true;
-      let startsFromNetworkDefault = false;
-      if (draftOwnerKey !== undefined) {
-        const previousOwner = draftOwnerByStore.get(storeName);
-        const previousNetworkId = draftNetworkByStore.get(storeName);
-        if (
-          draftNetworkId !== undefined &&
-          previousNetworkId !== undefined &&
-          previousNetworkId !== draftNetworkId
-        ) {
-          resetSwapDraftForNetwork(store, {
-            ownerKey: draftOwnerKey,
-            networkId: draftNetworkId,
-          });
-          startsFromNetworkDefault = true;
-        } else if (
-          previousOwner !== undefined &&
-          previousOwner !== draftOwnerKey
-        ) {
-          resetSwapDraftForOwner(store, draftOwnerKey);
-        }
-        draftOwnerByStore.set(storeName, draftOwnerKey);
-        if (draftNetworkId !== undefined) {
-          draftNetworkByStore.set(storeName, draftNetworkId);
-        }
-      }
-      if (startsFromNetworkDefault) {
-        // Another Home network outranks the shared pair, also for a column
-        // that was hidden while Home moved on and comes back on a new store:
-        // the network's default pair becomes the shared pair once it is in.
-        startSwapStoreFromOwnPair({ store, storeName });
-      } else {
-        // The Trade tab and the Home trade column show one pair. A form whose
-        // store is new starts from it; entry seeding below still has the last
-        // word.
-        adoptSwapSharedPairBeforeLink({
-          store,
-          storeName,
-          ownerKey: draftOwnerKey,
-        });
-      }
+      adoptSwapSharedPairBeforeLink({ store, storeName });
     }
-    const hasInitializedSelectedTokensRef = useRef(false);
     if (!hasInitializedSelectedTokensRef.current) {
       if (homeSelectedAccountOnInit !== undefined) {
         const hasSelectedTokens = Boolean(

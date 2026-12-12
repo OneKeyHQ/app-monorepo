@@ -35,6 +35,7 @@ import {
   shouldPreserveSwapUserInputAmountOnAccountSwitch,
   shouldPreserveSwapUserInputOnAccountSwitch,
 } from '../utils/swapColdStartTokenCacheUtils';
+import { isUnsupportedHomeSwapNetwork } from '../utils/swapHomePairUtils';
 import { hydrateSwapDefaultTokensFromGlobalHomeSnapshot } from '../utils/swapRootColdStartUtils';
 import {
   isSwapSharedPairStore,
@@ -50,7 +51,11 @@ function SwapTokenSelectorColdStartCacheSync() {
   return null;
 }
 
-function SwapColdStartCacheSync() {
+function SwapColdStartCacheSync({
+  isHomeColumn = false,
+}: {
+  isHomeColumn?: boolean;
+}) {
   const [defaultConfigStatus] = useSwapDefaultConfigStatusAtom();
   const [networkConfigStatus] = useSwapNetworkConfigStatusAtom();
   const networkConfigStatusRef = useRef(networkConfigStatus);
@@ -204,6 +209,18 @@ function SwapColdStartCacheSync() {
       const hasSelectedTokens = Boolean(
         swapFromTokenRef.current || swapToTokenRef.current,
       );
+      // The Home column resolves compatibility when its network-keyed form
+      // mounts. A synchronous reset here would blank the outgoing pair first.
+      if (
+        isHomeColumn &&
+        hasSelectedTokens &&
+        isUnsupportedHomeSwapNetwork(
+          eventPayload.selectedAccount?.networkId,
+          swapNetworksRef.current,
+        )
+      ) {
+        return;
+      }
       if (
         shouldHandleSwapColdStartHomeAccountUpdate({
           cachedContext: selectedTokensColdStartContextRef.current,
@@ -285,6 +302,7 @@ function SwapColdStartCacheSync() {
     };
   }, [
     defaultConfigStatus,
+    isHomeColumn,
     setInitialSelectedTokensSynced,
     setSelectedTokensColdStartContext,
     setSwapFromToken,
@@ -351,7 +369,11 @@ export const SwapModalRootProvider = memo(
     useSwapSharedPairLink(store, storeName);
     return (
       <ProviderJotaiContextSwap store={store}>
-        <SwapColdStartCacheSync />
+        <SwapColdStartCacheSync
+          isHomeColumn={
+            storeName === EJotaiContextStoreNames.swapHomeTradePanel
+          }
+        />
         <SwapTokenSelectorColdStartCacheSync />
       </ProviderJotaiContextSwap>
     );

@@ -298,8 +298,9 @@ interface ISwapMainLoadProps {
   onInputDraftChange?: (draft: ISwapInputAmountDraft) => void;
   /** The account the draft belongs to; another one starts the draft over. */
   draftOwnerKey?: string;
-  /** The Home network the draft was made on; another one loads its default pair. */
+  /** The Home network may differ from the payment chain. */
   draftNetworkId?: string;
+  draftNetworkName?: string;
 }
 
 type ISwapMainLoadContentProps = Omit<ISwapMainLoadProps, 'storeName'> & {
@@ -348,6 +349,8 @@ function supportsSwapReviewPreBuild({
 }
 
 const SwapMainLoad = ({
+  draftNetworkId,
+  draftNetworkName,
   pendingSwapDraft,
   storeName,
   swapInitParams,
@@ -383,7 +386,11 @@ const SwapMainLoad = ({
   const reviewSlippageEditedRef = useRef(false);
   const intl = useIntl();
   const { gtLg } = useMedia();
-  const { fetchLoading } = useSwapInit(swapInitParams, pendingSwapDraft);
+  const { fetchLoading, showUnsupportedHomeNetwork } = useSwapInit(
+    swapInitParams,
+    pendingSwapDraft,
+    draftNetworkId,
+  );
   useSwapStockFunding(swapInitParams);
   const onTradeAgainFromSource = useSwapHistoryTradeAgainHandler();
   const historyChannelIntent = useSwapHistoryChannelIntent();
@@ -2554,6 +2561,9 @@ const SwapMainLoad = ({
     if (!platformEnv.isNative) {
       return (
         <SwapOldSwapBridgeLimitContainer
+          unsupportedHomeNetworkName={
+            showUnsupportedHomeNetwork ? draftNetworkName : undefined
+          }
           pageType={pageType}
           storeName={storeName}
           onSelectToken={onSelectToken}
@@ -2664,6 +2674,8 @@ const SwapMainLoad = ({
     quoteEventFetching,
     hasXmrQuoteAddresses,
     alerts,
+    showUnsupportedHomeNetwork,
+    draftNetworkName,
     onTokenPress,
     onSelectRecentTokenPairs,
     onOpenOrdersClick,
@@ -3179,7 +3191,9 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
       <MarketWatchListProviderMirrorV2
         storeName={EJotaiContextStoreNames.marketWatchListV2}
       >
-        <LazyPageContainer>
+        <LazyPageContainer
+          eager={storeName === EJotaiContextStoreNames.swapHomeTradePanel}
+        >
           <SwapHistoryTradeAgainContext.Provider value={tradeAgainHandler}>
             <SwapInitialSelectionTimeoutContext.Provider
               value={

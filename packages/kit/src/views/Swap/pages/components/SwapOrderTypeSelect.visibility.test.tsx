@@ -6,8 +6,13 @@ import { render } from '@testing-library/react';
 
 import { EPageType } from '@onekeyhq/components';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import {
+  ESwapAlertLevel,
+  ESwapTabSwitchType,
+} from '@onekeyhq/shared/types/swap/types';
 
+import SwapAlertContainer from './SwapAlertContainer';
 import SwapOldSwapBridgeLimitContainer from './SwapOldSwapBridgeLimitContainer';
 import SwapSwapMbContainer from './SwapSwapMbContainer';
 
@@ -55,7 +60,7 @@ jest.mock('../../components/SwapThirdPartyNotice', () => ({
 jest.mock('./LimitInfoContainer', () => () => null);
 jest.mock('./LimitOrderOpenItem', () => () => null);
 jest.mock('./SwapActionsState', () => () => null);
-jest.mock('./SwapAlertContainer', () => () => null);
+jest.mock('./SwapAlertContainer', () => jest.fn(() => null));
 jest.mock('./SwapHeaderRightActionContainer', () => () => null);
 jest.mock('./SwapPendingHistoryList', () => () => null);
 jest.mock('./SwapProTabListContainer', () => () => null);
@@ -133,4 +138,32 @@ describe('the Market / Limit selector above the swap form', () => {
       expect(renderForm(true).queryByTestId('order-type-select')).toBeNull();
     },
   );
+});
+
+it('shows the Home network warning in the standard alert slot independently of quote loading', () => {
+  const props = {
+    ...formProps,
+    storeName: EJotaiContextStoreNames.swapHomeTradePanel,
+    swapTypeSwitch: ESwapTabSwitchType.SWAP,
+    isWrapped: false,
+    quoteLoading: true,
+    alerts: { states: [{ message: 'Previous quote' }], quoteId: 'previous' },
+  };
+  const alert = jest.mocked(SwapAlertContainer);
+  alert.mockClear();
+  const view = render(
+    <SwapOldSwapBridgeLimitContainer
+      {...props}
+      unsupportedHomeNetworkName="Algorand"
+    />,
+  );
+  expect(alert.mock.calls.at(-1)?.[0].alerts).toEqual([
+    {
+      alertLevel: ESwapAlertLevel.WARNING,
+      message: ETranslations.swap_network_not_supported__msg,
+    },
+  ]);
+  alert.mockClear();
+  view.rerender(<SwapOldSwapBridgeLimitContainer {...props} />);
+  expect(alert).not.toHaveBeenCalled();
 });

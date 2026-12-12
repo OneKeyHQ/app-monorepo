@@ -12,16 +12,27 @@ import {
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
-import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import {
+  ESwapQuoteKind,
+  ESwapSlippageSegmentKey,
+  ESwapTabSwitchType,
+} from '@onekeyhq/shared/types/swap/types';
 
 import {
   swapDefaultConfigStatusAtom,
+  swapDeferredQuoteAtom,
   swapFromTokenAmountAtom,
   swapInitialSelectedTokensSyncedAtom,
   swapInputAmountDraftsAtom,
+  swapNetworkConfigStatusAtom,
+  swapNetworks,
+  swapQuoteActionLockAtom,
+  swapQuoteFetchingAtom,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
+  swapSelectTokenDetailRequestIdAtom,
   swapSelectedFromTokenBalanceAtom,
+  swapSelectedTokenBalanceMetaAtom,
   swapSelectedTokensColdStartContextAtom,
   swapStockExecutionTokensAtom,
   swapToAnotherAccountAddressAtom,
@@ -56,7 +67,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsAtom: () => [mockSettings, mockSetSettings],
 }));
 
-jest.mock('../../../background/instance/backgroundApiProxy', () => ({}));
+const mockCancelQuote = jest.fn<void, [string]>();
+jest.mock('../../../background/instance/backgroundApiProxy', () => ({
+  serviceSwap: { cancelFetchQuoteEvents: (id: string) => mockCancelQuote(id) },
+}));
 
 jest.mock('../../../states/jotai/utils/JotaiContextStoreMirrorTracker', () => ({
   JotaiContextStoreMirrorTracker: () => null,
@@ -813,6 +827,131 @@ describe('a draft that was made on one Home network', () => {
     expect(store.get(swapSelectedTokensColdStartContextAtom())).toEqual(
       chosenContext,
     );
+    view.unmount();
+  });
+
+  it.each([
+    { owner: ownerA, status: 'success' },
+    { owner: ownerB, status: 'success' },
+    { owner: ownerA, status: 'failed' },
+  ] as const)(
+    'only paints the last complete pair for its owner on unsupported Home ($owner, initial defaults $status)',
+    async ({ owner, status }) => {
+      resetSwapSharedPair();
+      const store = leaveChosenPairOn(arbitrum);
+      store.set(swapDefaultConfigStatusAtom(), status);
+      store.set(swapNetworkConfigStatusAtom(), 'success');
+      const usdc = { ...arb, contractAddress: '0x02', symbol: 'USDC' };
+      store.set(swapNetworks(), [
+        {
+          networkId: arbitrum,
+          name: 'Arbitrum',
+          symbol: 'ETH',
+          supportSingleSwap: true,
+        },
+      ]);
+      store.set(swapSelectToTokenAtom(), usdc);
+      const unlink = linkSwapStoreToSharedPair({ store, storeName });
+      const refreshed = { ...usdc, logoURI: 'https://example.com/usdc.png' };
+      store.set(swapSelectToTokenAtom(), { ...refreshed, balanceParsed: '1' });
+      await Promise.resolve();
+      unlink();
+      const view = mountOn(owner, 'algo--4160');
+      expect(store.get(swapSelectFromTokenAtom())).toEqual(
+        owner === ownerA ? arb : undefined,
+      );
+      expect(store.get(swapSelectToTokenAtom())).toEqual(
+        owner === ownerA ? refreshed : undefined,
+      );
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      view.unmount();
+      store.set(swapNetworks(), []);
+      resetSwapSharedPair();
+      store.set(swapNetworkConfigStatusAtom(), 'pending');
+    },
+  );
+
+  it('isolates the previous account on the same unsupported network before linking the shared pair', () => {
+    resetSwapSharedPair();
+    const networkId = 'algo--4160';
+    const store = leaveChosenPairOn(networkId);
+    store.set(swapNetworkConfigStatusAtom(), 'success');
+    store.set(swapNetworks(), [
+      {
+        networkId: arbitrum,
+        name: 'Arbitrum',
+        symbol: 'ETH',
+        supportSingleSwap: true,
+      },
+    ]);
+    store.set(swapSelectToTokenAtom(), {
+      ...arb,
+      symbol: 'USDC',
+      contractAddress: '0x02',
+    });
+    const detach = linkSwapStoreToSharedPair({ store, storeName });
+    detach();
+    const view = mountOn(ownerB, networkId);
+    const expectIsolated = () => {
+      expect(store.get(swapSelectFromTokenAtom())).toBeUndefined();
+      expect(store.get(swapSelectToTokenAtom())).toBeUndefined();
+      expect(
+        store.get(swapSelectedTokensColdStartContextAtom()),
+      ).toBeUndefined();
+      expect(store.get(swapInitialSelectedTokensSyncedAtom())).toBe(false);
+      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+    };
+    expectIsolated();
+    const unlink = linkSwapStoreToSharedPair({ store, storeName });
+    expectIsolated();
+    unlink();
+    view.unmount();
+    store.set(swapNetworks(), []);
+    store.set(swapNetworkConfigStatusAtom(), 'pending');
+    resetSwapSharedPair();
+  });
+
+  it('invalidates the old request, recipient and balance on a network change', () => {
+    const store = leaveChosenPairOn(arbitrum);
+    store.set(swapQuoteActionLockAtom(), {
+      actionLock: true,
+      quoteRequestId: 'previous',
+    });
+    store.set(swapDeferredQuoteAtom(), {
+      args: [{ key: ESwapSlippageSegmentKey.AUTO, value: 0.5 }],
+      type: ESwapTabSwitchType.SWAP,
+      fromToken: arb,
+      toToken: { ...arb, symbol: 'USDC', contractAddress: '0x02' },
+      amount: '1.5',
+      kind: ESwapQuoteKind.SELL,
+      usesQuoteSnapshot: false,
+    });
+    store.set(swapQuoteFetchingAtom(), true);
+    store.set(swapToAnotherAccountAddressAtom(), {
+      networkId: arbitrum,
+      address: 'custom',
+      accountInfo: undefined,
+    });
+    store.set(swapSelectedTokenBalanceMetaAtom(), {
+      from: { unverified: true },
+      to: { unverified: true },
+    });
+    const previousRequests = store.get(swapSelectTokenDetailRequestIdAtom());
+    const view = mountOn(ownerA, 'algo--4160');
+    expect(
+      store.get(swapSelectTokenDetailRequestIdAtom()).from,
+    ).toBeGreaterThan(previousRequests.from);
+    expect(mockCancelQuote).toHaveBeenCalledWith('previous');
+    expect(store.get(swapDeferredQuoteAtom())).toBeUndefined();
+    expect(store.get(swapQuoteActionLockAtom()).quoteRequestId).toBeUndefined();
+    expect(store.get(swapQuoteFetchingAtom())).toBe(false);
+    expect(
+      store.get(swapToAnotherAccountAddressAtom()).address,
+    ).toBeUndefined();
+    expect(store.get(swapSelectedTokenBalanceMetaAtom()).from.unverified).toBe(
+      false,
+    );
+    expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
     view.unmount();
   });
 
