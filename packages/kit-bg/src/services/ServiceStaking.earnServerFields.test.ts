@@ -313,10 +313,42 @@ describe('Earn server fields', () => {
       ['a cancel way', [{ withdrawType: 'cancel' }]],
       ['a way twice', [ways[0], ways[0]]],
       ['a negative wait', [{ ...ways[0], waitSeconds: -1 }]],
+      ['an infinite liquidity', [{ ...ways[1], availableLiquidity: '1e999' }]],
     ])('reads an answer with %s as none', async (_, list) => {
       const { service, get } = createHarness({ withdrawWaysPreview: true });
       get.mockResolvedValue(ok({ ways: list }));
       await expect(service.getWithdrawWays(query)).resolves.toBeUndefined();
+    });
+
+    it.each([
+      [
+        'a malformed way',
+        [ways[0], { ...ways[1], feeRate: '1.5' }],
+        ['queued'],
+      ],
+      ['a cancel way', [{ withdrawType: 'cancel' }, ways[1]], ['instant']],
+      ['a type sent twice', [ways[0], ways[1], ways[0]], ['instant']],
+      ['an entry that is not a way', ['queued', ways[0]], ['queued']],
+    ])('drops %s and keeps the rest', async (_, list, types) => {
+      const { service, get } = createHarness({ withdrawWaysPreview: true });
+      get.mockResolvedValue(ok({ ways: list }));
+      const read = await service.getWithdrawWays(query);
+      expect(read?.map((way) => way.withdrawType)).toEqual(types);
+    });
+
+    it('reads a fee rate and liquidity in scientific notation', async () => {
+      const { service, get } = createHarness({ withdrawWaysPreview: true });
+      get.mockResolvedValue(
+        ok({
+          ways: [{ ...ways[1], feeRate: '5e-3', availableLiquidity: '1e-8' }],
+        }),
+      );
+      await expect(service.getWithdrawWays(query)).resolves.toEqual([
+        expect.objectContaining({
+          feeRate: '5e-3',
+          availableLiquidity: '1e-8',
+        }),
+      ]);
     });
   });
 
@@ -424,7 +456,7 @@ describe('Earn server fields', () => {
       maxLtv: '0.805',
     };
 
-    it('keeps them only when every pair is valid', async () => {
+    it('drops a malformed pair, and leaves them out when none is valid', async () => {
       const { service, get } = createHarness();
       get.mockResolvedValue(
         ok({
@@ -437,21 +469,25 @@ describe('Earn server fields', () => {
             // Aave's ETH: a network's own coin is the empty reserve address
             market('0xf', [{ ...pair, collateralReserveAddress: '' }]),
             market('0x10', [{ ...pair, borrowReserveAddress: null }]),
+            market('0x11', [
+              { ...pair, netApy: '-1.25e-2', maxLtv: '8.05e-1' },
+            ]),
           ],
         }),
       );
       const markets = await service.getBorrowMarketsStrict();
       expect(markets.map((item) => item.loanPairs)).toEqual([
         [pair],
-        undefined,
+        [pair],
         undefined,
         [],
         undefined,
         [{ ...pair, collateralReserveAddress: '' }],
         undefined,
+        [{ ...pair, netApy: '-1.25e-2', maxLtv: '8.05e-1' }],
       ]);
-      expect(markets[1]).not.toHaveProperty('loanPairs');
-      expect((await service.getBorrowMarkets())[1]).not.toHaveProperty(
+      expect(markets[6]).not.toHaveProperty('loanPairs');
+      expect((await service.getBorrowMarkets())[6]).not.toHaveProperty(
         'loanPairs',
       );
     });
@@ -483,10 +519,24 @@ describe('Earn server fields', () => {
       expect(detail.facts).toEqual(facts);
     });
 
-    it('leaves out a blank name and facts with any malformed entry', async () => {
+    it('leaves out a blank name and drops a malformed fact', async () => {
       const detail = await readDetail({
         vaultName: ' ',
         facts: [fact('withdraw', { text: 'Anytime' }), fact('backing', 'USDS')],
+        intro: { title: { text: 'Spark' } },
+      });
+      expect(detail).toEqual({
+        intro: { title: { text: 'Spark' } },
+        facts: [fact('withdraw', { text: 'Anytime' })],
+      });
+    });
+
+    it('leaves the facts out when none is well formed', async () => {
+      const detail = await readDetail({
+        facts: [
+          fact('backing', 'USDS'),
+          { key: '', title: { text: 'Backing' }, value: { text: 'USDS' } },
+        ],
         intro: { title: { text: 'Spark' } },
       });
       expect(detail).toEqual({ intro: { title: { text: 'Spark' } } });

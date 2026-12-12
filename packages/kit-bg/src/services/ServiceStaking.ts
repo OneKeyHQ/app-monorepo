@@ -286,8 +286,9 @@ const EARN_CLIENT_CACHE_MAX_ENTRIES = 20;
 const EARN_GATED_READ_MAX_AGE_MS = 60_000;
 const EARN_DISPLAY_NAVIGATION_REUSE_MS = 5000;
 
-const UNSIGNED_DECIMAL = /^\d+(\.\d+)?$/;
-const SIGNED_DECIMAL = /^-?\d+(\.\d+)?$/;
+// Decimal strings, plain or in scientific notation ("1e-8")
+const UNSIGNED_DECIMAL = /^\d+(\.\d+)?(e[-+]?\d+)?$/i;
+const SIGNED_DECIMAL = /^-?\d+(\.\d+)?(e[-+]?\d+)?$/i;
 const WITHDRAW_WAY_TYPES: Array<IEarnWithdrawWay['withdrawType']> = [
   'instant',
   'queued',
@@ -312,13 +313,18 @@ function isAbsentValue(value: unknown): value is null | undefined {
   return value === undefined || value === null;
 }
 
-// 0-1, as a decimal string
-function isFractionString(value: unknown): value is string {
+// A decimal string that is a finite number ("1e999" is not)
+function isDecimalString(value: unknown, pattern: RegExp): value is string {
   return (
     typeof value === 'string' &&
-    UNSIGNED_DECIMAL.test(value) &&
-    Number(value) <= 1
+    pattern.test(value) &&
+    Number.isFinite(Number(value))
   );
+}
+
+// 0-1, as a decimal string
+function isFractionString(value: unknown): value is string {
+  return isDecimalString(value, UNSIGNED_DECIMAL) && Number(value) <= 1;
 }
 
 function normalizeEarnAddress(networkId: string, address: string) {
@@ -353,54 +359,64 @@ function normalizeEarnPositionKeys(
     .map(([, key]) => key);
 }
 
-// GET /earn/v1/withdraw/ways (B17): none unless every way parses, each type
-// at most once
+// One way of B17's list, or undefined when it does not parse
+function parseEarnWithdrawWay(way: unknown): IEarnWithdrawWay | undefined {
+  if (!isUnknownRecord(way)) {
+    return undefined;
+  }
+  const { feeRate, waitSeconds, availableLiquidity, disabled, reason } = way;
+  const withdrawType = WITHDRAW_WAY_TYPES.find(
+    (type) => type === way.withdrawType,
+  );
+  if (
+    !withdrawType ||
+    !(isAbsentValue(feeRate) || isFractionString(feeRate)) ||
+    !(
+      isAbsentValue(waitSeconds) ||
+      (typeof waitSeconds === 'number' &&
+        Number.isFinite(waitSeconds) &&
+        waitSeconds >= 0)
+    ) ||
+    !(
+      isAbsentValue(availableLiquidity) ||
+      isDecimalString(availableLiquidity, UNSIGNED_DECIMAL)
+    ) ||
+    !(isAbsentValue(disabled) || typeof disabled === 'boolean') ||
+    !(isAbsentValue(reason) || typeof reason === 'string')
+  ) {
+    return undefined;
+  }
+  return {
+    withdrawType,
+    ...(typeof feeRate === 'string' ? { feeRate } : {}),
+    ...(typeof waitSeconds === 'number' ? { waitSeconds } : {}),
+    ...(typeof availableLiquidity === 'string' ? { availableLiquidity } : {}),
+    ...(typeof disabled === 'boolean' ? { disabled } : {}),
+    ...(typeof reason === 'string' && reason.trim()
+      ? { reason: reason.trim() }
+      : {}),
+  };
+}
+
+// GET /earn/v1/withdraw/ways (B17): the ways that parse. A type sent more
+// than once is dropped, as neither copy can be told right; none when no way
+// is left
 function parseEarnWithdrawWays(raw: unknown): IEarnWithdrawWay[] | undefined {
   const ways = isUnknownRecord(raw) ? raw.ways : undefined;
   if (!Array.isArray(ways) || !ways.length) {
     return undefined;
   }
-  const parsed: IEarnWithdrawWay[] = [];
-  for (const way of ways) {
-    if (!isUnknownRecord(way)) {
-      return undefined;
-    }
-    const { feeRate, waitSeconds, availableLiquidity, disabled, reason } = way;
-    const withdrawType = WITHDRAW_WAY_TYPES.find(
-      (type) => type === way.withdrawType,
+  const kept = ways
+    .map(parseEarnWithdrawWay)
+    .filter(
+      (way): way is IEarnWithdrawWay =>
+        way !== undefined &&
+        ways.filter(
+          (item) =>
+            isUnknownRecord(item) && item.withdrawType === way.withdrawType,
+        ).length === 1,
     );
-    if (
-      !withdrawType ||
-      parsed.some((item) => item.withdrawType === withdrawType) ||
-      !(isAbsentValue(feeRate) || isFractionString(feeRate)) ||
-      !(
-        isAbsentValue(waitSeconds) ||
-        (typeof waitSeconds === 'number' &&
-          Number.isFinite(waitSeconds) &&
-          waitSeconds >= 0)
-      ) ||
-      !(
-        isAbsentValue(availableLiquidity) ||
-        (typeof availableLiquidity === 'string' &&
-          UNSIGNED_DECIMAL.test(availableLiquidity))
-      ) ||
-      !(isAbsentValue(disabled) || typeof disabled === 'boolean') ||
-      !(isAbsentValue(reason) || typeof reason === 'string')
-    ) {
-      return undefined;
-    }
-    parsed.push({
-      withdrawType,
-      ...(typeof feeRate === 'string' ? { feeRate } : {}),
-      ...(typeof waitSeconds === 'number' ? { waitSeconds } : {}),
-      ...(typeof availableLiquidity === 'string' ? { availableLiquidity } : {}),
-      ...(typeof disabled === 'boolean' ? { disabled } : {}),
-      ...(typeof reason === 'string' && reason.trim()
-        ? { reason: reason.trim() }
-        : {}),
-    });
-  }
-  return parsed;
+  return kept.length ? kept : undefined;
 }
 
 function isBorrowLoanPair(value: unknown): boolean {
@@ -413,21 +429,26 @@ function isBorrowLoanPair(value: unknown): boolean {
   return (
     typeof collateralReserveAddress === 'string' &&
     typeof borrowReserveAddress === 'string' &&
-    typeof netApy === 'string' &&
-    SIGNED_DECIMAL.test(netApy) &&
+    isDecimalString(netApy, SIGNED_DECIMAL) &&
     isFractionString(maxLtv)
   );
 }
 
-// B15's pairs, which the markets schema lets through unchecked: kept only when
-// every one is valid, otherwise the client works Net APY out itself
+// B15's pairs, which the markets schema lets through unchecked: a malformed
+// pair is dropped, which leaves it off the list as a pair the server does not
+// lend. When every pair sent is malformed the client works Net APY out
+// itself, as when none is sent
 function withCheckedLoanPairs(market: IBorrowMarketItem): IBorrowMarketItem {
   if (market.loanPairs === undefined) {
     return market;
   }
   const { loanPairs, ...rest } = market;
-  return Array.isArray(loanPairs) && loanPairs.every(isBorrowLoanPair)
-    ? market
+  if (!Array.isArray(loanPairs)) {
+    return rest;
+  }
+  const pairs = loanPairs.filter(isBorrowLoanPair);
+  return pairs.length || !loanPairs.length
+    ? { ...rest, loanPairs: pairs }
     : rest;
 }
 
@@ -450,8 +471,9 @@ function isEarnDetailFact(value: unknown): boolean {
   );
 }
 
-// B10's fields, which the detail's cast does not check: a blank name, or any
-// malformed fact, leaves the page on the route's name and its derived facts
+// B10's fields, which the detail's cast does not check: a blank name leaves
+// the page on the route's name, and a malformed fact is dropped; with no fact
+// left the page shows the facts it derives
 function withCheckedEarnDetailFields(
   detail: IStakeEarnDetail,
 ): IStakeEarnDetail {
@@ -463,10 +485,13 @@ function withCheckedEarnDetailFields(
   }
   const { vaultName, facts, ...rest } = detail;
   const name = typeof vaultName === 'string' ? vaultName.trim() : '';
+  const checkedFacts = Array.isArray(facts)
+    ? facts.filter(isEarnDetailFact)
+    : [];
   return {
     ...rest,
     ...(name ? { vaultName: name } : {}),
-    ...(Array.isArray(facts) && facts.every(isEarnDetailFact) ? { facts } : {}),
+    ...(checkedFacts.length ? { facts: checkedFacts } : {}),
   };
 }
 
