@@ -20,7 +20,7 @@ huhuanming, originalix, limichange, sidmorizon, ezailWang, weatherstar, ByteZhan
 
 1. **Fetch open PRs for all team members**
    - For each team member:
-     - Run `gh pr list --author <author> --state open --json number,title,url,isDraft,author,createdAt,reviews,labels --limit 100`
+     - Run `gh pr list --author <author> --state open --json number,title,url,isDraft,author,createdAt,labels --limit 100`
    - Combine all results
    - Exclude draft PRs (`isDraft: true`)
    - Exclude PRs with label `request codereview`

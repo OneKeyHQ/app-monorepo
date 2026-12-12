@@ -7,6 +7,8 @@ const path = require('node:path');
 const {
   fetchReviewThreads,
   getThreads,
+  hasWithheldComments,
+  projectComment,
   reviewThreadDataFlags,
   rootComment,
   threadComments,
@@ -184,17 +186,22 @@ function writeCommandLog(logDir, name, command, args, result, durationMs) {
   const fileName = `${name.replace(/[^a-zA-Z0-9._-]/g, '_')}.log`;
   const logPath = path.join(logDir, fileName);
   const content = [
-    `$ ${[command, ...args].join(' ')}`,
+    // GitHub responses, error messages and write arguments may contain review text.
+    command === 'gh' ? `$ gh [${name}]` : `$ ${[command, ...args].join(' ')}`,
     `exitCode: ${String(result.status)}`,
     `signal: ${result.signal || ''}`,
-    `spawnError: ${result.error ? result.error.message : ''}`,
+    `spawnError: ${command === 'gh' ? result.error?.code || '' : result.error?.message || ''}`,
     `duration: ${formatDuration(durationMs)}`,
-    '',
-    '--- stdout ---',
-    result.stdout || '',
-    '',
-    '--- stderr ---',
-    result.stderr || '',
+    ...(command === 'gh'
+      ? []
+      : [
+          '',
+          '--- stdout ---',
+          result.stdout || '',
+          '',
+          '--- stderr ---',
+          result.stderr || '',
+        ]),
   ].join('\n');
 
   fs.writeFileSync(logPath, content);
@@ -221,6 +228,7 @@ function runCommand(logDir, name, command, args) {
     cwd: process.cwd(),
     encoding: 'utf8',
     maxBuffer: 1024 * 1024 * 50,
+    timeout: command === 'gh' ? 60_000 : undefined,
   });
   const durationMs = Date.now() - startedAt;
   const logPath = writeCommandLog(
@@ -599,10 +607,12 @@ function reviewDecisionFailureReason(value) {
 function compactThread(thread) {
   const root = rootComment(thread);
   const latest = lastItem(threadComments(thread));
-  const body = latest && latest.body ? latest.body.replace(/\s+/g, ' ') : '';
+  const visible = latest && projectComment(latest);
+  const body = visible?.body?.replace(/\s+/g, ' ') || '';
 
   return {
     id: thread.id || '',
+    hasWithheldComments: hasWithheldComments(thread),
     isResolved: Boolean(thread.isResolved),
     isOutdated: Boolean(thread.isOutdated),
     path: thread.path || '',
@@ -625,6 +635,7 @@ function compactThread(thread) {
           author:
             latest.author && latest.author.login ? latest.author.login : '',
           createdAt: latest.createdAt || '',
+          bodyWithheld: visible.body === null,
           bodyPreview: body.length > 240 ? `${body.slice(0, 237)}...` : body,
         }
       : null,
@@ -670,7 +681,9 @@ function printThreads(summary) {
   for (const thread of summary.active.slice(0, 8)) {
     const comment = thread.latestComment;
     const author = comment && comment.author ? comment.author : 'unknown';
-    const preview = comment && comment.bodyPreview ? comment.bodyPreview : '';
+    const preview = comment?.bodyWithheld
+      ? '[body withheld]'
+      : comment?.bodyPreview || '';
     humanLog(
       `- ${thread.path}:${thread.line || thread.startLine || '?'} @${author}: ${preview}`,
     );
@@ -746,7 +759,9 @@ function runRemoteChecks(logDir, explicitPr, required) {
     'view',
     prNumber,
     '--json',
-    'state,reviews,comments,reviewDecision,url,mergeStateStatus,isDraft,headRefName,baseRefName',
+    'state,reviews,reviewDecision,url,mergeStateStatus,isDraft,headRefName,baseRefName',
+    '--jq',
+    '.reviews |= map({state,author:{login:.author.login}})',
   ]);
   const checks = runJsonCommand(logDir, 'gh-pr-checks', 'gh', [
     'pr',
@@ -757,7 +772,9 @@ function runRemoteChecks(logDir, explicitPr, required) {
   ]);
   const inlineComments = runJsonCommand(logDir, 'gh-inline-comments', 'gh', [
     'api',
-    `repos/${owner}/${repo}/pulls/${prNumber}/comments`,
+    '--paginate',
+    '--slurp',
+    `repos/${owner}/${repo}/pulls/${prNumber}/comments?per_page=100`,
   ]);
 
   const threads = fetchReviewThreads({
@@ -790,7 +807,7 @@ function runRemoteChecks(logDir, explicitPr, required) {
     review.author && review.author.login ? review.author.login : '',
   );
   const inlineCount = Array.isArray(inlineComments.data)
-    ? inlineComments.data.length
+    ? inlineComments.data.reduce((count, page) => count + page.length, 0)
     : 0;
 
   humanLog(`PR: ${view.data.url}`);

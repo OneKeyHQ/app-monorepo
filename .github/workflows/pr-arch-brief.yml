@@ -78,11 +78,23 @@ jobs:
           HAS_EXISTING=false
           ISSUE_COMMENTS_OK=false
           if [ "$IS_SAME_REPO" = "true" ]; then
+            # A PR can run this workflow before its trusted base has the new reader.
+            set -o pipefail
             if gh api --paginate --slurp \
               "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" \
-              > "$BRIEF_DIR/issue-comments.json"; then
+              | BRIEF_DIR="$BRIEF_DIR" node -e '
+                const fs = require("node:fs");
+                const { projectComment } = require(process.env.BRIEF_DIR + "/agent-github-review.js");
+                const pages = JSON.parse(fs.readFileSync(0, "utf8"));
+                const comments = pages.flat().filter(c =>
+                  (c.user?.type === "Bot" && c.user.login === "github-actions[bot]" &&
+                    c.body?.startsWith("<!-- onekey-pr-arch-brief -->")) ||
+                  projectComment?.(c)?.body != null
+                ).map(({user, author_association, body}) => ({user, author_association, body}));
+                process.stdout.write(JSON.stringify(comments));
+              ' > "$BRIEF_DIR/issue-comments.json"; then
               ISSUE_COMMENTS_OK=true
-              jq -r 'flatten | map(select(.user.login == "github-actions[bot]" and (.body | test("^\\s*<!-- onekey-pr-arch-brief -->")))) | first | .body // empty' \
+              jq -r 'flatten | map(select(.user.type == "Bot" and .user.login == "github-actions[bot]" and (.body | test("^\\s*<!-- onekey-pr-arch-brief -->")))) | first | .body // empty' \
                 "$BRIEF_DIR/issue-comments.json" > "$BRIEF_DIR/cache.md"
               CACHE_ARGS=(--cache-file "$BRIEF_DIR/cache.md")
               if [ -s "$BRIEF_DIR/cache.md" ]; then
@@ -109,6 +121,7 @@ jobs:
               const parseWaivers = mod.parseAuthorizedWaivers || (() => []);
               const parseRuleId = mod.parseInlineRuleId || (() => null);
               const warnings = [];
+              if (!ghReview.projectComment) warnings.push("base_review_filter_unavailable");
 
               let issueComments = [];
               if (process.env.ISSUE_COMMENTS_OK !== "true") {
@@ -150,7 +163,7 @@ jobs:
                   const comments = ghReview.threadComments(t);
                   const root = comments[0] || {};
                   const replyComments = comments.slice(1).slice(-10).map((c) => ({
-                    body: String(c.body || "").slice(0, 4000),
+                    body: String(ghReview.projectComment?.(c)?.body || "").slice(0, 4000),
                     author: c?.author?.login || null,
                     authorType: c?.author?.__typename || null,
                     authorAssociation: c?.authorAssociation || null,
@@ -160,7 +173,7 @@ jobs:
                   const ruleId = parseRuleId(body);
                   const author = root?.author?.login || "";
                   const authorType = root?.author?.__typename || null;
-                  const isTrustedBot = author === "github-actions" && (!authorType || authorType === "Bot");
+                  const isTrustedBot = author === "github-actions" && authorType === "Bot";
                   return {
                     path: t.path || null,
                     line: t.line || null,
@@ -170,7 +183,7 @@ jobs:
                     authorType,
                     isArchBrief: isTrustedBot && Boolean(ruleId),
                     ruleId: isTrustedBot ? ruleId : null,
-                    firstLine: body.split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("<!--")) || "",
+                    firstLine: String(ghReview.projectComment?.(root)?.body || "").split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("<!--")) || "",
                     latestReply: lastReply ? lastReply.body : null,
                     latestReplyAuthor: lastReply?.author || null,
                     latestReplyAuthorType: lastReply?.authorType || null,

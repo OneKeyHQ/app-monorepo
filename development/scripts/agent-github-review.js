@@ -1,3 +1,22 @@
+function isReviewMember(type, association) {
+  return type === 'User' && ['MEMBER', 'OWNER'].includes(association);
+}
+
+function projectComment(comment) {
+  const author = comment.author ?? comment.user;
+  const association = comment.authorAssociation ?? comment.author_association;
+  const include = isReviewMember(
+    author?.__typename ?? author?.type,
+    association,
+  );
+  return {
+    id: comment.databaseId ?? comment.id,
+    login: author?.login,
+    association,
+    body: include && typeof comment.body === 'string' ? comment.body : null,
+  };
+}
+
 function graphqlPayload(result) {
   return result && result.data && result.data.data
     ? result.data.data
@@ -96,6 +115,12 @@ function threadComments(thread) {
     return thread.comments;
   }
   return (thread.comments && thread.comments.nodes) || [];
+}
+
+function hasWithheldComments(thread) {
+  return threadComments(thread).some(
+    (comment) => projectComment(comment).body === null,
+  );
 }
 
 function latestComment(thread) {
@@ -257,6 +282,7 @@ function normalizeThread(thread, comments) {
 function fetchReviewThreads({ logDir, owner, repo, prNumber, runJsonCommand }) {
   const nodes = [];
   const logPaths = [];
+  const visitedThreads = new Set();
   let threadCursor = '';
   let threadPageNumber = 1;
 
@@ -272,7 +298,7 @@ function fetchReviewThreads({ logDir, owner, repo, prNumber, runJsonCommand }) {
     });
     logPaths.push(pageResult.logPath);
 
-    if (!pageResult.ok || !pageResult.data) {
+    if (!pageResult.ok || !pageResult.data || pageResult.data.errors?.length) {
       return failedResult(
         pageResult,
         logPaths,
@@ -288,10 +314,12 @@ function fetchReviewThreads({ logDir, owner, repo, prNumber, runJsonCommand }) {
     }
 
     for (const thread of connection.nodes) {
+      if (!Array.isArray(thread?.comments?.nodes)) {
+        return failedResult(pageResult, logPaths, 'Missing review comments.');
+      }
       let comments = threadComments(thread);
-      let commentConnection = thread.comments || {
-        pageInfo: { hasNextPage: false },
-      };
+      let commentConnection = thread.comments;
+      const visitedComments = new Set();
       let commentPageNumber = 2;
 
       while (
@@ -299,14 +327,15 @@ function fetchReviewThreads({ logDir, owner, repo, prNumber, runJsonCommand }) {
         commentConnection.pageInfo.hasNextPage
       ) {
         const commentCursor = commentConnection.pageInfo.endCursor;
-        if (!commentCursor) {
+        if (!commentCursor || visitedComments.has(commentCursor)) {
           return failedResult(
             pageResult,
             logPaths,
-            `Review comment page is missing an endCursor for thread ${thread.id}.`,
+            `Invalid review comment cursor for thread ${thread.id}.`,
           );
         }
 
+        visitedComments.add(commentCursor);
         const commentResult = runThreadCommentsPage({
           logDir,
           threadId: thread.id,
@@ -316,7 +345,11 @@ function fetchReviewThreads({ logDir, owner, repo, prNumber, runJsonCommand }) {
         });
         logPaths.push(commentResult.logPath);
 
-        if (!commentResult.ok || !commentResult.data) {
+        if (
+          !commentResult.ok ||
+          !commentResult.data ||
+          commentResult.data.errors?.length
+        ) {
           return failedResult(
             commentResult,
             logPaths,
@@ -344,13 +377,14 @@ function fetchReviewThreads({ logDir, owner, repo, prNumber, runJsonCommand }) {
     }
 
     threadCursor = connection.pageInfo.endCursor;
-    if (!threadCursor) {
+    if (!threadCursor || visitedThreads.has(threadCursor)) {
       return failedResult(
         pageResult,
         logPaths,
-        'Review thread page is missing an endCursor.',
+        'Invalid review thread cursor.',
       );
     }
+    visitedThreads.add(threadCursor);
     threadPageNumber += 1;
   }
 
@@ -363,8 +397,11 @@ function fetchReviewThreads({ logDir, owner, repo, prNumber, runJsonCommand }) {
 }
 
 module.exports = {
+  isReviewMember,
+  projectComment,
   fetchReviewThreads,
   getThreads,
+  hasWithheldComments,
   latestComment,
   reviewThreadDataFlags,
   rootComment,

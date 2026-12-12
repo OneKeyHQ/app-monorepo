@@ -7,6 +7,8 @@ const path = require('node:path');
 const {
   fetchReviewThreads,
   getThreads,
+  hasWithheldComments,
+  projectComment,
   latestComment,
   rootComment,
 } = require('./agent-github-review');
@@ -69,6 +71,7 @@ function usage() {
     'Notes:',
     '  For GitHub writes, --thread must be a GraphQL thread node id from --list.',
     '  Numeric indexes are accepted only with --dry-run.',
+    '  Threads containing withheld comments require manual review on GitHub.',
     '  The command replies to the root review comment in the selected thread, then resolves the thread.',
     '  Use --dry-run to validate selection without writing to GitHub.',
   ].join('\n');
@@ -98,16 +101,21 @@ function writeCommandLog(logDir, name, command, args, result, durationMs) {
   const fileName = `${name.replace(/[^a-zA-Z0-9._-]/g, '_')}.log`;
   const logPath = path.join(logDir, fileName);
   const content = [
-    `$ ${[command, ...args].join(' ')}`,
+    // GitHub responses, error messages and write arguments may contain review text.
+    command === 'gh' ? `$ gh [${name}]` : `$ ${[command, ...args].join(' ')}`,
     `exitCode: ${String(result.status)}`,
     `signal: ${result.signal || ''}`,
     `duration: ${formatDuration(durationMs)}`,
-    '',
-    '--- stdout ---',
-    result.stdout || '',
-    '',
-    '--- stderr ---',
-    result.stderr || '',
+    ...(command === 'gh'
+      ? []
+      : [
+          '',
+          '--- stdout ---',
+          result.stdout || '',
+          '',
+          '--- stderr ---',
+          result.stderr || '',
+        ]),
   ].join('\n');
 
   fs.writeFileSync(logPath, content);
@@ -120,6 +128,7 @@ function runCommand(logDir, name, command, args) {
     cwd: process.cwd(),
     encoding: 'utf8',
     maxBuffer: 1024 * 1024 * 50,
+    timeout: command === 'gh' ? 60_000 : undefined,
   });
   const durationMs = Date.now() - startedAt;
   const logPath = writeCommandLog(
@@ -249,7 +258,9 @@ function detectRepo(logDir) {
 }
 
 function commentPreview(comment) {
-  const body = comment && comment.body ? comment.body.replace(/\s+/g, ' ') : '';
+  const visible = comment && projectComment(comment);
+  if (typeof visible?.body !== 'string') return '[body withheld]';
+  const body = visible.body.replace(/\s+/g, ' ');
   return body.length > 120 ? `${body.slice(0, 117)}...` : body;
 }
 
@@ -268,7 +279,10 @@ function printThreadList(threads) {
     const root = rootComment(thread);
     const author = comment && comment.author ? comment.author.login : 'unknown';
     const line = thread.line || thread.startLine || '?';
-    const flags = thread.isOutdated ? ' outdated' : '';
+    const flags = [
+      thread.isOutdated ? ' outdated' : '',
+      hasWithheldComments(thread) ? ' manual review' : '',
+    ].join('');
     console.log(
       `[${index + 1}]${flags} ${thread.path}:${line} @${author} thread=${thread.id} comment=${root ? root.databaseId : 'unknown'} latest=${comment ? comment.databaseId : 'unknown'}`,
     );
@@ -433,6 +447,11 @@ function main() {
       );
     }
 
+    if (hasWithheldComments(thread)) {
+      throw new Error(
+        'This thread contains withheld comments. Review it manually on GitHub.',
+      );
+    }
     report.selectedThread = thread.id;
     console.log(
       `Selected: ${thread.path}:${thread.line || thread.startLine || '?'} thread=${thread.id} comment=${root.databaseId} latest=${comment ? comment.databaseId : 'unknown'}`,

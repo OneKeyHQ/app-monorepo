@@ -5,25 +5,12 @@ const { execFileSync } = require('node:child_process');
 const {
   fetchReviewThreads,
   getThreads,
+  projectComment,
   threadComments,
 } = require('./agent-github-review');
 const { COMMENT_MARKER, parseArchBriefComment } = require('./pr-arch-brief');
 
 const repo = 'OneKeyHQ/app-monorepo';
-
-function projectComment(comment) {
-  const author = comment.author ?? comment.user;
-  const association = comment.authorAssociation ?? comment.author_association;
-  const include =
-    (author?.__typename ?? author?.type) === 'User' &&
-    ['MEMBER', 'OWNER'].includes(association);
-  return {
-    id: comment.databaseId ?? comment.id,
-    login: author?.login,
-    association,
-    body: include ? comment.body : null,
-  };
-}
 
 function currentBrief(comments, pr) {
   for (const comment of comments) {
@@ -37,11 +24,35 @@ function currentBrief(comments, pr) {
       brief.prNumber === pr.number &&
       brief.headSha === pr.head.sha &&
       brief.baseSha === pr.base.sha
-    )
-      return brief;
+    ) {
+      // Even authenticated briefs can quote discussion in ledger and gate notes.
+      return {
+        schema: brief.schema,
+        prNumber: brief.prNumber,
+        headSha: brief.headSha,
+        baseSha: brief.baseSha,
+        items: (brief.items || []).map(
+          ({ ruleId, status, owner, severity, files }) => ({
+            ruleId,
+            status,
+            owner,
+            severity,
+            files,
+          }),
+        ),
+      };
+    }
   }
   return null;
 }
+
+const failures = {
+  number: 'Invalid PR number. Use a positive integer.',
+  changed: 'PR changed during review. Refresh both refs and retry.',
+  incomplete: 'Incomplete review threads. Retry the read before making edits.',
+  access:
+    'GitHub read failed. Check gh authentication, access and connectivity.',
+};
 
 function github(...args) {
   return JSON.parse(
@@ -49,13 +60,14 @@ function github(...args) {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 20 * 1024 * 1024,
+      timeout: 60_000,
     }),
   );
 }
 
 function collectReviewInput(number, includeResolved, api = github) {
   if (!Number.isSafeInteger(number) || number < 1)
-    throw new Error('Invalid PR number');
+    throw new Error(failures.number);
   const pull = `repos/${repo}/pulls/${number}`;
   const pr = api(pull);
   const pages = (endpoint) => api('--paginate', '--slurp', endpoint).flat();
@@ -66,18 +78,17 @@ function collectReviewInput(number, includeResolved, api = github) {
     repo: 'app-monorepo',
     prNumber: number,
     runJsonCommand: (_dir, _name, _cmd, args) => {
-      const data = api(...args.slice(1));
-      return { ok: !data.errors?.length, data };
+      return { ok: true, data: api(...args.slice(1)) };
     },
   });
-  if (!result.ok) throw new Error('Incomplete review threads');
+  if (!result.ok) throw new Error(failures.incomplete);
   const latest = api(pull);
   if (
     pr.number !== number ||
     pr.head.sha !== latest.head.sha ||
     pr.base.sha !== latest.base.sha
   )
-    throw new Error('PR changed during review');
+    throw new Error(failures.changed);
   return {
     head: pr.head.sha,
     base: pr.base.sha,
@@ -86,13 +97,15 @@ function collectReviewInput(number, includeResolved, api = github) {
     reviews: reviews.map(projectComment),
     threads: getThreads(result.data)
       .filter((thread) => includeResolved || !thread.isResolved)
-      .map(({ id, path, line, isResolved, isOutdated, comments }) => ({
-        id,
-        path,
-        line,
-        isResolved,
-        isOutdated,
-        comments: threadComments({ comments }).map(projectComment),
+      .map((thread) => ({
+        id: thread.id,
+        path: thread.path,
+        line: thread.line,
+        startLine: thread.startLine,
+        diffSide: thread.diffSide,
+        isResolved: thread.isResolved,
+        isOutdated: thread.isOutdated,
+        comments: threadComments(thread).map(projectComment),
       })),
   };
 }
@@ -104,11 +117,11 @@ if (require.main === module) {
       process.argv[3] === '--all',
     );
     process.stdout.write(JSON.stringify(input, null, 2));
-  } catch {
-    // Never relay raw GitHub responses to the model on errors.
-    process.stderr.write(
-      'Review read incomplete. Check PR number, access and current SHAs.\n',
-    );
+  } catch (error) {
+    const safe = Object.values(failures).includes(error.message)
+      ? error.message
+      : failures.access;
+    process.stderr.write(`${safe}\n`);
     process.exitCode = 1;
   }
 }

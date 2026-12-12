@@ -1,9 +1,15 @@
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { test } = require('node:test');
 
 const { collectReviewInput } = require('./agent-review-input');
 const {
   COMMENT_MARKER,
+  parseAuthorizedWaivers,
+  buildFindingLedger,
   encodeBriefPayload,
   SCHEMA_VERSION,
 } = require('./pr-arch-brief');
@@ -72,6 +78,9 @@ test('each REST author and paginated GraphQL reply is filtered independently', (
   const threads = [
     {
       id: 't',
+      diffSide: 'LEFT',
+      startLine: 5,
+      line: 7,
       comments: {
         nodes: nodes.slice(0, 1),
         pageInfo: { hasNextPage: true, endCursor: 'more' },
@@ -87,6 +96,8 @@ test('each REST author and paginated GraphQL reply is filtered independently', (
   });
   const result = collectReviewInput(5, false, api);
   assert.equal(result.threads.length, 1);
+  assert.equal(result.threads[0].diffSide, 'LEFT');
+  assert.equal(result.threads[0].startLine, 5);
   for (const list of [
     result.reviews,
     result.comments,
@@ -107,7 +118,15 @@ test('only the current structured architecture payload is retained', () => {
     prNumber: 5,
     headSha: 'head',
     baseSha: 'base',
-    gateSignals: {},
+    items: [
+      {
+        ruleId: 'OBS-01',
+        severity: 'P1',
+        status: 'FAIL',
+        owner: 'fixer',
+        files: ['test.js'],
+      },
+    ],
   };
   function brief(change, type = 'Bot') {
     return {
@@ -125,7 +144,17 @@ test('only the current structured architecture payload is retained', () => {
   const result = collectReviewInput(
     5,
     false,
-    mockApi({ issues: [...issues, brief({})] }),
+    mockApi({
+      issues: [
+        ...issues,
+        brief({
+          items: [{ ...payload.items[0], finding: 'excluded' }],
+          gateSignals: { waived: [{ reason: 'excluded' }] },
+          ledger: [{ resolutionNote: 'excluded' }],
+          summary: { oneLineIntent: 'excluded' },
+        }),
+      ],
+    }),
   );
   assert.deepEqual(result.brief, payload);
   assert.doesNotMatch(JSON.stringify(result), /excluded/);
@@ -148,4 +177,164 @@ test('fail closed on invalid input, incomplete reads or moving refs', () => {
       /changed/,
     );
   }
+});
+
+test('waivers and verification replies require a human member or owner', () => {
+  for (const [type, association, accepted] of [
+    ['User', 'MEMBER', true],
+    ['User', 'OWNER', true],
+    ['User', 'COLLABORATOR', false],
+    ['Bot', 'MEMBER', false],
+    [null, 'MEMBER', false],
+    ['User', null, false],
+  ]) {
+    const waivers = parseAuthorizedWaivers([
+      {
+        user: { login: 'reviewer', type },
+        author_association: association,
+        body: 'Waive OBS-01: sample',
+      },
+    ]);
+    assert.equal(waivers.length, Number(accepted));
+    const ledger = buildFindingLedger(
+      [{ ruleId: 'OBS-01', status: 'NEEDS_VERIFY', files: ['test.js'] }],
+      {
+        priorContext: {
+          reviewThreads: [
+            {
+              path: 'test.js',
+              ruleId: 'OBS-01',
+              author: 'github-actions',
+              authorType: 'Bot',
+              replies: [
+                {
+                  authorType: type,
+                  authorAssociation: association,
+                  author: 'reviewer',
+                  body: 'Conclusion: confirmed',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    );
+    assert.equal(ledger[0].state, accepted ? 'ACKNOWLEDGED' : 'OPEN');
+  }
+});
+
+// Runs in a separate Node process with no GitHub requests or credentials.
+function installFixture() {
+  const cp = require('node:child_process');
+  const io = require('node:fs');
+  const write = io.writeFileSync;
+  // Inspect every write, including logs overwritten during the same run.
+  io.writeFileSync = (file, data, ...options) => {
+    if (
+      String(data).includes('withheld-marker') ||
+      (file.endsWith('.log') && String(data).includes('member-marker'))
+    ) {
+      process.stderr.write('fixture detected unsafe write');
+    }
+    return write(file, data, ...options);
+  };
+  cp.spawnSync = (command, args) => {
+    if (command !== 'gh' || args.includes('POST'))
+      throw new Error('Unexpected invocation');
+    const denied = {
+      databaseId: 123,
+      body: 'withheld-marker',
+      authorAssociation: 'COLLABORATOR',
+      author: { login: 'guest', __typename: 'User' },
+    };
+    const allowed = {
+      ...denied,
+      authorAssociation: 'MEMBER',
+      body: 'member-marker',
+    };
+    const nodes = [allowed, denied].map((comment, i) => ({
+      id: `thread-${i}`,
+      path: 'file.js',
+      line: 9,
+      comments: { nodes: i === 0 ? [denied, comment] : [comment] },
+    }));
+    const responses = {
+      repo: { owner: { login: 'OneKeyHQ' }, name: 'app-monorepo' },
+      view: {
+        state: 'OPEN',
+        reviews: [{ ...denied, state: 'CHANGES_REQUESTED' }],
+      },
+      checks: [],
+      graphql: {
+        data: { repository: { pullRequest: { reviewThreads: { nodes } } } },
+      },
+      api: [[denied], [allowed]],
+    };
+    let key = args[1];
+    if (args[0] === 'repo') key = 'repo';
+    if (args.includes('--paginate')) key = 'api';
+    return {
+      status: 0,
+      stdout: JSON.stringify(responses[key]),
+      stderr: 'withheld-marker',
+    };
+  };
+}
+
+test('polling and listing preserve unresolved metadata without leaking raw responses to logs', (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'review-cli-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const run = (script, ...args) => {
+    const res = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        `(${installFixture.toString()})();require(process.argv[1]);`,
+        path.join(__dirname, script),
+        '--pr',
+        '5',
+        ...args,
+      ],
+      { cwd, encoding: 'utf8', env: { PATH: process.env.PATH } },
+    );
+    assert.doesNotMatch(
+      res.stdout + res.stderr,
+      /withheld-marker|fixture detected unsafe write/,
+    );
+    if (!args.includes('--thread')) assert.match(res.stdout, /member-marker/);
+    return res;
+  };
+  const poll = run(
+    'agent-check.js',
+    '--profile',
+    'ci',
+    '--json-file',
+    'poll.json',
+  );
+  assert.equal(poll.status, 1);
+  const { remote } = JSON.parse(
+    fs.readFileSync(path.join(cwd, 'poll.json'), 'utf8'),
+  );
+  assert.equal(remote.review.threads.unresolved, 2);
+  assert.equal(remote.review.inlineComments.count, 2);
+  assert.deepEqual(remote.review.changesRequestedBy, ['guest']);
+  assert.equal(
+    remote.review.threads.active[1].latestComment.bodyWithheld,
+    true,
+  );
+  assert.equal(remote.review.threads.active[0].hasWithheldComments, true);
+  assert.equal(run('agent-review-thread.js', '--list').status, 0);
+  const write = run(
+    'agent-review-thread.js',
+    '--thread',
+    'thread-0',
+    '--reply',
+    'reply',
+  );
+  assert.equal(write.status, 1);
+  assert.match(write.stderr, /contains withheld comments/);
+  const files = fs
+    .readdirSync(cwd, { recursive: true })
+    .filter((f) => /\.(log|json)$/u.test(f));
+  assert.ok(files.some((f) => f.endsWith('gh-review-threads.log')));
 });
