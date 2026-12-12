@@ -56,6 +56,7 @@ jobs:
           IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           OPENAI_API_REVIEW_VERIFY_KEY: ${{ github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENAI_API_REVIEW_VERIFY_KEY || '' }}
           OPENAI_ARCH_BRIEF_MODEL: ${{ vars.OPENAI_ARCH_BRIEF_MODEL || vars.OPENAI_VERIFY_MODEL }}
+          OPENAI_ARCH_BRIEF_FALLBACK_MODEL: ${{ vars.OPENAI_ARCH_BRIEF_FALLBACK_MODEL || '' }}
           OPENAI_ARCH_BRIEF_REASONING_EFFORT: ${{ vars.OPENAI_ARCH_BRIEF_REASONING_EFFORT || vars.OPENAI_VERIFY_REASONING_EFFORT }}
           REPO: ${{ github.repository }}
         run: |
@@ -73,12 +74,14 @@ jobs:
             git show "origin/$PR_BASE:development/scripts/$script" > "$BRIEF_DIR/$script"
           done
           CACHE_ARGS=()
+          PRIOR_ARGS=()
           HAS_EXISTING=false
           if [ "$IS_SAME_REPO" = "true" ]; then
             if gh api --paginate --slurp \
-              "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" | \
+              "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" \
+              > "$BRIEF_DIR/issue-comments.json"; then
               jq -r 'flatten | map(select(.user.login == "github-actions[bot]" and (.body | test("^\\s*<!-- onekey-pr-arch-brief -->")))) | first | .body // empty' \
-              > "$BRIEF_DIR/cache.md"; then
+                "$BRIEF_DIR/issue-comments.json" > "$BRIEF_DIR/cache.md"
               CACHE_ARGS=(--cache-file "$BRIEF_DIR/cache.md")
               if [ -s "$BRIEF_DIR/cache.md" ]; then
                 HAS_EXISTING=true
@@ -87,6 +90,58 @@ jobs:
               # Fail safe: if comment lookup fails, allow report job to check.
               HAS_EXISTING=true
             fi
+
+            OWNER="${REPO%%/*}"
+            NAME="${REPO#*/}"
+            if gh api graphql \
+              -F owner="$OWNER" \
+              -F name="$NAME" \
+              -F pr="$PR_NUMBER" \
+              -f query='query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){commits{totalCount} reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line originalLine comments(first:10){nodes{author{login} body}}}}}}}' \
+              > "$BRIEF_DIR/graphql-threads.json" 2>/dev/null; then
+              BRIEF_DIR="$BRIEF_DIR" node -e '
+                const fs = require("node:fs");
+                const path = require("node:path");
+                const dir = process.env.BRIEF_DIR;
+                const mod = require(path.join(dir, "pr-arch-brief.js"));
+                const parseWaivers = mod.parseAuthorizedWaivers || (() => []);
+                const parseRuleId = mod.parseInlineRuleId || (() => null);
+                let issueComments = [];
+                try {
+                  issueComments = JSON.parse(fs.readFileSync(path.join(dir, "issue-comments.json"), "utf8")).flat();
+                } catch {}
+                const gql = JSON.parse(fs.readFileSync(path.join(dir, "graphql-threads.json"), "utf8"));
+                const pr = gql?.data?.repository?.pullRequest;
+                const nodes = pr?.reviewThreads?.nodes || [];
+                const reviewThreads = nodes.map((t) => {
+                  const comments = t?.comments?.nodes || [];
+                  const root = comments[0] || {};
+                  const lastReply = comments.length > 1 ? comments[comments.length - 1] : null;
+                  const body = String(root.body || "");
+                  const ruleId = parseRuleId(body);
+                  const author = root?.author?.login || "";
+                  return {
+                    path: t.path || null,
+                    line: t.line || t.originalLine || null,
+                    isResolved: Boolean(t.isResolved),
+                    isOutdated: Boolean(t.isOutdated),
+                    author,
+                    isArchBrief: Boolean(ruleId) || (author === "github-actions" && body.includes("onekey-pr-arch-brief-inline:")),
+                    ruleId,
+                    firstLine: body.split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("<!--")) || "",
+                    latestReply: lastReply ? String(lastReply.body || "").slice(0, 240) : null,
+                    latestReplyAuthor: lastReply?.author?.login || null,
+                  };
+                });
+                const priorContext = {
+                  totalReviewThreads: pr?.reviewThreads?.totalCount || reviewThreads.length,
+                  commitCount: pr?.commits?.totalCount || 0,
+                  waivers: parseWaivers(issueComments),
+                  reviewThreads,
+                };
+                fs.writeFileSync(path.join(dir, "prior-context.json"), JSON.stringify(priorContext), "utf8");
+              ' && PRIOR_ARGS=(--prior-context-file "$BRIEF_DIR/prior-context.json")
+            fi
           fi
           OPENAI_API_REVIEW_VERIFY_KEY="$API_KEY" node "$BRIEF_DIR/pr-arch-brief.js" \
             --github-repo "$REPO" \
@@ -94,6 +149,7 @@ jobs:
             --expected-head-sha "$EVENT_HEAD_SHA" \
             --repo "$GITHUB_WORKSPACE" \
             "${CACHE_ARGS[@]}" \
+            "${PRIOR_ARGS[@]}" \
             --out-json /tmp/pr-arch-brief.json \
             --out-md /tmp/pr-arch-brief.md
           IS_STALE=$(node -p 'String(Boolean(JSON.parse(require("node:fs").readFileSync("/tmp/pr-arch-brief.json", "utf8")).stale))')
@@ -233,18 +289,29 @@ jobs:
               github.rest.pulls.listReviewComments,
               { ...pull, per_page: 100 },
             );
-            const inlineMarker = '<!-- onekey-pr-arch-brief-inline:';
-            // Keep the history of revised findings and deduplicate identical comments.
-            const key = (comment) => JSON.stringify([
-              comment.body.trim(), comment.path, comment.line, comment.side,
-            ]);
+            const inlineMarkerRe = /^\s*<!--\s*onekey-pr-arch-brief-inline:([A-Z]+-\d{2}):([A-Z_]+)\s*-->/;
+            const logicalKey = (comment) => {
+              const match = String(comment.body || '').match(inlineMarkerRe);
+              if (match && comment.path) {
+                return `${match[1]}:${comment.path}`;
+              }
+              return JSON.stringify([comment.path, comment.line, comment.side]);
+            };
+            // Deduplicate by stable (ruleId, path) across all prior arch-brief threads
+            // (including resolved or outdated ones) so rewordings and line shifts never spam.
             const posted = new Set(reviewComments.filter((comment) =>
               comment.user?.login === 'github-actions[bot]' &&
               !comment.in_reply_to_id &&
-              comment.body?.startsWith(inlineMarker) &&
-              comment.line != null,
-            ).map(key));
-            const pending = brief.inlineComments.filter((comment) => !posted.has(key(comment)));
+              inlineMarkerRe.test(String(comment.body || '')) &&
+              Boolean(comment.path),
+            ).map(logicalKey));
+            const seenInBatch = new Set();
+            const pending = brief.inlineComments.filter((comment) => {
+              const k = logicalKey(comment);
+              if (posted.has(k) || seenInBatch.has(k)) return false;
+              seenInBatch.add(k);
+              return true;
+            });
             if (!pending.length || !(await isCurrent())) return;
 
             const review = { ...pull, commit_id: brief.headSha };

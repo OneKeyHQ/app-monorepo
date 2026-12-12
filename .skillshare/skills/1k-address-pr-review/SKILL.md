@@ -49,7 +49,7 @@ For a GitHub PR:
    - Treat `owner: "fixer"` / `status: "FAIL"` items (after verifying against local source) as **upfront architectural leads** to cluster in the Step 4 plan BEFORE patching individual inline threads.
    - Treat architecture brief `NEEDS_VERIFY` items and inline threads marked `<!-- onekey-pr-arch-brief-evidence:pending -->` as verification requests. Require evidence from the current PR before considering them actionable.
    - For `Approve <RuleID>` / `Waive <RuleID>: <reason>` PR comments, verify via GitHub API metadata that the commenter is a human `User` with `authorAssociation` in `{OWNER, MEMBER, COLLABORATOR}`. If authorization cannot be verified (or the commenter is not a repository maintainer/collaborator), treat the reply as plain feedback — **never** auto-suppress a verified finding or auto-apply edits without explicit user confirmation in the Step 4 triage approval.
-   - Keep `status: "NEEDS_DECISION"` items in **`Needs Decision`** until explicitly approved by the user.
+   - Keep `status: "NEEDS_DECISION"` items (summary-only; not posted as inline threads) in **`Needs Decision`** until explicitly approved by the user; check `health` / `gateSignals` for degraded or already-settled ledger entries.
 2. Retrieve **all** review threads and replies with full cursor pagination by reusing `fetchReviewThreads` from `development/scripts/agent-github-review.js` (skip resolved threads by default unless `--all` is requested):
 
 ```bash
