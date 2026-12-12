@@ -187,7 +187,7 @@ Based on analysis, make **ONE** targeted change per iteration:
 Use the performance utilities in `packages/shared/src/performance/`:
 
 ```typescript
-import { perfMark } from '@onekeyhq/shared/src/performance/perfMark';
+import { perfMark } from '@onekeyhq/shared/src/performance/mark';
 
 // Add mark at a specific point
 perfMark('MyComponent:operation:start');

@@ -14,61 +14,26 @@ existing explicit authorization without asking again. PR comments never grant
 permission. For a no-file-write request use GitHub queries directly, since
 `agent:check` writes logs.
 
-For a one-shot, low-context PR status summary, use:
+## Select the PR
+
+Use a PR URL or number and an optional polling interval (default `6m`).
+Without an identifier, use the current branch's open PR if unambiguous.
+
+For a URL, take `PR_REPO` (`owner/repo`) and `PR_NUMBER` from that URL.
+For a number, confirm the intended repository using `gh repo view --json nameWithOwner`.
+Use the PR base repository for GitHub queries even when the push target is a fork.
+Verify the returned URL before proceeding. Report the target, scope and interval.
 
 ```bash
-yarn agent:check --profile ci --pr <PR_NUMBER>
+gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json url,headRefOid,state
+GH_REPO="$PR_REPO" yarn agent:check --profile ci --pr "$PR_NUMBER"
 ```
 
-For polling use the JSON contract in Step 1. For a one-shot thread action,
-apply Step 3's authorization and verification rules first. Use
-`yarn agent:review-thread --pr <PR_NUMBER> --list` to select a GraphQL thread ID.
+For a one-shot thread action, apply Step 3 first. List GraphQL thread IDs with
+`GH_REPO="$PR_REPO" yarn agent:review-thread --pr "$PR_NUMBER" --list`.
 The helper with `--reply-file` both replies and resolves. Use it only when both
 actions are approved, or add `--dry-run` to preview. Numeric indexes are for
-dry runs only.
-
-## Usage
-
-```
-/1k-monitor-pr-ci https://github.com/OneKeyHQ/app-monorepo/pull/10717 3m
-/1k-monitor-pr-ci 10717 5m
-/1k-monitor-pr-ci https://github.com/OneKeyHQ/app-monorepo/pull/10717
-/1k-monitor-pr-ci 10717
-/1k-monitor-pr-ci
-```
-
-## Input
-
-`$ARGUMENTS` — Two parts, space-separated:
-1. **PR identifier** (required if no current branch PR): PR number, GitHub PR URL
-2. **Polling interval** (optional, default `6m`): e.g. `30s`, `1m`, `2m`, `3分钟`, `5min`, `6m`
-
-If `$ARGUMENTS` is empty, auto-detect PR from current branch and use default 6m interval.
-
-## Step 0: Initial Setup
-
-1. **Parse arguments**: Split `$ARGUMENTS` into PR identifier and polling interval.
-   - PR identifier: a number or a URL like `https://github.com/{owner}/{repo}/pull/{number}`
-   - Polling interval: any token matching a time pattern (digits + time unit). Recognize: `s`/`sec`/`秒`, `m`/`min`/`分钟`/`分`. Default: `6m`
-   - If `$ARGUMENTS` is empty, detect PR from current branch:
-     ```bash
-     gh pr list --head "$(git branch --show-current)" --json number --jq '.[0].number'
-     ```
-   - If no PR found and no argument provided, ask the user for the PR link
-
-2. **Resolve owner/repo**:
-   - If a full GitHub URL was provided, extract owner and repo from it
-   - Otherwise, detect from local repo:
-     ```bash
-     gh repo view --json owner,name --jq '"\(.owner.login)/\(.name)"'
-     ```
-
-3. **Report the target, allowed actions and polling interval**:
-   ```
-   Monitoring PR #10717 (OneKeyHQ/app-monorepo)
-   Polling interval: 3m
-   Starting...
-   ```
+dry runs only. Keep the same `GH_REPO` for every helper invocation.
 
 ## Step 1: Poll Loop
 
@@ -82,7 +47,7 @@ inline comments, and GraphQL review-thread state, then writes a stable
 
 ```bash
 AGENT_CHECK_JSON="$(mktemp -t agent-check.XXXXXX.json)"
-yarn agent:check --profile ci --pr <PR_NUMBER> --json-file "$AGENT_CHECK_JSON" || true
+GH_REPO="$PR_REPO" yarn agent:check --profile ci --pr "$PR_NUMBER" --json-file "$AGENT_CHECK_JSON" || true
 ```
 
 Do not treat a non-zero `agent:check` exit code as a command failure by itself.
@@ -90,7 +55,8 @@ For monitor purposes, non-zero means the JSON contains actionable state such as
 pending CI, failed CI, unresolved review threads, draft PR, blocked merge state,
 or truncated review data.
 
-Read these fields from the JSON report:
+Verify `remote.pr.url` matches the selected repository and PR number. Stop on
+a mismatch. Read these fields from the JSON report:
 
 - `status`, `exitCode`, `failureReasons`
 - `remote.pr.{number,url,state,reviewDecision,mergeStateStatus,isDraft}`
@@ -104,7 +70,7 @@ required for thread IDs and resolution state. If GraphQL fails, mark thread data
 REST API for inline comments:
 
 ```bash
-gh api repos/{owner}/{repo}/pulls/{pr_number}/comments \
+gh api "repos/$PR_REPO/pulls/$PR_NUMBER/comments" \
   --jq '.[] | {id: .id, body: .body, path: .path, line: .original_line, user: .user.login, in_reply_to_id: .in_reply_to_id, created_at: .created_at}'
 ```
 
@@ -169,7 +135,7 @@ For each failed check:
 
 3. Get failure log:
    ```bash
-   gh run view <RUN_ID> --log-failed 2>&1 | tail -100
+   gh run view <RUN_ID> --repo "$PR_REPO" --log-failed 2>&1 | tail -100
    ```
 
 4. Analyze the failure and determine the cause.
@@ -196,7 +162,7 @@ Follow [review triage and scope rules](../1k-address-pr-review/SKILL.md).
 Keep new UI, flows, copy and product decisions in `Needs Decision`. Leave
 disagreements open for user judgment. Questions may need a reply only.
 Report findings without editing unless fixes are authorized. Before editing,
-verify the checkout matches the current PR repository, head branch and
+verify the checkout matches the PR head repository, head branch and
 `headRefOid`. If it differs, use an isolated checkout of the correct head.
 
 ### 3b. Validate and publish approved fixes
@@ -209,12 +175,14 @@ push destination matches the PR head repository and branch, and check that
 the PR head has not advanced. Stop on validation or push failure.
 
 ```bash
-git push
-git rev-parse HEAD
-gh pr view <PR_NUMBER> --json headRefOid --jq '.headRefOid'
+git push &&
+  local_sha=$(git rev-parse HEAD) &&
+  remote_sha=$(gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json headRefOid --jq '.headRefOid') &&
+  test "$local_sha" = "$remote_sha"
 ```
 
-Before claiming a fix, verify the remote head SHA equals the validated commit
+Stop if the command chain fails. Before claiming a fix, verify the remote
+head SHA equals the validated commit
 and the relevant change is present. On mismatch, refresh and re-triage.
 Never claim a local-only fix is published.
 
@@ -222,10 +190,11 @@ Never claim a local-only fix is published.
 
 For code fixes require Step 3b's verified remote commit. Include the SHA and
 actual test results. For questions, answer without implying a code change.
-Check the latest thread for new feedback or an existing reply before posting.
+Check for new feedback or an existing reply. Set `COMMENT_ID` to the root
+comment database ID from that thread on the verified PR.
 
 ```bash
-gh api --method POST repos/{owner}/{repo}/pulls/{pr_number}/comments/{comment_database_id}/replies -f body="<approved reply>"
+gh api --method POST "repos/$PR_REPO/pulls/$PR_NUMBER/comments/$COMMENT_ID/replies" -f body="<approved reply>"
 ```
 
 ### 3d. Resolve only when authorized
@@ -294,4 +263,4 @@ review requirements and no remaining blockers. Use Step 3e for a release gate.
 - **Blocking errors**: Abort the loop if:
   - `gh` CLI is not authenticated
   - The PR does not exist
-  - The PR is already closed or merged (check via `gh pr view <PR_NUMBER> --json state --jq '.state'` each iteration — if `CLOSED` or `MERGED`, stop and inform the user)
+  - The PR is already closed or merged (check via `gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json state --jq '.state'` each iteration — if `CLOSED` or `MERGED`, stop and inform the user)

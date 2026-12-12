@@ -29,9 +29,12 @@ Set `BASE` to the verified branch name and review `git diff "origin/$BASE"...HEA
 
 ### 3. Branch handling
 
-Work on a feature branch. If starting on `x` or a release branch, create a
-feature branch from the verified base before editing. Preserve existing work
-and check for an existing PR for this head and base before creating another.
+Work on a feature branch. The PR base and branch starting point can differ.
+If `x` or a release branch already has intended local commits, inspect
+`git log --oneline "origin/$BASE"..HEAD`. Branch from the reviewed HEAD with
+`git switch -c <feature-branch> HEAD` to preserve them. For new work, start
+from the verified remote base. Isolate unrelated commits and check for an
+existing PR for this head and base before creating another.
 
 ### 4. Stage the intended changes
 

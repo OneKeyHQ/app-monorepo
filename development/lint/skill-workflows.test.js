@@ -55,13 +55,36 @@ describe('repository skill workflows', () => {
     );
   });
 
+  it('keeps existing local commits when branching for a PR', () => {
+    const guide = skill('create-pr');
+    expect(guide).toContain('git log --oneline "origin/$BASE"..HEAD');
+    expect(guide).toMatch(/git switch -c \S+ HEAD/);
+  });
+
+  it('uses the selected PR repository even with a different local default', () => {
+    const monitor = skill('monitor-pr-ci');
+    const commands = monitor
+      .split('\n')
+      .filter((line) =>
+        /gh (?:pr|run) view|yarn agent:(?:check --profile ci|review-thread)/.test(
+          line,
+        ),
+      );
+    expect(commands.length).toBeGreaterThan(0);
+    for (const line of commands) {
+      expect(line).toMatch(/(?:--repo |GH_REPO=)"\$PR_REPO"/);
+    }
+    expect(monitor).toContain('repos/$PR_REPO/pulls/$PR_NUMBER/comments/');
+  });
+
   it('checks the pushed SHA before reporting or resolving a fix', () => {
     const monitor = skill('monitor-pr-ci');
     const steps = [
       'yarn agent:check --profile commit',
       'git push',
       'git rev-parse HEAD',
-      'gh pr view <PR_NUMBER> --json headRefOid',
+      'gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json headRefOid',
+      'test "$local_sha" = "$remote_sha"',
       'gh api --method POST',
       'resolveReviewThread(',
     ];
@@ -116,6 +139,16 @@ describe('repository skill workflows', () => {
     );
   });
 
+  it.each([
+    ['perf-optimizer', 'SKILL.md'],
+    ['performance', 'references/rules/performance.md'],
+  ])('uses the performance mark export in %s', (name, file) => {
+    const guide = skill(name, file);
+    expect(guide).toContain(
+      "import { perfMark } from '@onekeyhq/shared/src/performance/mark'",
+    );
+  });
+
   it('links the instrumentation and chain registration examples to repository files', () => {
     const guides = [
       skill('perf-optimizer'),
@@ -141,6 +174,33 @@ describe('repository skill workflows', () => {
       expect(guide).not.toMatch(/`testID`, add one/i);
     },
   );
+
+  it('preserves review gate and architecture evidence contracts without a mandatory report layout', () => {
+    const guide = skill('code-review-pr');
+    expect(guide).toContain('onekey-pr-arch-brief-evidence:pending');
+    expect(guide).toContain('development/scripts/review-score-gate.js');
+    expect(guide).toContain('publishPayload');
+    expect(guide).not.toMatch(/follow (?:the|this) template exactly/i);
+  });
+
+  it('scopes Figma fixtures to prototypes and keeps the translation workflow for shipped UI', () => {
+    const guide = skill('implementing-figma-designs');
+    expect(guide).toMatch(/prototype/i);
+    expect(guide).toContain('1k-i18n/SKILL.md');
+    expect(guide).not.toContain('Skip i18n');
+  });
+
+  it('links the async hook alias to its actual module', () => {
+    const guides = [
+      'references/rules/react-components.md',
+      'references/error-handling.md',
+      'references/rules/error-handling.md',
+    ]
+      .map((file) => skill('coding-patterns', file))
+      .join('\n');
+    expect(guides).not.toContain('/hooks/useAsyncCall');
+    expect(guides).toContain('@onekeyhq/kit/src/hooks/usePromiseResult');
+  });
 
   it('reserves full lint for CI', () => {
     const lint = skill('code-quality', 'references/rules/fix-lint.md');

@@ -1,33 +1,24 @@
 ---
-description: Mandatory self-testing checklist before completing any task — applies to all team members
-globs: 
+description: OneKey verification by change type and regression risk
+globs:
 alwaysApply: true
 ---
 
-# Self-Testing Checklist — Mandatory Before Completion
+# Self-testing
 
-After completing any non-trivial task (feature, bug fix, refactor), execute this checklist BEFORE presenting the result. DO NOT skip any section.
+Apply the checks relevant to the change. Keep section numbers stable for case studies.
 
 ## 1. Code Quality
 
-- [ ] No function > 40 lines without justification
-- [ ] No duplicated logic — shared code extracted
-- [ ] Error cases handled with try/catch or error boundaries
-- [ ] Semantic naming (no `tmp`, `data1`, `doStuff`)
-- [ ] No split-across-statements `- X … + X` cancellation of the **same** value (e.g. subtract `inset` when setting a value, add `inset` back when consuming it) — express as one `Math.max`/`Math.min`/clamp so a later move can't drop one half. (Only when the two terms are genuinely the same quantity; `- tabBarHeight … + safeAreaBottom` are different and must NOT be collapsed.)
+- [ ] Preserve required behavior when moving logic. Combine offset calculations only when they cancel the same quantity. Tab height and safe-area insets can differ.
 
-## 2. React Check (skip if no component code touched)
+## 2. React Check
 
-- [ ] No inline `?? []` / `?? {}` in render — use module-level constants or `useMemo`
-- [ ] No new object/array creation in render paths feeding dependency arrays
-- [ ] All `useMemo`/`useCallback` dependency arrays correct
+- [ ] Check hook dependencies, stale closures and unstable fallback objects or arrays passed to memoized consumers.
 
-## 3. Cross-Platform Impact (skip if single-platform file)
+## 3. Cross-Platform Impact
 
-- [ ] Identified which platforms consume modified code
-- [ ] UI changes verified on mobile (narrowest) and desktop (widest)
-- [ ] Safe-area / keyboard padding verified on notched iOS in BOTH keyboard-hidden and keyboard-shown states (regression risk: content hugging the home indicator)
-- [ ] Stated: "Affects: [platforms]" and "Does NOT affect: [platforms]"
+- [ ] Identify affected platforms. For shared UI, verify narrow and wide layouts. For inset changes, check notched iOS with the keyboard shown and hidden.
 
 ## 4. Business Logic & Regression
 
@@ -48,35 +39,21 @@ After completing any non-trivial task (feature, bug fix, refactor), execute this
 - [ ] No infinite loops from useEffect dependency chains
 - [ ] "Not loaded" (`null`/`undefined`) vs "empty" (`[]`) properly distinguished
 
-## 6. Unit Tests (skip for pure UI styling with no logic)
+## 6. Unit Tests
 
-- [ ] New/modified logic has corresponding `.test.ts` file
-- [ ] Tests cover happy path AND edge cases (empty, null, error)
-- [ ] Bug fix includes a regression test
-- [ ] Tests pass: `yarn test -- --testPathPattern=<path>`
+- [ ] Cover changed behavior and regression cases with focused tests, e.g. `yarn jest --runTestsByPath <test-file>`.
 
 ## 7. Lint & Type Check
 
-- [ ] `ReadLints` shows no new errors on modified files
-- [ ] `yarn lint:staged` passes
-- [ ] `yarn tsc:staged` passes
+- [ ] Follow the [repository gates](../../CLAUDE.md#git-and-checks) for commits and PR readiness. Avoid auto-fixes in read-only tasks.
 
-## 8. Manual Verification (skip for non-UI changes)
+## 8. Manual Verification
 
-- Which command to run (`yarn app:ios` / `yarn app:desktop` / `yarn app:web` / `yarn app:ext`)
-- Which page to open and what action to perform
-- What the expected behavior is
-- Edge cases to check: empty state, error state, loading state
+- [ ] Verify the affected interaction on the running target. Check the resulting state, screen content and logs, including relevant loading, empty and failure states.
 
 ## 9. Summary Output
 
-Present to user:
-1. **What was done** — 1-2 sentences
-2. **Files modified/created**
-3. **Tests added/updated**
-4. **Impact scope** — affected / not affected platforms
-5. **Risk assessment** — areas needing manual verification
-6. **Self-test result** — which checks passed, which were skipped and why
+Report the outcome, verification evidence and any meaningful gaps.
 
 ## Selective Bug Fix Case Recording
 
@@ -98,9 +75,4 @@ For qualifying cases, append to `.claude/skills/1k-retrospective/references/case
 **Catchable by**: [Section N: check item, or "NEW — not covered"]
 ```
 
-Do NOT modify this file directly — only append to `case-studies.md`.
-
-## Skip Rules
-
-- Sections 2, 3, 5, 6, 8: see "skip if" notes in each section header
-- NEVER skip Sections 1, 4, 7, and 9
+Record cases in the case file. Use `1k-retrospective` for checklist updates.

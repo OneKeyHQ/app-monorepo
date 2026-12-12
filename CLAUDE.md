@@ -1,49 +1,46 @@
-# Agent Instructions
+# OneKey agent instructions
 
-OneKey is a TypeScript React/RN monorepo (desktop, mobile, web, extension).
-Keep changes scoped, typed, cross-platform aware, and within package boundaries.
+TypeScript / React Native monorepo for mobile, desktop, web and extension.
+Use `.skillshare/skills` for task-specific workflows.
 
-## Core Rules
+## Code and dependencies
 
-- Fix root causes. Preserve required behavior when replacing code.
-- Keep TypeScript precise: no fallback `never[]`, avoidable `any`, or
-  unjustified `@ts-ignore`.
-- Use platform-specific files or `Platform.select` for platform behavior; do
-  not apply global style fixes to platform-specific bugs.
-- Write comments in English and only for non-obvious logic.
-- Never modify generated translations (`translations.ts`, locale JSON files).
+- Preserve existing behavior outside the requested change. Isolate platform fixes
+  with platform files or `Platform.select`. Avoid fallback `never[]`, avoidable
+  `any` and unjustified `@ts-ignore`. Comment non-obvious logic in English.
+- Use `toLowerCase()` / `toUpperCase()`, never locale variants.
+- Load `@onekeyfe/hd-core` via `await CoreSDKLoader()`. Use `localDb`.
+  Never import the SDK or `localDbInstance` directly.
+- Never hand-edit generated translations (`translations.ts`, `localeJsonMap.ts`,
+  locale JSON). Use `1k-i18n` for synchronization.
+- Follow `1k-patch-package-workflow` for third-party patches. Exclude build artifacts.
 
-## Runtime Topology
+## Import hierarchy
 
-Production runtime topology differs by target:
+Allowed OneKey dependencies per package under `@onekeyhq/`:
 
-- iOS/Android/extension run `main` (UI) and `background` (`bg`) in isolated JS
-  runtimes (separate JS heaps/objects; native MMKV/DB/singletons may still be
-  shared).
-- Desktop/web run `main` and `bg` in one JS runtime/thread (do not apply
-  split-heap/per-runtime deserialization assumptions).
+- `shared` → none
+- `components` → `shared`
+- `core` → `shared` for runtime imports
+- `kit-bg` → `shared`, `core` only (never `components` or `kit`)
+- `kit` → `shared`, `components`, `kit-bg`
+- Apps → all packages
 
-For native, storage, state, memory, startup, or crash analysis, state the target
-platform first. On iOS/Android/extension, also state:
+## Runtime and storage
 
-- Runtime scope: `main`, `bg`, or both.
-- Native resource ownership: shared native instance or per-runtime instance.
-- JS heap copies: whether data is deserialized once per runtime.
-- Timing/order: `main` and `bg` initialize independently; do not assume readiness.
+For native, storage, state, memory, startup or crash analysis, identify the
+target platform first.
 
-For desktop/web, label single-runtime and note native/process resources
-separately. Split-runtime `main`/`bg` bundles ship version-locked (skew is
-native-vs-JS, not `bg`-vs-`main`).
-
-## Import Hierarchy
-
-Never violate this dependency order:
-
-- `@onekeyhq/shared`: no other OneKey packages.
-- `@onekeyhq/components`: `shared` only.
-- `@onekeyhq/kit-bg`: `shared` and `core` only; never `components` or `kit`.
-- `@onekeyhq/kit`: `shared`, `components`, and `kit-bg`.
-- Apps may import all packages.
+- iOS, Android and extension run `main` and `bg` in isolated JS heaps.
+  They initialize independently and ship version-locked. Check native vs JS
+  compatibility. Identify the runtime(s), initialization order, JS copies per
+  runtime and ownership of native resources (MMKV, DB and singletons may be shared).
+- Desktop and web run `main` and `bg` in a single JS runtime/thread.
+  Account for separate native and process resources.
+- Bump `LOCAL_DB_VERSION` in `packages/kit-bg/src/dbs/local/consts.ts` for Realm
+  schema changes (including optional fields), IndexedDB store/index changes
+  or version-gated migrations. Name the change and align schemas. Type-only
+  edits and SimpleDB/serialized fields alone need compatibility review but no bump.
 
 ## Security
 
@@ -55,54 +52,27 @@ Never violate this dependency order:
 - Use `stringUtils.stableStringify()` for deterministic crypto/hash/signature
   serialization; never raw `JSON.stringify()` on those paths.
 
-## Restricted Patterns
+## Verification
 
-- Use `toLowerCase()` / `toUpperCase()`, never locale variants.
-- Load `@onekeyfe/hd-core` through `await CoreSDKLoader()`; never import it directly.
-- Use `localDb`, never import `localDbInstance` directly.
-- Use yarn/oxfmt, not prettier; do not commit failing checks.
+- Launch RN through `1k-dev-commands` Mobile DevSession. Direct mobile scripts
+  are for native rebuilds or diagnosis. Report every `ONEKEY_USER_NOTICE` or
+  `userNoticeRequired: true` even on successful fallback. Do not describe fallback as a clean cache hit.
+- For Electron, DApp, UI, startup or interaction fixes, first establish platform,
+  repro, actual failure and expected pass conditions. Verify active state,
+  rendered content, URL/title readiness and logs as applicable.
+- Triage review feedback before editing (`1k-address-pr-review`). New UI, flows
+  or copy require `Needs Decision`. For clustered P0/P1s or `yarn check:bloat`
+  failures, refactor the shared boundary.
 
-## Data And Dependencies
+## Git and checks
 
-- Bump `LOCAL_DB_VERSION` (`packages/kit-bg/src/dbs/local/consts.ts`)
-  for Realm schema changes (even optional fields), IndexedDB store/index
-  changes, or version-gated migrations. Name the change; align schemas.
-- Type-only edits and SimpleDB/serialized payload fields alone need no bump;
-  assess compatibility separately.
-- For third-party patches, follow `/1k-patch-package-workflow`; generated patches
-  must exclude build artifacts.
-
-## Debugging And Verification
-
-- For RN launches, use `/1k-dev-commands` Mobile DevSession; use direct mobile
-  scripts only for native rebuilds or diagnosis.
-- If a command emits `ONEKEY_USER_NOTICE` (or receipt `userNoticeRequired: true`),
-  report every notice even if fallback succeeds; never call it a clean cache hit.
-- If a fix fails, re-analyze the root cause instead of retrying small variations.
-- For visual bugs, establish platform and expected vs actual behavior first.
-- For Electron/DApp/UI/startup/interaction fixes, state repro, non-passing
-  conditions, and final pass condition first.
-- Element existence is not proof: verify active state, real rendering,
-  URL/title/content readiness, and console/log evidence.
-- PR reviews (`/1k-address-pr-review`): triage before editing; never add UI/flows/copy
-  for a comment (`Needs Decision`); if P0/P1s cluster or `yarn check:bloat` flags
-  bloat, refactor boundaries instead of patching.
-
-## Git And Validation
-
-- Base branch is `x`; never work directly on `x`.
-- Commit format: `type: short description`. Do not add tool attribution or
-  `Co-Authored-By` lines.
-- `tsc` runs the TypeScript 7 native compiler; no classic TypeScript JS API is
-  installed. AST tooling uses `oxc-parser` / `@babel/parser` / `@swc/core`.
-- Before commit run `yarn agent:check --profile commit`; before PR readiness run
-  `yarn agent:check --profile pr`.
-- For remote-only status run `yarn agent:check --profile ci --pr <number>`.
-- Debug failed lint/type gates with lower-level commands; logs:
-  `node_modules/.cache/agent-checks`.
-- Run targeted tests when scope or risk requires them; avoid the root `yarn test`
-  alias.
-
-Use `.skillshare/skills` for detailed workflows; don't duplicate them here.
-`apps/cli/` has separate guidance; external wallet CLI skills belong in
-`https://github.com/OneKeyHQ/onekey-wallet-skills`.
+- Default base `x`. Never work directly on `x`. Use `type: short description`
+  without tool attribution or `Co-Authored-By`.
+- Use Yarn and oxfmt. Run targeted tests for relevant risks. Avoid root `yarn test`.
+- Run `yarn agent:check --profile commit` before commit and
+  `yarn agent:check --profile pr` before PR readiness. Both can auto-fix files.
+  Never commit failing checks. For remote status use
+  `yarn agent:check --profile ci --pr <number>` (writes logs).
+- See `1k-code-quality` for diagnostics and TypeScript 7 tooling.
+  Follow `apps/cli/AGENTS.md` for CLI work. External wallet skills live in
+  `https://github.com/OneKeyHQ/onekey-wallet-skills`.

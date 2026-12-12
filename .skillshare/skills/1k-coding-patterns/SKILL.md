@@ -16,46 +16,6 @@ allowed-tools: Read, Grep, Glob, Write, Edit
 | Date formatting | [date-formatting.md](references/date-formatting.md) | Use OneKey `dateUtils`, not native date formatting |
 | Error handling | [error-handling.md](references/error-handling.md) | Preserve errors across RPC/runtime boundaries |
 
-## Critical Rules Summary
-
-### Promise Handling
-
-```typescript
-// ❌ FORBIDDEN - floating promise
-apiCall();
-
-// ✅ CORRECT
-await apiCall();
-// or
-void apiCall(); // intentionally not awaited
-```
-
-### React Components
-
-```typescript
-// ❌ FORBIDDEN
-import React, { FC } from 'react';
-const MyComponent: FC<Props> = () => {};
-
-// ✅ CORRECT
-import { useState, useCallback } from 'react';
-function MyComponent({ prop }: { prop: string }) {}
-```
-
-### Restricted Patterns
-
-```typescript
-// ❌ FORBIDDEN
-string.toLocaleLowerCase()
-import { x } from '@onekeyfe/hd-core';
-import { localDbInstance } from '...';
-
-// ✅ CORRECT
-string.toLowerCase()
-const { x } = await CoreSDKLoader();
-import { localDb } from '...';
-```
-
 ## Related Skills
 
 - `/1k-i18n` - Internationalization and translations
