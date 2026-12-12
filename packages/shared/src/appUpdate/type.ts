@@ -150,6 +150,7 @@ export interface IResolvedUpdateDecision {
 
 export interface IIgnoredUpdateTargetInfo {
   reason: string;
+  nativeBuildNumber?: string;
   createdAt: number;
   expiresAt: number;
 }

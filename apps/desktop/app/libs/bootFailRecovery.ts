@@ -32,25 +32,29 @@ export function applyBootFailThresholds<TWindow>(params: {
   appVersion: string;
   bootFailCount: number;
   createRecoveryWindow: () => TWindow;
+  retainFailedOtaForFallback?: boolean;
+  hasOtaPointer?: boolean;
 }): IBootFailRecoveryResult<TWindow> {
   const { store, logger, appVersion, createRecoveryWindow } = params;
   let { bootFailCount } = params;
   const activeOtaBundleVersion = store.getUpdateBundleData()?.bundleVersion;
-  if (bootFailCount >= 3 && activeOtaBundleVersion) {
+  if (bootFailCount >= 3 && (activeOtaBundleVersion || params.hasOtaPointer)) {
     logger.warn(
-      'Consecutive boot failures detected with active OTA bundle, rolling back to built-in bundle',
+      'Consecutive boot failures detected with active OTA bundle, rolling back',
       {
         bootFailCount,
         bundleVersion: activeOtaBundleVersion,
         appVersion,
       },
     );
-    store.recordFailedOtaBundle(appVersion, activeOtaBundleVersion);
-    store.revokePendingSwitchForFailedBundle(
-      appVersion,
-      activeOtaBundleVersion,
-    );
-    store.clearUpdateBundleData();
+    if (activeOtaBundleVersion) {
+      store.recordFailedOtaBundle(appVersion, activeOtaBundleVersion);
+      store.revokePendingSwitchForFailedBundle(
+        appVersion,
+        activeOtaBundleVersion,
+      );
+    }
+    if (!params.retainFailedOtaForFallback) store.clearUpdateBundleData();
     store.resetConsecutiveBootFailCount();
     bootFailCount = store.incrementConsecutiveBootFailCount();
   }

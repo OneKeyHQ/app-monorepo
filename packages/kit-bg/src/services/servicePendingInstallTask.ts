@@ -304,12 +304,22 @@ class ServicePendingInstallTask {
   private pruneIgnoredTargets(
     ignoredTargets: Record<
       string,
-      { reason: string; createdAt: number; expiresAt: number }
+      {
+        reason: string;
+        createdAt: number;
+        expiresAt: number;
+        nativeBuildNumber?: string;
+      }
     >,
     now: number,
   ) {
     const entries = Object.entries(ignoredTargets)
-      .filter(([, info]) => info.expiresAt > now)
+      .filter(
+        ([, info]) =>
+          info.expiresAt > now &&
+          (info.nativeBuildNumber === undefined ||
+            info.nativeBuildNumber === (platformEnv.buildNumber || '')),
+      )
       .toSorted((a, b) => b[1].createdAt - a[1].createdAt)
       .slice(0, MAX_IGNORED_TARGETS);
     return Object.fromEntries(entries);
@@ -340,12 +350,16 @@ class ServicePendingInstallTask {
     const failedTarget = appStorage.syncStorage.getObject<{
       appVersion?: unknown;
       bundleVersion?: unknown;
+      buildNumber?: unknown;
     }>(EAppSyncStorageKeys.onekey_failed_ota_bundle);
     const failedAppVersion = failedTarget?.appVersion;
+    const failedBuildNumber = failedTarget?.buildNumber;
     const failedBundleVersion = failedTarget?.bundleVersion;
     const failedTargetKey =
       typeof failedAppVersion === 'string' &&
       failedAppVersion === platformEnv.version &&
+      (failedBuildNumber === undefined ||
+        failedBuildNumber === (platformEnv.buildNumber || '')) &&
       typeof failedBundleVersion === 'string' &&
       /^[A-Za-z0-9._-]+$/.test(failedBundleVersion) &&
       !failedBundleVersion.includes('..')
@@ -383,6 +397,10 @@ class ServicePendingInstallTask {
           reason: 'BOOT_FAILED',
           createdAt: ignoredTargets[failedTargetKey]?.createdAt ?? now,
           expiresAt: Number.MAX_SAFE_INTEGER,
+          nativeBuildNumber:
+            typeof failedBuildNumber === 'string'
+              ? failedBuildNumber
+              : undefined,
         };
       }
       const isFailedBundle =
@@ -440,7 +458,12 @@ class ServicePendingInstallTask {
       if (
         task?.type === EPendingInstallTaskType.jsBundleSwitch &&
         task.targetAppVersion === failedAppVersion &&
-        task.targetBundleVersion === failedBundleVersion
+        task.targetBundleVersion === failedBundleVersion &&
+        (failedBuildNumber === undefined ||
+          (task.scheduledEnvAppVersion === failedAppVersion &&
+            task.scheduledEnvBuildNumber === failedBuildNumber &&
+            task.payload?.appVersion === failedAppVersion &&
+            task.payload?.bundleVersion === failedBundleVersion))
       ) {
         await clearPendingInstallTask();
       }
@@ -766,6 +789,8 @@ class ServicePendingInstallTask {
     if (
       ignored &&
       ignored.expiresAt > now &&
+      (ignored.nativeBuildNumber === undefined ||
+        ignored.nativeBuildNumber === (platformEnv.buildNumber || '')) &&
       (!options?.isForceUpdate || ignored.reason === 'BOOT_FAILED')
     ) {
       if (emitLog) {

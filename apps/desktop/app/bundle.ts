@@ -2,36 +2,33 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-import { app, dialog } from 'electron';
+import { app } from 'electron';
 import logger from 'electron-log/main';
 import { readCleartextMessage, readKey } from 'openpgp';
-import semver from 'semver';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import { PUBLIC_KEY } from './constant/gpg';
 import { ElectronTranslations } from './i18n';
 import { assertSafeBundleVersion, resolveBundlePath } from './libs/bundlePaths';
-import {
-  clearUpdateBundleData,
-  getDevSettingsEnabled,
-  getNativeBuildNumber,
-  getNativeVersion,
-  getSkipGPGVerification,
-  setNativeVersion,
-} from './libs/store';
+import { getDevSettingsEnabled, getSkipGPGVerification } from './libs/store';
 
 import type { IVerifiedFileCache } from './libs/verifiedFileCache';
 
 export const readMetadataFileSha256 = async (
   signature: string,
-  expected?: { appVersion?: string; bundleVersion?: string },
+  expected?: {
+    appVersion?: string;
+    bundleVersion?: string;
+    buildNumber?: string;
+  },
 ) => {
   let json: {
     fileName?: unknown;
     sha256?: unknown;
     appVersion?: unknown;
     bundleVersion?: unknown;
+    buildNumber?: unknown;
     appType?: unknown;
   };
   try {
@@ -109,6 +106,13 @@ export const readMetadataFileSha256 = async (
       String(json.bundleVersion) !== String(expected.bundleVersion))
   ) {
     throw new OneKeyLocalError('Signed metadata bundleVersion mismatch');
+  }
+  if (
+    expected?.buildNumber !== undefined &&
+    (json.buildNumber === undefined ||
+      String(json.buildNumber) !== expected.buildNumber)
+  ) {
+    throw new OneKeyLocalError('Signed metadata buildNumber mismatch');
   }
   const { sha256 } = json;
   logger.info('auto-updater', `getSha256 from asc file: ${sha256}`);
@@ -250,74 +254,6 @@ export const getBundleExtractDir = ({
   );
 };
 
-export const getBundleIndexHtmlPath = ({
-  appVersion,
-  bundleVersion,
-}: {
-  appVersion: string;
-  bundleVersion: string;
-}) => {
-  if (!appVersion || !bundleVersion) {
-    return undefined;
-  }
-  try {
-    assertSafeBundleVersion(appVersion);
-    assertSafeBundleVersion(bundleVersion);
-  } catch {
-    // A legacy persisted pointer must not prevent starting the built-in bundle.
-    clearUpdateBundleData();
-    return undefined;
-  }
-  const prevNativeVersion = getNativeVersion();
-  if (!prevNativeVersion) {
-    return undefined;
-  }
-  const currentAppVersion = app.getVersion();
-  const currentBuildNumber = process.env.BUILD_NUMBER ?? '';
-  const prevBuildNumber = getNativeBuildNumber();
-  logger.info(
-    'getBundleIndexHtmlPath: check appVersion and prevNativeVersion',
-    currentAppVersion,
-    prevNativeVersion,
-    'buildNumber:',
-    currentBuildNumber,
-    prevBuildNumber,
-  );
-  if (
-    !semver.valid(prevNativeVersion) ||
-    !semver.eq(currentAppVersion, prevNativeVersion) ||
-    !semver.valid(appVersion) ||
-    !semver.eq(currentAppVersion, appVersion)
-  ) {
-    clearUpdateBundleData();
-    setNativeVersion?.(currentAppVersion);
-    return undefined;
-  }
-  if (
-    currentBuildNumber &&
-    prevBuildNumber &&
-    currentBuildNumber !== prevBuildNumber
-  ) {
-    logger.info(
-      'getBundleIndexHtmlPath: buildNumber changed, clearing bundle data',
-      currentBuildNumber,
-      prevBuildNumber,
-    );
-    clearUpdateBundleData();
-    return undefined;
-  }
-  const extractDir = getBundleExtractDir({
-    appVersion,
-    bundleVersion,
-  });
-  if (!fs.existsSync(extractDir)) {
-    return undefined;
-  }
-  const indexHtmlPath = path.join(extractDir, 'build', 'index.html');
-  logger.info('bundle-download-getBundleIndexHtmlPath', indexHtmlPath);
-  return fs.existsSync(indexHtmlPath) ? indexHtmlPath : undefined;
-};
-
 const readRegularFileBuffer = (filePath: string): Buffer => {
   const linkStat = fs.lstatSync(filePath);
   if (linkStat.isSymbolicLink() || !linkStat.isFile()) {
@@ -402,12 +338,14 @@ export const parseMetadataBuffer = (
 const readAndVerifyMetadataBuffer = async ({
   appVersion,
   expectedAppVersion,
+  expectedBuildNumber,
   bundleVersion,
   signature,
   metadataPath,
 }: {
   appVersion: string;
   expectedAppVersion?: string;
+  expectedBuildNumber?: string;
   bundleVersion: string;
   signature: string;
   metadataPath?: string;
@@ -422,6 +360,7 @@ const readAndVerifyMetadataBuffer = async ({
   const targetAppVersion = expectedAppVersion ?? appVersion;
   const metadataFilesSha256 = await readMetadataFileSha256(signature, {
     appVersion: targetAppVersion,
+    buildNumber: expectedBuildNumber,
     bundleVersion,
   });
   if (!metadataFilesSha256) {
@@ -460,17 +399,20 @@ const readAndVerifyMetadataBuffer = async ({
 export const verifyMetadataFileSha256 = async ({
   appVersion,
   expectedAppVersion,
+  expectedBuildNumber,
   bundleVersion,
   signature,
 }: {
   appVersion: string;
   expectedAppVersion?: string;
+  expectedBuildNumber?: string;
   bundleVersion: string;
   signature: string;
 }) => {
   await readAndVerifyMetadataBuffer({
     appVersion,
     expectedAppVersion,
+    expectedBuildNumber,
     bundleVersion,
     signature,
   });
@@ -480,12 +422,14 @@ export const verifyMetadataFileSha256 = async ({
 export const readVerifiedMetadataFile = async ({
   appVersion,
   expectedAppVersion,
+  expectedBuildNumber,
   bundleVersion,
   signature,
   metadataPath,
 }: {
   appVersion: string;
   expectedAppVersion?: string;
+  expectedBuildNumber?: string;
   bundleVersion: string;
   signature: string;
   metadataPath?: string;
@@ -493,6 +437,7 @@ export const readVerifiedMetadataFile = async ({
   const fileBuffer = await readAndVerifyMetadataBuffer({
     appVersion,
     expectedAppVersion,
+    expectedBuildNumber,
     bundleVersion,
     signature,
     metadataPath,
@@ -504,21 +449,24 @@ export const getMetadata = async ({
   bundleDir,
   appVersion,
   bundleVersion,
+  expectedBuildNumber,
   signature,
 }: {
   bundleDir: string;
   appVersion: string;
   bundleVersion: string;
+  expectedBuildNumber?: string;
   signature: string;
 }): Promise<Record<string, string>> => {
   const metadataPath = path.join(bundleDir, '..', 'metadata.json');
   const allowSkipGPG =
     String(process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION) === 'true' &&
     Boolean(getDevSettingsEnabled?.() && getSkipGPGVerification?.());
-  if (!allowSkipGPG) {
+  if (!allowSkipGPG || expectedBuildNumber !== undefined) {
     return readVerifiedMetadataFile({
       appVersion,
       expectedAppVersion: app.getVersion(),
+      expectedBuildNumber,
       bundleVersion,
       signature,
       metadataPath,
@@ -566,48 +514,13 @@ export const testExtractedSha256FromVerifyAscFile = async () => {
   );
 };
 
-let isShowingUnmatchedFileDialog = false;
-
-const unmatchedFileDialog = (): void => {
-  clearUpdateBundleData();
-  if (isShowingUnmatchedFileDialog) {
-    return;
-  }
-  isShowingUnmatchedFileDialog = true;
-  setTimeout(() => {
-    void dialog
-      .showMessageBox({
-        type: 'error',
-        message:
-          'File tampering detected, please contact customer service to update the client',
-        buttons: ['exit it'],
-      })
-      .then((selection) => {
-        isShowingUnmatchedFileDialog = false;
-        if (selection.response === 0) {
-          clearUpdateBundleData();
-          app.exit();
-        }
-      })
-      .catch(() => {
-        isShowingUnmatchedFileDialog = false;
-      });
-  });
-};
-
-export const getBundleDirPath = () => {
-  const indexHtmlPath =
-    globalThis.$desktopMainAppFunctions?.getBundleIndexHtmlPath?.();
-  return indexHtmlPath ? path.dirname(indexHtmlPath) : '';
-};
-
 const isWin = process.platform === 'win32';
 export const getDriveLetter = () => {
   const appPath = app.getAppPath();
   return isWin ? appPath.substring(0, 3) : '';
 };
 
-function getOwnMetadataHash(
+export function getOwnMetadataHash(
   map: Record<string, string> | undefined,
   k: string,
 ): string | undefined {
@@ -675,6 +588,7 @@ export const readVerifiedBundleFile = ({
   driveLetter,
   url,
   verifiedCache,
+  allowIndexFallback = true,
 }: {
   bundleDirPath: string;
   metadata: Record<string, string>;
@@ -683,6 +597,7 @@ export const readVerifiedBundleFile = ({
   // When provided, a previously verified buffer for the same path + sha512 is
   // served without re-reading/re-hashing, and a fresh verification is stored.
   verifiedCache?: IVerifiedFileCache;
+  allowIndexFallback?: boolean;
 }): { filePath: string; buffer: Buffer } => {
   if (!bundleDirPath) {
     throw new OneKeyLocalError('Bundle directory path not found');
@@ -698,7 +613,7 @@ export const readVerifiedBundleFile = ({
     .replace(/^\/+/, '')
     .trim();
   key = key || 'index.html';
-  if (!getOwnMetadataHash(metadata, key)) {
+  if (allowIndexFallback && !getOwnMetadataHash(metadata, key)) {
     logger.info(
       `${key}: File ${url} ${bundleDirPath} not found in metadata.json`,
     );
@@ -708,7 +623,6 @@ export const readVerifiedBundleFile = ({
   const resolvedBundleDir = path.resolve(bundleDirPath);
   const filePath = path.resolve(resolvedBundleDir, key);
   if (!filePath.startsWith(`${resolvedBundleDir}${path.sep}`)) {
-    unmatchedFileDialog();
     throw new OneKeyLocalError(`File ${url} is outside bundle directory`);
   }
   if (!sha512) {
@@ -716,7 +630,6 @@ export const readVerifiedBundleFile = ({
       'checkFileHash error:',
       `${key}: ${url}, sha512 not found in metadata.json`,
     );
-    unmatchedFileDialog();
     throw new OneKeyLocalError(
       `File ${url}, sha512 not found in metadata.json`,
     );
@@ -731,7 +644,6 @@ export const readVerifiedBundleFile = ({
       'checkFileHash error:',
       `${key}:  ${url} not matched ${filePath}: ${sha512}`,
     );
-    unmatchedFileDialog();
     throw new OneKeyLocalError(`File ${url} sha512 mismatch`);
   }
   verifiedCache?.set(filePath, sha512, buffer);
