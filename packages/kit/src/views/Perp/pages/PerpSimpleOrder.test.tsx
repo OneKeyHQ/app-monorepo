@@ -25,6 +25,7 @@ import {
   within,
 } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom, createStore, useAtom, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
 

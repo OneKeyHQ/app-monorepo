@@ -76,6 +76,8 @@ const PRIVATE_PATH_RE =
 const TEST_FILE_RE =
   /(?:^|\/)(?:__tests__|__mocks__|e2e|tests?)\/|\.(?:test|spec|node-test|e2e)\.[cm]?[jt]sx?$/i;
 const JS_SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/i;
+const NATIVE_SOURCE_FILE_RE = /\.(?:swift|kt|java|m|mm|h|c|cc|cpp|hpp)$/i;
+const DOC_FILE_RE = /\.(?:md|mdc|mdx|txt)$/i;
 const GENERATED_DIFF_RE =
   /\/locale\/json\/|(?:^|\/)(?:yarn\.lock|module-id-registry\.json|translations\.ts)$/i;
 const COMMENT_LINE_RE = /^(?:\/\/|\/\*|\*\/|\*\s|#(?:\s|!))/;
@@ -985,6 +987,10 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
   for (const file of diffFiles) {
     const filePath = file.path;
     const isTest = TEST_FILE_RE.test(filePath);
+    const isJsSource = JS_SOURCE_FILE_RE.test(filePath);
+    const isNativeSource = NATIVE_SOURCE_FILE_RE.test(filePath);
+    const isCodeSource = isJsSource || isNativeSource;
+    const isDoc = DOC_FILE_RE.test(filePath);
     const isScript =
       filePath.startsWith('development/') || filePath.startsWith('.github/');
     additions += file.added;
@@ -997,6 +1003,7 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
 
     if (
       !isTest &&
+      isJsSource &&
       file.deleted >= 15 &&
       file.added > 0 &&
       file.added <= 4 &&
@@ -1015,60 +1022,64 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
         !file.commentOnlyLines.has(`RIGHT:${line}`) &&
         !COMMENT_LINE_RE.test(text.trimStart())
       ) {
-        const restricted = checkRestrictedImports(filePath, text);
-        if (restricted) {
-          restrictedImportHits.push({
-            file: filePath,
-            line,
-            reason: restricted,
-          });
+        if (isJsSource) {
+          const restricted = checkRestrictedImports(filePath, text);
+          if (restricted) {
+            restrictedImportHits.push({
+              file: filePath,
+              line,
+              reason: restricted,
+            });
+          }
+          if (!isScript && RAW_CONSOLE_RE.test(text)) {
+            rawConsoleHits.push({
+              file: filePath,
+              line,
+              snippet: text.trim().slice(0, 120),
+            });
+          }
+          if (SILENT_CATCH_RE.test(text)) {
+            silentCatchHits.push({ file: filePath, line });
+          }
+          if (ASYNC_ERROR_RE.test(text)) {
+            asyncErrorFiles.push(filePath);
+          }
+          if (
+            UI_THROW_RE.test(text) &&
+            (SHARED_COMPONENT_RE.test(filePath) ||
+              /(?:validation|validator|schema|parser)/i.test(filePath))
+          ) {
+            uiThrowFiles.push(filePath);
+          }
+          if (EXPO_WRAPPER_RE.test(text)) {
+            expoOrThirdPartyWrapperFiles.push(filePath);
+          }
+          if (GLOBAL_ATOM_RE.test(text)) {
+            globalAtomFiles.push(filePath);
+          }
+          if (
+            /(?:Service|Manager)[A-Za-z0-9]*\.[cm]?[jt]sx?$/.test(filePath) &&
+            SINGLETON_MUTABLE_RE.test(text)
+          ) {
+            singletonMutableStateFiles.push(filePath);
+          }
+          if (POLLING_FOCUS_RE.test(text)) {
+            pollingOrFocusFiles.push(filePath);
+          }
         }
-        if (!isScript && RAW_CONSOLE_RE.test(text)) {
-          rawConsoleHits.push({
-            file: filePath,
-            line,
-            snippet: text.trim().slice(0, 120),
-          });
+        if (isCodeSource) {
+          if (SENSITIVE_LOG_RE.test(text)) {
+            sensitiveLogHits.push({
+              file: filePath,
+              line,
+              snippet: text.trim().slice(0, 120),
+            });
+          }
+          if (MMKV_DIFF_RE.test(text)) {
+            mmkvFiles.push(filePath);
+          }
         }
-        if (SENSITIVE_LOG_RE.test(text)) {
-          sensitiveLogHits.push({
-            file: filePath,
-            line,
-            snippet: text.trim().slice(0, 120),
-          });
-        }
-        if (SILENT_CATCH_RE.test(text)) {
-          silentCatchHits.push({ file: filePath, line });
-        }
-        if (ASYNC_ERROR_RE.test(text)) {
-          asyncErrorFiles.push(filePath);
-        }
-        if (
-          UI_THROW_RE.test(text) &&
-          (SHARED_COMPONENT_RE.test(filePath) ||
-            /(?:validation|validator|schema|parser)/i.test(filePath))
-        ) {
-          uiThrowFiles.push(filePath);
-        }
-        if (EXPO_WRAPPER_RE.test(text)) {
-          expoOrThirdPartyWrapperFiles.push(filePath);
-        }
-        if (MMKV_DIFF_RE.test(text)) {
-          mmkvFiles.push(filePath);
-        }
-        if (GLOBAL_ATOM_RE.test(text)) {
-          globalAtomFiles.push(filePath);
-        }
-        if (
-          /(?:Service|Manager)[A-Za-z0-9]*\.[cm]?[jt]sx?$/.test(filePath) &&
-          SINGLETON_MUTABLE_RE.test(text)
-        ) {
-          singletonMutableStateFiles.push(filePath);
-        }
-        if (POLLING_FOCUS_RE.test(text)) {
-          pollingOrFocusFiles.push(filePath);
-        }
-        if (SECURITY_DIFF_RE.test(text)) {
+        if (!isDoc && SECURITY_DIFF_RE.test(text)) {
           securityBoundaryFiles.push(filePath);
         }
       }

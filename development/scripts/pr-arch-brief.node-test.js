@@ -233,6 +233,108 @@ test('distinguishes documented import restrictions from source violations', () =
   assert.deepEqual(signals.restrictedImportFiles, [source]);
 });
 
+test('gates JS/TS, native, and security line detectors by file type without doc/config false positives', () => {
+  const docFile = 'docs/validation-guide.md';
+  const cursorRuleFile = '.cursor/rules/validation-guide.mdc';
+  const jsonFile = '.oxlintrc.json';
+  const tsFile = 'packages/kit/src/views/Swap/validator.ts';
+  const tsxFile = 'packages/kit/src/views/Swap/ServiceSwap.tsx';
+  const jsStubFile = 'packages/kit/src/views/Swap/legacyStub.js';
+  const swiftFile = 'apps/mobile/ios/OneKeyWallet/NativeLogger.swift';
+  const javaFile =
+    'apps/mobile/android/app/src/main/java/so/onekey/app/wallet/StorageHelper.java';
+  const htmlFile = 'apps/desktop/app/recovery.html';
+
+  const makeAddedDiff = (file, lines) => [
+    `diff --git a/${file} b/${file}`,
+    `@@ -0,0 +1,${lines.length} @@`,
+    ...lines.map((line) => `+${line}`),
+  ];
+
+  const makeDeletedStubDiff = (file, deletedCount, addedLines) => [
+    `diff --git a/${file} b/${file}`,
+    `@@ -1,${deletedCount} +1,${addedLines.length} @@`,
+    ...Array.from({ length: deletedCount }, (_, i) => `-old line ${i + 1}`),
+    ...addedLines.map((line) => `+${line}`),
+  ];
+
+  const docAndConfigLines = [
+    "import { hd } from '@onekeyfe/hd-core';",
+    'localDbInstance.get()',
+    "console.log('example debug');",
+    'defaultLogger.info({ mnemonic, address });',
+    'OneKeyLog.info("seed leak example");',
+    'try { run(); } catch {}',
+    'promise.catch(() => null);',
+    "throw new Error('invalid input');",
+    "import * as FS from 'expo-file-system';",
+    'const store = "onekey-app-storage";',
+    'export const atom = globalAtom(0);',
+    'setInterval(refresh, 1000);',
+    'Content-Security-Policy: file:// eval(x)',
+  ];
+
+  const diffText = [
+    ...makeAddedDiff(docFile, docAndConfigLines),
+    ...makeAddedDiff(cursorRuleFile, docAndConfigLines),
+    ...makeDeletedStubDiff('README.md', 16, ['}']),
+    ...makeAddedDiff(jsonFile, [
+      '"example": "console.log(mnemonic); catch {} localDbInstance"',
+      '"storage": "SimpleDbEntity onekey-app-storage"',
+      '"atom": "globalAtom(0) setInterval"',
+      '"expo": "from \'expo-haptics\'"',
+      '"async": "try { throw new Error(\'x\'); }"',
+    ]),
+    ...makeDeletedStubDiff('config/schema.json', 16, ['}']),
+    ...makeAddedDiff(tsFile, [
+      "import { hd } from '@onekeyfe/hd-core';",
+      "console.log('real prod log');",
+      'defaultLogger.info({ address });',
+      'try { validate(); } catch {}',
+      "throw new Error('bad validation');",
+      "import * as FS from 'expo-file-system';",
+      'const storage = createMMKV({ id: "onekey-app-storage" });',
+      'export const swapAtom = globalAtom(null);',
+      'setInterval(pollQuotes, 5000);',
+    ]),
+    ...makeAddedDiff(tsxFile, [
+      'this.pendingMap = new Map();',
+      'webPreferences: { contextIsolation: false }',
+    ]),
+    ...makeDeletedStubDiff(jsStubFile, 16, ['  return null;', '}']),
+    ...makeAddedDiff(swiftFile, [
+      'OneKeyLog.info("debug mnemonic=\\(mnemonic)")',
+      'console.log("not js")',
+    ]),
+    ...makeAddedDiff(javaFile, [
+      'MMKV kv = MMKV.mmkvWithID("onekey-app-storage");',
+      'try { load(); } catch (Exception e) {}',
+    ]),
+    ...makeAddedDiff(htmlFile, [
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'">',
+    ]),
+  ].join('\n');
+
+  const { signals } = extractArchFacts({ diffText });
+
+  assert.deepEqual(signals.restrictedImportFiles, [tsFile]);
+  assert.deepEqual(signals.rawConsoleFiles, [tsFile]);
+  assert.equal(signals.rawConsoleHits.length, 1);
+  assert.deepEqual(signals.sensitiveLogFiles, [tsFile, swiftFile]);
+  assert.equal(signals.sensitiveLogHits.length, 2);
+  assert.deepEqual(signals.silentCatchFiles, [tsFile]);
+  assert.equal(signals.silentCatchHits.length, 1);
+  assert.deepEqual(signals.asyncErrorFiles, [tsFile]);
+  assert.deepEqual(signals.uiThrowFiles, [tsFile]);
+  assert.deepEqual(signals.expoOrThirdPartyWrapperFiles, [tsFile]);
+  assert.deepEqual(signals.mmkvFiles, [tsFile, javaFile]);
+  assert.deepEqual(signals.globalAtomFiles, [tsFile]);
+  assert.deepEqual(signals.singletonMutableStateFiles, [tsxFile]);
+  assert.deepEqual(signals.pollingOrFocusFiles, [tsFile]);
+  assert.deepEqual(signals.securityBoundaryFiles, [tsxFile, htmlFile]);
+  assert.deepEqual(signals.deadStubFiles, [jsStubFile]);
+});
+
 test('keeps static redlines and unanswered privacy and security checks', async () => {
   const logging = 'packages/components/src/actions/fixture.ts';
   const restricted = 'packages/kit-bg/src/fixture.ts';

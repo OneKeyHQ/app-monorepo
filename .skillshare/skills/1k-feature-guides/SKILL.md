@@ -22,7 +22,7 @@ See: [references/rules/adding-chains.md](references/rules/adding-chains.md)
 
 **Key steps:**
 1. Implement chain core logic in `packages/core/src/chains/mychain/`
-2. Add chain configuration in `packages/shared/src/config/chains/`
+2. Add chain constants and registration in `packages/shared/src/engine/engineConsts.ts`, `packages/core/src/base/CoreChainApiHub.ts`, and `packages/kit-bg/src/vaults/factory.ts`
 3. Update UI components for chain-specific features
 4. Add comprehensive tests
 

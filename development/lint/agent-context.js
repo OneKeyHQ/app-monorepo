@@ -191,13 +191,51 @@ function readInvocationPolicy(policyPath, displayPath, errors) {
   return value;
 }
 
-function collectMarkdownFiles(directory) {
+const KNOWN_REPO_FILE_EXTENSIONS =
+  /\.(?:[cm]?[jt]sx?|json|ya?ml|mdc?|sh|gradle|properties|rb|swift|kt|java|plist|xml|css|scss|html|txt)$/i;
+
+const REPO_FILE_PATH_PATTERN =
+  /(?:^|[\s("'])((?:packages|apps|development|\.skillshare|\.claude|\.cursor)\/[A-Za-z0-9._/@-]+)/g;
+
+const IGNORED_REPO_PATH_SEGMENTS =
+  /(?:^|\/)(?:node_modules|dist|build|out-dir-bundle)(?:\/|$)/;
+
+const YARN_SCOPED_SCRIPT_PATTERN =
+  /\byarn\s+(?:run\s+)?([a-z0-9_-]+:[a-z0-9_:*<>{}$-]+)/gi;
+
+const SAFETY_GIT_ADD_ALL_PATTERN =
+  /\bgit\s+add\s+(?:\.|-A|--all)(?=\s|`|$|['".,;)])/;
+
+const SAFETY_NO_VERIFY_PATTERN = /\B--no-verify\b/;
+
+const SAFETY_AUTO_STAGE_PATTERN = /automatically stage all/i;
+
+const NEGATIVE_CONTEXT_PATTERN =
+  /(?:❌|✗|\b(?:never|do not|don't|forbid|forbidden|avoid|must not|prohibit|banned|not allow)\b)/i;
+
+const NEGATIVE_COMMENT_PATTERN =
+  /(?:❌|✗|\b(?:never|don't|do not|bad|wrong|avoid|forbidden)\b)/i;
+
+const POSITIVE_COMMENT_PATTERN = /(?:✅|✓|\b(?:correct|good|instead|right)\b)/i;
+
+function stripFrontmatter(source) {
+  const match = source.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/);
+  return match ? source.slice(match[0].length) : source;
+}
+
+function collectMarkdownFiles(directory, extensions = ['.md']) {
+  if (!fs.existsSync(directory)) return [];
   const files = [];
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+  for (const entry of fs
+    .readdirSync(directory, { withFileTypes: true })
+    .toSorted((left, right) => left.name.localeCompare(right.name))) {
     const entryPath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
-      files.push(...collectMarkdownFiles(entryPath));
-    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      files.push(...collectMarkdownFiles(entryPath, extensions));
+    } else if (
+      entry.isFile() &&
+      extensions.some((extension) => entry.name.endsWith(extension))
+    ) {
       files.push(entryPath);
     }
   }
@@ -218,39 +256,350 @@ function collectMarkdownLinkTargets(tokens, targets = []) {
   return targets;
 }
 
-function validateMarkdownLinks(skillDirectory, rootDir, errors) {
-  for (const filePath of collectMarkdownFiles(skillDirectory)) {
-    const source = fs.readFileSync(filePath, 'utf8');
-    const linkTargets = collectMarkdownLinkTargets(markdown.parse(source, {}));
-    for (const linkTarget of linkTargets) {
-      const target = linkTarget.split('#')[0];
-      const ignored =
-        !target ||
-        /^(?:data:|https?:|mailto:|skill:|\/)/i.test(target) ||
-        target.includes('<') ||
-        target.includes('*');
+function collectTokensByType(tokens, types, matches = []) {
+  for (const token of tokens) {
+    if (types.has(token.type)) {
+      matches.push(token);
+    }
+    if (token.children) {
+      collectTokensByType(token.children, types, matches);
+    }
+  }
+  return matches;
+}
 
-      if (!ignored) {
-        let decodedTarget;
-        try {
-          decodedTarget = decodeURIComponent(target);
-        } catch {
-          errors.push(
-            `${relative(rootDir, filePath)}: invalid link: ${target}`,
-          );
+function extractHeadingSlugs(source) {
+  const tokens = markdown.parse(stripFrontmatter(source), {});
+  const slugs = new Set();
+  const counts = new Map();
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index].type === 'heading_open') {
+      const inlineToken = tokens[index + 1];
+      let text = '';
+      if (inlineToken && inlineToken.children) {
+        for (const child of inlineToken.children) {
+          if (child.type === 'text' || child.type === 'code_inline') {
+            text += child.content;
+          } else if (child.type === 'softbreak') {
+            text += ' ';
+          }
         }
+      }
 
-        if (
-          decodedTarget &&
-          !fs.existsSync(path.resolve(path.dirname(filePath), decodedTarget))
-        ) {
-          errors.push(
-            `${relative(rootDir, filePath)}: missing relative link: ${target}`,
-          );
+      const baseSlug = text
+        .trim()
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+        .replace(/\s/g, '-');
+      const count = counts.get(baseSlug) ?? 0;
+      counts.set(baseSlug, count + 1);
+      slugs.add(count === 0 ? baseSlug : `${baseSlug}-${count}`);
+    }
+  }
+
+  return slugs;
+}
+
+function getHeadingSlugsForFile(filePath, headingCache) {
+  const resolvedPath = fs.realpathSync(filePath);
+  if (!headingCache.has(resolvedPath)) {
+    headingCache.set(
+      resolvedPath,
+      extractHeadingSlugs(fs.readFileSync(resolvedPath, 'utf8')),
+    );
+  }
+  return headingCache.get(resolvedPath);
+}
+
+function validateMarkdownLink({
+  displayPath,
+  errors,
+  filePath,
+  headingCache,
+  linkTarget,
+  rootDir,
+}) {
+  if (!linkTarget || /^(?:data:|https?:|mailto:|skill:|\/)/i.test(linkTarget)) {
+    return;
+  }
+
+  const hashIndex = linkTarget.indexOf('#');
+  const rawTarget =
+    hashIndex === -1 ? linkTarget : linkTarget.slice(0, hashIndex);
+  const rawAnchor = hashIndex === -1 ? '' : linkTarget.slice(hashIndex + 1);
+  const targetWithoutQuery = rawTarget.split('?')[0];
+
+  if (
+    targetWithoutQuery.includes('<') ||
+    targetWithoutQuery.includes('*') ||
+    targetWithoutQuery.includes('{')
+  ) {
+    return;
+  }
+
+  let decodedTarget = '';
+  if (targetWithoutQuery) {
+    try {
+      decodedTarget = decodeURIComponent(targetWithoutQuery);
+    } catch {
+      errors.push(`${displayPath}: invalid link: ${targetWithoutQuery}`);
+      return;
+    }
+  }
+
+  const resolvedTarget = decodedTarget
+    ? path.resolve(path.dirname(filePath), decodedTarget)
+    : filePath;
+  const relativeFromRoot = path.relative(rootDir, resolvedTarget);
+  if (relativeFromRoot.startsWith('..') || path.isAbsolute(relativeFromRoot)) {
+    errors.push(
+      `${displayPath}: relative link escapes repository root: ${linkTarget}`,
+    );
+    return;
+  }
+
+  if (decodedTarget && !fs.existsSync(resolvedTarget)) {
+    errors.push(`${displayPath}: missing relative link: ${targetWithoutQuery}`);
+    return;
+  }
+
+  if (
+    rawAnchor &&
+    fs.existsSync(resolvedTarget) &&
+    fs.statSync(resolvedTarget).isFile() &&
+    /\.(?:md|mdc)$/i.test(resolvedTarget)
+  ) {
+    let decodedAnchor;
+    try {
+      decodedAnchor = decodeURIComponent(rawAnchor);
+    } catch {
+      errors.push(`${displayPath}: invalid link anchor: ${linkTarget}`);
+      return;
+    }
+
+    const slugs = getHeadingSlugsForFile(resolvedTarget, headingCache);
+    if (!slugs.has(decodedAnchor.toLowerCase())) {
+      errors.push(`${displayPath}: missing heading anchor: ${linkTarget}`);
+    }
+  }
+}
+
+function validateMarkdownLinks(
+  filePath,
+  tokens,
+  rootDir,
+  headingCache,
+  errors,
+) {
+  const displayPath = relative(rootDir, filePath);
+  for (const linkTarget of collectMarkdownLinkTargets(tokens)) {
+    validateMarkdownLink({
+      displayPath,
+      errors,
+      filePath,
+      headingCache,
+      linkTarget,
+      rootDir,
+    });
+  }
+}
+
+function validateRepoFilePaths(filePath, tokens, rootDir, errors) {
+  const displayPath = relative(rootDir, filePath);
+  const inlineCodeTokens = collectTokensByType(
+    tokens,
+    new Set(['code_inline']),
+  );
+
+  for (const token of inlineCodeTokens) {
+    const code = token.content;
+    for (const match of code.matchAll(REPO_FILE_PATH_PATTERN)) {
+      const candidate = match[1].replace(/[.,;:')]+$/, '');
+      const nextChar = code[match.index + match[0].length] ?? '';
+      const shouldCheck =
+        !/[*<{[$]/.test(nextChar) &&
+        KNOWN_REPO_FILE_EXTENSIONS.test(candidate) &&
+        !candidate.includes('...') &&
+        !IGNORED_REPO_PATH_SEGMENTS.test(candidate);
+
+      if (shouldCheck && !fs.existsSync(path.join(rootDir, candidate))) {
+        errors.push(
+          `${displayPath}: missing referenced repo path: ${candidate}`,
+        );
+      }
+    }
+  }
+}
+
+function loadPackageScripts(rootDir) {
+  const packageJsonPath = path.join(rootDir, 'package.json');
+  if (!fs.existsSync(packageJsonPath)) return null;
+
+  try {
+    const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    if (!isMapping(pkg) || !isMapping(pkg.scripts)) return new Set();
+    return new Set(Object.keys(pkg.scripts));
+  } catch {
+    return null;
+  }
+}
+
+function validatePackageScripts(
+  filePath,
+  tokens,
+  rootDir,
+  packageScripts,
+  errors,
+) {
+  if (!packageScripts) return;
+
+  const displayPath = relative(rootDir, filePath);
+  const codeTokens = collectTokensByType(
+    tokens,
+    new Set(['code_inline', 'fence', 'code_block']),
+  );
+
+  for (const token of codeTokens) {
+    for (const line of token.content.split(/\r?\n/)) {
+      const isCheckedLine =
+        !/^\s*#/.test(line) && !/\byarn\s+(?:--cwd|workspace)\b/.test(line);
+
+      if (isCheckedLine) {
+        for (const match of line.matchAll(YARN_SCOPED_SCRIPT_PATTERN)) {
+          const scriptName = match[1].replace(/[.,;:')]+$/, '');
+          const isWildcard =
+            /[*<>{}$]/.test(scriptName) || scriptName.endsWith(':');
+          if (!isWildcard && !packageScripts.has(scriptName)) {
+            errors.push(
+              `${displayPath}: unknown package.json script: yarn ${scriptName}`,
+            );
+          }
         }
       }
     }
   }
+}
+
+function validateSafetyRedlines(filePath, tokens, rootDir, errors) {
+  const displayPath = relative(rootDir, filePath);
+
+  const codeBlockTokens = collectTokensByType(
+    tokens,
+    new Set(['fence', 'code_block']),
+  );
+  for (const token of codeBlockTokens) {
+    const isScratchRepo =
+      /\bmktemp\b/.test(token.content) && /\bgit\s+init\b/.test(token.content);
+    let inNegativeExample = false;
+
+    for (const line of token.content.split(/\r?\n/)) {
+      if (!line.trim()) {
+        inNegativeExample = false;
+      } else if (/^\s*#/.test(line)) {
+        if (NEGATIVE_COMMENT_PATTERN.test(line)) {
+          inNegativeExample = true;
+        } else if (POSITIVE_COMMENT_PATTERN.test(line)) {
+          inNegativeExample = false;
+        }
+      } else if (!inNegativeExample) {
+        const noVerifyMatch = line.match(SAFETY_NO_VERIFY_PATTERN);
+        if (noVerifyMatch) {
+          errors.push(
+            `${displayPath}: forbidden git safety pattern: ${noVerifyMatch[0]}`,
+          );
+        }
+
+        const autoStageMatch = line.match(SAFETY_AUTO_STAGE_PATTERN);
+        if (autoStageMatch) {
+          errors.push(
+            `${displayPath}: forbidden git safety pattern: ${autoStageMatch[0]}`,
+          );
+        }
+
+        if (!isScratchRepo) {
+          const gitAddMatch = line.match(SAFETY_GIT_ADD_ALL_PATTERN);
+          if (gitAddMatch) {
+            errors.push(
+              `${displayPath}: forbidden git safety pattern: ${gitAddMatch[0]}`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const inlineTokens = collectTokensByType(tokens, new Set(['inline']));
+  for (const token of inlineTokens) {
+    const lines = token.content.split(/\r?\n/);
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      const previousLine = index > 0 ? lines[index - 1] : '';
+      const wrappedFromNegativeLine =
+        previousLine &&
+        !/[.!?。！？]\s*$/.test(previousLine) &&
+        NEGATIVE_CONTEXT_PATTERN.test(previousLine);
+
+      if (!NEGATIVE_CONTEXT_PATTERN.test(line) && !wrappedFromNegativeLine) {
+        for (const pattern of [
+          SAFETY_GIT_ADD_ALL_PATTERN,
+          SAFETY_NO_VERIFY_PATTERN,
+          SAFETY_AUTO_STAGE_PATTERN,
+        ]) {
+          const match = line.match(pattern);
+          if (match) {
+            errors.push(
+              `${displayPath}: forbidden git safety pattern: ${match[0]}`,
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+function validateMarkdownDocument(
+  filePath,
+  { errors, headingCache, packageScripts, rootDir, validatedRealPaths },
+) {
+  const realPath = fs.realpathSync(filePath);
+  if (validatedRealPaths.has(realPath)) return;
+  validatedRealPaths.add(realPath);
+
+  const source = fs.readFileSync(filePath, 'utf8');
+  const tokens = markdown.parse(stripFrontmatter(source), {});
+
+  validateMarkdownLinks(filePath, tokens, rootDir, headingCache, errors);
+  validateRepoFilePaths(filePath, tokens, rootDir, errors);
+  validatePackageScripts(filePath, tokens, rootDir, packageScripts, errors);
+  validateSafetyRedlines(filePath, tokens, rootDir, errors);
+}
+
+function collectAdditionalMarkdownDocs(config, rootDir) {
+  const docs = [];
+  for (const documentPath of config.projectInstructionFiles) {
+    const absolutePath = path.resolve(rootDir, documentPath);
+    if (fs.existsSync(absolutePath)) {
+      docs.push(absolutePath);
+    }
+  }
+
+  const cliAgentsPath = path.join(rootDir, 'apps/cli/AGENTS.md');
+  if (fs.existsSync(cliAgentsPath)) {
+    docs.push(cliAgentsPath);
+  }
+
+  docs.push(
+    ...collectMarkdownFiles(path.join(rootDir, '.cursor/rules'), [
+      '.mdc',
+      '.md',
+    ]),
+  );
+  docs.push(
+    ...collectMarkdownFiles(path.join(rootDir, '.claude/commands'), ['.md']),
+  );
+
+  return docs;
 }
 
 function addBudgetError(errors, label, actual, maximum) {
@@ -278,6 +627,14 @@ function auditAgentContext({ config, rootDir }) {
     errors.push(`${config.skillsDirectory}: skills directory does not exist`);
     return { errors, stats };
   }
+
+  const validationContext = {
+    errors,
+    headingCache: new Map(),
+    packageScripts: loadPackageScripts(rootDir),
+    rootDir,
+    validatedRealPaths: new Set(),
+  };
 
   const skillDirectories = fs
     .readdirSync(skillsDirectory, { withFileTypes: true })
@@ -391,7 +748,9 @@ function auditAgentContext({ config, rootDir }) {
         budgets.maxSkillBodyLines,
       );
 
-      validateMarkdownLinks(skillDirectory, rootDir, errors);
+      for (const markdownFile of collectMarkdownFiles(skillDirectory)) {
+        validateMarkdownDocument(markdownFile, validationContext);
+      }
     }
   }
 
@@ -410,6 +769,10 @@ function auditAgentContext({ config, rootDir }) {
         budgets.maxProjectInstructionBytes,
       );
     }
+  }
+
+  for (const documentPath of collectAdditionalMarkdownDocs(config, rootDir)) {
+    validateMarkdownDocument(documentPath, validationContext);
   }
 
   addBudgetError(
