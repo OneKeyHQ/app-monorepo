@@ -223,24 +223,38 @@ describe('web frame of a page in another window of the app', () => {
     }
   });
 
-  it('logs the kind of a failure without its text', () => {
-    const { frameWindow, otherWindow, postMessage, ref } = renderFrame({
-      src: CHART_URL,
+  it.each([
+    {
+      how: 'throws',
       receiveHandler: () => {
         throw new OneKeyLocalError('secret received');
       },
-    });
-    postMessage.mockImplementation(() => {
-      throw new OneKeyLocalError('secret sent');
-    });
-    ref.current?.sendMessageViaInjectedScript('hello');
-    postFrom(otherWindow, frameWindow, { method: 'ready' });
+    },
+    {
+      how: 'rejects',
+      receiveHandler: () =>
+        Promise.reject(new OneKeyLocalError('secret received')),
+    },
+  ])(
+    'logs the kind of a failure without its text when the handler $how',
+    async ({ receiveHandler }) => {
+      const { frameWindow, otherWindow, postMessage, ref } = renderFrame({
+        src: CHART_URL,
+        receiveHandler,
+      });
+      postMessage.mockImplementation(() => {
+        throw new OneKeyLocalError('secret sent');
+      });
+      ref.current?.sendMessageViaInjectedScript('hello');
+      postFrom(otherWindow, frameWindow, { method: 'ready' });
+      await act(async () => {});
 
-    const kind =
-      '{"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}';
-    expect(mockLogError.mock.calls).toEqual([
-      [`Web frame message send failed: ${kind}`],
-      [`Web frame message receive failed: ${kind}`],
-    ]);
-  });
+      const kind =
+        '{"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}';
+      expect(mockLogError.mock.calls).toEqual([
+        [`Web frame message send failed: ${kind}`],
+        [`Web frame message receive failed: ${kind}`],
+      ]);
+    },
+  );
 });

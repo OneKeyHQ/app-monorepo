@@ -92,7 +92,7 @@ const InpageProviderIframe: FC<IInpageProviderWebViewProps> = forwardRef(
           }
 
           if (receiveHandler) {
-            receiveHandler(
+            await receiveHandler(
               {
                 data: payload,
               } as any,
