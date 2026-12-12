@@ -285,6 +285,654 @@ describe('ServiceHardware.getCompatibleConnectId', () => {
     },
   );
 
+  it('uses the USB serial connectId on Android auto USB when a USB device is present and skips BLE precheck', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isSupportDesktopBle: false,
+      isNative: true,
+      isNativeAndroid: true,
+    });
+    const dbDevice = {
+      id: 'db-pro-device',
+      connectId: 'AA:BB:CC:DD:EE:FF',
+      usbConnectId: 'PRA50I0011A',
+      bleConnectId: 'AA:BB:CC:DD:EE:FF',
+      deviceId: 'PRO_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    mockedLocalDb.getDeviceByQuery.mockResolvedValue(dbDevice);
+
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceSetting: {
+          isAndroidUsbAutoEnabled: jest.fn().mockResolvedValue(true),
+          getHardwareTransportType: jest
+            .fn()
+            .mockResolvedValue(EHardwareTransportType.NativeUsb),
+        },
+      } as unknown as IBackgroundApi,
+    });
+    service.connectionManager.androidUsbPresence.handleDeviceConnect({
+      connectId: 'PRA50I0011A',
+      serialNo: 'PRA50I0011A',
+      commType: 'usb',
+    });
+
+    await expect(
+      service.getCompatibleConnectId({
+        connectId: 'AA:BB:CC:DD:EE:FF',
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      }),
+    ).resolves.toBe('PRA50I0011A');
+    // USB mode must not run the Bluetooth permission precheck.
+    expect(mockedCheckBLEPermissions).not.toHaveBeenCalled();
+  });
+
+  it('keeps a different paired BLE device on BLE while another device is plugged in over USB', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isSupportDesktopBle: false,
+      isNative: true,
+      isNativeAndroid: true,
+    });
+    mockedLocalDb.getDeviceByQuery.mockResolvedValue({
+      id: 'db-other-device',
+      connectId: '11:22:33:44:55:66',
+      usbConnectId: 'PRB00OTHER1',
+      bleConnectId: '11:22:33:44:55:66',
+      deviceId: 'OTHER_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro 2',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice);
+
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceSetting: {
+          isAndroidUsbAutoEnabled: jest.fn().mockResolvedValue(true),
+          getHardwareTransportType: jest
+            .fn()
+            .mockResolvedValue(EHardwareTransportType.NativeUsb),
+        },
+      } as unknown as IBackgroundApi,
+    });
+    // A different device is plugged in over USB.
+    service.connectionManager.androidUsbPresence.handleDeviceConnect({
+      connectId: 'PRA50I0011A',
+      serialNo: 'PRA50I0011A',
+      commType: 'usb',
+    });
+
+    await expect(
+      service.getCompatibleConnectId({
+        connectId: '11:22:33:44:55:66',
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      }),
+    ).resolves.toBe('11:22:33:44:55:66');
+  });
+
+  it('routes an existing BLE-only wallet record without usbConnectId over USB on Android auto even with Bluetooth disabled', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isSupportDesktopBle: false,
+      isNative: true,
+      isNativeAndroid: true,
+    });
+    mockedCheckBLEState.mockResolvedValue(false);
+    mockedLocalDb.getDeviceByQuery.mockResolvedValue({
+      id: 'db-ble-only-device',
+      connectId: 'AA:BB:CC:DD:EE:FF',
+      bleConnectId: 'AA:BB:CC:DD:EE:FF',
+      uuid: 'PR123456',
+      deviceId: 'BLE_ONLY_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice);
+
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceSetting: {
+          isAndroidUsbAutoEnabled: jest.fn().mockResolvedValue(true),
+          getHardwareTransportType: jest
+            .fn()
+            .mockResolvedValue(EHardwareTransportType.NativeUsb),
+        },
+      } as unknown as IBackgroundApi,
+    });
+    service.connectionManager.androidUsbPresence.handleDeviceConnect({
+      connectId: 'PR123456',
+      serialNo: 'PR123456',
+      commType: 'usb',
+    });
+
+    await expect(
+      service.resolveHardwareTransport({
+        connectId: 'AA:BB:CC:DD:EE:FF',
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      }),
+    ).resolves.toEqual({
+      connectId: 'PR123456',
+      transportType: EHardwareTransportType.NativeUsb,
+    });
+    expect(mockedLocalDb.updateDeviceConnectId.mock.calls).toEqual([
+      [
+        {
+          dbDeviceId: 'db-ble-only-device',
+          usbConnectId: 'PR123456',
+        },
+      ],
+    ]);
+    expect(mockedCheckBLEPermissions).not.toHaveBeenCalled();
+    expect(mockedCheckBLEState).not.toHaveBeenCalled();
+
+    // Legacy BLE-only record whose serial is only stored in featuresInfo.
+    mockedLocalDb.getDeviceByQuery.mockResolvedValue({
+      id: 'db-legacy-ble-only-device',
+      connectId: 'AA:BB:CC:DD:EE:00',
+      bleConnectId: 'AA:BB:CC:DD:EE:00',
+      uuid: '00000000',
+      deviceId: 'LEGACY_BLE_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Classic',
+      features: '{}',
+      featuresInfo: { onekey_serial_no: 'PR123456' },
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as unknown as IDBDevice);
+
+    await expect(
+      service.resolveHardwareTransport({
+        connectId: 'AA:BB:CC:DD:EE:00',
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      }),
+    ).resolves.toEqual({
+      connectId: 'PR123456',
+      transportType: EHardwareTransportType.NativeUsb,
+    });
+    expect(mockedLocalDb.updateDeviceConnectId.mock.calls).toEqual([
+      [
+        {
+          dbDeviceId: 'db-ble-only-device',
+          usbConnectId: 'PR123456',
+        },
+      ],
+      [
+        {
+          dbDeviceId: 'db-legacy-ble-only-device',
+          usbConnectId: 'PR123456',
+        },
+      ],
+    ]);
+    expect(mockedCheckBLEPermissions).not.toHaveBeenCalled();
+    expect(mockedCheckBLEState).not.toHaveBeenCalled();
+  });
+
+  it('does not bind a USB alias to a pre-reset wallet when sibling records share a BLE address', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isSupportDesktopBle: false,
+      isNative: true,
+      isNativeAndroid: true,
+    });
+    const preResetDevice = {
+      id: 'db-pre-reset',
+      connectId: 'AA:BB:CC:DD:EE:FF',
+      bleConnectId: 'AA:BB:CC:DD:EE:FF',
+      uuid: 'PR123456',
+      deviceId: 'OLD_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    const postResetDevice = {
+      ...preResetDevice,
+      id: 'db-post-reset',
+      deviceId: 'NEW_DEVICE_ID',
+    } as IDBDevice;
+    mockedLocalDb.getDeviceByQuery.mockImplementation(async (query) => {
+      if (query.featuresDeviceId === 'NEW_DEVICE_ID') {
+        return postResetDevice;
+      }
+      return preResetDevice;
+    });
+    const originalGetAllDevices = (
+      localDb as unknown as { getAllDevices?: unknown }
+    ).getAllDevices;
+    (localDb as unknown as { getAllDevices?: jest.Mock }).getAllDevices = jest
+      .fn()
+      .mockResolvedValue({
+        devices: [preResetDevice, postResetDevice],
+      });
+
+    try {
+      const service = new ServiceHardware({
+        backgroundApi: {
+          serviceSetting: {
+            isAndroidUsbAutoEnabled: jest.fn().mockResolvedValue(true),
+            getHardwareTransportType: jest
+              .fn()
+              .mockResolvedValue(EHardwareTransportType.NativeUsb),
+          },
+        } as unknown as IBackgroundApi,
+      });
+      service.connectionManager.androidUsbPresence.handleDeviceConnect({
+        connectId: 'PR123456',
+        serialNo: 'PR123456',
+        commType: 'usb',
+      });
+
+      // Unverified connectId-only lookup must not write usbConnectId to pre-reset row.
+      await expect(
+        service.resolveHardwareTransport({
+          connectId: 'AA:BB:CC:DD:EE:FF',
+          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+        }),
+      ).resolves.toEqual({
+        connectId: 'PR123456',
+        transportType: EHardwareTransportType.NativeUsb,
+      });
+      expect(mockedLocalDb.updateDeviceConnectId.mock.calls).toEqual([]);
+
+      // Identity-qualified lookup binds usbConnectId to the current post-reset row.
+      await expect(
+        service.resolveHardwareTransport({
+          connectId: 'AA:BB:CC:DD:EE:FF',
+          featuresDeviceId: 'NEW_DEVICE_ID',
+          hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+        }),
+      ).resolves.toEqual({
+        connectId: 'PR123456',
+        transportType: EHardwareTransportType.NativeUsb,
+      });
+      expect(mockedLocalDb.updateDeviceConnectId.mock.calls).toEqual([
+        [
+          {
+            dbDeviceId: 'db-post-reset',
+            usbConnectId: 'PR123456',
+          },
+        ],
+      ]);
+    } finally {
+      (localDb as unknown as { getAllDevices?: unknown }).getAllDevices =
+        originalGetAllDevices;
+    }
+  });
+
+  it('does not deprecate another hardware device wallet sharing a historical BLE alias when serials differ', async () => {
+    const deviceA = {
+      id: 'db-device-a',
+      connectId: 'AA:BB:CC:DD:EE:FF',
+      bleConnectId: 'AA:BB:CC:DD:EE:FF',
+      usbConnectId: 'PR_DEVICE_A',
+      uuid: 'PR_DEVICE_A',
+      deviceId: 'DEVICE_ID_A',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro A',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    const deviceB = {
+      id: 'db-device-b',
+      connectId: 'AA:BB:CC:DD:EE:FF',
+      bleConnectId: 'AA:BB:CC:DD:EE:FF',
+      uuid: 'PR_DEVICE_B',
+      deviceId: 'DEVICE_ID_B',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro B',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice;
+    const updateWalletsDeprecatedState = jest.fn().mockResolvedValue(true);
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceAccount: {
+          getAllHwQrWalletWithDevice: jest.fn().mockResolvedValue({
+            'hw-wallet-a': {
+              wallet: { id: 'hw-wallet-a' },
+              device: deviceA,
+            },
+            'hw-wallet-b': {
+              wallet: { id: 'hw-wallet-b' },
+              device: deviceB,
+            },
+          }),
+          updateWalletsDeprecatedState,
+        },
+      } as unknown as IBackgroundApi,
+    });
+
+    await service.updateHwWalletsDeprecatedStatus({
+      connectId: 'PR_DEVICE_A',
+      dbDevice: deviceA,
+    });
+
+    expect(updateWalletsDeprecatedState).toHaveBeenCalledWith({
+      willUpdateDeprecateMap: {
+        'hw-wallet-a': true,
+      },
+    });
+  });
+
+  it('does not deprecate another legacy wallet when both records have all-zero uuids but different serials and aliases', async () => {
+    const deviceA = {
+      id: 'db-legacy-a',
+      connectId: '11:11:11:11:11:11',
+      bleConnectId: '11:11:11:11:11:11',
+      usbConnectId: 'PR_LEGACY_A',
+      uuid: '00000000',
+      deviceId: 'LEGACY_DEVICE_ID_A',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Classic A',
+      features: '{}',
+      featuresInfo: { onekey_serial_no: 'PR_LEGACY_A' },
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as unknown as IDBDevice;
+    const deviceB = {
+      id: 'db-legacy-b',
+      connectId: '22:22:22:22:22:22',
+      bleConnectId: '22:22:22:22:22:22',
+      usbConnectId: 'PR_LEGACY_B',
+      uuid: '00000000',
+      deviceId: 'LEGACY_DEVICE_ID_B',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Classic B',
+      features: '{}',
+      featuresInfo: { onekey_serial_no: 'PR_LEGACY_B' },
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as unknown as IDBDevice;
+    const updateWalletsDeprecatedState = jest.fn().mockResolvedValue(true);
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceAccount: {
+          getAllHwQrWalletWithDevice: jest.fn().mockResolvedValue({
+            'hw-legacy-wallet-a': {
+              wallet: { id: 'hw-legacy-wallet-a' },
+              device: deviceA,
+            },
+            'hw-legacy-wallet-b': {
+              wallet: { id: 'hw-legacy-wallet-b' },
+              device: deviceB,
+            },
+          }),
+          updateWalletsDeprecatedState,
+        },
+      } as unknown as IBackgroundApi,
+    });
+
+    await service.updateHwWalletsDeprecatedStatus({
+      connectId: 'PR_LEGACY_A',
+      dbDevice: deviceA,
+    });
+
+    expect(updateWalletsDeprecatedState).toHaveBeenCalledWith({
+      willUpdateDeprecateMap: {
+        'hw-legacy-wallet-a': true,
+      },
+    });
+  });
+
+  it('preserves BLE transport across resolveHardwareTransport and follow-up getDeviceState when another device is attached over USB', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isSupportDesktopBle: false,
+      isNative: true,
+      isNativeAndroid: true,
+    });
+    mockedLocalDb.getDeviceByQuery.mockResolvedValue({
+      id: 'db-other-device',
+      connectId: '11:22:33:44:55:66',
+      usbConnectId: 'PRB00OTHER1',
+      bleConnectId: '11:22:33:44:55:66',
+      deviceId: 'OTHER_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro 2',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice);
+
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceSetting: {
+          isAndroidUsbAutoEnabled: jest.fn().mockResolvedValue(true),
+          getHardwareTransportType: jest
+            .fn()
+            .mockResolvedValue(EHardwareTransportType.NativeUsb),
+        },
+      } as unknown as IBackgroundApi,
+    });
+    // Device A is attached over USB while device B is only reachable over BLE.
+    service.connectionManager.androidUsbPresence.handleDeviceConnect({
+      connectId: 'PRA50I0011A',
+      serialNo: 'PRA50I0011A',
+      commType: 'usb',
+    });
+
+    const resolved = await service.resolveHardwareTransport({
+      connectId: '11:22:33:44:55:66',
+      hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+    });
+    expect(resolved).toEqual({
+      connectId: '11:22:33:44:55:66',
+      transportType: EHardwareTransportType.BLE,
+    });
+
+    const getDeviceStateWithMutex = jest
+      .spyOn(service, '_getDeviceStateWithMutex')
+      .mockResolvedValue({
+        identity: { label: 'OneKey Pro 2' },
+        status: { mode: 'normal' },
+      } as unknown as IOneKeyDeviceState);
+
+    await service.getDeviceState({
+      connectId: resolved.connectId,
+      hardwareCallContext: EHardwareCallContext.BACKGROUND_TASK,
+      hardwareTransportType: resolved.transportType,
+      silentMode: true,
+    });
+
+    expect(getDeviceStateWithMutex).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectId: '11:22:33:44:55:66',
+        hardwareTransportType: EHardwareTransportType.BLE,
+      }),
+    );
+  });
+
+  it('uses bleConnectId and runs BLE precheck on Android auto when no USB device is present or kill-switch is on', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isSupportDesktopBle: false,
+      isNative: true,
+      isNativeAndroid: true,
+    });
+    mockedCheckBLEPermissions.mockResolvedValue(true);
+    mockedCheckBLEState.mockResolvedValue(true);
+    mockedLocalDb.getDeviceByQuery.mockResolvedValue({
+      id: 'db-pro-device',
+      connectId: 'PRA50I0011A',
+      usbConnectId: 'PRA50I0011A',
+      bleConnectId: 'AA:BB:CC:DD:EE:FF',
+      deviceId: 'PRO_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice);
+
+    const isAndroidUsbAutoEnabled = jest.fn().mockResolvedValue(true);
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceSetting: {
+          isAndroidUsbAutoEnabled,
+          getHardwareTransportType: jest
+            .fn()
+            .mockResolvedValue(EHardwareTransportType.NativeUsb),
+        },
+      } as unknown as IBackgroundApi,
+    });
+
+    // No USB device attached -> dynamically falls back to BLE.
+    await expect(
+      service.getCompatibleConnectId({
+        connectId: 'PRA50I0011A',
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      }),
+    ).resolves.toBe('AA:BB:CC:DD:EE:FF');
+    expect(mockedCheckBLEPermissions).toHaveBeenCalledTimes(1);
+
+    // Even with USB presence or explicit NativeUsb, kill-switch ON forces BLE.
+    service.connectionManager.androidUsbPresence.handleDeviceConnect({
+      connectId: 'PRA50I0011A',
+      commType: 'usb',
+    });
+    isAndroidUsbAutoEnabled.mockResolvedValue(false);
+    await expect(
+      service.getCompatibleConnectId({
+        connectId: 'PRA50I0011A',
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+        hardwareTransportType: EHardwareTransportType.NativeUsb,
+      }),
+    ).resolves.toBe('AA:BB:CC:DD:EE:FF');
+    expect(mockedCheckBLEPermissions).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps Android combined SDK alive across BLE/USB calls without resetting unless kill-switch flips', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isSupportDesktopBle: false,
+      isNative: true,
+      isNativeAndroid: true,
+    });
+    const isAndroidUsbAutoEnabled = jest.fn().mockResolvedValue(true);
+    const mockSdk = {
+      on: jest.fn(),
+      setDeviceConnectProtocol: jest.fn(),
+    } as unknown as Awaited<ReturnType<typeof getHardwareSDKInstance>>;
+    mockedGetHardwareSDKInstance.mockResolvedValue(mockSdk);
+    mockedResetHardwareSDKInstance.mockResolvedValue(undefined);
+    mockedGetFirmwareManifestSnapshot.mockResolvedValue({} as never);
+
+    const service = new ServiceHardware({
+      backgroundApi: {
+        serviceApp: {
+          showToast: jest.fn(),
+        },
+        serviceSetting: {
+          isAndroidUsbAutoEnabled,
+          getHardwareTransportType: jest
+            .fn()
+            .mockResolvedValue(EHardwareTransportType.NativeUsb),
+          setHardwareTransportType: jest.fn(),
+          getIsPreReleaseConfig: jest.fn().mockResolvedValue(false),
+        },
+        serviceDevSetting: {
+          getDevSetting: jest.fn().mockResolvedValue({ enabled: false }),
+          getFirmwareUpdateDevSettings: jest.fn().mockResolvedValue(false),
+        },
+        serviceHardwareUI: {
+          runExclusiveOneKeyOperation: jest.fn(async (op: () => unknown) =>
+            op(),
+          ),
+        },
+      } as unknown as IBackgroundApi,
+    });
+    jest
+      .spyOn(
+        service as unknown as { registerSdkEvents: () => Promise<void> },
+        'registerSdkEvents',
+      )
+      .mockResolvedValue(undefined);
+
+    await service.getSDKInstance({
+      connectId: undefined,
+      hardwareTransportType: EHardwareTransportType.NativeUsb,
+    });
+    await service.getSDKInstance({
+      connectId: undefined,
+      hardwareTransportType: EHardwareTransportType.BLE,
+    });
+    // Switching logical BLE/USB channels in combined mode must not reset the SDK.
+    expect(mockedResetHardwareSDKInstance).not.toHaveBeenCalled();
+
+    // Toggling the kill-switch ON resets and rebuilds SDK in BLE mode.
+    isAndroidUsbAutoEnabled.mockResolvedValue(false);
+    await service.switchHardwareTransportType({
+      transportType: EHardwareTransportType.BLE,
+    });
+    expect(mockedResetHardwareSDKInstance).toHaveBeenCalledTimes(1);
+    expect(mockedGetHardwareSDKInstance).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hardwareTransportType: EHardwareTransportType.BLE,
+        androidUsbAutoEnabled: false,
+      }),
+    );
+  });
+
+  it('keeps the BLE connectId on Android when the USB transport is not selected', async () => {
+    Object.assign(mutablePlatformEnv, {
+      isDesktop: false,
+      isSupportDesktopBle: false,
+      isNative: true,
+      isNativeAndroid: true,
+    });
+    mockedLocalDb.getDeviceByQuery.mockResolvedValue({
+      id: 'db-pro-device',
+      connectId: 'PRA50I0011A',
+      usbConnectId: 'PRA50I0011A',
+      bleConnectId: 'AA:BB:CC:DD:EE:FF',
+      deviceId: 'PRO_DEVICE_ID',
+      vendor: EHardwareVendor.onekey,
+      name: 'OneKey Pro',
+      features: '{}',
+      settingsRaw: '{}',
+      createdAt: 0,
+      updatedAt: 0,
+    } as IDBDevice);
+
+    await expect(
+      new ServiceHardware({
+        backgroundApi: {
+          serviceSetting: {
+            getHardwareTransportType: jest
+              .fn()
+              .mockResolvedValue(EHardwareTransportType.BLE),
+          },
+        } as unknown as IBackgroundApi,
+      }).getCompatibleConnectId({
+        connectId: 'PRA50I0011A',
+        hardwareCallContext: EHardwareCallContext.USER_INTERACTION,
+      }),
+    ).resolves.toBe('AA:BB:CC:DD:EE:FF');
+  });
+
   it('uses the bound Noble peripheral ID before stale device info on desktop', async () => {
     const bleConnectId = 'f7e440001d2c1c79509d55dfdc8201ff';
     const dbDevice = {

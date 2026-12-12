@@ -162,6 +162,16 @@ function getDeviceSerialNoFromDbDevice(device: IDBDevice | undefined) {
   return device?.deviceStateInfo?.identity.serialNo || device?.uuid;
 }
 
+function normalizeValidDeviceSerialNo(
+  value?: string | null,
+): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 && !/^0+$/.test(trimmed) ? trimmed : undefined;
+}
+
 function isSamePhysicalDevice(
   device: Partial<IDBDevice> | undefined,
   other: Partial<IDBDevice> | undefined,
@@ -172,20 +182,31 @@ function isSamePhysicalDevice(
   if (device.id && device.id === other.id) {
     return true;
   }
-  const serialNo =
-    device.uuid ||
-    device.deviceStateInfo?.identity.serialNo ||
-    getDeviceSerialNoFromFeatures(device.featuresInfo);
-  const otherSerialNo =
-    other.uuid ||
-    other.deviceStateInfo?.identity.serialNo ||
-    getDeviceSerialNoFromFeatures(other.featuresInfo);
+  const getValidSerialNo = (record: Partial<IDBDevice>) =>
+    normalizeValidDeviceSerialNo(record.uuid) ||
+    normalizeValidDeviceSerialNo(record.deviceStateInfo?.identity.serialNo) ||
+    normalizeValidDeviceSerialNo(
+      getDeviceSerialNoFromFeatures(record.featuresInfo),
+    );
+  const serialNo = getValidSerialNo(device);
+  const otherSerialNo = getValidSerialNo(other);
   // A reset changes the wallet identity and may also clear transport aliases.
   if (serialNo && otherSerialNo) {
     return serialNo === otherSerialNo;
   }
   if (device.deviceId && device.deviceId === other.deviceId) {
     return true;
+  }
+  // Reject alias-only matching when only one record has a valid serial and
+  // both carry distinct nonempty deviceIds (e.g. a real device vs a legacy
+  // all-zero-uuid record sharing a stale BLE alias).
+  if (
+    Boolean(serialNo) !== Boolean(otherSerialNo) &&
+    device.deviceId &&
+    other.deviceId &&
+    device.deviceId !== other.deviceId
+  ) {
+    return false;
   }
   const connectIds = new Set(
     [device.connectId, device.usbConnectId, device.bleConnectId]
@@ -840,6 +861,16 @@ function isBluetoothSearchDevice(device: {
   );
 }
 
+export function isUsbHardwareTransportType(
+  transportType: EHardwareTransportType | undefined,
+): boolean {
+  return (
+    transportType === EHardwareTransportType.WEBUSB ||
+    transportType === EHardwareTransportType.Bridge ||
+    transportType === EHardwareTransportType.NativeUsb
+  );
+}
+
 /**
  * Get the appropriate connectId based on transport type
  * @param device - The device object
@@ -853,6 +884,7 @@ function getDeviceConnectId(
   switch (transportType) {
     case EHardwareTransportType.WEBUSB:
     case EHardwareTransportType.Bridge:
+    case EHardwareTransportType.NativeUsb:
       return device.usbConnectId || device.connectId;
 
     case EHardwareTransportType.BLE:
@@ -888,6 +920,11 @@ function normalizeHardwareTransportTypeForPlatform({
   transportType: EHardwareTransportType;
   connectProtocol?: HardwareConnectProtocol;
 }): EHardwareTransportType {
+  if (transportType === EHardwareTransportType.NativeUsb) {
+    return platformEnv.isNativeAndroid
+      ? EHardwareTransportType.NativeUsb
+      : getDefaultHardwareTransportType();
+  }
   if (transportType === EHardwareTransportType.Bridge) {
     return getDesktopUsbTransportType({
       usbCommunicationMode: 'bridge',
@@ -1177,6 +1214,7 @@ export default {
   shouldUseV2FirmwareUpdateFlow,
   getRawDeviceId,
   isBluetoothSearchDevice,
+  isUsbHardwareTransportType,
   getDeviceConnectId,
   getDesktopUsbTransportType,
   normalizeHardwareTransportTypeForPlatform,
