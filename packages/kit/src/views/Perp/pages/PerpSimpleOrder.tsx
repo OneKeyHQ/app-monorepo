@@ -136,6 +136,11 @@ type IDirectOrderRequest = {
 };
 
 const ORDER_ACTION_HEIGHT = 48;
+// Standard form (292), slider (60), keypad (4 x 64 + 8) and Android inset (12).
+const ANDROID_FULL_ORDER_HEIGHT = 292 + 60 + 4 * 64 + 8 + 12;
+const ANDROID_COMPACT_ORDER_HEIGHT = 232 + 52 + 4 * 48 + 4 + 12;
+// Two 152dp columns, a 16dp gap and 20dp padding on each side.
+const ANDROID_TWO_COLUMN_WIDTH = 360;
 
 const ORDER_VALIDATION: Record<ISimpleOrderError, ETranslations> = {
   invalidAmount: ETranslations.defi_action_invalid_amount__msg,
@@ -312,17 +317,43 @@ function SimpleOrderContent() {
   const side = route.params.side;
   const intl = useIntl();
   const { width, height } = useWindowDimensions();
-  const compactLayout = height < 740;
-  const [keypadBesideForm, setKeypadBesideForm] = useState(false);
+  const compactWindow = height < 740;
+  const [body, setBody] = useState<{ width: number; height: number }>();
+  const [summaryExtra, setSummaryExtra] = useState(0);
+  const androidHeight =
+    platformEnv.isNativeAndroid && body ? body.height : Infinity;
+  const compactLayout =
+    compactWindow || androidHeight < ANDROID_FULL_ORDER_HEIGHT + summaryExtra;
+  const compactOverflow =
+    androidHeight < ANDROID_COMPACT_ORDER_HEIGHT + summaryExtra;
+  const keypadBesideForm =
+    platformEnv.isNativeAndroid &&
+    (body?.width ?? 0) >= ANDROID_TWO_COLUMN_WIDTH
+      ? compactOverflow
+      : (body?.height ?? Infinity) < (compactWindow ? 320 : 400);
+  // A narrow sheet cannot fit two usable columns. Reclaim up to 32dp of spacing.
+  const tight = compactOverflow && !keypadBesideForm;
+  const compactGap = tight ? '$0' : '$2';
+  const compactPadding = tight ? 4 : 8;
+  const summaryPadding = compactLayout ? compactPadding : 12;
+  const handleSummaryLayout = useCallback(
+    ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+      // A narrower card wraps more text. Only measure the stacked form.
+      if (keypadBesideForm) return;
+      const base = 3 * 32 + 2 * summaryPadding;
+      setSummaryExtra(Math.max(0, Math.ceil(layout.height) - base));
+    },
+    [keypadBesideForm, summaryPadding],
+  );
   const handleBodyLayout = useCallback(
     ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
       // In two columns the action uses the form column and frees its footer height.
-      const stackedHeight =
-        layout.height - (keypadBesideForm ? ORDER_ACTION_HEIGHT : 0);
-      // Leave a usable form viewport above the slider and all four keypad rows.
-      setKeypadBesideForm(stackedHeight < (compactLayout ? 320 : 400));
+      setBody({
+        width: layout.width,
+        height: layout.height - (keypadBesideForm ? ORDER_ACTION_HEIGHT : 0),
+      });
     },
-    [compactLayout, keypadBesideForm],
+    [keypadBesideForm],
   );
   const nativeAmountMaxFontSize = compactLayout ? 48 : 64;
   const confirmDialogRef = useRef<
@@ -1175,8 +1206,8 @@ function SimpleOrderContent() {
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
               flexGrow: 1,
-              gap: compactLayout ? '$2' : '$4',
-              pt: compactLayout ? '$2' : '$3',
+              gap: compactLayout ? compactGap : '$4',
+              pt: compactLayout ? compactGap : '$3',
             }}
           >
             {/* Keep the animated amount attached to one native parent during Android teardown. */}
@@ -1221,9 +1252,12 @@ function SimpleOrderContent() {
             </YStack>
             <YStack
               {...simplePerpsCardStyle}
+              onLayout={
+                platformEnv.isNativeAndroid ? handleSummaryLayout : undefined
+              }
               borderRadius="$4"
               px="$4"
-              py={compactLayout ? '$2' : '$3'}
+              py={summaryPadding}
               gap="$0"
             >
               <SimpleValue
@@ -1273,7 +1307,7 @@ function SimpleOrderContent() {
               />
               <SimpleValue
                 compact
-                singleLine
+                singleLine={!(platformEnv.isNativeAndroid && keypadBesideForm)}
                 label={intl.formatMessage({
                   id: ETranslations.perp_size_input_usd_order_size,
                 })}
@@ -1296,7 +1330,7 @@ function SimpleOrderContent() {
               />
             </YStack>
           </ScrollView>
-          <YStack mt={compactLayout ? '$2' : '$4'}>
+          <YStack mt={compactLayout ? compactGap : '$4'}>
             <DottedSlider
               activeColor={theme.neutral3.val}
               fillColors={sliderFillColors}
@@ -1344,8 +1378,8 @@ function SimpleOrderContent() {
       <Page.Footer>
         <YStack
           px="$5"
-          pt={compactLayout ? '$1' : '$2'}
-          pb={compactLayout ? '$2' : '$3'}
+          pt={compactWindow ? '$1' : '$2'}
+          pb={compactWindow ? '$2' : '$3'}
         >
           {keypadBesideForm ? null : orderAction}
         </YStack>

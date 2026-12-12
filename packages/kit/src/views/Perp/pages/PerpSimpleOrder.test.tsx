@@ -279,11 +279,15 @@ const Box = ({
       {children}
     </div>
   );
+type IOrderLayout = (event: {
+  nativeEvent: { layout: { height: number; width: number } };
+}) => void;
+let measureSummary: IOrderLayout | undefined;
 const OrderBody = jest.fn(
   ({
     children,
   }: PropsWithChildren<{
-    onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+    onLayout?: IOrderLayout;
   }>) => <div data-testid="order-body">{children}</div>,
 );
 const Mirror = ({ children }: PropsWithChildren) => children;
@@ -394,7 +398,12 @@ const mocks = {
     SizableText: Box,
     Switch: Box,
     XStack: Box,
-    YStack: Box,
+    YStack: (
+      props: React.ComponentProps<typeof Box> & { onLayout?: IOrderLayout },
+    ) => {
+      if (props.onLayout) measureSummary = props.onLayout;
+      return <Box {...props} />;
+    },
     Toast: { error: jest.fn(), success: jest.fn() },
     Haptics: { impact: jest.fn(), warning: jest.fn() },
     useMedia: () => ({ gtMd: false, md: true }),
@@ -562,12 +571,18 @@ const mocks = {
   '@onekeyhq/kit/src/components/AmountKeypad': {
     AmountKeypadKeys: ({
       onKeyPress,
+      size,
     }: {
+      size: string;
       onKeyPress: (key: string) => boolean | void;
     }) => {
       pressAmountKey = onKeyPress;
       return (
-        <button type="button" onClick={() => onKeyPress('backspace')}>
+        <button
+          type="button"
+          data-size={size}
+          onClick={() => onKeyPress('backspace')}
+        >
           Backspace
         </button>
       );
@@ -707,10 +722,10 @@ it('keeps the slider, touch-down keys and action accessible as the form viewport
   const viewport = page.getByTestId('scroll-viewport');
   const body = page.getByTestId('order-body');
   const action = () => page.getByTestId('perps-simple-submit');
-  const resizeBody = (height: number) =>
+  const resizeBody = (height: number, width = 390) =>
     act(() => {
       OrderBody.mock.lastCall?.[0].onLayout?.({
-        nativeEvent: { layout: { height } },
+        nativeEvent: { layout: { height, width } },
       });
     });
 
@@ -727,8 +742,76 @@ it('keeps the slider, touch-down keys and action accessible as the form viewport
 
   resizeBody(228);
   expect(body.contains(action())).toBe(true);
+  // A tall window can still have a short Android split pane. Keep room for
+  // all three summary rows, including the estimated liquidation price.
   resizeBody(600);
   expect(body.contains(action())).toBe(false);
+  expect(page.getByText('Backspace').dataset.size).toBe('compact');
+  resizeBody(680);
+  expect(page.getByText('Backspace').dataset.size).toBe('default');
+  resizeBody(460, 600);
+  expect(body.contains(action())).toBe(true);
+  resizeBody(508, 600);
+  expect(body.contains(action())).toBe(true);
+  resizeBody(508, 320);
+  expect(body.contains(action())).toBe(false);
+});
+
+it('allows for wrapped Android summary rows without oscillating after reducing padding', () => {
+  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
+  measureSummary = undefined;
+  const page = render(<PerpSimpleOrder />);
+  const keys = page.getByText('Backspace');
+  act(() =>
+    OrderBody.mock.lastCall?.[0].onLayout?.({
+      nativeEvent: { layout: { width: 390, height: 646 } },
+    }),
+  );
+  expect(keys.dataset.size).toBe('default');
+  act(() =>
+    measureSummary?.({ nativeEvent: { layout: { width: 350, height: 148 } } }),
+  );
+  expect(keys.dataset.size).toBe('compact');
+  act(() =>
+    measureSummary?.({ nativeEvent: { layout: { width: 350, height: 140 } } }),
+  );
+  expect(keys.dataset.size).toBe('compact');
+  act(() =>
+    measureSummary?.({ nativeEvent: { layout: { width: 350, height: 112 } } }),
+  );
+  expect(keys.dataset.size).toBe('default');
+});
+
+it('moves the Android keypad on summary overflow and restores it when the pane grows', () => {
+  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
+  const page = render(<PerpSimpleOrder />);
+  const hasColumns = () =>
+    page
+      .getByTestId('order-body')
+      .contains(page.getByTestId('perps-simple-submit'));
+  const resizeBody = (height: number) =>
+    act(() => {
+      OrderBody.mock.lastCall?.[0].onLayout?.({
+        nativeEvent: { layout: { width: 390, height } },
+      });
+    });
+  const resizeSummary = (width: number, height: number) =>
+    act(() => measureSummary?.({ nativeEvent: { layout: { width, height } } }));
+
+  resizeBody(500);
+  resizeSummary(350, 112);
+  expect(hasColumns()).toBe(false);
+  resizeSummary(350, 140);
+  expect(hasColumns()).toBe(true);
+  resizeBody(548);
+  resizeSummary(167, 196);
+  expect(hasColumns()).toBe(true);
+  // The narrower card wraps more lines. Only the full-width card determines fit.
+  resizeBody(568);
+  expect(hasColumns()).toBe(false);
+  resizeBody(520);
+  resizeSummary(350, 140);
+  expect(hasColumns()).toBe(false);
 });
 
 it('waits for the routed market before showing the order form', async () => {
