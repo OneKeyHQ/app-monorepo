@@ -332,7 +332,10 @@ describe('TradingViewNative K-line data state machine', () => {
       getInitialHistoryRequestCandleCount: () =>
         mockInitialHistoryRequestCandleCount ?? mockHistoryRequestCandleCount,
       hasMoreHistory: mockHasMoreHistory,
-      historyRefreshInterval: source.kind === 'asset' ? 30_000 : undefined,
+      historyRefreshInterval:
+        source.kind === 'asset' || source.kind === 'market'
+          ? 30_000
+          : undefined,
       isReady: true,
       key: buildProviderKey(source),
       realtimeInterval: mockRealtimeInterval,
@@ -6537,6 +6540,49 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(result.current.points.map((point) => point.c)).toEqual([100, 110]);
   });
 
+  it('raises no toast for the full window or the warmup of a polling request', async () => {
+    jest.useFakeTimers();
+    mockInitialHistoryRequestCandleCount = 2;
+    mockHistoryRequestCandleCount = 10;
+    const latest = buildResponse(100, Math.floor(Date.now() / 1000) - 60);
+    const empty = { points: [], total: 0 };
+    mockFetchHistory
+      // Opening the chart: the short window, then the indicator warmup.
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce(empty)
+      // First tick: no candles in the short window, so the full one follows.
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce(latest)
+      // Second tick: the short window and the warmup again.
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce(empty);
+    renderHook(() =>
+      useTradingViewNativeKLine({ source: { kind: 'asset', assetId: 'doge' } }),
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+
+    expect(
+      mockFetchHistory.mock.calls.map(
+        ([{ autoHandleError, interval, timeFrom, timeTo }]) => [
+          Math.round((timeTo - timeFrom) / interval.seconds),
+          autoHandleError,
+        ],
+      ),
+    ).toEqual([
+      [2, undefined],
+      [10, undefined],
+      [2, false],
+      [10, false],
+      [2, false],
+      [10, false],
+    ]);
+  });
+
   it('does not replace a slow Asset history request with a polling request', async () => {
     jest.useFakeTimers();
     const initialRequest =
@@ -6574,6 +6620,48 @@ describe('TradingViewNative K-line data state machine', () => {
     });
     expect(mockFetchHistory).toHaveBeenCalledTimes(2);
     expect(result.current.points.map((point) => point.c)).toEqual([100, 110]);
+  });
+
+  it('skips a polling request while time navigation loads another interval', async () => {
+    jest.useFakeTimers();
+    const navigation =
+      createDeferred<ITradingViewNativeHistoryResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 1_000_000))
+      .mockReturnValueOnce(navigation.promise)
+      .mockRejectedValue(new Error('refresh failed'));
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.points[0]?.c).toBe(100);
+
+    act(() =>
+      result.current.handleIntervalChange('1', {
+        skipNextHistoryRequest: true,
+      }),
+    );
+    act(() => {
+      void result.current.handleViewportTargetChange({
+        kind: 'timestamp',
+        timestamp: 500_000,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    // A refresh that fails here would put the previous interval back.
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+
+    await act(async () => {
+      navigation.resolve(buildResponse(80, 500_000));
+      await navigation.promise;
+    });
+    expect(result.current.candleIntervalSeconds).toBe(60);
+    expect(result.current.points.map((point) => point.t)).toEqual([500_000]);
   });
 
   it('keeps a quiet healthy subscription live without advancing price freshness', async () => {

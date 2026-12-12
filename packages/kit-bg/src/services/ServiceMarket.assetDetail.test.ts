@@ -1,5 +1,6 @@
 import axios, { AxiosError } from 'axios';
 
+import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import ServiceMarket from './ServiceMarket';
@@ -53,6 +54,53 @@ it('opts only background prefetch into silent request handling', async () => {
   await service.fetchMarketAssetDetail({ assetId: 'bitcoin' });
   expect(get).toHaveBeenLastCalledWith('/utility/v1/market/asset/detail', {
     params: { assetId: 'bitcoin', variantId: undefined, currency: 'usd' },
+  });
+});
+
+it('requests a token chart without the error toast only when asked to', async () => {
+  const { service, get } = createService();
+  get.mockResolvedValue({ data: { code: 0, data: [[1, 2]] } });
+  await service.fetchTokenChart('dogecoin', '1', { autoHandleError: false });
+  expect(get).toHaveBeenLastCalledWith(
+    '/utility/v1/market/token/chart',
+    expect.objectContaining({ autoHandleError: false }),
+  );
+  await service.fetchTokenChart('dogecoin', '1');
+  expect(get.mock.lastCall?.[1]).not.toHaveProperty('autoHandleError');
+});
+
+it('drops the toast of an HTTP 403 only for a silent candle request', async () => {
+  const { service, get } = createService();
+  const market = new ServiceMarketV2({ backgroundApi: {} });
+  jest
+    .spyOn(market, 'getClient')
+    .mockImplementation((name) => service.getClient(name));
+  // The interceptor asks for this toast whatever autoHandleError says.
+  get.mockImplementation(async () => {
+    throw new OneKeyServerApiError({
+      autoToast: true,
+      code: 403,
+      httpStatusCode: 403,
+      message: '403 Forbidden',
+    });
+  });
+  const candles = {
+    autoHandleError: false,
+    networkId: 'evm--1',
+    tokenAddress: '0xabc',
+  };
+
+  await expect(
+    market.fetchMarketTokenKline({ ...candles, autoToast: false }),
+  ).rejects.toMatchObject({ autoToast: false });
+  await expect(market.fetchMarketTokenKline(candles)).rejects.toMatchObject({
+    autoToast: true,
+  });
+  await expect(
+    service.fetchTokenChart('dogecoin', '1', { autoHandleError: false }),
+  ).rejects.toMatchObject({ autoToast: false });
+  await expect(service.fetchTokenChart('dogecoin', '1')).rejects.toMatchObject({
+    autoToast: true,
   });
 });
 
