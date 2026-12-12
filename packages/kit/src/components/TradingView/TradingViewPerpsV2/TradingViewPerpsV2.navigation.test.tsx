@@ -38,6 +38,11 @@ let mockControlsConfig: ComponentProps<
 >['nativeChartControlsConfig'] = null;
 const mockIndicatorQuickBar = jest.fn(() => null);
 const mockSetMounted = jest.fn();
+const mockEnsureTradingEnabled = jest.fn(async () => undefined);
+const mockActions = {
+  cancelChartOrder: jest.fn(async () => undefined),
+  amendChartOrder: jest.fn(async () => undefined),
+};
 const mockSourcePage = { hostKey: 'main', ownerKey: 'perps' };
 
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
@@ -71,7 +76,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useActiveTradeInstrumentAtom: () => [{ mode: 'perps' }],
-  useHyperliquidActions: () => ({ current: {} }),
+  useHyperliquidActions: () => ({ current: mockActions }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCandlesWebviewMountedAtom: () => [{}, mockSetMounted],
@@ -86,7 +91,7 @@ jest.mock(
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback',
-  () => ({ useEnsureTradingEnabled: jest.fn() }),
+  () => ({ useEnsureTradingEnabled: () => mockEnsureTradingEnabled }),
 );
 jest.mock('../../../hooks/useNetworkRestore', () => ({
   useNetworkRestore: () => ({ restoreNonce: 0 }),
@@ -304,4 +309,43 @@ describe('Perps chart navigation readiness', () => {
       expect.objectContaining({ sourcePage: mockSourcePage }),
     );
   });
+
+  it.each([
+    { name: 'a trading chart', enablePerpsTradingUi: true, times: 1 },
+    { name: 'a read-only chart', enablePerpsTradingUi: false, times: 0 },
+  ])(
+    'acts on the order requests of $name $times time(s)',
+    async ({ enablePerpsTradingUi, times }) => {
+      render(
+        <TradingViewPerpsV2
+          symbol="BTC"
+          userAddress={undefined}
+          enablePerpsTradingUi={enablePerpsTradingUi}
+        />,
+      );
+      const handlers = mockMessageHandlerProps.mock.calls.at(-1)?.[0];
+      await act(async () => {
+        handlers?.onChartOrderIntent?.({
+          intent: 'limitEntry',
+          symbol: 'BTC',
+          price: '83000',
+        });
+        const order = { lineId: 'line', symbol: 'BTC', orderId: '7' };
+        handlers?.onOrderCancel?.(order);
+        handlers?.onOrderPriceUpdate?.({
+          ...order,
+          requestId: 'request',
+          price: '83000',
+          stage: 'modify',
+          source: 'tv_drag',
+          timestamp: 0,
+        });
+      });
+      expect(showLimitOrderDialog).toHaveBeenCalledTimes(times);
+      expect(mockActions.cancelChartOrder).toHaveBeenCalledTimes(times);
+      expect(mockActions.amendChartOrder).toHaveBeenCalledTimes(times);
+      // Nor does it ask to enable trading.
+      expect(mockEnsureTradingEnabled).toHaveBeenCalledTimes(2 * times);
+    },
+  );
 });
