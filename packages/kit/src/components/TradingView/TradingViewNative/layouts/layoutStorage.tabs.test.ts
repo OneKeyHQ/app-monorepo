@@ -24,6 +24,22 @@ function mockFullFor() {
   return holder.mockLayoutTabsFullFor;
 }
 
+// Keys whose removals storage turns down; writes still go through.
+function mockStuckFor() {
+  const holder = globalThis as unknown as {
+    mockLayoutTabsStuckFor?: Set<string>;
+  };
+  holder.mockLayoutTabsStuckFor ??= new Set();
+  return holder.mockLayoutTabsStuckFor;
+}
+
+// What the tabs logged.
+function mockLogged() {
+  const holder = globalThis as unknown as { mockLayoutTabsLogged?: string[] };
+  holder.mockLayoutTabsLogged ??= [];
+  return holder.mockLayoutTabsLogged;
+}
+
 // A storage request settles in a later task, as an IndexedDB one does, so
 // requests of two tabs made at once overlap.
 function mockStorageRequest<T>(run: () => T) {
@@ -46,15 +62,24 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
     setItem: (key: string, value: string) =>
       mockStorageRequest(() => {
         if (mockFullFor().has(key)) {
-          throw new DOMException('No room left.', 'QuotaExceededError');
+          throw new DOMException(`No room for ${key}.`, 'QuotaExceededError');
         }
         mockSharedStorage().set(key, value);
       }),
     removeItem: (key: string) =>
       mockStorageRequest(() => {
+        if (mockStuckFor().has(key)) {
+          throw new DOMException(`${key} is in use.`, 'InvalidStateError');
+        }
         mockSharedStorage().delete(key);
       }),
     getAllKeys: () => mockStorageRequest(() => [...mockSharedStorage().keys()]),
+  },
+}));
+
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (line: string) => mockLogged().push(line) } },
   },
 }));
 
@@ -102,6 +127,7 @@ function installNavigator(value: object) {
 
 const BTC_KEY = 'trading-view-web-drawings:v1:layout:perps:l1:hyperliquid:BTC';
 const ETH_KEY = 'trading-view-web-drawings:v1:layout:perps:l1:hyperliquid:ETH';
+const BACKUP_KEY = 'trading-view-native-layout-drawings:v1:perps:l1';
 
 const navigatorDescriptor = Object.getOwnPropertyDescriptor(
   globalThis,
@@ -111,6 +137,8 @@ const navigatorDescriptor = Object.getOwnPropertyDescriptor(
 beforeEach(() => {
   mockSharedStorage().clear();
   mockFullFor().clear();
+  mockStuckFor().clear();
+  mockLogged().length = 0;
   installNavigator({ locks: createFakeLocks() });
 });
 
@@ -268,11 +296,14 @@ describe('layout drawing changes across tabs', () => {
     await tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
 
     // Taking one token out of the backup writes the rest of it back.
-    const backupKey = 'trading-view-native-layout-drawings:v1:perps:l1';
-    mockFullFor().add(backupKey);
+    mockFullFor().add(BACKUP_KEY);
     await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
     expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
     expect(mockSharedStorage().has(ETH_KEY)).toBe(false);
+    // Once per token, with neither the key nor the drawings.
+    const logged =
+      'Chart layout discard_backup_cleanup failed: {"code":22,"name":"QuotaExceededError","operation":"rewrite"}';
+    expect(mockLogged()).toEqual([logged, logged]);
 
     // What stayed in the backup goes with the next drop.
     mockFullFor().clear();
@@ -282,6 +313,33 @@ describe('layout drawing changes across tabs', () => {
     await expect(
       tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
     ).resolves.toBe(false);
+    expect(mockLogged()).toHaveLength(2);
+  });
+
+  it('puts the drawings back even when the backup cannot be removed', async () => {
+    mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+    const tab = openTab();
+    await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+
+    // Taking the last token out of the backup removes it.
+    mockStuckFor().add(BACKUP_KEY);
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    await expect(
+      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(true);
+    expect(mockLogged()).toEqual([
+      'Chart layout discard_backup_cleanup failed: {"code":11,"name":"InvalidStateError","operation":"remove"}',
+    ]);
+
+    // The backup goes with the next drop.
+    mockStuckFor().clear();
+    await tab.discardTradingViewNativeLayoutDrawingChanges('perps', 'l1');
+    expect(mockSharedStorage().get(BTC_KEY)).toBe('["saved BTC"]');
+    await expect(
+      tab.hasTradingViewNativeLayoutDrawingChanges('perps', 'l1'),
+    ).resolves.toBe(false);
+    expect(mockLogged()).toHaveLength(1);
   });
 
   it('works as before where Web Locks are missing', async () => {

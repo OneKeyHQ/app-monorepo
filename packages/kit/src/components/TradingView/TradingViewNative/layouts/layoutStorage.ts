@@ -1,3 +1,6 @@
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { TRADING_VIEW_NATIVE_DEFAULT_LAYOUT_ID } from '@onekeyhq/shared/types/tradingViewNative';
 import type { ITradingViewNativeLayoutNamespace } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -317,10 +320,22 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
                   { silent: true },
                 )
               : removeChartLocalStorage(backupKey, { silent: true }));
-          } catch {
+          } catch (error) {
             // The drawings are back, so the drop is done. An entry storage
             // would not let go only keeps the layout marked as changed until
-            // the next drop or save.
+            // the next drop or save; the log tells that from a new edit. The
+            // kind of error only: its text can quote what it failed on.
+            const { name, className, code } = toPlainErrorObject(error);
+            defaultLogger.app.error.log(
+              `Chart layout discard_backup_cleanup failed: ${stringUtils.stableStringify(
+                {
+                  operation: kept.length ? 'rewrite' : 'remove',
+                  name,
+                  className,
+                  code,
+                },
+              )}`,
+            );
           }
         }),
       ),
