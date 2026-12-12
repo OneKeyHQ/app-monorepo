@@ -384,7 +384,29 @@ under separate owners:
     or while its drawings were edited since the last save: the first write
     of a token's drawings keeps what they were (`setTradingViewNativeLayoutPolicy`
     tells the writes which layout is open), so dropping the changes can put
-    them back.
+    them back. A layout keeps them in one stored entry for all its tokens.
+    Every page adds to it, a save empties it and a drop takes out what it
+    puts back, each under a Web Lock of that entry, so tabs editing different
+    tokens at once keep each other's part and a save in one tab does not come
+    back with another tab's edit. An edit's drawings are stored in that same
+    change of the entry, so a save or drop in another tab never takes the
+    entry of an edit still on its way. It is a lock of its own: a turn
+    changes the entry itself and puts drawings back behind the writes that
+    add to it, so under the turn's lock each would wait for the other. A
+    drop puts a token's drawings back and then takes them out of the entry,
+    in one step of that token's write queue and one change of the entry, so
+    an edit made meanwhile, on the page or in another tab, is dropped with
+    the rest or counts as a new change, and never keeps the dropped drawings
+    as the saved ones. Edits and drops both take the token's write queue
+    first and the entry's lock second, so the two cannot deadlock. Drawings
+    storage turns down, e.g. on a full disk, stay in the entry, so the drop
+    can be tried again. Once drawings are back the drop has done its work:
+    an entry storage will not let go is logged and stays until the next drop
+    or save. It only keeps the layout marked as changed, so a copy or an
+    open that drops the changes still goes through. An entry storage cannot
+    read is not an empty one: a drop then fails and can be tried again, and
+    an edit leaves the entry as it is. An edit whose entry cannot be kept is
+    stored all the same. A page logs each step that fails this way once.
 - `drawings/model` and `drawings/geometry` are shared time/price calculations. The
   browser Canvas renderer and native Skia renderer consume the same geometry.
 - `drawings/useChartDrawings` owns editing and selection. Browser
