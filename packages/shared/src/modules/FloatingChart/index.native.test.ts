@@ -151,14 +151,21 @@ describe('floating chart native module', () => {
 
     emit('StateChange', { isOpen: true, coin: 'BTC' });
     const opened = floatingChart.getState();
-    expect(opened).toEqual({ isOpen: true, coin: 'BTC' });
+    expect(opened).toEqual({
+      isOpen: true,
+      coin: 'BTC',
+      interval: instrument.interval,
+    });
     // Stable between events, as a store snapshot has to be.
     expect(floatingChart.getState()).toBe(opened);
     expect(onState).toHaveBeenCalledTimes(1);
 
     await floatingChart.open({ ...instrument, coin: 'ETH' }, appearance);
     emit('StateChange', { isOpen: true, coin: 'ETH' });
-    expect(floatingChart.getState()).toEqual({ isOpen: true, coin: 'ETH' });
+    expect(floatingChart.getState()).toMatchObject({
+      isOpen: true,
+      coin: 'ETH',
+    });
     // One listener for each event, however often the window is opened.
     expect(mockAddListener.mock.calls.length).toBeLessThanOrEqual(2);
 
@@ -173,6 +180,45 @@ describe('floating chart native module', () => {
     emit('Restore', { coin: 'BTC' });
     expect(onState).toHaveBeenCalledTimes(3);
     expect(onRestore).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the interval the open window was last given', async () => {
+    await floatingChart.open(instrument, appearance);
+    emit('StateChange', { isOpen: true, coin: 'BTC' });
+    expect(floatingChart.getState()).toEqual({
+      isOpen: true,
+      coin: 'BTC',
+      interval: instrument.interval,
+    });
+
+    // Two moves in a row: the window tells of the first after the second.
+    const daily = { label: '1D', source: '1d', sourceSeconds: 86_400 };
+    const fourHours = { label: '4H', source: '4h', sourceSeconds: 14_400 };
+    await floatingChart.open(
+      { ...instrument, coin: 'ETH', interval: daily },
+      appearance,
+    );
+    await floatingChart.open(
+      { ...instrument, coin: 'SOL', interval: fourHours },
+      appearance,
+    );
+    // The second move's interval, not the first's: the window is on its way
+    // to it.
+    emit('StateChange', { isOpen: true, coin: 'ETH' });
+    expect(floatingChart.getState()).toEqual({
+      isOpen: true,
+      coin: 'ETH',
+      interval: fourHours,
+    });
+    emit('StateChange', { isOpen: true, coin: 'SOL' });
+    expect(floatingChart.getState()).toEqual({
+      isOpen: true,
+      coin: 'SOL',
+      interval: fourHours,
+    });
+
+    emit('StateChange', { isOpen: false });
+    expect(floatingChart.getState()).toEqual({ isOpen: false });
   });
 
   it('keeps a return until the UI that answers it is up', async () => {

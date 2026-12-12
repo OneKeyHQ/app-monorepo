@@ -24,6 +24,7 @@ import {
   getStarknetHistoryOperationTitle,
 } from '@onekeyhq/kit/src/views/StarknetPrivacy/utils/starknetPrivacyUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import { getHistoryTxDisplayStatus } from '@onekeyhq/shared/src/utils/historyUtils';
@@ -208,6 +209,31 @@ function expandedAmounts({
       leading: { kind: 'icon', name: 'DotHorOutline' },
     });
   return result;
+}
+
+// Stacked rows send their second line (fiat, the sent side, the approved
+// amount) as a secondary-tone entry, which only Web draws at 14/20. The iOS and
+// Android renderers draw every entry as a 16/24 line plus a 2pt gap, which
+// makes the amounts 6pt taller than the title and description beside them.
+// There the second line goes in `secondaryText` instead, which they draw at
+// 14/20; Web hides `secondaryText` in stacked rows.
+function foldSecondaryAmount(amounts: IHistoryAmount[]): IHistoryAmount[] {
+  const [primary, secondary, ...rest] = amounts;
+  if (
+    !primary ||
+    secondary?.tone !== 'secondary' ||
+    secondary.leading ||
+    primary.secondaryText !== undefined ||
+    rest.length
+  )
+    return amounts;
+  return [
+    {
+      ...primary,
+      secondaryText: secondary.text,
+      secondaryTextSegments: secondary.textSegments,
+    },
+  ];
 }
 
 function buildHistoryActivityRowUnchecked({
@@ -648,6 +674,7 @@ function buildHistoryActivityRowUnchecked({
   // and never reads it out of the string, so the boundary is kept here.
   const descriptionPrefix = timeText && shortAddress ? `${timeText} • ` : '';
   const description = `${descriptionPrefix}${shortAddress || timeText}`;
+  const nativeStacked = platformEnv.isNative && !tableLayout;
   return {
     address,
     descriptionPrefix,
@@ -658,7 +685,7 @@ function buildHistoryActivityRowUnchecked({
       secondaryLeading: tableLayout ? undefined : secondaryLeading,
       title,
       description,
-      amounts,
+      amounts: nativeStacked ? foldSecondaryAmount(amounts) : amounts,
       badges,
       presentation: tableLayout ? 'table' : 'stacked',
       opacity:
@@ -669,7 +696,10 @@ function buildHistoryActivityRowUnchecked({
       style: {
         container: TOKEN_ROW_CONTAINER_STYLE,
         horizontalPadding: 12,
-        verticalPadding: 12,
+        // Stacked iOS and Android rows match the Spot token rows (8 + 44 + 8
+        // = 60pt); native table rows (wide iPads) keep their 12. Web history
+        // rows pad themselves and ignore this.
+        verticalPadding: nativeStacked ? 8 : 12,
         lineGap: tableLayout ? 4 : 0,
         title: {
           fontSize: tableLayout ? 14 : 16,
@@ -678,6 +708,15 @@ function buildHistoryActivityRowUnchecked({
           lines: 1,
         },
         description: { fontSize: 14, lineHeight: 20, lines: 1 },
+        // Native renderers center glyphs only in lines given an explicit
+        // height. The title and description have one; without it the amounts
+        // sit about 2pt lower than the text beside them.
+        ...(nativeStacked
+          ? {
+              primaryAmount: { lineHeight: 24 },
+              secondaryAmount: { lineHeight: 20 },
+            }
+          : {}),
       },
     },
   };

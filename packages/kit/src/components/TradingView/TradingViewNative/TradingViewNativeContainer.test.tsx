@@ -55,6 +55,7 @@ import {
 } from './TradingViewNativeContainer';
 import { TRADING_VIEW_NATIVE_SUB_INDICATORS } from './utils/chartIndicators';
 
+import type { ITradingViewNativeCompareSeriesSnapshot } from './compare/compareSeriesLoader';
 import type { ITradingViewNativeLayoutsController } from './layouts/TradingViewNativeLayoutsContext';
 import type {
   ITradingViewNativeMultiChartControlsSlot,
@@ -155,6 +156,11 @@ let mockActiveInterval = '60';
 // The interval of the candles on screen, the picked one's until they load.
 let mockDisplayedInterval: string | undefined;
 let mockCandleIntervalSeconds = 3600;
+// The compared symbols' candles of the interval the K-line hook shows.
+let mockCompareSeriesData: ReadonlyMap<
+  string,
+  ITradingViewNativeCompareSeriesSnapshot
+> = new Map();
 let mockChartType: 'candlestick' | 'line' = 'candlestick';
 let mockPoints: IMarketTokenKLineDataPoint[];
 let mockVisibleTimeRange: { from: number; to: number } | undefined;
@@ -455,7 +461,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
 });
 
 jest.mock('./compare/useTradingViewNativeCompareSeries', () => ({
-  useTradingViewNativeCompareSeries: () => new Map(),
+  useTradingViewNativeCompareSeries: () => mockCompareSeriesData,
 }));
 jest.mock('./data/useTradingViewNativeKLine', () => ({
   useTradingViewNativeKLine: (params: {
@@ -559,6 +565,7 @@ describe('TradingViewNativeContainer', () => {
     mockActiveInterval = '60';
     mockDisplayedInterval = undefined;
     mockCandleIntervalSeconds = 3600;
+    mockCompareSeriesData = new Map();
     mockChartType = 'candlestick';
     mockDataState = {
       status: 'error',
@@ -1801,16 +1808,16 @@ describe('TradingViewNativeContainer', () => {
           low: 'market.low_abbr',
           open: 'market.open_abbr',
           dataPanel: {
-            amplitude: 'market_chart_amplitude__title',
-            change: 'market.stock_change__title',
-            changePercent: 'market.drawing_change_percent__title',
-            close: 'market.chart_indicator_source_close__option',
-            high: 'market.drawing_high__title',
-            low: 'market.drawing_low__title',
-            open: 'market.chart_indicator_source_open__option',
+            amplitude: 'market_chart_candle_summary_amplitude__title',
+            change: 'market_chart_candle_summary_change__title',
+            changePercent: 'market_chart_candle_summary_change_percent__title',
+            close: 'market_chart_candle_summary_close__title',
+            high: 'market_chart_candle_summary_high__title',
+            low: 'market_chart_candle_summary_low__title',
+            open: 'market_chart_candle_summary_open__title',
             price: 'global.price',
             time: 'global.time',
-            volume: 'market.chart_indicator_vol__title',
+            volume: 'market_chart_candle_summary_volume__title',
           },
         },
         locale: 'zh-CN',
@@ -3094,6 +3101,88 @@ describe('TradingViewNativeContainer', () => {
       }
     },
   );
+
+  it('hands the pane heights to the chart web remounts on an interval change', () => {
+    const platform = jest.replaceProperty(platformEnv, 'isNative', false);
+    const getPanesCache = () =>
+      (
+        mockTradingViewNativeChart.mock.calls.at(
+          -1,
+        )?.[0] as ITradingViewNativeChartProps
+      ).indicatorPanesCache;
+    const chart = () => (
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'SOL', environment: 'mainnet' }}
+        storageNamespace="perps"
+      />
+    );
+    try {
+      const { rerender } = render(chart());
+      const panesCache = getPanesCache();
+      expect(panesCache).toBeInstanceOf(Map);
+      mockCandleIntervalSeconds = 14_400;
+      rerender(chart());
+      expect(getPanesCache()).toBe(panesCache);
+      mockDataProviderKey = 'hyperliquid:ETH:mainnet';
+      rerender(chart());
+      expect(getPanesCache()).toBe(panesCache);
+    } finally {
+      platform.restore();
+    }
+  });
+
+  it('keeps the chart on the interval before until compared symbols have the new one', () => {
+    jest.useFakeTimers();
+    const hourPoints = [{ c: 2, h: 2, l: 2, o: 2, t: 3600, v: 1 }];
+    const fourHourPoints = [{ c: 3, h: 3, l: 3, o: 3, t: 14_400, v: 1 }];
+    const compared = (
+      status: ITradingViewNativeCompareSeriesSnapshot['status'],
+      points: IMarketTokenKLineDataPoint[],
+    ) =>
+      new Map<string, ITradingViewNativeCompareSeriesSnapshot>([
+        ['hyperliquid:mainnet:ETH', { points, status, unloadedRanges: [] }],
+      ]);
+    const chart = () => (
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'SOL', environment: 'mainnet' }}
+        storageNamespace="perps"
+      />
+    );
+    const lastChartProps = () =>
+      mockTradingViewNativeChart.mock.calls.at(
+        -1,
+      )?.[0] as ITradingViewNativeChartProps;
+    mockDataState = { status: 'live' };
+    mockPoints = hourPoints;
+    mockCompareSeriesData = compared('ready', hourPoints);
+    const { rerender } = render(chart());
+    expect(lastChartProps()).toMatchObject({
+      candleIntervalSeconds: 3600,
+      isSwitchingInterval: false,
+      points: hourPoints,
+    });
+
+    // 4H candles of the chart's own symbol are in, ETH's are still loading.
+    mockActiveInterval = '240';
+    mockDisplayedInterval = '240';
+    mockCandleIntervalSeconds = 14_400;
+    mockPoints = fourHourPoints;
+    mockCompareSeriesData = compared('loading', []);
+    rerender(chart());
+    expect(lastChartProps()).toMatchObject({
+      candleIntervalSeconds: 3600,
+      isSwitchingInterval: true,
+      points: hourPoints,
+    });
+
+    mockCompareSeriesData = compared('ready', fourHourPoints);
+    rerender(chart());
+    expect(lastChartProps()).toMatchObject({
+      candleIntervalSeconds: 14_400,
+      isSwitchingInterval: false,
+      points: fourHourPoints,
+    });
+  });
 
   it('renders chart settings inside the opted-in mobile native chart', () => {
     const handleChartSwitch = jest.fn();

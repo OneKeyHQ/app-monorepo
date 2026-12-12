@@ -20,7 +20,7 @@ import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import {
   MOTION_EASE_OUT,
   MOTION_ENTER_MS,
-} from '@onekeyhq/kit/src/views/FiatCrypto/components/Headless/motionTokens';
+} from '@onekeyhq/kit/src/utils/motionTokens';
 import { SendTestIDs } from '@onekeyhq/kit/src/views/Send/testIDs';
 import {
   EExchangeId,

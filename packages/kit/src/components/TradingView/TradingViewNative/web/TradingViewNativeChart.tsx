@@ -69,7 +69,6 @@ import {
 } from '../utils/subIndicatorPriceScale';
 import {
   getTradingViewNativeSubIndicatorAxisLabel,
-  getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint,
   getTradingViewNativeSubIndicatorLegendPaneAtPoint,
   getTradingViewNativeSubIndicatorValueRange,
   getTradingViewNativeVisibleSubIndicatorPaneCount,
@@ -102,6 +101,10 @@ import {
   getTradingViewNativeWheelZoomAnchorX,
   getTradingViewNativeWheelZoomScale,
 } from './chartWheel';
+import {
+  followTradingViewNativeHoveredCompareLegend,
+  getTradingViewNativeCompareLegendRegionAtPoint,
+} from './compareLegendHover';
 import { ChartInspector } from './drawings/ChartInspector';
 import { getDataWindowSnapshot } from './drawings/dataWindow';
 import { DrawingToolbar } from './drawings/DrawingToolbar';
@@ -112,7 +115,7 @@ import {
 } from './drawings/useChartDrawings';
 import {
   drawTradingViewNativeCanvasChart,
-  drawTradingViewNativeCanvasLeftAxis,
+  drawTradingViewNativeCanvasCompareAxis,
 } from './drawTradingViewNativeCanvasChart';
 import { getOwnerWindow } from './ownerWindow';
 import { TradingViewNativeCompareLegendActions } from './TradingViewNativeCompareLegendActions';
@@ -123,6 +126,7 @@ import { TradingViewNativeSubIndicatorPriceAxis } from './TradingViewNativeSubIn
 import { useChartCrosshairSync } from './useChartCrosshairSync';
 import { useChartPriceSelection } from './useChartPriceSelection';
 import { useChartViewportSync } from './useChartViewportSync';
+import { useOneKeyWatermarkImage } from './useOneKeyWatermarkImage';
 import {
   containsPoint,
   useReferenceLineInteraction,
@@ -143,14 +147,6 @@ import type { ITradingViewNativePriceRange } from '../utils/chartViewport';
 import type { ITradingViewNativeCompareLegendHitRegion } from '../utils/compareScene';
 import type { ITradingViewNativeSubIndicatorLegendHitRegion } from '../utils/subIndicatorRender';
 
-const ONEKEY_WATERMARK_ASSET =
-  require('@onekeyhq/components/svg/illus/logo.svg') as
-    | string
-    | { default: string };
-const ONEKEY_WATERMARK_URI =
-  typeof ONEKEY_WATERMARK_ASSET === 'string'
-    ? ONEKEY_WATERMARK_ASSET
-    : ONEKEY_WATERMARK_ASSET.default;
 interface IPointerPanDragState {
   inspectingCandle?: boolean;
   priceRange: ITradingViewNativePriceRange | null;
@@ -186,6 +182,7 @@ export const TradingViewNativeChart = memo(
     locale,
     drawingStorageKey,
     indicatorPanesStorageKey,
+    indicatorPanesCache,
     loadDrawingHistory,
     restoreDrawingColor,
     enableDrawings: drawingsEnabled = false,
@@ -243,6 +240,7 @@ export const TradingViewNativeChart = memo(
       inputSubIndicatorPanes,
       indicatorPanesStorageKey ?? drawingStorageKey,
       measuredChartHeight,
+      indicatorPanesCache,
     );
     const { panes: subIndicatorPanes } = indicatorPanes;
     const subIndicatorWheelHandlers = useMemo(
@@ -282,8 +280,8 @@ export const TradingViewNativeChart = memo(
       fonts,
     );
     const canvasRef = useRef<HTMLCanvasElement>(null);
-    const leftAxisCanvasRef = useRef<HTMLCanvasElement>(null);
-    const [leftAxisWidth, setLeftAxisWidth] = useState(0);
+    const compareAxisCanvasRef = useRef<HTMLCanvasElement>(null);
+    const [compareAxisWidth, setCompareAxisWidth] = useState(0);
     const containerRef = useRef<HTMLDivElement>(null);
     const drawingRootRef = useRef<HTMLDivElement>(null);
     // In a split view the grid shows the selected chart's drawing tools at the
@@ -303,19 +301,12 @@ export const TradingViewNativeChart = memo(
     // single chart's tools, and in a split view also the width that
     // collapsing the tools column would give the chart. Revealing candles
     // then never rescales the plot.
-    // The left axis of compared symbols on scales of their own sits between
-    // the tools and the plot; it is no plot width to reveal candles in.
-    const leftAxisWidthRef = useRef(0);
     const getReferenceLeft = useCallback(
       (fallbackLeft: number) => {
         const root = drawingRootRef.current;
         if (!root) return fallbackLeft;
         const rect = root.getBoundingClientRect();
-        return (
-          rect.left -
-          (getDrawingToolsCollapseGain?.() ?? 0) +
-          leftAxisWidthRef.current
-        );
+        return rect.left - (getDrawingToolsCollapseGain?.() ?? 0);
       },
       [getDrawingToolsCollapseGain],
     );
@@ -495,6 +486,10 @@ export const TradingViewNativeChart = memo(
     >([]);
     const [hoveredCompareLegend, setHoveredCompareLegend] =
       useState<ITradingViewNativeCompareLegendHitRegion | null>(null);
+    // Where the pointer last moved on the canvas, for the hovered legend row.
+    const compareLegendPointerRef = useRef<{ x: number; y: number } | null>(
+      null,
+    );
     const priceScaleModelRef = useRef(
       createTradingViewNativeWebPriceScaleModel(defaultPriceRangeScale),
     );
@@ -505,8 +500,7 @@ export const TradingViewNativeChart = memo(
       chartWidth: 0,
       requestId: 0,
     });
-    const [watermarkImage, setWatermarkImage] =
-      useState<HTMLImageElement | null>(null);
+    const watermarkImage = useOneKeyWatermarkImage();
     const [measuredChartWidth, setMeasuredChartWidth] = useState(0);
     const [measuredPriceAxisWidth, setMeasuredPriceAxisWidth] = useState(0);
     const [measuredMainChartBottomInset, setMeasuredMainChartBottomInset] =
@@ -576,7 +570,7 @@ export const TradingViewNativeChart = memo(
           priceDecimalPlaces,
         ),
         compareColumns: (compareSeries ?? [])
-          .filter((series) => series.mode === 'priceScale')
+          .filter((series) => series.mode === 'priceScale' && !series.hidden)
           .map(getTradingViewNativeCompareAxisColumnLabel),
         currentPrice: chartSettings.options.latestPrice
           ? currentPriceLabel
@@ -661,21 +655,6 @@ export const TradingViewNativeChart = memo(
       };
     }, [priceAxisFont]);
 
-    useEffect(() => {
-      const image = new Image();
-      let isActive = true;
-      image.onload = () => {
-        if (isActive) {
-          setWatermarkImage(image);
-        }
-      };
-      image.src = ONEKEY_WATERMARK_URI;
-      return () => {
-        isActive = false;
-        image.onload = null;
-      };
-    }, []);
-
     const drawChart = useCallback(
       (nextRuntimeState: ITradingViewNativeChartRuntimeState) => {
         const canvas = canvasRef.current;
@@ -727,18 +706,18 @@ export const TradingViewNativeChart = memo(
               priceAxisLabels,
               priceAxisFontSize,
             ),
-            // The width the plot and the left axis split, as laid out now.
+            // The width the plot and the columns split, as laid out now.
             canvasRect.width +
-              (leftAxisCanvasRef.current?.getBoundingClientRect().width ?? 0) -
+              (compareAxisCanvasRef.current?.getBoundingClientRect().width ??
+                0) -
               priceAxisWidth,
           );
-        const nextLeftAxisWidth = compareColumnWidths.reduce(
+        const nextCompareAxisWidth = compareColumnWidths.reduce(
           (total, columnWidth) => total + columnWidth,
           0,
         );
-        leftAxisWidthRef.current = nextLeftAxisWidth;
-        setLeftAxisWidth((current) =>
-          current === nextLeftAxisWidth ? current : nextLeftAxisWidth,
+        setCompareAxisWidth((current) =>
+          current === nextCompareAxisWidth ? current : nextCompareAxisWidth,
         );
         const scene = drawTradingViewNativeCanvasChart({
           fonts,
@@ -804,11 +783,11 @@ export const TradingViewNativeChart = memo(
           watermarkImage,
           watermarkOpacity,
         });
-        const leftAxisCanvas = leftAxisCanvasRef.current;
-        if (leftAxisCanvas && scene?.leftAxisCommands?.length) {
-          drawTradingViewNativeCanvasLeftAxis({
+        const compareAxisCanvas = compareAxisCanvasRef.current;
+        if (compareAxisCanvas && scene?.compareAxisCommands?.length) {
+          drawTradingViewNativeCanvasCompareAxis({
             fonts,
-            canvas: leftAxisCanvas,
+            canvas: compareAxisCanvas,
             colors: {
               axisText,
               badgeBackground,
@@ -821,16 +800,32 @@ export const TradingViewNativeChart = memo(
               timeAxisBorder,
               up: chartSettings.candles.body.upColor,
             },
-            commands: scene.leftAxisCommands,
+            commands: scene.compareAxisCommands,
             customPaintStyles: scene.customPaintStyles,
             priceAxisFontSize,
             timeAxisFontSize,
+            timeAxisBorderWidth,
           });
         }
         subIndicatorLegendHitRegionsRef.current =
           scene?.subIndicatorLegendHitRegions ?? [];
         compareLegendHitRegionsRef.current =
           scene?.compareLegendHitRegions ?? [];
+        const compareLegendPointer = compareLegendPointerRef.current;
+        if (compareLegendPointer) {
+          const regionAtPointer =
+            getTradingViewNativeCompareLegendRegionAtPoint({
+              compareRegions: compareLegendHitRegionsRef.current,
+              subIndicatorRegions: subIndicatorLegendHitRegionsRef.current,
+              ...compareLegendPointer,
+            });
+          setHoveredCompareLegend((current) =>
+            followTradingViewNativeHoveredCompareLegend(
+              current,
+              regionAtPointer,
+            ),
+          );
+        }
         referenceLineHitRegionsRef.current =
           scene?.referenceLineHitRegions ?? [];
         referenceLineRectsRef.current = scene?.referenceLineRects ?? [];
@@ -1590,15 +1585,15 @@ export const TradingViewNativeChart = memo(
         if (onCompareLegendAction) {
           const pointerX = event.clientX - canvasRect.left;
           const pointerY = event.clientY - canvasRect.top;
-          const compareRegion =
-            compareLegendHitRegionsRef.current.find(({ rect }) =>
-              containsPoint(rect, pointerX, pointerY),
-            ) ??
-            getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint({
-              regions: subIndicatorLegendHitRegionsRef.current,
-              x: pointerX,
-              y: pointerY,
-            });
+          // The rows of the frame on screen. A crosshair moved below can move
+          // them; the next frame then corrects the hovered row.
+          compareLegendPointerRef.current = { x: pointerX, y: pointerY };
+          const compareRegion = getTradingViewNativeCompareLegendRegionAtPoint({
+            compareRegions: compareLegendHitRegionsRef.current,
+            subIndicatorRegions: subIndicatorLegendHitRegionsRef.current,
+            x: pointerX,
+            y: pointerY,
+          });
           if (compareRegion) {
             setHoveredCompareLegend((current) =>
               current?.key === compareRegion.key &&
@@ -1982,6 +1977,7 @@ export const TradingViewNativeChart = memo(
       };
     }, [measuredChartWidth, showNavigationControls, navigationBottomInset]);
     const handleChartMouseLeave = useCallback(() => {
+      compareLegendPointerRef.current = null;
       setIsNavigationHotZoneHovered(false);
       hidePriceSelection();
       handlePointerLeave();
@@ -2059,6 +2055,11 @@ export const TradingViewNativeChart = memo(
       [onCompareLegendAction],
     );
 
+    // The price scales of compared symbols, right of the main axis.
+    const shownCompareAxisWidth = chartSettings.options.yAxis
+      ? compareAxisWidth
+      : 0;
+
     return (
       <div
         ref={drawingRootRef}
@@ -2117,19 +2118,6 @@ export const TradingViewNativeChart = memo(
             }
           />
         ) : null}
-        {leftAxisWidth > 0 && chartSettings.options.yAxis ? (
-          <canvas
-            ref={leftAxisCanvasRef}
-            data-testid={`${testID ?? 'trading-view-native-canvas'}-left-axis`}
-            style={{
-              display: 'block',
-              flexShrink: 0,
-              height: '100%',
-              opacity: isSwitchingInterval ? SWITCHING_INTERVAL_OPACITY : 1,
-              width: leftAxisWidth,
-            }}
-          />
-        ) : null}
         <Stack
           ref={containerRef as unknown as Ref<IElement>}
           flex={1}
@@ -2143,6 +2131,7 @@ export const TradingViewNativeChart = memo(
             controller={indicatorPanes}
             timeAxisAboveIndicators={timeAxisAboveIndicators}
             timeAxisHeight={timeAxisHeight}
+            trailingWidth={shownCompareAxisWidth}
           />
           <canvas
             ref={canvasRef}
@@ -2378,6 +2367,10 @@ export const TradingViewNativeChart = memo(
           hoveredCompareLegend &&
           onCompareLegendAction ? (
             <TradingViewNativeCompareLegendActions
+              // One card per symbol. When a redraw moves another symbol's row
+              // under the pointer, the card is replaced, so a menu opened for
+              // the first symbol closes instead of acting on the second.
+              key={hoveredCompareLegend.key}
               borderColor={theme.borderSubdued.val}
               hidden={Boolean(hoveredCompareSeries.hidden)}
               mode={hoveredCompareSeries.mode}
@@ -2401,6 +2394,19 @@ export const TradingViewNativeChart = memo(
             />
           ) : null}
         </Stack>
+        {shownCompareAxisWidth > 0 ? (
+          <canvas
+            ref={compareAxisCanvasRef}
+            data-testid={`${testID ?? 'trading-view-native-canvas'}-compare-axis`}
+            style={{
+              display: 'block',
+              flexShrink: 0,
+              height: '100%',
+              opacity: isSwitchingInterval ? SWITCHING_INTERVAL_OPACITY : 1,
+              width: shownCompareAxisWidth,
+            }}
+          />
+        ) : null}
         {drawingsEnabled && drawingController.state.panel ? (
           <ChartInspector controller={drawingController} />
         ) : null}
