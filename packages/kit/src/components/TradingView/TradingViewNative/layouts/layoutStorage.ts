@@ -267,6 +267,29 @@ function changeDrawingBackup<T>(
   return run;
 }
 
+type IDrawingBackupStage =
+  | 'discard_backup_cleanup'
+  | 'edit_backup_lock'
+  | 'edit_backup_write';
+
+// The stage and the kind of error only: an error's text can quote the key it
+// failed on.
+function logDrawingBackupFailure(
+  stage: IDrawingBackupStage,
+  error: unknown,
+  operation?: 'remove' | 'rewrite',
+) {
+  const { name, className, code } = toPlainErrorObject(error);
+  defaultLogger.app.error.log(
+    `Chart layout ${stage} failed: ${stringUtils.stableStringify({
+      operation,
+      name,
+      className,
+      code,
+    })}`,
+  );
+}
+
 async function readDrawingBackup(
   namespace: ITradingViewNativeLayoutNamespace,
   layoutId: string,
@@ -348,18 +371,11 @@ export async function discardTradingViewNativeLayoutDrawingChanges(
           } catch (error) {
             // The drawings are back, so the drop is done. An entry storage
             // would not let go only keeps the layout marked as changed until
-            // the next drop or save; the log tells that from a new edit. The
-            // kind of error only: its text can quote what it failed on.
-            const { name, className, code } = toPlainErrorObject(error);
-            defaultLogger.app.error.log(
-              `Chart layout discard_backup_cleanup failed: ${stringUtils.stableStringify(
-                {
-                  operation: kept.length ? 'rewrite' : 'remove',
-                  name,
-                  className,
-                  code,
-                },
-              )}`,
+            // the next drop or save; the log tells that from a new edit.
+            logDrawingBackupFailure(
+              'discard_backup_cleanup',
+              error,
+              kept.length ? 'rewrite' : 'remove',
             );
           }
         }),
@@ -379,6 +395,10 @@ const layoutPolicies = new Map<
   ILayoutPolicy
 >();
 let stopObservingDrawings: (() => void) | undefined;
+// Where keeping the backup of an edit has failed on this page. Storage that
+// stays broken fails every edit again, so each stage is logged once.
+const loggedEditBackupStages = new Set<IDrawingBackupStage>();
+
 function recordDrawingBackup(
   key: string,
   previous: () => Promise<string | null>,
@@ -391,8 +411,11 @@ function recordDrawingBackup(
     return;
   }
   const backupKey = getDrawingBackupKey(owner.namespace, owner.layoutId);
+  // Where keeping the backup is; unset once it is kept.
+  let stage: IDrawingBackupStage | undefined = 'edit_backup_lock';
   // Two tokens' drawings can change at once: each change adds its own entry.
   return changeDrawingBackup(backupKey, async () => {
+    stage = 'edit_backup_write';
     const backup = await readDrawingBackup(owner.namespace, owner.layoutId);
     if (!(key in backup)) {
       backup[key] = await previous();
@@ -400,9 +423,16 @@ function recordDrawingBackup(
         silent: true,
       });
     }
+    stage = undefined;
     // Under the same lock, so a drop or save in another tab never takes the
     // entry of an edit whose drawings are still on their way.
     await write();
+  }).catch((error: unknown) => {
+    // The drawings are stored all the same. When storage turns them down, that
+    // is no failure of the backup: the write reports it to the chart.
+    if (!stage || loggedEditBackupStages.has(stage)) return;
+    loggedEditBackupStages.add(stage);
+    logDrawingBackupFailure(stage, error);
   });
 }
 

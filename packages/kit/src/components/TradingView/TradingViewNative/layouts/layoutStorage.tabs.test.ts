@@ -404,6 +404,8 @@ describe('layout drawing changes across tabs', () => {
     await expect(
       tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]'),
     ).rejects.toMatchObject({ name: 'QuotaExceededError' });
+    // The backup is fine, so neither is logged as a failure of it.
+    expect(mockLogged()).toEqual([]);
 
     // Once there is room again, the same drop puts everything back.
     mockFullFor().clear();
@@ -467,6 +469,46 @@ describe('layout drawing changes across tabs', () => {
     ).resolves.toBe(false);
     expect(mockLogged()).toHaveLength(1);
   });
+
+  // Storage that stays broken fails every edit again.
+  it.each([
+    {
+      failure: 'the lock is refused',
+      logged:
+        'Chart layout edit_backup_lock failed: {"code":18,"name":"SecurityError"}',
+      fail: () =>
+        installNavigator({
+          locks: {
+            request: async (name: string) => {
+              throw new DOMException(`No access to ${name}.`, 'SecurityError');
+            },
+          },
+        }),
+    },
+    {
+      failure: 'its backup cannot be written',
+      logged:
+        'Chart layout edit_backup_write failed: {"code":22,"name":"QuotaExceededError"}',
+      fail: () => mockFullFor().add(BACKUP_KEY),
+    },
+  ])(
+    'stores an edit all the same when $failure, and logs that once',
+    async ({ fail, logged }) => {
+      mockSharedStorage().set(BTC_KEY, '["saved BTC"]');
+      const tab = openTab();
+      fail();
+
+      await tab.writeChartLocalStorage(BTC_KEY, '["BTC line"]');
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line"]');
+      await tab.writeChartLocalStorage(BTC_KEY, '["BTC line 2"]');
+      await tab.writeChartLocalStorage(ETH_KEY, '["ETH line"]');
+      expect(mockSharedStorage().get(BTC_KEY)).toBe('["BTC line 2"]');
+      expect(mockSharedStorage().get(ETH_KEY)).toBe('["ETH line"]');
+      expect(mockSharedStorage().has(BACKUP_KEY)).toBe(false);
+      // The whole line: no layout, key, drawing or text of the error.
+      expect(mockLogged()).toEqual([logged]);
+    },
+  );
 
   it('works as before where Web Locks are missing', async () => {
     installNavigator({});
