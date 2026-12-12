@@ -10,7 +10,6 @@ import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { AGGREGATE_TOKEN_MOCK_NETWORK_ID } from '@onekeyhq/shared/src/consts/networkConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -1321,7 +1320,12 @@ class ServiceToken extends ServiceBase {
         : this.fetchTokenInfoOnlyMemo(params));
     } catch (error) {
       if (params.autoHandleError === false) {
-        errorToastUtils.toastIfErrorDisable(error);
+        // Callers that wait for the same request share its error object, so
+        // this one leaves it alone and throws its own without a toast.
+        throw new OneKeyLocalError({
+          message: (error as Error | undefined)?.message,
+          autoToast: false,
+        });
       }
       throw error;
     }

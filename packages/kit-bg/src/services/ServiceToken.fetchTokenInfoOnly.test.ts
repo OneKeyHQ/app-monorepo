@@ -148,6 +148,39 @@ describe('ServiceToken.fetchTokenInfoOnly', () => {
     ).rejects.toMatchObject({ autoToast: false });
   });
 
+  it.each([
+    { name: 'a silent lookup was first', silentFirst: true },
+    { name: 'a silent lookup joined later', silentFirst: false },
+  ])(
+    'keeps the toast of a caller that shares a failing request when $name',
+    async ({ silentFirst }) => {
+      const fetchTokenDetails = jest.fn(async () => {
+        // A text code, as axios gives a request that timed out.
+        throw Object.assign(new Error('Lookup failed'), {
+          autoToast: true,
+          code: 'ECONNABORTED',
+        });
+      });
+      mockGetChainOnlyVault.mockResolvedValue({ fetchTokenDetails });
+      const service = new ServiceToken({ backgroundApi: {} });
+      const params = { networkId: 'evm--1', tokenAddress: '0xaaa' };
+      const silentParams = { ...params, autoHandleError: false };
+
+      const results = await Promise.allSettled(
+        (silentFirst ? [silentParams, params] : [params, silentParams]).map(
+          (request) => service.fetchTokenInfoOnly(request),
+        ),
+      );
+      const [silent, shown] = silentFirst ? results : results.toReversed();
+
+      expect(fetchTokenDetails).toHaveBeenCalledTimes(1);
+      expect(silent).toMatchObject({
+        reason: { autoToast: false, message: 'Lookup failed' },
+      });
+      expect(shown).toMatchObject({ reason: { autoToast: true } });
+    },
+  );
+
   it('reads fresh Wallet metadata when a multiplier is rechecked', async () => {
     const service = new ServiceToken({ backgroundApi: {} });
     const params = { networkId: 'sol--101', tokenAddress: 'token-address' };
