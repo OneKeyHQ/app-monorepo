@@ -1412,6 +1412,7 @@ export const TradingViewNativeChart = memo(
       decayOffset,
       isClickInteractionEnabled: chartSettings.options.clickInteraction,
       isCrosshairEnabled: chartSettings.options.crossLine,
+      isVibrationEnabled: chartSettings.options.vibration,
       onChartDragStart: handleNavigationChartDragStart,
       onInteractionChange: onInteractionChange
         ? handleGestureInteraction
