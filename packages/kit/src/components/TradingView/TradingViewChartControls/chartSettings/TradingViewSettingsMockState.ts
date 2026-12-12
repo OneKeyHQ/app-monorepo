@@ -2,6 +2,7 @@
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   type ITradingViewNativeChartTypePreference,
+  TRADING_VIEW_NATIVE_CHART_VIBRATION_DEFAULT,
   TRADING_VIEW_NATIVE_THEME_COLORS,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -134,6 +135,7 @@ export type ITradingViewChartSettingsOptions = {
   clickInteraction: boolean;
   crossLine: boolean;
   navigationButtons: boolean;
+  vibration: boolean;
 };
 
 export type ITradingViewChartSettingsValue = {
@@ -1692,6 +1694,7 @@ export function createTradingViewChartSettingsValue(): ITradingViewChartSettings
       clickInteraction: Boolean(platformEnv.isNative),
       crossLine: true,
       navigationButtons: false,
+      vibration: TRADING_VIEW_NATIVE_CHART_VIBRATION_DEFAULT,
     },
     latestPriceLine: {
       upColor: TRADING_VIEW_NATIVE_THEME_COLORS.positive,
@@ -1760,6 +1763,8 @@ export function resetTradingViewSettingsMockIndicator(
   state: ITradingViewIndicatorSettingsValue,
   defaultState: ITradingViewIndicatorSettingsValue,
   indicatorId: string,
+  /** `keepActive: false` also puts the checkbox back to its default. */
+  { keepActive }: { keepActive: boolean },
 ): ITradingViewIndicatorSettingsValue {
   const currentIndicator = state.indicators.find(
     (indicator) => indicator.id === indicatorId,
@@ -1783,7 +1788,9 @@ export function resetTradingViewSettingsMockIndicator(
             ...(currentIndicator.instanceOf
               ? { instanceOf: currentIndicator.instanceOf }
               : {}),
-            active: currentIndicator.active,
+            active: keepActive
+              ? currentIndicator.active
+              : defaultIndicator.active,
           }
         : indicator,
     ),

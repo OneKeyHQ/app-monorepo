@@ -198,6 +198,36 @@ export function resolveSwapTargetNetworkAccountOnce<TResult>({
   return pending;
 }
 
+// Whether accounts just added to a wallet include the selected account's
+// address on the traded network. Accounts share one address per chain family,
+// so the family (impl) is what has to match.
+export function isSwapTargetNetworkAccountAdded({
+  event,
+  walletId,
+  indexedAccountId,
+  networkId,
+}: {
+  event: {
+    walletId: string;
+    accounts: { impl: string; indexedAccountId?: string }[];
+  };
+  walletId: string | undefined;
+  indexedAccountId: string | undefined;
+  networkId: string | undefined;
+}): boolean {
+  if (!walletId || !indexedAccountId || !networkId) {
+    return false;
+  }
+  if (event.walletId !== walletId) {
+    return false;
+  }
+  const impl = networkUtils.getNetworkImpl({ networkId });
+  return event.accounts.some(
+    (account) =>
+      account.impl === impl && account.indexedAccountId === indexedAccountId,
+  );
+}
+
 export function getSwapRecipientActionState({
   isActionDisabled,
   isRefreshAction,

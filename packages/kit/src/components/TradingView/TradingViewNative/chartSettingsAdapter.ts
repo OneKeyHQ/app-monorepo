@@ -158,6 +158,10 @@ export function normalizeTradingViewNativeChartSettings(
             options.navigationButtons,
             fallback.options.navigationButtons,
           ),
+      vibration: normalizeBoolean(
+        options.vibration,
+        fallback.options.vibration,
+      ),
     },
     latestPriceLine: {
       upColor: normalizeColor(
@@ -369,6 +373,7 @@ export function getTradingViewChartSettingsValue(
       clickInteraction: normalizedSettings.options.clickInteraction,
       crossLine: normalizedSettings.options.crossLine,
       navigationButtons: normalizedSettings.options.navigationButtons,
+      vibration: normalizedSettings.options.vibration,
     },
     latestPriceLine: { ...normalizedSettings.latestPriceLine },
     background: {
@@ -427,6 +432,7 @@ export function getTradingViewNativeChartSettings({
       clickInteraction: value.options.clickInteraction,
       crossLine: value.options.crossLine,
       navigationButtons: value.options.navigationButtons,
+      vibration: value.options.vibration,
     },
     latestPriceLine: { ...value.latestPriceLine },
     background: {

@@ -332,7 +332,10 @@ describe('TradingViewNative K-line data state machine', () => {
       getInitialHistoryRequestCandleCount: () =>
         mockInitialHistoryRequestCandleCount ?? mockHistoryRequestCandleCount,
       hasMoreHistory: mockHasMoreHistory,
-      historyRefreshInterval: source.kind === 'asset' ? 30_000 : undefined,
+      historyRefreshInterval:
+        source.kind === 'asset' || source.kind === 'market'
+          ? 30_000
+          : undefined,
       isReady: true,
       key: buildProviderKey(source),
       realtimeInterval: mockRealtimeInterval,
@@ -961,6 +964,10 @@ describe('TradingViewNative K-line data state machine', () => {
         ([request]) => request.followsLatest ?? false,
       ),
     ).toEqual([true, false, false, false]);
+    // And only they wait a rate limit out past the chart's retries.
+    expect(
+      mockFetchHistory.mock.calls.map(([request]) => request.waitOutRateLimit),
+    ).toEqual(['untilAborted', undefined, undefined, undefined]);
     expect(result.current.dataState.status).toBe('live');
     pushRealtimePoint(buildResponse(105, now - 3600).points[0]);
     expect(result.current.points.map(({ c }) => c)).toEqual([105]);
@@ -1447,6 +1454,73 @@ describe('TradingViewNative K-line data state machine', () => {
     // A perps chart's realtime subscription loads 1W/1M history too.
     expect(mockSubscribeRealtime.mock.calls[0]?.[0].rateLimitRetries).toBe(
       firstCount,
+    );
+  });
+
+  it("starts every load with all of the chart's rate-limit retries", async () => {
+    const usedAtLoadStart: number[] = [];
+    // The provider counts on the chart's object. Here each load leaves every
+    // retry used, as a limit does that an interval switch cuts short.
+    mockFetchHistory.mockImplementation(
+      async ({ followsLatest, rateLimitRetries }) => {
+        if (followsLatest && rateLimitRetries) {
+          usedAtLoadStart.push(rateLimitRetries.used);
+          rateLimitRetries.used = 10;
+        }
+        return buildResponse(100, 100_000);
+      },
+    );
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(1));
+
+    act(() => result.current.handleIntervalChange('15'));
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(2));
+    act(() => result.current.handleRetry());
+    await waitFor(() => expect(usedAtLoadStart).toHaveLength(3));
+
+    expect(usedAtLoadStart).toEqual([0, 0, 0]);
+  });
+
+  it('records a rate-limited history request once per retry pace', async () => {
+    mockFetchHistory.mockImplementation(async ({ onRateLimitWait }) => {
+      // The provider waits ten times at one pace, then goes on at a slower one.
+      for (let retry = 0; retry < 10; retry += 1) {
+        onRateLimitWait?.(5000);
+      }
+      onRateLimitWait?.(30_000);
+      onRateLimitWait?.(30_000);
+      return buildResponse(100, 100_000);
+    });
+    renderHook(() =>
+      useTradingViewNativeKLine({ source: buildPerpsSource('BTC') }),
+    );
+    await waitFor(() => expect(mockFetchHistory).toHaveBeenCalled());
+
+    const waits = mockEmitTradingViewNativeDebugEvent.mock.calls
+      .map(([event]) => event)
+      .filter(({ name }) => name === 'history.request.rate-limited');
+    const firstRequestWaits = waits.filter(
+      ({ details }) => details?.requestId === waits[0]?.details?.requestId,
+    );
+    expect(
+      firstRequestWaits.map(({ details, level }) => [
+        details?.retryDelayMs,
+        level,
+      ]),
+    ).toEqual([
+      [5000, 'warning'],
+      [30_000, 'warning'],
+    ]);
+    // The request's start event carries the same id.
+    expect(mockEmitTradingViewNativeDebugEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.objectContaining({
+          requestId: waits[0]?.details?.requestId,
+        }),
+        name: 'history.request',
+      }),
     );
   });
 
@@ -6466,6 +6540,49 @@ describe('TradingViewNative K-line data state machine', () => {
     expect(result.current.points.map((point) => point.c)).toEqual([100, 110]);
   });
 
+  it('raises no toast for the full window or the warmup of a polling request', async () => {
+    jest.useFakeTimers();
+    mockInitialHistoryRequestCandleCount = 2;
+    mockHistoryRequestCandleCount = 10;
+    const latest = buildResponse(100, Math.floor(Date.now() / 1000) - 60);
+    const empty = { points: [], total: 0 };
+    mockFetchHistory
+      // Opening the chart: the short window, then the indicator warmup.
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce(empty)
+      // First tick: no candles in the short window, so the full one follows.
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce(latest)
+      // Second tick: the short window and the warmup again.
+      .mockResolvedValueOnce(latest)
+      .mockResolvedValueOnce(empty);
+    renderHook(() =>
+      useTradingViewNativeKLine({ source: { kind: 'asset', assetId: 'doge' } }),
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+
+    expect(
+      mockFetchHistory.mock.calls.map(
+        ([{ autoHandleError, interval, timeFrom, timeTo }]) => [
+          Math.round((timeTo - timeFrom) / interval.seconds),
+          autoHandleError,
+        ],
+      ),
+    ).toEqual([
+      [2, undefined],
+      [10, undefined],
+      [2, false],
+      [10, false],
+      [2, false],
+      [10, false],
+    ]);
+  });
+
   it('does not replace a slow Asset history request with a polling request', async () => {
     jest.useFakeTimers();
     const initialRequest =
@@ -6503,6 +6620,48 @@ describe('TradingViewNative K-line data state machine', () => {
     });
     expect(mockFetchHistory).toHaveBeenCalledTimes(2);
     expect(result.current.points.map((point) => point.c)).toEqual([100, 110]);
+  });
+
+  it('skips a polling request while time navigation loads another interval', async () => {
+    jest.useFakeTimers();
+    const navigation =
+      createDeferred<ITradingViewNativeHistoryResponse | null>();
+    mockFetchHistory
+      .mockResolvedValueOnce(buildResponse(100, 1_000_000))
+      .mockReturnValueOnce(navigation.promise)
+      .mockRejectedValue(new Error('refresh failed'));
+    const { result } = renderHook(() =>
+      useTradingViewNativeKLine({ source: buildMarketSource() }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.points[0]?.c).toBe(100);
+
+    act(() =>
+      result.current.handleIntervalChange('1', {
+        skipNextHistoryRequest: true,
+      }),
+    );
+    act(() => {
+      void result.current.handleViewportTargetChange({
+        kind: 'timestamp',
+        timestamp: 500_000,
+      });
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    // A refresh that fails here would put the previous interval back.
+    expect(mockFetchHistory).toHaveBeenCalledTimes(2);
+    expect(result.current.intervalConfig.activeInterval).toBe('1');
+
+    await act(async () => {
+      navigation.resolve(buildResponse(80, 500_000));
+      await navigation.promise;
+    });
+    expect(result.current.candleIntervalSeconds).toBe(60);
+    expect(result.current.points.map((point) => point.t)).toEqual([500_000]);
   });
 
   it('keeps a quiet healthy subscription live without advancing price freshness', async () => {
