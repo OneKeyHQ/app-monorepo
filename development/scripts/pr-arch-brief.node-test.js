@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 
 const { selectTriggeredRules } = require('./arch-brief-rules');
 const {
@@ -13,11 +14,16 @@ const {
   DEFAULT_REASONING_EFFORT,
   SCHEMA_VERSION,
   analyzeArchWithModel,
+  buildFindingKey,
+  buildFindingLedger,
   buildInlineReviewComments,
+  computeSemanticDigest,
   createRepoTools,
   encodeBriefPayload,
+  evaluateGateCompatibility,
   extractArchFacts,
   parseArchBriefComment,
+  parseAuthorizedWaivers,
   parsePrDiff,
   renderArchBriefComment,
   shouldRunLlm,
@@ -114,6 +120,7 @@ test('builds inline review comments only for actionable items anchored in the di
     diffFiles,
   );
 
+  // NEEDS_DECISION stays in the sticky Architect table + gateSignals (never inline).
   assert.deepEqual(
     comments.map(({ path: commentPath, line, side }) => [
       commentPath,
@@ -124,7 +131,6 @@ test('builds inline review comments only for actionable items anchored in the di
       [filePath, 6, 'RIGHT'],
       [filePath, 25, 'LEFT'],
       [filePath, 5, 'RIGHT'],
-      [filePath, 26, 'RIGHT'],
       [filePath, 6, 'RIGHT'],
     ],
   );
@@ -132,10 +138,9 @@ test('builds inline review comments only for actionable items anchored in the di
   assert.match(comments[0].body, /改动依据.*新增重试入口/);
   assert.match(comments[2].body, /待核查.*确认重试时机/);
   assert.match(comments[2].body, /证据可能不足/);
-  assert.match(comments[3].body, /待决策.*是否拆分改动/);
-  assert.match(comments[4].body, /onekey-pr-arch-brief-evidence:pending/);
-  assert.match(comments[4].body, /请在本线程完整举证/);
-  assert.match(comments[4].body, /基线与当前提交.*证实.*排除.*仍待验证/);
+  assert.match(comments[3].body, /onekey-pr-arch-brief-evidence:pending/);
+  assert.match(comments[3].body, /请在本线程完整举证/);
+  assert.match(comments[3].body, /基线与当前提交.*证实.*排除.*仍待验证/);
 });
 
 test('anchors exclude JSX and block comment text on both diff sides', () => {
@@ -1075,6 +1080,7 @@ test('handles ++/-- hunk lines, allows hd-core import type, detects web-only asy
     mode: 'full_llm',
     baseSha: 'base-old',
     inputDigest: 'stale-digest',
+    semanticDigest: 'stale-semantic-digest',
   };
   const refreshed = await analyzeArchWithModel(facts, triggered, {
     repoRoot,
@@ -1143,4 +1149,1043 @@ test('CLI skips stale runs when --expected-head-sha does not match PR head', (t)
   const written = JSON.parse(fs.readFileSync(outJson, 'utf8'));
   assert.equal(written.stale, true);
   assert.match(written.staleReason, /event_head_mismatch/);
+});
+
+test('workflow report publisher deduplicates inline comments by trusted bot (ruleId, path) across rewordings, line shifts, and outdated threads', async () => {
+  const workflowText = fs.readFileSync(
+    path.join(__dirname, '../../.github/workflows/pr-arch-brief.yml'),
+    'utf8',
+  );
+  const scriptMatch = workflowText.match(/script:\s*\|\n([\s\S]+)$/);
+  assert.ok(scriptMatch, 'Expected report github-script block in workflow');
+  const scriptBody = scriptMatch[1]
+    .split('\n')
+    .map((line) => line.replace(/^ {12}/, ''))
+    .join('\n');
+
+  const pathA = 'packages/kit/src/views/Send/AutoSizeInput.native.tsx';
+  const pathB =
+    'packages/kit/src/components/AmountKeypad/AmountKeypadPanel.tsx';
+  const pathC = 'packages/kit/src/views/Swap/SwapAmountKeypad.native.tsx';
+  const existingComments = [
+    {
+      user: { login: 'github-actions[bot]', type: 'Bot' },
+      in_reply_to_id: null,
+      path: pathA,
+      line: null, // outdated/resolved thread on GitHub REST API
+      body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nOld wording',
+    },
+    {
+      // Spoofed non-bot user pasting the marker must NOT suppress bot comment on pathB
+      user: { login: 'spoof-user', type: 'User' },
+      in_reply_to_id: null,
+      path: pathB,
+      line: 98,
+      body: '<!-- onekey-pr-arch-brief-inline:XPLAT-03:NEEDS_VERIFY -->\nSpoofed root',
+    },
+    {
+      user: { login: 'github-actions[bot]', type: 'Bot' },
+      in_reply_to_id: 123, // reply, not a root comment
+      path: pathC,
+      line: 42,
+      body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nReply only',
+    },
+  ];
+  const briefPayload = {
+    headSha: 'head-pub-1',
+    stale: false,
+    inlineComments: [
+      {
+        path: pathA,
+        line: 134,
+        side: 'RIGHT',
+        body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nBrand new reworded body',
+      },
+      {
+        path: pathB,
+        line: 98,
+        side: 'RIGHT',
+        body: '<!-- onekey-pr-arch-brief-inline:XPLAT-03:NEEDS_VERIFY -->\nFirst bot comment on pathB',
+      },
+      {
+        path: pathB,
+        line: 102,
+        side: 'RIGHT',
+        body: '<!-- onekey-pr-arch-brief-inline:XPLAT-03:NEEDS_VERIFY -->\nDuplicate within same batch',
+      },
+      {
+        path: pathC,
+        line: 42,
+        side: 'RIGHT',
+        body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nSame rule on different path',
+      },
+    ],
+  };
+
+  let createdReview = null;
+  const fakeFs = {
+    readFileSync(filePath) {
+      if (filePath === '/tmp/pr-arch-brief.json') {
+        return JSON.stringify(briefPayload);
+      }
+      if (filePath === '/tmp/pr-arch-brief.md') {
+        return '<!-- onekey-pr-arch-brief -->\nsummary';
+      }
+      assert.fail(`Unexpected read: ${filePath}`);
+    },
+  };
+  const fakeGithub = {
+    async paginate(fn) {
+      return fn();
+    },
+    rest: {
+      issues: {
+        listComments: async () => [],
+        createComment: async () => ({
+          data: { id: 1, html_url: 'https://example.test/pr#1' },
+        }),
+        updateComment: async () => ({}),
+      },
+      pulls: {
+        get: async () => ({
+          data: { state: 'open', draft: false, head: { sha: 'head-pub-1' } },
+        }),
+        listReviewComments: async () => existingComments,
+        createReview: async (payload) => {
+          createdReview = payload;
+        },
+        createReviewComment: async () => {},
+      },
+    },
+  };
+  const fakeCore = {
+    info: () => {},
+    warning: () => {},
+    summary: {
+      addRaw() {
+        return this;
+      },
+      write: async () => {},
+    },
+  };
+
+  const runner = vm.runInNewContext(
+    `(async ({ require, process, context, github, core }) => {\n${scriptBody}\n})`,
+    {},
+  );
+  await runner({
+    require: (id) => (id === 'fs' ? fakeFs : require(id)),
+    process: { env: { SHOULD_POST: 'true' } },
+    context: {
+      repo: { owner: 'OneKeyHQ', repo: 'app-monorepo' },
+      payload: {
+        pull_request: { number: 15_180, head: { sha: 'head-pub-1' } },
+      },
+    },
+    github: fakeGithub,
+    core: fakeCore,
+  });
+
+  assert.ok(createdReview, 'Expected workflow publisher to submit review');
+  assert.deepEqual(
+    Array.from(createdReview.comments, (c) => [c.path, c.line]),
+    [
+      [pathB, 98],
+      [pathC, 42],
+    ],
+  );
+});
+
+test('reuses semantic cache across base merges, relocates shifted diff anchors, and refreshes ledger without LLM calls', async () => {
+  const filePath = 'packages/components/src/primitives/Button/index.tsx';
+  const kitPath =
+    'packages/kit/src/views/Send/pages/SendAmountInput/SendAmountInputContainer.tsx';
+  const makeDiff = (offset) =>
+    [
+      `diff --git a/${filePath} b/${filePath}`,
+      `--- a/${filePath}`,
+      `+++ b/${filePath}`,
+      `@@ -${offset},1 +${offset},2 @@`,
+      ' export function Button() {',
+      '+  const haptic = usePressHaptic();',
+      `diff --git a/${kitPath} b/${kitPath}`,
+      `--- a/${kitPath}`,
+      `+++ b/${kitPath}`,
+      '@@ -1,1 +1,2 @@',
+      ' export const Panel = () => null;',
+      '+export const useKeypad = () => true;',
+    ].join('\n');
+
+  const factsV1 = extractArchFacts({
+    number: 15_157,
+    baseRefOid: 'base-1',
+    headRefOid: 'head-1',
+    title: 'feat: button press haptic',
+    body: 'Adds press haptic provider',
+    diffText: makeDiff(10),
+  });
+  const rulesV1 = selectTriggeredRules(factsV1);
+  let apiCalls = 0;
+  const briefV1 = await analyzeArchWithModel(factsV1, rulesV1, {
+    apiKey: 'mock-key',
+    fetchImpl: async () => {
+      apiCalls += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          status: 'completed',
+          output: [
+            {
+              type: 'message',
+              role: 'assistant',
+              content: [
+                {
+                  type: 'output_text',
+                  text: JSON.stringify({
+                    summary: {
+                      oneLineIntent: 'Add haptic context to Button',
+                      rootCauseAssessment: 'root_cause',
+                      rootCauseRationale: 'Direct context wiring',
+                      overallRisk: 'MEDIUM',
+                    },
+                    items: [
+                      {
+                        ruleId: 'SCOPE-01',
+                        status: 'NEEDS_DECISION',
+                        severity: 'P1',
+                        owner: 'architect',
+                        files: [filePath],
+                        diffAnchor: {
+                          path: filePath,
+                          line: 11,
+                          side: 'RIGHT',
+                          quote: 'const haptic = usePressHaptic();',
+                        },
+                        changeEvidence: 'Button reads haptic context.',
+                        finding: '基础 Button 新增触感上下文依赖。',
+                        directive: null,
+                        questionForFinder: null,
+                        decisionQuestion:
+                          '是否接受 Button 全局读取触感 Context？',
+                        verifyHint: '核对 Button 影响面。',
+                      },
+                    ],
+                    contextForFinders: {
+                      runtimeScope: 'main',
+                      touchedBoundaries: ['shared_ui_component'],
+                      focusAreas: ['Button'],
+                      outOfScope: [],
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        }),
+      };
+    },
+  });
+  assert.equal(apiCalls, 1);
+  assert.equal(briefV1.health.status, 'ok');
+  assert.equal(briefV1.gateSignals.recommendedAction, 'review_decisions');
+  assert.equal(briefV1.gateSignals.openDecisions.length, 1);
+  // NEEDS_DECISION must not emit inline comments.
+  assert.equal(buildInlineReviewComments(briefV1, factsV1.diffFiles).length, 0);
+
+  // Simulate `Merge branch 'x'`: baseSha, headSha, and line numbers all shift (+40 lines),
+  // while the PR's semantic diff is identical + an OWNER replies `Approve SCOPE-01`.
+  const factsV2 = extractArchFacts({
+    number: 15_157,
+    baseRefOid: 'base-2-after-merge-x',
+    headRefOid: 'head-2-after-merge-x',
+    title: 'feat: button press haptic',
+    body: 'Adds press haptic provider',
+    diffText: makeDiff(50),
+  });
+  const rulesV2 = selectTriggeredRules(factsV2);
+  assert.equal(
+    computeSemanticDigest(factsV1, rulesV1),
+    computeSemanticDigest(factsV2, rulesV2),
+  );
+
+  const waivers = parseAuthorizedWaivers([
+    {
+      user: { login: 'random-bot', type: 'Bot' },
+      author_association: 'NONE',
+      body: 'Approve SCOPE-01: should be ignored',
+    },
+    {
+      user: { login: 'huhuanming', type: 'User' },
+      author_association: 'OWNER',
+      body: 'Approve SCOPE-01: acceptable tradeoff for keypad slot CTA',
+    },
+  ]);
+  assert.equal(waivers.length, 1);
+  assert.equal(waivers[0].by, 'huhuanming');
+
+  const briefV2 = await analyzeArchWithModel(factsV2, rulesV2, {
+    cache: briefV1,
+    priorContext: { waivers, reviewThreads: [], totalReviewThreads: 1 },
+    apiKey: 'mock-key',
+    fetchImpl: async () => {
+      assert.fail('Semantic cache hit must not call LLM API');
+    },
+  });
+  assert.equal(briefV2.cached, true);
+  assert.equal(briefV2.cacheHitType, 'semantic');
+  assert.equal(briefV2.headSha, 'head-2-after-merge-x');
+  assert.equal(briefV2.items[0].diffAnchor.line, 51);
+  assert.equal(briefV2.gateSignals.openDecisions.length, 0);
+  assert.equal(briefV2.gateSignals.waived.length, 1);
+  assert.equal(briefV2.gateSignals.recommendedAction, 'pass');
+  const renderedV2 = renderArchBriefComment(briefV2);
+  assert.match(renderedV2, /语义缓存命中/);
+  assert.match(renderedV2, /架构账本记录/);
+  assert.match(renderedV2, /WAIVED/);
+  // Waived decision must not still appear in the active Architect table.
+  assert.doesNotMatch(renderedV2, /Architect 待拍板决策/);
+});
+
+test('retries with fallbackModel on quota exhaustion and degrades cleanly to Layer A with health + gateSignals', async () => {
+  const filePath = 'packages/components/src/primitives/Button/index.tsx';
+  const diffText = [
+    `diff --git a/${filePath} b/${filePath}`,
+    '@@ -1 +1,2 @@',
+    ' export const Button = () => null;',
+    '+export const ButtonPressHapticProvider = () => null;',
+  ].join('\n');
+  const facts = extractArchFacts({
+    number: 15_200,
+    baseRefOid: 'b1',
+    headRefOid: 'h1',
+    title: 'feat: button provider',
+    body: '',
+    diffText,
+  });
+  const rules = selectTriggeredRules(facts);
+
+  // Case 1: primary hits quota_exhausted -> fallbackModel succeeds.
+  const attemptedModels = [];
+  const recovered = await analyzeArchWithModel(facts, rules, {
+    apiKey: 'mock-key',
+    model: 'gpt-6.2-sol',
+    fallbackModel: 'gpt-5-mini',
+    fetchImpl: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      attemptedModels.push(payload.model);
+      if (payload.model === 'gpt-6.2-sol') {
+        return {
+          ok: false,
+          status: 429,
+          text: async () => '{"error":{"code":"insufficient_quota"}}',
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          status: 'completed',
+          output: [
+            {
+              type: 'message',
+              role: 'assistant',
+              content: [
+                {
+                  type: 'output_text',
+                  text: JSON.stringify({
+                    summary: {
+                      oneLineIntent: 'Fallback model brief',
+                      rootCauseAssessment: 'root_cause',
+                      rootCauseRationale: 'Checked via fallback model.',
+                      overallRisk: 'MEDIUM',
+                    },
+                    items: [],
+                    contextForFinders: {
+                      runtimeScope: 'main',
+                      touchedBoundaries: ['shared_ui_component'],
+                      focusAreas: [],
+                      outOfScope: [],
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        }),
+      };
+    },
+  });
+  assert.deepEqual(attemptedModels, ['gpt-6.2-sol', 'gpt-5-mini']);
+  assert.equal(recovered.mode, 'full_llm');
+  assert.equal(recovered.model, 'gpt-5-mini');
+  assert.equal(recovered.health.status, 'ok');
+  assert.equal(recovered.health.fallbackAttempted, true);
+
+  // Case 2: both primary and fallback exhaust quota -> Layer A degraded with explicit health.
+  const degraded = await analyzeArchWithModel(facts, rules, {
+    apiKey: 'mock-key',
+    model: 'gpt-6.2-sol',
+    fallbackModel: 'gpt-5-mini',
+    fetchImpl: async () => ({
+      ok: false,
+      status: 429,
+      text: async () => '{"error":{"code":"insufficient_quota"}}',
+    }),
+  });
+  assert.equal(degraded.mode, 'layer_a_only');
+  assert.equal(degraded.fallbackReason, 'quota_exhausted');
+  assert.equal(degraded.health.status, 'degraded');
+  assert.equal(degraded.health.reason, 'quota_exhausted');
+  assert.equal(degraded.health.fallbackAttempted, true);
+  assert.equal(degraded.gateSignals.recommendedAction, 'degraded_fallback');
+  assert.match(renderArchBriefComment(degraded), /降级/);
+});
+
+test('suppresses SCOPE-05 split nagging in converging stage and tracks FIXED/ACKNOWLEDGED ledger + gate compatibility CLI', async (t) => {
+  const filePath = 'packages/kit/src/views/Send/AutoSizeInput.native.tsx';
+  const diffText = [
+    `diff --git a/${filePath} b/${filePath}`,
+    '@@ -1 +1,2 @@',
+    ' export const a = 1;',
+    '+export const b = 2;',
+  ].join('\n');
+  const facts = extractArchFacts({
+    number: 15_201,
+    baseRefOid: 'b1',
+    headRefOid: 'h2',
+    title: 'feat: large converging PR',
+    body: '',
+    diffText,
+  });
+  // Synthetic rules for converging-stage filtering and acknowledged thread tracking
+  const syntheticRules = [
+    {
+      id: 'SCOPE-05',
+      dimension: 'scope_hygiene',
+      title: 'PR 体积可审计性与过度测试',
+      defaultOwner: 'architect',
+      defaultSeverity: 'P1',
+      reasons: ['large_diff'],
+      files: [filePath],
+      question: '是否拆 PR？',
+      verifyHint: '拆 PR',
+    },
+    {
+      id: 'XPLAT-01',
+      dimension: 'cross_platform',
+      title: '三端同构与平台实现对称性',
+      defaultOwner: 'finder',
+      defaultSeverity: 'P1',
+      reasons: ['platform_asymmetry'],
+      files: [filePath],
+      question: '核查两端行为',
+      verifyHint: '真机验证',
+    },
+  ];
+  const priorCache = {
+    schema: SCHEMA_VERSION,
+    runCount: 2,
+    ledger: [
+      {
+        findingKey: buildFindingKey('SCOPE-03', 'packages/kit/src/old.ts'),
+        ruleId: 'SCOPE-03',
+        path: 'packages/kit/src/old.ts',
+        state: 'OPEN',
+        summary: 'Old cross-view dependency',
+      },
+      {
+        findingKey: buildFindingKey('SCOPE-05', 'PR'),
+        ruleId: 'SCOPE-05',
+        path: null,
+        state: 'OPEN',
+        summary: 'Large PR size',
+      },
+    ],
+  };
+  const priorContext = {
+    totalReviewThreads: 12,
+    commitCount: 20,
+    waivers: [],
+    reviewThreads: [
+      {
+        path: filePath,
+        author: 'github-actions',
+        authorType: 'Bot',
+        isArchBrief: true,
+        ruleId: 'XPLAT-01',
+        isResolved: true,
+        latestReply: 'Conclusion: 证实 (by design) due to RN Android IME.',
+        latestReplyAuthor: 'franco-chan',
+        latestReplyAuthorType: 'User',
+        latestReplyAuthorAssociation: 'MEMBER',
+      },
+    ],
+  };
+
+  const brief = await analyzeArchWithModel(facts, syntheticRules, {
+    cache: priorCache,
+    priorContext,
+    layerAOnly: true,
+  });
+  assert.equal(brief.prStage, 'converging');
+  assert.equal(
+    brief.items.some((item) => item.ruleId === 'SCOPE-05'),
+    false,
+  );
+  // SCOPE-05 was skipped in converging stage so it must be DEFERRED, never FIXED.
+  assert.deepEqual(brief.gateSignals.resolvedFixes, ['SCOPE-03']);
+  assert.equal(
+    brief.ledger.find((entry) => entry.ruleId === 'SCOPE-05')?.state,
+    'DEFERRED',
+  );
+  assert.equal(brief.gateSignals.acknowledgedRisks.length, 1);
+  assert.equal(brief.gateSignals.acknowledgedRisks[0].ruleId, 'XPLAT-01');
+  // ACKNOWLEDGED items must not re-emit inline comments.
+  assert.equal(buildInlineReviewComments(brief, facts.diffFiles).length, 0);
+
+  // Verify gate compatibility helper (including same-head semantic mismatch) and CLI --gate-report
+  const exactGate = evaluateGateCompatibility(brief, { headSha: 'h2' });
+  assert.equal(exactGate.compatible, true);
+  assert.equal(exactGate.matchType, 'exact_head');
+  const mismatchGate = evaluateGateCompatibility(brief, {
+    headSha: 'h2',
+    semanticDigest: 'different-pr-body-digest',
+  });
+  assert.equal(mismatchGate.compatible, false);
+  assert.equal(mismatchGate.matchType, 'semantic_mismatch');
+  const staleGate = evaluateGateCompatibility(brief, { headSha: 'h-other' });
+  assert.equal(staleGate.compatible, false);
+  assert.equal(staleGate.matchType, 'stale');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-arch-gate-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mdPath = path.join(dir, 'brief.md');
+  fs.writeFileSync(mdPath, renderArchBriefComment(brief), 'utf8');
+  const cliOut = execFileSync(
+    process.execPath,
+    [
+      path.join(__dirname, 'pr-arch-brief.js'),
+      '--parse-comment-file',
+      mdPath,
+      '--gate-report',
+      '--expected-head-sha',
+      'h2',
+    ],
+    { encoding: 'utf8' },
+  );
+  const parsedGate = JSON.parse(cliOut);
+  assert.equal(parsedGate.compatible, true);
+  assert.equal(parsedGate.matchType, 'exact_head');
+  assert.equal(parsedGate.health.status, 'skipped');
+  assert.deepEqual(parsedGate.gateSignals.resolvedFixes, ['SCOPE-03']);
+});
+
+test('enforces strict bot origin, authorized conclusive replies, and explicit approval for decisions in buildFindingLedger', () => {
+  const decisionPath = 'packages/components/src/primitives/Button/index.tsx';
+  const verifyPath = 'packages/kit/src/views/Send/AutoSizeInput.native.tsx';
+  const items = [
+    {
+      ruleId: 'SCOPE-01',
+      status: 'NEEDS_DECISION',
+      severity: 'P1',
+      owner: 'architect',
+      files: [decisionPath],
+      finding: 'Button context change',
+      decisionQuestion: 'Approve Button provider?',
+    },
+    {
+      ruleId: 'XPLAT-01',
+      status: 'NEEDS_VERIFY',
+      severity: 'P1',
+      owner: 'finder',
+      files: [verifyPath],
+      finding: 'Android paste asymmetry',
+      questionForFinder: 'Verify single-digit paste',
+    },
+  ];
+
+  // 1. Ordinary resolved reply on bot thread cannot close NEEDS_DECISION;
+  //    spoofed user thread or unauthorized/inconclusive reply cannot close NEEDS_VERIFY.
+  const ledgerBlocked = buildFindingLedger(items, {
+    priorContext: {
+      waivers: [],
+      reviewThreads: [
+        {
+          path: decisionPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'SCOPE-01',
+          isResolved: true,
+          latestReply: 'This stays as is for this pull request.',
+          latestReplyAuthor: 'author-dev',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'MEMBER',
+        },
+        {
+          path: verifyPath,
+          author: 'external-user',
+          authorType: 'User',
+          isArchBrief: true, // spoofed flag must be ignored
+          ruleId: 'XPLAT-01',
+          isResolved: true,
+          latestReply: '结论：证实 (by design)',
+          latestReplyAuthor: 'maintainer',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'OWNER',
+        },
+        {
+          path: verifyPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'XPLAT-01',
+          isResolved: false,
+          latestReply: '仍待验证：尚未完成调用链核查。',
+          latestReplyAuthor: 'maintainer',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'MEMBER',
+        },
+        {
+          path: verifyPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'XPLAT-01',
+          isResolved: false,
+          latestReply: 'Not confirmed on Android yet; 未证实.',
+          latestReplyAuthor: 'maintainer',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'MEMBER',
+        },
+        {
+          path: verifyPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'XPLAT-01',
+          isResolved: false,
+          latestReply: '结论：排除',
+          latestReplyAuthor: 'untrusted-commenter',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'NONE',
+        },
+      ],
+    },
+  });
+  assert.equal(
+    ledgerBlocked.find((e) => e.ruleId === 'SCOPE-01').state,
+    'OPEN',
+  );
+  assert.equal(
+    ledgerBlocked.find((e) => e.ruleId === 'XPLAT-01').state,
+    'OPEN',
+  );
+
+  // 2. Long >400-char evidence mentioning past uncertainty but ending in Conclusion: 证实
+  //    followed by a thank-you reply still settles.
+  const longEvidence = `Previously unconfirmed on Android.\n${'Evidence details from source trace. '.repeat(12)}\nConclusion: 证实 (by design)`;
+  const ledgerSettled = buildFindingLedger(items, {
+    priorContext: {
+      waivers: [],
+      reviewThreads: [
+        {
+          path: verifyPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'XPLAT-01',
+          isResolved: true,
+          latestReply: 'Thanks for confirming!',
+          latestReplyAuthor: 'author-dev',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'MEMBER',
+          replies: [
+            {
+              body: longEvidence,
+              author: 'reviewer-dev',
+              authorType: 'User',
+              authorAssociation: 'MEMBER',
+            },
+            {
+              body: 'Thanks for confirming!',
+              author: 'author-dev',
+              authorType: 'User',
+              authorAssociation: 'MEMBER',
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const settledVerification = ledgerSettled.find(
+    (e) => e.ruleId === 'XPLAT-01',
+  );
+  assert.equal(settledVerification.state, 'ACKNOWLEDGED');
+  assert.equal(settledVerification.resolvedBy, 'reviewer-dev');
+  assert.match(settledVerification.resolutionNote, /Conclusion: 证实/);
+
+  // 3. Authorized retraction after an earlier conclusive verdict reopens to OPEN.
+  const ledgerRetracted = buildFindingLedger(items, {
+    priorContext: {
+      waivers: [],
+      reviewThreads: [
+        {
+          path: verifyPath,
+          author: 'github-actions',
+          authorType: 'Bot',
+          ruleId: 'XPLAT-01',
+          isResolved: false,
+          latestReply: 'Conclusion: 仍待验证 — need real device recheck.',
+          latestReplyAuthor: 'reviewer-dev',
+          latestReplyAuthorType: 'User',
+          latestReplyAuthorAssociation: 'MEMBER',
+          replies: [
+            {
+              body: 'Conclusion: 证实 (by design)',
+              author: 'reviewer-dev',
+              authorType: 'User',
+              authorAssociation: 'MEMBER',
+            },
+            {
+              body: 'Conclusion: 仍待验证 — need real device recheck.',
+              author: 'reviewer-dev',
+              authorType: 'User',
+              authorAssociation: 'MEMBER',
+            },
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(
+    ledgerRetracted.find((e) => e.ruleId === 'XPLAT-01').state,
+    'OPEN',
+  );
+});
+
+test('compacts 24-rule Chinese briefs within embedded byte limit and reconstructs gateSignals on parse', async () => {
+  const chineseDesc =
+    '跨平台金额输入路径在状态切换与异步刷新后可能产生显示值与提交值不一致的风险，需要结合调用链与真机行为核查边界条件。';
+  const statuses = ['FAIL', 'NEEDS_VERIFY', 'NEEDS_DECISION'];
+  const ownersByStatus = {
+    FAIL: 'fixer',
+    NEEDS_VERIFY: 'finder',
+    NEEDS_DECISION: 'architect',
+  };
+  const items = Array.from({ length: 24 }, (_, idx) => {
+    const id = `RULE-${String(idx + 1).padStart(2, '0')}`;
+    const status = statuses[idx % 3];
+    return {
+      ruleId: id,
+      dimension: 'scope_hygiene',
+      title: `架构规则检查项 ${idx + 1}`,
+      status,
+      severity: 'P1',
+      owner: ownersByStatus[status],
+      files: [
+        `packages/kit/src/views/Module${idx + 1}/Component${idx + 1}.tsx`,
+      ],
+      diffAnchor: null,
+      changeEvidence: chineseDesc,
+      finding: `${id}: ${chineseDesc}`,
+      directive: status === 'FAIL' ? `修复指令：${chineseDesc}` : null,
+      questionForFinder:
+        status === 'NEEDS_VERIFY' ? `核查问题：${chineseDesc}` : null,
+      decisionQuestion:
+        status === 'NEEDS_DECISION' ? `待决问题：${chineseDesc}` : null,
+      verifyHint: `验证方式：${chineseDesc}`,
+    };
+  });
+  const ledger = buildFindingLedger(items);
+  const brief = {
+    schema: SCHEMA_VERSION,
+    prNumber: 15_180,
+    baseSha: 'base-sha',
+    headSha: 'head-sha',
+    inputDigest: 'in-digest',
+    semanticDigest: 'sem-digest',
+    prStage: 'early',
+    runCount: 1,
+    mode: 'full_llm',
+    model: DEFAULT_MODEL,
+    fallbackReason: null,
+    health: {
+      status: 'ok',
+      mode: 'full_llm',
+      reason: null,
+      primaryModel: DEFAULT_MODEL,
+      usedModel: DEFAULT_MODEL,
+      fallbackAttempted: false,
+      priorContextIncomplete: false,
+      priorContextWarnings: [],
+    },
+    summary: {
+      oneLineIntent: chineseDesc,
+      rootCauseAssessment: 'root_cause',
+      rootCauseRationale: chineseDesc,
+      overallRisk: 'HIGH',
+    },
+    stats: {
+      changedFiles: 24,
+      additions: 1200,
+      deletions: 300,
+      packages: ['kit', 'components'],
+      triggeredRuleCount: 24,
+    },
+    items,
+    ledger,
+    contextForFinders: {
+      runtimeScope: 'both (main + bg)',
+      touchedBoundaries: ['shared_ui_component', 'storage_or_mmkv'],
+      focusAreas: items.map((i) => `${i.ruleId}: ${chineseDesc}`),
+      outOfScope: [chineseDesc],
+    },
+  };
+  brief.gateSignals = evaluateGateCompatibility(brief).gateSignals;
+
+  const encoded = encodeBriefPayload(brief);
+  assert.ok(
+    encoded.length <= 28_000,
+    `Expected compacted payload <= 28000 bytes, got ${encoded.length}`,
+  );
+  const markdown = renderArchBriefComment(brief);
+  assert.ok(
+    markdown.length < 65_536,
+    `Expected rendered markdown < 65536 chars, got ${markdown.length}`,
+  );
+  const decoded = parseArchBriefComment(markdown);
+  assert.ok(
+    decoded,
+    '24-rule Chinese brief must round-trip via parseArchBriefComment',
+  );
+  assert.equal(decoded.health.status, 'ok');
+  assert.equal(decoded.gateSignals.hardBlockers.length, 8);
+  assert.equal(decoded.gateSignals.openVerifications.length, 8);
+  assert.equal(decoded.gateSignals.openDecisions.length, 8);
+
+  // Verify compactedMinimal cache payloads are never reused as a full analysis cache hit.
+  const minimalCache = {
+    ...brief,
+    compactedMinimal: true,
+    items: brief.items.map((item) => ({
+      ruleId: item.ruleId,
+      status: item.status,
+      severity: item.severity,
+      owner: item.owner,
+      files: item.files.slice(0, 1),
+      finding: item.finding.slice(0, 24),
+    })),
+  };
+  const notReused = await analyzeArchWithModel(
+    extractArchFacts({
+      number: 15_180,
+      baseRefOid: 'base-sha',
+      headRefOid: 'head-sha',
+      title: 'feat: minimal cache guard',
+      body: '',
+      diffText: '',
+    }),
+    [],
+    { cache: minimalCache, layerAOnly: true },
+  );
+  assert.notEqual(notReused.cached, true);
+});
+
+test('invalidates semantic cache when an inspected non-diff dependency changes across base merge', async (t) => {
+  const repoRoot = createFixtureRepo(t);
+  const prFile = 'packages/components/src/primitives/Button/index.tsx';
+  const callerFile = 'packages/kit/src/views/Send/caller.ts';
+  fs.mkdirSync(path.join(repoRoot, path.dirname(prFile)), { recursive: true });
+  fs.mkdirSync(path.join(repoRoot, path.dirname(callerFile)), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(repoRoot, prFile),
+    'export function Button() {\n  return 1;\n}\n',
+  );
+  fs.writeFileSync(
+    path.join(repoRoot, callerFile),
+    'export const useCaller = () => "v1";\n',
+  );
+  execFileSync('git', ['add', '.'], { cwd: repoRoot });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repoRoot });
+
+  const makeDiff = (offset) =>
+    [
+      `diff --git a/${prFile} b/${prFile}`,
+      `--- a/${prFile}`,
+      `+++ b/${prFile}`,
+      `@@ -${offset},1 +${offset},2 @@`,
+      ' export function Button() {',
+      '+  return 1;',
+    ].join('\n');
+
+  const facts1 = extractArchFacts(
+    {
+      number: 15_210,
+      baseRefOid: 'base-a',
+      headRefOid: 'head-a',
+      title: 'feat: button',
+      body: '',
+      diffText: makeDiff(1),
+    },
+    { repoRoot },
+  );
+  const rules1 = selectTriggeredRules(facts1);
+
+  let llmCalls = 0;
+  const mockFetch = async (_url, init) => {
+    llmCalls += 1;
+    const req = JSON.parse(init.body);
+    const hasToolOutput = req.input.some(
+      (entry) => entry.type === 'function_call_output',
+    );
+    if (!hasToolOutput) {
+      return {
+        ok: true,
+        json: async () => ({
+          status: 'completed',
+          output: [
+            {
+              type: 'function_call',
+              call_id: 'call_read_caller',
+              name: 'read_file_lines',
+              arguments: JSON.stringify({
+                path: callerFile,
+                startLine: 1,
+                endLine: 5,
+              }),
+            },
+          ],
+        }),
+      };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [
+              {
+                type: 'output_text',
+                text: JSON.stringify({
+                  summary: {
+                    oneLineIntent: 'Button update',
+                    rootCauseAssessment: 'root_cause',
+                    rootCauseRationale: 'Checked caller.',
+                    overallRisk: 'LOW',
+                  },
+                  items: [],
+                  contextForFinders: {
+                    runtimeScope: 'main',
+                    touchedBoundaries: ['shared_ui_component'],
+                    focusAreas: [],
+                    outOfScope: [],
+                  },
+                }),
+              },
+            ],
+          },
+        ],
+      }),
+    };
+  };
+
+  const first = await analyzeArchWithModel(facts1, rules1, {
+    repoRoot,
+    apiKey: 'mock-key',
+    fetchImpl: mockFetch,
+  });
+  assert.equal(llmCalls, 2);
+  assert.equal(first.inspectedContext.length, 1);
+  assert.equal(first.inspectedContext[0].path, callerFile);
+
+  // Case A: base merge shifts line numbers only; inspected caller file is unchanged -> cache HIT.
+  const factsShiftOnly = extractArchFacts(
+    {
+      number: 15_210,
+      baseRefOid: 'base-b',
+      headRefOid: 'head-b',
+      title: 'feat: button',
+      body: '',
+      diffText: makeDiff(25),
+    },
+    { repoRoot },
+  );
+  const reused = await analyzeArchWithModel(
+    factsShiftOnly,
+    selectTriggeredRules(factsShiftOnly),
+    {
+      repoRoot,
+      cache: first,
+      apiKey: 'mock-key',
+      fetchImpl: async () => {
+        assert.fail(
+          'Expected semantic cache hit when inspected file is unchanged',
+        );
+      },
+    },
+  );
+  assert.equal(reused.cached, true);
+  assert.equal(reused.cacheHitType, 'semantic');
+
+  // Case B: base merge modifies the non-diff caller file that Layer B inspected -> cache INVALIDATED.
+  fs.writeFileSync(
+    path.join(repoRoot, callerFile),
+    'export const useCaller = () => "v2-breaking";\n',
+  );
+  execFileSync('git', ['add', callerFile], { cwd: repoRoot });
+  execFileSync('git', ['commit', '-m', 'base updates caller'], {
+    cwd: repoRoot,
+  });
+  const rerun = await analyzeArchWithModel(
+    factsShiftOnly,
+    selectTriggeredRules(factsShiftOnly),
+    {
+      repoRoot,
+      cache: first,
+      apiKey: 'mock-key',
+      fetchImpl: mockFetch,
+    },
+  );
+  assert.notEqual(rerun.cached, true);
+  assert.equal(llmCalls, 4);
+});
+
+test('marks priorContextIncomplete in health when CLI receives unreadable prior-context-file', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-arch-prior-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ctxPath = path.join(dir, 'context.json');
+  const badPriorPath = path.join(dir, 'bad-prior.json');
+  const outJson = path.join(dir, 'out.json');
+  fs.writeFileSync(
+    ctxPath,
+    JSON.stringify({
+      number: 15_220,
+      baseRefOid: 'b1',
+      headRefOid: 'h1',
+      title: 'feat: test incomplete prior',
+      body: '',
+      files: [],
+      diffText: '',
+    }),
+  );
+  fs.writeFileSync(badPriorPath, '{broken json', 'utf8');
+  execFileSync(
+    process.execPath,
+    [
+      path.join(__dirname, 'pr-arch-brief.js'),
+      '--context',
+      ctxPath,
+      '--prior-context-file',
+      badPriorPath,
+      '--layer-a-only',
+      '--out-json',
+      outJson,
+    ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  const written = JSON.parse(fs.readFileSync(outJson, 'utf8'));
+  assert.equal(written.health.priorContextIncomplete, true);
+  assert.deepEqual(written.health.priorContextWarnings, [
+    'prior_context_file_parse_failed',
+  ]);
 });
