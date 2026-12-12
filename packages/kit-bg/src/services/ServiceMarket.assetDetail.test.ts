@@ -122,6 +122,51 @@ describe('market asset detail reuse', () => {
     ).resolves.toBe(detail);
     expect(get).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    { code: 0, data: null },
+    { code: 123, data: detail },
+  ])(
+    'does not poison the cache with invalid normal responses',
+    async (invalidResponse) => {
+      const { service, get } = createService();
+      get
+        .mockResolvedValueOnce({ data: invalidResponse })
+        .mockResolvedValueOnce({ data: invalidResponse });
+
+      await expect(
+        service.fetchMarketAssetDetail({ assetId: 'btc' }),
+      ).resolves.toBe(invalidResponse.data);
+      await expect(
+        service.fetchMarketAssetDetail({
+          assetId: 'btc',
+          autoHandleError: false,
+        }),
+      ).rejects.toMatchObject({ autoToast: false });
+      expect(get).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('merges concurrent lookups with the same error handling mode', async () => {
+    const { service, get } = createService();
+    let resolveRequest: (value: {
+      data: { code: number; data: typeof detail };
+    }) => void = () => {};
+    const pendingResponse = new Promise<{
+      data: { code: number; data: typeof detail };
+    }>((resolve) => {
+      resolveRequest = resolve;
+    });
+    get.mockReturnValueOnce(pendingResponse);
+
+    const first = service.fetchMarketAssetDetail({ assetId: 'btc' });
+    const second = service.fetchMarketAssetDetail({ assetId: 'btc' });
+    resolveRequest({ data: { code: 0, data: detail } });
+
+    await expect(first).resolves.toBe(detail);
+    await expect(second).resolves.toBe(detail);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
 });
 
 it.each([

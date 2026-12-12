@@ -4,6 +4,7 @@
 // change between requests that start together, so share one answer per origin
 // for a short window and merge concurrent lookups.
 export const PROXY_PREFLIGHT_CACHE_TTL_MS = 3000;
+export const PROXY_PREFLIGHT_CACHE_MAX_ENTRIES = 128;
 
 type IProxyPreflightEntry = {
   expiresAt: number;
@@ -21,12 +22,23 @@ function getPreflightCacheKey(url: string): string | undefined {
 
 export function createProxyPreflightCache({
   ttlMs = PROXY_PREFLIGHT_CACHE_TTL_MS,
+  maxEntries = PROXY_PREFLIGHT_CACHE_MAX_ENTRIES,
   now = Date.now,
 }: {
   ttlMs?: number;
+  maxEntries?: number;
   now?: () => number;
 } = {}) {
   const entries = new Map<string, IProxyPreflightEntry>();
+  const entryLimit = Math.max(1, maxEntries);
+
+  function evictExpired(currentTime: number) {
+    for (const [entryKey, entry] of entries) {
+      if (entry.expiresAt <= currentTime) {
+        entries.delete(entryKey);
+      }
+    }
+  }
 
   function get(
     url: string,
@@ -37,14 +49,24 @@ export function createProxyPreflightCache({
     if (!key) {
       return query(url);
     }
+    const currentTime = now();
+    evictExpired(currentTime);
     const cached = entries.get(key);
-    if (cached && cached.expiresAt > now()) {
+    if (cached) {
       return cached.promise;
+    }
+    while (entries.size >= entryLimit) {
+      const oldestKey = entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      entries.delete(oldestKey);
     }
     const promise = query(url);
     // The window starts when the lookup starts, so an in-flight lookup is
     // shared, and a slow lookup cannot keep its answer alive longer.
-    const entry: IProxyPreflightEntry = { expiresAt: now() + ttlMs, promise };
+    const entry: IProxyPreflightEntry = {
+      expiresAt: currentTime + ttlMs,
+      promise,
+    };
     entries.set(key, entry);
     promise.catch(() => {
       // Failures keep their fail-closed handling per request; never reuse them.

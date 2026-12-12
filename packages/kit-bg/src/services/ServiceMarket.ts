@@ -112,6 +112,11 @@ class ServiceMarket extends ServiceBase {
     IMarketAssetDetailCacheEntry
   >();
 
+  private marketAssetDetailInFlight = new Map<
+    string,
+    Promise<IMarketAssetDetailData>
+  >();
+
   _fetchCategories = memoizee(
     async () => {
       const client = await this.getClient(EServiceEndpointEnum.Utility);
@@ -313,9 +318,20 @@ class ServiceMarket extends ServiceBase {
     if (cached && cached.expiresAt > Date.now()) {
       return cached.data;
     }
-    const data = await this.requestMarketAssetDetail(params);
-    this.rememberMarketAssetDetail({ ...params, currency }, data);
-    return data;
+    const inFlightKey = `${cacheKey}|${
+      params.autoHandleError === false ? 'silent' : 'default'
+    }`;
+    const inFlight = this.marketAssetDetailInFlight.get(inFlightKey);
+    if (inFlight) {
+      return inFlight;
+    }
+    const request = this.requestMarketAssetDetail(params).finally(() => {
+      if (this.marketAssetDetailInFlight.get(inFlightKey) === request) {
+        this.marketAssetDetailInFlight.delete(inFlightKey);
+      }
+    });
+    this.marketAssetDetailInFlight.set(inFlightKey, request);
+    return request;
   }
 
   private rememberMarketAssetDetail(
@@ -405,12 +421,17 @@ class ServiceMarket extends ServiceBase {
         },
         ...(autoHandleError === false ? { autoHandleError: false } : {}),
       });
-      if (
-        autoHandleError === false &&
-        ((response.data.code !== undefined && response.data.code !== 0) ||
-          !response.data.data)
-      ) {
+      const isValidResponse =
+        (response.data.code === undefined || response.data.code === 0) &&
+        Boolean(response.data.data);
+      if (autoHandleError === false && !isValidResponse) {
         throw new OneKeyLocalError('Market asset detail request failed');
+      }
+      if (isValidResponse) {
+        this.rememberMarketAssetDetail(
+          { assetId, variantId, currency },
+          response.data.data,
+        );
       }
       return response.data.data;
     } catch (error) {

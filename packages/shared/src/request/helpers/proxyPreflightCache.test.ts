@@ -98,4 +98,41 @@ describe('createProxyPreflightCache', () => {
     await cache.get('https://a.example.com', query);
     expect(query).toHaveBeenCalledTimes(2);
   });
+
+  it('evicts the oldest origin when exceeding maxEntries', async () => {
+    const clock = createClock();
+    const cache = createProxyPreflightCache({
+      ttlMs: 3000,
+      maxEntries: 2,
+      now: clock.now,
+    });
+    const query = jest.fn(async () => false);
+
+    await cache.get('https://a.example.com', query);
+    await cache.get('https://b.example.com', query);
+    await cache.get('https://c.example.com', query);
+    // a.example.com was evicted, b.example.com is still cached.
+    await cache.get('https://b.example.com', query);
+    await cache.get('https://a.example.com', query);
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+
+  it('prunes expired origins before applying maxEntries', async () => {
+    const clock = createClock();
+    const cache = createProxyPreflightCache({
+      ttlMs: 3000,
+      maxEntries: 2,
+      now: clock.now,
+    });
+    const query = jest.fn(async () => false);
+
+    await cache.get('https://a.example.com', query);
+    clock.advance(2000);
+    await cache.get('https://b.example.com', query);
+    clock.advance(1000);
+    // a.example.com expired, so adding c.example.com must keep b.example.com.
+    await cache.get('https://c.example.com', query);
+    await cache.get('https://b.example.com', query);
+    expect(query).toHaveBeenCalledTimes(3);
+  });
 });
