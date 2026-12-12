@@ -19,6 +19,8 @@ import {
   isSwapLimitHistoryTypeSupported,
   isSwapLimitOpenOrder,
   isSwapMarketHistoryItem,
+  resolveSwapIncomingFunds,
+  selectSwapIncomingOrders,
 } from './swapMarketHistory';
 
 const token: ISwapToken = {
@@ -316,5 +318,200 @@ describe('swapMarketHistory', () => {
     expect(recentTokenPairs[0].toToken).not.toHaveProperty('balanceParsed');
     expect(recentTokenPairs[0].toToken).not.toHaveProperty('fiatValue');
     expect(recentTokenPairs[0].toToken).not.toHaveProperty('price');
+  });
+});
+
+describe('swap incoming funds', () => {
+  const usdc = createToken('USDC', '0xUSDC', { networkId: 'evm--56' });
+  const receiver = '0xAbC123';
+
+  function createIncoming({
+    orderId,
+    status = ESwapTxHistoryStatus.PENDING,
+    toAmount = '1',
+    toToken = usdc,
+    to = receiver,
+    created = 1,
+  }: {
+    orderId: string;
+    status?: ESwapTxHistoryStatus;
+    toAmount?: string;
+    toToken?: ISwapToken;
+    to?: string;
+    created?: number;
+  }): ISwapTxHistory {
+    const item = createHistoryItem({
+      protocol: EProtocolOfExchange.SWAP,
+      toToken,
+      created,
+    });
+    return {
+      ...item,
+      status,
+      baseInfo: { ...item.baseInfo, toAmount },
+      txInfo: { ...item.txInfo, receiver: to },
+      swapInfo: { ...item.swapInfo, orderId },
+    };
+  }
+
+  it('selects orders paying the token to the receiver, newest first', () => {
+    const list = [
+      createIncoming({ orderId: 'old', created: 1 }),
+      createIncoming({
+        orderId: 'new',
+        created: 2,
+        to: receiver.toLowerCase(),
+      }),
+      createIncoming({ orderId: 'other-token', toToken: createToken('USDT') }),
+      createIncoming({ orderId: 'other-receiver', to: '0xdef' }),
+      null,
+    ];
+    expect(
+      selectSwapIncomingOrders({
+        swapHistoryPendingList: list,
+        token: { networkId: 'evm--56', contractAddress: '0xusdc' },
+        receiverAddress: receiver,
+      }).map((item) => item.swapInfo.orderId),
+    ).toEqual(['new', 'old']);
+    expect(
+      selectSwapIncomingOrders({
+        swapHistoryPendingList: list,
+        token: usdc,
+        receiverAddress: undefined,
+      }),
+    ).toEqual([]);
+  });
+
+  it('leaves private send, limit and TWAP orders out', () => {
+    const withProtocol = (orderId: string, protocol: EProtocolOfExchange) => ({
+      ...createIncoming({ orderId }),
+      protocol,
+    });
+    expect(
+      selectSwapIncomingOrders({
+        swapHistoryPendingList: [
+          createIncoming({ orderId: 'swap' }),
+          withProtocol('private', EProtocolOfExchange.PRIVATE_SEND),
+          withProtocol('limit', EProtocolOfExchange.LIMIT),
+          withProtocol('twap', EProtocolOfExchange.TWAP),
+        ],
+        token: usdc,
+        receiverAddress: receiver,
+      }).map((item) => item.swapInfo.orderId),
+    ).toEqual(['swap']);
+  });
+
+  it('sums pending orders', () => {
+    expect(
+      resolveSwapIncomingFunds({
+        orders: [
+          createIncoming({ orderId: 'a', toAmount: '2.9719' }),
+          createIncoming({ orderId: 'b', toAmount: '1.5' }),
+          createIncoming({ orderId: 'c', toAmount: 'bad' }),
+        ],
+        watchedKeys: new Set(),
+        dismissedKeys: new Set(),
+      }),
+    ).toMatchObject({ phase: 'pending', totalAmount: '4.4719' });
+  });
+
+  it('only reports settled orders that were watched while pending', () => {
+    const arrived = createIncoming({
+      orderId: 'a',
+      status: ESwapTxHistoryStatus.SUCCESS,
+    });
+    expect(
+      resolveSwapIncomingFunds({
+        orders: [arrived],
+        watchedKeys: new Set(),
+        dismissedKeys: new Set(),
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveSwapIncomingFunds({
+        orders: [arrived],
+        watchedKeys: new Set(['a']),
+        dismissedKeys: new Set(),
+      }),
+    ).toMatchObject({ phase: 'arrived', totalAmount: '1' });
+    expect(
+      resolveSwapIncomingFunds({
+        orders: [arrived],
+        watchedKeys: new Set(['a']),
+        dismissedKeys: new Set(['a']),
+      }),
+    ).toBeUndefined();
+  });
+
+  const phaseByStatus: [ESwapTxHistoryStatus, string | undefined][] = [
+    [ESwapTxHistoryStatus.PENDING, 'pending'],
+    [ESwapTxHistoryStatus.DEPOSIT_SUCCESS, 'pending'],
+    [ESwapTxHistoryStatus.SUCCESS, 'arrived'],
+    [ESwapTxHistoryStatus.PARTIALLY_FILLED, 'arrived'],
+    [ESwapTxHistoryStatus.FAILED, 'failed'],
+    [ESwapTxHistoryStatus.REFUNDED, 'failed'],
+    [ESwapTxHistoryStatus.EXPIRED, 'failed'],
+    [ESwapTxHistoryStatus.CANCELING, undefined],
+    [ESwapTxHistoryStatus.CANCELED, undefined],
+  ];
+
+  it('maps every order status', () => {
+    expect(phaseByStatus.map(([status]) => status).toSorted()).toEqual(
+      Object.values(ESwapTxHistoryStatus).toSorted(),
+    );
+  });
+
+  it.each(phaseByStatus)('shows a watched %s order as %s', (status, phase) => {
+    expect(
+      resolveSwapIncomingFunds({
+        orders: [createIncoming({ orderId: 'a', status })],
+        watchedKeys: new Set(['a']),
+        dismissedKeys: new Set(),
+      })?.phase,
+    ).toBe(phase);
+  });
+
+  it('ranks pending over failed over arrived', () => {
+    const watchedKeys = new Set(['ok', 'refund']);
+    const ok = createIncoming({
+      orderId: 'ok',
+      status: ESwapTxHistoryStatus.SUCCESS,
+    });
+    const refund = createIncoming({
+      orderId: 'refund',
+      status: ESwapTxHistoryStatus.REFUNDED,
+    });
+    const pending = createIncoming({ orderId: 'pending' });
+    const dismissedKeys = new Set<string>();
+    expect(
+      resolveSwapIncomingFunds({
+        orders: [ok, refund, pending],
+        watchedKeys,
+        dismissedKeys,
+      })?.phase,
+    ).toBe('pending');
+    expect(
+      resolveSwapIncomingFunds({
+        orders: [ok, refund],
+        watchedKeys,
+        dismissedKeys,
+      })?.phase,
+    ).toBe('failed');
+  });
+
+  it('lists every watched arrival, including ones behind a pending order', () => {
+    expect(
+      resolveSwapIncomingFunds({
+        orders: [
+          createIncoming({ orderId: 'b' }),
+          createIncoming({
+            orderId: 'a',
+            status: ESwapTxHistoryStatus.SUCCESS,
+          }),
+        ],
+        watchedKeys: new Set(['a', 'b']),
+        dismissedKeys: new Set(),
+      }),
+    ).toMatchObject({ phase: 'pending', arrivedKeys: ['a'] });
   });
 });

@@ -126,6 +126,7 @@ import { TradingViewNativeSubIndicatorPriceAxis } from './TradingViewNativeSubIn
 import { useChartCrosshairSync } from './useChartCrosshairSync';
 import { useChartPriceSelection } from './useChartPriceSelection';
 import { useChartViewportSync } from './useChartViewportSync';
+import { useOneKeyWatermarkImage } from './useOneKeyWatermarkImage';
 import {
   containsPoint,
   useReferenceLineInteraction,
@@ -146,14 +147,6 @@ import type { ITradingViewNativePriceRange } from '../utils/chartViewport';
 import type { ITradingViewNativeCompareLegendHitRegion } from '../utils/compareScene';
 import type { ITradingViewNativeSubIndicatorLegendHitRegion } from '../utils/subIndicatorRender';
 
-const ONEKEY_WATERMARK_ASSET =
-  require('@onekeyhq/components/svg/illus/logo.svg') as
-    | string
-    | { default: string };
-const ONEKEY_WATERMARK_URI =
-  typeof ONEKEY_WATERMARK_ASSET === 'string'
-    ? ONEKEY_WATERMARK_ASSET
-    : ONEKEY_WATERMARK_ASSET.default;
 interface IPointerPanDragState {
   inspectingCandle?: boolean;
   priceRange: ITradingViewNativePriceRange | null;
@@ -189,6 +182,7 @@ export const TradingViewNativeChart = memo(
     locale,
     drawingStorageKey,
     indicatorPanesStorageKey,
+    indicatorPanesCache,
     loadDrawingHistory,
     restoreDrawingColor,
     enableDrawings: drawingsEnabled = false,
@@ -246,6 +240,7 @@ export const TradingViewNativeChart = memo(
       inputSubIndicatorPanes,
       indicatorPanesStorageKey ?? drawingStorageKey,
       measuredChartHeight,
+      indicatorPanesCache,
     );
     const { panes: subIndicatorPanes } = indicatorPanes;
     const subIndicatorWheelHandlers = useMemo(
@@ -505,8 +500,7 @@ export const TradingViewNativeChart = memo(
       chartWidth: 0,
       requestId: 0,
     });
-    const [watermarkImage, setWatermarkImage] =
-      useState<HTMLImageElement | null>(null);
+    const watermarkImage = useOneKeyWatermarkImage();
     const [measuredChartWidth, setMeasuredChartWidth] = useState(0);
     const [measuredPriceAxisWidth, setMeasuredPriceAxisWidth] = useState(0);
     const [measuredMainChartBottomInset, setMeasuredMainChartBottomInset] =
@@ -660,21 +654,6 @@ export const TradingViewNativeChart = memo(
         fontSet.removeEventListener?.('loadingdone', refreshMeasurement);
       };
     }, [priceAxisFont]);
-
-    useEffect(() => {
-      const image = new Image();
-      let isActive = true;
-      image.onload = () => {
-        if (isActive) {
-          setWatermarkImage(image);
-        }
-      };
-      image.src = ONEKEY_WATERMARK_URI;
-      return () => {
-        isActive = false;
-        image.onload = null;
-      };
-    }, []);
 
     const drawChart = useCallback(
       (nextRuntimeState: ITradingViewNativeChartRuntimeState) => {

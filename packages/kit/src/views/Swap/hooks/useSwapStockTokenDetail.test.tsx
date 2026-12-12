@@ -174,6 +174,71 @@ describe('useSwapStockTokenDetail', () => {
     expect(mockFetchMarketTokenDetail).toHaveBeenCalledTimes(9);
   });
 
+  it('keeps the detail landed while another screen covers it past the TTL', async () => {
+    const { result, rerender } = renderHook(() =>
+      useSwapStockTokenDetail({ token: stockToken }),
+    );
+    await tick();
+    expect(mockFetchMarketTokenDetail).toHaveBeenCalledTimes(1);
+    expect(result.current.pending).toBe(false);
+
+    mockIsRouteFocused = false;
+    rerender(undefined);
+    await tick(120_000);
+    rerender(undefined);
+    expect(mockFetchMarketTokenDetail).toHaveBeenCalledTimes(1);
+    expect(result.current.pending).toBe(false);
+    expect(result.current.tokenDetail?.stock?.isOpen).toBe(false);
+
+    mockIsRouteFocused = true;
+    rerender(undefined);
+    await tick();
+    expect(mockFetchMarketTokenDetail).toHaveBeenCalledTimes(2);
+    expect(result.current.pending).toBe(false);
+    expect(result.current.tokenDetail?.stock?.isOpen).toBe(false);
+  });
+
+  it('resumes the TTL where it stopped when the screen returns', async () => {
+    const { result, rerender } = renderHook(() =>
+      useSwapStockTokenDetail({ token: stockToken }),
+    );
+    await tick();
+    mockIsRouteFocused = false;
+    rerender(undefined);
+    await tick(120_000);
+
+    mockFetchMarketTokenDetail.mockReturnValue(new Promise(() => {}));
+    mockIsRouteFocused = true;
+    rerender(undefined);
+    expect(result.current.pending).toBe(false);
+    await tick();
+    expect(mockFetchMarketTokenDetail).toHaveBeenCalledTimes(2);
+    expect(result.current.pending).toBe(false);
+    expect(result.current.tokenDetail?.stock?.isOpen).toBe(false);
+  });
+
+  it('keeps the detail through failed refreshes after a return until the TTL runs out on screen', async () => {
+    const { result, rerender } = renderHook(() =>
+      useSwapStockTokenDetail({ token: stockToken }),
+    );
+    await tick();
+    mockIsRouteFocused = false;
+    rerender(undefined);
+    await tick(120_000);
+
+    mockFetchMarketTokenDetail.mockRejectedValue(new Error('offline'));
+    mockIsRouteFocused = true;
+    rerender(undefined);
+    await tick();
+    expect(mockFetchMarketTokenDetail).toHaveBeenCalledTimes(2);
+    expect(result.current.tokenDetail?.stock?.isOpen).toBe(false);
+
+    for (let i = 0; i < 7; i += 1) {
+      await tick(10_000);
+    }
+    expect(result.current.tokenDetail).toBeUndefined();
+  });
+
   it('starts immediately when enabled and stops without issuing inactive requests', async () => {
     const { result, rerender, unmount } = renderHook<
       ReturnType<typeof useSwapStockTokenDetail>,
