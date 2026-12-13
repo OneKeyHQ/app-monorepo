@@ -33,7 +33,19 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ITokenSelectorFavoriteOrderEntry } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import type { IPerpsAssetCtx } from '@onekeyhq/shared/types/hyperliquid';
 
+import { getSimpleMarketQuote } from '../utils/simpleDisplay';
+
 import type { LayoutChangeEvent } from 'react-native';
+
+jest.mock('../utils/simpleDisplay', () => {
+  const actual = jest.requireActual<typeof import('../utils/simpleDisplay')>(
+    '../utils/simpleDisplay',
+  );
+  return {
+    ...actual,
+    getSimpleMarketQuote: jest.fn(actual.getSimpleMarketQuote),
+  };
+});
 
 const loadingQuote = ETranslations.tray_loading_title;
 const pushModal = jest.fn();
@@ -845,6 +857,25 @@ function mockMarketList(names: string[]) {
         : { run: refresh },
   );
 }
+
+it('reuses unchanged markets after a refresh and still handles new quotes', () => {
+  try {
+    mockMarketList(['BTC']);
+    publishQuotes({ markPx: '51' });
+    const view = render(<PerpSimpleLayout />);
+    expect(view.getByText('$51.00')).toBeTruthy();
+    jest.mocked(getSimpleMarketQuote).mockClear();
+
+    mockMarketList(['BTC']);
+    view.rerender(<PerpSimpleLayout />);
+    expect(getSimpleMarketQuote).not.toHaveBeenCalled();
+
+    publishQuotes({ markPx: '52' });
+    expect(view.getByText('$52.00')).toBeTruthy();
+  } finally {
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
 
 it('shows only ready quote fields and preserves confirmed zero volume and change', () => {
   mockMarketList(['BTC']);
