@@ -1938,13 +1938,11 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
     expect(mockLookUpByContract).toHaveBeenCalledTimes(1);
     expect(mockLookUpByContract).toHaveBeenCalledWith({
       contractAddress: contract,
-      networks: [
-        {
-          networkId: aptosNetwork.networkId,
-          accountAddress: 'aptos-account-address',
-          accountId: 'aptos-account-id',
-        },
-      ],
+      network: {
+        networkId: aptosNetwork.networkId,
+        accountAddress: 'aptos-account-address',
+        accountId: 'aptos-account-id',
+      },
       protocol: ESwapTabSwitchType.SWAP,
       currency: 'usd',
     });
@@ -1994,7 +1992,7 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
     expect(mockLookUpByContract).toHaveBeenCalledTimes(1);
     expect(mockLookUpByContract).toHaveBeenCalledWith(
       expect.objectContaining({
-        networks: [expect.objectContaining({ networkId: 'aptos--1' })],
+        network: expect.objectContaining({ networkId: 'aptos--1' }),
       }),
     );
     // Nothing on Aptos: its row goes, the other stays.

@@ -1055,9 +1055,14 @@ describe('ServiceSwap token lookup by contract address', () => {
   // secp256k1 private key 1 again: as text it has the form of a token contract.
   const CONTRACT_0X = TEST_HEX_KEY;
   const CONTRACT_BARE = TEST_HEX_KEY.slice(2);
-  const NETWORKS = ['evm--1', 'aptos--1', 'near--0', 'sol--101'].map(
-    (networkId) => ({ networkId }),
-  );
+  const APTOS = { networkId: 'aptos--1' };
+  const NEAR = { networkId: 'near--0' };
+  const NETWORKS = [
+    { networkId: 'evm--1' },
+    APTOS,
+    NEAR,
+    { networkId: 'sol--101' },
+  ];
 
   const createLookupService = (
     failingNetworkIds: string[] = [],
@@ -1109,11 +1114,11 @@ describe('ServiceSwap token lookup by contract address', () => {
     return { service, requests, getClient };
   };
 
-  it('asks the token detail endpoint, on the networks where the text is a contract', async () => {
+  it('sends one request, to the token detail endpoint, for the network asked', async () => {
     const { service, requests } = createLookupService();
     const tokens = await service.fetchSwapTokensByHex64Contract({
       contractAddress: CONTRACT_0X,
-      networks: NETWORKS,
+      network: APTOS,
       currency: 'usd',
     });
     expect(requests).toEqual([
@@ -1139,7 +1144,7 @@ describe('ServiceSwap token lookup by contract address', () => {
     const { service, requests } = createLookupService();
     await service.fetchSwapTokensByHex64Contract({
       contractAddress: CONTRACT_BARE,
-      networks: NETWORKS,
+      network: NEAR,
       currency: 'usd',
     });
     expect(requests.map(({ params }) => params.networkId)).toEqual(['near--0']);
@@ -1149,7 +1154,7 @@ describe('ServiceSwap token lookup by contract address', () => {
     const { service, requests } = createLookupService();
     await service.fetchSwapTokensByHex64Contract({
       contractAddress: ` 0x${'AB'.repeat(32)} `,
-      networks: NETWORKS,
+      network: APTOS,
       currency: 'usd',
     });
     expect(requests.map(({ params }) => params.contractAddress)).toEqual([
@@ -1168,28 +1173,46 @@ describe('ServiceSwap token lookup by contract address', () => {
     ['ordinary keyword', 'usdt'],
   ])('sends nothing for a %s', async (_, contractAddress) => {
     const { service, requests, getClient } = createLookupService();
-    await expect(
-      service.fetchSwapTokensByHex64Contract({
-        contractAddress,
-        networks: NETWORKS,
-        currency: 'usd',
-      }),
-    ).resolves.toEqual([]);
+    for (const network of NETWORKS) {
+      await expect(
+        service.fetchSwapTokensByHex64Contract({
+          contractAddress,
+          network,
+          currency: 'usd',
+        }),
+      ).resolves.toEqual([]);
+    }
     expect(getClient).not.toHaveBeenCalled();
     expect(requests).toEqual([]);
   });
 
-  it('sends nothing where the text is no contract', async () => {
-    const { service, requests } = createLookupService();
-    await expect(
-      service.fetchSwapTokensByHex64Contract({
-        contractAddress: CONTRACT_0X,
-        networks: [{ networkId: 'evm--1' }, { networkId: 'near--0' }],
-        currency: 'usd',
-      }),
-    ).resolves.toEqual([]);
-    expect(requests).toEqual([]);
-  });
+  it.each([
+    {
+      form: 'the 0x form',
+      contractAddress: CONTRACT_0X,
+      networkIds: ['evm--1', 'near--0', 'sol--101'],
+    },
+    {
+      form: 'the form without a prefix',
+      contractAddress: CONTRACT_BARE,
+      networkIds: ['evm--1', 'aptos--1', 'sol--101'],
+    },
+  ])(
+    'sends nothing where $form is no contract',
+    async ({ contractAddress, networkIds }) => {
+      const { service, requests } = createLookupService();
+      for (const networkId of networkIds) {
+        await expect(
+          service.fetchSwapTokensByHex64Contract({
+            contractAddress,
+            network: { networkId },
+            currency: 'usd',
+          }),
+        ).resolves.toEqual([]);
+      }
+      expect(requests).toEqual([]);
+    },
+  );
 
   it('finds no token in an answer that carries a balance alone', async () => {
     // What the service returns to an account for a contract it does not know.
@@ -1201,7 +1224,7 @@ describe('ServiceSwap token lookup by contract address', () => {
     await expect(
       service.fetchSwapTokensByHex64Contract({
         contractAddress: CONTRACT_0X,
-        networks: NETWORKS,
+        network: APTOS,
         currency: 'usd',
       }),
     ).resolves.toEqual([]);
@@ -1218,7 +1241,7 @@ describe('ServiceSwap token lookup by contract address', () => {
     await expect(
       service.fetchSwapTokensByHex64Contract({
         contractAddress: CONTRACT_0X,
-        networks: NETWORKS,
+        network: APTOS,
         currency: 'usd',
       }),
     ).resolves.toEqual([]);
@@ -1236,7 +1259,7 @@ describe('ServiceSwap token lookup by contract address', () => {
     });
     const tokens = await service.fetchSwapTokensByHex64Contract({
       contractAddress: CONTRACT_0X,
-      networks: NETWORKS,
+      network: APTOS,
       currency: 'usd',
     });
     expect(tokens.map((token) => [token.networkId, token.symbol])).toEqual([
@@ -1244,17 +1267,24 @@ describe('ServiceSwap token lookup by contract address', () => {
     ]);
   });
 
-  it('keeps the answers that arrived when another network fails', async () => {
+  it('answers for one network after the lookup on another failed', async () => {
     const { service } = createLookupService(['starknet--mainnet']);
+    await expect(
+      service.fetchSwapTokensByHex64Contract({
+        contractAddress: CONTRACT_0X,
+        network: { networkId: 'starknet--mainnet' },
+        currency: 'usd',
+      }),
+    ).rejects.toThrow('Token lookup by contract address failed');
     const tokens = await service.fetchSwapTokensByHex64Contract({
       contractAddress: CONTRACT_0X,
-      networks: [{ networkId: 'aptos--1' }, { networkId: 'starknet--mainnet' }],
+      network: APTOS,
       currency: 'usd',
     });
     expect(tokens.map((token) => token.networkId)).toEqual(['aptos--1']);
   });
 
-  it('fails without the text, and logs nothing, when every lookup fails', async () => {
+  it('fails without the text, and logs nothing, when the lookup fails', async () => {
     const { service } = createLookupService(['aptos--1']);
     const logs = (['log', 'info', 'warn', 'error'] as const).map((method) =>
       jest.spyOn(console, method).mockImplementation(() => undefined),
@@ -1263,7 +1293,7 @@ describe('ServiceSwap token lookup by contract address', () => {
       const error = await service
         .fetchSwapTokensByHex64Contract({
           contractAddress: CONTRACT_0X,
-          networks: NETWORKS,
+          network: APTOS,
           currency: 'usd',
         })
         .catch((e: unknown) => e);
@@ -1339,7 +1369,7 @@ describe('ServiceSwap token lookup by contract address', () => {
         createScaledAnswerService();
       const tokens = await service.fetchSwapTokensByHex64Contract({
         contractAddress: CONTRACT_0X,
-        networks: [ACCOUNT_NETWORK],
+        network: ACCOUNT_NETWORK,
         currency: 'usd',
       });
       expect(requests.map(({ url }) => url)).toEqual(['/swap/v1/token/detail']);
@@ -1391,6 +1421,66 @@ describe('ServiceSwap token lookup by contract address', () => {
         withCheckInscription: false,
       });
       expect(tokens?.[0].balanceParsed).toBe('5');
+    });
+  });
+
+  describe('the account of the row', () => {
+    const ACCOUNT_ADDRESS = `0x${'cd'.repeat(32)}`;
+    const ACCOUNT_NETWORK = {
+      networkId: 'aptos--1',
+      accountAddress: ACCOUNT_ADDRESS,
+      accountId: 'account-id',
+    };
+
+    const lookUpWithAccount = async () => {
+      const { service, requests } = createLookupService([], undefined, {
+        serviceAccount: {
+          getAccountAddressForApi: jest.fn().mockResolvedValue(ACCOUNT_ADDRESS),
+          getAccountXpub: jest.fn().mockResolvedValue('xpub-of-the-account'),
+        },
+        serviceSetting: {
+          getEffectiveInscriptionProtection: jest.fn().mockResolvedValue(true),
+        },
+      });
+      await service.fetchSwapTokensByHex64Contract({
+        contractAddress: CONTRACT_0X,
+        network: ACCOUNT_NETWORK,
+        currency: 'usd',
+      });
+      return requests;
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('goes with the request outside Travel Mode', async () => {
+      jest.spyOn(travelModeManager, 'isActive').mockResolvedValue(false);
+      const requests = await lookUpWithAccount();
+      expect(requests).toHaveLength(1);
+      expect(requests[0].params).toEqual(
+        expect.objectContaining({
+          networkId: 'aptos--1',
+          contractAddress: CONTRACT_0X,
+          accountAddress: ACCOUNT_ADDRESS,
+          xpub: 'xpub-of-the-account',
+          withCheckInscription: true,
+        }),
+      );
+    });
+
+    it('stays out of the request in Travel Mode', async () => {
+      jest.spyOn(travelModeManager, 'isActive').mockResolvedValue(true);
+      const requests = await lookUpWithAccount();
+      expect(requests).toHaveLength(1);
+      expect(requests[0].params).toEqual(
+        expect.objectContaining({
+          networkId: 'aptos--1',
+          contractAddress: CONTRACT_0X,
+        }),
+      );
+      expect(requests[0].params.accountAddress).toBeUndefined();
+      expect(requests[0].params).not.toHaveProperty('xpub');
+      expect(requests[0].params).not.toHaveProperty('withCheckInscription');
+      expect(JSON.stringify(requests)).not.toContain(ACCOUNT_ADDRESS);
     });
   });
 });

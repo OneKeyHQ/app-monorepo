@@ -1803,68 +1803,60 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   // The token selector's lookup by contract address, which runs only when the
-  // user asks for it. The text is sent as a contract address, never as search
-  // keywords, and only to networks where 32-byte hex is a token contract
-  // format. It is not logged.
+  // user asks for it, on the one network asked. The text is sent as a contract
+  // address, never as search keywords, and only where 32-byte hex is a token
+  // contract format. It is not logged.
   @backgroundMethod()
   async fetchSwapTokensByHex64Contract({
     contractAddress,
-    networks,
+    network,
     protocol,
     currency,
   }: {
     contractAddress: string;
-    networks: {
+    network: {
       networkId: string;
       accountAddress?: string;
       accountId?: string;
-    }[];
+    };
     protocol?: string;
     currency?: string;
   }): Promise<ISwapToken[]> {
     // The Swap service knows these contracts in lower case.
     const address = contractAddress.trim().toLowerCase();
-    const lookups = networks.filter(({ networkId }) =>
-      isHex64TokenContractOnNetwork({ networkId, contractAddress: address }),
-    );
-    if (!lookups.length) {
+    const { networkId, accountAddress, accountId } = network;
+    if (
+      !isHex64TokenContractOnNetwork({ networkId, contractAddress: address })
+    ) {
       return [];
     }
     const requestCurrency =
       currency ??
       (await settingsPersistAtom.get())?.currencyInfo?.id ??
       USD_CURRENCY_ID;
-    const answers = await Promise.allSettled(
-      lookups.map(({ networkId, accountAddress, accountId }) =>
-        this.fetchSwapTokenDetails({
-          networkId,
-          contractAddress: address,
-          accountAddress,
-          accountNetworkId: accountAddress ? networkId : undefined,
-          accountId,
-          currency: requestCurrency,
-          protocol: getProtocolOfExchangeFromSwapTab(protocol),
-          throwOnError: true,
-          skipWalletEnrichment: true,
-        }),
-      ),
-    );
-    if (answers.every((answer) => answer.status === 'rejected')) {
+    let answer: ISwapToken[] | undefined;
+    try {
+      answer = await this.fetchSwapTokenDetails({
+        networkId,
+        contractAddress: address,
+        accountAddress,
+        accountNetworkId: accountAddress ? networkId : undefined,
+        accountId,
+        currency: requestCurrency,
+        protocol: getProtocolOfExchangeFromSwapTab(protocol),
+        throwOnError: true,
+        skipWalletEnrichment: true,
+      });
+    } catch {
       // Not the request's own error: it can carry the request's URL.
       throw new OneKeyLocalError('Token lookup by contract address failed');
     }
     return normalizeSwapTokenListCurrency({
-      tokens: answers
-        .flatMap((answer, index) =>
-          answer.status === 'fulfilled'
-            ? // An answer is a token on the network that was asked. Its
-              // contract is not compared: the service can name an asset by
-              // another id than the address looked up (a native coin's).
-              (answer.value ?? []).filter(
-                (token) => token.networkId === lookups[index].networkId,
-              )
-            : [],
-        )
+      tokens: (answer ?? [])
+        // An answer is a token on the network that was asked. Its contract is
+        // not compared: the service can name an asset by another id than the
+        // address looked up (a native coin's).
+        .filter((token) => token.networkId === networkId)
         // For a contract it does not know, the service answers an account's
         // request with the balance alone: no symbol, no decimals, no token.
         .filter((token) => token.symbol && Number.isFinite(token.decimals)),

@@ -172,13 +172,11 @@ export function useSwapTokenContractLookup({
         const tokens =
           await backgroundApiProxy.serviceSwap.fetchSwapTokensByHex64Contract({
             contractAddress,
-            networks: [
-              {
-                networkId,
-                accountAddress: network.accountAddress,
-                accountId: network.accountId,
-              },
-            ],
+            network: {
+              networkId,
+              accountAddress: network.accountAddress,
+              accountId: network.accountId,
+            },
             protocol,
             currency,
           });
