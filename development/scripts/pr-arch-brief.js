@@ -23,6 +23,7 @@ const path = require('node:path');
 const { DIMENSIONS, selectTriggeredRules } = require('./arch-brief-rules');
 
 const SCHEMA_VERSION = 'onekey-arch-brief:v2';
+const REVIEW_EVIDENCE_VERSION = 7;
 const SUPPORTED_SCHEMAS = new Set([
   'onekey-arch-brief:v1',
   'onekey-arch-brief:v2',
@@ -77,6 +78,7 @@ const TEST_FILE_RE =
   /(?:^|\/)(?:__tests__|__mocks__|e2e|tests?)\/|\.(?:test|spec|node-test|e2e)\.[cm]?[jt]sx?$/i;
 const JS_SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/i;
 const NATIVE_SOURCE_FILE_RE = /\.(?:swift|kt|java|m|mm|h|c|cc|cpp|hpp)$/i;
+const HTML_SOURCE_FILE_RE = /\.html?$/i;
 const DOC_FILE_RE = /\.(?:md|mdc|mdx|txt)$/i;
 const GENERATED_DIFF_RE =
   /\/locale\/json\/|(?:^|\/)(?:yarn\.lock|module-id-registry\.json|translations\.ts)$/i;
@@ -210,14 +212,21 @@ function computeSemanticDigest(facts, triggeredRules) {
       };
     })
     .toSorted((a, b) => a.path.localeCompare(b.path));
+  const signalFiles = Object.fromEntries(
+    Object.entries(facts.signals || {})
+      .filter(([key, value]) => key.endsWith('Files') && Array.isArray(value))
+      .map(([key, value]) => [key, [...value].toSorted()])
+      .toSorted(([left], [right]) => left.localeCompare(right)),
+  );
   return sha256(
     stableStringify({
       schema: SCHEMA_VERSION,
-      reviewEvidence: 6,
+      reviewEvidence: REVIEW_EVIDENCE_VERSION,
       title: facts.title || '',
       body: facts.body || '',
       changedFiles: [...(facts.changedFiles || [])].toSorted(),
       triggeredRules: triggeredRules.map((rule) => rule.id).toSorted(),
+      signalFiles,
       diffHunks,
     }),
   );
@@ -228,7 +237,7 @@ function computeInputDigest(facts, triggeredRules) {
   return sha256(
     stableStringify({
       schema: SCHEMA_VERSION,
-      reviewEvidence: 6,
+      reviewEvidence: REVIEW_EVIDENCE_VERSION,
       baseSha: facts.baseSha || null,
       headSha: facts.headSha || null,
       semanticDigest,
@@ -989,6 +998,7 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
     const isTest = TEST_FILE_RE.test(filePath);
     const isJsSource = JS_SOURCE_FILE_RE.test(filePath);
     const isNativeSource = NATIVE_SOURCE_FILE_RE.test(filePath);
+    const isHtmlSource = HTML_SOURCE_FILE_RE.test(filePath);
     const isCodeSource = isJsSource || isNativeSource;
     const isDoc = DOC_FILE_RE.test(filePath);
     const isScript =
@@ -1067,17 +1077,15 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
             pollingOrFocusFiles.push(filePath);
           }
         }
-        if (isCodeSource) {
-          if (SENSITIVE_LOG_RE.test(text)) {
-            sensitiveLogHits.push({
-              file: filePath,
-              line,
-              snippet: text.trim().slice(0, 120),
-            });
-          }
-          if (MMKV_DIFF_RE.test(text)) {
-            mmkvFiles.push(filePath);
-          }
+        if ((isCodeSource || isHtmlSource) && SENSITIVE_LOG_RE.test(text)) {
+          sensitiveLogHits.push({
+            file: filePath,
+            line,
+            snippet: text.trim().slice(0, 120),
+          });
+        }
+        if (isCodeSource && MMKV_DIFF_RE.test(text)) {
+          mmkvFiles.push(filePath);
         }
         if (!isDoc && SECURITY_DIFF_RE.test(text)) {
           securityBoundaryFiles.push(filePath);

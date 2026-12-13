@@ -170,21 +170,27 @@ verify the checkout matches the PR head repository, head branch and
 Run targeted tests and the [commit workflow](../1k-dev-commands/references/git-workflow.md#committing-changes).
 If publishing is outside scope, report the local result and leave threads open.
 For an authorized commit and push, stage only reviewed changes and run
-`yarn agent:check --profile commit`. Commit the validated index, verify the
-push destination matches the PR head repository and branch, and check that
-the PR head has not advanced. Stop on validation or push failure.
+`yarn agent:check --profile commit`. Commit the validated index, verify that
+the PR head has not advanced, and push explicitly (non-force) to the verified
+PR head repository push URL and full `refs/heads/<branch>` ref rather than
+relying on local Git remote defaults. Stop on validation or push failure.
 
 ```bash
-git push &&
+PR_HEAD_REPO=$(gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json headRepositoryOwner,headRepository --jq '.headRepositoryOwner.login + "/" + .headRepository.name') &&
+  PR_HEAD_BRANCH=$(gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json headRefName --jq '.headRefName') &&
+  PR_HEAD_PUSH_URL=$(gh repo view "$PR_HEAD_REPO" --json sshUrl --jq '.sshUrl') &&
+  test -n "$PR_HEAD_BRANCH" &&
+  test -n "$PR_HEAD_PUSH_URL" &&
+  git push "$PR_HEAD_PUSH_URL" "HEAD:refs/heads/$PR_HEAD_BRANCH" &&
   local_sha=$(git rev-parse HEAD) &&
   remote_sha=$(gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json headRefOid --jq '.headRefOid') &&
   test "$local_sha" = "$remote_sha"
 ```
 
-Stop if the command chain fails. Before claiming a fix, verify the remote
-head SHA equals the validated commit
-and the relevant change is present. On mismatch, refresh and re-triage.
-Never claim a local-only fix is published.
+Use `.url` from `gh repo view` when pushing over HTTPS. Stop if the command
+chain fails. Before claiming a fix, verify the remote head SHA equals the
+validated commit and the relevant change is present. On mismatch, refresh and
+re-triage. Never claim a local-only fix is published.
 
 ### 3c. Reply only when authorized
 

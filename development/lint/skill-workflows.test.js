@@ -46,14 +46,18 @@ describe('repository skill workflow invariants', () => {
     );
   });
 
-  it('validates, pushes, and verifies remote SHA before replying or resolving threads', () => {
-    expectOrderedTokens(skill('monitor-pr-ci'), [
+  it('validates, pushes to the verified PR head ref, and verifies remote SHA before replying or resolving threads', () => {
+    const monitor = skill('monitor-pr-ci');
+    expectOrderedTokens(monitor, [
       'yarn agent:check --profile commit',
       'git push',
+      'HEAD:refs/heads/',
       'headRefOid',
       'gh api --method POST',
       'resolveReviewThread',
     ]);
+    expect(monitor).not.toMatch(/\bgit push\s*(?:&&|$)/m);
+    expect(monitor).not.toMatch(/\bgit push\b[^\n]*--force/);
   });
 
   it.each([

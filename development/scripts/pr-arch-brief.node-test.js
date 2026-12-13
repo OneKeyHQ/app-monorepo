@@ -312,6 +312,7 @@ test('gates JS/TS, native, and security line detectors by file type without doc/
     ]),
     ...makeAddedDiff(htmlFile, [
       '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'">',
+      '<script>console.log({ mnemonic });</script>',
     ]),
   ].join('\n');
 
@@ -320,8 +321,8 @@ test('gates JS/TS, native, and security line detectors by file type without doc/
   assert.deepEqual(signals.restrictedImportFiles, [tsFile]);
   assert.deepEqual(signals.rawConsoleFiles, [tsFile]);
   assert.equal(signals.rawConsoleHits.length, 1);
-  assert.deepEqual(signals.sensitiveLogFiles, [tsFile, swiftFile]);
-  assert.equal(signals.sensitiveLogHits.length, 2);
+  assert.deepEqual(signals.sensitiveLogFiles, [tsFile, swiftFile, htmlFile]);
+  assert.equal(signals.sensitiveLogHits.length, 3);
   assert.deepEqual(signals.silentCatchFiles, [tsFile]);
   assert.equal(signals.silentCatchHits.length, 1);
   assert.deepEqual(signals.asyncErrorFiles, [tsFile]);
@@ -333,6 +334,31 @@ test('gates JS/TS, native, and security line detectors by file type without doc/
   assert.deepEqual(signals.pollingOrFocusFiles, [tsFile]);
   assert.deepEqual(signals.securityBoundaryFiles, [tsxFile, htmlFile]);
   assert.deepEqual(signals.deadStubFiles, [jsStubFile]);
+});
+
+test('semantic digest invalidates when extracted signal files change on the same diff', () => {
+  const diffText = [
+    'diff --git a/docs/guide.md b/docs/guide.md',
+    '@@ -0,0 +1 @@',
+    '+console.log("example");',
+  ].join('\n');
+  const factsFiltered = extractArchFacts({
+    title: 'docs: add guide',
+    body: 'guide',
+    diffText,
+  });
+  const factsLegacy = {
+    ...factsFiltered,
+    signals: {
+      ...factsFiltered.signals,
+      rawConsoleFiles: ['docs/guide.md'],
+    },
+  };
+  const rules = selectTriggeredRules(factsFiltered);
+  assert.notEqual(
+    computeSemanticDigest(factsFiltered, rules),
+    computeSemanticDigest(factsLegacy, rules),
+  );
 });
 
 test('keeps static redlines and unanswered privacy and security checks', async () => {
