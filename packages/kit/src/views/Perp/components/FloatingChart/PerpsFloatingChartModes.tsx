@@ -4,6 +4,7 @@ import type { ContextType } from 'react';
 import { useIntl } from 'react-intl';
 
 import { XStack, YStack } from '@onekeyhq/components';
+import { useTradingViewUrl } from '@onekeyhq/kit/src/components/TradingView/hooks/useTradingViewUrl';
 import {
   TRADING_VIEW_CHART_CONTROLS_HEIGHT,
   TradingViewChartModeSelect,
@@ -14,7 +15,7 @@ import {
   onChartVisibilityStateChange,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/chartVisibility';
 import { TradingViewPerpsV2 } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
-import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsActiveAccountAtom,
@@ -112,9 +113,12 @@ export function PerpsFloatingTradingViewChart({
 }) {
   const [currentAccount] = usePerpsActiveAccountAtom();
   const [{ reloadHook }] = usePerpsCandlesWebviewReloadHookAtom();
-  // The chart's address carries the language, and only a new frame gets the
-  // token and the lines again.
-  const locale = useLocaleVariant();
+  // The desktop app's window takes no web view of its own.
+  const webFrame = platformEnv.isDesktop;
+  // Only a new frame gets the token and the lines again, so a new address
+  // takes a new frame.
+  const theme = useThemeVariant();
+  const { finalUrl } = useTradingViewUrl({ theme, webFrame });
   // The window shows the token the page trades, whose pair names the page
   // has loaded.
   const tradeDisplay = useActiveTradeDisplay();
@@ -125,7 +129,7 @@ export function PerpsFloatingTradingViewChart({
   if (reloadHook <= 0) return null;
   return (
     <TradingViewPerpsV2
-      webviewKey={`${reloadHook}-${locale}`}
+      webviewKey={`${reloadHook}-${finalUrl}`}
       symbol={coin}
       displayPair={spotDisplay?.displayName}
       displayCoin={spotDisplay?.baseName}
@@ -134,8 +138,7 @@ export function PerpsFloatingTradingViewChart({
       enableNativeChartControls
       onChartSwitch={onChartSwitch}
       intervalStorageNamespace={getPerpsFloatingChartIntervalNamespace(coin)}
-      // The desktop app's window takes no web view of its own.
-      webFrame={platformEnv.isDesktop}
+      webFrame={webFrame}
       w="100%"
     />
   );

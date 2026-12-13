@@ -22,6 +22,11 @@ type ITradeInstrument = {
 
 let mockIsDesktop = false;
 let mockLocale = 'en-US';
+let mockCalendars = [{ timeZone: 'Asia/Shanghai' }];
+let mockDevSettings: {
+  enabled: boolean;
+  settings: { useLocalTradingViewUrl?: boolean };
+} = { enabled: false, settings: {} };
 let mockTradeInstrument: ITradeInstrument = { mode: 'perp', coin: 'BTC' };
 let mockTradingViewProps: Record<string, unknown> | undefined;
 let mockDepthProps: Record<string, unknown> | undefined;
@@ -72,8 +77,18 @@ jest.mock(
     },
   }),
 );
+// The inputs of the chart's address; the address itself is the real one.
 jest.mock('@onekeyhq/kit/src/hooks/useLocaleVariant', () => ({
   useLocaleVariant: () => mockLocale,
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
+  useThemeVariant: () => 'light',
+}));
+jest.mock('expo-localization', () => ({
+  useCalendars: () => mockCalendars,
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
+  useDevSettingsPersistAtom: () => [mockDevSettings],
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useActiveTradeInstrumentAtom: () => [mockTradeInstrument],
@@ -147,6 +162,8 @@ describe('the floating window views', () => {
   beforeEach(() => {
     mockIsDesktop = false;
     mockLocale = 'en-US';
+    mockCalendars = [{ timeZone: 'Asia/Shanghai' }];
+    mockDevSettings = { enabled: false, settings: {} };
     mockTradeInstrument = { mode: 'perp', coin: 'BTC' };
     mockTradingViewProps = undefined;
     mockDepthProps = undefined;
@@ -168,26 +185,51 @@ describe('the floating window views', () => {
       enableNativeChartControls: true,
       intervalStorageNamespace: 'perps:panel:floating',
       onChartSwitch,
-      webviewKey: '100-en-US',
       webFrame: false,
     });
+    // The reload hook, then the chart's address.
+    expect(mockTradingViewProps?.webviewKey).toMatch(/^100-https:\/\//);
     // No full screen and no floating button inside the window.
     expect(mockTradingViewProps?.onNativeChartFullscreenChange).toBeUndefined();
     expect(mockTradingViewProps?.nativeControlsTrailing).toBeUndefined();
   });
 
-  it('gives the TradingView chart a new frame when the language changes', () => {
+  it.each([
+    [
+      'language',
+      () => {
+        mockLocale = 'de';
+      },
+    ],
+    [
+      'time zone',
+      () => {
+        mockCalendars = [{ timeZone: 'Pacific/Auckland' }];
+      },
+    ],
+    [
+      'chart site',
+      () => {
+        mockDevSettings = {
+          enabled: true,
+          settings: { useLocalTradingViewUrl: true },
+        };
+      },
+    ],
+  ])('gives the TradingView chart a new frame on a new %s', (_part, change) => {
     const { rerender } = render(<PerpsFloatingTradingViewChart coin="BTC" />);
     const key = mockTradingViewProps?.webviewKey;
-    // The same language keeps the frame.
+    // The same address keeps the frame.
     rerender(<PerpsFloatingTradingViewChart coin="BTC" />);
     expect(mockTradingViewProps?.webviewKey).toBe(key);
-    // The chart's address changes with the language: under the same key the
+    // Each of these is a part of the chart's address: under the same key the
     // frame would load again and never get the token and the lines.
-    mockLocale = 'de';
+    change();
     rerender(<PerpsFloatingTradingViewChart coin="BTC" />);
-    expect(mockTradingViewProps?.webviewKey).toBe('100-de');
-    expect(mockTradingViewProps?.webviewKey).not.toBe(key);
+    const next = mockTradingViewProps?.webviewKey;
+    expect(next).not.toBe(key);
+    rerender(<PerpsFloatingTradingViewChart coin="BTC" />);
+    expect(mockTradingViewProps?.webviewKey).toBe(next);
   });
 
   it("frames the TradingView chart as the web does in the desktop app's window", () => {
