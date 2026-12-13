@@ -66,11 +66,6 @@ on:
       ACTION_SIGN_SECERT_KEY:
         required: false
 
-permissions:
-  actions: read
-  contents: read
-  packages: read
-
 env:
   # Release artifacts must ship the licensed brand font; fonts-sync fails
   # instead of falling back to the open-source face.
@@ -94,11 +89,6 @@ jobs:
 
   test-web:
     needs: private-fonts
-    # Standalone runs push preview builds to gh-pages via OneKeyHQ/actions/gh-pages.
-    permissions:
-      actions: read
-      contents: write
-      packages: read
     runs-on: ubuntu-24.04
     env:
       TEST_ENDPOINT: ${{ inputs.test_endpoint || 'app.onekeytest.com' }}

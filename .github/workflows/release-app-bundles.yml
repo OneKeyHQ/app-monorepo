@@ -580,13 +580,6 @@ jobs:
   web-bundle:
     needs: prepare-params
     if: ${{ !cancelled() && !failure() }}
-    # release-web.yml's test-web job requests contents: write for standalone
-    # gh-pages deploys, so GitHub validates the caller grants it even when
-    # skip_pages_deploy is true.
-    permissions:
-      actions: read
-      contents: write
-      packages: read
     uses: ./.github/workflows/release-web.yml
     with:
       build_number: ${{ needs.prepare-params.outputs.build_number }}
