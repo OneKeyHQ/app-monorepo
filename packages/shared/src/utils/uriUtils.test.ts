@@ -904,27 +904,3 @@ describe('sanitizeUrlForRequestLog', () => {
     expect(uriUtils.sanitizeUrlForRequestLog(url)).toBe(logged);
   });
 });
-
-describe('isUrlNamedInRequestLog', () => {
-  test.each([
-    // An absolute http(s) URL and a relative path: the line names them.
-    ['https://rpc.example.com/v1/main', true],
-    ['http://user:pass@127.0.0.1:8545/v1?k=1#f', true],
-    ['https:\\\\user:pass@rpc.example.com\\v1', true],
-    ['/wallet/v1/account?address=a#f', true],
-    ['', true],
-    ['?address=a', true],
-    // Anything else: a placeholder or a scheme stands in for the URL.
-    ['https://user:pass@[rpc.example.com/v1', false],
-    ['https://user:pa/ss@rpc.example.com/v1', false],
-    ['//user:pass@rpc.example.com/v1', false],
-    ['/\\user:pass@rpc.example.com/v1', false],
-    ['user:pass@rpc.example.com/v1', false],
-    ['rpc.example.com/v1', false],
-    ['ftp://user:pass@rpc.example.com/v1', false],
-    ['data:text/plain,user:pass@rpc.example.com/v1', false],
-    ['file:///Users/name/Documents/backup.json', false],
-  ])('reads %j as named: %j', (url, isNamed) => {
-    expect(uriUtils.isUrlNamedInRequestLog(url)).toBe(isNamed);
-  });
-});

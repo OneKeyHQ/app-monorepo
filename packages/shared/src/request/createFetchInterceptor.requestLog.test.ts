@@ -222,58 +222,34 @@ describe('the request log of a request whose URL holds a query', () => {
     ['a URL', () => new URL(FULL_URL)],
     ['a Request', () => new Request(FULL_URL)],
   ])('sent with fetch as %s', (_kind, createResource) => {
-    it.each([200, 404])(
-      'holds the origin and the path in the start and the end line of an answer with HTTP %i',
-      async (status) => {
-        stubFetch.mockImplementation(answerWith(status, { code: 0 }));
-        const resource = createResource();
-
-        const response = await fetch(resource);
-
-        expect(response.status).toBe(status);
-        expect(await requestLogLines()).toEqual([
-          `fetch:GET:${ORIGIN}${PATH}, requestId: request-1`,
-          `fetch:GET:${ORIGIN}${PATH}:${status}, requestId: request-1, responseCode: 0, errorMessage: `,
-        ]);
-        // The transport gets what the caller passed.
-        expect(stubFetch.mock.calls[0][0]).toBe(resource);
-        expectTheQueryOnlyInTheRequest();
-      },
-    );
-
-    it('holds the origin and the path in the error line of a request that failed on the way', async () => {
-      const failure = new TypeError('Failed to fetch');
-      stubFetch.mockRejectedValue(failure);
+    it('holds the origin and the path in the start and the end line of an answer with HTTP 200', async () => {
+      stubFetch.mockImplementation(answerWith(200, { code: 0 }));
       const resource = createResource();
 
-      await expect(fetch(resource)).rejects.toBe(failure);
+      const response = await fetch(resource);
 
+      expect(response.status).toBe(200);
       expect(await requestLogLines()).toEqual([
         `fetch:GET:${ORIGIN}${PATH}, requestId: request-1`,
-        `fetch:GET:${ORIGIN}${PATH}:-1, requestId: request-1, responseCode: 0, errorMessage: Failed to fetch`,
+        `fetch:GET:${ORIGIN}${PATH}:200, requestId: request-1, responseCode: 0, errorMessage: `,
       ]);
+      // The transport gets what the caller passed.
       expect(stubFetch.mock.calls[0][0]).toBe(resource);
       expectTheQueryOnlyInTheRequest();
     });
+  });
 
-    it('holds no query in the error line when the message of the failure names the URL', async () => {
-      // Chromium's wording for a URL it cannot parse, in a service worker.
-      const wording =
-        "Failed to execute 'fetch' on 'WorkerGlobalScope': Failed to parse URL from ";
-      const resource = createResource();
-      const failure = new TypeError(`${wording}${urlOf(resource)}`);
-      stubFetch.mockRejectedValue(failure);
+  it('holds the origin and the path in the end line of an answer with HTTP 404', async () => {
+    stubFetch.mockImplementation(answerWith(404, { code: 0 }));
 
-      await expect(fetch(resource)).rejects.toBe(failure);
+    const response = await fetch(FULL_URL);
 
-      expect(await requestLogLines()).toEqual([
-        `fetch:GET:${ORIGIN}${PATH}, requestId: request-1`,
-        `fetch:GET:${ORIGIN}${PATH}:-1, requestId: request-1, responseCode: 0, errorMessage: ${wording}${ORIGIN}${PATH}`,
-      ]);
-      // The caller still gets the engine's own message.
-      expect(failure.message).toContain(`?${QUERY}`);
-      expectTheQueryOnlyInTheRequest();
-    });
+    expect(response.status).toBe(404);
+    expect(await requestLogLines()).toEqual([
+      `fetch:GET:${ORIGIN}${PATH}, requestId: request-1`,
+      `fetch:GET:${ORIGIN}${PATH}:404, requestId: request-1, responseCode: 0, errorMessage: `,
+    ]);
+    expectTheQueryOnlyInTheRequest();
   });
 
   describe('sent with Axios by a caller that writes the query into the URL', () => {
@@ -405,107 +381,66 @@ describe('the request log of a request whose URL holds a query', () => {
       expectNoLoginInTheLog();
     });
 
-    it.each([
-      ['a string', (url: string) => url],
-      ['a URL', (url: string) => new URL(url)],
-    ])(
-      'holds no login in the error line when the message of the failure names the URL, given as %s',
-      async (_kind, createResource) => {
-        const resource = createResource(LOGIN_URL);
-        const failure = new TypeError(`${REFUSAL}${urlOf(resource)}`);
-        stubFetch.mockRejectedValue(failure);
-
-        await expect(fetch(resource)).rejects.toBe(failure);
-
-        expect(await requestLogLines()).toEqual([
-          `fetch:GET:${LOGIN_URL_LOGGED}, requestId: `,
-          `fetch:GET:${LOGIN_URL_LOGGED}:-1, requestId: , responseCode: 0, errorMessage: ${REFUSAL}${LOGIN_URL_LOGGED}`,
-        ]);
-        // The caller still gets the engine's own message.
-        expect(failure.message).toContain(`${LOGIN}@`);
-        expectNoLoginInTheLog();
-      },
-    );
-
-    // Expo's fetch on Android hands the URL to `java.net.URL`, and the message
-    // of that parser names a part of the URL, not all of it. The wording is
-    // read in the sources of Expo and of the parser; no device ran it.
-    const androidRefusal = (parserMessage: string) =>
-      new Error(
-        [
-          "fetch failed: Call to function 'NativeRequest.start' has been rejected.",
-          '→ Caused by: The 2nd argument cannot be cast to type class java.net.URL (received class java.lang.String)',
-          `→ Caused by: java.net.MalformedURLException: ${parserMessage}`,
-        ].join('\n'),
-      );
-
-    it.each([
-      [
-        'the login before a host that does not parse',
-        `https://${LOGIN}@[${RPC_HOST}${RPC_PATH}?${QUERY}`,
-        `Invalid authority field: ${LOGIN}@[${RPC_HOST}`,
-      ],
-      [
-        'the password up to its slash, as Android words it',
-        `https://${LOGIN_USER}:${LOGIN_PASSWORD}/more@${RPC_HOST}${RPC_PATH}`,
-        `invalid port: ${LOGIN_PASSWORD}`,
-      ],
-      [
-        'the password up to its slash, as Java 17 words it',
-        `https://${LOGIN_USER}:${LOGIN_PASSWORD}/more@${RPC_HOST}${RPC_PATH}`,
-        `Error at index 0 in: "${LOGIN_PASSWORD}"`,
-      ],
-      [
-        'the user name of a login without a scheme',
-        `${LOGIN}@${RPC_HOST}${RPC_PATH}`,
-        `unknown protocol: ${LOGIN_USER}`,
-      ],
-    ])(
-      'holds the name of the error, not its message, when the message names %s',
-      async (_part, url, parserMessage) => {
-        const failure = androidRefusal(parserMessage);
-        stubFetch.mockRejectedValue(failure);
-
-        await expect(fetch(url)).rejects.toBe(failure);
-
-        expect(await requestLogLines()).toEqual([
-          `fetch:GET:${PLACEHOLDER}, requestId: `,
-          `fetch:GET:${PLACEHOLDER}:-1, requestId: , responseCode: 0, errorMessage: Error`,
-        ]);
-        // The caller still gets the engine's own message.
-        expect(failure.message).toContain(parserMessage);
-        expectNoLoginInTheLog();
-      },
-    );
-
-    it('holds the name of the error, not its message, for a data URL', async () => {
-      const [, , , { url, logged }] = LOGGED_URL_CASES;
-      const failure = new TypeError(`Failed to parse URL from ${url}`);
+    // The error line of a failed fetch holds fixed words only, never the
+    // message of the engine.
+    it('holds the name of the error when its message names the whole URL', async () => {
+      const failure = new TypeError(`${REFUSAL}${LOGIN_URL}`);
       stubFetch.mockRejectedValue(failure);
 
-      await expect(fetch(url)).rejects.toBe(failure);
+      await expect(fetch(LOGIN_URL)).rejects.toBe(failure);
 
       expect(await requestLogLines()).toEqual([
-        `fetch:GET:${logged}, requestId: `,
-        `fetch:GET:${logged}:-1, requestId: , responseCode: 0, errorMessage: TypeError`,
+        `fetch:GET:${LOGIN_URL_LOGGED}, requestId: `,
+        `fetch:GET:${LOGIN_URL_LOGGED}:-1, requestId: , responseCode: 0, errorMessage: TypeError`,
       ]);
+      // The caller still gets the engine's own message.
+      expect(failure.message).toContain(`${LOGIN}@`);
       expectNoLoginInTheLog();
     });
 
-    it('keeps the message for a relative path, which Android names as a whole', async () => {
-      const [, , { url, logged }] = LOGGED_URL_CASES;
-      const failure = androidRefusal(`no protocol: ${url}`);
+    it('holds the name of the error when its message names a part of the URL', async () => {
+      // A tab between an IPv6 host and its port. The URL parser of the log
+      // removes it. `java.net.URL`, which gets the URL from Expo's fetch on
+      // Android, refuses it and names the login: Java 17's parser ran this
+      // URL, and Android 35 has the same code. The lines around its message
+      // are read in the sources of Expo; no device ran this.
+      const url = `http://${LOGIN}@[::1]\t:8545${RPC_PATH}?${QUERY}`;
+      const logged = `http://[::1]:8545${RPC_PATH}`;
+      const failure = new Error(
+        [
+          "fetch failed: Call to function 'NativeRequest.start' has been rejected.",
+          '→ Caused by: The 2nd argument cannot be cast to type class java.net.URL (received class java.lang.String)',
+          `→ Caused by: java.net.MalformedURLException: Invalid authority field: ${LOGIN}@[::1]\t:8545`,
+        ].join('\n'),
+      );
       stubFetch.mockRejectedValue(failure);
 
       await expect(fetch(url)).rejects.toBe(failure);
 
-      // The line holds a line break as two characters.
-      const message = androidRefusal(`no protocol: ${logged}`)
-        .message.split('\n')
-        .join('\\n');
       expect(await requestLogLines()).toEqual([
         `fetch:GET:${logged}, requestId: `,
-        `fetch:GET:${logged}:-1, requestId: , responseCode: 0, errorMessage: ${message}`,
+        `fetch:GET:${logged}:-1, requestId: , responseCode: 0, errorMessage: Error`,
+      ]);
+      expect(failure.message).toContain(`${LOGIN}@`);
+      expectNoLoginInTheLog();
+    });
+
+    it('holds the token of a known cause after the name of the error', async () => {
+      // As Expo's fetch words a host that Android cannot resolve, read in the
+      // sources of Expo; no device ran this.
+      const failure = new Error(
+        `fetch failed: java.net.UnknownHostException: Unable to resolve host "${RPC_HOST}": No address associated with hostname`,
+      );
+      const token = 'unknownhost';
+      stubFetch.mockRejectedValue(failure);
+
+      await expect(
+        fetch(`https://${LOGIN}@${RPC_HOST}${RPC_PATH}`),
+      ).rejects.toBe(failure);
+
+      expect(await requestLogLines()).toEqual([
+        `fetch:GET:https://${RPC_HOST}${RPC_PATH}, requestId: `,
+        `fetch:GET:https://${RPC_HOST}${RPC_PATH}:-1, requestId: , responseCode: 0, errorMessage: Error: ${token}`,
       ]);
       expectNoLoginInTheLog();
     });
@@ -520,7 +455,7 @@ describe('the request log of a request whose URL holds a query', () => {
       expect(await requestLogLines()).toEqual([
         `axios:post:${LOGIN_URL_LOGGED}, requestId: `,
         `fetch:POST:${LOGIN_URL_LOGGED}, requestId: `,
-        `fetch:POST:${LOGIN_URL_LOGGED}:-1, requestId: , responseCode: 0, errorMessage: ${REFUSAL}${LOGIN_URL_LOGGED}`,
+        `fetch:POST:${LOGIN_URL_LOGGED}:-1, requestId: , responseCode: 0, errorMessage: TypeError`,
       ]);
       expect(stubFetch.mock.calls[0][0]).toBe(LOGIN_URL);
       expectNoLoginInTheLog();

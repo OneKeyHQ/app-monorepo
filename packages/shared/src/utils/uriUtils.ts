@@ -882,49 +882,30 @@ const REQUEST_LOG_LOCAL_SCHEMES = new Set([
 const REQUEST_LOG_RELATIVE_PATH_REGEXP = /^(?:$|[?#]|\/(?![\t\n\r]*[/\\]))/;
 
 /**
- * The URL of a request as the local request log holds it, and whether that
- * names the URL. Users export that log: the login (`user:password@`) of a URL,
- * its query and its fragment stay out of it.
+ * The URL of a request as the local request log holds it. Users export that
+ * log: the login (`user:password@`) of a URL, its query and its fragment stay
+ * out of it.
  * - An absolute http(s) URL: origin and path, as the URL parser reads them.
  * - A relative path: up to the first `?` or `#`.
  * - Anything else (no parse, `//host`, a login without a scheme, another
  *   scheme): the scheme alone for a local resource, else a fixed placeholder.
  */
-function readUrlForRequestLog(rawUrl: string): {
-  logged: string;
-  isNamed: boolean;
-} {
+function sanitizeUrlForRequestLog(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return { logged: `${parsed.origin}${parsed.pathname}`, isNamed: true };
+      return `${parsed.origin}${parsed.pathname}`;
     }
     // `user:password@host` parses with the user name as its scheme, so only a
     // known scheme is logged.
-    return {
-      logged: REQUEST_LOG_LOCAL_SCHEMES.has(parsed.protocol)
-        ? parsed.protocol
-        : REQUEST_LOG_URL_PLACEHOLDER,
-      isNamed: false,
-    };
+    return REQUEST_LOG_LOCAL_SCHEMES.has(parsed.protocol)
+      ? parsed.protocol
+      : REQUEST_LOG_URL_PLACEHOLDER;
   } catch {
     return REQUEST_LOG_RELATIVE_PATH_REGEXP.test(rawUrl)
-      ? { logged: rawUrl.split(/[?#]/, 1)[0] ?? '', isNamed: true }
-      : { logged: REQUEST_LOG_URL_PLACEHOLDER, isNamed: false };
+      ? (rawUrl.split(/[?#]/, 1)[0] ?? '')
+      : REQUEST_LOG_URL_PLACEHOLDER;
   }
-}
-
-function sanitizeUrlForRequestLog(rawUrl: string): string {
-  return readUrlForRequestLog(rawUrl).logged;
-}
-
-/**
- * Whether a request log line names the URL: an absolute http(s) URL or a
- * relative path. An engine that does not send a request can name a part of the
- * URL in its message, so for any other URL the line holds no engine message.
- */
-function isUrlNamedInRequestLog(rawUrl: string): boolean {
-  return readUrlForRequestLog(rawUrl).isNamed;
 }
 
 /**
@@ -1021,7 +1002,6 @@ export default {
   buildGoogleSearchUrl,
   sanitizeUrlForTelemetry,
   sanitizeUrlForRequestLog,
-  isUrlNamedInRequestLog,
   sanitizeTextForTelemetry,
   sanitizeWebsiteEntryForTelemetry,
   stripWebSearchQuery,

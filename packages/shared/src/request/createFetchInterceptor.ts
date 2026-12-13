@@ -7,6 +7,7 @@ import uriUtils from '../utils/uriUtils';
 
 import {
   createApiAvailabilityTiming,
+  getNetworkCauseToken,
   reportApiAvailabilityError,
   reportApiAvailabilityResponse,
 } from './availabilityMetrics';
@@ -57,22 +58,24 @@ function getRequestLogUrl(url: string) {
   return isString(url) ? uriUtils.sanitizeUrlForRequestLog(url) : url;
 }
 
-// An engine names the URL it was given, or a part of it, in the message of a
-// request it does not send. The line holds that message only when it names the
-// URL, with the URL replaced by what the line holds; else the name of the
-// error.
-function getRequestLogErrorMessage(e: unknown, url: string, logUrl: string) {
-  const error = (typeof e === 'object' && e ? e : {}) as {
-    name?: unknown;
-    message?: unknown;
-  };
-  if (!isString(url) || !uriUtils.isUrlNamedInRequestLog(url)) {
-    return isString(error.name) ? error.name : 'Error';
-  }
-  const errorMessage = 'message' in error ? error.message : String(e);
-  return isString(errorMessage) && url !== logUrl
-    ? errorMessage.split(url).join(logUrl)
-    : (errorMessage as string);
+// The names an engine gives the error of a failed request.
+const REQUEST_LOG_ERROR_NAMES = new Set([
+  'AbortError',
+  'TimeoutError',
+  'TypeError',
+  'NetworkError',
+  'SecurityError',
+]);
+
+// An engine can name the URL it was given, or a part of it, in the message of
+// a failed request. The error line holds fixed words only: the name of the
+// error and, when the cause is a known one, its token. Never the message.
+function getRequestLogErrorMessage(e: unknown) {
+  const name = (e as { name?: unknown } | null)?.name;
+  const errorName =
+    isString(name) && REQUEST_LOG_ERROR_NAMES.has(name) ? name : 'Error';
+  const cause = getNetworkCauseToken(e);
+  return cause ? `${errorName}: ${cause}` : errorName;
 }
 
 type IFetchTransport = (
@@ -221,7 +224,7 @@ export function createFetchInterceptor(
               path: logUrl,
               statusCode:
                 typeof e === 'object' && 'code' in e ? (e.code as number) : -1,
-              errorMessage: getRequestLogErrorMessage(e, url, logUrl),
+              errorMessage: getRequestLogErrorMessage(e),
               requestId,
             });
           }
