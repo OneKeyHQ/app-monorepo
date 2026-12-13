@@ -111,33 +111,13 @@ const RPC_HOST = 'rpc.onekey.test';
 const RPC_PATH = '/rpc/v1';
 const PLACEHOLDER = '<redacted-url>';
 
-type ILoggedUrlCase = {
-  name: string;
-  url: string;
-  logged: string;
-  // Axios refuses a scheme it does not know, after it wrote its start line.
-  refusedByAxios?: boolean;
-};
+type ILoggedUrlCase = { name: string; url: string; logged: string };
+// One URL of each kind. `uriUtils.test.ts` holds the spellings of each.
 const LOGGED_URL_CASES: ILoggedUrlCase[] = [
-  {
-    name: 'a user name and a password',
-    url: `https://${LOGIN}@${RPC_HOST}${RPC_PATH}`,
-    logged: `https://${RPC_HOST}${RPC_PATH}`,
-  },
-  {
-    name: 'a user name without a password',
-    url: `https://${LOGIN_USER}@${RPC_HOST}${RPC_PATH}`,
-    logged: `https://${RPC_HOST}${RPC_PATH}`,
-  },
   {
     name: 'a login, a port, a query and a fragment',
     url: `http://${LOGIN}@127.0.0.1:8545${RPC_PATH}?${QUERY}#${FRAGMENT}`,
     logged: `http://127.0.0.1:8545${RPC_PATH}`,
-  },
-  {
-    name: 'a login and no path',
-    url: `https://${LOGIN}@${RPC_HOST}`,
-    logged: `https://${RPC_HOST}/`,
   },
   {
     name: 'a login in a URL that does not parse',
@@ -148,28 +128,6 @@ const LOGGED_URL_CASES: ILoggedUrlCase[] = [
     name: 'a relative path',
     url: `${RPC_PATH}?${QUERY}#${FRAGMENT}`,
     logged: RPC_PATH,
-  },
-  {
-    name: 'a login after two slashes',
-    url: `//${LOGIN}@${RPC_HOST}${RPC_PATH}`,
-    logged: PLACEHOLDER,
-  },
-  {
-    name: 'a login after a slash and a backslash',
-    url: `/\\${LOGIN}@${RPC_HOST}${RPC_PATH}`,
-    logged: PLACEHOLDER,
-  },
-  {
-    name: 'a login without a scheme',
-    url: `${LOGIN}@${RPC_HOST}${RPC_PATH}`,
-    logged: PLACEHOLDER,
-    refusedByAxios: true,
-  },
-  {
-    name: 'a login in a URL of another scheme',
-    url: `ftp://${LOGIN}@${RPC_HOST}${RPC_PATH}`,
-    logged: PLACEHOLDER,
-    refusedByAxios: true,
   },
   {
     name: 'a data URL',
@@ -362,8 +320,7 @@ describe('the request log of a request whose URL holds a query', () => {
     // Chromium's wording for a URL with a login, in a service worker.
     const REFUSAL =
       "Failed to execute 'fetch' on 'WorkerGlobalScope': Request cannot be constructed from a URL that includes credentials: ";
-    const LOGIN_URL = LOGGED_URL_CASES[2].url;
-    const LOGIN_URL_LOGGED = LOGGED_URL_CASES[2].logged;
+    const [{ url: LOGIN_URL, logged: LOGIN_URL_LOGGED }] = LOGGED_URL_CASES;
     // As JsonRPCRequest sends the check of a custom RPC.
     const post = (url: string) =>
       axios({ url, method: 'POST', data: '{}' }).catch(() => undefined);
@@ -412,24 +369,21 @@ describe('the request log of a request whose URL holds a query', () => {
 
     it.each(LOGGED_URL_CASES)(
       'with Axios holds $logged for $name',
-      async ({ url, logged, refusedByAxios }) => {
+      async ({ url, logged }) => {
         stubFetch.mockImplementation(answerWith(200, ANSWER));
 
         await post(url);
 
-        expect(await requestLogLines()).toEqual(
-          refusedByAxios
-            ? [`axios:post:${logged}, requestId: `]
-            : [
-                `axios:post:${logged}, requestId: `,
-                `fetch:POST:${logged}, requestId: `,
-                `fetch:POST:${logged}:200, requestId: , responseCode: 0, errorMessage: `,
-                `axios:post:${logged}:200, requestId: , responseCode: 0, errorMessage: `,
-              ],
-        );
-        expect(stubFetch.mock.calls.map(([resource]) => resource)).toEqual(
-          refusedByAxios ? [] : [url],
-        );
+        expect(await requestLogLines()).toEqual([
+          `axios:post:${logged}, requestId: `,
+          `fetch:POST:${logged}, requestId: `,
+          `fetch:POST:${logged}:200, requestId: , responseCode: 0, errorMessage: `,
+          `axios:post:${logged}:200, requestId: , responseCode: 0, errorMessage: `,
+        ]);
+        // The transport gets what the caller passed.
+        expect(stubFetch.mock.calls.map(([resource]) => resource)).toEqual([
+          url,
+        ]);
         expectNoLoginInTheLog();
       },
     );
@@ -472,6 +426,89 @@ describe('the request log of a request whose URL holds a query', () => {
         expectNoLoginInTheLog();
       },
     );
+
+    // Expo's fetch on Android hands the URL to `java.net.URL`, and the message
+    // of that parser names a part of the URL, not all of it. The wording is
+    // read in the sources of Expo and of the parser; no device ran it.
+    const androidRefusal = (parserMessage: string) =>
+      new Error(
+        [
+          "fetch failed: Call to function 'NativeRequest.start' has been rejected.",
+          '→ Caused by: The 2nd argument cannot be cast to type class java.net.URL (received class java.lang.String)',
+          `→ Caused by: java.net.MalformedURLException: ${parserMessage}`,
+        ].join('\n'),
+      );
+
+    it.each([
+      [
+        'the login before a host that does not parse',
+        `https://${LOGIN}@[${RPC_HOST}${RPC_PATH}?${QUERY}`,
+        `Invalid authority field: ${LOGIN}@[${RPC_HOST}`,
+      ],
+      [
+        'the password up to its slash, as Android words it',
+        `https://${LOGIN_USER}:${LOGIN_PASSWORD}/more@${RPC_HOST}${RPC_PATH}`,
+        `invalid port: ${LOGIN_PASSWORD}`,
+      ],
+      [
+        'the password up to its slash, as Java 17 words it',
+        `https://${LOGIN_USER}:${LOGIN_PASSWORD}/more@${RPC_HOST}${RPC_PATH}`,
+        `Error at index 0 in: "${LOGIN_PASSWORD}"`,
+      ],
+      [
+        'the user name of a login without a scheme',
+        `${LOGIN}@${RPC_HOST}${RPC_PATH}`,
+        `unknown protocol: ${LOGIN_USER}`,
+      ],
+    ])(
+      'holds the name of the error, not its message, when the message names %s',
+      async (_part, url, parserMessage) => {
+        const failure = androidRefusal(parserMessage);
+        stubFetch.mockRejectedValue(failure);
+
+        await expect(fetch(url)).rejects.toBe(failure);
+
+        expect(await requestLogLines()).toEqual([
+          `fetch:GET:${PLACEHOLDER}, requestId: `,
+          `fetch:GET:${PLACEHOLDER}:-1, requestId: , responseCode: 0, errorMessage: Error`,
+        ]);
+        // The caller still gets the engine's own message.
+        expect(failure.message).toContain(parserMessage);
+        expectNoLoginInTheLog();
+      },
+    );
+
+    it('holds the name of the error, not its message, for a data URL', async () => {
+      const [, , , { url, logged }] = LOGGED_URL_CASES;
+      const failure = new TypeError(`Failed to parse URL from ${url}`);
+      stubFetch.mockRejectedValue(failure);
+
+      await expect(fetch(url)).rejects.toBe(failure);
+
+      expect(await requestLogLines()).toEqual([
+        `fetch:GET:${logged}, requestId: `,
+        `fetch:GET:${logged}:-1, requestId: , responseCode: 0, errorMessage: TypeError`,
+      ]);
+      expectNoLoginInTheLog();
+    });
+
+    it('keeps the message for a relative path, which Android names as a whole', async () => {
+      const [, , { url, logged }] = LOGGED_URL_CASES;
+      const failure = androidRefusal(`no protocol: ${url}`);
+      stubFetch.mockRejectedValue(failure);
+
+      await expect(fetch(url)).rejects.toBe(failure);
+
+      // The line holds a line break as two characters.
+      const message = androidRefusal(`no protocol: ${logged}`)
+        .message.split('\n')
+        .join('\\n');
+      expect(await requestLogLines()).toEqual([
+        `fetch:GET:${logged}, requestId: `,
+        `fetch:GET:${logged}:-1, requestId: , responseCode: 0, errorMessage: ${message}`,
+      ]);
+      expectNoLoginInTheLog();
+    });
 
     it('holds no login in the lines of a custom RPC check that the extension background refuses to send', async () => {
       stubFetch.mockImplementation(async (resource) => {

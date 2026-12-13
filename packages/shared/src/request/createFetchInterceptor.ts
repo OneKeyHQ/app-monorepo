@@ -57,6 +57,24 @@ function getRequestLogUrl(url: string) {
   return isString(url) ? uriUtils.sanitizeUrlForRequestLog(url) : url;
 }
 
+// An engine names the URL it was given, or a part of it, in the message of a
+// request it does not send. The line holds that message only when it names the
+// URL, with the URL replaced by what the line holds; else the name of the
+// error.
+function getRequestLogErrorMessage(e: unknown, url: string, logUrl: string) {
+  const error = (typeof e === 'object' && e ? e : {}) as {
+    name?: unknown;
+    message?: unknown;
+  };
+  if (!isString(url) || !uriUtils.isUrlNamedInRequestLog(url)) {
+    return isString(error.name) ? error.name : 'Error';
+  }
+  const errorMessage = 'message' in error ? error.message : String(e);
+  return isString(errorMessage) && url !== logUrl
+    ? errorMessage.split(url).join(logUrl)
+    : (errorMessage as string);
+}
+
 type IFetchTransport = (
   resource: RequestInfo | URL,
   options?: RequestInit,
@@ -197,20 +215,13 @@ export function createFetchInterceptor(
         .catch((e: unknown) => {
           reportApiAvailabilityError(availabilityTiming, e, abortSignal);
           if (e) {
-            const errorMessage: unknown =
-              typeof e === 'object' && 'message' in e ? e.message : String(e);
             defaultLogger.app.network.error({
               requestType: 'fetch',
               method: options?.method as string,
               path: logUrl,
               statusCode:
                 typeof e === 'object' && 'code' in e ? (e.code as number) : -1,
-              // Chromium names the URL it was given in the message of a request
-              // it refuses to send.
-              errorMessage:
-                isString(errorMessage) && url !== logUrl
-                  ? errorMessage.split(url).join(logUrl)
-                  : (errorMessage as string),
+              errorMessage: getRequestLogErrorMessage(e, url, logUrl),
               requestId,
             });
           }
