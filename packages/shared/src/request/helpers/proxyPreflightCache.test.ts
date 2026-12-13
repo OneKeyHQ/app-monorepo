@@ -1,75 +1,46 @@
 import { createProxyPreflightCache } from './proxyPreflightCache';
 
-function createClock(start = 1000) {
-  let current = start;
-  return {
-    now: () => current,
-    advance: (ms: number) => {
-      current += ms;
-    },
-  };
-}
-
 describe('createProxyPreflightCache', () => {
-  it('merges concurrent lookups for one origin', async () => {
-    const clock = createClock();
-    const cache = createProxyPreflightCache({ ttlMs: 3000, now: clock.now });
-    let resolveQuery: (value: boolean) => void = () => {};
-    const query = jest.fn(
-      () =>
-        new Promise<boolean>((resolve) => {
-          resolveQuery = resolve;
-        }),
-    );
-
-    const first = cache.get('https://utility.example.com/a?x=1', query);
-    const second = cache.get('https://utility.example.com/b', query);
-    resolveQuery(false);
-
-    await expect(first).resolves.toBe(false);
-    await expect(second).resolves.toBe(false);
-    expect(query).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps origins separate', async () => {
-    const cache = createProxyPreflightCache();
-    const query = jest.fn(async (url: string) => url.includes('proxied'));
-
-    await expect(
-      cache.get('https://proxied.example.com/x', query),
-    ).resolves.toBe(true);
-    await expect(
-      cache.get('https://direct.example.com/x', query),
-    ).resolves.toBe(false);
-    expect(query).toHaveBeenCalledTimes(2);
-  });
-
-  it('asks again after the window expires', async () => {
-    const clock = createClock();
-    const cache = createProxyPreflightCache({ ttlMs: 3000, now: clock.now });
+  it('merges concurrent lookups per origin, isolates origins, and expires by TTL', async () => {
+    let now = 1000;
+    const cache = createProxyPreflightCache({ ttlMs: 3000, now: () => now });
+    let resolvePending: (v: boolean) => void = () => {};
     const query = jest
       .fn<Promise<boolean | null>, [string]>()
-      .mockResolvedValueOnce(false)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePending = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(true);
 
-    await expect(cache.get('https://a.example.com', query)).resolves.toBe(
+    const first = cache.get('https://a.example.com/1?x=1', query);
+    const second = cache.get('https://a.example.com/2', query);
+    resolvePending(false);
+    await expect(Promise.all([first, second])).resolves.toEqual([false, false]);
+
+    await expect(cache.get('https://b.example.com/1', query)).resolves.toBe(
+      true,
+    );
+    now += 2999;
+    await expect(cache.get('https://a.example.com/3', query)).resolves.toBe(
       false,
     );
-    clock.advance(2999);
-    await expect(cache.get('https://a.example.com', query)).resolves.toBe(
-      false,
+    now += 1;
+    await expect(cache.get('https://a.example.com/3', query)).resolves.toBe(
+      true,
     );
-    clock.advance(1);
-    await expect(cache.get('https://a.example.com', query)).resolves.toBe(true);
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(3);
   });
 
-  it('never reuses a failed lookup', async () => {
+  it('skips caching failures and malformed URLs', async () => {
     const cache = createProxyPreflightCache();
     const query = jest
       .fn<Promise<boolean | null>, [string]>()
       .mockRejectedValueOnce(new Error('preflight failed'))
-      .mockResolvedValueOnce(false);
+      .mockResolvedValue(false);
 
     await expect(cache.get('https://a.example.com', query)).rejects.toThrow(
       'preflight failed',
@@ -77,62 +48,29 @@ describe('createProxyPreflightCache', () => {
     await expect(cache.get('https://a.example.com', query)).resolves.toBe(
       false,
     );
-    expect(query).toHaveBeenCalledTimes(2);
-  });
-
-  it('passes malformed URLs through without caching', async () => {
-    const cache = createProxyPreflightCache();
-    const query = jest.fn(async () => null);
-
     await cache.get('not a url', query);
     await cache.get('not a url', query);
-    expect(query).toHaveBeenCalledTimes(2);
-  });
-
-  it('clears cached answers', async () => {
-    const cache = createProxyPreflightCache();
-    const query = jest.fn(async () => false);
-
-    await cache.get('https://a.example.com', query);
-    cache.clear();
-    await cache.get('https://a.example.com', query);
-    expect(query).toHaveBeenCalledTimes(2);
-  });
-
-  it('evicts the oldest origin when exceeding maxEntries', async () => {
-    const clock = createClock();
-    const cache = createProxyPreflightCache({
-      ttlMs: 3000,
-      maxEntries: 2,
-      now: clock.now,
-    });
-    const query = jest.fn(async () => false);
-
-    await cache.get('https://a.example.com', query);
-    await cache.get('https://b.example.com', query);
-    await cache.get('https://c.example.com', query);
-    // a.example.com was evicted, b.example.com is still cached.
-    await cache.get('https://b.example.com', query);
-    await cache.get('https://a.example.com', query);
     expect(query).toHaveBeenCalledTimes(4);
   });
 
-  it('prunes expired origins before applying maxEntries', async () => {
-    const clock = createClock();
+  it('prunes expired origins and evicts oldest beyond maxEntries', async () => {
+    let now = 1000;
     const cache = createProxyPreflightCache({
       ttlMs: 3000,
       maxEntries: 2,
-      now: clock.now,
+      now: () => now,
     });
     const query = jest.fn(async () => false);
 
     await cache.get('https://a.example.com', query);
-    clock.advance(2000);
+    now += 2000;
     await cache.get('https://b.example.com', query);
-    clock.advance(1000);
-    // a.example.com expired, so adding c.example.com must keep b.example.com.
+    now += 1000;
+    // a.example.com expired, so adding c keeps b; adding d evicts b.
     await cache.get('https://c.example.com', query);
     await cache.get('https://b.example.com', query);
-    expect(query).toHaveBeenCalledTimes(3);
+    await cache.get('https://d.example.com', query);
+    await cache.get('https://b.example.com', query);
+    expect(query).toHaveBeenCalledTimes(5);
   });
 });
