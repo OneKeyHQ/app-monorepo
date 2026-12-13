@@ -187,7 +187,7 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
 
 // A token selector's lookup by contract address sends 32-byte hex as the
 // contract address of this request, and such text may be a private key.
-const TOKEN_DETAIL_REQUEST_PATH = '/swap/v1/token/detail';
+export const TOKEN_DETAIL_REQUEST_PATH = '/swap/v1/token/detail';
 const HEX_64_CONTRACT_ADDRESS_PARAM =
   /((?:^|[?&])contractAddress=)(?:0x)?[0-9a-f]{64}(?=[&#]|$)/giu;
 

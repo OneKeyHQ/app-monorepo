@@ -1,9 +1,14 @@
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
+import { isNetworkLogMessageWithheld } from './networkFilter';
+
 import type { IAvailabilitySnapshotParams } from '../types';
 
 export { isEnableLogNetwork } from './networkFilter';
+
+const getLoggedMessage = (path: string, message?: string) =>
+  isNetworkLogMessageWithheld(path) ? '' : message || '';
 
 export class NetworkScene extends BaseScene {
   /**
@@ -71,9 +76,10 @@ export class NetworkScene extends BaseScene {
   }) {
     return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
       requestId || ''
-    }, responseCode: ${responseCode}, errorMessage: ${
-      responseErrorMessage || ''
-    }`;
+    }, responseCode: ${responseCode}, errorMessage: ${getLoggedMessage(
+      path,
+      responseErrorMessage,
+    )}`;
   }
 
   @LogToLocal({ level: 'debug' })
@@ -96,6 +102,9 @@ export class NetworkScene extends BaseScene {
   }) {
     return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
       requestId || ''
-    }, responseCode: ${responseCode}, errorMessage: ${errorMessage || ''}`;
+    }, responseCode: ${responseCode}, errorMessage: ${getLoggedMessage(
+      path,
+      errorMessage,
+    )}`;
   }
 }
