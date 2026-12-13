@@ -32,14 +32,15 @@ import type { IntlShape } from 'react-intl';
 // A request ID alone cannot prevent an older RPC from overwriting a newer one.
 const perpsNavigationMutex = new Semaphore(1);
 
-function getMainTab(behindOverlay = false) {
+function getTabLocation() {
   const root = rootNavigationRef.current?.getRootState();
-  const main = behindOverlay
-    ? root?.routes.find((route) => route.name === ERootRoutes.Main)
-    : root?.routes[root.index ?? 0];
-  if (main?.name !== ERootRoutes.Main) return undefined;
-  const tabs = main.state;
-  return tabs?.routes[tabs.index ?? 0]?.name;
+  const top = root?.routes[root.index ?? 0];
+  const main =
+    top?.name === ERootRoutes.Main
+      ? top
+      : root?.routes.find((route) => route.name === ERootRoutes.Main);
+  const tabs = main?.state;
+  return { top, main, tab: tabs?.routes[tabs.index ?? 0]?.name };
 }
 
 function waitForPerpsRoute(
@@ -233,7 +234,7 @@ export async function navigateToPerps({
         return true;
       }
       // A modal detail can cover the source tab until switchTab pops it.
-      const sourceTab = simpleMode ? getMainTab(true) : undefined;
+      const origin = simpleMode ? getTabLocation() : undefined;
       if (dismissOverlays) {
         await switchTabAsync(targetTab, {
           shouldContinue: isCurrentRequest,
@@ -243,19 +244,31 @@ export async function navigateToPerps({
         navigation.switchTab(targetTab);
       }
       navigationCommitted = true;
-      const isCurrentTarget = () =>
-        isCurrentRequest() && getMainTab() === targetTab;
+      const isCurrentTarget = () => {
+        const { top, tab } = getTabLocation();
+        return (
+          isCurrentRequest() &&
+          top?.name === ERootRoutes.Main &&
+          (!origin?.main || top.key === origin.main.key) &&
+          tab === targetTab
+        );
+      };
       // The focused Simple detail owns the switch and cancels it on blur.
       // Avoid a competing switch and three background calls before it opens.
       if (simpleMode) {
-        // The parent can accept the switch before the nested tab commits.
-        // Only wait while the original tab is still in front.
+        // Popping the entry modal can expose Main before its tabs mount.
+        // A different modal or a user-selected tab cancels the request.
         if (!isCurrentTarget()) {
-          const ready = await waitForPerpsRoute(
-            isCurrentTarget,
-            () =>
-              isCurrentRequest() && !!sourceTab && getMainTab() === sourceTab,
-          );
+          const ready = await waitForPerpsRoute(isCurrentTarget, () => {
+            if (!isCurrentRequest() || !origin) return false;
+            const { top, main, tab } = getTabLocation();
+            if (!main || main.key !== origin.main?.key) return false;
+            if (top?.name === ERootRoutes.Main)
+              return !tab || tab === origin.tab;
+            return (
+              !!top?.key && top.key === origin.top?.key && isCurrentNavigation()
+            );
+          });
           if (!ready || !isCurrentTarget()) {
             await clearPreparedTarget();
             return;

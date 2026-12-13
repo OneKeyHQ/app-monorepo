@@ -409,26 +409,47 @@ it('lets the focused Simple detail switch the contract without a background roun
   expect(mockEmit).not.toHaveBeenCalled();
 });
 
-it.each(['ready', 'modal entry', 'other tab', 'overlay', 'timeout'])(
+it.each([
+  'ready',
+  'modal entry',
+  'cold Main',
+  'other tab',
+  'overlay',
+  'timeout',
+])(
   'waits for a delayed Easy tab switch and cleans up on %s',
   async (outcome) => {
     jest.useFakeTimers();
     mockSimpleMode.mockResolvedValueOnce(true);
     mockTicker = 'BTC';
-    const fromModal = outcome === 'modal entry';
-    const shouldOpen = outcome === 'ready' || fromModal;
+    const fromModal = outcome === 'modal entry' || outcome === 'overlay';
+    const shouldOpen =
+      outcome === 'ready' ||
+      outcome === 'modal entry' ||
+      outcome === 'cold Main';
     mockRouteKey = fromModal ? 'modal-detail' : 'market-list';
     selectTab(ETabRoutes.Market);
+    const mainRoutes = mockGetRootState()?.routes ?? [];
     if (fromModal) {
       mockGetRootState.mockReturnValue({
         index: 1,
         routes: [
-          ...(mockGetRootState()?.routes ?? []),
-          { name: ERootRoutes.Modal },
+          ...mainRoutes,
+          { name: ERootRoutes.Modal, key: 'modal-detail' },
         ],
       });
     }
-    mockSwitchTab.mockImplementationOnce(() => selectTab(ETabRoutes.Market));
+    mockSwitchTab.mockImplementationOnce(() => {
+      if (fromModal) return;
+      if (outcome === 'cold Main') {
+        mockGetRootState.mockReturnValue({
+          index: 0,
+          routes: [{ name: ERootRoutes.Main }],
+        });
+      } else {
+        selectTab(ETabRoutes.Market);
+      }
+    });
     render(<PerpetualTradingBanner />);
     await act(async () => {
       mockPress?.();
@@ -443,8 +464,11 @@ it.each(['ready', 'modal entry', 'other tab', 'overlay', 'timeout'])(
       } else {
         if (outcome === 'overlay') {
           mockGetRootState.mockReturnValue({
-            index: 0,
-            routes: [{ name: ERootRoutes.Modal }],
+            index: 1,
+            routes: [
+              ...mainRoutes,
+              { name: ERootRoutes.Modal, key: 'new-modal' },
+            ],
           });
         } else {
           selectTab(shouldOpen ? ETabRoutes.Perp : ETabRoutes.Home);
