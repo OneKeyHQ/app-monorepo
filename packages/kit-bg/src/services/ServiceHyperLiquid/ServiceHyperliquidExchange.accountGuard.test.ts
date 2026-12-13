@@ -8,6 +8,7 @@ import {
 } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
 import type {
   IOrderRequest,
   IOrderResponse,
@@ -15,6 +16,7 @@ import type {
 import type { IBuilderFeeRequest } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
+  perpsAbstractionModeAtom,
   perpsAccountLoadingInfoAtom,
   perpsActiveAccountAtom,
   perpsActiveAccountStatusAtom,
@@ -1041,6 +1043,44 @@ describe('ServiceHyperliquidExchange account guard', () => {
         canTrade: true,
         details: { signingMode: 'main' },
       });
+    },
+  );
+
+  it.each(['agent', 'main'] as const)(
+    'keeps %s trading disabled after a lost abstraction response until setup succeeds',
+    async (mode) => {
+      const { checker, store } = prepareSwitchWithAgent();
+      if (mode === 'main') {
+        mockUserSettings = { signingModeByAddress: { [ADDRESS_A]: mode } };
+      }
+      await service.dispose();
+      const abstraction = jest
+        .spyOn(checker, 'fetchUserAbstraction')
+        .mockResolvedValue('disabled');
+      jest
+        .spyOn(service, 'setAbstractionWithUserWallet')
+        .mockRejectedValueOnce(new OneKeyLocalError('response lost'));
+      await expect(checker.enableTrading()).rejects.toThrow('response lost');
+      expect(await service.isSetup()).toBe(false);
+      store.set(perpsAbstractionModeAtom.atom(), {
+        accountAddress: ADDRESS_A,
+        mode: EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT,
+        source: 'live',
+      });
+      expect(
+        store.get(perpsActiveAccountStatusAtom.atom()).canTrade,
+      ).toBeFalsy();
+      await expect(service.orderOpen(confirmedOrder)).rejects.toThrow(
+        ETranslations.perp_error_enable,
+      );
+      expect(orderCalls()).toBe(0);
+      abstraction.mockResolvedValue('unifiedAccount');
+      await checker.checkPerpsAccountStatus();
+      expect(store.get(perpsActiveAccountStatusAtom.atom()).canTrade).toBe(
+        true,
+      );
+      await service.orderOpen(confirmedOrder);
+      expect(orderCalls()).toBe(1);
     },
   );
 

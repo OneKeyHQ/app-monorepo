@@ -4349,8 +4349,9 @@ export default class ServiceHyperliquid extends ServiceBase {
           if (agentCredential) statusDetails.referralCodeOk = true;
         }
         if (!useAgent || agentCredential) {
-          // Check abstraction mode — requires user wallet signature
-          // Placed after referralCodeOk so a signature rejection doesn't block other status
+          // A live abstraction update can override abstractionOk after a lost
+          // response. Keep the retry state until the trading client is installed.
+          if (selectedAccount.accountId) statusDetails.activatedOk = undefined;
           const currentMode = await this.fetchUserAbstraction(accountAddress);
           if (!isCurrent()) return;
           const isAbstractionCorrect =
@@ -4399,19 +4400,13 @@ export default class ServiceHyperliquid extends ServiceBase {
         selectedAccount.accountId &&
         (!useAgent || agentCredential)
       ) {
-        try {
-          await this.exchangeService.setup({
-            userAddress: accountAddress,
-            userAccountId: selectedAccount.accountId,
-            agentCredential,
-            checkSeq,
-          });
-        } catch (error) {
-          // Enter the retry state. A failed client setup cannot authorize
-          // trading even when all remote account checks succeeded.
-          statusDetails.activatedOk = undefined;
-          throw error;
-        }
+        await this.exchangeService.setup({
+          userAddress: accountAddress,
+          userAccountId: selectedAccount.accountId,
+          agentCredential,
+          checkSeq,
+        });
+        statusDetails.activatedOk = true;
       } else {
         await this.exchangeService.dispose();
       }
