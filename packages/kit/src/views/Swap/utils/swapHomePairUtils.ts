@@ -79,10 +79,7 @@ export function getHomeSwapDraftPair({
 }) {
   const status =
     networkConfigStatus === 'success' ? 'success' : defaultConfigStatus;
-  if (
-    status !== 'success' ||
-    !isUnsupportedHomeSwapNetwork(homeNetworkId, swapNetworks)
-  ) {
+  if (!isUnsupportedHomeSwapNetwork(homeNetworkId, swapNetworks)) {
     return buildSwapDefaultSelectedTokensForAccountKey({
       accountKey,
       homeNetworkId,

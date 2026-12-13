@@ -189,7 +189,6 @@ function syncSwapDraftOwnerAndNetwork(
   }
   if (
     ownerChanged &&
-    store.get(swapNetworkConfigStatusAtom()) === 'success' &&
     isUnsupportedHomeSwapNetwork(networkId, store.get(swapNetworks()))
   ) {
     // The previous pair remains a candidate until the new owner passes

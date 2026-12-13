@@ -117,7 +117,10 @@ import {
   getLatestHomeSelectedAccountInfo,
 } from '../utils/swapHomeSelectedAccountUtils';
 import { isSwapNetworkCacheCompatible } from '../utils/swapNetworkCacheUtils';
-import { isSameSwapPair } from '../utils/swapSharedPairUtils';
+import {
+  getLastCompleteSwapPair,
+  isSameSwapPair,
+} from '../utils/swapSharedPairUtils';
 import {
   getSwapExecutionType,
   getSwapNetworkSupportTabSwitchTypes,
@@ -1469,9 +1472,10 @@ export function useSwapInit(
     }, 2000);
   }, [getSelectedAccount]);
 
+  // A refresh keeps the last usable catalog. Keep ordinary defaults out
+  // of the Home draft while the new catalog is pending.
   const unsupportedHomeNetwork =
     isHomeFallbackEntry &&
-    networkConfigStatus === 'success' &&
     isUnsupportedHomeSwapNetwork(homeNetworkId, swapNetworks);
   // Each Home entry owns one fallback, valid only until its first edit.
   const [pendingHomeRevision, setPendingHomeRevision] = useState<
@@ -1481,6 +1485,7 @@ export function useSwapInit(
     const accountKey = params?.importAccountKey;
     if (
       !unsupportedHomeNetwork ||
+      networkConfigStatus === 'pending' ||
       !accountKey ||
       !isFocused ||
       pendingHomeRevision === undefined
@@ -1499,6 +1504,12 @@ export function useSwapInit(
     };
     const home = readOwner();
     if (!home) return;
+    // A cached catalog can validate a retained pair, but must not seed
+    // first-use defaults. Leave the pickers available until a retry.
+    if (networkConfigStatus === 'failed' && !getLastCompleteSwapPair()) {
+      markInitialSelectedTokensSynced();
+      return;
+    }
     const readPair = () => ({
       fromToken: fromTokenRef.current,
       toToken: toTokenRef.current,
@@ -1514,19 +1525,21 @@ export function useSwapInit(
         accountKey,
         swapNetworks,
       ).catch(() => null);
-      if (
-        cancelled ||
-        !readOwner() ||
-        !isSameSwapPair(previous, readPair()) ||
-        pendingHomeRevision !== getSwapTabPrefillEditRevision() ||
-        fromTokenAmountRef.current.value ||
-        toTokenAmountRef.current.value
-      ) {
+      if (cancelled || !readOwner() || !isSameSwapPair(previous, readPair())) {
         return;
       }
       // A failed lookup cannot establish incompatibility. Let the next
       // focus or network refresh retry it without replacing user input.
-      if (pair === null) {
+      if (
+        pair === null ||
+        pendingHomeRevision !== getSwapTabPrefillEditRevision() ||
+        fromTokenAmountRef.current.value ||
+        toTokenAmountRef.current.value
+      ) {
+        // Show a confirmed rejection without clearing a newly typed amount.
+        if (pair === undefined && !previous.fromToken && !previous.toToken) {
+          setPendingHomeRevision(undefined);
+        }
         markInitialSelectedTokensSynced();
         return;
       }
@@ -1553,6 +1566,7 @@ export function useSwapInit(
     };
   }, [
     unsupportedHomeNetwork,
+    networkConfigStatus,
     homeNetworkId,
     params?.importAccountKey,
     pendingHomeRevision,

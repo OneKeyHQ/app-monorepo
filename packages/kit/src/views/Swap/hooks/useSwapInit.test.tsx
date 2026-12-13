@@ -2587,6 +2587,71 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
       },
     );
 
+    it.each([false, true])(
+      'preserves an amount entered during refresh without inheriting the previous pair (compatible=%s)',
+      async (compatible) => {
+        sharePair();
+        mockStore.set(swapNetworks(), [freshNetwork, solNetwork]);
+        const refresh = deferred<ISwapNetwork[]>();
+        mockFetchNetworks.mockReturnValue(refresh.promise);
+        mockCompatibleNetworks.mockResolvedValue({
+          mainnetItems: [
+            { id: compatible ? sol.networkId : freshNetwork.networkId },
+          ],
+          testnetItems: [],
+        });
+        const view = renderMarket(params, undefined, undefined, networkId);
+        await waitFor(() => expect(mockFetchNetworks).toHaveBeenCalled());
+        expectEmptyPair();
+        act(() => {
+          mockStore.set(swapFromTokenAmountAtom(), {
+            value: '25',
+            isInput: true,
+          });
+        });
+        await act(async () => refresh.resolve([freshNetwork, solNetwork]));
+        await waitFor(() =>
+          expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(
+            true,
+          ),
+        );
+        expect(mockCompatibleNetworks).toHaveBeenCalled();
+        expect(view.result.current.showUnsupportedHomeNetwork).toBe(
+          !compatible,
+        );
+        expectEmptyPair();
+        expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('25');
+      },
+    );
+
+    it('allows manual selection without seeding stale defaults if the first refresh fails', async () => {
+      mockStore.set(swapNetworks(), [freshNetwork, solNetwork]);
+      mockFetchNetworks.mockRejectedValue(new Error('offline'));
+      const view = renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() =>
+        expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(true),
+      );
+      expectEmptyPair();
+      expect(mockCompatibleNetworks).not.toHaveBeenCalled();
+      expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
+    });
+
+    it('checks both chains against the cached catalog after refresh fails', async () => {
+      sharePair(marketToken);
+      mockStore.set(swapNetworks(), [freshNetwork, solNetwork]);
+      mockFetchNetworks.mockRejectedValue(new Error('offline'));
+      const view = renderMarket(params, undefined, undefined, networkId);
+      await waitFor(() =>
+        expect(view.result.current.showUnsupportedHomeNetwork).toBe(true),
+      );
+      expect(mockCompatibleNetworks).toHaveBeenCalledWith(
+        expect.objectContaining({
+          networkIds: [sol.networkId, marketToken.networkId],
+        }),
+      );
+      expectEmptyPair();
+    });
+
     it('retries compatibility after refocus without treating an RPC failure as unsupported', async () => {
       sharePair();
       mockCompatibleNetworks.mockRejectedValueOnce(new Error('unavailable'));

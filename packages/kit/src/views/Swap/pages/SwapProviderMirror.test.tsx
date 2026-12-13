@@ -46,6 +46,7 @@ import { jotaiContextStore } from '../../../states/jotai/utils/jotaiContextStore
 import { buildMarketEmbeddedSwapInitParams } from '../../Market/MarketDetailV2/layouts/marketEmbeddedSwapUtils';
 import { getLatestHomeSelectedAccount } from '../utils/swapHomeSelectedAccountUtils';
 import {
+  getLastCompleteSwapPair,
   linkSwapStoreToSharedPair,
   resetSwapSharedPair,
 } from '../utils/swapSharedPairUtils';
@@ -900,28 +901,50 @@ describe('a draft that was made on one Home network', () => {
     },
   );
 
-  it('isolates the previous account on the same unsupported network before linking the shared pair', () => {
-    const networkId = 'algo--4160';
-    const { store } = leaveCompletePairOn(networkId);
-    const detach = linkSwapStoreToSharedPair({ store, storeName });
-    detach();
-    const view = mountOn(ownerB, networkId);
-    const expectIsolated = () => {
-      expect(store.get(swapSelectFromTokenAtom())).toBeUndefined();
-      expect(store.get(swapSelectToTokenAtom())).toBeUndefined();
-      expect(
-        store.get(swapSelectedTokensColdStartContextAtom()),
-      ).toBeUndefined();
-      expect(store.get(swapInitialSelectedTokensSyncedAtom())).toBe(false);
-      expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
-    };
-    expectIsolated();
-    const unlink = linkSwapStoreToSharedPair({ store, storeName });
-    expectIsolated();
-    unlink();
+  it.each(['success', 'pending', 'failed'] as const)(
+    'isolates the previous account on the same unsupported network before linking the shared pair (%s)',
+    (status) => {
+      const networkId = 'algo--4160';
+      const { store } = leaveCompletePairOn(networkId);
+      const detach = linkSwapStoreToSharedPair({ store, storeName });
+      detach();
+      store.set(swapNetworkConfigStatusAtom(), status);
+      const view = mountOn(ownerB, networkId);
+      const expectIsolated = () => {
+        expect(getLastCompleteSwapPair()?.accountKey).toBe(ownerA);
+        expect(store.get(swapSelectFromTokenAtom())).toBeUndefined();
+        expect(store.get(swapSelectToTokenAtom())).toBeUndefined();
+        expect(
+          store.get(swapSelectedTokensColdStartContextAtom()),
+        ).toBeUndefined();
+        expect(store.get(swapInitialSelectedTokensSyncedAtom())).toBe(false);
+        expect(store.get(swapFromTokenAmountAtom()).value).toBe('');
+      };
+      expectIsolated();
+      const unlink = linkSwapStoreToSharedPair({ store, storeName });
+      expectIsolated();
+      unlink();
+      view.unmount();
+      store.set(swapNetworks(), []);
+      store.set(swapNetworkConfigStatusAtom(), 'pending');
+      resetSwapSharedPair();
+    },
+  );
+
+  it('keeps both tokens across two unsupported networks during refresh', () => {
+    const { store, usdc } = leaveCompletePairOn(arbitrum);
+    linkSwapStoreToSharedPair({ store, storeName })();
+    mountOn(ownerA, 'evm--1313161554').unmount();
+    store.set(swapNetworkConfigStatusAtom(), 'pending');
+    store.set(swapDefaultConfigStatusAtom(), 'pending');
+    const view = mountOn(ownerA, 'algo--4160');
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(arb);
+    expect(store.get(swapSelectToTokenAtom())).toEqual(usdc);
+    expect(
+      store.get(swapSelectedTokensColdStartContextAtom())?.accountKey,
+    ).toBe(ownerA);
     view.unmount();
     store.set(swapNetworks(), []);
-    store.set(swapNetworkConfigStatusAtom(), 'pending');
     resetSwapSharedPair();
   });
 
