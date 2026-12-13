@@ -21,6 +21,7 @@ type ITradeInstrument = {
 };
 
 let mockIsDesktop = false;
+let mockLocale = 'en-US';
 let mockTradeInstrument: ITradeInstrument = { mode: 'perp', coin: 'BTC' };
 let mockTradingViewProps: Record<string, unknown> | undefined;
 let mockDepthProps: Record<string, unknown> | undefined;
@@ -71,6 +72,9 @@ jest.mock(
     },
   }),
 );
+jest.mock('@onekeyhq/kit/src/hooks/useLocaleVariant', () => ({
+  useLocaleVariant: () => mockLocale,
+}));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useActiveTradeInstrumentAtom: () => [mockTradeInstrument],
 }));
@@ -142,6 +146,7 @@ describe('the floating window chart mode', () => {
 describe('the floating window views', () => {
   beforeEach(() => {
     mockIsDesktop = false;
+    mockLocale = 'en-US';
     mockTradeInstrument = { mode: 'perp', coin: 'BTC' };
     mockTradingViewProps = undefined;
     mockDepthProps = undefined;
@@ -163,12 +168,26 @@ describe('the floating window views', () => {
       enableNativeChartControls: true,
       intervalStorageNamespace: 'perps:panel:floating',
       onChartSwitch,
-      webviewKey: '100',
+      webviewKey: '100-en-US',
       webFrame: false,
     });
     // No full screen and no floating button inside the window.
     expect(mockTradingViewProps?.onNativeChartFullscreenChange).toBeUndefined();
     expect(mockTradingViewProps?.nativeControlsTrailing).toBeUndefined();
+  });
+
+  it('gives the TradingView chart a new frame when the language changes', () => {
+    const { rerender } = render(<PerpsFloatingTradingViewChart coin="BTC" />);
+    const key = mockTradingViewProps?.webviewKey;
+    // The same language keeps the frame.
+    rerender(<PerpsFloatingTradingViewChart coin="BTC" />);
+    expect(mockTradingViewProps?.webviewKey).toBe(key);
+    // The chart's address changes with the language: under the same key the
+    // frame would load again and never get the token and the lines.
+    mockLocale = 'de';
+    rerender(<PerpsFloatingTradingViewChart coin="BTC" />);
+    expect(mockTradingViewProps?.webviewKey).toBe('100-de');
+    expect(mockTradingViewProps?.webviewKey).not.toBe(key);
   });
 
   it("frames the TradingView chart as the web does in the desktop app's window", () => {

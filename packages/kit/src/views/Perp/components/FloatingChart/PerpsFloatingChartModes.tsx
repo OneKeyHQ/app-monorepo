@@ -14,6 +14,7 @@ import {
   onChartVisibilityStateChange,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/chartVisibility';
 import { TradingViewPerpsV2 } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/TradingViewPerpsV2';
+import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsActiveAccountAtom,
@@ -111,6 +112,9 @@ export function PerpsFloatingTradingViewChart({
 }) {
   const [currentAccount] = usePerpsActiveAccountAtom();
   const [{ reloadHook }] = usePerpsCandlesWebviewReloadHookAtom();
+  // The chart's address carries the language, and only a new frame gets the
+  // token and the lines again.
+  const locale = useLocaleVariant();
   // The window shows the token the page trades, whose pair names the page
   // has loaded.
   const tradeDisplay = useActiveTradeDisplay();
@@ -121,7 +125,7 @@ export function PerpsFloatingTradingViewChart({
   if (reloadHook <= 0) return null;
   return (
     <TradingViewPerpsV2
-      webviewKey={reloadHook.toString()}
+      webviewKey={`${reloadHook}-${locale}`}
       symbol={coin}
       displayPair={spotDisplay?.displayName}
       displayCoin={spotDisplay?.baseName}
