@@ -1,6 +1,7 @@
 ---
 name: 1k-feature-guides
-description: Feature development guides for OneKey. Use when adding new chains, socket events, notifications, pages, or routes. Covers blockchain integration, WebSocket subscriptions, push notifications, and navigation patterns.
+description: Feature guides for adding OneKey chains, WebSocket subscriptions, push notifications, pages, and navigation routes.
+disable-model-invocation: true
 ---
 
 # Feature Development Guides

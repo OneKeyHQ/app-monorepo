@@ -1,6 +1,6 @@
 ---
 name: 1k-i18n
-description: OneKey i18n workflow for module copy, full-language translation create/update, bilingual previews and confirmed writes to OneKeyHQ/onekey-i18n, then pull and verification. Never hand-edit generated translations.
+description: OneKey i18n copy, full-locale translations, OneKeyHQ/onekey-i18n PR/pull. Never edit generated locales.
 allowed-tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 

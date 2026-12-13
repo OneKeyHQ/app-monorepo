@@ -1,6 +1,6 @@
 ---
 name: 1k-code-quality
-description: OneKey validation profiles, Oxlint, oxfmt, TypeScript tooling and failed-check diagnostics.
+description: Validation gates (agent:check), Oxlint, oxfmt, tsc diagnostics, CSpell. Excludes dev launch/git.
 allowed-tools: Read, Grep, Glob
 ---
 

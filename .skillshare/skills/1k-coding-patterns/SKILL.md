@@ -1,6 +1,6 @@
 ---
 name: 1k-coding-patterns
-description: OneKey coding patterns for TypeScript, React, promises, date formatting, and error handling.
+description: TypeScript, React, promise, date, and error patterns. Excludes Jotai state and lint/build tools.
 allowed-tools: Read, Grep, Glob, Write, Edit
 ---
 

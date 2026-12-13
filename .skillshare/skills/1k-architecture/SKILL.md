@@ -1,6 +1,6 @@
 ---
 name: 1k-architecture
-description: OneKey monorepo architecture, project structure, package relationships, and import hierarchy rules.
+description: Monorepo layout (apps/, packages/), import hierarchy, runtime topology. Excludes platform APIs.
 allowed-tools: Read, Grep, Glob
 ---
 

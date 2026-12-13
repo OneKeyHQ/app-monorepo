@@ -1,6 +1,6 @@
 ---
 name: 1k-ui-verify
-description: Drive OneKey desktop or mobile apps to verify real visual and interactive behavior using CDP/Playwright or agent-device. Use for UI 验证 or screenshot confirmation.
+description: Drive desktop (CDP/Playwright) or mobile RN (agent-device) apps for UI 验证 and screenshot confirmation.
 ---
 
 # UI Verification (Desktop CDP + RN agent-device)

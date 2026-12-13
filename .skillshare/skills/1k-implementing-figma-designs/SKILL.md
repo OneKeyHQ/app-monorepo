@@ -1,6 +1,7 @@
 ---
 name: 1k-implementing-figma-designs
 description: Implements Figma designs 1:1 using OneKey component library (还原设计稿).
+disable-model-invocation: true
 allowed-tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 

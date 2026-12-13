@@ -1,6 +1,6 @@
 ---
 name: 1k-ui-recipes
-description: Reference-only catalog of UI workaround recipes. Do NOT auto-load — invoke ONLY when the user explicitly asks for "1k-ui-recipes" or a specific recipe by name (iOS tab bar scroll offset, collapsible tab horizontal scroll, Android bottom tab touch intercept, keyboard avoidance, iOS overlay navigation freeze, web keyboardDismissMode, iOS modal Fabric frame animation, Android background thread timers/microtasks).
+description: Reference-only catalog of UI workaround recipes (scroll, tab bar, keyboard, modals, timers). Load only when asked.
 allowed-tools: Read, Grep, Glob
 ---
 

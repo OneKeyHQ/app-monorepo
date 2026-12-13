@@ -1,6 +1,7 @@
 ---
 name: 1k-sentry
 description: Configure OneKey Sentry and filter events across desktop, mobile, web, and extension.
+disable-model-invocation: true
 ---
 
 # Sentry Integration

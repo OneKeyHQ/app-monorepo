@@ -1,6 +1,6 @@
 ---
 name: 1k-pkg-upgrade-review
-description: Reviews package version upgrades — diffs source between versions, traces call sites, and generates compatibility reports.
+description: "Review package version upgrades: diff source between versions, trace call sites, and report compatibility."
 disable-model-invocation: true
 allowed-tools: Read, Grep, Glob, Bash, WebFetch, Write
 ---

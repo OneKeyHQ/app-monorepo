@@ -1,6 +1,6 @@
 ---
 name: 1k-cross-platform
-description: OneKey cross-platform patterns, platform files, platformEnv, and supported OS/SDK requirements.
+description: Platform files (.native/.web/.desktop), platformEnv, appStorage, OS/SDK targets. Excludes repo structure.
 allowed-tools: Read, Grep, Glob, Bash
 ---
 

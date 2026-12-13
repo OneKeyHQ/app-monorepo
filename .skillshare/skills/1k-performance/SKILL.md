@@ -1,6 +1,6 @@
 ---
 name: 1k-performance
-description: Performance optimization for React/React Native — re-renders, memoization, FlashList, memory leaks, and bundle size.
+description: "React/RN perf: re-renders, memoization, FlashList, memory leaks, bundle size, render baseline."
 allowed-tools: Read, Grep, Glob
 ---
 

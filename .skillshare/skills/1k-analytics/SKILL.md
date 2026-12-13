@@ -1,6 +1,7 @@
 ---
 name: 1k-analytics
-description: OneKey analytics and server event tracking with LogToServer, logger scopes/scenes, and business metrics. Use for 埋点, analytics, or tracking events.
+description: OneKey analytics and server event tracking (LogToServer, logger scopes/scenes, business metrics) for 埋点/tracking.
+disable-model-invocation: true
 allowed-tools: Read, Grep, Glob
 ---
 

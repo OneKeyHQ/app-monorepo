@@ -1,6 +1,6 @@
 ---
 name: 1k-jira-qa-handoff
-description: Generate Chinese product behavior and QA cases from commits, then sync them to a Jira issue while preserving existing context and Slack links.
+description: Generate Chinese product behavior and QA cases from commits and sync to Jira, preserving context/Slack links.
 ---
 
 # Jira QA Handoff

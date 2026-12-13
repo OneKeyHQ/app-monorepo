@@ -1,6 +1,7 @@
 ---
 name: 1k-perf-optimizer
-description: "Diagnose and optimize OneKey iOS startup and Wallet Home performance using timing metrics, call counts, profiling, and regression baselines."
+description: Diagnose and optimize iOS startup and Wallet Home perf via timing metrics, call counts, profiling, and baselines.
+disable-model-invocation: true
 ---
 
 # Performance Optimizer

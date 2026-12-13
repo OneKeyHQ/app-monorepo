@@ -1,6 +1,6 @@
 ---
 name: 1k-browser-module
-description: OneKey Browser/Discovery development for WebView tabs, bookmarks, history, search, URL risk checks, DApp connections, and JSBridge behavior.
+description: "Discovery/MultiTabBrowser: WebView tabs, bookmarks, history, search, URL risk, DApp JSBridge."
 allowed-tools: Read, Grep, Glob
 ---
 

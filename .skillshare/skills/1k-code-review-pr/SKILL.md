@@ -1,6 +1,7 @@
 ---
 name: 1k-code-review-pr
-description: Review OneKey PRs and diffs for security, correctness, concurrency, React/RN pitfalls, and repository-specific regressions. Use for code review or 审查 PR.
+description: Review OneKey PRs/diffs for security, correctness, concurrency, React/RN pitfalls, and repo regressions (审查 PR).
+disable-model-invocation: true
 allowed-tools: Read, Grep, Glob, Bash, WebFetch
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: 1k-dev-commands
-description: OneKey development commands plus branch, commit, validation, and PR conventions.
+description: Dev launches (app:desktop/web/ext, Mobile DevSession) and branch/commit/PR workflow. Excludes lint.
 allowed-tools: Bash, Read
 ---
 
