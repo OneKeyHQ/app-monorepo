@@ -3840,7 +3840,11 @@ export default class ServiceHyperliquid extends ServiceBase {
     } catch (error) {
       // Restore the saved mode if the switch failed during setup or persistence.
       if (signing && !this.pendingEnableTrading) {
-        await this.checkPerpsAccountStatus().catch(() => undefined);
+        await this.checkPerpsAccountStatus().catch(() => {
+          defaultLogger.perp.agentLifeCycle.trackReason({
+            reason: 'signing_client_restore_failed',
+          });
+        });
       }
       throw error;
     }
@@ -4095,7 +4099,11 @@ export default class ServiceHyperliquid extends ServiceBase {
             else delete signingModeByAddress[address];
             return { ...prev, signingModeByAddress };
           })
-          .catch(() => undefined);
+          .catch(() => {
+            defaultLogger.perp.agentLifeCycle.trackReason({
+              reason: 'signing_mode_rollback_failed',
+            });
+          });
       }
       throw error;
     }

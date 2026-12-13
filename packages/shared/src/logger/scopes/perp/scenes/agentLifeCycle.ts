@@ -14,6 +14,8 @@ export type IPerpAgentLifeCycleReason =
   | 'agent_removed_for_slot_recovery'
   | 'agent_create_success'
   | 'agent_create_failed'
+  | 'signing_mode_rollback_failed'
+  | 'signing_client_restore_failed'
   // v3 withToast.ts reasons
   | 'runtime_invalid_agent_recovery_failed'
   | 'runtime_handle_error_failed'

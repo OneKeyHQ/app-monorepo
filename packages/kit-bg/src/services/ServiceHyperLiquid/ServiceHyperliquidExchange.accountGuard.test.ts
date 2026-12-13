@@ -58,6 +58,7 @@ const mockExchangeClients: IMockExchangeClient[] = [];
 type IUserSettings = Pick<IPerpsUserConfigPersistAtom, 'signingModeByAddress'>;
 let mockUserSettings: IUserSettings;
 const mockPersistSettings = jest.fn<Promise<void>, []>();
+const mockTrackReason = jest.fn<void, [unknown]>();
 const mockUserRole = jest.fn<Promise<{ role: string }>, []>();
 const mockExtraAgents = jest.fn<Promise<unknown>, [{ user: string }]>();
 const mockAgentApprovalResponse = jest.fn<
@@ -188,7 +189,9 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     perp: {
-      agentLifeCycle: { trackReason: jest.fn() },
+      agentLifeCycle: {
+        trackReason: (params: unknown) => mockTrackReason(params),
+      },
       hyperliquid: new Proxy({}, { get: () => () => undefined }),
     },
   },
@@ -935,17 +938,22 @@ describe('ServiceHyperliquidExchange account guard', () => {
     },
   );
 
+  function prepareSwitchWithAgent() {
+    const { checker, account, api, store } = prepareModeSwitch();
+    const credential = credentialFor(ADDRESS_A);
+    mockExtraAgents.mockResolvedValue([
+      { name: credential.agentName, address: credential.agentAddress },
+    ]);
+    api.serviceAccount.getHyperLiquidAgentCredentialInfo.mockResolvedValue(
+      credential,
+    );
+    return { checker, account, store, credential };
+  }
+
   it.each(['main', 'agent'] as const)(
-    'restores the prior signer and permits another switch to %s after storage rejects the in-memory update',
+    'blocks new orders during a switch to %s, restores the prior signer on write failure and permits retry',
     async (mode) => {
-      const { checker, account, api, store } = prepareModeSwitch();
-      const credential = credentialFor(ADDRESS_A);
-      mockExtraAgents.mockResolvedValue([
-        { name: credential.agentName, address: credential.agentAddress },
-      ]);
-      api.serviceAccount.getHyperLiquidAgentCredentialInfo.mockResolvedValue(
-        credential,
-      );
+      const { checker, account, store, credential } = prepareSwitchWithAgent();
       const previous = mode === 'agent' ? 'main' : undefined;
       mockUserSettings = previous
         ? { signingModeByAddress: { [ADDRESS_A]: previous } }
@@ -953,6 +961,17 @@ describe('ServiceHyperliquidExchange account guard', () => {
       await checker.checkPerpsAccountStatus();
       mockPersistSettings.mockImplementationOnce(async () => {
         expect(mockUserSettings.signingModeByAddress?.[ADDRESS_A]).toBe(mode);
+        expect(await service.getAccount()).toBe(
+          previous ? credential.agentAddress : ADDRESS_A,
+        );
+        expect(store.get(perpsActiveAccountStatusAtom.atom())).toMatchObject({
+          canTrade: true,
+          details: { signingMode: previous ?? 'agent' },
+        });
+        await expect(service.orderOpen(confirmedOrder)).rejects.toThrow(
+          accountChangedMessage,
+        );
+        expect(orderCalls()).toBe(0);
         mockUserSettings.signingModeByAddress = {
           ...mockUserSettings.signingModeByAddress,
           [ADDRESS_B]: 'main',
@@ -986,6 +1005,42 @@ describe('ServiceHyperliquidExchange account guard', () => {
       expect(await service.getAccount()).toBe(
         previous ? credential.agentAddress : ADDRESS_A,
       );
+    },
+  );
+
+  it.each(['signing_mode_rollback_failed', 'signing_client_restore_failed'])(
+    'records %s without masking the original switch error',
+    async (reason) => {
+      const { checker, account, store } = prepareSwitchWithAgent();
+      await checker.checkPerpsAccountStatus();
+      const signing = { ...account, mode: 'main' as const };
+      const original = new OneKeyLocalError('write failed');
+      const secondary = new OneKeyLocalError('recovery failed');
+      mockPersistSettings.mockImplementationOnce(async () => {
+        if (reason === 'signing_mode_rollback_failed') {
+          mockPersistSettings.mockRejectedValueOnce(secondary);
+        } else {
+          jest
+            .spyOn(checker, 'getBuilderFeeConfig')
+            .mockRejectedValueOnce(secondary);
+        }
+        throw original;
+      });
+      await expect(checker.enableTrading(signing)).rejects.toBe(original);
+      expect(mockTrackReason.mock.calls).toEqual([[{ reason }]]);
+      if (reason === 'signing_client_restore_failed') {
+        expect(
+          store.get(perpsActiveAccountStatusAtom.atom()).canTrade,
+        ).toBeFalsy();
+        await expect(service.orderOpen(confirmedOrder)).rejects.toThrow(
+          ETranslations.perp_error_enable,
+        );
+        expect(orderCalls()).toBe(0);
+      }
+      await expect(checker.enableTrading(signing)).resolves.toMatchObject({
+        canTrade: true,
+        details: { signingMode: 'main' },
+      });
     },
   );
 
