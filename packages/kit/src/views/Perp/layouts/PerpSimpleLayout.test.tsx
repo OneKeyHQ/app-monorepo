@@ -223,9 +223,6 @@ const mocks = {
     useIsFocused: () => homeFocused,
     useNavigation: () => navigation,
   },
-  '@react-navigation/native': {
-    useRoute: () => ({ name: 'Perp' }),
-  },
   '@onekeyhq/components': {
     useIsSplitMainActive,
     useDeferredPromise: jest.requireActual<

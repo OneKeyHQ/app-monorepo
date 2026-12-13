@@ -1,18 +1,17 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import { SizableText, Skeleton, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 
 export function SimplePortfolioTabs({
   positionCount,
   orderCount,
   testIDPrefix,
+  entry,
   initialTab,
   children,
 }: {
@@ -20,17 +19,12 @@ export function SimplePortfolioTabs({
   positionCount: number | undefined;
   orderCount: number;
   testIDPrefix: string;
+  // Split view replaces params even when reopening the same coin and tab.
+  entry?: object;
   initialTab?: IPerpSimplePortfolioTab;
   children: (tab: IPerpSimplePortfolioTab) => ReactNode;
 }) {
   const intl = useIntl();
-  // A split-pane tap replaces params even when it reopens the same coin and
-  // tab. Manual selections belong to that entry and survive quote updates.
-  const route = useRoute();
-  const entry =
-    route.name === EModalPerpRoutes.MobilePerpSimpleMarket
-      ? route.params
-      : undefined;
   const [selection, setSelection] = useState<{
     entry: typeof entry;
     tab: IPerpSimplePortfolioTab;

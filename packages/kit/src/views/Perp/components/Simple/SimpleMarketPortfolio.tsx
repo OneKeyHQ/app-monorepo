@@ -37,11 +37,13 @@ export function SimpleMarketPortfolio({
   coin,
   position,
   positionAccountAddress,
+  entry,
   initialTab,
 }: {
   coin: string;
   position?: IPerpsAssetPosition;
   positionAccountAddress?: string;
+  entry?: object;
   initialTab?: IPerpSimplePortfolioTab;
 }) {
   const intl = useIntl();
@@ -133,6 +135,7 @@ export function SimpleMarketPortfolio({
         positionCount={positionCount}
         orderCount={orders.length + twapOrders.length}
         testIDPrefix="perps-simple-market"
+        entry={entry}
         initialTab={initialTab}
       >
         {(activePortfolioTab) => (

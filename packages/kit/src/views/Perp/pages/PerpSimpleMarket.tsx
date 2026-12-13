@@ -873,6 +873,7 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
             coin={route.params.coin}
             position={currentPosition}
             positionAccountAddress={positionAccountAddress}
+            entry={route.params}
             initialTab={route.params.initialPortfolioTab}
           />
           <MemoSimpleOrderBook
