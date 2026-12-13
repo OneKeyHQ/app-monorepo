@@ -34,6 +34,7 @@ import {
   EDevSettingSyncStorageKeys,
 } from '../storage/syncStorageKeys';
 import systemTimeUtils from '../utils/systemTimeUtils';
+import uriUtils from '../utils/uriUtils';
 
 import {
   createApiAvailabilityTiming,
@@ -257,10 +258,10 @@ function getSanitizedRequestTarget(config: AxiosRequestConfig) {
   }
 }
 
-// As in createFetchInterceptor: a request log line holds the URL up to the end
-// of its path, for callers that write the query into the URL and not `params`.
+// As in createFetchInterceptor: a request log line holds origin and path only,
+// for callers that write a query or a login into the URL.
 function getRequestLogUrl(url: string | undefined) {
-  return typeof url === 'string' ? url.split(/[?#]/, 1)[0] : url;
+  return typeof url === 'string' ? uriUtils.sanitizeUrlForRequestLog(url) : url;
 }
 
 async function markNetworkThrottleRequestTiming(config: AxiosRequestConfig) {

@@ -3,6 +3,7 @@ import { isNil, isString } from 'lodash';
 import { defaultLogger } from '../logger/logger';
 import { isEnableLogNetwork } from '../logger/scopes/app/scenes/networkFilter';
 import systemTimeUtils from '../utils/systemTimeUtils';
+import uriUtils from '../utils/uriUtils';
 
 import {
   createApiAvailabilityTiming,
@@ -48,11 +49,12 @@ function getUrlFromResource(resource: RequestInfo | URL | string) {
   return resource.url;
 }
 
-// Users export the request log, and a query or a fragment can hold user input
-// and account identifiers: a log line holds the URL up to the end of its path.
+// Users export the request log. A query or a fragment can hold user input and
+// account identifiers, and a URL can hold a login: a log line holds origin and
+// path only.
 function getRequestLogUrl(url: string) {
   // Not a string when the caller passed neither a string, a URL nor a Request.
-  return isString(url) ? url.split(/[?#]/, 1)[0] : url;
+  return isString(url) ? uriUtils.sanitizeUrlForRequestLog(url) : url;
 }
 
 type IFetchTransport = (

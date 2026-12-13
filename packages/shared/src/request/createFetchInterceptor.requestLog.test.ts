@@ -1,3 +1,6 @@
+import { checkRequestIsOneKeyDomain } from './Interceptor';
+import requestHelper from './requestHelper';
+
 import type { AxiosStatic } from 'axios';
 
 const mockLogLines: string[] = [];
@@ -100,6 +103,89 @@ const QUERY = `keywords=${TYPED_TEXT}&accountAddress=${ADDRESS}&xpub=${XPUB}`;
 const FRAGMENT = `fragment-${TYPED_TEXT}`;
 const FULL_URL = `${ORIGIN}${PATH}?${QUERY}#${FRAGMENT}`;
 
+// The address of a custom RPC as a user can type it, with a made-up login.
+const LOGIN_USER = 'rpc-user-name';
+const LOGIN_PASSWORD = 'rpc-pass-word';
+const LOGIN = `${LOGIN_USER}:${LOGIN_PASSWORD}`;
+const RPC_HOST = 'rpc.onekey.test';
+const RPC_PATH = '/rpc/v1';
+const PLACEHOLDER = '<redacted-url>';
+
+type ILoggedUrlCase = {
+  name: string;
+  url: string;
+  logged: string;
+  // Axios refuses a scheme it does not know, after it wrote its start line.
+  refusedByAxios?: boolean;
+};
+const LOGGED_URL_CASES: ILoggedUrlCase[] = [
+  {
+    name: 'a user name and a password',
+    url: `https://${LOGIN}@${RPC_HOST}${RPC_PATH}`,
+    logged: `https://${RPC_HOST}${RPC_PATH}`,
+  },
+  {
+    name: 'a user name without a password',
+    url: `https://${LOGIN_USER}@${RPC_HOST}${RPC_PATH}`,
+    logged: `https://${RPC_HOST}${RPC_PATH}`,
+  },
+  {
+    name: 'a login, a port, a query and a fragment',
+    url: `http://${LOGIN}@127.0.0.1:8545${RPC_PATH}?${QUERY}#${FRAGMENT}`,
+    logged: `http://127.0.0.1:8545${RPC_PATH}`,
+  },
+  {
+    name: 'a login and no path',
+    url: `https://${LOGIN}@${RPC_HOST}`,
+    logged: `https://${RPC_HOST}/`,
+  },
+  {
+    name: 'a login in a URL that does not parse',
+    url: `https://${LOGIN}@[${RPC_HOST}${RPC_PATH}?${QUERY}`,
+    logged: PLACEHOLDER,
+  },
+  {
+    name: 'a relative path',
+    url: `${RPC_PATH}?${QUERY}#${FRAGMENT}`,
+    logged: RPC_PATH,
+  },
+  {
+    name: 'a login after two slashes',
+    url: `//${LOGIN}@${RPC_HOST}${RPC_PATH}`,
+    logged: PLACEHOLDER,
+  },
+  {
+    name: 'a login after a slash and a backslash',
+    url: `/\\${LOGIN}@${RPC_HOST}${RPC_PATH}`,
+    logged: PLACEHOLDER,
+  },
+  {
+    name: 'a login without a scheme',
+    url: `${LOGIN}@${RPC_HOST}${RPC_PATH}`,
+    logged: PLACEHOLDER,
+    refusedByAxios: true,
+  },
+  {
+    name: 'a login in a URL of another scheme',
+    url: `ftp://${LOGIN}@${RPC_HOST}${RPC_PATH}`,
+    logged: PLACEHOLDER,
+    refusedByAxios: true,
+  },
+  {
+    name: 'a data URL',
+    url: `data:text/plain,${LOGIN}@${RPC_HOST}${RPC_PATH}?${QUERY}`,
+    logged: 'data:',
+  },
+];
+
+function parses(url: string) {
+  try {
+    return Boolean(new URL(url));
+  } catch {
+    return false;
+  }
+}
+
 type IStubFetch = (resource: unknown, init?: RequestInit) => Promise<Response>;
 const stubFetch = jest.fn<ReturnType<IStubFetch>, Parameters<IStubFetch>>();
 let axios: AxiosStatic;
@@ -142,6 +228,16 @@ function expectTheQueryOnlyInTheRequest() {
   expect(log).not.toContain(XPUB);
   expect(log).not.toContain('?');
   expect(log).not.toContain('#');
+}
+
+// No line of any scene holds a part of the login, the query or the fragment.
+function expectNoLoginInTheLog() {
+  const log = mockLogLines.join('\n');
+  expect(log).not.toContain(LOGIN_USER);
+  expect(log).not.toContain(LOGIN_PASSWORD);
+  expect(log).not.toContain(TYPED_TEXT);
+  expect(log).not.toContain(ADDRESS);
+  expect(log).not.toContain(XPUB);
 }
 
 describe('the request log of a request whose URL holds a query', () => {
@@ -257,6 +353,140 @@ describe('the request log of a request whose URL holds a query', () => {
         `axios:get:${PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: bad request`,
       ]);
       expectTheQueryOnlyInTheRequest();
+    });
+  });
+
+  // A custom RPC is not a OneKey service, and its address can hold a login.
+  describe('sent to another service, with a URL that can hold a login', () => {
+    const ANSWER = { jsonrpc: '2.0', id: 0, result: '0x1' };
+    // Chromium's wording for a URL with a login, in a service worker.
+    const REFUSAL =
+      "Failed to execute 'fetch' on 'WorkerGlobalScope': Request cannot be constructed from a URL that includes credentials: ";
+    const LOGIN_URL = LOGGED_URL_CASES[2].url;
+    const LOGIN_URL_LOGGED = LOGGED_URL_CASES[2].logged;
+    // As JsonRPCRequest sends the check of a custom RPC.
+    const post = (url: string) =>
+      axios({ url, method: 'POST', data: '{}' }).catch(() => undefined);
+
+    beforeEach(() => {
+      jest.mocked(checkRequestIsOneKeyDomain).mockResolvedValue(false);
+      jest.mocked(requestHelper.checkIsOneKeyDomain).mockResolvedValue(false);
+    });
+
+    afterEach(() => {
+      jest.mocked(checkRequestIsOneKeyDomain).mockResolvedValue(true);
+      jest.mocked(requestHelper.checkIsOneKeyDomain).mockResolvedValue(true);
+    });
+
+    describe.each([
+      ['a string', LOGGED_URL_CASES, (url: string) => url],
+      [
+        'a URL',
+        LOGGED_URL_CASES.filter(({ url }) => parses(url)),
+        (url: string) => new URL(url),
+      ],
+      [
+        // React Native's Request keeps the text it was given, where a
+        // browser's refuses a login and resolves the rest.
+        'a Request that keeps the URL as given',
+        LOGGED_URL_CASES,
+        (url: string) => ({ url }) as Request,
+      ],
+    ])('with fetch as %s', (_kind, cases, createResource) => {
+      it.each(cases)('holds $logged for $name', async ({ url, logged }) => {
+        stubFetch.mockImplementation(answerWith(200, ANSWER));
+        const resource = createResource(url);
+
+        await fetch(resource);
+
+        expect(await requestLogLines()).toEqual([
+          `fetch:GET:${logged}, requestId: `,
+          `fetch:GET:${logged}:200, requestId: , responseCode: 0, errorMessage: `,
+        ]);
+        // The transport gets what the caller passed.
+        expect(stubFetch).toHaveBeenCalledTimes(1);
+        expect(stubFetch.mock.calls[0][0]).toBe(resource);
+        expectNoLoginInTheLog();
+      });
+    });
+
+    it.each(LOGGED_URL_CASES)(
+      'with Axios holds $logged for $name',
+      async ({ url, logged, refusedByAxios }) => {
+        stubFetch.mockImplementation(answerWith(200, ANSWER));
+
+        await post(url);
+
+        expect(await requestLogLines()).toEqual(
+          refusedByAxios
+            ? [`axios:post:${logged}, requestId: `]
+            : [
+                `axios:post:${logged}, requestId: `,
+                `fetch:POST:${logged}, requestId: `,
+                `fetch:POST:${logged}:200, requestId: , responseCode: 0, errorMessage: `,
+                `axios:post:${logged}:200, requestId: , responseCode: 0, errorMessage: `,
+              ],
+        );
+        expect(stubFetch.mock.calls.map(([resource]) => resource)).toEqual(
+          refusedByAxios ? [] : [url],
+        );
+        expectNoLoginInTheLog();
+      },
+    );
+
+    it('holds no login in the error line of Axios for an answer with HTTP 401', async () => {
+      stubFetch.mockImplementation(
+        answerWith(401, { code: 4010, message: 'unauthorized' }),
+      );
+
+      await post(LOGIN_URL);
+
+      expect(await requestLogLines()).toEqual([
+        `axios:post:${LOGIN_URL_LOGGED}, requestId: `,
+        `fetch:POST:${LOGIN_URL_LOGGED}, requestId: `,
+        `fetch:POST:${LOGIN_URL_LOGGED}:401, requestId: , responseCode: 0, errorMessage: `,
+        `axios:post:${LOGIN_URL_LOGGED}:401, requestId: , responseCode: 4010, errorMessage: unauthorized`,
+      ]);
+      expect(stubFetch.mock.calls[0][0]).toBe(LOGIN_URL);
+      expectNoLoginInTheLog();
+    });
+
+    it.each([
+      ['a string', (url: string) => url],
+      ['a URL', (url: string) => new URL(url)],
+    ])(
+      'holds no login in the error line when the message of the failure names the URL, given as %s',
+      async (_kind, createResource) => {
+        const resource = createResource(LOGIN_URL);
+        const failure = new TypeError(`${REFUSAL}${urlOf(resource)}`);
+        stubFetch.mockRejectedValue(failure);
+
+        await expect(fetch(resource)).rejects.toBe(failure);
+
+        expect(await requestLogLines()).toEqual([
+          `fetch:GET:${LOGIN_URL_LOGGED}, requestId: `,
+          `fetch:GET:${LOGIN_URL_LOGGED}:-1, requestId: , responseCode: 0, errorMessage: ${REFUSAL}${LOGIN_URL_LOGGED}`,
+        ]);
+        // The caller still gets the engine's own message.
+        expect(failure.message).toContain(`${LOGIN}@`);
+        expectNoLoginInTheLog();
+      },
+    );
+
+    it('holds no login in the lines of a custom RPC check that the extension background refuses to send', async () => {
+      stubFetch.mockImplementation(async (resource) => {
+        throw new TypeError(`${REFUSAL}${urlOf(resource)}`);
+      });
+
+      await post(LOGIN_URL);
+
+      expect(await requestLogLines()).toEqual([
+        `axios:post:${LOGIN_URL_LOGGED}, requestId: `,
+        `fetch:POST:${LOGIN_URL_LOGGED}, requestId: `,
+        `fetch:POST:${LOGIN_URL_LOGGED}:-1, requestId: , responseCode: 0, errorMessage: ${REFUSAL}${LOGIN_URL_LOGGED}`,
+      ]);
+      expect(stubFetch.mock.calls[0][0]).toBe(LOGIN_URL);
+      expectNoLoginInTheLog();
     });
   });
 });
