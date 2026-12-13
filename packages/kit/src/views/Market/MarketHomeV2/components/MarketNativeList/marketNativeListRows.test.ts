@@ -1113,4 +1113,38 @@ describe('market native list rows', () => {
       }).volumeSubtitle,
     ).toBe(false);
   });
+
+  it('reconfigures quote-only patches with the unchanged title', () => {
+    const row = buildPerpsMarketRow({ item: perp, presentation });
+    const previous = buildMarketNativeSnapshot({
+      rows: [row],
+      generation: 1,
+      presentation,
+      loading: false,
+      showEnd: false,
+      noDataMessage: 'No data',
+      retryMessage: 'Retry',
+      contentPaddingBottom: 20,
+    });
+    const accessibilityLabel = 'Updated quote label';
+    const next = { ...previous, rows: [{ ...row, accessibilityLabel }] };
+    const changes = { accessibilityLabel, title: row.title };
+    expect(
+      buildMarketNativeRowPatches(previous, next, { reconfigureQuotes: true }),
+    ).toStrictEqual([{ type: 'market', key: row.key, changes }]);
+
+    const price = '$3.00';
+    const subtitle = 'Updated subtitle';
+    const nextWithSubtitle = {
+      ...previous,
+      rows: [{ ...row, price, subtitle }],
+    };
+    expect(
+      buildMarketNativeRowPatches(previous, nextWithSubtitle, {
+        reconfigureQuotes: true,
+      }),
+    ).toStrictEqual([
+      { type: 'market', key: row.key, changes: { price, subtitle } },
+    ]);
+  });
 });
