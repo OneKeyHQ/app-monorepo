@@ -2636,6 +2636,52 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
       expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
     });
 
+    it.each([
+      ['restored', sol, solUsdt],
+      ['unsupported', undefined, undefined],
+      ['edited', bnb, undefined],
+    ] as const)(
+      'rechecks a retained pair missing from the cached catalog on retry (%s)',
+      async (scenario, expectedFrom, expectedTo) => {
+        jest.useFakeTimers();
+        sharePair();
+        mockStore.set(swapNetworks(), [freshNetwork]);
+        mockFetchNetworks
+          .mockRejectedValueOnce(new Error('offline'))
+          .mockResolvedValue(
+            scenario === 'unsupported'
+              ? [freshNetwork]
+              : [freshNetwork, solNetwork],
+          );
+        const view = renderMarket(params, undefined, undefined, networkId);
+        await waitFor(() =>
+          expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(
+            true,
+          ),
+        );
+        expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('failed');
+        expectEmptyPair();
+        expect(mockCompatibleNetworks).not.toHaveBeenCalled();
+        expect(view.result.current.showUnsupportedHomeNetwork).toBe(false);
+        if (scenario === 'edited') {
+          act(() => {
+            mockStore.set(
+              swapTabPrefillEditRevisionAtom(),
+              (currentRevision) => currentRevision + 1,
+            );
+            mockStore.set(swapSelectFromTokenAtom(), bnb);
+          });
+        }
+        await act(async () => jest.advanceTimersByTimeAsync(30_000));
+        expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('success');
+        expect(view.result.current.showUnsupportedHomeNetwork).toBe(
+          scenario === 'unsupported',
+        );
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(expectedFrom);
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(expectedTo);
+      },
+    );
+
     it('checks both chains against the cached catalog after refresh fails', async () => {
       sharePair(marketToken);
       mockStore.set(swapNetworks(), [freshNetwork, solNetwork]);

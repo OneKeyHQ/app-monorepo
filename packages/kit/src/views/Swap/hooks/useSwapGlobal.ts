@@ -117,10 +117,7 @@ import {
   getLatestHomeSelectedAccountInfo,
 } from '../utils/swapHomeSelectedAccountUtils';
 import { isSwapNetworkCacheCompatible } from '../utils/swapNetworkCacheUtils';
-import {
-  getLastCompleteSwapPair,
-  isSameSwapPair,
-} from '../utils/swapSharedPairUtils';
+import { isSameSwapPair } from '../utils/swapSharedPairUtils';
 import {
   getSwapExecutionType,
   getSwapNetworkSupportTabSwitchTypes,
@@ -1504,12 +1501,6 @@ export function useSwapInit(
     };
     const home = readOwner();
     if (!home) return;
-    // A cached catalog can validate a retained pair, but must not seed
-    // first-use defaults. Leave the pickers available until a retry.
-    if (networkConfigStatus === 'failed' && !getLastCompleteSwapPair()) {
-      markInitialSelectedTokensSynced();
-      return;
-    }
     const readPair = () => ({
       fromToken: fromTokenRef.current,
       toToken: toTokenRef.current,
@@ -1524,6 +1515,7 @@ export function useSwapInit(
         home,
         accountKey,
         swapNetworks,
+        networkConfigStatus,
       ).catch(() => null);
       if (cancelled || !readOwner() || !isSameSwapPair(previous, readPair())) {
         return;

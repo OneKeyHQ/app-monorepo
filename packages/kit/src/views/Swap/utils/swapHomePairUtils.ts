@@ -96,10 +96,18 @@ export function getHomeSwapDraftPair({
     : undefined;
 }
 
-function getHomeSwapFallbackCandidates(swapNetworks: ISwapNetwork[]) {
+function getHomeSwapFallbackCandidates(
+  swapNetworks: ISwapNetwork[],
+  networkConfigStatus: ISwapDefaultConfigStatus,
+) {
   const networks = new Map(swapNetworks.map((n) => [n.networkId, n]));
   const previous = getLastCompleteSwapPair();
-  if (previous) return supportsPair(previous, networks) ? [previous] : [];
+  if (previous && supportsPair(previous, networks)) return [previous];
+
+  // A cached catalog can confirm support, but a miss must wait for a fresh
+  // catalog before rejecting a retained pair or seeding first-use defaults.
+  if (networkConfigStatus !== 'success') return null;
+  if (previous) return [];
 
   // On first use prefer the All Networks default, then catalog order.
   const candidates: ISwapTokenPair[] = [];
@@ -125,8 +133,13 @@ export async function resolveHomeSwapFallback(
   home: IAccountSelectorSelectedAccount,
   accountKey: string,
   swapNetworks: ISwapNetwork[],
+  networkConfigStatus: ISwapDefaultConfigStatus = 'success',
 ) {
-  const candidates = getHomeSwapFallbackCandidates(swapNetworks);
+  const candidates = getHomeSwapFallbackCandidates(
+    swapNetworks,
+    networkConfigStatus,
+  );
+  if (!candidates) return null;
   if (!candidates.length) return undefined;
 
   // An indexed account may still need to create its address. Check wallet
