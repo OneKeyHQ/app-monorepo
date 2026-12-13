@@ -2190,6 +2190,12 @@ describe('ServiceHyperliquidSubscription transport replacement', () => {
     params: { c: 'BTC' },
     priority: 3,
   };
+  const orders: ISubscriptionSpec<ESubscriptionType.OPEN_ORDERS> = {
+    type: ESubscriptionType.OPEN_ORDERS,
+    key: 'orders',
+    params: { user: '0xaaaa', dex: '' },
+    priority: 2,
+  };
 
   beforeAll(() => {
     globalJotaiStorageReadyHandler.resolveReady(true);
@@ -2255,12 +2261,6 @@ describe('ServiceHyperliquidSubscription transport replacement', () => {
         } as unknown as IBackgroundApi,
       });
       const internals = service as unknown as ITransportInternals;
-      const orders: ISubscriptionSpec<ESubscriptionType.OPEN_ORDERS> = {
-        type: ESubscriptionType.OPEN_ORDERS,
-        key: 'orders',
-        params: { user: '0xaaaa', dex: '' },
-        priority: 2,
-      };
       const unsubscribe = jest.fn(async (type: ESubscriptionType) => {
         if (type === staleOrderBook.type && bookDelay) {
           await new Promise<void>((resolve) => {
@@ -2293,6 +2293,40 @@ describe('ServiceHyperliquidSubscription transport replacement', () => {
       expect(close).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('leaves a retired account key to pause cleanup after the handler is enabled again', async () => {
+    const service = createService();
+    const internals = service as unknown as ITransportInternals & {
+      _resumeRecoveryPromise: Promise<void>;
+    };
+    const ack = Promise.withResolvers<void>();
+    const unsubscribe = jest
+      .fn()
+      .mockReturnValueOnce(ack.promise)
+      .mockResolvedValue(undefined);
+    jest
+      .spyOn(internals, 'getWebSocketClient')
+      .mockResolvedValue({ unsubscribe });
+    const reconnect = jest
+      .spyOn(internals, '_forceReconnectTransport')
+      .mockResolvedValue(undefined);
+    service.allSubSpecsMap = { orders };
+    internals._activeSubscriptions.set(orders.key, {
+      spec: orders,
+      needsRenewal: true,
+    });
+    internals._resumeRecoveryPromise = Promise.resolve();
+    const retirement = internals._executeSubscriptionChanges();
+    await jest.advanceTimersByTimeAsync(0);
+    const pausing = service.pauseSubscriptions();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    await service.enableSubscriptionsHandler();
+    ack.reject(new OneKeyLocalError('Missing unsubscribe ACK'));
+    await Promise.all([retirement, pausing]);
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
+    expect(reconnect).not.toHaveBeenCalled();
+  });
 
   it('still unsubscribes specs the current transport holds', async () => {
     const service = createService();

@@ -3085,6 +3085,18 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
 
     const orderBookToDestroy = toDestroySubscriptions.filter(isOrderBookSpec);
     const orderBookToCreate = toCreateSubscriptions.filter(isOrderBookSpec);
+    const client = this._client;
+    const lifecycleVersion = this._subscriptionLifecycleVersion;
+    const reconnectIfCurrent = async () => {
+      // A pause can start cleanup on the same socket while an old unsubscribe
+      // is waiting for its ACK. Only the current lifecycle owns recovery.
+      if (
+        client === this._client &&
+        lifecycleVersion === this._subscriptionLifecycleVersion
+      ) {
+        await this._reconnectTransportOnce();
+      }
+    };
     const otherTasks = [
       ...toDestroySubscriptions
         .filter((spec) => !isOrderBookSpec(spec))
@@ -3100,7 +3112,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
             !this.subscriptionsHandlerDisabled &&
             this._activeSubscriptions.get(spec.key) === active
           ) {
-            await this._reconnectTransportOnce();
+            await reconnectIfCurrent();
           }
         }),
       ...toCreateSubscriptions
@@ -3108,8 +3120,6 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         .map((spec) => () => this._createSubscription(spec)),
     ];
 
-    const client = this._client;
-    const lifecycleVersion = this._subscriptionLifecycleVersion;
     const orderBookTask = () =>
       orderBookToDestroy.length > 0 || orderBookToCreate.length > 0
         ? executeOrderBookSubscriptionTransition({
@@ -3124,16 +3134,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
                 ServiceHyperliquidSubscription.ORDER_BOOK_MUTATION_KEY,
                 task,
               ),
-            reconnect: async () => {
-              // Closing the old socket can reject its book unsubscribe even
-              // after the account renewal has finished replacing the socket.
-              if (
-                client === this._client &&
-                lifecycleVersion === this._subscriptionLifecycleVersion
-              ) {
-                await this._reconnectTransportOnce();
-              }
-            },
+            reconnect: reconnectIfCurrent,
           })
         : Promise.resolve(true);
 
