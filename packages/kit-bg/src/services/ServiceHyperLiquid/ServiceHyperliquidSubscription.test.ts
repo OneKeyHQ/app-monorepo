@@ -492,7 +492,8 @@ it('renews foreground position, balance and order snapshots while public quotes 
   jest.spyOn(internals, '_startPostOpenDataCheck').mockImplementation(() => {});
   jest.spyOn(internals, '_startPingLoop').mockImplementation(() => {});
   jest.spyOn(perpsNetworkStatusAtom, 'set').mockResolvedValue(undefined);
-  jest.spyOn(service, 'buildRequiredSubscriptionsMap').mockResolvedValue({
+  const required = jest.spyOn(service, 'buildRequiredSubscriptionsMap');
+  required.mockResolvedValue({
     params: { ...internals._currentState, currentUser: user },
     requiredSubSpecsMap: specs,
   });
@@ -698,6 +699,32 @@ it('renews foreground position, balance and order snapshots while public quotes 
     });
     await service.disableSubscriptionsHandler();
     await service.resumeSubscriptions();
+    expect(reconnect).toHaveBeenCalledTimes(1);
+
+    // A switch while paused removes both old order keys instead of renewing them.
+    reconnect.mockClear();
+    client.unsubscribe.mockClear();
+    await service.disableSubscriptionsHandler();
+    const nextUser = '0xbbbb';
+    required.mockResolvedValue({
+      params: { ...internals._currentState, currentUser: nextUser },
+      requiredSubSpecsMap: {
+        [market]: specs[market],
+        nextOrders: {
+          ...specs.mainOrders,
+          key: 'nextOrders',
+          params: { user: nextUser, dex: '' },
+        },
+      },
+    });
+    await Promise.all([
+      service.resumeSubscriptions(),
+      service.resumeSubscriptions(),
+    ]);
+    expect(client.unsubscribe).toHaveBeenCalledWith(orders, {
+      user,
+      dex: 'xyz',
+    });
     expect(reconnect).toHaveBeenCalledTimes(1);
   } finally {
     platformEnv.isNative = native;

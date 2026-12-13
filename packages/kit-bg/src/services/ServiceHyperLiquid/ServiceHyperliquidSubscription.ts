@@ -3085,7 +3085,21 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     const otherTasks = [
       ...toDestroySubscriptions
         .filter((spec) => !isOrderBookSpec(spec))
-        .map((spec) => () => this._destroySubscription(spec)),
+        .map((spec) => async () => {
+          // A switch while paused retires the old account keys without ever
+          // entering the same-key renewal path in _createSubscriptionLocked.
+          const active = this._activeSubscriptions.get(spec.key);
+          const renewing = this._resumeRecoveryPromise && active?.needsRenewal;
+          const removed = await this._destroySubscription(spec);
+          if (
+            !removed &&
+            renewing &&
+            !this.subscriptionsHandlerDisabled &&
+            this._activeSubscriptions.get(spec.key) === active
+          ) {
+            await this._reconnectOnResume();
+          }
+        }),
       ...toCreateSubscriptions
         .filter((spec) => !isOrderBookSpec(spec))
         .map((spec) => () => this._createSubscription(spec)),
