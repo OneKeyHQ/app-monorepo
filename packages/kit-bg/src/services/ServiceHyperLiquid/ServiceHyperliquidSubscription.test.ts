@@ -2244,6 +2244,56 @@ describe('ServiceHyperliquidSubscription transport replacement', () => {
     expect(service.allSubSpecsMap[staleOrderBook.key]).toBeUndefined();
   });
 
+  it.each([0, 1500])(
+    'replaces the socket once when order renewal and book removal fail %i ms apart',
+    async (bookDelay) => {
+      const service = new ServiceHyperliquidSubscription({
+        backgroundApi: {
+          serviceHyperliquidCache: {
+            flushPendingL2BookSnapshotCache: jest.fn(),
+          },
+        } as unknown as IBackgroundApi,
+      });
+      const internals = service as unknown as ITransportInternals;
+      const orders: ISubscriptionSpec<ESubscriptionType.OPEN_ORDERS> = {
+        type: ESubscriptionType.OPEN_ORDERS,
+        key: 'orders',
+        params: { user: '0xaaaa', dex: '' },
+        priority: 2,
+      };
+      const unsubscribe = jest.fn(async (type: ESubscriptionType) => {
+        if (type === staleOrderBook.type && bookDelay) {
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, bookDelay);
+          });
+        }
+        throw new OneKeyLocalError('Missing unsubscribe ACK');
+      });
+      jest
+        .spyOn(internals, 'getWebSocketClient')
+        .mockResolvedValue({ unsubscribe });
+      const close = jest
+        .spyOn(internals, '_closeClient')
+        .mockResolvedValue(undefined);
+      service.allSubSpecsMap = { [staleOrderBook.key]: staleOrderBook, orders };
+      service.pendingSubSpecsMap = { orders };
+      internals._activeSubscriptions.set(orders.key, {
+        spec: orders,
+        needsRenewal: true,
+      });
+
+      const transition = internals._executeSubscriptionChanges();
+      await jest.advanceTimersByTimeAsync(bookDelay);
+      await transition;
+      expect(unsubscribe).toHaveBeenCalledWith(orders.type, orders.params);
+      expect(unsubscribe).toHaveBeenCalledWith(
+        staleOrderBook.type,
+        staleOrderBook.params,
+      );
+      expect(close).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('still unsubscribes specs the current transport holds', async () => {
     const service = createService();
     const internals = service as unknown as ITransportInternals & {

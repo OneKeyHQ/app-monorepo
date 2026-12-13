@@ -295,7 +295,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     pendingConfirmation?: string;
   };
 
-  private _resumeReconnectPromise: Promise<void> | null = null;
+  private _reconnectTransportPromise: Promise<void> | null = null;
 
   private _postOpenDataCheckTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -769,9 +769,13 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
             return true;
           },
         );
-        if (!resetSucceeded && !this._fastL2ReconnectAttempted) {
+        if (
+          !resetSucceeded &&
+          isRecoveryCurrent() &&
+          !this._fastL2ReconnectAttempted
+        ) {
           this._fastL2ReconnectAttempted = true;
-          await this._forceReconnectTransport();
+          await this._reconnectTransportOnce();
         }
         return;
       }
@@ -781,7 +785,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         console.warn(
           `[HyperLiquid WebSocket] Reconnect after Fast L2 recovery exhausted: ${reason}`,
         );
-        await this._forceReconnectTransport();
+        await this._reconnectTransportOnce();
         return;
       }
 
@@ -1392,7 +1396,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         }
         const removed = await Promise.all(removals);
         if (removed.includes(false)) {
-          await this._reconnectOnResume();
+          await this._reconnectTransportOnce();
           return;
         }
       }
@@ -1579,17 +1583,16 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     }
   }
 
-  // Prewarm, AutoPause and failed snapshot renewals can all observe the
-  // same broken transport. Only one of them should replace it.
-  private async _reconnectOnResume(): Promise<void> {
-    if (!this._resumeReconnectPromise) {
-      this._resumeReconnectPromise = this._forceReconnectTransport().finally(
+  // Foreground refresh and order book recovery share the same socket.
+  private async _reconnectTransportOnce(): Promise<void> {
+    if (!this._reconnectTransportPromise) {
+      this._reconnectTransportPromise = this._forceReconnectTransport().finally(
         () => {
-          this._resumeReconnectPromise = null;
+          this._reconnectTransportPromise = null;
         },
       );
     }
-    await this._resumeReconnectPromise;
+    await this._reconnectTransportPromise;
   }
 
   @backgroundMethod()
@@ -1616,7 +1619,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     });
     if (action === 'reconnect') {
       console.log('resumeSubscriptions__force_reconnect_transport');
-      await this._reconnectOnResume();
+      await this._reconnectTransportOnce();
       return;
     }
     if (action === 'waitForOpen') {
@@ -3097,7 +3100,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
             !this.subscriptionsHandlerDisabled &&
             this._activeSubscriptions.get(spec.key) === active
           ) {
-            await this._reconnectOnResume();
+            await this._reconnectTransportOnce();
           }
         }),
       ...toCreateSubscriptions
@@ -3105,6 +3108,8 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         .map((spec) => () => this._createSubscription(spec)),
     ];
 
+    const client = this._client;
+    const lifecycleVersion = this._subscriptionLifecycleVersion;
     const orderBookTask = () =>
       orderBookToDestroy.length > 0 || orderBookToCreate.length > 0
         ? executeOrderBookSubscriptionTransition({
@@ -3119,7 +3124,16 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
                 ServiceHyperliquidSubscription.ORDER_BOOK_MUTATION_KEY,
                 task,
               ),
-            reconnect: () => this._forceReconnectTransport(),
+            reconnect: async () => {
+              // Closing the old socket can reject its book unsubscribe even
+              // after the account renewal has finished replacing the socket.
+              if (
+                client === this._client &&
+                lifecycleVersion === this._subscriptionLifecycleVersion
+              ) {
+                await this._reconnectTransportOnce();
+              }
+            },
           })
         : Promise.resolve(true);
 
@@ -3173,7 +3187,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         return;
       if (!removed) {
         if (this._activeSubscriptions.get(spec.key) === active)
-          await this._reconnectOnResume();
+          await this._reconnectTransportOnce();
         return;
       }
     }
