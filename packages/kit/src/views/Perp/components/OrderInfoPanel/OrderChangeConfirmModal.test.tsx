@@ -149,6 +149,33 @@ it('shows the exact size and prices a spot order in its quote token', () => {
   expect(content.textContent).not.toContain('$');
 });
 
+it('names the DEX of an order that is not on the main DEX', () => {
+  const onNamedDex = showDialog({
+    newPrice: '0.31',
+    szDecimals: 0,
+    order: {
+      ...limitOrder,
+      coin: 'para:STX',
+      sz: '100',
+      limitPx: '0.3',
+    } as IPerpsFrontendOrder,
+  });
+  expect(onNamedDex.content.textContent).toContain('AssetSTX (para)Direction');
+  expect(onNamedDex.content.textContent).toContain('Size100 STX');
+
+  const onMainDex = showDialog({
+    newPrice: '0.31',
+    szDecimals: 0,
+    order: {
+      ...limitOrder,
+      coin: 'STX',
+      sz: '100',
+      limitPx: '0.3',
+    } as IPerpsFrontendOrder,
+  });
+  expect(onMainDex.content.textContent).toContain('AssetSTXDirection');
+});
+
 it('shows both prices a limit TP/SL amendment moves', () => {
   const { content } = showDialog({
     newPrice: '90000',

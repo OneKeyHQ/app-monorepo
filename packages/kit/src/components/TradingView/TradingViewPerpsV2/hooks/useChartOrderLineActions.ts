@@ -58,6 +58,9 @@ export function useChartOrderLineActions({
   // dialog reads as open (isExist) only once it has mounted, which is too
   // late for a second request in the same tick.
   const hasUnansweredDialogRef = useRef(false);
+  // This hook's own last confirmation. The slot also holds the chart's other
+  // dialogs.
+  const confirmationRef = useRef<IDialogInstance | null>(null);
 
   const handleRequest = useCallback(
     async (request: IChartOrderRequest) => {
@@ -159,7 +162,7 @@ export function useChartOrderLineActions({
           return;
         }
         const amendPrice = newPrice;
-        dialogRef.current = showOrderChangeConfirmDialog({
+        const confirmation = showOrderChangeConfirmDialog({
           intl,
           order,
           accountAddress,
@@ -205,6 +208,8 @@ export function useChartOrderLineActions({
             }
           },
         });
+        dialogRef.current = confirmation;
+        confirmationRef.current = confirmation;
         hasUnansweredDialogRef.current = true;
       } catch (error) {
         logFailure(step, error);
@@ -248,5 +253,14 @@ export function useChartOrderLineActions({
     [handleRequest],
   );
 
-  return { onOrderCancel, onOrderPriceUpdate };
+  // True from the moment a confirmation is asked for until it is gone, which
+  // is after a confirmed change has settled.
+  const isConfirmationOpen = useCallback(
+    () =>
+      hasUnansweredDialogRef.current ||
+      Boolean(confirmationRef.current?.isExist()),
+    [],
+  );
+
+  return { onOrderCancel, onOrderPriceUpdate, isConfirmationOpen };
 }

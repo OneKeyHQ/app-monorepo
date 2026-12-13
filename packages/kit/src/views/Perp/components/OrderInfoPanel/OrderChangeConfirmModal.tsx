@@ -17,6 +17,7 @@ import { classifyTpSlOrder } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
 import {
   formatPriceToSignificantDigits,
   formatSpotPriceToValid,
+  parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
@@ -165,6 +166,14 @@ function OrderChangeConfirmContent({
     return isSpot ? `${value} ${quoteName ?? ''}`.trim() : `$${value}`;
   };
   const formattedNewPrice = newPrice ? formatPrice(newPrice) : undefined;
+  const assetName = getOrderAssetDisplayName(
+    order.coin,
+    spotDisplayMap,
+    spotPairDisplayNameMap,
+  );
+  // The same ticker can trade on more than one DEX, so an order on a named
+  // DEX shows it.
+  const dexLabel = isSpot ? undefined : parseDexCoin(order.coin).dexLabel;
   // Zero sizes on position TP/SL orders follow the entire position.
   const isPositionSized =
     order.isPositionTpsl &&
@@ -183,11 +192,7 @@ function OrderChangeConfirmContent({
         label={intl.formatMessage({
           id: ETranslations.perp_token_selector_asset,
         })}
-        value={getOrderAssetDisplayName(
-          order.coin,
-          spotDisplayMap,
-          spotPairDisplayNameMap,
-        )}
+        value={dexLabel ? `${assetName} (${dexLabel})` : assetName}
       />
       <OrderChangeConfirmRow
         label={intl.formatMessage({ id: ETranslations.perp_direction__title })}

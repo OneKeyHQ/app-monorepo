@@ -598,6 +598,49 @@ describe('dialog slot and context', () => {
     });
   });
 
+  it('reports its confirmation as open from the request until the dialog is gone', async () => {
+    // A dialog reads as open (isExist) only once it has mounted.
+    let isMounted = false;
+    mockShowDialog.mockImplementation(
+      () => ({ isExist: () => isMounted }) as unknown as IDialogInstance,
+    );
+    let finishEnabling: () => void = () => undefined;
+    mockEnsureTradingEnabled.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishEnabling = resolve;
+        }),
+    );
+    const { result } = renderActions();
+    expect(result.current.isConfirmationOpen()).toBe(false);
+
+    act(() => result.current.onOrderCancel(cancelRequest));
+    await flush();
+    expect(result.current.isConfirmationOpen()).toBe(true);
+
+    // The dialog stays open while the confirmed change still runs.
+    isMounted = true;
+    const confirmed = lastDialog().onConfirm(() => true);
+    expect(result.current.isConfirmationOpen()).toBe(true);
+    await act(async () => {
+      finishEnabling();
+      await confirmed;
+    });
+    expect(mockCancelChartOrder).toHaveBeenCalledTimes(1);
+    expect(result.current.isConfirmationOpen()).toBe(true);
+
+    isMounted = false;
+    expect(result.current.isConfirmationOpen()).toBe(false);
+  });
+
+  it('does not report another dialog in the slot as its confirmation', () => {
+    const { result } = renderActions();
+
+    dialogRef.current = { isExist: () => true } as unknown as IDialogInstance;
+
+    expect(result.current.isConfirmationOpen()).toBe(false);
+  });
+
   it('drops a request when the account, symbol or chart changed meanwhile', async () => {
     mockGetChartOrder.mockImplementation(async () => {
       generationRef.current += 1;

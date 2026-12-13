@@ -366,9 +366,9 @@ export function TradingViewPerpsV2(
   const closeChartOrderDialog = useCallback(() => {
     const dialog = chartOrderDialogRef.current;
     chartOrderDialogRef.current = null;
-    if (dialog?.isExist()) {
-      void dialog.close();
-    }
+    // No isExist() check: it is false until the dialog has mounted, and a
+    // dialog that was only asked for must not appear after this.
+    void dialog?.close();
   }, []);
 
   const isChartLinesReady = chartLinesReadyWebviewKey === _webviewKey;
@@ -616,6 +616,26 @@ export function TradingViewPerpsV2(
     [],
   );
 
+  // Chart lines management (liquidation, position, orders)
+  const { hasAccountLinesRef, sentLinesRef } = useChartLines({
+    symbol,
+    szDecimals: szDecimals ?? 2,
+    userAddress,
+    webRef,
+    isReady: isChartLinesReady,
+    chartInstanceKey: _webviewKey,
+  });
+
+  const { onOrderCancel, onOrderPriceUpdate, isConfirmationOpen } =
+    useChartOrderLineActions({
+      enabled: enablePerpsTradingUi,
+      userAddress,
+      webRef,
+      sentLinesRef,
+      generationRef: chartOrderGenerationRef,
+      dialogRef: chartOrderDialogRef,
+    });
+
   const onChartOrderIntent = useCallback(
     async (payload: ITVChartOrderIntentPayload) => {
       if (!enablePerpsTradingUi) return;
@@ -627,6 +647,8 @@ export function TradingViewPerpsV2(
           const isCurrentSymbolIntent =
             payload.symbol === latestSymbolRef.current;
           if (!isCurrentSymbolIntent) return;
+          // An intent never takes the place of an order confirmation.
+          if (isConfirmationOpen()) return;
           closeChartOrderDialog();
           chartOrderDialogRef.current = showLimitOrderDialog({
             sourcePage,
@@ -645,6 +667,7 @@ export function TradingViewPerpsV2(
             });
           if (!meta || generation !== chartOrderGenerationRef.current) return;
           if (payload.symbol !== latestSymbolRef.current) return;
+          if (isConfirmationOpen()) return;
           closeChartOrderDialog();
           chartOrderDialogRef.current = showSetTpslDialog({
             expectedAccountAddress: userAddress,
@@ -668,28 +691,10 @@ export function TradingViewPerpsV2(
       displayPair,
       enablePerpsTradingUi,
       intl,
+      isConfirmationOpen,
       sourcePage,
     ],
   );
-
-  // Chart lines management (liquidation, position, orders)
-  const { hasAccountLinesRef, sentLinesRef } = useChartLines({
-    symbol,
-    szDecimals: szDecimals ?? 2,
-    userAddress,
-    webRef,
-    isReady: isChartLinesReady,
-    chartInstanceKey: _webviewKey,
-  });
-
-  const { onOrderCancel, onOrderPriceUpdate } = useChartOrderLineActions({
-    enabled: enablePerpsTradingUi,
-    userAddress,
-    webRef,
-    sentLinesRef,
-    generationRef: chartOrderGenerationRef,
-    dialogRef: chartOrderDialogRef,
-  });
 
   const { customReceiveHandler } = usePerpsTradingViewMessageHandler({
     symbol,
