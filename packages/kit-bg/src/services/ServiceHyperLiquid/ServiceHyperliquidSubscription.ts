@@ -130,7 +130,7 @@ interface IActiveSubscription {
   createdAt: number;
   lastActivity: number;
   isActive: boolean;
-  unsubscribeUnconfirmed?: boolean;
+  needsRenewal?: boolean;
   spec: ISubscriptionSpec<ESubscriptionType>;
 }
 
@@ -1358,6 +1358,11 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     }
     if (this._resumeRecoveryPromise) {
       await this._resumeRecoveryPromise;
+      // A new pause can invalidate snapshots while the first resume is waiting
+      // for ACKs. Only a subsequent foreground request should renew them.
+      if (this._needsResumeSnapshots && !this.subscriptionsHandlerDisabled) {
+        await this._reconcileOpenSocketSubscriptionsOnResume(params);
+      }
       return;
     }
 
@@ -1369,20 +1374,25 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         // Quiet accounts may never repeat a state change missed while paused.
         const isNative =
           platformEnv.isNative || platformEnv.isNativeBackgroundThread;
-        // Retire the previous position session alongside orders and balances.
-        // Otherwise its unsubscribe waits for the slowest unrelated ACK.
         const snapshots = Object.values(this.allSubSpecsMap).filter(
           (spec) =>
             spec.type === ESubscriptionType.BBO ||
-            (isNative &&
-              (NATIVE_ACCOUNT_SNAPSHOT_TYPES.has(spec.type) ||
-                this._needsNewPositionStream(spec))),
+            (isNative && NATIVE_ACCOUNT_SNAPSHOT_TYPES.has(spec.type)),
         );
-        const removed = await Promise.all(
-          snapshots.map((spec) => this._destroySubscription(spec)),
-        );
+        const removals: Promise<boolean>[] = [];
+        for (const spec of snapshots) {
+          const active = this._activeSubscriptions.get(spec.key);
+          if (isNative && active) {
+            // Let the normal per-key queue drain and replace each stream.
+            // Position sessions then wait only for their own unsubscribe ACK.
+            active.needsRenewal = true;
+          } else {
+            removals.push(this._destroySubscription(spec));
+          }
+        }
+        const removed = await Promise.all(removals);
         if (removed.includes(false)) {
-          await this._forceReconnectTransport();
+          await this._reconnectOnResume();
           return;
         }
       }
@@ -1569,6 +1579,19 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     }
   }
 
+  // Prewarm, AutoPause and failed snapshot renewals can all observe the
+  // same broken transport. Only one of them should replace it.
+  private async _reconnectOnResume(): Promise<void> {
+    if (!this._resumeReconnectPromise) {
+      this._resumeReconnectPromise = this._forceReconnectTransport().finally(
+        () => {
+          this._resumeReconnectPromise = null;
+        },
+      );
+    }
+    await this._resumeReconnectPromise;
+  }
+
   @backgroundMethod()
   async resumeSubscriptions(params?: {
     forceRebuild?: boolean;
@@ -1593,16 +1616,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     });
     if (action === 'reconnect') {
       console.log('resumeSubscriptions__force_reconnect_transport');
-      // Prewarm and AutoPause both fire resume on foreground; single-flight
-      // so they cannot race two concurrent transport rebuilds.
-      if (!this._resumeReconnectPromise) {
-        this._resumeReconnectPromise = this._forceReconnectTransport().finally(
-          () => {
-            this._resumeReconnectPromise = null;
-          },
-        );
-      }
-      await this._resumeReconnectPromise;
+      await this._reconnectOnResume();
       return;
     }
     if (action === 'waitForOpen') {
@@ -3058,7 +3072,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       const active = this._activeSubscriptions.get(spec.key);
       if (
         !active ||
-        active.unsubscribeUnconfirmed ||
+        active.needsRenewal ||
         this._destroyingSubscriptionKeys.has(spec.key) ||
         this._needsNewPositionStream(spec)
       ) {
@@ -3127,29 +3141,27 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       return;
     }
 
+    const lifecycleVersion = this._subscriptionLifecycleVersion;
     const active = this._activeSubscriptions.get(spec.key);
     if (
-      active?.unsubscribeUnconfirmed ||
+      active?.needsRenewal ||
       (this._needsNewPositionStream(spec) &&
         (active || this._positionStream?.key === spec.key))
     ) {
       // Drain the previous stream before reusing its key. A timed-out
       // unsubscribe may already have succeeded on the server.
-      if (!(await this._destroySubscriptionLocked(spec))) {
-        if (
-          active?.unsubscribeUnconfirmed &&
-          (this.subscriptionsHandlerDisabled ||
-            this._activeSubscriptions.get(spec.key) !== active)
-        )
-          return;
-        await this._forceReconnectTransport();
-        return;
-      }
+      const removed = await this._destroySubscriptionLocked(spec);
       if (
         this.subscriptionsHandlerDisabled ||
+        lifecycleVersion !== this._subscriptionLifecycleVersion ||
         !this._isSubscriptionSpecPending(spec)
       )
         return;
+      if (!removed) {
+        if (this._activeSubscriptions.get(spec.key) === active)
+          await this._reconnectOnResume();
+        return;
+      }
     }
     if (this._activeSubscriptions.has(spec.key)) {
       addSubCache();
@@ -3160,7 +3172,6 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     }
 
     try {
-      const lifecycleVersion = this._subscriptionLifecycleVersion;
       if (spec.type === ESubscriptionType.L2) {
         this._prepareFastL2Book(
           spec as ISubscriptionSpec<ESubscriptionType.L2>,
@@ -3297,7 +3308,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
               spec.type === ESubscriptionType.ACTIVE_ASSET_CTX ||
               spec.type === ESubscriptionType.ACTIVE_ASSET_DATA)
           ) {
-            active.unsubscribeUnconfirmed = true;
+            active.needsRenewal = true;
           }
           console.log(
             `[HyperLiquid WebSocket] unsubscribe() failed for ${spec.key}:`,

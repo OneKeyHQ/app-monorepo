@@ -444,6 +444,7 @@ it('renews foreground position, balance and order snapshots while public quotes 
       Awaited<ReturnType<typeof service.buildRequiredSubscriptionsMap>>
     >['params'];
     _executeSubscriptionChanges: () => Promise<void>;
+    _forceReconnectTransport: () => Promise<void>;
     _handleSubscriptionData: (
       type: ESubscriptionType,
       event: CustomEvent,
@@ -562,29 +563,45 @@ it('renews foreground position, balance and order snapshots while public quotes 
       (lastFrame() as { positionConfirmation: string }).positionConfirmation,
     );
 
-    // A slow spot ACK must not hold up retiring the old position stream.
+    // A slow spot ACK must not hold up the first new position snapshot.
     await publishQuotes();
     await service.disableSubscriptionsHandler();
     const foreground = { ...restarted, revision: 2 };
     await service.requestPositionSnapshot(foreground);
     client.unsubscribe.mockClear();
-    let releaseSpot = () => {};
+    client.subscribe.mockClear();
+    const spotAck = Promise.withResolvers<void>();
     client.unsubscribe.mockImplementation(async (type) => {
-      if (type === spot) {
-        await new Promise<void>((resolve) => {
-          releaseSpot = resolve;
-        });
-      }
+      if (type === spot) await spotAck.promise;
     });
-    const resuming = service.resumeSubscriptions();
+    const resuming = [
+      service.resumeSubscriptions(),
+      service.resumeSubscriptions(),
+    ];
     await jest.advanceTimersByTimeAsync(0);
     expect(client.unsubscribe).toHaveBeenCalledWith(spot, { user });
     expect(client.unsubscribe).toHaveBeenCalledWith(account, { user });
-    releaseSpot();
-    client.unsubscribe.mockResolvedValue(undefined);
-    await resuming;
+    expect(client.subscribe).toHaveBeenCalledWith(account, { user });
+    expect(client.subscribe).not.toHaveBeenCalledWith(spot, { user });
     await publishAccount();
     expect(lastFrame()).toMatchObject({ positionSession: foreground });
+    await service.acknowledgePositionSnapshot(
+      (lastFrame() as { positionConfirmation: string }).positionConfirmation,
+    );
+
+    // A later foreground session can arrive while that first resume is in flight.
+    await service.disableSubscriptionsHandler();
+    const latest = { ...foreground, revision: 3 };
+    await service.requestPositionSnapshot(latest);
+    resuming.push(service.resumeSubscriptions());
+    await jest.advanceTimersByTimeAsync(0);
+    spotAck.resolve();
+    await Promise.all(resuming);
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({ positionSession: latest });
+    expect(
+      client.subscribe.mock.calls.filter(([type]) => type === account),
+    ).toHaveLength(2);
     await service.acknowledgePositionSnapshot(
       (lastFrame() as { positionConfirmation: string }).positionConfirmation,
     );
@@ -672,6 +689,16 @@ it('renews foreground position, balance and order snapshots while public quotes 
     expect(lastFrame()).toMatchObject({ subType: orders, data: closedOrders });
     await publish(spot, balance);
     expect(lastFrame()).toMatchObject({ subType: spot, data: balance });
+
+    const reconnect = jest
+      .spyOn(internals, '_forceReconnectTransport')
+      .mockResolvedValue(undefined);
+    client.unsubscribe.mockImplementation(async (type) => {
+      if (type === orders) throw new OneKeyLocalError('Missing order ACK');
+    });
+    await service.disableSubscriptionsHandler();
+    await service.resumeSubscriptions();
+    expect(reconnect).toHaveBeenCalledTimes(1);
   } finally {
     platformEnv.isNative = native;
     jest.clearAllTimers();
