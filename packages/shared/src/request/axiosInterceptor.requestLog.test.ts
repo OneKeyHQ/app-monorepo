@@ -1,11 +1,4 @@
-import { AxiosError } from 'axios';
-
-import type {
-  AxiosAdapter,
-  AxiosRequestConfig,
-  AxiosStatic,
-  InternalAxiosRequestConfig,
-} from 'axios';
+import type { AxiosRequestConfig, AxiosStatic } from 'axios';
 
 const mockLogLines: string[] = [];
 
@@ -89,146 +82,228 @@ jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   appEventBus: { emit: jest.fn() },
 }));
 
+// No timer left behind by the debounced refresh after a network failure.
+jest.mock('lodash', () => ({
+  ...jest.requireActual<typeof import('lodash')>('lodash'),
+  debounce: <T>(fn: T) => fn,
+}));
+
 const SWAP_ENDPOINT = 'https://swap.onekey.test';
 const TOKEN_DETAIL_PATH = '/swap/v1/token/detail';
-const TOKEN_LIST_PATH = '/swap/v1/tokens';
-// secp256k1 private key 1, a published test vector. It has the form of an
-// Aptos token contract.
-const HEX_64 = `0x${'0'.repeat(63)}1`;
-const SERVICE_MESSAGE = `invalid contractAddress ${HEX_64}`;
+const NETWORKS_PATH = '/swap/v1/networks';
+// The master private key of BIP32 test vector 1, a published test vector. With
+// `0x` it has the form of an Aptos token contract.
+const HEX_64 =
+  'e8f32e723decf4051aefac8e2c93c9c5b214313817cdb01a1494b917c8436b35';
+const CONTRACT = `0x${HEX_64}`;
 // The request of the token selector's lookup by contract address.
 const LOOKUP_PARAMS = {
   protocol: 'Swap',
   networkId: 'aptos--1',
-  contractAddress: HEX_64,
+  contractAddress: CONTRACT,
   currency: 'usd',
 };
+// A service that repeats what it was sent, in both fields and in upper case.
+const ANSWER_REPEATING_THE_CONTRACT = {
+  code: CONTRACT,
+  message: `invalid contractAddress ${CONTRACT} (${CONTRACT.toUpperCase()})`,
+};
 
+type IStubFetch = (url: unknown, init?: RequestInit) => Promise<Response>;
+const stubFetch = jest.fn<ReturnType<IStubFetch>, Parameters<IStubFetch>>();
 let axios: AxiosStatic;
 
-function answerWith(status: number, data: unknown): AxiosAdapter {
-  return async (config: InternalAxiosRequestConfig) => {
-    const response = {
-      data,
+function answerWith(status: number, data: unknown): IStubFetch {
+  return async () =>
+    new Response(JSON.stringify(data), {
       status,
-      statusText: '',
-      headers: {},
-      config,
-      request: {},
-    };
-    if (status >= 200 && status < 300) {
-      return response;
-    }
-    // What axios's own adapters do with a status outside 2xx.
-    throw new AxiosError(
-      `Request failed with status code ${status}`,
-      status >= 500 ? AxiosError.ERR_BAD_RESPONSE : AxiosError.ERR_BAD_REQUEST,
-      config,
-      {},
-      response,
-    );
-  };
+      headers: { 'content-type': 'application/json' },
+    });
 }
 
-async function logLinesOf({
+async function waitFor(condition: () => boolean) {
+  for (let turn = 0; turn < 200 && !condition(); turn += 1) {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
+  }
+}
+
+// Sends one request the way the extension's background does: axios, the XHR
+// shim, then the app's fetch. Returns the text of every request log line.
+async function requestLogOf({
   path,
-  status,
-  data,
-  clientConfig,
+  params,
+  fetch,
+  config,
+  afterSent,
 }: {
   path: string;
-  status: number;
-  data: unknown;
-  clientConfig?: AxiosRequestConfig & { autoHandleError?: boolean };
+  params?: Record<string, string>;
+  fetch: IStubFetch;
+  config?: AxiosRequestConfig & { autoHandleError?: boolean };
+  afterSent?: () => void;
 }) {
+  stubFetch.mockImplementation(fetch);
+  const { autoHandleError, ...requestConfig } = config ?? {};
   const client = axios.create({
     baseURL: SWAP_ENDPOINT,
-    adapter: answerWith(status, data),
-    ...clientConfig,
-  });
-  await client.get(path, { params: LOOKUP_PARAMS }).catch(() => undefined);
+    ...(autoHandleError === undefined ? {} : { autoHandleError }),
+  } as AxiosRequestConfig);
+  const request = client
+    .get(path, { params, ...requestConfig })
+    .catch(() => undefined);
+  if (afterSent) {
+    await waitFor(() => stubFetch.mock.calls.length > 0);
+    afterSent();
+  }
+  await request;
   // The logger writes a line on a later timer turn.
   await new Promise((resolve) => {
-    setTimeout(resolve, 0);
+    setTimeout(resolve, 20);
   });
-  return mockLogLines.filter((line) => line.includes(`${path}:${status}`));
+  return mockLogLines
+    .filter((line) => line.startsWith('app => network => '))
+    .map((line) => line.replace(/^.*? : {2}\["(.*)"\]$/u, '$1'));
+}
+
+// The 64 hex characters, in any case and with or without `0x`, in any line of
+// any scene.
+function expectNoContractInTheLog() {
+  expect(stubFetch.mock.calls.length).toBeGreaterThan(0);
+  expect(String(stubFetch.mock.calls[0][0])).toContain(
+    `contractAddress=${CONTRACT}`,
+  );
+  expect(mockLogLines.join('\n').toLowerCase()).not.toContain(HEX_64);
 }
 
 describe('the request log of the lookup by contract address', () => {
   beforeAll(async () => {
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    // The extension's background has no XMLHttpRequest: axios sends through
+    // the XHR shim, and so through the app's fetch and its log lines as well.
+    Reflect.deleteProperty(globalThis, 'XMLHttpRequest');
+    await import('../polyfills/xhrShim/xhrShimV1');
+    globalThis.fetch = stubFetch as unknown as typeof fetch;
+    await import('./fetchInterceptor');
     axios = (await import('axios')).default;
     await import('./axiosInterceptor');
   });
 
   beforeEach(() => {
     mockLogLines.length = 0;
+    stubFetch.mockReset();
   });
 
-  it.each([400, 500])(
-    'keeps the path, status and request id of a failed request with HTTP %i, and not the message of the service',
-    async (status) => {
-      const lines = await logLinesOf({
-        path: TOKEN_DETAIL_PATH,
-        status,
-        data: { code: 4000, message: SERVICE_MESSAGE },
-      });
-
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain(
-        `axios:get:${TOKEN_DETAIL_PATH}:${status}, requestId: request-1, responseCode: 4000, errorMessage: `,
-      );
-      expect(lines[0]).not.toContain('invalid contractAddress');
-      expect(mockLogLines.join('\n').toLowerCase()).not.toContain(
-        HEX_64.slice(2),
-      );
-    },
-  );
-
-  it('keeps no message of the service for an answer with an error code', async () => {
-    const lines = await logLinesOf({
+  it('holds the fixed route in place of the URL when the token is found', async () => {
+    const lines = await requestLogOf({
       path: TOKEN_DETAIL_PATH,
-      status: 200,
-      data: { code: 4000, message: SERVICE_MESSAGE },
-      // A client that leaves error codes to its caller logs the answer itself.
-      clientConfig: { autoHandleError: false },
+      params: LOOKUP_PARAMS,
+      fetch: answerWith(200, { code: 0, data: [] }),
     });
 
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(
-      `axios:get:${TOKEN_DETAIL_PATH}:200, requestId: request-1, responseCode: 4000, errorMessage: `,
-    );
-    expect(mockLogLines.join('\n').toLowerCase()).not.toContain(
-      HEX_64.slice(2),
-    );
+    expect(lines).toEqual([
+      `axios:get:${TOKEN_DETAIL_PATH}, requestId: request-1`,
+      `fetch:GET:${TOKEN_DETAIL_PATH}, requestId: request-1`,
+      `fetch:GET:${TOKEN_DETAIL_PATH}:200, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:get:${TOKEN_DETAIL_PATH}:200, requestId: request-1, responseCode: 0, errorMessage: `,
+    ]);
+    expectNoContractInTheLog();
   });
 
   it.each([400, 500])(
-    'still logs the message of the service for a failed request to another endpoint with HTTP %i',
+    'holds the status of a failed request with HTTP %i, and neither the message nor the code of a service that repeats the contract',
     async (status) => {
-      const lines = await logLinesOf({
-        path: TOKEN_LIST_PATH,
-        status,
-        data: { code: 4000, message: 'keywords is too long' },
+      const lines = await requestLogOf({
+        path: TOKEN_DETAIL_PATH,
+        params: LOOKUP_PARAMS,
+        fetch: answerWith(status, ANSWER_REPEATING_THE_CONTRACT),
       });
 
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain(
-        `axios:get:${TOKEN_LIST_PATH}:${status}, requestId: request-1, responseCode: 4000, errorMessage: keywords is too long`,
-      );
+      expect(lines).toEqual([
+        `axios:get:${TOKEN_DETAIL_PATH}, requestId: request-1`,
+        `fetch:GET:${TOKEN_DETAIL_PATH}, requestId: request-1`,
+        `fetch:GET:${TOKEN_DETAIL_PATH}:${status}, requestId: request-1, responseCode: 0, errorMessage: `,
+        `axios:get:${TOKEN_DETAIL_PATH}:${status}, requestId: request-1, responseCode: , errorMessage: `,
+      ]);
+      expectNoContractInTheLog();
     },
   );
 
-  it('still logs the message of the service for an answer with an error code from another endpoint', async () => {
-    const lines = await logLinesOf({
-      path: TOKEN_LIST_PATH,
-      status: 200,
-      data: { code: 4000, message: 'keywords is too long' },
-      clientConfig: { autoHandleError: false },
+  it('holds neither the message nor the code of an answer with an error code', async () => {
+    const lines = await requestLogOf({
+      path: TOKEN_DETAIL_PATH,
+      params: LOOKUP_PARAMS,
+      fetch: answerWith(200, ANSWER_REPEATING_THE_CONTRACT),
+      // A client that leaves error codes to its caller logs the answer itself.
+      config: { autoHandleError: false },
     });
 
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('errorMessage: keywords is too long');
+    expect(lines).toContain(
+      `axios:get:${TOKEN_DETAIL_PATH}:200, requestId: request-1, responseCode: , errorMessage: `,
+    );
+    expectNoContractInTheLog();
+  });
+
+  it('holds neither the message nor the code of a network failure that names the URL', async () => {
+    const lines = await requestLogOf({
+      path: TOKEN_DETAIL_PATH,
+      params: LOOKUP_PARAMS,
+      fetch: async (url) => {
+        throw Object.assign(new TypeError(`Failed to fetch ${String(url)}`), {
+          code: `ERR_FAILED ${String(url)}`,
+        });
+      },
+    });
+
+    expect(lines).toEqual([
+      `axios:get:${TOKEN_DETAIL_PATH}, requestId: request-1`,
+      `fetch:GET:${TOKEN_DETAIL_PATH}, requestId: request-1`,
+      `fetch:GET:${TOKEN_DETAIL_PATH}:, requestId: request-1, responseCode: 0, errorMessage: `,
+    ]);
+    expectNoContractInTheLog();
+  });
+
+  it('holds no message of an aborted request', async () => {
+    const controller = new AbortController();
+    const lines = await requestLogOf({
+      path: TOKEN_DETAIL_PATH,
+      params: LOOKUP_PARAMS,
+      fetch: (url, init) =>
+        new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(
+              new DOMException(
+                `The request to ${String(url)} was aborted`,
+                'AbortError',
+              ),
+            );
+          });
+        }),
+      config: { signal: controller.signal },
+      afterSent: () => controller.abort(),
+    });
+
+    expect(lines).toEqual([
+      `axios:get:${TOKEN_DETAIL_PATH}, requestId: request-1`,
+      `fetch:GET:${TOKEN_DETAIL_PATH}, requestId: request-1`,
+      `fetch:GET:${TOKEN_DETAIL_PATH}:20, requestId: request-1, responseCode: 0, errorMessage: `,
+    ]);
+    expectNoContractInTheLog();
+  });
+
+  it('logs a failed request to another endpoint as before', async () => {
+    const lines = await requestLogOf({
+      path: NETWORKS_PATH,
+      fetch: answerWith(400, { code: 4000, message: 'bad request' }),
+    });
+
+    expect(lines).toEqual([
+      `axios:get:${NETWORKS_PATH}, requestId: request-1`,
+      `fetch:GET:${SWAP_ENDPOINT}${NETWORKS_PATH}, requestId: request-1`,
+      `fetch:GET:${SWAP_ENDPOINT}${NETWORKS_PATH}:400, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:get:${NETWORKS_PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: bad request`,
+    ]);
   });
 });

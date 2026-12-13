@@ -1,14 +1,36 @@
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
-import { isNetworkLogMessageWithheld } from './networkFilter';
+import { getRestrictedNetworkLogRoute } from './networkFilter';
 
 import type { IAvailabilitySnapshotParams } from '../types';
 
 export { isEnableLogNetwork } from './networkFilter';
 
-const getLoggedMessage = (path: string, message?: string) =>
-  isNetworkLogMessageWithheld(path) ? '' : message || '';
+const numberOrNothing = (value: unknown) =>
+  typeof value === 'number' ? value : '';
+
+// A line of a request whose log is restricted: see getRestrictedNetworkLogRoute.
+const restrictedLine = ({
+  requestType,
+  method,
+  route,
+  statusCode,
+  requestId,
+  responseCode,
+}: {
+  requestType: string;
+  method: string;
+  route: string;
+  statusCode: unknown;
+  requestId?: string;
+  responseCode: unknown;
+}) =>
+  `${requestType}:${method}:${route}:${numberOrNothing(
+    statusCode,
+  )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
+    responseCode,
+  )}, errorMessage: `;
 
 export class NetworkScene extends BaseScene {
   /**
@@ -53,7 +75,9 @@ export class NetworkScene extends BaseScene {
     path = '/',
     requestId?: string,
   ) {
-    return `${requestType}:${method}:${path}, requestId: ${requestId || ''}`;
+    return `${requestType}:${method}:${
+      getRestrictedNetworkLogRoute(path) ?? path
+    }, requestId: ${requestId || ''}`;
   }
 
   @LogToLocal({ level: 'debug' })
@@ -74,12 +98,22 @@ export class NetworkScene extends BaseScene {
     responseCode?: number;
     responseErrorMessage?: string;
   }) {
+    const route = getRestrictedNetworkLogRoute(path);
+    if (route) {
+      return restrictedLine({
+        requestType,
+        method,
+        route,
+        statusCode,
+        requestId,
+        responseCode,
+      });
+    }
     return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
       requestId || ''
-    }, responseCode: ${responseCode}, errorMessage: ${getLoggedMessage(
-      path,
-      responseErrorMessage,
-    )}`;
+    }, responseCode: ${responseCode}, errorMessage: ${
+      responseErrorMessage || ''
+    }`;
   }
 
   @LogToLocal({ level: 'debug' })
@@ -100,11 +134,19 @@ export class NetworkScene extends BaseScene {
     responseCode?: number;
     errorMessage?: string;
   }) {
+    const route = getRestrictedNetworkLogRoute(path);
+    if (route) {
+      return restrictedLine({
+        requestType,
+        method,
+        route,
+        statusCode,
+        requestId,
+        responseCode,
+      });
+    }
     return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
       requestId || ''
-    }, responseCode: ${responseCode}, errorMessage: ${getLoggedMessage(
-      path,
-      errorMessage,
-    )}`;
+    }, responseCode: ${responseCode}, errorMessage: ${errorMessage || ''}`;
   }
 }
