@@ -98,6 +98,12 @@ export interface IFloatingChartState {
   isOpen: boolean;
   /** The coin the open window shows. */
   coin?: string;
+  /**
+   * The interval of a window the platform draws, which has no control to
+   * change it: the window stays on it when it moves to another instrument.
+   * The app's own chart in a window keeps its interval itself.
+   */
+  interval?: IFloatingChartInterval;
   host?: IFloatingChartHost;
 }
 

@@ -26,6 +26,7 @@ import {
 import { globalJotaiStorageReadyHandler } from '../../states/jotai/jotaiStorage';
 
 import ServiceHyperliquidSubscription from './ServiceHyperliquidSubscription';
+import { calculateRequiredSubscriptionsMap } from './utils/SubscriptionConfig';
 
 import type { ISubscriptionSpec } from './utils/SubscriptionConfig';
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
@@ -869,6 +870,148 @@ describe('ServiceHyperliquidSubscription resume stream liveness', () => {
     expect(force).not.toHaveBeenCalled();
     expect(reconcile).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('ServiceHyperliquidSubscription native coin switches', () => {
+  const native = platformEnv.isNative;
+  const plan = (coin: string, orderBookTransport: 'l2' | 'l2Book' = 'l2') => {
+    const params = {
+      currentSymbol: coin,
+      currentUser: null,
+      isConnected: true,
+      orderBookTransport,
+      l2BookOptions: { coin, nSigFigs: null, mantissa: null },
+    };
+    return {
+      params,
+      requiredSubSpecsMap: calculateRequiredSubscriptionsMap(params),
+    };
+  };
+
+  beforeEach(() => {
+    platformEnv.isNative = true;
+    jest.spyOn(appEventBus, 'emit').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    platformEnv.isNative = native;
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    ['different coin', 'ETH', false],
+    ['fallback book', 'ETH', false],
+    ['pending target', 'ETH', false],
+    ['stale market', 'ETH', true],
+    ['stale mids', 'ETH', true],
+    ['other target', 'SOL', true],
+    ['resume', undefined, true],
+    ['previous socket', 'ETH', true],
+  ] as const)(
+    '%s (target %s) requires a full rebuild: %s',
+    async (scenario, switchingToCoin, rebuild) => {
+      const service = createService();
+      const client = { transport: { socket: { readyState: WebSocket.OPEN } } };
+      const internals = service as unknown as {
+        _client: typeof client;
+        _socketOpenedAt: number;
+        _lastMessageAt: number;
+        _activeSubscriptions: Map<string, unknown>;
+        _reconcileInFlight: boolean;
+        _watchSubscriptionAtoms: () => void;
+        _enqueueSubscriptionReconcile: () => Promise<void>;
+        _cleanupAllSubscriptions: () => Promise<void>;
+        getWebSocketClient: () => Promise<unknown>;
+      };
+      const target = plan('ETH');
+      const now = Date.now();
+      internals._client = client;
+      internals._socketOpenedAt = now - 100;
+      internals._lastMessageAt =
+        scenario === 'previous socket' ? now - 200 : now;
+      const previous = plan(
+        'BTC',
+        scenario === 'fallback book' ? 'l2Book' : 'l2',
+      );
+      Object.values(previous.requiredSubSpecsMap).forEach((spec) => {
+        if (scenario === 'pending target' && spec.type === ESubscriptionType.L2)
+          return;
+        const stale =
+          (scenario === 'stale market' &&
+            spec.type === ESubscriptionType.ALL_DEXS_ASSET_CTXS) ||
+          (scenario === 'stale mids' &&
+            spec.type === ESubscriptionType.ALL_MIDS);
+        internals._activeSubscriptions.set(spec.key, {
+          ...spec,
+          spec,
+          createdAt: now - 60_000,
+          lastActivity: stale ? now - 45_000 : now,
+        });
+      });
+      if (scenario === 'pending target') {
+        internals._reconcileInFlight = true;
+        service.pendingSubSpecsMap = target.requiredSubSpecsMap;
+      }
+      jest.spyOn(internals, 'getWebSocketClient').mockResolvedValue(client);
+      jest
+        .spyOn(service, 'buildRequiredSubscriptionsMap')
+        .mockResolvedValue(target);
+      jest
+        .spyOn(internals, '_watchSubscriptionAtoms')
+        .mockImplementation(() => {});
+      const reconcile = jest
+        .spyOn(internals, '_enqueueSubscriptionReconcile')
+        .mockResolvedValue(undefined);
+      const cleanup = jest
+        .spyOn(internals, '_cleanupAllSubscriptions')
+        .mockResolvedValue(undefined);
+      await service.recoverSubscriptionsAfterLivenessProof({
+        disabledCount: 0,
+        switchingToCoin,
+      });
+      expect(reconcile).toHaveBeenCalledTimes(1);
+      expect(cleanup).toHaveBeenCalledTimes(rebuild ? 1 : 0);
+    },
+  );
+
+  it.each([
+    ESubscriptionType.BBO,
+    ESubscriptionType.ACTIVE_ASSET_CTX,
+    ESubscriptionType.ACTIVE_ASSET_DATA,
+  ])(
+    'confirms a timed-out %s unsubscribe before switching back',
+    async (type) => {
+      const service = createService();
+      const client = {
+        subscribe: jest.fn().mockResolvedValue(undefined),
+        unsubscribe: jest
+          .fn()
+          .mockRejectedValueOnce(new Error('timeout'))
+          .mockRejectedValueOnce(new Error('Already unsubscribed')),
+      };
+      const internals = service as unknown as {
+        _client: typeof client;
+        _executeSubscriptionChanges: () => Promise<void>;
+        getWebSocketClient: () => Promise<unknown>;
+      };
+      internals._client = client;
+      jest.spyOn(internals, 'getWebSocketClient').mockResolvedValue(client);
+      const spec = Object.values(plan('BTC').requiredSubSpecsMap).find(
+        (item) => item.type === type,
+      )!;
+      const btc = { [spec.key]: spec };
+      service.pendingSubSpecsMap = btc;
+      await internals._executeSubscriptionChanges();
+      service.pendingSubSpecsMap = {};
+      await internals._executeSubscriptionChanges();
+      expect(client.unsubscribe).toHaveBeenCalledTimes(1);
+      service.pendingSubSpecsMap = btc;
+      await internals._executeSubscriptionChanges();
+      expect(client.unsubscribe).toHaveBeenCalledTimes(2);
+      expect(client.subscribe).toHaveBeenCalledTimes(2);
+      expect(client.subscribe).toHaveBeenLastCalledWith(type, spec.params);
+    },
+  );
 });
 
 describe('ServiceHyperliquidSubscription liveness recovery', () => {
