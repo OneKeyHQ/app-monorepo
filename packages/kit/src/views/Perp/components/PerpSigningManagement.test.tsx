@@ -21,9 +21,11 @@ const mockCheck = jest.fn<Promise<void>, [unknown]>();
 const mockEnable = jest.fn();
 const mockDeposit = jest.fn();
 const mockList = jest.fn<Promise<typeof agents>, [unknown]>();
+const mockActiveAgent = jest.fn<Promise<typeof activeAgent | null>, []>();
 const mockRevoke = jest.fn<Promise<void>, [unknown]>();
 let mockMode: 'main' | 'agent' = 'agent';
 let mockFunded = true;
+let mockFocused = true;
 let mockSelecting = false;
 let mockAccountId = 'hd-1';
 let mockContent: React.JSX.Element;
@@ -108,7 +110,7 @@ jest.mock('@onekeyhq/kit/src/utils/motionTokens', () => ({
   MOTION_MICRO_MS: 100,
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
-  useRouteIsFocusedWhenEnabled: () => true,
+  useRouteIsFocusedWhenEnabled: () => mockFocused,
 }));
 jest.mock(
   '@onekeyhq/kit/src/components/AccountSelector/AccountSelectorCreateAddressButton',
@@ -161,13 +163,12 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     servicePassword: {
       refreshHyperLiquidAgentPasswordStatus: async () => ({}),
     },
+    serviceHyperliquidReferral: {
+      checkBannerReferralEligibility: async () => undefined,
+    },
     serviceHyperliquid: {
       listExtraAgents: (options: unknown) => mockList(options),
-      getActiveAgentInfo: async () => ({
-        agentAddress: '0x111',
-        agentName: 'one',
-        validUntil: null,
-      }),
+      getActiveAgentInfo: () => mockActiveAgent(),
       revokeExtraAgent: (target: unknown) => mockRevoke(target),
       checkPerpsAccountStatus: (options: unknown) => mockCheck(options),
     },
@@ -179,6 +180,11 @@ const agents = [
   { name: 'two', address: '0x222' },
   { name: 'three', address: '0x333' },
 ];
+const activeAgent = {
+  agentAddress: agents[0].address,
+  agentName: agents[0].name,
+  validUntil: null,
+};
 const intl = createIntl({ locale: 'zh-CN', messages });
 
 function open() {
@@ -207,7 +213,9 @@ describe('Perps trading signer dialog', () => {
     mockSelecting = false;
     mockAccountId = 'hd-1';
     mockFunded = true;
+    mockFocused = true;
     mockList.mockResolvedValue(agents);
+    mockActiveAgent.mockResolvedValue(activeAgent);
     mockEnable.mockResolvedValue({
       shouldContinue: true,
       status: { details: { signingMode: 'main' } },
@@ -315,6 +323,32 @@ describe('Perps trading signer dialog', () => {
       expect(mockDeposit).not.toHaveBeenCalled();
     },
   );
+
+  it('shows a newly authorized agent when switching from main fails after approval', async () => {
+    mockMode = 'main';
+    mockList.mockResolvedValueOnce([]).mockResolvedValue([agents[0]]);
+    mockActiveAgent.mockResolvedValueOnce(null);
+    mockEnable.mockResolvedValueOnce({ shouldContinue: false });
+    open();
+    fireEvent.click(screen.getByText('agent'));
+    await screen.findByText(messages.perp_no_authorized_agents__msg);
+    // A signing prompt can still cover the dialog when enablement returns.
+    mockFocused = false;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perp-signing-enable'));
+    });
+    mockFocused = true;
+    expect(mockEnable).toHaveBeenCalledTimes(1);
+    expect(mockClose).not.toHaveBeenCalled();
+    expect(mockList).toHaveBeenCalledTimes(2);
+    expect(mockList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ forceRefresh: true }),
+    );
+    expect(screen.getByText(/0x111/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('perp-signing-all-agents'));
+    expect(screen.getByTestId('perp-signing-revoke-all')).toBeTruthy();
+    expect(screen.getByText(/0x111/)).toBeTruthy();
+  });
 
   it('switches to main without revoking any agent when only Switch is pressed', async () => {
     open();

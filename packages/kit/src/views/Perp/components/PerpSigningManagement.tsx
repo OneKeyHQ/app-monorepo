@@ -496,6 +496,8 @@ function PerpSigningManagementAccountContent({
       activeMode,
     ],
     {
+      // A signing prompt can still cover the dialog when enablement returns.
+      checkIsFocused: false,
       watchLoading: true,
       undefinedResultIfReRun: false,
     },
@@ -1740,7 +1742,8 @@ function PerpSigningManagementAccountContent({
       Date.now() < nextPressAt.current
     )
       return;
-    if (!needsDeposit && selected === 'agent' && locked) {
+    const shouldRefreshAgent = !needsDeposit && selected === 'agent';
+    if (shouldRefreshAgent && locked) {
       await handleUnlock();
       return;
     }
@@ -1751,10 +1754,8 @@ function PerpSigningManagementAccountContent({
       setBatch({ items: agents, completed: 0, phase: 'switching' });
     }
     try {
-      if (!needsDeposit && selected === 'agent' && result?.error) {
-        await Promise.all([refreshExtraAgents(), run()]);
-        return;
-      }
+      // A failed lookup only needs the refresh in finally.
+      if (shouldRefreshAgent && result?.error) return;
       const options = {
         beforeDeposit: () => void close(),
         shouldIgnoreResult: closed,
@@ -1790,12 +1791,14 @@ function PerpSigningManagementAccountContent({
         await handleRevokeAll(agents);
       } else if (selected !== activeMode) {
         await close();
-      } else if (selected === 'agent') {
-        await Promise.all([refreshExtraAgents(), run()]);
       }
     } catch {
       // Keep the dialog open on failed changes and canceled prompts.
     } finally {
+      // Approval can succeed before client setup or saving the signing mode fails.
+      if (shouldRefreshAgent && !closed()) {
+        await Promise.allSettled([refreshExtraAgents(), run()]);
+      }
       pendingRef.current = false;
       if (!closed()) {
         if (revokeAll) {
